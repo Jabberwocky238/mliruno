@@ -7,9 +7,13 @@
 //! （同上游转换驱动在值的定义之后插入目标物化，且同一个值只物化一次）。
 //!
 //! - `compute`：fence、dpas / dpas_mx（`xevm.mma` / `mma_mx`）、微缩放 arith.extf / truncf（`xevm.extf` / `truncf`）
+//! - `gather`：逐 lane 的 load / store（按掩码的 `scf.if` 包 `llvm.load` / `store`）、prefetch（`xevm.prefetch`）
+//! - `matrix`：create_mem_desc、load_matrix / store_matrix（共享内存，`llvm.load` / `store` 或 `xevm.blockload` / `blockstore`）
 //! - `nd`：create_nd_tdesc、load_nd / store_nd / prefetch_nd（`xevm.blockload2d` 等，一维为 `xevm.blockload`）
 
 mod compute;
+mod gather;
+mod matrix;
 mod nd;
 
 use alloc::collections::BTreeMap;
@@ -18,7 +22,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, ShapedType, Str, Type, ValueId};
-use mlirformat::dialects::{arith, index, memref, vector};
+use mlirformat::dialects::memref::ExtractStridedMetadataOp;
+use mlirformat::dialects::{arith, builtin, index, memref, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::Build;
@@ -64,7 +69,7 @@ impl Pass for XegpuToXevm {
             if !b.ssa.op(o).exists() {
                 continue;
             }
-            let _ = nd::lower(&mut c, &mut b, o) || compute::lower(&mut c, &mut b, o);
+            let _ = nd::lower(&mut c, &mut b, o) || compute::lower(&mut c, &mut b, o) || gather::lower(&mut c, &mut b, o) || matrix::lower(&mut c, &mut b, o);
         }
         for &o in c.dead.iter().rev() {
             if b.ssa.op(o).exists() && b.ssa.op(o).results().iter().all(|&r| !b.ssa.value(r).has_uses()) {
@@ -212,6 +217,9 @@ impl Conv {
             let mut c = Cursor::after_def(b, v);
             let i = c.put(b, &index::CastUOp { input: v, output: Type::Index, ..Default::default() });
             c.put(b, &arith::IndexCastUI { input: i, out: Type::int(width), ..Default::default() })
+        } else if matches!(t, Type::Index) {
+            // 标量 index 没有登记物化：同上游留一个 unrealized_conversion_cast
+            Cursor::after_def(b, v).put(b, &builtin::UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![self.index.clone()], ..Default::default() })
         } else if let Some(ct) = self.convert(&t).filter(|ct| ct != &t) {
             Self::vector_cast(b, v, &ct, Cursor::after_def(b, v))
         } else {
@@ -264,18 +272,32 @@ impl Conv {
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
     fn memref_addr(&self, b: &mut Build<'_, '_>, v: ValueId, m: &MemRefType<'_, '_>) -> Option<ValueId> {
         let shared = m.memory_space().is_some_and(|s| {
-            let s = s.to_string();
-            s == "3 : i64" || s == "3" || s.contains("shared") || s.contains("workgroup")
+            s.int().ok() == Some(3) || {
+                let s = s.to_string();
+                s.contains("shared") || s.contains("workgroup")
+            }
         });
         let to = if shared { Type::int(32) } else { self.index.clone() };
         let elem_bytes = bits(m.elem()) / 8;
-        let (_, off) = m.strides_and_offset()?;
-        if off == Dim::DYNAMIC {
-            return None;
-        }
+        let off = m.strides_and_offset().map(|(_, o)| o).filter(|&o| o != Dim::DYNAMIC);
         let mut c = Cursor::after_def(b, v);
-        let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Type::Index, ..Default::default() });
-        let offset = c.put(b, &arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() });
+        let (addr, offset) = match off {
+            Some(off) => {
+                let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Type::Index, ..Default::default() });
+                (addr, c.put(b, &arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() }))
+            }
+            None => {
+                // 偏移是动态的：取步长元数据里的基缓冲与偏移
+                let rank = m.dims()?.len();
+                let space = m.memory_space().map_or_else(String::new, |s| format!(", {s}"));
+                let base_ty = mlirformat::Cursor::fixed_type(&format!("memref<{}{space}>", m.elem()));
+                let meta = ExtractStridedMetadataOp { source: v, base_buffer: base_ty, offset: Type::Index, sizes: alloc::vec![Type::Index; rank], strides: alloc::vec![Type::Index; rank], ..Default::default() };
+                let o = b.op(&meta, c.at);
+                c.at = At::After(o);
+                let (buf, offset) = (b.ssa.op(o).result(0), b.ssa.op(o).result(1));
+                (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Type::Index, ..Default::default() }), offset)
+            }
+        };
         let a = c.put(b, &arith::IndexCastUI { input: addr, out: to.clone(), ..Default::default() });
         let o = c.put(b, &arith::IndexCastUI { input: offset, out: to.clone(), ..Default::default() });
         let bs = c.put(b, &arith::Constant { value: Attribute::of_int(elem_bytes.into(), to.clone()), result: to.clone(), ..Default::default() });
