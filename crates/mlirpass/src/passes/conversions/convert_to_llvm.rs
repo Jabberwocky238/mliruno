@@ -12,11 +12,11 @@ use alloc::vec::Vec;
 use mlircontext::OpId;
 use mlirformat::{Exec, SsaCfg};
 
-use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
+use super::{ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, FuncToLlvm, IndexToLlvm, LlvmTypes, MathToLlvm, MemRefToLlvm, NvvmToLlvm, UbToLlvm, VectorToLlvm, VectorToLlvmOptions};
 use crate::{Pass, PassCx, PassError};
 
 /// 支持的方言，按转换先后
-const DIALECTS: [&str; 9] = ["func", "arith", "cf", "complex", "index", "math", "memref", "ub", "vector"];
+const DIALECTS: [&str; 10] = ["func", "arith", "cf", "complex", "index", "math", "memref", "nvvm", "ub", "vector"];
 
 /// 各方言一起转到 llvm
 pub struct ConvertToLlvm {
@@ -58,6 +58,7 @@ impl ConvertToLlvm {
             "index" => Box::new(IndexToLlvm::new(t)),
             "math" => Box::new(MathToLlvm::new(t)),
             "memref" => Box::new(MemRefToLlvm::new(t)),
+            "nvvm" => Box::new(NvvmToLlvm::new()),
             "ub" => Box::new(UbToLlvm::new(t)),
             "vector" => Box::new(VectorToLlvm::new(t, VectorToLlvmOptions::default()).conversion_only()),
             _ => return None,
