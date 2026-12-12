@@ -1246,7 +1246,12 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
     上游 660 个本地能过的 fixture 里不期望报错的，`--verify` 无误报。`builtin.module` 补上 `HasOnlyGraphRegion`（同上游 `GraphRegionNoTerminator`）。
   - op 约束：`IRVerify` + 运行时 `mlirformat::{TypeConstraint, OpTypes, Constraint}` + 宏（`macros/src/op/verify.rs`）已完成；
     arith 52 个 op 的约束已写进 traits（`dialects/arith/test_verify.rs`）。uno-opt 接上逐 op 调用要等注册表那一面定下来。
-    下一步 SCF / MemRef / Tensor / Vector。
+  - `IRVerify::ir_verify` 与 `Constraint::check` 多一个参数 `op: OpId`（自己的 id，查父 op、终结符用）。宏新增：类型约束 `I1`、`SignlessIntegerOrIndex`；
+    无参 `SingleBlock`（至多一个块、块非空，`NoTerminator` 时可空）、`NoRegionArguments`；`HasParent(OpA, OpB, ..)`（参数是 op 类型）。
+  - SCF 12 个 op 的约束已写进 traits（`dialects/scf/constraints.rs`、`test_verify.rs`）：for / if / while 的 LoopLike 与 RegionBranch 各边、
+    parallel / reduce / reduce.return、index_switch、execute_region、forall / in_parallel；报错同 `SCF/invalid.mlir`。
+    没做：note（"region branch point" 等，`ir_verify` 只回一条报错）；`may only insert into an output block argument`（归 tensor.parallel_insert_slice，做 tensor 时补）。
+    下一步 MemRef / Tensor / Vector。
 
 ### 12.14 `.ll` / EmitC / SPIR-V 输出
 
