@@ -6,6 +6,7 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct GridDimXOp {
+    #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'static>>,
     pub res: Type<'static>,
 }
