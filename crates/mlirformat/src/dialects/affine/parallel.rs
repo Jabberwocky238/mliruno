@@ -80,6 +80,38 @@ fn show_bounds(p: &Printer<'_>, map: &Attribute<'static>, groups: &Attribute<'st
     parts.join(", ")
 }
 
+impl ParallelOp {
+    /// 各维的步长
+    pub fn step_values(&self) -> Vec<i64> {
+        ints_of(&self.steps)
+    }
+
+    /// 设各维的步长
+    pub fn set_steps(&mut self, steps: &[i64]) {
+        self.steps = ints(steps);
+    }
+
+    /// 下界每组（每维）的表达式个数
+    pub fn lower_groups(&self) -> Vec<usize> {
+        groups_of(&self.lower_bounds_groups)
+    }
+
+    /// 上界每组（每维）的表达式个数
+    pub fn upper_groups(&self) -> Vec<usize> {
+        groups_of(&self.upper_bounds_groups)
+    }
+
+    /// 设下界每组的表达式个数
+    pub fn set_lower_groups(&mut self, groups: &[usize]) {
+        self.lower_bounds_groups = groups_attr(groups);
+    }
+
+    /// 设上界每组的表达式个数
+    pub fn set_upper_groups(&mut self, groups: &[usize]) {
+        self.upper_bounds_groups = groups_attr(groups);
+    }
+}
+
 impl<'a> IRParse<'a> for ParallelOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = ParallelOp ::default();

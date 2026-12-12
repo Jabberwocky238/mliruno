@@ -79,3 +79,50 @@ impl<'a> Fold<'a> for affine::DelinearizeIndexOp {
         Some(out)
     }
 }
+
+/// 上游 `AffineMap::partialConstantFold`：每个结果整体能算成常量就换成常量，否则原样保留；结果全是常量时一并给出
+fn partial_constant_fold(map: &AffineMap, consts: &[Option<&Attribute<'_>>]) -> (AffineMap, Option<Vec<i64>>) {
+    let values: Vec<Option<i64>> = consts.iter().map(|c| c.and_then(|a| i64::try_from(a.int().ok()?).ok())).collect();
+    let folded: Vec<Option<i64>> = map.results.iter().map(|r| r.const_eval(map.dims, &values).ok().flatten()).collect();
+    let results = map.results.iter().zip(&folded).map(|(r, f)| f.map_or_else(|| r.clone(), AffineExpr::Const)).collect();
+    (AffineMap { dims: map.dims, syms: map.syms, results }, folded.into_iter().collect())
+}
+
+/// 上游 `foldMinMaxOp`：只剩一个符号且映射就是它时取该操作数；结果全是常量时取最小 / 最大值
+fn fold_min_max(map: &Attribute<'_>, operands: &[mlircontext::ValueId], consts: &[Option<&Attribute<'_>>], min: bool) -> Option<Vec<Folded>> {
+    let map = AffineMap::try_from(map).ok()?;
+    let (folded, results) = partial_constant_fold(&map, consts);
+    if folded.syms == 1 && folded.dims == 0 && folded.results == [AffineExpr::Sym(0)] {
+        return Some(vec![Folded::Value(operands[0])]);
+    }
+    let rs = results?;
+    let v = if min { rs.iter().min() } else { rs.iter().max() }?;
+    Some(vec![Folded::Attr(Attribute::of_int((*v).into(), Type::Index))])
+}
+
+/// 上游 `foldMinMaxOp` 的原地部分：结果不全是常量时，把常量代进去的映射写回
+fn min_max_in_place(map: &Attribute<'_>, consts: &[Option<&Attribute<'_>>]) -> Option<Attribute<'static>> {
+    let old = AffineMap::try_from(map).ok()?;
+    let (folded, results) = partial_constant_fold(&old, consts);
+    (results.is_none() && folded != old).then(|| Attribute::from(&folded))
+}
+
+impl<'a> Fold<'a> for affine::MinOp {
+    fn fold(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        fold_min_max(&self.map, &self.operands, consts, true)
+    }
+
+    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Self> {
+        min_max_in_place(&self.map, consts).map(|map| affine::MinOp { map, ..self.clone() })
+    }
+}
+
+impl<'a> Fold<'a> for affine::MaxOp {
+    fn fold(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        fold_min_max(&self.map, &self.operands, consts, false)
+    }
+
+    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Self> {
+        min_max_in_place(&self.map, consts).map(|map| affine::MaxOp { map, ..self.clone() })
+    }
+}

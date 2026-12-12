@@ -135,6 +135,10 @@ impl<'a> RegionBranch<'a> for scf::For {
 }
 
 impl<'a> RegionBranch<'a> for scf::If {
+    fn regions_at_most_once(&self) -> bool {
+        true
+    }
+
     fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         if let Point::Terminator(_) = from {
             return smallvec![Successor::Parent];
@@ -210,6 +214,10 @@ impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
 }
 
 impl<'a> RegionBranch<'a> for scf::IndexSwitch {
+    fn regions_at_most_once(&self) -> bool {
+        true
+    }
+
     fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Successors {
         if let Point::Terminator(_) = from {
             return smallvec![Successor::Parent];

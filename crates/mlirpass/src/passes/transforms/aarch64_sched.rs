@@ -3,7 +3,7 @@
 //! 调度表照 LLVM 里 rustc 缺省 CPU `generic` 的调度模型：Cortex-A510（`AArch64SchedA510.td`）加 `FeatureFixedLoadLatency4`
 //! （读内存一律 4 拍）。顺序执行、每拍至多 3 条；整数运算 1 拍，带移位的寄存器形式（移位量非 0）、扩展寄存器形式、
 //! 变量移位与位域提取 2 拍；32 位乘 3、64 位乘与 `umulh` 5；32 位除 8、64 位 16；浮点运算与转换 4、比较 / 条件选择 /
-//! 搬运 3、除法 22。跳转、调用、返回、`dmb`、`brk` 是屏障。
+//! 搬运 3、除法 22；NEON 整数运算 3、乘 / 重排 / 浮点 4、向量除法 13 / 22、开方 12 / 22。跳转、调用、返回、`dmb`、`brk` 是屏障。
 
 use mlirformat::dialects::aarch64;
 use mlirformat::{Exec, SsaCfg};
@@ -121,6 +121,20 @@ impl SchedOp<'_> for aarch64::Udiv {
     }
 }
 
+/// 向量除法：单精度 13 拍、双精度 22 拍（`CortexA510WriteFDivSP` / `DP`）
+impl SchedOp<'_> for aarch64::FdivV {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.sz { 22 } else { 13 })
+    }
+}
+
+/// 向量开方：单精度 12 拍、双精度 22 拍（`CortexA510WriteFSqrtSP` / `DP`）
+impl SchedOp<'_> for aarch64::FsqrtV {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.sz { 22 } else { 12 })
+    }
+}
+
 /// Cortex-A510 + 读内存 4 拍的调度表；可分配的整数寄存器约 28 个、浮点 32 个
 fn model() -> Model {
     let mut m = Model::new(3, [22, 26]);
@@ -143,6 +157,16 @@ fn model() -> Model {
     m.pure::<aarch64::Fmaxnm>(4).pure::<aarch64::Fminnm>(4).pure::<aarch64::Fdiv>(22);
     m.pure::<aarch64::Fcvt>(4).pure::<aarch64::Cvtf>(4).pure::<aarch64::FcvtInt>(4);
     m.pure::<aarch64::Fcmp>(3).pure::<aarch64::Fcsel>(3).pure::<aarch64::Fmov>(3).pure::<aarch64::FmovToFp>(3).pure::<aarch64::FmovToGp>(3);
+    // NEON（128 位）：整数运算 / 比较 / 逻辑 / 最值 / 移位 3 拍；乘、重排（WriteVq 缺省）4 拍；浮点 4 拍
+    m.pure::<aarch64::AddV>(3).pure::<aarch64::SubV>(3).pure::<aarch64::NegV>(3).pure::<aarch64::AndV>(3).pure::<aarch64::BicV>(3);
+    m.pure::<aarch64::OrrV>(3).pure::<aarch64::OrnV>(3).pure::<aarch64::EorV>(3).pure::<aarch64::NotV>(3);
+    m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);
+    m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3);
+    m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4);
+    m.pure::<aarch64::FaddV>(4).pure::<aarch64::FsubV>(4).pure::<aarch64::FmulV>(4).pure::<aarch64::FnegV>(4).pure::<aarch64::FabsV>(4);
+    m.pure::<aarch64::FcmeqV>(4).pure::<aarch64::FcmgeV>(4).pure::<aarch64::FcmgtV>(4).pure::<aarch64::FmaxV>(4).pure::<aarch64::FminV>(4);
+    m.pure::<aarch64::ScvtfV>(4).pure::<aarch64::UcvtfV>(4).pure::<aarch64::FcvtzsV>(4).pure::<aarch64::FcvtzuV>(4);
+    m.typed::<aarch64::FdivV>().typed::<aarch64::FsqrtV>();
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1);
     m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1);

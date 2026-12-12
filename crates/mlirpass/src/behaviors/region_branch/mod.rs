@@ -87,6 +87,11 @@ pub trait RegionBranch<'a>: Op<'a> {
     /// `to` 的后继输入：入口块参数（`Region`）或 op 结果（`Parent`）中的位置
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize>;
 
+    /// op 每执行一次，每个 region 都至多执行一次（MLIR `getRegionInvocationBounds` 的上界都 ≤ 1）
+    fn regions_at_most_once(&self) -> bool {
+        false
+    }
+
     /// 能否把 op 内联到外面（只有一条无环路径时）
     fn inlinable(&self) -> bool {
         true
@@ -138,6 +143,7 @@ pub trait OpHandler: Send + Sync {
     fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors>;
     fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
+    fn regions_at_most_once(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool>;
     /// 见 [`RegionBranchTable::operand_inputs`]；op 只转换成结构体一次
     fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs>;
 }
@@ -157,6 +163,9 @@ impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
 
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
         Some(ssa.op(op).get::<T>()?.inputs(ssa, op, to))
+    }
+    fn regions_at_most_once(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<bool> {
+        Some(ssa.op(op).get::<T>()?.regions_at_most_once())
     }
 
     fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
@@ -241,6 +250,11 @@ impl RegionBranchTable {
     /// 从 `from` 出发的去向
     pub(crate) fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors> {
         self.op_handler(cx.ssa, op)?.successors(cx, op, from)
+    }
+
+    /// op 每执行一次，每个 region 都至多执行一次；没登记的为 `false`
+    pub(crate) fn regions_at_most_once(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.op_handler(ssa, op).and_then(|h| h.regions_at_most_once(ssa, op)) == Some(true)
     }
 
     /// `to` 的后继输入的位置

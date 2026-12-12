@@ -188,7 +188,7 @@ impl FoldTable {
         t.add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::CloneOp>();
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
-        t.add::<dialects::affine::ApplyOp>();
+        t.add::<dialects::affine::ApplyOp>().add::<dialects::affine::MinOp>().add::<dialects::affine::MaxOp>();
         t.add::<dialects::affine::LinearizeIndexOp>();
         t.add::<dialects::affine::DelinearizeIndexOp>();
         t.add::<dialects::quant::DequantizeCastOp>().add::<dialects::quant::QuantizeCastOp>().add::<dialects::quant::StorageCastOp>();
