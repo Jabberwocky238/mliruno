@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat-macros"
-version = "0.16.3"
+version = "0.16.4"
 edition = "2024"
 description = "mlirformat 的过程宏：#[mlir::op]（按 format / asmfmt / mc 字符串在编译期生成读写代码）、#[mlir::dialect]"
 license = "MIT"
@@ -13,4 +13,4 @@ proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
 # 编译期解析 affine map / affine set（复用 mlircontext 的解析器）
-mlircontext = "=0.4.3"
+mlircontext = "=0.4.4"
