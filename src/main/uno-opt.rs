@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, ForLoopPeeling, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -58,6 +58,12 @@ struct Cli {
     /// 不用属性 / 类型别名，就地打印（`--mlir-print-local-scope`）
     #[arg(long = "mlir-print-local-scope")]
     local_scope: bool,
+    /// region 只写 `{...}`（`--mlir-print-skip-regions`）
+    #[arg(long = "mlir-print-skip-regions")]
+    skip_regions: bool,
+    /// 顶层的 op 不套进隐式的 `builtin.module`（`--no-implicit-module`）
+    #[arg(long = "no-implicit-module")]
+    no_implicit_module: bool,
     /// 按 `// -----` 切成多段分别处理
     #[arg(long = "split-input-file")]
     split: bool,
@@ -98,7 +104,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 126] = [
+const PASSES: [(&str, &str); 129] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -190,7 +196,10 @@ const PASSES: [(&str, &str); 126] = [
     ("scf-for-loop-range-folding", "归纳变量只被一个 addi / muli 用时折进 scf.for 的界与步长"),
     ("scf-for-loop-specialization", "scf.for 上界是带常量的 affine.min 时，按上界 == 常量复制一份常量上界的循环"),
     ("scf-parallel-loop-specialization", "scf.parallel 各维上界是带常量的 affine.min 时，按上界 == 常量复制一份常量上界的循环"),
+    ("set-llvm-module-datalayout", "在 builtin.module 上设 llvm.data_layout（选项 data-layout）"),
+    ("shape-to-shape-lowering", "shape.num_elements 改写成 shape.reduce（各维长连乘）"),
     ("scf-for-loop-peeling", "scf.for 剥出第一次迭代（peel-front）或不满一步的尾部（选项 peel-front、skip-partial）"),
+    ("duplicate-function-elimination", "函数体等价的 func.func 只留第一个，引用改指它"),
     ("control-flow-sink", "只在至多执行一次的 region 里用到的无副作用 op 下沉进去"),
     ("affine-loop-unroll", "展开最内层 affine.for（选项 unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）"),
     ("affine-loop-normalize", "affine.for 规范成下界 0、步长 1（选项 promote-single-iter）"),
@@ -266,6 +275,8 @@ struct Options {
     debuginfo: bool,
     nameloc_as_prefix: bool,
     local_scope: bool,
+    skip_regions: bool,
+    no_implicit_module: bool,
     split: bool,
     single_thread: bool,
     timing: bool,
@@ -320,6 +331,8 @@ impl Options {
             debuginfo: cli.debuginfo,
             nameloc_as_prefix: cli.nameloc_as_prefix,
             local_scope: cli.local_scope,
+            skip_regions: cli.skip_regions,
+            no_implicit_module: cli.no_implicit_module,
             split: cli.split,
             single_thread: cli.single_thread,
             timing: cli.timing,
@@ -748,6 +761,17 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "scf-for-loop-range-folding" => no_opts(&kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass>),
         "scf-for-loop-specialization" => no_opts(&kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass>),
         "scf-parallel-loop-specialization" => no_opts(&kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass>),
+        "set-llvm-module-datalayout" => {
+            let mut layout = String::new();
+            for &(k, v) in &kv {
+                match k {
+                    "data-layout" => layout = v.to_string(),
+                    _ => return Err(format!("{name} 不认识选项 {k}（可用：data-layout）")),
+                }
+            }
+            Ok(Box::new(SetLlvmModuleDataLayout::new(layout)) as Box<dyn Pass>)
+        }
+        "shape-to-shape-lowering" => no_opts(&kv).map(|()| Box::new(ShapeToShapeLowering::new()) as Box<dyn Pass>),
         "scf-for-loop-peeling" => {
             let (mut front, mut skip) = (false, true);
             for &(k, v) in &kv {
@@ -759,6 +783,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass>)
         }
+        "duplicate-function-elimination" => no_opts(&kv).map(|()| Box::new(DuplicateFunctionElimination::new()) as Box<dyn Pass>),
         "control-flow-sink" => no_opts(&kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass>),
         "affine-loop-unroll" => {
             let mut p = AffineLoopUnroll::new();
@@ -1412,7 +1437,9 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     report("parse", t);
     // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
     // 管线在它上面跑，打印时也照 mlir-opt 带上这层 `module {..}`
-    implicit_module(dialects, &mut ssa);
+    if !o.no_implicit_module {
+        implicit_module(dialects, &mut ssa);
+    }
     let verifier = o.verify_ir.then(Verifier::new);
     // 全局校验：错误报在 op 的源位置上（新建的 op 没有源位置时不带位置）
     let check = |ssa: &SsaCfg<'_>| -> Result<(), Failure> {
@@ -1476,13 +1503,13 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     }
     let t = std::time::Instant::now();
     let file = o.input.as_deref().filter(|f| *f != "-").unwrap_or("<stdin>");
-    let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope };
+    let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope, skip_regions: o.skip_regions };
     let out = dialects.print_with(ctx, &ssa, &flags, exec);
     report("print", t);
     if o.verify_roundtrip {
         for generic in [false, true] {
             // 两次打印用同样的选项（局部作用域等），不带位置
-            let same = PrintFlags { generic, debuginfo: false, source: None, nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope };
+            let same = PrintFlags { generic, debuginfo: false, source: None, nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope, skip_regions: false };
             let first = dialects.print_with(ctx, &ssa, &same, exec);
             let again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
             if dialects.print_with(ctx, &again, &same, exec) != first {

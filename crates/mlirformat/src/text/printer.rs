@@ -37,7 +37,7 @@ impl Dialects {
             _ => Vec::new(),
         };
         let loc = Locs { on: flags.debuginfo, file: flags.source.map(|(f, _)| f), lines: &lines };
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par, loc };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par, loc, skip_regions: flags.skip_regions };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
         let rules = if flags.local_scope { &[][..] } else { self.aliases() };
@@ -53,7 +53,7 @@ impl Dialects {
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
     pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
         let names = Names::new(self, ssa, false, false, false);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false, loc: Locs::OFF };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false, loc: Locs::OFF, skip_regions: false };
         values.iter().map(|&v| p.value(v)).collect()
     }
 }
@@ -493,6 +493,8 @@ pub struct PrintFlags<'s> {
     pub nameloc_as_prefix: bool,
     /// 不用属性 / 类型别名，就地打印（`--mlir-print-local-scope`）
     pub local_scope: bool,
+    /// region 只写 `{...}`，不打印里面的块（`--mlir-print-skip-regions`）
+    pub skip_regions: bool,
 }
 
 /// 打印位置所需的状态
@@ -881,6 +883,8 @@ pub struct Printer<'p> {
     par: bool,
     /// 打印位置（[`PrintFlags::debuginfo`]）
     loc: Locs<'p>,
+    /// region 只写 `{...}`（[`PrintFlags::skip_regions`]）
+    skip_regions: bool,
 }
 
 /// 块里至少这么多 op 才分段并行打印
@@ -1006,7 +1010,7 @@ impl<'p> Printer<'p> {
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
         let args: Vec<String> = ssa.region(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), ssa.value(*a).ty())).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
@@ -1030,8 +1034,11 @@ impl<'p> Printer<'p> {
     }
 
     fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
+        if self.skip_regions {
+            return String::from("{...}");
+        }
         let mut out = String::from("{\n");
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
         for (k, b) in ssa.region(r).blocks().iter().enumerate() {
             let args = ssa.block(*b).args();
             let empty = ssa.block(*b).len() == 0;
@@ -1184,7 +1191,7 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op).data();
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
             (e.ir.print)(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
@@ -1218,7 +1225,7 @@ impl<'p> Printer<'p> {
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par, loc: self.loc };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par, loc: self.loc, skip_regions: self.skip_regions };
             out.push_str(" (");
             for (i, r) in o.regions().iter().enumerate() {
                 if i > 0 {
