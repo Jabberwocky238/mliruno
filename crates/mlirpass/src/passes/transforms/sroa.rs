@@ -108,7 +108,8 @@ fn split_top(s: &str) -> Vec<&str> {
 fn nested_type(s: &str) -> Option<Type<'static>> {
     const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
     let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
-    let t = if LLVM_TYPES.contains(&head) { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.{s}")) } else { mlirformat::Cursor::fixed_type(s) };
+    // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
+    let t = if LLVM_TYPES.contains(&head) { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())) } else { mlirformat::Cursor::fixed_type(s) };
     (t != Type::NoneType).then_some(t)
 }
 
@@ -168,7 +169,7 @@ fn align_to(x: u64, a: u64) -> u64 {
 }
 
 /// MLIR 缺省数据布局下的（字节数，ABI 对齐）
-fn layout(t: &Type<'_>) -> Option<(u64, u64)> {
+pub(super) fn layout(t: &Type<'_>) -> Option<(u64, u64)> {
     match t {
         Type::Integer { width, .. } => {
             let size = u64::from(*width).div_ceil(8);

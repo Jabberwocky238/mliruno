@@ -10,16 +10,19 @@
 //! - 可丢弃的函数（`private`，且不被符号表层的其它 op 引用）引用数降到 0 就删掉（最后统一删）。`llvm.func` 的
 //!   `private` / `internal` 链接也算可丢弃（mliruno 扩展：同 LLVM 的 GlobalDCE，上游只看 `sym_visibility`）。
 //! - `llvm.func`（MLIR `LLVMInlinerInterface`）：变参、带 `personality` / `garbageCollector` / `noduplicate` /
-//!   `returns_twice`、参数带 `byval` / `inalloca`、调用带 op bundle 的不内联；被调者入口块里常量大小的 `llvm.alloca`
+//!   `returns_twice`、参数带 `inalloca`、调用带 op bundle 的不内联；`byval` 参数在调用者入口块建 `llvm.alloca` 并 `memcpy` 过去
+//!   （被调者只读参数内存且对齐够时直接用原指针，必要时提高原 `llvm.alloca` 的对齐；上游 `handleByValArgument`）；被调者入口块里常量大小的 `llvm.alloca`
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdMap, IdSet, OpId, RegionId, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
+use super::super::conversions::Build;
+use super::sroa::layout;
 use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
 
@@ -579,12 +582,19 @@ impl Inline {
                 }
             }
         }
-        let caller_entry = if allocas.is_empty() {
+        let byval = if is_llvm { byval_plan(ssa, target)? } else { Vec::new() };
+        let caller_entry = if allocas.is_empty() && byval.is_empty() {
             None
         } else {
             let f = ssa.op(call).ancestors().find(|&a| callable_body(ssa, a).is_some())?;
             Some(*ssa.region(callable_body(ssa, f)?).blocks().first()?)
         };
+        let mut operands = operands;
+        if let Some(ce) = caller_entry {
+            for b in byval {
+                operands[b.arg] = handle_byval(cx, ssa, call, ce, operands[b.arg], &b);
+            }
+        }
 
         // 复制整个函数，把它的块挪到调用处：调用所在块从调用处切开，函数体的块放在两半之间
         let mut map = Mapping::new();
@@ -663,6 +673,124 @@ impl Inline {
     }
 }
 
+/// 一个 `byval` 参数：序号、元素类型、要求的对齐、元素字节数与 ABI 对齐、被调者是否只读参数内存
+struct ByVal {
+    arg: usize,
+    elem: Type<'static>,
+    align: u64,
+    size: u64,
+    abi: u64,
+    read_only: bool,
+}
+
+/// 参数属性表 `[{..}, ..]` 第 `i` 项里名为 `name` 的属性
+fn arg_attr<'s, 'a>(attrs: &'s Option<Attribute<'a>>, i: usize, name: &str) -> Option<&'s Attribute<'a>> {
+    let Some(Attribute::Array(all)) = attrs else { return None };
+    let Some(Attribute::Dict(d)) = all.get(i) else { return None };
+    d.iter().find(|n| &*n.name == name).and_then(|n| n.value.as_ref())
+}
+
+fn int_of(a: &Attribute<'_>) -> Option<u64> {
+    match a {
+        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// 被调者的 `byval` 参数；元素类型算不出大小时不内联（`None`）
+fn byval_plan(ssa: &SsaCfg<'_>, target: OpId) -> Option<Vec<ByVal>> {
+    let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
+    // 没有 memory_effects 就当会写；argMem 不是 write / readwrite 才算只读
+    let read_only = f.memory_effects.as_ref().is_some_and(|m| {
+        let s = alloc::format!("{m}");
+        let arg = s.split("argMem").nth(1).and_then(|r| r.trim_start().strip_prefix('=')).map(|r| r.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or(""));
+        arg.is_some_and(|a| a != "readwrite" && a != "write")
+    });
+    let Some(Attribute::Array(all)) = &f.arg_attrs else { return Some(Vec::new()) };
+    let mut out = Vec::new();
+    for i in 0..all.len() {
+        let Some(Attribute::Type(elem)) = arg_attr(&f.arg_attrs, i, "llvm.byval") else { continue };
+        let align = arg_attr(&f.arg_attrs, i, "llvm.align").and_then(int_of).unwrap_or(1);
+        let (size, abi) = layout(elem)?;
+        out.push(ByVal { arg: i, elem: elem.clone(), align, size, abi, read_only });
+    }
+    Some(out)
+}
+
+/// 值的位置（结果取定义 op 的）
+fn value_loc<'a>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<Str<'a>> {
+    match ssa.value(v).def() {
+        Def::Result(o, _) => ssa.op(o).loc().cloned(),
+        _ => ssa.value(v).loc().cloned(),
+    }
+}
+
+fn i64_attr(v: u64) -> Attribute<'static> {
+    Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }
+}
+
+/// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。
+/// 返回之后的对齐（上游 `tryToEnforceAlignment`）
+fn enforce_alignment(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, v: ValueId, want: u64) -> u64 {
+    match ssa.value(v).def() {
+        Def::Result(o, _) => {
+            if let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() {
+                let have = a.alignment.as_ref().and_then(int_of).unwrap_or(1);
+                if want <= have {
+                    return have;
+                }
+                let loc = ssa.op(o).loc().cloned();
+                let new = Build::new(ssa, cx.dialects()).value(&llvm::AllocaOp { alignment: Some(i64_attr(want)), ..a.clone() }, At::Before(o));
+                if let Def::Result(n, _) = ssa.value(new).def() {
+                    ssa.op_mut(n).set_loc(loc);
+                }
+                ssa.value_mut(v).replace_all_uses(new);
+                ssa.op_mut(o).erase();
+                return want;
+            }
+            if let Some(a) = ssa.op(o).get::<llvm::AddressOfOp>() {
+                let Attribute::SymbolRef(path) = &a.global_name else { return 1 };
+                let Some(name) = path.last() else { return 1 };
+                let top = ssa.op(o).ancestors().last().unwrap_or(o);
+                return ssa.op(top).preorder().find_map(|g| ssa.op(g).get::<llvm::GlobalOp>().filter(|g| g.sym_name == **name)).and_then(|g| g.alignment.as_ref().and_then(int_of)).unwrap_or(1);
+            }
+            1
+        }
+        Def::Arg(b, i) => {
+            let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()).and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return 1 };
+            if ssa.region(f.body).blocks().first() != Some(&b) {
+                return 1;
+            }
+            arg_attr(&f.arg_attrs, i as usize, "llvm.align").and_then(int_of).unwrap_or(1)
+        }
+        Def::Forward => 1,
+    }
+}
+
+/// `byval` 实参：需要时在调用者入口块建副本并在调用前 `memcpy`，返回内联后代替形参的指针（上游 `handleByValArgument`）
+fn handle_byval(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, entry: mlircontext::BlockId, arg: ValueId, b: &ByVal) -> ValueId {
+    if b.read_only && (b.align <= b.abi || enforce_alignment(cx, ssa, arg, b.align) >= b.align) {
+        // 提高对齐时原 alloca 换了新的：从调用上重新取实参
+        return ssa.op(call).operands()[b.arg];
+    }
+    let arg = ssa.op(call).operands()[b.arg];
+    let align = b.align.max(b.abi);
+    let loc = value_loc(ssa, arg);
+    let ptr = mlircontext::IntoStatic::into_static(ssa.value(arg).ty().clone());
+    let one = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(1), res: Type::int(64), ..Default::default() }, At::Start(entry));
+    let alloca = llvm::AllocaOp { array_size: one, alignment: Some(i64_attr(align)), elem_type: Attribute::Type(b.elem.clone()), res: ptr, ..Default::default() };
+    let one_op = ssa.value(one).defining_op().expect("constant");
+    let copy = Build::new(ssa, cx.dialects()).value(&alloca, At::After(one_op));
+    let size = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: i64_attr(b.size), res: Type::int(64), ..Default::default() }, At::Before(call));
+    let attrs = Attribute::Array(alloc::vec![Attribute::Dict(alloc::vec![NamedAttr { name: Str::from("llvm.align"), value: Some(i64_attr(align)) }])]);
+    let memcpy = llvm::MemcpyOp { dst: copy, src: arg, len: size, is_volatile: Attribute::Bool(false), arg_attrs: Some(attrs), ..Default::default() };
+    let m = Build::new(ssa, cx.dialects()).op(&memcpy, At::Before(call));
+    for o in [ssa.value(one).defining_op(), ssa.value(copy).defining_op(), ssa.value(size).defining_op(), Some(m)].into_iter().flatten() {
+        ssa.op_mut(o).set_loc(loc.clone());
+    }
+    copy
+}
+
 /// `llvm.call` 调 `llvm.func` 能否内联（MLIR `LLVMInlinerInterface::isLegalToInline`）
 fn llvm_legal(c: &llvm::CallOp, f: &llvm::LLVMFuncOp) -> bool {
     let has = |a: &Option<Attribute<'_>>, words: &[&str]| a.as_ref().is_some_and(|a| {
@@ -674,7 +802,7 @@ fn llvm_legal(c: &llvm::CallOp, f: &llvm::LLVMFuncOp) -> bool {
         && c.var_callee_type.is_none()
         && c.op_bundle_operands.is_empty()
         && !has(&f.passthrough, &["noduplicate", "presplitcoroutine", "returns_twice", "strictfp"])
-        && !has(&f.arg_attrs, &["llvm.byval", "llvm.inalloca"])
+        && !has(&f.arg_attrs, &["llvm.inalloca"])
 }
 
 #[cfg(test)]
@@ -832,6 +960,40 @@ mod tests {
         let caller = &got[got.find("@caller").unwrap()..];
         assert!(caller.contains("llvm.call @vs()") && caller.contains("llvm.call @bt("), "{got}");
         assert!(!caller.contains("llvm.call @trap") && caller.contains("llvm.intr.trap") && caller.contains("llvm.unreachable"), "{got}");
+    }
+
+    /// byval：可能写参数内存的被调者拿到入口块里的副本（memcpy 带对齐）；只读且对齐够（原 alloca 提高对齐）时用原指针
+    #[test]
+    fn llvm_byval() {
+        let src = r#"module {
+  llvm.func @use(!llvm.ptr)
+  llvm.func @writes(%p: !llvm.ptr {llvm.byval = i32, llvm.align = 16}) {
+    llvm.call @use(%p) : (!llvm.ptr) -> ()
+    llvm.return
+  }
+  llvm.func @reads(%p: !llvm.ptr {llvm.byval = i16, llvm.align = 16}) attributes {memory_effects = #llvm.memory_effects<other = read, argMem = read, inaccessibleMem = read, errnoMem = none, targetMem0 = none, targetMem1 = none>} {
+    llvm.call @use(%p) : (!llvm.ptr) -> ()
+    llvm.return
+  }
+  llvm.func @caller(%q: !llvm.ptr) {
+    %n = llvm.mlir.constant(4 : i64) : i64
+    %a = llvm.alloca %n x i16 {alignment = 1 : i64} : (i64) -> !llvm.ptr
+    llvm.br ^bb1
+  ^bb1:
+    llvm.call @writes(%q) : (!llvm.ptr) -> ()
+    llvm.call @reads(%a) : (!llvm.ptr) -> ()
+    llvm.return
+  }
+}
+"#;
+        let got = run(src);
+        let caller = &got[got.find("@caller").unwrap()..];
+        let (entry, rest) = caller.split_at(caller.find("^bb1").unwrap());
+        assert!(entry.contains("x i32 {alignment = 16 : i64}"), "{got}");
+        assert!(entry.contains("x i16 {alignment = 16 : i64}") && !entry.contains("alignment = 1 :"), "{got}");
+        assert_eq!(rest.matches("llvm.intr.memcpy").count(), 1, "{got}");
+        assert!(rest.contains("llvm.align = 16 : i64"), "{got}");
+        assert!(!rest.contains("@writes") && !rest.contains("@reads"), "{got}");
     }
 
     /// llvm.func：入口块常量大小的 alloca 挪到调用者入口块，`llvm.return` 改成 `llvm.br`；内部链接的被调者用完删掉；
