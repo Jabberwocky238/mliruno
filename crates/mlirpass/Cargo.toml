@@ -1,12 +1,12 @@
 [package]
 name = "mlirpass"
-version = "0.20.8"
+version = "0.20.9"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.16.7"
+mlirformat = "=0.16.8"
 mlircontext = "=0.4.4"
 moremath = { version = "=0.2.5", features = ["alloc"] }
 regalloc2 = { version = "=0.15.2", default-features = false }

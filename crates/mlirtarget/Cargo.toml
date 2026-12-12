@@ -1,12 +1,12 @@
 [package]
 name = "mlirtarget"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
 description = "mliruno 目标输出：通过 trait 与目标约束把 IR 输出为 ELF / .o / EmitC / SPIR-V / x86 等"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.16.7"
+mlirformat = "=0.16.8"
 mlircontext = "=0.4.4"
 moremath = { version = "=0.2.5", features = ["alloc"] }
 
