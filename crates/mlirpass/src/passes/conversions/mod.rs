@@ -51,7 +51,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 pub use affine_to_scf::AffineToScf;
 pub use amdgpu_to_rocdl::AmdgpuToRocdl;
-pub use gpu_lower::{GpuRuntime, GpuToNvvm, GpuToRocdl};
+pub use gpu_lower::{GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm};
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
 pub use arith_to_riscv::ArithToRiscv;
@@ -677,14 +677,19 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, 
 /// 方言属性改挂到另一个名字下（`#arith.overflow<nsw>` → `#llvm.overflow<nsw>`）；`<none>` 或空为 `None`
 pub(super) fn rename_flags(a: &Option<Attribute<'_>>, name: &str) -> Option<Attribute<'static>> {
     let Some(Attribute::Extended { ext, .. }) = a else { return None };
-    let body = ext.body.as_deref()?;
-    if body.trim_matches(|c| c == '<' || c == '>').trim() == "none" {
+    let raw = ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>');
+    // 按位枚举的规范写法（同 MLIR 打印 `FastmathFlags`）：固定顺序、`, ` 分隔，七个全有写 `fast`
+    const ORDER: [&str; 7] = ["nnan", "ninf", "nsz", "arcp", "contract", "afn", "reassoc"];
+    let set: Vec<&str> = raw.split(',').map(str::trim).filter(|f| !f.is_empty() && *f != "none").collect();
+    let all = set.contains(&"fast") || ORDER.iter().all(|f| set.contains(f));
+    let flags: Vec<&str> = if all { alloc::vec!["fast"] } else { ORDER.iter().copied().filter(|f| set.contains(f)).collect() };
+    if flags.is_empty() {
         return None;
     }
     Some(Attribute::Extended {
         ext: alloc::boxed::Box::new(Extended {
             name: Str::from(String::from(name)),
-            body: Some(Str::from(String::from(body))),
+            body: Some(Str::from(alloc::format!("<{}>", flags.join(", ")))),
             params: Vec::new(),
         }),
         ty: None,

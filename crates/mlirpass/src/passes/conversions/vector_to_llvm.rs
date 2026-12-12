@@ -1146,23 +1146,20 @@ fn kind_name(a: &Attribute<'_>) -> String {
     }
 }
 
-/// 快速数学标志转成 llvm 的，`reassoc` 为真时再加上 `reassoc`
+/// 快速数学标志转成 llvm 的（规范顺序由 `rename_flags` 定），`reassoc` 为真时再加上 `reassoc`
 fn fmf(a: &Option<Attribute<'_>>, reassoc: bool) -> Option<Attribute<'static>> {
-    let base = rename_flags(a, "llvm.fastmath");
     if !reassoc {
-        return base;
+        return rename_flags(a, "llvm.fastmath");
     }
-    let mut flags: Vec<String> = match &base {
-        Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').split(',').map(|s| String::from(s.trim())).filter(|s| !s.is_empty()).collect(),
-        _ => Vec::new(),
+    let body = match a {
+        Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>').to_owned(),
+        _ => String::new(),
     };
-    if !flags.iter().any(|f| f == "reassoc" || f == "fast") {
-        flags.insert(0, String::from("reassoc"));
-    }
-    Some(Attribute::Extended {
-        ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.fastmath"), body: Some(Str::from(alloc::format!("<{}>", flags.join(", ")))), params: Vec::new() }),
+    let with = Attribute::Extended {
+        ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("arith.fastmath"), body: Some(Str::from(alloc::format!("<{body},reassoc>"))), params: Vec::new() }),
         ty: None,
-    })
+    };
+    rename_flags(&Some(with), "llvm.fastmath")
 }
 
 fn is_int(ty: &Type<'_>) -> bool {

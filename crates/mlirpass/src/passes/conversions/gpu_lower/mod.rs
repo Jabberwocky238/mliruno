@@ -230,3 +230,51 @@ impl Pass for GpuToNvvm {
         self.opts.run(self.name(), Vendor::Nvvm, Runtime::Unknown, cx, ssa, root, exec)
     }
 }
+
+/// convert-math-to-xevm（上游 `MathToXeVM.cpp`）：fastmath 含 `afn` 的 math（及 `arith.divf`）调 spirv 的 native 快速版；
+/// `convert-to-ocl` 时其余 math 再调 OpenCL 扩展指令（`spir_funccc`，向量逐元素）
+pub struct MathToXevm {
+    /// `convert-arith`（缺省开）
+    arith: bool,
+    /// `convert-to-ocl`（缺省关）
+    ocl: bool,
+}
+
+impl Default for MathToXevm {
+    fn default() -> Self {
+        Self { arith: true, ocl: false }
+    }
+}
+
+impl MathToXevm {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 也转 `arith.divf`（`convert-arith`）
+    pub fn convert_arith(mut self, on: bool) -> Self {
+        self.arith = on;
+        self
+    }
+
+    /// 其余 math 转 OpenCL 扩展指令（`convert-to-ocl`）
+    pub fn convert_to_ocl(mut self, on: bool) -> Self {
+        self.ocl = on;
+        self
+    }
+}
+
+impl Pass for MathToXevm {
+    fn name(&self) -> &str {
+        "convert-math-to-xevm"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        math::lower_native(cx, ssa, root, self.arith);
+        if self.ocl {
+            let types = LlvmTypes::new(0).data_layout(ssa, root);
+            math::lower_lib(cx, ssa, root, &types, math::Lib::Ocl);
+        }
+        Ok(())
+    }
+}
