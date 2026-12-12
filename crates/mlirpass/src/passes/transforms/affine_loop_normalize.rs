@@ -10,10 +10,11 @@
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Str, Type, ValueId};
-use mlirformat::dialects::{affine, arith, func};
+use mlirformat::dialects::affine;
 use mlirformat::{At, Exec, SsaCfg};
 
-use crate::passes::affine_apply::{AffineForLoop, MapComposer};
+use super::affine_loop_unroll::promote_if_single_iteration;
+use crate::passes::affine_apply::MapComposer;
 use crate::passes::conversions::Build;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -38,54 +39,6 @@ impl AffineLoopNormalize {
     pub fn promote_single_iter(mut self, on: bool) -> Self {
         self.promote_single_iter = on;
         self
-    }
-
-    /// 上游 `promoteIfSingleIteration`：只迭代一次的循环换成循环体
-    fn promote(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, lp: OpId, f: &affine::ForOp) -> bool {
-        let composer = MapComposer::new(cx.ctx(), ssa, &self.behaviors);
-        if AffineForLoop::new(composer, f.clone()).static_trip_count() != Some(1) {
-            return false;
-        }
-        let Ok(lb) = AffineMap::try_from(&f.lower_bound_map) else { return false };
-        if lb.results.len() != 1 {
-            return false;
-        }
-        let Some(&body) = ssa.region(f.region).blocks().first() else { return false };
-        let args = ssa.block(body).args().to_vec();
-        let iv = args[0];
-        if ssa.value(iv).has_uses() {
-            let new = if let Some(c) = lb.single_constant() {
-                // 常量放到所在函数的开头
-                let func = ssa.op(lp).ancestors().find(|&a| ssa.op(a).is::<func::FuncOp>());
-                let at = match func.and_then(|f| ssa.op(f).regions().first().copied()).and_then(|r| ssa.region(r).blocks().first().copied()) {
-                    Some(b) => At::Start(b),
-                    None => At::Before(lp),
-                };
-                let value = Attribute::Int { lit: Str::from(alloc::format!("{c}")), ty: Some(Type::Index) };
-                Build::new(ssa, cx.dialects()).value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at)
-            } else if lb.is_identity() && lb.dims == 1 {
-                f.lower_bound_operands[0]
-            } else {
-                let apply = affine::ApplyOp { map: f.lower_bound_map.clone(), map_operands: f.lower_bound_operands.clone(), result: Type::Index, ..Default::default() };
-                Build::new(ssa, cx.dialects()).value(&apply, At::Before(lp))
-            };
-            ssa.value_mut(iv).replace_all_uses(new);
-        }
-        // 迭代参数换成初值，结果换成 yield 的值
-        for (&a, &init) in args[1..].iter().zip(&f.inits) {
-            ssa.value_mut(a).replace_all_uses(init);
-        }
-        let ops: Vec<OpId> = ssa.block(body).ops().collect();
-        let (&yield_op, rest) = ops.split_last().expect("循环体有 yield");
-        let yielded = ssa.op(yield_op).operands().to_vec();
-        for (&r, &y) in ssa.op(lp).results().to_vec().iter().zip(&yielded) {
-            ssa.value_mut(r).replace_all_uses(y);
-        }
-        for &o in rest {
-            ssa.op_mut(o).move_to(At::Before(lp));
-        }
-        ssa.op_mut(lp).erase();
-        true
     }
 
     /// 上游 `normalizeAffineFor`
@@ -191,7 +144,7 @@ impl Pass for AffineLoopNormalize {
                 continue;
             }
             let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { continue };
-            if self.promote_single_iter && self.promote(cx, ssa, lp, &f) {
+            if self.promote_single_iter && promote_if_single_iteration(cx, &self.behaviors, ssa, lp) {
                 continue;
             }
             self.normalize(cx, ssa, lp, f);

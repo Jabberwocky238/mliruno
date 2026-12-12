@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, ControlFlowSink, ForLoopPeeling, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, ForLoopPeeling, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 119] = [
+const PASSES: [(&str, &str); 124] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -185,8 +185,12 @@ const PASSES: [(&str, &str); 119] = [
     ("linalg-specialize-generic-ops", "linalg.generic 认出命名 op 时改写成命名 op"),
     ("affine-expand-index-ops", "affine.delinearize_index / linearize_index 展开成 arith"),
     ("affine-expand-index-ops-as-affine", "affine.delinearize_index / linearize_index 展开成 affine.apply"),
+    ("scf-for-loop-range-folding", "归纳变量只被一个 addi / muli 用时折进 scf.for 的界与步长"),
+    ("scf-for-loop-specialization", "scf.for 上界是带常量的 affine.min 时，按上界 == 常量复制一份常量上界的循环"),
+    ("scf-parallel-loop-specialization", "scf.parallel 各维上界是带常量的 affine.min 时，按上界 == 常量复制一份常量上界的循环"),
     ("scf-for-loop-peeling", "scf.for 剥出第一次迭代（peel-front）或不满一步的尾部（选项 peel-front、skip-partial）"),
     ("control-flow-sink", "只在至多执行一次的 region 里用到的无副作用 op 下沉进去"),
+    ("affine-loop-unroll", "展开最内层 affine.for（选项 unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）"),
     ("affine-loop-normalize", "affine.for 规范成下界 0、步长 1（选项 promote-single-iter）"),
     ("affine-loop-invariant-code-motion", "affine.for 内不变 op 外提"),
     ("affine-fold-memref-alias-ops", "仿射读写折过 memref 别名 op"),
@@ -727,6 +731,9 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "linalg-fold-into-elementwise" => no_opts(&kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>),
         "affine-expand-index-ops" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>),
         "affine-expand-index-ops-as-affine" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>),
+        "scf-for-loop-range-folding" => no_opts(&kv).map(|()| Box::new(ForLoopRangeFolding::new()) as Box<dyn Pass>),
+        "scf-for-loop-specialization" => no_opts(&kv).map(|()| Box::new(ForLoopSpecialization::new()) as Box<dyn Pass>),
+        "scf-parallel-loop-specialization" => no_opts(&kv).map(|()| Box::new(ParallelLoopSpecialization::new()) as Box<dyn Pass>),
         "scf-for-loop-peeling" => {
             let (mut front, mut skip) = (false, true);
             for &(k, v) in &kv {
@@ -739,6 +746,21 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(ForLoopPeeling::new(front, skip)) as Box<dyn Pass>)
         }
         "control-flow-sink" => no_opts(&kv).map(|()| Box::new(ControlFlowSink::new()) as Box<dyn Pass>),
+        "affine-loop-unroll" => {
+            let mut p = AffineLoopUnroll::new();
+            for &(k, v) in &kv {
+                let bad = || format!("{name} 的 {k} 取值不对：{v}");
+                p = match k {
+                    "unroll-factor" => p.factor(v.parse().map_err(|_| bad())?),
+                    "unroll-up-to-factor" => p.up_to_factor(flag(v).ok_or_else(bad)?),
+                    "unroll-num-reps" => p.reps(v.parse().map_err(|_| bad())?),
+                    "unroll-full-threshold" => p.full_threshold(v.parse().map_err(|_| bad())?),
+                    "cleanup-unroll" => p.cleanup(flag(v).ok_or_else(bad)?),
+                    _ => return Err(format!("{name} 不认识选项 {k}（可用：unroll-factor、unroll-up-to-factor、unroll-num-reps、unroll-full-threshold、cleanup-unroll）")),
+                };
+            }
+            Ok(Box::new(p) as Box<dyn Pass>)
+        }
         "affine-loop-normalize" => {
             let mut promote = false;
             for &(k, v) in &kv {
