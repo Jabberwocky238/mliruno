@@ -41,11 +41,12 @@ impl PassManager {
         self
     }
 
-    /// 追加嵌套管线：对当前 op 的直接子 op 中名为 `anchor` 的每一个，并行运行 `inner`
+    /// 追加嵌套管线：对当前 op 的直接子 op 中名为 `anchor` 的每一个，并行运行 `inner`；
+    /// `anchor` 为 `any` 时（MLIR 的不限 op 的管线）对每个与外隔离的直接子 op 运行
     pub fn nest(self, anchor: impl Into<String>, inner: PassManager) -> Self {
         let anchor = anchor.into();
         let inner = PassManager {
-            anchor: Some(anchor.clone()),
+            anchor: (anchor != ANY).then(|| anchor.clone()),
             passes: inner.passes,
         };
         self.add(Nest { anchor, inner })
@@ -57,7 +58,7 @@ impl PassManager {
         if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op(o).data(), Traits::SYMBOL_TABLE)) {
             return self.run_in_implicit_module(cx, ssa, exec);
         }
-        let ops: Vec<OpId> = ssa.block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| &**ssa.op(o).data().name() == a)).collect();
+        let ops: Vec<OpId> = ssa.block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| matches_anchor(cx, ssa, o, a))).collect();
         run_each(self, cx, ssa, ops, exec)
     }
 
@@ -112,6 +113,18 @@ impl Pass for PassManager {
     }
 }
 
+/// 不限 op 的锚点
+const ANY: &str = "any";
+
+/// `o` 符合锚点 `anchor`：同名，或锚点是 `any` 且 `o` 与外隔离
+fn matches_anchor(cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, anchor: &str) -> bool {
+    let op = ssa.op(o).data();
+    if anchor == ANY {
+        return cx.ctx().has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE);
+    }
+    **op.name() == *anchor
+}
+
 /// 嵌套：对直接子 op 中名为 `anchor` 的每一个运行 `inner`
 struct Nest {
     anchor: String,
@@ -127,7 +140,7 @@ impl Pass for Nest {
         let mut ops = Vec::new();
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
-                ops.extend(ssa.block(b).ops().filter(|&o| **ssa.op(o).data().name() == self.anchor));
+                ops.extend(ssa.block(b).ops().filter(|&o| matches_anchor(cx, ssa, o, &self.anchor)));
             }
         }
         run_each(&self.inner, cx, ssa, ops, exec)
