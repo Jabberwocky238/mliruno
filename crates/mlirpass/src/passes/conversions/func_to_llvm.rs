@@ -359,7 +359,7 @@ impl FuncToLlvm {
     }
 
     /// 同 MLIR `MemRefDescriptor::fromStaticShape`：分配 = 对齐 = `p`，偏移、大小、步长取类型里的常量
-    fn from_static_shape(&self, b: &mut Build<'_, '_>, ty: &Type<'_>, p: ValueId, at: At) -> ValueId {
+    pub(super) fn from_static_shape(&self, b: &mut Build<'_, '_>, ty: &Type<'_>, p: ValueId, at: At) -> ValueId {
         let (sizes, strides, offset) = static_layout(ty).expect("调用前已检查是静态布局");
         let rank = sizes.len();
         let desc_ty = self.types.descriptor_in(rank, self.types.memref_space(ty).unwrap_or(0));
