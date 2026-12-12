@@ -16,6 +16,7 @@ use mlirformat::dialects::{gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
 use super::super::{Build, LlvmTypes};
+use super::Vendor;
 use crate::PassCx;
 
 /// `runtime` 选项
@@ -114,8 +115,9 @@ fn constant(b: &mut Build<'_, '_>, v: i64, bits: u32, at: At) -> ValueId {
     b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), i(bits)), res: i(bits), ..Default::default() }, at)
 }
 
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime) {
-    if runtime == Runtime::Unknown {
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, runtime: Runtime, v: Vendor) {
+    let nvvm = matches!(v, Vendor::Nvvm);
+    if runtime == Runtime::Unknown && !nvvm {
         return;
     }
     let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).get::<gpu::PrintfOp>().is_some()).collect();
@@ -130,6 +132,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         let text = String::from(&**lit);
         let at = At::Before(o);
         match runtime {
+            _ if nvvm => vprintf(&mut b, &mut md, t, &text, &p.args, at),
             Runtime::OpenCl => {
                 let ptr = t.ptr_in(4);
                 let fty = Cursor::fixed_type("!llvm.func<i32 (ptr<4>, ...)>");
@@ -196,6 +199,35 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         }
         b.ssa.op_mut(o).erase();
     }
+}
+
+/// nvvm：`vprintf(格式串, 参数块)`（上游 `GPUPrintfOpToVPrintfLowering`）：浮点参数提升到 f64，参数依次存进栈上的
+/// 结构体，传其地址
+fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, args: &[ValueId], at: At) {
+    let ptr = t.ptr();
+    md.declare(b, "vprintf", t.func_type(&[ptr.clone(), ptr.clone()], &[i(32)]));
+    let (name, n) = md.string(b, text, 0);
+    let addr = b.value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(vec![Str::from(name)]), res: ptr.clone(), ..Default::default() }, at);
+    let start = gep0(b, addr, n, ptr.clone(), at);
+    let mut vals = Vec::new();
+    for &a in args {
+        let v = match b.ty(a) {
+            Type::Float(FloatKind::F64) => a,
+            Type::Float(_) => b.value(&llvm::FPExtOp { arg: a, res: Type::Float(FloatKind::F64), ..Default::default() }, at),
+            _ => a,
+        };
+        vals.push(v);
+    }
+    let tys: Vec<String> = vals.iter().map(|&v| b.ty(v).to_string()).collect();
+    let st = Cursor::fixed_type(&format!("!llvm.struct<({})>", tys.join(", ")));
+    let one = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from("1"), ty: Some(Type::Index) }, res: i(64), ..Default::default() }, at);
+    let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
+    for (k, &v) in vals.iter().enumerate() {
+        let idx = Attribute::DenseArray { ty: i(32), values: vec![Str::from("0"), Str::from(format!("{k}"))].into() };
+        let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: idx, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
+        b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, at);
+    }
+    call(b, "vprintf", vec![start, buf], i(32), at);
 }
 
 /// 字符串字面量原文（带 `\n`、`\0A` 一类转义）解码后的字节数

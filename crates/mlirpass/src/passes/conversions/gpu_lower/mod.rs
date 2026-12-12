@@ -11,8 +11,8 @@
 //! - `nvvm`：nvvm 的索引类 op、lane_id、barrier、shuffle、ballot
 //! - `wmma`：nvvm 的 subgroup_mma_* → nvvm.wmma.*（含 `!gpu.mma_matrix` 的类型转换）
 //! - `shmem`：dynamic_shared_memory → 零长全局
-//! - `printf`：gpu.printf（HIP / OpenCL）
-//! - `math`：math → `__ocml_*` 调用
+//! - `printf`：gpu.printf（rocdl 按 HIP / OpenCL，nvvm 用 vprintf）
+//! - `math`：math → `__ocml_*`（rocdl）/ `__nv_*`（nvvm）调用
 //! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
 mod barrier;
@@ -99,10 +99,10 @@ impl Lower {
         for m in modules {
             Self::prepare(ssa, m, v);
             pre.run(cx, ssa, m, exec)?;
+            math::lower(cx, ssa, m, &types, v);
             let mut rules = RuleTable::new();
             match v {
                 Vendor::Rocdl(chipset) => {
-                    math::lower(cx, ssa, m, &types);
                     index::register(&mut rules, types, chipset);
                     barrier::register(&mut rules, chipset);
                     subgroup::register(&mut rules, types, chipset);
@@ -118,7 +118,7 @@ impl Lower {
             }
             let lowered = gpu_func::lower(cx, ssa, m, &types, v);
             shmem::lower(cx, ssa, m, &types, v);
-            printf::lower(cx, ssa, m, &types, runtime);
+            printf::lower(cx, ssa, m, &types, runtime, v);
             if let Vendor::Rocdl(chipset) = v {
                 AmdgpuToRocdl::new(chipset).run(cx, ssa, m, exec)?;
             }

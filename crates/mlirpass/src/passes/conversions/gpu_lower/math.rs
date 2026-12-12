@@ -1,7 +1,9 @@
-//! math（及 `arith.remf`）→ 调 `__ocml_*`（上游 `populateMathToROCDLConversionPatterns`：`OpToFuncCallLowering` +
-//! `ScalarizeVectorOpLowering`）。
+//! math（及 `arith.remf` 等）→ 调设备库函数：rocdl 调 `__ocml_*`（上游 `populateMathToROCDLConversionPatterns`），nvvm 调
+//! libdevice `__nv_*`（`populateLibDeviceConversionPatterns`）；都是 `OpToFuncCallLowering` + `ScalarizeVectorOpLowering`。
 //!
-//! `f16` 调 `_f16` 版本，`bf16` 先 `llvm.fpext` 到 `f32` 调用再 `llvm.fptrunc` 回去；一维向量逐元素
+//! nvvm：f16 / bf16 提升到 f32 调用；fastmath 含 `afn` 时 f32 调 `__nv_fast_*`；`math.absi` 调 i32 版。
+//!
+//! rocdl：`f16` 调 `_f16` 版本，`bf16` 先 `llvm.fpext` 到 `f32` 调用再 `llvm.fptrunc` 回去；一维向量逐元素
 //! `llvm.extractelement` 调用后 `llvm.insertelement` 进 `llvm.mlir.poison`。`f32` 名字为空的（`exp`、`log`）留给
 //! math-to-llvm 转成 intrinsic。声明 `llvm.func @__ocml_*` 插在第一次用到它的函数前（同上游 `appendOrGetFuncOp`）。
 
@@ -14,6 +16,7 @@ use mlirformat::dialects::{func, gpu, llvm};
 use mlirformat::{At, SsaCfg};
 
 use super::super::{Build, LlvmTypes};
+use super::Vendor;
 use crate::PassCx;
 
 /// op 名 → ocml 名的词干；`f32` 为否时 `f32` 不转（交给 math-to-llvm）
@@ -49,14 +52,101 @@ const TABLE: &[(&str, &str, bool)] = &[
     ("arith.remf", "fmod", true),
 ];
 
-/// 标量浮点类型对应的后缀；`None`：不转
-fn suffix(t: &Type<'_>, f32_ok: bool) -> Option<&'static str> {
-    match t {
-        Type::Float(FloatKind::F16) => Some("f16"),
-        Type::Float(FloatKind::BF16 | FloatKind::F32) if f32_ok => Some("f32"),
-        Type::Float(FloatKind::F64) => Some("f64"),
-        _ => None,
+/// libdevice（nvvm）：op 名 → (f32, f64, f32 近似版, i32) 函数名（同上游 `populateLibDeviceConversionPatterns`）
+const NV_TABLE: &[(&str, &str, &str, &str, &str)] = &[
+    ("arith.remf", "__nv_fmodf", "__nv_fmod", "", ""),
+    ("arith.maxnumf", "__nv_fmaxf", "__nv_fmax", "", ""),
+    ("arith.minnumf", "__nv_fminf", "__nv_fmin", "", ""),
+    ("math.absi", "", "", "", "__nv_abs"),
+    ("math.absf", "__nv_fabsf", "__nv_fabs", "", ""),
+    ("math.acos", "__nv_acosf", "__nv_acos", "", ""),
+    ("math.acosh", "__nv_acoshf", "__nv_acosh", "", ""),
+    ("math.asin", "__nv_asinf", "__nv_asin", "", ""),
+    ("math.asinh", "__nv_asinhf", "__nv_asinh", "", ""),
+    ("math.atan", "__nv_atanf", "__nv_atan", "", ""),
+    ("math.atan2", "__nv_atan2f", "__nv_atan2", "", ""),
+    ("math.atanh", "__nv_atanhf", "__nv_atanh", "", ""),
+    ("math.cbrt", "__nv_cbrtf", "__nv_cbrt", "", ""),
+    ("math.ceil", "__nv_ceilf", "__nv_ceil", "", ""),
+    ("math.copysign", "__nv_copysignf", "__nv_copysign", "", ""),
+    ("math.cos", "__nv_cosf", "__nv_cos", "__nv_fast_cosf", ""),
+    ("math.cosh", "__nv_coshf", "__nv_cosh", "", ""),
+    ("math.erf", "__nv_erff", "__nv_erf", "", ""),
+    ("math.erfc", "__nv_erfcf", "__nv_erfc", "", ""),
+    ("math.exp", "__nv_expf", "__nv_exp", "__nv_fast_expf", ""),
+    ("math.exp2", "__nv_exp2f", "__nv_exp2", "", ""),
+    ("math.expm1", "__nv_expm1f", "__nv_expm1", "", ""),
+    ("math.floor", "__nv_floorf", "__nv_floor", "", ""),
+    ("math.fma", "__nv_fmaf", "__nv_fma", "", ""),
+    ("math.isfinite", "__nv_finitef", "__nv_isfinited", "", ""),
+    ("math.isinf", "__nv_isinff", "__nv_isinfd", "", ""),
+    ("math.isnan", "__nv_isnanf", "__nv_isnand", "", ""),
+    ("math.log", "__nv_logf", "__nv_log", "__nv_fast_logf", ""),
+    ("math.log10", "__nv_log10f", "__nv_log10", "__nv_fast_log10f", ""),
+    ("math.log1p", "__nv_log1pf", "__nv_log1p", "", ""),
+    ("math.log2", "__nv_log2f", "__nv_log2", "__nv_fast_log2f", ""),
+    ("math.powf", "__nv_powf", "__nv_pow", "__nv_fast_powf", ""),
+    ("math.fpowi", "__nv_powif", "__nv_powi", "", ""),
+    ("math.round", "__nv_roundf", "__nv_round", "", ""),
+    ("math.roundeven", "__nv_rintf", "__nv_rint", "", ""),
+    ("math.rsqrt", "__nv_rsqrtf", "__nv_rsqrt", "", ""),
+    ("math.sin", "__nv_sinf", "__nv_sin", "__nv_fast_sinf", ""),
+    ("math.sinh", "__nv_sinhf", "__nv_sinh", "", ""),
+    ("math.sqrt", "__nv_sqrtf", "__nv_sqrt", "", ""),
+    ("math.tan", "__nv_tanf", "__nv_tan", "__nv_fast_tanf", ""),
+    ("math.tanh", "__nv_tanhf", "__nv_tanh", "", ""),
+];
+
+/// 一个 op 按元素类型可调的库函数（同上游 `OpToFuncCallLowering` 的 f16 / f32 / f32 近似 / f64 / i32 五个名字）；
+/// 没有 f16 版的 f16 与 bf16 都提升到 f32 调用
+struct Funcs {
+    f16: Option<String>,
+    f32: Option<String>,
+    approx: Option<String>,
+    f64: Option<String>,
+    i32: Option<String>,
+}
+
+impl Funcs {
+    fn of(v: Vendor, op: &str) -> Option<Self> {
+        let s = |x: &str| (!x.is_empty()).then(|| String::from(x));
+        match v {
+            Vendor::Rocdl(_) => {
+                let &(_, stem, f32_ok) = TABLE.iter().find(|(n, _, _)| *n == op)?;
+                Some(Self { f16: Some(format!("__ocml_{stem}_f16")), f32: f32_ok.then(|| format!("__ocml_{stem}_f32")), approx: None, f64: Some(format!("__ocml_{stem}_f64")), i32: None })
+            }
+            Vendor::Nvvm => {
+                let &(_, f32, f64, approx, i32) = NV_TABLE.iter().find(|r| r.0 == op)?;
+                Some(Self { f16: None, f32: s(f32), approx: s(approx), f64: s(f64), i32: s(i32) })
+            }
+        }
     }
+
+    /// 标量类型 `t` 调哪个函数（是否先提升到 f32）；`None`：不转
+    fn pick(&self, t: &Type<'_>, fast: bool) -> Option<(&str, bool)> {
+        let f32 = || if fast { self.approx.as_deref().or(self.f32.as_deref()) } else { self.f32.as_deref() };
+        match t {
+            Type::Float(FloatKind::F16) => match &self.f16 {
+                Some(n) => Some((n.as_str(), false)),
+                None => Some((f32()?, true)),
+            },
+            Type::Float(FloatKind::BF16) => Some((f32()?, true)),
+            Type::Float(FloatKind::F32) => Some((f32()?, false)),
+            Type::Float(FloatKind::F64) => Some((self.f64.as_deref()?, false)),
+            Type::Integer { width: 32, .. } => Some((self.i32.as_deref()?, false)),
+            _ => None,
+        }
+    }
+}
+
+/// op 的 fastmath 含 `afn` 或 `fast`
+fn approx(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let d = ssa.op(o).data();
+    let a = d.prop("fastmath").or_else(|| d.attr("fastmath"));
+    a.and_then(|a| a.value.as_ref()).is_some_and(|v| {
+        let s = v.to_string();
+        s.contains("afn") || s.contains("fast>") || s.contains("fast,") || s.contains("<fast")
+    })
 }
 
 fn is_func(ssa: &SsaCfg<'_>, o: OpId) -> bool {
@@ -64,19 +154,19 @@ fn is_func(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     op.get::<func::FuncOp>().is_some() || op.get::<llvm::LLVMFuncOp>().is_some() || op.get::<gpu::Func>().is_some()
 }
 
-/// 已声明的 ocml 函数
-
+/// 已声明的库函数
 struct Decls {
     names: Vec<String>,
 }
 
 /// 模块 `m` 里的 math op 换成调用
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes) {
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
     let ops: Vec<OpId> = ssa.op(m).preorder().collect();
     let mut decls = Decls { names: existing(ssa, m) };
     let mut b = Build::new(ssa, cx.dialects());
     for o in ops {
-        let Some(&(_, stem, f32_ok)) = TABLE.iter().find(|(n, _, _)| b.ssa.op(o).name() == *n) else { continue };
+        let Some(fs) = Funcs::of(v, b.ssa.op(o).name()) else { continue };
+        let fast = approx(b.ssa, o);
         let Some(parent) = b.ssa.op(o).ancestors().find(|&p| is_func(b.ssa, p)) else { continue };
         let [res] = b.ssa.op(o).results() else { continue };
         let ty = b.ty(*res);
@@ -85,9 +175,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         let v = if VectorType::try_from(&ty).is_ok() {
             let Some(&[Dim::Static(n)]) = ty.shape() else { continue };
             let elem = ty.element_type().clone().into_static();
-            if suffix(&elem, f32_ok).is_none() {
-                continue;
-            }
+            let Some((name, promote)) = fs.pick(&elem, fast) else { continue };
             let mut acc = b.value(&llvm::PoisonOp { res: ty.clone(), ..Default::default() }, at);
             for i in 0..n {
                 let idx = b.value(&llvm::ConstantOp { value: Attribute::of_int(i.into(), t.index()), res: t.index(), ..Default::default() }, at);
@@ -95,15 +183,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                     .iter()
                     .map(|&v| if VectorType::try_from(&b.ty(v)).is_ok() { b.value(&llvm::ExtractElementOp { vector: v, position: idx, res: elem.clone(), ..Default::default() }, at) } else { v })
                     .collect();
-                let x = call(&mut b, &mut decls, parent, stem, &elem, &scalars, at, t);
+                let x = call(&mut b, &mut decls, parent, name, promote, &elem, &scalars, at, t);
                 acc = b.value(&llvm::InsertElementOp { vector: acc, value: x, position: idx, res: ty.clone(), ..Default::default() }, at);
             }
             acc
         } else {
-            if suffix(&ty, f32_ok).is_none() {
-                continue;
-            }
-            call(&mut b, &mut decls, parent, stem, &ty, &operands, at, t)
+            let Some((name, promote)) = fs.pick(&ty, fast) else { continue };
+            call(&mut b, &mut decls, parent, name, promote, &ty, &operands, at, t)
         };
         b.ssa.op_mut(o).replace(&[v]);
     }
@@ -123,14 +209,19 @@ fn existing(ssa: &SsaCfg<'_>, m: OpId) -> Vec<String> {
         .collect()
 }
 
-/// 标量调用；`bf16` 提升到 `f32`
+/// 标量调用 `name`；`promote` 时 f16 / bf16 的操作数先提升到 `f32`，结果再截回
 #[allow(clippy::too_many_arguments)]
-fn call(b: &mut Build<'_, '_>, decls: &mut Decls, parent: OpId, stem: &str, ty: &Type<'static>, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
-    let promote = matches!(ty, Type::Float(FloatKind::BF16));
+fn call(b: &mut Build<'_, '_>, decls: &mut Decls, parent: OpId, name: &str, promote: bool, ty: &Type<'static>, operands: &[ValueId], at: At, t: &LlvmTypes) -> ValueId {
     let f32 = Type::Float(FloatKind::F32);
     let cty = if promote { f32.clone() } else { ty.clone() };
-    let args: Vec<ValueId> = if promote { operands.iter().map(|&v| b.value(&llvm::FPExtOp { arg: v, res: f32.clone(), ..Default::default() }, at)).collect() } else { operands.to_vec() };
-    let name = format!("__ocml_{stem}_{}", suffix(&cty, true).unwrap_or("f32"));
+    let args: Vec<ValueId> = operands
+        .iter()
+        .map(|&v| {
+            let small = matches!(b.ty(v), Type::Float(FloatKind::F16 | FloatKind::BF16));
+            if promote && small { b.value(&llvm::FPExtOp { arg: v, res: f32.clone(), ..Default::default() }, at) } else { v }
+        })
+        .collect();
+    let name = String::from(name);
     let arg_tys: Vec<Type<'static>> = args.iter().map(|&v| b.ty(v)).collect();
     if !decls.names.contains(&name) {
         decls.names.push(name.clone());
