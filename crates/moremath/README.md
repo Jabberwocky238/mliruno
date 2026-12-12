@@ -37,6 +37,15 @@ and returns their outputs in task order. Two executors implement the same traits
 | `ThreadSingle` | `alloc` (`no_std`) | on the calling thread, in order |
 | `ThreadMulti` | `std` | lock-free, on a pool of OS threads started once (`default()`: one per CPU; `from(n)` for `n: NonZeroUsize`); each worker takes the next untaken task; a call waits for the whole pool, so tasks may borrow from the caller |
 
+## Function-pointer tables
+
+A hand-written vtable, for when the code to run is picked by a key at run time (a name read from a
+file) but every candidate is a type known at compile time. `FnSet` is a `Copy` struct of `fn`
+pointers; `FnSetOf<T>` fills it for one type as an associated **constant** (no global, no allocation),
+usually by a blanket impl over a trait; `FnTable<K, V>` (`alloc`) keeps the entries by key, in
+insertion order, each also reachable by a stable position. `V` is the bare set or the caller's own
+record holding sets beside per-type data.
+
 ## Bits and small syntax
 
 | macro | what |

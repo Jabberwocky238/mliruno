@@ -8,6 +8,7 @@ extern crate std;
 mod bfloat;
 mod cost;
 mod error;
+mod function_pointer;
 mod half;
 mod narrow;
 #[cfg(feature = "alloc")]
@@ -22,6 +23,9 @@ mod transform;
 
 pub use bfloat::{bf16, TowardZero};
 pub use cost::{Candidates, Cost, Quantity};
+pub use function_pointer::{FnSet, FnSetOf};
+#[cfg(feature = "alloc")]
+pub use function_pointer::FnTable;
 pub use half::f16;
 pub use moremath_macros::{bit, pack, pick};
 pub use narrow::{i4, u1, u4};
