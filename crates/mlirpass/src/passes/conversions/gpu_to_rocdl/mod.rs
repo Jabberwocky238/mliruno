@@ -5,8 +5,10 @@
 //! 再转 amdgpu，最后按 `allowed-dialects`（缺省为全部支持的方言）转其余方言。
 //!
 //! - `index`：索引类 op（thread_id、block_id、block_dim、grid_dim、lane_id、subgroup_size）
+//! - `math`：math → `__ocml_*` 调用
 
 mod index;
+mod math;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -86,6 +88,7 @@ impl Pass for GpuToRocdl {
         for m in modules {
             Self::prepare(ssa, m);
             index::declare(cx, ssa, m, &types);
+            math::lower(cx, ssa, m, &types);
             let mut rules = RuleTable::new();
             index::register(&mut rules, types, self.chipset);
             Lowering::partial(rules, &["gpu"]).run(self.name(), cx, ssa, m, exec)?;
