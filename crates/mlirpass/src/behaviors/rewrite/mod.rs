@@ -52,6 +52,7 @@ use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use crate::Behaviors;
 
 pub(crate) use dealloc_simplify::BufferOrigin;
+pub(crate) use tosa::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 pub(crate) use unit_dims::{concat_maps, inverse_permutation};
 pub(crate) use vector::combine as vector_combine;
 

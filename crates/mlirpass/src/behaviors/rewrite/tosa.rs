@@ -78,13 +78,38 @@ fn shape_type(n: usize) -> Type<'static> {
     Type::Extended(alloc::boxed::Box::new(Extended { name: Str::from("tosa.shape"), body: Some(Str::from(alloc::format!("<{n}>"))), params: Vec::new() }))
 }
 
-/// 建 `tosa.const_shape`（`getTosaConstShape`）
-fn const_shape_value(rw: &mut Rewriter<'_, '_>, values: &[i64], before: OpId) -> ValueId {
+/// 建 `tosa.const_shape`（`getTosaConstShape`）：动态维写成 -1，全相同时写成 splat
+pub(crate) fn tosa_const_shape(rw: &mut Rewriter<'_, '_>, values: &[i64], before: OpId) -> ValueId {
+    let values: Vec<i64> = values.iter().map(|&v| if v == DYNAMIC { -1 } else { v }).collect();
     let ty = Type::tensor(&[values.len() as i64], Type::Index);
     let k = Const { ty, values: values.iter().map(|&v| Scalar::Int(mlircontext::ApInt::new(64, i128::from(v)))).collect(), elements: true };
     let values_attr = if values.len() > 1 && values.iter().all(|&v| v == values[0]) { Const::splat(k.at(0), k.ty.clone()) } else { k };
     let op = tosa::ConstShapeOp { values: Attribute::from(values_attr).into_static(), output: shape_type(values.len()), ..Default::default() };
     rw.create_value(&op, before)
+}
+
+/// 秩不同时把低秩的一边在前面补 1 维 `tosa.reshape` 成同秩（`EqualizeRanks`）；形状不兼容返回 `None`
+pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> Option<(ValueId, ValueId)> {
+    let (ta, tb) = (ty_of(rw, a), ty_of(rw, b));
+    let (sa, sb) = (ta.dims()?, tb.dims()?);
+    if sa.len() == sb.len() {
+        return Some((a, b));
+    }
+    let (high, low, low_ty) = if sa.len() > sb.len() { (&sa, &sb, &tb) } else { (&sb, &sa, &ta) };
+    let diff = high.len() - low.len();
+    let mut shape = vec![1i64; high.len()];
+    let fixed = |d: i64| d != 1 && d != DYNAMIC;
+    for i in (0..low.len()).rev() {
+        let (h, l) = (high[i + diff], low[i]);
+        if fixed(l) && fixed(h) && l != h {
+            return None;
+        }
+        shape[i + diff] = l;
+    }
+    let s = tosa_const_shape(rw, &shape, before);
+    let lower = if sa.len() > sb.len() { b } else { a };
+    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: Type::tensor(&shape, low_ty.element_type().clone()), ..Default::default() }, before);
+    Some(if sa.len() > sb.len() { (a, r) } else { (r, b) })
 }
 
 fn ints_attr(a: &Attribute<'_>) -> Option<Vec<i64>> {
@@ -399,9 +424,8 @@ impl<'a> Rule<'a> for TransposeIsReshape {
         if non_unit.windows(2).any(|w| w[0] > w[1]) {
             return false;
         }
-        // 动态维写成 -1（tosa 的“可推断”）
-        let new_shape: Vec<i64> = p.iter().map(|&i| if shape[i] == DYNAMIC { -1 } else { shape[i] }).collect();
-        let s = const_shape_value(rw, &new_shape, op);
+        let new_shape: Vec<i64> = p.iter().map(|&i| shape[i]).collect();
+        let s = tosa_const_shape(rw, &new_shape, op);
         rw.replace_with(op, &tosa::ReshapeOp { input1: r.input1, shape: s, output: r.output.clone(), ..Default::default() })
     }
 }
@@ -414,8 +438,8 @@ fn scalar(a: &Attribute<'_>) -> Option<Scalar> {
     (!k.elements).then(|| k.at(0))
 }
 
-/// 存储用的元素类型：量化类型取其存储整数类型
-fn storage(ty: &Type<'_>) -> Type<'static> {
+/// 存储用的元素类型：量化类型取其存储整数类型（`getStorageElementTypeOrSelf`）
+pub(crate) fn tosa_storage(ty: &Type<'_>) -> Type<'static> {
     let e = ty.element_type();
     if let Type::Extended(x) = e
         && x.name == "quant.uniform"
@@ -467,7 +491,7 @@ impl<'a> Rule<'a> for ClampClampOptimization {
         if r.nan_mode == IGNORE && inner.nan_mode == PROPAGATE {
             return false;
         }
-        let elem = storage(&ty_of(rw, r.input));
+        let elem = tosa_storage(&ty_of(rw, r.input));
         let vals = [&r.min_val, &r.max_val, &inner.min_val, &inner.max_val].map(scalar);
         let [Some(a_lo), Some(a_hi), Some(b_lo), Some(b_hi)] = vals else { return false };
         // 以 f64 / i128 比较；取较大的下界、较小的上界（沿用原属性）
@@ -514,8 +538,8 @@ impl<'a> Rule<'a> for ConcatSliceOptimization {
                 return false;
             }
             if starts[axis] >= 0 && starts[axis] + sizes[axis] <= s[axis] {
-                let start = const_shape_value(rw, &starts, op);
-                let size = const_shape_value(rw, &sizes, op);
+                let start = tosa_const_shape(rw, &starts, op);
+                let size = tosa_const_shape(rw, &sizes, op);
                 return rw.replace_with(op, &tosa::SliceOp { input1: x, start, size, output: r.output.clone(), ..Default::default() });
             }
             starts[axis] -= s[axis];
@@ -574,10 +598,10 @@ impl<'a> Rule<'a> for PadSliceOptimization {
         if !updated {
             return false;
         }
-        let padding = const_shape_value(rw, &new_pads, pad_op);
+        let padding = tosa_const_shape(rw, &new_pads, pad_op);
         let new_pad_ty = Type::tensor(&new_shape, in_ty.element_type().clone());
         let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: new_pad_ty, ..Default::default() }, pad_op);
-        let start = const_shape_value(rw, &new_starts, op);
+        let start = tosa_const_shape(rw, &new_starts, op);
         rw.replace_with(op, &tosa::SliceOp { input1: new_pad, start, size: r.size, output: r.output.clone(), ..Default::default() })
     }
 }
@@ -600,7 +624,7 @@ impl<'a> Rule<'a> for SliceDynamicSizeCanonicalization {
         if !changed {
             return false;
         }
-        let size = const_shape_value(rw, &sizes, op);
+        let size = tosa_const_shape(rw, &sizes, op);
         rw.replace_with(op, &tosa::SliceOp { size, ..r.clone() })
     }
 }
