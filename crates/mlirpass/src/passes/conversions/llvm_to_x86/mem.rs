@@ -14,7 +14,7 @@ use mlirformat::dialects::x86::{self, Addr, Disp, Size};
 
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, parse_int};
-use super::emit::{Class, Emit, VV, XV, at};
+use super::emit::{Class, Emit, VV, XV, at, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址, 位移）：基址是 `lea` 基址 + 常量时折进去
@@ -37,7 +37,7 @@ impl<'a> Rule<'a> for Load {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(&r.res) else { return false };
-        if !matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64) {
+        if !matches!(c, Class::X(1 | 8 | 16 | 32 | 64) | Class::F32 | Class::F64 | Class::V { .. }) || is_mask(&r.res) {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -51,6 +51,7 @@ impl<'a> Rule<'a> for Load {
             Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
             Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
             Class::F64 => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
+            Class::V { .. } => e.v(&x86::MovdquRm { base, index: None, addr, dst: VV, ..Default::default() }),
         };
         Cast::replace(e.rw, op, &[v]);
         true
@@ -65,13 +66,16 @@ impl<'a> Rule<'a> for Store {
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
+        if is_mask(rw.ssa().value(r.value).ty()) {
+            return false;
+        }
         let size = match c {
             Class::X(1 | 8) => Size::B,
             Class::X(16) => Size::W,
             Class::X(32) => Size::D,
             Class::X(64) => Size::Q,
             Class::X(_) => return false,
-            Class::F32 | Class::F64 => Size::Q,
+            Class::F32 | Class::F64 | Class::V { .. } => Size::Q,
         };
         let mut e = Emit::new(rw, op);
         let (Some(data), Some(p)) = (e.get(r.value), e.get(r.addr)) else { return false };
@@ -80,6 +84,7 @@ impl<'a> Rule<'a> for Store {
         match c {
             Class::F32 => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
             Class::F64 => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
+            Class::V { .. } => e.op(&x86::MovdquMr { src1: data, base, index: None, addr, ..Default::default() }),
             Class::X(_) => e.op(&x86::MovMr { base, addr, src: data, size, ..Default::default() }),
         };
         if r.ordering == Some(AtomicOrdering::SeqCst) {

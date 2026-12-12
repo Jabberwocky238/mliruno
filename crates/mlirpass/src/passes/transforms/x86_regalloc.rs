@@ -85,6 +85,7 @@ impl X86 {
         roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::Lea>();
         roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>();
         roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
+        roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
         roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>();
         add_two_address(&mut roles);
         Self { roles }
@@ -198,6 +199,30 @@ impl<'a> MachineOp<'a> for x86::MovssMr {
     }
 }
 
+impl<'a> MachineOp<'a> for x86::MovupsRm {
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        sp_disp(self.base, self.index, &self.addr, sp)
+    }
+}
+
+impl<'a> MachineOp<'a> for x86::MovupsMr {
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        sp_disp(self.base, self.index, &self.addr, sp)
+    }
+}
+
+impl<'a> MachineOp<'a> for x86::MovdquRm {
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        sp_disp(self.base, self.index, &self.addr, sp)
+    }
+}
+
+impl<'a> MachineOp<'a> for x86::MovdquMr {
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        sp_disp(self.base, self.index, &self.addr, sp)
+    }
+}
+
 impl<'a> MachineOp<'a> for x86::MovsxRm64 {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
@@ -245,6 +270,13 @@ two_address!(
     OrpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr, Cvtsi2sdRr, Cvtsi2ssRr,
     Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr, BsrRr, BsfRr, BswapR, XaddMr,
     XchgMr,
+    // 128 位向量（`llvm_to_x86/vec.rs`）
+    PaddbRr, PaddwRr, PadddRr, PaddqRr, PsubbRr, PsubwRr, PsubdRr, PsubqRr,
+    PandRr, PandnRr, PorRr, PxorRr, PmullwRr, PmuludqRr, PunpckldqRr, PunpcklqdqRr,
+    PunpcklbwRr, PsllwRi, PslldRi, PsllqRi, PsrlwRi, PsrldRi, PsrlqRi, PsrawRi,
+    PsradRi, PcmpeqbRr, PcmpeqwRr, PcmpeqdRr, PcmpgtbRr, PcmpgtwRr, PcmpgtdRr, CmppsRri,
+    CmppdRri, AddpsRr, AddpdRr, SubpsRr, SubpdRr, MulpsRr, MulpdRr, DivpsRr,
+    DivpdRr, PinsrwRgi,
 );
 
 impl Isa for X86 {
@@ -283,6 +315,11 @@ impl Isa for X86 {
         t.clone().into_static()
     }
 
+    /// xmm 里可能是 128 位向量：溢出槽 16 字节
+    fn slot_units(&self, class: RegClass) -> usize {
+        if class == RegClass::Float { 2 } else { 1 }
+    }
+
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
         match reg_of(cx.ssa.value(src).ty()) {
             Some((RegClass::Float, _)) => cx.val(c, &x86::MovapsRr { src1: src, dst: Vreg::new(VecWidth::X, dst), ..Default::default() }),
@@ -292,14 +329,14 @@ impl Isa for X86 {
 
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
         match reg_of(ty) {
-            Some((RegClass::Float, _)) => cx.val(c, &x86::MovsdRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &x86::MovupsRm { base: Some(base), index: None, addr: disp(off), dst: Vreg::new(VecWidth::X, rd), ..Default::default() }),
             _ => cx.val(c, &x86::MovRm { base: Some(base), addr: disp(off), rd: Gpr::q(rd), ..Default::default() }),
         }
     }
 
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
         match reg_of(cx.ssa.value(v).ty()) {
-            Some((RegClass::Float, _)) => cx.put(c, &x86::MovsdMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.put(c, &x86::MovupsMr { src1: v, base: Some(base), index: None, addr: disp(off), ..Default::default() }),
             _ => cx.put(c, &x86::MovMr { base: Some(base), addr: disp(off), src: v, size: Size::Q, ..Default::default() }),
         };
     }

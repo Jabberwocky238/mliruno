@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Op, OpId, Type, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
@@ -49,6 +49,8 @@ pub(super) enum Class {
     /// xmm：单精度 / 双精度
     F32,
     F64,
+    /// xmm 里的 128 位向量：每道 `lane` 位，`float` 为浮点道（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）
+    V { lane: u32, float: bool },
 }
 
 impl Class {
@@ -60,8 +62,30 @@ impl Class {
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => {
+                let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+                let n = u32::try_from(*n).ok()?;
+                let (bits, float) = match &*s.elem {
+                    Type::Integer { width: 1, .. } => (128 / n.max(1), false),
+                    Type::Integer { width, .. } => (*width, false),
+                    Type::Float(FloatKind::F32) => (32, true),
+                    Type::Float(FloatKind::F64) => (64, true),
+                    _ => return None,
+                };
+                (matches!(bits, 8 | 16 | 32 | 64) && bits * n == 128).then_some(Self::V { lane: bits, float })
+            }
             _ => None,
         }
+    }
+
+    /// 放在 xmm 里（标量浮点或向量）
+    pub(super) const fn xmm(self) -> bool {
+        !matches!(self, Self::X(_))
+    }
+
+    /// 128 位向量
+    pub(super) const fn is_vec(self) -> bool {
+        matches!(self, Self::V { .. })
     }
 
     /// llvm 类型占的各个寄存器：标量一个；`i128` 两个（低半、高半）
@@ -77,7 +101,7 @@ impl Class {
     pub(super) fn virt(self) -> Type<'static> {
         match self {
             Self::X(_) => XV.into(),
-            Self::F32 | Self::F64 => VV.to_type(),
+            Self::F32 | Self::F64 | Self::V { .. } => VV.to_type(),
         }
     }
 
@@ -93,6 +117,11 @@ impl Class {
     pub(super) const fn is_float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
+}
+
+/// `i1` 向量（寄存器里每道展开成全 0 / 全 1，内存里是按位压紧的，不能直接存取）
+pub(super) fn is_mask(t: &Type<'_>) -> bool {
+    matches!(t, Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(&*s.elem, Type::Integer { width: 1, .. }))
 }
 
 /// `i128`

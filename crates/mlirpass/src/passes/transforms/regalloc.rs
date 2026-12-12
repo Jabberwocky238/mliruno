@@ -298,12 +298,16 @@ pub(super) trait Isa {
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId;
     /// 从 `base + off` 读出类型为 `ty` 的值到寄存器 `rd`
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId;
-    /// 把 `v` 存到 `base + off`（8 字节的槽）
+    /// 把 `v` 存到 `base + off`（槽的大小见 [`Isa::slot_units`]）
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
     /// 通用寄存器 `rd = base + v`（`base` 是 sp 或帧指针等；`v` 可为负，可放不进立即数）
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
+    /// 这一类寄存器的溢出槽占几个 8 字节单元（x86 的 xmm 放 128 位向量，占 2 个）
+    fn slot_units(&self, _class: RegClass) -> usize {
+        1
+    }
     /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
     fn spill_class(&self) -> Option<RegClass> {
         None

@@ -68,9 +68,14 @@ pub(super) fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<ArgLoc>> {
                         xi += 1;
                         ArgLoc::X(ARG_X[xi - 1])
                     }
-                    Class::F32 | Class::F64 if fi < ARG_F => {
+                    Class::F32 | Class::F64 | Class::V { .. } if fi < ARG_F => {
                         fi += 1;
                         ArgLoc::F(fi - 1)
+                    }
+                    // 向量上栈：16 字节、按 16 字节对齐
+                    Class::V { .. } => {
+                        stack = (stack + 15) / 16 * 16 + 16;
+                        ArgLoc::Stack(stack - 16)
                     }
                     _ => {
                         stack += 8;
@@ -93,7 +98,7 @@ fn ret_regs(cs: &[Class]) -> Option<Vec<Type<'static>>> {
                 xi += 1;
                 Some(phys(RET_X[xi - 1]).into())
             }
-            Class::F32 | Class::F64 if fi < RET_F.len() => {
+            Class::F32 | Class::F64 | Class::V { .. } if fi < RET_F.len() => {
                 fi += 1;
                 Some(xmm(RET_F[fi - 1]).to_type())
             }
@@ -360,6 +365,7 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
                 match c {
                     Class::F32 => e.op(&x86::MovssMr { src1: x, base, index: None, addr: at(off), ..Default::default() }),
                     Class::F64 => e.op(&x86::MovsdMr { src1: x, base, index: None, addr: at(off), ..Default::default() }),
+                    Class::V { .. } => e.op(&x86::MovdquMr { src1: x, base, index: None, addr: at(off), ..Default::default() }),
                     Class::X(_) => e.op(&x86::MovMr { base, addr: at(off), src: x, size: Size::Q, ..Default::default() }),
                 };
             }
@@ -384,7 +390,7 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
             Class::X(1) => e.and_imm(phys, 1),
             Class::X(w) if w < 64 => e.sext(phys, w),
             Class::X(_) => e.mv_to(phys, XV),
-            Class::F32 | Class::F64 => e.fmv_to(phys, VV),
+            Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, VV),
         });
     }
     Some(vals)
@@ -541,7 +547,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     } else {
                         b.ssa.block_mut(entry).add_arg(phys_ty, None)
                     };
-                    let v = if c.is_float() {
+                    let v = if c.xmm() {
                         b.value(&x86::MovapsRr { src1: x, dst: VV, ..Default::default() }, pos())
                     } else {
                         b.value(&x86::MovRr { src: x, rd: XV, ..Default::default() }, pos())
@@ -571,6 +577,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                         Class::X(_) => b.value(&x86::MovRm { base, addr, rd: XV, ..Default::default() }, pos()),
                         Class::F32 => b.value(&x86::MovssRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
                         Class::F64 => b.value(&x86::MovsdRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
+                        Class::V { .. } => b.value(&x86::MovdquRm { base, index, addr, dst: VV, ..Default::default() }, pos()),
                     }
                 }
             };
