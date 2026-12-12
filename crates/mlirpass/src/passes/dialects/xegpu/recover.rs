@@ -11,8 +11,8 @@ use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{Def, SsaCfg};
 
-use super::super::common::fixed_dims;
-use super::super::layout::{Layout, TensorDesc};
+use super::common::fixed_dims;
+use super::layout::{Layout, TensorDesc};
 
 fn of(a: Option<&mlircontext::Attribute<'_>>) -> Option<Layout> {
     a.and_then(Layout::of_attr)
@@ -160,8 +160,9 @@ impl Layouts {
                 self.from_uses(ssa, v).or_else(|| tdesc_layout(&ty))
             }
             Def::Arg(b, i) => {
-                let looped = ssa.block(b).parent_op().is_some_and(|p| ssa.op(p).is::<scf::For>());
-                if looped && i > 0 {
+                let parent = ssa.block(b).parent_op();
+                let looped = parent.is_some_and(|p| ssa.op(p).is::<scf::For>());
+                if (looped && i > 0) || parent.is_some_and(|p| ssa.op(p).is::<scf::While>()) {
                     return self.from_uses(ssa, v).or_else(|| tdesc_layout(&ty));
                 }
                 tdesc_layout(&ty)
@@ -187,6 +188,24 @@ impl Layouts {
         if !is_vector(&ty) && TensorDesc::parse(&ty).is_none() {
             return None;
         }
+        // `scf.while` 的初值：取前块对应参数的布局
+        if let Some(w) = r.get::<scf::While>() {
+            let before = ssa.region(w.before).blocks().first().copied()?;
+            let arg = *ssa.block(before).args().get(idx)?;
+            return self.value(ssa, arg);
+        }
+        // `scf.condition` 的参数：取 `scf.while` 结果，再看后块参数
+        if r.is::<scf::ConditionOp>() {
+            let k = idx.checked_sub(1)?;
+            let w = r.parent_op()?;
+            let res = *ssa.op(w).results().get(k)?;
+            if let Some(l) = self.value(ssa, res) {
+                return Some(l);
+            }
+            let after = ssa.op(w).get::<scf::While>().and_then(|x| ssa.region(x.after).blocks().first().copied())?;
+            let arg = *ssa.block(after).args().get(k)?;
+            return self.value(ssa, arg);
+        }
         // 循环的迭代初值：取对应块参数的布局
         if r.is::<scf::For>() {
             let body = ssa.region(r.region(0)).blocks().first().copied()?;
@@ -201,6 +220,12 @@ impl Layouts {
                 let res = *ssa.op(parent).results().get(idx)?;
                 return self.value(ssa, res);
             }
+            // `scf.while` 后块的 `scf.yield`：流回前块参数
+            if let Some(w) = ssa.op(parent).get::<scf::While>() {
+                let before = ssa.region(w.before).blocks().first().copied()?;
+                let arg = *ssa.block(before).args().get(idx)?;
+                return self.value(ssa, arg);
+            }
             if !ssa.op(parent).is::<scf::For>() {
                 return None;
             }
@@ -213,7 +238,8 @@ impl Layouts {
             return self.value(ssa, arg);
         }
         // 普通 op：只推向量操作数，从唯一结果的布局推回来（MLIR `inferSourceLayoutFromResultForNonAnchorOp`）
-        if !is_vector(&ty) || r.results().len() != 1 || !r.regions().is_empty() {
+        let single = r.results().len() == 1 || r.is::<vector::DeinterleaveOp>();
+        if !is_vector(&ty) || !single || !r.regions().is_empty() {
             return None;
         }
         let res = r.result(0);
@@ -261,6 +287,35 @@ fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Ty
     }
     if r.is::<vector::ExtractStridedSliceOp>() {
         return Some(res);
+    }
+    if r.is::<vector::ShapeCastOp>() {
+        // 只是添了大小 1 的维：切掉这些维（MLIR `inferShapeCastSourceLayout` 用例 1）
+        let (rs, ss) = (fixed_dims(res_ty)?, fixed_dims(src_ty)?);
+        if rs == ss {
+            return Some(res);
+        }
+        let mut expanded = Vec::new();
+        let mut k = 0;
+        for (i, &d) in rs.iter().enumerate() {
+            if k < ss.len() && ss[k] == d {
+                k += 1;
+            } else if d == 1 {
+                expanded.push(i as i64);
+            } else {
+                return None;
+            }
+        }
+        return (k == ss.len()).then(|| res.slice(&expanded));
+    }
+    if r.is::<vector::BitCastOp>() {
+        let (rb, sb) = (res_ty.element_type().bit_width()? as i64, src_ty.element_type().bit_width()? as i64);
+        return if sb <= rb { res.map_last_data(|x| x * (rb / sb)) } else { res.map_last_data(|x| x / (sb / rb)) };
+    }
+    if r.is::<vector::InterleaveOp>() {
+        return res.map_last_data(|x| x / 2);
+    }
+    if r.is::<vector::DeinterleaveOp>() {
+        return res.map_last_data(|x| x * 2);
     }
     // 逐元素 op 等：形状相同即同一布局
     (fixed_dims(res_ty) == fixed_dims(src_ty)).then_some(res)

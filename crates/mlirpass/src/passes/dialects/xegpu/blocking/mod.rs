@@ -1,12 +1,11 @@
 //! `xegpu-blocking`（MLIR `XeGPUBlocking.cpp`）：按布局的 `inst_data` 把子组级的 xegpu / vector op 拆成指令大小的块。
 //!
-//! 1. 布局反推（[`recover`]）：锚点 op 自带布局，其余值从使用点推；
+//! 1. 布局反推（[`super::recover`]）：锚点 op 自带布局，其余值从使用点推；
 //! 2. 每个 op 的块形状与要不要展开（[`tile`]）；
 //! 3. 按程序顺序展开（[`unroll`]）：`create_nd_tdesc`、`load_nd`、`store_nd`、`prefetch_nd`、`dpas`、逐元素 op；
 //!    `scf.for` 的迭代参数（向量按块、描述符换成块形状）一拆多（MLIR `populateSCFStructuralTypeConversions`）；
 //! 4. 没展开的使用者要整个值时拼回去，删掉原 op；剩下 op 的布局属性去掉 `inst_data`，最后折叠一遍。
 
-mod recover;
 mod tile;
 mod unroll;
 
@@ -20,7 +19,7 @@ use super::common::fixed_dims;
 use super::layout::{Layout, TensorDesc};
 use crate::passes::Canonicalize;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
-use recover::Layouts;
+use super::recover::{self, Layouts};
 use unroll::State;
 
 /// xegpu 按指令块展开

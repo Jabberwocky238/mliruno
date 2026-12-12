@@ -8,7 +8,7 @@ use mlirformat::dialects::{vector, xegpu};
 
 use super::super::common::fixed_dims;
 use super::super::layout::{Layout, TensorDesc};
-use super::recover::Layouts;
+use super::super::recover::Layouts;
 use crate::PassCx;
 
 /// 值（向量或描述符）的形状

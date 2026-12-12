@@ -6,6 +6,8 @@ mod common;
 mod layout;
 mod linearize;
 mod peephole;
+mod recover;
+mod wg_to_sg;
 
 use alloc::string::String;
 
@@ -16,6 +18,7 @@ use mlirformat::dialects::gpu;
 pub use blocking::XeGPUBlocking;
 pub use linearize::XeGPUVectorLinearize;
 pub use peephole::XeGPUPeepholeOptimizer;
+pub use wg_to_sg::XeGPUWgToSgDistribute;
 
 /// 外层 `gpu.module` 的 `#xevm.target` 的芯片名（MLIR `xegpu::getChipStr`；没写 `chip` 时为默认 `bmg`）
 pub(crate) fn chip(ssa: &SsaCfg<'_>, op: OpId) -> Option<String> {
