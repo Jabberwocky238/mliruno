@@ -269,6 +269,13 @@ impl FoldTable {
         t.add::<dialects::llvm::BitcastOp>();
         t.add::<dialects::llvm::PoisonOp>();
         t.add::<dialects::llvm::UndefOp>();
+        t.add::<dialects::llvm::AddrSpaceCastOp>().add::<dialects::llvm::ICmpOp>().add::<dialects::llvm::GEPOp>().add::<dialects::llvm::ShuffleVectorOp>();
+        t.add::<dialects::llvm::ZExtOp>().add::<dialects::llvm::ShlOp>().add::<dialects::llvm::OrOp>();
+        t.add::<dialects::llvm::AddressOfOp>().add::<dialects::llvm::DSOLocalEquivalentOp>().add::<dialects::llvm::MetadataAsValueOp>().add::<dialects::llvm::ZeroOp>();
+        t.materialize_with::<dialects::llvm::AddressOfOp>("llvm");
+        t.materialize_with::<dialects::llvm::DSOLocalEquivalentOp>("llvm");
+        t.materialize_with::<dialects::llvm::MetadataAsValueOp>("llvm");
+        t.materialize_with::<dialects::llvm::ZeroOp>("llvm");
         t.materialize_with::<dialects::llvm::PoisonOp>("llvm");
         t.materialize_with::<dialects::llvm::UndefOp>("llvm");
         t.materialize_with::<dialects::llvm::ConstantOp>("llvm");

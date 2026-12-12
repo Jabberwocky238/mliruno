@@ -83,11 +83,6 @@ impl Class {
         !matches!(self, Self::X(_))
     }
 
-    /// 128 位向量
-    pub(super) const fn is_vec(self) -> bool {
-        matches!(self, Self::V { .. })
-    }
-
     /// llvm 类型占的各个寄存器：标量一个；`i128` 两个（低半、高半）
     pub(super) fn parts(t: &Type<'_>) -> Option<Vec<Self>> {
         match Self::of(t) {
