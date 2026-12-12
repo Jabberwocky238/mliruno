@@ -1100,7 +1100,18 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   - 动态指令数（qemu `-singlestep -d exec,nochain` 数日志，(调 11 次 − 调 1 次)/10；m/bench.sh `DYN=1`）比墙钟稳定，之后以它为准：
     loops 11698（LLVM 11926）、iters 9140（1300）、slices 5959（1467）、strs 5380（1834）、fmt 2965（1769）、intops 21758（8962）、
     floats 2445（3678）。rotate + licm 与只 licm 差别 ±1%，rotate 仍不进流水线。
-  - 下一步：indvars（强度削减、出口值替换）→ 向量化；大差距：iters / slices / strs（迭代器闭包没内联、边界检查没消掉）、intops。
+  - **归纳变量范围折比较**（`llvm-indvars`，`IndVarSimplify`，随 207e08cc1 / 7b7c129c8 提交；mliruno 专有）：无符号区间分析——
+    常量、`zext` / `add` / `sub` / `and` / `urem` / `udiv` / `lshr` / `select`，循环头归纳变量（进入值 + 回边上 `iv ± C`，算加法处
+    的支配条件证明不回绕），支配链上 `cond_br (icmp)` 进来的边收窄；两边范围能定出结果的 `icmp` 换成常量（数组边界检查、溢出检查），
+    instcombine 再删分支。范围查询按 (值, 块, 深度) 记忆化（不记时条件链上指数级，曾卡死 riscvc 的 ctzsi2_test）。
+    接在 tailcallelim → instcombine 之后、unroll 之前。动态指令数：iters 9140 → 8446、slices 5959 → 5850、loops 11698 → 11678；
+    回归全过（探测程序 34/34 ×2、run 10/10 ×2、parity 175/175/174/175、riscv32 三种 ABI、unotest test/pass 179/547）。
+  - **上游 `sroa`**（`Sroa`，passes/transforms/sroa.rs）：照 `Transforms/SROA.cpp` 与 `LLVMMemorySlot.cpp` / `MemRefMemorySlot.cpp`
+    的 memory-slot 接口逐条移植（llvm.alloca / memref.alloca 按类型字段拆；gep / load / store / memset / memcpy / memmove、
+    memref.load / store 改接子槽；bitcast / lifetime / invariant / 调试信息等挡路的使用去掉；MLIR 缺省数据布局）。
+    unotest mlir23 的 LLVMIR/sroa 31/31、sroa-intrinsics 29/29、MemRef/sroa 8/8；mlir22 剩下的 6 例是旧版的子槽顺序和 test 方言 op。
+    与 `llvm-sroa`（按字节切片，rustc 后端流水线用）并存：语义不同，不是新旧两套。
+  - 下一步：向量化（循环 / SLP）→ 12.10 指令调度；大差距：iters / slices / strs（迭代器闭包没内联）、intops。
 
 ### 12.4 目标文件与链接
 
@@ -1181,7 +1192,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | **完成**（0bbb274fb，x86 探测 34/34） |
-| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；LICM 6e1b72c12；下一步 indvars → 向量化 |
+| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；LICM 6e1b72c12；indvars；上游 sroa；下一步向量化 |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
