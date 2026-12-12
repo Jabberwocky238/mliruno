@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -104,7 +104,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 129] = [
+const PASSES: [(&str, &str); 132] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -209,6 +209,9 @@ const PASSES: [(&str, &str); 129] = [
     ("promote-buffers-to-stack", "小的 memref.alloc 改成 memref.alloca（选项 max-alloc-size-in-bytes、max-rank-of-allocated-memref）"),
     ("arith-expand", "arith 展开成更基本的 op：ceil/floor 除法、max/min、scaling_extf/truncf（选项 include-bf16、include-f8e8m0、include-f4e2m1、include-flush-denormals）"),
     ("linalg-block-pack-matmul", "矩阵乘分块打包成高维 linalg.generic（选项 block-factors、allow-padding、mnk-padded-multiples、mnk-order、lhs/rhs-transpose-outer/inner-blocks）"),
+    ("scalarize-single-element-tensor-return", "私有函数返回单元素静态张量时改成返回标量，调用处按需包回张量"),
+    ("memref-expand", "memref.reshape（静态长度的形状）展开成逐维 load 与 memref.reinterpret_cast"),
+    ("optimize-allocation-liveness", "释放挪到缓冲区（含别名）最后一次使用之后"),
     ("convert-arith-to-emitc", "arith → emitc（index → !emitc.size_t；整数按 C 语义调整有无符号）"),
     ("convert-func-to-emitc", "func.func / call / return → emitc（选项 lower-to-cpp，缺省真：多结果的不转；假时打包成结构体）"),
     ("convert-memref-to-emitc", "静态形状的 memref → emitc 数组 / 指针，alloc / copy 调 C 库函数（选项 lower-to-cpp：补 C++ 头文件）"),
@@ -857,6 +860,9 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(LinalgBlockPackMatmul::new(o)))
         }
+        "scalarize-single-element-tensor-return" => no_opts(&kv).map(|()| Box::new(ScalarizeSingleElementTensorReturn::default()) as Box<dyn Pass>),
+        "memref-expand" => no_opts(&kv).map(|()| Box::new(MemRefExpand) as Box<dyn Pass>),
+        "optimize-allocation-liveness" => no_opts(&kv).map(|()| Box::new(OptimizeAllocationLiveness::default()) as Box<dyn Pass>),
         "convert-arith-to-emitc" => no_opts(&kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>),
         "convert-func-to-emitc" => {
             let mut p = FuncToEmitC::new();

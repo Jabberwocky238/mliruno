@@ -25,16 +25,23 @@ use mlirformat::{At, Exec, SsaCfg};
 use super::{Build, Split};
 use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
 use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
-use crate::{Behaviors, Pass, PassCx, PassError};
+use crate::behaviors::ExtractStridedMetadataConstants;
+use crate::{Behaviors, Canonicalize, Pass, PassCx, PassError, RuleTable};
 
 /// 展开 memref 的跨步元数据
 pub struct ExpandStridedMetadata {
     behaviors: Behaviors,
+    /// 收尾：同上游贪心驱动，折叠全部 op（`extract_strided_metadata` 的静态结果换成常量），常量去重并提到块首
+    tidy: Canonicalize,
 }
 
 impl Default for ExpandStridedMetadata {
     fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        let mut tidy = Canonicalize::new();
+        let mut t = RuleTable::new();
+        t.add(ExtractStridedMetadataConstants);
+        *tidy.rules_mut() = t;
+        Self { behaviors: Behaviors::upstream(), tidy }
     }
 }
 
@@ -59,7 +66,8 @@ impl Pass for ExpandStridedMetadata {
         Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
             self.work(cx, ssa, root, skip);
             Ok(())
-        })
+        })?;
+        self.tidy.run(cx, ssa, op, exec)
     }
 }
 
