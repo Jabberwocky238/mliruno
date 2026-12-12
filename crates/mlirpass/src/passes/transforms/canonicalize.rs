@@ -36,6 +36,8 @@ pub struct Canonicalize {
     top_down: bool,
     max_iterations: usize,
     cse_between_iterations: bool,
+    /// 折叠（同 `GreedyRewriteConfig::enableFolding`）
+    fold: bool,
 }
 
 impl Default for Canonicalize {
@@ -47,6 +49,7 @@ impl Default for Canonicalize {
             top_down: true,
             max_iterations: MAX_ITERATIONS,
             cse_between_iterations: false,
+            fold: true,
         }
     }
 }
@@ -65,6 +68,12 @@ impl Canonicalize {
     /// 改写规则表：外部扩展在这里登记自己的规则
     pub fn rules_mut(&mut self) -> &mut RuleTable {
         &mut self.rules
+    }
+
+    /// 折不折叠（缺省折叠；同 `GreedyRewriteConfig::enableFolding`）：关掉时只跑规则、删死 op、合并常量
+    pub fn fold(mut self, on: bool) -> Self {
+        self.fold = on;
+        self
     }
 
     /// 区域化简做到哪一步
@@ -271,7 +280,7 @@ impl<'a> Driver<'_, 'a> {
                 continue;
             }
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
-            if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
+            if self.pass.fold && !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
                 match self.pass.behaviors.fold().fold(self.ctx, ssa, o) {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {

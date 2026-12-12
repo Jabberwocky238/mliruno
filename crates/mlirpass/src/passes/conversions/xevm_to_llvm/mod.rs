@@ -5,8 +5,14 @@
 //!
 //! - `launch`：local_id / local_size / group_id / group_count（`get_local_id(j)` 等）与 lane_id、subgroup_id、
 //!   subgroup_size（`get_sub_group_*()`）
+//! - `misc`：mma（`intel_sub_group_*_matrix_mad_k*`）、prefetch、memfence（`atomic_work_item_fence`）
+//! - `block1d`：blockload / blockstore → `intel_sub_group_block_{read,write}_u*`
+//! - `block2d`：blockload2d / blockstore2d / blockprefetch2d → `intel_sub_group_2d_block_*`
 
+mod block1d;
+mod block2d;
 mod launch;
+mod misc;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -18,7 +24,7 @@ use mlirformat::dialects::{builtin, gpu, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::{Build, LlvmTypes};
-use crate::{Pass, PassCx, PassError};
+use crate::{Canonicalize, Pass, PassCx, PassError, RuleTable};
 
 /// convert-xevm-to-llvm
 #[derive(Default)]
@@ -35,14 +41,17 @@ impl Pass for XevmToLlvm {
         "convert-xevm-to-llvm"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let types = LlvmTypes::new(0).data_layout(ssa, root);
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
-            launch::lower(&mut b, o, &types);
+            let _ = launch::lower(&mut b, o, &types) || block2d::lower(&mut b, o) || block1d::lower(&mut b, o) || misc::lower(&mut b, o);
         }
-        Ok(())
+        // 之后不折叠的贪心改写（上游为 `HandleVectorExtractPattern`）：顺带合并常量、提到入口
+        let mut post = Canonicalize::new().top_down(false).fold(false);
+        *post.rules_mut() = RuleTable::new();
+        post.run(cx, ssa, root, exec)
     }
 }
 
@@ -92,13 +101,15 @@ fn mangle(base: &str, types: &[Type<'_>], unsigned: &[bool]) -> String {
 }
 
 /// 设备函数声明的属性（同上游 `LLVMFuncAttributeOptions`）
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct FuncAttrs {
     convergent: bool,
     no_unwind: bool,
     will_return: bool,
     /// 不读写任何内存（`memory_effects` 全为 none）
     no_mem: bool,
+    /// 其他 `memory_effects`
+    mem: Option<Attribute<'static>>,
 }
 
 fn ext(name: &str, body: &str) -> Attribute<'static> {
@@ -121,16 +132,18 @@ fn table_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<mlircontext::BlockId> {
 #[allow(clippy::too_many_arguments)]
 fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'static>>, arg_tys: &[Type<'static>], args: Vec<ValueId>, param_attrs: &[(usize, &str)], fa: FuncAttrs, call_mem: bool) -> Option<OpId> {
     let top = table_block(b.ssa, op)?;
-    let ret_s = ret.as_ref().map_or(String::from("void"), |t| t.to_string());
-    let fty = mlirformat::Cursor::fixed_type(&format!("!llvm.func<{ret_s} ({})>", arg_tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));
+    // llvm 方言类型里嵌套的 llvm 类型不带 `!llvm.` 前缀
+    let inner = |t: &Type<'_>| {
+        let s = t.to_string();
+        s.strip_prefix("!llvm.").map_or(s.clone(), String::from)
+    };
+    let ret_s = ret.as_ref().map_or(String::from("void"), inner);
+    let fty = mlirformat::Cursor::fixed_type(&format!("!llvm.func<{ret_s} ({})>", arg_tys.iter().map(inner).collect::<Vec<_>>().join(", ")));
     let arg_attrs = (!param_attrs.is_empty()).then(|| {
-        let dicts: Vec<String> = (0..arg_tys.len())
-            .map(|i| {
-                let names: Vec<&str> = param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| *n).collect();
-                format!("{{{}}}", names.join(", "))
-            })
+        let dicts: Vec<Attribute<'static>> = (0..arg_tys.len())
+            .map(|i| Attribute::Dict(param_attrs.iter().filter(|(k, _)| *k == i).map(|(_, n)| NamedAttr { name: Str::from(String::from(*n)), value: None }).collect()))
             .collect();
-        Attribute::Builtin { name: Str::from(""), body: Str::from(format!("[{}]", dicts.join(", "))), ty: None }
+        Attribute::Array(dicts)
     });
     let exists = b.ssa.block(top).ops().filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>()).any(|f| matches!(&f.sym_name, Attribute::Str { lit, .. } if **lit == *name));
     if !exists {
@@ -141,7 +154,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'st
             convergent: fa.convergent,
             no_unwind: fa.no_unwind,
             will_return: fa.will_return,
-            memory_effects: fa.no_mem.then(no_mem_effects),
+            memory_effects: fa.mem.clone().or_else(|| fa.no_mem.then(no_mem_effects)),
             arg_attrs: arg_attrs.clone(),
             ..Default::default()
         };
@@ -154,7 +167,7 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'st
         convergent: fa.convergent,
         no_unwind: fa.no_unwind,
         will_return: fa.will_return,
-        memory_effects: (fa.no_mem || call_mem).then(no_mem_effects),
+        memory_effects: fa.mem.clone().or_else(|| (fa.no_mem || call_mem).then(no_mem_effects)),
         arg_attrs,
         result: ret.into_iter().collect(),
         ..Default::default()

@@ -32,9 +32,10 @@ fn config(name: &str) -> Option<(&'static str, Option<i64>)> {
     })
 }
 
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) {
-    let Some((base, dim)) = config(b.ssa.op(o).name()) else { return };
-    let [res] = b.ssa.op(o).results() else { return };
+/// 换掉了就返回 `true`
+pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) -> bool {
+    let Some((base, dim)) = config(b.ssa.op(o).name()) else { return false };
+    let [res] = b.ssa.op(o).results() else { return false };
     let ret = b.ty(*res);
     let fa = FuncAttrs { no_unwind: true, will_return: true, ..Default::default() };
     let call = match dim {
@@ -45,8 +46,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, _t: &LlvmTypes) {
         }
         None => device_call(b, o, &mangle(base, &[], &[]), Some(ret), &[], vec![], &[], fa, true),
     };
-    if let Some(c) = call {
-        let r = b.ssa.op(c).result(0);
-        b.ssa.op_mut(o).replace(&[r]);
-    }
+    let Some(c) = call else { return false };
+    let r = b.ssa.op(c).result(0);
+    b.ssa.op_mut(o).replace(&[r]);
+    true
 }

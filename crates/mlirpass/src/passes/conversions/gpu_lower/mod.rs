@@ -95,7 +95,9 @@ impl Lower {
         let types = self.types(v);
         // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
         let mut pre = Canonicalize::new().top_down(false);
-        index::register_common(pre.rules_mut());
+        let mut pre_rules = RuleTable::new();
+        index::register_common(&mut pre_rules);
+        *pre.rules_mut() = pre_rules;
         for m in modules {
             Self::prepare(ssa, m, v);
             pre.run(cx, ssa, m, exec)?;
