@@ -5,11 +5,16 @@
 //! - 从没写过的 `llvm.alloca` 复制出去的 `memcpy` / `memmove`：源对象的各个用处只有被复制（`memcpy` / `memmove` 的源、
 //!   `lifetime`），复制的是未定义的字节，删掉这次复制（目的保留原内容，是对未定义值的细化）。
 //!
+//! - 常量长度 1 / 2 / 4 / 8 字节的 `memcpy` / `memmove`（内建，或调用同名的库函数）：换成一次同宽整数的
+//!   `load` + `store`（对齐按 1；同 LLVM InstCombine 的 `SimplifyAnyMemTransfer` 与 LibCallSimplifier；按名字认库函数，
+//!   pass 按函数并行跑看不到模块层的声明）；
+//!   调用的结果（返回目的指针）换成目的指针。
+//!
 //! 都不碰 volatile 的访问。
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
@@ -155,9 +160,78 @@ impl<'a> Rule<'a> for MoveFromUninit {
     }
 }
 
+/// 能换成一次整数访问的长度
+fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
+    super::instcombine::cint(ssa, len).filter(|n| matches!(n, 1 | 2 | 4 | 8))
+}
+
+/// 在 `op` 前建 `load iN src` + `store .., dst`
+fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
+    let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+    let ty = Type::int(8 * n as u32);
+    let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: ty, ..Default::default() }, op);
+    rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
+}
+
+/// 小的 `memcpy`
+struct SmallMemcpy;
+
+impl<'a> Rule<'a> for SmallMemcpy {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| not_volatile(&r.is_volatile)) else { return false };
+        copy_once(rw, op, r.dst, r.src, n);
+        rw.erase(op);
+        true
+    }
+}
+
+/// 小的 `memmove`（先读后写，重叠也对）
+struct SmallMemmove;
+
+impl<'a> Rule<'a> for SmallMemmove {
+    type Root = llvm::MemmoveOp;
+
+    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| not_volatile(&r.is_volatile)) else { return false };
+        copy_once(rw, op, r.dst, r.src, n);
+        rw.erase(op);
+        true
+    }
+}
+
+/// `llvm.call @memcpy / @memmove(dst, src, n)`：按名字当库函数（同 LLVM 的 TargetLibraryInfo；调用带 `nobuiltins` 时不动）
+struct SmallCopyCall;
+
+impl<'a> Rule<'a> for SmallCopyCall {
+    type Root = llvm::CallOp;
+
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(Attribute::SymbolRef(path)) = &r.callee else { return false };
+        let [name] = &path[..] else { return false };
+        if !matches!(&**name, "memcpy" | "memmove") || r.nobuiltins.is_some() || r.var_callee_type.is_some() || !r.op_bundle_operands.is_empty() {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let [dst, src, len] = r.callee_operands[..] else { return false };
+        let Some(n) = small_len(ssa, len) else { return false };
+        copy_once(rw, op, dst, src, n);
+        let results = rw.ssa().op(op).results().to_vec();
+        if results.len() == 1 && *rw.ssa().value(results[0]).ty() == *rw.ssa().value(dst).ty() {
+            rw.replace(op, &[dst]);
+        } else if results.is_empty() {
+            rw.erase(op);
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
 /// 登记到 instcombine
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit);
+    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall);
 }
 
 #[cfg(test)]
@@ -207,5 +281,31 @@ mod tests {
 "#;
         let got = run(src);
         assert_eq!(got, want, "{got}");
+    }
+
+    /// 4 字节的 memmove 调用、8 字节内建 memcpy 换成 load + store；3 字节的不动
+    #[test]
+    fn small_copies() {
+        let src = r#"module {
+  llvm.func @memmove(!llvm.ptr, !llvm.ptr, i64) -> !llvm.ptr
+  llvm.func @memcpy(!llvm.ptr, !llvm.ptr, i64) -> !llvm.ptr
+  llvm.func @f(%a: !llvm.ptr, %b: !llvm.ptr) -> !llvm.ptr {
+    %c4 = llvm.mlir.constant(4 : i64) : i64
+    %c8 = llvm.mlir.constant(8 : i64) : i64
+    %c3 = llvm.mlir.constant(3 : i64) : i64
+    %r = llvm.call @memmove(%a, %b, %c4) : (!llvm.ptr, !llvm.ptr, i64) -> !llvm.ptr
+    "llvm.intr.memcpy"(%a, %b, %c8) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+    "llvm.intr.memcpy"(%a, %b, %c3) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+    %u = llvm.call @memcpy(%a, %b, %c3) : (!llvm.ptr, !llvm.ptr, i64) -> !llvm.ptr
+    llvm.return %r : !llvm.ptr
+  }
+}
+"#;
+        let got = run(src);
+        let f = &got[got.find("@f(").unwrap()..];
+        assert!(f.contains("-> i32") && f.contains("-> i64"), "{got}");
+        assert_eq!(f.matches("llvm.store").count(), 2, "{got}");
+        assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && f.contains("llvm.intr.memcpy"), "{got}");
+        assert!(f.contains("llvm.return %arg0"), "{got}");
     }
 }

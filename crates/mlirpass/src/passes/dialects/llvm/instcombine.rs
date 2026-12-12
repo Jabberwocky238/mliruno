@@ -10,7 +10,7 @@
 //!   `xor (icmp p a b), true`（`icmp` 只有这一个使用）→ 取反谓词。
 //! - `select`：条件为常量、两边相同、`select c, true, false` → `c`、`select c, false, true` → `!c`。
 //! - 扩展与截断：`zext (zext x)`、`sext (sext x)` 合成一次；`trunc (zext/sext x)` 按宽度变成 `x` / 扩展 / 截断；`trunc (trunc x)`。
-//! - 指针：`gep p[0]` → `p`；`gep (gep p[C1] : i8)[C2] : i8` → `gep p[C1+C2] : i8`；`bitcast` 到同类型、`bitcast (bitcast x)` 回到原类型。
+//! - 指针：`ptrtoint (llvm.mlir.zero)` → 0；`gep p[0]` → `p`；`gep (gep p[C1] : i8)[C2] : i8` → `gep p[C1+C2] : i8`；`bitcast` 到同类型、`bitcast (bitcast x)` 回到原类型。
 //!
 //! - 分支：见 `simplify_cfg`（常量条件、空转块、并入单前驱、统一的块参数等）。
 //!
@@ -767,10 +767,25 @@ impl<'a> Rule<'a> for Bitcast {
     }
 }
 
+/// llvm.ptrtoint：空指针是 0
+struct PtrToInt;
+
+impl<'a> Rule<'a> for PtrToInt {
+    type Root = llvm::PtrToIntOp;
+
+    fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(w) = width(&r.res) else { return false };
+        if rw.ssa().value(r.arg).defining::<llvm::ZeroOp>().is_none() {
+            return false;
+        }
+        to_const(rw, op, w, 0)
+    }
+}
+
 /// 登记全部规则
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast);
+    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
