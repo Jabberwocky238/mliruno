@@ -49,7 +49,7 @@ impl Pass for Aarch64RegAlloc {
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
-fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+pub(super) fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
     if let Ok(g) = Gpr::try_from(t) {
         return Some((RegClass::Int, g.num));
     }

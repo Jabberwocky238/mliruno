@@ -1,0 +1,150 @@
+//! `Aarch64Sched`（`aarch64-sched`）：aarch64 方言的指令调度，跑在选指令之后、寄存器分配之前（算法见 `sched.rs`）。
+//!
+//! 调度表照 LLVM 里 rustc 缺省 CPU `generic` 的调度模型：Cortex-A510（`AArch64SchedA510.td`）加 `FeatureFixedLoadLatency4`
+//! （读内存一律 4 拍）。顺序执行、每拍至多 3 条；整数运算 1 拍，带移位的寄存器形式（移位量非 0）、扩展寄存器形式、
+//! 变量移位与位域提取 2 拍；32 位乘 3、64 位乘与 `umulh` 5；32 位除 8、64 位 16；浮点运算与转换 4、比较 / 条件选择 /
+//! 搬运 3、除法 22。跳转、调用、返回、`dmb`、`brk` 是屏障。
+
+use mlirformat::dialects::aarch64;
+use mlirformat::{Exec, SsaCfg};
+use mlircontext::{OpId, Type};
+use regalloc2::RegClass;
+
+use super::sched::{self, Kind, Model, Sched, SchedOp, Target};
+use crate::{Pass, PassCx, PassError};
+
+/// aarch64 的指令调度
+pub struct Aarch64Sched {
+    model: Model,
+}
+
+impl Default for Aarch64Sched {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Aarch64Sched {
+    pub fn new() -> Self {
+        Self { model: model() }
+    }
+}
+
+impl Pass for Aarch64Sched {
+    fn name(&self) -> &str {
+        "aarch64-sched"
+    }
+
+    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        sched::run(ssa, op, self).map_err(|e| PassError::new(self.name(), e))
+    }
+}
+
+impl Target for Aarch64Sched {
+    fn model(&self) -> &Model {
+        &self.model
+    }
+
+    fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+        super::aarch64_regalloc::reg_of(t)
+    }
+}
+
+const fn pure(latency: u32) -> Sched {
+    Sched { kind: Kind::Pure, latency }
+}
+
+/// 移位寄存器形式：移位量为 0 即普通寄存器形式（`WriteI`），否则 `WriteISReg`
+const fn shifted(amount: u8) -> Sched {
+    pure(if amount == 0 { 1 } else { 2 })
+}
+
+impl SchedOp<'_> for aarch64::AddShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::SubShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::SubsShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::AndShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::OrrShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::EorShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+/// 乘加：32 位 3 拍（`WriteIM32`），64 位 5 拍（`WriteIM64`）
+impl SchedOp<'_> for aarch64::Madd {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.wide { 5 } else { 3 })
+    }
+}
+
+impl SchedOp<'_> for aarch64::Msub {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.wide { 5 } else { 3 })
+    }
+}
+
+/// 除法：32 位 8 拍（`WriteID32`），64 位 16 拍（`WriteID64`）
+impl SchedOp<'_> for aarch64::Sdiv {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.wide { 16 } else { 8 })
+    }
+}
+
+impl SchedOp<'_> for aarch64::Udiv {
+    fn sched(&self) -> Sched {
+        pure(if self.rd.wide { 16 } else { 8 })
+    }
+}
+
+/// Cortex-A510 + 读内存 4 拍的调度表；可分配的整数寄存器约 28 个、浮点 32 个
+fn model() -> Model {
+    let mut m = Model::new(3, [22, 26]);
+    // 整数
+    m.pure::<aarch64::AddImm>(1).pure::<aarch64::SubImm>(1).pure::<aarch64::AddsImm>(1).pure::<aarch64::SubsImm>(1);
+    m.pure::<aarch64::AndImm>(1).pure::<aarch64::OrrImm>(1).pure::<aarch64::EorImm>(1);
+    m.pure::<aarch64::Movz>(1).pure::<aarch64::Movn>(1).pure::<aarch64::Movk>(1).pure::<aarch64::Adrp>(1);
+    m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1);
+    m.pure::<aarch64::AddExt>(2).pure::<aarch64::Lslv>(2).pure::<aarch64::Lsrv>(2).pure::<aarch64::Asrv>(2);
+    m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
+    m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>();
+    m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
+    m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
+    m.pure::<aarch64::Umulh>(5);
+    // 访存
+    m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
+    m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
+    // 浮点
+    m.pure::<aarch64::Fadd>(4).pure::<aarch64::Fsub>(4).pure::<aarch64::Fmul>(4).pure::<aarch64::Fabs>(4).pure::<aarch64::Fneg>(4);
+    m.pure::<aarch64::Fmaxnm>(4).pure::<aarch64::Fminnm>(4).pure::<aarch64::Fdiv>(22);
+    m.pure::<aarch64::Fcvt>(4).pure::<aarch64::Cvtf>(4).pure::<aarch64::FcvtInt>(4);
+    m.pure::<aarch64::Fcmp>(3).pure::<aarch64::Fcsel>(3).pure::<aarch64::Fmov>(3).pure::<aarch64::FmovToFp>(3).pure::<aarch64::FmovToGp>(3);
+    // 屏障
+    m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1);
+    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1);
+    m
+}

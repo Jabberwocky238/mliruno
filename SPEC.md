@@ -1250,8 +1250,18 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 
 ### 12.10 指令调度
 
-- 现状：没有指令调度（按流水线模型重排指令）；机器级优化只有寄存器分配里的常量重物化与跳转穿透。
 - 目标：寄存器分配前后的调度（按各目标的延迟 / 发射模型），先 riscv / aarch64。
+- 寄存器分配前调度完成（jw238-42，2026-12-12）：`riscv-sched` / `aarch64-sched`（`passes/transforms/{sched,riscv_sched,aarch64_sched}.rs`），
+  已接进 rustc 后端（`target.rs`）与 `scripts/riscv32/{parity.py,run.sh}`。
+  - 调度表：按 op 名登记类别（纯运算 / 读 / 写 / 屏障）与延迟；**没登记的 op 报错**（调用、跳转、原子、fence、csr 也显式登记为屏障）。
+    延迟照 LLVM 里 rustc 缺省 CPU 的模型：riscv64 `generic-rv64` = SpacemitX60（双发射），aarch64 `generic` = Cortex-A510 + 读内存固定 4 拍（三发射）；
+    看字段的（aarch64 移位量、32/64 位乘除）由 op 实现 `SchedOp`。
+  - 算法：块内自顶向下表调度，按关键路径高度优先；依赖 = 数据（按延迟）+ 内存次序 + 屏障 + 唯一资源（物理寄存器、nzcv）+ 终结符最后。
+    寄存器压力：块级 SSA 活跃分析算穿过块的值作底数，到阈值（riscv 整数 16 / 浮点 26，aarch64 22 / 26）时优先不加压的，必要时空等或按原次序发。
+  - 效果（llvm-mca 按块单次估拍，调度前 → 后）：riscv（spacemit-x60）floats 310→213、intops 526→492、sort 16492→16542、strs 3938→3917、fmt 1555→1530；
+    aarch64（cortex-a510）floats 322→231、strs 5778→5511、intops 684→657、sort 16391→16155、fmt 1898→1870。
+    qemu 动态指令数 fmt −1.8%、intops −0.3%，sort +3.1%（quicksort 600 条的大块多了溢出），其余持平。回归全过（probe、run、parity、rv32、unotest）。
+- 待做：aarch64 寄存器分配后调度（LLVM generic 开了 PostRA）；sort 大块的溢出；NEON 向量 op 登记（e7 提交后）。
 
 ### 12.11 x86 选指令与寄存器分配
 

@@ -48,6 +48,9 @@ mod regalloc;
 mod regalloc_prog;
 mod riscv_pool;
 mod riscv_regalloc;
+mod riscv_sched;
+mod aarch64_sched;
+mod sched;
 mod simplify_regions;
 mod symbol_dce;
 #[cfg(test)]
@@ -97,6 +100,8 @@ pub use sccp::Sccp;
 pub use mem2reg::Mem2Reg;
 pub use sroa::Sroa;
 pub use riscv_regalloc::RiscvRegAlloc;
+pub use riscv_sched::RiscvSched;
+pub use aarch64_sched::Aarch64Sched;
 pub use simplify_regions::RegionSimplify;
 pub use symbol_dce::SymbolDce;
 pub use vector_multi_reduction::{LowerVectorMultiReduction, MultiReductionLowering};
