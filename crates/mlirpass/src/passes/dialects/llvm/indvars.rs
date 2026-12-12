@@ -4,9 +4,14 @@
 //! - 范围：无符号区间 `[lo, hi]`（宽度 ≤ 64 的整数）。来源：
 //!   - 常量；`zext`、`add` / `sub` 常量（不回绕时）、`and` 常量、`urem` / `udiv` / `lshr` 常量、`select`；
 //!   - 归纳变量：循环头的块参数，进入值的范围已知，每条回边上传 `iv + C`（`C` 同号），且算 `iv + C` 的块里
-//!     支配条件保证不回绕时，范围是进入值到回边上能到的最远处；
+//!     支配条件保证不回绕时，范围是进入值到回边上能到的最远处；递增时回边本身的条件（旋转后的循环 `iv + 1 != K`、
+//!     `iv + C < K`，或 `iv < K`）也能给出上界；
+//!   - 累加器：回边上传的值比 `acc` 最多大 `G`（经过加非负量、块参数、内层循环，见 `growth`），同一循环头里有步长
+//!     已知、不回绕的计数变量定出循环头最多执行 `T` 次，且 `进入值上界 + T · G` 不回绕时，范围是
+//!     `[进入值下界, 进入值上界 + (T - 1) · G]`；
 //!   - 支配条件：块的支配链上，某块只有一个前驱、由 `cond_br (icmp ..)` 的一边进来时，这条 `icmp` 在它支配的块里成立。
-//! - 每个整数 `icmp`：两边在它所在的块里的范围能定出结果就换成常量（数组边界检查、溢出检查），之后由 instcombine 删分支。
+//! - 每个整数 `icmp`：两边在它所在的块里的范围能定出结果就换成常量（数组边界检查、溢出检查），之后由 instcombine 删分支；
+//!   `x + y` 与 `x` 比（无符号加法溢出检查）时，两边范围说明加法不回绕就按 `x + y ≥ x` 定。
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -172,6 +177,8 @@ fn decide(p: ICmpPredicate, a: Range, b: Range, w: u32) -> Option<bool> {
 
 /// 递归深度
 const DEPTH: u32 = 8;
+/// 累加器增长链的深度
+const GROWTH_DEPTH: u32 = 6;
 
 struct Ranges<'s, 'a> {
     ssa: &'s SsaCfg<'a>,
@@ -184,7 +191,11 @@ struct Ranges<'s, 'a> {
     headers: IdMap<BlockId, (usize, Vec<usize>)>,
     /// 归纳变量的范围（算过的）；算着的记在 `busy`
     ivs: IdMap<ValueId, Option<Range>>,
+    /// 计数变量（每条回边都加同号常量、已证不回绕）→ 最小步长的绝对值
+    steps: IdMap<ValueId, u64>,
     busy: IdSet<ValueId>,
+    /// `growth` 正在穿过的内层循环头块参数
+    growing: IdSet<ValueId>,
     /// 算过的 `range(v, b, depth)`（不记的话条件链上层层递归是指数级的）
     memo: BTreeMap<(ValueId, usize, u32), Option<Range>>,
 }
@@ -208,7 +219,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
                 headers.insert(cfg.blocks[l.header], (e, l.latches.clone()));
             }
         }
-        Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), busy: IdSet::default(), memo: BTreeMap::new() }
+        Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), steps: IdMap::default(), busy: IdSet::default(), growing: IdSet::default(), memo: BTreeMap::new() }
     }
 
     /// 能定出结果的 `icmp`
@@ -225,6 +236,10 @@ impl<'s, 'a> Ranges<'s, 'a> {
                 if cint(self.ssa, c.lhs).is_some() && cint(self.ssa, c.rhs).is_some() {
                     continue;
                 }
+                if let Some(k) = self.overflow_check(c.predicate, c.lhs, c.rhs, w) {
+                    out.push((o, k));
+                    continue;
+                }
                 let (Some(a), Some(r)) = (self.range(c.lhs, b, DEPTH), self.range(c.rhs, b, DEPTH)) else { continue };
                 if let Some(k) = decide(c.predicate, a, r, w) {
                     out.push((o, k));
@@ -232,6 +247,147 @@ impl<'s, 'a> Ranges<'s, 'a> {
             }
         }
         out
+    }
+
+    /// `x + y` 与 `x` 的无符号比较：加法不回绕（两边上界之和不超过最大值）时 `x + y ≥ x`
+    fn overflow_check(&mut self, p: ICmpPredicate, lhs: ValueId, rhs: ValueId, w: u32) -> Option<bool> {
+        let (p, sum, x) = if self.is_add_of(lhs, rhs) {
+            (p, lhs, rhs)
+        } else if self.is_add_of(rhs, lhs) {
+            (swapped(p), rhs, lhs)
+        } else {
+            return None;
+        };
+        let add = self.ssa.value(sum).defining::<llvm::AddOp>()?;
+        let y = if add.lhs == x { add.rhs } else { add.lhs };
+        let bb = self.def_block(sum)?;
+        let (rx, ry) = (self.range(x, bb, DEPTH)?, self.range(y, bb, DEPTH)?);
+        rx.hi.checked_add(ry.hi).filter(|&h| h <= mask(u64::MAX, w))?;
+        match p {
+            ICmpPredicate::Ult => Some(false),
+            ICmpPredicate::Uge => Some(true),
+            ICmpPredicate::Ugt | ICmpPredicate::Ule | ICmpPredicate::Eq | ICmpPredicate::Ne => {
+                // x + y 与 x 相等当且仅当 y == 0
+                let zero = ry.hi == 0;
+                let pos = ry.lo > 0;
+                match p {
+                    ICmpPredicate::Ugt if pos => Some(true),
+                    ICmpPredicate::Ugt if zero => Some(false),
+                    ICmpPredicate::Ule if pos => Some(false),
+                    ICmpPredicate::Ule if zero => Some(true),
+                    ICmpPredicate::Eq if pos => Some(false),
+                    ICmpPredicate::Ne if pos => Some(true),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `sum` 是 `x + 某值`
+    fn is_add_of(&self, sum: ValueId, x: ValueId) -> bool {
+        self.ssa.value(sum).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == x || a.rhs == x)
+    }
+
+    /// 回边 `l → hb` 上 `next`（`= iv + c`，`c > 0`）的上界：由回边自己的条件给出
+    fn latch_bound(&mut self, l: usize, hb: BlockId, v: ValueId, next: ValueId, c: u64, init: Range, w: u32) -> Option<u64> {
+        let ssa = self.ssa;
+        let t = ssa.block(self.cfg.blocks[l]).last_op()?;
+        let br = ssa.op(t).get::<llvm::CondBrOp>()?;
+        if br.true_dest == br.false_dest || (br.true_dest != hb && br.false_dest != hb) {
+            return None;
+        }
+        let holds = br.true_dest == hb;
+        let cmp = ssa.value(br.condition).defining::<llvm::ICmpOp>()?;
+        let max = mask(u64::MAX, w);
+        for (x, add) in [(next, 0), (v, c)] {
+            let (p, other) = if cmp.lhs == x && cmp.rhs != x {
+                (cmp.predicate, cmp.rhs)
+            } else if cmp.rhs == x && cmp.lhs != x {
+                (swapped(cmp.predicate), cmp.lhs)
+            } else {
+                continue;
+            };
+            let p = if holds { p } else { inverse(p) };
+            let o = self.range(other, l, DEPTH - 1)?;
+            // 步长 1 一路往上：`next != K`、开始时不超过 K - 1，就到不了 K 以上
+            if p == ICmpPredicate::Ne && x == next && c == 1 && o.lo == o.hi && init.hi < o.lo {
+                return Some(o.lo - 1);
+            }
+            let hi = narrow(Range::full(w), p, o, w)?.hi;
+            if hi < max {
+                return hi.checked_add(add).filter(|&h| h <= max);
+            }
+        }
+        None
+    }
+
+    /// `x` 最多比 `v`（循环头 `hb` 的块参数）大多少（假定一路不回绕，由调用者验证）：`x` 是 `v`；`a + s`（`s` 的
+    /// 上界已知）；只经由前驱边传来的块参数；内层循环头的块参数（进入值的增长 + 内层次数 · 每圈增长）
+    fn growth(&mut self, x: ValueId, v: ValueId, hb: BlockId, depth: u32) -> Option<u64> {
+        if x == v {
+            return Some(0);
+        }
+        if depth == 0 {
+            return None;
+        }
+        let ssa = self.ssa;
+        if let Some(a) = ssa.value(x).defining::<llvm::AddOp>() {
+            let bb = self.def_block(x)?;
+            for (p, q) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
+                if let Some(g) = self.growth(p, v, hb, depth - 1) {
+                    return g.checked_add(self.range(q, bb, DEPTH - 1)?.hi);
+                }
+            }
+            return None;
+        }
+        let Def::Arg(b, j) = ssa.value(x).def() else { return None };
+        if b == hb {
+            return None;
+        }
+        let j = j as usize;
+        if let Some((e, latches)) = self.headers.get(&b).cloned() {
+            if !self.growing.insert(x) {
+                return None;
+            }
+            let r = (|| {
+                let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], b)?.2.get(j).copied()?;
+                let g0 = self.growth(init, v, hb, depth - 1)?;
+                let mut m = 0u64;
+                for &l in &latches {
+                    let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], b)?.2.get(j).copied()?;
+                    m = m.max(self.growth(next, x, b, depth - 1)?);
+                }
+                let t = self.trip_bound(b, x)?;
+                g0.checked_add(t.checked_mul(m)?)
+            })();
+            self.growing.remove(&x);
+            return r;
+        }
+        let bi = self.cfg.index(b)?;
+        let mut g = 0;
+        for p in self.cfg.preds[bi].clone() {
+            let op = edge_operands(ssa, self.branches, self.cfg.blocks[p], b)?.2.get(j).copied()?;
+            g = g.max(self.growth(op, v, hb, depth - 1)?);
+        }
+        Some(g)
+    }
+
+    /// 循环头 `hb` 最多执行几次：同一循环头里不回绕的计数变量 `(hi - lo) / 步长 + 1` 取最小
+    fn trip_bound(&mut self, hb: BlockId, except: ValueId) -> Option<u64> {
+        let args = self.ssa.block(hb).args().to_vec();
+        let mut best: Option<u64> = None;
+        for a in args {
+            if a == except || self.busy.contains(&a) {
+                continue;
+            }
+            let Some(w) = width(self.ssa.value(a).ty()) else { continue };
+            let Some(r) = self.induction(a, w) else { continue };
+            let Some(&step) = self.steps.get(&a) else { continue };
+            let t = (r.hi - r.lo) / step + 1;
+            best = Some(best.map_or(t, |b| b.min(t)));
+        }
+        best
     }
 
     /// 定义 `v` 的块（region 顶层）
@@ -361,29 +517,75 @@ impl<'s, 'a> Ranges<'s, 'a> {
         let (e, latches) = self.headers.get(&hb)?.clone();
         let j = j as usize;
         let init = edge_operands(ssa, self.branches, self.cfg.blocks[e], hb)?.2.get(j).copied()?;
-        let mut r = self.range(init, e, DEPTH - 1)?;
+        let init_r = self.range(init, e, DEPTH - 1)?;
+        let mut r = init_r;
         let max = mask(u64::MAX, w);
         let mut up: Option<bool> = None;
-        for l in latches {
+        let mut step = u64::MAX;
+        // 只由回边条件定上界的递增步长（最后要验证不回绕）
+        let mut unchecked = 0;
+        // 累加器：回边上加的不是常量时，每次最多加多少
+        let mut acc_step: Option<u64> = None;
+        for &l in &latches {
             let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], hb)?.2.get(j).copied()?;
-            let add = ssa.value(next).defining::<llvm::AddOp>()?;
-            let c = if add.lhs == v { cint(ssa, add.rhs)? } else if add.rhs == v { cint(ssa, add.lhs)? } else { return None };
+            let c = ssa.value(next).defining::<llvm::AddOp>().and_then(|a| if a.lhs == v { cint(ssa, a.rhs) } else if a.rhs == v { cint(ssa, a.lhs) } else { None });
+            let Some(c) = c else {
+                // 累加器：回边上的值比 v 最多大多少
+                let g = self.growth(next, v, hb, GROWTH_DEPTH)?;
+                if up == Some(false) {
+                    return None;
+                }
+                up = Some(true);
+                acc_step = Some(acc_step.unwrap_or(0).max(g));
+                continue;
+            };
+            let ab = self.def_block(next)?;
             let inc = c != 0 && c <= max >> 1;
             if c == 0 || up.is_some_and(|u| u != inc) {
                 return None;
             }
             up = Some(inc);
-            let ab = self.def_block(next)?;
             // 算 iv + C 的地方 iv 的范围：只看支配条件
             let at = self.facts(v, ab, Range::full(w), w, DEPTH - 1)?;
             if inc {
-                let hi = at.hi.checked_add(c).filter(|&h| h <= max)?;
+                step = step.min(c);
+                acc_step = acc_step.map(|a| a.max(c));
+                let by_facts = at.hi.checked_add(c).filter(|&h| h <= max);
+                let by_edge = self.latch_bound(l, hb, v, next, c, init_r, w);
+                let hi = match (by_facts, by_edge) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (Some(a), None) => a,
+                    (None, Some(b)) => {
+                        unchecked = unchecked.max(c);
+                        b
+                    }
+                    (None, None) => {
+                        // 也许是累加器式的（常量步长、循环次数由别的变量定）
+                        acc_step = Some(acc_step.unwrap_or(0).max(c));
+                        continue;
+                    }
+                };
                 r.hi = r.hi.max(hi);
             } else {
                 let d = mask(c.wrapping_neg(), w);
+                step = step.min(d);
                 let lo = at.lo.checked_sub(d)?;
                 r.lo = r.lo.min(lo);
             }
+        }
+        if let Some(m) = acc_step {
+            // 循环头最多执行 T 次：最多经过 T - 1 次回边
+            // 每一圈里的中间值都不超过 v + m，最后一圈也不回绕才保证一路单调
+            let t = self.trip_bound(hb, v)?;
+            init_r.hi.checked_add(t.checked_mul(m)?).filter(|&h| h <= max)?;
+            let hi = init_r.hi + (t - 1) * m;
+            return Some(Range { lo: init_r.lo, hi: hi.max(r.hi) });
+        }
+        if unchecked > 0 && r.hi.checked_add(unchecked).is_none_or(|h| h > max) {
+            return None;
+        }
+        if step != u64::MAX {
+            self.steps.insert(v, step);
         }
         Some(r)
     }
@@ -473,6 +675,87 @@ mod tests {
         let got = run(src);
         assert_eq!(got.matches("llvm.icmp").count(), 2, "{got}");
         assert!(got.contains(r#"llvm.icmp "ult" %"#) && !got.contains("47"), "{got}");
+    }
+
+    /// 旋转后的循环（`i + 1 != 20` 时回到头）里累加 20 个 u32：累加器到不了 2^64，溢出检查折掉；
+    /// 次数不知道的同样累加留着检查
+    #[test]
+    fn rotated_accumulator() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c20 = llvm.mlir.constant(20 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%acc: i64, %i: i64):
+  %g = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %x = llvm.load %g : !llvm.ptr -> i32
+  %z = llvm.zext %x : i32 to i64
+  %s = llvm.add %acc, %z : i64
+  %o = llvm.icmp "ult" %s, %acc : i64
+  llvm.cond_br %o, ^bb4, ^bb2
+^bb2:
+  %i2 = llvm.add %i, %c1 : i64
+  %e = llvm.icmp "eq" %i2, %c20 : i64
+  llvm.cond_br %e, ^bb3(%s : i64), ^bb1(%s, %i2 : i64, i64)
+^bb3(%r: i64):
+  llvm.br ^bb5(%c0, %c0 : i64, i64)
+^bb5(%acc2: i64, %k: i64):
+  %g2 = llvm.getelementptr %p[%k] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %y = llvm.load %g2 : !llvm.ptr -> i32
+  %z2 = llvm.zext %y : i32 to i64
+  %s2 = llvm.add %acc2, %z2 : i64
+  %o2 = llvm.icmp "ult" %s2, %acc2 : i64
+  llvm.cond_br %o2, ^bb4, ^bb6
+^bb6:
+  %k2 = llvm.add %k, %c1 : i64
+  %e2 = llvm.icmp "eq" %k2, %n : i64
+  llvm.cond_br %e2, ^bb7, ^bb5(%s2, %k2 : i64, i64)
+^bb7:
+  %t = llvm.add %r, %s2 : i64
+  llvm.return %t : i64
+^bb4:
+  llvm.return %c0 : i64
+}
+"#;
+        let got = run(src);
+        assert_eq!(got.matches(r#"llvm.icmp "ult""#).count(), 1, "{got}");
+        assert_eq!(got.matches(r#"llvm.icmp "eq""#).count(), 2, "{got}");
+    }
+
+    /// 嵌套：外层 4 圈、内层 8 圈，每次加一个 u8，内外两层的累加都到不了 2^64，溢出检查折掉
+    #[test]
+    fn nested_accumulator() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c4 = llvm.mlir.constant(4 : i64) : i64
+  %c8 = llvm.mlir.constant(8 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%acc: i64, %i: i64):
+  llvm.br ^bb2(%acc, %c0 : i64, i64)
+^bb2(%a2: i64, %k: i64):
+  %g = llvm.getelementptr %p[%k] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %x = llvm.load %g : !llvm.ptr -> i8
+  %z = llvm.zext %x : i8 to i64
+  %s = llvm.add %a2, %z : i64
+  %o = llvm.icmp "ult" %s, %a2 : i64
+  llvm.cond_br %o, ^bb9, ^bb3
+^bb3:
+  %k2 = llvm.add %k, %c1 : i64
+  %e = llvm.icmp "eq" %k2, %c8 : i64
+  llvm.cond_br %e, ^bb4(%s : i64), ^bb2(%s, %k2 : i64, i64)
+^bb4(%r: i64):
+  %i2 = llvm.add %i, %c1 : i64
+  %e2 = llvm.icmp "eq" %i2, %c4 : i64
+  llvm.cond_br %e2, ^bb5, ^bb1(%r, %i2 : i64, i64)
+^bb5:
+  llvm.return %r : i64
+^bb9:
+  llvm.return %c0 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains(r#"llvm.icmp "ult""#), "{got}");
     }
 
     /// 递减的归纳变量：i 从 10 往下到 1，`i - 1 < 10` 折掉；初值未知时不折

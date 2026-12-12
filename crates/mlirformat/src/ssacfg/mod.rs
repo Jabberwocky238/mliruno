@@ -189,6 +189,14 @@ impl<'a> SsaCfg<'a> {
         n.set_group_sizes(Part::Results, st.result_groups.iter().copied());
         n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
         n.set_group_sizes(Part::Regions, st.regions.iter().copied());
+        // 通用语法把 inherent 属性写在 `{..}` 里、没写 `<{..}>` 时，同 MLIR 把它们收进 properties（按名字排序，同属性字典）
+        if n.props().is_empty() && !st.props.is_empty() {
+            let attrs = core::mem::take(n.attrs_mut());
+            let (mut inherent, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|a| st.props.iter().any(|p| p.name == a.name));
+            inherent.sort_by(|x, y| x.name.cmp(&y.name));
+            *n.props_mut() = inherent;
+            *n.attrs_mut() = rest;
+        }
     }
 
     /// 用 `new` 的各分组建一个名为 `name` 的 op（不在任何 block 中），其 region 均为空

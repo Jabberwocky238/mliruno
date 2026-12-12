@@ -7,6 +7,7 @@
 //! - `index`：索引类 op（thread_id、block_id、block_dim、grid_dim、lane_id、subgroup_size）
 //! - `barrier`：gpu.barrier → 栅栏 + 屏障
 //! - `subgroup`：subgroup_id、subgroup_broadcast、ballot、shuffle
+//! - `shmem`：dynamic_shared_memory → 零长全局
 //! - `math`：math → `__ocml_*` 调用
 //! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
@@ -14,6 +15,7 @@ mod barrier;
 mod gpu_func;
 mod index;
 mod math;
+mod shmem;
 mod subgroup;
 
 use alloc::string::String;
@@ -109,6 +111,7 @@ impl Pass for GpuToRocdl {
             Lowering::partial(rules, &["gpu"]).run(self.name(), cx, ssa, m, exec)?;
             index::declare(cx, ssa, m, &types);
             let lowered = gpu_func::lower(cx, ssa, m, &types);
+            shmem::lower(cx, ssa, m, &types);
             AmdgpuToRocdl::new(self.chipset).run(cx, ssa, m, exec)?;
             let names: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
             let all = ConvertToLlvm::new(types).bare_ptr_call_conv(self.bare_ptr);
