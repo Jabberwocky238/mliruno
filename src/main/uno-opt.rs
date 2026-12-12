@@ -101,7 +101,7 @@ struct Cli {
 const PASSES: [(&str, &str); 93] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
-    ("trivial-dce", "删显然死的 op 与走不到的块"),
+    ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
     ("mem2reg", "内存槽提升为 SSA 值"),
     ("sroa", "按类型字段拆聚合的内存槽（上游 memory-slot 接口）"),
     ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）、fast（Fastalloc，O0 用）"),
@@ -338,7 +338,17 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(c))
         }
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
-        "trivial-dce" => no_opts(&kv).map(|()| Box::new(TrivialDeadCodeElimination::new()) as Box<dyn Pass>),
+        "trivial-dce" => {
+            let mut p = TrivialDeadCodeElimination::new();
+            for (k, v) in &kv {
+                p = match (*k, v.as_ref()) {
+                    ("recursive", "true" | "1") => p.recursive(true),
+                    ("recursive", "false" | "0") => p.recursive(false),
+                    ("remove-blocks", "true" | "1") => p.remove_blocks(true),
+                    ("remove-blocks", "false" | "0") => p.remove_blocks(false),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：recursive=true|false、remove-blocks=true|false）")),
+                };
+            }
         "mem2reg" => {
             for (k, v) in kv {
                 match (k, v) {
