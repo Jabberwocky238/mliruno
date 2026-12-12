@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, MemRefType, OpId, Type, ValueId};
-use mlirformat::dialects::{arith, linalg, memref, tensor};
+use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};
 use super::memref_view::Reassociation;
@@ -132,6 +132,18 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         if let Some(x) = o.get::<tensor::InsertSliceOp>() {
             return self.size_of(x.dest, d);
         }
+        // 结果与源同形
+        if let Some(x) = o.get::<memref::AssumeAlignmentOp>() {
+            return self.size_of(x.memref, d);
+        }
+        if let Some(x) = o.get::<amdgpu::FatRawBufferCastOp>() {
+            return self.size_of(x.source, d);
+        }
+        // 结果第 d 维是输入第 perms[d] 维
+        if let Some(x) = o.get::<tosa::TransposeOp>() {
+            let p = usize::try_from(*x.perms.int_values()?.get(d)?).ok()?;
+            return self.size_of(x.input1, p);
+        }
         // 其它 linalg 结构化 op：结果与 init 同形
         if o.dialect() == "linalg" {
             let operands = o.operands();
@@ -190,22 +202,22 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
 
 const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
 
-/// 降秩切片保留下来的各维大小：从前往后去掉多出来的静态 1
+/// 降秩切片保留下来的各维大小（上游 `getDroppedDims`）：从后往前与结果的维对齐，静态 1 对不上结果的 1 时去掉
 fn kept_sizes(sizes: &[Ofr], result: &Type<'_>) -> Vec<Ofr> {
-    let r = result.dims().map_or(0, |s| s.len());
-    let mut drop = sizes.len().saturating_sub(r);
-    sizes
-        .iter()
-        .copied()
-        .filter(|&s| {
-            if drop > 0 && s == Ofr::C(1) {
-                drop -= 1;
-                false
-            } else {
-                true
-            }
-        })
-        .collect()
+    let shape = result.dims().unwrap_or_default();
+    let mut pos = shape.len();
+    let mut kept = Vec::new();
+    for &s in sizes.iter().rev() {
+        if pos == 0 {
+            continue;
+        }
+        if s != Ofr::C(1) || shape[pos - 1] == 1 {
+            pos -= 1;
+            kept.push(s);
+        }
+    }
+    kept.reverse();
+    kept
 }
 
 /// `dim` 的源由可推形状的 op 给出：换成推出的大小
