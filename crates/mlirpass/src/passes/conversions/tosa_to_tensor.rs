@@ -48,7 +48,7 @@ const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
 
 // ---------------------------------------------------------------- 辅助
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
+pub(super) fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
     rw.ssa().value(v).ty().clone().into_static()
 }
 
@@ -62,18 +62,18 @@ fn with_shape(ty: &Type<'static>, shape: &[i64]) -> Type<'static> {
 }
 
 /// `tosa.const_shape` 的各值
-fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
+pub(super) fn const_shape(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Vec<i64>> {
     let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstShapeOp>())?;
     Const::elements_attr(&c.values)?.ints()
 }
 
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
+pub(super) fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
     rw.create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
 }
 
 /// `tensor.dim v, d`（下标常量先建）
-fn dim(rw: &mut Rewriter<'_, '_>, v: ValueId, d: usize, before: OpId) -> ValueId {
+pub(super) fn dim(rw: &mut Rewriter<'_, '_>, v: ValueId, d: usize, before: OpId) -> ValueId {
     let index = index(rw, d as i64, before);
     rw.create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
 }
@@ -107,7 +107,7 @@ fn split(xs: &[Size]) -> (Vec<ValueId>, Attribute<'static>) {
     (dynamic, Attribute::dense_i64(&statics))
 }
 
-fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
     let int = |i: usize| Attribute::Int { lit: Str::from(alloc::format!("{i}")), ty: None };
     Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
