@@ -39,6 +39,8 @@ pub struct InlineTable {
     ops: IdMap<String, OpRule>,
     /// 父 op 属于这些方言的 region 可以接收内联进来的函数体（MLIR 的 `isLegalToInline(Region*, Region*)`）
     regions: IdSet<String>,
+    /// 方言允许、但这几个 op 不能内联（含有它们的函数体整个不内联）
+    denied: IdSet<String>,
 }
 
 impl InlineTable {
@@ -54,6 +56,8 @@ impl InlineTable {
         }
         t.allow_ops("affine", OpRule::AffineScope);
         t.allow_ops("llvm", OpRule::Anywhere);
+        // LLVMInlinerInterface：变参取参数要靠自己的栈帧；blocktag 被 blockaddress 按函数名引用
+        t.deny_op("llvm.intr.vastart").deny_op("llvm.blocktag");
         for d in ["func", "scf", "linalg", "memref", "tensor", "llvm"] {
             t.accept_regions(d);
         }
@@ -63,6 +67,12 @@ impl InlineTable {
     /// 方言 `dialect` 的 op 按 `rule` 可以内联
     pub fn allow_ops(&mut self, dialect: &str, rule: OpRule) -> &mut Self {
         self.ops.insert(String::from(dialect), rule);
+        self
+    }
+
+    /// 名为 `name` 的 op 不能内联
+    pub fn deny_op(&mut self, name: &str) -> &mut Self {
+        self.denied.insert(String::from(name));
         self
     }
 
@@ -81,7 +91,8 @@ impl InlineTable {
                 ctx.has_trait(ssa.op(p).data(), Traits::AFFINE_SCOPE) || matches!(&**ssa.op(p).data().name(), "affine.for" | "affine.parallel" | "affine.if")
             }),
         };
-        legal && ssa.op(op).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.op_legal(ctx, ssa, o, dest))))
+        let name: &str = ssa.op(op).data().name();
+        legal && !self.denied.contains(name) && ssa.op(op).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.op_legal(ctx, ssa, o, dest))))
     }
 
     /// `dest` 能接收内联的函数体
@@ -607,8 +618,8 @@ impl Inline {
             }
         }
         let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
-        if blocks.len() == 1 {
-            // 一个块：返回值直接替换调用的结果，块接回调用前后两半
+        if blocks.len() == 1 && ssa.block(new_entry).last_op().is_some_and(|t| is_return(ssa, t)) {
+            // 一个块、以返回结束：返回值直接替换调用的结果，块接回调用前后两半（以 unreachable 等结束的走下面多块的路）
             let term = ssa.block(new_entry).last_op()?;
             let vals = ssa.op(term).operands().to_vec();
             for (r, v) in results.iter().zip(vals) {
@@ -789,6 +800,38 @@ mod tests {
 }
 "#;
         assert_eq!(run(src), want);
+    }
+
+    /// llvm：含 vastart / blocktag 的不内联；以 unreachable 结束的单块被调者照样内联（调用结果由后一半的块参数接）
+    #[test]
+    fn llvm_denied_and_unreachable() {
+        let src = r#"module {
+  llvm.func @vs() {
+    %0 = llvm.mlir.constant(1 : i32) : i32
+    %1 = llvm.alloca %0 x !llvm.ptr : (i32) -> !llvm.ptr
+    llvm.intr.vastart %1 : !llvm.ptr
+    llvm.return
+  }
+  llvm.func @bt(%a: i32) -> i32 {
+    llvm.blocktag <id = 1>
+    llvm.return %a : i32
+  }
+  llvm.func @trap(%a: i32) -> i32 {
+    "llvm.intr.trap"() : () -> ()
+    llvm.unreachable
+  }
+  llvm.func @caller(%x: i32) -> i32 {
+    llvm.call @vs() : () -> ()
+    %y = llvm.call @bt(%x) : (i32) -> i32
+    %z = llvm.call @trap(%y) : (i32) -> i32
+    llvm.return %z : i32
+  }
+}
+"#;
+        let got = run(src);
+        let caller = &got[got.find("@caller").unwrap()..];
+        assert!(caller.contains("llvm.call @vs()") && caller.contains("llvm.call @bt("), "{got}");
+        assert!(!caller.contains("llvm.call @trap") && caller.contains("llvm.intr.trap") && caller.contains("llvm.unreachable"), "{got}");
     }
 
     /// llvm.func：入口块常量大小的 alloca 挪到调用者入口块，`llvm.return` 改成 `llvm.br`；内部链接的被调者用完删掉；
