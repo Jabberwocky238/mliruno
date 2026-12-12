@@ -1325,9 +1325,11 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     report("print", t);
     if o.verify_roundtrip {
         for generic in [false, true] {
-            let first = if generic == o.generic { out.clone() } else { dialects.print(ctx, &ssa, generic, exec) };
+            // 两次打印用同样的选项（局部作用域等），不带位置
+            let same = PrintFlags { generic, debuginfo: false, source: None, nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope };
+            let first = dialects.print_with(ctx, &ssa, &same, exec);
             let again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
-            if dialects.print(ctx, &again, generic, exec) != first {
+            if dialects.print_with(ctx, &again, &same, exec) != first {
                 return Err(Failure::Plain(format!("--verify-roundtrip：{}格式的输出读回后再打印不一致", if generic { "通用" } else { "custom " })));
             }
         }
