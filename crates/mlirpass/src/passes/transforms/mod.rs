@@ -2,6 +2,7 @@
 
 mod aarch64_regalloc;
 mod affine_expand_index;
+mod affine_simplify_bounds;
 mod affine_licm;
 mod affine_fold_alias;
 mod fold_memref_alias;
@@ -71,6 +72,7 @@ pub use licm::LoopInvariantCodeMotion;
 pub use lower_deallocations::LowerDeallocations;
 pub use linalg_fold_elementwise::LinalgFoldIntoElementwise;
 pub use affine_expand_index::AffineExpandIndexOps;
+pub use affine_simplify_bounds::AffineSimplifyWithBounds;
 pub use affine_licm::AffineLoopInvariantCodeMotion;
 pub use affine_fold_alias::AffineFoldMemRefAliasOps;
 pub use fold_memref_alias::FoldMemRefAliasOps;

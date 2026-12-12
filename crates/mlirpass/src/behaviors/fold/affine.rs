@@ -51,3 +51,31 @@ impl<'a> Fold<'a> for affine::LinearizeIndexOp {
         Some(vec![Folded::Attr(Attribute::of_int(result.into(), Type::Index))])
     }
 }
+
+/// `AffineDelinearizeIndexOp::fold`：只有一个结果就是输入；输入是常量、基都是静态时逐位算出来
+/// （不做上游把常量动态基并入静态基那一步）
+impl<'a> Fold<'a> for affine::DelinearizeIndexOp {
+    fn fold(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        if self.multi_index.len() == 1 {
+            return Some(vec![Folded::Value(self.linear_index)]);
+        }
+        if !self.dynamic_basis.is_empty() {
+            return None;
+        }
+        let mut high = i64::try_from(consts.first()?.as_ref()?.int().ok()?).ok()?;
+        let basis = self.static_basis.dense_values()?;
+        // 带外界时最外的基只是提示
+        let basis = if basis.len() == self.multi_index.len() { &basis[1..] } else { &basis[..] };
+        let mut out = Vec::with_capacity(self.multi_index.len());
+        for &m in basis.iter().rev() {
+            if m == 0 {
+                return None;
+            }
+            out.push(Folded::Attr(Attribute::of_int(high.rem_euclid(m).into(), Type::Index)));
+            high = high.div_euclid(m);
+        }
+        out.push(Folded::Attr(Attribute::of_int(high.into(), Type::Index)));
+        out.reverse();
+        Some(out)
+    }
+}
