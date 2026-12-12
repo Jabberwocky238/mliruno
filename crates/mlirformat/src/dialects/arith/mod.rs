@@ -10,6 +10,8 @@ use crate::{mlir, Cursor, IRParse, IRPrint, OverflowFlags, ParseError, Printer, 
 mod constraints;
 #[cfg(test)]
 mod test_verify;
+#[cfg(test)]
+mod test_generic;
 #[allow(unused_imports)]
 use constraints::{BitcastCompatible, ConstantType, ConvertFCompatible, FloatNarrower, FloatToInt, FloatWider, IndexCastCompatible, IntNarrower, IntToFloat, IntWider, ResultI1SameShape, SameInputOutputTensorDims, SelectCondition};
 
