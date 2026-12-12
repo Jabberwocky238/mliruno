@@ -71,6 +71,8 @@ impl InlineTable {
         t.allow_ops("ml_program", OpRule::Anywhere);
         // QuantInlinerInterface：op 都能内联
         t.allow_ops("quant", OpRule::Anywhere);
+        // AMDGPUInlinerInterface：op 都能内联
+        t.allow_ops("amdgpu", OpRule::Anywhere);
         t
     }
 
