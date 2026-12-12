@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Extended, NamedAttr, OpId, Str, Type};
 use mlirformat::dialects::{gpu, llvm, rocdl};
 
+use super::super::Cast;
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
@@ -84,6 +85,7 @@ impl<'a> Rule<'a> for Barrier {
                     if self.0.major < 12 {
                         return false;
                     }
+                    let named = Cast::to(rw, named, &mlirformat::Cursor::fixed_type("!llvm.ptr<3>"), op);
                     fences(rw, sp, "workgroup", true, op);
                     rw.create(&rocdl::BarrierJoinOp { ptr: named, ..Default::default() }, op);
                     rw.create(&rocdl::BarrierSignalVarOp { ptr: named, member_cnt: int_attr(0, 32), ..Default::default() }, op);
@@ -103,4 +105,65 @@ impl<'a> Rule<'a> for Barrier {
         rw.erase(op);
         true
     }
+}
+
+/// `gpu.initialize_named_barrier` → 共享内存里的 `@__named_barrier` 全局（`!llvm.target<"amdgcn.named.barrier", 0>`）+
+/// `s.barrier.init`（上游 `GPUInitializeNamedBarrierOpLowering`；gfx12+，成员数须是常量）。全局要加到模块里，
+/// 所以在模块一级先做（函数各自拆成独立任务时看不到外层模块）
+pub(super) fn lower_named(cx: crate::PassCx<'_>, ssa: &mut mlirformat::SsaCfg<'_>, module: OpId, chipset: Chipset) {
+    if chipset.major < 12 {
+        return;
+    }
+    let ops: Vec<OpId> = ssa.op(module).preorder().filter(|&o| ssa.op(o).is::<gpu::InitializeNamedBarrierOp>()).collect();
+    let behaviors = crate::Behaviors::upstream();
+    let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &behaviors);
+    for op in ops {
+        let Some(r) = rw.ssa().op(op).get::<gpu::InitializeNamedBarrierOp>() else { continue };
+        init_named(&mut rw, &r, op);
+    }
+}
+
+fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: OpId) -> bool {
+    let ssa = rw.ssa();
+    let Some(count) = ssa.value(r.member_count).defining_op().and_then(|d| {
+        let o = ssa.op(d);
+        o.get::<mlirformat::dialects::arith::Constant>().and_then(|c| c.value.int().ok()).or_else(|| o.get::<llvm::ConstantOp>().and_then(|c| c.value.int().ok()))
+    }) else {
+        return false;
+    };
+    // 最近的符号表（gpu.module / builtin.module）的体
+    let Some(table) = ssa.op(op).ancestors().find(|&a| ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).name() == "builtin.module") else { return false };
+    let Some(&body) = ssa.op(table).regions().first().and_then(|&reg| ssa.region(reg).blocks().first()) else { return false };
+    let taken: Vec<alloc::string::String> = ssa
+        .block(body)
+        .ops()
+        .filter_map(|o| match ssa.op(o).get::<llvm::GlobalOp>() {
+            Some(g) => Some(g.sym_name),
+            None => ssa.op(o).get::<llvm::LLVMFuncOp>().and_then(|f| match f.sym_name {
+                Attribute::Str { lit, .. } => Some(alloc::string::String::from(&*lit)),
+                _ => None,
+            }),
+        })
+        .collect();
+    let mut name = alloc::string::String::from("__named_barrier");
+    let mut k = 0;
+    while taken.contains(&name) {
+        name = alloc::format!("__named_barrier_{k}");
+        k += 1;
+    }
+    let target = mlirformat::Cursor::fixed_type("!llvm.target<\"amdgcn.named.barrier\", 0>");
+    let linkage = Attribute::Extended { ext: Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }), ty: None };
+    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(int_attr(3, 32)), ..Default::default() }, mlirformat::At::End(body));
+    let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
+    if let Some(reg) = init {
+        let b = rw.add_block(reg);
+        let p = rw.create_at(&llvm::PoisonOp { res: target, ..Default::default() }, mlirformat::At::End(b));
+        let pv = rw.ssa().op(p).result(0);
+        rw.create_at(&llvm::ReturnOp { arg: alloc::vec![pv], ..Default::default() }, mlirformat::At::End(b));
+    }
+    let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr<3>");
+    let addr = rw.create_value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr, ..Default::default() }, op);
+    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: int_attr(count as i64, 32), ..Default::default() }, op);
+    rw.replace(op, &[addr]);
+    true
 }

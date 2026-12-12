@@ -76,6 +76,157 @@ fn readlane_ok(t: &Type<'_>) -> bool {
     }
 }
 
+/// `!llvm.struct<(..)>` / `!llvm.array<N x T>` 的各成员类型；别的类型为 `None`
+fn members(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
+    let text = t.to_string();
+    let elem = |e: &str| {
+        let e = e.trim();
+        let full = if e.starts_with("ptr") || e.starts_with("array<") || e.starts_with("struct<") { alloc::format!("!llvm.{e}") } else { alloc::string::String::from(e) };
+        mlirformat::Cursor::fixed_type(&full)
+    };
+    if let Some(body) = text.strip_prefix("!llvm.struct<(").and_then(|b| b.strip_suffix(")>")) {
+        return Some(split_top(body).into_iter().filter(|x| !x.trim().is_empty()).map(elem).collect());
+    }
+    let body = text.strip_prefix("!llvm.array<")?.strip_suffix('>')?;
+    let (n, e) = body.split_once(" x ")?;
+    let n: usize = n.trim().parse().ok()?;
+    Some(alloc::vec![elem(e); n])
+}
+
+/// 顶层逗号切分
+fn split_top(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+fn width(t: &Type<'_>) -> Option<u32> {
+    if t.shaped().is_some() {
+        return Some(t.element_type().bit_width()? * u32::try_from(t.element_count()?).ok()?);
+    }
+    t.bit_width()
+}
+
+fn plain(t: &Type<'_>) -> bool {
+    width(t).is_some() && (t.shaped().is_some() || matches!(t, Type::Integer { .. } | Type::Float(_)))
+}
+
+fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -> ValueId {
+    Cast::make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
+}
+
+/// 值拆成若干 `dst`（MLIR `decomposeValueImpl`）：聚合逐成员拆，指针等不定长的原样，数值按位宽 zext / 拆向量
+fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'static>, out: &mut Vec<ValueId>) {
+    let st = rw.ssa().value(src).ty().owned();
+    if st == *dst {
+        out.push(src);
+        return;
+    }
+    if let Some(ms) = members(&st) {
+        for (i, m) in ms.into_iter().enumerate() {
+            let e = Cast::make(rw, op, &llvm::ExtractValueOp { container: src, position: Attribute::dense_i64(&[i as i64]), res: m, ..Default::default() });
+            decompose(rw, op, e, dst, out);
+        }
+        return;
+    }
+    if !plain(&st) {
+        out.push(src);
+        return;
+    }
+    let (sb, db) = (width(&st).unwrap_or(0), width(dst).unwrap_or(32));
+    if sb == db {
+        out.push(bitcast(rw, op, src, dst.clone()));
+        return;
+    }
+    let mut src = src;
+    if db > sb {
+        if st != Type::int(sb) {
+            src = bitcast(rw, op, src, Type::int(sb));
+        }
+        out.push(Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: Type::int(db), ..Default::default() }));
+        return;
+    }
+    let n = sb.div_ceil(db);
+    if n * db != sb {
+        if st != Type::int(sb) {
+            src = bitcast(rw, op, src, Type::int(sb));
+        }
+        src = Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: Type::int(n * db), ..Default::default() });
+    }
+    let v = bitcast(rw, op, src, Type::vector(&[i64::from(n)], &[], dst.clone()));
+    for i in 0..n {
+        let idx = i32c(rw, op, i64::from(i));
+        out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() }));
+    }
+}
+
+/// [`decompose`] 的反操作（MLIR `composeValueImpl`）
+fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, dst: &Type<'static>) -> ValueId {
+    if let Some(ms) = members(dst) {
+        let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: dst.clone(), ..Default::default() });
+        for (i, m) in ms.iter().enumerate() {
+            let f = compose(rw, op, src, k, m);
+            res = Cast::make(rw, op, &llvm::InsertValueOp { container: res, value: f, position: Attribute::dense_i64(&[i as i64]), res: dst.clone(), ..Default::default() });
+        }
+        return res;
+    }
+    if !plain(dst) {
+        *k += 1;
+        return src[*k - 1];
+    }
+    let db = width(dst).unwrap_or(32);
+    let front = src[*k];
+    let ft = rw.ssa().value(front).ty().owned();
+    if ft == *dst {
+        *k += 1;
+        return front;
+    }
+    let fb = width(&ft).unwrap_or(32);
+    if fb >= db {
+        *k += 1;
+        let mut res = front;
+        if db < fb {
+            if ft != Type::int(fb) {
+                res = bitcast(rw, op, res, Type::int(fb));
+            }
+            res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: Type::int(db), ..Default::default() });
+        }
+        if rw.ssa().value(res).ty() != dst {
+            res = bitcast(rw, op, res, dst.clone());
+        }
+        return res;
+    }
+    let n = db.div_ceil(fb);
+    let vt = Type::vector(&[i64::from(n)], &[], ft);
+    let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
+    for i in 0..n {
+        let idx = i32c(rw, op, i64::from(i));
+        res = Cast::make(rw, op, &llvm::InsertElementOp { vector: res, value: src[*k], position: idx, res: vt.clone(), ..Default::default() });
+        *k += 1;
+    }
+    if n * fb != db {
+        res = bitcast(rw, op, res, Type::int(n * fb));
+        res = Cast::make(rw, op, &llvm::TruncOp { arg: res, res: Type::int(db), ..Default::default() });
+        if *dst != Type::int(db) {
+            res = bitcast(rw, op, res, dst.clone());
+        }
+    } else if rw.ssa().value(res).ty() != dst {
+        res = bitcast(rw, op, res, dst.clone());
+    }
+    res
+}
+
 struct Broadcast(LlvmTypes);
 
 impl<'a> Rule<'a> for Broadcast {
@@ -83,18 +234,29 @@ impl<'a> Rule<'a> for Broadcast {
 
     fn rewrite(&self, r: &gpu::SubgroupBroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = self.0.convert(&r.result);
-        // 不直接支持的窄整数先 zext 到 i32，读完再截回（上游 `LLVM::decomposeValue`）
-        let narrow = matches!(ty, Type::Integer { width, .. } if width < 32);
-        if !narrow && !readlane_ok(&ty) {
-            return false;
-        }
         let src = Cast::to(rw, r.src, &ty, op);
-        let (src, lty) = if narrow { (Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: I32, ..Default::default() }), I32) } else { (src, ty.clone()) };
-        let v = match (word(&r.broadcast_type), &r.lane[..]) {
-            ("specific_lane", [lane]) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: src, src1: *lane, res: lty, ..Default::default() }),
-            _ => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src, res: lty, ..Default::default() }),
+        let lane = match (word(&r.broadcast_type), &r.lane[..]) {
+            ("specific_lane", [lane]) => Some(*lane),
+            _ => None,
         };
-        let v = if narrow { Cast::make(rw, op, &llvm::TruncOp { arg: v, res: ty, ..Default::default() }) } else { v };
+        let read = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
+            let t = rw.ssa().value(v).ty().owned();
+            match lane {
+                Some(l) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: v, src1: l, res: t, ..Default::default() }),
+                None => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: v, res: t, ..Default::default() }),
+            }
+        };
+        if readlane_ok(&ty) {
+            let v = read(rw, src);
+            Cast::replace(rw, op, &[v]);
+            return true;
+        }
+        // 拆成 i32 逐个读，再拼回（上游 `LLVM::decomposeValue` / `composeValue`）
+        let mut parts = Vec::new();
+        decompose(rw, op, src, &I32, &mut parts);
+        let results: Vec<ValueId> = parts.into_iter().map(|v| read(rw, v)).collect();
+        let mut k = 0;
+        let v = compose(rw, op, &results, &mut k, &ty);
         Cast::replace(rw, op, &[v]);
         true
     }

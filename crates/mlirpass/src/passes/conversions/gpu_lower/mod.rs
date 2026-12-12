@@ -15,6 +15,7 @@
 //! - `math`：math → `__ocml_*`（rocdl）/ `__nv_*`（nvvm）调用
 //! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
+mod all_reduce;
 mod barrier;
 mod gpu_func;
 mod index;
@@ -97,10 +98,14 @@ impl Lower {
         let mut pre = Canonicalize::new().top_down(false);
         let mut pre_rules = RuleTable::new();
         index::register_common(&mut pre_rules);
+        all_reduce::register(&mut pre_rules);
         *pre.rules_mut() = pre_rules;
         for m in modules {
             Self::prepare(ssa, m, v);
             pre.run(cx, ssa, m, exec)?;
+            if let Vendor::Rocdl(chipset) = v {
+                barrier::lower_named(cx, ssa, m, chipset);
+            }
             math::lower(cx, ssa, m, &types, v);
             let mut rules = RuleTable::new();
             match v {
