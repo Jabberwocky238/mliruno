@@ -64,6 +64,14 @@ const UNVISITED_END: char = '\u{2}';
 /// 只计入别名统计、不出现在输出里的区间的起止标记（通用格式的 op 按 MLIR 的统计顺序补记一遍属性与类型）
 const VISIT_ONLY_START: char = '\u{3}';
 const VISIT_ONLY_END: char = '\u{4}';
+/// 去前缀打印的方言属性（`$scope` 只写 `<..>`）的标记，后接完整形式：取得到别名时换成别名（MLIR `printStrippedAttrOrType`
+/// 先试 `printAlias`），否则去掉 `<` 前的前缀
+const STRIPPED: u8 = 8;
+
+/// `t[i]` 是 [`STRIPPED`] 时它后面前缀结束（`<`）的位置
+fn stripped_end(t: &[u8], i: usize) -> usize {
+    t[i + 1..].iter().position(|&c| c == b'<').map_or(i + 1, |k| i + 1 + k)
+}
 
 /// 去掉打印器内部的标记：不计入统计的标记本身，与只计入统计的整段
 fn clean(t: &str) -> String {
@@ -72,7 +80,7 @@ fn clean(t: &str) -> String {
     let mut hidden = false;
     let mut from = 0;
     for (i, &c) in t.as_bytes().iter().enumerate() {
-        if !(1..=4).contains(&c) {
+        if !(1..=4).contains(&c) && c != STRIPPED {
             continue;
         }
         if !hidden {
@@ -83,7 +91,7 @@ fn clean(t: &str) -> String {
             4 => hidden = false,
             _ => {}
         }
-        from = i + 1;
+        from = if c == STRIPPED { stripped_end(t.as_bytes(), i) } else { i + 1 };
     }
     if !hidden {
         out.push_str(&t[from..]);
@@ -97,7 +105,7 @@ fn clean_owned(t: String) -> String {
     let (mut w, mut from, mut hidden) = (0, 0, false);
     for i in 0..b.len() {
         let c = b[i];
-        if !(1..=4).contains(&c) {
+        if !(1..=4).contains(&c) && c != STRIPPED {
             continue;
         }
         if !hidden {
@@ -109,7 +117,7 @@ fn clean_owned(t: String) -> String {
             4 => hidden = false,
             _ => {}
         }
-        from = i + 1;
+        from = if c == STRIPPED { stripped_end(&b, i) } else { i + 1 };
     }
     if !hidden {
         let n = b.len() - from;
@@ -248,7 +256,7 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
     let spans = aliased_spans_par(rules, &body, exec);
     let has_locs = body.contains(LOC_START);
     // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
-    if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
+    if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) {
         return body;
     }
     let owned = body;
@@ -320,6 +328,17 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
                 }
                 i = (i + 1).min(b.len());
                 out.push_str(&text[start..i]);
+                continue;
+            }
+            if b[i] == STRIPPED {
+                // 去前缀的属性：有别名就换成别名，否则只留 `<..>`（里面的片段照常替换）
+                match aliased_at(rules, text, i + 1).and_then(|(end, _)| Some((end, names.iter().find(|(t, _)| clean(&text[i + 1..end]) == *t || &text[i + 1..end] == *t)?))) {
+                    Some((end, (_, name))) => {
+                        out.push_str(name);
+                        i = end;
+                    }
+                    None => i = stripped_end(b, i),
+                }
                 continue;
             }
             if !(skip && i == 0)
@@ -868,6 +887,11 @@ pub struct Printer<'p> {
 const PAR_MIN_OPS: usize = 64;
 
 impl<'p> Printer<'p> {
+    /// 去前缀打印方言属性（`full` 是完整形式 `#ns<..>`）：留给取别名时决定（见 [`STRIPPED`]）
+    pub(crate) fn stripped(full: &str) -> String {
+        format!("{}{full}", STRIPPED as char)
+    }
+
     /// 省掉方言前缀的类型（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
     /// 去掉前缀后什么都不剩（或不是这个前缀）时写完整类型
     pub fn type_stripped(t: &mlircontext::Type<'_>, prefix: &str) -> String {

@@ -152,7 +152,11 @@ fn print_dialect_attr(a: &Attribute<'_>, ns: &str) -> String {
         return String::from(word);
     }
     match a {
-        Attribute::Extended { ext, ty: None } if &*ext.name == ns => ext.body.as_deref().map_or_else(String::new, String::from),
+        Attribute::Extended { ext, ty: None } if &*ext.name == ns => match ext.body.as_deref() {
+            // `#ns<..>`：别名优先，取不到别名时才去前缀
+            Some(b) if b.starts_with('<') => crate::Printer::stripped(&format!("{a}")),
+            b => b.map_or_else(String::new, String::from),
+        },
         a => format!("{a}"),
     }
 }

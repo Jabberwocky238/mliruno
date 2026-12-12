@@ -695,7 +695,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                let ext = match ext.body.as_deref().and_then(|b| fastmath_body(&ext.name, b)) {
+                let ext = match ext.body.as_deref().and_then(|b| fastmath_body(&ext.name, b).or_else(|| llvm_body(&ext.name, b))) {
                     Some(b) => Extended { body: Some(Str::from(b)), ..ext },
                     None => ext,
                 };
@@ -1503,10 +1503,10 @@ fn dense_resource_body(body: &str) -> Option<String> {
 /// `!quant.uniform<..>` 的体按 MLIR `printUniformQuantizedType` / `printUniformQuantizedPerAxisType` 的写法：存储类型的上下界
 /// 是缺省范围时省掉；scale 同浮点属性的写法；零点为 0 时省掉；逐轴参数用 `,` 分隔。写法不认识
 /// （如分块量化）或已经规范时为 `None`
-/// `!llvm.struct` / `array` / `func` 的 body 按上游打印规整空白：连续空白并成一个空格，括号内侧与逗号前不留空格
+/// `!llvm.struct` / `array` / `func` 与 `#llvm.md_node` 的 body 按上游打印规整空白：连续空白并成一个空格，括号内侧与逗号前不留空格
 /// （字符串字面量里不动）；本已规整时返回 `None`
 fn llvm_body(name: &str, body: &str) -> Option<String> {
-    if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") {
+    if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") {
         return None;
     }
     let mut out = String::with_capacity(body.len());
