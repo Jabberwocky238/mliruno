@@ -468,6 +468,51 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok(Extended { name: name.into(), body: body.map(|b| self.expand(b)), params: Vec::new() })
     }
 
+    /// DLTI 属性（`#dlti.map` / `dl_spec` / `target_system_spec` / `target_device_spec` / `dl_entry`）：按结构读，body 存成
+    /// 上游打印的样子——容器里各项写 `键 = 值`（容器里的 `#dlti.dl_entry<键, 值>` 也改写成这样），单独的 `dl_entry` 写
+    /// `<键, 值>`；键是字符串或类型，值按属性读（数值等随之规范化）。不是 DLTI 属性时不动游标、返回 `None`
+    fn dlti(&mut self) -> R<Option<Extended<'a>>> {
+        const NAMES: [&str; 5] = ["dlti.map", "dlti.dl_spec", "dlti.target_system_spec", "dlti.target_device_spec", "dlti.dl_entry"];
+        let rest = &self.rest()[1..];
+        let Some(name) = NAMES.iter().find(|n| rest.starts_with(**n) && rest.as_bytes().get(n.len()) == Some(&b'<')) else { return Ok(None) };
+        self.pos += 1 + name.len() + 1;
+        let body = if *name == "dlti.dl_entry" {
+            let (k, v) = self.dlti_entry(",")?;
+            self.expect(">")?;
+            format!("<{k}, {v}>")
+        } else {
+            let mut items = Vec::new();
+            if !self.eat(">") {
+                loop {
+                    self.ws();
+                    let (k, v) = if self.rest().starts_with("#dlti.dl_entry<") {
+                        self.pos += "#dlti.dl_entry<".len();
+                        let kv = self.dlti_entry(",")?;
+                        self.expect(">")?;
+                        kv
+                    } else {
+                        self.dlti_entry("=")?
+                    };
+                    items.push(format!("{k} = {v}"));
+                    if self.eat(">") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            format!("<{}>", items.join(", "))
+        };
+        Ok(Some(Extended { name: Str::from(*name), body: Some(Str::from(body)), params: Vec::new() }))
+    }
+
+    /// DLTI 的一项：键（字符串或类型）、`sep`、值（属性）
+    fn dlti_entry(&mut self, sep: &str) -> R<(String, String)> {
+        let key = if self.at(b'"') { format!("\"{}\"", self.string()?) } else { self.ty()?.to_string() };
+        self.expect(sep)?;
+        let v = self.attr()?;
+        Ok((key, v.to_string()))
+    }
+
     /// 省掉方言前缀的类型（MLIR 的 `parseCustomTypeWithFallback`）：`!` 开头时是完整写法，
     /// 否则是 `prefix` 之后的 `<..>` 部分（`prefix = "!llvm.ptr"` 时 `<3>` 读成 `!llvm.ptr<3>`）
     pub fn ty_stripped(&mut self, prefix: &str) -> R<Type<'a>> {
@@ -639,6 +684,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
             b'@' => Attribute::SymbolRef(self.symbol_ref()?),
             b'#' => {
                 let start = self.pos;
+                if let Some(ext) = self.dlti()? {
+                    return Ok(Attribute::Extended { ext: Box::new(ext), ty: None });
+                }
                 let ext = self.extended('#')?;
                 if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
