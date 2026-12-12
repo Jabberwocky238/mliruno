@@ -51,7 +51,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 pub use affine_to_scf::AffineToScf;
 pub use amdgpu_to_rocdl::AmdgpuToRocdl;
-pub use gpu_lower::{GpuRuntime, GpuToRocdl};
+pub use gpu_lower::{GpuRuntime, GpuToNvvm, GpuToRocdl};
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
 pub use arith_to_riscv::ArithToRiscv;
@@ -91,6 +91,8 @@ enum GpuSpaces {
     None,
     /// ROCDL：global 1、workgroup 3、constant 4、private 5；amdgpu fat_raw_buffer 7、buffer_rsrc 8、fat_structured_buffer 9
     Rocdl,
+    /// NVVM：global 1、workgroup（shared）3、constant 4、private 0
+    Nvvm,
 }
 
 /// 数据布局没给 `index` 位宽时用的（同 MLIR 的缺省数据布局）
@@ -126,6 +128,12 @@ impl LlvmTypes {
         self
     }
 
+    /// gpu 地址空间按 NVVM 编号（convert-gpu-to-nvvm）
+    pub fn nvvm_spaces(mut self) -> Self {
+        self.spaces = GpuSpaces::Nvvm;
+        self
+    }
+
     /// 方言地址空间属性的编号
     fn dialect_space(&self, ext: &mlircontext::Extended<'_>) -> Option<u32> {
         let body = ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ');
@@ -135,6 +143,10 @@ impl LlvmTypes {
             (GpuSpaces::Rocdl, "gpu.address_space", "constant") => Some(4),
             (GpuSpaces::Rocdl, "gpu.address_space", "private") => Some(5),
             (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_raw_buffer") => Some(7),
+            (GpuSpaces::Nvvm, "gpu.address_space", "global") => Some(1),
+            (GpuSpaces::Nvvm, "gpu.address_space", "workgroup") => Some(3),
+            (GpuSpaces::Nvvm, "gpu.address_space", "constant") => Some(4),
+            (GpuSpaces::Nvvm, "gpu.address_space", "private") => Some(0),
             (GpuSpaces::Rocdl, "amdgpu.address_space", "buffer_rsrc") => Some(8),
             (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_structured_buffer") => Some(9),
             _ => None,

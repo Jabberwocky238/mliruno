@@ -17,7 +17,13 @@ use super::super::{Build, Cast, LlvmTypes};
 use crate::{Chipset, PassCx, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
-    t.add(GlobalId).add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
+    register_common(t);
+    t.add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
+}
+
+/// 两家共用的：gpu.global_id 展开
+pub(super) fn register_common(t: &mut RuleTable) {
+    t.add(GlobalId);
 }
 
 pub(super) const I32: Type<'static> = int(32);

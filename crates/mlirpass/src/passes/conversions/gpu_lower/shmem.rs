@@ -1,6 +1,6 @@
 //! `gpu.dynamic_shared_memory` → 模块里的 `llvm.mlir.global internal @__dynamic_shmem__N() {addr_space = ..} :
 //! !llvm.array<0 x 元素>`（同地址空间、同对齐的已有全局直接复用），用处 `addressof` + `getelementptr [0]` 后包成
-//! 形状为 0 的 memref 描述符（上游 `GPUDynamicSharedMemoryOpLowering`，ROCDL 不指定对齐）。
+//! 形状为 0 的 memref 描述符（上游 `GPUDynamicSharedMemoryOpLowering`；rocdl 不指定对齐，nvvm 按 128 位对齐）。
 
 use alloc::format;
 use alloc::string::String;
@@ -12,25 +12,30 @@ use mlirformat::dialects::{builtin, gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
 use super::super::{Build, FuncToLlvm, LlvmTypes};
+use super::Vendor;
 use crate::PassCx;
 
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes) {
+/// nvvm 共享内存的对齐（位）
+const NVVM_SHARED_ALIGN_BITS: i64 = 128;
+
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
     let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).get::<gpu::DynamicSharedMemoryOp>().is_some()).collect();
     if ops.is_empty() {
         return;
     }
     let Some(&r) = ssa.op(m).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
-    // 已有的全局：（名字，地址空间，是否零长数组）
-    let mut globals: Vec<(String, u32, Type<'static>)> = Vec::new();
+    // 已有的零长数组全局：（名字，地址空间，类型，对齐）
+    let mut globals: Vec<(String, u32, Type<'static>, i64)> = Vec::new();
     let mut names: Vec<String> = ssa
         .block(top)
         .ops()
         .filter_map(|o| ssa.op(o).get::<llvm::GlobalOp>())
         .map(|g| {
             let space = g.addr_space.as_ref().and_then(|a| a.int().ok()).map_or(0, |v| v as u32);
-            if g.alignment.is_none() && g.global_type.to_string().starts_with("!llvm.array<0 x") {
-                globals.push((g.sym_name.clone(), space, g.global_type.clone()));
+            if g.global_type.to_string().starts_with("!llvm.array<0 x") {
+                let align = g.alignment.as_ref().and_then(|a| a.int().ok()).map_or(0, |v| v as i64);
+                globals.push((g.sym_name.clone(), space, g.global_type.clone(), align));
             }
             g.sym_name.clone()
         })
@@ -42,8 +47,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         let Some(space) = t.memref_space(&ty) else { continue };
         let elem = t.convert(ty.element_type());
         let arr = Cursor::fixed_type(&format!("!llvm.array<0 x {elem}>"));
-        let name = match globals.iter().find(|(_, s, a)| *s == space && *a == arr) {
-            Some((n, _, _)) => n.clone(),
+        // 对齐：rocdl 不指定；nvvm 为 128 位（同上游 `kSharedMemoryAlignmentBit`）按元素位宽折成个数
+        let align = match v {
+            Vendor::Rocdl(_) => 0,
+            Vendor::Nvvm => NVVM_SHARED_ALIGN_BITS / i64::from(elem.bit_width().unwrap_or(8).max(1)),
+        };
+        let name = match globals.iter().find(|(_, s, a, al)| *s == space && *a == arr && *al == align) {
+            Some((n, _, _, _)) => n.clone(),
             None => {
                 let mut i = 0;
                 let n = loop {
@@ -60,12 +70,13 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                         sym_name: n.clone(),
                         linkage,
                         addr_space: Some(Attribute::of_int(i64::from(space).into(), Type::int(32))),
+                        alignment: (align != 0).then(|| Attribute::of_int(align.into(), Type::int(64))),
                         ..Default::default()
                     },
                     At::Start(top),
                 );
                 names.push(n.clone());
-                globals.push((n.clone(), space, arr.clone()));
+                globals.push((n.clone(), space, arr.clone(), align));
                 n
             }
         };

@@ -3,9 +3,10 @@
 //!
 //! - workgroup 附属内存：模块里补 `llvm.mlir.global internal @__wg_<函数>_<i>() {addr_space = 3}`，入口处
 //!   `llvm.mlir.addressof` + `llvm.getelementptr [0, 0]` 后按静态形状包成 memref 描述符；
-//! - private 附属内存：入口处 `llvm.alloca`（地址空间 5）后同样包成描述符；
-//! - 属性：`gpu.known_block_size` / `gpu.known_grid_size` / `gpu.known_cluster_size`；kernel 再加 `gpu.kernel`、
-//!   `rocdl.kernel`、`rocdl.reqd_work_group_size`（= known_block_size）与 `rocdl.flat_work_group_size`（各维乘积）；
+//! - private 附属内存：入口处 `llvm.alloca`（rocdl 地址空间 5，nvvm 0）后同样包成描述符；
+//! - 属性：`gpu.known_block_size` / `gpu.known_grid_size` / `gpu.known_cluster_size`；kernel 再加 `gpu.kernel`，rocdl 加
+//!   `rocdl.kernel`、`rocdl.reqd_work_group_size`（= known_block_size）与 `rocdl.flat_work_group_size`（各维乘积），nvvm 加
+//!   `nvvm.kernel`、`nvvm.maxntid`（= known_block_size）与 `nvvm.cluster_dim`（= known_cluster_size）；
 //! - 参数属性：func-to-llvm 之后由 [`fix_arg_attrs`] 把展开成多项的 memref 参数上的指针类属性抄到各个指针项上。
 
 use alloc::format;
@@ -18,9 +19,11 @@ use mlirformat::dialects::{builtin, func, gpu, llvm};
 use mlirformat::{At, Cursor, SsaCfg};
 
 use super::super::{Build, FuncToLlvm, LlvmTypes};
+use super::Vendor;
 use crate::PassCx;
 
-const PRIVATE_SPACE: u32 = 5;
+/// rocdl 的 private 地址空间（nvvm 为 0）
+const ROCDL_PRIVATE_SPACE: u32 = 5;
 const WORKGROUP_SPACE: u32 = 3;
 
 /// 展开成多项时要抄到指针项上的属性（同上游 `copyPointerAttribute` 的列表，noalias 除外）
@@ -63,7 +66,11 @@ fn named(name: &str, v: Attribute<'static>) -> NamedAttr<'static> {
 }
 
 /// 模块 `m` 顶层的 gpu.func 全部换成 func.func
-pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes) -> Vec<Lowered> {
+pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) -> Vec<Lowered> {
+    let private_space = match v {
+        Vendor::Rocdl(_) => ROCDL_PRIVATE_SPACE,
+        Vendor::Nvvm => 0,
+    };
     let Some(&r) = ssa.op(m).regions().first() else { return Vec::new() };
     let Some(&top) = ssa.region(r).blocks().first() else { return Vec::new() };
     let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).get::<gpu::Func>().is_some()).collect();
@@ -122,7 +129,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
                     let i64t = Type::int(64);
                     let count = b.value(&llvm::ConstantOp { value: Attribute::of_int(n.into(), i64t.clone()), res: i64t, ..Default::default() }, at);
                     let align = attribution_align(&g.private_attrib_attrs, idx);
-                    b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: Attribute::Type(elem), res: t.ptr_in(PRIVATE_SPACE), ..Default::default() }, at)
+                    b.value(&llvm::AllocaOp { array_size: count, alignment: align, elem_type: Attribute::Type(elem), res: t.ptr_in(private_space), ..Default::default() }, at)
                 };
                 let d = desc.from_static_shape(&mut b, &ty, ptr, at);
                 let cast = b.op(&builtin::UnrealizedConversionCast { inputs: vec![d], outputs: vec![ty.clone()], ..Default::default() }, at);
@@ -153,11 +160,24 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
         }
         if g.kernel {
             attrs.push(unit("gpu.kernel"));
-            attrs.push(unit("rocdl.kernel"));
-            if let Some(a) = &block {
-                attrs.push(named("rocdl.reqd_work_group_size", a.clone()));
-                let flat: i64 = ints(a).iter().product();
-                attrs.push(named("rocdl.flat_work_group_size", Attribute::Str { lit: Str::from(format!("{flat},{flat}")), ty: None }));
+            match v {
+                Vendor::Rocdl(_) => {
+                    attrs.push(unit("rocdl.kernel"));
+                    if let Some(a) = &block {
+                        attrs.push(named("rocdl.reqd_work_group_size", a.clone()));
+                        let flat: i64 = ints(a).iter().product();
+                        attrs.push(named("rocdl.flat_work_group_size", Attribute::Str { lit: Str::from(format!("{flat},{flat}")), ty: None }));
+                    }
+                }
+                Vendor::Nvvm => {
+                    attrs.push(unit("nvvm.kernel"));
+                    if let Some(a) = &block {
+                        attrs.push(named("nvvm.maxntid", a.clone()));
+                    }
+                    if let Some(a) = &g.known_cluster_size {
+                        attrs.push(named("nvvm.cluster_dim", a.clone()));
+                    }
+                }
             }
         }
         let f = func::FuncOp {

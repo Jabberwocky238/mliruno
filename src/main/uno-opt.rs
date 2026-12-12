@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToTensor, TosaLayerwiseConstantFold, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToRocdl, ArithToAmdgpu, Chipset, PromoteBuffersToStack, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToNvvm, GpuToRocdl, ArithToAmdgpu, Chipset, PromoteBuffersToStack, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 72] = [
+const PASSES: [(&str, &str); 73] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -121,6 +121,7 @@ const PASSES: [(&str, &str); 72] = [
     ("amdgpu-maskedload-to-load", "vector.maskedload / maskedstore 换成 load / store（fat raw buffer 上按越界情况分支）"),
     ("convert-amdgpu-to-rocdl", "amdgpu → rocdl / llvm（选项 chipset=gfxNNN）"),
     ("convert-gpu-to-rocdl", "gpu.module 里的 gpu 及其余方言 → rocdl / llvm（选项 chipset、index-bitwidth、allowed-dialects）"),
+    ("convert-gpu-to-nvvm", "gpu.module 里的 gpu 及其余方言 → nvvm / llvm（选项 index-bitwidth、allowed-dialects、use-bare-ptr-memref-call-conv）"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
     ("convert-to-llvm", "各方言一起转到 llvm（选项 filter-dialects=a,b,..、index-bitwidth=N；dynamic、allow-pattern-rollback 接受但不影响结果）"),
     ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw、vector-contract-lowering=dot|llvmintr、vector-transpose-lowering=eltwise|llvmintr）"),
@@ -434,6 +435,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "amdgpu-maskedload-to-load" => no_opts(&kv).map(|()| Box::new(AmdgpuMaskedloadToLoad::new()) as Box<dyn Pass>),
         "convert-amdgpu-to-rocdl" => chipset(name, &kv).map(|c| Box::new(AmdgpuToRocdl::new(c)) as Box<dyn Pass>),
         "convert-gpu-to-rocdl" => gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
+        "convert-gpu-to-nvvm" => gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
@@ -834,6 +836,22 @@ fn gpu_to_rocdl(name: &str, kv: &[(&str, &str)]) -> Result<GpuToRocdl, String> {
     }
     let chipset = Chipset::parse(c).ok_or_else(|| format!("Invalid chipset name: {c}"))?;
     Ok(GpuToRocdl::new(chipset).index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare).runtime(runtime))
+}
+
+/// convert-gpu-to-nvvm 的选项：`index-bitwidth`、`allowed-dialects`（逗号分隔）、`use-bare-ptr-memref-call-conv`；
+/// `has-redux`、`allow-pattern-rollback` 暂只接受
+fn gpu_to_nvvm(name: &str, kv: &[(&str, &str)]) -> Result<GpuToNvvm, String> {
+    let (mut bits, mut allowed, mut bare) = (0u32, Vec::new(), false);
+    for &(k, v) in kv {
+        match k {
+            "index-bitwidth" => bits = v.parse().map_err(|_| format!("{name} 的 index-bitwidth 应是整数：{v}"))?,
+            "allowed-dialects" => allowed = v.split(',').map(str::trim).filter(|d| !d.is_empty()).collect(),
+            "use-bare-ptr-memref-call-conv" => bare = flag(v).ok_or_else(|| format!("{name} 的 use-bare-ptr-memref-call-conv 应是布尔值：{v}"))?,
+            "has-redux" | "allow-pattern-rollback" => {}
+            _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+        }
+    }
+    Ok(GpuToNvvm::new().index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare))
 }
 
 fn flag(v: &str) -> Option<bool> {
