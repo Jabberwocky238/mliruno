@@ -41,6 +41,12 @@ macro_rules! dialect {
     (Emitc) => {
         $crate::dialects::emitc::EmitcDialect::all()
     };
+    (Quant) => {
+        $crate::dialects::quant::QuantDialect::all()
+    };
+    (Shape) => {
+        $crate::dialects::shape::ShapeDialect::all()
+    };
     (Func) => {
         $crate::dialects::func::FuncDialect::all()
     };

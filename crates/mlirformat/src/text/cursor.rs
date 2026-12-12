@@ -1566,7 +1566,15 @@ fn quant_uniform_body(name: &str, body: &str) -> Option<String> {
     }
     let rest = rest.strip_prefix(':')?.trim();
     let params = params.trim();
-    let out = if let Some(list) = params.strip_prefix('{') {
+    let out = if let Some((expressed, blocks)) = rest.split_once(":{") {
+        // sub-channel：`{维:块大小, ..}` 与嵌套的参数表（上游 `UniformQuantizedSubChannelType` 的打印用 `, ` 分隔）
+        let blocks = blocks.strip_suffix('}')?;
+        let blocks = blocks
+            .split(',')
+            .map(|b| b.split_once(':').and_then(|(d, k)| Some(format!("{}:{}", d.trim().parse::<i64>().ok()?, k.trim().parse::<i64>().ok()?))))
+            .collect::<Option<Vec<_>>>()?;
+        format!("<{storage}:{}:{{{}}}, {}>", expressed.trim(), blocks.join(", "), quant_nested(params)?)
+    } else if let Some(list) = params.strip_prefix('{') {
         let list = list.strip_suffix('}')?;
         if list.contains('{') {
             return None;
@@ -1579,6 +1587,20 @@ fn quant_uniform_body(name: &str, body: &str) -> Option<String> {
         format!("<{storage}:{rest}, {}>", quant_param(params)?)
     };
     (out != body).then_some(out)
+}
+
+/// sub-channel 的嵌套参数表：各层用 `, ` 分隔，叶子按 [`quant_param`] 规整
+fn quant_nested(s: &str) -> Option<String> {
+    let s = s.trim();
+    let Some(inner) = s.strip_prefix('{') else { return quant_param(s) };
+    let mut rest = inner.strip_suffix('}')?;
+    let mut parts = Vec::new();
+    while let Some((a, b)) = split_top(rest) {
+        parts.push(quant_nested(a)?);
+        rest = b;
+    }
+    parts.push(quant_nested(rest)?);
+    Some(format!("{{{}}}", parts.join(", ")))
 }
 
 /// 量化参数 `scale[:zero_point]`

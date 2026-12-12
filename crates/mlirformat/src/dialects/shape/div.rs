@@ -1,0 +1,13 @@
+use super::*;
+
+/// Division of sizes and indices
+#[mlir::op(
+    "shape.div",
+    format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct DivOp {
+    pub lhs: ValueId,
+    pub rhs: ValueId,
+    pub result: Type<'static>,
+}

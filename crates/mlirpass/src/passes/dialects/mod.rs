@@ -2,6 +2,7 @@
 
 mod amdgpu;
 mod emitc;
+mod quant;
 mod gpu;
 mod llvm;
 mod tosa;
@@ -12,6 +13,7 @@ pub use gpu::{AttachTarget, TargetKind};
 pub use xegpu::{XeGPUPeepholeOptimizer, XeGPUVectorLinearize};
 pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use emitc::WrapFuncInClass;
+pub use quant::LowerQuantOps;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};

@@ -10,6 +10,8 @@ pub mod builtin;
 pub mod scf;
 pub mod cf;
 pub mod emitc;
+pub mod quant;
+pub mod shape;
 pub mod complex;
 pub mod func;
 pub mod sparse_tensor;

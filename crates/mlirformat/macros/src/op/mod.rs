@@ -754,6 +754,16 @@ fn hand_written(s: &Schema) -> TokenStream {
 fn generic_only(s: &Schema) -> TokenStream {
     let (ident, op) = (&s.ident, &s.op);
     let msg = format!("`{op}` has no custom assembly form");
+    // 结果名字与 custom 形式无关（MLIR ODS 给多个结果的 op 生成的 `getAsmResultNames` 在通用格式下也用）
+    let names_fn = if s.has_names {
+        quote! {
+            fn result_names(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+                self.__result_names(ssa)
+            }
+        }
+    } else {
+        quote!()
+    };
     quote! {
         impl<'a> ::mliruno::format::IRParse<'a> for #ident {
             fn ir_parse(_: &::mliruno::context::Context, _: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
@@ -769,6 +779,8 @@ fn generic_only(s: &Schema) -> TokenStream {
             fn custom(&self, _: &::mliruno::format::SsaCfg<'_>) -> bool {
                 false
             }
+
+            #names_fn
         }
     }
 }

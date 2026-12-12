@@ -18,6 +18,7 @@ mod llvm;
 mod math;
 mod vector;
 mod memref;
+mod quant;
 
 pub(crate) use memref::{cast_foldable_into_consumer, strides_and_offset};
 mod tensor;
@@ -190,6 +191,7 @@ impl FoldTable {
         t.add::<dialects::affine::ApplyOp>();
         t.add::<dialects::affine::LinearizeIndexOp>();
         t.add::<dialects::affine::DelinearizeIndexOp>();
+        t.add::<dialects::quant::DequantizeCastOp>().add::<dialects::quant::QuantizeCastOp>().add::<dialects::quant::StorageCastOp>();
         t.materialize_with::<dialects::arith::Constant>("affine");
         t.add::<dialects::builtin::UnrealizedConversionCast>();
         t.add::<dialects::complex::ConstantOp>();
