@@ -1,6 +1,6 @@
 //! `ArithToEmitC`：arith 方言 → emitc 方言（MLIR 的 `-convert-arith-to-emitc`，`ArithToEmitC.cpp`）。
 //!
-//! 类型按 [`emitc_lower::convert`] 转（`index` → `!emitc.size_t`）。整数运算按 C 的语义调整有无符号：没有 `nsw` 的加减乘、
+//! 类型按 [`EmitcTypes`] 转（`index` → `!emitc.size_t`）。整数运算按 C 的语义调整有无符号：没有 `nsw` 的加减乘、
 //! 位运算、无符号除余与无符号移位在无符号类型上做，前后用 `emitc.cast` 转；移位另外判断移位量不超过位宽（超过给 0，
 //! 包在一个 `emitc.expression` 里）。浮点比较按有序 / 无序补上 NaN 判断。转不了的 op 报错（arith 是非法方言）。
 
@@ -12,7 +12,7 @@ use mlircontext::{Attribute, OpId, Signedness, Type, ValueId};
 use mlirformat::dialects::{arith, emitc};
 use mlirformat::{At, Exec, OverflowFlags, SsaCfg};
 
-use super::emitc_lower::{adapt, convert, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
+use super::emitc_lower::{EmitcTypes, adapt, is_pointer_wide, is_supported_float, is_supported_int, with_signedness};
 use super::{Cast, Lowering};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -23,7 +23,9 @@ pub struct ArithToEmitC {
 
 impl Default for ArithToEmitC {
     fn default() -> Self {
-        Self { lowering: Lowering::new(rules(), &["arith"]).target("emitc") }
+        let mut t = RuleTable::new();
+        add_rules(&mut t);
+        Self { lowering: Lowering::new(t, &["arith"]).target("emitc") }
     }
 }
 
@@ -48,9 +50,8 @@ impl Pass for ArithToEmitC {
     }
 }
 
-/// 上游 `populateArithToEmitCPatterns` 的全部规则
-pub(super) fn rules() -> RuleTable {
-    let mut t = RuleTable::new();
+/// 登记上游 `populateArithToEmitCPatterns` 的全部规则
+pub(super) fn add_rules(t: &mut RuleTable) {
     t.add(ConstantRule)
         .add(AddFRule)
         .add(DivFRule)
@@ -84,7 +85,11 @@ pub(super) fn rules() -> RuleTable {
         .add(FPToUIRule)
         .add(ExtFRule)
         .add(TruncFRule);
-    t
+}
+
+/// arith 的类型转换带 `index` → `!emitc.size_t`
+fn convert(t: &Type<'_>) -> Option<Type<'static>> {
+    EmitcTypes::SIZE_T.convert(t)
 }
 
 /// 操作数换成转换后的类型（上游 adaptor 的操作数）

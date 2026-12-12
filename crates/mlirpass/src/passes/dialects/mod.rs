@@ -1,6 +1,7 @@
 //! 方言专属的 pass（SPEC 7.2：`passes/dialects/<方言>/`）
 
 mod amdgpu;
+mod emitc;
 mod gpu;
 mod llvm;
 mod tosa;
@@ -10,6 +11,7 @@ pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, T
 pub use gpu::{AttachTarget, TargetKind};
 pub use xegpu::{XeGPUPeepholeOptimizer, XeGPUVectorLinearize};
 pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
+pub use emitc::WrapFuncInClass;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};

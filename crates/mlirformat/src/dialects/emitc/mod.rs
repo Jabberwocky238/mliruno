@@ -199,6 +199,18 @@ pub enum ClassType {
     Union,
 }
 
+/// `!emitc.lvalue<T>` 的 `T`（`emitc.load` 的结果类型，上游 `LValueType::getValueType`）；不是左值类型时为它本身
+fn lvalue_value_type(t: &Type<'_>) -> Type<'static> {
+    if let Type::Extended(e) = t
+        && &*e.name == "emitc.lvalue"
+        && let Some(inner) = e.body.as_deref().and_then(|b| b.strip_prefix('<')).and_then(|b| b.strip_suffix('>'))
+        && let Ok(t) = crate::text::parse_type(inner)
+    {
+        return t;
+    }
+    t.clone().into_static()
+}
+
 /// 初值按什么类型读（上游 `getInitializerTypeForGlobal`）：`!emitc.array<..>` 按同形状的 tensor，其余按它本身
 fn initializer_type(t: &Type<'_>) -> Type<'static> {
     if let Type::Extended(e) = t

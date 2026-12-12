@@ -65,9 +65,30 @@ fn is_supported(t: &Type<'_>) -> bool {
     }
 }
 
-/// 转到 emitc 时的类型转换（上游 `EmitCTypeConverter` + `index` → `!emitc.size_t`）：转不了时为 `None`
-pub(super) fn convert(t: &Type<'_>) -> Option<Type<'static>> {
-    if *t == Type::Index {
+/// 转到 emitc 时的类型转换（上游 `EmitCTypeConverter`）
+#[derive(Clone, Copy, Default)]
+pub(super) struct EmitcTypes {
+    /// `index` → `!emitc.size_t`（上游 `populateEmitCSizeTTypeConversions`，arith 的规则会加上它）
+    size_t: bool,
+}
+
+impl EmitcTypes {
+    /// 带 `index` → `!emitc.size_t`
+    pub(super) const SIZE_T: Self = Self { size_t: true };
+
+    /// `size_t` 为真时带上 `index` → `!emitc.size_t`
+    pub(super) fn new(size_t: bool) -> Self {
+        Self { size_t }
+    }
+
+    /// 转换后的类型；转不了时为 `None`
+    pub(super) fn convert(self, t: &Type<'_>) -> Option<Type<'static>> {
+        convert(t, self.size_t)
+    }
+}
+
+fn convert(t: &Type<'_>, size_t_index: bool) -> Option<Type<'static>> {
+    if size_t_index && *t == Type::Index {
         return Some(size_t());
     }
     if let Type::Shaped(s) = t
@@ -79,7 +100,7 @@ pub(super) fn convert(t: &Type<'_>) -> Option<Type<'static>> {
         if !s.extras.is_empty() || dims.contains(&0) {
             return None;
         }
-        let elem = convert(&s.elem)?;
+        let elem = convert(&s.elem, size_t_index)?;
         if dims.is_empty() {
             return Some(emitc_type("ptr", Some(format!("<{elem}>"))));
         }

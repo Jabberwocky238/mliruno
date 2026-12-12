@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToXeGPU, AttachTarget, TargetKind, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithToEmitC, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToXeGPU, AttachTarget, TargetKind, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 98] = [
+const PASSES: [(&str, &str); 102] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -181,6 +181,10 @@ const PASSES: [(&str, &str); 98] = [
     ("fold-memref-alias-ops", "读写、vector 传输折过 memref 别名 op，合并嵌套 subview"),
     ("promote-buffers-to-stack", "小的 memref.alloc 改成 memref.alloca（选项 max-alloc-size-in-bytes、max-rank-of-allocated-memref）"),
     ("convert-arith-to-emitc", "arith → emitc（index → !emitc.size_t；整数按 C 语义调整有无符号）"),
+    ("convert-func-to-emitc", "func.func / call / return → emitc（选项 lower-to-cpp，缺省真：多结果的不转；假时打包成结构体）"),
+    ("convert-memref-to-emitc", "静态形状的 memref → emitc 数组 / 指针，alloc / copy 调 C 库函数（选项 lower-to-cpp：补 C++ 头文件）"),
+    ("convert-to-emitc", "arith / func / memref 一起转到 emitc（选项 filter-dialects=a,b、lower-to-cpp）"),
+    ("wrap-emitc-func-in-class", "emitc.func 包成 emitc.class：参数与用到的全局变量变成字段（选项 func-name，缺省 operator()）"),
     ("convert-elementwise-to-linalg", "有秩张量上的逐元素 op 换成 linalg.generic"),
     ("convert-math-to-funcs", "math.ipowi / fpowi / ctlz 换成调用模块里新建的软件实现（选项 min-width-of-fpowi-exponent、convert-ctlz）"),
     ("scf-parallel-loop-tiling", "最内层 scf.parallel 分块成两层（选项 parallel-loop-tile-sizes=a,b,..、no-min-max-bounds）"),
@@ -703,6 +707,48 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(p))
         }
         "convert-arith-to-emitc" => no_opts(&kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>),
+        "convert-func-to-emitc" => {
+            let mut p = FuncToEmitC::new();
+            for (k, v) in &kv {
+                p = match *k {
+                    "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
+                };
+            }
+            Ok(Box::new(p))
+        }
+        "convert-memref-to-emitc" => {
+            let mut p = MemRefToEmitC::new();
+            for (k, v) in &kv {
+                p = match *k {
+                    "lower-to-cpp" => p.lower_to_cpp(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：lower-to-cpp=true|false）")),
+                };
+            }
+            Ok(Box::new(p))
+        }
+        "convert-to-emitc" => {
+            let mut filter = Vec::new();
+            let mut cpp = None;
+            for (k, v) in &kv {
+                match *k {
+                    "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|d| !d.is_empty()).map(String::from)),
+                    "lower-to-cpp" => cpp = Some(flag(v).ok_or_else(|| format!("{name} 的 lower-to-cpp 要 true / false"))?),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：filter-dialects=a,b、lower-to-cpp=true|false）")),
+                }
+            }
+            ConvertToEmitC::new(&filter, cpp).map(|p| Box::new(p) as Box<dyn Pass>)
+        }
+        "wrap-emitc-func-in-class" => {
+            let mut p = WrapFuncInClass::new();
+            for (k, v) in &kv {
+                p = match *k {
+                    "func-name" => p.func_name(v),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：func-name=名字）")),
+                };
+            }
+            Ok(Box::new(p))
+        }
         "convert-elementwise-to-linalg" => no_opts(&kv).map(|()| Box::new(ElementwiseToLinalg::new()) as Box<dyn Pass>),
         "convert-math-to-funcs" => {
             let mut p = MathToFuncs::new();
