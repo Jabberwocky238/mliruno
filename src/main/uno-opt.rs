@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToTensor, TosaLayerwiseConstantFold, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuToRocdl, ArithToAmdgpu, Chipset, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToRocdl, ArithToAmdgpu, Chipset, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -799,22 +799,29 @@ fn chipset(name: &str, kv: &[(&str, &str)]) -> Result<Chipset, String> {
 }
 
 /// convert-gpu-to-rocdl 的选项：`chipset`（缺省 gfx000）、`index-bitwidth`、`allowed-dialects`（逗号分隔）、
-/// `use-bare-ptr-memref-call-conv`、`runtime`（暂只接受）
+/// `use-bare-ptr-memref-call-conv`、`runtime`（Unknown / HIP / OpenCL）
 fn gpu_to_rocdl(name: &str, kv: &[(&str, &str)]) -> Result<GpuToRocdl, String> {
     let mut c = "gfx000";
-    let (mut bits, mut allowed, mut bare) = (0u32, Vec::new(), false);
+    let (mut bits, mut allowed, mut bare, mut runtime) = (0u32, Vec::new(), false, GpuRuntime::Unknown);
     for &(k, v) in kv {
         match k {
             "chipset" => c = v,
             "index-bitwidth" => bits = v.parse().map_err(|_| format!("{name} 的 index-bitwidth 应是整数：{v}"))?,
             "allowed-dialects" => allowed = v.split(',').map(str::trim).filter(|d| !d.is_empty()).collect(),
             "use-bare-ptr-memref-call-conv" => bare = flag(v).ok_or_else(|| format!("{name} 的 use-bare-ptr-memref-call-conv 应是布尔值：{v}"))?,
-            "runtime" => {}
+            "runtime" => {
+                runtime = match v {
+                    "HIP" => GpuRuntime::Hip,
+                    "OpenCL" => GpuRuntime::OpenCl,
+                    "Unknown" => GpuRuntime::Unknown,
+                    _ => return Err(format!("{name} 的 runtime 应是 Unknown / HIP / OpenCL：{v}")),
+                }
+            }
             _ => return Err(format!("{name} 不认识选项 {k}={v}")),
         }
     }
     let chipset = Chipset::parse(c).ok_or_else(|| format!("Invalid chipset name: {c}"))?;
-    Ok(GpuToRocdl::new(chipset).index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare))
+    Ok(GpuToRocdl::new(chipset).index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare).runtime(runtime))
 }
 
 fn flag(v: &str) -> Option<bool> {

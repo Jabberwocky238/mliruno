@@ -51,7 +51,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 pub use affine_to_scf::AffineToScf;
 pub use amdgpu_to_rocdl::AmdgpuToRocdl;
-pub use gpu_to_rocdl::GpuToRocdl;
+pub use gpu_to_rocdl::{GpuRuntime, GpuToRocdl};
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
 pub use arith_to_riscv::ArithToRiscv;

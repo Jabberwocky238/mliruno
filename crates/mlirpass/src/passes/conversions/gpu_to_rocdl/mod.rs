@@ -8,6 +8,7 @@
 //! - `barrier`：gpu.barrier → 栅栏 + 屏障
 //! - `subgroup`：subgroup_id、subgroup_broadcast、ballot、shuffle
 //! - `shmem`：dynamic_shared_memory → 零长全局
+//! - `printf`：gpu.printf（HIP / OpenCL）
 //! - `math`：math → `__ocml_*` 调用
 //! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
@@ -15,6 +16,7 @@ mod barrier;
 mod gpu_func;
 mod index;
 mod math;
+mod printf;
 mod shmem;
 mod subgroup;
 
@@ -34,6 +36,9 @@ const AMDGCN_DATA_LAYOUT: &str = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-
 const DATA_LAYOUT: &str = "llvm.data_layout";
 const EMIT_C_INTERFACE: &str = "llvm.emit_c_interface";
 
+pub use printf::Runtime as GpuRuntime;
+use printf::Runtime;
+
 /// convert-gpu-to-rocdl
 pub struct GpuToRocdl {
     chipset: Chipset,
@@ -43,11 +48,13 @@ pub struct GpuToRocdl {
     allowed: Vec<String>,
     /// `use-bare-ptr-memref-call-conv`
     bare_ptr: bool,
+    /// `runtime`（printf 的转法）
+    runtime: Runtime,
 }
 
 impl GpuToRocdl {
     pub fn new(chipset: Chipset) -> Self {
-        Self { chipset, index_bits: 0, allowed: Vec::new(), bare_ptr: false }
+        Self { chipset, index_bits: 0, allowed: Vec::new(), bare_ptr: false, runtime: Runtime::Unknown }
     }
 
     /// `index` 的位宽（`index-bitwidth`）
@@ -59,6 +66,12 @@ impl GpuToRocdl {
     /// memref 参数用 bare-ptr 调用约定（`use-bare-ptr-memref-call-conv`）
     pub fn bare_ptr_call_conv(mut self, on: bool) -> Self {
         self.bare_ptr = on;
+        self
+    }
+
+    /// printf 按哪个运行时转（`runtime`）
+    pub fn runtime(mut self, r: Runtime) -> Self {
+        self.runtime = r;
         self
     }
 
@@ -112,6 +125,7 @@ impl Pass for GpuToRocdl {
             index::declare(cx, ssa, m, &types);
             let lowered = gpu_func::lower(cx, ssa, m, &types);
             shmem::lower(cx, ssa, m, &types);
+            printf::lower(cx, ssa, m, &types, self.runtime);
             AmdgpuToRocdl::new(self.chipset).run(cx, ssa, m, exec)?;
             let names: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
             let all = ConvertToLlvm::new(types).bare_ptr_call_conv(self.bare_ptr);
