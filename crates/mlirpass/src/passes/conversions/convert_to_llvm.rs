@@ -22,12 +22,14 @@ const DIALECTS: [&str; 9] = ["func", "arith", "cf", "complex", "index", "math", 
 pub struct ConvertToLlvm {
     types: LlvmTypes,
     filter: Vec<String>,
+    /// func 用 bare-ptr 调用约定（gpu-to-rocdl 的 `use-bare-ptr-memref-call-conv`）
+    bare_ptr: bool,
 }
 
 impl ConvertToLlvm {
     /// 转 IR 里出现的全部支持的方言
     pub fn new(types: LlvmTypes) -> Self {
-        Self { types, filter: Vec::new() }
+        Self { types, filter: Vec::new(), bare_ptr: false }
     }
 
     /// 只转这些方言（`filter-dialects`）；有不支持的方言时 `Err` 给出它
@@ -39,11 +41,17 @@ impl ConvertToLlvm {
         Ok(self)
     }
 
+    /// func 用 bare-ptr 调用约定
+    pub fn bare_ptr_call_conv(mut self, on: bool) -> Self {
+        self.bare_ptr = on;
+        self
+    }
+
     /// 方言 `name` 的那份转换
     fn lowering(&self, name: &str) -> Option<Box<dyn Pass>> {
         let t = self.types;
         Some(match name {
-            "func" => Box::new(FuncToLlvm::new(t)),
+            "func" => Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(self.bare_ptr)),
             "arith" => Box::new(ArithToLlvm::new(t)),
             "cf" => Box::new(CfToLlvm::new(t)),
             "complex" => Box::new(ComplexToLlvm::new(t, ComplexRange::default())),

@@ -39,16 +39,24 @@ pub struct GpuToRocdl {
     index_bits: u32,
     /// `allowed-dialects`（空：全部）
     allowed: Vec<String>,
+    /// `use-bare-ptr-memref-call-conv`
+    bare_ptr: bool,
 }
 
 impl GpuToRocdl {
     pub fn new(chipset: Chipset) -> Self {
-        Self { chipset, index_bits: 0, allowed: Vec::new() }
+        Self { chipset, index_bits: 0, allowed: Vec::new(), bare_ptr: false }
     }
 
     /// `index` 的位宽（`index-bitwidth`）
     pub fn index_bitwidth(mut self, bits: u32) -> Self {
         self.index_bits = bits;
+        self
+    }
+
+    /// memref 参数用 bare-ptr 调用约定（`use-bare-ptr-memref-call-conv`）
+    pub fn bare_ptr_call_conv(mut self, on: bool) -> Self {
+        self.bare_ptr = on;
         self
     }
 
@@ -103,10 +111,13 @@ impl Pass for GpuToRocdl {
             let lowered = gpu_func::lower(cx, ssa, m, &types);
             AmdgpuToRocdl::new(self.chipset).run(cx, ssa, m, exec)?;
             let names: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
-            let rest = if names.is_empty() { ConvertToLlvm::new(types) } else { ConvertToLlvm::new(types).filter_dialects(&names).map_err(|e| PassError::new(self.name(), e))? };
+            let all = ConvertToLlvm::new(types).bare_ptr_call_conv(self.bare_ptr);
+            let rest = if names.is_empty() { all } else { all.filter_dialects(&names).map_err(|e| PassError::new(self.name(), e))? };
             rest.run(cx, ssa, m, exec)?;
             ReconcileUnrealizedCasts::new().run(cx, ssa, m, exec)?;
-            gpu_func::fix_arg_attrs(ssa, m, &types, &lowered);
+            if !self.bare_ptr {
+                gpu_func::fix_arg_attrs(ssa, m, &types, &lowered);
+            }
         }
         Ok(())
     }

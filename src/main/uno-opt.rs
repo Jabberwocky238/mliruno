@@ -799,21 +799,22 @@ fn chipset(name: &str, kv: &[(&str, &str)]) -> Result<Chipset, String> {
 }
 
 /// convert-gpu-to-rocdl 的选项：`chipset`（缺省 gfx000）、`index-bitwidth`、`allowed-dialects`（逗号分隔）、
-/// `use-bare-ptr-memref-call-conv`、`runtime`（后两个暂只接受）
+/// `use-bare-ptr-memref-call-conv`、`runtime`（暂只接受）
 fn gpu_to_rocdl(name: &str, kv: &[(&str, &str)]) -> Result<GpuToRocdl, String> {
     let mut c = "gfx000";
-    let (mut bits, mut allowed) = (0u32, Vec::new());
+    let (mut bits, mut allowed, mut bare) = (0u32, Vec::new(), false);
     for &(k, v) in kv {
         match k {
             "chipset" => c = v,
             "index-bitwidth" => bits = v.parse().map_err(|_| format!("{name} 的 index-bitwidth 应是整数：{v}"))?,
             "allowed-dialects" => allowed = v.split(',').map(str::trim).filter(|d| !d.is_empty()).collect(),
-            "use-bare-ptr-memref-call-conv" | "runtime" => {}
+            "use-bare-ptr-memref-call-conv" => bare = flag(v).ok_or_else(|| format!("{name} 的 use-bare-ptr-memref-call-conv 应是布尔值：{v}"))?,
+            "runtime" => {}
             _ => return Err(format!("{name} 不认识选项 {k}={v}")),
         }
     }
     let chipset = Chipset::parse(c).ok_or_else(|| format!("Invalid chipset name: {c}"))?;
-    Ok(GpuToRocdl::new(chipset).index_bitwidth(bits).allowed_dialects(&allowed))
+    Ok(GpuToRocdl::new(chipset).index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare))
 }
 
 fn flag(v: &str) -> Option<bool> {
