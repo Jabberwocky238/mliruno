@@ -59,6 +59,7 @@ impl VectorDialect {
 }
 
 mod bitcast;
+mod constraints;
 mod broadcast;
 mod compressstore;
 mod constant_mask;
@@ -99,6 +100,8 @@ mod type_cast;
 mod vscale;
 mod yield_;
 
+use constraints::{BitCast, Broadcast, ConstantMask, CreateMask, ExtractPosition, ExtractStridedSlice, InsertPosition, InsertStridedSlice, Load, MultiReduction, OuterProduct, Reduction, ShapeCast, ShuffleMask, Store, Transpose};
+
 pub use bitcast::BitCastOp;
 pub use broadcast::BroadcastOp;
 pub use compressstore::CompressStoreOp;
@@ -138,3 +141,6 @@ pub use transpose::TransposeOp;
 pub use type_cast::TypeCastOp;
 pub use vscale::VectorScaleOp;
 pub use yield_::YieldOp;
+
+#[cfg(test)]
+mod test_verify;

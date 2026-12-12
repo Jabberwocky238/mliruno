@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.load",
     format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)",
+    traits(Load(base, indices, result))
 )]
 pub struct LoadOp {
     pub base: ValueId,

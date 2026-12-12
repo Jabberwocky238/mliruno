@@ -1,8 +1,8 @@
 //! 目标机：按 rustc 的 `--target` 与 `-Ctarget-feature` 选方言、选指令与寄存器分配，把一个 CGU 的 llvm 方言 IR
 //! 下降成机器指令并写成 ELF 目标文件。
 //!
-//! 流水线：llvm-sroa → mem2reg → instcombine（规范化 + llvm 整数与分支规则）→ inline（被调者不超过 `INLINE_LIMIT` 个 op，或只剩一处调用的内部函数）→ llvm-sroa → mem2reg → instcombine → gvn（冗余读、分支条件传播）→ instcombine → llvm-tailcallelim（自递归尾调用改循环）→ instcombine → llvm-indvars（按归纳变量范围折比较）→ instcombine → llvm-loop-unroll（常量次数的循环完全展开）→ instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → llvm-licm（循环不变量外提）→ CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
-//! （`riscv-regalloc` / `aarch64-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
+//! 流水线：llvm-sroa → mem2reg → instcombine（规范化 + llvm 整数与分支规则）→ inline（被调者不超过 `INLINE_LIMIT` 个 op，或只剩一处调用的内部函数）→ llvm-sroa → mem2reg → instcombine → gvn（冗余读、分支条件传播）→ instcombine → llvm-tailcallelim（自递归尾调用改循环）→ instcombine → llvm-indvars（按归纳变量范围折比较）→ instcombine → llvm-loop-unroll（常量次数的循环完全展开）→ instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → llvm-licm（循环不变量外提）→ CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64` / `convert-llvm-to-x86`）→ 寄存器分配
+//! （`riscv-regalloc` / `aarch64-regalloc` / `x86-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
 
 use std::path::Path;
 
@@ -15,10 +15,11 @@ use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
+use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::Dialects;
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, IndVarSimplify, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim};
-use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target};
+use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, IndVarSimplify, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限）
 const INLINE_LIMIT: usize = 50;
@@ -26,6 +27,8 @@ const INLINE_LIMIT: usize = 50;
 /// 目标机
 pub(crate) enum Machine {
     Aarch64,
+    /// x86-64（SysV）
+    X86_64,
     /// `abi`：浮点调用约定（`lp64d` 等）；`ext`：启用的扩展
     Riscv64 { ext: RiscvExt, abi: RiscvFloatAbi },
     Riscv32 { ext: RiscvExt, abi: RiscvFloatAbi },
@@ -146,9 +149,10 @@ impl Machine {
         };
         Ok(match sess.target.arch {
             Arch::AArch64 => Machine::Aarch64,
+            Arch::X86_64 => Machine::X86_64,
             Arch::RiscV64 => Machine::Riscv64 { ext: RiscvExt::new(sess), abi: abi()? },
             Arch::RiscV32 => Machine::Riscv32 { ext: RiscvExt::new(sess), abi: abi()? },
-            ref a => return Err(format!("目标架构 `{}` 还没有选指令（现有 riscv32、riscv64、aarch64）", a.desc())),
+            ref a => return Err(format!("目标架构 `{}` 还没有选指令（现有 riscv32、riscv64、aarch64、x86_64）", a.desc())),
         })
     }
 
@@ -157,6 +161,7 @@ impl Machine {
         let mut d = Dialects::new();
         match self {
             Machine::Aarch64 => d.add(Aarch64Isa::default()),
+            Machine::X86_64 => d.add(X86Isa::<Bits64>::default()),
             Machine::Riscv64 { ext, .. } => d.add(ext.dialect::<Rv64>()),
             Machine::Riscv32 { ext, .. } => d.add(ext.dialect::<Rv32>()),
         }
@@ -172,6 +177,7 @@ impl Machine {
         let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(TailCallElim::new()).add(InstCombine::new()).add(IndVarSimplify::new()).add(InstCombine::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(LoopHoist::new()).add(CommonSubexpressionElimination::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
+            Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86RegAlloc::new()),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv64()),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv32()),
         }
@@ -181,6 +187,7 @@ impl Machine {
     fn writer(&self) -> ElfWriter {
         match self {
             Machine::Aarch64 => ElfWriter::new(Aarch64::new()),
+            Machine::X86_64 => ElfWriter::new(X86_64),
             Machine::Riscv64 { ext, abi } => ElfWriter::new(Riscv::rv64(ext.elf_flags(*abi))),
             Machine::Riscv32 { ext, abi } => ElfWriter::new(Riscv::rv32(ext.elf_flags(*abi))),
         }

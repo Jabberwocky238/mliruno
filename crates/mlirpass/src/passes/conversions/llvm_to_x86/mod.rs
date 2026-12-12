@@ -13,13 +13,14 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 x86 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）；`emit.rs` 是生成指令的小工具。`i128`、原子读改写、内建函数还没做（规则不匹配，报错）。
+//! `float.rs`（浮点）、`wide.rs`（`i128`）；`emit.rs` 是生成指令的小工具。原子读改写、内建函数还没做（规则不匹配，报错）。
 
 mod ctrl;
 mod emit;
 mod float;
 mod int;
 mod mem;
+mod wide;
 
 use alloc::vec::Vec;
 
@@ -53,6 +54,7 @@ impl LlvmToX86 {
         mem::register(&mut rules);
         ctrl::register(&mut rules);
         float::register(&mut rules);
+        wide::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }
     }
 

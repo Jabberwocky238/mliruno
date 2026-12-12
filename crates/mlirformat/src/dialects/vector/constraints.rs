@@ -1,0 +1,515 @@
+//! vector 方言自己的结构约束（`VectorOps.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4）。报错同上游。
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, ShapedKind, ShapedType as _, Type, ValueId};
+
+use crate::{Constraint, SsaCfg};
+
+/// vector 类型的各维与 scalable 标记
+fn vector(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
+    let s = ty.shaped().filter(|s| s.kind == ShapedKind::Vector)?;
+    let shape = s.shape.as_ref()?;
+    Some((shape.iter().map(i64::from).collect(), shape.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
+}
+
+fn rank(ty: &Type<'_>) -> Option<usize> {
+    vector(ty).map(|(d, _)| d.len())
+}
+
+fn statics(a: &Attribute<'_>) -> Vec<i64> {
+    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+}
+
+/// 上游 `isValidPositiveIndexOrPoison`（毒值下标为 -1）
+fn valid_index(i: i64, size: i64) -> bool {
+    i == -1 || (0..size).contains(&i)
+}
+
+/// 上游 `isSupportedCombiningKind`
+fn supported_kind(kind: &str, elem: &Type<'_>) -> bool {
+    let int = matches!(elem, Type::Integer { .. } | Type::Index);
+    let float = matches!(elem, Type::Float(_));
+    match kind {
+        "add" | "mul" => int || float,
+        "minui" | "minsi" | "maxui" | "maxsi" | "and" | "or" | "xor" => int,
+        "minnumf" | "maxnumf" | "minimumf" | "maximumf" => float,
+        _ => false,
+    }
+}
+
+fn kind_name<'k>(a: &'k Attribute<'_>) -> &'k str {
+    a.case_of("vector.kind").unwrap_or("")
+}
+
+fn scalable_dim(n: i64, s: bool) -> String {
+    if s { format!("[{n}]") } else { format!("{n}") }
+}
+
+/// `vector.broadcast`：`BroadcastOp::verify`（`isBroadcastableTo`）
+pub struct Broadcast;
+
+impl Constraint<(&ValueId, &Type<'static>)> for Broadcast {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let Some((dd, ds)) = vector(result) else { return Ok(()) };
+        let Some((sd, ss)) = vector(src) else {
+            if src == result.element_type() {
+                return Ok(());
+            }
+            return Err(String::from("source type is not a vector"));
+        };
+        if sd.len() > dd.len() {
+            return Err(String::from("source rank higher than destination rank"));
+        }
+        let lead = dd.len() - sd.len();
+        for i in 0..sd.len() {
+            let (s, d, sf, df) = (sd[i], dd[lead + i], ss[i], ds[lead + i]);
+            let bad = (s != 1 && s != d) || (s == 1 && sf && d != 1) || (sf != df && (s != 1 || sf));
+            if bad {
+                return Err(format!("dimension mismatch ({} vs. {})", scalable_dim(s, sf), scalable_dim(d, df)));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 下标位置：动态标记数、个数、范围（`ExtractOp::verify` / `InsertOp::verify` 共用）
+fn positions(dynamic: &[ValueId], statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), String> {
+    let marks = statics_.iter().filter(|p| **p == Dim::DYNAMIC).count();
+    if !dest && marks != dynamic.len() {
+        return Err(String::from("mismatch between dynamic and static positions (kDynamic marker but no corresponding dynamic position) -- this can only happen due to an incorrect fold/rewrite"));
+    }
+    if statics_.len() > dims.len() {
+        return Err(if dest { String::from("expected position attribute of rank no greater than dest vector rank") } else { String::from("expected position attribute of rank no greater than vector rank") });
+    }
+    Ok(())
+}
+
+fn position_bounds(statics_: &[i64], dims: &[i64], dest: bool) -> Result<(), String> {
+    for (i, (&p, &n)) in statics_.iter().zip(dims).enumerate() {
+        if p != Dim::DYNAMIC && !valid_index(p, n) {
+            let what = if dest { "dest vector dimension" } else { "vector dimension or poison (-1)" };
+            return Err(format!("expected position attribute #{} to be a non-negative integer smaller than the corresponding {what}", i + 1));
+        }
+    }
+    Ok(())
+}
+
+/// `vector.extract`：`ExtractOp::verify`
+pub struct ExtractPosition;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for ExtractPosition {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dynamic, position, result): (&ValueId, &Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if rank(result) == Some(0) {
+            return Err(String::from("expected a scalar instead of a 0-d vector as the result type"));
+        }
+        let Some((dims, _)) = vector(ssa.value(*source).ty()) else { return Ok(()) };
+        let pos = statics(position);
+        positions(dynamic, &pos, &dims, false)?;
+        position_bounds(&pos, &dims, false)
+    }
+}
+
+/// `vector.insert`：`InsertOp::verify`
+pub struct InsertPosition;
+
+impl Constraint<(&ValueId, &ValueId, &Attribute<'static>)> for InsertPosition {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, dest, position): (&ValueId, &ValueId, &Attribute<'static>)) -> Result<(), String> {
+        let src = ssa.value(*value).ty();
+        let sr = rank(src);
+        if sr == Some(0) {
+            return Err(String::from("expected a scalar instead of a 0-d vector as the source operand"));
+        }
+        let Some((dims, _)) = vector(ssa.value(*dest).ty()) else { return Ok(()) };
+        let pos = statics(position);
+        positions(&[], &pos, &dims, true)?;
+        match sr {
+            Some(r) if r + pos.len() != dims.len() => return Err(String::from("expected position attribute rank + source rank to match dest vector rank")),
+            None if pos.len() != dims.len() => return Err(String::from("expected position attribute rank to match the dest vector rank")),
+            _ => {}
+        }
+        position_bounds(&pos, &dims, true)
+    }
+}
+
+/// `vector.shuffle`：`ShuffleOp::verify`
+pub struct ShuffleMask;
+
+impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)> for ShuffleMask {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (v1, v2, mask, result): (&ValueId, &ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (Some((a, _)), Some((b, _)), Some((r, _))) = (vector(ssa.value(*v1).ty()), vector(ssa.value(*v2).ty()), vector(result)) else { return Ok(()) };
+        let zero_d = a.is_empty() && b.is_empty() && r.len() == 1;
+        if !zero_d && (a.len() != r.len() || b.len() != r.len()) {
+            return Err(String::from("rank mismatch"));
+        }
+        if (1..a.len()).any(|i| r[i] != a[i] || a[i] != b[i]) {
+            return Err(String::from("dimension mismatch"));
+        }
+        let mask = statics(mask);
+        if mask.is_empty() {
+            return Err(String::from("invalid mask length"));
+        }
+        if mask.len() as i64 != r[0] {
+            return Err(String::from("mask length mismatch"));
+        }
+        let size = a.first().copied().unwrap_or(1) + b.first().copied().unwrap_or(1);
+        if let Some(i) = mask.iter().position(|m| !valid_index(*m, size)) {
+            return Err(format!("mask index #{} out of range", i + 1));
+        }
+        Ok(())
+    }
+}
+
+/// 上游 `isIntegerArrayAttrConfinedToShape`
+fn confined_to_shape(xs: &[i64], shape: &[i64], name: &str, half_open: bool, min: i64) -> Result<(), String> {
+    for (i, (&v, &n)) in xs.iter().zip(shape).enumerate() {
+        let max = if half_open { n } else { n + 1 };
+        if v < min || v >= max {
+            return Err(format!("expected {name} dimension {i} to be confined to [{min}, {max})"));
+        }
+    }
+    Ok(())
+}
+
+/// 步长只能是 1（上游 `isIntegerArrayAttrConfinedToRange(strides, 1, 1, .., halfOpen = false)`）
+fn unit_strides(xs: &[i64]) -> Result<(), String> {
+    match xs.iter().any(|v| *v != 1) {
+        true => Err(String::from("expected strides to be confined to [1, 2)")),
+        false => Ok(()),
+    }
+}
+
+/// 上游 `isSumOfIntegerArrayAttrConfinedToShape`
+fn sum_confined(a: &[i64], b: &[i64], shape: &[i64], n1: &str, n2: &str, min: i64) -> Result<(), String> {
+    for (i, ((&x, &y), &n)) in a.iter().zip(b).zip(shape).enumerate() {
+        if x + y < 0 || x + y >= n + 1 {
+            return Err(format!("expected sum({n1}, {n2}) dimension {i} to be confined to [{min}, {})", n + 1));
+        }
+    }
+    Ok(())
+}
+
+/// `vector.extract_strided_slice`：`ExtractStridedSliceOp::verify`
+pub struct ExtractStridedSlice;
+
+impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for ExtractStridedSlice {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, offsets, sizes, strides, result): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let Some((shape, scalable)) = vector(src) else { return Ok(()) };
+        let (o, s, t) = (statics(offsets), statics(sizes), statics(strides));
+        if o.len() != s.len() || o.len() != t.len() {
+            return Err(String::from("expected offsets, sizes and strides attributes of same size"));
+        }
+        for (xs, name) in [(&o, "offsets"), (&s, "sizes"), (&t, "strides")] {
+            if xs.len() > shape.len() {
+                return Err(format!("expected {name} attribute of rank no greater than vector rank"));
+            }
+        }
+        confined_to_shape(&o, &shape, "offsets", true, 0)?;
+        confined_to_shape(&s, &shape, "sizes", false, 1)?;
+        unit_strides(&t)?;
+        sum_confined(&o, &s, &shape, "offsets", "sizes", 0)?;
+        let dims: Vec<i64> = s.iter().copied().chain(shape[s.len()..].iter().copied()).collect();
+        let expected = Type::vector(&dims, &scalable, src.element_type().clone());
+        if *result != expected {
+            return Err(format!("expected result type to be '{expected}'"));
+        }
+        for (i, &n) in s.iter().enumerate() {
+            if scalable[i] && n != shape[i] {
+                return Err(format!("expected size at idx={i} to match the corresponding base size from the input vector ({n} vs {})", shape[i]));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `vector.insert_strided_slice`：`InsertStridedSliceOp::verify`
+pub struct InsertStridedSlice;
+
+impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>)> for InsertStridedSlice {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, dest, offsets, strides): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        let (Some((sd, ss)), Some((dd, ds))) = (vector(ssa.value(*value).ty()), vector(ssa.value(*dest).ty())) else { return Ok(()) };
+        let (o, t) = (statics(offsets), statics(strides));
+        if o.len() != dd.len() {
+            return Err(String::from("expected offsets of same size as destination vector rank"));
+        }
+        if t.len() != sd.len() {
+            return Err(String::from("expected strides of same size as source vector rank"));
+        }
+        if sd.len() > dd.len() {
+            return Err(String::from("expected source rank to be no greater than destination rank"));
+        }
+        let lead = dd.len() - sd.len();
+        let as_dest: Vec<i64> = core::iter::repeat_n(0, lead).chain(sd.iter().copied()).collect();
+        confined_to_shape(&o, &dd, "offsets", true, 0)?;
+        unit_strides(&t)?;
+        sum_confined(&o, &as_dest, &dd, "offsets", "source vector shape", 1)?;
+        for i in 0..sd.len() {
+            if ss[i] != ds[i + lead] {
+                return Err(format!("mismatching scalable flags (at source vector idx={i})"));
+            }
+            if ss[i] && sd[i] != dd[i + lead] {
+                return Err(format!("expected size at idx={i} to match the corresponding base size from the input vector ({} vs {})", sd[i], dd[i + lead]));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `vector.shape_cast`：`ShapeCastOp::verify`
+pub struct ShapeCast;
+
+impl Constraint<(&ValueId, &Type<'static>)> for ShapeCast {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let (Some((sd, ss)), Some((rd, rs))) = (vector(src), vector(result)) else { return Ok(()) };
+        if src.element_type() != result.element_type() {
+            return Err(format!("source element type ('{}') does not match result element type ('{}')", src.element_type(), result.element_type()));
+        }
+        let (sn, rn) = (sd.iter().product::<i64>(), rd.iter().product::<i64>());
+        if sn != rn {
+            return Err(format!("has different number of elements at source ({sn}) and result ({rn})"));
+        }
+        let (a, b) = (ss.iter().filter(|s| **s).count(), rs.iter().filter(|s| **s).count());
+        if a != b {
+            return Err(format!("has different number of scalable dims at source ({a}) and result ({b})"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.bitcast`：`BitCastOp::verify`
+pub struct BitCast;
+
+impl Constraint<(&ValueId, &Type<'static>)> for BitCast {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let (Some((sd, _)), Some((rd, _))) = (vector(src), vector(result)) else { return Ok(()) };
+        if let Some(i) = (0..sd.len().saturating_sub(1)).find(|&i| sd[i] != rd.get(i).copied().unwrap_or(-1)) {
+            return Err(format!("dimension size mismatch at: {i}"));
+        }
+        let (Some(sb), Some(rb)) = (src.bit_width(), result.bit_width()) else { return Ok(()) };
+        if sd.is_empty() {
+            if sb != rb {
+                return Err(String::from("source/result bitwidth of the 0-D vector element types must be equal"));
+            }
+        } else if i64::from(sb) * sd[sd.len() - 1] != i64::from(rb) * rd.last().copied().unwrap_or(0) {
+            return Err(String::from("source/result bitwidth of the minor 1-D vectors must be equal"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.transpose`：`TransposeOp::verify`
+pub struct Transpose;
+
+impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Transpose {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, permutation, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let (Some((sd, _)), Some((rd, _))) = (vector(ssa.value(*source).ty()), vector(result)) else { return Ok(()) };
+        if sd.len() != rd.len() {
+            return Err(format!("vector result rank mismatch: {}", rd.len()));
+        }
+        let perm = statics(permutation);
+        if perm.len() != rd.len() {
+            return Err(format!("transposition length mismatch: {}", perm.len()));
+        }
+        let mut seen = alloc::vec![false; rd.len()];
+        for (i, &p) in perm.iter().enumerate() {
+            if p < 0 || p as usize >= rd.len() {
+                return Err(format!("transposition index out of range: {p}"));
+            }
+            if core::mem::replace(&mut seen[p as usize], true) {
+                return Err(format!("duplicate position index: {p}"));
+            }
+            if rd[i] != sd[p as usize] {
+                return Err(format!("dimension size mismatch at: {p}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `vector.constant_mask`：`ConstantMaskOp::verify`
+pub struct ConstantMask;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstantMask {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let Some((shape, scalable)) = vector(result) else { return Ok(()) };
+        let sizes = statics(sizes);
+        if shape.is_empty() {
+            if sizes.len() != 1 {
+                return Err(String::from("array attr must have length 1 for 0-D vectors"));
+            }
+            if sizes[0] != 0 && sizes[0] != 1 {
+                return Err(String::from("mask dim size must be either 0 or 1 for 0-D vectors"));
+            }
+            return Ok(());
+        }
+        if sizes.len() != shape.len() {
+            return Err(String::from("must specify array attr of size equal vector result rank"));
+        }
+        for (i, &n) in sizes.iter().enumerate() {
+            if n < 0 || n > shape[i] {
+                return Err(String::from("array attr of size out of bounds of vector result dimension size"));
+            }
+            if scalable[i] && n != 0 && n != shape[i] {
+                return Err(String::from("only supports 'none set' or 'all set' scalable dimensions"));
+            }
+        }
+        if sizes.contains(&0) && sizes.iter().any(|n| *n != 0) {
+            return Err(String::from("expected all mask dim sizes to be zeros, as a result of conjunction with zero mask dim"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.create_mask`：`CreateMaskOp::verify`
+pub struct CreateMask;
+
+impl Constraint<(&Vec<ValueId>, &Type<'static>)> for CreateMask {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (operands, result): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+        match rank(result) {
+            Some(0) if operands.len() != 1 => Err(String::from("must specify exactly one operand for 0-D create_mask")),
+            Some(r) if r != 0 && operands.len() != r => Err(String::from("must specify an operand for each result vector dimension")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `vector.reduction`：`ReductionOp::verify`
+pub struct Reduction;
+
+impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for Reduction {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, kind, dest): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if let Some(r) = rank(ssa.value(*source).ty()).filter(|r| *r > 1) {
+            return Err(format!("unsupported reduction rank: {r}"));
+        }
+        let k = kind_name(kind);
+        if !supported_kind(k, dest) {
+            return Err(format!("unsupported reduction type '{dest}' for kind '{k}'"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.multi_reduction`：`MultiDimReductionOp::verify`
+pub struct MultiReduction;
+
+impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for MultiReduction {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, reduction_dims, dest): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let Some((sd, ss)) = vector(src) else { return Ok(()) };
+        let red = statics(reduction_dims);
+        let keep: Vec<usize> = (0..sd.len()).filter(|i| !red.contains(&(*i as i64))).collect();
+        let inferred = if keep.is_empty() {
+            src.element_type().clone()
+        } else {
+            let dims: Vec<i64> = keep.iter().map(|i| sd[*i]).collect();
+            let sc: Vec<bool> = keep.iter().map(|i| ss[*i]).collect();
+            Type::vector(&dims, &sc, src.element_type().clone())
+        };
+        if *dest != inferred {
+            return Err(format!("destination type '{dest}' is incompatible with source type '{src}'"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.outerproduct`：`OuterProductOp::verify`
+pub struct OuterProduct;
+
+impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &Type<'static>)> for OuterProduct {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, rhs, acc, kind, result): (&ValueId, &ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
+        let (Some((l, ls)), Some((r, _))) = (vector(ssa.value(*lhs).ty()), vector(result)) else { return Ok(()) };
+        if l.len() != 1 {
+            return Err(String::from("expected 1-d vector for operand #1"));
+        }
+        match vector(ssa.value(*rhs).ty()) {
+            Some((b, bs)) => {
+                if b.len() != 1 {
+                    return Err(String::from("expected 1-d vector for operand #2"));
+                }
+                if r.len() != 2 {
+                    return Err(String::from("expected 2-d vector result"));
+                }
+                if l[0] != r[0] {
+                    return Err(String::from("expected #1 operand dim to match result dim #1"));
+                }
+                if b[0] != r[1] {
+                    return Err(String::from("expected #2 operand dim to match result dim #2"));
+                }
+                if ls[0] && !bs[0] {
+                    return Err(String::from("expected either both or only #2 operand dim to be scalable"));
+                }
+            }
+            None => {
+                if r.len() != 1 {
+                    return Err(String::from("expected 1-d vector result"));
+                }
+                if l[0] != r[0] {
+                    return Err(String::from("expected #1 operand dim to match result dim #1"));
+                }
+            }
+        }
+        if acc.first().is_some_and(|a| ssa.value(*a).ty() != result) {
+            return Err(String::from("expected operand #3 of same type as result type"));
+        }
+        let k = kind.as_ref().map_or("add", kind_name);
+        if !supported_kind(k, result.element_type()) {
+            return Err(String::from("unsupported outerproduct type"));
+        }
+        Ok(())
+    }
+}
+
+/// `vector.load` / `vector.store` 共用（上游 `verifyLoadStoreMemRefLayout` 与其后的检查）；`what` 是 `result` 或 `valueToStore`
+fn load_store(vec: &Type<'_>, base: &Type<'_>, indices: usize, what: &str) -> Result<(), String> {
+    let (Some((vd, vs)), Ok(m)) = (vector(vec), MemRefType::try_from(base)) else { return Ok(()) };
+    let strides = m.strides_and_offset().map(|(s, _)| s);
+    let scalar = !vs.contains(&true) && (vd.is_empty() || vd.iter().product::<i64>() == 1);
+    if !scalar && strides.as_ref().and_then(|s| s.last()).is_some_and(|s| *s != 1) {
+        return Err(String::from("most minor memref dim must have unit stride"));
+    }
+    if strides.as_ref().is_some_and(|s| s.iter().any(|x| *x != Dim::DYNAMIC && *x < 0)) {
+        return Err(String::from("memref strides must be non-negative"));
+    }
+    let mr = m.dims().map_or(0, |d| d.len());
+    if mr < vd.len() {
+        return Err(if what == "result" { String::from("destination memref has lower rank than the result vector") } else { String::from("source memref has lower rank than the vector to store") });
+    }
+    let mut elem = base.element_type();
+    if elem.shaped().is_some_and(|s| s.kind == ShapedKind::Vector) {
+        if elem != vec {
+            return Err(format!("base memref and {what} vector types should match"));
+        }
+        elem = elem.element_type();
+    }
+    if vec.element_type() != elem {
+        return Err(if what == "result" { String::from("base and result element types should match") } else { String::from("base and valueToStore element type should match") });
+    }
+    if indices != mr {
+        return Err(format!("requires {mr} indices"));
+    }
+    Ok(())
+}
+
+/// `vector.load`：`LoadOp::verify`
+pub struct Load;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &Type<'static>)> for Load {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, result): (&ValueId, &Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+        load_store(result, ssa.value(*base).ty(), indices.len(), "result")
+    }
+}
+
+/// `vector.store`：`StoreOp::verify`
+pub struct Store;
+
+impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for Store {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, base, indices): (&ValueId, &ValueId, &Vec<ValueId>)) -> Result<(), String> {
+        load_store(ssa.value(*value).ty(), ssa.value(*base).ty(), indices.len(), "valueToStore")
+    }
+}

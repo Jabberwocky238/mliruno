@@ -86,17 +86,7 @@ impl X86 {
         roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>();
         roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
         roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>();
-        roles.add::<x86::AddRr>().add::<x86::AddRi>().add::<x86::SubRr>().add::<x86::SubRi>().add::<x86::AndRr>().add::<x86::AndRi>();
-        roles.add::<x86::OrRr>().add::<x86::OrRi>().add::<x86::XorRr>().add::<x86::XorRi>().add::<x86::AdcRr>().add::<x86::SbbRr>();
-        roles.add::<x86::ImulRr>().add::<x86::NegR>().add::<x86::NotR>();
-        roles.add::<x86::ShlRi>().add::<x86::ShrRi>().add::<x86::SarRi>().add::<x86::ShlRf>().add::<x86::ShrRf>().add::<x86::SarRf>();
-        roles.add::<x86::SetoR>().add::<x86::SetnoR>().add::<x86::SetbR>().add::<x86::SetaeR>().add::<x86::SeteR>().add::<x86::SetneR>().add::<x86::SetbeR>().add::<x86::SetaR>();
-        roles.add::<x86::SetsR>().add::<x86::SetnsR>().add::<x86::SetpR>().add::<x86::SetnpR>().add::<x86::SetlR>().add::<x86::SetgeR>().add::<x86::SetleR>().add::<x86::SetgR>();
-        roles.add::<x86::CmovoRr>().add::<x86::CmovnoRr>().add::<x86::CmovbRr>().add::<x86::CmovaeRr>().add::<x86::CmoveRr>().add::<x86::CmovneRr>().add::<x86::CmovbeRr>().add::<x86::CmovaRr>();
-        roles.add::<x86::CmovsRr>().add::<x86::CmovnsRr>().add::<x86::CmovpRr>().add::<x86::CmovnpRr>().add::<x86::CmovlRr>().add::<x86::CmovgeRr>().add::<x86::CmovleRr>().add::<x86::CmovgRr>();
-        roles.add::<x86::AddsdRr>().add::<x86::SubsdRr>().add::<x86::MulsdRr>().add::<x86::DivsdRr>().add::<x86::AddssRr>().add::<x86::SubssRr>().add::<x86::MulssRr>().add::<x86::DivssRr>();
-        roles.add::<x86::XorpsRr>().add::<x86::AndpsRr>().add::<x86::AndpdRr>().add::<x86::MaxsdRr>().add::<x86::MinsdRr>().add::<x86::MaxssRr>().add::<x86::MinssRr>();
-        roles.add::<x86::Cvtsi2sdRr>().add::<x86::Cvtsi2ssRr>().add::<x86::Cvtss2sdRr>().add::<x86::Cvtsd2ssRr>().add::<x86::SqrtsdRr>().add::<x86::SqrtssRr>();
+        add_two_address(&mut roles);
         Self { roles }
     }
 }
@@ -128,9 +118,14 @@ impl<'a> MachineOp<'a> for x86::Call {
     }
 }
 
+/// 间接调用：`rsp` 操作数是"压返回地址"的隐式读，不占出参区（偏移 -8：出参区大小按 `偏移 + 8` 算）
 impl<'a> MachineOp<'a> for x86::CallR64 {
     fn is_call(&self) -> bool {
         true
+    }
+
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        (self.rsp == sp).then_some(-8)
     }
 }
 
@@ -221,7 +216,7 @@ impl<'a> MachineOp<'a> for x86::MovzxRm64 {
     }
 }
 
-/// 两地址指令：结果与第 0 个 operand 同一个寄存器
+/// 两地址指令：结果与第 0 个 operand 同一个寄存器。同时生成 `add_two_address` 把它们登记进 [`Roles`]（清单只写一处）
 macro_rules! two_address {
     ($($t:ident),* $(,)?) => {
         $(
@@ -231,15 +226,25 @@ macro_rules! two_address {
                 }
             }
         )*
+
+        fn add_two_address(roles: &mut Roles) {
+            $(roles.add::<x86::$t>();)*
+        }
     };
 }
 
-two_address!(AddRr, AddRi, SubRr, SubRi, AndRr, AndRi, OrRr, OrRi, XorRr, XorRi, AdcRr, SbbRr, ImulRr, NegR, NotR);
-two_address!(ShlRi, ShrRi, SarRi, ShlRf, ShrRf, SarRf);
-two_address!(SetoR, SetnoR, SetbR, SetaeR, SeteR, SetneR, SetbeR, SetaR, SetsR, SetnsR, SetpR, SetnpR, SetlR, SetgeR, SetleR, SetgR);
-two_address!(CmovoRr, CmovnoRr, CmovbRr, CmovaeRr, CmoveRr, CmovneRr, CmovbeRr, CmovaRr, CmovsRr, CmovnsRr, CmovpRr, CmovnpRr, CmovlRr, CmovgeRr, CmovleRr, CmovgRr);
-two_address!(AddsdRr, SubsdRr, MulsdRr, DivsdRr, AddssRr, SubssRr, MulssRr, DivssRr, XorpsRr, AndpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr);
-two_address!(Cvtsi2sdRr, Cvtsi2ssRr, Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr);
+two_address!(
+    AddRr, AddRi, SubRr, SubRi, AndRr, AndRi, OrRr, OrRi,
+    XorRr, XorRi, AdcRr, SbbRr, ImulRr, NegR, NotR, ShlRi,
+    ShrRi, SarRi, ShlRf, ShrRf, SarRf, SetoR, SetnoR, SetbR,
+    SetaeR, SeteR, SetneR, SetbeR, SetaR, SetsR, SetnsR, SetpR,
+    SetnpR, SetlR, SetgeR, SetleR, SetgR, CmovoRr, CmovnoRr, CmovbRr,
+    CmovaeRr, CmoveRr, CmovneRr, CmovbeRr, CmovaRr, CmovsRr, CmovnsRr, CmovpRr,
+    CmovnpRr, CmovlRr, CmovgeRr, CmovleRr, CmovgRr, AddsdRr, SubsdRr, MulsdRr,
+    DivsdRr, AddssRr, SubssRr, MulssRr, DivssRr, XorpsRr, AndpsRr, AndnpsRr,
+    OrpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr, Cvtsi2sdRr, Cvtsi2ssRr,
+    Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr,
+);
 
 impl Isa for X86 {
     fn regs(&self, with_fp: bool) -> RegFile {

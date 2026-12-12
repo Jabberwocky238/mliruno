@@ -8,6 +8,7 @@
 //!   - 支配条件：块的支配链上，某块只有一个前驱、由 `cond_br (icmp ..)` 的一边进来时，这条 `icmp` 在它支配的块里成立。
 //! - 每个整数 `icmp`：两边在它所在的块里的范围能定出结果就换成常量（数组边界检查、溢出检查），之后由 instcombine 删分支。
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
@@ -184,6 +185,8 @@ struct Ranges<'s, 'a> {
     /// 归纳变量的范围（算过的）；算着的记在 `busy`
     ivs: IdMap<ValueId, Option<Range>>,
     busy: IdSet<ValueId>,
+    /// 算过的 `range(v, b, depth)`（不记的话条件链上层层递归是指数级的）
+    memo: BTreeMap<(ValueId, usize, u32), Option<Range>>,
 }
 
 impl<'s, 'a> Ranges<'s, 'a> {
@@ -205,7 +208,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
                 headers.insert(cfg.blocks[l.header], (e, l.latches.clone()));
             }
         }
-        Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), busy: IdSet::default() }
+        Self { ssa, cfg, region, branches, edge, headers, ivs: IdMap::default(), busy: IdSet::default(), memo: BTreeMap::new() }
     }
 
     /// 能定出结果的 `icmp`
@@ -244,8 +247,13 @@ impl<'s, 'a> Ranges<'s, 'a> {
     /// `v` 在块 `b` 里的范围；走不到时为 `None`
     fn range(&mut self, v: ValueId, b: usize, depth: u32) -> Option<Range> {
         let w = width(self.ssa.value(v).ty())?;
+        if let Some(r) = self.memo.get(&(v, b, depth)) {
+            return *r;
+        }
         let base = if depth == 0 { Range::full(w) } else { self.base(v, b, w, depth - 1) };
-        self.facts(v, b, base, w, depth)
+        let r = self.facts(v, b, base, w, depth);
+        self.memo.insert((v, b, depth), r);
+        r
     }
 
     /// 支配链上的条件收窄 `r`

@@ -181,6 +181,36 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         Some(Cast::to_many(self.rw, v, &[g.clone(), g], at))
     }
 
+    /// `i128` 值的（低半, 高半）；常量直接装
+    pub(super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+        if !is_wide(self.rw.ssa().value(v).ty()) {
+            return None;
+        }
+        if let Some(k) = self.const_wide(v) {
+            let lo = self.li(k as i64);
+            let hi = self.li((k >> 64) as i64);
+            return Some((lo, hi));
+        }
+        let p = self.parts(v)?;
+        Some((p[0], p[1]))
+    }
+
+    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
+    pub(super) fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        if !is_wide(&c.res) {
+            return None;
+        }
+        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
+        let lit = lit.trim();
+        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            Some(h) => u128::from_str_radix(h, 16).ok()?,
+            None => body.parse::<u128>().ok()?,
+        };
+        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
+    }
+
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
     pub(super) fn const_int(&self, v: ValueId) -> Option<i64> {
         let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
@@ -292,6 +322,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     pub(super) fn neg(&mut self, a: ValueId) -> ValueId {
         self.v(&x86::NegR { src1: a, dst: XV, ..Default::default() })
+    }
+
+    pub(super) fn not(&mut self, a: ValueId) -> ValueId {
+        self.v(&x86::NotR { src1: a, dst: XV, ..Default::default() })
     }
 
     pub(super) fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
