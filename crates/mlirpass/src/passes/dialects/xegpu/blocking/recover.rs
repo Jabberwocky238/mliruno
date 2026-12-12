@@ -8,7 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
-use mlirformat::dialects::{scf, xegpu};
+use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{Def, SsaCfg};
 
 use super::super::common::fixed_dims;
@@ -27,8 +27,17 @@ fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
     if let Some(d) = r.get::<xegpu::DpasOp>() {
         return Some(of(d.layout_cd.as_ref()));
     }
+    if let Some(d) = r.get::<xegpu::DpasMxOp>() {
+        return Some(of(d.layout_cd.as_ref()));
+    }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
         return Some(Layout::of_attr(&c.target_layout));
+    }
+    if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
+        return Some(of(l.layout.as_ref()));
+    }
+    if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
+        return Some(of(l.layout.as_ref()));
     }
     if r.is::<xegpu::StoreNdOp>() || r.is::<xegpu::PrefetchNdOp>() || anchor_name(r.name()) {
         return Some(None);
@@ -36,11 +45,16 @@ fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
     None
 }
 
+/// 锚点 op（自带布局，MLIR `AnchorLayoutInterface`）
+pub(super) fn is_anchor(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    anchor_result(ssa, op).is_some()
+}
+
 /// 暂不展开、但仍是锚点的 op（布局不往外推）
 fn anchor_name(name: &str) -> bool {
     matches!(
         name,
-        "xegpu.prefetch" | "xegpu.load" | "xegpu.store" | "xegpu.atomic_rmw" | "xegpu.load_matrix" | "xegpu.store_matrix" | "xegpu.dpas_mx"
+        "xegpu.prefetch" | "xegpu.store" | "xegpu.atomic_rmw" | "xegpu.store_matrix"
     )
 }
 
@@ -55,6 +69,20 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
             _ => None,
         });
     }
+    if let Some(d) = r.get::<xegpu::DpasMxOp>() {
+        // a、b、[acc]、[scale_a]、[scale_b] 依次
+        let mut ls = alloc::vec![d.layout_a.as_ref(), d.layout_b.as_ref()];
+        if d.acc.is_some() {
+            ls.push(d.layout_cd.as_ref());
+        }
+        if d.scale_a.is_some() {
+            ls.push(d.layout_a_scale.as_ref());
+        }
+        if d.scale_b.is_some() {
+            ls.push(d.layout_b_scale.as_ref());
+        }
+        return Some(ls.get(idx).copied().flatten().and_then(Layout::of_attr));
+    }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
         return Some(Layout::of_attr(&c.input_layout));
     }
@@ -67,7 +95,26 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
     if let Some(s) = r.get::<xegpu::StoreNdOp>() {
         return Some(if idx < 2 { of(s.layout.as_ref()) } else { None });
     }
+    if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
+        let layout = of(l.layout.as_ref());
+        return Some(if idx >= 1 && chunk(l.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+    }
+    if let Some(s) = r.get::<xegpu::StoreScatterOp>() {
+        let layout = of(s.layout.as_ref());
+        return Some(if idx >= 2 && chunk(s.chunk_size.as_ref()) > 1 { layout.and_then(|x| x.drop_last_dim()) } else { layout });
+    }
+    if let Some(l) = r.get::<xegpu::LoadMatrixOp>() {
+        return Some(if idx == 0 { of(l.layout.as_ref()) } else { None });
+    }
+    if let Some(s) = r.get::<xegpu::StoreMatrixOp>() {
+        return Some(if idx < 2 { of(s.layout.as_ref()) } else { None });
+    }
     anchor_name(r.name()).then_some(None)
+}
+
+/// `chunk_size`（缺省 1）
+pub(super) fn chunk(a: Option<&mlircontext::Attribute<'_>>) -> i64 {
+    a.and_then(|a| a.int().ok()).and_then(|v| i64::try_from(v).ok()).unwrap_or(1)
 }
 
 /// 描述符类型自带的布局
@@ -150,6 +197,10 @@ impl Layouts {
         // `scf.yield`：循环结果的使用点，再看块参数
         if r.is::<scf::YieldOp>() {
             let parent = r.parent_op()?;
+            if ssa.op(parent).is::<scf::If>() {
+                let res = *ssa.op(parent).results().get(idx)?;
+                return self.value(ssa, res);
+            }
             if !ssa.op(parent).is::<scf::For>() {
                 return None;
             }
@@ -161,13 +212,56 @@ impl Layouts {
             let arg = *ssa.block(body).args().get(idx + 1)?;
             return self.value(ssa, arg);
         }
-        // 普通 op：只推向量操作数，从唯一结果的布局推回来（形状相同即同一布局）
+        // 普通 op：只推向量操作数，从唯一结果的布局推回来（MLIR `inferSourceLayoutFromResultForNonAnchorOp`）
         if !is_vector(&ty) || r.results().len() != 1 || !r.regions().is_empty() {
             return None;
         }
         let res = r.result(0);
         let res_ty = ssa.value(res).ty().clone();
         let l = self.value(ssa, res)?;
-        (fixed_dims(&res_ty) == fixed_dims(&ty)).then_some(l)
+        infer_source(ssa, op, idx, l, &res_ty, &ty)
     }
+}
+
+fn ints(a: &mlircontext::Attribute<'_>) -> Vec<i64> {
+    a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
+}
+
+/// 从结果布局推操作数布局
+fn infer_source(ssa: &SsaCfg<'_>, op: OpId, idx: usize, res: Layout, res_ty: &Type<'_>, src_ty: &Type<'_>) -> Option<Layout> {
+    let r = ssa.op(op);
+    if r.is::<vector::MultiDimReductionOp>() {
+        // 结果是切掉归约维的切片布局，源就是它的父布局；累加值同结果
+        return match (idx, res) {
+            (0, Layout::Slice(parent, _)) => Some(*parent),
+            (1, l) => Some(l),
+            _ => None,
+        };
+    }
+    if let Some(t) = r.get::<vector::TransposeOp>() {
+        let perm = ints(&t.permutation);
+        let mut inv = alloc::vec![0i64; perm.len()];
+        for (i, &p) in perm.iter().enumerate() {
+            *inv.get_mut(usize::try_from(p).ok()?)? = i as i64;
+        }
+        return res.transpose_dims(&inv);
+    }
+    if r.is::<vector::BroadcastOp>() {
+        // MLIR `inferBroadcastSourceLayout`
+        let (rs, ss) = (fixed_dims(res_ty)?, fixed_dims(src_ty)?);
+        let diff = rs.len().checked_sub(ss.len())?;
+        let bcast: Vec<i64> = (diff..rs.len()).filter(|&i| ss[i - diff] == 1 && rs[i] != 1).map(|i| i as i64).collect();
+        let mut l = if bcast.is_empty() { res } else { res.set_unit_dim_data(&bcast)? };
+        if diff > 0 {
+            let outer_unit = rs[..diff].iter().all(|&d| d == 1);
+            let dims: Vec<i64> = if bcast.len() == diff && outer_unit { bcast } else { (0..diff as i64).collect() };
+            l = l.slice(&dims);
+        }
+        return Some(l);
+    }
+    if r.is::<vector::ExtractStridedSliceOp>() {
+        return Some(res);
+    }
+    // 逐元素 op 等：形状相同即同一布局
+    (fixed_dims(res_ty) == fixed_dims(src_ty)).then_some(res)
 }

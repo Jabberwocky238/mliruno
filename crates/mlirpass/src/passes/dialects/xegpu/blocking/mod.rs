@@ -12,14 +12,14 @@ mod unroll;
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Type, ValueId};
-use mlirformat::dialects::{scf, xegpu};
+use mlircontext::{BlockId, OpId, Traits, Type, ValueId};
+use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::common::fixed_dims;
 use super::layout::{Layout, TensorDesc};
 use crate::passes::Canonicalize;
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 use recover::Layouts;
 use unroll::State;
 
@@ -37,7 +37,10 @@ impl Default for XeGPUBlocking {
 
 impl XeGPUBlocking {
     pub fn new() -> Self {
-        Self { cleanup: Canonicalize::new().top_down(false), behaviors: Behaviors::upstream() }
+        // 同上游空规则集的 `applyPatternsGreedily`：只折叠
+        let mut cleanup = Canonicalize::new().top_down(false);
+        *cleanup.rules_mut() = RuleTable::new();
+        Self { cleanup, behaviors: Behaviors::upstream() }
     }
 }
 
@@ -47,6 +50,8 @@ enum Plan {
     Op(Vec<i64>),
     /// 循环各迭代参数怎么拆：`None` 不动；向量给块形状；描述符给新类型
     Loop(Vec<Option<Split>>),
+    /// `scf.if` 各结果怎么拆
+    If(Vec<Option<Split>>),
 }
 
 #[derive(Clone)]
@@ -76,11 +81,20 @@ fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> O
     (!inst.is_empty() && inst != dims && inst.len() == dims.len() && dims.iter().zip(&inst).all(|(d, t)| *t > 0 && d % t == 0)).then_some(Split::Vector(inst))
 }
 
-fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId]) -> Vec<(OpId, Plan)> {
+fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId], results: &mut Vec<(OpId, usize, Layout)>) -> Vec<(OpId, Plan)> {
     let mut ls = Layouts::default();
     let mut out = Vec::new();
     for &o in ops {
         let r = ssa.op(o);
+        // 非锚点 op 的结果布局（MLIR 反推时写成临时属性，最后去掉 `inst_data` 留下）
+        if r.regions().is_empty() && !recover::is_anchor(ssa, o) && (r.results().len() == 1 || r.is::<vector::MultiDimReductionOp>()) {
+            let v = r.result(0);
+            if (fixed_dims(ssa.value(v).ty()).is_some() || r.is::<vector::MultiDimReductionOp>())
+                && let Some(l) = ls.value(ssa, v)
+            {
+                results.push((o, 0, l));
+            }
+        }
         if r.is::<scf::For>() {
             let Some(&body) = ssa.region(r.region(0)).blocks().first() else { continue };
             let args = ssa.block(body).args().to_vec();
@@ -88,6 +102,14 @@ fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId]) -> Vec<(OpId, Plan)> {
             let splits: Vec<Option<Split>> = results.iter().enumerate().map(|(i, &res)| split_of(ssa, &mut ls, args[i + 1], res)).collect();
             if splits.iter().any(Option::is_some) {
                 out.push((o, Plan::Loop(splits)));
+            }
+            continue;
+        }
+        if r.is::<scf::If>() {
+            let results = r.results().to_vec();
+            let splits: Vec<Option<Split>> = results.iter().map(|&res| split_of(ssa, &mut ls, res, res)).collect();
+            if splits.iter().any(Option::is_some) {
+                out.push((o, Plan::If(splits)));
             }
             continue;
         }
@@ -100,12 +122,59 @@ fn plan(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ops: &[OpId]) -> Vec<(OpId, Plan)> {
     out
 }
 
-/// 已拆的循环：新 op、各迭代参数的拆法
+/// 已拆的循环 / `scf.if`：新 op、各迭代参数（结果）的拆法；循环体与旧块参数个数（`scf.if` 没有）
 struct Loop {
     op: OpId,
     splits: Vec<Option<Split>>,
-    body: BlockId,
+    body: Option<BlockId>,
     old_args: usize,
+}
+
+/// 一组结果按拆法的类型与个数
+fn split_types(rw: &Rewriter<'_, '_>, splits: &[Option<Split>], olds: &[ValueId]) -> Vec<Vec<Type<'static>>> {
+    splits
+        .iter()
+        .zip(olds)
+        .map(|(s, &v)| {
+            let ty = rw.ssa().value(v).ty().owned();
+            match s {
+                None => alloc::vec![ty],
+                Some(Split::Vector(t)) => {
+                    let full = fixed_dims(&ty).unwrap_or_default();
+                    let piece = Type::vector(t, &[], ty.element_type().owned());
+                    alloc::vec![piece; super::common::tile_offsets(&full, t).len()]
+                }
+                Some(Split::Desc(d)) => alloc::vec![d.clone()],
+            }
+        })
+        .collect()
+}
+
+/// 拆 `scf.if`：新建结果拆开的 `scf.if`，两个区域整个搬过去，旧结果按分块记下（`scf.yield` 之后再改）
+fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op: OpId, splits: Vec<Option<Split>>) -> bool {
+    let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
+    let olds = rw.ssa().op(op).results().to_vec();
+    let groups = split_types(rw, &splits, &olds);
+    let n = rw.create(&scf::If { condition: f.condition, results: groups.concat(), ..Default::default() }, op);
+    for k in 0..2 {
+        let (a, b) = (rw.ssa().op(op).region(k), rw.ssa().op(n).region(k));
+        rw.swap_regions(a, b);
+    }
+    let news = rw.ssa().op(n).results().to_vec();
+    let mut k = 0;
+    for (i, s) in splits.iter().enumerate() {
+        let c = groups[i].len();
+        let res = news[k..k + c].to_vec();
+        match s {
+            None => rw.replace_all_uses(olds[i], res[0]),
+            Some(Split::Vector(t)) => st.vecs.push((olds[i], t.clone(), res)),
+            Some(Split::Desc(_)) => st.descs.push((olds[i], res)),
+        }
+        k += c;
+    }
+    st.done.push(op);
+    loops.push(Loop { op: n, splits, body: None, old_args: 0 });
+    true
 }
 
 /// 拆循环：新建带拆开的初值的 `scf.for`，循环体整个搬过去，块参数补上新的，旧块参数与旧结果的使用按分块记下
@@ -169,7 +238,7 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
         k += count;
     }
     st.done.push(op);
-    loops.push(Loop { op: n, splits, body, old_args: old_args.len() - 1 });
+    loops.push(Loop { op: n, splits, body: Some(body), old_args: old_args.len() - 1 });
     true
 }
 
@@ -197,7 +266,9 @@ fn split_yield(rw: &mut Rewriter<'_, '_>, st: &State, l: &Loop, y: OpId) -> bool
 }
 
 /// 没展开的使用者还要整个值的，拼回去；删掉展开过的原 op 与旧块参数
-fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) {
+/// 返回拼回整值时新建的 0 常量
+fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
+    let mut zeros = Vec::new();
     for (v, t, pieces) in &st.vecs {
         let v = *v;
         if !rw.ssa().value(v).exists() {
@@ -207,13 +278,20 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) {
         if users.is_empty() {
             continue;
         }
-        let full = rw.ssa().value(v).ty().owned();
-        let at = match rw.ssa().value(v).def() {
-            Def::Result(d, _) => At::Before(d),
-            Def::Arg(b, _) => At::Start(b),
-            Def::Forward => continue,
+        let whole = match st.wholes.iter().find(|(x, _)| *x == v) {
+            Some(&(_, w)) => w,
+            None => {
+                let full = rw.ssa().value(v).ty().owned();
+                let at = match rw.ssa().value(v).def() {
+                    Def::Result(d, _) => At::Before(d),
+                    Def::Arg(b, _) => At::Start(b),
+                    Def::Forward => continue,
+                };
+                let Some((w, z)) = unroll::assemble(rw, pieces, &full, t, at) else { continue };
+                zeros.push(z);
+                w
+            }
         };
-        let Some(whole) = unroll::assemble(rw, pieces, &full, t, at) else { continue };
         let done = &st.done;
         let uses: Vec<(OpId, usize)> = rw.ssa().value(v).uses().iter().filter(|u| !done.contains(&u.op)).map(|u| (u.op, u.index as usize)).collect();
         for (o, i) in uses {
@@ -226,11 +304,13 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) {
         }
     }
     for l in loops {
+        let Some(body) = l.body else { continue };
         let idxs: Vec<usize> = (1..=l.old_args).collect();
-        if idxs.iter().all(|&i| !rw.ssa().value(rw.ssa().block(l.body).args()[i]).has_uses()) {
-            rw.erase_block_args(l.body, &idxs);
+        if idxs.iter().all(|&i| !rw.ssa().value(rw.ssa().block(body).args()[i]).has_uses()) {
+            rw.erase_block_args(body, &idxs);
         }
     }
+    zeros
 }
 
 /// 剩下的 op 上布局去掉 `inst_data`（MLIR `dropInstDataOnAttrs`）
@@ -270,9 +350,9 @@ impl Pass for XeGPUBlocking {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
-        let plans = plan(cx, ssa, &ops);
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         let mut st = State::default();
+        let plans = plan(cx, ssa, &ops, &mut st.result_layouts);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         let mut loops: Vec<Loop> = Vec::new();
         let mut plans = plans.into_iter().peekable();
         for o in ops {
@@ -292,6 +372,9 @@ impl Pass for XeGPUBlocking {
                 Plan::Loop(s) => {
                     split_loop(&mut rw, &mut st, &mut loops, o, s);
                 }
+                Plan::If(s) => {
+                    split_if(&mut rw, &mut st, &mut loops, o, s);
+                }
                 Plan::Op(t) => {
                     let r = rw.ssa().op(o);
                     if r.is::<xegpu::CreateNdDescOp>() {
@@ -304,15 +387,70 @@ impl Pass for XeGPUBlocking {
                         unroll::prefetch_nd(&mut rw, &mut st, o, &t);
                     } else if r.is::<xegpu::DpasOp>() {
                         unroll::dpas(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::DpasMxOp>() {
+                        unroll::dpas_mx(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::LoadGatherOp>() {
+                        unroll::load_gather(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::StoreScatterOp>() {
+                        unroll::store_scatter(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::LoadMatrixOp>() {
+                        unroll::load_matrix(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::StoreMatrixOp>() {
+                        unroll::store_matrix(&mut rw, &mut st, o, &t);
+                    } else if r.is::<xegpu::ConvertLayoutOp>() {
+                        unroll::convert_layout(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::CreateMaskOp>() {
+                        unroll::create_mask(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::ConstantMaskOp>() {
+                        unroll::constant_mask(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::StepOp>() {
+                        unroll::step(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::MultiDimReductionOp>() {
+                        unroll::multi_reduction(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::TransposeOp>() {
+                        unroll::transpose(&mut rw, &mut st, o, &t);
+                    } else if r.is::<vector::BroadcastOp>() {
+                        unroll::broadcast(&mut rw, &mut st, o, &t);
                     } else if tile::elementwise(cx, rw.ssa(), o) {
                         unroll::elementwise(&mut rw, &mut st, o, &t);
                     }
                 }
             }
         }
-        finish(&mut rw, &st, &loops);
+        let zeros = finish(&mut rw, &st, &loops);
         drop_inst_data(&mut rw, op);
         drop(rw);
-        self.cleanup.run(cx, ssa, op, exec)
+        // 没展开的非锚点 op 与逐元素克隆挂上 `layout_result_*`
+        let mut attrs = core::mem::take(&mut st.attrs);
+        for (o, i, l) in &st.result_layouts {
+            if ssa.op(*o).exists() && !st.done.contains(o)
+                && let Some(d) = l.drop_inst_data()
+            {
+                attrs.push((*o, *i, d.attr()));
+            }
+        }
+        for (o, i, a) in attrs {
+            if !ssa.op(o).exists() {
+                continue;
+            }
+            let name = alloc::format!("layout_result_{i}");
+            let list = ssa.op_mut(o).attrs_mut();
+            list.retain(|x| *x.name != *name);
+            list.push(mlircontext::NamedAttr { name: mlircontext::Str::from(name), value: Some(a) });
+        }
+        self.cleanup.run(cx, ssa, op, exec)?;
+        // 上游拼回整值是在展开（已折叠、提前常量）之后，最后一轮折叠时这些 0 常量才被提到所在函数开头
+        for z in zeros {
+            if !ssa.op(z).exists() {
+                continue;
+            }
+            let Some(scope) = ssa.op(z).ancestors().find(|&p| cx.ctx().has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE)) else { continue };
+            let Some(&r) = ssa.op(scope).regions().first() else { continue };
+            let Some(&b) = ssa.region(r).blocks().first() else { continue };
+            if ssa.block(b).first_op() != Some(z) {
+                ssa.op_mut(z).move_to(At::Start(b));
+            }
+        }
+        Ok(())
     }
 }

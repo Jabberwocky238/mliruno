@@ -162,6 +162,70 @@ impl Layout {
         }
     }
 
+    /// 维度重排（MLIR `transposeDims`，只做非切片布局）：各数组项按 `perm` 取，`order` 按逆排列改写；
+    /// 没有 `sg_layout` 与 `lane_layout` 时去掉 `order`
+    pub(super) fn transpose_dims(&self, perm: &[i64]) -> Option<Self> {
+        let Self::Plain(fields) = self else { return None };
+        let mut inv = alloc::vec![0i64; perm.len()];
+        for (i, &p) in perm.iter().enumerate() {
+            *inv.get_mut(usize::try_from(p).ok()?)? = i as i64;
+        }
+        let spread = fields.iter().any(|(k, _)| k == "sg_layout" || k == "lane_layout");
+        let mut out = Vec::new();
+        for (k, v) in fields {
+            let xs = ints(v)?;
+            let ys: Vec<i64> = if k == "order" {
+                if !spread {
+                    continue;
+                }
+                xs.iter().map(|&d| usize::try_from(d).ok().and_then(|d| inv.get(d).copied())).collect::<Option<_>>()?
+            } else {
+                perm.iter().map(|&p| usize::try_from(p).ok().and_then(|p| xs.get(p).copied())).collect::<Option<_>>()?
+            };
+            out.push((k.clone(), list(&ys)));
+        }
+        Some(Self::Plain(out))
+    }
+
+    /// 把 `dims` 维的 `sg_data`、`inst_data`、`lane_data` 设成 1（MLIR `setUnitDimData`，只做非切片布局）
+    pub(super) fn set_unit_dim_data(&self, dims: &[i64]) -> Option<Self> {
+        let Self::Plain(fields) = self else { return None };
+        let mut out = Vec::new();
+        for (k, v) in fields {
+            if matches!(k.as_str(), "sg_data" | "inst_data" | "lane_data") {
+                let mut xs = ints(v)?;
+                for &d in dims {
+                    if let Some(x) = usize::try_from(d).ok().and_then(|d| xs.get_mut(d)) {
+                        *x = 1;
+                    }
+                }
+                out.push((k.clone(), list(&xs)));
+            } else {
+                out.push((k.clone(), v.clone()));
+            }
+        }
+        Some(Self::Plain(out))
+    }
+
+    /// 去掉最后一维（MLIR `dropDims({rank - 1})`，只做非切片布局）
+    pub(super) fn drop_last_dim(&self) -> Option<Self> {
+        let Self::Plain(fields) = self else { return None };
+        let mut out = Vec::new();
+        for (k, v) in fields {
+            let mut xs = ints(v)?;
+            if k == "order" {
+                let last = xs.len() as i64 - 1;
+                xs.retain(|&d| d != last);
+            } else {
+                xs.pop();
+            }
+            if !xs.is_empty() {
+                out.push((k.clone(), list(&xs)));
+            }
+        }
+        Some(Self::Plain(out))
+    }
+
     /// 子组级（MLIR `isForSubgroup`：没有 `sg_layout`）
     pub(super) fn for_subgroup(&self) -> bool {
         self.field("sg_layout").is_none()

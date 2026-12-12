@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OpId, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::xegpu;
+use mlirformat::dialects::{vector, xegpu};
 
 use super::super::common::fixed_dims;
 use super::super::layout::{Layout, TensorDesc};
@@ -58,6 +58,12 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut Layouts, op: Op
     if r.is::<xegpu::StoreNdOp>() {
         return operand_tile(ssa, ls, op, 1);
     }
+    if r.is::<xegpu::LoadGatherOp>() || r.is::<xegpu::LoadMatrixOp>() {
+        return result_tile(ssa, ls, r.result(0));
+    }
+    if r.is::<xegpu::StoreScatterOp>() || r.is::<xegpu::StoreMatrixOp>() {
+        return operand_tile(ssa, ls, op, 0);
+    }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
         let i = Layout::of_attr(&c.input_layout).map(|l| l.inst_data()).unwrap_or_default();
         let t = Layout::of_attr(&c.target_layout).map(|l| l.inst_data()).unwrap_or_default();
@@ -83,7 +89,56 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut Layouts, op: Op
         t.extend([a[batch], a[batch + 1], b[batch + 1]]);
         return Some(t);
     }
+    if let Some(d) = r.get::<xegpu::DpasMxOp>() {
+        let a = operand_tile(ssa, ls, op, 0).filter(|t| t.len() >= 2)?;
+        let b = operand_tile(ssa, ls, op, 1).filter(|t| t.len() >= 2)?;
+        let batch = a.len() - 2;
+        if b.len() - 2 != batch || a[..batch] != b[..batch] || a[batch + 1] != b[batch] {
+            return None;
+        }
+        let mut idx = 2;
+        if d.acc.is_some() {
+            let c = operand_tile(ssa, ls, op, idx)?;
+            let mut want = a[..batch].to_vec();
+            want.extend([a[batch], b[batch + 1]]);
+            if c != want {
+                return None;
+            }
+            idx += 1;
+        }
+        let mut sa = None;
+        if d.scale_a.is_some() {
+            let t = operand_tile(ssa, ls, op, idx).filter(|t| t.len() >= 2)?;
+            if t[t.len() - 2] != a[batch] {
+                return None;
+            }
+            sa = t.last().copied();
+            idx += 1;
+        }
+        let mut sb = None;
+        if d.scale_b.is_some() {
+            let t = operand_tile(ssa, ls, op, idx).filter(|t| t.len() >= 2)?;
+            if t.last() != b.last() {
+                return None;
+            }
+            sb = Some(t[t.len() - 2]);
+        }
+        let s = match (sa, sb) {
+            (Some(x), Some(y)) if x != y => return None,
+            (Some(x), _) | (None, Some(x)) => x,
+            (None, None) => 1,
+        };
+        let mut t = a[..batch].to_vec();
+        t.extend([a[batch], a[batch + 1], b[batch + 1], s]);
+        return Some(t);
+    }
     if elementwise(cx, ssa, op) {
+        return result_tile(ssa, ls, r.result(0));
+    }
+    if r.is::<vector::MultiDimReductionOp>() {
+        return operand_tile(ssa, ls, op, 0);
+    }
+    if r.is::<vector::TransposeOp>() || r.is::<vector::BroadcastOp>() || r.is::<vector::StepOp>() || r.is::<vector::CreateMaskOp>() || r.is::<vector::ConstantMaskOp>() {
         return result_tile(ssa, ls, r.result(0));
     }
     None
@@ -107,6 +162,7 @@ pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool
     };
     let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operand(i), &t)));
     let res = results.iter().any(|&v| result_tile(ssa, ls, v).is_some_and(|t| unrollable(v, &t)));
-    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| Layout::of_attr(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
+    // 带 `inst_data` 的 `convert_layout` 要去掉它；标量的直接用源（上游的展开规则也会处理）
+    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(&c.result).is_none() || Layout::of_attr(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
     operands || res || convert
 }
