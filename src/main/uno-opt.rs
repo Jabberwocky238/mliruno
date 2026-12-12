@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 115] = [
+const PASSES: [(&str, &str); 118] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -130,6 +130,9 @@ const PASSES: [(&str, &str); 115] = [
     ("convert-nvgpu-to-nvvm", "nvgpu.truncf / extf → nvvm 打包转换"),
     ("convert-nvvm-to-llvm", "nvvm 中走 PTX 的 op → llvm.inline_asm"),
     ("convert-xegpu-to-xevm", "xegpu → xevm 块读写 / dpas 等（tensor_desc 换成 vector<8xi32> 载荷）"),
+    ("arm-sve-legalize-vector-storage", "SVE 存取合法化：可伸缩维后带定长维的 transfer_read 折叠 memref 最内几维后读一维可伸缩向量"),
+    ("arm-sme-outer-product-fusion", "串在累加器上的加宽 arm.sme.outerproduct 合成 2 路 / 4 路加宽外积"),
+    ("enable-arm-streaming", "func.func 标上 SME 流模式 / ZA 属性（选项 streaming-mode、za-mode、if-required-by-ops、if-scalable-and-supported）"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
     ("convert-to-llvm", "各方言一起转到 llvm（选项 filter-dialects=a,b,..、index-bitwidth=N；dynamic、allow-pattern-rollback 接受但不影响结果）"),
     ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw、vector-contract-lowering=dot|llvmintr、vector-transpose-lowering=eltwise|llvmintr）"),
@@ -498,6 +501,9 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-nvgpu-to-nvvm" => Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass>),
         "convert-nvvm-to-llvm" => Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>),
         "convert-xegpu-to-xevm" => xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
+        "arm-sve-legalize-vector-storage" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass>),
+        "arm-sme-outer-product-fusion" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass>),
+        "enable-arm-streaming" => enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
@@ -1027,6 +1033,22 @@ fn riscv_target(name: &str, kv: &[(&str, &str)]) -> Result<(bool, RiscvFloatAbi,
         }
     }
     Ok((rv32, abi.unwrap_or(fpu), fpu))
+}
+
+/// `enable-arm-streaming` 的选项
+fn enable_arm_streaming(name: &str, kv: &[(&str, &str)]) -> Result<mlirpass::EnableArmStreaming, String> {
+    let mut p = mlirpass::EnableArmStreaming::default();
+    for &(k, v) in kv {
+        let bad = || format!("{name} 的 {k} 不认识值 {v}");
+        match k {
+            "streaming-mode" => p.streaming = mlirpass::ArmStreamingMode::parse(v).ok_or_else(bad)?,
+            "za-mode" => p.za = mlirpass::ArmZaMode::parse(v).ok_or_else(bad)?,
+            "if-required-by-ops" => p.if_required_by_ops = flag(v).ok_or_else(bad)?,
+            "if-scalable-and-supported" => p.if_scalable_and_supported = flag(v).ok_or_else(bad)?,
+            _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：streaming-mode、za-mode、if-required-by-ops、if-scalable-and-supported）")),
+        }
+    }
+    Ok(p)
 }
 
 /// AMD GPU 的 pass 共有的 `chipset=gfxNNN` 选项（MLIR 缺省 `gfx000`）
@@ -1614,6 +1636,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
     }
     d.add(dialect!(Affine));
     d.add(dialect!(Amdgpu));
+    d.add(dialect!(Arm));
     d.add(dialect!(Arith));
     d.add(dialect!(Bufferization));
     d.add(dialect!(Builtin));
