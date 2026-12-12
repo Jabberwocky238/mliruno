@@ -57,7 +57,7 @@ pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRe
 pub use symbol::Symbol;
 pub use symbol_visibility::SymbolVisibility;
 pub use table::{Entry, Table};
-pub use text::{Cursor, Printer};
+pub use text::{Cursor, PrintFlags, Printer};
 pub use typed::Typed;
 
 /// 测试统一用多线程执行器（4 个工作线程）

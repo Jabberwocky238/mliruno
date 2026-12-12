@@ -327,6 +327,17 @@ impl<'a> Driver<'_, 'a> {
         };
         let (a, ty) = match found {
             Ok(keep) => {
+                // 位置不同的常量合并后位置为 unknown（同 MLIR `OperationFolder` 的 `erasedFoldedLocation`）；没写 `loc(..)` 的读入 op
+                // 位置是各自的行列，不同
+                let (k, d) = (ssa.op(keep), ssa.op(o));
+                let same = match (k.loc(), d.loc()) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => k.source_offset() == d.source_offset(),
+                    _ => false,
+                };
+                if !same {
+                    ssa.op_mut(keep).set_loc(Some(mlircontext::Str::from("unknown")));
+                }
                 self.replace_uses(ssa, o, &[ssa.op(keep).result(0)]);
                 self.erase(ssa, o);
                 return false;

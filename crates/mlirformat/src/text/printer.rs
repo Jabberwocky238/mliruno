@@ -18,18 +18,32 @@ use smallvec::SmallVec;
 use crate::{Dialects, Exec, SsaCfg};
 
 impl Dialects {
-    /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
+    /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
+    pub fn print(&self, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
+        self.print_with(ctx, ssa, &PrintFlags { generic, ..PrintFlags::default() }, exec)
+    }
+
+    /// 按 `flags` 把整个 IR 打印出来。
     ///
     /// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
     ///
     /// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
-    pub fn print(&self, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
+    pub fn print_with(&self, ctx: &Context, ssa: &SsaCfg<'_>, flags: &PrintFlags<'_>, exec: &dyn Exec) -> String {
+        let generic = flags.generic;
         let par = exec.threads() > 1;
-        let names = Names::new(self, ssa, generic, par && !generic);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par };
+        let names = Names::new(self, ssa, generic, par && !generic, flags.nameloc_as_prefix);
+        let lines: Vec<usize> = match (flags.debuginfo, flags.source) {
+            (true, Some((_, text))) => core::iter::once(0).chain(text.bytes().enumerate().filter(|(_, c)| *c == b'\n').map(|(i, _)| i + 1)).collect(),
+            _ => Vec::new(),
+        };
+        let loc = Locs { on: flags.debuginfo, file: flags.source.map(|(f, _)| f), lines: &lines };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par, loc };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
         let mut out = realias(self.aliases(), body, exec);
+        if flags.debuginfo {
+            out = loc_aliases(&out);
+        }
         for r in ssa.resources() {
             if r.dialect.is_empty() && r.key.is_empty() {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -40,8 +54,8 @@ impl Dialects {
 
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
     pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
-        let names = Names::new(self, ssa, false, false);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false };
+        let names = Names::new(self, ssa, false, false, false);
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false, loc: Locs::OFF };
         values.iter().map(|&v| p.value(v)).collect()
     }
 }
@@ -335,6 +349,87 @@ fn sanitize(name: &str) -> String {
     out
 }
 
+/// 打印选项（mlir-opt 的 `OpPrintingFlags` 中支持的几项）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PrintFlags<'s> {
+    /// 用通用格式（`--mlir-print-op-generic`）
+    pub generic: bool,
+    /// 打印位置（`--mlir-print-debuginfo`）：每个 op 后写 `loc(#locN)`，别名定义在末尾；块参数与函数参数就地写 `loc(..)`。
+    /// 不开时不打印任何位置（同 mlir-opt）
+    pub debuginfo: bool,
+    /// 读入的源文件（名字，全文）：没写 `loc(..)` 的读入 op 的位置按它算成 `"名字":行:列`；没有时（或不是读入的 op）为 `unknown`
+    pub source: Option<(&'s str, &'s str)>,
+    /// 值与块参数的名字优先取位置里的名字（`loc("name")`，`--mlir-use-nameloc-as-prefix`）
+    pub nameloc_as_prefix: bool,
+}
+
+/// 打印位置所需的状态
+#[derive(Clone, Copy)]
+struct Locs<'p> {
+    on: bool,
+    file: Option<&'p str>,
+    /// 源文本每行的起点（字节偏移）
+    lines: &'p [usize],
+}
+
+impl Locs<'_> {
+    const OFF: Locs<'static> = Locs { on: false, file: None, lines: &[] };
+}
+
+/// op 的位置在打印中途的起止标记：打印完再换成别名（[`loc_aliases`]）
+const LOC_START: char = '\u{5}';
+const LOC_END: char = '\u{6}';
+
+/// 把标记起来的位置按首次出现的次序换成 `#loc`、`#loc1`、..，定义接在末尾（同 mlir-opt 推迟打印的位置别名）
+fn loc_aliases(text: &str) -> String {
+    if !text.contains(LOC_START) {
+        return String::from(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut order: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(LOC_START) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + LOC_START.len_utf8()..];
+        let Some(j) = after.find(LOC_END) else {
+            rest = after;
+            continue;
+        };
+        let loc = &after[..j];
+        let k = order.iter().position(|x| *x == loc).unwrap_or_else(|| {
+            order.push(loc);
+            order.len() - 1
+        });
+        let _ = if k == 0 { write!(out, "#loc") } else { write!(out, "#loc{k}") };
+        rest = &after[j + LOC_END.len_utf8()..];
+    }
+    out.push_str(rest);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    for (k, loc) in order.iter().enumerate() {
+        let _ = if k == 0 { writeln!(out, "#loc = loc({loc})") } else { writeln!(out, "#loc{k} = loc({loc})") };
+    }
+    out
+}
+
+/// 位置里的名字：`"name"` 或 `"name"(子位置)`（MLIR 的 `NameLoc`）；`"file":行:列` 等不是
+fn name_loc(loc: &str) -> Option<&str> {
+    let body = loc.strip_prefix('"')?;
+    let mut escaped = false;
+    for (i, c) in body.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => {
+                let rest = &body[i + 1..];
+                return (rest.is_empty() || rest.starts_with('(')).then_some(&body[..i]);
+            }
+            _ => escaped = false,
+        }
+    }
+    None
+}
+
 /// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
 /// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
 struct Names {
@@ -357,6 +452,8 @@ struct Names {
     taken: Vec<String>,
     /// 推迟到分段并行打印时再命名的块
     deferred: IdMap<BlockId, Seed>,
+    /// 名字优先取位置里的名字（[`PrintFlags::nameloc_as_prefix`]）
+    nameloc: bool,
 }
 
 /// 值的名字（不含 `%`）：多数是编号；文字名存在所属 [`Names`] 的 `texts` 里，这里只记下标
@@ -452,14 +549,16 @@ impl Names {
             used: IdSet::default(),
             taken: Vec::new(),
             deferred: IdMap::default(),
+            nameloc: false,
         }
     }
 
     /// 给整个 IR 命名。`par` 为真时（custom 形式、多线程），op 很多的块（[`PAR_MIN_OPS`]）里 op 的 region
     /// 不在这里命名，只记下当时的计数器与可见的名字（[`Seed`]），由分段并行打印的各段用 [`local`](Self::local) 自己命名：
     /// custom 形式下每个 region 从压栈时的计数器开始、名字只需在本 region 及外层中唯一，各段互不影响
-    fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, par: bool) -> Self {
+    fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, par: bool, nameloc: bool) -> Self {
         let mut c = Names::empty();
+        c.nameloc = nameloc;
         let top = ssa.top();
         for op in ssa.block(top).ops() {
             c.op(dialects, ssa, op, generic);
@@ -480,8 +579,9 @@ impl Names {
     }
 
     /// 分段命名：`ops`（同一个被推迟的块中的一段 op）的 region，从 `seed` 记下的状态开始
-    fn local(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, ops: &[OpId], seed: &Seed) -> Self {
+    fn local(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, nameloc: bool, ops: &[OpId], seed: &Seed) -> Self {
         let mut c = Names::empty();
+        c.nameloc = nameloc;
         c.used = seed.used.iter().cloned().collect();
         c.taken = seed.used.clone();
         let mut stack: Vec<Pending> = Vec::new();
@@ -534,7 +634,10 @@ impl Names {
             self.labels.insert(*b, format!("bb{k}"));
             for (j, a) in ssa.block(*b).args().iter().enumerate() {
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
-                let name = if let Some(own) = own {
+                let from_loc = if self.nameloc { ssa.value(*a).loc().and_then(|l| name_loc(l)) } else { None };
+                let name = if let Some(n) = from_loc {
+                    self.text(sanitize(n))
+                } else if let Some(own) = own {
                     if own.is_empty() { self.number() } else { self.text(sanitize(&own)) }
                 } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
@@ -572,7 +675,17 @@ impl Names {
         if n == 0 {
             return;
         }
-        let own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| e.result_names(ssa.op(op).data(), ssa)).unwrap_or_default() };
+        let mut own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| e.result_names(ssa.op(op).data(), ssa)).unwrap_or_default() };
+        // 位置里的名字顶替 op 给的名字；op 没给名字时用作第一个结果的名字（MLIR `numberValuesInOp`）
+        if let Some(n) = if self.nameloc { ssa.op(op).loc().and_then(|l| name_loc(l)) } else { None } {
+            if own.iter().all(Option::is_none) {
+                own = vec![Some(String::from(n))];
+            } else {
+                for x in own.iter_mut().flatten() {
+                    *x = String::from(n);
+                }
+            }
+        }
         // 常见情形：没有自定义名字，全部结果一组、编号（不建临时表）
         if own.iter().all(Option::is_none) {
             let head = self.number();
@@ -655,6 +768,8 @@ pub struct Printer<'p> {
     exec: &'p dyn Exec,
     /// 还可以分段并行：只在最外面一层并行，任务里的打印器为 `false`
     par: bool,
+    /// 打印位置（[`PrintFlags::debuginfo`]）
+    loc: Locs<'p>,
 }
 
 /// 块里至少这么多 op 才分段并行打印
@@ -775,7 +890,7 @@ impl<'p> Printer<'p> {
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc };
         let args: Vec<String> = ssa.region(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), ssa.value(*a).ty())).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
@@ -800,7 +915,7 @@ impl<'p> Printer<'p> {
 
     fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
         let mut out = String::from("{\n");
-        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par, loc: self.loc };
         for (k, b) in ssa.region(r).blocks().iter().enumerate() {
             let args = ssa.block(*b).args();
             let empty = ssa.block(*b).len() == 0;
@@ -818,11 +933,7 @@ impl<'p> Printer<'p> {
                     let parts: Vec<String> = args
                         .iter()
                         .map(|a| {
-                            let mut s = format!("{}: {}", self.value(*a), ssa.value(*a).ty());
-                            if let Some(loc) = ssa.value(*a).loc() {
-                                let _ = write!(s, " loc({loc})");
-                            }
-                            s
+                            format!("{}: {}{}", self.value(*a), ssa.value(*a).ty(), self.arg_loc(ssa, *a))
                         })
                         .collect();
                     let _ = write!(out, "({})", parts.join(", "));
@@ -862,7 +973,7 @@ impl<'p> Printer<'p> {
         self.exec.split(|s| {
             for (os, part) in ops.chunks(chunk).zip(parts.iter_mut()) {
                 s.spawn(move || {
-                    let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, os, seed));
+                    let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, serial.names.nameloc, os, seed));
                     let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
                     for &o in os {
                         p.op_into(ctx, ssa, o, part);
@@ -908,7 +1019,38 @@ impl<'p> Printer<'p> {
             }
         }
         self.op_inline_into(ctx, ssa, op, out);
+        if self.loc.on {
+            out.push_str(" loc(");
+            out.push(LOC_START);
+            self.op_loc(ssa, op, out);
+            out.push(LOC_END);
+            out.push(')');
+        }
         out.push('\n');
+    }
+
+    /// `op` 的位置：写了 `loc(..)` 的照写；读入的按源文件算 `"名字":行:列`；其余 `unknown`
+    fn op_loc(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
+        if let Some(l) = ssa.op(op).loc() {
+            out.push_str(l);
+            return;
+        }
+        match (self.loc.file, ssa.op(op).source_offset()) {
+            (Some(file), Some(at)) if !self.loc.lines.is_empty() => {
+                let line = self.loc.lines.partition_point(|&s| s <= at);
+                let col = at - self.loc.lines[line - 1] + 1;
+                let _ = write!(out, "\"{}\":{line}:{col}", file.replace('\\', "\\\\").replace('"', "\\\""));
+            }
+            _ => out.push_str("unknown"),
+        }
+    }
+
+    /// 打印位置时块参数（及函数参数）后面的 ` loc(..)`（就地写，不取别名）；不打印位置时为空
+    pub fn arg_loc(&self, ssa: &SsaCfg<'_>, v: ValueId) -> String {
+        if !self.loc.on {
+            return String::new();
+        }
+        format!(" loc({})", ssa.value(v).loc().map_or("unknown", |l| l.as_ref()))
     }
 
     /// 一个 op 本身（不含缩进、结果名与换行），如 `vector.mask` 在 `{ .. }` 里就地写出被遮罩的 op
@@ -923,7 +1065,7 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op).data();
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par, loc: self.loc };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
@@ -958,7 +1100,7 @@ impl<'p> Printer<'p> {
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par, loc: self.loc };
             out.push_str(" (");
             for (i, r) in o.regions().iter().enumerate() {
                 if i > 0 {
@@ -984,8 +1126,5 @@ impl<'p> Printer<'p> {
             }
         }
         out.push(VISIT_ONLY_END);
-        if let Some(loc) = o.loc() {
-            let _ = write!(out, " loc({loc})");
-        }
     }
 }

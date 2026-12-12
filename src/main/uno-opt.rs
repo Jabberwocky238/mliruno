@@ -24,7 +24,7 @@ use machine::Machine;
 
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
-use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
+use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
@@ -49,6 +49,12 @@ struct Cli {
     /// 用通用格式打印
     #[arg(long = "mlir-print-op-generic")]
     generic: bool,
+    /// 打印位置：每个 op 后写 `loc(#locN)`，别名定义在末尾；没写 `loc(..)` 的 op 用它在输入里的行列
+    #[arg(long = "mlir-print-debuginfo")]
+    debuginfo: bool,
+    /// 值与块参数的名字优先取位置里的名字（`loc("name")`）
+    #[arg(long = "mlir-use-nameloc-as-prefix")]
+    nameloc_as_prefix: bool,
     /// 按 `// -----` 切成多段分别处理
     #[arg(long = "split-input-file")]
     split: bool,
@@ -192,6 +198,8 @@ struct Options {
     passes: Vec<(String, String)>,
     pipeline: Option<String>,
     generic: bool,
+    debuginfo: bool,
+    nameloc_as_prefix: bool,
     split: bool,
     single_thread: bool,
     timing: bool,
@@ -243,6 +251,8 @@ impl Options {
             passes: passes.into_iter().map(|(_, n, o)| (n, o)).collect(),
             pipeline: cli.pass_pipeline,
             generic: cli.generic,
+            debuginfo: cli.debuginfo,
+            nameloc_as_prefix: cli.nameloc_as_prefix,
             split: cli.split,
             single_thread: cli.single_thread,
             timing: cli.timing,
@@ -1000,7 +1010,9 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         return Ok(out);
     }
     let t = std::time::Instant::now();
-    let out = dialects.print(ctx, &ssa, o.generic, exec);
+    let file = o.input.as_deref().filter(|f| *f != "-").unwrap_or("<stdin>");
+    let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix };
+    let out = dialects.print_with(ctx, &ssa, &flags, exec);
     report("print", t);
     if o.verify_roundtrip {
         for generic in [false, true] {
