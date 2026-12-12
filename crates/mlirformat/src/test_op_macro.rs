@@ -4,6 +4,7 @@
 
 use mlircontext::{Attribute, Context, Traits, Type, ValueId};
 use crate::dialects::aarch64::{Gpr, Nzcv};
+use crate::dialects::riscv::Gpr as RvGpr;
 use crate::{mlir, Dialect, Dialects, OpTable};
 
 #[mlir::op(
@@ -83,6 +84,23 @@ pub struct Fsel {
     pub flags: Option<ValueId>,
     #[dtype]
     pub rd: Gpr,
+}
+
+/// 64 位机器码（`mcfmt` 总宽 64）：最高位固定为 1，三个寄存器、8 位功能码、3 位操作码、2 位长度
+#[mlir::op(
+    "t.wide",
+    format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    asmfmt = "`t.wide` $rd `,` $rs1 `,` $rs2",
+    mcfmt = "100000000000000000000000000000000000 rs2:5 rs1:5 rd:5 00010110 001 00"
+)]
+#[derive(PartialEq)]
+pub struct Wide {
+    #[dtype(reg = RvGpr)]
+    pub rs1: ValueId,
+    #[dtype(reg = RvGpr)]
+    pub rs2: ValueId,
+    #[dtype]
+    pub rd: RvGpr,
 }
 
 #[derive(Default)]
@@ -193,4 +211,29 @@ fn slots() {
     let results = f.iter().find(|x| x.part == Some(Part::Results)).expect("results");
     assert_eq!((results.name, results.arity), ("results", SlotArity::Variadic));
     assert_eq!(<AddI as Op<'_>>::OPCODE, None);
+}
+
+/// `mcfmt` 总宽 64：汇编 ⇒ 8 字节小端；8 字节读回 ⇒ 同一条汇编、再编码不变；高位（第 63 位）也在
+#[test]
+fn mcfmt_64_bit() {
+    use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, SsaCfg};
+    let ctx = Context::new();
+    let asm = "t.wide a0, a1, a2";
+    let word: u64 = 1 << 63 | 12 << 23 | 11 << 18 | 10 << 13 | 0x16 << 5 | 1 << 2;
+    let bytes = word.to_le_bytes();
+    let mut ssa = SsaCfg::new();
+    let top = ssa.top();
+    let t = Wide::asm_parse(&ctx, &mut ssa, &mut AsmCursor::new(asm, top)).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
+    let mut out = McOut::new();
+    t.mc_print(&ctx, &ssa, &mut out).unwrap();
+    assert_eq!(out.into_parts().0, bytes, "`{asm}` 的编码");
+    let mut ssa = SsaCfg::new();
+    let top = ssa.top();
+    let mut p = McCursor::new(&bytes, top);
+    let t = Wide::mc_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 {word:#018x}：{e}"));
+    assert!(p.done(), "8 个字节读完");
+    assert_eq!(t.asm_print(&ctx, &ssa, &AsmPrinter::new()).unwrap(), asm);
+    let mut out = McOut::new();
+    t.mc_print(&ctx, &ssa, &mut out).unwrap();
+    assert_eq!(out.into_parts().0, bytes, "读回再编码");
 }

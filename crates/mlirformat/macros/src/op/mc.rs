@@ -1,6 +1,6 @@
 //! `mcfmt = ".."` 段：机器码格式（SPEC 6.8.1）在编译期解析，生成 `MCParse` / `MCPrint`。
 //!
-//! 由高位到低位写一串位段，总宽即指令宽度（16 或 32，小端存放）：
+//! 由高位到低位写一串位段，总宽即指令宽度（16、32 或 64，小端存放）：
 //! 固定位 `0101`、`f:n`、切片 `f[h:l]` / `f[i]`、一位绑定多个量 `{a.x, b.x}:1`，最后可跟 `@fixup(K)`。
 //! `f` 可以是 `字段` 或 `字段.成员`；寄存器字段本身取编号。
 
@@ -132,8 +132,8 @@ fn parse(src: &str) -> Result<Spec, String> {
             Seg::Field(_, h, l) => h - l + 1,
         })
         .sum();
-    if width != 16 && width != 32 {
-        return Err(format!("mcfmt: 总宽 {width} 位，应为 16 或 32"));
+    if width != 16 && width != 32 && width != 64 {
+        return Err(format!("mcfmt: 总宽 {width} 位，应为 16、32 或 64"));
     }
     let (mut mask, mut fixed, mut slices) = (0u64, 0u64, Vec::new());
     let mut at = width;
@@ -317,7 +317,11 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     }
     let locals = reg_locals(s);
     let track = track(s);
-    let write = if spec.width == 16 { quote!(out.u16_le(__w as u16);) } else { quote!(out.u32_le(__w as u32);) };
+    let write = match spec.width {
+        16 => quote!(out.u16_le(__w as u16);),
+        32 => quote!(out.u32_le(__w as u32);),
+        _ => quote!(out.u32_le(__w as u32); out.u32_le((__w >> 32) as u32);),
+    };
     let ident = &s.ident;
     let short = format!("不足 {bytes} 字节");
     let not = format!("不是 {op} 的编码");
