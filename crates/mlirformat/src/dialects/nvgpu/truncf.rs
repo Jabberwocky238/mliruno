@@ -9,9 +9,9 @@ use super::*;
 pub struct TruncfOp {
     #[name = "in"]
     pub in_: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<RN>")]
+    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
     pub rnd: Option<Attribute<'static>>,
-    #[attr(dialect = "nvvm.sat_mode", default = "<SATFINITE>")]
+    #[attr(dialect = "nvvm.sat_mode", default = "<satfinite>")]
     pub sat: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,

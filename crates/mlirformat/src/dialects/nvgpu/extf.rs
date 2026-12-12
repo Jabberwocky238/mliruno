@@ -9,7 +9,7 @@ use super::*;
 pub struct ExtfOp {
     #[name = "in"]
     pub in_: ValueId,
-    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<RN>")]
+    #[attr(dialect = "nvvm.fp_rnd_mode", default = "<rn>")]
     pub rnd: Option<Attribute<'static>>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'static>>,

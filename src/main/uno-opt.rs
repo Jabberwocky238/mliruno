@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 96] = [
+const PASSES: [(&str, &str); 97] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -125,6 +125,7 @@ const PASSES: [(&str, &str); 96] = [
     ("convert-math-to-xevm", "fastmath afn 的 math → spirv native 调用；convert-to-ocl 时其余 math → OpenCL 扩展指令（选项 convert-arith、convert-to-ocl）"),
     ("convert-xevm-to-llvm", "xevm → 调 OpenCL / SPIR-V 设备函数的 llvm.call"),
     ("gpu-to-llvm", "主机侧 gpu 运行时 op → mgpu* 调用（launch_func 实参换成 llvm 值）"),
+    ("convert-nvgpu-to-nvvm", "nvgpu.truncf / extf → nvvm 打包转换"),
     ("convert-nvvm-to-llvm", "nvvm 中走 PTX 的 op → llvm.inline_asm"),
     ("convert-xegpu-to-xevm", "xegpu → xevm 块读写 / dpas 等（tensor_desc 换成 vector<8xi32> 载荷）"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
@@ -472,6 +473,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-math-to-xevm" => math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-xevm-to-llvm" => no_opts(&kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>),
         "gpu-to-llvm" => gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
+        "convert-nvgpu-to-nvvm" => Ok(Box::new(mlirpass::NvgpuToNvvm::new(LlvmTypes::default())) as Box<dyn Pass>),
         "convert-nvvm-to-llvm" => Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>),
         "convert-xegpu-to-xevm" => xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
