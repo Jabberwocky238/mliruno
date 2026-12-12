@@ -1257,7 +1257,13 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
   - SCF 12 个 op 的约束已写进 traits（`dialects/scf/constraints.rs`、`test_verify.rs`）：for / if / while 的 LoopLike 与 RegionBranch 各边、
     parallel / reduce / reduce.return、index_switch、execute_region、forall / in_parallel；报错同 `SCF/invalid.mlir`。
     没做：note（"region branch point" 等，`ir_verify` 只回一条报错）；`may only insert into an output block argument`（归 tensor.parallel_insert_slice，做 tensor 时补）。
-    下一步 MemRef / Tensor / Vector。
+  - MemRef 的约束已写进 traits（`dialects/memref/constraints.rs`、`test_verify.rs`）：load / store / atomic_rmw / generic_atomic_rmw / prefetch 下标数、
+    alloc / alloca（动态大小、符号数、AutomaticAllocationScope 祖先）、realloc、reshape、view、cast 相容、global、atomic_yield、distinct_objects、
+    assume_alignment、dma_wait、subview（推结果类型、降秩、越界）、reinterpret_cast、expand_shape / collapse_shape、transpose 的置换。
+    多方言共用的放 `constraint/shaped.rs`：`DynamicSizes`、`IndexedAccess`、`OffsetSizeStride`（tensor 的切片 op 也用）、`SingleOffsetSizeStride`。
+    `MemRefType::strides_and_offset`（mlircontext，上游 `getStridesAndOffset`，含线性 `affine_map`）顶替 mlirpass 里三份各自的实现。
+    没做：transpose 结果类型与规范化布局的比较（报错要印规范化后的 affine_map）；dma_start 的操作数检查；prefetch / global 的解析期报错。
+    下一步 Tensor / Vector。
 
 ### 12.14 `.ll` / EmitC / SPIR-V 输出
 
