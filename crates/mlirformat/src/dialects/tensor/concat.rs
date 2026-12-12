@@ -4,7 +4,7 @@ use super::*;
     "tensor.concat",
     asm_name = "concat",
     format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Concat(inputs, dim, result))
 )]
 pub struct ConcatOp {
     pub inputs: Vec<ValueId>,

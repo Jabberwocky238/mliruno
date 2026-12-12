@@ -40,6 +40,7 @@ impl TensorDialect {
     }
 }
 
+mod constraints;
 mod bitcast;
 mod cast;
 mod collapse_shape;
@@ -62,6 +63,8 @@ mod scatter;
 mod splat;
 mod yield_;
 
+use crate::{DynamicSizes, OffsetSizeStride};
+use constraints::{CastCompatible, CollapseShape, Concat, ExpandShape, ExtractIndices, ExtractSlice, Gather, GenerateBody, InsertIndices, InsertSlice, Pad, PadBody, ParallelInsertSlice, Reshape, Scatter};
 pub use bitcast::BitcastOp;
 pub use cast::CastOp;
 pub use collapse_shape::CollapseShapeOp;
@@ -83,3 +86,6 @@ pub use reshape::ReshapeOp;
 pub use scatter::ScatterOp;
 pub use splat::SplatOp;
 pub use yield_::YieldOp;
+
+#[cfg(test)]
+mod test_verify;

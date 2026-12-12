@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tensor.parallel_insert_slice",
     format = "$source `into` $dest `` index_list($offsets, $static_offsets) index_list($sizes, $static_sizes) index_list($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, OffsetSizeStride(dest, offsets, sizes, strides, static_offsets, static_sizes, static_strides), ParallelInsertSlice(source, dest, static_offsets, static_sizes, static_strides))
 )]
 pub struct ParallelInsertSliceOp {
     pub source: ValueId,

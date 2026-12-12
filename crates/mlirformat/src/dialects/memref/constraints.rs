@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Type, ValueId};
 
 use super::AtomicRMWKind;
+use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
 use crate::{Constraint, SsaCfg};
 
 fn memref<'s, 'a>(ty: &'s Type<'a>) -> Option<MemRefType<'s, 'a>> {
@@ -297,23 +298,6 @@ fn dim(n: i64) -> Dim {
     if n == Dim::DYNAMIC { Dim::Dynamic } else { Dim::Static(n) }
 }
 
-/// 上游 `computeRankReductionMask`（不把动态当匹配）：`original` 去掉哪些 1 维得到 `reduced`
-fn rank_reduction_mask(original: &[i64], reduced: &[i64]) -> Option<Vec<bool>> {
-    let mut unused = alloc::vec![false; original.len()];
-    let mut k = 0;
-    for (i, &o) in original.iter().enumerate() {
-        if k < reduced.len() && o == reduced[k] {
-            k += 1;
-            continue;
-        }
-        unused[i] = true;
-        if o != 1 {
-            return None;
-        }
-    }
-    (k == reduced.len()).then_some(unused)
-}
-
 /// 上游 `computeMemRefRankReductionMask`：静态大小为 1 的维先记为去掉；多了再按步长出现次数、否则按位置消歧
 fn memref_rank_reduction_mask(original: &MemRefType<'_, '_>, reduced: &MemRefType<'_, '_>, sizes: &[i64]) -> Option<Vec<bool>> {
     let (orank, rrank) = (original.rank()?, reduced.rank()?);
@@ -413,24 +397,8 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
         if kept != rs {
             return Err(layout_mismatch());
         }
-        // 上游 `verifyInBoundsSlice`
         let Some(shape) = base.dims() else { return Ok(()) };
-        for (i, (((&n, &o), &s), &t)) in shape.iter().zip(&offsets).zip(&sizes).zip(&strides).enumerate() {
-            if n == Dim::DYNAMIC || o == Dim::DYNAMIC {
-                continue;
-            }
-            if o >= n {
-                return Err(format!("offset {i} is out-of-bounds: {o} >= {n}"));
-            }
-            if s == Dim::DYNAMIC || t == Dim::DYNAMIC || s == 0 {
-                continue;
-            }
-            let last = o + (s - 1) * t;
-            if last >= n {
-                return Err(format!("slice along dimension {i} runs out-of-bounds: {last} >= {n}"));
-            }
-        }
-        Ok(())
+        in_bounds_slice(&shape, &offsets, &sizes, &strides)
     }
 }
 
@@ -475,15 +443,6 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<
 fn memref_type<'a>(dims: &[i64], elem: &Type<'a>, layout: Option<Attribute<'a>>, space: Option<&Attribute<'a>>) -> Type<'a> {
     let extras = layout.into_iter().chain(space.cloned()).collect();
     Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, shape: Some(dims.iter().map(|n| dim(*n)).collect()), elem: alloc::boxed::Box::new(elem.clone()), extras }))
-}
-
-/// `[[0, 1], [2]]` 形式的 reassociation 属性
-fn reassociation(a: &Attribute<'_>) -> Vec<Vec<i64>> {
-    let Attribute::Array(groups) = a else { return Vec::new() };
-    groups.iter().map(|g| match g {
-        Attribute::Array(xs) => xs.iter().filter_map(|x| x.int().ok().and_then(|v| i64::try_from(v).ok())).collect(),
-        _ => Vec::new(),
-    }).collect()
 }
 
 /// 上游 `verifyCollapsedShape`（允许一组里有多个动态维）

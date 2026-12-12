@@ -106,3 +106,52 @@ impl Constraint<Oss<'_, &Type<'static>>> for SingleOffsetSizeStride {
         offset_size_stride([1, r, r], [o, s, t], [so, ss, st])
     }
 }
+
+/// 上游 `computeRankReductionMask`（不把动态当匹配）：`original` 去掉哪些 1 维得到 `reduced`
+pub(crate) fn rank_reduction_mask(original: &[i64], reduced: &[i64]) -> Option<Vec<bool>> {
+    let mut unused = alloc::vec![false; original.len()];
+    let mut k = 0;
+    for (i, &o) in original.iter().enumerate() {
+        if k < reduced.len() && o == reduced[k] {
+            k += 1;
+            continue;
+        }
+        unused[i] = true;
+        if o != 1 {
+            return None;
+        }
+    }
+    (k == reduced.len()).then_some(unused)
+}
+
+/// 上游 `verifyInBoundsSlice`：静态的偏移、大小、步长不越出 `shape`
+pub(crate) fn in_bounds_slice(shape: &[i64], offsets: &[i64], sizes: &[i64], strides: &[i64]) -> Result<(), String> {
+    for (i, (((&n, &o), &s), &t)) in shape.iter().zip(offsets).zip(sizes).zip(strides).enumerate() {
+        if n == Dim::DYNAMIC || o == Dim::DYNAMIC {
+            continue;
+        }
+        if o >= n {
+            return Err(format!("offset {i} is out-of-bounds: {o} >= {n}"));
+        }
+        if s == Dim::DYNAMIC || t == Dim::DYNAMIC || s == 0 {
+            continue;
+        }
+        let last = o + (s - 1) * t;
+        if last >= n {
+            return Err(format!("slice along dimension {i} runs out-of-bounds: {last} >= {n}"));
+        }
+    }
+    Ok(())
+}
+
+/// `[[0, 1], [2]]` 形式的 reassociation 属性
+pub(crate) fn reassociation(a: &Attribute<'_>) -> Vec<Vec<i64>> {
+    let Attribute::Array(groups) = a else { return Vec::new() };
+    groups
+        .iter()
+        .map(|g| match g {
+            Attribute::Array(xs) => xs.iter().filter_map(|x| x.int().ok().and_then(|v| i64::try_from(v).ok())).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}

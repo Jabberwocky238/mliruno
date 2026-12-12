@@ -4,7 +4,7 @@ use super::*;
     "tensor.splat",
     asm_name = "splat",
     format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, DynamicSizes(dynamic_sizes, aggregate))
 )]
 pub struct SplatOp {
     #[dtype(el = aggregate)]

@@ -4,7 +4,7 @@ use super::*;
     "tensor.extract",
     asm_name = "extracted",
     format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ExtractIndices(tensor, indices))
 )]
 pub struct ExtractOp {
     pub tensor: ValueId,

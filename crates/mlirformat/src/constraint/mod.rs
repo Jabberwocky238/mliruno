@@ -10,6 +10,7 @@ mod type_constraint;
 
 pub use op_types::OpTypes;
 pub use shaped::{DynamicSizes, IndexedAccess, OffsetSizeStride, SingleOffsetSizeStride};
+pub(crate) use shaped::{in_bounds_slice, rank_reduction_mask, reassociation};
 pub use type_constraint::TypeConstraint;
 
 
