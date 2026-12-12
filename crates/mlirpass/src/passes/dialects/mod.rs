@@ -1,6 +1,7 @@
 //! 方言专属的 pass（SPEC 7.2：`passes/dialects/<方言>/`）
 
 mod amdgpu;
+mod nvgpu;
 mod arm;
 mod emitc;
 mod quant;
@@ -16,6 +17,7 @@ pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use emitc::WrapFuncInClass;
 pub use quant::LowerQuantOps;
 pub use arm::{ArmSveLegalizeVectorStorage, ArmSmeOuterProductFusion, EnableArmStreaming, ArmStreamingMode, ArmZaMode};
+pub use nvgpu::NvgpuOptimizeSharedMemory;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
