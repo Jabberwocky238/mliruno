@@ -49,6 +49,8 @@ impl<'b> Speculation<'b> {
             // pack 带填充值时直接可推测
             "linalg.pack" => tensor_semantics(ssa, o) && (op.operand_group(2).len() == 1 || (op.operand_group(3).is_empty() && all_static(ssa, o))),
             "linalg.unpack" => tensor_semantics(ssa, o) && op.operand_group(2).is_empty() && all_static(ssa, o),
+            // first_active_lane 依赖活跃 lane，跨控制流挪动会变；specific_lane 可推测
+            "gpu.subgroup_broadcast" => ssa.op(o).get::<mlirformat::dialects::gpu::SubgroupBroadcastOp>().is_some_and(|b| alloc::format!("{}", b.broadcast_type).contains("specific_lane")),
             "linalg.index" | "linalg.yield" => false,
             // 其余 linalg 结构化 op：纯张量语义时可递归推测
             n if n.starts_with("linalg.") => tensor_semantics(ssa, o) && self.region_speculatable(ctx, ssa, o),

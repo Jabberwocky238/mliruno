@@ -55,12 +55,14 @@ pub struct AttachTarget {
     flags: Vec<&'static str>,
     link: Vec<String>,
     cmd_options: String,
+    /// nvvm：`verifyTarget`（缺省为真，不写出）
+    verify: bool,
 }
 
 impl AttachTarget {
     pub fn new(kind: TargetKind) -> Self {
         let (triple, chip) = kind.defaults();
-        Self { kind, module: String::new(), triple: triple.to_string(), chip: chip.to_string(), features: String::new(), abi: String::from("600"), opt: 2, flags: Vec::new(), link: Vec::new(), cmd_options: String::new() }
+        Self { kind, module: String::new(), triple: triple.to_string(), chip: chip.to_string(), features: String::new(), abi: String::from("600"), opt: 2, flags: Vec::new(), link: Vec::new(), cmd_options: String::new(), verify: true }
     }
 
     fn flag(&mut self, name: &'static str, on: bool) {
@@ -88,6 +90,7 @@ impl AttachTarget {
             (TargetKind::Rocdl, "abi") => self.abi = value.to_string(),
             (TargetKind::Nvvm | TargetKind::Rocdl, "fast") => self.flag("fast", bool_of(value)?),
             (TargetKind::Nvvm, "ftz") => self.flag("ftz", bool_of(value)?),
+            (TargetKind::Nvvm, "verify-target-arch") => self.verify = bool_of(value)?,
             (TargetKind::Nvvm, "collect-compiler-diagnostics") => self.flag("collect-compiler-diagnostics", bool_of(value)?),
             (TargetKind::Rocdl, "wave64") => self.flag("no_wave64", !bool_of(value)?),
             (TargetKind::Rocdl, "daz") => self.flag("daz", bool_of(value)?),
@@ -149,6 +152,9 @@ impl AttachTarget {
             let files: Vec<String> = self.link.iter().map(|l| format!("\"{l}\"")).collect();
             let key = if self.kind == TargetKind::Xevm { "linkFiles" } else { "link" };
             ps.push(format!("{key} = [{}]", files.join(", ")));
+        }
+        if self.kind == TargetKind::Nvvm && !self.verify {
+            ps.push(String::from("verifyTarget = false"));
         }
         let body = (!ps.is_empty()).then(|| Str::from(format!("<{}>", ps.join(", "))));
         Attribute::Extended { ext: Box::new(Extended { name: Str::from(format!("{}.target", self.kind.dialect())), body, params: Vec::new() }), ty: None }
