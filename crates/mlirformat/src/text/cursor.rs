@@ -786,6 +786,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
     /// 别名、元数据与顶层 op（放进 SsaCfg 的顶层 block）
     fn module(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<()> {
+        self.forward_aliases();
         loop {
             self.ws();
             match self.peek() {
@@ -820,6 +821,31 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 }
             }
         }
+    }
+
+    /// 预先登记顶层（行首）的别名定义：mlir-opt 打印的位置别名（及只在位置里用到的属性别名）写在文件末尾、引用在前。
+    /// 定义读不出来的（引用了更后面的别名等）跳过，等正式读到时再登记
+    fn forward_aliases(&mut self) {
+        let save = self.pos;
+        let starts: Vec<usize> = self.src.match_indices(['\n']).map(|(i, _)| i + 1).filter(|&i| matches!(self.src.as_bytes().get(i), Some(b'#' | b'!'))).collect();
+        for at in starts.into_iter().chain(matches!(self.src.as_bytes().first(), Some(b'#' | b'!')).then_some(0)) {
+            self.pos = at;
+            let c = self.src.as_bytes()[at];
+            if self.sigil(char::from(c)).is_err() {
+                continue;
+            }
+            let name = self.since(at);
+            if self.expect("=").is_err() {
+                continue;
+            }
+            self.ws();
+            let from = self.pos;
+            let ok = if c == b'#' { self.attr().is_ok() } else { self.ty().is_ok() };
+            if ok {
+                self.aliases.insert(name, (from, self.pos));
+            }
+        }
+        self.pos = save;
     }
 
     /// 一个 op（建在 SsaCfg 中、不在任何 block 里），结果按书写的名字定义

@@ -1,5 +1,6 @@
 //! llvm 方言专属的 pass：中端优化（SPEC 12.3）
 
+mod di_scope;
 mod gvn;
 mod indvars;
 mod instcombine;
@@ -12,6 +13,7 @@ mod simplify_cfg;
 mod sroa;
 mod tail_call_elim;
 
+pub use di_scope::DiScopeForLlvmFunc;
 pub use gvn::GlobalValueNumbering;
 pub use indvars::IndVarSimplify;
 pub use instcombine::InstCombine;

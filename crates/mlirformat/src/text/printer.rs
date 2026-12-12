@@ -15,7 +15,7 @@ use mlircontext::{BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep
 
 use smallvec::SmallVec;
 
-use crate::{Dialects, Exec, SsaCfg};
+use crate::{Dialects, Exec, Location, SsaCfg};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。其余选项见 [`print_with`](Self::print_with)
@@ -41,9 +41,6 @@ impl Dialects {
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
         let mut out = realias(self.aliases(), body, exec);
-        if flags.debuginfo {
-            out = loc_aliases(&out);
-        }
         for r in ssa.resources() {
             if r.dialect.is_empty() && r.key.is_empty() {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -243,43 +240,71 @@ fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &
 
 /// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
 /// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
+///
+/// 打印位置时（正文里有 [`LOC_START`]..[`LOC_END`] 标记的 op 位置），位置连同其中嵌套的位置也取别名（`#loc`、`#loc1`、..），
+/// 与属性别名一起排序；位置别名与只在位置里用到的属性别名推迟到末尾定义（同 mlir-opt 推迟打印的别名）。
 fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec) -> String {
     let spans = aliased_spans_par(rules, &body, exec);
+    let has_locs = body.contains(LOC_START);
     // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
-    if spans.is_empty() && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
+    if spans.is_empty() && !has_locs && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
         return body;
     }
     let owned = body;
     let body = owned.as_str();
     // 去重：每段文字的首次（计入统计的）出现
-    let mut order: Vec<(&str, &'static str)> = Vec::new();
+    let mut order: Vec<(&str, &'static str, usize)> = Vec::new();
     for &(s, e, base, visited) in &spans {
         let t = &body[s..e];
-        if visited && !order.iter().any(|(x, _)| *x == t) {
-            order.push((t, base));
+        if visited && !order.iter().any(|(x, ..)| *x == t) {
+            order.push((t, base, s));
         }
     }
-    if order.is_empty() {
+    if order.is_empty() && !has_locs {
         // 没有要取的别名：原地去掉标记，不复制整个输出
         return clean_owned(owned);
     }
     // 嵌套深度：里面有其它可取别名的片段时比它们深一层
-    let depth_of = |t: &str| -> usize {
-        fn go(rules: &[(&'static str, &'static str)], t: &str) -> usize {
-            let inner = aliased_spans(rules, t);
-            inner.iter().filter(|(s, e, ..)| !(*s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + go(rules, &t[*s..*e])).max().unwrap_or(0)
+    fn depth_of(rules: &[(&'static str, &'static str)], t: &str) -> usize {
+        let inner = aliased_spans(rules, t);
+        inner.iter().filter(|(s, e, ..)| !(*s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + depth_of(rules, &t[*s..*e])).max().unwrap_or(0)
+    }
+    // 位置区间与其中的位置（连同嵌套的）
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut locs = LocTable::default();
+    let mut tops: Vec<usize> = Vec::new();
+    // op 的起点标记与位置成对（嵌套的 op 用栈配对）：位置按所属 op 的起点排先后
+    let mut opened: Vec<usize> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = body[from..].find([OP_START, LOC_START]).map(|i| from + i) {
+        if body[i..].starts_with(OP_START) {
+            opened.push(i);
+            from = i + OP_START.len_utf8();
+            continue;
         }
-        go(rules, t)
-    };
-    let mut ranked: Vec<(usize, &'static str, usize, &str)> = order.iter().enumerate().map(|(k, (t, base))| (depth_of(t), *base, k, *t)).collect();
-    ranked.sort();
+        let start = i + LOC_START.len_utf8();
+        let end = body[start..].find(LOC_END).map_or(body.len(), |j| start + j);
+        ranges.push((i, end));
+        let first = opened.pop().unwrap_or(i);
+        tops.push(locs.intern(rules, &Location::parse(&body[start..end]), first, &depth_of));
+        from = end;
+    }
+    let deferred = |t: &str| -> bool { !ranges.is_empty() && spans.iter().filter(|(s, e, ..)| &body[*s..*e] == t).all(|(s, ..)| ranges.iter().any(|(a, b)| a < s && s < b)) };
+    // 排序：属性片段与位置一起
+    let mut ranked: Vec<(usize, &'static str, usize, Item<'_>)> = order.iter().map(|&(t, base, at)| (depth_of(rules, t), base, at, Item::Attr(t))).collect();
+    ranked.extend(locs.entries.iter().enumerate().map(|(k, e)| (e.depth, "loc", e.first, Item::Loc(k))));
+    ranked.sort_by(|x, y| (x.0, x.1, x.2).cmp(&(y.0, y.1, y.2)));
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut names: Vec<(&str, String)> = Vec::new();
-    for (_, base, _, t) in &ranked {
+    let mut loc_names: Vec<String> = vec![String::new(); locs.entries.len()];
+    for (_, base, _, item) in &ranked {
         let n = counts.entry(base).or_insert(0);
         let name = if *n == 0 { format!("#{base}") } else { format!("#{base}{n}") };
         *n += 1;
-        names.push((t, name));
+        match item {
+            Item::Attr(t) => names.push((t, name)),
+            Item::Loc(k) => loc_names[*k] = name,
+        }
     }
     // 替换：最外层先匹配；整段 `skip` 处不换（定义自身）
     let replace = |text: &str, skip: bool| -> String {
@@ -310,12 +335,97 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
         }
         out
     };
+    // 正文里的位置换成别名
+    let text: alloc::borrow::Cow<'_, str> = if ranges.is_empty() {
+        alloc::borrow::Cow::Borrowed(body)
+    } else {
+        let mut t = String::with_capacity(body.len());
+        let mut last = 0;
+        for ((a, b), k) in ranges.iter().zip(&tops) {
+            t.push_str(&body[last..*a]);
+            t.push_str(&loc_names[*k]);
+            last = (*b + LOC_END.len_utf8()).min(body.len());
+        }
+        t.push_str(&body[last..]);
+        t.retain(|c| c != OP_START);
+        alloc::borrow::Cow::Owned(t)
+    };
     let mut out = String::new();
-    for (t, name) in &names {
-        let _ = writeln!(out, "{name} = {}", clean(&replace(t, true)));
+    let mut tail = String::new();
+    for (_, _, _, item) in &ranked {
+        match item {
+            Item::Attr(t) => {
+                let name = names.iter().find(|(x, _)| x == t).map_or("", |(_, n)| n.as_str());
+                let target = if deferred(t) { &mut tail } else { &mut out };
+                let _ = writeln!(target, "{name} = {}", clean(&replace(t, true)));
+            }
+            Item::Loc(k) => {
+                let shown = locs.entries[*k].loc.with_children(&|c| Location::Other(loc_names[locs.find(c)].clone()));
+                let _ = writeln!(tail, "{} = loc({})", loc_names[*k], clean(&replace(&shown.to_string(), false)));
+            }
+        }
     }
-    out.push_str(&clean(&replace(body, false)));
+    out.push_str(&clean(&replace(&text, false)));
+    if !tail.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&tail);
+    }
     out
+}
+
+/// 参与排序的别名：属性片段，或位置表里的一项
+enum Item<'t> {
+    Attr(&'t str),
+    Loc(usize),
+}
+
+/// 打印中途收集的位置（连同嵌套的）：同样的位置（按文字）只记一次
+#[derive(Default)]
+struct LocTable {
+    entries: Vec<LocEntry>,
+}
+
+struct LocEntry {
+    loc: Location,
+    key: String,
+    /// 别名的嵌套深度（同属性片段：里面有取别名的东西时比它们深一层）
+    depth: usize,
+    /// 首次出现的位置（正文中的偏移），排序用
+    first: usize,
+}
+
+impl LocTable {
+    /// 登记 `loc` 与其中嵌套的位置（先登记里面的），返回下标
+    fn intern(&mut self, rules: &[(&'static str, &'static str)], loc: &Location, first: usize, depth_of: &dyn Fn(&[(&'static str, &'static str)], &str) -> usize) -> usize {
+        let key = loc.to_string();
+        if let Some(k) = self.entries.iter().position(|e| e.key == key) {
+            return k;
+        }
+        let mut depth = 0;
+        for c in loc.children() {
+            let k = self.intern(rules, c, first, depth_of);
+            depth = depth.max(self.entries[k].depth + 1);
+        }
+        let attrs = match loc {
+            Location::Fused { metadata: Some(m), .. } => Some(m.as_str()),
+            Location::Other(t) => Some(t.as_str()),
+            _ => None,
+        };
+        if let Some(t) = attrs {
+            let whole = aliased_at(rules, t, 0).is_some_and(|(e, _)| e == t.len());
+            depth = depth.max(depth_of(rules, t) + usize::from(whole));
+        }
+        self.entries.push(LocEntry { loc: loc.clone(), key, depth, first });
+        self.entries.len() - 1
+    }
+
+    /// 已登记的 `loc` 的下标
+    fn find(&self, loc: &Location) -> usize {
+        let key = loc.to_string();
+        self.entries.iter().position(|e| e.key == key).unwrap_or(0)
+    }
 }
 
 /// 十进制写 `n`（不经格式化机制）
@@ -376,42 +486,11 @@ impl Locs<'_> {
     const OFF: Locs<'static> = Locs { on: false, file: None, lines: &[] };
 }
 
-/// op 的位置在打印中途的起止标记：打印完再换成别名（[`loc_aliases`]）
+/// op 的位置在打印中途的起止标记：打印完再换成别名（[`realias`]）
 const LOC_START: char = '\u{5}';
 const LOC_END: char = '\u{6}';
-
-/// 把标记起来的位置按首次出现的次序换成 `#loc`、`#loc1`、..，定义接在末尾（同 mlir-opt 推迟打印的位置别名）
-fn loc_aliases(text: &str) -> String {
-    if !text.contains(LOC_START) {
-        return String::from(text);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut order: Vec<&str> = Vec::new();
-    let mut rest = text;
-    while let Some(i) = rest.find(LOC_START) {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + LOC_START.len_utf8()..];
-        let Some(j) = after.find(LOC_END) else {
-            rest = after;
-            continue;
-        };
-        let loc = &after[..j];
-        let k = order.iter().position(|x| *x == loc).unwrap_or_else(|| {
-            order.push(loc);
-            order.len() - 1
-        });
-        let _ = if k == 0 { write!(out, "#loc") } else { write!(out, "#loc{k}") };
-        rest = &after[j + LOC_END.len_utf8()..];
-    }
-    out.push_str(rest);
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    for (k, loc) in order.iter().enumerate() {
-        let _ = if k == 0 { writeln!(out, "#loc = loc({loc})") } else { writeln!(out, "#loc{k} = loc({loc})") };
-    }
-    out
-}
+/// 打印位置时 op 的起点标记：位置别名按 op 的起点排先后（mlir-opt 先访问 op 自己的位置、再访问 region 里的）
+const OP_START: char = '\u{7}';
 
 /// 位置里的名字：`"name"` 或 `"name"(子位置)`（MLIR 的 `NameLoc`）；`"file":行:列` 等不是
 fn name_loc(loc: &str) -> Option<&str> {
@@ -990,6 +1069,9 @@ impl<'p> Printer<'p> {
     /// 一个 op 的整行（含缩进与换行），直接写进 `out`
     fn op_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
         self.pad(out, self.indent);
+        if self.loc.on {
+            out.push(OP_START);
+        }
         let o = ssa.op(op).data();
         if let Some(&first) = o.results().first() {
             let many = self.local.and_then(|l| l.groups.get(&first).map(|g| (l, g))).or_else(|| self.names.groups.get(&first).map(|g| (self.names, g)));
