@@ -17,8 +17,8 @@
 //! - 跳转：不转发的操作数不活时删掉整个跳转（换成 `ub.unreachable`）；否则删掉不活的块参数与对应的转发操作数；
 //! - 其它 op：有不活的操作数、或没有副作用且结果都不活的，删掉。
 //!
-//! 删 op 时还在用的结果先换成 `ub.poison`，最后删掉没人用的 `ub.poison`。选项 `canonicalize`（缺省开）：之后对各 region 分支
-//! op 跑它们自己的规范化规则（上游 `applyOpPatternsGreedily`，只处理这些 op）。
+//! 删 op 时还在用的结果先换成 `ub.poison`。选项 `canonicalize`（缺省开）：之后对各 region 分支 op 跑规范化规则（上游
+//! `applyOpPatternsGreedily`，只处理这些 op 与规则新建 / 挪进来的 op）。最后删掉本 pass 建的、没人用的 `ub.poison`。
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -29,7 +29,7 @@ use mlirformat::{Dialects, Exec, SsaCfg};
 
 use super::sccp::Reach;
 use super::Sccp;
-use crate::{Behaviors, BranchCx, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, BranchCx, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 按活性分析删掉没用的值
 pub struct RemoveDeadValues {
@@ -80,9 +80,15 @@ impl Pass for RemoveDeadValues {
             }
             c.list
         };
-        list.apply(ctx, cx.dialects(), &self.behaviors, ssa);
+        let poisons = list.apply(ctx, cx.dialects(), &self.behaviors, ssa);
         if self.canonicalize {
             self.canonicalize_region_ops(ctx, cx.dialects(), ssa, root);
+        }
+        // 没人用的 ub.poison（含规范化之后才没人用的）
+        for p in poisons {
+            if ssa.op(p).exists() && !ssa.value(ssa.op(p).result(0)).has_uses() {
+                ssa.op_mut(p).erase();
+            }
         }
         Ok(())
     }
@@ -446,7 +452,7 @@ fn keep<T: Clone>(xs: &[T], mask: &[bool]) -> Vec<T> {
 
 impl Cleanup {
     /// 上游 `cleanUpDeadVals`
-    fn apply<'a>(self, ctx: &Context, dialects: &Dialects, b: &Behaviors, ssa: &mut SsaCfg<'a>) {
+    fn apply<'a>(self, ctx: &Context, dialects: &Dialects, b: &Behaviors, ssa: &mut SsaCfg<'a>) -> Vec<OpId> {
         let mut poisons: Vec<OpId> = Vec::new();
         // 还有使用的值换成新建的 `ub.poison`（放在 `before` 之前）
         let poison = |ssa: &mut SsaCfg<'a>, poisons: &mut Vec<OpId>, v: ValueId, before: OpId| {
@@ -566,35 +572,58 @@ impl Cleanup {
             let mut rw = Rewriter::new(ssa, ctx, dialects, b);
             rw.erase(o);
         }
-        // 8. 没人用的 ub.poison
-        for p in poisons {
-            if ssa.op(p).exists() && !ssa.value(ssa.op(p).result(0)).has_uses() {
-                ssa.op_mut(p).erase();
-            }
-        }
+        poisons
     }
 }
 
 impl RemoveDeadValues {
-    /// 各 region 分支 op 跑规范化规则，直到不再变化（上游 `applyOpPatternsGreedily`，只处理这些 op 与新建的同类 op）
+    /// 常量不折叠（同规范化）
+    fn ctx_constant(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE)
+    }
+
+    /// 各 region 分支 op 跑规范化规则（上游 `applyOpPatternsGreedily`，`ExistingAndNewOps`）：工作表起初是这些 op，
+    /// 规则新建 / 挪进来的 op 也进表；表里的 op 死了就删，能折成已有值的折掉，否则试以它为根的规则
     fn canonicalize_region_ops(&self, ctx: &Context, dialects: &Dialects, ssa: &mut SsaCfg<'_>, root: OpId) {
-        for _ in 0..10 {
-            let ops: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| self.behaviors.region().is_branch_op(ssa, o)).collect();
-            let mut changed = false;
-            for o in ops {
-                if !ssa.op(o).exists() {
-                    continue;
-                }
-                let mut rw = Rewriter::new(ssa, ctx, dialects, &self.behaviors);
-                if self.behaviors.effects().trivially_dead(ctx, rw.ssa(), o) {
-                    rw.erase(o);
-                    changed = true;
-                    continue;
-                }
-                changed |= self.rules.apply(o, &mut rw);
+        let mut work: Vec<OpId> = ssa.op(root).preorder().skip(1).filter(|&o| self.behaviors.region().is_branch_op(ssa, o)).collect();
+        work.reverse();
+        let mut allowed: IdSet<OpId> = work.iter().copied().collect();
+        let mut budget = 10 * (work.len() + 16);
+        while let Some(o) = work.pop() {
+            if !ssa.op(o).exists() || budget == 0 {
+                continue;
             }
-            if !changed {
-                break;
+            budget -= 1;
+            let folded = if self.behaviors.effects().trivially_dead(ctx, ssa, o) || self.ctx_constant(ctx, ssa, o) {
+                None
+            } else {
+                match self.behaviors.fold().fold(ctx, ssa, o) {
+                    FoldOutcome::InPlace => {
+                        work.push(o);
+                        continue;
+                    }
+                    FoldOutcome::Replace(rs) => rs.iter().map(|f| if let Folded::Value(v) = f { Some(*v) } else { None }).collect::<Option<Vec<ValueId>>>(),
+                    FoldOutcome::None => None,
+                }
+            };
+            let mut rw = Rewriter::new(ssa, ctx, dialects, &self.behaviors);
+            if self.behaviors.effects().trivially_dead(ctx, rw.ssa(), o) {
+                rw.erase(o);
+            } else if let Some(vs) = folded {
+                rw.replace(o, &vs);
+            } else if !self.rules.apply(o, &mut rw) {
+                continue;
+            }
+            for c in rw.into_log() {
+                match c {
+                    Change::Inserted(x) => {
+                        allowed.insert(x);
+                        work.push(x);
+                    }
+                    Change::Modified(x) if allowed.contains(&x) => work.push(x),
+                    Change::Erased { revisit, .. } => work.extend(revisit.into_iter().filter(|x| allowed.contains(x))),
+                    _ => {}
+                }
             }
         }
     }

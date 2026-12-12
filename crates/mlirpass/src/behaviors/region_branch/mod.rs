@@ -9,6 +9,7 @@
 //! 只有在 [`RegionBranchTable`] 登记了的 op、终结符才参与；查不到的按最坏情况，相关规则不做。
 
 mod affine;
+mod memref;
 mod scf;
 
 pub(crate) use self::scf::{Bound, trip_count};
@@ -213,6 +214,7 @@ impl RegionBranchTable {
             .add_op::<dialects::scf::ExecuteRegion>()
             .add_op::<dialects::scf::IndexSwitch>();
         t.add_terminator::<dialects::scf::YieldOp>().add_terminator::<dialects::scf::ConditionOp>();
+        t.add_op::<dialects::memref::AllocaScopeOp>().add_terminator::<dialects::memref::AllocaScopeReturnOp>();
         t
     }
 
