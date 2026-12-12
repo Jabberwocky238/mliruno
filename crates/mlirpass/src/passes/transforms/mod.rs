@@ -2,6 +2,7 @@
 
 mod aarch64_regalloc;
 mod vector_multi_reduction;
+mod vector_shuffle_tree;
 mod affine_expand_index;
 mod affine_simplify_bounds;
 mod scf_parallel_tiling;
@@ -98,3 +99,4 @@ pub use riscv_regalloc::RiscvRegAlloc;
 pub use simplify_regions::RegionSimplify;
 pub use symbol_dce::SymbolDce;
 pub use vector_multi_reduction::{LowerVectorMultiReduction, MultiReductionLowering};
+pub use vector_shuffle_tree::LowerVectorToFromElementsToShuffleTree;
