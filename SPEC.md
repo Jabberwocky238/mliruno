@@ -1130,7 +1130,10 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     memref.load / store 改接子槽；bitcast / lifetime / invariant / 调试信息等挡路的使用去掉；MLIR 缺省数据布局）。
     unotest mlir23 的 LLVMIR/sroa 31/31、sroa-intrinsics 29/29、MemRef/sroa 8/8；mlir22 剩下的 6 例是旧版的子槽顺序和 test 方言 op。
     与 `llvm-sroa`（按字节切片，rustc 后端流水线用）并存：语义不同，不是新旧两套。
-  - 下一步：向量化（循环 / SLP）→ 12.10 指令调度；大差距：iters / slices / strs（迭代器闭包没内联）、intops。
+  - **instcombine 小块复制**（782cff382）：1/2/4/8 字节的 `memcpy` / `memmove`（内建，或按名字认的库函数调用，同 LLVM
+    LibCallSimplifier）换成一次 load + store；`ptrtoint (zero)` → 0。slices 里 `swap` 走的 4 字节 memmove 调用没了：
+    动态指令数 sort 128187 → 41415、slices 5811 → 3185；回归全过。
+  - 向量化等后端向量支持（见 12.8.1）。下一步：12.10 指令调度；大差距：iters / slices / strs（迭代器闭包没内联）、intops。
 
 ### 12.4 目标文件与链接
 
