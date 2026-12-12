@@ -6,8 +6,10 @@
 //! 转换出的 tensor_desc 值记在 [`Conv`] 的表里，由使用它的 xegpu op 取用；memref / 无符号整数源操作数在定义处物化
 //! （同上游转换驱动在值的定义之后插入目标物化，且同一个值只物化一次）。
 //!
+//! - `compute`：fence、dpas / dpas_mx（`xevm.mma` / `mma_mx`）、微缩放 arith.extf / truncf（`xevm.extf` / `truncf`）
 //! - `nd`：create_nd_tdesc、load_nd / store_nd / prefetch_nd（`xevm.blockload2d` 等，一维为 `xevm.blockload`）
 
+mod compute;
 mod nd;
 
 use alloc::collections::BTreeMap;
@@ -52,14 +54,17 @@ impl Pass for XegpuToXevm {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name().starts_with("xegpu.")).collect();
+        let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| {
+            let n = ssa.op(o).name();
+            n.starts_with("xegpu.") || n == "arith.extf" || n == "arith.truncf"
+        }).collect();
         let mut b = Build::new(ssa, cx.dialects());
         let mut c = Conv { map: BTreeMap::new(), mats: BTreeMap::new(), index: Type::int(if self.index64 { 64 } else { 32 }), dead: Vec::new() };
         for o in ops {
             if !b.ssa.op(o).exists() {
                 continue;
             }
-            let _ = nd::lower(&mut c, &mut b, o);
+            let _ = nd::lower(&mut c, &mut b, o) || compute::lower(&mut c, &mut b, o);
         }
         for &o in c.dead.iter().rev() {
             if b.ssa.op(o).exists() && b.ssa.op(o).results().iter().all(|&r| !b.ssa.value(r).has_uses()) {
@@ -207,14 +212,53 @@ impl Conv {
             let mut c = Cursor::after_def(b, v);
             let i = c.put(b, &index::CastUOp { input: v, output: Type::Index, ..Default::default() });
             c.put(b, &arith::IndexCastUI { input: i, out: Type::int(width), ..Default::default() })
-        } else if t.shape().is_some_and(|s| s.len() > 1) {
-            let flat = vec_of(lanes(&t), t.element_type().clone());
-            Cursor::after_def(b, v).put(b, &vector::ShapeCastOp { source: v, result: flat, ..Default::default() })
+        } else if let Some(ct) = self.convert(&t).filter(|ct| ct != &t) {
+            Self::vector_cast(b, v, &ct, Cursor::after_def(b, v))
         } else {
             return v;
         };
         self.mats.insert(v, n);
         n
+    }
+
+    /// 元素类型的转换：窄浮点（f8 / f4 / f8E8M0）→ 同宽整数，index → index 位宽整数，其余不变
+    fn convert_elem(&self, e: &Type<'static>) -> Type<'static> {
+        match e {
+            Type::Index => self.index.clone(),
+            Type::Float(_) if bits(e) < 16 => Type::int(bits(e) as u32),
+            _ => e.clone(),
+        }
+    }
+
+    /// 向量类型的转换（同上游类型转换器）：零维或单元素 → 标量，多维 → 拉平；非向量为 `None`
+    fn convert(&self, t: &Type<'static>) -> Option<Type<'static>> {
+        let s = t.shape()?;
+        let e = self.convert_elem(t.element_type());
+        Some(if s.is_empty() || lanes(t) == 1 { e } else { vec_of(lanes(t), e) })
+    }
+
+    /// 向量值 `v` 物化成转换后的类型 `to`（同上游目标物化 `vectorToSingleElement` / `vectorToVector`）
+    fn vector_cast(b: &mut Build<'_, '_>, v: ValueId, to: &Type<'static>, mut c: Cursor) -> ValueId {
+        let t = b.ty(v);
+        let e = t.element_type().clone();
+        if to.shape().is_none() {
+            let rank = t.shape().map_or(0, <[Dim]>::len);
+            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: e.clone(), ..Default::default() });
+            if matches!(e, Type::Index) {
+                x = c.put(b, &arith::IndexCastUI { input: x, out: to.clone(), ..Default::default() });
+            } else if &e != to {
+                x = c.put(b, &arith::Bitcast { input: x, out: to.clone(), ..Default::default() });
+            }
+            return x;
+        }
+        let mut x = v;
+        if t.shape() != to.shape() {
+            x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(lanes(to), e.clone()), ..Default::default() });
+        }
+        if &e != to.element_type() {
+            x = c.put(b, &vector::BitCastOp { source: x, result: to.clone(), ..Default::default() });
+        }
+        x
     }
 
     /// memref → 基址 + 偏移字节数（同上游 `memrefToIntMaterializationCast`）
@@ -239,14 +283,32 @@ impl Conv {
         Some(c.put(b, &arith::AddI { lhs: a, rhs: bo, result: to, ..Default::default() }))
     }
 
-    /// 用转换后的值 `new` 替换 `o` 的结果 `old`：类型不同的给剩下的使用者转回原形状（同上游源物化 shape_cast）
+    /// 用转换后的值 `new` 替换 `o` 的结果：类型不同的给剩下的使用者转回原类型（同上游源物化
+    /// `singleElementToVector` / `vectorToVector`）
     fn replace(b: &mut Build<'_, '_>, o: OpId, new: ValueId) {
         let old = b.ssa.op(o).result(0);
         let (ot, nt) = (b.ty(old), b.ty(new));
-        let v = if ot != nt && ot.shape().is_some() && nt.shape().is_some() {
-            b.value(&vector::ShapeCastOp { source: new, result: ot, ..Default::default() }, At::Before(o))
-        } else {
+        let at = At::Before(o);
+        let v = if ot == nt || ot.shape().is_none() {
             new
+        } else if nt.shape().is_none() {
+            let oe = ot.element_type().clone();
+            let mut x = new;
+            if matches!(oe, Type::Index) {
+                x = b.value(&arith::IndexCastUI { input: x, out: Type::Index, ..Default::default() }, at);
+            } else if oe != nt {
+                x = b.value(&arith::Bitcast { input: x, out: oe, ..Default::default() }, at);
+            }
+            b.value(&vector::BroadcastOp { source: x, vector: ot, ..Default::default() }, at)
+        } else {
+            let mut x = new;
+            if ot.shape() != nt.shape() {
+                x = b.value(&vector::ShapeCastOp { source: x, result: Type::vector(&ot.dims().unwrap_or_default(), &[], nt.element_type().clone()), ..Default::default() }, at);
+            }
+            if ot.element_type() != nt.element_type() {
+                x = b.value(&vector::BitCastOp { source: x, result: ot, ..Default::default() }, at);
+            }
+            x
         };
         b.ssa.op_mut(o).replace(&[v]);
     }

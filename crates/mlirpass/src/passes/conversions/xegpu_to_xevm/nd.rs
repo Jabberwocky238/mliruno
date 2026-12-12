@@ -23,7 +23,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         let tr = r.transpose.as_ref().and_then(Attribute::dense_values).is_some_and(|t| t.first() == Some(&1));
         (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Load { res: r.value.clone(), packed: r.packed, transpose: tr, cc: load_cc(&r.l1_hint, &r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreNdOp>() {
-        (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Store { val: r.value, cc: store_cc(&r.l1_hint, &r.l3_hint) })
+        (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Store { val: { let n = c.operand(b, r.value); if b.ty(n).shape().is_none() { r.value } else { n } }, cc: store_cc(&r.l1_hint, &r.l3_hint) })
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::PrefetchNdOp>() {
         (r.tensor_desc, mixed(Some(&r.const_offsets), &r.offsets), Kind::Prefetch { cc: load_cc(&r.l1_hint, &r.l3_hint) })
     } else {
