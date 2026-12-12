@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToXeGPU, AttachTarget, TargetKind, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, ControlFlowSink, ForLoopPeeling, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 114] = [
+const PASSES: [(&str, &str); 115] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -152,6 +152,7 @@ const PASSES: [(&str, &str); 114] = [
     ("xegpu-wg-to-sg-distribute", "按布局的 sg_layout / sg_data 把工作组级 xegpu / vector op 分到各子组"),
     ("xegpu-vector-linearize", "秩 ≥ 2 的向量摊平成一维（先降 broadcast/二维 transpose、按最内维展开 load/store）"),
     ("xegpu-optimize-peephole", "xegpu 窥孔：数组长优化、转置块读改成整数元素块读、两维归约拆成两步（仅 pvc/bmg/cri）"),
+    ("convert-vector-to-gpu", "vector.contract 一组 op → gpu.subgroup_mma_*；use-nvgpu 时 → nvgpu.ldmatrix / mma.sync（选项 use-nvgpu）"),
     ("convert-vector-to-xegpu", "vector 的 transfer_read/write、load/store、gather/scatter、contract → xegpu"),
     ("tosa-to-mlprogram", "tosa.variable / variable_read / variable_write → ml_program 全局量与读写"),
     ("tosa-to-tensor", "tosa.reshape / slice / pad / concat → tensor"),
@@ -626,6 +627,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "xegpu-wg-to-sg-distribute" => no_opts(&kv).map(|()| Box::new(XeGPUWgToSgDistribute::new()) as Box<dyn Pass>),
         "xegpu-vector-linearize" => no_opts(&kv).map(|()| Box::new(XeGPUVectorLinearize::new()) as Box<dyn Pass>),
         "xegpu-optimize-peephole" => no_opts(&kv).map(|()| Box::new(XeGPUPeepholeOptimizer::new()) as Box<dyn Pass>),
+        "convert-vector-to-gpu" => {
+            let mut nv = false;
+            for &(k, v) in &kv {
+                match k {
+                    "use-nvgpu" => nv = flag(v).ok_or_else(|| format!("{name} 的 use-nvgpu 要 true / false"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}（可用：use-nvgpu）")),
+                }
+            }
+            Ok(Box::new(VectorToGpu::new(nv)) as Box<dyn Pass>)
+        }
         "convert-vector-to-xegpu" => no_opts(&kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass>),
         "tosa-to-mlprogram" => no_opts(&kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass>),
         "tosa-to-linalg" => no_opts(&kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass>),
