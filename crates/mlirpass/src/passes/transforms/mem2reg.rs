@@ -1,11 +1,13 @@
 //! `Mem2Reg`：把可提升的内存槽换成 SSA 值（MLIR 的 `mem2reg`）。
 //!
 //! 对 op 内部每个分配 op（查 pass 保存的 [`PromoteTable`]）：
-//! 1. 槽的每个使用者都是同一 region 里登记过的访存 op、用法可提升，且都在可达块里，才提升。
+//! 1. 槽的每个使用者都是登记过的访存 op、用法可提升才提升：读写须在同一 region 里；只用到地址的可删用法、
+//!    地址别名（别名的使用者也都得可删）在哪里都行，提升后删掉。不可达块里的读换成初值、写删掉。
 //! 2. 写过槽的块（分配所在的块算一次写，写入初值）的迭代支配边界里、槽在入口处活着的块，各加一个块参数（剪枝的 SSA）。
 //!    给这些块传参的前驱终结符都要在 [`BranchTable`] 里登记（能改传给后继的操作数），否则不提升。
 //! 3. 沿支配树走：读换成当前值，写更新当前值，读写都删掉；进入加了参数的块时当前值换成块参数，前驱分支补上传出的当前值。
-//! 4. 删掉分配；初值（建在 region 入口块开头）没人用时也删掉。
+//! 4. 删掉可删的用法与别名、分配；初值（建在 region 入口块开头）没人用时也删掉。
+//! 5. 提升了一个槽后再找一遍（槽里存的是另一个槽的地址时，前者提升后后者才可提升）。
 //!
 //! 不跨 region：槽在嵌套 region 里被用到的（如 `scf.for` 体内）不提升。
 
@@ -55,13 +57,18 @@ impl Pass for Mem2Reg {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
-        for a in allocs {
-            if ssa.op(a).exists() {
-                self.promote_one(ssa, a);
+        loop {
+            let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
+            let mut changed = false;
+            for a in allocs {
+                if ssa.op(a).exists() {
+                    changed |= self.promote_one(ssa, a);
+                }
+            }
+            if !changed {
+                return Ok(());
             }
         }
-        Ok(())
     }
 }
 
@@ -75,20 +82,61 @@ struct Plan {
     succs: Vec<Vec<usize>>,
     /// 要加块参数的块
     phi: Vec<bool>,
+    /// 不可达块里的读写
+    dead: Vec<(OpId, Access)>,
+    /// 提升后要删的可删用法与地址别名
+    discard: Vec<OpId>,
 }
 
 impl Mem2Reg {
-    /// 提升分配 op `alloc` 的槽；不可提升时什么都不改
-    fn promote_one(&self, ssa: &mut SsaCfg<'_>, alloc: OpId) {
-        let Some(plan) = self.plan(ssa, alloc) else { return };
-        let Some(init) = self.promote.default_value(ssa, alloc, At::Start(plan.blocks[0]), &plan.elem) else { return };
+    /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
+    fn promote_one(&self, ssa: &mut SsaCfg<'_>, alloc: OpId) -> bool {
+        let Some(plan) = self.plan(ssa, alloc) else { return false };
+        let Some(init) = self.promote.default_value(ssa, alloc, At::Start(plan.blocks[0]), &plan.elem) else { return false };
         self.rewrite(ssa, &plan, init);
+        for &(o, acc) in &plan.dead {
+            if let Access::Load(r) = acc {
+                ssa.value_mut(r).replace_all_uses(init);
+            }
+            ssa.op_mut(o).erase();
+        }
+        // 可删的用法与别名：先删结果没人用的，直到删完
+        let mut rest = plan.discard.clone();
+        while !rest.is_empty() {
+            let before = rest.len();
+            rest.retain(|&o| {
+                if ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
+                    return true;
+                }
+                ssa.op_mut(o).erase();
+                false
+            });
+            if rest.len() == before {
+                break;
+            }
+        }
         ssa.op_mut(plan.alloc).erase();
         if let Some(d) = ssa.value(init).defining_op()
             && !ssa.value(init).has_uses()
         {
             ssa.op_mut(d).erase();
         }
+        true
+    }
+
+    /// 地址别名 `v` 的使用者都可删（别名的别名递归），收进 `out`（使用者在前）；有别的用法为 `None`
+    fn forwards(&self, ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<OpId>) -> Option<()> {
+        for u in ssa.value(v).uses() {
+            match self.promote.access(ssa, u.op, v)? {
+                Access::Discard => out.push(u.op),
+                Access::Forward(r) => {
+                    self.forwards(ssa, r, out)?;
+                    out.push(u.op);
+                }
+                Access::Load(_) | Access::Store(_) => return None,
+            }
+        }
+        Some(())
     }
 
     fn plan(&self, ssa: &SsaCfg<'_>, alloc: OpId) -> Option<Plan> {
@@ -97,12 +145,22 @@ impl Mem2Reg {
         let region = ssa.block(home).parent()?;
         let blocks = ssa.region(region).blocks().to_vec();
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
-        // 使用者都在本 region 的块里、都是可提升的访存
+        // 读写都在本 region 的块里；可删用法与别名在哪里都行
+        let mut discard = Vec::new();
         for u in ssa.value(slot).uses() {
-            let b = ssa.op(u.op).parent_block()?;
-            index.get(&b)?;
-            self.promote.access(ssa, u.op, slot)?;
+            match self.promote.access(ssa, u.op, slot)? {
+                Access::Load(_) | Access::Store(_) => {
+                    let b = ssa.op(u.op).parent_block()?;
+                    index.get(&b)?;
+                }
+                Access::Discard => discard.push(u.op),
+                Access::Forward(r) => {
+                    self.forwards(ssa, r, &mut discard)?;
+                    discard.push(u.op);
+                }
+            }
         }
+        let mut dead = Vec::new();
         let succs: Vec<Vec<usize>> = blocks
             .iter()
             .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
@@ -116,9 +174,10 @@ impl Mem2Reg {
             let mut seen = false;
             for o in ssa.block(b).ops() {
                 let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.op(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
-                let Some(acc) = acc else { continue };
+                let Some(acc @ (Access::Load(_) | Access::Store(_))) = acc else { continue };
                 if dom.idom[i].is_none() {
-                    return None;
+                    dead.push((o, acc));
+                    continue;
                 }
                 if !seen {
                     load_first[i] = matches!(acc, Access::Load(_));
@@ -163,7 +222,7 @@ impl Mem2Reg {
                 return None;
             }
         }
-        Some(Plan { alloc, slot, elem, blocks, succs, phi })
+        Some(Plan { alloc, slot, elem, blocks, succs, phi, dead, discard })
     }
 
     /// 沿支配树改写：读换成当前值，写更新当前值；`init` 是槽的初值
@@ -197,7 +256,7 @@ impl Mem2Reg {
                         cur = Some(v);
                         ssa.op_mut(o).erase();
                     }
-                    None => {}
+                    Some(Access::Discard | Access::Forward(_)) | None => {}
                 }
             }
             // 后继里加了参数的：分支补上传出的当前值

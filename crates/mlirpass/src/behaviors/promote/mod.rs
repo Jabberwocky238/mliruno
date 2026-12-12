@@ -1,7 +1,8 @@
 //! 行为"可提升的内存槽"（mem2reg 用；MLIR 的 `PromotableAllocationOpInterface` / `PromotableMemOpInterface` 的最小子集）。
 //!
 //! - 分配 op（[`Allocation`]）：分出的内存能否当作一个标量槽、槽里元素的类型、第一次写之前读到的值。
-//! - 访存 op（[`SlotAccess`]）：对某个槽是读（结果即读到的值）还是写（写进去的值）；别的用法（如把槽本身存起来）不能提升。
+//! - 访存 op（[`SlotAccess`]）：对某个槽是读（结果即读到的值）、写（写进去的值）、可删的用法（只用到地址），
+//!   还是转出一个地址别名（别名的用法也得可删）；别的用法（如把槽本身存起来）不能提升。
 //!
 //! 槽的每个使用者都要登记为访存 op 且用法可提升，槽才会被提升。
 
@@ -32,6 +33,11 @@ pub enum Access {
     Load(ValueId),
     /// 写：写进去的值
     Store(ValueId),
+    /// 只用到槽的地址、提升后可以删掉（MLIR 里 `canUsesBeRemoved` 为真的 `lifetime` / `invariant` 一类）
+    Discard,
+    /// 结果是槽地址的别名（零偏移的 `getelementptr`、指针转换等）；结果的每个使用者都得是 `Discard` / `Forward`，
+    /// 提升后连同使用者一起删掉（不经别名读写）
+    Forward(ValueId),
 }
 
 /// 行为"访问槽"：按具体 op 实现
@@ -95,6 +101,10 @@ impl PromoteTable {
         let mut t = Self::new();
         t.add_allocation::<dialects::memref::AllocaOp>().add_access::<dialects::memref::LoadOp>().add_access::<dialects::memref::StoreOp>();
         t.add_allocation::<dialects::llvm::AllocaOp>().add_access::<dialects::llvm::LoadOp>().add_access::<dialects::llvm::StoreOp>();
+        t.add_access::<dialects::llvm::LifetimeStartOp>().add_access::<dialects::llvm::LifetimeEndOp>();
+        t.add_access::<dialects::llvm::InvariantStartOp>().add_access::<dialects::llvm::InvariantEndOp>().add_access::<dialects::llvm::DbgDeclareOp>();
+        t.add_access::<dialects::llvm::BitcastOp>().add_access::<dialects::llvm::AddrSpaceCastOp>().add_access::<dialects::llvm::GEPOp>();
+        t.add_access::<dialects::llvm::LaunderInvariantGroupOp>().add_access::<dialects::llvm::StripInvariantGroupOp>();
         t
     }
 
