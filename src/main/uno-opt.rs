@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, ForLoopPeeling, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, ForLoopPeeling, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -198,6 +198,7 @@ const PASSES: [(&str, &str); 125] = [
     ("fold-memref-alias-ops", "读写、vector 传输折过 memref 别名 op，合并嵌套 subview"),
     ("promote-buffers-to-stack", "小的 memref.alloc 改成 memref.alloca（选项 max-alloc-size-in-bytes、max-rank-of-allocated-memref）"),
     ("arith-expand", "arith 展开成更基本的 op：ceil/floor 除法、max/min、scaling_extf/truncf（选项 include-bf16、include-f8e8m0、include-f4e2m1、include-flush-denormals）"),
+    ("linalg-block-pack-matmul", "矩阵乘分块打包成高维 linalg.generic（选项 block-factors、allow-padding、mnk-padded-multiples、mnk-order、lhs/rhs-transpose-outer/inner-blocks）"),
     ("convert-arith-to-emitc", "arith → emitc（index → !emitc.size_t；整数按 C 语义调整有无符号）"),
     ("convert-func-to-emitc", "func.func / call / return → emitc（选项 lower-to-cpp，缺省真：多结果的不转；假时打包成结构体）"),
     ("convert-memref-to-emitc", "静态形状的 memref → emitc 数组 / 指针，alloc / copy 调 C 库函数（选项 lower-to-cpp：补 C++ 头文件）"),
@@ -800,6 +801,25 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 }
             }
             Ok(Box::new(ArithExpand::new(o)))
+        }
+        "linalg-block-pack-matmul" => {
+            let mut o = BlockPackOptions::default();
+            let list = |k: &str, v: &str| v.split(',').map(|x| x.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| format!("{name} 的 {k} 应是逗号分隔的整数：{v}"));
+            for (k, v) in &kv {
+                let on = || flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"));
+                match *k {
+                    "block-factors" => o.block_factors = list(k, v)?,
+                    "mnk-padded-multiples" => o.mnk_padded_multiples = list(k, v)?,
+                    "mnk-order" => o.mnk_order = list(k, v)?,
+                    "allow-padding" => o.allow_padding = on()?,
+                    "lhs-transpose-outer-blocks" => o.lhs_transpose_outer_blocks = on()?,
+                    "lhs-transpose-inner-blocks" => o.lhs_transpose_inner_blocks = on()?,
+                    "rhs-transpose-outer-blocks" => o.rhs_transpose_outer_blocks = on()?,
+                    "rhs-transpose-inner-blocks" => o.rhs_transpose_inner_blocks = on()?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+                }
+            }
+            Ok(Box::new(LinalgBlockPackMatmul::new(o)))
         }
         "convert-arith-to-emitc" => no_opts(&kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>),
         "convert-func-to-emitc" => {
