@@ -6,13 +6,17 @@
 //! - `buffer`：缓冲区访存（fat_raw_buffer_cast、raw_buffer_*）
 //! - `memory`：访存（transpose_load、global_transpose_load、gather_to_lds）
 //! - `sync`：同步（memory_counter_wait、lds_barrier、sched_barrier）
+//! - `mfma`：矩阵乘（mfma、scaled_mfma、sparse_mfma）
+//! - `wmma`：点积与 WMMA（dot、wmma）
 //! - `fp8`：窄浮点打包转换（fp8 / fp6 / fp4 与 f32 / f16 / bf16 互转）
 
 mod buffer;
 mod fp8;
 mod lanes;
 mod memory;
+mod mfma;
 mod sync;
+mod wmma;
 
 use alloc::vec::Vec;
 
@@ -37,6 +41,8 @@ impl AmdgpuToRocdl {
         fp8::register(&mut rules, types, chipset);
         memory::register(&mut rules, types, chipset);
         buffer::register(&mut rules, types, chipset);
+        mfma::register(&mut rules, types, chipset);
+        wmma::register(&mut rules, types, chipset);
         sync::register(&mut rules, chipset);
         Self { lowering: Lowering::new(rules, &["amdgpu"]) }
     }
