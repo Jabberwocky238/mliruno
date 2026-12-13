@@ -1797,6 +1797,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// `splat`；逐元素的算术 / 位运算 / 比较（整数与浮点；比较结果的元素是全 1 / 0）、取负 / 绝对值 / 开方；
     /// 取元素 / 插元素（`extract` / `insert`，含 `_dyn`）、逐元素转换（`cast` / `as`）；以下只做整数元素：`select`、`shuffle`、
     /// `bitmask`（第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
+    /// aarch64 上 `n` 个 `t` 元素正好 128 位、NEON 选指令接得住（元素 i8–i64、f32 / f64）的向量
+    fn neon_vector(&self, n: u64, s: Scalar, t: &str) -> bool {
+        self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
+            && matches!(t, "i8" | "i16" | "i32" | "i64" | "f32" | "f64")
+            && n * s.size(&self.cx).bits() == 128
+    }
+
     fn simd(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<bool> {
         let tcx = self.cx.tcx;
         // 向量的（地址，元素个数，元素标量，元素是否有符号）
@@ -1964,8 +1971,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 };
                 // aarch64 上正好 128 位、NEON 选指令接得住的：整个向量读进来做一次（`vector<NxT>` 的 llvm op），不逐元素展开
                 let neon_op = !matches!(op, "sdiv" | "udiv" | "srem" | "urem" | "frem");
-                let elem_ok = matches!(t.as_str(), "i8" | "i16" | "i32" | "i64" | "f32" | "f64");
-                if tcx.sess.target.arch == rustc_target::spec::Arch::AArch64 && neon_op && elem_ok && n * s.size(&self.cx).bits() == 128 {
+                if neon_op && self.neon_vector(n, s, &t) {
                     let vt = format!("vector<{n}x{t}>");
                     let va = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
                     let vb = self.emit(format!("llvm.load {b} : !llvm.ptr -> {vt}"));
@@ -2015,6 +2021,21 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (a, n, s, et) = any_vector(self, &args[0].node)?;
                 let t = self.mem_ty(s)?;
                 let float = et.is_floating_point();
+                // aarch64 上 128 位的取负：整个向量做（整数 0 - x，浮点 fneg），选成 NEON
+                if name == "simd_neg" && self.neon_vector(n, s, &t) {
+                    let vt = format!("vector<{n}x{t}>");
+                    let x = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
+                    let r = if float {
+                        self.emit(format!("llvm.fneg {x} : {vt}"))
+                    } else {
+                        let z = self.emit(format!("llvm.mlir.zero : {vt}"));
+                        self.emit(format!("llvm.sub {z}, {x} : {vt}"))
+                    };
+                    if let Some(d) = daddr.as_deref() {
+                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {vt}, !llvm.ptr");
+                    }
+                    return Ok(true);
+                }
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let x = lane(self, &a, s, i)?;
@@ -2034,10 +2055,24 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             // mask 的元素非零取 a，否则 b
             "simd_select" => {
                 let (m, n, ms, _) = vector(self, &args[0].node)?;
-                let (a, _, s, _) = vector(self, &args[1].node)?;
-                let (b, _, _, _) = vector(self, &args[2].node)?;
+                let (a, _, s, _) = any_vector(self, &args[1].node)?;
+                let (b, _, _, _) = any_vector(self, &args[2].node)?;
                 let mt = self.mem_ty(ms)?;
                 let t = self.mem_ty(s)?;
+                // aarch64 上掩码与数据都是 128 位：icmp ne 0 出 i1 向量再整个 select，选成 NEON 的位选择
+                if self.neon_vector(n, ms, &mt) && self.neon_vector(n, s, &t) {
+                    let (mvt, vt) = (format!("vector<{n}x{mt}>"), format!("vector<{n}x{t}>"));
+                    let k = self.emit(format!("llvm.load {m} : !llvm.ptr -> {mvt}"));
+                    let x = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
+                    let y = self.emit(format!("llvm.load {b} : !llvm.ptr -> {vt}"));
+                    let z = self.emit(format!("llvm.mlir.zero : {mvt}"));
+                    let c = self.emit(format!("\"llvm.icmp\"({k}, {z}) <{{predicate = {} : i64}}> : ({mvt}, {mvt}) -> vector<{n}xi1>", icmp_pred("ne")));
+                    let r = self.emit(format!("llvm.select {c}, {x}, {y} : vector<{n}xi1>, {vt}"));
+                    if let Some(d) = daddr.as_deref() {
+                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {vt}, !llvm.ptr");
+                    }
+                    return Ok(true);
+                }
                 let zero = self.int_const(&mt, 0);
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
