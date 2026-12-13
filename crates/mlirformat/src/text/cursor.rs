@@ -537,7 +537,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if e.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::ty);
                 }
-                let e = match e.body.as_deref().and_then(|b| quant_uniform_body(&e.name, b).or_else(|| llvm_body(&e.name, b))) {
+                let e = match e.body.as_deref().and_then(|b| quant_uniform_body(&e.name, b).or_else(|| llvm_body(&e.name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize_nested(b))) {
                     Some(b) => Extended { body: Some(Str::from(b)), ..e },
                     None => e,
                 };
@@ -695,7 +695,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                let ext = match ext.body.as_deref().and_then(|b| fastmath_body(&ext.name, b).or_else(|| llvm_body(&ext.name, b))) {
+                let ext = match ext.body.as_deref().and_then(|b| fastmath_body(&ext.name, b).or_else(|| llvm_body(&ext.name, b)).or_else(|| crate::dialects::sparse_tensor::SparseEncoding::normalize(&ext.name, b))) {
                     Some(b) => Extended { body: Some(Str::from(b)), ..ext },
                     None => ext,
                 };
@@ -739,8 +739,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
-                let body = match name {
-                    "dense_resource" => dense_resource_body(&body).map_or(body, Str::from),
+                let body = match (name, &ty) {
+                    ("dense_resource", _) => dense_resource_body(&body).map_or(body, Str::from),
+                    ("sparse", Some(t)) => sparse_values_body(&body, t).map_or(body, Str::from),
                     _ => body,
                 };
                 let a = Attribute::Builtin { name: name.into(), body, ty };
@@ -1495,6 +1496,41 @@ fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
 }
 
 /// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`
+/// `sparse<下标, 取值>` 的取值部分按元素类型规整（同 dense：浮点用 APFloat 写法、相同的合成 splat）；
+/// 取值不是一层列表或标量时不动
+fn sparse_values_body(body: &str, ty: &Type<'_>) -> Option<String> {
+    let inner = body.strip_prefix('<')?.strip_suffix('>')?;
+    // 下标与取值之间的顶层逗号
+    let mut depth = 0i32;
+    let mut cut = None;
+    for (i, c) in inner.char_indices() {
+        match c {
+            '[' | '(' | '<' => depth += 1,
+            ']' | ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                cut = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let cut = cut?;
+    let (indices, values) = (inner[..cut].trim(), inner[cut + 1..].trim());
+    let n = match values.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        Some(list) if !list.contains('[') && !list.contains('(') => list.split(',').filter(|x| !x.trim().is_empty()).count(),
+        Some(_) => return None,
+        None => 1,
+    };
+    let elem = ty.element_type().clone().into_static();
+    let dense_ty = Type::tensor(&[n as i64], elem);
+    let a = Attribute::Builtin { name: "dense".into(), body: Str::from(format!("<{values}>")), ty: Some(dense_ty) };
+    let c = mlircontext::Const::try_from(&a).ok()?;
+    let printed = format!("{}", Attribute::from(c));
+    let v = printed.strip_prefix("dense<")?.split_once("> :")?.0;
+    let out = format!("<{indices}, {v}>");
+    (out != body).then_some(out)
+}
+
 fn dense_resource_body(body: &str) -> Option<String> {
     let key = body.strip_prefix("<\"")?.strip_suffix("\">")?;
     is_bare_id(key).then(|| format!("<{key}>"))

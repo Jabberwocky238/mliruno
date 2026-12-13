@@ -1,0 +1,14 @@
+use super::*;
+
+#[mlir::op(
+    "sparse_tensor.foreach",
+    format = "`in` $tensor (`init` `(` $initArgs^ `)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region",
+)]
+pub struct ForeachOp {
+    pub tensor: ValueId,
+    #[name = "initArgs"]
+    pub init_args: Vec<ValueId>,
+    pub order: Option<Attribute<'static>>,
+    pub region: RegionId,
+    pub results: Vec<Type<'static>>,
+}
