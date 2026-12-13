@@ -1,8 +1,10 @@
 //! sparse_tensor 方言的 pass
 
 mod assembler;
+mod buffer_rewrite;
 
 pub use assembler::SparseAssembler;
+pub use buffer_rewrite::SparseBufferRewrite;
 
 use mlircontext::{Attribute, Type};
 use mlirformat::dialects::sparse_tensor::SparseEncoding;

@@ -19,7 +19,7 @@ pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use emitc::WrapFuncInClass;
 pub use async_::{AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm};
 pub use quant::LowerQuantOps;
-pub use sparse_tensor::SparseAssembler;
+pub use sparse_tensor::{SparseAssembler, SparseBufferRewrite};
 pub use arm::{ArmSmeVectorLegalization, ArmSveLegalizeVectorStorage, ArmSmeOuterProductFusion, EnableArmStreaming, ArmStreamingMode, ArmZaMode};
 pub use nvgpu::NvgpuOptimizeSharedMemory;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, Chipset};
