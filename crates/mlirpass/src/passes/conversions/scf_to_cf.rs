@@ -50,7 +50,16 @@ impl Pass for ScfToCf {
 impl ScfToCf {
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 scf op
     fn work(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        let mut work: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("scf.")).collect();
+        let work: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("scf.")).collect();
+        Self::lower(cx, ssa, work);
+        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.op(o).name().starts_with("scf.")) {
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
+        }
+        Ok(())
+    }
+
+    /// 按先外后内的次序把 `ops`（前序排列的 scf op）降成 cf；`scf.parallel` / `scf.forall` 拆出的循环接着降
+    pub(in crate::passes) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, mut work: Vec<OpId>) {
         work.reverse();
         let mut b = Build::new(ssa, cx.dialects());
         while let Some(o) = work.pop() {
@@ -75,10 +84,6 @@ impl ScfToCf {
                 work.extend(forall_to_parallel(&mut b, o, &f));
             }
         }
-        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.op(o).name().starts_with("scf.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
-        }
-        Ok(())
     }
 }
 

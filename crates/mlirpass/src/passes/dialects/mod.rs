@@ -1,6 +1,7 @@
 //! 方言专属的 pass（SPEC 7.2：`passes/dialects/<方言>/`）
 
 mod amdgpu;
+mod async_;
 mod nvgpu;
 mod arm;
 mod emitc;
@@ -15,6 +16,7 @@ pub use gpu::{AttachTarget, GpuMapParallelLoops, MappingPolicy, TargetKind};
 pub use xegpu::{XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute};
 pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use emitc::WrapFuncInClass;
+pub use async_::{AsyncFuncToAsyncRuntime, AsyncToAsyncRuntime};
 pub use quant::LowerQuantOps;
 pub use arm::{ArmSveLegalizeVectorStorage, ArmSmeOuterProductFusion, EnableArmStreaming, ArmStreamingMode, ArmZaMode};
 pub use nvgpu::NvgpuOptimizeSharedMemory;

@@ -33,7 +33,7 @@ impl Pass for SetLlvmModuleDataLayout {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        if let Some(bad) = self.layout.split('-').filter(|s| !self.layout.is_empty()).find(|s| !SPEC_HEADS.iter().any(|h| s.starts_with(h))) {
+        if let Some(bad) = self.layout.split('-').filter(|_| !self.layout.is_empty()).find(|s| !SPEC_HEADS.iter().any(|h| s.starts_with(h))) {
             return Err(PassError::new(self.name(), alloc::format!("数据布局里不认识的一段：`{bad}`")).at(root));
         }
         let Some(mut m) = ssa.op(root).get::<builtin::ModuleOp>() else {
