@@ -1131,6 +1131,20 @@ impl<'f> Combiner<'f> {
         let min_signed = 1u128 << (w - 1);
         match op {
             BinOp::Add => {
+                // canonicalizeLowbitMask: (1 << N) - 1 -> ~(-1 << N)
+                if c == Some(ones(w))
+                    && let Some((BinOp::Shl, _, d)) = self.bin_of(&x)
+                    && self.users[d.0 as usize].len() == 1
+                    && int_of(&self.arg(d, 0)).is_some_and(|(_, v)| v == 1)
+                {
+                    let n = self.arg(d, 1);
+                    let mut nf = Flags::default();
+                    nf.int.nsw = true;
+                    nf.int.nuw = flags.int.nuw;
+                    self.at = i;
+                    let mask = self.build(Op::Bin(BinOp::Shl, nf), ty.clone(), vec![konst(ones(w)), n], "notmask");
+                    return new(BinOp::Xor, Flags::default(), mask, konst(ones(w)));
+                }
                 // foldAddWithConstant: into a phi
                 if c.is_some()
                     && let Some(a) = self.bin_into_phi(i)
@@ -1344,6 +1358,12 @@ impl<'f> Combiner<'f> {
             {
                 a
             }
+            BinOp::SDiv | BinOp::UDiv
+                if c.is_none()
+                    && let Some(a) = self.div_by_select_one(i, op, flags, &x, &y, w) =>
+            {
+                a
+            }
             BinOp::SDiv => {
                 let Some(c) = c else {
                     // both non-negative: udiv
@@ -1459,6 +1479,12 @@ impl<'f> Combiner<'f> {
             }
             BinOp::URem => {
                 let Some(c) = c.filter(|c| c.is_power_of_two()) else {
+                    // X urem Y -> X and Y-1, Y a power of two (or zero)
+                    if super::known::power_of_two(self.f, &y, true, 0) {
+                        self.at = i;
+                        let m = self.build(Op::Bin(BinOp::Add, Flags::default()), ty.clone(), vec![y, konst(ones(w))], "");
+                        return new(BinOp::And, Flags::default(), x, m);
+                    }
                     return Act::Nothing;
                 };
                 new(BinOp::And, Flags::default(), x, konst(c - 1))
@@ -2199,6 +2225,31 @@ impl<'f> Combiner<'f> {
         };
         let a = self.arg(d, 0);
         Some(Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: Type::Int(w), args: vec![a, Value::Const(Constant::int(w, product))], name: None })))
+    }
+
+    /// `commonIDivTransforms`: `X / (select C, 1, Y)` as `select C, X, X / Y` (and the arms the
+    /// other way), the select of one use and `Y` a constant other than 0 (and -1 of `sdiv`).
+    fn div_by_select_one(&mut self, i: InstId, op: BinOp, flags: Flags, x: &Value, y: &Value, w: u32) -> Option<Act> {
+        let s = y.as_inst()?;
+        if !matches!(self.f.inst(s).op, Op::Select(_)) || self.users[s.0 as usize].len() != 1 {
+            return None;
+        }
+        let (c, t, e) = (self.arg(s, 0), self.arg(s, 1), self.arg(s, 2));
+        let is_one = |v: &Value| int_of(v).is_some_and(|(_, k)| k == 1);
+        let safe = |v: &Value| int_of(v).is_some_and(|(_, k)| k != 0 && (op == BinOp::UDiv || k != ones(w)));
+        let (one_true, d) = if is_one(&t) && safe(&e) {
+            (true, e)
+        } else if is_one(&e) && safe(&t) {
+            (false, t)
+        } else {
+            return None;
+        };
+        let mut nf = Flags::default();
+        nf.int.exact = flags.int.exact;
+        self.at = i;
+        let div = self.build(Op::Bin(op, nf), Type::Int(w), vec![x.clone(), d], "");
+        let (a, b) = if one_true { (x.clone(), div) } else { (div, x.clone()) };
+        Some(Act::New(Box::new(Inst { op: Op::Select(Default::default()), ty: Type::Int(w), args: vec![c, a, b], name: None })))
     }
 
     /// `ConstantFoldCompareInstOperands` of `ptrtoint @g` (as wide as a pointer) against 0: the

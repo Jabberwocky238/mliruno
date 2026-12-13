@@ -1228,3 +1228,48 @@ fn sign_bits_any(f: &Function, v: &Value, depth: u32) -> u32 {
     }
     first.max(known_any(f, v, depth, None).sign_bits())
 }
+
+/// Whether `v` is a power of two (or zero, with `or_zero`) (LLVM's `isKnownToBeAPowerOfTwo`, the
+/// part of it there is: constants, `shl 1, X`, `lshr signmask, X`, extensions and truncations,
+/// shifts that keep the bit, exact divisions, products, masks, selects).
+pub(super) fn power_of_two(f: &Function, v: &Value, or_zero: bool, depth: u32) -> bool {
+    let one = |c: &crate::ir::Constant| fold::int(c).is_some_and(|(_, x)| x.is_power_of_two() || (or_zero && x == 0));
+    if let Some(c) = v.as_const() {
+        return match &c.kind {
+            crate::ir::ConstKind::Splat(e) => one(e),
+            crate::ir::ConstKind::Aggregate(es) if matches!(c.ty, Type::Vector { .. }) => es.iter().all(one),
+            _ => one(c),
+        };
+    }
+    if or_zero && f.value_type(v).scalar() == &Type::I1 {
+        return true;
+    }
+    let Value::Inst(i) = v else { return false };
+    let inst = f.inst(*i);
+    let int = |k: usize| inst.args.get(k).and_then(Value::as_const).and_then(fold::int);
+    if let Op::Bin(BinOp::Shl, _) = inst.op
+        && int(0).is_some_and(|(_, x)| x == 1)
+    {
+        return true;
+    }
+    if let Op::Bin(BinOp::LShr, _) = inst.op
+        && int(0).is_some_and(|(w, x)| x == 1u128 << (w - 1))
+    {
+        return true;
+    }
+    if depth >= MAX_DEPTH {
+        return false;
+    }
+    let rec = |k: usize, z: bool| power_of_two(f, &inst.args[k], z, depth + 1);
+    match &inst.op {
+        Op::Cast(CastOp::ZExt, _) => rec(0, or_zero),
+        Op::Cast(CastOp::Trunc, _) => or_zero && rec(0, or_zero),
+        Op::Bin(BinOp::Shl, fl) if or_zero || fl.int.nuw || fl.int.nsw => rec(0, or_zero),
+        Op::Bin(BinOp::LShr, fl) if or_zero || fl.int.exact => rec(0, or_zero),
+        Op::Bin(BinOp::UDiv, fl) if fl.int.exact => rec(0, or_zero),
+        Op::Bin(BinOp::Mul, _) if or_zero => rec(1, true) && rec(0, true),
+        Op::Bin(BinOp::And, _) if or_zero => rec(1, true) || rec(0, true),
+        Op::Select(_) => rec(1, or_zero) && rec(2, or_zero),
+        _ => false,
+    }
+}

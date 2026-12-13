@@ -181,6 +181,8 @@ pub use conversion::ConvertLinalgToStandard;
 pub use conversion::ConvertVectorToAmx;
 #[cfg(all(feature = "dialect.scf", feature = "dialect.omp", feature = "dialect.llvm", feature = "dialect.memref", feature = "dialect.arith"))]
 pub use conversion::ConvertScfToOpenMp;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arm_sve", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector", feature = "dialect.memref"))]
+pub use conversion::ConvertVectorToArmSme;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 pub use conversion::ConvertVectorToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]

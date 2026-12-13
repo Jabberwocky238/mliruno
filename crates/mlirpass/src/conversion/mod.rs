@@ -69,6 +69,10 @@ pub use vector_to_amx::ConvertVectorToAmx;
 mod scf_to_openmp;
 #[cfg(all(feature = "dialect.scf", feature = "dialect.omp", feature = "dialect.llvm", feature = "dialect.memref", feature = "dialect.arith"))]
 pub use scf_to_openmp::ConvertScfToOpenMp;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arm_sve", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector", feature = "dialect.memref"))]
+mod vector_to_arm_sme;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arm_sve", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector", feature = "dialect.memref"))]
+pub use vector_to_arm_sme::ConvertVectorToArmSme;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
