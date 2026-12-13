@@ -1089,6 +1089,23 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             return self.coerce(c, op, from, to);
         }
         let v = self.operand(op)?;
+        // 表示不同的 transmute（标量 ↔ 数组 / 结构体、标量对 ↔ 内存等）：经一块栈内存中转，按源布局写、按目标布局读
+        // （同 rustc_codegen_ssa 的 `codegen_transmute` 走内存的情形）
+        if kind == CastKind::Transmute {
+            let fl = self.layout(from);
+            let same = match (self.repr(fl), self.repr(dest)) {
+                (Repr::Scalar(_), Repr::Scalar(_)) | (Repr::Zst, Repr::Zst) | (Repr::Mem, Repr::Mem) => true,
+                (Repr::Pair(..), Repr::Pair(..)) => fl.size == dest.size,
+                _ => false,
+            };
+            if !same {
+                let size = fl.size.bytes().max(dest.size.bytes()).max(1);
+                let align = fl.align.bytes().max(dest.align.bytes());
+                let slot = self.alloca(size, align);
+                self.store(v, Some(&slot), fl)?;
+                return self.load(Some(&slot), dest);
+            }
+        }
         let Val::Imm(x) = v else {
             return match kind {
                 CastKind::PtrToPtr | CastKind::Transmute | CastKind::Subtype | CastKind::BoxDerefTransmute => {
