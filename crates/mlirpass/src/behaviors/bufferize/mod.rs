@@ -26,6 +26,7 @@ mod tensor;
 mod tensor_fill;
 mod tensor_view;
 mod traversal;
+mod unstructured;
 mod value_sets;
 mod vector;
 mod view_types;
@@ -370,6 +371,7 @@ impl BufferizeTable {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
         t.add::<dialects::func::FuncOp>().add::<dialects::func::Call>().add::<dialects::func::Return>();
+        t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>();
         t.add::<dialects::ml_program::GlobalOp>().add::<dialects::ml_program::GlobalLoadOp>().add::<dialects::ml_program::GlobalStoreOp>();
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();

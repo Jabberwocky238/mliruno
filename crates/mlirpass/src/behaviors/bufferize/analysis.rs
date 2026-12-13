@@ -38,6 +38,11 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         self.state
     }
 
+    /// 分支 op 表（非结构化控制流用）
+    pub(super) fn branch(&self) -> &'r crate::BranchTable {
+        self.behaviors.branch()
+    }
+
     pub fn ssa(&self) -> &'r SsaCfg<'a> {
         self.ssa
     }

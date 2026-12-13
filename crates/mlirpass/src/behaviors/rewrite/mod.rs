@@ -266,6 +266,13 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.log.push(Change::Modified(op));
     }
 
+    /// 把分支 op `op` 传给第 `k` 个后继的操作数换成 `vs`（经分支表）；改不了返回 `false`
+    pub(crate) fn set_branch_operands(&mut self, table: &crate::BranchTable, op: OpId, k: usize, vs: Vec<ValueId>) -> bool {
+        let ok = table.set_operands(self.ssa, op, k, vs);
+        self.log.push(Change::Modified(op));
+        ok
+    }
+
     /// 把 `op` 的第 `i` 个操作数原地改成 `v`
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
         self.ssa.op_mut(op).set_operand(i, v);

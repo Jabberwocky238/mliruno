@@ -9,7 +9,7 @@
 //!   `to_tensor`，结果换成输出缓冲区。至少两次迭代（界不是常量也算）时循环体重复且并行执行。
 //! - `scf.forall.in_parallel`：没有张量，随 `tensor.parallel_insert_slice` 改写完。
 //! - `scf.while` / `scf.condition`：见 `while_loop`。
-//! - `scf.execute_region`：结果与唯一的 yield 的值等价；缓冲化时 region 整个挪到新 op（非入口块的张量参数尚未支持）。
+//! - `scf.execute_region`：结果与唯一的 yield 的值等价；缓冲化时 region 整个挪到新 op，各块签名改成缓冲区类型。
 //! - `scf.index_switch`：同 `scf.if`，各分支与默认分支 yield 的值都与结果可能别名。
 
 mod execute_region;

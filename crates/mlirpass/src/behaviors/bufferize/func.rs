@@ -13,7 +13,7 @@ use mlircontext::{Attribute, FunctionType, OpId, Type, ValueId};
 use mlirformat::dialects::{bufferization, func};
 use mlirformat::{At, Def};
 
-use super::{Alias, AliasingOperand, ArgAttrs, BufferAnalysis, Bufferize, Bufferizer, Relation};
+use super::{Alias, AliasingOperand, ArgAttrs, BufferAnalysis, Bufferize, Bufferizer, Relation, unstructured};
 
 impl<'a> Bufferize<'a> for func::FuncOp {
     fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
@@ -34,15 +34,16 @@ impl<'a> Bufferize<'a> for func::FuncOp {
         sig || a.default_tensor_semantics(op)
     }
 
-    /// 入口块参数没有别名操作数（非入口块的块参数要看分支，尚未支持）
-    fn aliasing_operands(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> Vec<AliasingOperand> {
-        Vec::new()
+    /// 入口块参数没有别名操作数；非入口块的块参数与前驱分支传来的操作数可能等价
+    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        if unstructured::non_entry_arg(a.ssa(), v) { unstructured::arg_aliasing_operands(a, v) } else { Vec::new() }
     }
 
     /// 入口块参数取函数边界的类型，`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         match a.entry_arg(self, v) {
             Some(i) => Ok(a.function_arg_type(self, i)),
+            None if unstructured::non_entry_arg(a.ssa(), v) => unstructured::arg_buffer_type(a, v, stack),
             None => a.default_buffer_type(op, v, stack),
         }
     }
@@ -66,14 +67,15 @@ impl<'a> Bufferize<'a> for func::FuncOp {
         new.function_type = Type::Function(Box::new(FunctionType { inputs, results: results.clone() }));
         let blocks = b.ssa().region(self.body).blocks().to_vec();
         for (n, &blk) in blocks.iter().enumerate() {
+            if n != 0 {
+                b.bufferize_block_signature(blk)?;
+                continue;
+            }
             let args = b.ssa().block(blk).args().to_vec();
             for v in args {
                 let tensor = b.ssa().value(v).ty().owned();
                 if !BufferAnalysis::is_tensor(&tensor) {
                     continue;
-                }
-                if n != 0 {
-                    return Err(BufferizeError::from("'func.func' 非入口块的张量参数尚未支持"));
                 }
                 let buffer = b.buffer_type(v)?;
                 let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
