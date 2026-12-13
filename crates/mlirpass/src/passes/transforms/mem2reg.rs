@@ -289,6 +289,66 @@ impl Mem2Reg {
                 stack.push((c, cur));
             }
         }
+        self.prune(ssa, plan, &args);
+    }
+
+    /// 删掉没用的合流参数（MLIR `MemorySlotPromoter::removeUnusedItems`）：参数只被传给别的同样没用的合流参数
+    /// （前驱分支的最后一个实参）、或根本没人用时，连同各前驱传来的实参一起删；"没用"沿分支传播，取最大不动点
+    fn prune(&self, ssa: &mut SsaCfg<'_>, plan: &Plan, args: &[Option<ValueId>]) {
+        let n = plan.blocks.len();
+        let mut dead: Vec<bool> = args.iter().map(Option::is_some).collect();
+        // 块 `i` 的终结符传给各个加了参数的后继的最后一个实参：（后继序号，实参）
+        let forwards = |ssa: &SsaCfg<'_>, i: usize| -> Vec<(usize, ValueId)> {
+            let Some(t) = ssa.block(plan.blocks[i]).last_op() else { return Vec::new() };
+            let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
+            targets
+                .iter()
+                .enumerate()
+                .filter_map(|(k, s)| {
+                    let si = plan.blocks.iter().position(|x| x == s)?;
+                    args[si]?;
+                    Some((si, *self.branch.operands(ssa, t, k)?.last()?))
+                })
+                .collect()
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 0..n {
+                let Some(a) = args[i].filter(|_| dead[i]) else { continue };
+                // 用到 `a` 的次数里，转给没用的合流参数的有几次
+                let mut forwarded = 0;
+                for j in 0..n {
+                    forwarded += forwards(ssa, j).iter().filter(|&&(s, v)| v == a && dead[s]).count();
+                }
+                if ssa.value(a).uses().len() != forwarded {
+                    dead[i] = false;
+                    changed = true;
+                }
+            }
+        }
+        // 先去掉前驱传来的实参，再删参数
+        for j in 0..n {
+            let Some(t) = ssa.block(plan.blocks[j]).last_op() else { continue };
+            let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
+            for (k, s) in targets.iter().enumerate() {
+                let Some(si) = plan.blocks.iter().position(|x| x == s) else { continue };
+                if args[si].is_none() || !dead[si] {
+                    continue;
+                }
+                let mut vs = self.branch.operands(ssa, t, k).unwrap_or_default();
+                vs.pop();
+                let ok = self.branch.set_operands(ssa, t, k, vs);
+                debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", ssa.op(t).name());
+            }
+        }
+        for i in 0..n {
+            if args[i].is_some() && dead[i] {
+                let b = plan.blocks[i];
+                let last = ssa.block(b).args().len() - 1;
+                ssa.block_mut(b).erase_arg(last);
+            }
+        }
     }
 }
 
