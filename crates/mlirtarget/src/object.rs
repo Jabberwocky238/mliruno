@@ -16,6 +16,10 @@ pub enum SectionKind {
     ReadOnly,
     /// 零初始化数据（文件里不占字节）
     Bss,
+    /// 线程局部的有初值数据（`.tdata`）
+    Tdata,
+    /// 线程局部的零初始化数据（`.tbss`）
+    Tbss,
 }
 
 /// 目标机器的数据布局与代码排布：编码全局数据、排列函数时用。由具体格式的架构给出（[`ElfArch::layout`](crate::ElfArch::layout)）。
@@ -66,6 +70,8 @@ pub enum SymbolKind {
     NoType,
     Func,
     Object,
+    /// 线程局部量（`STT_TLS`）
+    Tls,
 }
 
 /// 重定位指向哪里
@@ -193,7 +199,7 @@ impl Object {
     /// 节 `s` 当前的字节数
     pub fn section_len(&self, s: SectionId) -> u64 {
         let sec = &self.sections[s.0];
-        if sec.kind == SectionKind::Bss || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 }
+        if matches!(sec.kind, SectionKind::Bss | SectionKind::Tbss) || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 }
     }
 
     /// 定义一个符号；同名的未定义符号会被就地补成定义
@@ -232,6 +238,14 @@ impl Object {
             kind: SymbolKind::NoType,
         });
         SymbolId(self.symbols.len() - 1)
+    }
+
+    /// 外部（未定义）符号 `id` 是线程局部量：引用它的目标文件里也要标成 `STT_TLS`，否则链接器报 TLS 与非 TLS 不符
+    pub(crate) fn mark_tls(&mut self, id: SymbolId) {
+        let s = &mut self.symbols[id.0];
+        if s.section.is_none() {
+            s.kind = SymbolKind::Tls;
+        }
     }
 
     /// 把 `name` 定义成已定义的符号 `target` 的别名（同一节、同一位置、同样大小与种类）；`target` 还没定义为 `false`

@@ -21,6 +21,7 @@ mod emit;
 mod float;
 mod int;
 mod intr;
+mod rotate;
 mod mem;
 mod vec;
 mod wide;
@@ -59,6 +60,7 @@ impl LlvmToX86 {
         float::register(&mut rules);
         wide::register(&mut rules);
         intr::register(&mut rules);
+        rotate::register(&mut rules);
         atomic::register(&mut rules);
         vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }

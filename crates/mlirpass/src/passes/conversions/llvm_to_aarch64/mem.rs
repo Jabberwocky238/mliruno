@@ -226,6 +226,12 @@ impl<'a> Rule<'a> for AddressOf {
         let Attribute::SymbolRef(path) = &r.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let name = alloc::string::String::from(&**name);
+        // 线程局部量的地址由 `threadlocal.address` 那条规则生成（TLS 序列），这里不动
+        let res = rw.ssa().op(op).result(0);
+        let uses = rw.ssa().value(res).uses();
+        if !uses.is_empty() && uses.iter().all(|u| rw.ssa().op(u.op).is::<llvm::ThreadlocalAddressOp>()) {
+            return false;
+        }
         let mut e = Emit::new(rw, op);
         let v = e.addr_of(&name);
         Cast::replace(e.rw, op, &[v]);
@@ -233,9 +239,37 @@ impl<'a> Rule<'a> for AddressOf {
     }
 }
 
+/// `llvm.intr.threadlocal.address(addressof @x)`：TLS 的 Local Exec 模型（可执行文件里定义的线程局部量）：
+/// `mrs xd, TPIDR_EL0; add xd, xd, :tprel_hi12:x, lsl #12; add xd, xd, :tprel_lo12_nc:x`
+struct ThreadlocalAddress;
+
+/// `TPIDR_EL0` 的系统寄存器编号（op0:op1:CRn:CRm:op2 = 3:3:13:0:2）
+const TPIDR_EL0: u16 = 0xDE82;
+
+impl<'a> Rule<'a> for ThreadlocalAddress {
+    type Root = llvm::ThreadlocalAddressOp;
+
+    fn rewrite(&self, r: &llvm::ThreadlocalAddressOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(def) = rw.ssa().value(r.global).defining_op() else { return false };
+        let Some(a) = rw.ssa().op(def).get::<llvm::AddressOfOp>() else { return false };
+        let Attribute::SymbolRef(path) = &a.global_name else { return false };
+        let Some(name) = path.last() else { return false };
+        let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
+        let mut e = Emit::new(rw, op);
+        let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
+        let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true });
+        let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false });
+        Cast::replace(e.rw, op, &[v]);
+        if !rw.ssa().value(rw.ssa().op(def).result(0)).has_uses() {
+            rw.erase(def);
+        }
+        true
+    }
+}
+
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Load).add(Store).add(Gep).add(AddressOf);
+    t.add(Load).add(Store).add(Gep).add(AddressOf).add(ThreadlocalAddress);
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，

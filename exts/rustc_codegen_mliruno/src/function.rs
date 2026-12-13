@@ -836,7 +836,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             Rvalue::Discriminant(p) => self.discriminant(*p, dest),
             Rvalue::WrapUnsafeBinder(op, _) => self.operand(op),
             Rvalue::Repeat(..) => unreachable!("[x; N] 在赋值语句里直接处理"),
-            Rvalue::ThreadLocalRef(_) => self.unsupported("线程局部量"),
+            // 线程局部量的地址：`threadlocal.address(addressof @x)`（同 rustc_codegen_llvm 的 `get_static` + `threadlocal_address`）
+            Rvalue::ThreadLocalRef(def_id) => {
+                let sym = match self.unit.thread_local_symbol(*def_id) {
+                    Ok(s) => s,
+                    Err(what) => return self.unsupported(what),
+                };
+                let a = self.emit(format!("llvm.mlir.addressof {} : !llvm.ptr", symbol_ref(&sym)));
+                Ok(Val::Imm(self.emit(format!("\"llvm.intr.threadlocal.address\"({a}) : (!llvm.ptr) -> !llvm.ptr"))))
+            }
             Rvalue::Aggregate(..) => unreachable!("聚合在赋值语句里直接处理"),
         }
     }
@@ -850,6 +858,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     fn binary(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
         let lty = self.operand_ty(a);
+        if let Repr::Pair(s0, s1, _) = self.repr(self.layout(lty)) {
+            return self.binary_pair(op, a, b, s0, s1);
+        }
         let x = self.imm(a)?;
         let y = self.imm(b)?;
         let ll = self.layout(lty);
@@ -950,6 +961,40 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.emit(gep_dyn(&x, &y, &isz, esz))
             }
         }))
+    }
+
+    /// 胖指针的比较（同 rustc_codegen_ssa）：按（地址，元数据）字典序、无符号比较
+    fn binary_pair(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, s0: Scalar, s1: Scalar) -> R<Val> {
+        let (Val::Pair(a0, a1), Val::Pair(b0, b1)) = (self.operand(a)?, self.operand(b)?) else {
+            return self.unsupported("胖指针的比较：操作数不是标量对");
+        };
+        let (t0, t1) = (self.imm_ty(s0)?, self.imm_ty(s1)?);
+        let c = |me: &mut Self, p: &str, x: &str, y: &str, t: &str| me.emit(cmp("icmp", icmp_pred(p), x, y, t));
+        use BinOp::*;
+        let r = match op {
+            Eq | Ne => {
+                let p = if op == Eq { "eq" } else { "ne" };
+                let x = c(self, p, &a0, &b0, &t0);
+                let y = c(self, p, &a1, &b1, &t1);
+                self.emit(format!("llvm.{} {x}, {y} : i1", if op == Eq { "and" } else { "or" }))
+            }
+            Lt | Le | Gt | Ge => {
+                // 严格比较地址；地址相等时按元数据（含等号的比较带等号）
+                let (strict, last) = match op {
+                    Lt => ("ult", "ult"),
+                    Le => ("ult", "ule"),
+                    Gt => ("ugt", "ugt"),
+                    _ => ("ugt", "uge"),
+                };
+                let x = c(self, strict, &a0, &b0, &t0);
+                let e = c(self, "eq", &a0, &b0, &t0);
+                let y = c(self, last, &a1, &b1, &t1);
+                let y = self.emit(format!("llvm.and {e}, {y} : i1"));
+                self.emit(format!("llvm.or {x}, {y} : i1"))
+            }
+            _ => return self.unsupported(format!("胖指针上的二元运算 {op:?}")),
+        };
+        Ok(Val::Imm(r))
     }
 
     /// 带溢出标志的加减乘：不用 `llvm.intr.*.with.overflow`（选指令不认），用普通运算算出标志
@@ -1434,6 +1479,19 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             Ok((me.imm(op)?, t, w))
         };
         let v = match name.as_str() {
+            // 循环移位即两个操作数相同的漏斗移位（同 rustc_codegen_llvm）：各目标的选指令选 ror / extr / rol；
+            // 128 位的选指令不收，拆成两次移位
+            "rotate_left" | "rotate_right" | "unchecked_funnel_shl" | "unchecked_funnel_shr"
+                if self.layout(self.operand_ty(&args[0].node)).size.bytes() <= 8 =>
+            {
+                let funnel = name.as_str().starts_with("unchecked_funnel");
+                let (a, t, _) = int(self, &args[0].node)?;
+                let b = if funnel { int(self, &args[1].node)?.0 } else { a.clone() };
+                let (n, nt, _) = int(self, &args[if funnel { 2 } else { 1 }].node)?;
+                let n = self.int_resize(&n, &nt, &t, false);
+                let f = if matches!(name.as_str(), "rotate_left" | "unchecked_funnel_shl") { "fshl" } else { "fshr" };
+                self.emit(format!("\"llvm.intr.{f}\"({a}, {b}, {n}) : ({t}, {t}, {t}) -> {t}"))
+            }
             "rotate_left" | "rotate_right" => {
                 let (x, t, w) = int(self, &args[0].node)?;
                 let (n, nt, _) = int(self, &args[1].node)?;
@@ -1494,6 +1552,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (a, t, _) = int(self, &args[0].node)?;
                 let (b, _, _) = int(self, &args[1].node)?;
                 self.emit(format!("llvm.or {a}, {b} : {t}"))
+            }
+            // catch_unwind(try_fn, data, catch_fn)：本后端不做展开（同 panic=abort 时的 rustc_codegen_ssa）：
+            // 直接调 try_fn(data)，结果 0（没有捕获到 panic）
+            "catch_unwind" => {
+                let f = self.imm(&args[0].node)?;
+                let data = self.imm(&args[1].node)?;
+                self.emit_void(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None));
+                self.int_const("i32", 0)
             }
             // 只是提示：原样返回 / 什么也不做
             "likely" | "unlikely" => self.imm(&args[0].node)?,
@@ -1620,24 +1686,60 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             return Ok(self.int_const(&isz, v as i128));
         }
         let Val::Pair(_, meta) = self.operand(ptr)? else { return self.unsupported("不定长类型的指针不是胖指针") };
-        match pointee.kind() {
+        let (s, a) = self.size_and_align_of_dst(l, &meta)?;
+        Ok(if size { s } else { a })
+    }
+
+    /// 不定长类型（元数据 `meta`）的（大小，对齐），同 rustc_codegen_ssa 的 `size_and_align_of_dst`：
+    /// 切片 / str 按元素个数，trait 对象读虚表，结构体 / 元组是定长前缀加不定长的末字段（按两者较大的对齐向上取整）
+    fn size_and_align_of_dst(&mut self, l: TyAndLayout<'tcx>, meta: &str) -> R<(String, String)> {
+        let isz = self.cx.isize_ty();
+        match l.ty.kind() {
             ty::Slice(_) | ty::Str => {
-                let elem = match pointee.kind() {
+                let elem = match l.ty.kind() {
                     ty::Slice(e) => self.layout(*e),
                     _ => self.layout(self.cx.tcx.types.u8),
                 };
-                if !size {
-                    return Ok(self.int_const(&isz, elem.align.bytes() as i128));
-                }
                 let k = self.int_const(&isz, elem.size.bytes() as i128);
-                Ok(self.emit(format!("llvm.mul {meta}, {k} : {isz}")))
+                let s = if elem.size.bytes() == 1 { meta.to_string() } else { self.emit(format!("llvm.mul {meta}, {k} : {isz}")) };
+                Ok((s, self.int_const(&isz, elem.align.bytes() as i128)))
             }
             ty::Dynamic(..) => {
                 let psize = self.cx.tcx.data_layout.pointer_size().bytes();
-                let a = self.gep(&meta, if size { psize } else { 2 * psize });
-                Ok(self.emit(format!("llvm.load {a} : !llvm.ptr -> {isz}")))
+                let sa = self.gep(meta, psize);
+                let s = self.emit(format!("llvm.load {sa} : !llvm.ptr -> {isz}"));
+                let aa = self.gep(meta, 2 * psize);
+                let a = self.emit(format!("llvm.load {aa} : !llvm.ptr -> {isz}"));
+                Ok((s, a))
             }
-            _ => self.unsupported(format!("`{pointee}` 的 size_of_val / align_of_val")),
+            ty::Adt(..) | ty::Tuple(..) => {
+                let n = l.fields.count();
+                if n == 0 {
+                    return self.unsupported(format!("`{}` 的 size_of_val / align_of_val", l.ty));
+                }
+                let last = l.field(&self.cx, n - 1);
+                let offset = l.fields.offset(n - 1).bytes();
+                let (ts, ta) = self.size_and_align_of_dst(last, meta)?;
+                let off = self.int_const(&isz, offset as i128);
+                let s = self.emit(format!("llvm.add {off}, {ts} : {isz}"));
+                // 对齐：前缀的对齐与末字段的取大（packed 结构体按其自身的对齐）
+                let a = if matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed()) {
+                    self.int_const(&isz, l.align.bytes() as i128)
+                } else {
+                    let pa = self.int_const(&isz, l.align.bytes() as i128);
+                    let gt = self.emit(cmp("icmp", icmp_pred("ugt"), &ta, &pa, &isz));
+                    self.emit(format!("llvm.select {gt}, {ta}, {pa} : i1, {isz}"))
+                };
+                // 大小向上取整到对齐
+                let one = self.int_const(&isz, 1);
+                let am1 = self.emit(format!("llvm.sub {a}, {one} : {isz}"));
+                let up = self.emit(format!("llvm.add {s}, {am1} : {isz}"));
+                let zero = self.int_const(&isz, 0);
+                let neg = self.emit(format!("llvm.sub {zero}, {a} : {isz}"));
+                let s = self.emit(format!("llvm.and {up}, {neg} : {isz}"));
+                Ok((s, a))
+            }
+            _ => self.unsupported(format!("`{}` 的 size_of_val / align_of_val", l.ty)),
         }
     }
 

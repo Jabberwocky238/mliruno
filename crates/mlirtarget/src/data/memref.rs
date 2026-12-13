@@ -54,6 +54,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
             align,
             read_only: self.constant,
             section: None,
+            thread_local: false,
         })
     }
 }

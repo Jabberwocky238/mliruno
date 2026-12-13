@@ -24,7 +24,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, RV32, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize, var_fixed};
+use super::super::llvm_lower::{Ty, case_values, case_values_wide, leaf_value, normalize, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -177,11 +177,64 @@ impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ks) = case_values(&r.case_values) else { return false };
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
+        if super::emit::wide(rw.ssa().value(r.value).ty(), self.xlen).is_some() {
+            let Some(ks) = case_values_wide(&r.case_values) else { return false };
+            let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
+            return switch_wide(rw, op, self.xlen, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands));
+        }
+        let Some(ks) = case_values(&r.case_values) else { return false };
         let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
         switch(rw, op, self.xlen, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
     }
+}
+
+/// 两倍 XLEN 宽的多路跳转：各分支在原块里先算出 (lo ^ klo) | (hi ^ khi)，比较块里与零寄存器比
+#[allow(clippy::too_many_arguments)]
+fn switch_wide(
+    rw: &mut Rewriter<'_, '_>,
+    op: OpId,
+    xlen: u32,
+    value: ValueId,
+    ks: &[i128],
+    dests: &[BlockId],
+    sizes: &[usize],
+    operands: &[ValueId],
+    default: (BlockId, &[ValueId]),
+) -> bool {
+    if ks.len() != dests.len() || ks.len() != sizes.len() {
+        return false;
+    }
+    let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let Some((lo, hi)) = e.pair(value) else { return false };
+    let mut cases = Vec::with_capacity(ks.len());
+    let mut at = 0usize;
+    for ((&k, &d), &n) in ks.iter().zip(dests).zip(sizes) {
+        let Some(args) = operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
+        at += n;
+        let half = |e: &mut Emit<'_, '_, '_>, v, k: i64| {
+            if k == 0 {
+                v
+            } else {
+                let c = e.li(k);
+                e.xor(v, c)
+            }
+        };
+        let x = half(&mut e, lo, normalize(k as i64, xlen));
+        let y = half(&mut e, hi, normalize((k >> xlen) as i64, xlen));
+        cases.push((e.or(x, y), d, args));
+    }
+    let Some(default_args) = pass_args(&mut e, default.1) else { return false };
+    let zero = e.zero();
+    for (v, d, args) in cases {
+        let cont = e.rw.split_block(op);
+        e.rw.create_at(&riscv::Bcond { rs1: v, rs2: zero, cond: 0, dest: d, dest_args: args, fall: cont, fall_args: Vec::new() }, At::End(from));
+        from = cont;
+    }
+    jump(e.rw, from, default.0, default_args, At::Before(op));
+    e.rw.erase(op);
+    true
 }
 
 /// 多路跳转：逐个分支值 `beq` 比较，每次比较后拆出一块接着比，最后跳到缺省目标。`sizes[i]` 是第 i 个分支在

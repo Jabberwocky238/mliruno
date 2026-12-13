@@ -101,9 +101,7 @@ impl<'tcx> Unit<'tcx> {
     /// 静态量的符号；不在本 CGU 定义的先记一条外部声明
     fn static_symbol(&mut self, def_id: DefId) -> Result<String, String> {
         let tcx = self.cx.tcx;
-        if tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL) {
-            return Err("线程局部静态量".into());
-        }
+        let tls = if tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL) { ", thread_local_" } else { "" };
         let sym = tcx.symbol_name(Instance::mono(tcx, def_id)).name.to_string();
         if !self.static_decls.contains_key(&sym) {
             let ty = tcx.type_of(def_id).instantiate_identity().skip_norm_wip();
@@ -111,12 +109,17 @@ impl<'tcx> Unit<'tcx> {
             self.static_decls.insert(
                 sym.clone(),
                 format!(
-                    "\"llvm.mlir.global\"() <{{global_type = !llvm.array<{size} x i8>, linkage = #llvm.linkage<external>, sym_name = {}}}> ({{\n}}) : () -> ()\n",
+                    "\"llvm.mlir.global\"() <{{global_type = !llvm.array<{size} x i8>, linkage = #llvm.linkage<external>, sym_name = {}{tls}}}> ({{\n}}) : () -> ()\n",
                     quote(&sym)
                 ),
             );
         }
         Ok(sym)
+    }
+
+    /// 线程局部静态量的符号（`ThreadLocalRef`）
+    pub(crate) fn thread_local_symbol(&mut self, def_id: DefId) -> Result<String, String> {
+        self.static_symbol(def_id)
     }
 
     /// 取地址用到的函数：按它的 ABI 记一条声明（本 CGU 定义了的在组装时剔除）
@@ -140,19 +143,17 @@ impl<'tcx> Unit<'tcx> {
     /// 定义本 CGU 的静态量
     pub(crate) fn define_static(&mut self, def_id: DefId, internal: bool) -> Result<(), String> {
         let tcx = self.cx.tcx;
-        if tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL) {
-            return Err("线程局部静态量".into());
-        }
+        let tls = tcx.codegen_fn_attrs(def_id).flags.contains(CodegenFnAttrFlags::THREAD_LOCAL);
         let sym = tcx.symbol_name(Instance::mono(tcx, def_id)).name.to_string();
         let alloc = tcx.eval_static_initializer(def_id).map_err(|_| "静态量的初值求值失败".to_string())?;
         let constant = alloc.inner().mutability.is_not();
-        self.global(&sym, alloc, constant, internal)?;
+        self.global(&sym, alloc, constant && !tls, internal, tls)?;
         self.defined.insert(sym);
         Ok(())
     }
 
     /// 生成一个全局量
-    fn global(&mut self, sym: &str, alloc: ConstAllocation<'tcx>, constant: bool, internal: bool) -> Result<(), String> {
+    fn global(&mut self, sym: &str, alloc: ConstAllocation<'tcx>, constant: bool, internal: bool, tls: bool) -> Result<(), String> {
         let a = alloc.inner();
         let len = a.len();
         let bytes = a.inspect_with_uninit_and_ptr_outside_interpreter(0..len).to_vec();
@@ -163,8 +164,9 @@ impl<'tcx> Unit<'tcx> {
         let align = a.align.bytes();
         let head = |ty: &str, value: &str| {
             format!(
-                "\"llvm.mlir.global\"() <{{alignment = {align} : i64, {flags}global_type = {ty}, linkage = #llvm.linkage<{linkage}>, sym_name = {}{value}}}>",
-                quote(sym)
+                "\"llvm.mlir.global\"() <{{alignment = {align} : i64, {flags}global_type = {ty}, linkage = #llvm.linkage<{linkage}>, sym_name = {}{}{value}}}>",
+                quote(sym),
+                if tls { ", thread_local_" } else { "" }
             )
         };
         if ptrs.is_empty() {
@@ -252,7 +254,7 @@ impl<'tcx> Unit<'tcx> {
     pub(crate) fn finish(mut self) -> Result<(String, Vec<String>), String> {
         while let Some((name, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
-            self.global(&name, alloc, constant, true)?;
+            self.global(&name, alloc, constant, true, false)?;
         }
         let mut decls = Vec::new();
         for (sym, d) in self.decls.iter().chain(self.static_decls.iter()) {

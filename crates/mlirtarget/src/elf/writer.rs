@@ -29,6 +29,8 @@ const SHT_GROUP: u32 = 17;
 const GRP_COMDAT: u32 = 1;
 const SHF_WRITE: u64 = 0x1;
 const SHF_ALLOC: u64 = 0x2;
+const SHF_TLS: u64 = 0x400;
+const STT_TLS: u8 = 6;
 const SHF_EXECINSTR: u64 = 0x4;
 const SHF_INFO_LINK: u64 = 0x40;
 const SHF_GROUP: u64 = 0x200;
@@ -227,7 +229,7 @@ fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u
         }
         // 映射符号：每个非空的节起点一个（局部、无类型）
         for (i, sec) in obj.sections.iter().enumerate() {
-            let size = if sec.kind == SectionKind::Bss || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 };
+            let size = if matches!(sec.kind, SectionKind::Bss | SectionKind::Tbss) || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 };
             if size == 0 {
                 continue;
             }
@@ -251,6 +253,7 @@ fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u
                     SymbolKind::NoType => 0,
                     SymbolKind::Object => 1,
                     SymbolKind::Func => 2,
+                    SymbolKind::Tls => STT_TLS,
                 };
                 syms.push(Sym {
                     name: s.name.clone(),
@@ -312,8 +315,10 @@ fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u
                 SectionKind::Data => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
                 SectionKind::ReadOnly => (SHT_PROGBITS, SHF_ALLOC),
                 SectionKind::Bss => (SHT_NOBITS, SHF_ALLOC | SHF_WRITE),
+                SectionKind::Tdata => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),
+                SectionKind::Tbss => (SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),
             };
-            let (offset, size) = if s.kind == SectionKind::Bss {
+            let (offset, size) = if matches!(s.kind, SectionKind::Bss | SectionKind::Tbss) {
                 (pos.next_multiple_of(s.align), s.size)
             } else if let Some(at) = s.streamed {
                 // 内容已在文件里；REL 的 addend 回头改

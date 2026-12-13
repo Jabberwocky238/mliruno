@@ -22,6 +22,7 @@ mod emit;
 mod float;
 mod int;
 mod intr;
+mod rotate;
 mod mem;
 mod vec;
 mod wide;
@@ -71,6 +72,7 @@ impl LlvmToAarch64 {
         ctrl::register(&mut rules, darwin);
         float::register(&mut rules);
         intr::register(&mut rules);
+        rotate::register(&mut rules);
         atomic::register(&mut rules);
         wide::register(&mut rules);
         vec::register(&mut rules);

@@ -52,6 +52,10 @@ pub(super) const LDST128_LO12: FixupKind = FixupKind(12);
 
 /// 字面量取数（`ldr x0, foo`）：imm19，位 5，字节偏移右移 2
 pub(super) const LD_LO19: FixupKind = FixupKind(11);
+/// TLS Local Exec：`add` 的 `:tprel_hi12:`（imm12，位 10，配 `lsl #12`）
+pub(super) const TPREL_HI12: FixupKind = FixupKind(14);
+/// TLS Local Exec：`add` 的 `:tprel_lo12_nc:`
+pub(super) const TPREL_LO12_NC: FixupKind = FixupKind(15);
 
 /// aarch64 的 fixup 回填：PC 为本指令开头，位移以 4 字节为单位。
 #[derive(Debug, Default)]
@@ -102,6 +106,8 @@ impl Fixups for Aarch64Fixups {
             11 => "ld_lo19",
             12 => "ldst128_lo12",
             13 => "call26",
+            14 => "tprel_hi12",
+            15 => "tprel_lo12_nc",
             _ => return None,
         })
     }

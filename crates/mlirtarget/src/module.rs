@@ -200,9 +200,14 @@ fn put(obj: &mut Object, text: SectionId, e: Encoded, layout: &Layout, place: &m
 fn global(g: Global, obj: &mut Object, layout: &Layout) {
     let (kind, default_name) = match (&g.init, g.read_only) {
         (Init::External, _) => {
-            obj.symbol(&g.name);
+            let id = obj.symbol(&g.name);
+            if g.thread_local {
+                obj.mark_tls(id);
+            }
             return;
         }
+        (Init::Zero(_), _) if g.thread_local => (SectionKind::Tbss, ".tbss"),
+        (Init::Bytes { .. }, _) if g.thread_local => (SectionKind::Tdata, ".tdata"),
         (_, true) => (SectionKind::ReadOnly, ".rodata"),
         (Init::Zero(_), false) => (SectionKind::Bss, ".bss"),
         (Init::Bytes { .. }, false) => (SectionKind::Data, ".data"),
@@ -217,7 +222,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
         obj.section(name).unwrap_or_else(|| obj.add_section(name, kind, 1))
     };
     let (at, size) = match g.init {
-        Init::Zero(size) if kind == SectionKind::Bss => (obj.reserve(s, size, g.align), size),
+        Init::Zero(size) if matches!(kind, SectionKind::Bss | SectionKind::Tbss) => (obj.reserve(s, size, g.align), size),
         Init::Zero(size) => (obj.append(s, &alloc::vec![0; size as usize], g.align, 0), size),
         Init::Bytes { bytes, relocs } => {
             let at = obj.append(s, &bytes, g.align, 0);
@@ -230,5 +235,6 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
         }
         Init::External => unreachable!("上面已返回"),
     };
-    obj.define(&g.name, s, at, size, Binding::of(g.linkage), SymbolKind::Object);
+    let sym_kind = if g.thread_local { SymbolKind::Tls } else { SymbolKind::Object };
+    obj.define(&g.name, s, at, size, Binding::of(g.linkage), sym_kind);
 }

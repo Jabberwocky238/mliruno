@@ -269,7 +269,7 @@ two_address!(
     DivsdRr, AddssRr, SubssRr, MulssRr, DivssRr, XorpsRr, AndpsRr, AndnpsRr,
     OrpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr, Cvtsi2sdRr, Cvtsi2ssRr,
     Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr, BsrRr, BsfRr, BswapR, XaddMr,
-    XchgMr,
+    XchgMr, RolRi, RorRi, RolRf, RorRf,
     // 128 位向量（`llvm_to_x86/vec.rs`）
     PaddbRr, PaddwRr, PadddRr, PaddqRr, PsubbRr, PsubwRr, PsubdRr, PsubqRr,
     PandRr, PandnRr, PorRr, PxorRr, PmullwRr, PmuludqRr, PunpckldqRr, PunpcklqdqRr,

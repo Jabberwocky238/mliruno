@@ -139,11 +139,11 @@ impl SchedOp<'_> for aarch64::FsqrtV {
 fn model() -> Model {
     let mut m = Model::new(3, [22, 26]);
     // 整数
-    m.pure::<aarch64::AddImm>(1).pure::<aarch64::SubImm>(1).pure::<aarch64::AddsImm>(1).pure::<aarch64::SubsImm>(1);
+    m.pure::<aarch64::AddImm>(1).pure::<aarch64::AddTprel>(1).pure::<aarch64::SubImm>(1).pure::<aarch64::AddsImm>(1).pure::<aarch64::SubsImm>(1);
     m.pure::<aarch64::AndImm>(1).pure::<aarch64::OrrImm>(1).pure::<aarch64::EorImm>(1);
     m.pure::<aarch64::Movz>(1).pure::<aarch64::Movn>(1).pure::<aarch64::Movk>(1).pure::<aarch64::Adrp>(1);
     m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1);
-    m.pure::<aarch64::AddExt>(2).pure::<aarch64::Lslv>(2).pure::<aarch64::Lsrv>(2).pure::<aarch64::Asrv>(2);
+    m.pure::<aarch64::AddExt>(2).pure::<aarch64::Lslv>(2).pure::<aarch64::Lsrv>(2).pure::<aarch64::Asrv>(2).pure::<aarch64::Rorv>(2).pure::<aarch64::Extr>(1);
     m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
     m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>();
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
@@ -169,6 +169,6 @@ fn model() -> Model {
     m.typed::<aarch64::FdivV>().typed::<aarch64::FsqrtV>();
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1);
-    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1);
+    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1);
     m
 }

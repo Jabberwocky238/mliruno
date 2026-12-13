@@ -39,6 +39,8 @@ pub(super) const RELOCS: &[(&str, u32)] = &[
     ("ldst32_lo12", 285),  // R_AARCH64_LDST32_ABS_LO12_NC
     ("ldst64_lo12", 286),  // R_AARCH64_LDST64_ABS_LO12_NC
     ("ldst128_lo12", 299), // R_AARCH64_LDST128_ABS_LO12_NC
+    ("tprel_hi12", 549),    // R_AARCH64_TLSLE_ADD_TPREL_HI12
+    ("tprel_lo12_nc", 551), // R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
 ];
 
 impl ElfArch for Aarch64 {

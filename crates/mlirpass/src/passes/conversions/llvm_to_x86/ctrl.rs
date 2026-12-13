@@ -20,7 +20,7 @@ use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, Vreg};
 use mlirformat::{At, Reg};
 
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields, var_fixed};
+use super::super::llvm_lower::{Ty, case_values, case_values_wide, normalize, struct_fields, var_fixed};
 use super::emit::{CC_E, CC_NE, Class, Emit, RSP, VV, XV, at, imm32, phys, xmm};
 use super::float::fcmp_cond;
 use super::int::{fused_into_branch, icmp};
@@ -232,15 +232,26 @@ impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of(rw.ssa().value(r.value).ty()).and_then(Class::width) else { return false };
-        let Some(ks) = case_values(&r.case_values) else { return false };
+        let ty = rw.ssa().value(r.value).ty();
+        let wide = super::emit::is_wide(ty);
+        let Some(w) = (if wide { Some(128) } else { Class::of(ty).and_then(Class::width) }) else { return false };
+        let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
+            return false;
+        };
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
         if ks.len() != r.case_destinations.len() {
             return false;
         }
         let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
         let mut e = Emit::new(rw, op);
-        let Some(v) = e.get(r.value) else { return false };
+        // `i128`：各分支在原块里先算出 (lo ^ klo) | (hi ^ khi)，比较块里只与 0 比
+        let (v, halves) = if wide {
+            let Some(p) = e.pair(r.value) else { return false };
+            (p.0, Some(p))
+        } else {
+            let Some(v) = e.get(r.value) else { return false };
+            (v, None)
+        };
         // 先在原块里备好各分支的比较值（放不进立即数的）与块参数
         let mut cases = Vec::with_capacity(ks.len());
         let mut pos = 0usize;
@@ -248,12 +259,29 @@ impl<'a> Rule<'a> for Switch {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
             let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
             pos += n;
-            let k = normalize(k, w);
-            let rhs = if imm32(k) { Err(k) } else { Ok(e.li(k)) };
-            cases.push((rhs, d, args));
+            let (lhs, rhs) = match halves {
+                Some((lo, hi)) => {
+                    let half = |e: &mut Emit<'_, '_, '_>, v, k: i64| {
+                        if k == 0 {
+                            v
+                        } else {
+                            let c = e.li(k);
+                            e.xor(v, c)
+                        }
+                    };
+                    let x = half(&mut e, lo, k as i64);
+                    let y = half(&mut e, hi, (k >> 64) as i64);
+                    (e.or(x, y), Err(0))
+                }
+                None => {
+                    let k = normalize(k as i64, w);
+                    (v, if imm32(k) { Err(k) } else { Ok(e.li(k)) })
+                }
+            };
+            cases.push((lhs, rhs, d, args));
         }
         let Some(default_args) = pass_args(&mut e, &r.default_operands) else { return false };
-        for (rhs, d, args) in cases {
+        for (v, rhs, d, args) in cases {
             let cont = e.rw.split_block(op);
             let end = At::End(from);
             let cmp = match rhs {

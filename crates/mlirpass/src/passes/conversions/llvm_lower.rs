@@ -271,6 +271,15 @@ pub(in crate::passes) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i6
         .collect()
 }
 
+/// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
+pub(in crate::passes) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
+    let Some(Attribute::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|s| !s.is_empty() && *s != "dense")
+        .map(|s| s.parse::<i128>().ok())
+        .collect()
+}
+
 /// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
 pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
     let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];

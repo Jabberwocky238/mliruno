@@ -56,6 +56,8 @@ pub struct Global {
     pub read_only: bool,
     /// 指定的节名；`None` 按种类放 `.data` / `.rodata` / `.bss`
     pub section: Option<String>,
+    /// 线程局部：放 `.tdata` / `.tbss`，符号为 `STT_TLS`
+    pub thread_local: bool,
 }
 
 /// 行为"全局数据"：按具体 op 实现
