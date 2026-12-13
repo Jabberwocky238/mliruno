@@ -373,7 +373,7 @@ impl BufferizeTable {
         t.add::<dialects::ml_program::GlobalOp>().add::<dialects::ml_program::GlobalLoadOp>().add::<dialects::ml_program::GlobalStoreOp>();
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
-        t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
+        t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>().add::<dialects::tensor::ConcatOp>();
         t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
         t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>().add::<dialects::tensor::ParallelInsertSliceOp>();
         t.add::<dialects::tensor::GenerateOp>().add::<dialects::tensor::SplatOp>().add::<dialects::tensor::PadOp>().add::<dialects::tensor::ReshapeOp>();

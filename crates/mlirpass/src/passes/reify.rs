@@ -123,6 +123,22 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         if let Some(x) = o.get::<memref::ExpandShapeOp>() {
             return Ofr::mixed_attr(&x.static_output_shape, &x.output_shape).get(d).copied();
         }
+        // 拼接维是各输入该维之和；其余维取某个输入的静态大小，都动态时取第一个输入的（上游 `ConcatOp::reifyResultShapes`）
+        if let Some(x) = o.get::<tensor::ConcatOp>() {
+            let cat = x.dim.int().ok()? as usize;
+            if d == cat {
+                let mut xs = Vec::new();
+                for &i in &x.inputs {
+                    xs.push(self.size_of(i, d)?);
+                }
+                return Some(self.fold(&xs, true));
+            }
+            let ssa = self.ap.rw().ssa();
+            if let Some(k) = x.inputs.iter().find_map(|&i| ssa.value(i).ty().dims()?.get(d).copied().filter(|&k| k != DYNAMIC)) {
+                return Some(Ofr::C(k));
+            }
+            return self.size_of(*x.inputs.first()?, d);
+        }
         if let Some(x) = o.get::<tensor::PadOp>() {
             let low = *Ofr::mixed_attr(&x.static_low, &x.low).get(d)?;
             let high = *Ofr::mixed_attr(&x.static_high, &x.high).get(d)?;

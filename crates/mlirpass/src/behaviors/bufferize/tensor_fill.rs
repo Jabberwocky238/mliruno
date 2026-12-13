@@ -138,12 +138,11 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
         Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
     }
 
-    /// 动态维 = 源的维 + 低端 + 高端；按填充体生成整块，再把源插到低端填充处
+    /// 按结果形状分配，按填充体生成整块，再把源插到低端填充处
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let shape = self.result.shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
         let src_shape = b.ssa().value(self.source).ty().shape().map(<[Dim]>::to_vec).unwrap_or_default();
         let (lows, highs) = (Slice::mixed(&self.static_low, &self.low), Slice::mixed(&self.static_high, &self.high));
-        let mut dynamic = Vec::new();
         for (d, dim) in shape.iter().enumerate() {
             if !matches!(dim, Dim::Dynamic) {
                 continue;
@@ -158,10 +157,12 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
             let (lo, hi) = (value(lows.get(d), b), value(highs.get(d), b));
             let map = AffineMap { dims: 0, syms: 3, results: alloc::vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1)).add(AffineExpr::Sym(2))] };
             let apply = affine::ApplyOp { map: Attribute::from(&map), map_operands: alloc::vec![src_dim, lo, hi], result: Type::Index, ..Default::default() };
-            dynamic.push(b.rw().create_value(&apply, op));
+            // 上游也先建这些（随后分配按推出的形状，它们没人用）
+            b.rw().create_value(&apply, op);
         }
+        // 分配的大小同上游 `allocateTensorForShapedValue`：推结果形状（动态维 = 源的维 + 低端 + 高端，常量合进映射）
         let r = b.ssa().op(op).result(0);
-        let dest = b.allocate_tensor_sized(r, dynamic, op)?;
+        let dest = b.allocate_tensor(r, false, op)?;
         let filled = GenerateBody { dest }.build(b, Some(self.region), None, op)?;
         // 插入的大小：源的静态维照写，动态维取 `tensor.dim`
         let mut sizes = Vec::new();

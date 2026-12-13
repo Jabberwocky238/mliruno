@@ -127,8 +127,28 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         out
     }
 
+    /// `v` 的动态维：op 结果先按定义 op 推（上游 `reifyResultShapes`），推不出的取 `tensor.dim`
+    fn reified_dims(&mut self, v: ValueId, before: OpId) -> Vec<ValueId> {
+        let Some(shape) = self.ssa().value(v).ty().dims() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (i, &d) in shape.iter().enumerate() {
+            if d != i64::MIN {
+                continue;
+            }
+            let mut r = crate::passes::Reifier::new(&mut self.rw, before);
+            match r.dim(v, i) {
+                Some(x) => out.push(r.value(x)),
+                None => {
+                    let index = self.index(i as i64, before);
+                    out.push(self.rw.create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before));
+                }
+            }
+        }
+        out
+    }
+
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
-    /// 否则动态维取 `v` 的定义能给出的（`tensor.empty`），给不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
+    /// 否则动态维按 `v` 的定义 op 推出（`tensor.empty` 直接取），推不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
     pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
         let ty = self.ssa().value(v).ty().owned();
         if !mlircontext::TensorType::try_from(&ty).is_ok_and(|t| t.has_rank()) {
@@ -140,7 +160,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         } else {
             t.dynamic_sizes = match self.ssa().value(v).defining::<tensor::EmptyOp>() {
                 Some(e) => e.dynamic_sizes,
-                None => self.dynamic_dims(v, before),
+                None => self.reified_dims(v, before),
             };
             let buffer = self.buffer_type(v)?;
             t.memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);

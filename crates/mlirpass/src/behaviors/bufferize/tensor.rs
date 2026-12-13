@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, OpId, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects::{bufferization, memref, tensor};
 
-use super::{Alias, BufferAnalysis, Bufferize, Bufferizer};
+use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, ViewTypes};
+use crate::passes::{ComposedApply, Ofr};
 
 /// `tensor.dim` → `memref.dim`；不读不写
 impl<'a> Bufferize<'a> for tensor::DimOp {
@@ -184,4 +185,71 @@ impl<'a> Bufferize<'a> for tensor::InsertOp {
         b.replace(op, &[dest]);
         Ok(())
     }
+}
+
+/// `tensor.concat` → 新分配的缓冲区，每个输入拷进沿拼接维依次排开的子视图；只读输入，结果是新分配的
+impl<'a> Bufferize<'a> for tensor::ConcatOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> Vec<Alias> {
+        Vec::new()
+    }
+
+    fn allocation(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+        true
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let r = b.ssa().op(op).result(0);
+        let t = b.allocate_tensor(r, false, op)?;
+        let shape = self.result.dims().ok_or_else(|| BufferizeError::from(""))?;
+        let elem = self.result.element_type().clone();
+        // 恒等布局、无内存空间（上游：有内存空间的未实现）
+        let Type::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
+        let memref_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));
+        let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: memref_ty.clone(), ..Default::default() }, op);
+        let dim = self.dim.int().map_err(|_| BufferizeError::from(""))? as usize;
+        let rank = shape.len();
+        let mut sizes: Vec<Ofr> = Vec::new();
+        for (i, &d) in shape.iter().enumerate() {
+            sizes.push(mixed_size(b, dst, i, d, op));
+        }
+        let sum = mlircontext::AffineMap { dims: 0, syms: 2, results: alloc::vec![mlircontext::AffineExpr::Sym(0).add(mlircontext::AffineExpr::Sym(1))] };
+        let mut offset = Ofr::C(0);
+        for &input in &self.inputs {
+            let src = b.buffer(input)?;
+            let in_shape = b.ssa().value(input).ty().dims().ok_or_else(|| BufferizeError::from(""))?;
+            let mut offsets = alloc::vec![Ofr::C(0); rank];
+            offsets[dim] = offset;
+            let size = mixed_size(b, src, dim, in_shape[dim], op);
+            sizes[dim] = size;
+            let strides = alloc::vec![Ofr::C(1); rank];
+            let st = |xs: &[Ofr]| xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect::<Vec<i64>>();
+            let result = ViewTypes::subview(&memref_ty, &st(&offsets), &st(&sizes), &st(&strides), &in_shape).ok_or_else(|| BufferizeError::from(""))?;
+            let (offs, static_offsets) = Ofr::split(&offsets);
+            let (szs, static_sizes) = Ofr::split(&sizes);
+            let (strs, static_strides) = Ofr::split(&strides);
+            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result, ..Default::default() };
+            let view = b.rw().create_value(&v, op);
+            b.memcpy(src, view, op);
+            offset = ComposedApply::new(b.rw(), op).apply(&sum, &[offset, size]);
+        }
+        b.replace(op, &[dst]);
+        Ok(())
+    }
+}
+
+/// 缓冲区第 `i` 维的大小：静态的为常量，动态的建 `memref.dim`（上游 `memref::getMixedSize`）
+fn mixed_size(b: &mut Bufferizer<'_, '_, '_>, buf: ValueId, i: usize, d: i64, before: OpId) -> Ofr {
+    if d != i64::MIN {
+        return Ofr::C(d);
+    }
+    let index = b.index(i as i64, before);
+    Ofr::V(b.rw().create_value(&memref::DimOp { source: buf, index, result: Type::Index, ..Default::default() }, before))
 }

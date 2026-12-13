@@ -77,7 +77,7 @@ pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;
 pub use trivial_dce::TrivialDeadCodeElimination;
 pub use verifier::{Verifier, VerifyError};
-pub use buffer_loop_hoisting::BufferLoopHoisting;
+pub use buffer_loop_hoisting::{BufferHoisting, BufferLoopHoisting};
 pub use buffer_results_to_out_params::BufferResultsToOutParams;
 pub use drop_equivalent_buffer_results::DropEquivalentBufferResults;
 pub use empty_tensor_to_alloc_tensor::EmptyTensorToAllocTensor;
