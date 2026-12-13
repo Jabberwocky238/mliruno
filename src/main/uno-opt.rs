@@ -104,7 +104,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 143] = [
+const PASSES: [(&str, &str); 144] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -139,6 +139,7 @@ const PASSES: [(&str, &str); 143] = [
     ("convert-nvvm-to-llvm", "nvvm 中走 PTX 的 op → llvm.inline_asm"),
     ("convert-xegpu-to-xevm", "xegpu → xevm 块读写 / dpas 等（tensor_desc 换成 vector<8xi32> 载荷）"),
     ("convert-vector-to-amx", "VNNI 布局的 vector.contract 换成 x86.amx 瓦片乘（操作数经 transfer_read 来的直接从 memref 装瓦片）"),
+    ("arm-sme-vector-legalization", "比一个 SME 瓦片大的可伸缩二维向量拆成多个瓦片（函数签名、外积、transfer 读写）"),
     ("arm-sve-legalize-vector-storage", "SVE 存取合法化：可伸缩维后带定长维的 transfer_read 折叠 memref 最内几维后读一维可伸缩向量"),
     ("arm-sme-outer-product-fusion", "串在累加器上的加宽 arm.sme.outerproduct 合成 2 路 / 4 路加宽外积"),
     ("enable-arm-streaming", "func.func 标上 SME 流模式 / ZA 属性（选项 streaming-mode、za-mode、if-required-by-ops、if-scalable-and-supported）"),
@@ -539,6 +540,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-nvvm-to-llvm" => Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>),
         "convert-xegpu-to-xevm" => xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-vector-to-amx" => no_opts(&kv).map(|()| Box::new(mlirpass::VectorToAmx::new()) as Box<dyn Pass>),
+        "arm-sme-vector-legalization" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSmeVectorLegalization::new()) as Box<dyn Pass>),
         "arm-sve-legalize-vector-storage" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSveLegalizeVectorStorage::new()) as Box<dyn Pass>),
         "arm-sme-outer-product-fusion" => no_opts(&kv).map(|()| Box::new(mlirpass::ArmSmeOuterProductFusion::new()) as Box<dyn Pass>),
         "enable-arm-streaming" => enable_arm_streaming(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
