@@ -4,7 +4,7 @@
 //! 无符号的除法、余数、右移先零扩展；`i1` 的加减即异或、乘即与。右边是常量时用立即数形式（放得下时）。
 
 use mlircontext::{OpId, ValueId};
-use mlirformat::dialects::aarch64;
+use mlirformat::dialects::aarch64::{self, FpSize, Fpr};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::Cast;
@@ -366,7 +366,16 @@ impl<'a> Rule<'a> for Zero<llvm::UndefOp> {
 }
 
 fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
-    if Class::of(ty).and_then(Class::width).is_none() {
+    let class = Class::of(ty);
+    if let Some(size) = class.and_then(Class::fp) {
+        // 浮点：零寄存器 `fmov` 过去
+        let mut e = Emit::new(rw, op);
+        let x = e.zero();
+        let v = e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide: size == FpSize::D });
+        Cast::replace(e.rw, op, &[v]);
+        return true;
+    }
+    if class.and_then(Class::width).is_none() {
         return false;
     }
     let mut e = Emit::new(rw, op);

@@ -186,6 +186,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
             && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
             && (a.name == b.name || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q)))
         {
+            // 零寄存器（一对寄存器里为 0 的半边）不能原样交出去：`add_imm` / `subs_imm` / 取数存数的基址里 31 号是 SP
+            if Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {
+                return Some(self.li(0));
+            }
             return Some(input);
         }
         Some(Cast::to(self.rw, v, &virt, self.at))

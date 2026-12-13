@@ -149,6 +149,9 @@ fn model() -> Model {
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
     m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
     m.pure::<aarch64::Umulh>(5);
+    // CRC32：2 拍（`CortexA510MCWrite<2, 0, CortexA510UnitMAC>`）
+    m.pure::<aarch64::Crc32b>(2).pure::<aarch64::Crc32h>(2).pure::<aarch64::Crc32w>(2).pure::<aarch64::Crc32x>(2);
+    m.pure::<aarch64::Crc32cb>(2).pure::<aarch64::Crc32ch>(2).pure::<aarch64::Crc32cw>(2).pure::<aarch64::Crc32cx>(2);
     // 访存
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();

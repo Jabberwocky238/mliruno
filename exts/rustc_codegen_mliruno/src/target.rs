@@ -199,7 +199,17 @@ impl Machine {
         let mut ctx = Context::new();
         dialects.declare_traits(&mut ctx);
         let mut ssa = dialects.parse(&ctx, text, exec).map_err(|e| format!("后端生成的 IR 不合法: {e}"))?;
-        self.passes().run(PassCx::new(&ctx, &dialects), &mut ssa, exec).map_err(|e| e.to_string())?;
+        self.passes().run(PassCx::new(&ctx, &dialects), &mut ssa, exec).map_err(|e| {
+            // 出错的 op 所在的函数（沿父 op 找带 `sym_name` 的）
+            let mut at = e.op();
+            while let Some(o) = at {
+                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr("sym_name") {
+                    return format!("{e}（在函数 `{lit}` 里）");
+                }
+                at = ssa.op(o).parent_op();
+            }
+            e.to_string()
+        })?;
         // 函数与全局量在顶层的 `builtin.module` 里
         let top = ssa.top();
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;

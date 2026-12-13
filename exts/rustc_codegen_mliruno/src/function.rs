@@ -22,6 +22,9 @@ use rustc_middle::ty::adjustment::PointerCoercion;
 use rustc_middle::ty::{self, Instance, InstanceKind, Ty, TypeFoldable};
 use rustc_span::Span;
 
+mod asm;
+mod llvm_intr;
+
 use crate::cx::Cx;
 use crate::globals::{Target, Unit, func_decl, func_head, sret_attrs, symbol_ref};
 
@@ -376,6 +379,25 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         } else {
             Ok(v)
         }
+    }
+
+    /// `volatile` 读一个标量（`bool` 在内存里是 `i8`）
+    fn volatile_load(&mut self, addr: &str, s: Scalar) -> R<String> {
+        let mt = self.mem_ty(s)?;
+        let v = self.emit(format!("llvm.load volatile {addr} : !llvm.ptr -> {mt}"));
+        if matches!(s.primitive(), Primitive::Bool) {
+            Ok(self.emit(format!("llvm.trunc {v} : i8 to i1")))
+        } else {
+            Ok(v)
+        }
+    }
+
+    /// `volatile` 写一个标量
+    fn volatile_store(&mut self, v: &str, addr: &str, s: Scalar) -> R<()> {
+        let mt = self.mem_ty(s)?;
+        let v = if matches!(s.primitive(), Primitive::Bool) { self.emit(format!("llvm.zext {v} : i1 to i8")) } else { v.to_string() };
+        self.emit_void(format!("llvm.store volatile {v}, {addr} : {mt}, !llvm.ptr"));
+        Ok(())
     }
 
     fn memcpy(&mut self, dst: &str, src: &str, size: u64) {
@@ -1395,7 +1417,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
             }
             TerminatorKind::TailCall { .. } => return self.unsupported("尾调用 become"),
-            TerminatorKind::InlineAsm { .. } => return self.unsupported("内联汇编"),
+            TerminatorKind::InlineAsm { template, operands, options, targets, .. } => self.inline_asm(template, operands, *options, targets)?,
             TerminatorKind::Yield { .. } => return self.unsupported("协程 yield"),
         }
         Ok(())
@@ -1668,6 +1690,34 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let op = if name.as_str() == "saturating_add" { "add" } else { "sub" };
                 self.emit(format!("llvm.intr.{}{op}.sat({a}, {b}) : ({t}, {t}) -> {t}", if signed { "s" } else { "u" }))
             }
+            // 整除（余数为 0 由调用者保证）
+            "exact_div" => {
+                let (a, t, _) = int(self, &args[0].node)?;
+                let (b, _, _) = int(self, &args[1].node)?;
+                let div = if self.operand_ty(&args[0].node).is_signed() { "sdiv" } else { "udiv" };
+                self.emit(format!("llvm.{div} {a}, {b} : {t}"))
+            }
+            // 标量用 volatile 的 llvm.load / llvm.store；聚合按普通读写（同 rustc_codegen_ssa 对聚合退化成 memcpy）
+            "volatile_load" | "unaligned_volatile_load" => {
+                let p = self.imm(&args[0].node)?;
+                let (dpv, dl) = self.place(dest)?;
+                let v = match self.repr(dl) {
+                    Repr::Scalar(s) => Val::Imm(self.volatile_load(&p, s)?),
+                    _ => self.load(Some(&p), dl)?,
+                };
+                self.store(v, dpv.addr.as_deref(), dl)?;
+                return Ok(true);
+            }
+            "volatile_store" | "unaligned_volatile_store" => {
+                let p = self.imm(&args[0].node)?;
+                let l = self.layout(self.operand_ty(&args[1].node));
+                let v = self.operand(&args[1].node)?;
+                match (v, self.repr(l)) {
+                    (Val::Imm(x), Repr::Scalar(s)) => self.volatile_store(&x, &p, s)?,
+                    (v, _) => self.store(v, Some(&p), l)?,
+                }
+                return Ok(true);
+            }
             n if n.starts_with("atomic_") => return self.atomic(n, gargs, args, dest),
             n if n.starts_with("simd_") => return self.simd(n, args, dest),
             _ => return Ok(false),
@@ -1744,8 +1794,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     /// SIMD 内建函数：向量放在内存里（布局是 `Repr::Mem`），逐个元素展开成标量运算（不依赖目标有向量指令）。
-    /// 只做整数元素：`splat`、逐元素的算术 / 位运算 / 比较（比较结果的元素是全 1 / 0）、`select`、`shuffle`、`bitmask`
-    /// （第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
+    /// `splat`；逐元素的算术 / 位运算 / 比较（整数与浮点；比较结果的元素是全 1 / 0）、取负 / 绝对值 / 开方；
+    /// 取元素 / 插元素（`extract` / `insert`，含 `_dyn`）、逐元素转换（`cast` / `as`）；以下只做整数元素：`select`、`shuffle`、
+    /// `bitmask`（第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
     fn simd(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<bool> {
         let tcx = self.cx.tcx;
         // 向量的（地址，元素个数，元素标量，元素是否有符号）
@@ -1780,55 +1831,174 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             }
             Ok(true)
         };
+        // 任意标量元素的向量（取元素、插元素、逐元素转换不限于整数）：（地址，元素个数，元素标量，元素类型）
+        let any_vector = |me: &mut Self, op: &Operand<'tcx>| -> R<(String, u64, Scalar, Ty<'tcx>)> {
+            let ty = me.operand_ty(op);
+            if !ty.is_simd() {
+                return me.unsupported("SIMD 内建函数的实参不是向量");
+            }
+            let (n, et) = ty.simd_size_and_type(tcx);
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return me.unsupported("SIMD 元素不是标量") };
+            let Val::Mem(addr) = me.operand(op)? else { return me.unsupported("SIMD 向量不在内存里") };
+            Ok((addr, n, s, et))
+        };
+        // 元素下标（u32），零扩展成指针宽度
+        let index = |me: &mut Self, op: &Operand<'tcx>| -> R<String> {
+            let Repr::Scalar(ks) = me.repr(me.layout(me.operand_ty(op))) else { return me.unsupported("SIMD 下标不是标量") };
+            let kt = me.imm_ty(ks)?;
+            let k = me.imm(op)?;
+            let isz = me.cx.isize_ty();
+            Ok(me.int_resize(&k, &kt, &isz, false))
+        };
         match name {
+            // 下标可以是常量或运行时的值（_dyn），都按地址取
+            "simd_extract" | "simd_extract_dyn" => {
+                let (a, _, s, _) = any_vector(self, &args[0].node)?;
+                let k = index(self, &args[1].node)?;
+                let isz = self.cx.isize_ty();
+                let at = self.emit(gep_dyn(&a, &k, &isz, s.size(&self.cx).bytes()));
+                let v = self.load_scalar(&at, s)?;
+                self.store(Val::Imm(v), daddr.as_deref(), dl)?;
+                Ok(true)
+            }
+            // 先逐元素拷出原向量（目的可能就是源），再改第 k 个
+            "simd_insert" | "simd_insert_dyn" => {
+                let (a, n, s, _) = any_vector(self, &args[0].node)?;
+                let x = self.imm(&args[2].node)?;
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    vals.push(lane(self, &a, s, i)?);
+                }
+                out(self, vals)?;
+                let Some(d) = daddr.as_deref() else { return Ok(true) };
+                let k = index(self, &args[1].node)?;
+                let isz = self.cx.isize_ty();
+                let at = self.emit(gep_dyn(d, &k, &isz, s.size(&self.cx).bytes()));
+                self.store_scalar(&x, &at, s)?;
+                Ok(true)
+            }
+            // 逐元素数值转换：整数按源的符号扩展 / 截断；浮点 ↔ 整数；浮点之间扩展 / 截断。
+            // simd_as 的浮点转整数饱和（同 `as`），simd_cast 的越界是未定义行为，同样按饱和做
+            "simd_cast" | "simd_as" => {
+                let (a, n, s, et) = any_vector(self, &args[0].node)?;
+                let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
+                let (st, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
+                let (fi, ti) = (et.is_floating_point(), dt.is_floating_point());
+                let bits = |t: &str| -> u64 {
+                    match t {
+                        "f32" => 32,
+                        "f64" => 64,
+                        "f16" => 16,
+                        "f128" => 128,
+                        _ => t.trim_start_matches('i').parse().unwrap_or(64),
+                    }
+                };
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = lane(self, &a, s, i)?;
+                    let v = match (fi, ti) {
+                        (false, false) => self.int_resize(&x, &st, &tt, et.is_signed()),
+                        (false, true) => {
+                            let op = if et.is_signed() { "sitofp" } else { "uitofp" };
+                            self.emit(format!("llvm.{op} {x} : {st} to {tt}"))
+                        }
+                        (true, false) => self.float_to_int(&x, &st, &tt, dt.is_signed()),
+                        (true, true) if bits(&st) < bits(&tt) => self.emit(format!("llvm.fpext {x} : {st} to {tt}")),
+                        (true, true) if bits(&st) > bits(&tt) => self.emit(format!("llvm.fptrunc {x} : {st} to {tt}")),
+                        (true, true) => x,
+                    };
+                    vals.push(v);
+                }
+                out(self, vals)
+            }
             "simd_splat" => {
                 let (n, _) = dl.ty.simd_size_and_type(tcx);
                 let x = self.imm(&args[0].node)?;
                 out(self, vec![x; n as usize])
             }
-            "simd_add" | "simd_sub" | "simd_mul" | "simd_and" | "simd_or" | "simd_xor" | "simd_shl" | "simd_shr" | "simd_eq" | "simd_ne" | "simd_lt" | "simd_le" | "simd_gt" | "simd_ge" => {
-                let (a, n, s, signed) = vector(self, &args[0].node)?;
-                let (b, _, _, _) = vector(self, &args[1].node)?;
+            "simd_add" | "simd_sub" | "simd_mul" | "simd_div" | "simd_rem" | "simd_and" | "simd_or" | "simd_xor" | "simd_shl" | "simd_shr" | "simd_eq" | "simd_ne"
+            | "simd_lt" | "simd_le" | "simd_gt" | "simd_ge" => {
+                let (a, n, s, et) = any_vector(self, &args[0].node)?;
+                let (b, _, _, _) = any_vector(self, &args[1].node)?;
                 let t = self.mem_ty(s)?;
+                let (signed, float) = (et.is_signed(), et.is_floating_point());
+                // 比较：整数用 icmp 的谓词名，浮点用 FCmpPredicate 的编号（oeq=1 ogt=2 oge=3 olt=4 ole=5 une=13）
                 let pred = |p: &str| if signed { format!("s{p}") } else { format!("u{p}") };
-                let pred_of = match name {
-                    "simd_eq" => Some("eq".to_string()),
-                    "simd_ne" => Some("ne".to_string()),
-                    "simd_lt" => Some(pred("lt")),
-                    "simd_le" => Some(pred("le")),
-                    "simd_gt" => Some(pred("gt")),
-                    "simd_ge" => Some(pred("ge")),
+                let cmp_of: Option<(&str, u32)> = match (name, float) {
+                    ("simd_eq", false) => Some(("icmp", icmp_pred("eq"))),
+                    ("simd_ne", false) => Some(("icmp", icmp_pred("ne"))),
+                    ("simd_lt", false) => Some(("icmp", icmp_pred(&pred("lt")))),
+                    ("simd_le", false) => Some(("icmp", icmp_pred(&pred("le")))),
+                    ("simd_gt", false) => Some(("icmp", icmp_pred(&pred("gt")))),
+                    ("simd_ge", false) => Some(("icmp", icmp_pred(&pred("ge")))),
+                    ("simd_eq", true) => Some(("fcmp", 1)),
+                    ("simd_ne", true) => Some(("fcmp", 13)),
+                    ("simd_lt", true) => Some(("fcmp", 4)),
+                    ("simd_le", true) => Some(("fcmp", 5)),
+                    ("simd_gt", true) => Some(("fcmp", 2)),
+                    ("simd_ge", true) => Some(("fcmp", 3)),
                     _ => None,
+                };
+                let op = match (name, float) {
+                    ("simd_add", false) => "add",
+                    ("simd_sub", false) => "sub",
+                    ("simd_mul", false) => "mul",
+                    ("simd_div", false) if signed => "sdiv",
+                    ("simd_div", false) => "udiv",
+                    ("simd_rem", false) if signed => "srem",
+                    ("simd_rem", false) => "urem",
+                    ("simd_and", false) => "and",
+                    ("simd_or", false) => "or",
+                    ("simd_xor", false) => "xor",
+                    ("simd_shl", false) => "shl",
+                    ("simd_shr", false) if signed => "ashr",
+                    ("simd_shr", false) => "lshr",
+                    ("simd_add", true) => "fadd",
+                    ("simd_sub", true) => "fsub",
+                    ("simd_mul", true) => "fmul",
+                    ("simd_div", true) => "fdiv",
+                    ("simd_rem", true) => "frem",
+                    _ if cmp_of.is_some() => "",
+                    _ => return self.unsupported(format!("浮点向量的 `{name}`")),
                 };
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let x = lane(self, &a, s, i)?;
                     let y = lane(self, &b, s, i)?;
-                    let v = match &pred_of {
+                    let v = match cmp_of {
                         // 结果元素全 1 / 0：i1 符号扩展
-                        Some(p) => {
-                            let (_, et) = dl.ty.simd_size_and_type(tcx);
-                            let Repr::Scalar(ds) = self.repr(self.layout(et)) else { return self.unsupported("SIMD 元素不是标量") };
+                        Some((kind, p)) => {
+                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
                             let dt = self.mem_ty(ds)?;
-                            let c = self.emit(cmp("icmp", icmp_pred(p), &x, &y, &t));
+                            let c = self.emit(cmp(kind, p, &x, &y, &t));
                             self.emit(format!("llvm.sext {c} : i1 to {dt}"))
                         }
-                        None => {
-                            let op = match name {
-                                "simd_add" => "add",
-                                "simd_sub" => "sub",
-                                "simd_mul" => "mul",
-                                "simd_and" => "and",
-                                "simd_or" => "or",
-                                "simd_xor" => "xor",
-                                "simd_shl" => "shl",
-                                _ if signed => "ashr",
-                                _ => "lshr",
-                            };
-                            self.emit(format!("llvm.{op} {x}, {y} : {t}"))
-                        }
+                        None => self.emit(format!("llvm.{op} {x}, {y} : {t}")),
                     };
                     vals.push(v);
+                }
+                out(self, vals)
+            }
+            // 逐元素一元：取负、绝对值、开方（浮点），取负（整数）
+            "simd_neg" | "simd_fabs" | "simd_fsqrt" => {
+                let (a, n, s, et) = any_vector(self, &args[0].node)?;
+                let t = self.mem_ty(s)?;
+                let float = et.is_floating_point();
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = lane(self, &a, s, i)?;
+                    vals.push(match (name, float) {
+                        ("simd_neg", true) => self.emit(format!("llvm.fneg {x} : {t}")),
+                        ("simd_neg", false) => {
+                            let z = self.int_const(&t, 0);
+                            self.emit(format!("llvm.sub {z}, {x} : {t}"))
+                        }
+                        ("simd_fabs", true) => self.emit(format!("llvm.intr.fabs({x}) : ({t}) -> {t}")),
+                        ("simd_fsqrt", true) => self.emit(format!("llvm.intr.sqrt({x}) : ({t}) -> {t}")),
+                        _ => return self.unsupported(format!("整数向量的 `{name}`")),
+                    });
                 }
                 out(self, vals)
             }
@@ -2090,7 +2260,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     }
                     _ => {
                         track_caller = inst.def.requires_caller_location(self.cx.tcx);
-                        Callee::Symbol(self.cx.tcx.symbol_name(inst).name.to_string())
+                        let sym = self.cx.tcx.symbol_name(inst).name;
+                        // core::arch 经 `link_name = "llvm.…"` 直接调 LLVM 内建函数：就地展开，不当外部函数调
+                        if let Some(intr) = sym.strip_prefix("llvm.") {
+                            return self.llvm_intrinsic(intr, args, dest);
+                        }
+                        Callee::Symbol(sym.to_string())
                     }
                 }
             }

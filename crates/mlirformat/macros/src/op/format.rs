@@ -1027,7 +1027,13 @@ impl Gen<'_> {
         let mut all = Vec::new();
         flat(&self.elems, &mut all);
         let mut after = all.into_iter().skip_while(|e| !matches!(e, Elem::Var(n) | Elem::QVar(n) if n == name)).skip(1);
-        let blank = |e: &Elem| matches!(e, Elem::AttrDict(_)) || matches!(e, Elem::Lit(l) if l.trim().is_empty());
+        // 可以什么都不出现的：attr-dict、空白，以及可空的 operand（变长 / 可选，如 `$constraints $operands `:``
+        // 在 operand 为空时，`:` 紧跟在属性后面，不能当成属性的类型后缀吞掉）
+        let blank = |e: &Elem| {
+            matches!(e, Elem::AttrDict(_))
+                || matches!(e, Elem::Lit(l) if l.trim().is_empty())
+                || matches!(e, Elem::Var(n) if self.field(n).is_ok_and(|f| matches!(f.role, Role::Operand { .. }) && !matches!(f.arity, Arity::One)))
+        };
         if after.find(|e| !blank(e)).is_some_and(|e| matches!(e, Elem::Lit(l) if l == ":")) {
             return true;
         }
@@ -1224,9 +1230,11 @@ impl Gen<'_> {
                 st.space = false;
                 quote!(out.push_str(#l);)
             }
+            // 换行并缩进到本 op 的缩进（MLIR 的 `printNewline`）；之后的元素照常先补空格
             Elem::Lit(l) if l == "\\n" => {
-                st.space = false;
-                quote!(out.push('\n');)
+                st.space = true;
+                st.punct = false;
+                quote!(out.push_str(&p.newline(0));)
             }
             Elem::Lit(l) => {
                 let sp = if st.space && space_before(l, st.punct) { quote!(out.push(' ');) } else { quote!() };

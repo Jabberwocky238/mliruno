@@ -4,7 +4,7 @@
 //!   乘：`mul` + `umulh` 与两个交叉积（`madd`）。
 //! - 移位：常量移位量直接拼；变量移位量（只看低半的低 7 位）先按"< 64"拼，再按第 6 位用 `csel` 选"≥ 64"的结果。
 //! - 比较：相等看两半异或的或；大小看高半，高半相等时看低半（无符号），`csel` 选。
-//! - 扩展、截断、常量、`select`、取数存数按半做；`ctlz` / `cttz` 两半各算再选；除法、取余、与浮点互转调
+//! - 扩展、截断、常量、`select`、取数存数按半做；`ctlz` / `cttz` 两半各算再选；`bswap` / `bitreverse` 两半各翻再交换；除法、取余、与浮点互转调
 //!   compiler-rt / libgcc（`__divti3` / `__floattidf` …）。
 //! - 整数规则（`int.rs`）遇到 `i128` 不匹配，同一个根接着试这里的。
 
@@ -618,6 +618,45 @@ impl<'a> Rule<'a> for Cttz {
     }
 }
 
+/// `bswap` / `bitreverse`：两半各自翻转（`rev` / `rbit`）后交换
+fn reverse(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, bytes: bool) -> bool {
+    if !wide_result(rw, op) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some((a0, a1)) = e.pair(x) else { return false };
+    let flip = |e: &mut Emit<'_, '_, '_>, v| {
+        if bytes {
+            e.v(&aarch64::Rev { rn: v, rd: XV, ..Default::default() })
+        } else {
+            e.v(&aarch64::Rbit { rn: v, rd: XV, ..Default::default() })
+        }
+    };
+    let lo = flip(&mut e, a1);
+    let hi = flip(&mut e, a0);
+    done(e.rw, op, lo, hi)
+}
+
+struct Bswap;
+
+impl<'a> Rule<'a> for Bswap {
+    type Root = llvm::ByteSwapOp;
+
+    fn rewrite(&self, r: &llvm::ByteSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reverse(rw, op, r.in_, true)
+    }
+}
+
+struct Bitreverse;
+
+impl<'a> Rule<'a> for Bitreverse {
+    type Root = llvm::BitReverseOp;
+
+    fn rewrite(&self, r: &llvm::BitReverseOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reverse(rw, op, r.in_, false)
+    }
+}
+
 /// 浮点类型的库函数后缀与类
 fn float(t: &Type<'_>) -> Option<(&'static str, Class)> {
     match t {
@@ -691,6 +730,6 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr);
     t.add(SDiv).add(UDiv).add(SRem).add(URem).add(ICmp).add(Select);
     t.add(ZExt).add(SExt).add(Trunc).add(Constant).add(Zero).add(Poison).add(Undef);
-    t.add(Load).add(Store).add(Ctlz).add(Cttz);
+    t.add(Load).add(Store).add(Ctlz).add(Cttz).add(Bswap).add(Bitreverse);
     t.add(SIToFP).add(UIToFP).add(FPToSI).add(FPToUI);
 }

@@ -50,7 +50,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
+use mlircontext::{BlockId, Context, NamedAttr, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -87,6 +87,9 @@ pub(crate) enum Change {
 }
 
 /// 规则改 IR 的唯一途径：包着 SSA，记下每一处改动
+/// 内联汇编读进来的 op 带的可丢弃属性名（见 [`Rewriter::parse_asm_block`]）
+pub(crate) const INLINE_ASM: &str = "inline_asm";
+
 pub struct Rewriter<'s, 'a> {
     ssa: &'s mut SsaCfg<'a>,
     ctx: &'s Context,
@@ -341,6 +344,21 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             self.log.push(Change::Inserted(o));
         }
         self.ssa.block_mut(src).erase();
+    }
+
+    /// 把方言 `ns` 的一段汇编（不能有标签、跳转）读进一个新块，返回它；再用 [`Self::inline_block_before`] 挪到位。
+    /// 块参数是先用后定义的寄存器（类型是那个物理寄存器），见 [`Dialects::parse_asm`]。
+    /// 读进来的 op 都带可丢弃属性 [`INLINE_ASM`]（指令调度把没登记的这类 op 当屏障）
+    pub fn parse_asm_block(&mut self, ns: &str, src: &str) -> Result<BlockId, String> {
+        let r = self.ssa.create_region();
+        let ops = self.dialects.parse_asm(ns, self.ctx, self.ssa, r, src).map_err(|e| String::from(e.message()))?;
+        for o in ops {
+            self.ssa.op_mut(o).attrs_mut().push(NamedAttr { name: INLINE_ASM.into(), value: None });
+        }
+        match self.ssa.region(r).blocks() {
+            [b] => Ok(*b),
+            _ => Err(String::from("汇编里有标签或跳转")),
+        }
     }
 
     /// 交换两个 region 的块
