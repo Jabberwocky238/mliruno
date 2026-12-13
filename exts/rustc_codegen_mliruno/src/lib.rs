@@ -11,6 +11,7 @@
 #![feature(rustc_private)]
 
 extern crate rustc_abi;
+extern crate rustc_ast;
 extern crate rustc_codegen_ssa;
 extern crate rustc_data_structures;
 extern crate rustc_attr_ir;
@@ -18,12 +19,14 @@ extern crate rustc_index;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_symbol_mangling;
 extern crate rustc_target;
 
 // 与宿主 rustc 进程共用一份 rustc 的函数与静态量，避免重复
 #[allow(unused_extern_crates)]
 extern crate rustc_driver;
 
+mod allocator;
 mod cx;
 mod function;
 mod globals;
@@ -149,8 +152,25 @@ impl CodegenBackend for MlirunoBackend {
                 llvm_ir,
             });
         }
+        // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
+        let allocator_module = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).and_then(|kind| {
+            let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
+            let text = allocator::module_text(tcx, &methods);
+            let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
+            let object = machine.as_ref().map(|m| {
+                let path = outputs.temp_path_for_cgu(OutputType::Object, &name);
+                if let Err(e) = m.object(&text, &path, &exec) {
+                    let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
+                    let _ = std::fs::write(&dump, &text);
+                    tcx.dcx().fatal(format!("mliruno: 分配器垫片: {e}（输入已写到 {}）", dump.display()));
+                }
+                path
+            });
+            object.as_ref()?;
+            Some(CompiledModule { name, kind: ModuleKind::Allocator, object, global_asm_object: None, dwarf_object: None, bytecode: None, assembly: None, llvm_ir: None })
+        });
         tcx.dcx().abort_if_errors();
-        Box::new(Ongoing { modules: CompiledModules { modules, allocator_module: None }, outputs: outputs.clone() })
+        Box::new(Ongoing { modules: CompiledModules { modules, allocator_module }, outputs: outputs.clone() })
     }
 
     fn join_codegen(

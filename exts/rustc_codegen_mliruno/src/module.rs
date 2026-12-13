@@ -60,6 +60,7 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     if !ok {
         return None;
     }
+    let defined = unit.defined.clone();
     let (globals, decls) = match unit.finish() {
         Ok(r) => r,
         Err(what) => {
@@ -72,6 +73,9 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     text.push_str(&funcs);
     for d in &decls {
         text.push_str(d);
+    }
+    if let Some(w) = entry_wrapper(tcx, cgu, &defined, &decls) {
+        text.push_str(&w);
     }
     text.push_str("}\n");
     Some(text)
@@ -93,4 +97,52 @@ pub(crate) fn validate(tcx: TyCtxt<'_>, text: &str) -> String {
             tcx.dcx().fatal(format!("mliruno: 后端生成的 IR 不合法: {e}（原文已写到 {}）", dump.display()))
         }
     }
+}
+
+/// C 的 `main(argc, argv)`：调 `std::rt::lang_start::<T>(rust_main, argc, argv, sigpipe)`，结果截成 i32
+/// （同 rustc_codegen_ssa 的 `maybe_create_entry_wrapper`；本地 main 所在的 CGU 或主 CGU 生成）
+fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<'tcx>, defined: &std::collections::HashSet<String>, decls: &[String]) -> Option<String> {
+    use rustc_attr_ir::LangItem;
+    use rustc_middle::ty::{Instance, TypingEnv};
+    use rustc_session::config::EntryFnType;
+    let (main_def_id, entry_type) = tcx.entry_fn(())?;
+    let instance = Instance::mono(tcx, main_def_id);
+    if main_def_id.is_local() {
+        if !cgu.contains_item(&MonoItem::Fn(instance)) {
+            return None;
+        }
+    } else if !cgu.is_primary() {
+        return None;
+    }
+    let EntryFnType::Main { sigpipe } = entry_type;
+    let env = TypingEnv::fully_monomorphized();
+    let ret = tcx.fn_sig(main_def_id).no_bound_vars()?.output();
+    let ret = tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new_wip(ret.no_bound_vars()?));
+    let start_def = tcx.require_lang_item(LangItem::Start, rustc_span::DUMMY_SP);
+    let start = Instance::expect_resolve(tcx, env, start_def, tcx.mk_args(&[ret.into()]), rustc_span::DUMMY_SP);
+    let main_sym = tcx.symbol_name(instance).name.to_string();
+    let start_sym = tcx.symbol_name(start).name.to_string();
+    let isz = format!("i{}", tcx.data_layout.pointer_size().bits());
+    let ptr = "!llvm.ptr".to_string();
+    let mut out = String::new();
+    let declared = |sym: &str| defined.contains(sym) || decls.iter().any(|d| d.contains(&format!("sym_name = {}", crate::globals::quote(sym))));
+    if !declared(&main_sym) {
+        out.push_str(&crate::globals::func_decl(&main_sym, &[], None));
+    }
+    if !declared(&start_sym) {
+        out.push_str(&crate::globals::func_decl(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), "i8".to_string()], Some(&isz)));
+    }
+    let head = crate::globals::func_head("main", &["i32".to_string(), ptr.clone()], Some("i32"), false, None);
+    out.push_str(&format!(
+        "{head} ({{\n^entry(%argc: i32, %argv: !llvm.ptr):\n\
+  %f = llvm.mlir.addressof {main} : !llvm.ptr\n\
+  %n = llvm.sext %argc : i32 to {isz}\n\
+  %s = llvm.mlir.constant({sigpipe} : i8) : i8\n\
+  %r = \"llvm.call\"(%f, %n, %argv, %s) <{{callee = {start}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 4, 0>}}> : (!llvm.ptr, {isz}, !llvm.ptr, i8) -> {isz}\n\
+  %t = llvm.trunc %r : {isz} to i32\n\
+  llvm.return %t : i32\n}}) : () -> ()\n",
+        main = crate::globals::symbol_ref(&main_sym),
+        start = crate::globals::symbol_ref(&start_sym),
+    ));
+    Some(out)
 }
