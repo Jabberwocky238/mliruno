@@ -41,11 +41,27 @@ impl Pass for AffineToScf {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| Self::work(name, cx, ssa, root, skip))
+        let behaviors = crate::behaviors::Behaviors::upstream();
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+            // 同 MLIR 的部分转换：合法方言（arith / memref / scf / vector）以外、也不是 affine 的 op 先试折叠（见
+            // `fold_first`），例如 `llvm.extractvalue` 沿 `insertvalue` 链取到的值；affine op 照上游只展开不折
+            for o in Split::ops_within(ssa, root, skip) {
+                let name = ssa.op(o).name();
+                if ssa.op(o).exists() && !Self::legal(name) && !name.starts_with("affine.") {
+                    super::fold_first(cx, &behaviors, ssa, o, &|n: &str| !n.starts_with("affine."));
+                }
+            }
+            Self::work(name, cx, ssa, root, skip)
+        })
     }
 }
 
 impl AffineToScf {
+    /// 本转换的合法方言（MLIR `LowerAffine` 的 `addLegalDialect`）
+    fn legal(name: &str) -> bool {
+        ["arith.", "memref.", "scf.", "vector."].iter().any(|p| name.starts_with(p))
+    }
+
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 affine op
     fn work(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("affine.")).collect();
