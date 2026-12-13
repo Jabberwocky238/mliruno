@@ -384,7 +384,8 @@ impl<'s, 'a> Ranges<'s, 'a> {
             let Some(w) = width(self.ssa.value(a).ty()) else { continue };
             let Some(r) = self.induction(a, w) else { continue };
             let Some(&step) = self.steps.get(&a) else { continue };
-            let t = (r.hi - r.lo) / step + 1;
+            // 区间可能覆盖整个 u64：次数放不下就不用它
+            let Some(t) = r.hi.checked_sub(r.lo).and_then(|d| (d / step).checked_add(1)) else { continue };
             best = Some(best.map_or(t, |b| b.min(t)));
         }
         best

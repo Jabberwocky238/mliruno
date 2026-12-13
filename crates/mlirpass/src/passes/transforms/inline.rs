@@ -426,7 +426,7 @@ fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
 /// 在调用点 `call` 内联 `target` 后大约剩下的 op 数（仿 LLVM 内联代价里的几项折扣）：
 /// - 按常量实参折掉的分支：实参里的整数常量对应到入口块参数，从入口块出发，判断这些参数的 `llvm.switch` /
 ///   `llvm.cond_br`（`icmp` 参数与常量）只走选中的那支，只数走得到的块里的 op；
-/// - 常量（`llvm.mlir.constant`）不计；
+/// - 常量（`llvm.mlir.constant`）与 lifetime 标记不计；
 /// - SROA 能消掉的访存（LLVM 的 `SROACostSavings`）：实参是调用者的 `llvm.alloca` 时，被调者里以它（或它上面的
 ///   常量偏移 gep）为地址的 load / store、以及这些 gep 不计。
 /// 不是 `llvm.call` 调 `llvm.func` 时同 [`count_ops`]
@@ -469,7 +469,8 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> usize {
             continue;
         }
         for o in ssa.block(b).ops() {
-            if ssa.op(o).is::<llvm::ConstantOp>() {
+            // 常量与 lifetime 标记不计（同 LLVM 内联代价：lifetime 这类内建是免费的）
+            if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() {
                 continue;
             }
             if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
@@ -654,8 +655,10 @@ impl Inline {
                 return None;
             }
         }
-        // llvm：被调者的 `llvm.alloca` 只能在入口块、大小是常量（挪到调用者入口块）
+        // llvm（上游 `handleInlinedAllocas`）：入口块里常量大小的 `llvm.alloca` 挪到调用者入口块；入口块里大小不是常量、
+        // 或其它块里大小不是常量的算动态分配，要 stacksave / stackrestore
         let mut allocas: Vec<usize> = Vec::new();
+        let mut dynamic = false;
         if is_llvm {
             for (bi, &b) in ssa.region(body).blocks().iter().enumerate() {
                 for (oi, o) in ssa.block(b).ops().enumerate() {
@@ -663,15 +666,17 @@ impl Inline {
                         return None;
                     }
                     let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
-                    if bi != 0 || !ssa.value(a.array_size).defining::<llvm::ConstantOp>().is_some() {
-                        return None;
+                    let constant = ssa.value(a.array_size).defining::<llvm::ConstantOp>().is_some();
+                    if bi == 0 && constant {
+                        allocas.push(oi);
+                    } else if !constant {
+                        dynamic = true;
                     }
-                    allocas.push(oi);
                 }
             }
         }
         let byval = if is_llvm { byval_plan(ssa, target)? } else { Vec::new() };
-        let caller_entry = if allocas.is_empty() && byval.is_empty() {
+        let caller_entry = if allocas.is_empty() && byval.is_empty() && !dynamic {
             None
         } else {
             let f = ssa.op(call).ancestors().find(|&a| callable_body(ssa, a).is_some())?;
@@ -699,19 +704,49 @@ impl Inline {
         for (a, o) in ssa.block(new_entry).args().to_vec().into_iter().zip(operands) {
             ssa.value_mut(a).replace_all_uses(o);
         }
-        // 常量大小的 alloca（连同大小常量）挪到调用者入口块开头（MLIR `handleInlinedAllocas`）
-        if let Some(ce) = caller_entry {
+        // 上游 `handleInlinedAllocas`：常量大小的 alloca 挪到调用者入口块开头（各配一个新的大小常量），原处补
+        // `lifetime.start`、各个返回前补 `lifetime.end`（大小不为 0、本来没有 lifetime 标记的）；有动态分配时入口
+        // `stacksave`、各个返回前 `stackrestore`
+        if let Some(ce) = caller_entry.filter(|&ce| ce != new_entry) {
             let ops: Vec<OpId> = ssa.block(new_entry).ops().collect();
             let moved: Vec<OpId> = allocas.iter().map(|&k| ops[k]).collect();
-            for &a in moved.iter().rev() {
-                ssa.op_mut(a).move_to(At::Start(ce));
-            }
+            let stack = dynamic.then(|| Build::new(ssa, cx.dialects()).value(&llvm::StackSaveOp { res: Type::Extended(alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.ptr"), body: None, params: Vec::new() })), ..Default::default() }, At::Start(new_entry)));
+            let mut lifetimes: Vec<OpId> = Vec::new();
+            let mut at = At::Start(ce);
             for &a in &moved {
-                let size = ssa.op(a).operands()[0];
-                if let Def::Result(c, _) = ssa.value(size).def() {
-                    if ssa.op(c).parent_block() == Some(new_entry) {
-                        ssa.op_mut(c).move_to(At::Start(ce));
+                let Some(ao) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
+                let Some(c) = ssa.value(ao.array_size).defining::<llvm::ConstantOp>() else { continue };
+                let size = c.value.int().ok().unwrap_or(0);
+                let k = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: c.value.clone(), res: c.res.clone(), ..Default::default() }, at);
+                if size != 0 && !has_lifetime_markers(ssa, a) {
+                    let r = ssa.op(a).result(0);
+                    Build::new(ssa, cx.dialects()).op(&llvm::LifetimeStartOp { ptr: r, ..Default::default() }, At::Before(a));
+                    lifetimes.push(a);
+                }
+                let kop = ssa.value(k).defining_op().expect("常量");
+                ssa.op_mut(a).move_to(At::After(kop));
+                ssa.op_mut(a).set_operand(0, k);
+                at = At::After(a);
+            }
+            if stack.is_some() || !lifetimes.is_empty() {
+                for &b in &blocks {
+                    let Some(term) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
+                    let mut bld = Build::new(ssa, cx.dialects());
+                    if let Some(sp) = stack {
+                        bld.op(&llvm::StackRestoreOp { ptr: sp, ..Default::default() }, At::Before(term));
                     }
+                    for &a in &lifetimes {
+                        let r = bld.ssa.op(a).result(0);
+                        bld.op(&llvm::LifetimeEndOp { ptr: r, ..Default::default() }, At::Before(term));
+                    }
+                }
+            }
+        }
+        // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
+        if let Some(Attribute::Array(extra)) = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.access_groups) {
+            for &b in &blocks {
+                for o in ssa.block(b).ops().collect::<Vec<_>>() {
+                    append_access_groups(ssa, o, &extra);
                 }
             }
         }
@@ -817,6 +852,87 @@ fn i64_attr(v: u64) -> Attribute<'static> {
     Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }
 }
 
+/// `old` 后接 `extra`（上游 `concatArrayAttr`）
+fn concat_groups(old: &Option<Attribute<'static>>, extra: &[Attribute<'static>]) -> Option<Attribute<'static>> {
+    let mut v = match old {
+        Some(Attribute::Array(xs)) => xs.clone(),
+        _ => Vec::new(),
+    };
+    v.extend_from_slice(extra);
+    Some(Attribute::Array(v))
+}
+
+/// 访存 op（上游实现了 `AccessGroupOpInterface` 的）的 `access_groups` 后面接上 `extra`
+fn append_access_groups(ssa: &mut SsaCfg<'_>, o: OpId, extra: &[Attribute<'static>]) {
+    let op = ssa.op(o);
+    let ok = if let Some(mut x) = op.get::<llvm::LoadOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::StoreOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::CallOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::AtomicRMWOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::AtomicCmpXchgOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemcpyOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemcpyInlineOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemmoveOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemsetOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemsetInlineOp>() {
+        x.access_groups = concat_groups(&x.access_groups, extra);
+        ssa.op_mut(o).update(&x)
+    } else {
+        Ok(())
+    };
+    ok.expect("同名同形的 op");
+}
+
+/// `op` 及其祖先上最近的 `dlti.dl_spec` 里的自然栈对齐（位，`dlti.stack_alignment`）；没写为 0
+fn stack_alignment_bits(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
+    let mut cur = Some(op);
+    while let Some(o) = cur {
+        if let Some(spec) = ssa.op(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
+            let text = alloc::format!("{spec}");
+            let Some(rest) = text.split("dlti.stack_alignment").nth(1) else { return 0 };
+            let digits: String = rest.trim_start_matches(|c: char| c == '"' || c == ',' || c == '=' || c.is_whitespace()).chars().take_while(char::is_ascii_digit).collect();
+            return digits.parse().unwrap_or(0);
+        }
+        cur = ssa.op(o).parent_op();
+    }
+    0
+}
+
+/// 上游 `hasLifetimeMarkers`：alloca（经 bitcast）已有 lifetime 标记
+fn has_lifetime_markers(ssa: &SsaCfg<'_>, alloca: OpId) -> bool {
+    let mut work: Vec<ValueId> = alloc::vec![ssa.op(alloca).result(0)];
+    while let Some(v) = work.pop() {
+        for u in ssa.value(v).uses() {
+            let o = u.op;
+            if ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() {
+                return true;
+            }
+            if ssa.op(o).is::<llvm::BitcastOp>() {
+                work.push(ssa.op(o).result(0));
+            }
+        }
+    }
+    false
+}
+
 /// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。
 /// 返回之后的对齐（上游 `tryToEnforceAlignment`）
 fn enforce_alignment(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, v: ValueId, want: u64) -> u64 {
@@ -825,6 +941,11 @@ fn enforce_alignment(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, v: ValueId, want: u64
             if let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() {
                 let have = a.alignment.as_ref().and_then(int_of).unwrap_or(1);
                 if want <= have {
+                    return have;
+                }
+                // 超过自然栈对齐会触发动态栈重对齐：宁可复制一份（除非原 alloca 已经超过了）
+                let natural = stack_alignment_bits(ssa, o);
+                if natural != 0 && 8 * want > natural && 8 * have <= natural {
                     return have;
                 }
                 let loc = ssa.op(o).loc().cloned();

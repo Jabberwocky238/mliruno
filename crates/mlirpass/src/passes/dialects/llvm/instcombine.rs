@@ -782,10 +782,36 @@ impl<'a> Rule<'a> for PtrToInt {
     }
 }
 
+/// 上游 `matchFunnelShift` 的常量情形：`or (shl x, c), (lshr x, w - c)` → `llvm.intr.fshl(x, x, c)`（循环移位；
+/// 两边可以交换，`0 < c < w`）
+struct FunnelShift;
+
+impl<'a> Rule<'a> for FunnelShift {
+    type Root = llvm::OrOp;
+
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(w) = width(&r.res) else { return false };
+        let ssa = rw.ssa();
+        let shl = |v: ValueId| ssa.value(v).defining::<llvm::ShlOp>().and_then(|s| Some((s.lhs, cint(ssa, s.rhs)?)));
+        let lshr = |v: ValueId| ssa.value(v).defining::<llvm::LShrOp>().and_then(|s| Some((s.lhs, cint(ssa, s.rhs)?)));
+        let pair = |a: ValueId, b: ValueId| -> Option<(ValueId, u64)> {
+            let (x, c) = shl(a)?;
+            let (y, d) = lshr(b)?;
+            (x == y && c > 0 && c < u64::from(w) && c + d == u64::from(w)).then_some((x, c))
+        };
+        let Some((x, c)) = pair(r.lhs, r.rhs).or_else(|| pair(r.rhs, r.lhs)) else { return false };
+        let res = r.res.clone();
+        let amount = konst(rw, op, w, c);
+        rw.replace_with(op, &llvm::FshlOp { a: x, b: x, c: amount, res, ..Default::default() })
+    }
+}
+
 /// 登记全部规则
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt);
+    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }

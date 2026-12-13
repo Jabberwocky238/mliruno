@@ -381,7 +381,32 @@ impl<'a> Rule<'a> for MinNum {
     }
 }
 
+/// llvm.intr.lifetime.start：只给栈着色用，选指令时删掉（同 LLVM）
+struct LifetimeStart;
+
+impl<'a> Rule<'a> for LifetimeStart {
+    type Root = llvm::LifetimeStartOp;
+
+    fn rewrite(&self, _: &llvm::LifetimeStartOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        rw.erase(op);
+        true
+    }
+}
+
+/// llvm.intr.lifetime.end：同上
+struct LifetimeEnd;
+
+impl<'a> Rule<'a> for LifetimeEnd {
+    type Root = llvm::LifetimeEndOp;
+
+    fn rewrite(&self, _: &llvm::LifetimeEndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        rw.erase(op);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
+    t.add(LifetimeStart).add(LifetimeEnd);
     t.add(Memcpy).add(Memmove).add(Memset);
     t.add(Ctlz).add(Cttz).add(Ctpop).add(Bswap).add(Bitreverse);
     t.add(UMax).add(UMin).add(SMax).add(SMin);

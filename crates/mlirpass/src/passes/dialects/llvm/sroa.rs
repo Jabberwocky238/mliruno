@@ -66,6 +66,7 @@ impl Pass for ScalarReplacementOfAggregates {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        drop_lifetimes(ssa, op);
         for _ in 0..MAX_ROUNDS {
             presplit(cx, ssa, op);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -123,6 +124,22 @@ fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
         }
     }
     false
+}
+
+/// 删掉落在 alloca 上的 `lifetime.start` / `lifetime.end`：它们也是槽的使用者，会挡住拆分与提升（LLVM 的 SROA 认得它们；
+/// 这里的后端不做栈着色、选指令时本来就删掉，删掉总是安全的）
+fn drop_lifetimes(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let marks: Vec<OpId> = ssa
+        .op(root)
+        .preorder()
+        .filter(|&o| {
+            let p = ssa.op(o).get::<llvm::LifetimeStartOp>().map(|l| l.ptr).or_else(|| ssa.op(o).get::<llvm::LifetimeEndOp>().map(|l| l.ptr));
+            p.is_some_and(|p| root_alloca(ssa, p).is_some())
+        })
+        .collect();
+    for o in marks {
+        ssa.op_mut(o).erase();
+    }
 }
 
 /// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、两边地址都落在
