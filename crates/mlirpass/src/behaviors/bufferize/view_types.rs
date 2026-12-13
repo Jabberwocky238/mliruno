@@ -108,6 +108,16 @@ impl ViewTypes {
         Some(Self::memref(src, &shape, Some(StridedLayout { strides: new_strides, offset })))
     }
 
+    /// `memref.transpose` 的结果类型（上游 `inferTransposeResultType`）：形状与步长按 `perm` 重排（结果第 i 维取源的
+    /// 第 `perm[i]` 维），偏移不变
+    pub(crate) fn transposed(src: &Type<'_>, perm: &[usize]) -> Option<Type<'static>> {
+        let (strides, offset) = MemRefCast::strides_offset(src)?;
+        let shape = Self::shape(src)?;
+        let new_shape: Vec<i64> = perm.iter().map(|&p| shape[p]).collect();
+        let new_strides: Vec<i64> = perm.iter().map(|&p| strides[p]).collect();
+        Some(Self::memref(src, &new_shape, Some(StridedLayout { strides: new_strides, offset })))
+    }
+
     /// 上游 `computeCollapsedLayoutMap(strict = true)`：各组连续时折叠后的跨步布局
     fn collapsed_layout(src: &Type<'_>, groups: &[Vec<usize>]) -> Option<StridedLayout> {
         let (strides, offset) = MemRefCast::strides_offset(src)?;

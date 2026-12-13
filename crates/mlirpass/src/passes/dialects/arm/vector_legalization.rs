@@ -9,7 +9,9 @@
 //!   且不转置、掩码各维不超过 16 时改成按行的存循环（`scf.for` 里逐行 `vector.extract` + 一维 `transfer_write`），否则
 //!   按瓦片拆成多个写。
 //! - 函数里有用到要拆类型、而这里不会改写的 op（如 `scf.for` 的迭代参数）时，整个函数不动。
-//! - 上游预处理的几条（转置挪到内存、经 ZA 转置存、列读改循环、取 SME 式掩码的折叠）尚未移植。
+//! - 预处理（贪心）：从 SME 式 `create_mask` 里取一片改成新的 `create_mask`；不合法的转置（源有在定长维左边的可伸缩维、
+//!   结果合法）由（可扩展的）`transfer_read` 来时挪到内存：`memref.subview` + `memref.transpose` 后直接读合法形状。
+//!   上游另两条（经 ZA 转置存、列读改循环）尚未移植。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,17 +20,23 @@ use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, FunctionType
 use mlirformat::dialects::{arith, func, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
-use crate::behaviors::Behaviors;
-use crate::{Pass, PassCx, PassError, Rewriter};
+use crate::behaviors::{Behaviors, ViewTypes};
+use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// arm-sme-vector-legalization
 pub struct ArmSmeVectorLegalization {
     behaviors: Behaviors,
+    /// 预处理（上游先跑一遍贪心）
+    pre: Canonicalize,
 }
 
 impl Default for ArmSmeVectorLegalization {
     fn default() -> Self {
-        Self { behaviors: Behaviors::upstream() }
+        let mut rules = RuleTable::new();
+        rules.add(FoldExtractFromSmeMask).add(LiftIllegalTranspose);
+        let mut pre = Canonicalize::new();
+        *pre.rules_mut() = rules;
+        Self { behaviors: Behaviors::upstream(), pre }
     }
 }
 
@@ -43,7 +51,8 @@ impl Pass for ArmSmeVectorLegalization {
         "arm-sme-vector-legalization"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        self.pre.run(cx, ssa, op, exec)?;
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some()).collect();
         for f in funcs {
             if convertible(ssa, f) {
@@ -445,5 +454,150 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
             ..Default::default()
         };
         at.rw.create(&nw, y);
+    }
+}
+
+/// 合法的向量类型（MLIR `isLegalVectorType`）：可伸缩维都在定长维右边
+fn legal_vector(t: &Type<'_>) -> bool {
+    let Some(shape) = t.shape() else { return true };
+    let mut fixed = false;
+    for d in shape.iter().rev() {
+        let scalable = matches!(d, Dim::Scalable(_));
+        fixed |= !scalable;
+        if fixed && scalable {
+            return false;
+        }
+    }
+    true
+}
+
+/// 从 SME 式（后两维可伸缩）的 `create_mask` 取一片：改成新的二维 `create_mask`，首维按下标是否落在掩码内取第二个
+/// 尺寸或 0（MLIR `FoldExtractFromVectorOfSMELikeCreateMasks`）
+struct FoldExtractFromSmeMask;
+
+impl<'a> Rule<'a> for FoldExtractFromSmeMask {
+    type Root = vector::ExtractOp;
+
+    fn rewrite(&self, x: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(cm) = rw.ssa().value(x.source).defining::<vector::CreateMaskOp>() else { return false };
+        let Some(shape) = x.result.shape() else { return false };
+        if shape.iter().filter(|d| matches!(d, Dim::Scalable(_))).count() != 2 || cm.mask_dim_sizes.len() != 3 {
+            return false;
+        }
+        let pos = x.static_position.dense_values().unwrap_or_default();
+        if pos.len() != 1 {
+            return false;
+        }
+        let front = cm.mask_dim_sizes[0];
+        if rw.ssa().value(front).defining::<arith::Constant>().is_some() {
+            return false;
+        }
+        let mut at = At2 { rw, before: op, vscale: None };
+        let zero = at.index(0);
+        let idx = if pos[0] == Dim::DYNAMIC { x.dynamic_position[0] } else { at.index(pos[0]) };
+        let cmp = arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: idx, rhs: front, result: Type::I1, ..Default::default() };
+        let inside = at.rw.create_value(&cmp, op);
+        let sel = at.rw.create_value(&arith::Select { condition: inside, true_value: cm.mask_dim_sizes[1], false_value: zero, result: Type::Index, ..Default::default() }, op);
+        let m = at.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: vec![sel, cm.mask_dim_sizes[2]], result: x.result.clone(), ..Default::default() }, op);
+        at.rw.replace(op, &[m]);
+        true
+    }
+}
+
+/// 扩展的种类（`arith.extsi` / `extui` / `extf`）与源
+fn ext_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u8, ValueId)> {
+    let val = ssa.value(v);
+    if let Some(e) = val.defining::<arith::ExtSI>() {
+        return Some((0, e.input));
+    }
+    if let Some(e) = val.defining::<arith::ExtUI>() {
+        return Some((1, e.input));
+    }
+    val.defining::<arith::ExtF>().map(|e| (2, e.input))
+}
+
+/// 不合法的转置挪到内存（MLIR `LiftIllegalVectorTransposeToMemory`）
+struct LiftIllegalTranspose;
+
+impl<'a> Rule<'a> for LiftIllegalTranspose {
+    type Root = vector::TransposeOp;
+
+    fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src_ty = rw.ssa().value(t.vector).ty().clone().into_static();
+        if legal_vector(&src_ty) || !legal_vector(&t.result) {
+            return false;
+        }
+        let ext = ext_of(rw.ssa(), t.vector);
+        let read_v = ext.map_or(t.vector, |(_, s)| s);
+        let Some(read) = rw.ssa().value(read_v).defining::<vector::TransferReadOp>() else { return false };
+        if permutation(&read.permutation_map) != Some(true) {
+            return false;
+        }
+        let Some(perm) = t.permutation.dense_values() else { return false };
+        let perm: Vec<usize> = perm.iter().map(|&p| p as usize).collect();
+        let Some(rshape) = read.vector.shape().map(<[Dim]>::to_vec) else { return false };
+        let base_ty = rw.ssa().value(read.base).ty().clone().into_static();
+        let rank = rshape.len();
+        let mut at = At2 { rw, before: op, vscale: None };
+        let zero = at.index(0);
+        let one = at.index(1);
+        let sizes: Vec<ValueId> = rshape
+            .iter()
+            .map(|d| match *d {
+                Dim::Scalable(n) => {
+                    let c = at.index(n);
+                    let vs = at.rw.create_value(&vector::VectorScaleOp { res: Type::Index, ..Default::default() }, op);
+                    at.rw.create_value(&arith::MulI { lhs: vs, rhs: c, result: Type::Index, ..Default::default() }, op)
+                }
+                Dim::Static(n) => at.index(n),
+                Dim::Dynamic => at.index(0),
+            })
+            .collect();
+        let dyns = vec![Dim::DYNAMIC; rank];
+        let Some(sub_ty) = ViewTypes::subview(&base_ty, &dyns, &dyns, &dyns, &dyns) else { return false };
+        let sub = mlirformat::dialects::memref::SubViewOp {
+            source: read.base,
+            offsets: read.indices.clone(),
+            sizes,
+            strides: vec![one; rank],
+            static_offsets: Attribute::dense_i64(&dyns),
+            static_sizes: Attribute::dense_i64(&dyns),
+            static_strides: Attribute::dense_i64(&dyns),
+            result: sub_ty.clone(),
+            ..Default::default()
+        };
+        let sub = at.rw.create_value(&sub, op);
+        let mask = read.mask.first().map(|&m| {
+            let mty = at.rw.ssa().value(m).ty().clone().into_static();
+            let ms = mty.shape().map(<[Dim]>::to_vec).unwrap_or_default();
+            let pd: Vec<i64> = perm.iter().map(|&p| match ms[p] { Dim::Static(n) | Dim::Scalable(n) => n, Dim::Dynamic => Dim::DYNAMIC }).collect();
+            let ps: Vec<bool> = perm.iter().map(|&p| matches!(ms[p], Dim::Scalable(_))).collect();
+            let rt = Type::vector(&pd, &ps, Type::I1);
+            at.rw.create_value(&vector::TransposeOp { vector: m, permutation: t.permutation.clone(), result: rt, ..Default::default() }, op)
+        });
+        let Some(tr_ty) = ViewTypes::transposed(&sub_ty, &perm) else { return false };
+        let pmap = AffineMap { dims: rank as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
+        let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: Attribute::from(&pmap), result: tr_ty, ..Default::default() }, op);
+        let in_bounds = match &read.in_bounds {
+            Attribute::Array(xs) if xs.len() == rank => Attribute::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
+            a => a.clone(),
+        };
+        let legal_ty = {
+            let mut v = t.result.clone();
+            if let Type::Shaped(s) = &mut v {
+                s.elem = alloc::boxed::Box::new(read.vector.element_type().clone().into_static());
+            }
+            v
+        };
+        let nr = vector::TransferReadOp { base: tr, indices: vec![zero; rank], mask: mask.into_iter().collect(), in_bounds, vector: legal_ty, ..read.clone() };
+        let v = at.rw.create_value(&nr, op);
+        let v = match ext {
+            None => v,
+            Some((0, _)) => at.rw.create_value(&arith::ExtSI { input: v, out: t.result.clone(), ..Default::default() }, op),
+            Some((1, _)) => at.rw.create_value(&arith::ExtUI { input: v, out: t.result.clone(), ..Default::default() }, op),
+            Some(_) => at.rw.create_value(&arith::ExtF { input: v, out: t.result.clone(), ..Default::default() }, op),
+        };
+        at.rw.replace(op, &[v]);
+        true
     }
 }
