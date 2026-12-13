@@ -1962,6 +1962,35 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     _ if cmp_of.is_some() => "",
                     _ => return self.unsupported(format!("浮点向量的 `{name}`")),
                 };
+                // aarch64 上正好 128 位、NEON 选指令接得住的：整个向量读进来做一次（`vector<NxT>` 的 llvm op），不逐元素展开
+                let neon_op = !matches!(op, "sdiv" | "udiv" | "srem" | "urem" | "frem");
+                let elem_ok = matches!(t.as_str(), "i8" | "i16" | "i32" | "i64" | "f32" | "f64");
+                if tcx.sess.target.arch == rustc_target::spec::Arch::AArch64 && neon_op && elem_ok && n * s.size(&self.cx).bits() == 128 {
+                    let vt = format!("vector<{n}x{t}>");
+                    let va = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
+                    let vb = self.emit(format!("llvm.load {b} : !llvm.ptr -> {vt}"));
+                    let r = match cmp_of {
+                        Some((kind, p)) => {
+                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
+                            let dt = self.mem_ty(ds)?;
+                            let c = self.emit(format!("\"llvm.{kind}\"({va}, {vb}) <{{predicate = {p} : i64}}> : ({vt}, {vt}) -> vector<{n}xi1>"));
+                            self.emit(format!("llvm.sext {c} : vector<{n}xi1> to vector<{n}x{dt}>"))
+                        }
+                        None => self.emit(format!("llvm.{op} {va}, {vb} : {vt}")),
+                    };
+                    if let Some(d) = daddr.as_deref() {
+                        let rt = if cmp_of.is_some() {
+                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
+                            format!("vector<{n}x{}>", self.mem_ty(ds)?)
+                        } else {
+                            vt
+                        };
+                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {rt}, !llvm.ptr");
+                    }
+                    return Ok(true);
+                }
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let x = lane(self, &a, s, i)?;
