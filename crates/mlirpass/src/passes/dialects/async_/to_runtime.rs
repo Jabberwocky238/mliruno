@@ -27,7 +27,7 @@ use crate::{Pass, PassCx, PassError};
 /// 外提函数的名字前缀（上游 `kAsyncFnPrefix`）
 const ASYNC_FN_PREFIX: &str = "async_execute_fn";
 
-fn token_ty() -> Type<'static> {
+pub(super) fn token_ty() -> Type<'static> {
     Cursor::fixed_type("!async.token")
 }
 
@@ -323,7 +323,7 @@ fn region_postorder(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<OpId> {
 }
 
 /// 上游 `getUsedValuesDefinedAbove`：region 里用到、在它外面（外层 region）定义的值，按后序遍历时第一次用到的次序
-fn used_values_defined_above(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<ValueId> {
+pub(super) fn used_values_defined_above(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<ValueId> {
     let inside: IdSet<RegionId> = region_postorder(ssa, region).iter().flat_map(|&o| ssa.op(o).regions().to_vec()).chain(core::iter::once(region)).collect();
     let mut out = Vec::new();
     for o in region_postorder(ssa, region) {
@@ -338,7 +338,7 @@ fn used_values_defined_above(ssa: &SsaCfg<'_>, region: RegionId) -> Vec<ValueId>
 }
 
 /// 上游 `cloneConstantsIntoTheRegion`：region 外定义、里面用到的常量复制到入口块开头，region 里的使用换成副本
-fn clone_constants_into(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, region: RegionId) {
+pub(super) fn clone_constants_into(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, region: RegionId) {
     let entry = ssa.region(region).blocks()[0];
     let first = ssa.block(entry).first_op();
     for v in used_values_defined_above(ssa, region) {
@@ -358,19 +358,19 @@ fn clone_constants_into(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, region: RegionId) 
 }
 
 /// 模块里已有的符号名，及取不重名的新名字（上游 `SymbolTable::insert` 的改名：`name`、`name_0`、`name_1` ..）
-struct Names {
+pub(super) struct Names {
     used: Vec<String>,
     counter: u32,
 }
 
 impl Names {
-    fn new(ssa: &SsaCfg<'_>, body: BlockId) -> Self {
+    pub(super) fn new(ssa: &SsaCfg<'_>, body: BlockId) -> Self {
         let symbols = Table::<dyn SymbolOp>::symbols();
         let used = ssa.block(body).ops().filter_map(|o| symbols.symbol_name(ssa.op(o))).collect();
         Self { used, counter: 0 }
     }
 
-    fn unique(&mut self, base: &str) -> String {
+    pub(super) fn unique(&mut self, base: &str) -> String {
         let mut name = String::from(base);
         while self.used.contains(&name) {
             name = alloc::format!("{base}_{}", self.counter);
@@ -382,7 +382,7 @@ impl Names {
 }
 
 /// 模块体块
-fn module_body(ssa: &SsaCfg<'_>, module: OpId) -> Option<BlockId> {
+pub(super) fn module_body(ssa: &SsaCfg<'_>, module: OpId) -> Option<BlockId> {
     ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied())
 }
 
