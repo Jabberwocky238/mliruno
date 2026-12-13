@@ -1,6 +1,7 @@
 //! 通用变换（不属于某个方言）
 
 mod aarch64_regalloc;
+mod lower_vector_mask;
 mod vector_multi_reduction;
 mod vector_shuffle_tree;
 mod lift_cf_to_scf;
@@ -139,6 +140,7 @@ pub use riscv_sched::RiscvSched;
 pub use aarch64_sched::Aarch64Sched;
 pub use simplify_regions::RegionSimplify;
 pub use symbol_dce::SymbolDce;
+pub use lower_vector_mask::LowerVectorMask;
 pub use vector_multi_reduction::{LowerVectorMultiReduction, MultiReductionLowering};
 pub use vector_shuffle_tree::LowerVectorToFromElementsToShuffleTree;
 pub use lift_cf_to_scf::LiftControlFlowToScf;
