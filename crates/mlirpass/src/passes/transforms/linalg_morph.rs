@@ -42,6 +42,9 @@ pub struct MorphDirections {
 /// linalg op 形态互换
 pub struct LinalgMorph {
     dirs: MorphDirections,
+    /// 先把带转置 / 广播输入的 generic 拆开（`-linalg-specialize-generic-ops` 才有，上游
+    /// `populateDecomposeProjectedPermutationPatterns`）
+    decompose: bool,
     name: &'static str,
     table: GeneralizeTable,
     driver: Canonicalize,
@@ -51,12 +54,12 @@ impl LinalgMorph {
     pub fn new(dirs: MorphDirections) -> Self {
         let mut driver = Canonicalize::new();
         *driver.rules_mut() = RuleTable::new();
-        Self { dirs, name: "linalg-morph-ops", table: GeneralizeTable::upstream(), driver }
+        Self { dirs, decompose: false, name: "linalg-morph-ops", table: GeneralizeTable::upstream(), driver }
     }
 
     /// `-linalg-specialize-generic-ops`：generic → 命名 op
     pub fn specialize() -> Self {
-        Self { name: "linalg-specialize-generic-ops", ..Self::new(MorphDirections { generic_to_named: true, ..Default::default() }) }
+        Self { name: "linalg-specialize-generic-ops", decompose: true, ..Self::new(MorphDirections { generic_to_named: true, ..Default::default() }) }
     }
 }
 
@@ -81,6 +84,7 @@ impl Pass for LinalgMorph {
                     generalize(cx, ssa, op, parts);
                 }
             } else if (d.generic_to_named || d.generic_to_category) && name == "linalg.generic" {
+                let op = if self.decompose { decompose_projected_permutation(cx, ssa, op).unwrap_or(op) } else { op };
                 specialize(cx, ssa, op, d.generic_to_category);
             }
         }
@@ -283,6 +287,93 @@ impl G {
     fn single_yield(&self, ssa: &SsaCfg<'_>) -> bool {
         self.body.len() == 1 && ssa.op(self.body[0]).operands().iter().all(|v| self.args.contains(v))
     }
+}
+
+/// 输入的 map 是带转置 / 广播的投影排列时，先 `linalg.transpose` / `linalg.broadcast` 成与循环同形的张量，map 换成恒等
+/// （上游 `DecomposeProjectedPermutation`）；改了返回新的 generic
+fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> Option<OpId> {
+    let g = G::of(ssa, op)?;
+    let tensors = g.inputs.iter().chain(&g.outputs).all(|&v| matches!(ssa.value(v).ty(), Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor));
+    if !tensors || (g.inputs.len() == 1 && g.outputs.len() == 1) || g.single_yield(ssa) || !g.parallel || !g.maps.iter().all(projected_permutation) {
+        return None;
+    }
+    let shapes: Vec<Vec<i64>> = g.inputs.iter().chain(&g.outputs).map(|&v| ssa.value(v).ty().dims()).collect::<Option<_>>()?;
+    if shapes.iter().flatten().any(|&d| d == i64::MIN) {
+        return None;
+    }
+    // 循环的静态范围：第一个直接以该维为下标的操作数维
+    let n = g.maps.first()?.dims as usize;
+    let mut loops = vec![None; n];
+    for (m, shape) in g.maps.iter().zip(&shapes) {
+        for (i, e) in m.results.iter().enumerate() {
+            if let AffineExpr::Dim(d) = e
+                && loops[*d as usize].is_none()
+            {
+                loops[*d as usize] = Some(shape[i]);
+            }
+        }
+    }
+    let loops: Vec<i64> = loops.into_iter().collect::<Option<_>>()?;
+    let dense = |v: &[i64]| Attribute::DenseArray { ty: Type::int(64), values: v.iter().map(|x| Str::from(format!("{x}"))).collect::<Vec<_>>().into() };
+    let mut inputs = g.inputs.clone();
+    let mut maps = g.maps.clone();
+    let mut changed = false;
+    for i in 0..g.inputs.len() {
+        if maps[i].is_identity() {
+            continue;
+        }
+        let elem = ssa.value(inputs[i]).ty().element_type().owned();
+        let minor: Vec<i64> = maps[i].results.iter().map(|e| if let AffineExpr::Dim(d) = e { i64::from(*d) } else { 0 }).collect();
+        let mut sorted = minor.clone();
+        sorted.sort_unstable();
+        if minor != sorted {
+            // 转置：先排成维序
+            let mut perm = vec![0i64; minor.len()];
+            for (k, m) in minor.iter().enumerate() {
+                let r = sorted.iter().position(|x| x == m).unwrap_or(0);
+                perm[r] = k as i64;
+            }
+            let src = &shapes[i];
+            let tshape: Vec<i64> = perm.iter().map(|&p| src[p as usize]).collect();
+            let ty = Type::tensor(&tshape, elem.clone());
+            let e = place_tensor_empty(cx, ssa, ty.clone(), op);
+            let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ty], ..Default::default() };
+            let new = place(cx, ssa, "transpose", t.state(), op);
+            yield_first(cx, ssa, new);
+            inputs[i] = ssa.op(new).result(0);
+            changed = true;
+        }
+        let bcast: Vec<i64> = (0..n as i64).filter(|d| !sorted.contains(d)).collect();
+        if !bcast.is_empty() {
+            let ty = Type::tensor(&loops, elem);
+            let e = place_tensor_empty(cx, ssa, ty.clone(), op);
+            let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ty], ..Default::default() };
+            let new = place(cx, ssa, "broadcast", b.state(), op);
+            yield_first(cx, ssa, new);
+            inputs[i] = ssa.op(new).result(0);
+            changed = true;
+        }
+        maps[i] = AffineMap::identity(n as u32);
+    }
+    if !changed {
+        return None;
+    }
+    let old = ssa.op(op).get::<linalg::Generic>()?;
+    let ng = linalg::Generic { inputs, indexing_maps: maps_attr(&maps), ..old };
+    let new = place(cx, ssa, "generic", ng.state(), op);
+    move_body(ssa, g.region, new);
+    replace(ssa, op, new);
+    Some(new)
+}
+
+/// 在 `before` 前建静态形状的 `tensor.empty`
+fn place_tensor_empty(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, ty: Type<'static>, before: OpId) -> ValueId {
+    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ty, ..Default::default() }.state();
+    st.kind = cx.dialects().kind_of("tensor.empty");
+    st.loc = ssa.op(before).loc().cloned();
+    let e = ssa.create("tensor.empty", st);
+    ssa.op_mut(e).insert(At::Before(before));
+    ssa.op(e).result(0)
 }
 
 fn specialize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, category: bool) {

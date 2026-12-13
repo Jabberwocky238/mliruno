@@ -3,13 +3,14 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, IntoStatic, OpId, Type, ValueId};
 use mlirformat::Mapping;
 use mlirformat::dialects::tensor;
 
 use super::super::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
+use crate::passes::{ComposedApply, Ofr};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(FoldStaticZeroPadding);
@@ -331,13 +332,20 @@ impl<'a> Rule<'a> for FoldStaticPadding {
     }
 }
 
-/// 两个填充量相加（只做能折成已有值的情形：都是常量，或一边是 0；MLIR 用组合后折叠的 `affine.apply`）
-fn add_padding(rw: &Rewriter<'_, '_>, a: Bound, b: Bound) -> Option<Bound> {
-    match (bound_int(rw, a), bound_int(rw, b)) {
-        (Some(x), Some(y)) => Some(Bound::Index(x.checked_add(y)?)),
-        (Some(0), None) => Some(b),
-        (None, Some(0)) => Some(a),
-        _ => None,
+/// 两个填充量相加：组合后折叠的 `d0 + d1`（MLIR 的 `makeComposedFoldedAffineApply`），在 `before` 前建
+fn add_padding(rw: &mut Rewriter<'_, '_>, a: Bound, b: Bound, before: OpId) -> Bound {
+    let ofr = |rw: &Rewriter<'_, '_>, x: Bound| match bound_int(rw, x) {
+        Some(k) => Ofr::C(k),
+        None => match x {
+            Bound::Value(v) => Ofr::V(v),
+            Bound::Index(k) => Ofr::C(k),
+        },
+    };
+    let (x, y) = (ofr(rw, a), ofr(rw, b));
+    let map = AffineMap { dims: 2, syms: 0, results: alloc::vec![AffineExpr::Dim(0).add(AffineExpr::Dim(1))] };
+    match ComposedApply::new(rw, before).apply(&map, &[x, y]) {
+        Ofr::C(k) => Bound::Index(k),
+        Ofr::V(v) => Bound::Value(v),
     }
 }
 
@@ -356,18 +364,13 @@ impl<'a> Rule<'a> for FoldConsecutiveConstantPadding {
             (Some(a), Some(b)) if a == b => {}
             _ => return false,
         }
-        let sum = |c: Vec<Bound>, q: Vec<Bound>, rw: &Rewriter<'_, '_>| -> Option<Vec<Bound>> {
-            if c.len() != q.len() {
-                return None;
-            }
-            c.into_iter().zip(q).map(|(x, y)| add_padding(rw, x, y)).collect()
-        };
-        let Some(high) = sum(mixed(&r.static_high, &r.high), mixed(&p.static_high, &p.high), rw) else {
+        let (ch, ph) = (mixed(&r.static_high, &r.high), mixed(&p.static_high, &p.high));
+        let (cl, pl) = (mixed(&r.static_low, &r.low), mixed(&p.static_low, &p.low));
+        if ch.len() != ph.len() || cl.len() != pl.len() {
             return false;
-        };
-        let Some(low) = sum(mixed(&r.static_low, &r.low), mixed(&p.static_low, &p.low), rw) else {
-            return false;
-        };
+        }
+        let high: Vec<Bound> = ch.into_iter().zip(ph).map(|(x, y)| add_padding(rw, x, y, op)).collect();
+        let low: Vec<Bound> = cl.into_iter().zip(pl).map(|(x, y)| add_padding(rw, x, y, op)).collect();
         let n = create_pad(rw, p.source, &low, &high, r.nofold, r.result.clone(), op);
         let nr = rw.ssa().op(n).region(0);
         rw.inline_region(r.region, nr);

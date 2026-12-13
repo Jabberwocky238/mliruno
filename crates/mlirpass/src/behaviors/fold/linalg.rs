@@ -97,6 +97,7 @@ impl FoldTable {
         self.cast_operands::<dialects::linalg::Erf>();
         self.cast_operands::<dialects::linalg::Exp>();
         self.cast_operands::<dialects::linalg::Fill>();
+        self.cast_operands::<dialects::linalg::FillRng2d>();
         self.cast_operands::<dialects::linalg::Floor>();
         self.cast_operands::<dialects::linalg::Log>();
         self.cast_operands::<dialects::linalg::Matmul>();

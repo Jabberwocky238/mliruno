@@ -247,6 +247,7 @@ pub(crate) fn upstream_named(v: &mut impl NamedOps) {
     v.named::<linalg::Erf>();
     v.named::<linalg::Exp>();
     v.named::<linalg::Fill>();
+    v.named::<linalg::FillRng2d>();
     v.named::<linalg::Floor>();
     v.named::<linalg::Log>();
     v.named::<linalg::Map>();

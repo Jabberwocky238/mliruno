@@ -1,0 +1,52 @@
+//! `ReifyResultShapes`：`tensor.pad` / `tensor.concat` 的结果类型按推出的形状补成更静态的，再 `tensor.cast` 回原类型
+//! （MLIR 的 `-reify-result-shapes`，`ReifyResultShapes.cpp`）。推形状时建的 op 留着（同上游）。
+
+use alloc::vec::Vec;
+
+use mlircontext::{OpId, Type};
+use mlirformat::dialects::tensor;
+use mlirformat::{At, Exec, Mapping, SsaCfg};
+
+use crate::passes::{Ofr, Reifier};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+
+/// 按推出的形状细化结果类型
+pub struct ReifyResultShapes {
+    behaviors: Behaviors,
+}
+
+impl Default for ReifyResultShapes {
+    fn default() -> Self {
+        Self { behaviors: Behaviors::upstream() }
+    }
+}
+
+impl Pass for ReifyResultShapes {
+    fn name(&self) -> &str {
+        "reify-result-shapes"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<tensor::PadOp>() || ssa.op(o).is::<tensor::ConcatOp>()).collect();
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        for o in ops {
+            let r = rw.ssa().op(o).result(0);
+            let old = rw.ssa().value(r).ty().owned();
+            let Some(dims) = old.dims() else { continue };
+            let Some(shape) = Reifier::new(&mut rw, o).shape(r) else { continue };
+            let new_dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { i64::MIN }).collect();
+            if new_dims == dims {
+                continue;
+            }
+            let Type::Shaped(s) = &old else { continue };
+            let Type::Shaped(t) = Type::tensor(&new_dims, (*s.elem).clone()) else { continue };
+            let new_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { extras: s.extras.clone(), ..*t }));
+            let n = rw.clone(o, &mut Mapping::default(), At::Before(o));
+            let nr = rw.ssa().op(n).result(0);
+            rw.set_result_type(n, nr, new_ty);
+            let c = rw.create_value(&tensor::CastOp { source: nr, dest: old, ..Default::default() }, o);
+            rw.replace(o, &[c]);
+        }
+        Ok(())
+    }
+}

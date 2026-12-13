@@ -63,6 +63,15 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         if k != DYNAMIC {
             return Some(Ofr::C(k));
         }
+        // 同 `tensor.dim` 的折叠：不降秩的 extract_slice 的动态维就是它的 size 操作数
+        if let Some(x) = self.ap.rw().ssa().value(v).defining::<tensor::ExtractSliceOp>() {
+            let src_rank = self.ap.rw().ssa().value(x.source).ty().dims().map(|s| s.len());
+            if src_rank == Some(ty.dims()?.len())
+                && let Some(&Ofr::V(s)) = Ofr::mixed_attr(&x.static_sizes, &x.sizes).get(d)
+            {
+                return Some(Ofr::V(s));
+            }
+        }
         let index = self.value(Ofr::C(d as i64));
         let before = self.ap.before();
         Some(Ofr::V(if MemRefType::try_from(&ty).is_ok() {

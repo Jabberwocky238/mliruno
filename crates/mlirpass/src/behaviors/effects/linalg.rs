@@ -402,6 +402,14 @@ impl<'a> Effects<'a> for linalg::Fill {
     }
 }
 
+impl<'a> Effects<'a> for linalg::FillRng2d {
+    const RECURSIVE: bool = true;
+
+    fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
+        structured(ssa, op, out);
+    }
+}
+
 impl<'a> Effects<'a> for linalg::Floor {
     const RECURSIVE: bool = true;
 

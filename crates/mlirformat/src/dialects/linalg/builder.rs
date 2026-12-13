@@ -199,6 +199,24 @@ impl RegionBuilder {
         Some((v, ty))
     }
 
+    /// `linalg.index dim`（MLIR opdsl 的 `index(D.x)`）
+    pub fn index<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, dim: i64) -> Typed {
+        let attr = mlircontext::Attribute::Int { lit: mlircontext::Str::from(format!("{dim}")), ty: Some(Type::int(64)) };
+        let v = p.emit(ssa, self.block, &super::IndexOp { dim: attr, result: Type::Index, ..Default::default() });
+        (v.unwrap_or_else(|| self.args[0].0), Type::Index)
+    }
+
+    /// 常量（MLIR opdsl 的 `const(..)`）：`lit` 是属性的数字文本，类型为 `ty`
+    pub fn constant<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, lit: &str, ty: Type<'static>) -> Typed {
+        let value = if float(&ty) {
+            mlircontext::Attribute::Float { lit: mlircontext::Str::from(String::from(lit)), ty: Some(ty.clone()) }
+        } else {
+            mlircontext::Attribute::Int { lit: mlircontext::Str::from(String::from(lit)), ty: Some(ty.clone()) }
+        };
+        let v = p.emit(ssa, self.block, &arith::Constant { value, result: ty.clone(), ..Default::default() });
+        (v.unwrap_or_else(|| self.args[0].0), ty)
+    }
+
     /// 以 `linalg.yield` 结束函数体
     pub fn finish<'a>(self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, values: &[Typed]) -> RegionId {
         let y = super::Yield { values: values.iter().map(|v| v.0).collect(), ..Default::default() };

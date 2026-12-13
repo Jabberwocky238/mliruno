@@ -193,6 +193,7 @@ impl EffectsTable {
         t.add::<dialects::linalg::Erf>();
         t.add::<dialects::linalg::Exp>();
         t.add::<dialects::linalg::Fill>();
+        t.add::<dialects::linalg::FillRng2d>();
         t.add::<dialects::linalg::Floor>();
         t.add::<dialects::linalg::Generic>();
         t.add::<dialects::linalg::Log>();
