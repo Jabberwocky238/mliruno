@@ -31,7 +31,7 @@ pub(super) fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
 }
 
 /// 维分组写回属性（与读入的一样，整数不带类型）
-pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+pub(crate) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
     let int = |i: usize| Attribute::Int {
         lit: Str::from(alloc::format!("{i}")),
         ty: None,

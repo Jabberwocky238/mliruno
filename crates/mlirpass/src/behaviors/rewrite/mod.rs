@@ -59,6 +59,7 @@ pub(crate) use dealloc_simplify::BufferOrigin;
 pub(crate) use memref_strided::ExtractStridedMetadataConstants;
 pub(crate) use tosa::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 pub(crate) use unit_dims::{concat_maps, inverse_permutation};
+pub(crate) use tensor_reshape::groups_attr;
 pub(crate) use vector::combine as vector_combine;
 pub(crate) use cf::{Case as CfCase, case_bits as cf_case_bits, cases as cf_cases, make_switch as make_cf_switch};
 pub(crate) use vector::masking as vector_masking;
