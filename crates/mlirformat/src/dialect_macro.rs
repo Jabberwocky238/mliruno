@@ -50,6 +50,9 @@ macro_rules! dialect {
     (Shape) => {
         $crate::dialects::shape::ShapeDialect::all()
     };
+    (Async) => {
+        $crate::dialects::async_::AsyncDialect::all()
+    };
     (Func) => {
         $crate::dialects::func::FuncDialect::all()
     };

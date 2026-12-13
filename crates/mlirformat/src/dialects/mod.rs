@@ -13,6 +13,7 @@ pub mod emitc;
 pub mod quant;
 pub mod shard;
 pub mod shape;
+pub mod async_;
 pub mod complex;
 pub mod func;
 pub mod sparse_tensor;

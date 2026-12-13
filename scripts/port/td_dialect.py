@@ -196,7 +196,9 @@ class Gen:
             typed |= {"*"}
         fields, notes = [], []
 
-        def push(lines, mlir_name):
+        def push(lines, mlir_name, unnamed="results"):
+            # td 里没起名字的（如 async.call 的结果）给缺省名
+            mlir_name = mlir_name or unnamed
             fid = ident(mlir_name)
             if fid != mlir_name:
                 lines.insert(0, f'#[name = "{mlir_name}"]')
