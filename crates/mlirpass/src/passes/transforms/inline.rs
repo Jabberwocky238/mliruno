@@ -423,6 +423,85 @@ fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
     ssa.op(op).preorder().count() - 1
 }
 
+/// 在调用点 `call` 内联 `target` 后大约剩下的 op 数（仿 LLVM 内联代价里的几项折扣）：
+/// - 按常量实参折掉的分支：实参里的整数常量对应到入口块参数，从入口块出发，判断这些参数的 `llvm.switch` /
+///   `llvm.cond_br`（`icmp` 参数与常量）只走选中的那支，只数走得到的块里的 op；
+/// - 常量（`llvm.mlir.constant`）不计；
+/// - SROA 能消掉的访存（LLVM 的 `SROACostSavings`）：实参是调用者的 `llvm.alloca` 时，被调者里以它（或它上面的
+///   常量偏移 gep）为地址的 load / store、以及这些 gep 不计。
+/// 不是 `llvm.call` 调 `llvm.func` 时同 [`count_ops`]
+fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> usize {
+    let int_const = |v: ValueId| -> Option<i128> {
+        let d = ssa.value(v).defining_op()?;
+        let c = ssa.op(d).get::<llvm::ConstantOp>()?;
+        c.value.int().ok()
+    };
+    let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return count_ops(ssa, target) };
+    let Some(&entry) = ssa.region(body).blocks().first() else { return count_ops(ssa, target) };
+    let mut known: IdMap<ValueId, i128> = IdMap::default();
+    // 指向调用者 alloca 的指针（含其上的 gep）
+    let mut local: IdSet<ValueId> = IdSet::default();
+    for (&a, &v) in ssa.block(entry).args().iter().zip(&c.callee_operands) {
+        if let Some(k) = int_const(v) {
+            known.insert(a, k);
+        }
+        if ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<llvm::AllocaOp>()) {
+            local.insert(a);
+        }
+    }
+    let value_of = |v: ValueId| known.get(&v).copied().or_else(|| int_const(v));
+    // `icmp` 两边都已知时的值
+    let cond_of = |v: ValueId| -> Option<bool> {
+        let d = ssa.value(v).defining_op()?;
+        let i = ssa.op(d).get::<llvm::ICmpOp>()?;
+        let (l, r) = (value_of(i.lhs)?, value_of(i.rhs)?);
+        match i.predicate {
+            llvm::ICmpPredicate::Eq => Some(l == r),
+            llvm::ICmpPredicate::Ne => Some(l != r),
+            _ => None,
+        }
+    };
+    let mut seen: IdSet<mlircontext::BlockId> = IdSet::default();
+    let mut work = alloc::vec![entry];
+    let mut n = 0usize;
+    while let Some(b) = work.pop() {
+        if !seen.insert(b) {
+            continue;
+        }
+        for o in ssa.block(b).ops() {
+            if ssa.op(o).is::<llvm::ConstantOp>() {
+                continue;
+            }
+            if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
+                if local.contains(&g.base) && g.dynamic_indices.is_empty() {
+                    local.insert(ssa.op(o).result(0));
+                    continue;
+                }
+            }
+            if ssa.op(o).get::<llvm::LoadOp>().is_some_and(|l| local.contains(&l.addr)) || ssa.op(o).get::<llvm::StoreOp>().is_some_and(|st| local.contains(&st.addr)) {
+                continue;
+            }
+            n += ssa.op(o).preorder().count();
+        }
+        let Some(t) = ssa.block(b).last_op() else { continue };
+        if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
+            if let Some(k) = value_of(sw.value) {
+                let cases: Vec<i64> = sw.case_values.as_ref().and_then(|a| a.dense_values()).unwrap_or_default();
+                let dest = cases.iter().position(|&c| i128::from(c) == k).map_or(sw.default_destination, |i| sw.case_destinations[i]);
+                work.push(dest);
+                continue;
+            }
+        } else if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
+            if let Some(taken) = cond_of(br.condition) {
+                work.push(if taken { br.true_dest } else { br.false_dest });
+                continue;
+            }
+        }
+        work.extend(ssa.op(t).successors().iter().copied());
+    }
+    n
+}
+
 impl Inline {
     /// 整理分量里的函数（MLIR `optimizeSCC`）：跳过已死的、含嵌套函数的
     fn optimize<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, scc: &[OpId], st: &State, exec: &dyn Exec) -> Result<(), PassError> {
@@ -518,7 +597,7 @@ impl Inline {
                 return false;
             }
         }
-        if self.callee_limit.is_some_and(|limit| count_ops(ssa, target) > limit) && st.uses(ssa, target) != Some(1) {
+        if self.callee_limit.is_some_and(|limit| count_ops_at(ssa, call, target) > limit) && st.uses(ssa, target) != Some(1) {
             return false;
         }
         if let Some(limit) = self.threshold {

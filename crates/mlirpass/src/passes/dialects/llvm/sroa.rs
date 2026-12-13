@@ -67,6 +67,7 @@ impl Pass for ScalarReplacementOfAggregates {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
+            presplit(cx, ssa, op);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
             let mut changed = false;
             for a in allocas {
@@ -79,6 +80,95 @@ impl Pass for ScalarReplacementOfAggregates {
             }
         }
         Ok(())
+    }
+}
+
+/// `p` 经常量偏移的 `getelementptr` 追到的 `llvm.alloca`
+fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
+    loop {
+        let d = ssa.value(p).defining_op()?;
+        if ssa.op(d).is::<llvm::AllocaOp>() {
+            return Some(d);
+        }
+        let g = ssa.op(d).get::<llvm::GEPOp>()?;
+        if !g.dynamic_indices.is_empty() {
+            return None;
+        }
+        p = g.base;
+    }
+}
+
+/// 槽 `alloca`（经 gep）上有没有比 `bits` 位窄的读写
+fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
+    let mut work = vec![ssa.op(alloca).result(0)];
+    while let Some(v) = work.pop() {
+        for u in ssa.value(v).uses() {
+            let o = u.op;
+            let width = |t: &Type<'_>| match t {
+                Type::Integer { width, .. } => Some(*width),
+                Type::Float(_) => Some(64),
+                _ => None,
+            };
+            if ssa.op(o).get::<llvm::GEPOp>().is_some_and(|g| g.base == v) {
+                work.push(ssa.op(o).result(0));
+            } else if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {
+                if width(&l.res).is_some_and(|w| w < bits) {
+                    return true;
+                }
+            } else if let Some(st) = ssa.op(o).get::<llvm::StoreOp>() {
+                if width(ssa.value(st.value).ty()).is_some_and(|w| w < bits) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、两边地址都落在
+/// alloca 上、中间没有写内存、且某一边的槽上有更窄的读写时，换成等长的 `llvm.intr.memcpy`——复制是可拆的切片，
+/// 接下来按两边各自的分区拆成窄的读写（否则整块读写跨过几个分区，槽就拆不开）
+fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
+    let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
+    for lo in loads {
+        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
+        let Type::Integer { width, .. } = l.res else { continue };
+        if width < 128 || width % 8 != 0 || l.volatile_ || l.ordering.is_some() {
+            continue;
+        }
+        let r = ssa.op(lo).result(0);
+        let [u] = ssa.value(r).uses() else { continue };
+        let so = u.op;
+        let Some(st) = ssa.op(so).get::<llvm::StoreOp>() else { continue };
+        if st.value != r || st.addr == r || st.volatile_ || st.ordering.is_some() || ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
+            continue;
+        }
+        let (Some(src), Some(dst)) = (root_alloca(ssa, l.addr), root_alloca(ssa, st.addr)) else { continue };
+        if !has_narrower(ssa, src, width) && !has_narrower(ssa, dst, width) {
+            continue;
+        }
+        // load 与 store 之间不能写内存
+        let mut clean = true;
+        let mut at = ssa.op(lo).next();
+        while let Some(o) = at {
+            if o == so {
+                break;
+            }
+            let name = ssa.op(o).name();
+            if name == "llvm.store" || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
+                clean = false;
+                break;
+            }
+            at = ssa.op(o).next();
+        }
+        if !clean || at != Some(so) {
+            continue;
+        }
+        let mut b = Build::new(ssa, cx.dialects());
+        let n = int64(&mut b, i64::from(width / 8), At::Before(so));
+        b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(so));
+        ssa.op_mut(so).erase();
+        ssa.op_mut(lo).erase();
     }
 }
 
