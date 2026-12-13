@@ -11,6 +11,7 @@ pub mod scf;
 pub mod cf;
 pub mod emitc;
 pub mod quant;
+pub mod shard;
 pub mod shape;
 pub mod complex;
 pub mod func;

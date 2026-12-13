@@ -1752,6 +1752,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Emitc));
     d.add(dialect!(Quant));
     d.add(dialect!(Shape));
+    d.add(dialect!(Shard));
     d.add(dialect!(Xegpu));
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));
