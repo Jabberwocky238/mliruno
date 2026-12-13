@@ -95,9 +95,15 @@ impl Mem2Reg {
         let Some(init) = self.promote.default_value(ssa, alloc, At::Start(plan.blocks[0]), &plan.elem) else { return false };
         self.rewrite(ssa, &plan, init);
         for &(o, acc) in &plan.dead {
-            if let Access::Load(r) = acc {
-                let v = self.promote.loaded(ssa, o, init);
-                ssa.value_mut(r).replace_all_uses(v);
+            match acc {
+                Access::Load(r) => {
+                    let v = self.promote.loaded(ssa, o, init);
+                    ssa.value_mut(r).replace_all_uses(v);
+                }
+                Access::Read => {
+                    self.promote.loaded(ssa, o, init);
+                }
+                _ => {}
             }
             ssa.op_mut(o).erase();
         }
@@ -134,7 +140,7 @@ impl Mem2Reg {
                     self.forwards(ssa, r, out)?;
                     out.push(u.op);
                 }
-                Access::Load(_) | Access::Store(_) => return None,
+                Access::Load(_) | Access::Store(_) | Access::Read => return None,
             }
         }
         Some(())
@@ -150,7 +156,7 @@ impl Mem2Reg {
         let mut discard = Vec::new();
         for u in ssa.value(slot).uses() {
             match self.promote.access(ssa, u.op, slot)? {
-                Access::Load(_) | Access::Store(_) => {
+                Access::Load(_) | Access::Store(_) | Access::Read => {
                     let b = ssa.op(u.op).parent_block()?;
                     index.get(&b)?;
                 }
@@ -175,13 +181,13 @@ impl Mem2Reg {
             let mut seen = false;
             for o in ssa.block(b).ops() {
                 let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.op(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
-                let Some(acc @ (Access::Load(_) | Access::Store(_))) = acc else { continue };
+                let Some(acc @ (Access::Load(_) | Access::Store(_) | Access::Read)) = acc else { continue };
                 if dom.idom[i].is_none() {
                     dead.push((o, acc));
                     continue;
                 }
                 if !seen {
-                    load_first[i] = matches!(acc, Access::Load(_));
+                    load_first[i] = matches!(acc, Access::Load(_) | Access::Read);
                     seen = true;
                 }
                 if matches!(acc, Access::Store(_)) {
@@ -256,6 +262,10 @@ impl Mem2Reg {
                     }
                     Some(Access::Store(v)) => {
                         cur = Some(self.promote.stored(ssa, o, cur.unwrap_or(init)).unwrap_or(v));
+                        ssa.op_mut(o).erase();
+                    }
+                    Some(Access::Read) => {
+                        self.promote.loaded(ssa, o, cur.unwrap_or(init));
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Discard | Access::Forward(_)) | None => {}

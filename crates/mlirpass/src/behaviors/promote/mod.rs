@@ -31,8 +31,10 @@ pub trait Allocation<'a>: Op<'a> {
 pub enum Access {
     /// 读：读到的值（op 的结果）
     Load(ValueId),
-    /// 写：写进去的值
+    /// 写：写进去的值（写入值由 [`SlotAccess::stored`] 算出的 op 可给任意占位）
     Store(ValueId),
+    /// 读但没有结果（如从槽里 `memcpy` 出去）：提升时由 [`SlotAccess::loaded`] 用槽里当前的值改写成别的 op
+    Read,
     /// 只用到槽的地址、提升后可以删掉（MLIR 里 `canUsesBeRemoved` 为真的 `lifetime` / `invariant` 一类）
     Discard,
     /// 结果是槽地址的别名（零偏移的 `getelementptr`、指针转换等）；结果的每个使用者都得是 `Discard` / `Forward`，
@@ -128,6 +130,8 @@ impl PromoteTable {
         t.add_access::<dialects::llvm::InvariantStartOp>().add_access::<dialects::llvm::InvariantEndOp>().add_access::<dialects::llvm::DbgDeclareOp>();
         t.add_access::<dialects::llvm::BitcastOp>().add_access::<dialects::llvm::AddrSpaceCastOp>().add_access::<dialects::llvm::GEPOp>();
         t.add_access::<dialects::llvm::LaunderInvariantGroupOp>().add_access::<dialects::llvm::StripInvariantGroupOp>();
+        t.add_access::<dialects::llvm::MemsetOp>().add_access::<dialects::llvm::MemsetInlineOp>();
+        t.add_access::<dialects::llvm::MemcpyOp>().add_access::<dialects::llvm::MemcpyInlineOp>().add_access::<dialects::llvm::MemmoveOp>();
         t
     }
 

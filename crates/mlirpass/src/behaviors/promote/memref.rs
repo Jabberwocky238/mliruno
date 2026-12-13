@@ -1,4 +1,4 @@
-//! memref 方言的槽：只有一个元素、形状静态的 `memref.alloca`（元素为整数 / index / 浮点），由 `memref.load` / `memref.store` 访问。
+//! memref 方言的槽：只有一个元素、形状静态的 `memref.alloca`（元素类型不限，同上游），由 `memref.load` / `memref.store` 访问。
 //! 初值为 `ub.poison`（同 MLIR 的 `memref::AllocaOp::getDefaultValue`）。
 
 use mlircontext::{MemRefType, OpId, ShapedType, Type, ValueId};
@@ -7,11 +7,6 @@ use mlirformat::{At, SsaCfg};
 
 use super::{Access, Allocation,  SlotAccess};
 
-/// 能放进槽、建得出初值的元素类型
-fn supported(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { .. } | Type::Index | Type::Float(_))
-}
-
 impl<'a> Allocation<'a> for memref::AllocaOp {
     fn slot(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<(ValueId, Type<'static>)> {
         let Ok(s) = MemRefType::try_from(&self.memref) else { return None };
@@ -19,7 +14,7 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
             return None;
         }
         let elem = s.elem().clone();
-        supported(&elem).then(|| (ssa.op(op).result(0), elem))
+        Some((ssa.op(op).result(0), elem))
     }
 
     fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId> {
