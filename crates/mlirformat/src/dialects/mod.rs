@@ -24,6 +24,7 @@ pub mod linalg;
 pub mod math;
 pub mod memref;
 pub mod ml_program;
+pub mod mpi;
 pub mod nvgpu;
 pub mod nvvm;
 pub mod riscv;

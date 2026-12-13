@@ -124,15 +124,27 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
     if ops.is_empty() {
         return;
     }
-    let Some(mut md) = Module::new(ssa, m) else { return };
+    // 全局与声明放进 printf 所在的最近一层符号表（gpu.module 或嵌在里面的 builtin.module）
+    let table = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).ancestors().find(|&a| a == m || ssa.op(a).is::<gpu::GPUModuleOp>() || ssa.op(a).name() == "builtin.module").unwrap_or(m);
+    let mut tables: Vec<(OpId, Module)> = Vec::new();
+    for &o in &ops {
+        let tab = table(ssa, o);
+        if !tables.iter().any(|(x, _)| *x == tab)
+            && let Some(md) = Module::new(ssa, tab)
+        {
+            tables.push((tab, md));
+        }
+    }
     let mut b = Build::new(ssa, cx.dialects());
     for o in ops {
+        let tab = table(b.ssa, o);
+        let Some(md) = tables.iter_mut().find(|(x, _)| *x == tab).map(|(_, md)| md) else { continue };
         let p = b.ssa.op(o).get::<gpu::PrintfOp>().expect("上面筛过").clone();
         let Attribute::Str { lit, .. } = &p.format else { continue };
         let text = String::from(&**lit);
         let at = At::Before(o);
         match runtime {
-            _ if nvvm => vprintf(&mut b, &mut md, t, &text, &p.args, at),
+            _ if nvvm => vprintf(&mut b, md, t, &text, &p.args, at),
             Runtime::OpenCl => {
                 let ptr = t.ptr_in(4);
                 let fty = Cursor::fixed_type("!llvm.func<i32 (ptr<4>, ...)>");

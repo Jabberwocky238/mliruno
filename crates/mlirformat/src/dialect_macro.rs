@@ -44,6 +44,9 @@ macro_rules! dialect {
     (Quant) => {
         $crate::dialects::quant::QuantDialect::all()
     };
+    (Mpi) => {
+        $crate::dialects::mpi::MpiDialect::all()
+    };
     (Shard) => {
         $crate::dialects::shard::ShardDialect::all()
     };

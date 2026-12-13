@@ -37,7 +37,7 @@ impl Dialects {
             _ => Vec::new(),
         };
         let loc = Locs { on: flags.debuginfo, file: flags.source.map(|(f, _)| f), lines: &lines };
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par, loc, skip_regions: flags.skip_regions };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "builtin", exec, par, loc, skip_regions: flags.skip_regions };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
         let rules = if flags.local_scope { &[][..] } else { self.aliases() };
@@ -53,7 +53,7 @@ impl Dialects {
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
     pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
         let names = Names::new(self, ssa, false, false, false);
-        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false, loc: Locs::OFF, skip_regions: false };
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: false };
         values.iter().map(|&v| p.value(v)).collect()
     }
 }
@@ -1196,8 +1196,10 @@ impl<'p> Printer<'p> {
         });
         match custom {
             Some((e, body)) => {
-                // 方言名与 op 名分两段写；同 MLIR 的 `OpState::printOpName`：只省掉一级（`transform.structured.match` 照写全名）
-                let omit = (!self.ns.is_empty() && e.dialect == self.ns && !e.name.contains('.')) || (e.dialect == "builtin" && e.name == "module");
+                // 方言名与 op 名分两段写；同 MLIR 的 `OpState::printOpName`：只省掉一级（`transform.structured.match` 照写全名）；
+                // 顶层的默认方言是 builtin（同 MLIR 打印器的 defaultDialectStack 初值），所以 module 在顶层、module 里省前缀，
+                // 嵌在 gpu.module 等里照写 `builtin.module`
+                let omit = !self.ns.is_empty() && e.dialect == self.ns && !e.name.contains('.');
                 if !omit {
                     out.push_str(e.dialect);
                     out.push('.');
