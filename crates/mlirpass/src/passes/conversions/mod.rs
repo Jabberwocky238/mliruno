@@ -681,31 +681,67 @@ fn dl_pointer_bits(dl: &str) -> Option<u32> {
     })
 }
 
+/// 声明用到的运行时函数（`malloc` / `free` / `memrefCopy` 等）：放进调用所在的最近一层符号表（同 MLIR
+/// `lookupOrCreateFn` 取 `SymbolTable::getNearestSymbolTable`），已有同名的不再声明
 pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &LlvmTypes, needed: &alloc::collections::BTreeSet<&'static str>) {
     use mlirformat::dialects::llvm;
-    let Some(&r) = ssa.op(root).regions().first() else { return };
-    let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let existing: Vec<String> = ssa
-        .block(top)
-        .ops()
-        .filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())
-        .filter_map(|f| match f.sym_name {
-            Attribute::Str { lit, .. } => Some(String::from(&*lit)),
-            _ => None,
-        })
-        .collect();
-    let mut b = Build::new(ssa, cx.dialects());
-    for &name in needed {
-        if existing.iter().any(|e| e == name) {
-            continue;
+    // 各符号表（调用所在的最近一层：模块、gpu.module 等）按第一次调用的先后列出用到的运行时函数
+    let mut tables: Vec<(OpId, Vec<&'static str>)> = Vec::new();
+    let mut seen: alloc::collections::BTreeSet<&'static str> = alloc::collections::BTreeSet::new();
+    let calls: Vec<OpId> = ssa.op(root).preorder().collect();
+    for o in calls {
+        let Some(c) = ssa.op(o).get::<llvm::CallOp>() else { continue };
+        let Some(Attribute::SymbolRef(path)) = &c.callee else { continue };
+        let Some(&name) = path.first().and_then(|n| needed.iter().find(|&&w| w == n.trim_start_matches('@'))) else { continue };
+        let mut table = ssa.op(o).parent_op();
+        while let Some(p) = table
+            && !cx.ctx().has_trait(ssa.op(p).data(), Traits::SYMBOL_TABLE)
+        {
+            table = ssa.op(p).parent_op();
         }
-        let ty = match name {
-            "malloc" | "_mlir_memref_to_llvm_alloc" => t.func_type(&[t.index()], &[t.ptr()]),
-            "aligned_alloc" | "_mlir_memref_to_llvm_aligned_alloc" => t.func_type(&[t.index(), t.index()], &[t.ptr()]),
-            "memrefCopy" => t.func_type(&[t.index(), t.ptr(), t.ptr()], &[]),
-            _ => t.func_type(&[t.ptr()], &[]),
-        };
-        b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(name), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+        let table = table.unwrap_or(root);
+        seen.insert(name);
+        match tables.iter_mut().find(|(t, _)| *t == table) {
+            Some((_, names)) if !names.contains(&name) => names.push(name),
+            Some(_) => {}
+            None => tables.push((table, alloc::vec![name])),
+        }
+    }
+    // 没找到调用的（调用在别处生成）放进根
+    let rest: Vec<&'static str> = needed.iter().copied().filter(|n| !seen.contains(n)).collect();
+    if !rest.is_empty() {
+        match tables.iter_mut().find(|(t, _)| *t == root) {
+            Some((_, names)) => names.extend(rest),
+            None => tables.push((root, rest)),
+        }
+    }
+    let mut b = Build::new(ssa, cx.dialects());
+    for (table, names) in tables {
+        let Some(&r) = b.ssa.op(table).regions().first() else { continue };
+        let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
+        let existing: Vec<String> = b
+            .ssa
+            .block(top)
+            .ops()
+            .filter_map(|o| b.ssa.op(o).get::<llvm::LLVMFuncOp>())
+            .filter_map(|f| match f.sym_name {
+                Attribute::Str { lit, .. } => Some(String::from(&*lit)),
+                _ => None,
+            })
+            .collect();
+        // 同上游：每个新声明插在最前面，所以后用到的在前
+        for name in names {
+            if existing.iter().any(|e| e == name) {
+                continue;
+            }
+            let ty = match name {
+                "malloc" | "_mlir_memref_to_llvm_alloc" => t.func_type(&[t.index()], &[t.ptr()]),
+                "aligned_alloc" | "_mlir_memref_to_llvm_aligned_alloc" => t.func_type(&[t.index(), t.index()], &[t.ptr()]),
+                "memrefCopy" => t.func_type(&[t.index(), t.ptr(), t.ptr()], &[]),
+                _ => t.func_type(&[t.ptr()], &[]),
+            };
+            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(name), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+        }
     }
 }
 

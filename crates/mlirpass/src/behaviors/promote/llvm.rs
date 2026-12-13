@@ -2,9 +2,12 @@
 //! 由类型与元素类型相同、非 volatile 的 `llvm.load` / `llvm.store` 访问（原子的也行，同 MLIR）。初值为 `llvm.mlir.undef`。
 //! 可删的用法（MLIR `canUsesBeRemoved`）：`lifetime.start/end`、`invariant.start/end`、`dbg.declare`；
 //! 地址别名：`bitcast`、`addrspacecast`、全零常量下标的 `getelementptr`、`launder/strip.invariant.group`。
-//! 不做 SROA，不处理 gep 进槽内部，读写类型不同的不提升。
+//! 读写类型可与槽不同（MLIR `areConversionCompatible`）：读不宽于槽、写不宽于槽，结构体 / 数组 / 可伸缩向量 / 指针向量除外；
+//! 同宽的经整数 `bitcast`（指针用 `ptrtoint` / `inttoptr`，指针之间 `addrspacecast`），窄读截断（大端先右移），
+//! 窄写零扩展后与原值按掩码拼（大端先左移）。大小端取自外层 `dlti.dl_spec` 的 `dlti.endianness`。
+//! 不做 SROA，不处理 gep 进槽内部。
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
@@ -49,15 +52,25 @@ fn elem_of(ssa: &SsaCfg<'_>, slot: ValueId) -> Option<Type<'static>> {
 
 impl<'a> SlotAccess<'a> for llvm::LoadOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        (!self.volatile_ && self.addr == slot && elem_of(ssa, slot).as_ref() == Some(&self.res)).then(|| Access::Load(ssa.op(op).result(0)))
+        let dl = layout(ssa, op);
+        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl.as_deref(), &self.res, &e, true));
+        (!self.volatile_ && self.addr == slot && ok).then(|| Access::Load(ssa.op(op).result(0)))
+    }
+
+    fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {
+        Conv { ssa, before: op }.extract(reaching, &self.res)
     }
 }
 
 impl<'a> SlotAccess<'a> for llvm::StoreOp {
-    fn access(&self, ssa: &SsaCfg<'a>, _: OpId, slot: ValueId) -> Option<Access> {
-        let elem = elem_of(ssa, slot);
-        let same = elem.as_ref().is_some_and(|e| e == ssa.value(self.value).ty());
-        (!self.volatile_ && self.addr == slot && self.value != slot && same).then_some(Access::Store(self.value))
+    fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
+        let dl = layout(ssa, op);
+        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl.as_deref(), &e, ssa.value(self.value).ty(), false));
+        (!self.volatile_ && self.addr == slot && self.value != slot && ok).then_some(Access::Store(self.value))
+    }
+
+    fn stored(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> Option<ValueId> {
+        Some(Conv { ssa, before: op }.insert(self.value, reaching))
     }
 }
 
@@ -125,5 +138,229 @@ impl<'a> SlotAccess<'a> for llvm::LaunderInvariantGroupOp {
 impl<'a> SlotAccess<'a> for llvm::StripInvariantGroupOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
         (self.ptr == slot).then(|| Access::Forward(ssa.op(op).result(0)))
+    }
+}
+
+/// 能做位转换的类型（MLIR `isSupportedTypeForConversion`）：不是结构体 / 数组，向量不可伸缩、元素不是指针
+fn convertible(t: &Type<'_>) -> bool {
+    if let Ok(v) = VectorType::try_from(t) {
+        return !v.is_scalable() && !is_ptr(t.element_type());
+    }
+    !matches!(t, Type::Extended(e) if e.name == "llvm.struct" || e.name == "llvm.array")
+}
+
+fn is_ptr(t: &Type<'_>) -> bool {
+    matches!(t, Type::Extended(e) if e.name == "llvm.ptr")
+}
+
+/// 外层最近的 `dlti.dl_spec`（文字；外层模块没写为空）。看不到外层模块时（pass 管理器把函数单独拆出去跑）为 `None`：
+/// 此时数据布局未知，依赖它的转换（指针宽度、宽窄不同的读写）一律不做
+fn layout(ssa: &SsaCfg<'_>, op: OpId) -> Option<alloc::string::String> {
+    let mut cur = ssa.op(op).parent_op();
+    let mut module = false;
+    while let Some(p) = cur {
+        if let Some(v) = ssa.op(p).attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
+            return Some(alloc::format!("{v}"));
+        }
+        module |= ssa.op(p).name() == "builtin.module";
+        cur = ssa.op(p).parent_op();
+    }
+    module.then(alloc::string::String::new)
+}
+
+/// 指针的位数：数据布局里写了这种指针（`!llvm.ptr<N> = dense<[位数, ..]>`、`dense<位数>`，或
+/// `#dlti.dl_entry<!llvm.ptr<N>, dense<..>>`）就取第一个数，缺省 64
+fn ptr_bits(dl: &str, t: &Type<'_>) -> u32 {
+    let ts = alloc::format!("{t}");
+    let ts = ts.trim_start_matches('!');
+    let keys = [alloc::format!("!{ts} = dense<"), alloc::format!("#dlti.dl_entry<!{ts}, dense<")];
+    keys.iter()
+        .find_map(|k| {
+            let i = dl.find(k.as_str())?;
+            dl[i + k.len()..].trim_start_matches('[').split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        })
+        .unwrap_or(64)
+}
+
+/// 类型的位数（数据布局 `dl`：指针取 [`ptr_bits`]）
+fn bits(dl: &str, t: &Type<'_>) -> Option<u32> {
+    match t {
+        Type::Integer { width, .. } => Some(*width),
+        Type::Float(k) => Some(match k {
+            FloatKind::F16 | FloatKind::BF16 => 16,
+            FloatKind::F32 | FloatKind::TF32 => 32,
+            FloatKind::F64 => 64,
+            FloatKind::F80 => 80,
+            FloatKind::F128 => 128,
+            _ => return None,
+        }),
+        _ if is_ptr(t) => Some(ptr_bits(dl, t)),
+        _ => {
+            VectorType::try_from(t).ok()?;
+            let n = u32::try_from(t.element_count()?).ok()?;
+            Some(n * bits(dl, t.element_type())?)
+        }
+    }
+}
+
+/// 读写类型与槽类型能否互转（MLIR `areConversionCompatible`）：`narrowing` 时目标不宽于源，否则不窄于源
+fn compatible(dl: Option<&str>, target: &Type<'_>, src: &Type<'_>, narrowing: bool) -> bool {
+    if target == src {
+        return true;
+    }
+    if !convertible(target) || !convertible(src) {
+        return false;
+    }
+    // 数据布局未知：只做不涉及指针的同宽转换
+    let Some(dl) = dl else {
+        return !is_ptr(target) && !is_ptr(src) && bits("", target).is_some() && bits("", target) == bits("", src);
+    };
+    let (Some(t), Some(s)) = (bits(dl, target), bits(dl, src)) else { return false };
+    if is_ptr(target) && is_ptr(src) {
+        return t == s;
+    }
+    if narrowing { t <= s } else { t >= s }
+}
+
+/// `op` 外层的 `dlti.dl_spec` 写了大端
+fn big_endian(ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    let mut cur = ssa.op(op).parent_op();
+    while let Some(p) = cur {
+        for a in ssa.op(p).attrs() {
+            if a.name == "dlti.dl_spec" && let Some(v) = &a.value {
+                let text = alloc::format!("{v}");
+                if let Some(i) = text.find("\"dlti.endianness\"") {
+                    return text[i..].split('>').next().is_some_and(|e| e.contains("\"big\""));
+                }
+            }
+        }
+        cur = ssa.op(p).parent_op();
+    }
+    false
+}
+
+/// 在 `before` 前插转换 op
+struct Conv<'s, 'a> {
+    ssa: &'s mut SsaCfg<'a>,
+    before: OpId,
+}
+
+impl Conv<'_, '_> {
+    /// 类型的位数（按 `before` 外层的数据布局）
+    fn bits(&self, t: &Type<'_>) -> u32 {
+        bits(&layout(self.ssa, self.before).unwrap_or_default(), t).unwrap_or(0)
+    }
+}
+
+impl<'a> Conv<'_, 'a> {
+    fn put(&mut self, name: &'static str, state: mlircontext::OperationState<'a>) -> ValueId {
+        let o = self.ssa.create(name, state);
+        self.ssa.op_mut(o).insert(At::Before(self.before));
+        self.ssa.op(o).result(0)
+    }
+
+    fn ty(&self, v: ValueId) -> Type<'static> {
+        self.ssa.value(v).ty().clone().into_static()
+    }
+
+    /// `bitcast`，顺带折叠（同 `createOrFold` 走 `foldChainableCast`）：同类型得原值，转回去得最初的值，连转并成一次
+    fn bitcast(&mut self, arg: ValueId, res: Type<'static>) -> ValueId {
+        if self.ssa.value(arg).ty() == &res {
+            return arg;
+        }
+        let arg = match self.ssa.value(arg).defining::<llvm::BitcastOp>() {
+            Some(prev) if self.ssa.value(prev.arg).ty() == &res => return prev.arg,
+            Some(prev) => prev.arg,
+            None => arg,
+        };
+        self.put("llvm.bitcast", llvm::BitcastOp { arg, res, ..Default::default() }.state())
+    }
+
+    fn int_const(&mut self, ty: Type<'static>, v: i128) -> ValueId {
+        let value = Attribute::Int { lit: Str::Owned(alloc::format!("{v}")), ty: Some(ty.clone()) };
+        self.put("llvm.mlir.constant", llvm::ConstantOp { value, res: ty, ..Default::default() }.state())
+    }
+
+    /// 同宽整数（整数原样；指针 `ptrtoint`；其余 `bitcast`）（MLIR `castToSameSizedInt`）
+    fn to_int(&mut self, v: ValueId) -> ValueId {
+        let t = self.ty(v);
+        if matches!(t, Type::Integer { .. }) {
+            return v;
+        }
+        let res = Type::int(self.bits(&t));
+        if is_ptr(&t) {
+            return self.put("llvm.ptrtoint", llvm::PtrToIntOp { arg: v, res, ..Default::default() }.state());
+        }
+        self.bitcast(v, res)
+    }
+
+    /// 整数换成同宽的 `to`（MLIR `castIntValueToSameSizedType`）
+    fn from_int(&mut self, v: ValueId, to: &Type<'_>) -> ValueId {
+        if self.ssa.value(v).ty() == to {
+            return v;
+        }
+        let res = to.clone().into_static();
+        if is_ptr(to) {
+            return self.put("llvm.inttoptr", llvm::IntToPtrOp { arg: v, res, ..Default::default() }.state());
+        }
+        self.bitcast(v, res)
+    }
+
+    /// 同宽换类型（MLIR `castSameSizedTypes`）
+    fn same_size(&mut self, v: ValueId, to: &Type<'_>) -> ValueId {
+        let t = self.ty(v);
+        if &t == to {
+            return v;
+        }
+        if is_ptr(&t) && is_ptr(to) {
+            return self.put("llvm.addrspacecast", llvm::AddrSpaceCastOp { arg: v, res: to.clone().into_static(), ..Default::default() }.state());
+        }
+        let i = self.to_int(v);
+        self.from_int(i, to)
+    }
+
+    /// 从槽里的值 `v` 读出 `to`（MLIR `createExtractAndCast`）
+    fn extract(&mut self, v: ValueId, to: &Type<'_>) -> ValueId {
+        let src = self.ty(v);
+        let (s, t) = (self.bits(&src), self.bits(to));
+        if s == t {
+            return self.same_size(v, to);
+        }
+        let mut x = self.to_int(v);
+        if big_endian(self.ssa, self.before) {
+            let ity = self.ty(x);
+            let k = self.int_const(ity.clone(), i128::from(s - t));
+            x = self.put("llvm.lshr", llvm::LShrOp { lhs: x, rhs: k, res: ity, ..Default::default() }.state());
+        }
+        let x = self.put("llvm.trunc", llvm::TruncOp { arg: x, res: Type::int(t), ..Default::default() }.state());
+        self.from_int(x, to)
+    }
+
+    /// 写入 `v` 后槽里的值（原值 `reaching`）（MLIR `createInsertAndCast`）
+    fn insert(&mut self, v: ValueId, reaching: ValueId) -> ValueId {
+        let slot = self.ty(reaching);
+        let vt = self.ty(v);
+        let (s, w) = (self.bits(&slot), self.bits(&vt));
+        if s == w {
+            return self.same_size(v, &slot);
+        }
+        let def = self.to_int(reaching);
+        let ity = self.ty(def);
+        let val = self.to_int(v);
+        let mut val = self.put("llvm.zext", llvm::ZExtOp { arg: val, res: ity.clone(), ..Default::default() }.state());
+        let big = big_endian(self.ssa, self.before);
+        let diff = s - w;
+        if big {
+            let k = self.int_const(ity.clone(), i128::from(diff));
+            val = self.put("llvm.shl", llvm::ShlOp { lhs: val, rhs: k, res: ity.clone(), ..Default::default() }.state());
+        }
+        // 保留的位：大端是低 diff 位，小端是写入宽度以上的位；按有符号打印
+        let ones = |n: u32| if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
+        let mask = if big { ones(diff) } else { !ones(w) & ones(s) };
+        let signed = if s < 128 && mask >> (s - 1) & 1 == 1 { (mask | !ones(s)) as i128 } else { mask as i128 };
+        let m = self.int_const(ity.clone(), signed);
+        let kept = self.put("llvm.and", llvm::AndOp { lhs: def, rhs: m, res: ity.clone(), ..Default::default() }.state());
+        let all = self.put("llvm.or", llvm::OrOp { lhs: kept, rhs: val, res: ity, ..Default::default() }.state());
+        self.from_int(all, &slot)
     }
 }

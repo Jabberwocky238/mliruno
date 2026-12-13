@@ -96,7 +96,8 @@ impl Mem2Reg {
         self.rewrite(ssa, &plan, init);
         for &(o, acc) in &plan.dead {
             if let Access::Load(r) = acc {
-                ssa.value_mut(r).replace_all_uses(init);
+                let v = self.promote.loaded(ssa, o, init);
+                ssa.value_mut(r).replace_all_uses(v);
             }
             ssa.op_mut(o).erase();
         }
@@ -249,11 +250,12 @@ impl Mem2Reg {
                 }
                 match self.promote.access(ssa, o, plan.slot) {
                     Some(Access::Load(r)) => {
-                        ssa.value_mut(r).replace_all_uses(cur.unwrap_or(init));
+                        let v = self.promote.loaded(ssa, o, cur.unwrap_or(init));
+                        ssa.value_mut(r).replace_all_uses(v);
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Store(v)) => {
-                        cur = Some(v);
+                        cur = Some(self.promote.stored(ssa, o, cur.unwrap_or(init)).unwrap_or(v));
                         ssa.op_mut(o).erase();
                     }
                     Some(Access::Discard | Access::Forward(_)) | None => {}
