@@ -14,6 +14,7 @@
 //!   （被调者只读参数内存且对齐够时直接用原指针，必要时提高原 `llvm.alloca` 的对齐；上游 `handleByValArgument`）；被调者入口块里常量大小的 `llvm.alloca`
 //!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -683,9 +684,29 @@ impl Inline {
             Some(*ssa.region(callable_body(ssa, f)?).blocks().first()?)
         };
         let mut operands = operands;
+        let mut byval_args: Vec<usize> = Vec::new();
         if let Some(ce) = caller_entry {
             for b in byval {
+                byval_args.push(b.arg);
                 operands[b.arg] = handle_byval(cx, ssa, call, ce, operands[b.arg], &b);
+            }
+        }
+        // 上游 `handleArgument`：其余实参先过一个 `llvm.intr.ssa.copy`（noalias 参数的带 `noalias`），内联后用来认出
+        // 指针源自哪个参数，处理完删掉
+        let mut copies: Vec<(OpId, bool)> = Vec::new();
+        if is_llvm {
+            let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
+            let noalias: Vec<bool> = (0..operands.len()).map(|i| arg_has(&f.arg_attrs, i, "llvm.noalias")).collect();
+            if noalias.iter().any(|&n| n) {
+                for (i, o) in operands.iter_mut().enumerate() {
+                    if byval_args.contains(&i) {
+                        continue;
+                    }
+                    let ty = mlircontext::IntoStatic::into_static(ssa.value(*o).ty().clone());
+                    let c = Build::new(ssa, cx.dialects()).op(&llvm::SSACopyOp { operand: *o, res: ty, ..Default::default() }, At::Before(call));
+                    *o = ssa.op(c).result(0);
+                    copies.push((c, noalias[i]));
+                }
             }
         }
 
@@ -741,6 +762,10 @@ impl Inline {
                     }
                 }
             }
+        }
+        // 上游 `handleAliasScopes`
+        if is_llvm {
+            alias_scopes(cx, ssa, call, target, &blocks, &copies);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
         if let Some(Attribute::Array(extra)) = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.access_groups) {
@@ -813,6 +838,13 @@ fn arg_attr<'s, 'a>(attrs: &'s Option<Attribute<'a>>, i: usize, name: &str) -> O
     d.iter().find(|n| &*n.name == name).and_then(|n| n.value.as_ref())
 }
 
+/// 第 `i` 个参数有没有属性 `name`（含 `llvm.noalias` 这种没有值的）
+fn arg_has(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
+    let Some(Attribute::Array(all)) = attrs else { return false };
+    let Some(Attribute::Dict(d)) = all.get(i) else { return false };
+    d.iter().any(|n| &*n.name == name)
+}
+
 fn int_of(a: &Attribute<'_>) -> Option<u64> {
     match a {
         Attribute::Int { lit, .. } => lit.trim().parse().ok(),
@@ -850,6 +882,284 @@ fn value_loc<'a>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<Str<'a>> {
 
 fn i64_attr(v: u64) -> Attribute<'static> {
     Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }
+}
+
+/// 别名分析 op（上游 `AliasAnalysisOpInterface`）的（alias_scopes, noalias_scopes）与访问的指针
+fn alias_info(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Option<Attribute<'static>>, Option<Attribute<'static>>, Vec<ValueId>)> {
+    let op = ssa.op(o);
+    if let Some(x) = op.get::<llvm::LoadOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
+    }
+    if let Some(x) = op.get::<llvm::StoreOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.addr]));
+    }
+    if let Some(x) = op.get::<llvm::CallOp>() {
+        let ptrs = x.callee_operands.iter().copied().filter(|&v| is_ptr(ssa.value(v).ty())).collect();
+        return Some((x.alias_scopes, x.noalias_scopes, ptrs));
+    }
+    if let Some(x) = op.get::<llvm::AtomicRMWOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.ptr]));
+    }
+    if let Some(x) = op.get::<llvm::AtomicCmpXchgOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.ptr]));
+    }
+    if let Some(x) = op.get::<llvm::MemcpyOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.dst, x.src]));
+    }
+    if let Some(x) = op.get::<llvm::MemcpyInlineOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.dst, x.src]));
+    }
+    if let Some(x) = op.get::<llvm::MemmoveOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.dst, x.src]));
+    }
+    if let Some(x) = op.get::<llvm::MemsetOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.dst]));
+    }
+    if let Some(x) = op.get::<llvm::MemsetInlineOp>() {
+        return Some((x.alias_scopes, x.noalias_scopes, alloc::vec![x.dst]));
+    }
+    None
+}
+
+fn is_ptr(t: &Type<'_>) -> bool {
+    matches!(t, Type::Extended(e) if &*e.name == "llvm.ptr")
+}
+
+/// 改写别名分析 op 的 alias_scopes / noalias_scopes
+fn set_alias_info(ssa: &mut SsaCfg<'_>, o: OpId, scopes: Option<Attribute<'static>>, noalias: Option<Attribute<'static>>) {
+    let op = ssa.op(o);
+    let r = if let Some(mut x) = op.get::<llvm::LoadOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::StoreOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::CallOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::AtomicRMWOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::AtomicCmpXchgOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemcpyOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemcpyInlineOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemmoveOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemsetOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else if let Some(mut x) = op.get::<llvm::MemsetInlineOp>() {
+        (x.alias_scopes, x.noalias_scopes) = (scopes, noalias);
+        ssa.op_mut(o).update(&x)
+    } else {
+        Ok(())
+    };
+    r.expect("同名同形的 op");
+}
+
+/// 属性文本里出现过的最大 distinct 编号
+fn max_distinct(text: &str, max: &mut i64) {
+    for part in text.split("distinct[").skip(1) {
+        let n: String = part.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(k) = n.parse::<i64>() {
+            *max = (*max).max(k);
+        }
+    }
+}
+
+/// `#name<..>` 形式的方言属性
+fn ext_attr(text: &str) -> Attribute<'static> {
+    let t = text.trim_start_matches('#');
+    let (name, body) = t.split_at(t.find('<').unwrap_or(t.len()));
+    Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from(String::from(name)), body: (!body.is_empty()).then(|| Str::from(String::from(body))), params: Vec::new() }), ty: None }
+}
+
+/// 文本里的 `distinct[N]` 按 `map` 换成新编号（没见过的从 `next` 起分配）
+fn remap_distinct(text: &str, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("distinct[") {
+        out.push_str(&rest[..i + 9]);
+        rest = &rest[i + 9..];
+        let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        rest = &rest[n.len()..];
+        let old: i64 = n.parse().unwrap_or(0);
+        let new = *map.entry(old).or_insert_with(|| {
+            *next += 1;
+            *next
+        });
+        out.push_str(&alloc::format!("{new}"));
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 分支 `br` 经第 `succ` 个后继传过去的值（`llvm.br` / `llvm.cond_br`）
+fn branch_operands(ssa: &SsaCfg<'_>, br: OpId, succ: usize) -> Option<Vec<ValueId>> {
+    if let Some(b) = ssa.op(br).get::<llvm::BrOp>() {
+        return Some(b.dest_operands);
+    }
+    let c = ssa.op(br).get::<llvm::CondBrOp>()?;
+    Some(if succ == 0 { c.true_dest_operands } else { c.false_dest_operands })
+}
+
+/// 指针背后的对象（上游 `getUnderlyingObjectSet`）：穿过 gep、select、块参数（取各前驱传来的值）；op 的结果是对象；
+/// 没有前驱的块参数（函数参数）走不下去，返回 `None`
+fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<ValueId>> {
+    let mut out = Vec::new();
+    let mut seen: IdSet<ValueId> = IdSet::default();
+    let mut work = alloc::vec![p];
+    while let Some(v) = work.pop() {
+        if !seen.insert(v) {
+            continue;
+        }
+        match ssa.value(v).def() {
+            Def::Result(d, _) => {
+                if let Some(g) = ssa.op(d).get::<llvm::GEPOp>() {
+                    work.push(g.base);
+                } else if let Some(sel) = ssa.op(d).get::<llvm::SelectOp>() {
+                    work.push(sel.true_value);
+                    work.push(sel.false_value);
+                } else {
+                    out.push(v);
+                }
+            }
+            Def::Arg(b, i) => {
+                let preds = ssa.block(b).preds();
+                if preds.is_empty() {
+                    return None;
+                }
+                for u in preds {
+                    work.push(*branch_operands(ssa, u.op, u.index as usize)?.get(i as usize)?);
+                }
+            }
+            Def::Forward => return None,
+        }
+    }
+    Some(out)
+}
+
+/// 上游 `handleAliasScopes`：深拷贝内联进来的别名域与范围；按 noalias 参数新建别名域；接上调用自己的范围
+fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)]) {
+    let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
+    // 模块里已用的最大 distinct 编号
+    let top = ssa.op(call).ancestors().last().unwrap_or(call);
+    let mut next = -1i64;
+    for o in ssa.op(top).preorder() {
+        for a in ssa.op(o).data().attrs().iter().chain(ssa.op(o).data().props()).filter_map(|a| a.value.as_ref()) {
+            max_distinct(&alloc::format!("{a}"), &mut next);
+        }
+    }
+    // 1. 深拷贝（上游 `deepCloneAliasScopes`）
+    let mut map: BTreeMap<i64, i64> = BTreeMap::new();
+    let clone_list = |a: &Option<Attribute<'static>>, map: &mut BTreeMap<i64, i64>, next: &mut i64| -> Option<Attribute<'static>> {
+        let Some(Attribute::Array(xs)) = a else { return a.clone() };
+        Some(Attribute::Array(xs.iter().map(|x| ext_attr(&remap_distinct(&alloc::format!("{x}"), map, next))).collect()))
+    };
+    for &o in &inlined {
+        if let Some((sc, na, _)) = alias_info(ssa, o) {
+            if sc.is_some() || na.is_some() {
+                let (sc, na) = (clone_list(&sc, &mut map, &mut next), clone_list(&na, &mut map, &mut next));
+                set_alias_info(ssa, o, sc, na);
+            }
+        } else if let Some(mut d) = ssa.op(o).get::<llvm::NoAliasScopeDeclOp>() {
+            d.scope = ext_attr(&remap_distinct(&alloc::format!("{}", d.scope), &mut map, &mut next));
+            ssa.op_mut(o).update(&d).expect("同一个 op");
+        }
+    }
+    // 2. noalias 参数（上游 `createNewAliasScopesFromNoAliasParameter`）
+    let noalias: Vec<ValueId> = copies.iter().filter(|c| c.1).map(|c| ssa.op(c.0).result(0)).collect();
+    let all: Vec<ValueId> = copies.iter().map(|c| ssa.op(c.0).result(0)).collect();
+    if !noalias.is_empty() {
+        let name = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.callee).map(|a| alloc::format!("{a}")).unwrap_or_default();
+        let name = name.trim_start_matches('@').trim_matches('"').to_string();
+        let _ = target;
+        next += 1;
+        let domain = alloc::format!("#llvm.alias_scope_domain<id = distinct[{next}]<>, description = \"{name}\">");
+        let mut scopes: Vec<(ValueId, Attribute<'static>)> = Vec::new();
+        // 声明放在内联进来的代码之前（上游插在调用前，那时调用还在内联进来的块之前）
+        let first = blocks.first().and_then(|&b| ssa.block(b).first_op());
+        let mut at = first.map_or(At::Before(call), At::Before);
+        for &c in &noalias {
+            next += 1;
+            let scope = ext_attr(&alloc::format!("#llvm.alias_scope<id = distinct[{next}]<>, domain = {domain}>"));
+            let d = Build::new(ssa, cx.dialects()).op(&llvm::NoAliasScopeDeclOp { scope: scope.clone(), ..Default::default() }, at);
+            at = At::After(d);
+            scopes.push((c, scope));
+        }
+        for &o in &inlined {
+            let Some((sc, na, ptrs)) = alias_info(ssa, o) else { continue };
+            let mut based: Vec<ValueId> = Vec::new();
+            let mut ok = true;
+            for p in ptrs {
+                match underlying_objects(ssa, p) {
+                    Some(objs) => based.extend(objs),
+                    None => ok = false,
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let mut other_known = false;
+            let unknown = based.iter().any(|&obj| {
+                let Some(d) = ssa.value(obj).defining_op() else { return true };
+                if ssa.op(d).is::<llvm::ConstantOp>() || ssa.op(d).is::<llvm::ZeroOp>() {
+                    return false;
+                }
+                if ssa.op(d).is::<llvm::SSACopyOp>() && all.contains(&obj) {
+                    other_known |= !noalias.contains(&obj);
+                    return false;
+                }
+                if ssa.op(d).is::<llvm::AllocaOp>() || ssa.op(d).is::<llvm::AddressOfOp>() {
+                    other_known = true;
+                    return false;
+                }
+                true
+            });
+            if unknown {
+                continue;
+            }
+            let no: Vec<Attribute<'static>> = scopes.iter().filter(|(c, _)| !based.contains(c)).map(|(_, s)| s.clone()).collect();
+            let na = if no.is_empty() { na } else { concat_groups(&na, &no) };
+            let sc = if other_known || ssa.op(o).is::<llvm::CallOp>() {
+                sc
+            } else {
+                let yes: Vec<Attribute<'static>> = scopes.iter().filter(|(c, _)| based.contains(c)).map(|(_, s)| s.clone()).collect();
+                if yes.is_empty() { sc } else { concat_groups(&sc, &yes) }
+            };
+            set_alias_info(ssa, o, sc, na);
+        }
+    }
+    for &(c, _) in copies {
+        let src = ssa.op(c).operands()[0];
+        let r = ssa.op(c).result(0);
+        ssa.value_mut(r).replace_all_uses(src);
+        ssa.op_mut(c).erase();
+    }
+    // 3. 调用自己的范围（上游 `appendCallOpAliasScopes`）
+    if let Some((sc, na, _)) = alias_info(ssa, call) {
+        if sc.is_some() || na.is_some() {
+            let extra = |a: &Option<Attribute<'static>>| match a {
+                Some(Attribute::Array(xs)) => xs.clone(),
+                _ => Vec::new(),
+            };
+            let (es, en) = (extra(&sc), extra(&na));
+            for &o in &inlined {
+                if let Some((s0, n0, _)) = alias_info(ssa, o) {
+                    let s1 = if es.is_empty() { s0 } else { concat_groups(&s0, &es) };
+                    let n1 = if en.is_empty() { n0 } else { concat_groups(&n0, &en) };
+                    set_alias_info(ssa, o, s1, n1);
+                }
+            }
+        }
+    }
 }
 
 /// `old` 后接 `extra`（上游 `concatArrayAttr`）
