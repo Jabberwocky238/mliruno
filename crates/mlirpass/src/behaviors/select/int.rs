@@ -450,14 +450,21 @@ pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
 pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(E::Flags, u8)> {
     use ICmpPredicate as P;
     let w = e.value_width(c.lhs)?;
+    // 与 0 比时无符号的 `>` / `<=` 就是 `!=` / `==`
+    let zero = e.const_int(c.rhs) == Some(0);
+    let pred = match c.predicate {
+        P::Ugt if zero => P::Ne,
+        P::Ule if zero => P::Eq,
+        p => p,
+    };
     // 与 0 比、只看 N / Z（V 为 0）的谓词：`and` 的结果直接给标志（`and; cmp #0` → `ands`）
-    if matches!(c.predicate, P::Eq | P::Ne | P::Slt | P::Sge | P::Sgt | P::Sle)
-        && e.const_int(c.rhs) == Some(0)
+    if matches!(pred, P::Eq | P::Ne | P::Slt | P::Sge | P::Sgt | P::Sle)
+        && zero
         && (w == E::XLEN || (w == 32 && E::HighBits::anyext(32)))
         && let Some(a) = e.get(c.lhs)
         && let Some(f) = e.ands_zero(a, w)
     {
-        return Some((f, E::int_cond(c.predicate, w)));
+        return Some((f, E::int_cond(pred, w)));
     }
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
     Some((flags, E::int_cond(c.predicate, w)))
