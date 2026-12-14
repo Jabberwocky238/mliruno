@@ -511,14 +511,25 @@ impl LoopUnroll {
             mlirformat::Def::Result(o, _) => ssa.op(o).parent_block().is_some_and(|b| !in_loop(b)),
             _ => false,
         };
+        // 由循环里一条纯运算算出、操作数都在循环外的值也算循环不变（LICM 在后面才跑：sip 的 chunk 长度 & !7 在头里算），
+        // 展开前把那条 op 挪到入口块
+        let pure_inv = |v: ValueId| -> Option<OpId> {
+            let d = ssa.value(v).defining_op()?;
+            let x = ssa.op(d);
+            let pure = x.is::<llvm::AddOp>() || x.is::<llvm::SubOp>() || x.is::<llvm::AndOp>() || x.is::<llvm::OrOp>() || x.is::<llvm::XOrOp>() || x.is::<llvm::ShlOp>() || x.is::<llvm::LShrOp>() || x.is::<llvm::MulOp>() || x.is::<llvm::ZExtOp>() || x.is::<llvm::TruncOp>();
+            (pure && x.regions().is_empty() && x.operands().iter().all(|&o| outside(o))).then_some(d)
+        };
+        let mut hoist = Vec::new();
         if !outside(n) {
-            return false;
+            let Some(d) = pure_inv(n) else { return false };
+            hoist.push(d);
         }
         // 回边上 iv 的下一个值是 iv + st，st 循环不变
         let Some(add) = ssa.value(next[k]).defining::<llvm::AddOp>() else { return false };
         let st = if add.lhs == iv { add.rhs } else if add.rhs == iv { add.lhs } else { return false };
         if !outside(st) {
-            return false;
+            let Some(d) = pure_inv(st) else { return false };
+            hoist.push(d);
         }
         let ty = ssa.value(iv).ty().clone().into_static();
         let Some(w) = width(&ty) else { return false };
@@ -536,6 +547,9 @@ impl LoopUnroll {
         }
         if size > RUNTIME_MAX_OPS {
             return false;
+        }
+        for d in hoist {
+            ssa.op_mut(d).move_to(At::Before(pt));
         }
         let dialects = cx.dialects();
         let k_of = |b: &mut Build<'_, '_>, v: u64, at: At| {
