@@ -69,7 +69,6 @@ impl Pass for ScalarReplacementOfAggregates {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        drop_lifetimes(ssa, op);
         for _ in 0..MAX_ROUNDS {
             presplit(cx, ssa, op);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -99,22 +98,6 @@ fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
         UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => width(ty).is_some_and(|w| w < bits),
         _ => false,
     })
-}
-
-/// 删掉落在 alloca 上的 `lifetime.start` / `lifetime.end`：它们也是槽的使用者，会挡住拆分与提升（LLVM 的 SROA 认得它们；
-/// 这里的后端不做栈着色、选指令时本来就删掉，删掉总是安全的）
-fn drop_lifetimes(ssa: &mut SsaCfg<'_>, root: OpId) {
-    let marks: Vec<OpId> = ssa
-        .op(root)
-        .preorder()
-        .filter(|&o| {
-            let p = ssa.op(o).get::<llvm::LifetimeStartOp>().map(|l| l.ptr).or_else(|| ssa.op(o).get::<llvm::LifetimeEndOp>().map(|l| l.ptr));
-            p.is_some_and(|p| crate::alias::root_alloca(ssa, p).is_some())
-        })
-        .collect();
-    for o in marks {
-        ssa.op_mut(o).erase();
-    }
 }
 
 /// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、两边地址都落在
@@ -270,11 +253,14 @@ fn fits(t: &Type<'_>, len: u64, bits: u32) -> bool {
 
 impl ScalarReplacementOfAggregates {
     /// 收集槽 `slot`（`size` 字节）的全部使用与经过的 `getelementptr`；有不认识的使用为 `None`
-    fn collect(&self, ssa: &SsaCfg<'_>, slot: ValueId, size: u64) -> Option<(Vec<Access>, Vec<OpId>)> {
+    /// 槽的读写、要删的 gep、落在槽上的 `lifetime.start` / `lifetime.end`（不挡分区，同 LLVM SROA 的
+    /// `isa<LifetimeIntrinsic>`；拆的时候删掉，拆不动的槽保留给栈着色 `llvm-stack-coloring`）
+    fn collect(&self, ssa: &SsaCfg<'_>, slot: ValueId, size: u64) -> Option<(Vec<Access>, Vec<OpId>, Vec<OpId>)> {
         let bits = self.ptr_bits;
         let layout = LlvmLayout { ptr_bits: bits };
         let mut accs = Vec::new();
         let mut geps = Vec::new();
+        let mut marks = Vec::new();
         for u in uses_of(ssa, slot, &layout) {
             let o = u.op;
             let at = |len: u64| -> Option<u64> {
@@ -282,6 +268,7 @@ impl ScalarReplacementOfAggregates {
                 (off.checked_add(len)? <= size).then_some(off)
             };
             match u.kind {
+                UseKind::Lifetime => marks.push(o),
                 UseKind::Gep => {
                     // 下标要是常量（偏移算得出）
                     crate::alias::gep_offset(ssa, &ssa.op(o).get::<llvm::GEPOp>()?, &layout)?;
@@ -319,7 +306,7 @@ impl ScalarReplacementOfAggregates {
         if copies.windows(2).any(|w| w[0] == w[1]) {
             return None;
         }
-        Some((accs, geps))
+        Some((accs, geps, marks))
     }
 
     /// 分区：重叠的不可拆切片并块，其余被碰到的字节按块间的空隙成段
@@ -416,7 +403,7 @@ impl ScalarReplacementOfAggregates {
             return false;
         }
         let slot = ssa.op(alloca).result(0);
-        let Some((accs, geps)) = self.collect(ssa, slot, size) else { return false };
+        let Some((accs, geps, marks)) = self.collect(ssa, slot, size) else { return false };
         let Some(mut parts) = self.partition(&accs, size) else { return false };
         // 拆了也不会更好：只有一个占满的分区，且没有类型可用，或槽本来就是这个类型、只被直接读写
         if let [p] = &parts[..]
@@ -542,6 +529,9 @@ impl ScalarReplacementOfAggregates {
                     b.ssa.op_mut(*op).erase();
                 }
             }
+        }
+        for &m in &marks {
+            b.ssa.op_mut(m).erase();
         }
         for &g in geps.iter().rev() {
             b.ssa.op_mut(g).erase();
@@ -691,6 +681,29 @@ mod tests {
             .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
             .unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// lifetime 标记不挡拆分：能拆的槽连标记一起拆掉、提升；地址被调用拿走、拆不动的槽保留标记给栈着色
+    #[test]
+    fn lifetime_marks() {
+        let src = r#"llvm.func @g(!llvm.ptr)
+llvm.func @f(%x: i64) -> i64 {
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %p = llvm.alloca %one x i64 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  %q = llvm.alloca %one x !llvm.array<4 x i64> {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.intr.lifetime.start %p : !llvm.ptr
+  llvm.intr.lifetime.start %q : !llvm.ptr
+  llvm.store %x, %p : i64, !llvm.ptr
+  %v = llvm.load %p : !llvm.ptr -> i64
+  llvm.call @g(%q) : (!llvm.ptr) -> ()
+  llvm.intr.lifetime.end %q : !llvm.ptr
+  llvm.intr.lifetime.end %p : !llvm.ptr
+  llvm.return %v : i64
+}
+"#;
+        let got = run(src);
+        assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
+        assert_eq!(got.matches("llvm.intr.lifetime").count(), 2, "{got}");
     }
 
     /// hex 解码里 Result 的样子：同一个 4 字节槽一条路写 i32、另一条路只写低字节，合流后读低字节、再把后 3 字节复制走。
