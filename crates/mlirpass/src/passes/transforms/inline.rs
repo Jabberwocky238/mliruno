@@ -189,12 +189,16 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
         for scc in sccs(&mut st, ctx, ssa, &nodes) {
             for _ in 0..self.max_iterations.max(1) {
                 self.optimize(cx, ssa, &scc, &st, exec)?;
+                if self.canonicalize {
+                    // 规范化会删改 op，引用计数下次重建
+                    st.refs = None;
+                }
                 if !self.inline_scc(cx, ssa, &scc, &mut st) {
                     break;
                 }
@@ -239,6 +243,10 @@ struct State {
     symbols: Table<dyn SymbolOp>,
     /// 按符号表 op 缓存的"名字 → 符号"（内联只改函数体，不增删符号；死函数最后才删）
     tables: SymbolTables,
+    /// 下一个可用的 distinct 编号（第一次要用时扫一遍模块，之后递增；每次内联都扫是平方的）
+    distinct_next: Option<i64>,
+    /// 符号名 → 活着的 op（不在死函数里）对它的引用数：第一次要用时扫一遍模块，之后随内联、判死增量更新
+    refs: Option<BTreeMap<String, usize>>,
 }
 
 impl State {
@@ -271,19 +279,47 @@ impl State {
     }
 
     /// 可丢弃的 `f` 还有几处引用（不算已死的函数里的）；不可丢弃时 `None`
-    fn uses(&self, ssa: &SsaCfg<'_>, f: OpId) -> Option<usize> {
+    fn uses(&mut self, ssa: &SsaCfg<'_>, f: OpId) -> Option<usize> {
         if !self.discardable.contains(&f) {
             return None;
         }
         let name = self.symbols.symbol_name(ssa.op(f))?;
-        let mut n = 0;
-        for o in ssa.op(self.root).preorder() {
-            if self.dead.contains(&o) || ssa.op(o).ancestors().any(|a| self.dead.contains(&a)) {
-                continue;
+        if self.refs.is_none() {
+            let mut m: BTreeMap<String, usize> = BTreeMap::new();
+            for o in ssa.op(self.root).preorder() {
+                if self.dead.contains(&o) || ssa.op(o).ancestors().any(|a| self.dead.contains(&a)) {
+                    continue;
+                }
+                for p in own_refs(ssa, o) {
+                    if let [x] = p.as_slice() {
+                        *m.entry(x.clone()).or_insert(0) += 1;
+                    }
+                }
             }
-            n += own_refs(ssa, o).iter().filter(|p| matches!(p.as_slice(), [x] if *x == name)).count();
+            self.refs = Some(m);
         }
-        Some(n)
+        Some(self.refs.as_ref().and_then(|m| m.get(&*name)).copied().unwrap_or(0))
+    }
+
+    /// 引用计数随 `ops`（各自不含内部 op）增减：加入活代码为 `true`，离开（删掉、所在函数判死）为 `false`
+    fn count_refs(&mut self, ssa: &SsaCfg<'_>, ops: &[OpId], add: bool) {
+        let Some(m) = self.refs.as_mut() else { return };
+        for &o in ops {
+            for p in own_refs(ssa, o) {
+                if let [x] = p.as_slice() {
+                    let e = m.entry(x.clone()).or_insert(0);
+                    *e = if add { *e + 1 } else { e.saturating_sub(1) };
+                }
+            }
+        }
+    }
+
+    /// 函数 `f` 判死：它体内的引用不再算
+    fn mark_dead(&mut self, ssa: &SsaCfg<'_>, f: OpId) {
+        if self.dead.insert(f) {
+            let inner: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
+            self.count_refs(ssa, &inner, false);
+        }
     }
 
     /// 在离 `at` 最近的符号表里找函数 `name`（按符号表缓存）
@@ -532,7 +568,7 @@ impl Inline {
                 continue;
             }
             if st.uses(ssa, f) == Some(0) {
-                st.dead.insert(f);
+                st.mark_dead(ssa, f);
                 continue;
             }
             calls.extend(calls_in(st, ctx, ssa, f).into_iter().map(|(c, t)| (c, f, t, None)));
@@ -559,7 +595,19 @@ impl Inline {
                 continue;
             }
             let last_use = st.uses(ssa, target) == Some(1);
-            let Some(new_ops) = self.inline_call(cx, ssa, call, target) else { continue };
+            let call_refs = own_refs(ssa, call);
+            let Some(new_ops) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
+            // 调用没了、内联进来的 op 加入活代码
+            if let Some(m) = st.refs.as_mut() {
+                for p in call_refs {
+                    if let [x] = p.as_slice()
+                        && let Some(e) = m.get_mut(x)
+                    {
+                        *e = e.saturating_sub(1);
+                    }
+                }
+            }
+            st.count_refs(ssa, &new_ops, true);
             any = true;
             history.push((target, hist));
             let id = history.len() - 1;
@@ -574,7 +622,7 @@ impl Inline {
                 }
             }
             if last_use {
-                st.dead.insert(target);
+                st.mark_dead(ssa, target);
             }
         }
         any
@@ -618,7 +666,7 @@ impl Inline {
 
     /// 把 `call` 换成 `target` 的函数体（MLIR `inlineCall` / `inlineRegionImpl`）；返回内联进来的 op（含内部的）。
     /// 不合法时不动 IR、返回 `None`
-    fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, call: OpId, target: OpId) -> Option<Vec<OpId>> {
+    fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, call: OpId, target: OpId, distinct_next: &mut Option<i64>) -> Option<Vec<OpId>> {
         let ctx = cx.ctx();
         let is_llvm = ssa.op(target).is::<llvm::LLVMFuncOp>();
         let body = if is_llvm {
@@ -767,7 +815,7 @@ impl Inline {
         }
         // 上游 `handleAliasScopes`
         if is_llvm {
-            alias_scopes(cx, ssa, call, target, &blocks, &copies);
+            alias_scopes(cx, ssa, call, target, &blocks, &copies, distinct_next);
         }
         // 上游 `handleAccessGroups`：调用带 `access_groups` 时，追加到内联进来的块里直接的访存 op 上
         if let Some(Attribute::Array(extra)) = ssa.op(call).get::<llvm::CallOp>().and_then(|c| c.access_groups) {
@@ -1049,16 +1097,28 @@ fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<ValueId>> {
 }
 
 /// 上游 `handleAliasScopes`：深拷贝内联进来的别名域与范围；按 noalias 参数新建别名域；接上调用自己的范围
-fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)]) {
+fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
-    // 模块里已用的最大 distinct 编号
-    let top = ssa.op(call).ancestors().last().unwrap_or(call);
-    let mut next = -1i64;
-    for o in ssa.op(top).preorder() {
-        for a in ssa.op(o).data().attrs().iter().chain(ssa.op(o).data().props()).filter_map(|a| a.value.as_ref()) {
-            max_distinct(&alloc::format!("{a}"), &mut next);
-        }
+    // 没有要拷的别名域、没有 noalias 参数、调用自己也没带范围时什么都不用做
+    let call_has = ssa.op(call).get::<llvm::CallOp>().is_some_and(|c| c.alias_scopes.is_some() || c.noalias_scopes.is_some());
+    let inlined_has = inlined.iter().any(|&o| alias_info(ssa, o).is_some_and(|(sc, na, _)| sc.is_some() || na.is_some()) || ssa.op(o).is::<llvm::NoAliasScopeDeclOp>());
+    if !call_has && !inlined_has && !copies.iter().any(|c| c.1) {
+        return;
     }
+    // 模块里已用的最大 distinct 编号：只在第一次扫，之后沿用递增后的值
+    let mut next = match *distinct_next {
+        Some(n) => n,
+        None => {
+            let top = ssa.op(call).ancestors().last().unwrap_or(call);
+            let mut m = -1i64;
+            for o in ssa.op(top).preorder() {
+                for a in ssa.op(o).data().attrs().iter().chain(ssa.op(o).data().props()).filter_map(|a| a.value.as_ref()) {
+                    max_distinct(&alloc::format!("{a}"), &mut m);
+                }
+            }
+            m
+        }
+    };
     // 1. 深拷贝（上游 `deepCloneAliasScopes`）
     let mut map: BTreeMap<i64, i64> = BTreeMap::new();
     let clone_list = |a: &Option<Attribute<'static>>, map: &mut BTreeMap<i64, i64>, next: &mut i64| -> Option<Attribute<'static>> {
@@ -1162,6 +1222,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             }
         }
     }
+    *distinct_next = Some(next);
 }
 
 /// `old` 后接 `extra`（上游 `concatArrayAttr`）
