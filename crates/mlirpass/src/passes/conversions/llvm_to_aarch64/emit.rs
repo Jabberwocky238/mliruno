@@ -770,8 +770,24 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::AndShift { rn: a, rm: b, rd: self.xv(), shift, amount })
     }
 
-    /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）
+    /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）。`a` 是只给它用的常量移位时合成位段提取（同 LLVM）：
+    /// `(x >> k) & (2^n - 1)`（逻辑或算术右移，`k + n` 不超过位宽，掩码去掉了高位）→ `ubfx #k, #n`；
+    /// `(x << k) & ((2^n - 1) << k)` → `ubfiz #k, #n`
     fn and_imm(&mut self, a: ValueId, imm: u64) -> ValueId {
+        let bits = u32::from(W::BITS);
+        let low = |m: u64| (m != 0 && (m & m.wrapping_add(1)) == 0).then(|| m.trailing_ones());
+        if let Some((src, shift, k)) = self.shifted(a) {
+            let k32 = u32::from(k);
+            match shift {
+                1 | 2 if let Some(n) = low(imm) && k32 + n <= bits => {
+                    return self.v(&aarch64::Ubfm { rn: src, rd: self.xv(), immr: k, imms: (k32 + n - 1) as u8 });
+                }
+                0 if imm.trailing_zeros() == k32 && let Some(n) = low(imm >> k32) && k32 + n <= bits => {
+                    return self.v(&aarch64::Ubfm { rn: src, rd: self.xv(), immr: ((bits - k32) % bits) as u8, imms: (n - 1) as u8 });
+                }
+                _ => {}
+            }
+        }
         self.v(&aarch64::AndImm { rn: a, rd: self.xv(), imm })
     }
 
