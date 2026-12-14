@@ -1649,3 +1649,31 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 | 12.11 x86 [3fe3bb]（73，rustc 后端负责人） | 1、2（`exts/rustc_codegen_mliruno/src/` 内）；做完 transform 收尾与 nvgpu / xegpu 误报后立即开始，先于 regalloc 队列 |
 | indvars 续做 [a00e77]（42） | 3（mlirformat 读入、mlirpass 流水线与各 pass、mlirtarget 发射内部的串行段）；12.17.2 收尾后开始 |
 | 统筹 011c98 | 每步实测 CPU / 墙钟比与 rustc 对比，结果写回本节 |
+
+### 12.19 产物速度第一（用户 2026-12-13 定；统筹 011c98）
+
+用户原话："我要的除了调试速度，还有编译速度，编译产物的速度，**产物速度是第一位的，否则这个编译器是失败的**，其次是编译速度"。
+优先级：**产物速度 > 编译速度 > 调试（dev）速度**。12.17 的 verify / 冗余压缩照做，但排在本节之后；任何提交让产物变慢都算退步，派回作者。
+
+**基线**（统筹 12-13 23:10，后端 c7c83e92d release，`~/.cache/mliruno-bench/work`，aarch64-linux 原生，交替 5 轮取最小，21 项校验和全同 LLVM）：
+几何平均 **2.12×** LLVM。逐项：xxh3 28.4×、map 10.3×、rand 3.23×、hex 2.72×、crc32 2.65×、sha1 2.35×、regex 2.34×、b64 1.97×、json 1.98×、sha256 1.95×、
+itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha512 1.25×、sort 1.18×、sea 1.12×、sip 1.15×、fnv 1.08×、xxh64 1.07×。
+.text：mliruno 1.58 MB / LLVM 0.86 MB。编译（release，多线程）：25.1 s / 5.7 s；最慢 regex_lite 24 s、serde_json 20.5 s、kern 18 s（LLVM 各 1–2 s）。
+
+**目标**：每项 ≤ 1.5×，几何平均 ≤ 1.2×；之后向 1.0× 推。
+
+**方法**（每个内核）：`objdump -d` 对比 mliruno 与 LLVM 产物里该内核的热循环（bench 入口按 `k_*` feature 选），数指令、看缺了什么
+（没内联、没展开 / 向量化、i128 乘法没用 umulh、溢出检查没消掉、多余的栈往返 / 复制、边界检查没消、调用约定差、选指令差）；
+把缺的优化做成普通 pass / 选指令规则 / 寄存器分配改进，修一个量一个。查错时编译、跑 bench 可以自己跑；正式数字由统筹交替 5 轮测。
+每项把"原因 → 修法 → 前后倍数"记回本节。
+
+**分工**（按内核；做完自己的找统筹要下一个）：
+
+| 会话 | 内核 |
+|---|---|
+| indvars 续做 [a00e77]（42，中端） | xxh3（28×，疑缺向量化 / 128 位乘）、libm、deflate；先修 12-13 两处卡死 |
+| 12.11 x86 [3fe3bb]（73，后端 / 寄存器分配） | map（10.3×，下午 7.5×，先二分退步）、sort、sip |
+| jw238-5b [c05196]（选指令） | rand、hex、crc32、adler32（选指令质量为主），isel 公共层合并照做但排后 |
+| jw238-43 [1d8e41] | sha1、sha256、sha512、b64（暂停 vector / affine verify） |
+| 四个同事广播协作 [0461d9]（e7） | regex、json、itoa、ryu（暂停 tosa 手写 verify） |
+| jw238-1f [f201c8] | 编译速度：`SsaCfg::unlend` / `Slab::absorb` 整行扩容热点（编译时间九成）；之后回 verify |
