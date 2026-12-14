@@ -177,8 +177,8 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         }
         let Some(default_args) = pass_args(e, &r.default_operands) else { return false };
         let eq = E::EQ;
-        if E::JUMP_TABLE && !wide && default_args.is_empty() && cases.iter().all(|c| c.3.is_empty()) && let Some((lo, span)) = dense(&cases) {
-            table(e, op, from, v, &cases, r.default_destination, lo, span);
+        if E::JUMP_TABLE && !wide && let Some((lo, span)) = dense(&cases) {
+            table(e, op, from, v, cases, (r.default_destination, default_args), lo, span);
             return true;
         }
         if !wide && cases.len() > BISECT_MIN {
@@ -219,9 +219,10 @@ fn dense(cases: &[Case]) -> Option<(i64, i64)> {
     (span <= TABLE_MAX && cases.len() as i128 * 100 >= span * TABLE_DENSITY).then_some((lo, span as i64))
 }
 
-/// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default
+/// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default。
+/// 表项不带实参：带块参数的去向（同一去向同一组实参共用一个）经一个只有一条跳转的跳板块传参（同 LLVM 拆开表的临界边放 phi 拷贝）
 #[allow(clippy::too_many_arguments)]
-fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: &[Case], default: BlockId, lo: i64, span: i64) {
+fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: Vec<Case>, default: Dest, lo: i64, span: i64) {
     let idx = if lo == 0 {
         v
     } else if E::imm_arith(lo.wrapping_neg()) {
@@ -232,15 +233,33 @@ fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: Val
     };
     let last = span - 1;
     let rhs = if E::imm_arith(last) { Err(last) } else { Ok(e.li(last)) };
-    let mut targets = alloc::vec![default; span as usize];
-    for c in cases {
-        targets[(c.4 - lo) as usize] = c.2;
-    }
+    // 表体紧跟在比较之后（落空），跳板块再往后
     let body = e.rw().split_block(op);
+    let mut pads: Vec<(Dest, BlockId)> = Vec::new();
+    let mut pad = |e: &mut E, d: Dest| -> BlockId {
+        if d.1.is_empty() {
+            return d.0;
+        }
+        if let Some(&(_, b)) = pads.iter().find(|(x, _)| *x == d) {
+            return b;
+        }
+        let b = e.rw().split_block(op);
+        pads.push((d, b));
+        b
+    };
+    let holes = cases.len() < span as usize;
+    let hole = if holes { pad(e, default.clone()) } else { default.0 };
+    let mut targets = alloc::vec![hole; span as usize];
+    for c in cases {
+        targets[(c.4 - lo) as usize] = pad(e, (c.2, c.3));
+    }
     let end = At::End(from);
     let flags = e.cmp_at(idx, rhs, end);
-    e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, (default, Vec::new()), (body, Vec::new()), end);
-    e.jump_table(idx, targets, At::Before(op));
+    e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, default, (body, Vec::new()), end);
+    e.jump_table(idx, targets, At::End(body));
+    for (d, b) in pads {
+        e.jump(d, false, At::End(b));
+    }
     e.rw().erase(op);
 }
 
