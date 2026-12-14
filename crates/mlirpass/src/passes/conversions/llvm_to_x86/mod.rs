@@ -166,15 +166,18 @@ impl LlvmToX86 {
 
         // 先做常量以外的 op，常量最后（见模块文档）；标量常量的铺满（循环向量化这样铺移位量等）也算常量，
         // 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉
+        // 三轮：其余的 op；铺满（倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时
+        // 下标、元素常量都还在）；最后是常量
         let ops = Split::ops_within(ssa, f, &[]);
         let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| const_like(ssa, o));
+        let (scalars, splats): (Vec<OpId>, Vec<OpId>) = consts.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
         for o in others {
             if ssa.op(o).exists() {
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
             }
         }
-        for o in consts {
+        for o in splats.into_iter().rev().chain(scalars) {
             if !ssa.op(o).exists() {
                 continue;
             }
