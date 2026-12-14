@@ -200,7 +200,8 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     let ssa = b.ssa;
     // 复制循环
     let mut map = Mapping::new();
-    let blocks: Vec<BlockId> = l.body.iter().map(|&bi| cfg.blocks[bi]).collect();
+    // 按支配顺序复制：用到的值先在定义它的块里复制、进了映射（回边上传的 iv + 1 在前面的块里算）
+    let blocks: Vec<BlockId> = cfg.dom_order(&l.body).into_iter().map(|bi| cfg.blocks[bi]).collect();
     for &blk in &blocks {
         let nb = ssa.region_mut(r).add_block();
         map.map_block(blk, nb);
@@ -260,7 +261,11 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(RangeCheckSplit::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(RangeCheckSplit::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        // 复制出来的主循环要支配正确（回边上传的值是复制品，不是原循环里的）
+        let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+        crate::Verifier::new().verify(&ctx, &ssa, top).unwrap();
+        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
