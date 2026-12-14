@@ -64,14 +64,14 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     done(e, op, lo, hi)
 }
 
-/// `i128` 值 `v` 的高 64 位已知为 0：自不宽于 64 位的整数 `zext` 来，或高半为 0 的常量
-fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+/// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来，或高半为 0 的常量
+fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
     let ssa = rw.ssa();
     if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
-        return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= 64);
+        return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen);
     }
     ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-        mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u64>().is_ok(),
+        mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u128>().is_ok_and(|k| k >> xlen == 0),
         _ => false,
     })
 }
@@ -82,7 +82,7 @@ pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId
         return false;
     }
     // 高半已知为 0 的（`zext` 自不宽于 64 位、高半为 0 的常量）不用算交叉积：u64 × u64 → u128 只要 `mul` + `umulh`
-    let (za, zb) = (hi_zero(e.rw(), lhs), hi_zero(e.rw(), rhs));
+    let (za, zb) = (hi_zero(e.rw(), lhs, E::XLEN), hi_zero(e.rw(), rhs, E::XLEN));
     let Some(((a0, a1), (b0, b1))) = operands(e, lhs, rhs) else { return false };
     // 规则按 op 次序跑，`zext` 多半已先换成一对值（高半是零寄存器），上面按 llvm op 认不出：再按换出来的高半认
     let z = e.zero();
@@ -123,7 +123,7 @@ pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, 
     }
     let Some((a0, a1)) = e.pair(a) else { return false };
     let (lo, hi) = match e.const_wide(amount) {
-        Some(n) => shift_const(e, k, a0, a1, (n & 127) as u32),
+        Some(n) => shift_const(e, k, a0, a1, (n as u32) & (2 * E::XLEN - 1)),
         None => {
             let Some((s, _)) = e.pair(amount) else { return false };
             shift_var(e, k, a0, a1, s)
@@ -133,37 +133,38 @@ pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, 
 }
 
 /// 常量移位量 `n`（0..128）
-fn shift_const<'s, 'a>(e: &mut impl Isel<'s, 'a>, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
+fn shift_const<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
     if n == 0 {
         return (a0, a1);
     }
     let m = n as u8;
+    let (x, xl) = (E::XLEN, E::XLEN as u8);
     match k {
-        Shift::Shl if n < 64 => {
+        Shift::Shl if n < x => {
             let lo = e.shl(a0, m);
             let x = e.shl(a1, m);
-            let y = e.lshr(a0, 64 - m);
+            let y = e.lshr(a0, xl - m);
             (lo, e.or(x, y))
         }
         Shift::Shl => {
             let z = e.zero();
-            let hi = if n == 64 { a0 } else { e.shl(a0, m - 64) };
+            let hi = if n == x { a0 } else { e.shl(a0, m - xl) };
             (z, hi)
         }
-        Shift::LShr | Shift::AShr if n < 64 => {
+        Shift::LShr | Shift::AShr if n < x => {
             let x = e.lshr(a0, m);
-            let y = e.shl(a1, 64 - m);
+            let y = e.shl(a1, xl - m);
             let lo = e.or(x, y);
             let hi = if k == Shift::AShr { e.ashr(a1, m) } else { e.lshr(a1, m) };
             (lo, hi)
         }
         Shift::LShr => {
-            let lo = if n == 64 { a1 } else { e.lshr(a1, m - 64) };
+            let lo = if n == x { a1 } else { e.lshr(a1, m - xl) };
             (lo, e.zero())
         }
         Shift::AShr => {
-            let lo = if n == 64 { a1 } else { e.ashr(a1, m - 64) };
-            (lo, e.ashr(a1, 63))
+            let lo = if n == x { a1 } else { e.ashr(a1, m - xl) };
+            (lo, e.ashr(a1, xl - 1))
         }
     }
 }
@@ -172,7 +173,7 @@ fn shift_const<'s, 'a>(e: &mut impl Isel<'s, 'a>, k: Shift, a0: ValueId, a1: Val
 fn shift_var<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: ValueId, s: ValueId) -> (ValueId, ValueId) {
     // 63 - (s mod 64) 即 ~s 的低 6 位：x >> 1 >> (63 - s) 是 x >> (64 - s)，s = 0 时为 0
     let ns = e.not(s);
-    let big = e.and_imm(s, 64);
+    let big = e.and_imm(s, u64::from(E::XLEN));
     let z = e.zero();
     match k {
         Shift::Shl => {
@@ -194,7 +195,7 @@ fn shift_var<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: Valu
             let lo = e.or(x, y);
             let hi = if k == Shift::AShr { e.ashr_var(a1, s) } else { e.lshr_var(a1, s) };
             // s ≥ 64：低半是 a1 >> (s - 64)（即 `hi`），高半是 0 或符号
-            let fill = if k == Shift::AShr { e.ashr(a1, 63) } else { z };
+            let fill = if k == Shift::AShr { e.ashr(a1, (E::XLEN - 1) as u8) } else { z };
             let f = e.test(big);
             let lo = e.select(f, E::NE, hi, lo);
             let hi = e.select(f, E::NE, fill, hi);
@@ -231,7 +232,7 @@ pub(super) fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
             let y = e.xor(a1, b1);
             let d = e.or(x, y);
             let f = e.test(d);
-            e.setcc(f, E::int_cond(p, 64))
+            e.setcc(f, E::int_cond(p, E::XLEN))
         }
         _ => {
             // 低半总按无符号比
@@ -243,9 +244,9 @@ pub(super) fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: V
                 q => q,
             };
             let fl = e.cmp(a0, b0);
-            let lo = e.setcc(fl, E::int_cond(unsigned, 64));
+            let lo = e.setcc(fl, E::int_cond(unsigned, E::XLEN));
             let fh = e.cmp(a1, b1);
-            let hi = e.setcc(fh, E::int_cond(p, 64));
+            let hi = e.setcc(fh, E::int_cond(p, E::XLEN));
             e.select(fh, E::EQ, lo, hi)
         }
     };
@@ -274,7 +275,7 @@ pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: b
             w if E::ANYEXT && w <= 32 => e.sext(x, w),
             _ => x,
         };
-        let hi = e.ashr(lo, 63);
+        let hi = e.ashr(lo, (E::XLEN - 1) as u8);
         (lo, hi)
     } else {
         (e.zext(x, w), e.zero())
@@ -331,7 +332,7 @@ pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: V
     let (first, second) = if leading { (a1, a0) } else { (a0, a1) };
     let n1 = if leading { e.clz(first) } else { e.ctz(first) };
     let n2 = if leading { e.clz(second) } else { e.ctz(second) };
-    let n2 = e.add_imm(n2, 64);
+    let n2 = e.add_imm(n2, i64::from(E::XLEN));
     let z = e.zero();
     // 比较紧挨着条件选择（x86 的 `bsr` / `bsf`、减法都改标志）
     let f = e.test(first);
