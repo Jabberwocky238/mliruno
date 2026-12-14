@@ -5,15 +5,13 @@
 //! - 已知位：源值高位已经是 0 时零扩展是空操作；源值已经是从不多于这些位符号扩展来的时符号扩展是空操作；
 //! - 所需位：扩展结果的所有使用者只看低 w 位时，扩展也是多余的；
 //! - 扩展套扩展：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源，内层没人用了就删；
-//! - 同一块里物化同一个立即数（值与类型都相同）的，后面的改用前面的那份；
-//! - 同一块里同一个比较（同 op、同操作数、同属性，结果有 NZCV）又做一次、中间没有别的写标志的 op 时，后面的改用前面的
-//!   标志（选指令给每个使用者重发比较，同 LLVM 的 `cmp; csel; csel`）。
+//! - 同一块里物化同一个立即数（值与类型都相同）的，后面的改用前面的那份。
 //!
 //! 只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
 use alloc::vec::Vec;
 
-use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12, Nzcv};
+use mlirformat::dialects::aarch64::Gpr;
 use mlirformat::{Exec, SsaCfg};
 use mlircontext::{OpId, RegionId, ValueId};
 
@@ -45,7 +43,6 @@ impl Pass for Aarch64ExtElim {
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, &table);
-            merge_flags(ssa, region);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -112,53 +109,6 @@ fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &B
         }
     }
     changed
-}
-
-/// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）
-fn writes_flags(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    let op = ssa.op(o);
-    op.results().iter().any(|&r| Nzcv::try_from(ssa.value(r).ty()).is_ok()) || matches!(op.name(), "aarch64.bl" | "aarch64.blr" | "aarch64.svc") || !op.regions().is_empty()
-}
-
-/// 沿寄存器拷贝（`add x, x, #0`，虚拟寄存器之间）找到原值
-fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
-    while let Some(a) = ssa.value(v).defining::<AddImm>()
-        && a.imm == Lo12::Imm(0)
-        && !a.lsl12
-        && Gpr::try_from(ssa.value(a.rn).ty()).is_ok_and(|g| g.num.is_none())
-    {
-        v = a.rn;
-    }
-    v
-}
-
-/// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
-fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
-    for b in ssa.region(region).blocks().to_vec() {
-        let mut last: Option<OpId> = None;
-        for o in ssa.block(b).ops().collect::<Vec<_>>() {
-            if !ssa.op(o).exists() || !writes_flags(ssa, o) {
-                continue;
-            }
-            if let Some(p) = last
-                && ssa.op(p).name() == ssa.op(o).name()
-                && ssa.op(p).operands().len() == ssa.op(o).operands().len()
-                && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
-                && ssa.op(o).regions().is_empty()
-                && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types() }
-                // 物理寄存器的结果（`cmp` 即 `subs zr, …` 丢弃的差）只在没人用时合并
-                && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses() || Gpr::try_from(ssa.value(r).ty()).map_or(true, |g| g.num.is_none()))
-            {
-                let (old, new): (Vec<ValueId>, Vec<ValueId>) = (ssa.op(o).results().to_vec(), ssa.op(p).results().to_vec());
-                for (r, n) in old.into_iter().zip(new) {
-                    ssa.value_mut(r).replace_all_uses(n);
-                }
-                ssa.op_mut(o).erase();
-                continue;
-            }
-            last = Some(o);
-        }
-    }
 }
 
 /// 删掉没人用的常量链 `o`（链上前一个值跟着删）
