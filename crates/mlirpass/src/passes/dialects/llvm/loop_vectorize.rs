@@ -460,14 +460,18 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         plan.vf = vf;
         plan.ic = IC_VECTOR.min(MAX_ACCUMULATORS / max_sub).max(1);
         // 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
-        // 变宽的只做整数扩展（逐级取半再扩展一倍）与窄整数转宽浮点（先扩展再同宽转换）；变窄的、浮点宽窄转换不做
+        // 变宽的只做整数扩展（逐级取半再扩展一倍）、窄整数转宽浮点（先扩展再同宽转换）与 f32 → f64（取半再 fpext）；
+        // 变窄的只做 f64 → f32（两个子向量各 fptrunc 再拼）
         for &o in &plan.order {
             let op = ssa.op(o);
             let (Some(&res), Some(&x)) = (op.results().first(), op.operands().first()) else { continue };
             // select 的条件要来自同宽的比较（子向量一一对应），或各道相同
             if let Some(sel) = op.get::<llvm::SelectOp>() {
                 let same = match plan.cls.get(&sel.condition) {
-                    Some(Cls::Varying) => ssa.value(sel.condition).defining::<llvm::ICmpOp>().is_some_and(|c| lane_of(ssa, c.lhs).map(|x| x.0) == lane_of(ssa, res).map(|x| x.0)),
+                    Some(Cls::Varying) => {
+                        let cmp_lane = ssa.value(sel.condition).defining::<llvm::ICmpOp>().map(|c| c.lhs).or_else(|| ssa.value(sel.condition).defining::<llvm::FCmpOp>().map(|c| c.lhs));
+                        cmp_lane.is_some_and(|x| lane_of(ssa, x).map(|x| x.0) == lane_of(ssa, res).map(|x| x.0))
+                    }
                     _ => true,
                 };
                 if !same {
@@ -475,11 +479,19 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 }
                 continue;
             }
-            if op.is::<llvm::LoadOp>() || op.is::<llvm::ICmpOp>() {
+            if op.is::<llvm::LoadOp>() || op.is::<llvm::ICmpOp>() || op.is::<llvm::FCmpOp>() {
                 continue;
             }
             let (Some((wi, _)), Some((wo, fo))) = (lane_of(ssa, x), lane_of(ssa, res)) else { continue };
             if wi == wo {
+                continue;
+            }
+            // f32 ⇄ f64：一步（目标按窄的一边 32 位道回答）
+            if op.is::<llvm::FPExtOp>() || op.is::<llvm::FPTruncOp>() {
+                let k = if op.is::<llvm::FPExtOp>() { VecOp::FPExt } else { VecOp::FPTrunc };
+                if (wi.min(wo), wi.max(wo)) != (32, 64) || !T::vector_op(k, 32, true) {
+                    return None;
+                }
                 continue;
             }
             let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>() || op.is::<llvm::UIToFPOp>() || op.is::<llvm::SIToFPOp>();
@@ -1252,9 +1264,55 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             parts.insert(res, out);
             return;
         }
-        // 变宽（整数扩展、窄整数转宽浮点）：每个源子向量逐级取半扩展到结果的整数宽，浮点再同宽转换
         let wi = operands.first().and_then(|&x| lane_of(b.ssa, x)).map_or(w, |(x, _)| x);
-        let widening = wi < w && !b.ssa.op(o).is::<llvm::ICmpOp>() && !b.ssa.op(o).is::<llvm::SelectOp>();
+        // f32 → f64：每个源子向量（4 道）取低半 / 高半（2 道）各自 fpext；f64 → f32：结果的每个子向量由相邻两个源子向量
+        // 各 fptrunc（2 道）再拼成 4 道
+        if b.ssa.op(o).is::<llvm::FPExtOp>() || b.ssa.op(o).is::<llvm::FPTruncOp>() {
+            let ext = b.ssa.op(o).is::<llvm::FPExtOp>();
+            let (narrow, wide) = (wi.min(w), wi.max(w));
+            let (sn, ln) = (self.sub(narrow), self.sub_lanes(narrow));
+            let (sw, lw) = (self.sub(wide), self.sub_lanes(wide));
+            let nt = mlircontext::IntoStatic::into_static(b.ssa.value(if ext { operands[0] } else { res }).ty().clone());
+            let mut out = Vec::new();
+            for q in 0..ic {
+                if ext {
+                    for t in 0..sn as usize {
+                        let x = self.operand(b, operands[0], q, t, sn, parts, uni, at);
+                        for h in 0..ln / lw {
+                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..lw).map(|k| Str::from(alloc::format!("{}", h * lw + k))).collect::<Vec<_>>().into_boxed_slice() };
+                            let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask, res: vector_ty(&nt, lw), ..Default::default() }, at);
+                            out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(&ty, lw), at).expect("分类时查过表"));
+                        }
+                    }
+                } else {
+                    let per = (ln / lw) as usize;
+                    for t in 0..sn as usize {
+                        let halves: Vec<ValueId> = (0..per)
+                            .map(|h| {
+                                let x = self.operand(b, operands[0], q, t * per + h, sw, parts, uni, at);
+                                self.widen.widen(b.ssa, o, &[x], vector_ty(&nt, lw), at).expect("分类时查过表")
+                            })
+                            .collect();
+                        let mut acc = halves[0];
+                        let mut n = lw;
+                        for &x in &halves[1..] {
+                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n + lw).map(|k| Str::from(alloc::format!("{k}"))).collect::<Vec<_>>().into_boxed_slice() };
+                            // 两边等长才拼得成：每次拼一个 lw 道的块（per = 2 时只拼一次）
+                            if n != lw {
+                                break;
+                            }
+                            acc = b.value(&llvm::ShuffleVectorOp { v1: acc, v2: x, mask, res: vector_ty(&nt, n + lw), ..Default::default() }, at);
+                            n += lw;
+                        }
+                        out.push(acc);
+                    }
+                }
+            }
+            parts.insert(res, out);
+            return;
+        }
+        // 变宽（整数扩展、窄整数转宽浮点）：每个源子向量逐级取半扩展到结果的整数宽，浮点再同宽转换
+        let widening = wi < w && !b.ssa.op(o).is::<llvm::ICmpOp>() && !b.ssa.op(o).is::<llvm::FCmpOp>() && !b.ssa.op(o).is::<llvm::SelectOp>();
         if widening {
             let signed = b.ssa.op(o).is::<llvm::SExtOp>() || b.ssa.op(o).is::<llvm::SIToFPOp>();
             let float = lane_of(b.ssa, res).is_some_and(|(_, f)| f);
@@ -1278,7 +1336,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             return;
         }
         // 同宽的逐元素 op（比较的结果、select 的条件跟着操作数的子向量数）
-        let lane_w = if b.ssa.op(o).is::<llvm::ICmpOp>() { wi } else { w };
+        let lane_w = if b.ssa.op(o).is::<llvm::ICmpOp>() || b.ssa.op(o).is::<llvm::FCmpOp>() { wi } else { w };
         let (sub, l) = (self.sub(lane_w), self.sub_lanes(lane_w));
         let rt = vector_ty(&ty, l);
         let mut out = Vec::with_capacity(ic * sub as usize);
@@ -1976,5 +2034,51 @@ mod tests {
 "#;
         let got = run(src);
         assert!(!got.contains("vector"), "{got}");
+    }
+
+    /// `for (x, y) in a.iter().zip(b) { *y = *x as f64 }`：每个 <4xf32> 取半各 fpext 成 <2xf64>
+    #[test]
+    fn fpext_widened() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}) {
+  llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
+^bb1(%q: !llvm.ptr, %w: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> f32
+  %y = llvm.fpext %x : f32 to f64
+  llvm.store %y, %w {alignment = 8 : i64} : f64, !llvm.ptr
+  %q2 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w2 = llvm.getelementptr %w[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %w2 : !llvm.ptr, !llvm.ptr)
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("vector<2xf32> to vector<2xf64>") && got.contains("-> vector<4xf32>"), "{got}");
+    }
+
+    /// `*y = *x as f32`（f64 → f32）：两个 <2xf64> 各 fptrunc 成 <2xf32>，再拼成 <4xf32> 写
+    #[test]
+    fn fptrunc_narrowed() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}) {
+  llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
+^bb1(%q: !llvm.ptr, %w: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 8 : i64} : !llvm.ptr -> f64
+  %y = llvm.fptrunc %x : f64 to f32
+  llvm.store %y, %w {alignment = 4 : i64} : f32, !llvm.ptr
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w2 = llvm.getelementptr %w[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %w2 : !llvm.ptr, !llvm.ptr)
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("vector<2xf64> to vector<2xf32>") && got.contains(": vector<4xf32>, !llvm.ptr"), "{got}");
     }
 }
