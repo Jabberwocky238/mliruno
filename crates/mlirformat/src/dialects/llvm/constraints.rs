@@ -165,7 +165,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Sincos {
         let two = element_type(res, &[2]).is_none();
         match fields {
             Some([a, b]) if two && a == *t && b == *t => Ok(()),
-            _ => Err(format!("expected result type to be an homogeneous struct with two elements matching the operand type, but got {res}")),
+            _ => Err(format!("expected result type to be an homogeneous struct with two elements matching the operand type, but got '{res}'")),
         }
     }
 }
@@ -183,7 +183,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for MaskedGather {
         let p = ssa.value(*ptrs).ty();
         let Some((n, _)) = vector_of(res) else { return Ok(()) };
         let want = ptrs_like(p, n);
-        if *p != want { Err(format!("expected operand #1 type to be {want}")) } else { Ok(()) }
+        if *p != want { Err(format!("expected operand #1 type to be '{want}'")) } else { Ok(()) }
     }
 }
 
@@ -195,7 +195,7 @@ impl Constraint<(&ValueId, &ValueId)> for MaskedScatter {
         let p = ssa.value(*ptrs).ty();
         let Some((n, _)) = vector_of(ssa.value(*value).ty()) else { return Ok(()) };
         let want = ptrs_like(p, n);
-        if *p != want { Err(format!("expected operand #2 type to be {want}")) } else { Ok(()) }
+        if *p != want { Err(format!("expected operand #2 type to be '{want}'")) } else { Ok(()) }
     }
 }
 
@@ -228,7 +228,7 @@ fn atomic_mem(ty: &Type<'_>, ordering: Option<AtomicOrdering>, alignment: &Optio
     match ordering {
         Some(o) if o != AtomicOrdering::NotAtomic => {
             if !atomic_ok(ty) {
-                return Err(format!("unsupported type {ty} for atomic access"));
+                return Err(format!("unsupported type '{ty}' for atomic access"));
             }
             if bad.contains(&o) {
                 return Err(format!("unsupported ordering '{}'", o.word()));
@@ -310,11 +310,11 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ExtractValu
             t = match element_type(&t, &[idx]) {
                 Some(x) => x,
                 None if aggregate => return Err(format!("position out of bounds: {idx}")),
-                None => return Err(format!("expected LLVM IR structure/array type, got: {t}")),
+                None => return Err(format!("expected LLVM IR structure/array type, got: '{t}'")),
             };
         }
         if t != *res {
-            return Err(format!("Type mismatch: extracting from {c} should produce {t} but this op returns {res}"));
+            return Err(format!("Type mismatch: extracting from '{c}' should produce '{t}' but this op returns '{res}'"));
         }
         Ok(())
     }
@@ -344,10 +344,10 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Optio
                     }
                     element_type(&t, &[k]).ok_or_else(|| format!("index {pos} indexing a struct is out of bounds"))?
                 }
-                Some("llvm.array") => element_type(&t, &[0]).ok_or_else(|| format!("type {t} cannot be indexed (index #{pos})"))?,
+                Some("llvm.array") => element_type(&t, &[0]).ok_or_else(|| format!("type '{t}' cannot be indexed (index #{pos})"))?,
                 _ => match vector_of(&t) {
                     Some((_, e)) => e.clone().into_static(),
-                    None => return Err(format!("type {t} cannot be indexed (index #{pos})")),
+                    None => return Err(format!("type '{t}' cannot be indexed (index #{pos})")),
                 },
             };
         }
