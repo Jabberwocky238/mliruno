@@ -265,7 +265,7 @@ impl EffectsTable {
         t.add::<dialects::affine::LoadOp>().add::<dialects::affine::VectorLoadOp>().add::<dialects::affine::StoreOp>().add::<dialects::affine::VectorStoreOp>();
         t.add::<dialects::affine::DmaStartOp>().add::<dialects::affine::DmaWaitOp>();
         t.add::<dialects::riscv::Csrrs>().add::<dialects::riscv::CsrrsRv32>();
-        t.add::<dialects::llvm::AllocaOp>().add::<dialects::llvm::LoadOp>().add::<dialects::llvm::StoreOp>().add::<dialects::llvm::InlineAsmOp>();
+        t.add::<dialects::llvm::AllocaOp>().add::<dialects::llvm::LoadOp>().add::<dialects::llvm::StoreOp>().add::<dialects::llvm::InlineAsmOp>().add::<dialects::llvm::NoAliasScopeDeclOp>();
         t
     }
 
