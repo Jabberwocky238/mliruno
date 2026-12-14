@@ -150,8 +150,8 @@ enum Step {
 #[derive(Clone, Copy)]
 enum Role {
     Iv(Step),
-    /// 归约：种类、另一边的值
-    Red(ReduceKind, ValueId),
+    /// 归约：种类、第几组"另一边的项"（[`Plan::terms`]；同一种运算串起来的链 `s = (s + a) + b` 有多项）
+    Red(ReduceKind, usize),
     /// 浮点有序归约（rustc 不给 reassoc，不能重排；同 LLVM）：循环内的 fadd / fmul、另一边的值。累加器保持标量，
     /// 向量循环里另一边按道算好后逐道按原序累加
     Ord(OpId, ValueId),
@@ -191,6 +191,10 @@ struct Plan<T> {
     cls: IdMap<ValueId, Cls>,
     /// 循环里没有 VecOp 的纯运算（只交错时照抄）
     pure: Vec<OpId>,
+    /// 各归约链上"另一边的项"
+    terms: Vec<Vec<ValueId>>,
+    /// 各个读每圈地址前进的字节数
+    advance: IdMap<OpId, i64>,
     vf: u64,
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
@@ -249,6 +253,7 @@ impl<T: IselTarget> Plan<T> {
         // 每个块参数：归纳变量或归约
         let layout = LlvmLayout { ptr_bits: 64 };
         let mut roles = Vec::with_capacity(args.len());
+        let mut terms: Vec<Vec<ValueId>> = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             let n = next[i];
             let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| cint(ssa, if x.lhs == a { x.rhs } else { x.lhs })) {
@@ -271,33 +276,15 @@ impl<T: IselTarget> Plan<T> {
                     roles.push(Role::Ord(o, other));
                     continue;
                 }
-                let (kind, x, y) = if let Some(x) = op.get::<llvm::AddOp>() {
-                    (ReduceKind::Add, x.lhs, x.rhs)
-                } else if let Some(x) = op.get::<llvm::MulOp>() {
-                    (ReduceKind::Mul, x.lhs, x.rhs)
-                } else if let Some(x) = op.get::<llvm::AndOp>() {
-                    (ReduceKind::And, x.lhs, x.rhs)
-                } else if let Some(x) = op.get::<llvm::OrOp>() {
-                    (ReduceKind::Or, x.lhs, x.rhs)
-                } else if let Some(x) = op.get::<llvm::XOrOp>() {
-                    (ReduceKind::Xor, x.lhs, x.rhs)
-                } else if let Some(x) = op.get::<llvm::UMinOp>() {
-                    (ReduceKind::UMin, x.a, x.b)
-                } else if let Some(x) = op.get::<llvm::UMaxOp>() {
-                    (ReduceKind::UMax, x.a, x.b)
-                } else if let Some(x) = op.get::<llvm::SMinOp>() {
-                    (ReduceKind::SMin, x.a, x.b)
-                } else if let Some(x) = op.get::<llvm::SMaxOp>() {
-                    (ReduceKind::SMax, x.a, x.b)
-                } else {
-                    return None;
-                };
-                let other = if x == a { y } else if y == a { x } else { return None };
-                // 累加器在循环里只给这次更新用；更新的结果在循环里只传回循环头
-                if other == a || !a_uses_ok || !n_uses_ok || wv(ssa, a).is_none() {
+                // 同一种可交换、可结合的整数运算串起来、最底下一环用到累加器（整数运算按模算，重排结果不变）
+                let (kind, items, bottom) = red_chain(ssa, a, n)?;
+                // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
+                let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || !in_loop_op(ssa, r, &blocks, u.op));
+                if !a_ok || !n_uses_ok || wv(ssa, a).is_none() {
                     return None;
                 }
-                Role::Red(kind, other)
+                terms.push(items);
+                Role::Red(kind, terms.len() - 1)
             };
             roles.push(role);
         }
@@ -351,6 +338,8 @@ impl<T: IselTarget> Plan<T> {
             order: Vec::new(),
             cls: IdMap::default(),
             pure,
+            terms,
+            advance: IdMap::default(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
@@ -359,7 +348,7 @@ impl<T: IselTarget> Plan<T> {
         // 归约的另一边：分类并排好要算的 op
         let mut lanes = Vec::new();
         for i in 0..plan.roles.len() {
-            if let Role::Red(kind, other) = plan.roles[i] {
+            if let Role::Red(kind, t) = plan.roles[i] {
                 let w = wv(ssa, args[i])?;
                 // 宽于 64 位的只做单位元是 0 / 1 的（u128 的连乘、异或、加）
                 if w > 64 && !matches!(kind, ReduceKind::Add | ReduceKind::Mul | ReduceKind::Or | ReduceKind::Xor) {
@@ -369,7 +358,9 @@ impl<T: IselTarget> Plan<T> {
                 if !scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
                     return None;
                 }
-                plan.classify(ssa, r, other, &mut lanes)?;
+                for x in plan.terms[t].clone() {
+                    plan.classify(ssa, r, x, &mut lanes)?;
+                }
             }
             if let Role::Ord(_, other) = plan.roles[i] {
                 // 有序累加是串行的，只交错没有好处
@@ -472,10 +463,11 @@ impl<T: IselTarget> Plan<T> {
                         _ => return None,
                     };
                     let (w, _) = lane_of(ssa, v)?;
-                    // 连续：每圈读的字节数正好是地址前进的字节数
-                    if advance <= 0 || u64::from(w) != 8 * advance as u64 || w % 8 != 0 {
+                    // 向量化要连续：每圈读的字节数正好是地址前进的字节数；只交错时每份按前进的字节数各读各的（步长读）
+                    if w % 8 != 0 || advance == 0 || (!self.scalar && (advance < 0 || u64::from(w) != 8 * advance as u64)) {
                         return None;
                     }
+                    self.advance.insert(o, advance);
                     lanes.push(w);
                     self.order.push(o);
                     Cls::Varying
@@ -625,9 +617,13 @@ impl<T: IselTarget> Plan<T> {
                     next_iv[i] = Some(n);
                     back.push(n);
                 }
-                Role::Red(kind, other) => {
+                Role::Red(kind, t) => {
                     for q in 0..ic as usize {
-                        let x = self.operand(&mut b, other, q, &parts, &uni, bt);
+                        let mut x = self.operand(&mut b, self.terms[t][0], q, &parts, &uni, bt);
+                        for &y in &self.terms[t][1..] {
+                            let y = self.operand(&mut b, y, q, &parts, &uni, bt);
+                            x = red_apply(&mut b, kind, x, y, bt);
+                        }
                         let acc = vargs[i][q];
                         back.push(red_apply(&mut b, kind, acc, x, bt));
                     }
@@ -739,6 +735,8 @@ impl<T: IselTarget> Plan<T> {
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
             let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&ld.addr).copied() else { return };
             let size = lane_of(b.ssa, res).map_or(1, |(w, _)| i64::from(w / 8));
+            // 第 q 套从第 q·VF 圈起：地址前进 q·VF 圈的字节（连续时就是 q·VF·读宽）
+            let step = self.advance.get(&o).copied().unwrap_or(size);
             // 本圈第 0 道的地址：指针归纳变量本身，或用向量循环里的整数归纳变量重算 base[i]
             let base = match gep {
                 None => vargs[iv][0],
@@ -750,7 +748,7 @@ impl<T: IselTarget> Plan<T> {
             };
             let mut out = Vec::with_capacity(self.ic as usize);
             for q in 0..self.ic as i64 {
-                let addr = byte_gep(b, base, off + q * self.vf as i64 * size, at);
+                let addr = byte_gep(b, base, off + q * self.vf as i64 * step, at);
                 // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
                 let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
                 out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment, ..Default::default() }, at));
@@ -959,6 +957,67 @@ fn widened(b: &mut Build<'_, '_>, o: OpId, xs: &[ValueId], vf: u64, at: At) -> V
         return b.value(&llvm::FPTruncOp { arg: xs[0], res: vt, ..x }, at);
     }
     unreachable!("分类时只放进了能向量化的 op")
+}
+
+/// `op` 是可作归约的整数运算时：（种类，两个操作数）
+fn red_kind(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ReduceKind, ValueId, ValueId)> {
+    let op = ssa.op(o);
+    Some(if let Some(x) = op.get::<llvm::AddOp>() {
+        (ReduceKind::Add, x.lhs, x.rhs)
+    } else if let Some(x) = op.get::<llvm::MulOp>() {
+        (ReduceKind::Mul, x.lhs, x.rhs)
+    } else if let Some(x) = op.get::<llvm::AndOp>() {
+        (ReduceKind::And, x.lhs, x.rhs)
+    } else if let Some(x) = op.get::<llvm::OrOp>() {
+        (ReduceKind::Or, x.lhs, x.rhs)
+    } else if let Some(x) = op.get::<llvm::XOrOp>() {
+        (ReduceKind::Xor, x.lhs, x.rhs)
+    } else if let Some(x) = op.get::<llvm::UMinOp>() {
+        (ReduceKind::UMin, x.a, x.b)
+    } else if let Some(x) = op.get::<llvm::UMaxOp>() {
+        (ReduceKind::UMax, x.a, x.b)
+    } else if let Some(x) = op.get::<llvm::SMinOp>() {
+        (ReduceKind::SMin, x.a, x.b)
+    } else if let Some(x) = op.get::<llvm::SMaxOp>() {
+        (ReduceKind::SMax, x.a, x.b)
+    } else {
+        return None;
+    })
+}
+
+/// 回边值 `n` 是从累加器 `a` 起、同一种归约运算串起来的链（`((a ⊕ x) ⊕ y) ⊕ z`，每环只有下一环用）：
+/// （种类，链上另一边的各项，用到累加器的链底 op）
+fn red_chain(ssa: &SsaCfg<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Vec<ValueId>, OpId)> {
+    let top = ssa.value(n).defining_op()?;
+    let (kind, _, _) = red_kind(ssa, top)?;
+    let mut items = Vec::new();
+    let mut cur = top;
+    for _ in 0..8 {
+        let (k, x, y) = red_kind(ssa, cur)?;
+        if k != kind {
+            return None;
+        }
+        if x == a || y == a {
+            let other = if x == a { y } else { x };
+            if other == a {
+                return None;
+            }
+            items.push(other);
+            return Some((kind, items, cur));
+        }
+        // 往下走的一环：同一种运算、只给这一环用
+        let link = |v: ValueId| {
+            ssa.value(v).defining_op().filter(|&d| ssa.value(v).uses().len() == 1 && red_kind(ssa, d).is_some_and(|(k2, ..)| k2 == kind))
+        };
+        let (next, other) = match (link(x), link(y)) {
+            (Some(d), _) => (d, y),
+            (None, Some(d)) => (d, x),
+            _ => return None,
+        };
+        items.push(other);
+        cur = next;
+    }
+    None
 }
 
 /// 浮点有序归约的一步：照原来的 fadd / fmul（保留它的 fastmath 标志）。只换结合顺序之外的东西都不动：
@@ -1297,6 +1356,54 @@ mod tests {
         let got = run(src);
         assert!(!got.contains("vector"), "{got}");
         assert_eq!(got.matches("llvm.udiv").count(), 5, "{got}");
+    }
+
+    /// 归约链 `s = (s + a) + b`（sext_zext 的样子）：重排成 `s += a + b`，向量化
+    #[test]
+    fn add_chain() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 8 : i64} : !llvm.ptr -> i64
+  %y = llvm.xor %x, %c0 : i64
+  %t = llvm.add %s, %x : i64
+  %s2 = llvm.add %t, %y : i64
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
+    }
+
+    /// 步长读（每圈前进 3 字节、读 1 字节，stride_load 的样子）：不能向量化，只交错，每份地址各加 3 字节
+    #[test]
+    fn strided_interleave() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "uge" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i8
+  %w = llvm.zext %x : i8 to i64
+  %s2 = llvm.add %s, %w : i64
+  %q2 = llvm.getelementptr %q[3] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("vector"), "{got}");
+        assert_eq!(got.matches("llvm.load").count(), 5, "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
