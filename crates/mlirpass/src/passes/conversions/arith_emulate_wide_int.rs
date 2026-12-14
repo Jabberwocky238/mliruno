@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, ShapedKind, Signedness, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate};
-use mlirformat::dialects::{builtin, func, vector};
+use mlirformat::dialects::{builtin, func, memref, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -22,12 +22,19 @@ use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 pub struct ArithEmulateWideInt {
     behaviors: Behaviors,
     widest: u32,
+    /// memref 版（`-memref-emulate-wide-int`）：再转 memref 的元素类型与 `memref.alloc` / `load` / `store`，不转函数签名
+    memref: bool,
 }
 
 impl ArithEmulateWideInt {
     /// `widest`：目标支持的最宽整数位数（2 的幂，至少 2）
     pub fn new(widest: u32) -> Self {
-        Self { behaviors: Behaviors::upstream(), widest }
+        Self { behaviors: Behaviors::upstream(), widest, memref: false }
+    }
+
+    /// memref 版（MLIR 的 `-memref-emulate-wide-int`，`MemRef/Transforms/EmulateWideInt.cpp`）
+    pub fn memref(widest: u32) -> Self {
+        Self { behaviors: Behaviors::upstream(), widest, memref: true }
     }
 }
 
@@ -39,7 +46,7 @@ impl Default for ArithEmulateWideInt {
 
 impl Pass for ArithEmulateWideInt {
     fn name(&self) -> &str {
-        "arith-emulate-wide-int"
+        if self.memref { "memref-emulate-wide-int" } else { "arith-emulate-wide-int" }
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
@@ -48,13 +55,13 @@ impl Pass for ArithEmulateWideInt {
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        let mut e = Emu { rw: &mut rw, w: self.widest, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
+        let mut e = Emu { rw: &mut rw, w: self.widest, memref: self.memref, at: At::Before(op), map: BTreeMap::new(), orig: BTreeMap::new() };
         let mut done: Vec<OpId> = Vec::new();
         for o in ops {
             if !e.rw.ssa().op(o).exists() {
                 continue;
             }
-            if e.rw.ssa().op(o).is::<func::FuncOp>() {
+            if !self.memref && e.rw.ssa().op(o).is::<func::FuncOp>() {
                 e.signature(o).map_err(|m| PassError::new(self.name(), m).at(o))?;
                 continue;
             }
@@ -125,6 +132,7 @@ fn half_ty(t: &Type<'_>) -> Type<'static> {
 struct Emu<'r, 's, 'a> {
     rw: &'r mut Rewriter<'s, 'a>,
     w: u32,
+    memref: bool,
     at: At,
     /// 旧值 → 改写后的值
     map: BTreeMap<ValueId, ValueId>,
@@ -144,6 +152,14 @@ impl Emu<'_, '_, '_> {
                 } else {
                     None
                 }
+            }
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef && self.memref => {
+                let Type::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
+                if *width <= self.w {
+                    return Some(t.owned());
+                }
+                let e = self.conv(&s.elem)?;
+                Some(t.owned().with_element(e))
             }
             Type::Shaped(s) if s.kind == ShapedKind::Vector => {
                 let Type::Integer { width, .. } = &*s.elem else { return Some(t.owned()) };
@@ -200,7 +216,11 @@ impl Emu<'_, '_, '_> {
     fn illegal(&self, o: OpId) -> bool {
         let ssa = self.rw.ssa();
         let op = ssa.op(o);
-        let watched = op.dialect() == "arith" || op.is::<func::Call>() || op.is::<func::Return>() || op.is::<vector::PrintOp>();
+        let watched = if self.memref {
+            matches!(op.dialect(), "arith" | "memref" | "vector")
+        } else {
+            op.dialect() == "arith" || op.is::<func::Call>() || op.is::<func::Return>() || op.is::<vector::PrintOp>()
+        };
         watched && (op.operands().iter().any(|&v| !self.legal(&self.orig_ty(v))) || op.results().iter().any(|&v| !self.legal(&self.ty(v))))
     }
 
@@ -669,6 +689,28 @@ impl Emu<'_, '_, '_> {
             let results: Vec<Type<'static>> = c.results.iter().map(|t| self.conv(t)).collect::<Option<_>>()?;
             let n = self.rw.create_at(&func::Call { operands, results, ..c }, self.at);
             return Some(Done::Replace(self.rw.ssa().op(n).results().to_vec()));
+        }
+        if let Some(x) = op.get::<memref::AllocOp>() {
+            let memref = self.conv(&x.memref)?;
+            let dynamic_sizes: Vec<ValueId> = x.dynamic_sizes.iter().map(|&v| self.adapt(v)).collect();
+            let symbol_operands: Vec<ValueId> = x.symbol_operands.iter().map(|&v| self.adapt(v)).collect();
+            let n = self.rw.create_at(&memref::AllocOp { dynamic_sizes, symbol_operands, memref, ..x }, self.at);
+            return Some(Done::Replace(vec![self.r(n)]));
+        }
+        if let Some(x) = op.get::<memref::LoadOp>() {
+            let result = self.conv(&x.result)?;
+            let m = self.adapt(x.memref);
+            let indices: Vec<ValueId> = x.indices.iter().map(|&v| self.adapt(v)).collect();
+            let n = self.rw.create_at(&memref::LoadOp { memref: m, indices, result, ..x }, self.at);
+            return Some(Done::Replace(vec![self.r(n)]));
+        }
+        if let Some(x) = op.get::<memref::StoreOp>() {
+            self.conv(&self.orig_ty(x.memref))?;
+            let value = self.adapt(x.value);
+            let m = self.adapt(x.memref);
+            let indices: Vec<ValueId> = x.indices.iter().map(|&v| self.adapt(v)).collect();
+            self.rw.create_at(&memref::StoreOp { value, memref: m, indices, ..x }, self.at);
+            return Some(Done::Replace(Vec::new()));
         }
         if let Some(p) = op.get::<vector::PrintOp>() {
             let source: Vec<ValueId> = p.source.iter().map(|&v| self.adapt(v)).collect();

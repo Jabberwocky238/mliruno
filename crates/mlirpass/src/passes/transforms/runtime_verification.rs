@@ -7,8 +7,7 @@
 //! - linalg 结构化 op：迭代域非空时，按各操作数的 indexing map 推出的下标范围不为负、与实际维相符。
 //!
 //! 同上游用 `createOrFold` 的地方建出就试着折叠（常量按方言物化）。tensor 方言的检查尚未移植。
-//! 出错信息：`ERROR: Runtime op verification failed\n^ <原因>\nLocation: <位置>`。上游缺省的 `verbose-level=1`
-//! 还会在中间写出 op 本身（跳过 region、局部命名），这里尚未实现，1 级与 0 级相同。
+//! 出错信息：`ERROR: Runtime op verification failed\n<op>\n^ <原因>\nLocation: <位置>`；`verbose-level=0` 时不写 op。
 
 use alloc::string::String;
 use alloc::vec;
@@ -18,7 +17,7 @@ use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Type, Va
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::linalg_generalize::GeneralizeTable;
 use crate::behaviors::Folded;
@@ -49,14 +48,14 @@ impl Pass for GenerateRuntimeVerification {
         "generate-runtime-verification"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         if self.verbose > 1 {
             return Err(PassError::new(self.name(), "generate-runtime-verification pass: set verboseLevel to 0 or 1"));
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().filter(|&o| o != op).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
-            let mut g = Gen { rw: &mut rw, behaviors: &self.behaviors, op: o, at: At::Before(o) };
+            let mut g = Gen { rw: &mut rw, behaviors: &self.behaviors, dialects: cx.dialects(), exec, verbose: self.verbose, op: o, at: At::Before(o) };
             g.verify(&self.table);
         }
         Ok(())
@@ -69,13 +68,18 @@ struct Gen<'r, 's, 'a> {
     behaviors: &'r Behaviors,
     op: OpId,
     at: At,
+    dialects: &'r Dialects,
+    exec: &'r dyn Exec,
+    verbose: u32,
 }
 
 impl Gen<'_, '_, '_> {
     /// 出错信息（字符串属性存的是源码写法，换行、引号写成转义）
     fn msg(&self, m: &str) -> String {
-        let loc = self.rw.ssa().op(self.op).loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("{l}"));
-        let text = alloc::format!("ERROR: Runtime op verification failed\n^ {m}\nLocation: {loc}");
+        let loc = self.rw.ssa().op(self.op).loc().map_or_else(|| String::from("loc(unknown)"), |l| alloc::format!("loc({l})"));
+        // 1 级时写出 op 本身（region 只写 `{...}`）
+        let op = if self.verbose > 0 { alloc::format!("{}\n", self.dialects.op_text(self.rw.ctx(), self.rw.ssa(), self.op, self.exec)) } else { String::new() };
+        let text = alloc::format!("ERROR: Runtime op verification failed\n{op}^ {m}\nLocation: {loc}");
         text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
     }
 

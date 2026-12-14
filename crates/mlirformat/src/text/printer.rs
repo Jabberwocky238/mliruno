@@ -50,6 +50,16 @@ impl Dialects {
         out
     }
 
+    /// 单独打印一个 op（不带缩进与换行；region 只写 `{...}`，属性与类型不用别名）：值名同整体打印时的名字
+    /// （MLIR `Operation::print` 配 `OpPrintingFlags::skipRegions`）
+    pub fn op_text(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, exec: &dyn Exec) -> String {
+        let names = Names::new(self, ssa, false, false, false);
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "builtin", exec, par: false, loc: Locs::OFF, skip_regions: true };
+        let mut out = String::new();
+        p.op_into(ctx, ssa, op, &mut out);
+        String::from(realias(&[], out, exec).trim_end())
+    }
+
     /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
     pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
         let names = Names::new(self, ssa, false, false, false);
