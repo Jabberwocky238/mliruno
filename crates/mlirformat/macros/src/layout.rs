@@ -61,6 +61,10 @@ fn err(at: Span, what: &str) -> Error {
 pub(crate) fn check(args: &TokenStream) -> syn::Result<()> {
     let site = Span::call_site();
     let (open, close) = (start(site), end(site));
+    // 别的宏生成的参数（`#[mlir::linalg_named]` 展开出的 `#[mlir::op(..)]`）：token 都在属性本身的位置上，不是手写排版，不查
+    if args.clone().into_iter().all(|t| span_of(&t).0.line == open.line && span_of(&t).0.col == open.col) {
+        return Ok(());
+    }
     let list = items(args.clone());
     // 一个参数、整个写在一行
     if list.len() <= 1 && open.line == close.line {

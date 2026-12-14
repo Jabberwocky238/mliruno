@@ -56,7 +56,7 @@ impl Pass for LoopInvariantCodeMotion {
         post_order_loops(ssa, op, &mut loops);
         for l in loops {
             if ssa.op(l).exists() {
-                self.hoist(ctx, ssa, l);
+                self.hoist(ctx, cx.dialects(), ssa, l);
             }
         }
         Ok(())
@@ -105,7 +105,7 @@ fn region_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<RegionId> {
 
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
-    fn hoist(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, l: OpId) {
+    fn hoist(&self, ctx: &Context, dialects: &mlirformat::Dialects, ssa: &mut SsaCfg<'_>, l: OpId) {
         for r in Self::loop_regions(ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region(r).blocks() {
@@ -115,7 +115,7 @@ impl LoopInvariantCodeMotion {
                 if !ssa.op(o).exists() || region_of(ssa, o) != Some(r) {
                     continue;
                 }
-                if !self.behaviors.speculation().pure(ctx, ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
+                if !self.behaviors.speculation().pure(ctx, dialects, ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
                     continue;
                 }
                 ssa.op_mut(o).move_to(At::Before(l));

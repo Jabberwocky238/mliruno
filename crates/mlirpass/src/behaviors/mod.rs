@@ -7,7 +7,6 @@
 
 mod branch;
 mod bufferize;
-mod effects;
 mod fold;
 mod int_range;
 mod promote;
@@ -18,7 +17,6 @@ mod speculation;
 pub use branch::{Branch, BranchTable};
 pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
-pub use effects::{Effect, EffectKind, Effects, EffectsTable, Resource};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use fold::strides_and_offset;
@@ -33,7 +31,6 @@ pub(crate) use mlirformat::{Entry, Table, Typed};
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]
 #[derive(Default)]
 pub struct Behaviors {
-    effects: EffectsTable,
     fold: FoldTable,
     branch: BranchTable,
     region: RegionBranchTable,
@@ -48,7 +45,6 @@ impl Behaviors {
     /// 登记了上游方言全部实现的各表
     pub fn upstream() -> Self {
         Self {
-            effects: EffectsTable::upstream(),
             fold: FoldTable::upstream(),
             branch: BranchTable::upstream(),
             region: RegionBranchTable::upstream(),
@@ -60,13 +56,7 @@ impl Behaviors {
         Speculation::new(self)
     }
 
-    pub fn effects(&self) -> &EffectsTable {
-        &self.effects
-    }
 
-    pub fn effects_mut(&mut self) -> &mut EffectsTable {
-        &mut self.effects
-    }
 
     pub fn fold(&self) -> &FoldTable {
         &self.fold

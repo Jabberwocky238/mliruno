@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "memref.realloc",
     format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))",
-    traits(Realloc(source, dynamic_result_size, result))
+    traits(Realloc(source, dynamic_result_size, result), Frees(source), Allocates(result))
 )]
 pub struct ReallocOp {
     pub source: ValueId,

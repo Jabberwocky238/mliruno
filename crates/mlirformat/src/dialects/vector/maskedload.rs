@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.maskedload",
     format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)",
+    traits(Reads(base))
 )]
 pub struct MaskedLoadOp {
     pub base: ValueId,

@@ -5,7 +5,8 @@ use super::common::{take, with_props};
 /// `llvm.alloca inalloca? %size x elem-type attr-dict : (size-type) -> res-type`。手写，照 MLIR `AllocaOp::parse` / `print`：
 /// `alignment` 写在 attr-dict 里，为 0 时不写。
 #[mlir::op(
-    "llvm.alloca"
+    "llvm.alloca",
+    traits(AllocatesScoped(res))
 )]
 pub struct AllocaOp {
     #[name = "arraySize"]

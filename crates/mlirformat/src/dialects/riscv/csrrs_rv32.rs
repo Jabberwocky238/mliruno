@@ -138,4 +138,13 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for CsrrsRv32 {}
-impl crate::MemAccess for CsrrsRv32 {}
+/// CSR 读写算易变状态（计数器每次读都不同；其余 CSR 也可能被别处改写）：总读；rs1 不是 `zero`（或带 `frm`）时还置位写
+impl crate::MemAccess for CsrrsRv32 {
+    fn mem_access(&self, ssa: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        let mut out = alloc::vec![crate::Access::read_any(crate::AccessResource::Volatile)];
+        if Gpr::try_from(ssa.value(self.rs1).ty()).ok() != Some(Gpr::ZERO) || self.frm {
+            out.push(crate::Access::write_any(crate::AccessResource::Volatile));
+        }
+        Some(out)
+    }
+}

@@ -16,7 +16,8 @@ use mlircontext::{Dim, IntoStatic, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 
 use super::super::bufferize::{BufferCast, MemRefCast};
-use super::super::effects::EffectKind;
+use crate::alias::MemEffects;
+use mlirformat::AccessKind;
 use super::super::region_branch::Bound;
 use super::bounds::bound_int;
 use super::{Rewriter, Rule, RuleTable};
@@ -50,15 +51,15 @@ pub(super) struct Effects<'r, 's, 'a> {
 
 impl Effects<'_, '_, '_> {
     /// `op` 在 `v` 上有 `kind` 副作用（副作用未知时为假，同上游 `hasEffect`）
-    pub(super) fn has(&self, op: OpId, kind: EffectKind, v: ValueId) -> bool {
+    pub(super) fn has(&self, op: OpId, kind: AccessKind, v: ValueId) -> bool {
         let rw = self.rw;
-        rw.behaviors().effects().of(rw.ctx(), rw.ssa(), op).is_some_and(|es| es.iter().any(|e| e.kind == kind && e.on == Some(v)))
+        rw.dialects().effects(rw.ctx(), rw.ssa(), op).is_some_and(|es| es.iter().any(|e| e.kind == kind && e.addr == Some(v)))
     }
 
     /// `op` 只有在 `v` 上分配这一项副作用（上游 `hasSingleEffect<Allocate>`）
     fn only_alloc(&self, op: OpId, v: ValueId) -> bool {
         let rw = self.rw;
-        rw.behaviors().effects().of(rw.ctx(), rw.ssa(), op).is_some_and(|es| !es.is_empty() && es.iter().all(|e| e.kind == EffectKind::Alloc && e.on == Some(v)))
+        rw.dialects().effects(rw.ctx(), rw.ssa(), op).is_some_and(|es| !es.is_empty() && es.iter().all(|e| e.kind == AccessKind::Alloc && e.addr == Some(v)))
     }
 
     /// `v` 唯一的释放（上游 `memref::findDealloc`）：没有为 `Some(None)`，多于一个或是 `realloc` 为 `None`
@@ -66,7 +67,7 @@ impl Effects<'_, '_, '_> {
         let ssa = self.rw.ssa();
         let mut found = None;
         for u in ssa.value(v).uses().iter().map(|u| u.op) {
-            if !self.has(u, EffectKind::Free, v) {
+            if !self.has(u, AccessKind::Free, v) {
                 continue;
             }
             if ssa.op(u).is::<memref::ReallocOp>() || found.is_some() {
@@ -230,7 +231,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             if p == redundant {
                 break;
             }
-            let frees = rw.behaviors().effects().of(rw.ctx(), ssa, p).is_some_and(|es| es.iter().any(|e| e.kind == EffectKind::Free));
+            let frees = rw.dialects().effects(rw.ctx(), ssa, p).is_some_and(|es| es.iter().any(|e| e.kind == AccessKind::Free));
             if frees {
                 return false;
             }
@@ -415,7 +416,7 @@ impl<'a> Rule<'a> for SkipExtractMetadataOfAlloc {
             .map(|&m| {
                 let Some(e) = rw.ssa().value(m).defining::<memref::ExtractStridedMetadataOp>() else { return m };
                 match rw.ssa().value(e.source).defining_op() {
-                    Some(a) if fx.has(a, EffectKind::Alloc, e.source) => e.source,
+                    Some(a) if fx.has(a, AccessKind::Alloc, e.source) => e.source,
                     _ => m,
                 }
             })
@@ -434,7 +435,7 @@ impl<'a> Rule<'a> for RemoveAllocDeallocPairWhenNoOtherUsers {
         let (mut memrefs, mut conditions, mut dead) = (Vec::new(), Vec::new(), Vec::new());
         for (&m, &c) in r.memrefs.iter().zip(&r.conditions) {
             if let Some(a) = rw.ssa().value(m).defining_op() {
-                if fx.has(a, EffectKind::Alloc, m) && fx.only_alloc(a, m) && rw.ssa().value(m).uses().len() == 1 {
+                if fx.has(a, AccessKind::Alloc, m) && fx.only_alloc(a, m) && rw.ssa().value(m).uses().len() == 1 {
                     dead.push(a);
                     continue;
                 }

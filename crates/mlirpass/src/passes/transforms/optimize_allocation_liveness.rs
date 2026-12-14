@@ -12,7 +12,8 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::buffer_loop_hoisting::Hoisting;
-use crate::behaviors::EffectKind;
+use crate::alias::MemEffects;
+use mlirformat::AccessKind;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 释放挪到最后一次使用之后
@@ -43,24 +44,24 @@ impl Pass for OptimizeAllocationLiveness {
 
 impl OptimizeAllocationLiveness {
     fn func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
-        let effects = self.behaviors.effects();
+        let effects = cx.dialects();
         let allocs: Vec<OpId> = ssa.op(op).preorder().into_iter().filter(|&o| o != op).collect();
         for a in allocs {
             if !ssa.op(a).exists() {
                 continue;
             }
-            let Some(es) = effects.of(cx.ctx(), ssa, a) else { continue };
-            if !es.iter().any(|e| e.kind == EffectKind::Alloc) {
+            let Some(es) = effects.effects(cx.ctx(), ssa, a) else { continue };
+            if !es.iter().any(|e| e.kind == AccessKind::Alloc) {
                 continue;
             }
-            let results: Vec<ValueId> = es.iter().filter(|e| e.kind == EffectKind::Alloc).filter_map(|e| e.on).filter(|v| ssa.value(*v).defining_op() == Some(a)).collect();
+            let results: Vec<ValueId> = es.iter().filter(|e| e.kind == AccessKind::Alloc).filter_map(|e| e.addr).filter(|v| ssa.value(*v).defining_op() == Some(a)).collect();
             let [res] = results[..] else { continue };
             // 唯一一个带释放副作用的使用者
             let mut free = None;
             let mut many = false;
             for u in ssa.value(res).uses() {
-                let Some(ue) = effects.of(cx.ctx(), ssa, u.op) else { continue };
-                for _ in ue.iter().filter(|e| e.kind == EffectKind::Free) {
+                let Some(ue) = effects.effects(cx.ctx(), ssa, u.op) else { continue };
+                for _ in ue.iter().filter(|e| e.kind == AccessKind::Free) {
                     if free.is_some() {
                         many = true;
                     }

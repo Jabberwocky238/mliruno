@@ -3,7 +3,10 @@ use super::*;
 /// `linalg.fill_rng_2d ins(%min, %max, %seed : f64, f64, i32) outs(%o : ..)`：用以下标为种子的线性同余数填满二维输出
 /// （OpDSL：`rand = ((idx + seed) * 1103515245 + 12345)` 两次，`o = cast((2147483647 + f64(rand)) * (max - min) * 2^-32 + min)`）。
 /// 文本里不写函数体，读入时造出来（同 MLIR 的 `regionBuilder`）
-#[mlir::op("linalg.fill_rng_2d")]
+#[mlir::op(
+    "linalg.fill_rng_2d",
+    traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs))
+)]
 pub struct FillRng2d {
     pub inputs: Vec<ValueId>,
     pub outputs: Vec<ValueId>,

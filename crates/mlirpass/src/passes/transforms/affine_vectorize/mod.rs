@@ -92,7 +92,7 @@ impl Pass for AffineVectorize {
 
 impl AffineVectorize {
     fn vectorize_func(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId) {
-        let an = Analysis { cx, ssa, behaviors: &self.behaviors };
+        let an = Analysis { cx, ssa };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
         for l in ssa.op(func).postorder() {

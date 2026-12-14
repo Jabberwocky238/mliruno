@@ -3,7 +3,8 @@ use super::*;
 /// `linalg.transpose ins(%x : t) outs(%y : u) permutation = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），按 `permutation` 转置
 #[mlir::op(
     "linalg.transpose",
-    asm_name = "transposed"
+    asm_name = "transposed",
+    traits(HasRecursiveMemoryEffects, Reads(input), Writes(input), Reads(init), Writes(init))
 )]
 pub struct Transpose {
     pub input: ValueId,

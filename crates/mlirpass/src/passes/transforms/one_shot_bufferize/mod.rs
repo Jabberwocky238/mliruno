@@ -394,7 +394,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 continue;
             }
             let unused = ssa.op(o).results().iter().all(|&v| !ssa.value(v).has_uses());
-            if unused && self.pass.behaviors.speculation().pure(self.cx.ctx(), ssa, o) {
+            if unused && self.pass.behaviors.speculation().pure(self.cx.ctx(), self.cx.dialects(), ssa, o) {
                 continue;
             }
             return Err(Failure::at(o, format!("'{}' op was not bufferized", ssa.op(o).name())));

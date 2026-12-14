@@ -81,7 +81,7 @@ struct Peel {
 impl Peel {
     /// 常量整数操作数
     fn konst(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-        match MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors()).ofr(v) {
+        match MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors()).ofr(v) {
             Ofr::C(c) => Some(c),
             Ofr::V(_) => None,
         }
@@ -137,7 +137,7 @@ impl Peel {
         let (s0, s1, s2) = (AffineExpr::Sym(0), AffineExpr::Sym(1), AffineExpr::Sym(2));
         let operands = alloc::vec![r.lower_bound, r.upper_bound, r.step];
         let rem = AffineMap { dims: 0, syms: 3, results: alloc::vec![s1.clone().sub(s0.clone()).modulo(s2.clone())] };
-        let composer = MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors());
+        let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
         if composer.fold(&rem, &operands) == Some(Ofr::C(0)) {
             return None;
         }

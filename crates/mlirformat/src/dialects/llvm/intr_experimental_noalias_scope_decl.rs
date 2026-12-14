@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.experimental.noalias.scope.decl",
-    format = "$scope attr-dict"
+    format = "$scope attr-dict",
+    traits(NoMemoryEffect)
 )]
 pub struct NoAliasScopeDeclOp {
     #[attr(dialect = "llvm.alias_scope")]

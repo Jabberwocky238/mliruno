@@ -24,26 +24,24 @@ use alloc::vec::Vec;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{Access, AccessKind, At, Exec, SsaCfg};
+use mlirformat::{Access, AccessKind, AccessResource, At, Exec, SsaCfg};
 
 use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{AccessTable, AliasResult, FuncAlias, MemLoc};
-use crate::{BranchTable, EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
+use crate::alias::{AliasResult, FuncAlias, MemLoc};
+use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
 pub struct GlobalValueNumbering {
     ptr_bits: u32,
-    effects: EffectsTable,
-    accesses: AccessTable,
     branches: BranchTable,
 }
 
 impl Default for GlobalValueNumbering {
     fn default() -> Self {
-        Self { ptr_bits: 64, effects: EffectsTable::upstream(), accesses: AccessTable::upstream(), branches: BranchTable::upstream() }
+        Self { ptr_bits: 64, branches: BranchTable::upstream() }
     }
 }
 
@@ -83,10 +81,8 @@ impl Pass for GlobalValueNumbering {
 /// 一处写
 #[derive(Debug, Clone)]
 enum Clobber {
-    /// 声明了访存事实的写
+    /// 声明了访存事实的写（含释放；没有地址的为不特定位置）
     Write(Access),
-    /// 副作用里的写（只知道地址的基对象）
-    At(MemLoc),
     /// 什么逃逸了的内存都可能写
     Escaped,
 }
@@ -157,7 +153,7 @@ impl Func<'_, '_> {
 
         // 2. 冗余读
         let mem = FuncAlias::new(ssa, func, r, self.gvn.ptr_bits);
-        let clobbers: Vec<Vec<Clobber>> = blocks.iter().map(|&b| self.block_clobbers(ssa, &mem, b)).collect();
+        let clobbers: Vec<Vec<Clobber>> = blocks.iter().map(|&b| self.block_clobbers(ssa, b)).collect();
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(ssa, &mem, blocks[b], &mut known);
@@ -176,13 +172,13 @@ impl Func<'_, '_> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        while budget > 0 && self.phi_load(ssa, &mem, &blocks, &preds) {
+        while budget > 0 && self.phi_load(ssa, &blocks, &preds) {
             budget -= 1;
         }
     }
 
     /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，先碰到可能写内存的 op 就算没有
-    fn available(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
+    fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
         let ops: Vec<OpId> = ssa.block(p).ops().collect();
         for &o in ops.iter().rev() {
             if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
@@ -193,7 +189,7 @@ impl Func<'_, '_> {
             {
                 return Some(ssa.op(o).result(0));
             }
-            if !self.clobber(ssa, mem, o).is_empty() {
+            if !self.clobber(ssa, o).is_empty() {
                 return None;
             }
         }
@@ -201,7 +197,7 @@ impl Func<'_, '_> {
     }
 
     /// 做一处沿块参数的读；做了返回 `true`
-    fn phi_load(&self, ssa: &mut SsaCfg<'_>, mem: &FuncAlias, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
+    fn phi_load(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -217,7 +213,7 @@ impl Func<'_, '_> {
             let ops: Vec<OpId> = ssa.block(hb).ops().collect();
             for &o in &ops {
                 let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else {
-                    if self.clobber(ssa, mem, o).is_empty() {
+                    if self.clobber(ssa, o).is_empty() {
                         continue;
                     }
                     break;
@@ -232,10 +228,10 @@ impl Func<'_, '_> {
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
                     let Some(&v) = ins.get(k) else { break };
-                    let src = if let Some(x) = self.available(ssa, mem, pb, v, &l.res) {
+                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res) {
                         Src::Have(x)
                     } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
-                        && let (Some(a), Some(b)) = (self.available(ssa, mem, pb, s.true_value, &l.res), self.available(ssa, mem, pb, s.false_value, &l.res))
+                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res), self.available(ssa, pb, s.false_value, &l.res))
                     {
                         Src::Select(s.condition, a, b)
                     } else if ssa.op(term).is::<llvm::BrOp>() {
@@ -363,38 +359,23 @@ impl Func<'_, '_> {
     }
 
     /// op 的写（不写为空）
-    fn clobber(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, o: OpId) -> Vec<Clobber> {
-        if let Some(acc) = self.gvn.accesses.of(self.ctx, ssa, o) {
-            if acc.iter().any(|a| a.ordered) {
-                return vec![Clobber::Escaped];
-            }
-            return acc.into_iter().filter(|a| a.kind == AccessKind::Write).map(Clobber::Write).collect();
+    fn clobber(&self, ssa: &SsaCfg<'_>, o: OpId) -> Vec<Clobber> {
+        // 访存不明、或有 volatile / 原子的访问：什么都可能改
+        let Some(acc) = self.cx.dialects().mem_access(self.ctx, ssa, o) else { return vec![Clobber::Escaped] };
+        if acc.iter().any(|a| a.ordered) {
+            return vec![Clobber::Escaped];
         }
-        let data = ssa.op(o).data();
-        if self.ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
-            return Vec::new();
-        }
-        match self.gvn.effects.of(self.ctx, ssa, o) {
-            Some(es) => es
-                .iter()
-                .filter(|e| matches!(e.kind, EffectKind::Write | EffectKind::Free) && e.resource == Resource::Memory)
-                .map(|e| match e.on {
-                    Some(v) => Clobber::At(mem.base_of(ssa, v)),
-                    None => Clobber::Escaped,
-                })
-                .collect(),
-            None => vec![Clobber::Escaped],
-        }
+        acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory).map(Clobber::Write).collect()
     }
 
     /// 读写 op `o`（`llvm.load` / `llvm.store`）声明的那一处访存
     fn access(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<Access> {
-        let mut acc = self.gvn.accesses.of(self.ctx, ssa, o)?;
+        let mut acc = self.cx.dialects().mem_access(self.ctx, ssa, o)?;
         (acc.len() == 1).then(|| acc.remove(0))
     }
 
-    fn block_clobbers(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, b: BlockId) -> Vec<Clobber> {
-        ssa.block(b).ops().flat_map(|o| self.clobber(ssa, mem, o)).collect()
+    fn block_clobbers(&self, ssa: &SsaCfg<'_>, b: BlockId) -> Vec<Clobber> {
+        ssa.block(b).ops().flat_map(|o| self.clobber(ssa, o)).collect()
     }
 
     /// 块里自上而下：删冗余读、记下读写的值
@@ -418,7 +399,7 @@ impl Func<'_, '_> {
                 }
                 continue;
             }
-            for cl in self.clobber(ssa, mem, o) {
+            for cl in self.clobber(ssa, o) {
                 forget(ssa, mem, known, &cl);
             }
             if let Some(s) = ssa.op(o).get::<llvm::StoreOp>()
@@ -470,7 +451,6 @@ fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
 fn forget(ssa: &SsaCfg<'_>, mem: &FuncAlias, known: &mut Vec<Known>, cl: &Clobber) {
     known.retain(|k| match cl {
         Clobber::Write(w) => mem.alias(ssa, w, &k.acc) == AliasResult::No,
-        Clobber::At(l) => mem.alias_loc(l, &k.loc) == AliasResult::No,
         Clobber::Escaped => !mem.unknown_clobbers(&k.loc),
     });
 }

@@ -23,6 +23,7 @@ use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type,
 use mlirformat::{At, Dialects, Exec, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::symbol_dce::attr_refs;
+use crate::alias::MemEffects;
 use crate::{Behaviors, BranchCx, Folded, Pass, PassCx, PassError, Point, Successor};
 
 /// 稀疏条件常量传播
@@ -487,7 +488,7 @@ impl<'s, 'a> Rewrite<'s, 'a> {
                 for r in results {
                     all &= self.replace(ssa, r, b);
                 }
-                if all && self.b.effects().would_be_trivially_dead(self.ctx, ssa, o) {
+                if all && self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
                     ssa.op_mut(o).erase();
                     continue;
                 }

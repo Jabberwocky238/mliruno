@@ -97,7 +97,10 @@ impl Parse for Args {
                                 return Err(Error::new_spanned(g, "带参数的项要写字段：`名字<参数>(字段, ..)`"));
                             }
                             a.items.push((t.clone(), None, None));
-                            a.traits.push(t);
+                            // 无参数的访存项（`ReadsAny`、`CustomMemAccess` 等）不是 trait 位
+                            if !mem_access::NAMES.iter().any(|n| t == n) {
+                                a.traits.push(t);
+                            }
                         }
                         if c.parse::<Option<Token![,]>>()?.is_none() {
                             break;

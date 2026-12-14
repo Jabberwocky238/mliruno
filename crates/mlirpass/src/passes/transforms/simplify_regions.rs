@@ -14,9 +14,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, Part, RegionId, Traits, ValueId};
-use mlirformat::{Def, SsaCfg};
+use mlirformat::{Def, Dialects, SsaCfg};
 use smallvec::{SmallVec, smallvec};
 
+use crate::alias::MemEffects;
 use crate::{Behaviors, BranchTable};
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）
@@ -33,6 +34,7 @@ pub enum RegionSimplify {
 
 pub(super) struct Simplifier<'p> {
     pub(super) ctx: &'p Context,
+    pub(super) dialects: &'p Dialects,
     pub(super) behaviors: &'p Behaviors,
     /// 不进入这些 op 的 region（已各自化简到不动点的隔离 op）
     pub(super) skip: &'p IdSet<OpId>,
@@ -266,7 +268,7 @@ impl Simplifier<'_> {
             return;
         }
         if !live.removable.contains(&o) {
-            if !self.behaviors.effects().would_be_trivially_dead(self.ctx, ssa, o) {
+            if !self.dialects.would_be_trivially_dead(self.ctx, ssa, o) {
                 live.op(o);
                 return;
             }

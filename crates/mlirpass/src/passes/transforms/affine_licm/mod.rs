@@ -33,9 +33,9 @@ impl AffineLoopInvariantCodeMotion {
 
     /// 上游 `runOnAffineForOp`：要外提的 op（按原顺序）
     fn hoistable(&self, cx: PassCx<'_>, ssa: &SsaCfg<'_>, lp: OpId, f: affine::ForOp) -> Vec<OpId> {
-        let composer = MapComposer::new(cx.ctx(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         let guaranteed = AffineForLoop::new(composer, f.clone()).static_trip_count().is_some_and(|n| n > 0);
-        let mut inv = Invariance::new(cx.ctx(), ssa, &self.behaviors, lp, f.region);
+        let mut inv = Invariance::new(cx.ctx(), cx.dialects(), ssa, lp, f.region);
         let Some(&body) = ssa.region(f.region).blocks().first() else { return Vec::new() };
         let mut out = Vec::new();
         for o in ssa.block(body).ops() {
@@ -45,7 +45,7 @@ impl AffineLoopInvariantCodeMotion {
             if ssa.op(o).is::<affine::YieldOp>() {
                 continue;
             }
-            if !guaranteed && !self.behaviors.speculation().pure(cx.ctx(), ssa, o) {
+            if !guaranteed && !self.behaviors.speculation().pure(cx.ctx(), cx.dialects(), ssa, o) {
                 continue;
             }
             if inv.op_invariant(o) {

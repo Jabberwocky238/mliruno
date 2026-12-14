@@ -9,7 +9,7 @@ use super::verify::Item;
 use super::{Arity, Role, Schema};
 
 /// 访存事实的项名；`verify` 不把它们当作结构约束
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "Reads",
     "Writes",
     "ReadsBytes",
@@ -23,6 +23,7 @@ pub const NAMES: [&str; 13] = [
     "WritesAny",
     "VolatileRead",
     "VolatileWrite",
+    "CustomMemAccess",
 ];
 
 /// `MemAccess` 的实现
@@ -31,6 +32,10 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     let declared = |c: &Ident| NAMES.iter().any(|n| c == n);
     if !items.iter().any(|(c, _, _)| declared(c)) {
         return Ok(quote!(impl ::mliruno::format::MemAccess for #ident {}));
+    }
+    // `CustomMemAccess`：op 旁手写 `impl MemAccess`（访存位置靠属性算、或条件放不进字段的）
+    if items.iter().any(|(c, _, _)| c == "CustomMemAccess") {
+        return Ok(quote!());
     }
     let list = |name: &'static str| items.iter().filter(move |(c, _, _)| c == name);
     // 单个 operand 字段
@@ -149,11 +154,23 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     })
 }
 
-/// 字段 `x`（单个 / 可选 / 可变个数的 operand）里类型是缓冲区的值，各做一次 `make`（`__v` 为值）
+/// 字段 `x`（单个 / 可选 / 可变个数的 operand，或单个结果）里类型是缓冲区的值，各做一次 `make`（`__v` 为值）
 fn each_buffer(s: &Schema, c: &Ident, x: &Ident, make: TokenStream) -> syn::Result<TokenStream> {
-    let Some(f) = s.by_ident(x).filter(|f| matches!(f.role, Role::Operand { .. })) else {
-        return Err(Error::new(x.span(), format!("{c}: `{x}` 要是 operand 字段")));
+    let Some(f) = s.by_ident(x).filter(|f| matches!(f.role, Role::Operand { .. } | Role::Result { .. })) else {
+        return Err(Error::new(x.span(), format!("{c}: `{x}` 要是 operand 或结果字段")));
     };
+    if matches!(f.role, Role::Result { .. }) {
+        if f.arity != Arity::One {
+            return Err(Error::new(x.span(), format!("{c}: 结果字段 `{x}` 要是单个")));
+        }
+        let i = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).position(|f| f.ident == *x).unwrap_or(0);
+        return Ok(quote! {
+            let __v = ssa.op(op).result(#i);
+            if ::mliruno::format::Access::is_buffer(ssa.value(__v).ty()) {
+                out.push(#make);
+            }
+        });
+    }
     let vals = match f.arity {
         Arity::One => quote!(::core::iter::once(self.#x)),
         Arity::Optional => quote!(self.#x.into_iter()),

@@ -8,7 +8,7 @@ use super::*;
 #[mlir::op(
     "linalg.unpack",
     asm_name = "unpack",
-    traits(ConditionallySpeculatable)
+    traits(ConditionallySpeculatable, Reads(source), Writes(dest))
 )]
 pub struct UnPackOp {
     pub source: ValueId,

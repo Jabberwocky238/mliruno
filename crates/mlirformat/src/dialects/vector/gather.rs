@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.gather",
     format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)",
+    traits(Reads(base))
 )]
 pub struct GatherOp {
     pub base: ValueId,

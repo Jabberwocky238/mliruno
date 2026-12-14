@@ -2,38 +2,26 @@
 //!
 //! - 按支配关系分作用域做值编号：块内自上而下，多块区域沿支配树向下继承；进入 `IsIsolatedFromAbove` 的 op 时换一张新表。
 //! - 两个 op 相同：同一种 op、同样的操作数、属性、props、结果类型；没有 region、没有 successor、不是终结符。
-//! - 副作用查 pass 自己保存的 [`EffectsTable`]：没有副作用的 op 随处可合并；只读的 op 只与同一块里、
+//! - 副作用查注册表（[`MemEffects`]，op 声明的访存事实）：没有副作用的 op 随处可合并；只读的 op 只与同一块里、
 //!   中间没有写的前一个相同 op 合并；其余不合并。
 //! - 与 MLIR 一样，顺带删掉遇到的 trivially dead 的 op。
 
 
 use mlircontext::{Context, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::{AccessKind, Dialects, Exec, SsaCfg};
 
 use super::dominance::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
+use crate::alias::MemEffects;
+use crate::{Pass, PassCx, PassError};
 
 /// 公共子表达式消除
-pub struct CommonSubexpressionElimination {
-    effects: EffectsTable,
-}
-
-impl Default for CommonSubexpressionElimination {
-    fn default() -> Self {
-        Self { effects: EffectsTable::upstream() }
-    }
-}
+#[derive(Default)]
+pub struct CommonSubexpressionElimination;
 
 impl CommonSubexpressionElimination {
-    /// 登记了上游方言副作用的公共子表达式消除
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 副作用表：外部扩展在这里登记自己的 op
-    pub fn effects_mut(&mut self) -> &mut EffectsTable {
-        &mut self.effects
+        Self
     }
 }
 
@@ -53,13 +41,13 @@ impl Pass for CommonSubexpressionElimination {
                 skip.extend(children);
             }
         }
-        eliminate(&self.effects, cx.ctx(), ssa, op, &skip);
+        eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())
     }
 }
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
-pub(super) fn eliminate(effects: &EffectsTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
+pub(super) fn eliminate(effects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
     let mut w = Walk { effects, ctx, skip, changed: false };
     w.regions(ssa, op, &mut Table::default());
     w.changed
@@ -96,7 +84,7 @@ impl Table {
 }
 
 struct Walk<'t> {
-    effects: &'t EffectsTable,
+    effects: &'t Dialects,
     ctx: &'t Context,
     /// 已经各自处理过的隔离子 op：不再进入
     skip: &'t IdSet<OpId>,
@@ -183,7 +171,7 @@ impl Walk<'_> {
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
-        let Some(effects) = self.effects.of(self.ctx, ssa, o) else { return };
+        let Some(effects) = self.effects.effects(self.ctx, ssa, o) else { return };
         // 只读缺省内存的才能合并；易变状态（计数器等）的读每次都不同
         if effects.iter().any(|e| !e.is_memory_read()) {
             return;
@@ -221,8 +209,8 @@ impl Walk<'_> {
         while let Some(o) = x
             && o != b
         {
-            match self.effects.of(self.ctx, ssa, o) {
-                Some(es) if es.iter().all(|e| e.kind == EffectKind::Read || e.kind == EffectKind::Alloc) => {}
+            match self.effects.effects(self.ctx, ssa, o) {
+                Some(es) if es.iter().all(|e| e.kind == AccessKind::Read || e.kind == AccessKind::Alloc) => {}
                 _ => return false,
             }
             x = ssa.op(o).next();

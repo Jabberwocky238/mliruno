@@ -1,6 +1,6 @@
 //! `TrivialDeadCodeElimination`（`trivial-dce`，同上游 `-trivial-dce`）：先删掉 op 内部各 region（含嵌套的）里从入口块
 //! 走不到的块，再删掉所有 trivially dead 的 op（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
-//! 副作用已知且只有读、或分配自己的结果。副作用查 pass 自己保存的 [`EffectsTable`]，外部扩展往里登记更多 op。
+//! 副作用已知且只有读、或分配自己的结果。副作用查注册表（[`MemEffects`]，op 声明的访存事实）。
 //!
 //! 删 op 用工作表算法：先把内部所有 op 放进表，删掉一个 op 后，它（及其内部 op）用到的、定义在它外面的值的定义 op
 //! 重新入表，所以一条只供死代码使用的链一次就删干净。
@@ -12,18 +12,18 @@ use mlircontext::{IdSet, OpId};
 use mlirformat::{Exec, SsaCfg};
 
 use super::simplify_regions::erase_unreachable_blocks;
-use crate::{EffectsTable, Pass, PassCx, PassError};
+use crate::alias::MemEffects;
+use crate::{Pass, PassCx, PassError};
 
 /// 删除显然死的 op 与走不到的块
 pub struct TrivialDeadCodeElimination {
-    effects: EffectsTable,
     recursive: bool,
     remove_blocks: bool,
 }
 
 impl Default for TrivialDeadCodeElimination {
     fn default() -> Self {
-        Self { effects: EffectsTable::upstream(), recursive: true, remove_blocks: true }
+        Self { recursive: true, remove_blocks: true }
     }
 }
 
@@ -43,11 +43,6 @@ impl TrivialDeadCodeElimination {
     pub fn remove_blocks(mut self, on: bool) -> Self {
         self.remove_blocks = on;
         self
-    }
-
-    /// 副作用表：外部扩展在这里登记自己的 op
-    pub fn effects_mut(&mut self) -> &mut EffectsTable {
-        &mut self.effects
     }
 }
 
@@ -70,7 +65,7 @@ impl Pass for TrivialDeadCodeElimination {
         let mut work: Vec<OpId> = if self.recursive { ssa.op(op).preorder().skip(1).collect() } else { direct(ssa) };
         let in_scope = |ssa: &SsaCfg<'a>, d: OpId| self.recursive || ssa.op(d).parent_block().and_then(|b| ssa.block(b).parent()).is_some_and(|r| regions.contains(&r));
         while let Some(o) = work.pop() {
-            if !ssa.op(o).exists() || !self.effects.trivially_dead(cx.ctx(), ssa, o) {
+            if !ssa.op(o).exists() || !cx.dialects().trivially_dead(cx.ctx(), ssa, o) {
                 continue;
             }
             let inner: Vec<OpId> = ssa.op(o).preorder().collect();

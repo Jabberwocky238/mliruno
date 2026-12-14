@@ -1,7 +1,10 @@
 use super::*;
 
 /// `affine.dma_wait %tag[%i], %num : memref<..>`：MLIR 的打印不写属性字典
-#[mlir::op("affine.dma_wait")]
+#[mlir::op(
+    "affine.dma_wait",
+    traits(CustomMemAccess)
+)]
 pub struct DmaWaitOp {
     pub operands: Vec<ValueId>,
     pub tag_map: Attribute<'static>,
@@ -31,5 +34,12 @@ impl IRPrint for DmaWaitOp {
         let vs = &self.operands;
         let (Some(tag), Some(idx), Some(num)) = (vs.first(), vs.get(1..1 + n), vs.get(1 + n)) else { return String::from(" <<invalid affine.dma_wait>>") };
         format!(" {}{}, {} : {}", p.value(*tag), show_access(p, &self.tag_map, idx), p.value(*num), ssa.value(*tag).ty())
+    }
+}
+
+/// 读标签
+impl crate::MemAccess for DmaWaitOp {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+        Some(self.operands.first().map(|&t| crate::Access::read(t, crate::AccessSize::Whole)).into_iter().collect())
     }
 }

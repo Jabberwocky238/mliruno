@@ -20,8 +20,8 @@ pub(crate) struct MapComposer<'c, 's, 'a> {
 }
 
 impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
-        Self { ssa, valid: AffineValidity::new(ctx, ssa, behaviors) }
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
+        Self { ssa, valid: AffineValidity::new(ctx, dialects, ssa, behaviors) }
     }
 
     /// 上游 `getAsOpFoldResult`：常量取常量

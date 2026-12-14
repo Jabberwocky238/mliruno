@@ -123,7 +123,7 @@ fn innermost(ssa: &SsaCfg<'_>, lp: OpId) -> bool {
 /// 上游 `promoteIfSingleIteration`：只迭代一次的循环换成循环体
 pub(super) fn promote_if_single_iteration(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, lp: OpId) -> bool {
     let Some(f) = ssa.op(lp).get::<affine::ForOp>() else { return false };
-    let composer = MapComposer::new(cx.ctx(), ssa, behaviors);
+    let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, behaviors);
     if AffineForLoop::new(composer, f.clone()).static_trip_count() != Some(1) {
         return false;
     }
@@ -178,7 +178,7 @@ struct Unroller<'c> {
 impl Unroller<'_> {
     fn trip_count(&self, ssa: &SsaCfg<'_>, lp: OpId) -> Option<u64> {
         let f = ssa.op(lp).get::<affine::ForOp>()?;
-        AffineForLoop::new(MapComposer::new(self.cx.ctx(), ssa, self.behaviors), f).static_trip_count()
+        AffineForLoop::new(MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors), f).static_trip_count()
     }
 
     /// 上游 `getTripCountMapAndOperands`：迭代次数的映射（上界多结果时每个一项）与操作数
@@ -192,7 +192,7 @@ impl Unroller<'_> {
         }
         let [lb_expr] = &lb.results[..] else { return None };
         let splat = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
-        let composer = MapComposer::new(self.cx.ctx(), ssa, self.behaviors);
+        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors);
         let (diff, ops) = composer.difference((&ub, &f.upper_bound_operands), (&splat, &f.lower_bound_operands));
         let results = diff.results.iter().map(|r| r.clone().ceil_div(AffineExpr::Const(step))).collect();
         Some((AffineMap { dims: diff.dims, syms: diff.syms, results }, ops))
@@ -322,7 +322,7 @@ impl Unroller<'_> {
         }
         let created = operands.clone();
         let mut map = AffineMap { dims: 1 + tc.results.len() as u32, syms: 0, results };
-        let composer = MapComposer::new(self.cx.ctx(), ssa, self.behaviors);
+        let composer = MapComposer::new(self.cx.ctx(), self.cx.dialects(), ssa, self.behaviors);
         composer.fully_compose(&mut map, &mut operands);
         map = map.simplified();
         composer.canonicalize(&mut map, &mut operands);

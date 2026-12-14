@@ -14,25 +14,23 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, RegionId, Traits};
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessKind, At, Exec, SsaCfg};
+use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, mask, width};
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{AccessTable, AliasResult, FuncAlias};
+use crate::alias::{AliasResult, FuncAlias};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
+use crate::{Pass, PassCx, PassError};
 
 /// 循环不变量外提
 pub struct LoopHoist {
     ptr_bits: u32,
-    accesses: AccessTable,
-    effects: EffectsTable,
 }
 
 impl Default for LoopHoist {
     fn default() -> Self {
-        Self { ptr_bits: 64, accesses: AccessTable::upstream(), effects: EffectsTable::upstream() }
+        Self { ptr_bits: 64 }
     }
 }
 
@@ -70,7 +68,7 @@ impl Pass for LoopHoist {
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let fa = FuncAlias::new(ssa, op, r, self.ptr_bits);
-            let mem = Mem { ctx, fa: &fa, accesses: &self.accesses, effects: &self.effects };
+            let mem = Mem { ctx, fa: &fa, dialects: cx.dialects() };
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
             }
@@ -174,9 +172,7 @@ fn hoistable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 struct Mem<'m> {
     ctx: &'m Context,
     fa: &'m FuncAlias,
-    accesses: &'m AccessTable,
-    /// 没声明访存事实的 op 退回查副作用（如 `noalias.scope.decl` 登记为无副作用）
-    effects: &'m EffectsTable,
+    dialects: &'m Dialects,
 }
 
 /// 循环里的写
@@ -195,13 +191,13 @@ impl Mem<'_> {
         for &b in &l.body {
             for o in ssa.block(cfg.blocks[b]).ops() {
                 for x in ssa.op(o).preorder() {
-                    match self.accesses.of(self.ctx, ssa, x) {
+                    match self.dialects.mem_access(self.ctx, ssa, x) {
                         Some(acc) => {
                             w.ordered |= acc.iter().any(|a| a.ordered);
-                            w.known.extend(acc.into_iter().filter(|a| a.kind == AccessKind::Write));
+                            // 易变状态的读写不碰内存；释放算写
+                            w.known.extend(acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory));
                         }
-                        // 副作用里只有读的不算写；有写或不明的按访存不明
-                        None => w.unknown |= !self.effects.of(self.ctx, ssa, x).is_some_and(|es| es.iter().all(|e| e.kind == EffectKind::Read && e.resource != Resource::Volatile)),
+                        None => w.unknown = true,
                     }
                 }
             }
@@ -214,7 +210,7 @@ impl Mem<'_> {
         if w.ordered {
             return false;
         }
-        let Some(acc) = self.accesses.of(self.ctx, ssa, o) else { return false };
+        let Some(acc) = self.dialects.mem_access(self.ctx, ssa, o) else { return false };
         let [a] = acc.as_slice() else { return false };
         if a.kind != AccessKind::Read || a.ordered || ssa.op(o).results().len() != 1 {
             return false;

@@ -8,7 +8,8 @@ use mlirformat::dialects::memref;
 use mlirformat::SsaCfg;
 
 use super::shared_memory;
-use crate::{Behaviors, PassCx};
+use crate::alias::MemEffects;
+use crate::PassCx;
 
 /// 换成地址空间 3：去掉原有的内存空间、追加 `3 : i64`
 fn in_slm(ty: &Type<'_>) -> Option<Type<'static>> {
@@ -21,7 +22,6 @@ fn in_slm(ty: &Type<'_>) -> Option<Type<'static>> {
 }
 
 pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
-    let behaviors = Behaviors::upstream();
     let allocas: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).get::<memref::AllocaOp>().is_some_and(|a| !shared_memory(&a.memref))).collect();
     let mut work: Vec<ValueId> = Vec::new();
     for a in allocas {
@@ -35,7 +35,7 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) 
         let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
         for u in users {
             let results = ssa.op(u).results().to_vec();
-            if !behaviors.effects().is_free(cx.ctx(), ssa, u) || !results.iter().any(|&r| MemRefType::try_from(ssa.value(r).ty()).is_ok()) {
+            if !cx.dialects().is_free(cx.ctx(), ssa, u) || !results.iter().any(|&r| MemRefType::try_from(ssa.value(r).ty()).is_ok()) {
                 continue;
             }
             for r in results {

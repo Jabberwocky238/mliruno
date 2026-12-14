@@ -28,7 +28,9 @@ use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::{BufferDeallocationSimplification, Canonicalize, CommonSubexpressionElimination, ExpandRealloc, LowerDeallocations};
-use crate::{Behaviors, BufferAnalysis, EffectKind, LayoutMap, Pass, PassCx, PassError, Resource, Rewriter};
+use crate::alias::MemEffects;
+use crate::{Behaviors, BufferAnalysis, LayoutMap, Pass, PassCx, PassError, Rewriter};
+use mlirformat::{AccessKind, AccessResource};
 
 /// 按所有权插入释放
 pub struct OwnershipBasedBufferDeallocation {
@@ -565,8 +567,8 @@ impl Dealloc<'_, '_, '_> {
         Ok(Some(o))
     }
 
-    fn effects(&self, o: OpId) -> Option<Vec<crate::Effect>> {
-        self.rw.behaviors().effects().of(self.rw.ctx(), self.rw.ssa(), o)
+    fn effects(&self, o: OpId) -> Option<Vec<mlirformat::Access>> {
+        self.rw.dialects().effects(self.rw.ctx(), self.rw.ssa(), o)
     }
 
     fn is_region_branch(&self, o: OpId) -> bool {
@@ -583,10 +585,10 @@ impl Dealloc<'_, '_, '_> {
         let ssa = self.rw.ssa();
         let op = ssa.op(o);
         let effects = self.effects(o);
-        let may = |k: EffectKind| effects.as_ref().is_none_or(|es| es.iter().any(|e| e.kind == k));
+        let may = |k: AccessKind| effects.as_ref().is_none_or(|es| es.iter().any(|e| e.kind == k));
         let regions_with_memref_args = op.regions().iter().any(|&r| ssa.region(r).blocks().first().is_some_and(|&b| ssa.block(b).args().iter().any(|&a| is_memref(ssa.value(a).ty()))));
         let buffer = op.operands().iter().chain(op.results()).any(|&v| is_memref(ssa.value(v).ty())) || regions_with_memref_args;
-        if !buffer && !may(EffectKind::Alloc) && !may(EffectKind::Free) {
+        if !buffer && !may(AccessKind::Alloc) && !may(AccessKind::Free) {
             return Ok(());
         }
         if op.is::<bufferization::DeallocOp>() {
@@ -611,7 +613,7 @@ impl Dealloc<'_, '_, '_> {
         let begin = self.begin(b);
         let effects = self.effects(o).unwrap_or_default();
         for x in self.rw.ssa().op(o).operands().to_vec() {
-            if !self.is_memref_value(x) || !effects.iter().any(|e| e.kind == EffectKind::Free && e.on == Some(x)) {
+            if !self.is_memref_value(x) || !effects.iter().any(|e| e.kind == AccessKind::Free && e.addr == Some(x)) {
                 continue;
             }
             if !self.manual(o) {
@@ -628,8 +630,8 @@ impl Dealloc<'_, '_, '_> {
             if !self.is_memref_value(res) {
                 continue;
             }
-            let Some(e) = effects.iter().find(|e| e.kind == EffectKind::Alloc && e.on == Some(res)) else { continue };
-            if e.resource == Resource::AutomaticAllocationScope || self.manual(o) {
+            let Some(e) = effects.iter().find(|e| e.kind == AccessKind::Alloc && e.addr == Some(res)) else { continue };
+            if e.resource == AccessResource::AutomaticAllocationScope || self.manual(o) {
                 self.reset(&[res], b);
                 let f = self.boolean(false, begin);
                 self.update(res, Ownership::Unique(f), None);

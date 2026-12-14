@@ -3,7 +3,8 @@ use super::*;
 /// `linalg.broadcast ins(%x : t) outs(%y : u) dimensions = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），沿 `dimensions` 广播
 #[mlir::op(
     "linalg.broadcast",
-    asm_name = "broadcasted"
+    asm_name = "broadcasted",
+    traits(HasRecursiveMemoryEffects, Reads(input), Writes(input), Reads(init), Writes(init))
 )]
 pub struct Broadcast {
     pub input: ValueId,

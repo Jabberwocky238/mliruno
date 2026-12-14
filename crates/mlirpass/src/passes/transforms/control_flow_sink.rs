@@ -12,6 +12,7 @@ use mlircontext::{OpId, RegionId};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::block_dominance::BlockDominance;
+use crate::alias::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// `control-flow-sink`
@@ -40,7 +41,7 @@ impl ControlFlowSink {
                 if ssa.op(def).parent_block().and_then(|b| ssa.block(b).parent()) == Some(region) {
                     continue;
                 }
-                if self.users_dominated(ssa, def, entry) && self.behaviors.effects().is_free(cx.ctx(), ssa, def) {
+                if self.users_dominated(ssa, def, entry) && cx.dialects().is_free(cx.ctx(), ssa, def) {
                     ssa.op_mut(def).move_to(At::Start(entry));
                     stack.push(def);
                 }

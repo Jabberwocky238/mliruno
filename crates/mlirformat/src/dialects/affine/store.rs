@@ -1,7 +1,10 @@
 use super::*;
 
 /// `affine.store %v, %m[%i + 1, symbol(%n)] {attrs} : memref<..>`：`%v` 为元素类型
-#[mlir::op("affine.store")]
+#[mlir::op(
+    "affine.store",
+    traits(Writes(memref))
+)]
 pub struct StoreOp {
     #[dtype(el = memref)]
     pub value: ValueId,

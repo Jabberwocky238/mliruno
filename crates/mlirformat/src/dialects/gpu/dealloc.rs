@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.dealloc",
     format = "async($asyncToken, $asyncDependencies) $memref attr-dict `:` type($memref)",
+    traits(Frees(memref))
 )]
 pub struct DeallocOp {
     #[name = "asyncDependencies"]

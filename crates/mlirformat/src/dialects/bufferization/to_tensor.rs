@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "bufferization.to_tensor",
     format = "$buffer (`restrict` $restrict^)? (`writable` $writable^)? attr-dict `:` type($buffer) `to` type($result)",
-    traits(SameOperandsAndResultElementType, SameOperandsAndResultShape)
+    traits(SameOperandsAndResultElementType, SameOperandsAndResultShape, Reads(buffer))
 )]
 pub struct ToTensorOp {
     pub buffer: ValueId,

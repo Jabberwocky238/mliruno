@@ -5,7 +5,8 @@ use super::*;
 /// operand 前一半是输入、后一半是 init；短形式 `{ arith.addf }` 的 op 以 `(init, in)` 为 operand；入口参数名 `%in` / `%init`。
 #[mlir::op(
     "linalg.reduce",
-    asm_name = "reduced"
+    asm_name = "reduced",
+    traits(HasRecursiveMemoryEffects, Reads(operands), Writes(operands))
 )]
 pub struct Reduce {
     pub operands: Vec<ValueId>,

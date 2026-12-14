@@ -15,7 +15,6 @@ use crate::{Behaviors, PassCx, Rewriter};
 pub(super) struct Vectorizer<'v, 's, 'a> {
     rw: Rewriter<'s, 'a>,
     pub(super) cx: PassCx<'v>,
-    pub(super) behaviors: &'v Behaviors,
     pub(super) sizes: &'v [i64],
     loop_dim: &'v BTreeMap<OpId, usize>,
     pub(super) reductions: &'v BTreeMap<OpId, Vec<Reduction>>,
@@ -40,7 +39,6 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         Self {
             rw: Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors),
             cx,
-            behaviors,
             sizes,
             loop_dim,
             reductions,
@@ -60,7 +58,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
     }
 
     pub(super) fn an(&self) -> Analysis<'v, '_, 'a> {
-        Analysis { cx: self.cx, ssa: self.rw.ssa(), behaviors: self.behaviors }
+        Analysis { cx: self.cx, ssa: self.rw.ssa() }
     }
 
     fn vec_type(&self, elem: &Type<'_>) -> Type<'static> {

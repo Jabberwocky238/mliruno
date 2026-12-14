@@ -4,7 +4,10 @@ use super::*;
 ///
 /// 操作数平铺成一组：源及其下标、目标及其下标、标记及其下标、元素数、可选的两个步长参数；
 /// 各段长度由三个映射的维度与符号数定出。MLIR 的打印不写属性字典。
-#[mlir::op("affine.dma_start")]
+#[mlir::op(
+    "affine.dma_start",
+    traits(CustomMemAccess)
+)]
 pub struct DmaStartOp {
     pub operands: Vec<ValueId>,
     pub src_map: Attribute<'static>,
@@ -71,5 +74,17 @@ impl IRPrint for DmaStartOp {
         }
         let rest = vs.get(at..).unwrap_or(&[]);
         format!(" {}, {} : {}", parts.join(", "), p.values(rest), types.join(", "))
+    }
+}
+
+/// 读源、写目的、读标签（操作数：源、源下标、目的、目的下标、标签、标签下标、元素数……；下标个数按各 map 的输入数）
+impl crate::MemAccess for DmaStartOp {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+        let inputs = |m: &Attribute<'_>| mlircontext::AffineMap::try_from(m).map_or(0, |m| (m.dims + m.syms) as usize);
+        let dst = 1 + inputs(&self.src_map);
+        let tag = dst + 1 + inputs(&self.dst_map);
+        let (Some(&s), Some(&d), Some(&t)) = (self.operands.first(), self.operands.get(dst), self.operands.get(tag)) else { return None };
+        let whole = || crate::AccessSize::Whole;
+        Some(alloc::vec![crate::Access::read(s, whole()), crate::Access::write(d, whole()), crate::Access::read(t, whole())])
     }
 }

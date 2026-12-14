@@ -29,6 +29,7 @@ use mlirformat::{Dialects, Exec, SsaCfg};
 
 use super::sccp::Reach;
 use super::Sccp;
+use crate::alias::MemEffects;
 use crate::{Behaviors, BranchCx, Change, FoldOutcome, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 按活性分析删掉没用的值
@@ -70,7 +71,7 @@ impl Pass for RemoveDeadValues {
         let ctx = cx.ctx();
         let reach = self.sccp.reach(ctx, ssa, root);
         let list = {
-            let mut l = Liveness { ctx, b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
+            let mut l = Liveness { ctx, dialects: cx.dialects(), b: &self.behaviors, ssa, reach: &reach, live: IdSet::default() };
             l.solve(root);
             let mut c = Collect { l: &l, dead: IdSet::default(), list: Cleanup::default() };
             let mut order = Vec::new();
@@ -109,6 +110,7 @@ fn postorder(ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<OpId>) {
 /// 活性分析
 struct Liveness<'s, 'a> {
     ctx: &'s Context,
+    dialects: &'s Dialects,
     b: &'s Behaviors,
     ssa: &'s SsaCfg<'a>,
     reach: &'s Reach,
@@ -130,7 +132,7 @@ impl<'s, 'a> Liveness<'s, 'a> {
 
     /// op 不会被当作死代码删掉（有副作用，或是终结符）
     fn effectful(&self, op: OpId) -> bool {
-        !self.b.effects().would_be_trivially_dead(self.ctx, self.ssa, op)
+        !self.dialects.would_be_trivially_dead(self.ctx, self.ssa, op)
     }
 
     fn in_live_block(&self, op: OpId) -> bool {
@@ -326,7 +328,7 @@ impl Collect<'_, '_, '_> {
             return self.func(o);
         }
         if let Some(map) = l.b.region().operand_inputs(&l.cx(), o) {
-            if l.b.effects().is_free(l.ctx, ssa, o) && !self.any_live(ssa.op(o).results()) {
+            if l.dialects.is_free(l.ctx, ssa, o) && !self.any_live(ssa.op(o).results()) {
                 self.list.ops.push(o);
                 return;
             }
@@ -356,7 +358,7 @@ impl Collect<'_, '_, '_> {
         }
         let results = ssa.op(o).results().to_vec();
         let dead_operand = ssa.op(o).operands().iter().any(|&v| !self.live(v));
-        if dead_operand || (l.b.effects().is_free(l.ctx, ssa, o) && !self.any_live(&results)) {
+        if dead_operand || (l.dialects.is_free(l.ctx, ssa, o) && !self.any_live(&results)) {
             self.list.ops.push(o);
             self.dead.extend(results);
         }
@@ -594,7 +596,7 @@ impl RemoveDeadValues {
                 continue;
             }
             budget -= 1;
-            let folded = if self.behaviors.effects().trivially_dead(ctx, ssa, o) || self.ctx_constant(ctx, ssa, o) {
+            let folded = if dialects.trivially_dead(ctx, ssa, o) || self.ctx_constant(ctx, ssa, o) {
                 None
             } else {
                 match self.behaviors.fold().fold(ctx, ssa, o) {
@@ -607,7 +609,7 @@ impl RemoveDeadValues {
                 }
             };
             let mut rw = Rewriter::new(ssa, ctx, dialects, &self.behaviors);
-            if self.behaviors.effects().trivially_dead(ctx, rw.ssa(), o) {
+            if dialects.trivially_dead(ctx, rw.ssa(), o) {
                 rw.erase(o);
             } else if let Some(vs) = folded {
                 rw.replace(o, &vs);

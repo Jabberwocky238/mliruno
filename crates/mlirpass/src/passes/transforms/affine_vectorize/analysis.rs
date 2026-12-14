@@ -8,13 +8,14 @@ use mlirformat::dialects::{affine, arith};
 use mlirformat::{Def, SsaCfg};
 
 use super::{Deps, Kind, Reduction};
-use crate::{Behaviors, EffectKind, PassCx};
+use crate::alias::MemEffects;
+use crate::PassCx;
+use mlirformat::AccessKind;
 
 /// 只读的分析
 pub(super) struct Analysis<'r, 's, 'a> {
     pub(super) cx: PassCx<'r>,
     pub(super) ssa: &'s SsaCfg<'a>,
-    pub(super) behaviors: &'r Behaviors,
 }
 
 impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
@@ -201,7 +202,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         if self.depends_on(reduced, args, l, &mut BTreeSet::new()) {
             return None;
         }
-        if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.behaviors.effects().is_free(self.cx.ctx(), ssa, comb) {
+        if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.cx.dialects().is_free(self.cx.ctx(), ssa, comb) {
             return None;
         }
         let r = ssa.op(comb).result(0);
@@ -253,8 +254,8 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
 
     /// op 的副作用只有一项分配（`on` 给出时还要是分配那个值）
     fn single_alloc(&self, o: OpId, on: Option<ValueId>) -> bool {
-        match self.behaviors.effects().of(self.cx.ctx(), self.ssa, o).as_deref() {
-            Some([e]) => e.kind == EffectKind::Alloc && on.is_none_or(|v| e.on == Some(v)),
+        match self.cx.dialects().effects(self.cx.ctx(), self.ssa, o).as_deref() {
+            Some([e]) => e.kind == AccessKind::Alloc && on.is_none_or(|v| e.addr == Some(v)),
             _ => false,
         }
     }
@@ -273,7 +274,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
                 }
                 "affine.for" | "affine.yield" | "affine.if" => {}
                 _ => {
-                    if !self.single_alloc(o, None) && !self.behaviors.effects().is_free(self.cx.ctx(), ssa, o) {
+                    if !self.single_alloc(o, None) && !self.cx.dialects().is_free(self.cx.ctx(), ssa, o) {
                         return false;
                     }
                 }

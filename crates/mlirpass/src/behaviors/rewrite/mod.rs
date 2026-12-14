@@ -138,6 +138,11 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.ctx
     }
 
+    /// 方言注册表（副作用等按 op 查的事实经它取）
+    pub fn dialects(&self) -> &'s Dialects {
+        self.dialects
+    }
+
     /// 各行为表
     pub fn behaviors(&self) -> &'s Behaviors {
         self.behaviors

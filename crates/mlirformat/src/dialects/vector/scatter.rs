@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.scatter",
     format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?",
+    traits(Writes(base))
 )]
 pub struct ScatterOp {
     pub base: ValueId,

@@ -13,6 +13,7 @@ use crate::Behaviors;
 pub(super) struct DefinitionMover<'r, 'a> {
     pub(super) ssa: &'r SsaCfg<'a>,
     pub(super) ctx: &'r Context,
+    pub(super) dialects: &'r mlirformat::Dialects,
     pub(super) behaviors: &'r Behaviors,
 }
 
@@ -49,7 +50,7 @@ impl DefinitionMover<'_, '_> {
             if slice.contains(&o) || dom.op_properly_dominates(o, at) {
                 continue;
             }
-            if !self.behaviors.speculation().pure(self.ctx, ssa, o) {
+            if !self.behaviors.speculation().pure(self.ctx, self.dialects, ssa, o) {
                 return None;
             }
             slice.push(o);

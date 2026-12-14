@@ -4,7 +4,10 @@ use super::*;
 ///
 /// `iterator_types` 在 custom 形式里写成字符串，通用格式里是 `#linalg.iterator_type<..>`；
 /// 函数体入口参数名为 `%in` / `%out`（MLIR 的 `getAsmBlockArgumentNames`）。
-#[mlir::op("linalg.generic")]
+#[mlir::op(
+    "linalg.generic",
+    traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs))
+)]
 pub struct Generic {
     pub inputs: Vec<ValueId>,
     pub outputs: Vec<ValueId>,

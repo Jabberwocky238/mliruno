@@ -1,7 +1,9 @@
 //! 可推测执行与纯（上游 `isSpeculatable` / `isPure`，`SideEffectInterfaces.cpp` 及各 op 的 `getSpeculatability`）。
 
 use mlircontext::{Attribute, Const, Context, MemRefType, OpId, Traits, ValueId};
-use mlirformat::SsaCfg;
+use mlirformat::{Dialects, SsaCfg};
+
+use crate::alias::MemEffects;
 
 use super::Behaviors;
 
@@ -16,8 +18,8 @@ impl<'b> Speculation<'b> {
     }
 
     /// 上游 `isPure`：可推测执行且没有内存副作用
-    pub(crate) fn pure(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        self.speculatable(ctx, ssa, o) && self.behaviors.effects().is_free(ctx, ssa, o)
+    pub(crate) fn pure(&self, ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        self.speculatable(ctx, ssa, o) && dialects.is_free(ctx, ssa, o)
     }
 
     /// 上游 `isSpeculatable`

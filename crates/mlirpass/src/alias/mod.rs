@@ -24,6 +24,9 @@ use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
 mod effects;
 mod layout;
+mod uses;
+
+pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
 
 pub(crate) use effects::MemEffects;
 
@@ -226,29 +229,9 @@ fn scoped_no_alias(a: &Access, b: &Access) -> bool {
     !sc.is_empty() && sc.iter().all(|s| na.contains(s))
 }
 
-/// 指针 `a`（或由它常量偏移派生的地址）被读写、`getelementptr` 以外的 op 用到：地址逃逸了
+/// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
 fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    let mut work = vec![a];
-    while let Some(v) = work.pop() {
-        for u in ssa.value(v).uses() {
-            if let Some(g) = ssa.op(u.op).get::<llvm::GEPOp>() {
-                if g.base == v && !g.dynamic_indices.contains(&v) {
-                    work.push(ssa.op(u.op).result(0));
-                    continue;
-                }
-            } else if let Some(l) = ssa.op(u.op).get::<llvm::LoadOp>() {
-                if l.addr == v {
-                    continue;
-                }
-            } else if let Some(s) = ssa.op(u.op).get::<llvm::StoreOp>() {
-                if s.addr == v && s.value != v {
-                    continue;
-                }
-            }
-            return true;
-        }
-    }
-    false
+    uses_of(ssa, a, &LlvmLayout { ptr_bits: 64 }).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
 }
 
 /// 第 `i` 个参数有属性 `name`

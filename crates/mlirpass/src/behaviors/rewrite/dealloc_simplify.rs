@@ -14,7 +14,7 @@ use mlircontext::{MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::super::effects::EffectKind;
+use mlirformat::AccessKind;
 use super::super::region_branch::{Bound, BranchCx};
 use super::bounds::bound_int;
 use super::bufferization::{DeallocUpdate, Effects};
@@ -123,7 +123,7 @@ impl BufferOrigin {
             return Some(true);
         }
         let ssa = rw.ssa();
-        let allocated = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| fx.has(d, EffectKind::Alloc, v));
+        let allocated = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| fx.has(d, AccessKind::Alloc, v));
         let func_arg = |v: ValueId| match ssa.value(v).def() {
             Def::Arg(b, _) => ssa.block(b).parent_op().is_some_and(|f| {
                 ssa.op(f).is::<func::FuncOp>() && ssa.op(f).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) == Some(b)
@@ -157,7 +157,7 @@ impl BufferOrigin {
         let (b1, b2) = (fx.view_base(v1), fx.view_base(v2));
         let distinct = |a: ValueId, b: ValueId| {
             let Some(d) = ssa.value(a).defining_op() else { return false };
-            if !fx.has(d, EffectKind::Alloc, a) {
+            if !fx.has(d, AccessKind::Alloc, a) {
                 return false;
             }
             let Def::Arg(blk, _) = ssa.value(b).def() else { return false };

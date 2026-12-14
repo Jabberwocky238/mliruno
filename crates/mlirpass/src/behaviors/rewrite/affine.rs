@@ -30,7 +30,7 @@ fn simplify_map(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, indices: &[ValueId])
     let old = AffineMap::try_from(map).ok()?;
     let mut m = old.clone();
     let mut ops = indices.to_vec();
-    let composer = MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors());
+    let composer = MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors());
     composer.fully_compose(&mut m, &mut ops);
     composer.canonicalize(&mut m, &mut ops);
     let m = m.simplified();
@@ -127,7 +127,7 @@ fn simplify_bound(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, operands: &[ValueI
     let old = AffineMap::try_from(map).ok()?;
     let mut m = old.clone();
     let mut ops = operands.to_vec();
-    MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors()).canonicalize(&mut m, &mut ops);
+    MapComposer::new(rw.ctx(), rw.dialects(), rw.ssa(), rw.behaviors()).canonicalize(&mut m, &mut ops);
     let mut m = m.simplified();
     // 上游 `foldLoopBounds`：全是常量时取一个
     if ops.is_empty() && m.results.len() > 1 {

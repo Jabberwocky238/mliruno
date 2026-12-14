@@ -26,6 +26,7 @@ use super::{Build, Split};
 use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
 use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
 use crate::behaviors::ExtractStridedMetadataConstants;
+use crate::alias::MemEffects;
 use crate::{Behaviors, Canonicalize, Pass, PassCx, PassError, RuleTable};
 
 /// 展开 memref 的跨步元数据
@@ -89,7 +90,7 @@ impl ExpandStridedMetadata {
             if !b.ssa.op(o).exists() || skip.contains(&o) {
                 continue;
             }
-            let mut e = Ex { b: &mut b, ctx: cx.ctx(), behaviors: &self.behaviors, at: At::Before(o), made: Vec::new() };
+            let mut e = Ex { b: &mut b, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: &self.behaviors, at: At::Before(o), made: Vec::new() };
             let replaced = e.rewrite(o);
             let made = core::mem::take(&mut e.made);
             if let Some(vals) = replaced {
@@ -104,7 +105,7 @@ impl ExpandStridedMetadata {
             let ops = Split::ops_within(ssa, root, skip);
             let mut changed = false;
             for &o in ops.iter().rev() {
-                if ssa.op(o).exists() && !skip.contains(&o) && self.behaviors.effects().trivially_dead(cx.ctx(), ssa, o) {
+                if ssa.op(o).exists() && !skip.contains(&o) && cx.dialects().trivially_dead(cx.ctx(), ssa, o) {
                     ssa.op_mut(o).erase();
                     changed = true;
                 }
@@ -120,6 +121,7 @@ impl ExpandStridedMetadata {
 struct Ex<'x, 's, 'a> {
     b: &'x mut Build<'s, 'a>,
     ctx: &'x Context,
+    dialects: &'x mlirformat::Dialects,
     behaviors: &'x Behaviors,
     at: At,
     made: Vec<OpId>,
@@ -190,7 +192,7 @@ impl<'a> Ex<'_, '_, 'a> {
     }
 
     fn composer(&self) -> MapComposer<'_, '_, 'a> {
-        MapComposer::new(self.ctx, self.b.ssa, self.behaviors)
+        MapComposer::new(self.ctx, self.dialects, self.b.ssa, self.behaviors)
     }
 
     /// MLIR `getValueOrCreateConstantIndexOp`

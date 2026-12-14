@@ -30,7 +30,7 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
     }
 
     pub(crate) fn composer(&self) -> MapComposer<'_, '_, 'a> {
-        MapComposer::new(self.rw.ctx(), self.rw.ssa(), self.rw.behaviors())
+        MapComposer::new(self.rw.ctx(), self.rw.dialects(), self.rw.ssa(), self.rw.behaviors())
     }
 
     /// 上游 `AffineMap::inferFromExprList`：维、符号个数取表达式里出现的最大位置 + 1

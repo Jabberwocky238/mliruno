@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "linalg.softmax",
     format = "attr-dict `dimension` `(` $dimension `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` (`->` type($result)^)?",
+    traits(HasRecursiveMemoryEffects, Reads(input), Writes(input), Reads(output), Writes(output))
 )]
 pub struct SoftmaxOp {
     pub input: ValueId,

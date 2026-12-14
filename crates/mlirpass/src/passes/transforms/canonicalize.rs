@@ -4,7 +4,7 @@
 //! 1. 先序预扫描：已有的常量（`ConstantLike` 且折叠表能取到值）按（所在入口块、值、类型）去重；留下的挪到最近的
 //!    隔离 op（`IsIsolatedFromAbove`，或 pass 所在的 op）入口块开头（前一个已是本轮登记的常量则不挪）。
 //!    所有留下的 op 依先序进入工作表。
-//! 2. 工作表是去重的栈：死的 op 删掉（查 pass 保存的 [`EffectsTable`]）；非常量的 op 折叠（查 pass 保存的
+//! 2. 工作表是去重的栈：死的 op 删掉（查注册表的副作用 [`MemEffects`]）；非常量的 op 折叠（查 pass 保存的
 //!    [`FoldTable`]），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
 //!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
 //! 3. 所有改动都经 [`Rewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
@@ -22,6 +22,7 @@ use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
+use crate::alias::MemEffects;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -132,7 +133,7 @@ impl Pass for Canonicalize {
         for _ in 0..self.max_iterations {
             let mut changed = d.iteration(ssa);
             if self.cse_between_iterations {
-                changed |= eliminate(self.behaviors.effects(), cx.ctx(), ssa, op, &d.skip);
+                changed |= eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip);
             }
             if !changed {
                 break;
@@ -274,7 +275,7 @@ impl<'a> Driver<'_, 'a> {
             if !ssa.op(o).exists() {
                 continue;
             }
-            if self.pass.behaviors.effects().trivially_dead(self.ctx, ssa, o) {
+            if self.dialects.trivially_dead(self.ctx, ssa, o) {
                 self.erase(ssa, o);
                 changed = true;
                 continue;
@@ -306,6 +307,7 @@ impl<'a> Driver<'_, 'a> {
         }
         let s = Simplifier {
             ctx: self.ctx,
+            dialects: self.dialects,
             behaviors: &self.pass.behaviors,
             skip: &self.skip,
         };
@@ -433,7 +435,7 @@ impl<'a> Driver<'_, 'a> {
             let idle = !traits.iter().any(|t| self.ctx.has_trait(data, t))
                 && !b.fold().covers(name)
                 && !self.pass.rules.covers(name)
-                && !b.effects().contains(name);
+                && self.dialects.mem_access(self.ctx, ssa, o).is_none();
             self.inert[k] = if idle { 1 } else { 2 };
         }
         self.inert[k] == 1

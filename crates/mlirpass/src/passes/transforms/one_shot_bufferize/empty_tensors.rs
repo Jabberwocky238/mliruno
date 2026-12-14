@@ -92,7 +92,7 @@ impl Pass for EliminateEmptyTensors {
                     };
                     if let Some(p) = candidates.into_iter().find(|&p| ok(p)) {
                         plans.push((e, idx, user, p, Vec::new()));
-                    } else if let Some(moves) = (DefinitionMover { ssa, ctx: cx.ctx(), behaviors: &pass.behaviors }).plan(&needed, user) {
+                    } else if let Some(moves) = (DefinitionMover { ssa, ctx: cx.ctx(), dialects: cx.dialects(), behaviors: &pass.behaviors }).plan(&needed, user) {
                         // 找不到插入点：把要用到的值的定义挪到用处之前（上游 `moveValueDefinitions`）
                         plans.push((e, idx, user, user, moves));
                     }

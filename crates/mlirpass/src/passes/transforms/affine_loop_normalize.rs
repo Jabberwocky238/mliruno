@@ -50,7 +50,7 @@ impl AffineLoopNormalize {
             return;
         }
         let [lb_expr] = &lb.results[..] else { return };
-        let composer = MapComposer::new(cx.ctx(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         // 新上界：(上界 - 下界) 上取整除以步长
         let padded = AffineMap { dims: lb.dims, syms: lb.syms, results: alloc::vec![lb_expr.clone(); ub.results.len()] };
         let (mut diff, mut ub_operands) = composer.difference((&ub, &f.upper_bound_operands), (&padded, &f.lower_bound_operands));
@@ -93,7 +93,7 @@ impl AffineLoopNormalize {
         }
         let nl = (lb.dims + lb.syms) as usize;
         let (lb_ops, ub_ops) = p.map_operands.split_at(nl);
-        let composer = MapComposer::new(cx.ctx(), ssa, &self.behaviors);
+        let composer = MapComposer::new(cx.ctx(), cx.dialects(), ssa, &self.behaviors);
         let (ranges, range_ops) = composer.difference((&ub, ub_ops), (&lb, lb_ops));
         let Some(&body) = ssa.region(p.region).blocks().first() else { return };
         let ivs = ssa.block(body).args().to_vec();

@@ -6,7 +6,7 @@ use super::*;
 /// 取输出秩的恒等，等于缺省时不打印。
 #[mlir::op(
     "linalg.elementwise",
-    traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock)
+    traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs))
 )]
 pub struct Elementwise {
     pub inputs: Vec<ValueId>,

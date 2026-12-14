@@ -9,13 +9,14 @@ use crate::Behaviors;
 /// 借用 IR 与行为表回答"能否作维 / 符号"
 pub(crate) struct AffineValidity<'c, 's, 'a> {
     ctx: &'c Context,
+    dialects: &'c mlirformat::Dialects,
     ssa: &'s SsaCfg<'a>,
     behaviors: &'c Behaviors,
 }
 
 impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
-    pub(crate) fn new(ctx: &'c Context, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
-        Self { ctx, ssa, behaviors }
+    pub(crate) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors) -> Self {
+        Self { ctx, dialects, ssa, behaviors }
     }
 
     fn is_index(&self, v: ValueId) -> bool {
@@ -110,7 +111,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         if self.has_trait(d, Traits::CONSTANT_LIKE) {
             return true;
         }
-        if self.behaviors.speculation().pure(self.ctx, self.ssa, d) && self.ssa.op(d).operands().iter().all(|&o| self.is_valid_symbol_in(o, region)) {
+        if self.behaviors.speculation().pure(self.ctx, self.dialects, self.ssa, d) && self.ssa.op(d).operands().iter().all(|&o| self.is_valid_symbol_in(o, region)) {
             return true;
         }
         match self.dim_op(d) {

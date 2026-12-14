@@ -1,6 +1,7 @@
 //! tensor 方言的规范化规则（MLIR `TensorOps.cpp`）：`tensor.cast` 连用合并；切片 op 把常量偏移 / 大小 / 步长
 //! 并进静态数组（`OpWithOffsetSizesAndStridesConstantArgumentFolder`、`InsertSliceOpConstantArgumentFolder`）
 
+use crate::alias::MemEffects;
 use alloc::vec::Vec;
 
 use mlircontext::{Const, IntoStatic, OpId, ShapedType, TensorType, Type, ValueId};
@@ -869,7 +870,7 @@ impl<'a> Rule<'a> for ExtractFromTensorGenerate {
         let Some(g) = rw.ssa().value(r.tensor).defining_op().filter(|&d| rw.ssa().op(d).is::<tensor::GenerateOp>()) else {
             return false;
         };
-        if !rw.behaviors().effects().would_be_trivially_dead(rw.ctx(), rw.ssa(), g) {
+        if !rw.dialects().would_be_trivially_dead(rw.ctx(), rw.ssa(), g) {
             return false;
         }
         let Some(gen_op) = rw.ssa().op(g).get::<tensor::GenerateOp>() else { return false };

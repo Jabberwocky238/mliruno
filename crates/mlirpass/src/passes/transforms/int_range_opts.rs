@@ -19,6 +19,7 @@ use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use super::{Canonicalize, Sccp};
 use crate::behaviors::{ConstantIntRanges, IntRangeTable, IntRanges};
+use crate::alias::MemEffects;
 use crate::{Behaviors, Pass, PassCx, PassError, RegionSimplify, Rewriter, RuleTable};
 
 /// 可达性 + 范围
@@ -120,7 +121,7 @@ fn materialize_known(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, o: OpId)
         let done = replace_with_constant(rw, ranges, v, At::Before(o));
         replaced_all &= done || !rw.ssa().value(v).has_uses();
     }
-    if replaced_all && rw.behaviors().effects().trivially_dead(rw.ctx(), rw.ssa(), o) {
+    if replaced_all && rw.dialects().trivially_dead(rw.ctx(), rw.ssa(), o) {
         for v in results {
             ranges.remove(v);
         }

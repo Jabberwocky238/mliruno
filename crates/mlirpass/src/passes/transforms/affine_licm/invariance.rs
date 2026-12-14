@@ -7,12 +7,13 @@ use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::affine;
 
-use crate::{Behaviors, EffectKind};
+use crate::alias::MemEffects;
+use mlirformat::AccessKind;
 
 pub(super) struct Invariance<'c, 's, 'a> {
     ctx: &'c Context,
+    dialects: &'c mlirformat::Dialects,
     ssa: &'s SsaCfg<'a>,
-    behaviors: &'c Behaviors,
     /// 被外提的循环
     lp: OpId,
     iv: ValueId,
@@ -23,13 +24,13 @@ pub(super) struct Invariance<'c, 's, 'a> {
 }
 
 impl<'c, 's, 'a> Invariance<'c, 's, 'a> {
-    pub(super) fn new(ctx: &'c Context, ssa: &'s SsaCfg<'a>, behaviors: &'c Behaviors, lp: OpId, body: RegionId) -> Self {
+    pub(super) fn new(ctx: &'c Context, dialects: &'c mlirformat::Dialects, ssa: &'s SsaCfg<'a>, lp: OpId, body: RegionId) -> Self {
         let args = ssa.region(body).blocks().first().map(|&b| ssa.block(b).args().to_vec()).unwrap_or_default();
         let (iv, iter_args) = match args.split_first() {
             Some((&iv, rest)) => (iv, rest.to_vec()),
             None => (ValueId::default(), Vec::new()),
         };
-        Self { ctx, ssa, behaviors, lp, iv, iter_args, with_users: BTreeSet::new(), to_hoist: BTreeSet::new() }
+        Self { ctx, dialects, ssa, lp, iv, iter_args, with_users: BTreeSet::new(), to_hoist: BTreeSet::new() }
     }
 
     /// 仿射读写 op 的 memref（上游 `AffineReadOpInterface` / `AffineWriteOpInterface`）：（memref，是否写）
@@ -48,11 +49,11 @@ impl<'c, 's, 'a> Invariance<'c, 's, 'a> {
     }
 
     /// 上游 `hasEffect<E>(op, value)`：op 自己（不含 region 里的）对 `value` 有这种副作用
-    fn has_effect(&self, o: OpId, value: ValueId, kind: EffectKind) -> bool {
+    fn has_effect(&self, o: OpId, value: ValueId, kind: AccessKind) -> bool {
         if self.ctx.has_trait(self.ssa.op(o).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return false;
         }
-        self.behaviors.effects().of(self.ctx, self.ssa, o).is_some_and(|es| es.iter().any(|e| e.kind == kind && e.on == Some(value)))
+        self.dialects.effects(self.ctx, self.ssa, o).is_some_and(|es| es.iter().any(|e| e.kind == kind && e.addr == Some(value)))
     }
 
     /// 上游 `isOpLoopInvariant`
@@ -78,13 +79,13 @@ impl<'c, 's, 'a> Invariance<'c, 's, 'a> {
                 if user == o {
                     continue;
                 }
-                if (self.has_effect(user, memref, EffectKind::Write) || (self.has_effect(user, memref, EffectKind::Read) && write))
+                if (self.has_effect(user, memref, AccessKind::Write) || (self.has_effect(user, memref, AccessKind::Read) && write))
                     && ssa.op(user).ancestors().any(|a| a == self.lp)
                 {
                     return false;
                 }
             }
-        } else if !self.behaviors.effects().is_free(self.ctx, ssa, o) {
+        } else if !self.dialects.is_free(self.ctx, ssa, o) {
             return false;
         }
         for &v in op.operands() {

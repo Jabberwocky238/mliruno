@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.store",
     format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)",
-    traits(Store(value_to_store, base, indices))
+    traits(Store(value_to_store, base, indices), Writes(base))
 )]
 pub struct StoreOp {
     #[name = "valueToStore"]

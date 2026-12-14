@@ -10,7 +10,8 @@ use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, memref, nvgpu, vector};
 use mlirformat::{Exec, SsaCfg};
 
-use crate::behaviors::EffectKind;
+use crate::alias::MemEffects;
+use mlirformat::AccessKind;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
 const LINE_BYTES: i64 = 128;
@@ -171,8 +172,8 @@ fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId)
             Ok(None) => {
                 // 其余读写这块内存的 op：不认识，整个不做
                 if rw.ssa().op(o).operands().contains(&mem)
-                    && let Some(es) = rw.behaviors().effects().of(cx.ctx(), rw.ssa(), o)
-                    && es.iter().any(|e| e.on == Some(mem) && matches!(e.kind, EffectKind::Read | EffectKind::Write))
+                    && let Some(es) = rw.dialects().effects(cx.ctx(), rw.ssa(), o)
+                    && es.iter().any(|e| e.addr == Some(mem) && matches!(e.kind, AccessKind::Read | AccessKind::Write))
                 {
                     return false;
                 }
