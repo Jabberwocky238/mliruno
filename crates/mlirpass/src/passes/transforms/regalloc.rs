@@ -399,8 +399,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
             self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
         }
-        self.ret_fixups(&regs, n, &saves, fp_slot);
+        // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
+        self.ret_fixups(&regs, n, &saves, fp_slot);
         self.thread_jumps();
         Ok(())
     }
