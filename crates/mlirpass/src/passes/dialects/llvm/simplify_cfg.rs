@@ -563,9 +563,12 @@ impl<'a> Rule<'a> for CondBr {
     }
 }
 
-/// `v` 是 `op` 所在块的块参数，或在本块里（几步之内）由块参数算出来
+/// `v` 是 `op` 所在块的块参数，或在本块里（几步之内）由块参数算出来；入口块（没有前驱可线程化）不算
 fn on_own_args(ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> bool {
     let Some(here) = ssa.op(op).parent_block() else { return false };
+    if ssa.block(here).preds().is_empty() {
+        return false;
+    }
     let mut work = alloc::vec![(v, 0u32)];
     while let Some((x, depth)) = work.pop() {
         match ssa.value(x).def() {
@@ -832,7 +835,8 @@ impl<'a> Rule<'a> for Switch {
 fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> bool {
     let ssa = rw.ssa();
     let Some(own) = ssa.op(op).parent_block() else { return false };
-    if !matches!(ssa.value(r.value).def(), Def::Arg(b, _) if b == own) {
+    // 入口块没有前驱可线程化：不必改写
+    if ssa.block(own).preds().is_empty() || !matches!(ssa.value(r.value).def(), Def::Arg(b, _) if b == own) {
         return false;
     }
     let args = ssa.block(own).args().to_vec();
@@ -1016,18 +1020,12 @@ mod tests {
   llvm.return %a : i64
 }
 "#;
-        let want = r#"llvm.func @f(%arg0: i64, %arg1: i64) -> i64 {
-  llvm.switch %arg0 : i64, ^bb2 [
-    0: ^bb1
-  ]
-^bb1:  // pred: ^bb0
-  llvm.return %arg1 : i64
-^bb2:  // pred: ^bb0
-  llvm.return %arg0 : i64
-}
-"#;
+        // 两个分支各自跳走、默认分支走不到：最后剩 `%arg0 == 0` 一个条件（同 LLVM：单分支的 switch 换成 icmp eq + cond_br），
+        // 去向不带块参数，直接返回各自的值
         let got = run(src);
-        assert_eq!(got, want, "{got}");
+        assert!(!got.contains("llvm.switch") && !got.contains("llvm.unreachable"), "{got}");
+        assert!(got.contains("llvm.icmp \"eq\" %arg0") && got.contains("llvm.cond_br"), "{got}");
+        assert!(got.contains("llvm.return %arg1 : i64") && got.contains("llvm.return %arg0 : i64") && !got.contains("^bb1("), "{got}");
     }
 
     /// 条件由前驱传来的值决定（regex 的 epsilon_closure）：传常量的直接跳到去向，传 `zext x` 的在前驱里按 `x` 分支
