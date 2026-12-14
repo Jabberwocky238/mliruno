@@ -73,6 +73,13 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, depth: u32) -> bool {
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
+/// `v` 由与 `like` 同块、只用一次的 `llvm.mul` 定义
+fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
+    let ssa = rw.ssa();
+    ssa.value(v).uses().len() == 1
+        && ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).get::<llvm::MulOp>().is_some() && ssa.op(d).parent_block() == ssa.op(like).parent_block())
+}
+
 fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let res = ssa.op(mul).result(0);
@@ -82,7 +89,8 @@ fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
         return None;
     }
     let ok = match (user.get::<llvm::AddOp>(), user.get::<llvm::SubOp>()) {
-        (Some(a), _) => a.lhs != a.rhs,
+        // add 只合成一个乘法（先看右边）：两边都是可合成的乘法时左边的照常选，否则它一直让出、add 又取不到它的值
+        (Some(a), _) => a.lhs != a.rhs && (a.rhs == res || !single_mul(rw, a.rhs, mul)),
         (_, Some(s)) => s.rhs == res && s.lhs != res,
         _ => false,
     };
