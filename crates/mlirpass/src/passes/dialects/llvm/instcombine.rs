@@ -1359,7 +1359,9 @@ impl<'a> Rule<'a> for Gep {
     }
 }
 
-/// llvm.bitcast：到同类型、或转回原类型
+/// llvm.bitcast：到同类型、或转回原类型；整数常量转成 f32 / f64 时直接成浮点常量（同 LLVM 常量折叠；位型写成十六进制
+/// 字面量 `0x7FE0000000000000`）。libm exp 里 scalbn 的 0x1p1023 等写成 `f64::from_bits(常量)`：bitcast 留在分支前的块里，
+/// 物化常量（`llvm-remat-constants`）只把整数常量挪到它旁边，热路径每次调用都多算 6 条；折成浮点常量后按用处所在的块物化
 struct Bitcast;
 
 impl<'a> Rule<'a> for Bitcast {
@@ -1374,7 +1376,14 @@ impl<'a> Rule<'a> for Bitcast {
         {
             return to_value(rw, op, b.arg);
         }
-        false
+        let digits = match (&r.res, width(rw.ssa().value(r.arg).ty())) {
+            (Type::Float(mlircontext::FloatKind::F64), Some(64)) => 16,
+            (Type::Float(mlircontext::FloatKind::F32), Some(32)) => 8,
+            _ => return false,
+        };
+        let Some(bits) = cint(rw.ssa(), r.arg) else { return false };
+        let value = Attribute::Float { lit: Str::from(alloc::format!("0x{bits:0digits$X}")), ty: Some(r.res.clone()) };
+        rw.replace_with(op, &llvm::ConstantOp { value, res: r.res.clone(), ..Default::default() })
     }
 }
 
@@ -2064,6 +2073,26 @@ llvm.func @f(%n: i64) {
         let got = run(src);
         assert!(!got.contains("llvm.sub") && !got.contains("llvm.zext"), "{got}");
         assert!(got.contains("llvm.icmp \"ult\" %arg0, %arg1") && got.contains("llvm.icmp \"sle\" %arg0, %arg1"), "{got}");
+    }
+
+    /// 整数常量 bitcast 成 f64 / f32：直接成十六进制写的浮点常量（scalbn 的 0x1p1023）；向量的不折
+    #[test]
+    fn bitcast_int_const_to_float() {
+        let src = r#"llvm.func @f(%x: f64, %y: f32) -> f64 {
+  %c = llvm.mlir.constant(9214364837600034816 : i64) : i64
+  %k = llvm.bitcast %c : i64 to f64
+  %m = llvm.fmul %x, %k : f64
+  %d = llvm.mlir.constant(-1 : i32) : i32
+  %e = llvm.bitcast %d : i32 to f32
+  %n = llvm.fadd %y, %e : f32
+  %w = llvm.fpext %n : f32 to f64
+  %r = llvm.fadd %m, %w : f64
+  llvm.return %r : f64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.bitcast"), "{got}");
+        assert!(got.contains("0x7FE0000000000000 : f64") && got.contains("0xFFFFFFFF : f32"), "{got}");
     }
 
     /// bsearch 查找结尾：`zext (a < b) == zext (a > b)` 就是 `a == b`（ne 同理、有符号同理，两边次序任意）
