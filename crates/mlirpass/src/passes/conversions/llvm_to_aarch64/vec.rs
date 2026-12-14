@@ -874,6 +874,13 @@ impl<'a> Rule<'a> for VInsert {
         let mask = is_mask(&r.res);
         let mut e = Emit::new(rw, op);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
+        // 放进全 0 向量的第 0 道（rustc 后端读 64 位 NEON 向量就是这样）：`fmov d, x` / `fmov s, w` 写低位、清零其余（同 LLVM）
+        if i == 0 && !float && !mask && matches!(lane, 32 | 64) && e.rw.ssa().value(r.vector).defining::<llvm::ZeroOp>().is_some() {
+            let Some(s) = e.get(r.value) else { return false };
+            let x = to_vec(&mut e, s, lane == 64);
+            Cast::replace(e.rw, op, &[x]);
+            return true;
+        }
         let (Some(v), Some(s)) = (e.get(r.vector), e.get(r.value)) else { return false };
         let x = insert(&mut e, v, s, lane, float, mask, i);
         Cast::replace(e.rw, op, &[x]);
