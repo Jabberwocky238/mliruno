@@ -491,7 +491,9 @@ impl<'a> Rule<'a> for Invoke {
         let eh = |defs: &[DataReg], n: u8| defs.iter().position(|&d| d == DataReg::Gpr(Gpr::x(n))).map(|k| k + 1).expect("刚加上");
         let (ptr_at, sel_at) = (eh(&implicit_defs, 0), eh(&implicit_defs, 1));
         let Some(first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
-        let Some(lp) = rw.ssa().block(r.unwind_dest).first_op().filter(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
+        // 落地块里的 `llvm.landingpad`：前面可能有重算的常量（`llvm-remat-constants` 放在用处所在块的开头），展开器跳到块开头，
+        // 它们照样执行；异常指针 / 选择子是 invoke 的隐式写，常量不会占 x0 / x1
+        let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
         // 落地块的标记要的信息先取好：之后就改 IR 了，失败不能留半截
         let Some(pad) = pad_marker(rw, lp) else { return false };
         let mut e = Emit::new(rw, op);
