@@ -781,6 +781,37 @@ impl<'a> Rule<'a> for VBitcast {
     }
 }
 
+/// 64 位短向量的 bitcast：与 `i64` 之间 `fmov x, d` / `fmov d, x`（同 LLVM）；与别的 64 位短向量、`f64` 之间值不动
+/// （都在 d 寄存器里）
+struct VBitcastShort;
+
+impl<'a> Rule<'a> for VBitcastShort {
+    type Root = llvm::BitcastOp;
+
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ty = rw.ssa().value(r.arg).ty().clone();
+        let short = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 64, .. })) && !is_mask(t);
+        let in_d = |t: &Type<'_>| short(t) || matches!(t, Type::Float(mlircontext::FloatKind::F64));
+        let i64_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 64, .. });
+        if !(short(&ty) || short(&r.res)) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(a) = e.get(r.arg) else { return false };
+        let v = if in_d(&ty) && in_d(&r.res) {
+            a
+        } else if short(&ty) && i64_(&r.res) {
+            e.v(&aarch64::FmovToGp { rn: a, rd: XV, from: FpSize::D })
+        } else if i64_(&ty) && short(&r.res) {
+            e.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true })
+        } else {
+            return false;
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// llvm.mlir.constant（向量）
 struct VConstant;
 
@@ -1675,7 +1706,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(VCvt::<llvm::FPToUIOp>::new(Cvt::FToU));
     t.add(VExtMask::<llvm::SExtOp>::new(false));
     t.add(VExtMask::<llvm::ZExtOp>::new(true));
-    t.add(VBitcast);
+    t.add(VBitcast).add(VBitcastShort);
     t.add(VConstant);
     t.add(VZero::<llvm::ZeroOp>::new());
     t.add(VZero::<llvm::PoisonOp>::new());
