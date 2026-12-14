@@ -3,7 +3,8 @@ use super::*;
 /// subgroup block load
 #[mlir::op(
     "xevm.blockload",
-    format = "operands prop-dict attr-dict `:` functional-type(operands, results)"
+    format = "operands prop-dict attr-dict `:` functional-type(operands, results)",
+    traits(LLVM_AnyPointer(ptr), AnyTypeOf<XeVM_1DBlockOperand>(res), BlockLoad(res))
 )]
 pub struct BlockLoadOp {
     pub ptr: ValueId,

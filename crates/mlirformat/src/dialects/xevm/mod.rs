@@ -44,6 +44,7 @@ impl XevmDialect {
     }
 }
 
+mod constraints;
 mod blockload2d;
 mod blockload;
 mod blockprefetch2d;
@@ -71,6 +72,7 @@ mod local_id_x;
 mod local_id_y;
 mod local_id_z;
 
+use constraints::{BlockLoad, BlockLoad2d, BlockPrefetch2d, BlockStore, BlockStore2d, Extf, Memfence, Mma, Truncf, XeVM_1DBlockOperand, XeVM_HalfFloat, XeVM_MatrixElemVector, XeVM_NarrowInt, XeVM_ScaleOperand};
 pub use blockload2d::BlockLoad2dOp;
 pub use blockload::BlockLoadOp;
 pub use blockprefetch2d::BlockPrefetch2dOp;
@@ -97,3 +99,6 @@ pub use group_id_z::WorkgroupIdZOp;
 pub use local_id_x::WorkitemIdXOp;
 pub use local_id_y::WorkitemIdYOp;
 pub use local_id_z::WorkitemIdZOp;
+
+#[cfg(test)]
+mod test_verify;
