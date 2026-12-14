@@ -6,6 +6,8 @@
 //!   `dmb ish`，seq_cst 另在取数之前、存数之后各一条。
 //! - 地址是"基址 ± 常量"（`add` / `sub` 立即数）时折进访存指令的偏移：放得进按大小缩放的无符号 12 位偏移就用它，
 //!   否则 -256..256 时用不缩放的编码（`ldur` / `stur`，op 按偏移自己挑）。
+//! - 整数访存的地址是 `add xd, xn, xm` 或 `add xd, xn, xm, lsl #log2(大小)` 时改用寄存器偏移 `[xn, xm{, lsl #n}]`
+//!   （`add` 没别的使用者时随后被删掉）。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
 use alloc::vec::Vec;
@@ -63,6 +65,20 @@ pub(super) fn dmb(e: &mut Emit<'_, '_, '_>) {
 }
 
 /// 访问的字节数
+/// 地址是 `add xd, xn, xm{, lsl #log2(size)}`（虚拟结果、基址不是零寄存器）时的（基址，下标，是否移位）：
+/// 整数访存改用寄存器偏移的编码 `[xn, xm{, lsl #n}]`（同 LLVM 的 `ro_Xindexed`）
+fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool)> {
+    let a = e.rw.ssa().value(v).defining::<aarch64::AddShift>()?;
+    if a.shift != 0 || a.rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(a.rn).ty()).is_ok_and(|g| g.num == Some(31)) {
+        return None;
+    }
+    match u32::from(a.amount) {
+        0 => Some((a.rn, a.rm, false)),
+        n if size > 1 && 1i64 << n == size => Some((a.rn, a.rm, true)),
+        _ => None,
+    }
+}
+
 const fn bytes(c: Class) -> Option<i64> {
     match c {
         Class::X(1 | 8) => Some(1),
@@ -92,6 +108,26 @@ impl<'a> Rule<'a> for Load {
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
             dmb(&mut e);
+        }
+        if let Some((rn, rm, shift)) = reg_offset(&e, addr, size)
+            && let Class::X(_) = c
+        {
+            let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
+            let option = 3;
+            let v = match c {
+                Class::X(8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
+                Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
+                Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift }),
+                Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift }),
+                Class::X(16) => e.v(&aarch64::LdrshReg { rn, rm, rt: x, option, shift }),
+                Class::X(32) => e.v(&aarch64::LdrswReg { rn, rm, rt: x, option, shift }),
+                _ => e.v(&aarch64::LdrReg { rn, rm, rt: x, option, shift }),
+            };
+            if at_least(r.ordering, AtomicOrdering::Acquire) {
+                dmb(&mut e);
+            }
+            Cast::replace(e.rw, op, &[v]);
+            return true;
         }
         let (rn, offset) = address(&e, addr, size);
         let unscaled = false;
@@ -133,6 +169,22 @@ impl<'a> Rule<'a> for Store {
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         if at_least(r.ordering, AtomicOrdering::Release) {
             dmb(&mut e);
+        }
+        if let Some((rn, rm, shift)) = reg_offset(&e, addr, size)
+            && let Class::X(_) = c
+        {
+            let option = 3;
+            match c {
+                Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift }),
+                Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift }),
+                Class::X(32) => e.op(&aarch64::StrReg { rt: data, wide: false, rn, rm, option, shift }),
+                _ => e.op(&aarch64::StrReg { rt: data, wide: true, rn, rm, option, shift }),
+            };
+            if at_least(r.ordering, AtomicOrdering::SeqCst) {
+                dmb(&mut e);
+            }
+            e.rw.erase(op);
+            return true;
         }
         let (rn, offset) = address(&e, addr, size);
         let unscaled = false;
