@@ -12,7 +12,7 @@ use mlircontext::{IdMap, OpId, Traits};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
-use super::loops::{loops, Cfg};
+use super::loops::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -50,6 +50,18 @@ impl Pass for RematerializeConstants {
         for r in ssa.op(op).regions().to_vec() {
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let lps = loops(&cfg);
+            let (inner, parent) = nest(&cfg, &lps);
+            // 含 `b` 不含 `home` 的最里层循环：沿嵌套树从 `b` 的最里层循环往外找
+            let escape = |b: usize, home: usize| {
+                let mut k = inner[b];
+                while let Some(i) = k {
+                    if !lps[i].contains(home) {
+                        return Some(i);
+                    }
+                    k = parent[i];
+                }
+                None
+            };
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
             for c in consts {
                 let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
@@ -61,8 +73,8 @@ impl Pass for RematerializeConstants {
                     if !cfg.reachable(b) {
                         continue;
                     }
-                    while let Some(l) = lps.iter().find(|l| l.contains(b) && !l.contains(home)) {
-                        let Some(d) = cfg.idom(l.header) else { break };
+                    while let Some(i) = escape(b, home) {
+                        let Some(d) = cfg.idom(lps[i].header) else { break };
                         b = d;
                     }
                     if b != home {

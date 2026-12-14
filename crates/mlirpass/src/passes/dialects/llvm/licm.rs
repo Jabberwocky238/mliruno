@@ -63,10 +63,11 @@ impl Pass for LoopHoist {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
-            // 先给缺前置块的循环插前置块（改了结构就重算）
+            // 先给缺前置块的循环插前置块：一轮插完所有循环（各自只改进自己头的入边，互不影响），改了结构就重算再查一遍
+            // （每轮只插一个时，dev 档循环多的大函数要重算 CFG / 支配树几百次）
             for _ in 0..256 {
                 let Some(cfg) = Cfg::new(ssa, r) else { break };
-                if !loops(&cfg).iter().any(|l| ensure_preheader(cx, ssa, &cfg, l)) {
+                if !loops(&cfg).iter().fold(false, |changed, l| ensure_preheader(cx, ssa, &cfg, l) | changed) {
                     break;
                 }
             }

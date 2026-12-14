@@ -126,10 +126,13 @@ impl Loop {
     }
 }
 
-/// 全部自然循环，里层（块少）的在前
+/// 全部自然循环，里层（块少）的在前。每个循环只走自己的块（标记数组按轮次复用，不按块数清零 / 扫描），
+/// 总代价是各循环体大小之和（dev 档的大函数头多、块多，按头 × 块数会卡死）
 pub(super) fn loops(cfg: &Cfg) -> Vec<Loop> {
+    let n = cfg.blocks.len();
     let mut out = Vec::new();
-    for h in 0..cfg.blocks.len() {
+    let mut mark = vec![usize::MAX; n];
+    for h in 0..n {
         if !cfg.reachable(h) {
             continue;
         }
@@ -137,21 +140,44 @@ pub(super) fn loops(cfg: &Cfg) -> Vec<Loop> {
         if latches.is_empty() {
             continue;
         }
-        let mut seen = vec![false; cfg.blocks.len()];
-        seen[h] = true;
+        mark[h] = h;
+        let mut body = vec![h];
         let mut stack = latches.clone();
         while let Some(x) = stack.pop() {
-            if seen[x] {
+            if mark[x] == h {
                 continue;
             }
-            seen[x] = true;
-            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && !seen[p]));
+            mark[x] = h;
+            body.push(x);
+            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && mark[p] != h));
         }
-        let body: Vec<usize> = (0..cfg.blocks.len()).filter(|&b| seen[b]).collect();
+        body.sort_unstable();
         out.push(Loop { header: h, latches, body });
     }
     out.sort_by_key(|l| l.body.len());
     out
+}
+
+/// 循环嵌套树（`lps` 是 [`loops`] 的结果）：每块所在的最里层循环，每个循环的直接外层循环（都是 `lps` 的下标）
+pub(super) fn nest(cfg: &Cfg, lps: &[Loop]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    let mut inner = vec![None; cfg.blocks.len()];
+    let mut parent: Vec<Option<usize>> = vec![None; lps.len()];
+    // 块少的先来：块第一次被认领的就是最里层；已被认领的块，把它所在那棵树的根挂到当前循环下
+    for (i, l) in lps.iter().enumerate() {
+        for &b in &l.body {
+            let Some(mut k) = inner[b] else {
+                inner[b] = Some(i);
+                continue;
+            };
+            while let Some(p) = parent[k] {
+                k = p;
+            }
+            if k != i {
+                parent[k] = Some(i);
+            }
+        }
+    }
+    (inner, parent)
 }
 
 /// `from` 块的终结符经唯一一条边跳到 `to` 时传的操作数；有多条边或查不到分支行为时为 `None`
