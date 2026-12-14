@@ -36,7 +36,6 @@ pub(super) const CC_E: u8 = 4;
 pub(super) const CC_NE: u8 = 5;
 pub(super) const CC_BE: u8 = 6;
 pub(super) const CC_A: u8 = 7;
-pub(super) const CC_S: u8 = 8;
 pub(super) const CC_P: u8 = 10;
 pub(super) const CC_NP: u8 = 11;
 pub(super) const CC_L: u8 = 12;
@@ -438,8 +437,20 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         super::intr::ctz(self, a)
     }
 
-    fn reverse(&mut self, _: ValueId, _: bool) -> Option<ValueId> {
-        None
+    fn ctz_nonzero(&mut self, a: ValueId) -> ValueId {
+        self.v(&x86::BsfRr { src1: a, src2: a, dst: XV, ..Default::default() })
+    }
+
+    /// `bswap`；按位翻转再在字节内按 4 / 2 / 1 位对换
+    fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
+        use super::super::isel::swap_bits;
+        let mut r = self.v(&x86::BswapR { src1: a, dst: XV, ..Default::default() });
+        if !bytes {
+            r = swap_bits(self, r, 4, 0x0f0f_0f0f_0f0f_0f0f);
+            r = swap_bits(self, r, 2, 0x3333_3333_3333_3333);
+            r = swap_bits(self, r, 1, 0x5555_5555_5555_5555);
+        }
+        Some(r)
     }
 
     /// `cmp a, b`，返回标志

@@ -12,6 +12,7 @@
 
 mod float;
 mod int;
+mod intr;
 mod rotate;
 mod wide;
 
@@ -27,6 +28,7 @@ use crate::Rewriter;
 
 pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
+pub(super) use intr::{register as register_intr, swap_bits};
 pub(super) use rotate::{Funnel, register as register_rotate};
 pub(super) use wide::register as register_wide;
 
@@ -140,6 +142,10 @@ pub(super) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 64 位前导零 / 尾随零个数（0 时为 64）
     fn clz(&mut self, a: ValueId) -> ValueId;
     fn ctz(&mut self, a: ValueId) -> ValueId;
+    /// 已知不为 0 的 `a` 的尾随零个数（x86 省掉为 0 时的修正）
+    fn ctz_nonzero(&mut self, a: ValueId) -> ValueId {
+        self.ctz(a)
+    }
     /// 漏斗移位里目标有专门指令的情形；没有时为 `None`（见 `rotate.rs`）
     fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
         None
