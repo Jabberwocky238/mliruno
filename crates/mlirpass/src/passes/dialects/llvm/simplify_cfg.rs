@@ -387,6 +387,60 @@ fn thread_const_wide(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> O
     Some((dest, mapped))
 }
 
+/// [`thread_const_wide`] 因为去向 `dest` 直接用了 `succ` 的块参数（改道后 `succ` 不再支配它）而做不了时：`dest` 只有 `succ`
+/// 这一个前驱、`succ` 定义的值在块外只有 `dest` 用、且都是块参数，就先给 `dest` 加同类型的块参数、由 `succ` 那条边传入
+/// （同 [`forward_tag_args`]），再线程化。两步在同一次改写里做完，免得 [`single_pred_args`] 在中间把新参数又换回去。
+/// hashbrown 探测：命中 / 落空各传常量标志给汇合块，汇合块按标志分支、命中的去向用着汇合块传来的下标
+fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let ssa = rw.ssa();
+    if loop_header(ssa, succ) {
+        return None;
+    }
+    let t = ssa.block(succ).last_op()?;
+    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let defined = pure_defs(ssa, succ, t)?;
+    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let (k, dest) = if c & 1 == 1 { (0, cb.true_dest) } else { (1, cb.false_dest) };
+    if dest == succ || cb.true_dest == cb.false_dest || loop_header(ssa, dest) || ssa.block(dest).preds().len() != 1 {
+        return None;
+    }
+    let args = ssa.block(succ).args().to_vec();
+    let mut used = Vec::new();
+    for &v in &defined {
+        for u in ssa.value(v).uses() {
+            match ssa.op(u.op).parent_block() {
+                Some(b) if b == succ => {}
+                Some(b) if b == dest && args.contains(&v) => {
+                    if !used.contains(&v) {
+                        used.push(v);
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+    if used.is_empty() {
+        return None;
+    }
+    let mut ops = rw.behaviors().branch().operands(ssa, t, k)?;
+    let uses: Vec<(ValueId, Vec<(OpId, usize)>)> = used
+        .iter()
+        .map(|&a| (a, ssa.value(a).uses().iter().filter(|u| ssa.op(u.op).parent_block() == Some(dest)).map(|u| (u.op, u.index as usize)).collect()))
+        .collect();
+    for (a, us) in uses {
+        let ty = rw.ssa().value(a).ty().clone();
+        let n = rw.add_arg(dest, ty);
+        for (o, i) in us {
+            rw.set_operand(o, i, n);
+        }
+        ops.push(a);
+    }
+    if !rw.set_branch_operands(rw.behaviors().branch(), t, k, ops) {
+        return None;
+    }
+    thread_const_wide(rw.ssa(), succ, operands)
+}
+
 /// `b` 是循环头：有回边进来，即某个前驱被 `b` 支配（从入口块出发、不经过 `b` 走不到它）；走太远判不了时当作是
 fn loop_header(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
     let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
@@ -547,6 +601,15 @@ impl<'a> Rule<'a> for CondBr {
         let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, r.false_dest, &r.false_dest_operands)).flatten());
         let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_switch(ssa, r.true_dest, &r.true_dest_operands)).flatten());
         let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_switch(ssa, r.false_dest, &r.false_dest_operands)).flatten());
+        // 去向用着后继的块参数挡住了改道：先转发再改道（一次只做一边）
+        let (t, f) = if t.is_none() && f.is_none() {
+            match (Some(r.true_dest) != parent).then(|| forward_then_thread(rw, r.true_dest, &r.true_dest_operands)).flatten() {
+                Some(e) => (Some(e), None),
+                None => (None, (Some(r.false_dest) != parent).then(|| forward_then_thread(rw, r.false_dest, &r.false_dest_operands)).flatten()),
+            }
+        } else {
+            (t, f)
+        };
         if t.is_some() || f.is_some() {
             let (true_dest, true_dest_operands) = t.unwrap_or((r.true_dest, r.true_dest_operands.clone()));
             let (false_dest, false_dest_operands) = f.unwrap_or((r.false_dest, r.false_dest_operands.clone()));
@@ -905,6 +968,31 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// hashbrown 探测：命中传 (1, 下标)、落空传 (0, _) 给汇合块，汇合块判标志、命中的去向用着汇合块的下标参数：
+    /// 下标改由边传入去向，命中那条边直接改到去向（不再经过汇合块判标志）
+    #[test]
+    fn forward_then_thread_flag() {
+        let src = r#"llvm.func @g(i64)
+llvm.func @f(%a: i1, %i: i64, %n: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.cond_br %a, ^bb1(%c1, %i : i64, i64), ^bb1(%c0, %n : i64, i64)
+^bb1(%flag: i64, %idx: i64):
+  %z = llvm.icmp "eq" %flag, %c0 : i64
+  llvm.cond_br %z, ^bb3, ^bb2
+^bb2:
+  llvm.call @g(%idx) : (i64) -> ()
+  llvm.return
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        // 不再有按标志判断的 icmp
+        assert!(!got.contains("llvm.icmp"), "{got}");
+        assert!(got.contains("llvm.call @g(%arg1)"), "{got}");
     }
 
     /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→
