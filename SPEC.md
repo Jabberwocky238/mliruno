@@ -1519,14 +1519,21 @@ x86 / riscv / aarch64 / ks 等机器方言上游 MLIR 没有，不在此项（�
 3. **地址追溯**：并入 12.17.2。
 4. 两份 sroa（`llvm-sroa` 与上游 `sroa`）是 12.3 定下的，**不合并 pass**，只合并它们的布局 / 偏移 / 用途遍历（12.17.2）。
 
-#### 12.17.5 分派（2026-12-13，统筹 011c98；四个会话均摊，每人一个结构性任务 + 约 330 个 verify 缺口，没有人空手）
+#### 12.17.5 分派（2026-12-13 统筹 011c98；七个会话均摊，每人都有份，没有人空手）
 
-| 会话 | 结构性任务 | verify 份额（12.17.3，约 330 个） | 先后 |
+**测试（用户 2026-12-13 定）：除统筹 011c98 外任何会话不许跑测试**（cargo test / nextest / bench、`~/unotest/run.py`、`run-*.sh`、`probe.sh`、`parity.py`、`upstream_run.py`、`compare.py` 等），
+用户级 PreToolUse hook（`~/.claude/hooks/no-test.sh`）直接拦截。各会话只用 `cargo check` / `cargo build` 保证编得过，**直接快速推进、随做随提交**；提交号发给 011c98，由它统一跑回归，
+发现退步再派回原作者修。上文 12.17 总原则里"回归"一条改由统筹执行。
+
+| 会话 | 结构性任务 | verify 份额（12.17.3） | 先后 |
 |---|---|---|---|
-| indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 + nvvm 182 = 353 | 先提交工作区里未提交的别名层（若是你写的），再做 |
-| 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表；cse / licm / affine_licm / canonicalize 改问别名层 | transform 136 + tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 325 | 与 a00e77 共用别名层文件，先约好接口（`Access` 结构由你定，`FuncAlias` 由 a00e77 定） |
-| mliruno 编译 Rust、C、C++ 支持 [b506ae] | 12.17.4-1 选指令公共层（`conversions/isel/` + `IselTarget`，三家合计 ≥ −2000 行）；12.17.1 第 6 步机器方言访存事实 | rocdl 349 | 选指令改完先跑三个架构的 run-*.sh |
-| jw238-1f [f201c8]（verify 负责人） | 12.17.3 公共词汇（`TypeConstraint` 通用变体、`AllElementTypesMatch` / `TypesMatchWith` / `AllShapesMatch` / `AttrSizedOperandSegments` / `ParentOneOf`）——**最先做，别人等它**；12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build`） | 其余 27 个方言：sparse_tensor 32、amdgpu 29、async 28、nvgpu 25、xevm 25、xegpu 19、vector 18、affine 11、linalg 8 + 98 个具名结构化 op（宏统一生成）、ml_program 8、memref 7、tensor 5、index 5、func 5、cf 4、quant 3、bufferization 3、complex 2、ub 1、arm（手工对照 ArmSME）≈ 336 | 词汇先行；`ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
+| indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 | 别名层由 b506ae 先提交（它写的），之后归你 |
+| 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表；cse / licm / affine_licm / canonicalize 改问别名层 | tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 189 | `Access` 结构由你定，`FuncAlias` 由 a00e77 定 |
+| mliruno 编译 Rust、C、C++ 支持 [b506ae] | 先提交工作区的别名层；12.17.4-1 选指令公共层（`conversions/isel/` + `IselTarget`，三家合计 ≥ −2000 行）；12.17.1 第 6 步机器方言访存事实 | —（结构性任务最重） | |
+| jw238-1f [f201c8]（verify 负责人） | 12.17.3 公共词汇（`TypeConstraint` 通用变体、`AllElementTypesMatch` / `TypesMatchWith` / `AllShapesMatch` / `AttrSizedOperandSegments` / `ParentOneOf`）——**最先做，别人等它** | 核心方言：vector 18、affine 11、linalg 8 + 98 个具名结构化 op（宏统一生成）、ml_program 8、memref 7、tensor 5、index 5、func 5、cf 4、quant 3、bufferization 3、complex 2、ub 1、arm（对照 ArmSME）≈ 180 | 词汇做完通知全体 |
+| jw238-43 [1d8e41] | 12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build` / `Type`、`Attribute` 方法），删光复制 | rocdl 349（多为 `I32` / 向量类型约束） | `ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
+| jw238-5b [c05196] | — | nvvm 182 + sparse_tensor 32 + amdgpu 29 + async 28 = 271 | |
+| 12.11 x86 [3fe3bb] | — | transform 136 + nvgpu 25 + xevm 25 + xegpu 19 = 205 | |
 
 - 共享文件（`mlirformat/src/constraint/`、`macros/src/op/*.rs`、`alias/mod.rs`、`mlirformat/src/mem_access.rs`）按 hunk 提交，冲突时等 3 秒重读重试，三次不成找对方协商（CLAUDE.md）。
-- 进度：每人完成一个方言 / 一步就在本表后面追加"完成：…（提交号，行数变化，unotest x/7651）"。统筹 011c98 汇总、答疑；统筹答不了的问用户。
+- 进度：每人完成一个方言 / 一步就在本表后面追加"完成：…（提交号，行数变化）"，并 SendMessage 给 011c98；回归结果由 011c98 追加。统筹答不了的问用户。
