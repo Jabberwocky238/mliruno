@@ -205,7 +205,7 @@ impl LoopRotate {
         });
         let lbr = match (only_br_to(lb), split) {
             (Some(b), _) => b,
-            (None, Some(t)) => {
+            (None, Some(_)) => {
                 let Some((_, _, ops)) = edge_operands(ssa, &self.branches, lb, hb) else { return false };
                 llvm::BrOp { dest: hb, dest_operands: ops, ..Default::default() }
             }
