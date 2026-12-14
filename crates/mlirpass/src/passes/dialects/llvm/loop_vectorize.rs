@@ -1695,7 +1695,8 @@ mod tests {
         assert!(got.contains(": vector<4xi32>, !llvm.ptr") && got.contains("llvm.udiv"), "{got}");
     }
 
-    /// 结构体数组的 u64 字段（每圈前进 16 字节、读 8 字节）：逐道读标量拼成 vector<2xi64> 再累加
+    /// 结构体数组的 u64 字段（每圈前进 16 字节、读 8 字节）：逐道拼成 vector<2xi64> 只省得了一条加法、又多两条放道，
+    /// 估算不划算（gather_pays）→ 只交错：4 个标量累加器，每份地址各加 16 字节
     #[test]
     fn strided_gather() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -1715,7 +1716,8 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(got.contains("llvm.insertelement") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
+        assert!(!got.contains("vector<"), "{got}");
+        assert_eq!(got.matches("llvm.load").count(), 5, "4 份交错 + 余数循环：{got}");
     }
 
     /// 结构体数组的 u32 与 u8 字段（每圈前进 12 字节，struct_aos 去掉乘法的样子）：VF 按 u8 定为 16，u8 字段逐道拼成
