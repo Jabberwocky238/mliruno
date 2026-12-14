@@ -136,6 +136,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
                 break;
             }
             done.push(hb);
+            mixed_mul_to_signed::<T>(cx, ssa, &cfg, l);
             if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
@@ -494,6 +495,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             if op.is::<llvm::FPExtOp>() || op.is::<llvm::FPTruncOp>() {
                 let k = if op.is::<llvm::FPExtOp>() { VecOp::FPExt } else { VecOp::FPTrunc };
                 if (wi.min(wo), wi.max(wo)) != (32, 64) || !T::vector_op(k, 32, true) {
+                    return None;
+                }
+                // f64 → f32 要把两个 <2xf32> 拼成 <4xf32>：选指令的 shufflevector 还只认两个源与结果同为 128 位的，
+                // 拼不了（73 编 op_fconv 报 shufflevector 没能转换）；等选指令认得半宽拼接再打开
+                if k == VecOp::FPTrunc {
                     return None;
                 }
                 continue;
@@ -1425,6 +1431,36 @@ fn mul_wide<T: IselTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     sa == sb && wa.max(wb) * 2 <= w && T::vector_op(VecOp::MulWide { signed: sa }, w / 2, false)
 }
 
+/// 循环里 `sext(a: n 位) * zext(b: m 位)`（结果 w 位，n ≤ w/2、m < w/2；op_sext_zext 的 `i16 as i64 * u8 as i64`）：
+/// zext 那边改成 `sext(zext(b → w/2 位))`——零扩展到 w/2 位后最高位是 0，再符号扩展与直接零扩展相同——两边都成了从不超过一半宽的
+/// 符号扩展，按有符号加宽乘向量化（[`mul_wide`]，选指令 smull）。不向量化时 instcombine 把 `sext(zext x)` 折回 `zext x`
+fn mixed_mul_to_signed<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
+    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| ssa.block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
+    for o in ops {
+        let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { continue };
+        let Some(w) = wv(ssa, ssa.op(o).result(0)) else { continue };
+        if w < 16 || !T::vector_op(VecOp::MulWide { signed: true }, w / 2, false) {
+            continue;
+        }
+        let sext_w = |v: ValueId| ssa.value(v).defining::<llvm::SExtOp>().and_then(|x| wv(ssa, x.arg));
+        let zext_of = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().and_then(|x| Some((x.arg, wv(ssa, x.arg)?)));
+        for (k, (s, z)) in [(1usize, (m.lhs, m.rhs)), (0, (m.rhs, m.lhs))] {
+            let (Some(n), Some((b, mw))) = (sext_w(s), zext_of(z)) else { continue };
+            if n * 2 > w || mw * 2 >= w {
+                continue;
+            }
+            let half = Type::int(w / 2);
+            let full = Type::int(w);
+            let mut bld = Build::new(ssa, cx.dialects());
+            let at = At::Before(o);
+            let z2 = bld.value(&llvm::ZExtOp { arg: b, res: half, ..Default::default() }, at);
+            let s2 = bld.value(&llvm::SExtOp { arg: z2, res: full, ..Default::default() }, at);
+            ssa.op_mut(o).set_operand(k, s2);
+            break;
+        }
+    }
+}
+
 /// `op` 在循环 `blocks` 里
 fn in_loop_op(ssa: &SsaCfg<'_>, r: RegionId, blocks: &[BlockId], op: OpId) -> bool {
     block_in(ssa, op, r).is_some_and(|b| blocks.contains(&b))
@@ -2114,8 +2150,10 @@ mod tests {
         assert!(got.contains("vector<2xf32> to vector<2xf64>") && got.contains("-> vector<4xf32>"), "{got}");
     }
 
-    /// `*y = *x as f32`（f64 → f32）：两个 <2xf64> 各 fptrunc 成 <2xf32>，再拼成 <4xf32> 写
+    /// `*y = *x as f32`（f64 → f32）：两个 <2xf64> 各 fptrunc 成 <2xf32>，再拼成 <4xf32> 写。
+    /// 选指令还拼不了两个 64 位向量，暂不向量化（见 analyze 里 FPTrunc 那条）
     #[test]
+    #[ignore = "等选指令认得 <2xf32> 拼 <4xf32> 的 shufflevector"]
     fn fptrunc_narrowed() {
         let src = r#"llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}) {
   llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
@@ -2165,5 +2203,35 @@ mod tests {
         assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert!(got.contains("[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30]") && got.contains("[1, 3, 5, 7"), "偶道 / 奇道：{got}");
         assert!(got.matches("llvm.insertelement").count() < 4, "不逐道拼（至多累加器初值）：{got}");
+    }
+
+    /// op_sext_zext 的 `c[0] as i8 as i64 + i16::from_le_bytes(c) as i64 * c[1] as i64`：一边符号扩展、一边零扩展，zext 改写成 sext(zext → i32) 后按有符号加宽乘向量化
+    #[test]
+    fn mixed_ext_mul_widened() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %a = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i16
+  %q1 = llvm.getelementptr %q[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b = llvm.load %q1 {alignment = 1 : i64} : !llvm.ptr -> i8
+  %sa = llvm.sext %a : i16 to i64
+  %zb = llvm.zext %b : i8 to i64
+  %m = llvm.mul %sa, %zb : i64
+  %c = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i8
+  %sc = llvm.sext %c : i8 to i64
+  %t = llvm.add %s, %sc : i64
+  %s2 = llvm.add %t, %m : i64
+  %q2 = llvm.getelementptr %q[2] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add") && got.lines().any(|l| l.contains("llvm.mul") && l.contains("vector<2xi64>")), "{got}");
     }
 }
