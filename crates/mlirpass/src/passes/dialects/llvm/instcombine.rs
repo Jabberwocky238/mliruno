@@ -431,9 +431,77 @@ impl<'a> Rule<'a> for And {
                     }
                 }
             }
+            // 所需位穿过 and / or 树（同 LLVM SimplifyDemandedBits 穿过 xor 常量）：树里的 xor(y, K) 在所需位上 K 全是 1 就是 ~y、
+            // 全是 0 就是 y。serde_json 的 SWAR（每字节只要 bit7）：~(x ^ 0x22…) 与 ~(x ^ 0x5c…) 都成 ~x，再提公因式成一条 bic
+            for (x, c) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+                let Some(c) = cint(ssa, c) else { continue };
+                if let Some((user, i, y, flip)) = demanded_xor(ssa, x, mask(c, w), w, DEMANDED_DEPTH) {
+                    let v = if flip {
+                        let ones = konst(rw, user, w, mask(u64::MAX, w));
+                        rw.create_value(&llvm::XOrOp { lhs: y, rhs: ones, res: r.res.clone(), ..Default::default() }, user)
+                    } else {
+                        y
+                    };
+                    rw.set_operand(user, i, v);
+                    return true;
+                }
+            }
         }
         binary(rw, op, Bin::And, r.lhs, r.rhs, &r.res)
     }
+}
+
+/// [`demanded_xor`] 往下看的层数
+const DEMANDED_DEPTH: u32 = 6;
+
+/// `v` 只有 `d` 里的位有人要：沿只此一处用的 and / or 往下找可化简的 `xor(y, K)`（K 常量，不是全 1）——所需位上 K 全是 1
+/// （换成 `~y`，flip）或全是 0（换成 `y`）。给出（用它的 op，操作数下标，y，flip）
+fn demanded_xor(ssa: &SsaCfg<'_>, v: ValueId, d: u64, w: u32, depth: u32) -> Option<(OpId, usize, ValueId, bool)> {
+    if depth == 0 || d == 0 || ssa.value(v).uses().len() != 1 {
+        return None;
+    }
+    let o = ssa.value(v).defining_op()?;
+    let kids: Vec<(ValueId, u64)> = if let Some(a) = ssa.op(o).get::<llvm::AndOp>() {
+        match (cint(ssa, a.lhs), cint(ssa, a.rhs)) {
+            (_, Some(k)) => alloc::vec![(a.lhs, d & k)],
+            (Some(k), _) => alloc::vec![(a.rhs, d & k)],
+            _ => alloc::vec![(a.lhs, d), (a.rhs, d)],
+        }
+    } else if let Some(x) = ssa.op(o).get::<llvm::OrOp>() {
+        alloc::vec![(x.lhs, d), (x.rhs, d)]
+    } else {
+        return None;
+    };
+    for (i, (k, dk)) in kids.into_iter().enumerate() {
+        if let Some(x) = ssa.value(k).defining::<llvm::XOrOp>()
+            && ssa.value(k).uses().len() == 1
+        {
+            for (y, kc) in [(x.lhs, x.rhs), (x.rhs, x.lhs)] {
+                let Some(kc) = cint(ssa, kc) else { continue };
+                let kc = mask(kc, w);
+                if kc == mask(u64::MAX, w) {
+                    continue;
+                }
+                let idx = ssa.op(o).operands().iter().position(|&z| z == k).unwrap_or(i);
+                if kc & dk == dk {
+                    return Some((o, idx, y, true));
+                }
+                if kc & dk == 0 {
+                    return Some((o, idx, y, false));
+                }
+            }
+        }
+        if let Some(hit) = demanded_xor(ssa, k, dk, w, depth - 1) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+/// `v` 是 `~x`（`xor x, -1`）时的 `x`
+fn not_of(ssa: &SsaCfg<'_>, v: ValueId, w: u32) -> Option<ValueId> {
+    let x = ssa.value(v).defining::<llvm::XOrOp>()?;
+    [(x.lhs, x.rhs), (x.rhs, x.lhs)].into_iter().find(|&(_, c)| cint(ssa, c).map(|c| mask(c, w)) == Some(mask(u64::MAX, w))).map(|(y, _)| y)
 }
 
 /// [`maybe_one`] 看的层数：u64::from_le_bytes 的 8 字节 or 树（7 层 or + shl + zext）连同 sroa 插入的 and 掩码要看到底
@@ -530,6 +598,22 @@ impl<'a> Rule<'a> for Or {
             // 同一个字节铺满每个字节位置（[b; 8] 读成 u64，hashbrown 的 h2 组匹配）：一次乘法
             let k = konst(rw, op, w, mask(0x0101_0101_0101_0101, w));
             return rw.replace_with(op, &llvm::MulOp { lhs: b, rhs: k, res: r.res.clone(), ..Default::default() });
+        }
+        // 提公因式：or(and(a, n), and(b, n)) → and(or(a, b), n)（两个 and 只此一处用；n 是同一个值、或同一个 x 的两个 ~x）
+        if let Some(w) = width(&r.res).filter(|&w| w <= 64) {
+            let ssa = rw.ssa();
+            let and = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|_| ssa.value(v).uses().len() == 1);
+            let same = |p: ValueId, q: ValueId| p == q || not_of(ssa, p, w).is_some_and(|x| not_of(ssa, q, w) == Some(x));
+            if let (Some(a), Some(b)) = (and(r.lhs), and(r.rhs)) {
+                for (an, ao) in [(a.rhs, a.lhs), (a.lhs, a.rhs)] {
+                    for (bn, bo) in [(b.rhs, b.lhs), (b.lhs, b.rhs)] {
+                        if same(an, bn) && cint(ssa, an).is_none() {
+                            let t = rw.create_value(&llvm::OrOp { lhs: ao, rhs: bo, res: r.res.clone(), ..Default::default() }, op);
+                            return rw.replace_with(op, &llvm::AndOp { lhs: t, rhs: an, res: r.res.clone(), ..Default::default() });
+                        }
+                    }
+                }
+            }
         }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
     }
@@ -1493,6 +1577,45 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
     }
 
     /// `Ord::cmp` 的三路比较与 -1 / 0 / 1 比：各成一次比较（u32 与 i32）
+    /// serde_json 的 SWAR：每字节只要 bit7，~(x ^ 0x22…)（合成 x ^ ~0x22…）就是 ~x；三项提公因式成 (a | b | c) & ~x
+    #[test]
+    fn swar_demanded_not() {
+        let got = run(r#"llvm.func @f(%x: i64, %a: i64, %b: i64, %c: i64) -> i64 {
+  %m1 = llvm.mlir.constant(-1 : i64) : i64
+  %k1 = llvm.mlir.constant(-2459565876494606883 : i64) : i64
+  %k2 = llvm.mlir.constant(-6655295901103053917 : i64) : i64
+  %hi = llvm.mlir.constant(-9187201950435737472 : i64) : i64
+  %n0 = llvm.xor %x, %m1 : i64
+  %t0 = llvm.and %a, %n0 : i64
+  %n1 = llvm.xor %x, %k1 : i64
+  %t1 = llvm.and %b, %n1 : i64
+  %n2 = llvm.xor %x, %k2 : i64
+  %t2 = llvm.and %c, %n2 : i64
+  %o1 = llvm.or %t0, %t1 : i64
+  %o2 = llvm.or %t2, %o1 : i64
+  %r = llvm.and %o2, %hi : i64
+  llvm.return %r : i64
+}
+"#);
+        assert!(!got.contains("-2459565876494606883") && !got.contains("-6655295901103053917"), "xor 常量化成 ~x：{got}");
+        assert_eq!(got.matches("llvm.and").count(), 2, "(a | b | c) & ~x 再 & 掩码：{got}");
+    }
+
+    /// 所需位上 K 全是 0（0x7f7f…，只要每字节 bit7）：xor 去掉
+    #[test]
+    fn demanded_xor_dropped() {
+        let got = run(r#"llvm.func @f(%x: i64, %a: i64) -> i64 {
+  %k = llvm.mlir.constant(9187201950435737471 : i64) : i64
+  %hi = llvm.mlir.constant(-9187201950435737472 : i64) : i64
+  %n = llvm.xor %x, %k : i64
+  %t = llvm.or %a, %n : i64
+  %r = llvm.and %t, %hi : i64
+  llvm.return %r : i64
+}
+"#);
+        assert!(!got.contains("llvm.xor"), "0x7f7f… 的每字节 bit7 都是 0：{got}");
+    }
+
     #[test]
     fn three_way_compare() {
         let src = r#"llvm.func @f(%a: i32, %b: i32) -> i1 {
