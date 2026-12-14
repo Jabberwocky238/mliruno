@@ -974,6 +974,86 @@ impl Isa for Aarch64 {
         Some(ADDR)
     }
 
+    /// `ldr` / `str`（含 `ldur` / `stur`）的基址与 `add` / `sub` 立即数的源：新偏移须放得进缩放的 12 位或 9 位有符号偏移
+    fn rebase(&self, cx: &mut Cx<'_, '_>, op: OpId, base: ValueId, to: ValueId, delta: i64, apply: bool) -> bool {
+        let fits = |off: i64, size: i64| (off >= 0 && off % size == 0 && off / size < 4096) || (-256..=255).contains(&off);
+        let ssa = &*cx.ssa;
+        if let Some(mut l) = ssa.op(op).get::<aarch64::Ldr>() {
+            let Lo12::Imm(off) = l.offset else { return false };
+            let size = match l.rt {
+                DataReg::Gpr(g) => if g.wide { 8 } else { 4 },
+                DataReg::Fpr(f) => match f.size { FpSize::B => 1, FpSize::H => 2, FpSize::S => 4, FpSize::D => 8, FpSize::Q => 16 },
+            };
+            if l.rn != base || !fits(off + delta, size) {
+                return false;
+            }
+            if apply {
+                l.rn = to;
+                l.offset = Lo12::Imm(off + delta);
+                l.unscaled = false;
+                return cx.ssa.op_mut(op).update(&l).is_ok();
+            }
+            return true;
+        }
+        if let Some(mut st) = ssa.op(op).get::<aarch64::Str>() {
+            let Lo12::Imm(off) = st.offset else { return false };
+            let size = match st.kind {
+                DataKind::W | DataKind::Fp(FpSize::S) => 4,
+                DataKind::Fp(FpSize::B) => 1,
+                DataKind::Fp(FpSize::H) => 2,
+                DataKind::Fp(FpSize::Q) => 16,
+                _ => 8,
+            };
+            // 基址之外的 operand（存的值）恰是帧指针的不改
+            if st.rn != base || st.data == base || !fits(off + delta, size) {
+                return false;
+            }
+            if apply {
+                st.rn = to;
+                st.offset = Lo12::Imm(off + delta);
+                st.unscaled = false;
+                return cx.ssa.op_mut(op).update(&st).is_ok();
+            }
+            return true;
+        }
+        if let Some(mut a) = ssa.op(op).get::<aarch64::AddImm>() {
+            let Lo12::Imm(k) = a.imm else { return false };
+            if a.rn != base || a.lsl12 || !(0..4096).contains(&(k + delta)) {
+                return false;
+            }
+            if apply {
+                a.rn = to;
+                a.imm = Lo12::Imm(k + delta);
+                return cx.ssa.op_mut(op).update(&a).is_ok();
+            }
+            return true;
+        }
+        if let Some(sb) = ssa.op(op).get::<aarch64::SubImm>() {
+            // `base - k` = `to + (delta - k)`
+            let v = delta - i64::from(sb.imm12);
+            if sb.rn != base || sb.lsl12 || !(-4095..4096).contains(&v) {
+                return false;
+            }
+            if apply {
+                if v >= 0 {
+                    let a = aarch64::AddImm { rn: to, rd: sb.rd, imm: Lo12::Imm(v), lsl12: false };
+                    let mut c = Cursor { at: mlirformat::At::Before(op) };
+                    let new = cx.val(&mut c, &a);
+                    let old = cx.ssa.op(op).result(0);
+                    cx.ssa.value_mut(old).replace_all_uses(new);
+                    cx.ssa.op_mut(op).erase();
+                } else {
+                    let mut sb = sb;
+                    sb.rn = to;
+                    sb.imm12 = (-v) as u16;
+                    return cx.ssa.op_mut(op).update(&sb).is_ok();
+                }
+            }
+            return true;
+        }
+        false
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee: Vec<u8> = (19..=28).collect();
         if with_fp {

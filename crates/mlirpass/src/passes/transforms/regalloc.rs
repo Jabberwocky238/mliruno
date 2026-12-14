@@ -229,6 +229,10 @@ pub(super) trait Isa {
     fn addr_scratch(&self) -> Option<u8> {
         None
     }
+    /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`（[`REBASE_FRAME`]）；`apply` 时就地改写
+    fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
+        false
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -295,6 +299,8 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
+/// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
+const REBASE_FRAME: bool = false;
 /// 调用所在块相对循环头的频率不超过这么多才算冷
 const COLD_REL: f64 = 1.0 / 16.0;
 /// 帧小时把现算地址的寄存器借给分配器（[`Isa::addr_scratch`]）；验证完再打开
@@ -405,10 +411,18 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for (class, n) in saved {
             saves.push((class, n, self.new_slot()));
         }
-        let fp_slot = fp.map(|_| self.new_slot());
         // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
         let pushed = self.isa.entry_pushed();
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
+        // 叶子函数的帧对象改经 sp 访问、不建帧记录（同 LLVM 的 frame-pointer=non-leaf）：帧指针的每个使用都能改成
+        // `sp + 偏移 + 帧大小` 时才改（先按没有帧指针槽算帧大小，只查不改，全都能改再改）
+        let n0 = (self.used + frame + pushed + 15) / 16 * 16 - pushed;
+        let rebase = REBASE_FRAME && !calls && fp.is_some_and(|fp| {
+            let n = n0;
+            let uses: Vec<OpId> = self.ssa().value(fp).uses().iter().map(|u| u.op).collect();
+            !uses.is_empty() && uses.iter().all(|&o| self.isa.rebase(&mut self.cx, o, fp, self.sp1, n, false))
+        });
+        let fp_slot = fp.filter(|_| !rebase).map(|_| self.new_slot());
         let n = if pushed != 0 && self.used + frame == 0 && !calls { 0 } else { (self.used + frame + pushed + 15) / 16 * 16 - pushed };
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
@@ -440,6 +454,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.isa.store(&mut self.cx, &mut c, fp_in, sp1, slot);
                 let new = self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.fp);
                 self.cx.ssa.value_mut(fp).define(new);
+            }
+            // 帧指针的使用改成相对序言之后的 sp（帧指针 = sp + 帧大小）
+            if rebase && let Some(fp) = fp {
+                let uses: Vec<OpId> = self.ssa().value(fp).uses().iter().map(|u| u.op).collect();
+                for o in uses {
+                    let done = self.isa.rebase(&mut self.cx, o, fp, sp1, n, true);
+                    debug_assert!(done, "检查过能改");
+                }
             }
             // 调用帧信息（序言之后）：CFA = 序言之后的 sp + 帧大小 + 进入时已压的字节；各寄存器存放处相对 CFA
             let cfa = n + pushed;
