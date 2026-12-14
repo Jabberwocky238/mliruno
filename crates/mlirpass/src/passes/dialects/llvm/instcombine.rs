@@ -498,6 +498,45 @@ fn demanded_xor(ssa: &SsaCfg<'_>, v: ValueId, d: u64, w: u32, depth: u32) -> Opt
     None
 }
 
+/// 块参数 `v` 在每条进来的边上都不为 0：传进来的是非零常量、`v` 自己（循环里原样传回）、或这条边由 `cond_br` 的条件
+/// 保证不为 0（`x == 0` 的假边上传 x；`a == b` 的假边上传 a - b / b - a；`ne` 的真边同理）
+fn nonzero_arg(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+    let mlirformat::Def::Arg(b, i) = ssa.value(v).def() else { return false };
+    let i = i as usize;
+    let preds = ssa.block(b).preds();
+    if preds.is_empty() {
+        return false;
+    }
+    preds.iter().all(|u| {
+        let t = u.op;
+        let (x, cond) = if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
+            (br.dest_operands.get(i).copied(), None)
+        } else if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
+            if cb.true_dest == cb.false_dest {
+                return false;
+            }
+            if u.index == 0 { (cb.true_dest_operands.get(i).copied(), Some((cb.condition, true))) } else { (cb.false_dest_operands.get(i).copied(), Some((cb.condition, false))) }
+        } else {
+            return false;
+        };
+        let Some(x) = x else { return false };
+        if x == v || cint(ssa, x).is_some_and(|k| k != 0) {
+            return true;
+        }
+        let Some((c, taken)) = cond else { return false };
+        let Some(c) = ssa.value(c).defining::<llvm::ICmpOp>() else { return false };
+        // 这条边上 c.lhs ≠ c.rhs
+        let differ = (c.predicate == ICmpPredicate::Eq && !taken) || (c.predicate == ICmpPredicate::Ne && taken);
+        if !differ {
+            return false;
+        }
+        if (x == c.lhs && cint(ssa, c.rhs) == Some(0)) || (x == c.rhs && cint(ssa, c.lhs) == Some(0)) {
+            return true;
+        }
+        ssa.value(x).defining::<llvm::SubOp>().is_some_and(|s| (s.lhs == c.lhs && s.rhs == c.rhs) || (s.lhs == c.rhs && s.rhs == c.lhs))
+    })
+}
+
 /// `v` 是 `~x`（`xor x, -1`）时的 `x`
 fn not_of(ssa: &SsaCfg<'_>, v: ValueId, w: u32) -> Option<ValueId> {
     let x = ssa.value(v).defining::<llvm::XOrOp>()?;
@@ -783,6 +822,21 @@ impl<'a> Rule<'a> for ICmp {
                 return to_const(rw, op, 1, u64::from((oa == ob) == (r.predicate == ICmpPredicate::Eq)));
             }
         }
+        // p == gep inbounds p[n]（元素一个字节）→ n == 0（同 LLVM：inbounds 的偏移不回绕）
+        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
+            let ssa = rw.ssa();
+            for (p, q) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+                let Some(g) = ssa.value(q).defining::<llvm::GEPOp>() else { continue };
+                let byte = matches!(&g.elem_type, Attribute::Type(t) if width(t) == Some(8) || alloc::format!("{t}") == "!llvm.array<1 x i8>");
+                let inb = matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0));
+                if g.base == p && byte && inb && g.dynamic_indices.len() == 1 {
+                    let n = g.dynamic_indices[0];
+                    let Some(nw) = width(ssa.value(n).ty()) else { continue };
+                    let z = konst(rw, op, nw, 0);
+                    return rw.replace_with(op, &llvm::ICmpOp { lhs: n, rhs: z, ..r.clone() });
+                }
+            }
+        }
         let Some(w) = width(rw.ssa().value(r.lhs).ty()) else { return false };
         let (ca, cb) = (cint(rw.ssa(), r.lhs), cint(rw.ssa(), r.rhs));
         if let (Some(a), Some(b)) = (ca, cb) {
@@ -805,6 +859,22 @@ impl<'a> Rule<'a> for ICmp {
             };
             if let Some(p) = p {
                 return rw.replace_with(op, &llvm::ICmpOp { lhs: u.a, rhs: u.b, predicate: p, ..r.clone() });
+            }
+        }
+        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && cb == Some(0) {
+            let ssa = rw.ssa();
+            // select(a <u C 或 a ≤u C, a, K) == 0，K ≠ 0：a == 0 时条件一定成立，就是 a == 0（slice::chunks 的 min(len, 16)）
+            if let Some(sel) = ssa.value(r.lhs).defining::<llvm::SelectOp>()
+                && cint(ssa, sel.false_value).is_some_and(|k| mask(k, w) != 0)
+                && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
+                && c.lhs == sel.true_value
+                && (c.predicate == ICmpPredicate::Ule || (c.predicate == ICmpPredicate::Ult && cint(ssa, c.rhs).is_some_and(|k| k != 0)))
+            {
+                return rw.replace_with(op, &llvm::ICmpOp { lhs: sel.true_value, ..r.clone() });
+            }
+            // 块参数在每条进来的边上都不为 0（常量、自己传回自己、或这条边的条件说它不为 0）：== 0 为假
+            if nonzero_arg(ssa, r.lhs) {
+                return to_const(rw, op, 1, u64::from(r.predicate == ICmpPredicate::Ne));
             }
         }
         if ca.is_some() {
@@ -1629,6 +1699,34 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
 }
 "#);
         assert!(!got.contains("llvm.xor"), "0x7f7f… 的每字节 bit7 都是 0：{got}");
+    }
+
+    /// slice::chunks(16)：块的首尾指针相等（块为空）的判断——p == p + min(len, 16) → min(len, 16) == 0 → len == 0，
+    /// 而 len 在进循环与回边上都不为 0（入口 len == 0 的假边、回边 min == len 的假边上传 len - min）：判断折成假
+    #[test]
+    fn chunk_never_empty() {
+        let got = run(r#"llvm.func @g(!llvm.ptr, !llvm.ptr)
+llvm.func @f(%p0: !llvm.ptr, %n0: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %e = llvm.icmp "eq" %n0, %c0 : i64
+  llvm.cond_br %e, ^bb3, ^bb1(%p0, %n0 : !llvm.ptr, i64)
+^bb1(%p: !llvm.ptr, %n: i64):
+  %lt = llvm.icmp "ult" %n, %c16 : i64
+  %m = llvm.select %lt, %n, %c16 : i1, i64
+  %q = llvm.getelementptr inbounds|nuw %p[%m] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %rest = llvm.sub %n, %m : i64
+  %empty = llvm.icmp "eq" %p, %q : !llvm.ptr
+  llvm.cond_br %empty, ^bb3, ^bb2
+^bb2:
+  llvm.call @g(%p, %q) : (!llvm.ptr, !llvm.ptr) -> ()
+  %last = llvm.icmp "eq" %m, %n : i64
+  llvm.cond_br %last, ^bb3, ^bb1(%q, %rest : !llvm.ptr, i64)
+^bb3:
+  llvm.return
+}
+"#);
+        assert_eq!(got.matches("llvm.icmp").count(), 3, "块为空的判断折掉，剩入口、min 与最后一块：{got}");
     }
 
     #[test]
