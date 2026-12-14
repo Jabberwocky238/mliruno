@@ -182,6 +182,10 @@ impl Walk<'_> {
         if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
+        // 结果在定死的寄存器里（条件标志、物理寄存器）：之间可能被别的 op 改写，不能合并
+        if ssa.op(o).results().iter().any(|&r| super::fixed_register(ssa.value(r).ty())) {
+            return;
+        }
         let Some(effects) = self.effects.effects(self.ctx, ssa, o) else { return };
         // 只读缺省内存的才能合并；易变状态（计数器等）的读每次都不同
         if effects.iter().any(|e| !e.is_memory_read()) {

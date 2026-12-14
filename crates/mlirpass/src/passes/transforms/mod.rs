@@ -58,6 +58,7 @@ mod sccp;
 mod mem2reg;
 mod sroa;
 mod machine;
+pub(crate) use machine::fixed_register;
 mod regalloc;
 mod regalloc_prog;
 mod riscv_pool;

@@ -201,6 +201,19 @@ impl Roles {
     }
 }
 
+/// 值的类型是定死的寄存器：条件标志（aarch64 `nzcv`、x86 `eflags`）或带编号的物理寄存器。这样的值只在写它之后、
+/// 下一个写同一寄存器的 op 之前有效，不是普通的 SSA 值：定义它的 op 不能合并（CSE）也不能挪动（LICM）
+pub(crate) fn fixed_register(t: &Type<'_>) -> bool {
+    use mlirformat::dialects::{aarch64, riscv, x86};
+    aarch64::Nzcv::try_from(t).is_ok()
+        || x86::Eflags::try_from(t).is_ok()
+        || aarch64::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
+        || aarch64::Fpr::try_from(t).is_ok_and(|f| f.num.is_some())
+        || x86::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
+        || riscv::Gpr::try_from(t).is_ok_and(|g| g.num.is_some())
+        || riscv::Fpr::try_from(t).is_ok_and(|f| f.num.is_some())
+}
+
 /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
 /// `plain` 认可的 op（operand 寄存器可任意换）读 `b` 的改读 `a`；拷贝没人用了就删。调用之后全部作废
 /// （调用者保存的寄存器被破坏）。`reg`：值的物理寄存器；编号为 `sp` 的寄存器（sp / 零寄存器）不碰
@@ -253,8 +266,10 @@ pub(super) fn copy_prop(
             }
         }
     }
+    // 分配后的值可以不经 SSA 使用、经物理寄存器流到汇合块（汇合块读的是另一个前驱里同一寄存器的名字），
+    // 所以没人用的拷贝还要目标寄存器在块末已死才删
     for o in copies {
-        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() {
+        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() && phys(ssa, ssa.op(o).result(0)).is_some_and(|d| dead_at_end(ssa, roles, o, d, &phys)) {
             ssa.op_mut(o).erase();
         }
     }
@@ -279,7 +294,8 @@ pub(super) fn copy_prop(
             }
             let Some(o) = ssa.value(src).defining_op() else { continue };
             let Some(j) = ops[..i].iter().position(|&x| x == o) else { continue };
-            if ssa.value(src).uses().len() != 1 || ssa.op(o).results().len() != 1 || !plain(ssa, o) || roles.tied(ssa, o).is_some() {
+            // `s` 的寄存器也可能经汇合块流出去（同上），改写 op 的目标前要它在拷贝之后到块末已死
+            if ssa.value(src).uses().len() != 1 || ssa.op(o).results().len() != 1 || !plain(ssa, o) || roles.tied(ssa, o).is_some() || !dead_at_end(ssa, roles, c, s, &phys) {
                 continue;
             }
             let touches = |x: OpId| {
@@ -295,6 +311,21 @@ pub(super) fn copy_prop(
             ssa.op_mut(c).erase();
         }
     }
+}
+
+/// 物理寄存器 `r` 在 op `at` 之后到块末已死：块里之后有 op 重写它，或块以返回结束（没有后继）。
+/// 之后的读都是 SSA 使用，由调用方另看
+fn dead_at_end(ssa: &SsaCfg<'_>, roles: &Roles, at: OpId, r: (RegClass, u8), phys: &impl Fn(&SsaCfg<'_>, ValueId) -> Option<(RegClass, u8)>) -> bool {
+    let mut next = ssa.op(at).next();
+    let mut last = at;
+    while let Some(x) = next {
+        if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) {
+            return true;
+        }
+        last = x;
+        next = ssa.op(x).next();
+    }
+    roles.is_ret(ssa, last)
 }
 
 /// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型

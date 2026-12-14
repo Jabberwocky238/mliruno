@@ -117,6 +117,10 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     if !op.regions().is_empty() || op.results().len() != 1 {
         return false;
     }
+    // 结果在定死的寄存器里（条件标志、物理寄存器）的不挪：循环里别的 op 会改写它
+    if op.results().iter().any(|&r| crate::passes::transforms::fixed_register(ssa.value(r).ty())) {
+        return false;
+    }
     let pure = mem.dialects.mem_access(mem.ctx, ssa, o).is_some_and(|a| a.is_empty());
     if !pure {
         return false;
