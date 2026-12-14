@@ -34,11 +34,6 @@ impl FpWidth {
         }
     }
 
-    /// 过渡用：还在用 `double: bool` 的目标代码（llvm_to_riscv 的浮点，12.20.2 由 5b 改）；那边改完后删掉
-    pub(crate) fn of_double(double: bool) -> Self {
-        if double { Self::F64 } else { Self::F32 }
-    }
-
     /// 另一种宽度（精度转换的源）
     pub(crate) fn other(self) -> Self {
         match self {

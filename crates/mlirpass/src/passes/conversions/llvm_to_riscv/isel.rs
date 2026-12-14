@@ -84,8 +84,8 @@ pub(crate) struct RvIsel<'r, 's, 'a, X> {
 pub(crate) enum Cmp {
     /// 整数：左边，右边（寄存器或常量）
     Int(ValueId, Result<ValueId, i64>),
-    /// 浮点（`f64` 为真）：两边
-    Float(bool, ValueId, ValueId),
+    /// 浮点（宽度）：两边
+    Float(FpWidth, ValueId, ValueId),
 }
 
 /// 整数条件码里"两边对调"的位（低 3 位是 `b<cond>` 的 funct3：eq ne _ _ lt ge ltu geu）
@@ -188,76 +188,78 @@ impl<'s, 'a, X: RvXlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     }
 
     fn fbin(&mut self, k: FBin, fw: FpWidth, rs1: ValueId, rs2: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
         let e = &mut self.e;
-        match (k, double) {
-            (FBin::Add, false) => e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }),
-            (FBin::Add, true) => e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }),
-            (FBin::Sub, false) => e.v(&riscv::FsubS { rs1, rs2, ..Default::default() }),
-            (FBin::Sub, true) => e.v(&riscv::FsubD { rs1, rs2, ..Default::default() }),
-            (FBin::Mul, false) => e.v(&riscv::FmulS { rs1, rs2, ..Default::default() }),
-            (FBin::Mul, true) => e.v(&riscv::FmulD { rs1, rs2, ..Default::default() }),
-            (FBin::Div, false) => e.v(&riscv::FdivS { rs1, rs2, ..Default::default() }),
-            (FBin::Div, true) => e.v(&riscv::FdivD { rs1, rs2, ..Default::default() }),
+        match (k, fw) {
+            (FBin::Add, FpWidth::F32) => e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }),
+            (FBin::Add, FpWidth::F64) => e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }),
+            (FBin::Sub, FpWidth::F32) => e.v(&riscv::FsubS { rs1, rs2, ..Default::default() }),
+            (FBin::Sub, FpWidth::F64) => e.v(&riscv::FsubD { rs1, rs2, ..Default::default() }),
+            (FBin::Mul, FpWidth::F32) => e.v(&riscv::FmulS { rs1, rs2, ..Default::default() }),
+            (FBin::Mul, FpWidth::F64) => e.v(&riscv::FmulD { rs1, rs2, ..Default::default() }),
+            (FBin::Div, FpWidth::F32) => e.v(&riscv::FdivS { rs1, rs2, ..Default::default() }),
+            (FBin::Div, FpWidth::F64) => e.v(&riscv::FdivD { rs1, rs2, ..Default::default() }),
         }
     }
 
     /// `fneg` 即 `fsgnjn a, a`
     fn fneg(&mut self, fw: FpWidth, a: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        if double {
-            self.e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() })
-        } else {
-            self.e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() })
+        match fw {
+            FpWidth::F64 => self.e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
         }
     }
 
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
-        let double = fw == FpWidth::F64;
         // `f32` 的位按 32 位有符号数放（`lui` + `addiw` 一类，同 `float.rs` 的 `const_bits`）
-        fbits_value(&mut self.e, double, if double { bits } else { i64::from(bits as i32) })
+        let bits = match fw {
+            FpWidth::F64 => bits,
+            FpWidth::F32 => i64::from(bits as i32),
+        };
+        fbits_value(&mut self.e, fw, bits)
     }
 
     fn fcmp(&mut self, fw: FpWidth, a: ValueId, b: ValueId) -> Cmp {
-        let double = fw == FpWidth::F64;
-        Cmp::Float(double, a, b)
+        Cmp::Float(fw, a, b)
     }
 
     fn fselect(&mut self, fw: FpWidth, c: ValueId, t: ValueId, f: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        select_value(&mut self.e, if double { Class::F64 } else { Class::F32 }, c, t, f)
+        let class = match fw {
+            FpWidth::F64 => Class::F64,
+            FpWidth::F32 => Class::F32,
+        };
+        select_value(&mut self.e, class, c, t, f)
     }
 
     /// `w` 不到 32 位的已扩展（无符号的已零扩展，在 32 位有符号的范围里）
     fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        cvt_to_fp(&mut self.e, double, w > 32, !signed && w >= 32, a)
+        cvt_to_fp(&mut self.e, fw, w > 32, !signed && w >= 32, a)
     }
 
     fn fp_to_int(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        cvt_to_int(&mut self.e, double, w == 64, !signed && w >= 32, a)
+        cvt_to_int(&mut self.e, fw, w == 64, !signed && w >= 32, a)
     }
 
     fn fp_convert(&mut self, to: FpWidth, rs1: ValueId) -> ValueId {
-        let to_double = to == FpWidth::F64;
-        if to_double {
-            self.e.v(&riscv::FcvtDS { rs1, ..Default::default() })
-        } else {
-            self.e.v(&riscv::FcvtSD { rs1, ..Default::default() })
+        match to {
+            FpWidth::F64 => self.e.v(&riscv::FcvtDS { rs1, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FcvtSD { rs1, ..Default::default() }),
         }
     }
 
     /// `fmv.x.d` / `fmv.x.w`（后者结果符号扩展）
     fn fp_to_gp(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        if double { self.e.v(&riscv::FmvXD { rs1, ..Default::default() }) } else { self.e.v(&riscv::FmvXW { rs1, ..Default::default() }) }
+        match fw {
+            FpWidth::F64 => self.e.v(&riscv::FmvXD { rs1, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FmvXW { rs1, ..Default::default() }),
+        }
     }
 
     fn gp_to_fp(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
-        let double = fw == FpWidth::F64;
-        if double { self.e.v(&riscv::FmvDX { rs1, ..Default::default() }) } else { self.e.v(&riscv::FmvWX { rs1, ..Default::default() }) }
+        match fw {
+            FpWidth::F64 => self.e.v(&riscv::FmvDX { rs1, ..Default::default() }),
+            FpWidth::F32 => self.e.v(&riscv::FmvWX { rs1, ..Default::default() }),
+        }
     }
 }
 
@@ -532,9 +534,9 @@ impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     fn setcc(&mut self, flags: Cmp, cc: u8) -> ValueId {
         match flags {
             Cmp::Int(a, rhs) => self.int_value(cc, a, rhs),
-            Cmp::Float(double, a, b) => {
+            Cmp::Float(fw, a, b) => {
                 let p = FPREDS[usize::from(cc - FLOAT)];
-                fcmp_value(&mut self.e, double, p, a, b)
+                fcmp_value(&mut self.e, fw, p, a, b)
             }
         }
     }

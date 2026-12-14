@@ -18,6 +18,7 @@ use super::super::Cast;
 use super::abi::{f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, wide};
 use super::int::select_value;
+use crate::behaviors::FpWidth;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 舍入模式：向零
@@ -134,33 +135,33 @@ enum Ord3 {
     Le,
 }
 
-fn fcmp3<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, k: Ord3, a: ValueId, b: ValueId) -> ValueId {
-    match (double, k) {
-        (false, Ord3::Eq) => e.v(&riscv::FeqS { rs1: a, rs2: b, ..Default::default() }),
-        (false, Ord3::Lt) => e.v(&riscv::FltS { rs1: a, rs2: b, ..Default::default() }),
-        (false, Ord3::Le) => e.v(&riscv::FleS { rs1: a, rs2: b, ..Default::default() }),
-        (true, Ord3::Eq) => e.v(&riscv::FeqD { rs1: a, rs2: b, ..Default::default() }),
-        (true, Ord3::Lt) => e.v(&riscv::FltD { rs1: a, rs2: b, ..Default::default() }),
-        (true, Ord3::Le) => e.v(&riscv::FleD { rs1: a, rs2: b, ..Default::default() }),
+fn fcmp3<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, k: Ord3, a: ValueId, b: ValueId) -> ValueId {
+    match (fw, k) {
+        (FpWidth::F32, Ord3::Eq) => e.v(&riscv::FeqS { rs1: a, rs2: b, ..Default::default() }),
+        (FpWidth::F32, Ord3::Lt) => e.v(&riscv::FltS { rs1: a, rs2: b, ..Default::default() }),
+        (FpWidth::F32, Ord3::Le) => e.v(&riscv::FleS { rs1: a, rs2: b, ..Default::default() }),
+        (FpWidth::F64, Ord3::Eq) => e.v(&riscv::FeqD { rs1: a, rs2: b, ..Default::default() }),
+        (FpWidth::F64, Ord3::Lt) => e.v(&riscv::FltD { rs1: a, rs2: b, ..Default::default() }),
+        (FpWidth::F64, Ord3::Le) => e.v(&riscv::FleD { rs1: a, rs2: b, ..Default::default() }),
     }
 }
 
 /// 有序谓词的值（0 / 1）；`p` 必须是有序谓词
-fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, p: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
+fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, p: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     match p {
-        FCmpPredicate::Oeq => fcmp3(e, double, Ord3::Eq, a, b),
-        FCmpPredicate::Olt => fcmp3(e, double, Ord3::Lt, a, b),
-        FCmpPredicate::Ole => fcmp3(e, double, Ord3::Le, a, b),
-        FCmpPredicate::Ogt => fcmp3(e, double, Ord3::Lt, b, a),
-        FCmpPredicate::Oge => fcmp3(e, double, Ord3::Le, b, a),
+        FCmpPredicate::Oeq => fcmp3(e, fw, Ord3::Eq, a, b),
+        FCmpPredicate::Olt => fcmp3(e, fw, Ord3::Lt, a, b),
+        FCmpPredicate::Ole => fcmp3(e, fw, Ord3::Le, a, b),
+        FCmpPredicate::Ogt => fcmp3(e, fw, Ord3::Lt, b, a),
+        FCmpPredicate::Oge => fcmp3(e, fw, Ord3::Le, b, a),
         FCmpPredicate::One => {
-            let x = fcmp3(e, double, Ord3::Lt, a, b);
-            let y = fcmp3(e, double, Ord3::Lt, b, a);
+            let x = fcmp3(e, fw, Ord3::Lt, a, b);
+            let y = fcmp3(e, fw, Ord3::Lt, b, a);
             e.or(x, y)
         }
         _ => {
-            let x = fcmp3(e, double, Ord3::Eq, a, a);
-            let y = fcmp3(e, double, Ord3::Eq, b, b);
+            let x = fcmp3(e, fw, Ord3::Eq, a, a);
+            let y = fcmp3(e, fw, Ord3::Eq, b, b);
             e.and(x, y)
         }
     }
@@ -181,20 +182,20 @@ impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
 
 /// 浮点比较（结果 0 / 1）：转换并替换 `op`
 pub(in super::super) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
-    let double = match Class::of(rw.ssa().value(lhs).ty()) {
-        Some(Class::F32) => false,
-        Some(Class::F64) => true,
+    let fw = match Class::of(rw.ssa().value(lhs).ty()) {
+        Some(Class::F32) => FpWidth::F32,
+        Some(Class::F64) => FpWidth::F64,
         _ => return false,
     };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = fcmp_value(&mut e, double, predicate, a, b);
+    let v = fcmp_value(&mut e, fw, predicate, a, b);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// 浮点比较 `a predicate b` 的值（0 / 1）
-pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
+pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     // 无序谓词：对应有序谓词取反
     let (p, negate) = match predicate {
         FCmpPredicate::Ueq => (FCmpPredicate::One, true),
@@ -210,7 +211,7 @@ pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, p
         FCmpPredicate::False => e.li(0),
         FCmpPredicate::True => e.li(1),
         p => {
-            let v = ordered(e, double, p, a, b);
+            let v = ordered(e, fw, p, a, b);
             if negate { e.xori(v, 1) } else { v }
         }
     }
@@ -220,9 +221,9 @@ pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, p
 pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let xlen = X::BITS;
     let Some(w) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
-    let double = match Class::of(res) {
-        Some(Class::F32) => false,
-        Some(Class::F64) => true,
+    let fw = match Class::of(res) {
+        Some(Class::F32) => FpWidth::F32,
+        Some(Class::F64) => FpWidth::F64,
         _ => return false,
     };
     let mut e = Emit::<X>::new(rw, op);
@@ -237,22 +238,22 @@ pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
         (32, s) => (a, false, !s),
         (_, s) => (a, true, !s),
     };
-    let v = cvt_to_fp(&mut e, double, wide, unsigned, rs1);
+    let v = cvt_to_fp(&mut e, fw, wide, unsigned, rs1);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// `fcvt.{s,d}.{w,wu,l,lu}`：`wide` 读 64 位（否则 32 位），`unsigned` 按无符号读
-pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
-    match (double, wide, unsigned) {
-        (false, false, false) => e.v(&riscv::FcvtSW { rs1, ..Default::default() }),
-        (false, false, true) => e.v(&riscv::FcvtSWu { rs1, ..Default::default() }),
-        (false, true, false) => e.v(&riscv::FcvtSL { rs1, ..Default::default() }),
-        (false, true, true) => e.v(&riscv::FcvtSLu { rs1, ..Default::default() }),
-        (true, false, false) => e.v(&riscv::FcvtDW { rs1, ..Default::default() }),
-        (true, false, true) => e.v(&riscv::FcvtDWu { rs1, ..Default::default() }),
-        (true, true, false) => e.v(&riscv::FcvtDL { rs1, ..Default::default() }),
-        (true, true, true) => e.v(&riscv::FcvtDLu { rs1, ..Default::default() }),
+pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+    match (fw, wide, unsigned) {
+        (FpWidth::F32, false, false) => e.v(&riscv::FcvtSW { rs1, ..Default::default() }),
+        (FpWidth::F32, false, true) => e.v(&riscv::FcvtSWu { rs1, ..Default::default() }),
+        (FpWidth::F32, true, false) => e.v(&riscv::FcvtSL { rs1, ..Default::default() }),
+        (FpWidth::F32, true, true) => e.v(&riscv::FcvtSLu { rs1, ..Default::default() }),
+        (FpWidth::F64, false, false) => e.v(&riscv::FcvtDW { rs1, ..Default::default() }),
+        (FpWidth::F64, false, true) => e.v(&riscv::FcvtDWu { rs1, ..Default::default() }),
+        (FpWidth::F64, true, false) => e.v(&riscv::FcvtDL { rs1, ..Default::default() }),
+        (FpWidth::F64, true, true) => e.v(&riscv::FcvtDLu { rs1, ..Default::default() }),
     }
 }
 
@@ -286,15 +287,15 @@ impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
 pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let xlen = X::BITS;
     let Some(w) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
-    let double = match Class::of(rw.ssa().value(arg).ty()) {
-        Some(Class::F32) => false,
-        Some(Class::F64) => true,
+    let fw = match Class::of(rw.ssa().value(arg).ty()) {
+        Some(Class::F32) => FpWidth::F32,
+        Some(Class::F64) => FpWidth::F64,
         _ => return false,
     };
     let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
     // 窄于 32 位的结果（范围内的值）用有符号的 w 形式算，再按约定截取
-    let v = cvt_to_int(&mut e, double, w == 64, !signed && w >= 32, rs1);
+    let v = cvt_to_int(&mut e, fw, w == 64, !signed && w >= 32, rs1);
     let v = match w {
         1 => e.andi(v, 1),
         2..32 => e.sext(v, w),
@@ -305,17 +306,17 @@ pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
 }
 
 /// `fcvt.{w,wu,l,lu}.{s,d}`（向零舍入）：`wide` 出 64 位（否则 32 位，结果符号扩展），`unsigned` 按无符号
-pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
     let rm = riscv::Rm(RTZ);
-    match (double, wide, unsigned) {
-        (false, false, false) => e.v(&riscv::FcvtWS { rs1, rm, ..Default::default() }),
-        (false, false, true) => e.v(&riscv::FcvtWuS { rs1, rm, ..Default::default() }),
-        (false, true, false) => e.v(&riscv::FcvtLS { rs1, rm, ..Default::default() }),
-        (false, true, true) => e.v(&riscv::FcvtLuS { rs1, rm, ..Default::default() }),
-        (true, false, false) => e.v(&riscv::FcvtWD { rs1, rm, ..Default::default() }),
-        (true, false, true) => e.v(&riscv::FcvtWuD { rs1, rm, ..Default::default() }),
-        (true, true, false) => e.v(&riscv::FcvtLD { rs1, rm, ..Default::default() }),
-        (true, true, true) => e.v(&riscv::FcvtLuD { rs1, rm, ..Default::default() }),
+    match (fw, wide, unsigned) {
+        (FpWidth::F32, false, false) => e.v(&riscv::FcvtWS { rs1, rm, ..Default::default() }),
+        (FpWidth::F32, false, true) => e.v(&riscv::FcvtWuS { rs1, rm, ..Default::default() }),
+        (FpWidth::F32, true, false) => e.v(&riscv::FcvtLS { rs1, rm, ..Default::default() }),
+        (FpWidth::F32, true, true) => e.v(&riscv::FcvtLuS { rs1, rm, ..Default::default() }),
+        (FpWidth::F64, false, false) => e.v(&riscv::FcvtWD { rs1, rm, ..Default::default() }),
+        (FpWidth::F64, false, true) => e.v(&riscv::FcvtWuD { rs1, rm, ..Default::default() }),
+        (FpWidth::F64, true, false) => e.v(&riscv::FcvtLD { rs1, rm, ..Default::default() }),
+        (FpWidth::F64, true, true) => e.v(&riscv::FcvtLuD { rs1, rm, ..Default::default() }),
     }
 }
 
@@ -433,9 +434,12 @@ pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, 
 }
 
 /// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`FpWidth::literal_bits`](crate::behaviors::FpWidth::literal_bits)）
-pub(super) fn const_bits(lit: &str, double: bool) -> Option<i64> {
-    let b = crate::behaviors::FpWidth::of_double(double).literal_bits(lit)?;
-    Some(if double { b } else { i64::from(b as i32) })
+pub(super) fn const_bits(lit: &str, fw: FpWidth) -> Option<i64> {
+    let b = fw.literal_bits(lit)?;
+    Some(match fw {
+        FpWidth::F64 => b,
+        FpWidth::F32 => i64::from(b as i32),
+    })
 }
 
 /// 最小 / 最大的种类
@@ -451,20 +455,20 @@ pub(in super::super) enum MinMax {
 pub(in super::super) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let xlen = X::BITS;
     let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen(res, xlen) else { return false };
-    let double = c == Class::F64;
+    let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let (rs1, rs2) = (a, b);
-    let m = match (double, max) {
-        (false, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
-        (false, true) => e.v(&riscv::FmaxS { rs1, rs2, ..Default::default() }),
-        (true, false) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
-        (true, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
+    let m = match (fw, max) {
+        (FpWidth::F32, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
+        (FpWidth::F32, true) => e.v(&riscv::FmaxS { rs1, rs2, ..Default::default() }),
+        (FpWidth::F64, false) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
+        (FpWidth::F64, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
     };
     let v = match k {
         MinMax::Num => m,
         MinMax::Imum => {
-            let (oa, ob, nan) = if double {
+            let (oa, ob, nan) = if fw == FpWidth::F64 {
                 (e.v(&riscv::FeqD { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqD { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }))
             } else {
                 (e.v(&riscv::FeqS { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqS { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }))
@@ -535,23 +539,23 @@ pub(in super::super) const F64_POOL: &str = "__mliruno_f64_";
 /// 浮点常量：位放进通用寄存器再 `fmv`（0 直接用 `x0`）。RV32 的 `f64` 不能 `fmv.d.x`：`f32` 能精确表示的
 /// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余从常量池读（[`F64_POOL`]）
 pub(in super::super) fn fconstant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
-    let double = match Class::of(res) {
-        Some(Class::F32) => false,
-        Some(Class::F64) => true,
+    let fw = match Class::of(res) {
+        Some(Class::F32) => FpWidth::F32,
+        Some(Class::F64) => FpWidth::F64,
         _ => return false,
     };
     // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
-    let Some(bits) = const_bits(lit, double) else { return false };
+    let Some(bits) = const_bits(lit, fw) else { return false };
     let mut e = Emit::<X>::new(rw, op);
-    let v = fbits_value(&mut e, double, bits);
+    let v = fbits_value(&mut e, fw, bits);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
-pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, bits: i64) -> ValueId {
-    if double && !X::FMV_D {
+pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, bits: i64) -> ValueId {
+    if fw == FpWidth::F64 && !X::FMV_D {
         let x = f64::from_bits(bits as u64);
         if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
             let i = if x == 0.0 { e.zero() } else { e.li(i64::from(x as i32)) };
@@ -568,7 +572,10 @@ pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, 
         }
     } else {
         let x = if bits == 0 { e.zero() } else { e.li(bits) };
-        if double { e.v(&riscv::FmvDX { rs1: x, ..Default::default() }) } else { e.v(&riscv::FmvWX { rs1: x, ..Default::default() }) }
+        match fw {
+            FpWidth::F64 => e.v(&riscv::FmvDX { rs1: x, ..Default::default() }),
+            FpWidth::F32 => e.v(&riscv::FmvWX { rs1: x, ..Default::default() }),
+        }
     }
 }
 
