@@ -40,6 +40,9 @@ pub struct ThreadMulti {
     pool: Vec<JoinHandle<()>>,
 }
 
+/// 线程池线程的栈大小（256 MiB；同 rustc 给自己的线程留大栈的做法）
+const POOL_STACK: usize = 256 << 20;
+
 impl Default for ThreadMulti {
     /// One worker per CPU.
     fn default() -> Self {
@@ -54,7 +57,8 @@ impl From<NonZeroUsize> for ThreadMulti {
         let pool = (1..n.get())
             .map(|_| {
                 let shared = Arc::clone(&shared);
-                std::thread::spawn(move || shared.serve())
+                // 栈留大：编译器的 pass 在大函数、深嵌套的 IR 上有递归（缺省 2 MiB 会溢出，macOS 上表现为 SIGBUS）；只占虚拟地址
+                std::thread::Builder::new().stack_size(POOL_STACK).spawn(move || shared.serve()).expect("起线程池的线程")
             })
             .collect();
         Self { shared, pool }

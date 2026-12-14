@@ -166,15 +166,19 @@ impl CodegenBackend for MlirunoBackend {
         std::thread::scope(|s| {
             for _ in 0..exec.threads() {
                 let (rx, done, exec, machine) = (&rx, &done, &exec, machine.as_ref());
-                s.spawn(move || {
-                    loop {
-                        let Ok(job) = rx.lock().map_err(drop).and_then(|r| r.recv().map_err(drop)) else { break };
-                        let result = job.run(machine, exec, own_sections);
-                        if let Ok(mut d) = done.lock() {
-                            d.push((job, result));
+                // 栈留大（只占虚拟地址）：读入、pass 在大函数、深嵌套的 IR 上有递归，缺省的 2 MiB 会溢出（macOS 上表现为 SIGBUS）
+                std::thread::Builder::new()
+                    .stack_size(CONSUMER_STACK)
+                    .spawn_scoped(s, move || {
+                        loop {
+                            let Ok(job) = rx.lock().map_err(drop).and_then(|r| r.recv().map_err(drop)) else { break };
+                            let result = job.run(machine, exec, own_sections);
+                            if let Ok(mut d) = done.lock() {
+                                d.push((job, result));
+                            }
                         }
-                    }
-                });
+                    })
+                    .expect("起消费线程");
             }
             let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
             // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
@@ -236,6 +240,9 @@ impl CodegenBackend for MlirunoBackend {
         ongoing.modules
     }
 }
+
+/// 消费线程（读入 → pass → 发射）的栈大小：256 MiB，同线程池
+const CONSUMER_STACK: usize = 256 << 20;
 
 /// rustc 用 `-Zcodegen-backend=<dylib>` 加载后端时找的入口
 #[unsafe(no_mangle)]
