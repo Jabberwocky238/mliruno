@@ -209,11 +209,13 @@ impl DivByConstant {
         };
         // (x · M) 的高 32 位：两半各自零扩展相乘（umull / umull2），按 32 位道看取奇数道（uzp2），同 LLVM
         // 魔数铺成 128 位的 vector<4xi32> 再取低半（同 x 的两半）：选指令不认 vector<2xi32> 的 poison
+        // 魔数也按同一半取（高半乘积两边都取 [2, 3]）：选指令的 umull2 要两边都是高半；混着取（x 高半 × 魔数低半）
+        // 认不出，64 位向量乘退成逐道标量乘（op_div32_const 每个子向量多出 fmov ×4 + mul ×2）
         let m4 = k(&mut b, res, m);
-        let mn = shuffle(&mut b, m4, m4, &[0, 1], &half_t);
-        let mw = b.value(&llvm::ZExtOp { arg: mn, res: wide.clone(), ..Default::default() }, at);
         let mut prods = Vec::new();
         for lanes in [[0, 1], [2, 3]] {
+            let mn = shuffle(&mut b, m4, m4, &lanes, &half_t);
+            let mw = b.value(&llvm::ZExtOp { arg: mn, res: wide.clone(), ..Default::default() }, at);
             let h = shuffle(&mut b, x, x, &lanes, &half_t);
             let hw = b.value(&llvm::ZExtOp { arg: h, res: wide.clone(), ..Default::default() }, at);
             let p = b.value(&llvm::MulOp { lhs: hw, rhs: mw, res: wide.clone(), ..Default::default() }, at);
