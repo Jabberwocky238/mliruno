@@ -48,6 +48,13 @@ impl Pass for CommonSubexpressionElimination {
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())
     }
+
+    /// 成组按函数跑完各函数之后：模块顶层再消除一遍，不进入各函数（顶层没人用的常量等）
+    fn run_top<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        let skip: IdSet<OpId> = isolated_children(cx.ctx(), ssa, op).into_iter().collect();
+        eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
+        Ok(())
+    }
 }
 
 /// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它

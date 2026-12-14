@@ -107,6 +107,10 @@ impl PassManager {
             }
             let children = isolated_children(cx.ctx(), ssa, op);
             run_each(&Group(&self.passes[i..i + n]), cx, ssa, children, exec)?;
+            // 各函数跑完后，模块顶层（隔离的子 op 以外）由要管它的 pass 再看一遍（Pass::run_top）
+            for q in &self.passes[i..i + n] {
+                q.run_top(cx, ssa, op, exec)?;
+            }
             i += n;
         }
         Ok(())
