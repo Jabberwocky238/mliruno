@@ -40,6 +40,31 @@ use mlircontext::{Attribute, Context, Dim, OpId, ShapedType as _, Type, ValueId}
 
 use crate::SsaCfg;
 
+/// 校验报错的两种写法，对应上游的 `emitOpError`（调用方加 "'<op 名>' op " 前缀，约束直接返回文字即可）与 `emitError`（不加前缀）。
+/// 报错仍是 `String`：[`plain`](Self::plain) 在文字前加一个标记字符，加前缀的调用方一律经 [`line`](Self::line) 拼出完整一行。
+/// 移植上游手写 verify 时，上游是 `emitError()` 的用 `plain`
+pub struct VerifyMsg;
+
+impl VerifyMsg {
+    /// 不加前缀的标记
+    const PLAIN: char = '\u{1}';
+
+    /// 同上游 `emitError()`：报出的一行不带 "'<op 名>' op "
+    pub fn plain(msg: impl Into<String>) -> String {
+        let mut s = String::from(Self::PLAIN);
+        s.push_str(&msg.into());
+        s
+    }
+
+    /// op `name` 的报错 `msg` 的完整一行：一般的加 "'<op 名>' op " 前缀，[`plain`](Self::plain) 的原样
+    pub fn line(name: &str, msg: &str) -> String {
+        match msg.strip_prefix(Self::PLAIN) {
+            Some(m) => String::from(m),
+            None => format!("'{name}' op {msg}"),
+        }
+    }
+}
+
 /// 带参数的结构约束：`traits(..)` 里的 `名字(字段, ..)`（不是类型约束名、也不是 `AllTypesMatch` 的），宏生成
 /// `<名字 as Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`（`op` 是被校验的 op 自己，查父 op、相邻 op 时用）。
 /// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是字段引用的元组，由编译器核对字段类型。
@@ -310,4 +335,15 @@ pub(crate) fn reassociation(a: &Attribute<'_>) -> Vec<Vec<i64>> {
             _ => Vec::new(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VerifyMsg;
+
+    #[test]
+    fn verify_msg_prefix() {
+        assert_eq!(VerifyMsg::line("func.return", "has 0 operands"), "'func.return' op has 0 operands");
+        assert_eq!(VerifyMsg::line("func.return", &VerifyMsg::plain("type of return operand 0")), "type of return operand 0");
+    }
 }

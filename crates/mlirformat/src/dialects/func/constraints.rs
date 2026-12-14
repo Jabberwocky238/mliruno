@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlircontext::{Context, OpId, RegionId, Type, ValueId};
 
 use super::FuncOp;
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, SsaCfg, VerifyMsg};
 
 /// `func.return`：操作数个数与类型同所在函数的结果（`ReturnOp::verify`）
 pub struct ReturnMatchesFunc;
@@ -22,7 +22,8 @@ impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
         for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
             let got = ssa.value(*v).ty();
             if got != want {
-                return Err(format!("type of return operand {i} ('{got}') doesn't match function result type ('{want}') in function @{}", f.sym_name));
+                // 上游这里是 emitError()：不带 op 前缀
+                return Err(VerifyMsg::plain(format!("type of return operand {i} ('{got}') doesn't match function result type ('{want}') in function @{}", f.sym_name)));
             }
         }
         Ok(())

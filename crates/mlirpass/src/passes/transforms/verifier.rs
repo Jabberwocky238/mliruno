@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Context, IdMap, OpId, RegionId, Traits, Type};
 use mlirformat::dialects::{func, llvm, memref};
-use mlirformat::{Def, SsaCfg, SymbolOp, SymbolTables, Table};
+use mlirformat::{Def, SsaCfg, SymbolOp, SymbolTables, Table, VerifyMsg};
 
 use super::dominance::Dominators;
 
@@ -57,7 +57,7 @@ impl Verifier {
     pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), VerifyError> {
         let mut run = Run { ctx, ssa, symbols: &self.symbols, tables: SymbolTables::new(), position: IdMap::default(), trees: IdMap::default() };
         for op in ssa.op(root).preorder() {
-            run.op(op).map_err(|m| VerifyError { op, message: format!("'{}' op {m}", ssa.op(op).name()) })?;
+            run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::line(ssa.op(op).name(), &m) })?;
         }
         Ok(())
     }
