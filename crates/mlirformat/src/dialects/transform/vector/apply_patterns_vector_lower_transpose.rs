@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "transform.apply_patterns.vector.lower_transpose",
-    format = "oilist ( `lowering_strategy` `=` $lowering_strategy | `avx2_lowering_strategy` `=` $avx2_lowering_strategy ) attr-dict"
+    format = "oilist ( `lowering_strategy` `=` $lowering_strategy | `avx2_lowering_strategy` `=` $avx2_lowering_strategy ) attr-dict",
+    traits(BoolAttr(avx2_lowering_strategy))
 )]
 pub struct ApplyLowerTransposePatternsOp {
     #[attr(default = "eltwise")]

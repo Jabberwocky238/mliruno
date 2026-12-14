@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `tile_sizes` custom<DynamicIndexList>( $dynamic_sizes, $static_sizes, $scalable_sizes) (`interchange` `=` $interchange^)? (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.tile_using_for",
-    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(tiled_linalg_op), TransformHandleTypeInterface(loops), TileUsingFor(dynamic_sizes, static_sizes, scalable_sizes, inner_tile_alignments, loops))
+    traits(TransformOpInterface, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(tiled_linalg_op), TransformHandleTypeInterface(loops), TileUsingFor(dynamic_sizes, static_sizes, scalable_sizes, inner_tile_alignments, loops), DenseI64ArrayAttr(static_sizes), DenseI64ArrayAttr(interchange), DenseBoolArrayAttr(scalable_sizes), DenseI64ArrayAttr(inner_tile_alignments))
 )]
 pub struct TileUsingForOp {
     pub target: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.print",
     format = "$target attr-dict (`:` type($target)^)?",
-    traits(TransformHandleTypeInterface(target))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), StrAttr(name))
 )]
 pub struct PrintOp {
     pub target: Option<ValueId>,

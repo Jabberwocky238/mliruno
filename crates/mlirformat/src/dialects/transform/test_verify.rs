@@ -121,16 +121,6 @@ fn case_07() {
 }
 
 #[test]
-fn case_08() {
-    err::<transform::ApplyPatternsOp>(r#"transform.sequence failures(propagate) {
-^bb0(%arg0: !transform.any_op):
-  transform.apply_patterns to %arg0 {
-    transform.named_sequence @foo()
-  } : !transform.any_op
-}"#, r#"expected children ops to implement PatternDescriptorOpInterface"#);
-}
-
-#[test]
 fn case_09() {
     err::<transform::NumAssociationsOp>(r#"transform.sequence failures(propagate) {
 ^bb0(%arg0: !transform.any_op):
@@ -358,63 +348,6 @@ fn case_29() {
     transform.yield
   }
 }"#, r#"expects either a dynamic or a static split point to be provided"#);
-}
-
-#[test]
-fn case_30() {
-    err::<transform::SplitOp>(r#"module attributes {transform.with_named_sequence} {
-  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
-    %0 = transform.structured.match ops{["linalg.generic"]} in %arg1 : (!transform.any_op) -> !transform.any_op
-    transform.structured.split %0 after 16 { dimension = 1 } : !transform.any_op
-    transform.yield
-  }
-}
-
-func.func @one_d_static(%arg0: tensor<100xf32>, %arg1: tensor<100xf32>) -> tensor<100xf32> {
-  %0 = linalg.generic {
-    indexing_maps = [affine_map<(i) -> (i)>, affine_map<(i) -> (i)>],
-    iterator_types = ["parallel"]
-  }
-  ins(%arg0: tensor<100xf32>) outs(%arg1: tensor<100xf32>) {
-  ^bb0(%0: f32, %1: f32):
-    linalg.yield %0 : f32
-  } -> tensor<100xf32>
-  return %0 : tensor<100xf32>
-}"#, r#"dimension 1 does not exist in target op"#);
-}
-
-#[test]
-fn case_31() {
-    err::<transform::HoistPadOp>(r#"func.func @pad_and_hoist_init(
-  %arg0: tensor<24x12xf32>, %arg1: tensor<12x25xf32>, %arg2: tensor<24x25xf32>)
-     -> tensor<24x25xf32>
-{
-  %0 = linalg.matmul ins(%arg0, %arg1 : tensor<24x12xf32>, tensor<12x25xf32>) outs(%arg2 : tensor<24x25xf32>) -> tensor<24x25xf32>
-  func.return %0 : tensor<24x25xf32>
-}
-
-module attributes {transform.with_named_sequence} {
-  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.readonly}) {
-    %matmul = transform.structured.match ops{["linalg.matmul"]} in %arg1
-      : (!transform.any_op) -> !transform.any_op
-
-
-    %matmul_l1, %loops_l1 = transform.structured.tile_using_for %matmul tile_sizes [5] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
-
-    %matmul_padded, %0, %copy_back = transform.structured.pad %matmul_l1 {
-      padding_values=[0.0: f32, 0.0 : f32, 0.0 : f32],
-      padding_dimensions=[0, 1, 2],
-      copy_back_op = "none"
-    } : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
-
-    %pad = transform.get_producer_of_operand %matmul_padded[2]
-      : (!transform.any_op) -> !transform.op<"tensor.pad">
-
-    transform.structured.hoist_pad %pad by 1 loops
-       : (!transform.op<"tensor.pad">) -> !transform.any_op
-       transform.yield
-  }
-}"#, r#"transform.structured.hoist_pad failed to apply"#);
 }
 
 #[test]

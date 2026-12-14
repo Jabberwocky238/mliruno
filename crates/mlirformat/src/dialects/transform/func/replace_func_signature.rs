@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.func.replace_func_signature",
     format = "$function_name `args_interchange` `=` $args_interchange `results_interchange` `=` $results_interchange `at` $module attr-dict `:` functional-type(operands, results)",
-    traits(TransformHandleTypeInterface(module), TransformHandleTypeInterface(transformed_module), TransformHandleTypeInterface(transformed_function))
+    traits(TransformOpInterface, TransformHandleTypeInterface(module), TransformHandleTypeInterface(transformed_module), TransformHandleTypeInterface(transformed_function), AnyAttrOf<(SymbolRefAttr,)>(function_name), DenseI32ArrayAttr(args_interchange), DenseI32ArrayAttr(results_interchange))
 )]
 pub struct ReplaceFuncSignatureOp {
     pub module: ValueId,

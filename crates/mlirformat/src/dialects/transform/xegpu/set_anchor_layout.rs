@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target (`index` `=` $index^)? `sg_layout` `=` custom<DynamicIndexList>($sg_layout, $static_sg_layout) `sg_data` `=` custom<DynamicIndexList>($sg_data, $static_sg_data) (`inst_data` `=` custom<DynamicIndexList>($inst_data, $static_inst_data)^)? (`order` `=` $order^)? (`slice_dims` `=` $slice_dims^)? attr-dict `:` qualified(type(operands))`
 #[mlir::op(
     "transform.xegpu.set_anchor_layout",
-    traits(AttrSizedOperandSegments)
+    traits(TransformOpInterface, AttrSizedOperandSegments, I64Attr(index), DenseI64ArrayAttr(static_sg_layout), DenseI64ArrayAttr(static_sg_data), DenseI64ArrayAttr(static_inst_data), DenseI32ArrayAttr(order), DenseI64ArrayAttr(slice_dims))
 )]
 pub struct SetAnchorLayoutOp {
     pub target: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.apply_patterns",
     format = "`to` $target $patterns attr-dict `:` type($target)",
-    traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait)
+    traits(TransformOpInterface, HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait, I64Attr(max_iterations), I64Attr(max_num_rewrites))
 )]
 pub struct ApplyPatternsOp {
     pub target: ValueId,

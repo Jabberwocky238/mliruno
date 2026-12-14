@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.annotate",
     format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?",
-    traits(TransformHandleTypeInterface(target), TransformParamTypeInterface(param))
+    traits(TransformOpInterface, TransformHandleTypeInterface(target), TransformParamTypeInterface(param), StrAttr(name))
 )]
 pub struct AnnotateOp {
     pub target: ValueId,

@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, OpId, RegionId, Type, ValueId};
+use mlircontext::{Attribute, Context, OpId, RegionId, Traits, Type, ValueId};
 
 use crate::{Constraint, SsaCfg};
 
@@ -155,7 +155,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'s
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (reduction, passthrough, elementwise, contraction): (&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'static>>)) -> Result<(), String> {
         let n = usize::from(reduction.is_some()) + usize::from(*passthrough) + usize::from(*elementwise) + usize::from(contraction.is_some());
         if n > 1 {
-            return Err(String::from("only one of {reduction_position, passthrough, elementwise, contraction} is allowed"));
+            return Err(String::from("only one of {'reduction_position', 'passthrough', 'elementwise', 'contraction'} is allowed"));
         }
         if let Some(c) = contraction
             && array_len(c) != 2
@@ -487,7 +487,7 @@ impl Constraint<(&Type<'static>,)> for NumAssociations {
             "transform.param" => {
                 let inner = e.body.as_deref().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').trim();
                 if inner != "i64" {
-                    return Err(format!("expected the type of the parameter attribute (i64) to match the parameter type ({inner})"));
+                    return Err(format!("expected the type of the parameter attribute ('i64') to match the parameter type ('{inner}')"));
                 }
                 Ok(())
             }
@@ -690,100 +690,16 @@ impl crate::TypeConstraint for Transform_AnyHandleOrParam {
     }
 }
 
-/// 属性 `name` 是字符串（`StrAttr`）
-fn str_attr(name: &str, a: &Attribute<'_>) -> Result<(), String> {
-    if matches!(a, Attribute::Str { .. }) { Ok(()) } else { Err(format!("attribute '{name}' failed to satisfy constraint: string attribute")) }
-}
-
-/// 属性 `name` 是 64 位无符号性整数（`I64Attr`）
-fn i64_attr(name: &str, a: &Attribute<'_>) -> Result<(), String> {
-    match a {
-        Attribute::Int { ty, .. } if ty.as_ref().is_none_or(|t| t.int_width() == Some((64, mlircontext::Signedness::Signless))) => Ok(()),
-        _ => Err(format!("attribute '{name}' failed to satisfy constraint: 64-bit signless integer attribute")),
-    }
-}
-
-/// 属性 `name` 是符号引用（`SymbolRefAttr`）
-fn symbol_attr(name: &str, a: &Attribute<'_>) -> Result<(), String> {
-    if matches!(a, Attribute::SymbolRef(_)) { Ok(()) } else { Err(format!("attribute '{name}' failed to satisfy constraint: symbol reference attribute")) }
-}
-
-/// `transform.apply_conversion_patterns.gpu.gpu_to_rocdl`：`chipset` 是 `StrAttr`
-pub struct GpuToRocdlAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for GpuToRocdlAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (chipset,): (&Attribute<'static>,)) -> Result<(), String> {
-        str_attr("chipset", chipset)
-    }
-}
-
-/// `transform.apply_patterns.gpu.unroll_vectors_subgroup_mma`：`m` / `n` / `k` 是 `I64Attr`
-pub struct UnrollSubgroupMmaAttrs;
-
-impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for UnrollSubgroupMmaAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (m, n, k): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        i64_attr("m", m)?;
-        i64_attr("n", n)?;
-        i64_attr("k", k)
-    }
-}
-
-/// `transform.apply_patterns.vector.lower_step`：`index_bitwidth` 是 `I64Attr`
-pub struct LowerStepAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for LowerStepAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (w,): (&Attribute<'static>,)) -> Result<(), String> {
-        i64_attr("index_bitwidth", w)
-    }
-}
-
-/// `transform.pdl_match`：`pattern_name` 是 `SymbolRefAttr`
-pub struct PdlMatchAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for PdlMatchAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (p,): (&Attribute<'static>,)) -> Result<(), String> {
-        symbol_attr("pattern_name", p)
-    }
-}
-
-/// `transform.debug.emit_remark_at`：`message` 是 `StrAttr`
-pub struct EmitRemarkAtAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for EmitRemarkAtAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (m,): (&Attribute<'static>,)) -> Result<(), String> {
-        str_attr("message", m)
-    }
-}
-
-/// `transform.include`：`target` 是 `SymbolRefAttr`
-pub struct IncludeAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for IncludeAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (t,): (&Attribute<'static>,)) -> Result<(), String> {
-        symbol_attr("target", t)
-    }
-}
-
-/// `transform.apply_conversion_patterns.dialect_to_llvm`：`dialect_name` 是 `StrAttr`；上游 `verify()` 查方言是否已加载、
-/// 是否实现 `ConvertToLLVMPatternInterface`，那是上下文里的事实，格式层不知道，只查属性
-pub struct DialectToLlvmAttrs;
-
-impl Constraint<(&Attribute<'static>,)> for DialectToLlvmAttrs {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (d,): (&Attribute<'static>,)) -> Result<(), String> {
-        str_attr("dialect_name", d)
-    }
-}
-
-/// 是否 transform op（近似上游 `TransformOpInterface`：transform 方言及各扩展的 op）
-fn transform_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.op(o).name().starts_with("transform.")
+/// 是否实现 `TransformOpInterface`（op 定义的 traits 里声明）
+fn transform_op(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    ctx.has_trait(ssa.op(o).data(), Traits::TRANSFORM_OP_INTERFACE)
 }
 
 /// `transform.named_sequence`：`verifyNamedSequenceOp`（"消耗"标注的检查要接口信息，不在格式层）
 pub struct NamedSequence;
 
 impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (function_type, body): (&Type<'static>, &RegionId)) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (function_type, body): (&Type<'static>, &RegionId)) -> Result<(), String> {
         if let Some(p) = ssa.op(op).parent_op()
             && ssa.op(p).name() == "builtin.module"
             && ssa.op(p).data().prop_or_attr("transform.with_named_sequence").is_none()
@@ -792,7 +708,7 @@ impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
         }
         let mut up = ssa.op(op).parent_op();
         while let Some(p) = up {
-            if transform_op(ssa, p) {
+            if transform_op(ctx, ssa, p) {
                 return Err(String::from("cannot be defined inside another transform op"));
             }
             up = ssa.op(p).parent_op();
@@ -800,7 +716,7 @@ impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
         let Some(&entry) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let ops: Vec<OpId> = ssa.block(entry).ops().collect();
         let Some((&term, rest)) = ops.split_last() else { return Err(String::from("expected a non-empty body block")) };
-        if rest.iter().any(|&c| !transform_op(ssa, c)) {
+        if rest.iter().any(|&c| !transform_op(ctx, ssa, c)) {
             return Err(String::from("expected children ops to implement TransformOpInterface"));
         }
         if ssa.op(term).name() != "transform.yield" {
@@ -825,8 +741,8 @@ impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
 pub struct WithPdlPatterns;
 
 impl Constraint<(&RegionId,)> for WithPdlPatterns {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (body,): (&RegionId,)) -> Result<(), String> {
-        let top_level = |o: OpId| matches!(ssa.op(o).name(), "transform.sequence" | "transform.alternatives" | "transform.with_pdl_patterns");
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (body,): (&RegionId,)) -> Result<(), String> {
+        let top_level = |o: OpId| ctx.has_trait(ssa.op(o).data(), Traits::POSSIBLE_TOP_LEVEL_TRANSFORM_OP_TRAIT);
         let mut found = false;
         if let Some(&entry) = ssa.region(*body).blocks().first() {
             for o in ssa.block(entry).ops() {
@@ -854,5 +770,18 @@ impl Constraint<(&RegionId,)> for WithPdlPatterns {
             return Err(String::from("expects at least one non-pattern op"));
         }
         Ok(())
+    }
+}
+
+/// ODS `SymbolRefAttr`（公共词汇里还没有；单独用写 `AnyAttrOf<(SymbolRefAttr,)>(字段)`）
+pub struct SymbolRefAttr;
+
+impl crate::AttrConstraint for SymbolRefAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::SymbolRef(_))
+    }
+
+    fn summary() -> String {
+        String::from("symbol reference attribute")
     }
 }

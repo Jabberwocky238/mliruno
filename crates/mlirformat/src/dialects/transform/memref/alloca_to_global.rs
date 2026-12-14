@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.memref.alloca_to_global",
     format = "$alloca attr-dict `:` functional-type(operands, results)",
-    traits(TransformHandleTypeInterface(get_global), TransformHandleTypeInterface(global))
+    traits(TransformOpInterface, TransformHandleTypeInterface(get_global), TransformHandleTypeInterface(global))
 )]
 pub struct MemRefAllocaToGlobalOp {
     pub alloca: ValueId,

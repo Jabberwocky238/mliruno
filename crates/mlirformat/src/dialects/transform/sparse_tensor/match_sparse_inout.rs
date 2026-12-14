@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), "false")`
 #[mlir::op(
     "transform.sparse_tensor.match.sparse_inout",
-    traits(SingleOpMatcherOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
+    traits(TransformOpInterface, SingleOpMatcherOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
 )]
 pub struct MatchSparseInOut {
     pub target: ValueId,

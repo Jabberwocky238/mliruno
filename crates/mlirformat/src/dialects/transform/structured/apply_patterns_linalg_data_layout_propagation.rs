@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "transform.apply_patterns.linalg.data_layout_propagation",
-    format = "attr-dict"
+    format = "attr-dict",
+    traits(BoolAttr(poison_padding))
 )]
 pub struct ApplyDataLayoutPropagationPatternsOp {
     #[attr(default = "false")]

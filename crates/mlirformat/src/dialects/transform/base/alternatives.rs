@@ -4,7 +4,7 @@ use super::*;
     "transform.alternatives",
     terminator = "transform.yield",
     format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword regions",
-    traits(IsIsolatedFromAbove, PossibleTopLevelTransformOpTrait, SingleBlock)
+    traits(TransformOpInterface, IsIsolatedFromAbove, PossibleTopLevelTransformOpTrait, SingleBlock)
 )]
 pub struct AlternativesOp {
     pub scope: Option<ValueId>,

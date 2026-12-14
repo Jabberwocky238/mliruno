@@ -4,7 +4,7 @@ use super::*;
     "transform.foreach",
     terminator = "transform.yield",
     format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict",
-    traits(SingleBlock)
+    traits(TransformOpInterface, SingleBlock)
 )]
 pub struct ForeachOp {
     pub targets: Vec<ValueId>,

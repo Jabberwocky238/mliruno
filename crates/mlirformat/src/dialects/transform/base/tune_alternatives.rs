@@ -8,7 +8,7 @@ use super::super::syntax;
 /// 各 region 以 `transform.yield` 结尾（隐式终结符，不带 operand 时不写）。
 #[mlir::op(
     "transform.tune.alternatives",
-    traits(SingleBlock)
+    traits(TransformOpInterface, SingleBlock)
 )]
 pub struct TuneAlternativesOp {
     pub name: Attribute<'static>,

@@ -6,7 +6,7 @@ use super::super::syntax;
 #[mlir::op(
     "transform.foreach_match",
     asm_names = foreach_names,
-    traits(TransformHandleTypeInterface(root), TransformHandleTypeInterface(updated), ForeachMatch(matchers, actions))
+    traits(TransformOpInterface, TransformHandleTypeInterface(root), TransformHandleTypeInterface(updated), ForeachMatch(matchers, actions))
 )]
 pub struct ForeachMatchOp {
     pub root: ValueId,

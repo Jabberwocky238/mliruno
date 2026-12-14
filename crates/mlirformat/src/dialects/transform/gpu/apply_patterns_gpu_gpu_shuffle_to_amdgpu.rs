@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "transform.apply_patterns.gpu.gpu_shuffle_to_amdgpu",
-    format = "(`chipset` `=` $chipset^)? attr-dict"
+    format = "(`chipset` `=` $chipset^)? attr-dict",
+    traits(StrAttr(chipset))
 )]
 pub struct ApplyGPUPromoteShuffleToAMDGPUPatternsOp {
     pub chipset: Option<Attribute<'static>>,

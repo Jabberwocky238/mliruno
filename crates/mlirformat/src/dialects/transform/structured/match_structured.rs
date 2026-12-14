@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`(`failures` `(` $failure_propagation_mode^ `)`)?$current `:` custom<SemiFunctionType>(type($current), type($outputs))attr-dict-with-keyword regions`
 #[mlir::op(
     "transform.match.structured",
-    traits(SingleBlock, SingleOpMatcherOpTrait)
+    traits(TransformOpInterface, SingleBlock, SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredOp {
     pub current: ValueId,

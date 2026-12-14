@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.debug.emit_remark_at",
     format = "$at `,` $message attr-dict `:` type($at)",
-    traits(NavigationTransformOpTrait, AnyTypeOf<Transform_AnyHandleType>(at), EmitRemarkAtAttrs(message))
+    traits(TransformOpInterface, NavigationTransformOpTrait, AnyTypeOf<Transform_AnyHandleType>(at), StrAttr(message))
 )]
 pub struct EmitRemarkAtOp {
     pub at: ValueId,

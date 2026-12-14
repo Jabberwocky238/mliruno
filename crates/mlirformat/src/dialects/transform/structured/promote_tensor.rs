@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.promote_tensor",
     format = "(`to` $memory_space^)? $tensor attr-dict `:` type($tensor)",
-    traits(SameOperandsAndResultType)
+    traits(TransformOpInterface, SameOperandsAndResultType)
 )]
 pub struct PromoteTensorOp {
     pub tensor: ValueId,

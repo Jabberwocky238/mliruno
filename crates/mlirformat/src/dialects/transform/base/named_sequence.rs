@@ -9,7 +9,7 @@ use crate::function::{parse_args, parse_results, per_value, print_args, print_re
 /// 同 `func.func`（MLIR 的 `function_interface_impl::parseFunctionOp` / `printFunctionOp`）；没有函数体时是声明。
 #[mlir::op(
     "transform.named_sequence",
-    traits(IsIsolatedFromAbove, NamedSequence(function_type, body))
+    traits(TransformOpInterface, IsIsolatedFromAbove, NamedSequence(function_type, body))
 )]
 pub struct NamedSequenceOp {
     pub sym_name: String,

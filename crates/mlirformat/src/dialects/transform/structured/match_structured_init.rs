@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))`
 #[mlir::op(
     "transform.match.structured.init",
-    traits(SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle), MatchStructuredOperand(raw_position_list, is_inverted, is_all, permutation, projected_permutation, result))
+    traits(TransformOpInterface, SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle), MatchStructuredOperand(raw_position_list, is_inverted, is_all, permutation, projected_permutation, result), DenseI64ArrayAttr(raw_position_list))
 )]
 pub struct MatchStructuredInitOp {
     pub operand_handle: ValueId,

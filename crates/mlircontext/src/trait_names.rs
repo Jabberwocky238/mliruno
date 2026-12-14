@@ -67,6 +67,7 @@ impl Traits {
     pub const TOSA_SHAPE_OPERATOR: &str = "TosaShapeOperator";
     pub const TOSA_SHAPE_OPERATOR_WITH_SAME_RANKS: &str = "TosaShapeOperatorWithSameRanks";
     pub const TRANSFORM_EACH_OP_TRAIT: &str = "TransformEachOpTrait";
+    pub const TRANSFORM_OP_INTERFACE: &str = "TransformOpInterface";
     pub const UNSIGNED_OP: &str = "UnsignedOp";
     pub const USABLE_IN_SPEC_CONSTANT_OP: &str = "UsableInSpecConstantOp";
     pub const VECTORIZABLE: &str = "Vectorizable";
@@ -143,9 +144,10 @@ pub(crate) fn known_bit(name: &str) -> Option<u32> {
         "UsableInSpecConstantOp" => Some(63),
         "Vectorizable" => Some(64),
         "X86IntrinsicOp" => Some(65),
+        "TransformOpInterface" => Some(66),
         _ => None,
     }
 }
 
 /// [`known_bit`] 用掉的位数：其余名字的位号从这里往后分
-pub(crate) const KNOWN_BITS: u32 = 66;
+pub(crate) const KNOWN_BITS: u32 = 67;

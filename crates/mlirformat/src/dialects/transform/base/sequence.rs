@@ -6,7 +6,7 @@ use super::super::syntax;
 #[mlir::op(
     "transform.sequence",
     default_dialect = "transform",
-    traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock)
+    traits(TransformOpInterface, AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock)
 )]
 pub struct SequenceOp {
     pub failure_propagation_mode: FailurePropagationMode,

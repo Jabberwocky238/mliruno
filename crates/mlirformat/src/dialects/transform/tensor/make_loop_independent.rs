@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.tensor.make_loop_independent",
     format = "$target attr-dict `:` functional-type($target, $transformed)",
-    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
+    traits(TransformOpInterface, FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed), I64Attr(num_loops))
 )]
 pub struct MakeLoopIndependentOp {
     pub target: ValueId,

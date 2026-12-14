@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.include",
     format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)",
-    traits(AnyTypeOf<Transform_AnyHandleOrParam>(operands), AnyTypeOf<Transform_AnyHandleOrParam>(results), IncludeAttrs(target))
+    traits(TransformOpInterface, AnyTypeOf<Transform_AnyHandleOrParam>(operands), AnyTypeOf<Transform_AnyHandleOrParam>(results), AnyAttrOf<(SymbolRefAttr,)>(target))
 )]
 pub struct IncludeOp {
     pub target: Attribute<'static>,

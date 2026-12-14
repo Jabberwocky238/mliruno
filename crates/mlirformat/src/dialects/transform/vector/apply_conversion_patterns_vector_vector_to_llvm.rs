@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "transform.apply_conversion_patterns.vector.vector_to_llvm",
-    format = "attr-dict"
+    format = "attr-dict",
+    traits(BoolAttr(reassociate_fp_reductions), BoolAttr(force_32bit_vector_indices), BoolAttr(use_vector_alignment))
 )]
 pub struct ApplyVectorToLLVMConversionPatternsOp {
     #[attr(default = "false")]
