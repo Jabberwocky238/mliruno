@@ -354,6 +354,13 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         self.ssa.node_mut(op).op.set_loc(loc);
     }
 
+    /// 记下 op 的编号（[`crate::Dialects::stamp_kinds`] 用）
+    #[inline]
+    pub(crate) fn set_kind(&mut self, kind: Option<u32>) {
+        let op = self.id;
+        self.ssa.node_mut(op).op.set_kind(kind);
+    }
+
     /// 记下读入时 op 在源文本里的起点（字节偏移；放不进 `u32` 的不记）
     #[inline]
     pub(crate) fn set_source_offset(&mut self, offset: usize) {

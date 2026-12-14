@@ -637,6 +637,19 @@ impl Dialects {
         }
     }
 
+    /// `root` 之下没记编号（或记的与名字不符）的 op 补上编号：宿主自己 `ssa.create` 出来、`state.kind` 没填的 op，
+    /// 不补就查不到 trait（`ctx.has_trait` 按编号查），CSE、trivially dead 之类都会当它是未知 op 跳过
+    pub fn stamp_kinds(&self, ssa: &mut SsaCfg<'_>, root: OpId) {
+        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
+        for o in ops {
+            let data = ssa.op(o).data();
+            let k = self.kind_of_op(data);
+            if k != data.kind() {
+                ssa.op_mut(o).set_kind(k);
+            }
+        }
+    }
+
     /// `op` 的记录
     pub fn entry(&self, op: &Operation<'_>) -> Option<&'static OpRecord> {
         self.op(self.kind_of_op(op)?)
