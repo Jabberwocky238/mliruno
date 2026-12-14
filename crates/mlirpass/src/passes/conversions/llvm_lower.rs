@@ -101,38 +101,28 @@ impl Ty {
             Self::F32 | Self::Ptr32 => 4,
             Self::F64 | Self::Ptr => 8,
             Self::Array(n, e) => n * e.size(),
-            Self::Struct { packed, fields } => {
-                let mut off = 0;
-                for f in fields {
-                    off = align_to(off, if *packed { 1 } else { f.align() }) + f.size();
-                }
-                align_to(off, self.align())
-            }
+            Self::Struct { packed, fields } => Self::layout(fields, *packed).map_or(0, |l| l.size),
         }
     }
 
     /// 对齐（字节）
-    pub(in crate::passes) fn align(&self) -> u64 {
+    pub(crate) fn align(&self) -> u64 {
         match self {
             Self::Int(_) | Self::Half | Self::F32 | Self::F64 | Self::Ptr | Self::Ptr32 => self.size().min(16),
             Self::Array(_, e) => e.align(),
-            Self::Struct { packed: true, .. } => 1,
-            Self::Struct { fields, .. } => fields.iter().map(Self::align).max().unwrap_or(1),
+            Self::Struct { packed, fields } => Self::layout(fields, *packed).map_or(1, |l| l.align),
         }
     }
 
     /// 结构体第 `i` 个字段的偏移
     pub(in crate::passes) fn field_offset(&self, i: usize) -> Option<u64> {
         let Self::Struct { packed, fields } = self else { return None };
-        let mut off = 0;
-        for (k, f) in fields.iter().enumerate() {
-            off = align_to(off, if *packed { 1 } else { f.align() });
-            if k == i {
-                return Some(off);
-            }
-            off += f.size();
-        }
-        None
+        Self::layout(fields, *packed)?.offsets.get(i).copied()
+    }
+
+    /// 结构体的字段排布（规则在别名层 `struct_layout`）
+    fn layout(fields: &[Self], packed: bool) -> Option<crate::alias::StructLayout> {
+        crate::alias::struct_layout(fields, packed, |f| Some((f.size(), f.align())))
     }
 
     /// 聚合类型里第 `i` 个元素的类型（数组任意 `i` 都是元素类型）
@@ -143,10 +133,6 @@ impl Ty {
             _ => None,
         }
     }
-}
-
-fn align_to(x: u64, a: u64) -> u64 {
-    x.div_ceil(a) * a
 }
 
 /// 类型原文的读取器

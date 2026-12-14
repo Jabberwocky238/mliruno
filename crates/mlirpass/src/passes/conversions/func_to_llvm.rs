@@ -24,6 +24,7 @@ use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::{Build, LlvmTypes, Split, llvm_struct, positions};
+use crate::alias::is_llvm_ptr;
 use crate::{Pass, PassCx, PassError};
 
 /// func → llvm
@@ -126,12 +127,6 @@ fn by_val_ref<'t>(f: &'t func::FuncOp, i: usize) -> Option<&'t Type<'static>> {
         Some(Attribute::Type(t)) => Some(t),
         _ => None,
     })
-}
-
-/// 转换后的类型是不是 llvm 指针（`!llvm.ptr` / `!llvm.ptr<N>`）
-fn is_llvm_ptr(t: &Type<'_>) -> bool {
-    let s = alloc::format!("{t}");
-    s == "!llvm.ptr" || s.starts_with("!llvm.ptr<")
 }
 
 /// 描述符第 `k` 项（展开后）的位置：0..=2 是指针与偏移，之后依次是各维大小、各维步长

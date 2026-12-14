@@ -22,7 +22,9 @@ use mlircontext::{ApInt, Attribute, Context, IdSet, OpId, RegionId, Str, Traits,
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessResource, AccessSize, Def, Entry, MemAccess, SsaCfg, Table, Typed};
 
-use crate::passes::{LlvmTy, gep_offset};
+mod layout;
+
+pub(crate) use layout::{agg, ext, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
 
 /// 访存事实的登记表：op 名 → 声明了 [`MemAccess`] 的 op 类型
 #[derive(Default)]
@@ -146,7 +148,7 @@ impl FuncAlias {
                     escaped.insert(a);
                 }
                 let elem = match &al.elem_type {
-                    Attribute::Type(t) => LlvmTy::of_xlen(t, ptr_bits).map(|t| t.size()),
+                    Attribute::Type(t) => size_of(&LlvmLayout { ptr_bits }, t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, ssa.const_int(al.array_size).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
@@ -172,7 +174,7 @@ impl FuncAlias {
     fn loc_at(&self, ssa: &SsaCfg<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
         let mut off = Some(0i64);
         while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-            off = match (off, gep_offset(ssa, &g, self.ptr_bits)) {
+            off = match (off, gep_offset(ssa, &g, &LlvmLayout { ptr_bits: self.ptr_bits })) {
                 (Some(a), Some(d)) => a.checked_add(d),
                 _ => None,
             };
@@ -196,7 +198,7 @@ impl FuncAlias {
     /// 一处访存的位置
     pub(crate) fn loc(&self, ssa: &SsaCfg<'_>, a: &Access) -> MemLoc {
         let size = match &a.size {
-            AccessSize::Type(t) => LlvmTy::of_xlen(t, self.ptr_bits).map(|t| t.size()),
+            AccessSize::Type(t) => size_of(&LlvmLayout { ptr_bits: self.ptr_bits }, t),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
             AccessSize::Whole => None,
@@ -360,8 +362,8 @@ pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<Val
 
 /// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
 pub(crate) fn const_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
-    let a = gep_offset(ssa, g, 32)?;
-    (gep_offset(ssa, g, 64)? == a).then_some(a)
+    let a = gep_offset(ssa, g, &LlvmLayout { ptr_bits: 32 })?;
+    (gep_offset(ssa, g, &LlvmLayout { ptr_bits: 64 })? == a).then_some(a)
 }
 
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下

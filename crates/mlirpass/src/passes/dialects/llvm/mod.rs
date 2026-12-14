@@ -19,8 +19,6 @@ mod simplify_cfg;
 mod sroa;
 mod tail_call_elim;
 
-/// 地址分解用（别名分析）
-pub(crate) use sroa::gep_offset;
 pub use add_comdats::AddComdats;
 pub use const_copy_elim::ConstantCopyElim;
 pub use constraint_elim::ConstraintElimination;

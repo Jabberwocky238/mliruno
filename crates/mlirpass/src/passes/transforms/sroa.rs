@@ -22,6 +22,7 @@ use mlirformat::dialects::{llvm, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::conversions::Build;
+use crate::alias::{agg, ext, is_llvm_ptr, size_align, size_of, struct_layout, Agg, MlirDefaultLayout};
 use crate::{Pass, PassCx, PassError};
 
 /// 上游 `sroa`
@@ -73,129 +74,6 @@ enum Index {
     Coords(Vec<u64>),
 }
 
-/// llvm 聚合类型
-enum Agg {
-    Struct { packed: bool, fields: Vec<Type<'static>> },
-    Array { n: u64, elem: Type<'static> },
-}
-
-/// 按最外层逗号切开
-fn split_top(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start, mut in_str) = (0i32, 0, false);
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
-            b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
-            b',' if !in_str && depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(s[start..].trim());
-    }
-    out
-}
-
-/// llvm 类型体里的元素类型原文（llvm 方言类型在里面省略 `!llvm.` 前缀）
-fn nested_type(s: &str) -> Option<Type<'static>> {
-    const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
-    let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
-    // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-    let t = if LLVM_TYPES.contains(&head) { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())) } else { mlirformat::Cursor::fixed_type(s) };
-    (t != Type::NoneType).then_some(t)
-}
-
-fn ext<'t>(t: &'t Type<'_>) -> Option<(&'t str, &'t str)> {
-    let Type::Extended(e) = t else { return None };
-    let body = e.body.as_deref().unwrap_or("").trim();
-    let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body).trim();
-    Some((&*e.name, body))
-}
-
-fn agg(t: &Type<'_>) -> Option<Agg> {
-    let (name, body) = ext(t)?;
-    match name {
-        "llvm.array" => {
-            let (n, elem) = body.split_once(" x ")?;
-            Some(Agg::Array { n: n.trim().parse().ok()?, elem: nested_type(elem.trim())? })
-        }
-        "llvm.struct" => {
-            let rest = if body.starts_with('"') {
-                let end = 1 + body[1..].find('"')?;
-                body[end + 1..].trim_start().strip_prefix(',')?.trim_start()
-            } else {
-                body
-            };
-            let (packed, rest) = match rest.strip_prefix("packed") {
-                Some(r) => (true, r.trim_start()),
-                None => (false, rest),
-            };
-            let fields = rest.strip_prefix('(')?.strip_suffix(')')?;
-            let fields = split_top(fields).into_iter().map(nested_type).collect::<Option<Vec<_>>>()?;
-            Some(Agg::Struct { packed, fields })
-        }
-        _ => None,
-    }
-}
-
-fn is_llvm_ptr(t: &Type<'_>) -> bool {
-    ext(t).is_some_and(|(n, _)| n == "llvm.ptr")
-}
-
-fn align_to(x: u64, a: u64) -> u64 {
-    x.div_ceil(a.max(1)) * a.max(1)
-}
-
-/// MLIR 缺省数据布局下的（字节数，ABI 对齐）
-pub(super) fn layout(t: &Type<'_>) -> Option<(u64, u64)> {
-    match t {
-        Type::Integer { width, .. } => {
-            let size = u64::from(*width).div_ceil(8);
-            Some((size, if *width < 64 { size.next_power_of_two() } else { 4 }))
-        }
-        Type::Index => Some((8, 4)),
-        Type::Float(k) => {
-            let size = u64::from(k.bits()).div_ceil(8);
-            Some((size, size.next_power_of_two()))
-        }
-        Type::Shaped(s) if s.kind == ShapedKind::Vector => {
-            let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
-            let (es, _) = layout(&s.elem)?;
-            let size = (u64::try_from(*n).ok()?.next_power_of_two() * es * 8).div_ceil(8);
-            Some((size, size.next_power_of_two()))
-        }
-        _ if is_llvm_ptr(t) => Some((8, 8)),
-        _ => match agg(t)? {
-            Agg::Array { n, elem } => {
-                let (s, a) = layout(&elem)?;
-                Some((align_to(s, a) * n, a))
-            }
-            Agg::Struct { packed, fields } => {
-                let (mut size, mut align) = (0, 1);
-                for f in &fields {
-                    let (s, a) = layout(f)?;
-                    let a = if packed { 1 } else { a };
-                    size = align_to(size, a) + s;
-                    align = align.max(a);
-                }
-                Some((align_to(size, align), align))
-            }
-        },
-    }
-}
-
-fn size_of(t: &Type<'_>) -> Option<u64> {
-    layout(t).map(|l| l.0)
-}
 
 /// 可拆的槽：指针、元素类型、子元素
 struct Slot {
@@ -246,44 +124,9 @@ fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
     (!v.contains(&(i64::from(i32::MIN)))).then_some(v)
 }
 
-fn gep_elem(g: &llvm::GEPOp) -> Option<&Type<'static>> {
-    match &g.elem_type {
-        Attribute::Type(t) => Some(t),
-        _ => None,
-    }
-}
-
-/// `getelementptr` 相对基址的字节偏移（上游 `gepToByteOffset`）
-fn gep_offset(g: &llvm::GEPOp) -> Option<u64> {
-    let idx = gep_indices(g)?;
-    if idx.iter().any(|&i| i < 0) {
-        return None;
-    }
-    let mut cur = gep_elem(g)?.clone();
-    let mut off = idx[0] as u64 * size_of(&cur)?;
-    for &i in &idx[1..] {
-        let i = i as u64;
-        match agg(&cur)? {
-            Agg::Array { elem, .. } => {
-                off += i * size_of(&elem)?;
-                cur = elem;
-            }
-            Agg::Struct { packed, fields } => {
-                let f = fields.get(usize::try_from(i).ok()?)?;
-                for b in &fields[..i as usize] {
-                    if !packed {
-                        off = align_to(off, layout(b)?.1);
-                    }
-                    off += size_of(b)?;
-                }
-                if !packed {
-                    off = align_to(off, layout(f)?.1);
-                }
-                cur = f.clone();
-            }
-        }
-    }
-    Some(off)
+/// `getelementptr` 相对基址的字节偏移（MLIR 缺省布局，别名层统一算；负的不要）
+fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<u64> {
+    crate::alias::gep_offset(ssa, g, &MlirDefaultLayout).and_then(|o| u64::try_from(o).ok())
 }
 
 /// 下标全是 0
@@ -294,31 +137,21 @@ fn gep_all_zero(g: &llvm::GEPOp) -> bool {
 /// 访问落在槽的哪个子元素、子元素里的偏移（上游 `getSubslotAccessInfo`）
 fn subslot_access(slot: &Slot, off: u64) -> Option<(u32, u64)> {
     const GEP_LIMIT: u64 = 1 << 29;
-    if off >= size_of(&slot.elem)? {
+    if off >= size_of(&MlirDefaultLayout, &slot.elem)? {
         return None;
     }
     match agg(&slot.elem)? {
         Agg::Array { n, elem } => {
-            let es = size_of(&elem)?;
+            let es = size_of(&MlirDefaultLayout, &elem)?;
             let i = off / es;
             (i < GEP_LIMIT && i < n).then(|| (i as u32, off - i * es))
         }
         Agg::Struct { packed, fields } => {
-            let mut start = 0;
-            for (i, f) in fields.iter().enumerate() {
-                let (s, a) = layout(f)?;
-                if !packed {
-                    start = align_to(start, a);
-                    if off < start {
-                        return None;
-                    }
-                }
-                if off < start + s {
-                    return ((i as u64) < GEP_LIMIT).then(|| (i as u32, off - start));
-                }
-                start += s;
-            }
-            None
+            // 落在字段里（不在填充里）
+            let starts = struct_layout(&fields, packed, |f| size_align(&MlirDefaultLayout, f))?.offsets;
+            let i = starts.iter().rposition(|&o| o <= off)?;
+            let end = starts[i].checked_add(size_of(&MlirDefaultLayout, &fields[i])?)?;
+            (off < end && (i as u64) < GEP_LIMIT).then(|| (i as u32, off - starts[i]))
         }
     }
 }
@@ -399,13 +232,13 @@ fn memref_index(ssa: &SsaCfg<'_>, mem: ValueId, indices: &[ValueId]) -> Option<I
 /// accessor 能否改接到子槽（上游 `canRewire`）
 fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>, safe: &mut Vec<Safe>) -> bool {
     let op = ssa.op(o);
-    let sub0 = || slot.subs.get(&Index::Field(0)).and_then(size_of);
+    let sub0 = || slot.subs.get(&Index::Field(0)).and_then(|t| size_of(&MlirDefaultLayout, t));
     if let Some(g) = op.get::<llvm::GEPOp>() {
         if !is_llvm_ptr(ssa.value(g.base).ty()) || g.base != slot.ptr || !g.dynamic_indices.is_empty() {
             return false;
         }
-        let Some((i, off)) = gep_offset(&g).and_then(|off| subslot_access(slot, off)) else { return false };
-        let Some(size) = slot.subs.get(&Index::Field(i)).and_then(size_of) else { return false };
+        let Some((i, off)) = gep_offset(ssa, &g).and_then(|off| subslot_access(slot, off)) else { return false };
+        let Some(size) = slot.subs.get(&Index::Field(i)).and_then(|t| size_of(&MlirDefaultLayout, t)) else { return false };
         used.insert(Index::Field(i));
         safe.push(Safe { ptr: op.results()[0], size: size - off });
         return true;
@@ -414,7 +247,7 @@ fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>
         if l.volatile_ {
             return false;
         }
-        let ok = matches!((sub0(), size_of(ssa.value(op.results()[0]).ty())), (Some(s), Some(a)) if a <= s);
+        let ok = matches!((sub0(), size_of(&MlirDefaultLayout, ssa.value(op.results()[0]).ty())), (Some(s), Some(a)) if a <= s);
         if ok {
             used.insert(Index::Field(0));
         }
@@ -424,7 +257,7 @@ fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>
         if s.volatile_ || s.value == slot.ptr {
             return false;
         }
-        let ok = matches!((sub0(), size_of(ssa.value(s.value).ty())), (Some(t), Some(a)) if a <= t);
+        let ok = matches!((sub0(), size_of(&MlirDefaultLayout, ssa.value(s.value).ty())), (Some(t), Some(a)) if a <= t);
         if ok {
             used.insert(Index::Field(0));
         }
@@ -435,7 +268,7 @@ fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>
         if volatile || slot.subs.is_empty() || !all_fields {
             return false;
         }
-        let Some(size) = size_of(&slot.elem) else { return false };
+        let Some(size) = size_of(&MlirDefaultLayout, &slot.elem) else { return false };
         return match src {
             None => ext(&slot.elem).is_some_and(|(n, _)| n.starts_with("llvm.")) && writes_within(ssa, dst, len, slot.ptr, size),
             Some(src) => {
@@ -472,10 +305,10 @@ fn can_rewire(ssa: &SsaCfg<'_>, o: OpId, slot: &Slot, used: &mut BTreeSet<Index>
 fn only_safe(ssa: &SsaCfg<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bool {
     let op = ssa.op(o);
     if let Some(l) = op.get::<llvm::LoadOp>() {
-        return l.addr != slot.ptr || size_of(ssa.value(op.results()[0]).ty()).is_some_and(|a| a <= slot.size);
+        return l.addr != slot.ptr || size_of(&MlirDefaultLayout, ssa.value(op.results()[0]).ty()).is_some_and(|a| a <= slot.size);
     }
     if let Some(s) = op.get::<llvm::StoreOp>() {
-        return s.addr != slot.ptr || size_of(ssa.value(s.value).ty()).is_some_and(|a| a <= slot.size);
+        return s.addr != slot.ptr || size_of(&MlirDefaultLayout, ssa.value(s.value).ty()).is_some_and(|a| a <= slot.size);
     }
     if let Some(g) = op.get::<llvm::GEPOp>() {
         if g.base != slot.ptr {
@@ -484,7 +317,7 @@ fn only_safe(ssa: &SsaCfg<'_>, o: OpId, slot: &Safe, safe: &mut Vec<Safe>) -> bo
         if !g.dynamic_indices.is_empty() {
             return false;
         }
-        let Some(off) = gep_offset(&g).filter(|&off| off < slot.size) else { return false };
+        let Some(off) = gep_offset(ssa, &g).filter(|&off| off < slot.size) else { return false };
         safe.push(Safe { ptr: op.results()[0], size: slot.size - off });
         return true;
     }
@@ -652,7 +485,7 @@ fn remove_blocking(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId) -> bool {
 /// 改接到子槽；返回要不要删这个 op（上游 `rewire`）
 fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>) -> bool {
     if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
-        let (i, off) = gep_offset(&g).and_then(|off| subslot_access(slot, off)).expect("checked in can_rewire");
+        let (i, off) = gep_offset(ssa, &g).and_then(|off| subslot_access(slot, off)).expect("checked in can_rewire");
         let (ptr, _) = subs[&Index::Field(i)];
         let res = ssa.op(o).results()[0];
         let new = if off == 0 {
@@ -698,11 +531,11 @@ fn rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTr
 /// memset 按子槽切开（上游 `memsetRewire`）
 fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, subs: &BTreeMap<Index, (ValueId, Type<'static>)>, len: u64) {
     let packed = matches!(agg(&slot.elem), Some(Agg::Struct { packed: true, .. }));
-    let mut covered = 0;
+    let mut covered = 0u64;
     for (i, ty) in &slot.subs {
-        let Some((size, align)) = layout(ty) else { return };
+        let Some((size, align)) = size_align(&MlirDefaultLayout, ty) else { return };
         if !packed {
-            covered = align_to(covered, align);
+            covered = covered.next_multiple_of(align.max(1));
         }
         if covered >= len {
             break;
@@ -735,7 +568,7 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         let gep = llvm::GEPOp { base: other, raw_constant_indices: i32_indices(&[0, i64::from(*k)]), elem_type: Attribute::Type(slot.elem.clone()), res: ptr_ty.clone(), ..Default::default() };
         let p = Build::new(ssa, cx.dialects()).value(&gep, At::Before(o));
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
-        let n = size_of(ty).unwrap_or(0);
+        let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));

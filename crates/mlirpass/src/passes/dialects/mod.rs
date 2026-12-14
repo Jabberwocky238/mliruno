@@ -15,7 +15,6 @@ mod xegpu;
 pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use gpu::{AttachTarget, GpuMapParallelLoops, MappingPolicy, TargetKind};
 pub use xegpu::{XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute};
-pub(crate) use llvm::gep_offset;
 pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use emitc::WrapFuncInClass;
 pub use async_::{AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm};

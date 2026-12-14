@@ -34,9 +34,6 @@ const MAX_BYTES: u64 = 1 << 16;
 /// 反复拆的轮数上限
 const MAX_ROUNDS: usize = 8;
 
-/// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
-const DYNAMIC: i64 = i32::MIN as i64;
-
 /// 栈上聚合的标量替换
 pub struct ScalarReplacementOfAggregates {
     ptr_bits: u32,
@@ -264,32 +261,6 @@ fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
     (last.trim_matches('"') == name).then_some(&c.callee_operands[..])
 }
 
-/// `getelementptr` 的常量偏移（字节）；有非常量下标为 `None`
-pub(crate) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option<i64> {
-    let Attribute::Type(t) = &g.elem_type else { return None };
-    let elem = LlvmTy::of_xlen(t, bits)?;
-    let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
-    let mut dynamic = g.dynamic_indices.iter();
-    let mut off: i64 = 0;
-    let mut cur = &elem;
-    for (i, v) in values.iter().enumerate() {
-        let mut k = parse_int(v)?;
-        if k == DYNAMIC {
-            k = ssa.const_int(*dynamic.next()?)?.as_i64()?;
-        }
-        if i == 0 {
-            off = off.checked_add(k.checked_mul(cur.size() as i64)?)?;
-        } else if let LlvmTy::Struct { .. } = cur {
-            off = off.checked_add(cur.field_offset(usize::try_from(k).ok()?)? as i64)?;
-            cur = cur.element(Some(k as usize))?;
-        } else {
-            let next = cur.element(None)?;
-            off = off.checked_add(k.checked_mul(next.size() as i64)?)?;
-            cur = next;
-        }
-    }
-    Some(off)
-}
 
 /// 标量类型的种类：整数（位宽）、浮点、指针
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +306,7 @@ impl ScalarReplacementOfAggregates {
                     if g.base != v || g.dynamic_indices.contains(&v) {
                         return None;
                     }
-                    let d = gep_offset(ssa, &g, bits)?;
+                    let d = crate::alias::gep_offset(ssa, &g, &crate::alias::LlvmLayout { ptr_bits: bits })?;
                     work.push((ssa.op(o).result(0), base.checked_add(d)?));
                     geps.push(o);
                 } else if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {

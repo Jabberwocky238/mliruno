@@ -20,7 +20,7 @@ use mlirformat::{Exec, Mapping, SsaCfg, Use};
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, compare, mask, width};
 use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
-use super::sroa::gep_offset;
+use crate::alias::{gep_offset, LlvmLayout};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
 
@@ -155,7 +155,7 @@ fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
             return Some(off);
         }
         let g = ssa.value(v).defining::<llvm::GEPOp>()?;
-        off = off.checked_add(gep_offset(ssa, &g, 64)?)?;
+        off = off.checked_add(gep_offset(ssa, &g, &LlvmLayout { ptr_bits: 64 })?)?;
         v = g.base;
     }
     None

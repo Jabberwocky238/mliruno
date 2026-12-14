@@ -23,7 +23,7 @@ use mlirformat::dialects::{cf, func, llvm};
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::super::conversions::Build;
-use super::sroa::layout;
+use crate::alias::{size_align, MlirDefaultLayout};
 use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
 
@@ -915,7 +915,7 @@ fn byval_plan(ssa: &SsaCfg<'_>, target: OpId) -> Option<Vec<ByVal>> {
     for i in 0..all.len() {
         let Some(Attribute::Type(elem)) = arg_attr(&f.arg_attrs, i, "llvm.byval") else { continue };
         let align = arg_attr(&f.arg_attrs, i, "llvm.align").and_then(int_of).unwrap_or(1);
-        let (size, abi) = layout(elem)?;
+        let (size, abi) = size_align(&MlirDefaultLayout, elem)?;
         out.push(ByVal { arg: i, elem: elem.clone(), align, size, abi, read_only });
     }
     Some(out)

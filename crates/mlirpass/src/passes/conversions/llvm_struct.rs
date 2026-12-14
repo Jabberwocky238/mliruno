@@ -13,33 +13,11 @@ use alloc::vec::Vec;
 use mlircontext::Type;
 
 use super::LlvmTypes;
+use crate::alias::split_top;
 
 
 /// 写成短名（体里不带 `!llvm.`）的 llvm 类型的开头
 const LLVM_SHORT: [&str; 10] = ["struct<", "ptr", "array<", "vec<", "func<", "void", "token", "label", "metadata", "target<"];
-
-/// 按顶层逗号切开（不进 `<>`、`()`、`[]`、字符串）
-fn split_top(s: &str) -> Vec<&str> {
-    let (mut out, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
-    let bytes = s.as_bytes();
-    for (i, &c) in bytes.iter().enumerate() {
-        match c {
-            b'"' if i == 0 || bytes[i - 1] != b'\\' => quoted = !quoted,
-            _ if quoted => {}
-            b'<' | b'(' | b'[' => depth += 1,
-            b'>' | b')' | b']' => depth -= 1,
-            b',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(s[start..].trim());
-    }
-    out
-}
 
 /// 结构体的体（`struct<` 与 `>` 之间）拆成：名字、packed、元素（`opaque` / 只有名字的引用为 `None`）
 fn parse_body(inner: &str) -> (Option<&str>, bool, Option<Vec<&str>>) {
