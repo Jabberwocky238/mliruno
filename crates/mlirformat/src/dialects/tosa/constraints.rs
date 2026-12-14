@@ -449,13 +449,6 @@ impl Constraint<(&ValueId, &ValueId, &Type<'static>)> for TileMultiples {
     }
 }
 
-/// 值由 `tosa.const` 定义时，它的第 `i` 个元素（整数）
-fn const_int_at(ssa: &SsaCfg<'_>, v: ValueId, i: usize) -> Option<i64> {
-    let c = ssa.value(v).defining::<super::ConstOp>()?;
-    let k = mlircontext::Const::try_from(&c.values).ok()?;
-    k.at(i).int().and_then(|x| x.as_i64())
-}
-
 /// 值由 `tosa.const` 定义时的全部整数元素
 fn const_ints(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
     let c = ssa.value(v).defining::<super::ConstOp>()?;
@@ -464,9 +457,20 @@ fn const_ints(ssa: &SsaCfg<'_>, v: ValueId) -> Option<Vec<i64>> {
     (0..n as usize).map(|i| k.at(i).int().and_then(|x| x.as_i64())).collect()
 }
 
+/// 上游 `getZeroPoint`：值由 `tosa.const` 定义时它的第 0 个元素；浮点为 0 时得 0，其余浮点得 -1（让检查报错）
+fn zero_point_value(ssa: &SsaCfg<'_>, zp: ValueId) -> Option<i64> {
+    let c = ssa.value(zp).defining::<super::ConstOp>()?;
+    let k = mlircontext::Const::try_from(&c.values).ok()?;
+    let x = k.at(0);
+    match x.float() {
+        Some(f) => Some(if f.is_zero() { 0 } else { -1 }),
+        None => x.int().and_then(|v| v.as_i64()),
+    }
+}
+
 /// 上游 `verifyZeroPoint`（一般的 op）：零点不是 i8 时必须是 0
 fn zero_point(ssa: &SsaCfg<'_>, zp: ValueId, operand: &str) -> Result<(), String> {
-    let Some(z) = const_int_at(ssa, zp, 0) else { return Ok(()) };
+    let Some(z) = zero_point_value(ssa, zp) else { return Ok(()) };
     let et = elem_of(ssa.value(zp).ty()).cloned().unwrap_or_else(|| ssa.value(zp).ty().clone());
     if !int_w(&et, 8) && z != 0 {
         return Err(format!("{} zero point must be zero for non-int8 integer types", operand.to_ascii_lowercase()));

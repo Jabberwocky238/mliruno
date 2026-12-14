@@ -247,7 +247,8 @@ fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) ->
     }
     for (i, (&e, &sd)) in expected.iter().zip(scales).enumerate() {
         if e != mlircontext::Dim::DYNAMIC && usize::try_from(e).ok() != Some(sd) {
-            return Err(format!("dimension size {sd} of scales tensor at axis {i} should match (tensor dimension at axis / block sizes at axis) = {e}").into());
+            // 同上游：前一个数取的也是期望值（enumerate(expectedScaleShape) 的 scaleDim）
+            return Err(format!("dimension size {e} of scales tensor at axis {i} should match (tensor dimension at axis / block sizes at axis) = {e}").into());
         }
     }
     Ok(())
