@@ -3,6 +3,7 @@
 mod add_comdats;
 mod constraint_elim;
 mod di_scope;
+mod div_const;
 mod export_prep;
 mod gvn;
 mod indvars;
@@ -20,6 +21,7 @@ mod tail_call_elim;
 pub use add_comdats::AddComdats;
 pub use constraint_elim::ConstraintElimination;
 pub use di_scope::DiScopeForLlvmFunc;
+pub use div_const::DivByConstant;
 pub use export_prep::{LegalizeForExport, UseDefaultVisibility};
 pub use gvn::GlobalValueNumbering;
 pub use indvars::IndVarSimplify;

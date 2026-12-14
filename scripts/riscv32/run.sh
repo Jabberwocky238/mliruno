@@ -44,7 +44,7 @@ for n in $names; do
     # 编不过的变体报出来，不链接（对拍时记 FAIL）
     tgt="--target=riscv32 -march=rv32imafdc -mabi=$abi"
     sel="march=rv32imafdc abi=$abi"
-    llvm_sel="llvm-sroa{ptr-bits=32},mem2reg,instcombine,inline{default-pipeline= callee-limit=50},llvm-sroa{ptr-bits=32},mem2reg,instcombine,gvn{ptr-bits=32},instcombine,llvm-tailcallelim,instcombine,llvm-indvars,llvm-constraint-elim,instcombine,llvm-loop-unroll,instcombine,llvm-sroa{ptr-bits=32},mem2reg,instcombine,gvn{ptr-bits=32},instcombine,llvm-licm,cse,llvm-remat-constants,convert-llvm-to-riscv{$sel}"
+    llvm_sel="llvm-sroa{ptr-bits=32},mem2reg,instcombine,inline{default-pipeline= callee-limit=50},llvm-sroa{ptr-bits=32},mem2reg,instcombine,gvn{ptr-bits=32},instcombine,llvm-tailcallelim,instcombine,llvm-indvars,llvm-constraint-elim,instcombine,llvm-loop-unroll,instcombine,llvm-sroa{ptr-bits=32},mem2reg,instcombine,gvn{ptr-bits=32},instcombine,llvm-licm,cse,llvm-div-by-constant,llvm-remat-constants,convert-llvm-to-riscv{$sel}"
     # 源本身是 llvm 方言（有 llvm.func）的走 llvm 那条流水线，其余走 arith 直接下降
     if grep -q "llvm\.func" "$src"; then front=$llvm_sel; else front="convert-scf-to-cf,convert-arith-to-riscv{$sel}"; fi
     "$bin/uno-opt" "$src" $tgt -p "builtin.module($front,riscv-sched,riscv-regalloc{march=rv32imafdc})" -c -o "$out/$n.o" || echo "uno-opt 编不过：$n"

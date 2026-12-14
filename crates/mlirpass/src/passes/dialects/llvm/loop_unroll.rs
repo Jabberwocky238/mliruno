@@ -20,6 +20,7 @@ use mlirformat::{Exec, Mapping, SsaCfg, Use};
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, compare, mask, width};
 use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
+use super::sroa::gep_offset;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
 
@@ -146,6 +147,35 @@ fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option<u64> {
     }
 }
 
+/// `v` 是 `base` 加常量字节偏移（常量下标的 `getelementptr`，可多层）时的偏移；`v == base` 时为 0
+fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
+    let mut off = 0i64;
+    for _ in 0..8 {
+        if v == base {
+            return Some(off);
+        }
+        let g = ssa.value(v).defining::<llvm::GEPOp>()?;
+        off = off.checked_add(gep_offset(ssa, &g, 64)?)?;
+        v = g.base;
+    }
+    None
+}
+
+/// 指针归纳变量的计数出口（切片迭代器）：块参数 `p` 初值 `q`、回边传 `p + c`，出口比较 `icmp eq/ne p, q + n`（`n`、`c`
+/// 是常量字节偏移、`n` 是 `c` 的正整数倍）；当作从 0 起、步长 `c`、比到 `n` 的整数计数
+fn pointer_counted(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId], exit_on_true: bool) -> Option<Counted> {
+    if !matches!(cmp.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) {
+        return None;
+    }
+    for (x, end) in [(cmp.lhs, cmp.rhs), (cmp.rhs, cmp.lhs)] {
+        let Some(j) = args.iter().position(|&a| a == x) else { continue };
+        let Some(step) = ptr_offset(ssa, next[j], x).filter(|&c| c > 0) else { continue };
+        let Some(n) = ptr_offset(ssa, end, init[j]).filter(|&n| n > 0 && n % step == 0) else { continue };
+        return Some(Counted { c0: 0, step: step as u64, w: 64, pred: cmp.predicate, off: 0, k: n as u64, exit_on_true });
+    }
+    None
+}
+
 impl LoopUnroll {
     /// 展开 region `r` 里一个可展开的循环（里层先）；展开了返回真
     fn unroll_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, rejected: &mut IdSet<BlockId>, exec: &dyn Exec) -> bool {
@@ -240,6 +270,9 @@ impl LoopUnroll {
                 continue;
             }
             let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
+            if let Some(c) = pointer_counted(ssa, &cmp, args, init, next, !in_t) {
+                return Some(c);
+            }
             let Some(k) = cint(ssa, cmp.rhs) else { continue };
             for (j, &a) in args.iter().enumerate() {
                 let Some(off) = offset_from(ssa, cmp.lhs, a) else { continue };
@@ -474,5 +507,29 @@ llvm.func @f() -> i64 {
 "#;
         let got = run(src);
         assert!(got.matches("llvm.cond_br").count() == 2, "{got}");
+    }
+
+    /// 切片迭代器式的指针循环：p 从 a 走到 a+16、每圈 +4，共 4 圈，展开后没有循环
+    #[test]
+    fn pointer_trip() {
+        let src = r#"llvm.func @f(%a: !llvm.ptr) -> i32 {
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  %end = llvm.getelementptr %a[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%c0, %a : i32, !llvm.ptr)
+^bb1(%s: i32, %p: !llvm.ptr):
+  %done = llvm.icmp "eq" %p, %end : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %p : !llvm.ptr -> i32
+  %s2 = llvm.add %s, %x : i32
+  %q = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%s2, %q : i32, !llvm.ptr)
+^bb3:
+  llvm.return %s : i32
+}
+"#;
+        let out = run(src);
+        assert!(!out.contains("^bb1("), "{out}");
+        assert_eq!(out.matches("llvm.load").count(), 4, "{out}");
     }
 }
