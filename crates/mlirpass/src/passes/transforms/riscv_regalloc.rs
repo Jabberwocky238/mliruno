@@ -38,6 +38,7 @@ use crate::{Pass, PassCx, PassError};
 /// riscv 的寄存器分配与栈帧；XLEN 是类型参数（[`Rv64`] / [`Rv32`]，SPEC 12.20.2）
 pub struct RiscvRegAlloc<X = Rv64> {
     xlen: PhantomData<fn() -> X>,
+    unwind: bool,
     fpr_spill: bool,
     pool: Vec<u8>,
     fast: bool,
@@ -54,7 +55,7 @@ impl<X> Default for RiscvRegAlloc<X> {
 impl<X> RiscvRegAlloc<X> {
     /// `RiscvRegAlloc::<Rv64>::new()`（LP64D）/ `RiscvRegAlloc::<Rv32>::new()`（ilp32d）
     pub fn new() -> Self {
-        Self { xlen: PhantomData, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
+        Self { xlen: PhantomData, unwind: false, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
     }
 
     /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
@@ -66,6 +67,12 @@ impl<X> RiscvRegAlloc<X> {
     /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// 出展开信息：序言之后放上调用帧信息（`riscv.cfi`，目标文件写进 `.eh_frame`）；缺省不出
+    pub fn unwind_tables(mut self, on: bool) -> Self {
+        self.unwind = on;
         self
     }
 
@@ -186,6 +193,8 @@ fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
 /// riscv 的发射与 op 角色表
 struct Riscv<X> {
     xlen: PhantomData<fn() -> X>,
+    /// 出调用帧信息（[`RiscvRegAlloc::unwind_tables`]）
+    unwind: bool,
     roles: Roles,
     fpr_spill: bool,
     single: bool,
@@ -198,7 +207,7 @@ impl<X: RvXlen> Riscv<X> {
         roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>().add::<riscv::Add>();
         roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { xlen: PhantomData, roles, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
+        Self { xlen: PhantomData, unwind: o.unwind, roles, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -372,6 +381,21 @@ impl<'a> MachineOp<'a> for riscv::Fsd {
 }
 
 impl<X: RvXlen> Isa for Riscv<X> {
+    /// `riscv.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–31，f 为 32–63）
+    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+        if !self.unwind {
+            return;
+        }
+        cx.put(c, &riscv::Cfi { kind: riscv::Cfi::DEF_CFA_OFFSET, reg: 2, offset: cfa, ..Default::default() });
+        for &(class, r, offset) in saves {
+            let reg = match class {
+                RegClass::Int => u16::from(r),
+                _ => 32 + u16::from(r),
+            };
+            cx.put(c, &riscv::Cfi { kind: riscv::Cfi::OFFSET, reg, offset, ..Default::default() });
+        }
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee = vec![9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
         if with_fp {

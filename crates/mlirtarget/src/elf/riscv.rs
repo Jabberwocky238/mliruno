@@ -10,7 +10,7 @@
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
-use crate::{Reloc, SectionKind, TargetError};
+use crate::{CallFrame, Reloc, SectionKind, TargetError};
 
 /// RISC-V
 #[derive(Debug, Clone)]
@@ -78,6 +78,7 @@ impl Riscv {
 pub(super) const RELOCS: &[(&str, u32)] = &[
     ("abs32", 1),         // R_RISCV_32（数据）
     ("abs64", 2),         // R_RISCV_64（数据）
+    ("prel32", 57),       // R_RISCV_32_PCREL（数据，`.eh_frame` 的 PC 相对地址）
     ("branch", 16),       // R_RISCV_BRANCH
     ("jal", 17),          // R_RISCV_JAL
     ("call", 19),         // R_RISCV_CALL_PLT
@@ -114,6 +115,11 @@ impl ElfArch for Riscv {
 
     fn function_align(&self) -> u64 {
         if self.flags & Self::RVC != 0 { 2 } else { 4 }
+    }
+
+    /// RISC-V DWARF：返回地址在 ra（x1），进入时 CFA = sp（x2）；保存寄存器的偏移按寄存器宽缩放
+    fn call_frame(&self) -> Option<CallFrame> {
+        Some(CallFrame { code_align: 1, data_align: if self.xlen64 { -8 } else { -4 }, ra_column: 1, cfa_reg: 2, cfa_offset: 0, ra_saved: None })
     }
 
     fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {

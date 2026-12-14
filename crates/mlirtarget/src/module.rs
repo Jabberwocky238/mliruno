@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::dialects::{aarch64, x86};
+use mlirformat::dialects::{aarch64, riscv, x86};
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
 use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
@@ -253,9 +253,11 @@ fn cfi_rows(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)]) -> Vec<Row>
         .iter()
         .filter_map(|&(op, at)| {
             // 各目标的调用帧信息伪 op 字段相同（种类的编号也相同）
-            let (kind, reg, offset) = match (ssa.op(op).get::<aarch64::Cfi>(), ssa.op(op).get::<x86::Cfi>()) {
-                (Some(c), _) => (c.kind, c.reg, c.offset),
-                (_, Some(c)) => (c.kind, c.reg, c.offset),
+            let o = ssa.op(op);
+            let (kind, reg, offset) = match (o.get::<aarch64::Cfi>(), o.get::<x86::Cfi>(), o.get::<riscv::Cfi>()) {
+                (Some(c), _, _) => (c.kind, c.reg, c.offset),
+                (_, Some(c), _) => (c.kind, c.reg, c.offset),
+                (_, _, Some(c)) => (c.kind, c.reg, c.offset),
                 _ => return None,
             };
             let rule = match kind {
