@@ -164,9 +164,10 @@ impl LlvmToX86 {
             mem::frame_objects(&mut rw, f);
         }
 
-        // 先做常量以外的 op，常量最后（见模块文档）
+        // 先做常量以外的 op，常量最后（见模块文档）；标量常量的铺满（循环向量化这样铺移位量等）也算常量，
+        // 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉
         let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
+        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| const_like(ssa, o));
         for o in others {
             if ssa.op(o).exists() {
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -204,6 +205,27 @@ impl LlvmToX86 {
         }
         Ok(())
     }
+}
+
+/// 常量，或标量常量铺满各道：`insertelement(poison / undef / zero, 常量, 0)` 与以它为源、掩码全 0 的 `shufflevector`
+fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let op = ssa.op(o);
+    if op.get::<llvm::ConstantOp>().is_some() {
+        return true;
+    }
+    let seed = |v: mlircontext::ValueId| -> bool {
+        let Some(i) = ssa.value(v).defining::<llvm::InsertElementOp>() else { return false };
+        let base = ssa.value(i.vector);
+        (base.defining::<llvm::PoisonOp>().is_some() || base.defining::<llvm::UndefOp>().is_some() || base.defining::<llvm::ZeroOp>().is_some())
+            && ssa.value(i.value).defining::<llvm::ConstantOp>().is_some()
+            && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| matches!(&c.value, mlircontext::Attribute::Int { lit, .. } if lit.trim() == "0"))
+    };
+    if op.get::<llvm::InsertElementOp>().is_some() {
+        return seed(op.result(0));
+    }
+    op.get::<llvm::ShuffleVectorOp>().is_some_and(|s| {
+        seed(s.v1) && matches!(&s.mask, mlircontext::Attribute::DenseArray { values, .. } if values.iter().all(|m| m.trim() == "0"))
+    })
 }
 
 /// 有副作用的 x86 op（结果没人用也不能删）：调用、原子读改写、系统指令
