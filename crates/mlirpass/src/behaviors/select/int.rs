@@ -321,6 +321,8 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
     };
     let v = op.result(0);
     let uses = ssa.value(v).uses();
+    // 使用者数的下限只在比较那边决定留不留时要：前面的使用者做完就不再是使用者，剩下的照样要合成，不然比较没人转
+    let min = if same_block { min } else { 1 };
     uses.len() >= min
         && uses.iter().all(|u| {
             let o = ssa.op(u.op);
