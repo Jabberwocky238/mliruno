@@ -208,6 +208,17 @@ fn int_op<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Bin, w: u32, a: ValueId, b: Val
                 return e.lshr(z, s);
             }
             (Bin::AShr, Some(s)) => return e.ashr(a, s),
+            // 乘 2^k ± 1：移位再加 / 减（两条单周期指令，乘法要 3～4 个周期）
+            (Bin::Mul, _) if c > 2 && ((c - 1) as u64).is_power_of_two() && ((c - 1).trailing_zeros()) < w => {
+                let t = e.shl(a, (c - 1).trailing_zeros() as u8);
+                let r = e.add(t, a);
+                return wrap(e, r);
+            }
+            (Bin::Mul, _) if c > 2 && c < i64::MAX && ((c + 1) as u64).is_power_of_two() && ((c + 1).trailing_zeros()) < w => {
+                let t = e.shl(a, (c + 1).trailing_zeros() as u8);
+                let r = e.sub(t, a);
+                return wrap(e, r);
+            }
             _ => {}
         }
     }
