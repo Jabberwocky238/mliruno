@@ -457,9 +457,7 @@ const DUP_LIMIT: usize = 12;
 /// hex 解码（GenericShunt::next）里 Option<Result> 判别的汇合块：一条入边传常量判别式，块里按它 select 出要传的值
 fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
-    if loop_header(ssa, succ) {
-        return None;
-    }
+    // 便宜的检查在前：loop_header 要从入口走一遍控制流图，放到最后（每次 cond_br 规则线程化不成都会来问）
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
@@ -472,7 +470,7 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     }
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
     let (dest, dops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
-    if dest == succ || loop_header(ssa, dest) {
+    if dest == succ || loop_header(ssa, succ) || loop_header(ssa, dest) {
         return None;
     }
     let r = ssa.block(succ).parent()?;
