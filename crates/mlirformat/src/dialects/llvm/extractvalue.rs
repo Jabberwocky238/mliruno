@@ -6,7 +6,7 @@ use super::common::{element_type, parse_position, position_attr, print_position}
 /// 手写：上游格式里有 `custom<InsertExtractValueElementType>`。
 #[mlir::op(
     "llvm.extractvalue",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_AnyAggregate(container), LLVM_Type(res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_AnyAggregate(container), LLVM_Type(res), ExtractValue(container, position, res))
 )]
 pub struct ExtractValueOp {
     pub container: ValueId,

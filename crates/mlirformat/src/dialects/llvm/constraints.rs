@@ -3,11 +3,15 @@
 
 #![allow(non_camel_case_types)]
 
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::Type;
+use mlircontext::{Attribute, Context, IntoStatic, OpId, ShapedKind, Type, ValueId};
 
-use crate::{LLVM_AnyAggregate, LLVM_Type, TypeConstraint};
+use super::common::{element_type, llvm_nested_type};
+use super::AtomicOrdering;
+use crate::{Cases, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, SsaCfg, TypeConstraint};
 
 /// `!llvm.<名字>` 类型的名字
 fn llvm_name<'t>(ty: &'t Type<'_>) -> Option<&'t str> {
@@ -67,5 +71,306 @@ impl TypeConstraint for LLVM_LoadableType {
 
     fn summary() -> String {
         String::from("LLVM type with size")
+    }
+}
+
+// ---- 手写校验（上游 `LLVMDialect.cpp` 的 `verify()`），报错文字同上游（不带 op 名，由宏加） ----
+
+/// 一维 vector 的（元素个数，元素类型）；不是 vector 为 `None`
+fn vector_of<'t>(ty: &'t Type<'_>) -> Option<(i64, &'t Type<'t>)> {
+    let s = ty.shaped().filter(|s| s.kind == ShapedKind::Vector)?;
+    let n = s.shape.as_deref()?.first().map(i64::from)?;
+    Some((n, &s.elem))
+}
+
+/// 上游 `extractVectorElementType`
+fn elem_of<'t>(ty: &'t Type<'t>) -> &'t Type<'t> {
+    vector_of(ty).map_or(ty, |(_, e)| e)
+}
+
+/// `!llvm.ptr<n>` 的地址空间（`!llvm.ptr` 为 0）
+fn addr_space(ty: &Type<'_>) -> Option<u32> {
+    let e = ty.extended().filter(|e| &*e.name == "llvm.ptr")?;
+    Some(e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()).unwrap_or(0))
+}
+
+fn int_width(ty: &Type<'_>) -> Option<u32> {
+    match ty {
+        Type::Integer { width, .. } => Some(*width),
+        _ => None,
+    }
+}
+
+/// `llvm.zext` / `llvm.sext`（上游 `verifyExtOp`）
+pub struct ExtOp;
+
+impl Constraint<(&ValueId, &Type<'static>)> for ExtOp {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let a = ssa.value(*arg).ty();
+        let (iw, ow) = match (vector_of(a), vector_of(res)) {
+            (Some((n, ie)), Some((m, oe))) => {
+                if n != m {
+                    return Err(String::from("input and output vectors are of incompatible shape"));
+                }
+                (int_width(ie), int_width(oe))
+            }
+            (Some(_), None) => return Err(String::from("input type is a vector but output type is an integer")),
+            (None, Some(_)) => return Err(String::from("input type is an integer but output type is a vector")),
+            (None, None) => (int_width(a), int_width(res)),
+        };
+        match (iw, ow) {
+            (Some(i), Some(o)) if o <= i => Err(String::from("integer width of the output type is smaller or equal to the integer width of the input type")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `llvm.bitcast`
+pub struct Bitcast;
+
+impl Constraint<(&ValueId, &Type<'static>)> for Bitcast {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let a = ssa.value(*arg).ty();
+        let (se, de) = (elem_of(a), elem_of(res));
+        let byte = |t: &Type<'_>| t.extended().is_some_and(|e| &*e.name == "llvm.byte");
+        if byte(se) || byte(de) {
+            return Ok(());
+        }
+        let (src, dst) = (addr_space(se), addr_space(de));
+        match (src, dst) {
+            (None, None) => Ok(()),
+            (Some(s), Some(d)) => {
+                if vector_of(res).is_some() && vector_of(a).is_none() {
+                    Err(String::from("cannot cast pointer to vector of pointers"))
+                } else if vector_of(res).is_none() && vector_of(a).is_some() {
+                    Err(String::from("cannot cast vector of pointers to pointer"))
+                } else if s != d {
+                    Err(String::from("cannot cast pointers of different address spaces, use 'llvm.addrspacecast' instead"))
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Err(String::from("can only cast pointers from and to pointers")),
+        }
+    }
+}
+
+/// `llvm.intr.sincos`：结果是两个元素都等于操作数类型的结构体
+pub struct Sincos;
+
+impl Constraint<(&ValueId, &Type<'static>)> for Sincos {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let t = ssa.value(*val).ty();
+        let fields = res.extended().filter(|e| &*e.name == "llvm.struct").and_then(|_| Some([element_type(res, &[0])?, element_type(res, &[1])?]));
+        let two = element_type(res, &[2]).is_none();
+        match fields {
+            Some([a, b]) if two && a == *t && b == *t => Ok(()),
+            _ => Err(format!("expected result type to be an homogeneous struct with two elements matching the operand type, but got {res}")),
+        }
+    }
+}
+
+/// 期望的指针向量类型：`ptrs` 的元素类型、`n` 个
+fn ptrs_like(ptrs: &Type<'_>, n: i64) -> Type<'static> {
+    Type::vector(&[n], &[], elem_of(ptrs).clone().into_static())
+}
+
+/// `llvm.intr.masked.gather`：指针向量与结果向量个数相同
+pub struct MaskedGather;
+
+impl Constraint<(&ValueId, &Type<'static>)> for MaskedGather {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ptrs, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let p = ssa.value(*ptrs).ty();
+        let Some((n, _)) = vector_of(res) else { return Ok(()) };
+        let want = ptrs_like(p, n);
+        if *p != want { Err(format!("expected operand #1 type to be {want}")) } else { Ok(()) }
+    }
+}
+
+/// `llvm.intr.masked.scatter`：指针向量与值向量个数相同
+pub struct MaskedScatter;
+
+impl Constraint<(&ValueId, &ValueId)> for MaskedScatter {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, ptrs): (&ValueId, &ValueId)) -> Result<(), String> {
+        let p = ssa.value(*ptrs).ty();
+        let Some((n, _)) = vector_of(ssa.value(*value).ty()) else { return Ok(()) };
+        let want = ptrs_like(p, n);
+        if *p != want { Err(format!("expected operand #2 type to be {want}")) } else { Ok(()) }
+    }
+}
+
+/// `llvm.fence`：只能是 acquire / release / acq_rel / seq_cst
+pub struct Fence;
+
+impl Constraint<(&AtomicOrdering,)> for Fence {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (o,): (&AtomicOrdering,)) -> Result<(), String> {
+        if matches!(o, AtomicOrdering::NotAtomic | AtomicOrdering::Unordered | AtomicOrdering::Monotonic) {
+            Err(String::from("can be given only acquire, release, acq_rel, and seq_cst orderings"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// 上游 `isTypeCompatibleWithAtomicOp`（缺省数据布局）：整数 / 指针 / LLVM 浮点，位宽至少 8 且是 2 的幂
+fn atomic_ok(ty: &Type<'_>) -> bool {
+    let bits = match ty {
+        Type::Integer { width, .. } => *width,
+        Type::Float(k) if LLVM_AnyFloat::holds(ty) => k.bits(),
+        t if addr_space(t).is_some() => 64,
+        _ => return false,
+    };
+    bits >= 8 && bits.is_power_of_two()
+}
+
+/// 上游 `verifyAtomicMemOp`
+fn atomic_mem(ty: &Type<'_>, ordering: Option<AtomicOrdering>, alignment: &Option<Attribute<'static>>, syncscope: &Option<Attribute<'static>>, bad: [AtomicOrdering; 2]) -> Result<(), String> {
+    match ordering {
+        Some(o) if o != AtomicOrdering::NotAtomic => {
+            if !atomic_ok(ty) {
+                return Err(format!("unsupported type {ty} for atomic access"));
+            }
+            if bad.contains(&o) {
+                return Err(format!("unsupported ordering '{}'", o.word()));
+            }
+            if alignment.is_none() {
+                return Err(String::from("expected alignment for atomic access"));
+            }
+            Ok(())
+        }
+        _ if syncscope.is_some() => Err(String::from("expected syncscope to be null for non-atomic access")),
+        _ => Ok(()),
+    }
+}
+
+/// `llvm.load` 的原子访问
+pub struct AtomicLoad;
+
+impl Constraint<(&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for AtomicLoad {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res, o, align, scope): (&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        atomic_mem(res, *o, align, scope, [AtomicOrdering::Release, AtomicOrdering::AcqRel])
+    }
+}
+
+/// `llvm.store` 的原子访问
+pub struct AtomicStore;
+
+impl Constraint<(&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for AtomicStore {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, o, align, scope): (&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        atomic_mem(ssa.value(*value).ty(), *o, align, scope, [AtomicOrdering::Acquire, AtomicOrdering::AcqRel])
+    }
+}
+
+/// `llvm.return`：与所在 `llvm.func` 的返回类型一致
+pub struct Return;
+
+impl Constraint<(&Vec<ValueId>,)> for Return {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (arg,): (&Vec<ValueId>,)) -> Result<(), String> {
+        let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) else { return Ok(()) };
+        let Attribute::Type(ft) = &f.function_type else { return Ok(()) };
+        let Some(ret) = func_result(ft) else { return Ok(()) };
+        let void = ret.extended().is_some_and(|e| &*e.name == "llvm.void");
+        match (void, arg.first()) {
+            (true, None) => Ok(()),
+            (true, Some(_)) => Err(String::from("expected no operands")),
+            (false, None) => Err(String::from("expected 1 operand")),
+            (false, Some(v)) if *ssa.value(*v).ty() != ret => Err(String::from("mismatching result types")),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `!llvm.func<ret (args)>` 的返回类型
+fn func_result(ft: &Type<'_>) -> Option<Type<'static>> {
+    let e = ft.extended().filter(|e| &*e.name == "llvm.func")?;
+    let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    let mut depth = 0i32;
+    for (i, c) in body.char_indices() {
+        match c {
+            '<' | '[' | '{' => depth += 1,
+            '>' | ']' | '}' => depth -= 1,
+            '(' if depth == 0 => return llvm_nested_type(body[..i].trim()),
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `llvm.extractvalue`：按 `position` 取下去的类型与结果一致
+pub struct ExtractValue;
+
+impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ExtractValue {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (container, position, res): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let c = ssa.value(*container).ty();
+        let mut t = c.clone().into_static();
+        for idx in position.dense_values().unwrap_or_default() {
+            let aggregate = t.extended().is_some_and(|e| matches!(&*e.name, "llvm.array" | "llvm.struct"));
+            t = match element_type(&t, &[idx]) {
+                Some(x) => x,
+                None if aggregate => return Err(format!("position out of bounds: {idx}")),
+                None => return Err(format!("expected LLVM IR structure/array type, got: {t}")),
+            };
+        }
+        if t != *res {
+            return Err(format!("Type mismatch: extracting from {c} should produce {t} but this op returns {res}"));
+        }
+        Ok(())
+    }
+}
+
+/// `llvm.getelementptr`：动态下标个数、`inbounds_flag`、结构体下标是常量且不越界
+pub struct Gep;
+
+const DYNAMIC_INDEX: i64 = i32::MIN as i64;
+
+impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)> for Gep {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, raw, elem, flags): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let raw = raw.dense_values().unwrap_or_default();
+        if raw.iter().filter(|&&k| k == DYNAMIC_INDEX).count() != dynamic.len() {
+            return Err(String::from("expected as many dynamic indices as specified in 'rawConstantIndices'"));
+        }
+        if flags.as_ref().and_then(Attribute::as_i64) == Some(1) {
+            return Err(String::from("'inbounds_flag' cannot be used directly."));
+        }
+        let Attribute::Type(mut t) = elem.clone() else { return Ok(()) };
+        for (pos, &k) in raw.iter().enumerate().skip(1) {
+            let name = t.extended().map(|e| String::from(&*e.name));
+            t = match name.as_deref() {
+                Some("llvm.struct") => {
+                    if k == DYNAMIC_INDEX {
+                        return Err(format!("expected index {pos} indexing a struct to be constant"));
+                    }
+                    element_type(&t, &[k]).ok_or_else(|| format!("index {pos} indexing a struct is out of bounds"))?
+                }
+                Some("llvm.array") => element_type(&t, &[0]).ok_or_else(|| format!("type {t} cannot be indexed (index #{pos})"))?,
+                _ => match vector_of(&t) {
+                    Some((_, e)) => e.clone().into_static(),
+                    None => return Err(format!("type {t} cannot be indexed (index #{pos})")),
+                },
+            };
+        }
+        Ok(())
+    }
+}
+
+/// 上游 `verifyOperandBundles`：标签都是字符串、个数等于操作数组数
+pub struct OperandBundles;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandBundles {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, tags): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let n = sizes.dense_values().map_or(0, |v| v.len());
+        let tags: &[Attribute<'static>] = match tags {
+            Some(Attribute::Array(xs)) => xs,
+            _ => &[],
+        };
+        if tags.iter().any(|t| !matches!(t, Attribute::Str { .. })) {
+            return Err(String::from("operand bundle tag must be a StringAttr"));
+        }
+        if n != tags.len() {
+            return Err(format!("expected {n} operand bundle tags, but actually got {}", tags.len()));
+        }
+        Ok(())
     }
 }

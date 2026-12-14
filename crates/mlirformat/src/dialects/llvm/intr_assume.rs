@@ -5,7 +5,7 @@ use super::common::{parse_bundles, print_bundles};
 /// `llvm.intr.assume %cond ["tag"(..), ..]? : i1 attr-dict`。手写：上游格式里有 `custom<OpBundles>`。
 #[mlir::op(
     "llvm.intr.assume",
-    traits(I1(cond), LLVM_Type(op_bundle_operands))
+    traits(I1(cond), LLVM_Type(op_bundle_operands), OperandBundles(op_bundle_sizes, op_bundle_tags))
 )]
 pub struct AssumeOp {
     #[dtype(is = i1)]

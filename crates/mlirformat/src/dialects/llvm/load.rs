@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.load",
     format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)",
-    traits(Reads(addr, res), Ordered(volatile_, ordering), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(addr), AnyTypeOf<LLVM_LoadableType>(res))
+    traits(Reads(addr, res), Ordered(volatile_, ordering), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(addr), AnyTypeOf<LLVM_LoadableType>(res), AtomicLoad(res, ordering, alignment, syncscope))
 )]
 pub struct LoadOp {
     pub addr: ValueId,

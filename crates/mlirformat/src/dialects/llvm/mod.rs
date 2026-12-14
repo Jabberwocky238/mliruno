@@ -364,7 +364,7 @@ impl LlvmDialect {
 
 mod common;
 mod constraints;
-use constraints::{LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, Token};
+use constraints::{AtomicLoad, AtomicStore, Bitcast, ExtOp, ExtractValue, Fence, Gep, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, MaskedGather, MaskedScatter, OperandBundles, Return, Sincos, Token};
 mod enums;
 pub use enums::*;
 mod add;

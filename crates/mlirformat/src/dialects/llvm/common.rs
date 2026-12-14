@@ -197,7 +197,7 @@ pub(super) fn element_type(ty: &Type<'_>, pos: &[i64]) -> Option<Type<'static>> 
 }
 
 /// llvm 类型体里的元素类型原文：llvm 方言类型在里面省略 `!llvm.` 前缀（`array<2 x f32>`、`ptr`）
-fn llvm_nested_type(s: &str) -> Option<Type<'static>> {
+pub(super) fn llvm_nested_type(s: &str) -> Option<Type<'static>> {
     const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
     let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
     if LLVM_TYPES.contains(&head) {
@@ -207,7 +207,7 @@ fn llvm_nested_type(s: &str) -> Option<Type<'static>> {
 }
 
 /// 按最外层逗号切开（括号、尖括号、方括号、花括号、字符串里的逗号不算）
-fn split_top(s: &str) -> Vec<&str> {
+pub(super) fn split_top(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut depth, mut start, mut in_str) = (0i32, 0, false);
     let b = s.as_bytes();
