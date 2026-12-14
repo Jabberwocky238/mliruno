@@ -76,6 +76,12 @@ fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
     })
 }
 
+/// 两倍寄存器宽的值 `v` 是不宽于 `xlen` 位的整数 `sext` 来的
+fn hi_sign(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
+    let ssa = rw.ssa();
+    ssa.value(v).defining::<llvm::SExtOp>().is_some_and(|s| ssa.value(s.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen))
+}
+
 /// 乘：低半之积的高 64 位加上两个交叉积
 pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
     if !wide_result(e.rw(), op, E::XLEN) {
@@ -83,7 +89,16 @@ pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId
     }
     // 高半已知为 0 的（`zext` 自不宽于 64 位、高半为 0 的常量）不用算交叉积：u64 × u64 → u128 只要 `mul` + `umulh`
     let (za, zb) = (hi_zero(e.rw(), lhs, E::XLEN), hi_zero(e.rw(), rhs, E::XLEN));
+    let (sa, sb) = (hi_sign(e.rw(), lhs, E::XLEN), hi_sign(e.rw(), rhs, E::XLEN));
     let Some(((a0, a1), (b0, b1))) = operands(e, lhs, rhs) else { return false };
+    // 两边都是 i64 符号扩展来的：i64 × i64 → i128 是 `mul` + `smulh`（同 LLVM 的 `MULHS`；
+    // 否则交叉积要两条乘加、外加高半的进位，见下）。转换前按 llvm op 认，转换后按换出来的高半认
+    if (sa || e.sign_of(a1, a0)) && (sb || e.sign_of(b1, b0))
+        && let Some(hi) = e.mulhs(a0, b0)
+    {
+        let lo = e.mul(a0, b0);
+        return done(e, op, lo, hi);
+    }
     // 规则按 op 次序跑，`zext` 多半已先换成一对值（高半是零寄存器），上面按 llvm op 认不出：再按换出来的高半认
     let z = e.zero();
     let (za, zb) = (za || a1 == z, zb || b1 == z);

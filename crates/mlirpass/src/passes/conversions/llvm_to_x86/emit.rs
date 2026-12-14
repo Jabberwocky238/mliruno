@@ -425,6 +425,19 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.mv_to(h, XV)
     }
 
+    /// 单操作数 `imul r64`（`rdx:rax ← rax * r`）
+    fn mulhs(&mut self, a: ValueId, b: ValueId) -> Option<ValueId> {
+        let rax = self.mv_to(a, phys(0));
+        let m = self.op(&x86::ImulR64 { src1: b, rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+        let h = self.rw.ssa().op(m).result(1);
+        Some(self.mv_to(h, XV))
+    }
+
+    /// `sar hi, 63`（拷贝 `lo` 后右移）
+    fn sign_of(&self, hi: ValueId, lo: ValueId) -> bool {
+        self.rw.ssa().value(hi).defining::<x86::SarRi>().is_some_and(|s| s.imm == 63 && s.src1 == lo)
+    }
+
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let m = Emit::mul(self, a, b);
         Emit::add(self, c, m)

@@ -293,6 +293,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// 64 位无符号乘的高 64 位
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 64 位有符号乘的高 64 位（aarch64 `smulh`、x86 `imul r64`）；没有时为 `None`（两倍宽乘法照通用的做）
+    fn mulhs(&mut self, _a: ValueId, _b: ValueId) -> Option<ValueId> {
+        None
+    }
+    /// `hi` 是 `lo` 的符号位铺满（`lo` 算术右移 XLEN - 1 位，即整数符号扩展成两倍寄存器宽时的高半）
+    fn sign_of(&self, _hi: ValueId, _lo: ValueId) -> bool {
+        false
+    }
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
     /// 32 位视图：经它出的整数原语（加减乘、按位、移位、除余、比较、条件选择、常量）用 32 位形式

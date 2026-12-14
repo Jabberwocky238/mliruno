@@ -667,6 +667,15 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Umulh { rn: a, rm: b, rd: GprX::default(), ..Default::default() })
     }
 
+    fn mulhs(&mut self, a: ValueId, b: ValueId) -> Option<ValueId> {
+        Some(self.v(&aarch64::Smulh { rn: a, rm: b, rd: GprX::default(), ..Default::default() }))
+    }
+
+    /// `asr hi, lo, #63`（`sbfm #63, #63`）
+    fn sign_of(&self, hi: ValueId, lo: ValueId) -> bool {
+        self.rw.ssa().value(hi).defining::<aarch64::Sbfm>().is_some_and(|s| s.rn == lo && s.immr == 63 && s.imms == 63)
+    }
+
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: self.xv(), ..Default::default() })
     }
