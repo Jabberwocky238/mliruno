@@ -301,8 +301,9 @@ impl<'a> Select<'a> for llvm::LoadOp {
             return false;
         }
         let Some(addr) = e.get(r.addr) else { return false };
+        // 高半在一个寄存器宽之后（64 位目标 8 字节，RV32 4 字节）
         let lo = e.load64(addr, 0);
-        let hi = e.load64(addr, 8);
+        let hi = e.load64(addr, (E::XLEN / 8) as i32);
         done(e, op, lo, hi)
     }
 }
@@ -319,7 +320,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
         }
         let (Some((lo, hi)), Some(addr)) = (e.pair(r.value), e.get(r.addr)) else { return false };
         e.store64(addr, 0, lo);
-        e.store64(addr, 8, hi);
+        e.store64(addr, (E::XLEN / 8) as i32, hi);
         e.rw().erase(op);
         true
     }

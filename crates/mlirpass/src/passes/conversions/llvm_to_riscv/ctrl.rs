@@ -25,11 +25,11 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, case_values, case_values_wide, leaf_value, normalize, var_fixed};
+use super::super::llvm_lower::{Ty, leaf_value, normalize, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
-use super::int::{branch_cond, fused_into_branch};
+use super::int::branch_cond;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 块 `b` 在布局上的下一块
@@ -87,19 +87,6 @@ fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, rs1: ValueId, rs2:
     rw.erase(op);
 }
 
-/// llvm.br
-struct Br<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Br<X> {
-    type Root = llvm::BrOp;
-
-    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        br::<X>(rw, op, r.dest, &r.dest_operands)
-    }
-}
-
 /// 无条件跳转（见 [`jump`]）：转换并替换 `op`
 pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
     let Some(from) = rw.ssa().op(op).parent_block() else { return false };
@@ -108,25 +95,6 @@ pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest:
     jump(e.rw, from, dest, args, At::Before(op));
     e.rw.erase(op);
     true
-}
-
-/// llvm.cond_br
-struct CondBr<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for CondBr<X> {
-    type Root = llvm::CondBrOp;
-
-    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let fused = rw
-            .ssa()
-            .value(r.condition)
-            .defining_op()
-            .filter(|&d| fused_into_branch(rw, d) == Some(op))
-            .and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>().map(|c| Fused { cmp: d, predicate: c.predicate, lhs: c.lhs, rhs: c.rhs }));
-        cond_branch::<X>(rw, op, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
-    }
 }
 
 /// 合进条件跳转的整数比较（见 [`fused_into_branch`]）
@@ -166,74 +134,6 @@ pub(in super::super) fn cond_branch<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: Op
     if let Some(d) = dead {
         rw.erase(d);
     }
-    true
-}
-
-/// llvm.switch：逐个比较
-struct Switch<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Switch<X> {
-    type Root = llvm::SwitchOp;
-
-    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
-        if super::emit::wide(rw.ssa().value(r.value).ty(), X::BITS).is_some() {
-            let Some(ks) = case_values_wide(&r.case_values) else { return false };
-            let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-            return switch_wide::<X>(rw, op, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands));
-        }
-        let Some(ks) = case_values(&r.case_values) else { return false };
-        let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-        switch::<X>(rw, op, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
-    }
-}
-
-/// 两倍 XLEN 宽的多路跳转：各分支在原块里先算出 (lo ^ klo) | (hi ^ khi)，比较块里与零寄存器比
-#[allow(clippy::too_many_arguments)]
-fn switch_wide<X: RvXlen>(
-    rw: &mut Rewriter<'_, '_>,
-    op: OpId,
-    value: ValueId,
-    ks: &[i128],
-    dests: &[BlockId],
-    sizes: &[usize],
-    operands: &[ValueId],
-    default: (BlockId, &[ValueId])) -> bool {
-    let xlen = X::BITS;
-    if ks.len() != dests.len() || ks.len() != sizes.len() {
-        return false;
-    }
-    let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let Some((lo, hi)) = e.pair(value) else { return false };
-    let mut cases = Vec::with_capacity(ks.len());
-    let mut at = 0usize;
-    for ((&k, &d), &n) in ks.iter().zip(dests).zip(sizes) {
-        let Some(args) = operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
-        at += n;
-        let half = |e: &mut Emit<'_, '_, '_, X>, v, k: i64| {
-            if k == 0 {
-                v
-            } else {
-                let c = e.li(k);
-                e.xor(v, c)
-            }
-        };
-        let x = half(&mut e, lo, normalize(k as i64, xlen));
-        let y = half(&mut e, hi, normalize((k >> xlen) as i64, xlen));
-        cases.push((e.or(x, y), d, args));
-    }
-    let Some(default_args) = pass_args(&mut e, default.1) else { return false };
-    let zero = e.zero();
-    for (v, d, args) in cases {
-        let cont = e.rw.split_block(op);
-        e.rw.create_at(&riscv::Bcond { rs1: v, rs2: zero, cond: 0, dest: d, dest_args: args, fall: cont, fall_args: Vec::new() }, At::End(from));
-        from = cont;
-    }
-    jump(e.rw, from, default.0, default_args, At::Before(op));
-    e.rw.erase(op);
     true
 }
 
@@ -725,5 +625,7 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则（调用约定 `cc`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
-    t.add(Br::<X> { _x: core::marker::PhantomData }).add(CondBr::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
+    // llvm.br / cond_br / switch：公共的 Select（`isel.rs`）
+    crate::behaviors::register_ctrl(t, super::isel::RiscvTarget::<X>::new(cc.float));
+    t.add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
 }
