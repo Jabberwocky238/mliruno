@@ -1446,7 +1446,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
    - `dialects/llvm/memory.rs`：用途分类改用 `uses_of`；
    - `transforms/sroa.rs`、`dialects/llvm/sroa.rs`、`transforms/mem2reg.rs`：偏移、用途遍历改用别名层；
    - `dialects/llvm/instcombine.rs`：`gep_indices` / `const_gep_bytes` / `ptr_base_off` 删，改用 `decompose`（顺带修掉按 `dynamic_indices[0]` 扩展位宽的错）；
-   - `transforms/cse.rs`、`transforms/licm.rs`、`transforms/affine_licm/`、`transforms/canonicalize.rs`：读与写之间问 `FuncAlias::alias`，No 的可以越过（现在只读 op 跨不过任何写）；
+   - ~~`transforms/cse.rs`、`transforms/licm.rs`、`transforms/affine_licm/`、`transforms/canonicalize.rs`：读与写之间问 `FuncAlias::alias`~~ **（12-13 统筹定：撤销）** 这四个是上游同名 pass，期望取自上游 mlir-opt，上游 CSE 夹写不合并、affine-licm 只看同一 memref 值、licm 只外提无副作用 op；改问别名层会比上游多合并 / 多外提，与 fixture 对不上。**上游同名 pass 保持上游语义**，经 `Dialects::mem_effects` 读访存事实即算完成（ccfda8b37）。"读写之间问别名层"只用于 mliruno 专有 pass：`llvm-licm`、`gvn`、调度读写边；`FuncAlias` 看穿 select / 块参数（underlying_objects 接进 MemLoc）；
      memref 层由 12.17.1 的 `Reads(x)` 给出对象，别名层对 memref 的基对象（alloc / alloca / get_global / 函数参数 + `noalias`）同样分类；
    - `transforms/sched.rs`（pre-RA 调度）及 `aarch64_sched.rs` / `riscv_sched.rs`：读写边只在 `alias != No` 时加（现在任意两次读写都串行），依赖 12.17.1 第 6 步。
 5. 验收：全仓库只剩一处 gep 偏移、一处布局、一处底层对象、一处逃逸；`rg "fn (gep_offset|const_gep_bytes|underlying_objects|escapes)"` 只在别名层；调度后指令数 / 动态指令数（12.3 的口径）不变差。
@@ -1572,7 +1572,7 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 | 会话 | 结构性任务 | verify 份额（12.17.3） | 先后 |
 |---|---|---|---|
 | indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 | 别名层由 b506ae 先提交（它写的），之后归你 |
-| 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表；cse / licm / affine_licm / canonicalize 改问别名层 | tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 189 | `Access` 结构由你定，`FuncAlias` 由 a00e77 定 |
+| 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表（上游同名 pass 不改语义） | tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 189 | `Access` 结构由你定，`FuncAlias` 由 a00e77 定 |
 | mliruno 编译 Rust、C、C++ 支持 [b506ae] | 先提交工作区的别名层；12.17.4-1 选指令公共层（`conversions/isel/` + `IselTarget`，三家合计 ≥ −2000 行）；12.17.1 第 6 步机器方言访存事实 | —（结构性任务最重） | |
 | jw238-1f [f201c8]（verify 负责人） | 12.17.3 公共词汇（`TypeConstraint` 通用变体、`AllElementTypesMatch` / `TypesMatchWith` / `AllShapesMatch` / `AttrSizedOperandSegments` / `ParentOneOf`）——**最先做，别人等它** | 核心方言：vector 18、affine 11、linalg 8 + 98 个具名结构化 op（宏统一生成）、ml_program 8、memref 7、tensor 5、index 5、func 5、cf 4、quant 3、bufferization 3、complex 2、ub 1、arm（对照 ArmSME）≈ 180 | 词汇做完通知全体 |
 | jw238-43 [1d8e41] | 12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build` / `Type`、`Attribute` 方法），删光复制 | rocdl 349（多为 `I32` / 向量类型约束） | `ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
