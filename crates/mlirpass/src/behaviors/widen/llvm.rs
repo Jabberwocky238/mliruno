@@ -71,6 +71,7 @@ pub(super) fn register(t: &mut WidenTable) {
     t.add::<llvm::FDivOp>();
     t.add::<llvm::FNegOp>();
     t.add::<llvm::ICmpOp>();
+    t.add::<llvm::FCmpOp>();
     t.add::<llvm::SelectOp>();
     t.add::<llvm::ZExtOp>();
     t.add::<llvm::SExtOp>();
@@ -346,6 +347,17 @@ impl<'a> Widen<'a> for llvm::ICmpOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+}
+
+/// 浮点比较：问操作数的道宽（浮点），结果是 `i1` 向量（Rust `as` 浮点转整数的夹逼链里的上下界与 NaN 判断）
+impl<'a> Widen<'a> for llvm::FCmpOp {
+    fn lanes(&self, ssa: &SsaCfg<'a>, _op: OpId) -> Option<Lanes> {
+        Some(Lanes { op: VecOp::FCmp, lane: float_lane(ssa, self.lhs)?, float: true })
+    }
+
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        put(ssa, &llvm::FCmpOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
