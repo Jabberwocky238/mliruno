@@ -193,11 +193,27 @@ fn const_lanes(e: &Emit<'_, '_, '_>, v: ValueId, lane: u32) -> Option<Vec<u128>>
         .collect()
 }
 
-/// 均匀的常量移位量
+/// 均匀的常量移位量：整向量常量，或标量常量的铺满（`shufflevector(insertelement(_, c, 0), 全 0)`，循环向量化这样铺）
 fn const_shift(e: &Emit<'_, '_, '_>, v: ValueId, lane: u32) -> Option<i64> {
-    let ls = const_lanes(e, v, lane)?;
-    let s = *ls.first()?;
-    (ls.iter().all(|&x| x == s) && s < u128::from(lane)).then_some(s as i64)
+    let s = match const_lanes(e, v, lane) {
+        Some(ls) => {
+            let s = *ls.first()?;
+            ls.iter().all(|&x| x == s).then_some(s)?
+        }
+        None => splat_scalar(e, v).and_then(|x| e.const_int(x)).map(|k| k as u128)?,
+    };
+    (s < u128::from(lane)).then_some(s as i64)
+}
+
+/// `v` 是标量 `x` 铺满各道（`shufflevector(insertelement(_, x, 0), _, 全 0)`）时的 `x`
+fn splat_scalar(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
+    let ssa = e.rw.ssa();
+    let sh = ssa.value(v).defining::<llvm::ShuffleVectorOp>()?;
+    if !shuffle_mask(&sh.mask)?.iter().all(|m| *m == Some(0)) {
+        return None;
+    }
+    let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
+    (e.const_int(ins.position) == Some(0)).then_some(ins.value)
 }
 
 /// 整数二元运算
