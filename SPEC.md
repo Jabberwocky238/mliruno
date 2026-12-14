@@ -1684,7 +1684,11 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
   - 原因 2：sha256 热循环 15 次 `memcpy@plt`（`[u32; 4]` 按值传参的 16 字节复制）→ 修法：常量长度 ≤64、8 的倍数的 memcpy / memmove 用 64 位读写就地展开（cc4c9e151）。
   - 原因 3：b64 encode 逐字节边界检查没消（57 个 brk，LLVM 4）：切片 `out[i..i + 32]` 的长度 `(i + 32) - i` 没折成常量 → 修法：instcombine `(x + y) - x → y`（f7a77f1af）；`i > i + 32` 的检查还要 nuw / 约束消除，待看 IR。
   - 原因 4（未改，待统筹定）：sha256 的 `soft::schedule`（约 110 条）超过后端 `INLINE_LIMIT = 50`，热循环里 12 次调用；LLVM 内联。建议提到 150 左右或认 `inlinehint`，牵涉全部内核的编译时间与体积。
-  - 原因 5（未改）：sha1 每块的取数据：16 字的清零循环 + 逐字节 `ldrb` 拼大端字（各带边界检查）没展开、没合成 `ldr` + `rev`；需要循环完全展开 + 边界检查消除 + 读合并（load combine）。
+  - 原因 5：sha1 每块的取数据：16 字的清零循环 + 逐字节 `ldrb` 拼大端字（各带边界检查）没展开、没合成 `ldr` + `rev`。修法（部分）：
+    读合并——instcombine 把 or 树里相邻字节的 `zext(load i8) << 8j` 换成一次宽读、大端再 `bswap`（eb26debb5）；
+    约束消除认 `add` / `shl` / `mul` 的上界事实 v ≤ 线性式，由 i < 16 推出 4i + 3 < 64（a9cecd5f6），边界检查消掉后读合并才生效。
+    待续：16 次常量循环为何没展开（等统筹的逐 pass IR）。
+  - 原因 4 进展：统筹同意 INLINE_LIMIT 150 + 认 `#[inline]`（×2）/ `#[inline(always)]`（不受限），补丁已备好，等 73 修内联放大后选指令留下 `unrealized_conversion_cast` 再提交。
 
 #### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
 
