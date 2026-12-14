@@ -150,6 +150,32 @@ impl<T: TypeConstraint> TypeConstraint for RankedTensorOf<T> {
 
 /// `AnyTensor`
 pub type AnyTensor = TensorOf<AnyType>;
+
+/// `TensorOrMemRef<[T]>`：tensor 或 memref（有秩无秩都算）
+pub struct TensorOrMemRef<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for TensorOrMemRef<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        ty.shaped().is_some_and(|s| matches!(s.kind, ShapedKind::Tensor | ShapedKind::MemRef) && T::holds(&s.elem))
+    }
+
+    fn summary() -> String {
+        format!("Tensor or MemRef of {} values", T::summary())
+    }
+}
+
+/// `TensorRankOf<[T], [r]>`：写成 `TensorRankOf<T, r>`，秩为 `r` 的 tensor
+pub struct TensorRankOf<T, const R: usize>(PhantomData<T>);
+
+impl<T: TypeConstraint, const R: usize> TypeConstraint for TensorRankOf<T, R> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Tensor, |s| rank(s) == Some(R))
+    }
+
+    fn summary() -> String {
+        format!("{R}D tensor of {} values", T::summary())
+    }
+}
 /// `AnyRankedTensor`
 pub type AnyRankedTensor = RankedTensorOf<AnyType>;
 

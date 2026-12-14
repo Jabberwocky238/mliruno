@@ -21,7 +21,9 @@ use super::{Arity, Field, Role, Schema};
 
 /// 公共类型约束词汇（`mlirformat` 导出的、实现 `TypeConstraint` 的类型，名字同 ODS）：`traits(..)` 里的这些名字（及其泛型参数里出现的）
 /// 由宏从 `::mliruno::format` 引入；不在表里的名字（方言自己的约束）按写的路径解析。带 `<..>` 的项都是类型约束
-const TYPE_CONSTRAINTS: [&str; 85] = [
+const TYPE_CONSTRAINTS: [&str; 87] = [
+    "TensorOrMemRef",
+    "TensorRankOf",
     "AnyShaped",
     "AnyUnrankedMemRef", "AnyRankedOrUnrankedMemRef", "AnyNon0RankedMemRef", "AnyNon0RankedOrUnrankedMemRef", "StaticShapeMemRefOf", "AnyStaticShapeMemRef", "AnyStridedMemRef", "AnyStridedMemRefOfRank",
     "AnyNon0RankedOrUnrankedTensor", "AnyNon0RankedTensor", "AnyStaticShapeTensor", "AnyUnrankedTensor", "StaticShapeTensorOf",
