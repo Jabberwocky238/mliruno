@@ -27,6 +27,8 @@ impl QuantDialect {
     }
 }
 
+mod constraints;
+use constraints::{Dcast, IntegerAndQuantizedCombination, Qcast, SameScalarOrTensorShape, Scast, quant_FloatScalarOrTensor, quant_IntegerOrQuantizedScalarOrTensor, quant_QuantizedScalarOrTensor};
 mod dcast;
 mod qcast;
 mod scast;
