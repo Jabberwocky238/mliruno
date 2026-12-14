@@ -70,7 +70,7 @@ pub(in super::super) fn fkind(t: &Type<'_>) -> Option<bool> {
 }
 
 /// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
-pub(in super::super) fn float_bits(lit: &str, double: bool) -> Option<i64> {
+pub(in crate::passes) fn float_bits(lit: &str, double: bool) -> Option<i64> {
     let lit = lit.trim();
     if let Some(h) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
         return Some(u64::from_str_radix(h, 16).ok()?.cast_signed());

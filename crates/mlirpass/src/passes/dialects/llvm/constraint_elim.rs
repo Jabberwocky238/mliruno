@@ -5,7 +5,8 @@
 //!   成立。只用无符号比较与 `eq`。
 //! - 值分解成整数线性式（所有变量 ≥ 0，即无符号值）：常量；`zext x` = x；`lshr x, k` 引入变量 h 并记
 //!   `2^k·h ≤ x ≤ 2^k·h + 2^k - 1`；`add x, -c` = x - c、`sub x, y` = x - y——这两种只在不回绕时成立，不回绕的条件
-//!   （x ≥ c、x ≥ y）同样要证出来才用；其余的值本身是一个变量。
+//!   （x ≥ c、x ≥ y）同样要证出来才用；`add x, y`（含正常数）、`shl x, k`、`mul x, c` 的值仍是变量 v，另记总成立的
+//!   上界事实 v ≤ x + y / 2^k·x / c·x（无符号回绕只会变小），例如由 i < 16 推出 4i + 3 < 64；其余的值本身是一个变量。
 //! - 证明：把要证的不等式取反加进事实，用 Fourier–Motzkin 消元找矛盾（整数上收紧：`a < b` 写成 `a - b + 1 ≤ 0`，
 //!   消元后按系数的最大公约数取整）。比较能证真或证假时换成 `i1` 常量。
 //! - 每个变量另加整数范围分析（`IntRanges`）给出的无符号上下界作事实。
@@ -161,6 +162,27 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
                 return Decomp { lin, needs, facts: dx.facts };
             }
         }
+        // add x, y（含正常数）：v ≤ x + y
+        let (dx, dy) = (decompose(ssa, a.lhs, depth - 1), decompose(ssa, a.rhs, depth - 1));
+        return no_wrap(ssa, v, dx.lin.add(&dy.lin, 1), [dx, dy]);
+    }
+    // shl x, k：v ≤ 2^k·x；mul x, c（c ≥ 0 常量）：v ≤ c·x
+    if let Some(s) = op.get::<llvm::ShlOp>() {
+        if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 40) {
+            let dx = decompose(ssa, s.lhs, depth - 1);
+            let lin = dx.lin.scale(1i128 << k);
+            return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), needs: Vec::new(), facts: Vec::new() }]);
+        }
+        return plain();
+    }
+    if let Some(m) = op.get::<llvm::MulOp>() {
+        for (x, c) in [(m.lhs, m.rhs), (m.rhs, m.lhs)] {
+            if let Some(k) = cint(ssa, c).filter(|&k| k < 1 << 40) {
+                let dx = decompose(ssa, x, depth - 1);
+                let lin = dx.lin.scale(i128::from(k));
+                return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), needs: Vec::new(), facts: Vec::new() }]);
+            }
+        }
         return plain();
     }
     if let Some(s) = op.get::<llvm::SubOp>() {
@@ -174,6 +196,21 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         return Decomp { lin, needs, facts };
     }
     plain()
+}
+
+/// `v` 的值是 `lin` 按位宽回绕后的结果：无符号下回绕只会变小，所以 `v ≤ lin` 总成立，记成事实；`v` 本身仍是变量
+/// （不需要证不回绕，不会因为证不出而丢掉原来能用的事实）
+fn no_wrap(_: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
+    let [a, b] = parts;
+    let me = Lin::var(v);
+    // 子式自己带前提（如 add x, -c 要 x ≥ c）时这条事实不一定成立：不加（与原来一样只当变量，不引入新前提）
+    if !a.needs.is_empty() || !b.needs.is_empty() {
+        return Decomp { lin: me, needs: Vec::new(), facts: Vec::new() };
+    }
+    let mut facts = a.facts;
+    facts.extend(b.facts);
+    facts.push(me.add(&lin, -1));
+    Decomp { lin: me, needs: Vec::new(), facts }
 }
 
 fn gcd(a: i128, b: i128) -> i128 {
@@ -419,5 +456,32 @@ mod tests {
 "#;
         let out = run(src);
         assert!(!out.contains("llvm.icmp"), "{out}");
+    }
+
+    /// sha1 取数据的下标：由 `i < 16` 推出 `4i + 3 < 64`（shl / add 的值 ≤ 线性式，回绕只会变小）；`4i + 3 < 63` 推不出，留下
+    #[test]
+    fn scaled_index() {
+        let src = r#"llvm.func @f(%i: i64) -> i1 {
+  %c2 = llvm.mlir.constant(2 : i64) : i64
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %c63 = llvm.mlir.constant(63 : i64) : i64
+  %c64 = llvm.mlir.constant(64 : i64) : i64
+  %f = llvm.mlir.constant(false) : i1
+  %go = llvm.icmp "ult" %i, %c16 : i64
+  llvm.cond_br %go, ^bb1, ^bb2
+^bb1:
+  %m = llvm.shl %i, %c2 : i64
+  %k = llvm.add %m, %c3 : i64
+  %t = llvm.icmp "ult" %k, %c64 : i64
+  %u = llvm.icmp "ult" %k, %c63 : i64
+  %r = llvm.and %t, %u : i1
+  llvm.return %r : i1
+^bb2:
+  llvm.return %f : i1
+}
+"#;
+        let out = run(src);
+        assert_eq!(out.matches("llvm.icmp").count(), 2, "{out}");
     }
 }

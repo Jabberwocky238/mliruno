@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::Dialects;
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, RematerializeConstants, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限）
@@ -174,7 +174,18 @@ impl Machine {
     /// llvm 方言 → 机器指令
     fn passes(&self) -> PassManager {
         let bits = if matches!(self, Machine::Riscv32 { .. }) { 32 } else { 64 };
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new()).add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(LoopHoist::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new());
+        // 浮点常量池（模块层，同 ConstantCopyElim 一组）：目标不能便宜生成的浮点常量放进每函数一个的池（同 LLVM 的 ConstantPool）
+        let pool = match self {
+            Machine::Aarch64 => Some(PoolTarget::Aarch64),
+            Machine::X86_64 => Some(PoolTarget::X86),
+            Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => None,
+        };
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new());
+        let pm = match pool {
+            Some(t) => pm.add(FloatConstantPool::new(t)),
+            None => pm,
+        };
+        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(LoopHoist::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86RegAlloc::new()),

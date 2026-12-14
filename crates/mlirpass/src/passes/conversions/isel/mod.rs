@@ -29,7 +29,8 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use crate::Rewriter;
 
 pub(super) use ctrl::{Dest, Test, register as register_ctrl};
-pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, float_bits, register as register_float};
+pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, register as register_float};
+pub(in crate::passes) use float::float_bits;
 pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
 pub(super) use intr::{register as register_intr, swap_bits};
 pub(super) use rotate::{Funnel, register as register_rotate};

@@ -24,4 +24,4 @@ pub use arm::{ArmSmeVectorLegalization, ArmSveLegalizeVectorStorage, ArmSmeOuter
 pub use nvgpu::NvgpuOptimizeSharedMemory;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, Chipset};
 
-pub use llvm::{AddComdats, ConstantCopyElim, ConstraintElimination, DivByConstant, RematerializeConstants, SwitchToTable, DiScopeForLlvmFunc, LegalizeForExport, UseDefaultVisibility, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
+pub use llvm::{AddComdats, ConstantCopyElim, ConstraintElimination, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, SwitchToTable, DiScopeForLlvmFunc, LegalizeForExport, UseDefaultVisibility, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
