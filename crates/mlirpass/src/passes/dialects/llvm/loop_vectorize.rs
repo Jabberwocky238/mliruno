@@ -46,7 +46,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{gep_offset, LlvmLayout};
-use crate::behaviors::{IselTarget, ReduceKind, VecOp, WidenTable};
+use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -267,11 +267,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Iv(Step::Ptr(gep_offset(ssa, &g, &layout)?))
             } else {
                 let o = ssa.value(n).defining_op()?;
-                let op = ssa.op(o);
                 let a_uses_ok = ssa.value(a).uses().iter().all(|u| u.op == o || !in_loop_op(ssa, r, &blocks, u.op));
                 let n_uses_ok = ssa.value(n).uses().iter().all(|u| u.op == ssa.block(lb).last_op().unwrap_or(o) || !in_loop_op(ssa, r, &blocks, u.op));
-                let fop = op.get::<llvm::FAddOp>().map(|f| (f.lhs, f.rhs)).or_else(|| op.get::<llvm::FMulOp>().map(|f| (f.lhs, f.rhs)));
-                if let Some((x, y)) = fop {
+                if let Some((Reduction::Ordered, x, y)) = widen.reduction(ssa, o) {
                     let other = if x == a { y } else if y == a { x } else { return None };
                     if other == a || !a_uses_ok || !n_uses_ok || lane_of(ssa, a).is_none() {
                         return None;
@@ -280,7 +278,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     continue;
                 }
                 // 同一种可交换、可结合的整数运算串起来、最底下一环用到累加器（整数运算按模算，重排结果不变）
-                let (kind, items, bottom) = red_chain(ssa, a, n)?;
+                let (kind, items, bottom) = red_chain(widen, ssa, a, n)?;
                 // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
                 let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || !in_loop_op(ssa, r, &blocks, u.op));
                 if !a_ok || !n_uses_ok || wv(ssa, a).is_none() {
@@ -468,7 +466,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         }
                         _ => return None,
                     };
-                    let (w, _) = lane_of(ssa, v)?;
+                    let (w, float) = lane_of(ssa, v)?;
+                    // 整向量读（短向量读由扩展那条问）
+                    if !self.scalar && !T::vector_op(VecOp::Load, w, float) {
+                        return None;
+                    }
                     // 向量化要连续：每圈读的字节数正好是地址前进的字节数；只交错时每份按前进的字节数各读各的（步长读）
                     if w % 8 != 0 || advance == 0 || (!self.scalar && (advance < 0 || u64::from(w) != 8 * advance as u64)) {
                         return None;
@@ -501,7 +503,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         for &x in &operands {
             match self.classify(ssa, r, x, lanes)? {
                 Cls::Varying => any = true,
-                Cls::Uniform => {}
+                // 各道相同的操作数要铺满
+                Cls::Uniform => {
+                    if !self.scalar && !lane_of(ssa, x).is_some_and(|(w, f)| T::vector_op(VecOp::Splat, w, f)) && wv(ssa, x) != Some(1) {
+                        return None;
+                    }
+                }
                 Cls::Addr { .. } | Cls::Idx(..) => return None,
             }
         }
@@ -627,7 +634,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         for j in 0..self.vf {
                             let pos = int_const(&mut b, &Type::int(64), j as i64, bt);
                             let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: ty.clone(), ..Default::default() }, bt);
-                            acc = ordered_step(&mut b, o, acc, e, bt);
+                            // 有序累加一步：照原来那条 fadd / fmul 建标量版（保留它的标志；累加器放左边，交换两边在 IEEE 下逐位相同）
+                            acc = self.widen.widen(b.ssa, o, &[acc, e], ty.clone(), bt).expect("有序归约的 op 在表里");
                         }
                     }
                     back.push(acc);
@@ -782,41 +790,23 @@ fn allowed(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     op.is::<llvm::BrOp>() || op.is::<llvm::CondBrOp>()
 }
 
-/// `op` 是可作归约的整数运算时：（种类，两个操作数）
-fn red_kind(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ReduceKind, ValueId, ValueId)> {
-    let op = ssa.op(o);
-    Some(if let Some(x) = op.get::<llvm::AddOp>() {
-        (ReduceKind::Add, x.lhs, x.rhs)
-    } else if let Some(x) = op.get::<llvm::MulOp>() {
-        (ReduceKind::Mul, x.lhs, x.rhs)
-    } else if let Some(x) = op.get::<llvm::AndOp>() {
-        (ReduceKind::And, x.lhs, x.rhs)
-    } else if let Some(x) = op.get::<llvm::OrOp>() {
-        (ReduceKind::Or, x.lhs, x.rhs)
-    } else if let Some(x) = op.get::<llvm::XOrOp>() {
-        (ReduceKind::Xor, x.lhs, x.rhs)
-    } else if let Some(x) = op.get::<llvm::UMinOp>() {
-        (ReduceKind::UMin, x.a, x.b)
-    } else if let Some(x) = op.get::<llvm::UMaxOp>() {
-        (ReduceKind::UMax, x.a, x.b)
-    } else if let Some(x) = op.get::<llvm::SMinOp>() {
-        (ReduceKind::SMin, x.a, x.b)
-    } else if let Some(x) = op.get::<llvm::SMaxOp>() {
-        (ReduceKind::SMax, x.a, x.b)
-    } else {
-        return None;
-    })
+/// `o` 是可交换可结合的整数归约运算时：（种类，两个操作数），由 op 自己说（[`crate::behaviors::Widen::reduction`]）
+fn red_kind(widen: &WidenTable, ssa: &SsaCfg<'_>, o: OpId) -> Option<(ReduceKind, ValueId, ValueId)> {
+    match widen.reduction(ssa, o)? {
+        (Reduction::Int(k), x, y) => Some((k, x, y)),
+        (Reduction::Ordered, ..) => None,
+    }
 }
 
 /// 回边值 `n` 是从累加器 `a` 起、同一种归约运算串起来的链（`((a ⊕ x) ⊕ y) ⊕ z`，每环只有下一环用）：
 /// （种类，链上另一边的各项，用到累加器的链底 op）
-fn red_chain(ssa: &SsaCfg<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Vec<ValueId>, OpId)> {
+fn red_chain(widen: &WidenTable, ssa: &SsaCfg<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Vec<ValueId>, OpId)> {
     let top = ssa.value(n).defining_op()?;
-    let (kind, _, _) = red_kind(ssa, top)?;
+    let (kind, _, _) = red_kind(widen, ssa, top)?;
     let mut items = Vec::new();
     let mut cur = top;
     for _ in 0..8 {
-        let (k, x, y) = red_kind(ssa, cur)?;
+        let (k, x, y) = red_kind(widen, ssa, cur)?;
         if k != kind {
             return None;
         }
@@ -830,7 +820,7 @@ fn red_chain(ssa: &SsaCfg<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Ve
         }
         // 往下走的一环：同一种运算、只给这一环用
         let link = |v: ValueId| {
-            ssa.value(v).defining_op().filter(|&d| ssa.value(v).uses().len() == 1 && red_kind(ssa, d).is_some_and(|(k2, ..)| k2 == kind))
+            ssa.value(v).defining_op().filter(|&d| ssa.value(v).uses().len() == 1 && red_kind(widen, ssa, d).is_some_and(|(k2, ..)| k2 == kind))
         };
         let (next, other) = match (link(x), link(y)) {
             (Some(d), _) => (d, y),
@@ -841,17 +831,6 @@ fn red_chain(ssa: &SsaCfg<'_>, a: ValueId, n: ValueId) -> Option<(ReduceKind, Ve
         cur = next;
     }
     None
-}
-
-/// 浮点有序归约的一步：照原来的 fadd / fmul（保留它的 fastmath 标志）。只换结合顺序之外的东西都不动：
-/// 交换两边在 IEEE 下逐位相同，所以累加器放左边即可
-fn ordered_step(b: &mut Build<'_, '_>, o: OpId, acc: ValueId, x: ValueId, at: At) -> ValueId {
-    let res = mlircontext::IntoStatic::into_static(b.ssa.value(acc).ty().clone());
-    if let Some(f) = b.ssa.op(o).get::<llvm::FAddOp>() {
-        return b.value(&llvm::FAddOp { lhs: acc, rhs: x, res, ..f }, at);
-    }
-    let f = b.ssa.op(o).get::<llvm::FMulOp>().expect("有序归约是 fadd / fmul");
-    b.value(&llvm::FMulOp { lhs: acc, rhs: x, res, ..f }, at)
 }
 
 /// 归约种类对应的按道运算

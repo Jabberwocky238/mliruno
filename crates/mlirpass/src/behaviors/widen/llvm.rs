@@ -4,9 +4,9 @@ use mlircontext::{Op, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use super::{Lanes, Widen, WidenTable};
+use super::{Lanes, Reduction, Widen, WidenTable};
 use crate::consts::ConstQuery;
-use crate::behaviors::VecOp;
+use crate::behaviors::{ReduceKind, VecOp};
 
 /// 值 `v` 的道宽与是否浮点（整数 / f32 / f64）
 fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
@@ -89,6 +89,10 @@ impl<'a> Widen<'a> for llvm::AddOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::AddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::Add), self.lhs, self.rhs))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::SubOp {
@@ -109,6 +113,10 @@ impl<'a> Widen<'a> for llvm::MulOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::MulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::Mul), self.lhs, self.rhs))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::AndOp {
@@ -118,6 +126,10 @@ impl<'a> Widen<'a> for llvm::AndOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::AndOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::And), self.lhs, self.rhs))
     }
 }
 
@@ -129,6 +141,10 @@ impl<'a> Widen<'a> for llvm::OrOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::OrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::Or), self.lhs, self.rhs))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::XOrOp {
@@ -138,6 +154,10 @@ impl<'a> Widen<'a> for llvm::XOrOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::XOrOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::Xor), self.lhs, self.rhs))
     }
 }
 
@@ -179,6 +199,10 @@ impl<'a> Widen<'a> for llvm::UMinOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::UMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::UMin), self.a, self.b))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::UMaxOp {
@@ -188,6 +212,10 @@ impl<'a> Widen<'a> for llvm::UMaxOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::UMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
+    }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::UMax), self.a, self.b))
     }
 }
 
@@ -199,6 +227,10 @@ impl<'a> Widen<'a> for llvm::SMinOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::SMinOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::SMin), self.a, self.b))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::SMaxOp {
@@ -209,6 +241,10 @@ impl<'a> Widen<'a> for llvm::SMaxOp {
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::SMaxOp { a: xs[0], b: xs[1], res, ..self.clone() }, at)
     }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Int(ReduceKind::SMax), self.a, self.b))
+    }
 }
 
 impl<'a> Widen<'a> for llvm::FAddOp {
@@ -218,6 +254,10 @@ impl<'a> Widen<'a> for llvm::FAddOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::FAddOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Ordered, self.lhs, self.rhs))
     }
 }
 
@@ -238,6 +278,10 @@ impl<'a> Widen<'a> for llvm::FMulOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::FMulOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        Some((Reduction::Ordered, self.lhs, self.rhs))
     }
 }
 

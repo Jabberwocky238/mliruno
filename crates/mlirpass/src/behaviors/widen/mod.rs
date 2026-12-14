@@ -11,7 +11,7 @@ use alloc::string::String;
 use mlircontext::{Op, OpId, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 
-use super::{Entry, Table, Typed, VecOp};
+use super::{Entry, ReduceKind, Table, Typed, VecOp};
 
 /// 问目标的内容：[`VecOp`]、道宽（位）、是否浮点道
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +21,13 @@ pub(crate) struct Lanes {
     pub(crate) float: bool,
 }
 
+/// 能作循环归约的运算：可交换可结合的整数运算（按道累加、收尾横向归约），或浮点的有序归约（不能重排，逐道按原序累加）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reduction {
+    Int(ReduceKind),
+    Ordered,
+}
+
 /// 行为"逐元素、可按道做"：按具体 op 实现
 pub(crate) trait Widen<'a>: Op<'a> {
     /// 位于 `op` 的本 op 换成向量版时问目标的内容；这一个实例做不了（类型不对等）为 `None`
@@ -28,12 +35,18 @@ pub(crate) trait Widen<'a>: Op<'a> {
 
     /// 在 `at` 处建出本 op 的向量版：操作数依次换成 `xs`，结果类型换成 `res`；给出结果
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId;
+
+    /// 本 op 作循环归约时的种类与两个操作数；不能作归约为 `None`（缺省）
+    fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
+        None
+    }
 }
 
 /// 表项：从 `SsaCfg` 取出具体 op 再调 [`Widen`]
 pub(crate) trait WidenHandler: Send + Sync {
     fn lanes(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Lanes>;
     fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId>;
+    fn reduction(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)>;
 }
 
 impl<T: for<'a> Widen<'a>> WidenHandler for Typed<T> {
@@ -44,6 +57,10 @@ impl<T: for<'a> Widen<'a>> WidenHandler for Typed<T> {
     fn widen(&self, ssa: &mut SsaCfg<'_>, op: OpId, xs: &[ValueId], res: Type<'static>, at: At) -> Option<ValueId> {
         let t = ssa.op(op).get::<T>()?;
         Some(t.widen(ssa, xs, res, at))
+    }
+
+    fn reduction(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)> {
+        ssa.op(op).get::<T>()?.reduction()
     }
 }
 
@@ -81,6 +98,11 @@ impl WidenTable {
     /// 见 [`Widen::lanes`]；没登记为 `None`
     pub(crate) fn lanes(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Lanes> {
         self.ops.handler(ssa, op)?.lanes(ssa, op)
+    }
+
+    /// 见 [`Widen::reduction`]；没登记为 `None`
+    pub(crate) fn reduction(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Reduction, ValueId, ValueId)> {
+        self.ops.handler(ssa, op)?.reduction(ssa, op)
     }
 
     /// 见 [`Widen::widen`]；没登记为 `None`
