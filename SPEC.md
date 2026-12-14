@@ -1600,3 +1600,41 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 - 完成：12.17.3 rocdl（43，a52004441，gap.py rocdl 缺口 349 → 0）：类型约束按 ROCDLOps.td 的 summary 生成（351 个 op）；`rocdl/constraints.rs` 放 permlane swap 的结果结构体、17 个只有属性约束的 op（I16Attr / I32Attr / SchedGroupMask）与缓存策略四类（36 个 op）。`test_verify.rs` 14 条与 unotest `verify/rocdl/` 14 条（c5e791ec），缓存策略四条取自上游 rocdl-cache-policy-invalid.mlir；另有 unotest pass 用例 151b2fa0、df1bc435（12.17.4-2 统一后行为）。
 - 完成：12.17.2 第 1、2 步（a00e77）：f8283c9d7 底层对象 / 常量 gep 偏移 / 地址分解进别名层（删 inline.rs `underlying_objects`、instcombine `gep_indices` / `const_gep_bytes` / `ptr_base_off`，修按 `dynamic_indices[0]` 位宽扩展的错，`alias_loc` 改 checked；2825 → 2790 行）；7f45e9fa1 `alias/layout.rs`：`DataLayout`（`LlvmLayout` / `MlirDefaultLayout`）、唯一的 `agg` / `struct_layout` / `gep_offset`（删两份 sroa 的布局与偏移、`LlvmTy` 的结构体排布、`llvm_struct` 的 `split_top`、`func_to_llvm` 的 `is_llvm_ptr`；5705 → 5694 行）。unotest b809bf3e（5 对）。下一步：`escapes` / `uses_of` 合并（memory.rs、sroa、mem2reg），之后调度读写边。
 - 完成：12.17.3 transform（73，ca6577d4a 句柄类型约束 115 个 op + 08287dfed 手写 verify 34 个 op 与余下类型 / 属性，gap.py transform 缺口 131 → 2）；`test_verify.rs` 33 条与 unotest `verify/transform/` 33 条（130fb14d）。遗留：`apply_patterns.tensor.rewrite_as_constant`、`type_conversion.tensor.cast_shape_dynamic_dims` 只有 UnitAttr（mliruno 字段是 bool，读入即保证，没有可失败的检查）；named_sequence 的"消耗"标注检查（verifyFunctionLikeConsumeAnnotations）与 dialect_to_llvm 的"方言已加载 / 实现 ConvertToLLVMPatternInterface"要上下文与接口信息，不在格式层。
+
+### 12.18 rustc 后端默认多线程、串行部分尽可能全部并行化（用户 2026-12-13 定；统筹 011c98）
+
+用户原话："这个编译后端就应该是默认多线程"；"串行的部分尽可能全部并行化"。默认即多线程，不靠调用方开关、不加环境变量；单线程只作为对照（`ThreadSingle`）存在于测试里。
+
+**现状（统筹 12-13 读代码）**：
+
+| 环节 | 位置 | 现状 |
+|---|---|---|
+| 各 CGU 依次处理 | `exts/rustc_codegen_mliruno/src/lib.rs:127` `for cgu in codegen_units` | **串行**：一个 CGU 生成文本 → 读入 → pass → 发射完，才轮到下一个 |
+| MIR → llvm 方言文本 | `module.rs:20` `codegen_cgu`，`for (item, data) in cgu.items_in_deterministic_order` | **串行**：逐函数 `FnCx::translate`，共享一个 `&mut Unit`（声明 / 全局量 / `defined` 集合） |
+| 分配器垫片 | `lib.rs:155` | 串行，在所有 CGU 之后 |
+| 文本 → SSA | `target.rs:201` `dialects.parse(&ctx, text, exec)` | 传了 `ThreadMulti`，实际并行度待测 |
+| pass 流水线 | `target.rs:202` `self.passes().run(.., exec)` | 传了 `ThreadMulti`，哪些 pass 内部是串行的待测 |
+| 发射 ELF | `target.rs:220` `target.emit(&mut out, exec)` | 传了 `ThreadMulti`，待测 |
+| `ThreadMulti::default()` | `lib.rs:120`、`module.rs:91` | 每 CPU 一线程，**每次 codegen 新建一个池**（`module.rs:91` 的 validate 路径另建一个） |
+
+**要做的**（每项配实测：同一 crate 的 CPU 时间 / 墙钟时间比，和改前对比；产物逐字节不变或校验和同 LLVM）：
+
+1. **CGU 并行**：各 CGU 的"生成文本 → 读入 → pass → 发射"互不依赖，整体并行。`TyCtxt` 在当前 nightly 是 `DynSync`，
+   照 `rustc_codegen_ssa::base::codegen_crate` 用 `rustc_data_structures::sync::par_map`（或 `FromDyn` 包一层后进 `ThreadMulti`）；结果按原 CGU 顺序收集，诊断顺序稳定。
+   分配器垫片与 CGU 一起并行。整个后端只建**一个** `ThreadMulti`，各处共用。
+2. **CGU 内逐函数并行翻译**：`FnCx::translate` 改成每个函数各自产出（函数文本 + 本函数用到的声明 / 全局量 / 定义集合），
+   并行翻译后按 `items_in_deterministic_order` 的顺序合并、声明去重；`Unit` 不再以 `&mut` 共享。输出文本与改前逐字节相同。
+3. **读入 / pass / 发射内部的串行段**：用 `sample`（macOS）或 Instruments 对编 serde_json / regex_lite / libm 的 rustc 进程采样，
+   列出只有一个线程在跑的区段（哪个 pass、哪一步），逐个并行化：函数级 pass 按函数并行（`FuncOp` 之间无依赖）；
+   模块级 pass（inline、symbol-dce、全局量处理）里能按函数拆的拆开；发射阶段各函数的编码并行、最后按序拼节。
+   结论（各区段并行前后的占比）写回本节。
+4. **验收**：`codegen-units = 1` 时，编最慢的三个 crate 的 CPU / 墙钟比 ≥ 机器核数的一半（负载空闲时测）；`codegen-units = 16` 时墙钟时间明显低于 1 的；
+   run-{riscv,aarch64,x86}.sh、probe、rustc 对比（`~/.cache/mliruno-bench/work`，21 项校验和同 LLVM）全过——这些由统筹跑。
+
+**分工**：
+
+| 会话 | 份额 |
+|---|---|
+| 12.11 x86 [3fe3bb]（73，rustc 后端负责人） | 1、2（`exts/rustc_codegen_mliruno/src/` 内）；做完 transform 收尾与 nvgpu / xegpu 误报后立即开始，先于 regalloc 队列 |
+| indvars 续做 [a00e77]（42） | 3（mlirformat 读入、mlirpass 流水线与各 pass、mlirtarget 发射内部的串行段）；12.17.2 收尾后开始 |
+| 统筹 011c98 | 每步实测 CPU / 墙钟比与 rustc 对比，结果写回本节 |
