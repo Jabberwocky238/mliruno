@@ -95,7 +95,7 @@ impl<'a> IRParse<'a> for GEPOp {
             dynamic_indices,
             raw_constant_indices: position_attr(&raw, 32),
             elem_type: Attribute::Type(elem),
-            no_wrap_flags: Some(super::common::int_attr(bits, 32)),
+            no_wrap_flags: Some(Attribute::of_int(i128::from(bits), Type::int(32))),
             res,
             ..Default::default()
         };

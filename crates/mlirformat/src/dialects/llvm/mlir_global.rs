@@ -1,6 +1,6 @@
 use super::*;
 
-use super::common::{int_attr, parse_common, print_common, str_len, take, with_props};
+use super::common::{parse_common, print_common, str_len, take, with_props};
 
 /// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?) (comdat(@c))? attr-dict (: type region?)?`
 ///
@@ -83,7 +83,7 @@ impl<'a> IRParse<'a> for GlobalOp {
             externally_initialized: flag(&mut attrs, "externally_initialized"),
             value,
             alignment: take(&mut attrs, "alignment"),
-            addr_space: Some(take(&mut attrs, "addr_space").unwrap_or_else(|| int_attr(0, 32))),
+            addr_space: Some(take(&mut attrs, "addr_space").unwrap_or_else(|| Attribute::of_int(i128::from(0), Type::int(32)))),
             unnamed_addr: Some(c.unnamed_addr),
             section: take(&mut attrs, "section"),
             comdat,

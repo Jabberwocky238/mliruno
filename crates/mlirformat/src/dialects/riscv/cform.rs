@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, int, int_attr, ir_parse, ir_print, reg_of, reg_phys};
+use super::common::{IrParts, int, ir_parse, ir_print, reg_of, reg_phys};
 use super::reg::{AnyReg, Fpr, Gpr, Reg};
 use super::rvc::{Ops, Rvc, Shape};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -103,7 +103,7 @@ impl Form {
         if &**op.name() != self.op || op.operands().len() != self.srcs().len() {
             return Err(());
         }
-        let imm = if self.rvc.has_imm() { int_attr(op, "imm")? } else { 0 };
+        let imm = if self.rvc.has_imm() { op.int_attr("imm").ok_or(())? } else { 0 };
         Ok(Fields { srcs: op.operands().to_vec(), rd: self.rd_of(op.result_types())?, imm })
     }
 

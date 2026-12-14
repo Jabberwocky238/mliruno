@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{NamedAttr, Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
+use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
 use super::reg::Gpr;
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -98,7 +98,7 @@ impl Form {
         }
         let flag = |n: &str| match op.attr(n) {
             None => Ok(false),
-            Some(_) => match int_attr(op, n)? {
+            Some(_) => match op.int_attr(n).ok_or(())? {
                 0 => Ok(false),
                 1 => Ok(true),
                 _ => Err(()),

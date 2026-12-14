@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Operation, OperationState, Part, Type, ValueId};
 
-use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, int, int_attr, name, phys, read_nzcv};
+use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, int, name, phys, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
 use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
@@ -248,7 +248,7 @@ impl Form {
             f.fall_args = op.operand_group(src + 1).to_vec();
         }
         if let Some((k, _)) = self.attr(&f) {
-            self.set_attr(&mut f, int_attr(op, k)?.into()).map_err(|_| ())?;
+            self.set_attr(&mut f, op.int_attr(k).ok_or(())?.into()).map_err(|_| ())?;
         }
         Ok(f)
     }

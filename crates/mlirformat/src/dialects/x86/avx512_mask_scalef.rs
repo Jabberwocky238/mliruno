@@ -12,7 +12,9 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::enc::Rm;
-use super::imm::{const_int, make_i32};
+use super::imm::make_i32;
+use crate::ConstQuery;
+use mlircontext::ApInt;
 use super::vex::{M0F38, P66, Raw, asm_mask, asm_vreg, decode_exact, evex_pattern, kreg_of, mask_text, vreg_of, vreg_ty};
 use super::vreg::{Elem, Kreg, VecWidth, Vreg};
 
@@ -72,7 +74,7 @@ impl MaskScaleFOp {
         if a.width != d.width || b.width != d.width {
             return Err(PrintError::new(format!("{OP}: 源与结果宽度不同")));
         }
-        let rc = match const_int(ssa, self.rounding) {
+        let rc = match ssa.const_int(self.rounding).and_then(ApInt::as_i64) {
             Some(CUR_DIRECTION) => None,
             Some(r @ 8..=11) if d.width == VecWidth::Z => Some((r - 8) as u8),
             _ => return Err(PrintError::new(format!("{OP}: rounding 须是常量 4，或 512 位时的 8..11（嵌入舍入）"))),

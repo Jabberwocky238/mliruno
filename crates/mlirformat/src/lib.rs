@@ -36,7 +36,7 @@ mod text;
 mod test_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
-pub use constant_like::ConstantLike;
+pub use constant_like::{ConstQuery, ConstantLike};
 pub use constraint::*;
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;

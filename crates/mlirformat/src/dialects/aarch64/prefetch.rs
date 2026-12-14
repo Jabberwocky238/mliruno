@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use mlircontext::{Operation, OperationState, ValueId};
 
 use super::branch::ldst_lo12;
-use super::common::{IrOpt, asm_gpr, gpr_read, int, int_attr, ir_parse_opt, ir_print_sym, name, phys};
+use super::common::{IrOpt, asm_gpr, gpr_read, int, ir_parse_opt, ir_print_sym, name, phys};
 use super::ldst_imm::{AddrLo12, asm_addr_lo12};
 use super::reg::{Gpr, R31};
 use super::symbol::{Lo12, Symbol};
@@ -221,7 +221,7 @@ impl Form {
         let mut a = [None; 5];
         for (i, k) in NAMES.iter().enumerate() {
             if op.attr(k).is_some() {
-                a[i] = Some(i128::from(int_attr(op, k)?));
+                a[i] = Some(i128::from(op.int_attr(k).ok_or(())?));
             }
         }
         self.assemble(op.operands(), Symbol::from_attrs(op)?, &a).map_err(|_| ())

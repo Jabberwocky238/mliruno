@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, Op, Signedness, Type, ValueId};
+use mlircontext::{Context, Op, Signedness, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{Cursor, IRParse, IRPrint, Printer};
@@ -61,22 +61,6 @@ pub(super) fn make_i32(ssa: &mut SsaCfg<'_>, block: mlircontext::BlockId, value:
     ssa.op(id).result(0)
 }
 
-/// 值 `v` 若由常量 op（`x86.imm`、`arith.constant`）给出，取它的整数值
-pub(super) fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let op = ssa.value(v).defining_op()?;
-    let unit = Attribute::Unit;
-    match ssa.op(op).data().prop_or_attr_ref("value", &unit)? {
-        Attribute::Int { lit, .. } => {
-            let lit = lit.trim();
-            match lit.strip_prefix("0x") {
-                Some(h) => i64::from_str_radix(h, 16).ok(),
-                None => lit.parse().ok(),
-            }
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,7 +70,7 @@ mod tests {
         let mut ssa = SsaCfg::new();
         let top = ssa.top();
         let v = make_i32(&mut ssa, top, 9);
-        assert_eq!(const_int(&ssa, v), Some(9));
+        assert_eq!(crate::ConstQuery::const_int(&ssa, v).and_then(mlircontext::ApInt::as_i64), Some(9));
         let op = ssa.value(v).defining_op().unwrap();
         assert_eq!(ssa.op(op).get::<ImmOp>().map(|o| o.value), Some(9));
     }

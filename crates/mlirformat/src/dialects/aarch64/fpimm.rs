@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type};
 
-use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, int, int_attr, ir_parse, ir_print};
+use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, int, ir_parse, ir_print};
 use super::reg::Fpr;
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -70,7 +70,7 @@ impl Form {
             return Err(());
         }
         let rd = fpr_result(op.result_types())?;
-        let imm8 = u8::try_from(int_attr(op, "imm8")?).map_err(|_| ())?;
+        let imm8 = u8::try_from(op.int_attr("imm8").ok_or(())?).map_err(|_| ())?;
         let f = Fields { rd, imm8 };
         check(&f).map_err(|_| ())?;
         Ok(f)

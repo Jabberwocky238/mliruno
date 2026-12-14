@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, ValueId};
 
-use super::common::{IrParts, int, int_attr, ir_parse, ir_print, reg_name, reg_of, reg_phys, reg_result};
+use super::common::{IrParts, int, ir_parse, ir_print, reg_name, reg_of, reg_phys, reg_result};
 use super::reg::{Fpr, Gpr, Reg};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -104,7 +104,7 @@ impl Form {
             (None, None) => 0,
             (None, Some(_)) => return Err(()),
             (Some(d), None) => d,
-            (Some(_), Some(_)) => u8::try_from(int_attr(op, "rm")?).ok().filter(|r| valid_rm(*r)).ok_or(())?,
+            (Some(_), Some(_)) => u8::try_from(op.int_attr("rm").ok_or(())?).ok().filter(|r| valid_rm(*r)).ok_or(())?,
         };
         let mut rs = [ValueId::default(); 3];
         rs[..op.operands().len()].copy_from_slice(op.operands());

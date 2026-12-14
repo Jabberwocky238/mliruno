@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type};
 
-use super::common::{IrParts, asm_gpr, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, rd_of};
+use super::common::{IrParts, asm_gpr, gpr_result, int, ir_parse, ir_print, name, phys, rd_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
 use super::symbol::{Hi20, Symbol};
@@ -68,7 +68,7 @@ impl Form {
         }
         let imm = match Symbol::from_attrs(op)? {
             Some(s) => Hi20::Symbol(s),
-            None => Hi20::Imm(int_attr(op, "imm")?),
+            None => Hi20::Imm(op.int_attr("imm").ok_or(())?),
         };
         Ok(Fields { rd: gpr_result(op.result_types())?, imm })
     }

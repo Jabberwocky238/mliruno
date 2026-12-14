@@ -21,7 +21,7 @@ use super::sysreg_table::{BY_NAME, FEATURE, READ, SYSREGS, WRITE};
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, int, int_attr, ir_parse, ir_print, name, phys, read_nzcv};
+use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -156,7 +156,7 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        self.assemble(op.operands(), int_attr(op, "sysreg")?.into(), op.result_types()).map_err(|_| ())
+        self.assemble(op.operands(), op.int_attr("sysreg").ok_or(())?.into(), op.result_types()).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {

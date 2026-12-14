@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState};
 
-use super::common::{IrParts, int, int_attr, ir_parse, ir_print};
+use super::common::{IrParts, int, ir_parse, ir_print};
 use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
@@ -93,7 +93,7 @@ impl Form {
         if !self.fence {
             return Ok(Fields::default());
         }
-        let get = |k| u8::try_from(int_attr(op, k)?).ok().filter(|v| *v < 16).ok_or(());
+        let get = |k| u8::try_from(op.int_attr(k).ok_or(())?).ok().filter(|v| *v < 16).ok_or(());
         Ok(Fields { pred: get("pred")?, succ: get("succ")? })
     }
 

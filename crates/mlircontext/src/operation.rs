@@ -238,6 +238,12 @@ impl<'a> Operation<'a> {
         self.attrs().iter().find(|a| *a.name == *name)
     }
 
+    /// 整数属性 `name` 的值（放得进 `i64` 时）
+    #[inline]
+    pub fn int_attr(&self, name: &str) -> Option<i64> {
+        self.attr(name)?.value.as_ref()?.as_i64()
+    }
+
     #[inline]
     pub fn loc(&self) -> Option<&Str<'a>> {
         self.loc.as_ref()

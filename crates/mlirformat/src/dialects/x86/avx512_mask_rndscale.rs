@@ -12,7 +12,9 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::enc::Rm;
-use super::imm::{const_int, make_i32};
+use super::imm::make_i32;
+use crate::ConstQuery;
+use mlircontext::ApInt;
 use super::vex::{M0F3A, P66, Raw, asm_mask, asm_vreg, decode_exact, evex_pattern, kreg_of, mask_text, vreg_of, vreg_ty};
 use super::vreg::{Elem, Kreg, VecWidth, Vreg};
 use super::common::asm_int;
@@ -72,8 +74,8 @@ impl MaskRndScaleOp {
         if a.width != d.width {
             return Err(PrintError::new(format!("{OP}: 源与结果宽度不同")));
         }
-        let imm = const_int(ssa, self.imm).filter(|v| (0..256).contains(v)).ok_or_else(|| PrintError::new(format!("{OP}: imm 须是 0..256 的常量")))?;
-        let sae = match const_int(ssa, self.rounding) {
+        let imm = ssa.const_int(self.imm).and_then(ApInt::as_i64).filter(|v| (0..256).contains(v)).ok_or_else(|| PrintError::new(format!("{OP}: imm 须是 0..256 的常量")))?;
+        let sae = match ssa.const_int(self.rounding).and_then(ApInt::as_i64) {
             Some(CUR_DIRECTION) => false,
             Some(NO_EXC) if d.width == VecWidth::Z => true,
             _ => return Err(PrintError::new(format!("{OP}: rounding 须是常量 4，或 512 位时的 8（{{sae}}）"))),

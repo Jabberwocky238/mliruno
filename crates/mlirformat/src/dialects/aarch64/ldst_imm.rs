@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use mlircontext::{NamedAttr, OperationState, Type, ValueId};
 
 use super::branch::ldst_lo12;
-use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, int, int_attr, ir_parse_opt, ir_print_sym, name, phys};
+use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, int, ir_parse_opt, ir_print_sym, name, phys};
 use super::reg::{DataKind, DataReg, Gpr, R31};
 use super::symbol::{Lo12, Symbol};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
@@ -353,7 +353,7 @@ impl Form {
         let mut attrs = [None; 4];
         for (i, n) in Self::NAMES.iter().enumerate() {
             if op.attr(n).is_some() {
-                attrs[i] = Some(i128::from(int_attr(op, n)?));
+                attrs[i] = Some(i128::from(op.int_attr(n).ok_or(())?));
             }
         }
         let symbol = Symbol::from_attrs(op)?;

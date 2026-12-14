@@ -15,7 +15,7 @@ use alloc::string::String;
 use mlircontext::{Operation, OperationState, Type};
 
 use super::branch::{LD_LO19, decode_offset, encode_offset};
-use super::common::{asm_gpr, int, int_attr, name, phys};
+use super::common::{asm_gpr, int, name, phys};
 use super::prefetch::{asm_prfop, prfop_name};
 use super::reg::{Gpr, R31};
 use super::symbol::PcRel;
@@ -93,7 +93,7 @@ impl Form {
         }
         let mut f = Fields { target: PcRel::from_attrs(op)?, ..Fields::default() };
         match (self.kind, op.result_types()) {
-            (Kind::Prfm, []) => f.prfop = u8::try_from(int_attr(op, "prfop")?).map_err(|_| ())?,
+            (Kind::Prfm, []) => f.prfop = u8::try_from(op.int_attr("prfop").ok_or(())?).map_err(|_| ())?,
             (Kind::Ldr | Kind::Ldrsw, [t]) => f.rt = Gpr::try_from(t)?,
             _ => return Err(()),
         }

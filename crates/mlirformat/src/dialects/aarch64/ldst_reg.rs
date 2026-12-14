@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, int, int_attr, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys};
 use super::ldst_imm::Variant;
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
@@ -158,10 +158,10 @@ impl Form {
         }
         let mut attrs = Vec::new();
         if self.has_sf() {
-            attrs.push(int_attr(op, "sf")?.into());
+            attrs.push(op.int_attr("sf").ok_or(())?.into());
         }
-        attrs.push(int_attr(op, "option")?.into());
-        attrs.push(int_attr(op, "shift")?.into());
+        attrs.push(op.int_attr("option").ok_or(())?.into());
+        attrs.push(op.int_attr("shift").ok_or(())?.into());
         self.assemble(op.operands(), &attrs, op.result_types()).map_err(|_| ())
     }
 

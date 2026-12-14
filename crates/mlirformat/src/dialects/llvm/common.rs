@@ -80,11 +80,6 @@ pub(super) fn print_common(linkage: &Attribute<'_>, visibility: Visibility, thre
     Some(out)
 }
 
-/// 整数属性 `v : i<width>`
-pub(super) fn int_attr(v: i64, width: u32) -> Attribute<'static> {
-    Attribute::Int { lit: Str::Owned(alloc::format!("{v}")), ty: Some(Type::int(width)) }
-}
-
 /// 字符串字面量 `lit`（转义未展开）的字节数
 pub(super) fn str_len(lit: &str) -> u64 {
     let b = lit.as_bytes();

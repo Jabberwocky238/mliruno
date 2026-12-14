@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
 use super::reg::{Frm, Gpr};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -131,8 +131,8 @@ impl Form {
             return Err(());
         }
         let (rd, frm) = rd_frm(op.result_types())?;
-        let uimm = if self.imm() { int_attr(op, "uimm")? } else { 0 };
-        let (csr, uimm) = self.checked(int_attr(op, "csr")?, uimm).ok_or(())?;
+        let uimm = if self.imm() { op.int_attr("uimm").ok_or(())? } else { 0 };
+        let (csr, uimm) = self.checked(op.int_attr("csr").ok_or(())?, uimm).ok_or(())?;
         match (op.operands(), self.imm()) {
             (&[], true) => Ok(Fields { rd, csr, uimm, frm, ..Fields::default() }),
             (&[rs1], false) => Ok(Fields { rs1, rd, csr, uimm, frm }),

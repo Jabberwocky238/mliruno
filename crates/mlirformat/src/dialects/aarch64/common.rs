@@ -10,14 +10,6 @@ use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
 use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
-/// 整数属性 `name`
-pub(super) fn int_attr(op: &Operation<'_>, name: &str) -> Result<i64, ()> {
-    match op.attr(name).and_then(|a| a.value.as_ref()) {
-        Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| ()),
-        _ => Err(()),
-    }
-}
-
 /// 开关属性 `name`：有（单元值或 `true`）为真，没有为假
 pub(super) fn flag_attr(op: &Operation<'_>, name: &str) -> Result<bool, ()> {
     match op.attr(name).map(|a| a.value.as_ref()) {

@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -104,7 +104,7 @@ impl Form {
             _ => return Err(()),
         };
         let rd = gpr_result(op.result_types(), false)?;
-        let num = |k| int_attr(op, k).and_then(|v| u8::try_from(v).map_err(|_| ()));
+        let num = |k| op.int_attr(k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
         let f = Fields {
             rd_in,
             rn,

@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str};
 
-use super::common::{int, int_attr};
+use super::common::{int};
 use crate::{AsmCursor, Cursor, ParseError};
 
 /// 符号 + addend
@@ -61,7 +61,7 @@ impl Symbol {
     pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Option<Self>, ()> {
         match op.attr("symbol").and_then(|a| a.value.as_ref()) {
             Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr("addend").is_some() { int_attr(op, "addend")? } else { 0 };
+                let addend = if op.attr("addend").is_some() { op.int_attr("addend").ok_or(())? } else { 0 };
                 Ok(Some(Self { name: s[0].to_string(), addend }))
             }
             Some(_) => Err(()),
@@ -120,7 +120,7 @@ impl PcRel {
     pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Self, ()> {
         match Symbol::from_attrs(op)? {
             Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(int_attr(op, "offset")?)),
+            None => Ok(Self::Offset(op.int_attr("offset").ok_or(())?)),
         }
     }
 

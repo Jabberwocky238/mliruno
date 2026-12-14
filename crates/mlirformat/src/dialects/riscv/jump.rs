@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Operation, OperationState, Part, ValueId};
 
-use super::common::{asm_gpr, gpr_of, int, int_attr, name, phys, rs1_of, rs2_of};
+use super::common::{asm_gpr, gpr_of, int, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::Gpr;
 use super::rvc::{self, L_B, L_J};
@@ -160,7 +160,7 @@ impl Form {
                 let &[rs2] = op.operand_group(1) else { return Err(()) };
                 f.rs2 = rs2;
             }
-            f.cond = self.cond_ok(int_attr(op, "cond")?).ok_or(())?;
+            f.cond = self.cond_ok(op.int_attr("cond").ok_or(())?).ok_or(())?;
         }
         f.dest = op.successors()[0];
         f.dest_args = op.operand_group(src).to_vec();

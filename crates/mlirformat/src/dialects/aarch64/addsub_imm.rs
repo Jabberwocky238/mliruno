@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use mlircontext::{OperationState, Type, ValueId};
 
 use super::branch::ADD_LO12;
-use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, int, int_attr, name, phys};
+use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, int, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use super::symbol::{Lo12, Symbol};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
@@ -111,7 +111,7 @@ impl Form {
         };
         let imm = match Symbol::from_attrs(op)? {
             Some(s) => Lo12::Symbol(s),
-            None => Lo12::Imm(int_attr(op, "imm")?),
+            None => Lo12::Imm(op.int_attr("imm").ok_or(())?),
         };
         let f = Fields { rn, rd, imm, lsl12: flag_attr(op, "lsl12")? };
         self.imm12(&f).map_err(|_| ())?;

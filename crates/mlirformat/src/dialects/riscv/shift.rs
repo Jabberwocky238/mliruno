@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
 use super::rvc::{self, Ops, Rvc};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -75,7 +75,7 @@ impl Form {
             return Err(());
         }
         let &[rs1] = op.operands() else { return Err(()) };
-        let shamt = u8::try_from(int_attr(op, "shamt")?).ok().filter(|s| *s < self.limit()).ok_or(())?;
+        let shamt = u8::try_from(op.int_attr("shamt").ok_or(())?).ok().filter(|s| *s < self.limit()).ok_or(())?;
         Ok(Fields { rs1, rd: gpr_result(op.result_types())?, shamt })
     }
 

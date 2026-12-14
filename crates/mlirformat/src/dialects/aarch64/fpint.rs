@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, Round, asm_fpr, asm_gpr, fname, fphys, fpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, Round, asm_fpr, asm_gpr, fname, fphys, fpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{FpSize, Fpr, Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -133,7 +133,7 @@ impl Form {
         }
         let &[rn] = op.operands() else { return Err(()) };
         let rd = gpr_result(op.result_types(), false)?;
-        let attrs = self.attr_names().iter().map(|n| int_attr(op, n).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
+        let attrs = self.attr_names().iter().map(|n| op.int_attr(n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
         self.assemble(rn, rd, &attrs).map_err(|_| ())
     }
 

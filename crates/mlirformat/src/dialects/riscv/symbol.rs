@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, ValueId};
 
-use super::common::{IrRef, asm_int, int, int_attr};
+use super::common::{IrRef, asm_int, int};
 use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
 use crate::{AsmCursor, AsmPrinter, Cursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
@@ -51,7 +51,7 @@ impl Symbol {
     pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Option<Self>, ()> {
         match op.attr("symbol").and_then(|a| a.value.as_ref()) {
             Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr("addend").is_some() { int_attr(op, "addend")? } else { 0 };
+                let addend = if op.attr("addend").is_some() { op.int_attr("addend").ok_or(())? } else { 0 };
                 Ok(Some(Self { name: s[0].to_string(), addend }))
             }
             Some(_) => Err(()),
@@ -161,7 +161,7 @@ impl Lo12 {
         Ok(match (pair, Symbol::from_attrs(op)?) {
             (Some(v), None) => Self::PcrelLo(v),
             (None, Some(s)) => Self::Symbol(s),
-            (None, None) => Self::Imm(int_attr(op, imm_name)?),
+            (None, None) => Self::Imm(op.int_attr(imm_name).ok_or(())?),
             (Some(_), Some(_)) => return Err(()),
         })
     }
@@ -308,7 +308,7 @@ impl PcRel {
     pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Self, ()> {
         match Symbol::from_attrs(op)? {
             Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(int_attr(op, "offset")?)),
+            None => Ok(Self::Offset(op.int_attr("offset").ok_or(())?)),
         }
     }
 

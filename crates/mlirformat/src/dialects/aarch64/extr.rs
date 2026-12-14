@@ -14,7 +14,7 @@ use alloc::vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -76,7 +76,7 @@ impl<'a> TryFrom<&Operation<'a>> for Extr {
             rn,
             rm,
             rd,
-            lsb: u8::try_from(int_attr(op, "lsb")?).map_err(|_| ())?,
+            lsb: u8::try_from(op.int_attr("lsb").ok_or(())?).map_err(|_| ())?,
         };
         t.check().map_err(|_| ())?;
         Ok(t)

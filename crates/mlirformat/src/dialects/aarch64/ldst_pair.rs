@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, int, int_attr, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys};
 use super::ldst_imm::{Addr, Variant, asm_addr};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
@@ -195,8 +195,8 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let sf = if self.has_sf() { Some(i128::from(int_attr(op, "sf")?)) } else { None };
-        self.assemble(op.operands(), sf, int_attr(op, "offset")?.into(), op.result_types()).map_err(|_| ())
+        let sf = if self.has_sf() { Some(i128::from(op.int_attr("sf").ok_or(())?)) } else { None };
+        self.assemble(op.operands(), sf, op.int_attr("offset").ok_or(())?.into(), op.result_types()).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {

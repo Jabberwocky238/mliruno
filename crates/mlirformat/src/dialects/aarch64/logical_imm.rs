@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
+use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, int, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -151,7 +151,7 @@ impl Form {
         let f = Fields {
             rn,
             rd,
-            imm: int_attr(op, "imm")? as u64,
+            imm: op.int_attr("imm").ok_or(())? as u64,
         };
         self.check(&f).map_err(|_| ())?;
         Ok(f)

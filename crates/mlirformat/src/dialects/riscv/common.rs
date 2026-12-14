@@ -4,19 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, Str, Type, ValueId};
 
 use super::reg::{Gpr, Reg};
 use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
-
-/// 整数属性 `name`
-pub(super) fn int_attr(op: &Operation<'_>, name: &str) -> Result<i64, ()> {
-    match op.attr(name).and_then(|a| a.value.as_ref()) {
-        Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| ()),
-        _ => Err(()),
-    }
-}
 
 /// 整数属性
 pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
