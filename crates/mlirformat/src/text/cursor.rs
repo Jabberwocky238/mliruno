@@ -1539,9 +1539,58 @@ fn dense_resource_body(body: &str) -> Option<String> {
 /// `!quant.uniform<..>` 的体按 MLIR `printUniformQuantizedType` / `printUniformQuantizedPerAxisType` 的写法：存储类型的上下界
 /// 是缺省范围时省掉；scale 同浮点属性的写法；零点为 0 时省掉；逐轴参数用 `,` 分隔。写法不认识
 /// （如分块量化）或已经规范时为 `None`
-/// `!llvm.struct` / `array` / `func` 与 `#llvm.md_node` 的 body 按上游打印规整空白：连续空白并成一个空格，括号内侧与逗号前不留空格
-/// （字符串字面量里不动）；本已规整时返回 `None`
+/// `!llvm.struct` / `array` / `func` 与 `#llvm.md_node` 的 body 按上游打印规整：空白（[`llvm_ws`]），以及具名结构体体里对自己的
+/// 引用（[`llvm_struct_self_refs`]）；本已规整时返回 `None`
 fn llvm_body(name: &str, body: &str) -> Option<String> {
+    let ws = llvm_ws(name, body);
+    let refs = llvm_struct_self_refs(name, ws.as_deref().unwrap_or(body));
+    refs.or(ws)
+}
+
+/// 具名结构体的元素里有 llvm 不兼容的类型（`index`、tensor、memref 等）时，它本身也不兼容；上游打印体的元素时不兼容的类型
+/// 带方言前缀（`dispatchPrint`），所以体里对自己的引用写成 `!llvm.struct<"名">`。没有要改的为 `None`
+fn llvm_struct_self_refs(name: &str, body: &str) -> Option<String> {
+    if name != "llvm.struct" {
+        return None;
+    }
+    let inner = body.strip_prefix("<\"")?.strip_suffix('>')?;
+    let (id, rest) = inner.split_once('"')?;
+    let rest = rest.strip_prefix(", ")?;
+    let (packed, rest) = match rest.strip_prefix("packed ") {
+        Some(r) => ("packed ", r),
+        None => ("", rest),
+    };
+    let elems_text = rest.strip_prefix('(')?.strip_suffix(')')?;
+    // 顶层逗号切开
+    let (mut elems, mut depth, mut quoted, mut start) = (Vec::new(), 0i32, false, 0);
+    for (i, c) in elems_text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                elems.push(elems_text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    elems.push(elems_text[start..].trim());
+    let incompatible = |e: &str| ["index", "tensor<", "memref<", "complex<", "tuple<", "none"].iter().any(|p| e.starts_with(p)) || (e.starts_with('!') && !e.starts_with("!llvm."));
+    if !elems.iter().any(|e| incompatible(e)) {
+        return None;
+    }
+    let me = format!("struct<\"{id}\">");
+    if !elems.iter().any(|e| *e == me) {
+        return None;
+    }
+    let out: Vec<String> = elems.iter().map(|e| if *e == me { format!("!llvm.{me}") } else { String::from(*e) }).collect();
+    Some(format!("<\"{id}\", {packed}({})>", out.join(", ")))
+}
+
+/// 空白按上游打印规整：连续空白并成一个空格，括号内侧与逗号前不留空格（字符串字面量里不动）；本已规整时返回 `None`
+fn llvm_ws(name: &str, body: &str) -> Option<String> {
     if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") {
         return None;
     }

@@ -12,6 +12,7 @@ mod affine_to_scf;
 mod amdgpu_to_rocdl;
 mod gpu_lower;
 mod gpu_to_llvm;
+mod llvm_struct;
 mod nvgpu_to_nvvm;
 mod nvvm_to_llvm;
 mod xegpu_to_xevm;
@@ -368,6 +369,8 @@ impl LlvmTypes {
             // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
             // nvvm 下 `!gpu.mma_matrix` → wmma 片段（同 MLIR `convertMMAToLLVMType`）
             Type::Extended(e) if self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix" => gpu_lower::mma_llvm_type(ty).unwrap_or_else(|| ty.clone().into_static()),
+            // 结构体按元素转，具名的改名为 `_Converted.<名>`（见 llvm_struct）
+            Type::Extended(e) if e.name == "llvm.struct" => self.convert_struct(ty).unwrap_or_else(|| ty.clone().into_static()),
             Type::Complex(e) => {
                 let e = self.convert(e);
                 mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({e}, {e})>"))

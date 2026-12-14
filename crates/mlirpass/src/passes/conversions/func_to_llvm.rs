@@ -15,7 +15,7 @@
 //! 任务拆分：每个函数的函数体（入口块参数、`return`、`call`）是一个任务，经 `exec` 并行（[`Split`]）；
 //! 函数头（`func.func` 换成 `llvm.func`、C 包装函数）改的是模块，在全部任务归还后原地做。须跑在模块上。
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -23,7 +23,7 @@ use mlircontext::{Attribute, Dim, Extended, MemRefType, NamedAttr, OpId, ShapedT
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::{Build, LlvmTypes, Split, positions};
+use super::{Build, LlvmTypes, Split, llvm_struct, positions};
 use crate::{Pass, PassCx, PassError};
 
 /// func → llvm
@@ -196,9 +196,16 @@ impl FuncToLlvm {
         let mut need = Needed::new();
         let ops = Split::ops_within(ssa, root, skip);
         let before = super::casts_before(ssa, root, skip);
+        // 模块里已有的具名结构体定义（上游在 Context 里按名字唯一，转换出的同名不同体的结构体算转不了）
+        let mut defs = BTreeMap::new();
+        for &o in core::iter::once(&root).chain(&ops) {
+            if let Some(f) = ssa.op(o).get::<func::FuncOp>() {
+                llvm_struct::identified_defs(&f.function_type.to_string(), &mut defs);
+            }
+        }
         let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
         if let Some(f) = b.ssa.op(root).get::<func::FuncOp>()
-            && !self.unconvertible(&f)
+            && !self.unconvertible(&f, &defs)
         {
             self.entry(pass, &mut b, &f).map_err(|e| e.or_at(root))?;
         }
@@ -209,7 +216,7 @@ impl FuncToLlvm {
             let at = At::Before(o);
             if let Some(f) = b.ssa.op(o).get::<func::FuncOp>() {
                 // 同 MLIR：签名里有转不了的类型（如 tf32）的函数原样留下（部分转换）
-                if self.unconvertible(&f) {
+                if self.unconvertible(&f, &defs) {
                     continue;
                 }
                 if !skip.contains(&o) {
@@ -265,12 +272,13 @@ impl FuncToLlvm {
         Ok(need)
     }
 
-    /// 签名转不了的函数原样留下（同 MLIR 部分转换）：有没有转换规则的类型（如 tf32），或 bare-ptr 下有动态 / 无秩 memref
+    /// 签名转不了的函数原样留下（同 MLIR 部分转换）：有没有转换规则的类型（如 tf32），或 bare-ptr 下有动态 / 无秩 memref，
+    /// 或转出的具名结构体与模块里已有的同名定义（`defs`）体不同
     /// 上游在这里还会报错（无效的 `llvm.linkage`、要 C 接口的可变参数函数），但只是这个函数转不了，不算 pass 失败
-    fn unconvertible(&self, f: &func::FuncOp) -> bool {
+    fn unconvertible(&self, f: &func::FuncOp, defs: &BTreeMap<String, String>) -> bool {
         let Some(sig) = f.function_type.function() else { return false };
         let bare = self.bare_ptr || has_attr(&f.attrs, BARE_PTR);
-        if sig.inputs.iter().chain(sig.results.iter()).any(|t| !self.types.convertible(t) || (bare && !bare_ok(&self.types, t))) {
+        if sig.inputs.iter().chain(sig.results.iter()).any(|t| !self.types.convertible(t) || (bare && !bare_ok(&self.types, t)) || llvm_struct::clashes(&self.types.convert(t), defs)) {
             return true;
         }
         let vararg = f.attrs.iter().any(|a| a.name == VARARGS && matches!(a.value, Some(Attribute::Bool(true))));
