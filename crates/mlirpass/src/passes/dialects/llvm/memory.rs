@@ -10,6 +10,7 @@
 //!   pass 按函数并行跑看不到模块层的声明）；
 //!   调用的结果（返回目的指针）换成目的指针。
 //!
+//! - 窄写拼宽读：同块里紧挨着的几次整数写恰好盖满一次整数读，读换成写入值的拼接，见 [`StoreForward`]。
 //! - 读合并：`or` 树里 2 / 4 / 8 个相邻字节的 `zext(load i8) << 8j` 换成一次宽读（大端顺序再 `bswap`），见 [`LoadCombine`]。
 //!
 //! 都不碰 volatile 的访问。
@@ -271,9 +272,94 @@ impl<'a> Rule<'a> for LoadCombine {
     }
 }
 
+/// 窄写拼宽读（store-to-load forwarding；LLVM 由 SROA 的整数拓宽与 GVN 做）：同一块里 `load iN p` 之前、紧挨着的几次
+/// 整数 `store` 恰好盖满 `[p, p + N)`，中间没有别的写内存的 op 时，读换成各次写入值的拼接
+/// `zext(v) << 8 · 偏移`（小端；mliruno 的目标都是小端）。典型是 `u32::from_le_bytes([c[0], c[1], c[2], c[3]])`：
+/// 数组先逐字节写进栈槽再整读；改后栈槽只写不读被删掉，读合并（[`LoadCombine`]）再把逐字节读合成一次宽读
+struct StoreForward;
+
+impl<'a> Rule<'a> for StoreForward {
+    type Root = llvm::LoadOp;
+
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Some(w) = r.res.int_width().map(|(w, _)| w).filter(|&w| w % 8 == 0 && (16..=64).contains(&w)) else { return false };
+        if r.volatile_ || r.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
+            return false;
+        }
+        let n = (w / 8) as i64;
+        let (base, lo) = alias::decompose(ssa, r.addr);
+        let Some(b) = ssa.op(op).parent_block() else { return false };
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let Some(at) = ops.iter().position(|&o| o == op) else { return false };
+        // 从读往前找：（字节偏移，宽度字节数，值）
+        let mut parts: Vec<(i64, i64, ValueId)> = Vec::new();
+        let mut covered = 0u64;
+        let full = (1u64 << n) - 1;
+        for &o in ops[..at].iter().rev() {
+            if covered == full {
+                break;
+            }
+            let x = ssa.op(o);
+            if let Some(st) = x.get::<llvm::StoreOp>() {
+                let (sb, so) = alias::decompose(ssa, st.addr);
+                let Some(k) = ssa.value(st.value).ty().int_width().map(|(k, _)| k).filter(|&k| k % 8 == 0 && k <= 64) else { return false };
+                if sb != base || st.volatile_ {
+                    return false;
+                }
+                let (off, len) = (so - lo, i64::from(k / 8));
+                if off < 0 || off + len > n {
+                    // 写在读的范围外（同一对象的别处）：不影响
+                    if off + len <= 0 || off >= n {
+                        continue;
+                    }
+                    return false;
+                }
+                let bits = ((1u64 << len) - 1) << off;
+                if covered & bits != 0 {
+                    // 部分被后面的写盖住：不拼
+                    if covered & bits != bits {
+                        return false;
+                    }
+                    continue;
+                }
+                covered |= bits;
+                parts.push((off, len, st.value));
+                continue;
+            }
+            let name = x.name();
+            if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") {
+                return false;
+            }
+        }
+        if covered != full || parts.len() < 2 {
+            return false;
+        }
+        let ty = r.res.clone();
+        let mut acc: Option<ValueId> = None;
+        for (off, len, v) in parts {
+            let mut x = v;
+            if len * 8 < i64::from(w) {
+                x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty.clone(), ..Default::default() }, op);
+            }
+            if off > 0 {
+                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{}", off * 8)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, op);
+                x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty.clone(), ..Default::default() }, op);
+            }
+            acc = Some(match acc {
+                None => x,
+                Some(a) => rw.create_value(&llvm::OrOp { lhs: a, rhs: x, res: ty.clone(), ..Default::default() }, op),
+            });
+        }
+        let Some(v) = acc else { return false };
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
 /// 登记到 instcombine
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(LoadCombine);
+    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine);
 }
 
 #[cfg(test)]
@@ -365,5 +451,34 @@ mod tests {
         assert!(be.contains("llvm.load") && be.contains("-> i32") && be.contains("llvm.intr.bswap") && !be.contains("-> i8"), "{be}");
         let le = run(&src([0, 8, 16, 24]));
         assert!(le.contains("-> i32") && !le.contains("llvm.intr.bswap") && !le.contains("-> i8"), "{le}");
+    }
+
+    /// `u32::from_le_bytes([c[0], c[1], c[2], c[3]])`：逐字节写进栈槽再整读 → 写入值拼接（窄写拼宽读）→ 栈槽删掉 →
+    /// 四次逐字节读合成一次 `load i32`
+    #[test]
+    fn store_forward_from_le_bytes() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr) -> i32 {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x !llvm.array<4 x i8> : (i64) -> !llvm.ptr
+  %g1 = llvm.getelementptr %p[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %g2 = llvm.getelementptr %p[2] : (!llvm.ptr) -> !llvm.ptr, i8
+  %g3 = llvm.getelementptr %p[3] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b0 = llvm.load %p : !llvm.ptr -> i8
+  %b1 = llvm.load %g1 : !llvm.ptr -> i8
+  %b2 = llvm.load %g2 : !llvm.ptr -> i8
+  %b3 = llvm.load %g3 : !llvm.ptr -> i8
+  %a1 = llvm.getelementptr %a[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a2 = llvm.getelementptr %a[2] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a3 = llvm.getelementptr %a[3] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %b0, %a : i8, !llvm.ptr
+  llvm.store %b1, %a1 : i8, !llvm.ptr
+  llvm.store %b2, %a2 : i8, !llvm.ptr
+  llvm.store %b3, %a3 : i8, !llvm.ptr
+  %w = llvm.load %a : !llvm.ptr -> i32
+  llvm.return %w : i32
+}
+"#;
+        let out = run(src);
+        assert!(!out.contains("llvm.store") && !out.contains("-> i8") && out.contains("-> i32"), "{out}");
     }
 }
