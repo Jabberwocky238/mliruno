@@ -1741,3 +1741,4 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
   ② 窄整数扩展没消（decompress +124 ubfx +64 sxtw；compress_inner +71 ubfx +34 sxtw +29 sxth）→ 73：机器层 peephole / 已知位；
   ③ ldr/str 498 vs ~353，疑溢出 → 73：寄存器分配。
 - 中端：SwitchToLookupTable（同 LLVM SimplifyCFG；atan2 象限、hex 字符分类）→ 42。
+- 12-13 23:5x e7 额度用完暂停：xxh3 ①SROA 认向量（sroa.rs 197/282/287/369 of_xlen 对向量返回 None；加 type_size、Kind::Vec、分区取向量类型、bitcast、LlvmLayout::scalar 补向量）→ ②u64x2 走 NEON（须在①后，否则慢 3.6×）→ ③aarch64 umull/umlal、ext、uzp 转 42；e7 的 regex / json / ryu 暂空缺。
