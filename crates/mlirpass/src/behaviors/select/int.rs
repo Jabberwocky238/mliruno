@@ -992,28 +992,23 @@ impl<'a> IntBinary<'a> for llvm::URemOp {
 }
 
 /// 登记目标 `T` 的 llvm 整数选指令（静态的类型列表）
-// ---- arith / index 的整数二元运算：同 llvm 的 impl（无乘加合成；i128 不接） ----
+// ---- arith / index 的整数二元运算：选法与 llvm 的同名运算完全一样，委托给它的 impl ----
+// 不带乘加合成（`fuse` 用缺省；旧 arith 路径没有），i128 不接（`wide` 返回 false，留给目标自己的规则）
 
 impl<'a> IntBinary<'a> for arith::AddI {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::AddOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.add(x, y)
+        <llvm::AddOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的加即异或
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::AddOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        if !E::imm_arith(c) {
-            return None;
-        }
-        let r = e.add_imm(a, c);
-        Some(ext(e, r, w, extend))
+        <llvm::AddOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1023,25 +1018,19 @@ impl<'a> IntBinary<'a> for arith::AddI {
 }
 
 impl<'a> IntBinary<'a> for index::AddOp {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::AddOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.add(x, y)
+        <llvm::AddOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的加即异或
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::AddOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        if !E::imm_arith(c) {
-            return None;
-        }
-        let r = e.add_imm(a, c);
-        Some(ext(e, r, w, extend))
+        <llvm::AddOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1051,25 +1040,19 @@ impl<'a> IntBinary<'a> for index::AddOp {
 }
 
 impl<'a> IntBinary<'a> for arith::SubI {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::SubOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.sub(x, y)
+        <llvm::SubOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的减即异或
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::SubOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        if !(E::imm_arith(c) && E::imm_arith(c.wrapping_neg())) {
-            return None;
-        }
-        let r = e.add_imm(a, -c);
-        Some(ext(e, r, w, extend))
+        <llvm::SubOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1079,25 +1062,19 @@ impl<'a> IntBinary<'a> for arith::SubI {
 }
 
 impl<'a> IntBinary<'a> for index::SubOp {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::SubOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.sub(x, y)
+        <llvm::SubOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的减即异或
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::SubOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        if !(E::imm_arith(c) && E::imm_arith(c.wrapping_neg())) {
-            return None;
-        }
-        let r = e.add_imm(a, -c);
-        Some(ext(e, r, w, extend))
+        <llvm::SubOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1107,18 +1084,16 @@ impl<'a> IntBinary<'a> for index::SubOp {
 }
 
 impl<'a> IntBinary<'a> for arith::MulI {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::MulOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.mul(x, y)
+        <llvm::MulOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的乘即与
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.and(a, b)
+        <llvm::MulOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1128,18 +1103,16 @@ impl<'a> IntBinary<'a> for arith::MulI {
 }
 
 impl<'a> IntBinary<'a> for index::MulOp {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::MulOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.mul(x, y)
+        <llvm::MulOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// `i1` 的乘即与
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.and(a, b)
+        <llvm::MulOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1149,20 +1122,19 @@ impl<'a> IntBinary<'a> for index::MulOp {
 }
 
 impl<'a> IntBinary<'a> for arith::AndI {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::AndOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.and(x, y)
+        <llvm::AndOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.and(a, b)
+        <llvm::AndOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.and_imm(a, c as u64))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::AndOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1172,20 +1144,19 @@ impl<'a> IntBinary<'a> for arith::AndI {
 }
 
 impl<'a> IntBinary<'a> for index::AndOp {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::AndOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.and(x, y)
+        <llvm::AndOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.and(a, b)
+        <llvm::AndOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.and_imm(a, c as u64))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::AndOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1195,20 +1166,19 @@ impl<'a> IntBinary<'a> for index::AndOp {
 }
 
 impl<'a> IntBinary<'a> for arith::OrI {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::OrOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.or(x, y)
+        <llvm::OrOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.or(a, b)
+        <llvm::OrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.or_imm(a, c))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::OrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1218,20 +1188,19 @@ impl<'a> IntBinary<'a> for arith::OrI {
 }
 
 impl<'a> IntBinary<'a> for index::OrOp {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::OrOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.or(x, y)
+        <llvm::OrOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.or(a, b)
+        <llvm::OrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.or_imm(a, c))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::OrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1241,20 +1210,19 @@ impl<'a> IntBinary<'a> for index::OrOp {
 }
 
 impl<'a> IntBinary<'a> for arith::XOrI {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::XOrOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.xor(x, y)
+        <llvm::XOrOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::XOrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.xor_imm(a, c))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::XOrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1264,20 +1232,19 @@ impl<'a> IntBinary<'a> for arith::XOrI {
 }
 
 impl<'a> IntBinary<'a> for index::XOrOp {
-    const EXTEND: bool = false;
+    const EXTEND: bool = <llvm::XOrOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.xor(x, y)
+        <llvm::XOrOp as IntBinary<'a>>::reg(e, x, y)
     }
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
-        e.xor(a, b)
+        <llvm::XOrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
-        E::imm_logic(c).then(|| e.xor_imm(a, c))
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::XOrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1287,23 +1254,19 @@ impl<'a> IntBinary<'a> for index::XOrOp {
 }
 
 impl<'a> IntBinary<'a> for arith::ShLI {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::ShlOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.shl_var(x, y)
+        <llvm::ShlOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::ShlOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        let s = shamt(c, w)?;
-        let r = e.shl(a, s);
-        Some(ext(e, r, w, extend))
+        <llvm::ShlOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1313,23 +1276,19 @@ impl<'a> IntBinary<'a> for arith::ShLI {
 }
 
 impl<'a> IntBinary<'a> for index::ShlOp {
-    const EXTEND: bool = true;
+    const EXTEND: bool = <llvm::ShlOp as IntBinary<'a>>::EXTEND;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.shl_var(x, y)
+        <llvm::ShlOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::ShlOp as IntBinary<'a>>::bool_op(e, a, b)
     }
     fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
-        let s = shamt(c, w)?;
-        let r = e.shl(a, s);
-        Some(ext(e, r, w, extend))
+        <llvm::ShlOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1339,30 +1298,20 @@ impl<'a> IntBinary<'a> for index::ShlOp {
 }
 
 impl<'a> IntBinary<'a> for arith::ShRUI {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
+    const EXTEND: bool = <llvm::LShrOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::LShrOp as IntBinary<'a>>::ZEXT_LHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.lshr_var(x, y)
+        <llvm::LShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::LShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
-        // 零扩展后右移至少一位：结果在 w 位的正数范围里，不用补符号扩展
-        match shamt(c, w)? {
-            0 => Some(a),
-            s => {
-                // 高位不定义的约定下左边已零扩展（见 int_op），32 位形式直接右移
-                let z = if w < E::XLEN && !E::HighBits::anyext(w) && !E::HighBits::w32_sext(w) { e.zext(a, w) } else { a };
-                Some(e.lshr(z, s))
-            }
-        }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::LShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1372,30 +1321,20 @@ impl<'a> IntBinary<'a> for arith::ShRUI {
 }
 
 impl<'a> IntBinary<'a> for index::ShrUOp {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
+    const EXTEND: bool = <llvm::LShrOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::LShrOp as IntBinary<'a>>::ZEXT_LHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.lshr_var(x, y)
+        <llvm::LShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::LShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
-        // 零扩展后右移至少一位：结果在 w 位的正数范围里，不用补符号扩展
-        match shamt(c, w)? {
-            0 => Some(a),
-            s => {
-                // 高位不定义的约定下左边已零扩展（见 int_op），32 位形式直接右移
-                let z = if w < E::XLEN && !E::HighBits::anyext(w) && !E::HighBits::w32_sext(w) { e.zext(a, w) } else { a };
-                Some(e.lshr(z, s))
-            }
-        }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::LShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1405,25 +1344,20 @@ impl<'a> IntBinary<'a> for index::ShrUOp {
 }
 
 impl<'a> IntBinary<'a> for arith::ShRSI {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
+    const EXTEND: bool = <llvm::AShrOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::AShrOp as IntBinary<'a>>::SEXT_LHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.ashr_var(x, y)
+        <llvm::AShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::AShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
-        match shamt(c, w)? {
-            0 => Some(a),
-            s => Some(e.ashr(a, s)),
-        }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::AShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1433,25 +1367,20 @@ impl<'a> IntBinary<'a> for arith::ShRSI {
 }
 
 impl<'a> IntBinary<'a> for index::ShrSOp {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
+    const EXTEND: bool = <llvm::AShrOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::AShrOp as IntBinary<'a>>::SEXT_LHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.ashr_var(x, y)
+        <llvm::AShrOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 移位量只能是 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::AShrOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
-        match shamt(c, w)? {
-            0 => Some(a),
-            s => Some(e.ashr(a, s)),
-        }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        <llvm::AShrOp as IntBinary<'a>>::imm(e, a, c, w, extend)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1461,20 +1390,18 @@ impl<'a> IntBinary<'a> for index::ShrSOp {
 }
 
 impl<'a> IntBinary<'a> for arith::DivSI {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
-    const SEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::SDivOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::SDivOp as IntBinary<'a>>::SEXT_LHS;
+    const SEXT_RHS: bool = <llvm::SDivOp as IntBinary<'a>>::SEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(true, false, x, y)
+        <llvm::SDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::SDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1484,20 +1411,18 @@ impl<'a> IntBinary<'a> for arith::DivSI {
 }
 
 impl<'a> IntBinary<'a> for index::DivSOp {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
-    const SEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::SDivOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::SDivOp as IntBinary<'a>>::SEXT_LHS;
+    const SEXT_RHS: bool = <llvm::SDivOp as IntBinary<'a>>::SEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(true, false, x, y)
+        <llvm::SDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::SDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1507,20 +1432,18 @@ impl<'a> IntBinary<'a> for index::DivSOp {
 }
 
 impl<'a> IntBinary<'a> for arith::DivUI {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
-    const ZEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::UDivOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::UDivOp as IntBinary<'a>>::ZEXT_LHS;
+    const ZEXT_RHS: bool = <llvm::UDivOp as IntBinary<'a>>::ZEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(false, false, x, y)
+        <llvm::UDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::UDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1530,20 +1453,18 @@ impl<'a> IntBinary<'a> for arith::DivUI {
 }
 
 impl<'a> IntBinary<'a> for index::DivUOp {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
-    const ZEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::UDivOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::UDivOp as IntBinary<'a>>::ZEXT_LHS;
+    const ZEXT_RHS: bool = <llvm::UDivOp as IntBinary<'a>>::ZEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(false, false, x, y)
+        <llvm::UDivOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1
-    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
-        a
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::UDivOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1553,20 +1474,18 @@ impl<'a> IntBinary<'a> for index::DivUOp {
 }
 
 impl<'a> IntBinary<'a> for arith::RemSI {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
-    const SEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::SRemOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::SRemOp as IntBinary<'a>>::SEXT_LHS;
+    const SEXT_RHS: bool = <llvm::SRemOp as IntBinary<'a>>::SEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(true, true, x, y)
+        <llvm::SRemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
-        e.li(0)
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::SRemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1576,20 +1495,18 @@ impl<'a> IntBinary<'a> for arith::RemSI {
 }
 
 impl<'a> IntBinary<'a> for index::RemSOp {
-    const EXTEND: bool = false;
-    const SEXT_LHS: bool = true;
-    const SEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::SRemOp as IntBinary<'a>>::EXTEND;
+    const SEXT_LHS: bool = <llvm::SRemOp as IntBinary<'a>>::SEXT_LHS;
+    const SEXT_RHS: bool = <llvm::SRemOp as IntBinary<'a>>::SEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(true, true, x, y)
+        <llvm::SRemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
-        e.li(0)
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::SRemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1599,20 +1516,18 @@ impl<'a> IntBinary<'a> for index::RemSOp {
 }
 
 impl<'a> IntBinary<'a> for arith::RemUI {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
-    const ZEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::URemOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::URemOp as IntBinary<'a>>::ZEXT_LHS;
+    const ZEXT_RHS: bool = <llvm::URemOp as IntBinary<'a>>::ZEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(false, true, x, y)
+        <llvm::URemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
-        e.li(0)
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::URemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
@@ -1622,20 +1537,18 @@ impl<'a> IntBinary<'a> for arith::RemUI {
 }
 
 impl<'a> IntBinary<'a> for index::RemUOp {
-    const EXTEND: bool = true;
-    const ZEXT_LHS: bool = true;
-    const ZEXT_RHS: bool = true;
+    const EXTEND: bool = <llvm::URemOp as IntBinary<'a>>::EXTEND;
+    const ZEXT_LHS: bool = <llvm::URemOp as IntBinary<'a>>::ZEXT_LHS;
+    const ZEXT_RHS: bool = <llvm::URemOp as IntBinary<'a>>::ZEXT_RHS;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
     fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
-        e.divrem(false, true, x, y)
+        <llvm::URemOp as IntBinary<'a>>::reg(e, x, y)
     }
-    /// 除数只能是 1，余数为 0
-    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
-        e.li(0)
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        <llvm::URemOp as IntBinary<'a>>::bool_op(e, a, b)
     }
-    /// i128 不在这里（arith_to_riscv 的 wide 规则接）
     fn wide<'s, E: Isel<'s, 'a>>(_: &mut E, _: OpId, _: ValueId, _: ValueId) -> bool
     where
         'a: 's,
