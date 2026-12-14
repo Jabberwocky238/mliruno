@@ -143,6 +143,10 @@ enum Node {
     Splat(ValueId),
     /// 逐道拼
     Gather(Vec<ValueId>),
+    /// 循环头的一组块参数（[`vectorize_phis`]：换成一个向量块参数，下标是组号）
+    Phi(usize),
+    /// 各道是同一种变宽转换（`zext` / `sext`）：操作数子节点（道宽窄的一边，道数相同）
+    Cast { lanes: Vec<OpId>, kid: usize },
 }
 
 struct Tree<'w, T> {
@@ -152,12 +156,26 @@ struct Tree<'w, T> {
     nodes: Vec<Node>,
     /// 树里的标量 op（Op / Load 节点的各道）
     members: Vec<OpId>,
+    /// 可当叶子的循环头块参数组（[`Node::Phi`]；写种子为空）
+    phis: Vec<Vec<ValueId>>,
+    /// 各道相同的一组已建过时复用那个节点（几棵树共用：adler 的 b += a 里的 a 是另一组的根）
+    dag: bool,
     _t: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<'w, T: IselTarget> Tree<'w, T> {
     /// 为各道值 `vs` 建节点，给出下标
     fn build(&mut self, ssa: &SsaCfg<'_>, block: mlircontext::BlockId, vs: &[ValueId], depth: u32) -> usize {
+        if self.dag {
+            let lanes = |o: &[OpId]| o.iter().map(|&x| ssa.op(x).result(0)).eq(vs.iter().copied());
+            let hit = self.nodes.iter().position(|n| match n {
+                Node::Op { lanes: l, .. } | Node::Load { lanes: l } | Node::Cast { lanes: l, .. } => lanes(l),
+                _ => false,
+            });
+            if let Some(i) = hit {
+                return i;
+            }
+        }
         let n = self.node(ssa, block, vs, depth);
         self.nodes.push(n);
         self.nodes.len() - 1
@@ -167,6 +185,9 @@ impl<'w, T: IselTarget> Tree<'w, T> {
         let Some((w, float)) = lane_of(ssa, vs[0]) else { return Node::Gather(vs.to_vec()) };
         if vs.iter().all(|&v| v == vs[0]) {
             return Node::Splat(vs[0]);
+        }
+        if let Some(g) = self.phis.iter().position(|p| p.as_slice() == vs) {
+            return Node::Phi(g);
         }
         let defs: Option<Vec<OpId>> = vs.iter().map(|&v| ssa.value(v).defining_op().filter(|&o| ssa.op(o).parent_block() == Some(block))).collect();
         let Some(defs) = defs else { return Node::Gather(vs.to_vec()) };
@@ -196,6 +217,19 @@ impl<'w, T: IselTarget> Tree<'w, T> {
             }
             return Node::Gather(vs.to_vec());
         }
+        // 变宽转换：操作数道宽窄、道数相同（adler 的字节 zext 到 i32：<4 x i8> 读 + 扩展）
+        let cast = |o: OpId| ssa.op(o).get::<llvm::ZExtOp>().map(|c| (c.arg, VecOp::ZExt)).or_else(|| ssa.op(o).get::<llvm::SExtOp>().map(|c| (c.arg, VecOp::SExt)));
+        if let Some((a0, k)) = cast(defs[0]) {
+            let Some((wn, false)) = lane_of(ssa, a0) else { return Node::Gather(vs.to_vec()) };
+            let col: Option<Vec<ValueId>> = defs.iter().map(|&o| cast(o).filter(|&(a, k2)| k2 == k && lane_of(ssa, a) == Some((wn, false))).map(|(a, _)| a)).collect();
+            let Some(col) = col else { return Node::Gather(vs.to_vec()) };
+            if !self.dag || float || wn >= w || !T::vector_op(k, wn, false) {
+                return Node::Gather(vs.to_vec());
+            }
+            self.members.extend(defs.iter().copied());
+            let kid = self.build(ssa, block, &col, depth + 1);
+            return Node::Cast { lanes: defs, kid };
+        }
         let Some(q) = self.widen.lanes(ssa, defs[0]) else { return Node::Gather(vs.to_vec()) };
         if !T::vector_op(q.op, q.lane, q.float) || defs.iter().any(|&o| self.widen.lanes(ssa, o) != Some(q)) {
             return Node::Gather(vs.to_vec());
@@ -223,7 +257,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
         let outside = |o: OpId| ssa.value(ssa.op(o).result(0)).uses().iter().any(|u| !self.members.contains(&u.op) && !seeds.contains(&u.op));
         for n in &self.nodes {
             match n {
-                Node::Op { lanes, .. } | Node::Load { lanes } => {
+                Node::Op { lanes, .. } | Node::Load { lanes } | Node::Cast { lanes, .. } => {
                     vector += 1;
                     scalar += lanes.len() as u64;
                     // 还有树外用处的标量照留
@@ -231,6 +265,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 }
                 Node::Splat(_) => vector += 1,
                 Node::Gather(vs) => vector += vs.len() as u64,
+                Node::Phi(_) => {}
             }
         }
         (vector, scalar)
@@ -265,6 +300,17 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let vt = vector_ty(&ty, lanes.len() as u64);
                 let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", w / 8)), ty: Some(Type::int(64)) }));
                 b.value(&llvm::LoadOp { addr: l0.addr, res: vt, alignment: align, ..Default::default() }, At::Before(last))
+            }
+            Node::Phi(_) => unreachable!("块参数组的向量值建树前就填好"),
+            Node::Cast { lanes, kid } => {
+                let x = self.emit(b, *kid, at, done);
+                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
+                let vt = vector_ty(&ty, lanes.len() as u64);
+                if b.ssa.op(lanes[0]).is::<llvm::ZExtOp>() {
+                    b.value(&llvm::ZExtOp { arg: x, res: vt, ..Default::default() }, at)
+                } else {
+                    b.value(&llvm::SExtOp { arg: x, res: vt, ..Default::default() }, at)
+                }
             }
             Node::Op { lanes, kids } => {
                 let xs: Vec<ValueId> = kids.iter().map(|&k| self.emit(b, k, at, done)).collect();
@@ -376,7 +422,7 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
             continue;
         }
         let vals: Vec<ValueId> = seeds.iter().map(|&o| ssa.op(o).get::<llvm::StoreOp>().expect("写").value).collect();
-        let mut tree = Tree::<T> { widen, vf, nodes: Vec::new(), members: Vec::new(), _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { widen, vf, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, &vals, 0);
         // 根就是逐道拼的不值得
         if matches!(tree.nodes[root], Node::Gather(_)) {
@@ -413,7 +459,179 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
         }
         return true;
     }
-    vectorize_branch_args::<T>(cx, ssa, blk, widen)
+    vectorize_phis::<T>(cx, ssa, blk, widen) || vectorize_branch_args::<T>(cx, ssa, blk, widen)
+}
+
+/// 第三种种子（同 LLVM SLP 从 phi 出发、连 phi 一起向量化）：块尾 `llvm.br` 回循环头 `h`，传给 `h` 的连续 VF 个参数
+/// （`h` 的第 i..i+VF 个块参数，同类）各组一起建树，树叶可以是这些块参数组本身（[`Node::Phi`]）。做的话 `h` 每组添一个
+/// 向量块参数：回边传树根的向量，别的前驱逐道拼好初值传进来；原来的标量块参数在树外的用处换成逐道取，之后没人用，
+/// 由区域化简删掉。adler2 的 U32X4：a[i] += byte[i]、b[i] += a[i] 两组 4 路 → 每圈一次 <4 x i8> 读 + zext + 两个向量加
+fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+    let Some(term) = ssa.block(blk).last_op() else { return false };
+    let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
+    let h = br.dest;
+    let args = br.dest_operands.clone();
+    let hargs: Vec<ValueId> = ssa.block(h).args().to_vec();
+    if hargs.len() != args.len() {
+        return false;
+    }
+    // 前驱都是 llvm.br / 只有一边到 h 的 llvm.cond_br（要给它们添实参）
+    let preds: Vec<OpId> = ssa.block(h).preds().iter().map(|u| u.op).collect();
+    let edge_ok = |p: OpId| {
+        ssa.op(p).is::<llvm::BrOp>() || ssa.op(p).get::<llvm::CondBrOp>().is_some_and(|c| (c.true_dest == h) != (c.false_dest == h))
+    };
+    if preds.len() < 2 || !preds.iter().all(|&p| edge_ok(p)) || preds.iter().filter(|&&p| p == term).count() != 1 {
+        return false;
+    }
+    // 各组：（起点，道数）
+    let mut groups: Vec<usize> = Vec::new();
+    let mut vf = 0usize;
+    let mut i = 0;
+    while i < args.len() {
+        let Some((w, f)) = lane_of(ssa, args[i]) else {
+            i += 1;
+            continue;
+        };
+        let n = (T::VECTOR_BITS / w) as usize;
+        let fits = n >= 2
+            && (vf == 0 || n == vf)
+            && i + n <= args.len()
+            && T::vector_op(VecOp::Extract, w, f)
+            && T::vector_op(VecOp::Insert, w, f)
+            && (0..n).all(|j| lane_of(ssa, args[i + j]) == Some((w, f)) && lane_of(ssa, hargs[i + j]) == Some((w, f)))
+            && (0..n).all(|j| ssa.value(args[i + j]).defining_op().is_some_and(|o| ssa.op(o).parent_block() == Some(blk)));
+        let mut uniq = args.get(i..i + n).map(<[ValueId]>::to_vec).unwrap_or_default();
+        uniq.sort();
+        uniq.dedup();
+        if !fits || uniq.len() != n {
+            i += 1;
+            continue;
+        }
+        vf = n;
+        groups.push(i);
+        i += n;
+    }
+    if groups.is_empty() {
+        return false;
+    }
+    let mut tree = Tree::<T> {
+        widen,
+        vf: vf as u64,
+        nodes: Vec::new(),
+        members: Vec::new(),
+        phis: groups.iter().map(|&g| hargs[g..g + vf].to_vec()).collect(),
+        dag: true,
+        _t: core::marker::PhantomData,
+    };
+    let roots: Vec<usize> = groups.iter().map(|&g| tree.build(ssa, blk, &args[g..g + vf], 0)).collect();
+    if roots.iter().any(|&r| !matches!(tree.nodes[r], Node::Op { .. })) {
+        return false;
+    }
+    // 树里至少用到一组块参数（不然是普通的循环携带值，交给第二种种子）
+    if !tree.nodes.iter().any(|n| matches!(n, Node::Phi(_))) {
+        return false;
+    }
+    let (vector, scalar) = tree.cost(ssa, &[term]);
+    // 原来的块参数在树外的每处用处多一次取道
+    let members = tree.members.clone();
+    let outside: Vec<(usize, usize, OpId)> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(gi, &g)| (0..vf).map(move |j| (gi, j, g + j)))
+        .flat_map(|(gi, j, k)| ssa.value(hargs[k]).uses().iter().filter(|u| !members.contains(&u.op)).map(move |u| (gi, j, u.op)).collect::<Vec<_>>())
+        .collect();
+    if vector + outside.len() as u64 >= scalar {
+        return false;
+    }
+    let ety: Vec<Type<'static>> = groups.iter().map(|&g| mlircontext::IntoStatic::into_static(ssa.value(hargs[g]).ty().clone())).collect();
+    let vts: Vec<Type<'static>> = ety.iter().map(|t| vector_ty(t, vf as u64)).collect();
+    // h 的向量块参数
+    let vargs: Vec<ValueId> = vts.iter().map(|vt| ssa.block_mut(h).add_arg(vt.clone(), None)).collect();
+    let mut done = vec![None; tree.nodes.len()];
+    for (k, n) in tree.nodes.iter().enumerate() {
+        if let Node::Phi(g) = n {
+            done[k] = Some(vargs[*g]);
+        }
+    }
+    let at = At::Before(term);
+    let mut b = Build::new(ssa, cx.dialects());
+    let rootv: Vec<ValueId> = roots.iter().map(|&r| tree.emit(&mut b, r, at, &mut done)).collect();
+    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+    // 树外用处：逐道取（放在用处前）
+    for (gi, j, user) in outside {
+        let at = At::Before(user);
+        let k = lane(&mut b, j, at);
+        let x = b.value(&llvm::ExtractElementOp { vector: vargs[gi], position: k, res: ety[gi].clone(), ..Default::default() }, at);
+        let old = hargs[groups[gi] + j];
+        let n = b.ssa.op(user).operands().len();
+        for o in 0..n {
+            if b.ssa.op(user).operands()[o] == old {
+                b.ssa.op_mut(user).set_operand(o, x);
+            }
+        }
+    }
+    // 各前驱添实参：回边传树根，别的逐道拼初值
+    for p in preds {
+        let at = At::Before(p);
+        let extra: Vec<ValueId> = if p == term {
+            rootv.clone()
+        } else {
+            let ops = edge_values(b.ssa, p, h);
+            groups
+                .iter()
+                .enumerate()
+                .map(|(gi, &g)| {
+                    let mut v = b.value(&llvm::PoisonOp { res: vts[gi].clone(), ..Default::default() }, at);
+                    for j in 0..vf {
+                        let k = lane(&mut b, j, at);
+                        v = b.value(&llvm::InsertElementOp { vector: v, value: ops[g + j], position: k, res: vts[gi].clone(), ..Default::default() }, at);
+                    }
+                    v
+                })
+                .collect()
+        };
+        if let Some(br) = b.ssa.op(p).get::<llvm::BrOp>() {
+            let mut dest_operands = br.dest_operands.clone();
+            // 回边上原来的标量位置传旧块参数自己：标量链没人用了，旧块参数由区域化简删掉
+            if p == term {
+                for &g in &groups {
+                    dest_operands[g..g + vf].copy_from_slice(&hargs[g..g + vf]);
+                }
+            }
+            dest_operands.extend(extra);
+            b.op(&llvm::BrOp { dest_operands, ..br }, at);
+        } else if let Some(cb) = b.ssa.op(p).get::<llvm::CondBrOp>() {
+            let mut n = cb.clone();
+            if cb.true_dest == h {
+                n.true_dest_operands.extend(extra);
+            } else {
+                n.false_dest_operands.extend(extra);
+            }
+            b.op(&n, at);
+        }
+        b.ssa.op_mut(p).erase();
+    }
+    let mut members = tree.members;
+    loop {
+        let dead: Vec<OpId> = members.iter().copied().filter(|&o| ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses()).collect();
+        if dead.is_empty() {
+            break;
+        }
+        for o in dead {
+            ssa.op_mut(o).erase();
+        }
+        members.retain(|&o| ssa.op(o).exists());
+    }
+    true
+}
+
+/// 终结符 `p` 传给后继 `h` 的实参
+fn edge_values(ssa: &SsaCfg<'_>, p: OpId, h: mlircontext::BlockId) -> Vec<ValueId> {
+    if let Some(br) = ssa.op(p).get::<llvm::BrOp>() {
+        return br.dest_operands;
+    }
+    let cb = ssa.op(p).get::<llvm::CondBrOp>().expect("前面查过");
+    if cb.true_dest == h { cb.true_dest_operands } else { cb.false_dest_operands }
 }
 
 /// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
@@ -443,7 +661,7 @@ fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
             i += 1;
             continue;
         }
-        let mut tree = Tree::<T> { widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), phis: Vec::new(), dag: false, _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, vals, 0);
         if !matches!(tree.nodes[root], Node::Op { .. }) {
             i += 1;
@@ -546,6 +764,53 @@ mod tests {
     }
 
     /// 读与种子写的区间重叠（同一基址）时不做
+    /// adler2 的 U32X4：a[j] += byte[j]、b[j] += a[j] 两组 4 路循环携带的 i32（循环头的块参数）→ 两个 vector<4xi32> 块参数，
+    /// 每圈一次 <4 x i8> 读 + zext + 两个向量加；循环外的用处逐道取
+    #[test]
+    fn phi_groups_adler() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i32 {
+  %z = llvm.mlir.constant(0 : i32) : i32
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0, %z, %z, %z, %z, %z, %z, %z, %z : !llvm.ptr, i64, i32, i32, i32, i32, i32, i32, i32, i32)
+^bb1(%q: !llvm.ptr, %i: i64, %a0: i32, %a1: i32, %a2: i32, %a3: i32, %b0: i32, %b1: i32, %b2: i32, %b3: i32):
+  %done = llvm.icmp "eq" %i, %n : i64
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %i1 = llvm.add %i, %one : i64
+  %q1 = llvm.getelementptr %q[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %q2 = llvm.getelementptr %q[2] : (!llvm.ptr) -> !llvm.ptr, i8
+  %q3 = llvm.getelementptr %q[3] : (!llvm.ptr) -> !llvm.ptr, i8
+  %q4 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %x0 = llvm.load %q : !llvm.ptr -> i8
+  %y0 = llvm.zext %x0 : i8 to i32
+  %x1 = llvm.load %q1 : !llvm.ptr -> i8
+  %y1 = llvm.zext %x1 : i8 to i32
+  %x2 = llvm.load %q2 : !llvm.ptr -> i8
+  %y2 = llvm.zext %x2 : i8 to i32
+  %x3 = llvm.load %q3 : !llvm.ptr -> i8
+  %y3 = llvm.zext %x3 : i8 to i32
+  %na0 = llvm.add %a0, %y0 : i32
+  %na1 = llvm.add %a1, %y1 : i32
+  %na2 = llvm.add %a2, %y2 : i32
+  %na3 = llvm.add %a3, %y3 : i32
+  %nb0 = llvm.add %b0, %na0 : i32
+  %nb1 = llvm.add %b1, %na1 : i32
+  %nb2 = llvm.add %b2, %na2 : i32
+  %nb3 = llvm.add %b3, %na3 : i32
+  llvm.br ^bb1(%q4, %i1, %na0, %na1, %na2, %na3, %nb0, %nb1, %nb2, %nb3 : !llvm.ptr, i64, i32, i32, i32, i32, i32, i32, i32, i32)
+^bb3:
+  %s0 = llvm.add %a0, %b3 : i32
+  llvm.return %s0 : i32
+}
+"#;
+        let got = run(src);
+        let body = &got[got.find("^bb2").expect("循环体")..got.find("^bb3").expect("出口")];
+        assert!(body.contains("vector<4xi8>") && body.contains("llvm.zext") && body.matches("llvm.add").count() == 3, "每圈一次读 + zext + 两个向量加（另一个是 i + 1）：{got}");
+        assert!(!body.contains(": i8\n") && !body.contains("-> i8"), "标量字节读删掉：{got}");
+        assert_eq!(got.matches("llvm.extractelement").count(), 2, "出口的 a0、b3 逐道取：{got}");
+    }
+
     /// 循环携带的 4 个 f32（m[i][0..4]，没有种子写）：m·a 的一行按道做，跳转实参换成 extractelement
     #[test]
     fn branch_args_row() {
