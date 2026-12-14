@@ -176,7 +176,8 @@ pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules:
         if !ssa.op(o).exists() {
             continue;
         }
-        if !ssa.value(ssa.op(o).result(0)).has_uses() {
+        // 有结果而没人用的删掉（没有结果的 op，如 `llvm.resume`，照常做）
+        if ssa.op(o).results().first().is_some_and(|&r| !ssa.value(r).has_uses()) {
             ssa.op_mut(o).erase();
             continue;
         }

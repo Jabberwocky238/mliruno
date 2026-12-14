@@ -1,30 +1,40 @@
-//! `aarch64.landing_pad`：落地块的入口（伪 op，0 字节，汇编里不出现）。展开器跳到这里时异常对象指针在 x0、
-//! 选择子在 x1（`__builtin_eh_return_data_regno(0 / 1)`），由它"定义"；其余调用者保存的寄存器都已失效。
+//! `aarch64.landing_pad`：落地块的入口标记（伪 op，0 字节，汇编里不出现）。展开器跳到这里时异常对象指针在 x0、
+//! 选择子在 x1（`__builtin_eh_return_data_regno(0 / 1)`）：寄存器分配里它们是 [`Invoke`](super::Invoke) 的隐式写
+//! （同一对寄存器），落地块从那里取，块开头的搬运不会先把它们改掉。
 //!
-//! 只出现在 [`Invoke`](super::Invoke) 的 `unwind` 块开头。目标文件的调用点表取它所在块的偏移作落地点。
-//! - IR 文字：` : -> !aarch64.x<0>, !aarch64.x<1>`
+//! 只出现在 [`Invoke`](super::Invoke) 的 `unwind` 块开头。目标文件的调用点表取它所在块的偏移作落地点，
+//! 函数的 personality（`personality`）与这个落地点要不要捕获（`catch_all`：`catch null`，Rust 的 `catch_unwind`；否则只是清理）
+//! 也记在这里（`llvm.func` 换成 `func.func` 后就没有了）。
+//! - IR 文字：` @rust_eh_personality`；捕获时为 ` @rust_eh_personality catch`
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, Type};
+use mlircontext::{Attribute, Context, NamedAttr, Op, Operation, OperationState, Str};
 
-use super::reg::Gpr;
+use super::symbol::Symbol;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// 落地块的入口
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LandingPad;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LandingPad {
+    /// 函数的 personality 例程
+    pub personality: String,
+    /// 捕获一切（`catch null`）；否则只是清理
+    pub catch_all: bool,
+}
 
 const OP: &str = "aarch64.landing_pad";
-const PTR: Gpr = Gpr::x(0);
-const SELECTOR: Gpr = Gpr::x(1);
 
 impl<'a> Op<'a> for LandingPad {
     const NAME: &str = "landing_pad";
     const DIALECT: &str = "aarch64";
 
     fn state(&self) -> OperationState<'a> {
-        OperationState::default().result(PTR.into()).result(SELECTOR.into())
+        let mut attrs = alloc::vec![NamedAttr { name: Str::from("personality"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.personality.clone())])) }];
+        if self.catch_all {
+            attrs.push(NamedAttr { name: Str::from("catch_all"), value: None });
+        }
+        OperationState { attrs, ..OperationState::default() }
     }
 }
 
@@ -32,29 +42,27 @@ impl<'a> TryFrom<&Operation<'a>> for LandingPad {
     type Error = ();
 
     fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        let ts = op.result_types();
-        if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || ts.len() != 2 || Gpr::try_from(&ts[0]) != Ok(PTR) || Gpr::try_from(&ts[1]) != Ok(SELECTOR) {
+        if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.results().is_empty() {
             return Err(());
         }
-        Ok(Self)
+        let Some(Attribute::SymbolRef(s)) = op.attr("personality").and_then(|a| a.value.as_ref()) else { return Err(()) };
+        let [name] = &s[..] else { return Err(()) };
+        Ok(Self { personality: name.to_string(), catch_all: op.attr("catch_all").is_some() })
     }
 }
 
 impl<'a> IRParse<'a> for LandingPad {
     fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        p.expect(":")?;
-        p.expect("->")?;
-        let ts = p.types()?;
-        if ts.len() != 2 || Gpr::try_from(&ts[0]) != Ok(PTR) || Gpr::try_from(&ts[1]) != Ok(SELECTOR) {
-            return p.err("结果应为 !aarch64.x<0>, !aarch64.x<1>");
-        }
-        Ok(Self)
+        let personality = Symbol::ir_parse(p)?.name;
+        let catch_all = p.eat_kw("catch");
+        Ok(Self { personality, catch_all })
     }
 }
 
 impl IRPrint for LandingPad {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        alloc::format!(" : -> {}, {}", Type::from(PTR), Type::from(SELECTOR))
+        let catch = if self.catch_all { " catch" } else { "" };
+        alloc::format!(" {}{catch}", Symbol { name: self.personality.clone(), addend: 0 }.ir())
     }
 }
 

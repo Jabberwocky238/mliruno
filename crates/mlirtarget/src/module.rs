@@ -17,7 +17,7 @@ use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
-use crate::unwind::{self, Frame, Row, Rule};
+use crate::unwind::{self, CallSite, Frame, Lsda, Row, Rule};
 use crate::{Module, TargetError};
 
 /// 模块 → [`Object`] 的构建器；保存"全局数据"的注册表，外部可再登记自己方言的 op
@@ -44,6 +44,8 @@ struct Encoded {
     relocs: Vec<(u64, u32, u32, &'static str, Dest, i64)>,
     /// 调用帧信息（寄存器分配放上的 `aarch64.cfi` 等）；没有时不出 FDE
     cfi: Vec<Row>,
+    /// 有落地块时的异常处理表
+    lsda: Option<Lsda>,
 }
 
 /// 重定位目标（放进节之前）：符号名，或本函数内的字节偏移（如 RISC-V `%pcrel_lo` 指向配对的 `auipc`）
@@ -192,6 +194,7 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     let Module { dialects, ctx, ssa, .. } = input;
     let out = dialects.print_mc(ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?;
     let cfi = cfi_rows(ssa, out.op_offsets());
+    let lsda = lsda(ssa, out.op_offsets(), out.as_bytes().len() as u64);
     let (bytes, fixups) = out.into_parts();
     let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
@@ -208,7 +211,35 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
         relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
     }
-    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi })
+    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi, lsda })
+}
+
+/// 函数的异常处理表（有 `aarch64.invoke` 时）：每个调用（`bl` / `blr` / `invoke`）一个调用点，invoke 的落地点是
+/// 它的 `unwind` 块的开头（`starts` 为各 op 的偏移，`len` 为函数的字节数）
+fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Option<Lsda> {
+    let at: alloc::collections::BTreeMap<mlircontext::OpId, u64> = starts.iter().map(|&(o, k)| (o, k as u64)).collect();
+    let mut personality = None;
+    let mut sites = Vec::new();
+    let mut any = false;
+    for (k, &(op, start)) in starts.iter().enumerate() {
+        let o = ssa.op(op);
+        let end = starts[k + 1..].iter().map(|&(_, e)| e as u64).find(|&e| e > start as u64).unwrap_or(len);
+        let landing = if let Some(i) = o.get::<aarch64::Invoke>() {
+            any = true;
+            let pad = ssa.block(i.unwind).ops().find_map(|x| ssa.op(x).get::<aarch64::LandingPad>());
+            let first = ssa.block(i.unwind).first_op().and_then(|x| at.get(&x).copied());
+            if let Some(p) = &pad {
+                personality.get_or_insert_with(|| p.personality.clone());
+            }
+            Some((first?, pad.is_some_and(|p| p.catch_all)))
+        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() {
+            None
+        } else {
+            continue;
+        };
+        sites.push(CallSite { start: start as u64, len: end - start as u64, landing: landing.map(|l| l.0), catch_all: landing.is_some_and(|l| l.1) });
+    }
+    Some(Lsda { personality: personality.filter(|_| any)?, sites })
 }
 
 /// 函数里的调用帧信息伪 op（按编码次序，`starts` 为各 op 的偏移）换成 FDE 的行
@@ -245,7 +276,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
         };
         obj.add_reloc(text, Reloc { insn: base + insn, len, at, fixup, target, addend });
     }
-    Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi }))
+    Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi, lsda: e.lsda }))
 }
 
 fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {

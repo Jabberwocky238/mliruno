@@ -274,6 +274,11 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
         .map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|&s| index(s)).collect()).unwrap_or_default())
         .collect();
     let cold: Vec<bool> = blocks.iter().map(|&b| ssa.block(b).ops().last().is_some_and(|t| ssa.op(t).name() == "llvm.unreachable")).collect();
+    // `llvm.invoke` 的正常后继：选出来的调用靠落空返回，须紧接在后（见各目标的 `invoke`）
+    let normal: Vec<Option<usize>> = blocks
+        .iter()
+        .map(|&b| ssa.block(b).ops().last().and_then(|t| ssa.op(t).get::<llvm::InvokeOp>()).and_then(|i| index(i.normal_dest)))
+        .collect();
     // 支配树（Cooper–Harvey–Kennedy，按逆后序迭代）；块多时不算，免得平方的开销
     let small = n <= 2000;
     let mut rpo = Vec::with_capacity(n);
@@ -377,7 +382,9 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
         order.push(b);
         let cands: Vec<usize> = succs[b].iter().copied().filter(|&s| !placed[s] && !cold[s]).collect();
         let looping = if cands.len() > 1 { cands.iter().copied().find(|&s| in_loop(s, b)) } else { None };
-        cur = looping
+        cur = normal[b]
+            .filter(|&s| !placed[s])
+            .or(looping)
             .or_else(|| cands.first().copied())
             .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i]))
             .or_else(|| (0..n).find(|&i| !placed[i]));

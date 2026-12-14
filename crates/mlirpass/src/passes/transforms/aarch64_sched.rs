@@ -190,6 +190,7 @@ fn model() -> Model {
     m.pure::<aarch64::UaddwV8b>(3).pure::<aarch64::Uaddw2V16b>(3).pure::<aarch64::UaddwV4h>(3).pure::<aarch64::Uaddw2V8h>(3).pure::<aarch64::UaddwV2s>(3).pure::<aarch64::Uaddw2V4s>(3).pure::<aarch64::SaddwV8b>(3).pure::<aarch64::Saddw2V16b>(3).pure::<aarch64::SaddwV4h>(3).pure::<aarch64::Saddw2V8h>(3).pure::<aarch64::SaddwV2s>(3).pure::<aarch64::Saddw2V4s>(3);
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1);
+    m.barrier::<aarch64::Invoke>(1).barrier::<aarch64::LandingPad>(1);
     m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1);
     m
 }

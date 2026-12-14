@@ -121,6 +121,11 @@ impl SelectTarget for Aarch64Select {
         Ok(true)
     }
 
+    /// 常量最后；`llvm.resume` 也最后（要落地块已转换，取它的异常指针）
+    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() { 2 } else { 0 }
+    }
+
     /// 加宽乘里只作中间值的 64 位洗牌规则做完后也没人用了
     fn dead_llvm(&self, name: &str) -> bool {
         matches!(name, "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison" | "llvm.shufflevector")
