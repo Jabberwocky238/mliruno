@@ -1677,6 +1677,13 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
 | jw238-43 [1d8e41] | sha1、sha256、sha512、b64（暂停 vector / affine verify） |
 | 四个同事广播协作 [0461d9]（e7） | **xxh3 第一**（42 查明：core::arch NEON 内建被展开成 64 位标量 + 栈临时区，accumulate_512_neon 319 条 / 帧 0x1e0，LLVM 1289 条 NEON 我们 4 条；修 rustc 后端 SIMD 值表示与 NEON 选指令，function.rs 与 73 协调），然后 regex、json、itoa、ryu |
 | jw238-1f [f201c8] | 编译速度：`SsaCfg::unlend` / `Slab::absorb` 整行扩容热点（编译时间九成）；之后回 verify |
+- 43（sha1 / sha256 / sha512 / b64）静态对比 objdump（基线 22:37 产物）：
+  - sha1 `Sha1State::process` 1401 条 vs LLVM 1016；sha256 `compress256` 2824 行 vs LLVM 约 2000。
+  - 原因 1：i32 旋转选成 `lsl x,#32` + `extr x` 两条（sha1 224、sha256 385 条多余 lsl）→ 修法：32 位 `extr w` / `rorv w` 一条（cc4c9e151）。
+  - 原因 2：sha256 热循环 15 次 `memcpy@plt`（`[u32; 4]` 按值传参的 16 字节复制）→ 修法：常量长度 ≤64、8 的倍数的 memcpy / memmove 用 64 位读写就地展开（cc4c9e151）。
+  - 原因 3：b64 encode 逐字节边界检查没消（57 个 brk，LLVM 4）：切片 `out[i..i + 32]` 的长度 `(i + 32) - i` 没折成常量 → 修法：instcombine `(x + y) - x → y`（f7a77f1af）；`i > i + 32` 的检查还要 nuw / 约束消除，待看 IR。
+  - 原因 4（未改，待统筹定）：sha256 的 `soft::schedule`（约 110 条）超过后端 `INLINE_LIMIT = 50`，热循环里 12 次调用；LLVM 内联。建议提到 150 左右或认 `inlinehint`，牵涉全部内核的编译时间与体积。
+  - 原因 5（未改）：sha1 每块的取数据：16 字的清零循环 + 逐字节 `ldrb` 拼大端字（各带边界检查）没展开、没合成 `ldr` + `rev`；需要循环完全展开 + 边界检查消除 + 读合并（load combine）。
 
 #### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
 
