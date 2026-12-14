@@ -304,6 +304,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
+        self.uniform_args();
         let regs = self.isa.regs(false);
         let entry = self.ssa().region(self.region).blocks()[0];
         let sp_in = self.live_in(&regs, entry, RegClass::Int, regs.sp);
@@ -903,6 +904,58 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let dead: Vec<BlockId> = blocks.into_iter().filter(|b| !seen.contains(b)).collect();
         if !dead.is_empty() {
             self.cx.ssa.erase_blocks(&dead);
+        }
+    }
+
+    /// 每条进来的边都传同一个值（自己传给自己的不算）的块参数换成那个值，各边上的实参删掉（同 LLVM 的平凡 phi 化简）：
+    /// 否则每条边上都要一次搬运。只换虚拟寄存器里、类型相同的值（物理寄存器的值不延长它的活跃范围）。SSA 里每条边都传的
+    /// 值支配所有前驱，也就支配这个块
+    fn uniform_args(&mut self) {
+        loop {
+            let blocks = self.ssa().region(self.region).blocks().to_vec();
+            // 各块的进边：（前驱的终结符，后继下标）
+            let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
+            for &b in &blocks {
+                let Some(t) = self.ssa().block(b).ops().last() else { continue };
+                for (k, &s) in self.ssa().op(t).successors().iter().enumerate() {
+                    edges.entry(s).or_default().push((t, k));
+                }
+            }
+            let mut changed = false;
+            for &b in &blocks[1..] {
+                let Some(ins) = edges.get(&b) else { continue };
+                for i in (0..self.ssa().block(b).args().len()).rev() {
+                    let a = self.ssa().block(b).args()[i];
+                    let mut only = None;
+                    let mut ok = true;
+                    for &(t, k) in ins {
+                        match self.branches.operands(self.ssa(), t, k).and_then(|xs| xs.get(i).copied()) {
+                            Some(v) if v == a => {}
+                            Some(v) if only.is_none_or(|o| o == v) => only = Some(v),
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    let Some(v) = only.filter(|_| ok) else { continue };
+                    let ty = self.ssa().value(v).ty();
+                    if ty != self.ssa().value(a).ty() || !self.isa.reg_of(ty).is_some_and(|(_, n)| n.is_none()) {
+                        continue;
+                    }
+                    for &(t, k) in ins {
+                        let Some(mut xs) = self.branches.operands(self.ssa(), t, k) else { continue };
+                        xs.remove(i);
+                        self.branches.set_operands(self.cx.ssa, t, k, xs);
+                    }
+                    self.cx.ssa.value_mut(a).replace_all_uses(v);
+                    self.cx.ssa.block_mut(b).erase_arg(i);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
         }
     }
 
