@@ -57,6 +57,7 @@ mod add_to_group;
 mod await_all;
 mod await_;
 mod call;
+mod constraints;
 mod coro_begin;
 mod coro_end;
 mod coro_free;
@@ -112,3 +113,8 @@ pub use runtime_set_available::RuntimeSetAvailableOp;
 pub use runtime_set_error::RuntimeSetErrorOp;
 pub use runtime_store::RuntimeStoreOp;
 pub use yield_::YieldOp;
+
+use constraints::{AsyncFunc, AsyncReturn, Await};
+
+#[cfg(test)]
+mod test_verify;

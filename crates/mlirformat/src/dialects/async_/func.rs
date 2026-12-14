@@ -11,7 +11,7 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::op(
     "async.func",
     default_dialect = "async",
-    traits(AutomaticAllocationScope, IsIsolatedFromAbove)
+    traits(AutomaticAllocationScope, IsIsolatedFromAbove, AsyncFunc(function_type))
 )]
 pub struct FuncOp {
     pub sym_name: String,

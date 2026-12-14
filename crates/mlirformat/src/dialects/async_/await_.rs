@@ -6,7 +6,10 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 /// `async.await %x : !async.token` / `async.await %v : !async.value<T>`（结果为 `T`）[`{attrs}`]
 /// （上游 `custom<AwaitResultType>`：只写操作数类型，结果类型由它解开）
-#[mlir::op("async.await")]
+#[mlir::op(
+    "async.await",
+    traits(Await(operand, result))
+)]
 pub struct AwaitOp {
     pub operand: ValueId,
     pub result: Option<Type<'static>>,
