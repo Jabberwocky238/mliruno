@@ -547,12 +547,26 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             },
             ProjectionElem::Field(f, fty) => {
                 let off = l.fields.offset(f.as_usize()).bytes();
-                let addr = pv.addr.map(|a| self.gep(&a, off));
-                // 不定长的尾字段沿用整体的元数据（切片长度）；尾是 trait 对象时偏移要按动态对齐算，还不做
-                let unsized_tail = !self.layout(self.mono(fty)).is_sized();
-                if unsized_tail && matches!(self.mono(fty).kind(), ty::Dynamic(..)) {
-                    return self.unsupported("trait 对象作不定长结构体的尾字段");
-                }
+                let fl = self.layout(self.mono(fty));
+                // 不定长的尾字段沿用整体的元数据（切片长度 / 虚表）
+                let unsized_tail = !fl.is_sized();
+                // 尾里有 trait 对象时对齐只在运行时知道（读虚表）：偏移按它向上取整（同 rustc_codegen_ssa 的 project_field；packed 的不取整）
+                let dyn_align = unsized_tail && !matches!(fl.ty.kind(), ty::Slice(_) | ty::Str) && !matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed());
+                let addr = match (pv.addr, &pv.meta) {
+                    (Some(a), Some(meta)) if dyn_align => {
+                        let isz = self.cx.isize_ty();
+                        let (_, align) = self.size_and_align_of_dst(fl, meta)?;
+                        let k = self.int_const(&isz, off as i128);
+                        let one = self.int_const(&isz, 1);
+                        let am1 = self.emit(format!("llvm.sub {align}, {one} : {isz}"));
+                        let up = self.emit(format!("llvm.add {k}, {am1} : {isz}"));
+                        let zero = self.int_const(&isz, 0);
+                        let neg = self.emit(format!("llvm.sub {zero}, {align} : {isz}"));
+                        let aligned = self.emit(format!("llvm.and {up}, {neg} : {isz}"));
+                        Some(self.emit(gep_dyn(&a, &aligned, &isz, 1)))
+                    }
+                    (a, _) => a.map(|a| self.gep(&a, off)),
+                };
                 PlaceVal { addr, meta: if unsized_tail { pv.meta } else { None } }
             }
             ProjectionElem::Index(i) => {
@@ -1627,25 +1641,36 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             // SWAR 计数，在 64 位里算
             "ctpop" => {
                 let (x, t, w) = int(self, &args[0].node)?;
-                if w > 64 {
-                    return self.unsupported("128 位的 ctpop");
-                }
-                let v = self.int_resize(&x, &t, "i64", false);
-                let k = |me: &mut Self, c: u64| me.int_const("i64", i128::from(c as i64));
-                let (c1, c2, c4, c8) = (k(self, 1), k(self, 2), k(self, 4), k(self, 56));
-                let (m1, m2, m4, h) = (k(self, 0x5555_5555_5555_5555), k(self, 0x3333_3333_3333_3333), k(self, 0x0f0f_0f0f_0f0f_0f0f), k(self, 0x0101_0101_0101_0101));
-                let a = self.emit(format!("llvm.lshr {v}, {c1} : i64"));
-                let a = self.emit(format!("llvm.and {a}, {m1} : i64"));
-                let v = self.emit(format!("llvm.sub {v}, {a} : i64"));
-                let a = self.emit(format!("llvm.and {v}, {m2} : i64"));
-                let b = self.emit(format!("llvm.lshr {v}, {c2} : i64"));
-                let b = self.emit(format!("llvm.and {b}, {m2} : i64"));
-                let v = self.emit(format!("llvm.add {a}, {b} : i64"));
-                let b = self.emit(format!("llvm.lshr {v}, {c4} : i64"));
-                let v = self.emit(format!("llvm.add {v}, {b} : i64"));
-                let v = self.emit(format!("llvm.and {v}, {m4} : i64"));
-                let v = self.emit(format!("llvm.mul {v}, {h} : i64"));
-                let v = self.emit(format!("llvm.lshr {v}, {c8} : i64"));
+                // 64 位一段的 SWAR 计数
+                let pop64 = |me: &mut Self, v: String| -> String {
+                    let k = |me: &mut Self, c: u64| me.int_const("i64", i128::from(c as i64));
+                    let (c1, c2, c4, c8) = (k(me, 1), k(me, 2), k(me, 4), k(me, 56));
+                    let (m1, m2, m4, h) = (k(me, 0x5555_5555_5555_5555), k(me, 0x3333_3333_3333_3333), k(me, 0x0f0f_0f0f_0f0f_0f0f), k(me, 0x0101_0101_0101_0101));
+                    let a = me.emit(format!("llvm.lshr {v}, {c1} : i64"));
+                    let a = me.emit(format!("llvm.and {a}, {m1} : i64"));
+                    let v = me.emit(format!("llvm.sub {v}, {a} : i64"));
+                    let a = me.emit(format!("llvm.and {v}, {m2} : i64"));
+                    let b = me.emit(format!("llvm.lshr {v}, {c2} : i64"));
+                    let b = me.emit(format!("llvm.and {b}, {m2} : i64"));
+                    let v = me.emit(format!("llvm.add {a}, {b} : i64"));
+                    let b = me.emit(format!("llvm.lshr {v}, {c4} : i64"));
+                    let v = me.emit(format!("llvm.add {v}, {b} : i64"));
+                    let v = me.emit(format!("llvm.and {v}, {m4} : i64"));
+                    let v = me.emit(format!("llvm.mul {v}, {h} : i64"));
+                    me.emit(format!("llvm.lshr {v}, {c8} : i64"))
+                };
+                let v = if w > 64 {
+                    // 128 位：高低两半各数再相加
+                    let lo = self.emit(format!("llvm.trunc {x} : {t} to i64"));
+                    let sh = self.int_const(&t, 64);
+                    let hi = self.emit(format!("llvm.lshr {x}, {sh} : {t}"));
+                    let hi = self.emit(format!("llvm.trunc {hi} : {t} to i64"));
+                    let (a, b) = (pop64(self, lo), pop64(self, hi));
+                    self.emit(format!("llvm.add {a}, {b} : i64"))
+                } else {
+                    let v = self.int_resize(&x, &t, "i64", false);
+                    pop64(self, v)
+                };
                 let (_, dl) = self.place(dest)?;
                 let Repr::Scalar(ds) = self.repr(dl) else { return self.unsupported("ctpop 的结果不是标量") };
                 let dt = self.imm_ty(ds)?;
@@ -1757,6 +1782,24 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
                 let size = name.as_str() == "size_of_val";
                 self.size_or_align_of_val(pointee, &args[0].node, size)?
+            }
+            // 两段同类型的内存逐字节相等（`[u8; N] == [u8; N]` 等）：大小是编译期常量；同 rustc_codegen_ssa，比较交给 memcmp
+            "raw_eq" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
+                let size = self.layout(pointee).size.bytes();
+                if size == 0 {
+                    self.int_const("i1", 1)
+                } else {
+                    let isz = self.cx.isize_ty();
+                    let a = self.imm(&args[0].node)?;
+                    let b = self.imm(&args[1].node)?;
+                    let n = self.int_const(&isz, size as i128);
+                    let tys = ["!llvm.ptr".to_string(), "!llvm.ptr".to_string(), isz];
+                    self.declare("memcmp", &tys, Some("i32"));
+                    let r = self.emit(call(&Callee::Symbol("memcmp".into()), &[a, b, n], &tys, Some("i32")));
+                    let zero = self.int_const("i32", 0);
+                    self.emit(cmp("icmp", icmp_pred("eq"), &r, &zero, "i32"))
+                }
             }
             "compare_bytes" => {
                 let isz = self.cx.isize_ty();
@@ -2270,6 +2313,42 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 for i in first..n {
                     let x = lane(self, &a, s, i)?;
                     acc = self.emit(format!("llvm.{op} {acc}, {x} : {t}"));
+                }
+                self.store(Val::Imm(acc), daddr.as_deref(), dl)?;
+                Ok(true)
+            }
+            // 最大 / 最小（整数按有无符号，浮点 maxnum / minnum）、乘。aarch64 上整个 128 位的整数向量出一条 `vector.reduce.*`
+            // （选指令两两折半）；64 位的放在 q 低半、高半的道不能参与，与其余情况一样逐道做
+            "simd_reduce_max" | "simd_reduce_min" | "simd_reduce_mul_ordered" | "simd_reduce_mul_unordered" => {
+                let (a, n, s, et) = any_vector(self, &args[0].node)?;
+                let t = self.mem_ty(s)?;
+                let fl = et.is_floating_point();
+                let mul = name.starts_with("simd_reduce_mul");
+                let max = name == "simd_reduce_max";
+                let kind = match (mul, fl, et.is_signed(), max) {
+                    (true, ..) => "mul",
+                    (false, true, _, true) => "maxnum",
+                    (false, true, _, false) => "minnum",
+                    (false, false, true, true) => "smax",
+                    (false, false, true, false) => "smin",
+                    (false, false, false, true) => "umax",
+                    (false, false, false, false) => "umin",
+                };
+                if !fl && self.neon_vector(n, s, &t) && n == self.neon_lanes(s) {
+                    let v = self.vload(&a, n, s, &t);
+                    let r = self.emit(format!("\"llvm.intr.vector.reduce.{kind}\"({v}) : (vector<{n}x{t}>) -> {t}"));
+                    self.store(Val::Imm(r), daddr.as_deref(), dl)?;
+                    return Ok(true);
+                }
+                let ordered = name == "simd_reduce_mul_ordered";
+                let mut acc = if ordered { self.imm(&args[1].node)? } else { lane(self, &a, s, 0)? };
+                for i in u64::from(!ordered)..n {
+                    let x = lane(self, &a, s, i)?;
+                    acc = match (mul, fl) {
+                        (true, true) => self.emit(format!("llvm.fmul {acc}, {x} : {t}")),
+                        (true, false) => self.emit(format!("llvm.mul {acc}, {x} : {t}")),
+                        (false, _) => self.emit(format!("llvm.intr.{kind}({acc}, {x}) : ({t}, {t}) -> {t}")),
+                    };
                 }
                 self.store(Val::Imm(acc), daddr.as_deref(), dl)?;
                 Ok(true)
