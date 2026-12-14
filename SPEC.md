@@ -1418,6 +1418,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 5. 补上旧机制本来就没覆盖、上游有 `MemRead` / `MemWrite` / `MemAlloc` / `MemFree` 的 op（memref.alloca_scope、gpu 其余、sparse_tensor、nvgpu、amdgpu、xegpu 的 load/store 类）——
    用 tblgen JSON 里操作数 / 结果上的 `MemoryEffects` 装饰逐个对照，清单写进本节。
 6. 机器方言（riscv / aarch64 / x86）的访存指令声明访存事实：地址 = 基址寄存器值 + 立即数偏移（`Reads(base, 值)` 加 `Offset(imm)` 项，宏生成 `Access.offset`），供 12.17.2 的调度用。
+   - 状态（2026-12-13，a00e77）：riscv（f7481db8e）、aarch64（37c89d26b）完成——读写指令手写 `impl MemAccess`（共用 `ldst*.rs` / `amo.rs` 的 `Form`），寄存器偏移与符号偏移用 `AccessSize::Whole`；x86 没有使用方（无 pre-RA 调度），待有使用方时做（统筹 011c98 定）。
 
 验收：`EffectsTable` 类型、`behaviors/effects/` 目录、`alias::AccessTable` 都不存在；全仓库 `Effects for` 0 处；unotest 不降；`cse` / `licm` / `trivial_dce` 的测试全过。
 
@@ -1600,6 +1601,7 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 - 完成：12.17.3 rocdl（43，a52004441，gap.py rocdl 缺口 349 → 0）：类型约束按 ROCDLOps.td 的 summary 生成（351 个 op）；`rocdl/constraints.rs` 放 permlane swap 的结果结构体、17 个只有属性约束的 op（I16Attr / I32Attr / SchedGroupMask）与缓存策略四类（36 个 op）。`test_verify.rs` 14 条与 unotest `verify/rocdl/` 14 条（c5e791ec），缓存策略四条取自上游 rocdl-cache-policy-invalid.mlir；另有 unotest pass 用例 151b2fa0、df1bc435（12.17.4-2 统一后行为）。
 - 完成：12.17.2 第 1、2 步（a00e77）：f8283c9d7 底层对象 / 常量 gep 偏移 / 地址分解进别名层（删 inline.rs `underlying_objects`、instcombine `gep_indices` / `const_gep_bytes` / `ptr_base_off`，修按 `dynamic_indices[0]` 位宽扩展的错，`alias_loc` 改 checked；2825 → 2790 行）；7f45e9fa1 `alias/layout.rs`：`DataLayout`（`LlvmLayout` / `MlirDefaultLayout`）、唯一的 `agg` / `struct_layout` / `gep_offset`（删两份 sroa 的布局与偏移、`LlvmTy` 的结构体排布、`llvm_struct` 的 `split_top`、`func_to_llvm` 的 `is_llvm_ptr`；5705 → 5694 行）。unotest b809bf3e（5 对）。下一步：`escapes` / `uses_of` 合并（memory.rs、sroa、mem2reg），之后调度读写边。
 - 完成：12.17.3 transform（73，ca6577d4a 句柄类型约束 115 个 op + 08287dfed 手写 verify 34 个 op 与余下类型 / 属性，gap.py transform 缺口 131 → 2）；`test_verify.rs` 33 条与 unotest `verify/transform/` 33 条（130fb14d）。遗留：`apply_patterns.tensor.rewrite_as_constant`、`type_conversion.tensor.cast_shape_dynamic_dims` 只有 UnitAttr（mliruno 字段是 bool，读入即保证，没有可失败的检查）；named_sequence 的"消耗"标注检查（verifyFunctionLikeConsumeAnnotations）与 dialect_to_llvm 的"方言已加载 / 实现 ConvertToLLVMPatternInterface"要上下文与接口信息，不在格式层。
+- 完成：12.17.2 全部（a00e77）：第 3 步 94d528cf0 `alias/uses.rs`（`uses_of` / `root_alloca` / `libc_args`，删 escapes、memory.rs、llvm-sroa、const_copy_elim、inline 各自的用途遍历；3152 → 3086 行）；53c5c4902 FuncAlias 看穿 select / 块参数；a49332442 上游 sroa 保持只认原始常量下标；f7481db8e / 37c89d26b 机器地址（`alias/machine.rs`：帧 sp_in、全局量、加减立即数）与 `sched.rs` 读写边改问别名层（至少一边写且不是 No 才加边）。上游同名的 cse / licm / affine_licm / canonicalize 保持上游语义（经 MemEffects），PtrDerive 不做（统筹定）。unotest b809bf3e、052efa7f、e5b9653e、3b6606c3、e83d2bb8、c37abd01、021c5883。
 
 ### 12.18 rustc 后端默认多线程、串行部分尽可能全部并行化（用户 2026-12-13 定；统筹 011c98）
 
