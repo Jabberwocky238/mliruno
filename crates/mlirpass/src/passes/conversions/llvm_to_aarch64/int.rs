@@ -42,6 +42,13 @@ pub(super) fn low_bits_or_zext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
 }
 
 fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool) -> bool {
+    users_ok_at(rw, op, zext, 0)
+}
+
+/// 只看低位的使用者的判断（见 [`low_bits_only`]）；`and` / `or` / `xor` 的结果低位只取决于输入的低位，
+/// 但它们自己不补符号扩展，所以要它们的使用者也只看低位（递归，深度有限）。循环 / 漏斗移位（`fshl` / `fshr`）
+/// 的结果低位只取决于输入的低位（见 `rotate.rs`），算只看低位
+fn users_ok_at(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
     let ssa = rw.ssa();
     let res = ssa.op(op).result(0);
     let uses = ssa.value(res).uses();
@@ -52,8 +59,16 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool) -> bool {
                 s.value == res && s.addr != res
             } else if let Some(s) = o.get::<llvm::ShlOp>() {
                 s.lhs == res && s.rhs != res
+            } else if o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>() {
+                depth < 6 && users_ok_at(rw, u.op, false, depth + 1)
             } else {
-                o.is::<llvm::TruncOp>() || o.is::<llvm::AddOp>() || o.is::<llvm::SubOp>() || o.is::<llvm::MulOp>() || (zext && o.is::<llvm::ZExtOp>())
+                o.is::<llvm::TruncOp>()
+                    || o.is::<llvm::AddOp>()
+                    || o.is::<llvm::SubOp>()
+                    || o.is::<llvm::MulOp>()
+                    || o.is::<llvm::FshlOp>()
+                    || o.is::<llvm::FshrOp>()
+                    || (zext && o.is::<llvm::ZExtOp>())
             }
         })
 }
