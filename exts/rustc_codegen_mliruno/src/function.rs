@@ -1809,10 +1809,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// `splat`；逐元素的算术 / 位运算 / 比较（整数与浮点；比较结果的元素是全 1 / 0）、取负 / 绝对值 / 开方；
     /// 取元素 / 插元素（`extract` / `insert`，含 `_dyn`）、逐元素转换（`cast` / `as`）；以下只做整数元素：`select`、`shuffle`、
     /// `bitmask`（第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
-    /// aarch64 上 `n` 个 `t` 元素正好 128 位、NEON 选指令接得住（元素 i8–i64、f32 / f64）的向量
+    /// aarch64 上 `n` 个 `t` 元素正好 128 位、NEON 选指令接得住（元素 i8 / i16 / i32 / f32）的向量
     fn neon_vector(&self, n: u64, s: Scalar, t: &str) -> bool {
         self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
-            && matches!(t, "i8" | "i16" | "i32" | "i64" | "f32" | "f64")
+            // 只做 4 道及以上的（元素不宽于 32 位）：两道的 64 位元素经内存拼进 / 拆出 q 寄存器，比逐元素两次标量运算还贵
+            && matches!(t, "i8" | "i16" | "i32" | "f32")
             && n * s.size(&self.cx).bits() == 128
     }
 
@@ -1982,6 +1983,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     _ => return self.unsupported(format!("浮点向量的 `{name}`")),
                 };
                 // aarch64 上正好 128 位、NEON 选指令接得住的：整个向量读进来做一次（`vector<NxT>` 的 llvm op），不逐元素展开
+                // NEON 没有整数除 / 取余
                 let neon_op = !matches!(op, "sdiv" | "udiv" | "srem" | "urem" | "frem");
                 if neon_op && self.neon_vector(n, s, &t) {
                     let vt = format!("vector<{n}x{t}>");
