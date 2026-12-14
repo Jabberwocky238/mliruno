@@ -87,6 +87,40 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
     post
 }
 
+/// 直接定义进约定寄存器的值（同 LLVM 寄存器合并对调用实参 / 返回值拷贝的效果）：`r = copy s`，`r` 在可分配的
+/// 物理寄存器 `R`、`s` 是虚拟寄存器、同类同种，`s` 在本块定义且只被这次拷贝用，定义与拷贝之间没有调用、没有 op 读写 `R`：
+/// `s` 的定义固定写 `R`，拷贝就成了 `R ← R`（分配后删掉）。否则 regalloc2 不知道拷贝的去向，实参常常分得交错成环
+/// （`x0 ← x2, x2 ← x1, x1 ← x3`）。定义读改写（tied）的不动
+fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> BTreeMap<ValueId, PReg> {
+    let roles = isa.roles();
+    let mut hints = BTreeMap::new();
+    for &b in ssa.region(region).blocks() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (i, &c) in ops.iter().enumerate() {
+            let Some(s) = roles.copy_src(ssa, c) else { continue };
+            let [r] = ssa.op(c).results() else { continue };
+            let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
+            let (Some((cs, None)), Some((cr, Some(n)))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
+            if cs != cr || !regs.allocatable(cr, n) || !super::machine::same_kind(st, rt) || ssa.value(s).uses().len() != 1 || hints.contains_key(&s) {
+                continue;
+            }
+            let Some(d) = ssa.value(s).defining_op() else { continue };
+            let Some(j) = ops[..i].iter().position(|&x| x == d) else { continue };
+            if roles.tied(ssa, d).is_some() || roles.is_call(ssa, d) {
+                continue;
+            }
+            let touches = |x: OpId| {
+                roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&v| isa.reg_of(ssa.value(v).ty()) == Some((cr, Some(n))))
+            };
+            if ops[j + 1..i].iter().any(|&x| touches(x)) {
+                continue;
+            }
+            hints.insert(s, PReg::new(usize::from(n), cr));
+        }
+    }
+    hints
+}
+
 /// 交给 regalloc2 的函数
 pub(super) struct Prog {
     insts: Vec<InstInfo>,
@@ -106,6 +140,7 @@ impl Prog {
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let units = CLASSES.map(|c| isa.slot_units(c));
+        let hints = def_hints(ssa, region, isa, regs);
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), units };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
@@ -192,6 +227,7 @@ impl Prog {
                             fixed_defs.add(pr);
                             Operand::reg_fixed_def(vr, pr)
                         }
+                        (None, None) if let Some(&pr) = hints.get(&v) => Operand::reg_fixed_def(vr, pr),
                         (None, Some(t)) if i == 0 => Operand::reg_reuse_def(vr, t),
                         (None, _) => Operand::reg_def(vr),
                     });
