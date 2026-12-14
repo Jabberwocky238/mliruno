@@ -813,6 +813,10 @@ impl<'a> MachineOp<'a> for aarch64::Strh {
 
 impl Isa for Aarch64 {
     /// `aarch64.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–30，v / d 为 64–95）
+    fn unwind_info(&self) -> bool {
+        self.unwind
+    }
+
     fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
         if !self.unwind {
             return;

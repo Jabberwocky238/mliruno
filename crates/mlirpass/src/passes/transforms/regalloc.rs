@@ -205,6 +205,11 @@ pub(super) trait Isa {
     /// 在 `c` 处（序言之后）放上调用帧信息：CFA = sp + `cfa`，`saves` 为（类，寄存器，相对 CFA 的存放偏移）。
     /// 不出展开信息的目标 / 设置不出
     fn frame_info(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _cfa: i64, _saves: &[(RegClass, u8, i64)]) {}
+
+    /// 出调用帧信息（[`Isa::frame_info`] 会放上东西）：不返回的函数也要存返回地址
+    fn unwind_info(&self) -> bool {
+        false
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -586,8 +591,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return;
         }
         let rets: Vec<OpId> = ops.into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
-        let Some(&first) = rets.first() else { return };
-        let ra = self.ssa().op(first).operand(0);
+        let ra = match rets.first() {
+            Some(&first) => self.ssa().op(first).operand(0),
+            // 不返回的函数（以 `panic_fmt` 之类结尾）：展开时也要从栈上找到返回地址（否则展开器读到的返回地址寄存器是本函数里
+            // 调用的返回点，在这一帧上原地转圈），出调用帧信息时照样存，只是不用读回
+            None if self.isa.unwind_info() => self.live_in(regs, entry, RegClass::Int, lr),
+            None => return,
+        };
         if self.isa.reg_of(self.ssa().value(ra).ty()) != Some((RegClass::Int, Some(lr))) || rets.iter().any(|&r| self.ssa().op(r).operand(0) != ra) {
             return;
         }
