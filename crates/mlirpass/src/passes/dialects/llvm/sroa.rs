@@ -665,7 +665,7 @@ mod tests {
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new()
-            .add(ScalarReplacementOfAggregates::new())
+            .add(ScalarReplacementOfAggregates::<crate::alias::P64>::new())
             .add(Mem2Reg::new())
             .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
             .unwrap();
