@@ -235,6 +235,7 @@ mod smin_v;
 mod umax_v;
 mod umin_v;
 mod zip1_v;
+mod pmull;
 mod and_v;
 mod bic_v;
 mod orr_v;
@@ -469,6 +470,7 @@ pub use smin_v::SminV;
 pub use umax_v::UmaxV;
 pub use umin_v::UminV;
 pub use zip1_v::Zip1V;
+pub use pmull::Pmull;
 pub use and_v::AndV;
 pub use bic_v::BicV;
 pub use orr_v::OrrV;
@@ -494,7 +496,7 @@ pub use scvtf_v::ScvtfV;
 pub use ucvtf_v::UcvtfV;
 pub use fcvtzs_v::FcvtzsV;
 pub use fcvtzu_v::FcvtzuV;
-pub use vreg::{VBytes, VReg, VRegF, VSize, VTable};
+pub use vreg::{V1d, V1q, VBytes, VOne, VReg, VRegF, VSize, VTable};
 
 /// aarch64 方言：注册了本方言全部 op 的注册表。
 #[derive(Debug)]
@@ -566,6 +568,9 @@ impl Default for Aarch64 {
         d.register_op::<Zip1V>();
         d.register_asm::<Zip1V>();
         d.register_mc::<Zip1V>();
+        d.register_op::<Pmull>();
+        d.register_asm::<Pmull>();
+        d.register_mc::<Pmull>();
         d.register_op::<AndV>();
         d.register_asm::<AndV>();
         d.register_mc::<AndV>();

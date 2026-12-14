@@ -8,11 +8,13 @@
 //! - `uadd.sat` / `usub.sat` / `sadd.sat` / `ssub.sat`：比 64 位窄的零 / 符号扩展后在 64 位里算准，再夹到范围内；
 //!   64 位的：无符号按进位 / 借位选全 1 / 0，有符号按溢出位选 `a` 的符号决定的极值。
 //! - `fabs`：`fabs`；`maxnum` / `minnum`：`fmaxnm` / `fminnm`。
+//! - `llvm.aarch64.neon.pmull64(i64, i64)`：两个源各 `fmov d, x` 后 `pmull`；结果是 `vector<16xi8>`（同 LLVM）就是那个 q 寄存器，
+//!   是 `i128` 时低半 `fmov x, d`、高半 `ext #8` 后 `fmov x, d`，放一对 `x`。
 
 use alloc::string::String;
 
 use mlircontext::{OpId, ValueId};
-use mlirformat::dialects::aarch64::{self, Cond, FloatReg};
+use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
 use super::super::Cast;
@@ -405,6 +407,34 @@ impl<'a> Rule<'a> for LifetimeEnd {
     }
 }
 
+struct Pmull64;
+
+impl<'a> Rule<'a> for Pmull64 {
+    type Root = llvm::CallIntrinsicOp;
+
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !matches!(&r.intrin, mlircontext::Attribute::Str { lit, .. } if &**lit == "llvm.aarch64.neon.pmull64") || r.args.len() != 2 {
+            return false;
+        }
+        let d = Fpr { size: FpSize::D, num: None };
+        let mut e = Emit::new(rw, op);
+        let (Some(a), Some(b)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
+        let a = e.v(&aarch64::FmovToFp { rn: a, rd: d, wide: true });
+        let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true });
+        let p = e.v(&aarch64::Pmull { rn: a, rm: b, rd: aarch64::V1q::default(), ..Default::default() });
+        // LLVM 的签名是 `<16 x i8>`（向量放一个 q 寄存器）；`i128` 的放一对 x
+        if !r.results.first().is_some_and(super::emit::is_wide) {
+            Cast::replace(e.rw, op, &[p]);
+            return true;
+        }
+        let lo = e.v(&aarch64::FmovToGp { rn: p, rd: XV, from: FpSize::D });
+        let hi = e.v(&aarch64::ExtV { rn: p, rm: p, imm: mlirformat::UImm::<4>(8), rd: aarch64::VBytes::Q, ..Default::default() });
+        let hi = e.v(&aarch64::FmovToGp { rn: hi, rd: XV, from: FpSize::D });
+        Cast::replace_many(e.rw, op, &[lo, hi]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
     t.add(LifetimeStart).add(LifetimeEnd);
     t.add(Memcpy).add(Memmove).add(Memset);
@@ -412,4 +442,5 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(UMax).add(UMin).add(SMax).add(SMin);
     t.add(UAddSat).add(USubSat).add(SAddSat).add(SSubSat);
     t.add(FAbs).add(MaxNum).add(MinNum);
+    t.add(Pmull64);
 }

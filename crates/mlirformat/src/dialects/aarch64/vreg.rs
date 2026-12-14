@@ -17,7 +17,7 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
-use super::reg::{FP_UNIT, Fpr};
+use super::reg::{FP_UNIT, FpSize, Fpr};
 use crate::{McBits, Reg};
 
 /// 向量元素宽度（size 字段：`b` 00、`h` 01、`s` 10、`d` 11）
@@ -333,3 +333,60 @@ impl Reg for VTable {
         Some(self.unit())
     }
 }
+
+/// 排列固定的向量寄存器：`pmull` 的 `v<n>.1q`（结果）与 `v<n>.1d`（源）。类型就是普通的 `q` / `d`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VOne<const Q: bool> {
+    pub num: Option<u8>,
+}
+
+impl<const Q: bool> TypeTrait for VOne<Q> {}
+
+impl<const Q: bool> VOne<Q> {
+    const SUFFIX: &'static str = if Q { "1q" } else { "1d" };
+}
+
+impl<const Q: bool> Reg for VOne<Q> {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Fpr::try_from(t).map(|f| Self { num: f.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Some(format!("v{}.{}", self.num?, Self::SUFFIX))
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        let rest = s.strip_prefix('v')?;
+        let (n, arr) = rest.split_once('.')?;
+        if arr != Self::SUFFIX || n.is_empty() || (n.len() > 1 && n.starts_with('0')) {
+            return None;
+        }
+        let n: u8 = n.parse().ok()?;
+        (n <= 31).then_some(Self { num: Some(n) })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        self.num.map_or(u32::MAX, |n| FP_UNIT + u32::from(n))
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(self.unit())
+    }
+}
+
+/// `pmull` 的结果寄存器 `v<n>.1q`
+pub type V1q = VOne<true>;
+/// `pmull` 的源寄存器 `v<n>.1d`
+pub type V1d = VOne<false>;
