@@ -5,7 +5,7 @@
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
-use crate::{Reloc, TargetError};
+use crate::{CallFrame, Reloc, TargetError};
 
 /// x86-64
 #[derive(Debug, Clone, Copy, Default)]
@@ -21,6 +21,7 @@ pub(super) type Row = (&'static str, u32, u8, bool);
 pub(super) const X86_64_RELOCS: &[Row] = &[
     ("abs64", 1, 8, false),   // R_X86_64_64
     ("rel32", 2, 4, true),    // R_X86_64_PC32
+    ("prel32", 2, 4, false),  // R_X86_64_PC32（数据字段本身为基准，`.eh_frame` 用）
     ("plt32", 4, 4, true),    // R_X86_64_PLT32
     ("abs32", 10, 4, false),  // R_X86_64_32
     ("abs32s", 11, 4, false), // R_X86_64_32S
@@ -39,7 +40,7 @@ pub(super) const I386_RELOCS: &[Row] = &[
 fn x86(arch: &str, table: &[Row], r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
     let names: Vec<(&str, u32)> = table.iter().map(|&(n, t, _, _)| (n, t)).collect();
     let r_type = lookup(arch, &names, r)?;
-    let &(_, _, size, pc) = table.iter().find(|row| row.1 == r_type).expect("查到的类型");
+    let &(_, _, size, pc) = table.iter().find(|row| row.0 == r.fixup).expect("查到的名字");
     // PC 相对：链接器算的是 S + A - P（P 为字段地址），而 CPU 的基准是指令末尾
     let addend = if pc { r.addend - i64::from(r.len - r.at) } else { r.addend };
     Ok(vec![ElfReloc {
@@ -66,6 +67,11 @@ impl ElfArch for X86_64 {
 
     fn code_fill(&self) -> u8 {
         0x90 // nop
+    }
+
+    /// SysV x86-64 DWARF：返回地址列 16，进入时 CFA = rsp + 8、返回地址在 CFA - 8
+    fn call_frame(&self) -> Option<CallFrame> {
+        Some(CallFrame { code_align: 1, data_align: -8, ra_column: 16, cfa_reg: 7, cfa_offset: 8, ra_saved: Some(-8) })
     }
 
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {

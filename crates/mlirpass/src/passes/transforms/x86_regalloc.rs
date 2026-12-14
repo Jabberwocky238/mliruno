@@ -26,6 +26,7 @@ use crate::{Pass, PassCx, PassError};
 #[derive(Default)]
 pub struct X86RegAlloc {
     fast: bool,
+    unwind: bool,
 }
 
 impl X86RegAlloc {
@@ -36,6 +37,12 @@ impl X86RegAlloc {
     /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// 出展开信息：序言之后放上调用帧信息（`x86.cfi`，目标文件写进 `.eh_frame`）；缺省不出
+    pub fn unwind_tables(mut self, on: bool) -> Self {
+        self.unwind = on;
         self
     }
 }
@@ -51,7 +58,7 @@ impl Pass for X86RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &X86::new(), self.fast).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast).map_err(|e| PassError::new(self.name(), e))
     }
 }
 
@@ -83,6 +90,8 @@ fn sp_disp(base: Option<ValueId>, index: Option<ValueId>, addr: &Addr, sp: Value
 /// x86 的发射与 op 角色表
 struct X86 {
     roles: Roles,
+    /// 出调用帧信息（[`X86RegAlloc::unwind_tables`]）
+    unwind: bool,
 }
 
 impl X86 {
@@ -94,7 +103,7 @@ impl X86 {
         roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
         roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>();
         add_two_address(&mut roles);
-        Self { roles }
+        Self { roles, unwind: false }
     }
 }
 
@@ -285,7 +294,25 @@ two_address!(
     DivpdRr, PinsrwRgi,
 );
 
+/// 通用寄存器的编码号 → DWARF 寄存器号（SysV x86-64：rax 0、rdx 1、rcx 2、rbx 3、rsi 4、rdi 5、rbp 6、rsp 7、r8–r15 同号）
+const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
+
 impl Isa for X86 {
+    /// `x86.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（xmm 为 17–32）
+    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+        if !self.unwind {
+            return;
+        }
+        cx.put(c, &x86::Cfi { kind: x86::Cfi::DEF_CFA_OFFSET, reg: 7, offset: cfa, ..Default::default() });
+        for &(class, r, offset) in saves {
+            let reg = match class {
+                RegClass::Int => DWARF_GPR[usize::from(r & 15)],
+                _ => 17 + u16::from(r),
+            };
+            cx.put(c, &x86::Cfi { kind: x86::Cfi::OFFSET, reg, offset, ..Default::default() });
+        }
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee = vec![3, 12, 13, 14, 15];
         if with_fp {

@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::dialects::aarch64;
+use mlirformat::dialects::{aarch64, x86};
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
 use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
@@ -247,11 +247,16 @@ fn cfi_rows(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)]) -> Vec<Row>
     starts
         .iter()
         .filter_map(|&(op, at)| {
-            let c = ssa.op(op).get::<aarch64::Cfi>()?;
-            let rule = match c.kind {
-                aarch64::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(c.offset),
-                aarch64::Cfi::DEF_CFA => Rule::Cfa(c.reg, c.offset),
-                _ => Rule::Offset(c.reg, c.offset),
+            // 各目标的调用帧信息伪 op 字段相同（种类的编号也相同）
+            let (kind, reg, offset) = match (ssa.op(op).get::<aarch64::Cfi>(), ssa.op(op).get::<x86::Cfi>()) {
+                (Some(c), _) => (c.kind, c.reg, c.offset),
+                (_, Some(c)) => (c.kind, c.reg, c.offset),
+                _ => return None,
+            };
+            let rule = match kind {
+                aarch64::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(offset),
+                aarch64::Cfi::DEF_CFA => Rule::Cfa(reg, offset),
+                _ => Rule::Offset(reg, offset),
             };
             Some(Row { pc: at as u64, rule })
         })
