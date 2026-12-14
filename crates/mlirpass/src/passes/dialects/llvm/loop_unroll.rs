@@ -11,10 +11,15 @@
 //! - 循环外直接用到的循环里的值：改由出口块的块参数传出（各份传各自的值；出口块别的前驱须被它支配，传这个参数自己）；
 //!   做不到（出口块有别的循环外前驱、定义不支配出口边）
 //!   就不展开。循环里有 `noduplicate` / `convergent` 调用的不展开。
+//! - 按运行时次数展开（LLVM `UnrollRuntimeLoopRemainder` 的简化，余数在后）：完全展开不了的内层循环，形状是"头判 `iv <u n`、
+//!   一个循环体块回到头"，`iv` 每圈加循环不变的步长 `st`、`n` 循环不变，循环体（含头）至多 [`RUNTIME_MAX_OPS`] 个 op、没有调用：
+//!   前面加一个主循环——头判 `iv <u n` 且 `n - iv >u 3·st`（3·st 在入口算好，溢出时取全 1，主循环不进），成立时连做
+//!   [`RUNTIME_FACTOR`] 圈（中间不判出口：前面的条件保证这几圈都在界内、iv 也不回绕），否则进原循环做完余下的圈（原循环即余数循环）。
+//!   回边的 `loop_annotation` 带 `disable` / `runtimeDisable`（同 LLVM 给向量化余数循环的标记）时不展开。
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IdSet, OpId, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
@@ -84,6 +89,13 @@ impl Pass for LoopUnroll {
             let mut rejected = IdSet::default();
             for _ in 0..64 {
                 if !self.unroll_one(cx, ssa, op, r, &mut rejected, exec) {
+                    break;
+                }
+            }
+            // 完全展开不了的内层循环按运行时次数展开；做过的（按原循环的头，它成了余数循环）不再做
+            let mut done = IdSet::default();
+            for _ in 0..64 {
+                if !self.runtime_one(cx, ssa, r, &mut done) {
                     break;
                 }
             }
@@ -407,6 +419,179 @@ impl LoopUnroll {
     }
 }
 
+/// 按运行时次数展开时主循环每圈做几圈原循环
+const RUNTIME_FACTOR: usize = 4;
+/// 按运行时次数展开的循环（头 + 循环体）至多这么多 op
+const RUNTIME_MAX_OPS: usize = 40;
+
+/// 回边的 `loop_annotation` 不让按运行时次数展开（`disable` / `runtimeDisable`）
+fn runtime_disabled(a: &Option<mlircontext::Attribute<'static>>) -> bool {
+    a.as_ref().is_some_and(|a| {
+        let t = alloc::format!("{a}");
+        t.contains("disable = true") || t.contains("runtimeDisable = true")
+    })
+}
+
+impl LoopUnroll {
+    /// 在 region `r` 里按运行时次数展开一个循环；展开了返回真
+    fn runtime_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, done: &mut IdSet<BlockId>) -> bool {
+        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        for l in loops(&cfg) {
+            let hb = cfg.blocks[l.header];
+            if done.contains(&hb) {
+                continue;
+            }
+            if self.try_runtime(cx, ssa, r, &cfg, &l) {
+                done.insert(hb);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 见模块说明"按运行时次数展开"
+    fn try_runtime(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+        use mlirformat::At;
+        if l.body.len() != 2 {
+            return false;
+        }
+        let [latch] = l.latches[..] else { return false };
+        if latch == l.header {
+            return false;
+        }
+        let Some(entering) = l.entering(cfg) else { return false };
+        let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
+        // 入口：`llvm.br ^头(init)`；回边：`llvm.br ^头(next)`；头：`llvm.cond_br c, ^体, ^出口`（去体那边不带参数）
+        let Some(pt) = ssa.block(pb).last_op() else { return false };
+        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>().filter(|b| b.dest == hb) else { return false };
+        let Some(lt) = ssa.block(lb).last_op() else { return false };
+        let Some(lbr) = ssa.op(lt).get::<llvm::BrOp>().filter(|b| b.dest == hb) else { return false };
+        let Some(ht) = ssa.block(hb).last_op() else { return false };
+        let Some(hc) = ssa.op(ht).get::<llvm::CondBrOp>() else { return false };
+        if runtime_disabled(&lbr.loop_annotation) || runtime_disabled(&hc.loop_annotation) {
+            return false;
+        }
+        let in_loop = |b: BlockId| b == hb || b == lb;
+        let body_on_true = if hc.true_dest == lb && hc.true_dest_operands.is_empty() && !in_loop(hc.false_dest) {
+            true
+        } else if hc.false_dest == lb && hc.false_dest_operands.is_empty() && !in_loop(hc.true_dest) {
+            false
+        } else {
+            return false;
+        };
+        let args = ssa.block(hb).args().to_vec();
+        let (init, next) = (pbr.dest_operands.clone(), lbr.dest_operands.clone());
+        if init.len() != args.len() || next.len() != args.len() {
+            return false;
+        }
+        // 继续的条件是 iv <u n：头里的 icmp
+        let Some(cmp) = ssa.value(hc.condition).defining::<llvm::ICmpOp>() else { return false };
+        if ssa.value(hc.condition).defining_op().and_then(|d| ssa.op(d).parent_block()) != Some(hb) {
+            return false;
+        }
+        use llvm::ICmpPredicate as P;
+        let (iv, n) = match (cmp.predicate, body_on_true) {
+            (P::Ult, true) | (P::Uge, false) => (cmp.lhs, cmp.rhs),
+            (P::Ugt, true) | (P::Ule, false) => (cmp.rhs, cmp.lhs),
+            _ => return false,
+        };
+        let Some(k) = args.iter().position(|&a| a == iv) else { return false };
+        // 循环外定义的值（不在头、循环体里）
+        let outside = |v: ValueId| match ssa.value(v).def() {
+            mlirformat::Def::Arg(b, _) => !in_loop(b),
+            mlirformat::Def::Result(o, _) => ssa.op(o).parent_block().is_some_and(|b| !in_loop(b)),
+            _ => false,
+        };
+        if !outside(n) {
+            return false;
+        }
+        // 回边上 iv 的下一个值是 iv + st，st 循环不变
+        let Some(add) = ssa.value(next[k]).defining::<llvm::AddOp>() else { return false };
+        let st = if add.lhs == iv { add.rhs } else if add.rhs == iv { add.lhs } else { return false };
+        if !outside(st) {
+            return false;
+        }
+        let ty = ssa.value(iv).ty().clone().into_static();
+        let Some(w) = width(&ty) else { return false };
+        // 大小、没有调用
+        let mut size = 0usize;
+        for b in [hb, lb] {
+            for o in ssa.block(b).ops() {
+                for x in ssa.op(o).preorder() {
+                    size += 1;
+                    if ssa.op(x).is::<llvm::CallOp>() || ssa.op(x).is::<llvm::InvokeOp>() {
+                        return false;
+                    }
+                }
+            }
+        }
+        if size > RUNTIME_MAX_OPS {
+            return false;
+        }
+        let dialects = cx.dialects();
+        let k_of = |b: &mut Build<'_, '_>, v: u64, at: At| {
+            b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at)
+        };
+        let factor = RUNTIME_FACTOR as u64;
+        // 入口处：m = (FACTOR-1)·st，溢出时取全 1（主循环不进）
+        let at = At::Before(pt);
+        let mut b = Build::new(ssa, dialects);
+        let m = match cint(b.ssa, st) {
+            Some(s) => {
+                let Some(m) = s.checked_mul(factor - 1).filter(|&m| m <= mask(u64::MAX, w)) else { return false };
+                k_of(&mut b, m, at)
+            }
+            None => {
+                let lim = k_of(&mut b, mask(u64::MAX, w) / (factor - 1), at);
+                let ovf = b.value(&llvm::ICmpOp { lhs: st, rhs: lim, predicate: P::Ugt, res: mlircontext::Type::I1, ..Default::default() }, at);
+                let f1 = k_of(&mut b, factor - 1, at);
+                let mul = b.value(&llvm::MulOp { lhs: st, rhs: f1, res: ty.clone(), ..Default::default() }, at);
+                let ones = k_of(&mut b, mask(u64::MAX, w), at);
+                b.value(&llvm::SelectOp { condition: ovf, true_value: ones, false_value: mul, res: ty.clone(), ..Default::default() }, at)
+            }
+        };
+        let ssa = b.ssa;
+        // 主循环的头与体
+        let mh = ssa.region_mut(r).add_block();
+        let margs: Vec<ValueId> = args.iter().map(|&a| {
+            let t = ssa.value(a).ty().clone();
+            ssa.block_mut(mh).add_arg(t, None)
+        }).collect();
+        let mb = ssa.region_mut(r).add_block();
+        // 入口改进主循环头（参数照旧）
+        ssa.op_mut(pt).set_successor(0, mh);
+        let mut b = Build::new(ssa, dialects);
+        let end = At::End(mh);
+        let c1 = b.value(&llvm::ICmpOp { lhs: margs[k], rhs: n, predicate: P::Ult, res: mlircontext::Type::I1, ..Default::default() }, end);
+        let left = b.value(&llvm::SubOp { lhs: n, rhs: margs[k], res: ty.clone(), ..Default::default() }, end);
+        let c2 = b.value(&llvm::ICmpOp { lhs: left, rhs: m, predicate: P::Ugt, res: mlircontext::Type::I1, ..Default::default() }, end);
+        let ok = b.value(&llvm::AndOp { lhs: c1, rhs: c2, res: mlircontext::Type::I1, ..Default::default() }, end);
+        b.op(&llvm::CondBrOp { condition: ok, true_dest: mb, true_dest_operands: Vec::new(), false_dest: hb, false_dest_operands: margs.clone(), ..Default::default() }, end);
+        let ssa = b.ssa;
+        // 主循环体：头与循环体（不含终结符）复制 FACTOR 份首尾相接
+        let mut cur = margs;
+        for _ in 0..RUNTIME_FACTOR {
+            let mut map = Mapping::new();
+            for (&a, &v) in args.iter().zip(&cur) {
+                map.map_value(a, v);
+            }
+            for blk in [hb, lb] {
+                let ops: Vec<OpId> = ssa.block(blk).ops().collect();
+                for o in ops {
+                    if ssa.block(blk).last_op() == Some(o) {
+                        continue;
+                    }
+                    let c = ssa.op_mut(o).clone_op(&mut map);
+                    ssa.op_mut(c).insert(At::End(mb));
+                }
+            }
+            cur = next.iter().map(|&v| map.value(v)).collect();
+        }
+        Build::new(ssa, dialects).op(&llvm::BrOp { dest: mh, dest_operands: cur, ..Default::default() }, At::End(mb));
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mlircontext::Context;
@@ -582,6 +767,32 @@ llvm.func @f(%a: i64, %b: i64) -> i64 {
         // 第一个循环折成常量，第二个保留
         assert_eq!(got.matches("llvm.cond_br").count(), 1, "{got}");
         assert_eq!(got.matches("llvm.call").count(), 1, "{got}");
+    }
+
+    /// 按运行时次数展开（stride_load 的内层）：步长是循环不变的运行时值，主循环每圈做 4 圈原循环，原循环做余下的圈
+    #[test]
+    fn runtime_unroll_stride() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %n: i64, %st: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %more = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %more, ^bb2, ^bb3
+^bb2:
+  %q = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %b = llvm.load %q : !llvm.ptr -> i8
+  %z = llvm.zext %b : i8 to i64
+  %s1 = llvm.add %s, %z : i64
+  %i1 = llvm.add %i, %st : i64
+  llvm.br ^bb1(%i1, %s1 : i64, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        // 主循环 4 份 + 余数循环 1 份
+        assert_eq!(got.matches("llvm.load").count(), 5, "{got}");
+        assert!(got.contains("llvm.icmp \"ugt\""), "主循环头判剩余是否够 4 圈：{got}");
     }
 
     /// 次数不是常量、轮数太多的不展开
