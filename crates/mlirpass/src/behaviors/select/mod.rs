@@ -154,6 +154,9 @@ pub(crate) trait IselTarget: 'static {
 pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
     const LOOSE: bool;
+    /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
+    /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
+    const SATURATING_FCVT: bool = false;
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;
@@ -222,6 +225,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
+    const MUL_U32: bool = false;
+    /// `a`、`b` 各取低 32 位的无符号 64 位积
+    fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let a = self.zext(a, 32);
+        let b = self.zext(b, 32);
+        self.mul(a, b)
+    }
     /// `c - a * b`（低 64 位）
     fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         let m = self.mul(a, b);

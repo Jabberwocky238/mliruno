@@ -73,6 +73,32 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, depth: u32) -> bool {
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 /// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
 /// 同 LLVM 的 `madd` / `msub`）
+/// `i64` 乘法 `mul` 能用 [`Isel::mul_u32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
+/// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
+fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[(ValueId, Option<OpId>); 2]> {
+    if !E::MUL_U32 {
+        return None;
+    }
+    let ssa = e.rw().ssa();
+    let m = ssa.op(mul).get::<llvm::MulOp>()?;
+    if E::width_of(&m.res) != Some(64) {
+        return None;
+    }
+    let part = |v: ValueId| -> Option<(ValueId, Option<OpId>)> {
+        let d = ssa.value(v).defining_op()?;
+        let z = ssa.op(d).get::<llvm::ZExtOp>()?;
+        (ssa.value(z.arg).ty().int_width().map(|(w, _)| w) == Some(32)).then(|| (z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
+    };
+    let (pa, pb) = (part(m.lhs), part(m.rhs));
+    let small = |k: Option<i64>| k.is_some_and(|k| (0..=i64::from(u32::MAX)).contains(&k));
+    match (pa, pb) {
+        (Some(a), Some(b)) => Some([a, b]),
+        (Some(a), None) if small(e.const_int(m.rhs)) => Some([a, (m.rhs, None)]),
+        (None, Some(b)) if small(e.const_int(m.lhs)) => Some([(m.lhs, None), b]),
+        _ => None,
+    }
+}
+
 /// `v` 由与 `like` 同块、只用一次的 `llvm.mul` 定义
 fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
     let ssa = rw.ssa();
@@ -121,6 +147,17 @@ fn binary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bin, lhs: ValueId
             e.rw().erase(d);
             return true;
         }
+    }
+    if k == Bin::Mul
+        && let Some([(x, zx), (y, zy)]) = mul_u32_parts(e, op)
+    {
+        let (Some(a), Some(b)) = (e.get(x), e.get(y)) else { return false };
+        let r = e.mul_u32(a, b);
+        e.replace(op, &[r]);
+        for z in [zx, zy].into_iter().flatten() {
+            e.rw().erase(z);
+        }
+        return true;
     }
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
@@ -293,6 +330,48 @@ fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
 }
 
 /// llvm.select：整数、指针为 `c` 与 0 比较 + 条件选择；浮点转 [`fselect`]
+/// 后端为 Rust `as`（浮点转整数）生成的夹紧链的最外一层：
+/// `select(uno x x, 0, select(oge x hi, MAX, select(olt x lo, MIN, fptosi/fptoui x)))`，结果 32 / 64 位，
+/// 界限是有符号 `∓2^(w-1)` / 无符号 `0、2^w`、MIN / MAX 是该类型的极值——是时给出转换的结果
+fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
+    use crate::consts::ConstQuery;
+    use llvm::FCmpPredicate as F;
+    let w = match outer.res {
+        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => w,
+        _ => return None,
+    };
+    let fcmp = |v: ValueId, p: F| ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.predicate == p);
+    let int = |v: ValueId| ssa.const_int(v);
+    let flt = |v: ValueId| mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlircontext::ApFloat::to_f64);
+    // NaN → 0
+    let nan = fcmp(outer.condition, F::Uno)?;
+    let x = nan.lhs;
+    if nan.rhs != x || !int(outer.true_value)?.is_zero() {
+        return None;
+    }
+    let s2 = ssa.value(outer.false_value).defining::<llvm::SelectOp>()?;
+    let over = fcmp(s2.condition, F::Oge)?;
+    let s1 = ssa.value(s2.false_value).defining::<llvm::SelectOp>()?;
+    let under = fcmp(s1.condition, F::Olt)?;
+    if over.lhs != x || under.lhs != x {
+        return None;
+    }
+    let (kmax, kmin) = (int(s2.true_value)?, int(s1.true_value)?);
+    let (hi, lo) = (flt(over.rhs)?, flt(under.rhs)?);
+    let two = |e: u32| 2f64.powi(e as i32);
+    let conv = s1.false_value;
+    let d = ssa.value(conv).defining_op()?;
+    let op = ssa.op(d);
+    let ok = if let Some(c) = op.get::<llvm::FPToSIOp>() {
+        c.arg == x && lo == -two(w - 1) && hi == two(w - 1) && kmin.is_signed_min() && kmax == mlircontext::ApInt::signed_max(w)
+    } else if let Some(c) = op.get::<llvm::FPToUIOp>() {
+        c.arg == x && lo == 0.0 && hi == two(w) && kmin.is_zero() && kmax.is_all_ones()
+    } else {
+        false
+    };
+    ok.then_some(conv)
+}
+
 impl<'a> Select<'a> for llvm::SelectOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
@@ -302,6 +381,13 @@ impl<'a> Select<'a> for llvm::SelectOp {
             return true;
         }
         let r = self;
+        if E::SATURATING_FCVT {
+            if let Some(conv) = saturating_cast(e.rw().ssa(), r) {
+                let Some(v) = e.get(conv) else { return false };
+                e.replace(op, &[v]);
+                return true;
+            }
+        }
         if fkind(&r.res).is_some() {
             return fselect(e, op, r);
         }
@@ -344,6 +430,15 @@ impl<'a> Select<'a> for llvm::ZExtOp {
             return true;
         }
         let r = self;
+        // 只被一次能用 `umull` 的乘法用到：留给乘法直接读源
+        let res = e.rw().ssa().op(op).result(0);
+        if let [u] = e.rw().ssa().value(res).uses()
+            && let user = u.op
+            && fused_mul(e.rw(), user).is_none()
+            && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|&(_, z)| z == Some(op)))
+        {
+            return false;
+        }
         let Some(v) = zext(e, r) else { return false };
         e.replace(op, &[v]);
         true

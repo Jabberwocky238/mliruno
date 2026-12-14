@@ -297,6 +297,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
 impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     const LOOSE: bool = true;
+    const SATURATING_FCVT: bool = true;
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);
@@ -474,6 +475,14 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
         self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
+    }
+
+    const MUL_U32: bool = true;
+
+    /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
+    fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ra = self.zero();
+        self.v(&aarch64::Umaddl { rn: a, rm: b, ra, rd: GprX::default(), ..Default::default() })
     }
 
     /// `msub`

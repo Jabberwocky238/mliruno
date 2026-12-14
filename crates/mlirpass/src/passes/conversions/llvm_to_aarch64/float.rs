@@ -72,8 +72,10 @@ impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
         self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(double), num: None }, wide: true, signed })
     }
 
-    fn fp_to_int(&mut self, double: bool, signed: bool, _: u32, rn: ValueId) -> ValueId {
-        self.v(&aarch64::FcvtInt { rn, rd: XV, from: size(double), round: Round::Z, signed })
+    /// 不超过 32 位的结果用 W 形式（越界饱和到 32 位极值，`as i32` / `as u32` 的语义，见 `SATURATING_FCVT`）
+    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, rn: ValueId) -> ValueId {
+        let rd = if w <= 32 { Gpr { wide: false, num: None } } else { XV };
+        self.v(&aarch64::FcvtInt { rn, rd, from: size(double), round: Round::Z, signed })
     }
 
     fn fp_convert(&mut self, to_double: bool, rn: ValueId) -> ValueId {
