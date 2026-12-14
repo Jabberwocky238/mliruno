@@ -215,8 +215,11 @@ impl Pass for SwitchToTable {
                         name = format!("__switch_table.{fname}.{k}");
                     }
                     taken.push(name.clone());
-                    let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ty}>"));
-                    let data = mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ty}>"));
+                    // 表的元素压成装得下所有值的最窄整数（同 LLVM SwitchLookupTable 收窄元素类型）：取数 ldrb / ldrh、下标不用 ×8，
+                    // 读出后零 / 符号扩展回原类型
+                    let (ety, ext) = narrow_table(ty, &table);
+                    let gty = mlirformat::Cursor::fixed_type(&format!("!llvm.array<{range} x {ety}>"));
+                    let data = mlirformat::Cursor::fixed_type(&format!("tensor<{range}x{ety}>"));
                     b.op(
                         &llvm::GlobalOp {
                             global_type: gty,
@@ -235,13 +238,18 @@ impl Pass for SwitchToTable {
                             base: g,
                             dynamic_indices: alloc::vec![safe],
                             raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(format!("{}", i32::MIN))].into_boxed_slice() },
-                            elem_type: Attribute::Type(ty.clone()),
+                            elem_type: Attribute::Type(ety.clone()),
                             res: ptr,
                             ..Default::default()
                         },
                         at,
                     );
-                    let v = b.value(&llvm::LoadOp { addr: p, res: ty.clone(), ..Default::default() }, at);
+                    let v = b.value(&llvm::LoadOp { addr: p, res: ety.clone(), ..Default::default() }, at);
+                    let v = match ext {
+                        Some(false) => b.value(&llvm::ZExtOp { arg: v, res: ty.clone(), ..Default::default() }, at),
+                        Some(true) => b.value(&llvm::SExtOp { arg: v, res: ty.clone(), ..Default::default() }, at),
+                        None => v,
+                    };
                     outs.push(match (inb, def) {
                         (Some(c), Some(d)) => b.value(&llvm::SelectOp { condition: c, true_value: v, false_value: d, res: ty.clone(), ..Default::default() }, at),
                         _ => v,
@@ -253,6 +261,28 @@ impl Pass for SwitchToTable {
         }
         Ok(())
     }
+}
+
+/// 表元素的类型：整数 `ty` 的各值都装得下 8 / 16 / 32 位（比 `ty` 窄）时取最窄的——无符号装得下用零扩展（`Some(false)`），
+/// 只有有符号装得下用符号扩展（`Some(true)`）；不收窄为 `(ty, None)`
+fn narrow_table(ty: &Type<'static>, table: &[String]) -> (Type<'static>, Option<bool>) {
+    let Type::Integer { width, .. } = *ty else { return (ty.clone(), None) };
+    let vals: Option<Vec<i128>> = table.iter().map(|t| t.trim().parse::<i128>().ok()).collect();
+    let Some(vals) = vals else { return (ty.clone(), None) };
+    for n in [8u32, 16, 32] {
+        if n >= width {
+            break;
+        }
+        let umax = (1i128 << n) - 1;
+        if vals.iter().all(|&v| (0..=umax).contains(&v)) {
+            return (Type::int(n), Some(false));
+        }
+        let (smin, smax) = (-(1i128 << (n - 1)), (1i128 << (n - 1)) - 1);
+        if vals.iter().all(|&v| (smin..=smax).contains(&v)) {
+            return (Type::int(n), Some(true));
+        }
+    }
+    (ty.clone(), None)
 }
 
 #[cfg(test)]
@@ -305,6 +335,8 @@ mod tests {
         let got = run(&src);
         assert!(!got.contains("llvm.switch"), "{got}");
         assert!(got.contains("[3, 7, 11, 19, 23, 29, 31, 37]"), "{got}");
+        // 值都装得下 u8：表压成 i8，读出后零扩展
+        assert!(got.contains("!llvm.array<8 x i8>") && got.contains("llvm.zext"), "{got}");
         assert!(!got.contains("llvm.icmp") && !got.contains("llvm.select"), "{got}");
     }
 }
