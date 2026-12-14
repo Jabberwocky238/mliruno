@@ -970,6 +970,10 @@ impl Isa for Aarch64 {
         }
     }
 
+    fn addr_scratch(&self) -> Option<u8> {
+        Some(ADDR)
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee: Vec<u8> = (19..=28).collect();
         if with_fp {

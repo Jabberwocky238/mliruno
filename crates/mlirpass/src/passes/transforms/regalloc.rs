@@ -98,6 +98,15 @@ pub(super) struct RegFile {
 }
 
 impl RegFile {
+    /// 通用寄存器 `n` 当调用者保存寄存器分配
+    fn lend(&mut self, n: u8) {
+        if let Some(k) = self.classes.iter_mut().find(|k| k.class == RegClass::Int)
+            && !k.caller.contains(&n)
+        {
+            k.caller.push(n);
+        }
+    }
+
     fn class(&self, c: RegClass) -> Option<&ClassRegs> {
         self.classes.iter().find(|k| k.class == c)
     }
@@ -216,6 +225,10 @@ pub(super) trait Isa {
     fn unwind_info(&self) -> bool {
         false
     }
+    /// 大偏移现算地址用的通用寄存器（平时不分配）：帧小、偏移都放得进立即数时借给分配器（[`LEND_SCRATCH`]）
+    fn addr_scratch(&self) -> Option<u8> {
+        None
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -284,6 +297,12 @@ impl State {
 const SPLIT_CALLS: bool = false;
 /// 调用所在块相对循环头的频率不超过这么多才算冷
 const COLD_REL: f64 = 1.0 / 16.0;
+/// 帧小时把现算地址的寄存器借给分配器（[`Isa::addr_scratch`]）；验证完再打开
+const LEND_SCRATCH: bool = false;
+/// 偏移都放得进立即数的帧大小上限（`ldr w` / `str w` 的 12 位按 4 字节缩放，留出余量）
+const ADDR_FREE: i64 = 16 * 1024 - 256;
+/// 估算用的保存区（被调用者保存寄存器、帧指针、返回地址）
+const SAVE_AREA: i64 = 8 * 32;
 /// 一个值跨的候选调用不超过这么多个才拆
 const SPLIT_MAX_CALLS: usize = 2;
 
@@ -344,10 +363,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.remat();
         self.save_return_address(&regs, entry);
         self.split_edges()?;
-        let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+        let mut regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
+        let lend = if LEND_SCRATCH { self.isa.addr_scratch() } else { None };
+        if let Some(n) = lend {
+            regs.lend(n);
+        }
+        let mut prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
-        let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        let mut out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        // 借出了现算地址的寄存器、帧却大到偏移可能放不进立即数（溢出区 + 保存区 + 帧对象，按 4 字节缩放的 12 位估）：收回重分配
+        if lend.is_some() && self.used + 8 * out.num_spillslots as i64 + SAVE_AREA + frame >= ADDR_FREE {
+            regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
+            prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+            out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        }
         // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
         // 区的起点也对齐，`str q` / `ldr q` 才能直接以 sp 为基址（否则偏移不是 16 的倍数，先算地址），分配后删多余存回也认得
         let wide_spill = out.edits.iter().any(|(_, e)| {
