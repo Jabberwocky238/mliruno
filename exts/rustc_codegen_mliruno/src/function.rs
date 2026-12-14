@@ -78,10 +78,9 @@ pub(crate) struct FnCx<'a, 'tcx> {
     unwind: bool,
     /// 当前终结符的调用展开到的落地块标签（[`Self::emit_call`] 取走）
     pad: Option<String>,
-    /// 要生成的落地块：MIR 清理块的编号
-    pads: std::collections::BTreeSet<usize>,
-    /// 要生成的"展开到这里就中止"的落地块：`true` 为清理中又展开（`panic_in_cleanup`），否则 `panic_cannot_unwind`
-    term_pads: std::collections::BTreeSet<bool>,
+    /// 要生成的落地块（每个调用点一个：落地块只有那一个 invoke 作前驱，SPEC 12.22 与后端的约定）：
+    /// （标签, 去的 MIR 清理块编号；`None` 为"展开到这里就中止"，`Some(true)` 表示清理中又展开）
+    pads: Vec<(String, Result<usize, bool>)>,
     /// 落地块拿到的异常（`!llvm.struct<(ptr, i32)>`）存放处，`UnwindResume` 取回
     eh_slot: Option<String>,
     /// 用到了展开（落地块或 catch_unwind）：函数带 personality
@@ -106,8 +105,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             caller_location: None,
             unwind,
             pad: None,
-            pads: std::collections::BTreeSet::new(),
-            term_pads: std::collections::BTreeSet::new(),
+            pads: Vec::new(),
             eh_slot: None,
             personality: false,
         }
@@ -258,24 +256,20 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     // ---------- 展开（SPEC 12.22，同 rustc_codegen_ssa） ----------
 
-    /// 调用展开时去的落地块：要清理的是 MIR 清理块的落地块，要中止的是中止落地块；
+    /// 调用展开时去的落地块（每个调用点新建一个）：要清理的存下异常进 MIR 清理块，要中止的调语言项函数；
     /// 不生成展开、或展开直接穿过本帧（`Continue`）、不会展开（`Unreachable`）时为 `None`
     fn landing(&mut self, a: &mir::UnwindAction) -> Option<String> {
         if !self.unwind {
             return None;
         }
-        match a {
-            mir::UnwindAction::Cleanup(bb) => {
-                self.pads.insert(bb.as_usize());
-                Some(format!("^lp{}", bb.as_usize()))
-            }
-            mir::UnwindAction::Terminate(reason) => {
-                let in_cleanup = matches!(reason, mir::UnwindTerminateReason::InCleanup);
-                self.term_pads.insert(in_cleanup);
-                Some(format!("^lpterm{}", u8::from(in_cleanup)))
-            }
-            mir::UnwindAction::Continue | mir::UnwindAction::Unreachable => None,
-        }
+        let to = match a {
+            mir::UnwindAction::Cleanup(bb) => Ok(bb.as_usize()),
+            mir::UnwindAction::Terminate(reason) => Err(matches!(reason, mir::UnwindTerminateReason::InCleanup)),
+            mir::UnwindAction::Continue | mir::UnwindAction::Unreachable => return None,
+        };
+        let label = format!("^lp{}", self.pads.len());
+        self.pads.push((label.clone(), to));
+        Some(label)
     }
 
     /// 发出调用 `text`（[`call`] 给出的 `llvm.call` 通用形式）：当前终结符有落地块时改成 `llvm.invoke`，
@@ -325,21 +319,21 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     /// 生成用到的落地块：清理的存下异常再进 MIR 清理块，中止的调语言项函数
     fn landing_pads(&mut self) -> R<()> {
-        if self.pads.is_empty() && self.term_pads.is_empty() {
+        if self.pads.is_empty() {
             return Ok(());
         }
         self.personality = true;
-        for bb in core::mem::take(&mut self.pads) {
-            let slot = self.eh_slot();
-            let _ = writeln!(self.body, "^lp{bb}:");
+        for (label, to) in core::mem::take(&mut self.pads) {
+            let _ = writeln!(self.body, "{label}:");
             let e = self.emit(format!("llvm.landingpad cleanup : {EH_TY}"));
-            self.emit_void(format!("llvm.store {e}, {slot} : {EH_TY}, !llvm.ptr"));
-            self.emit_void(format!("llvm.br ^bb{bb}"));
-        }
-        for in_cleanup in core::mem::take(&mut self.term_pads) {
-            let _ = writeln!(self.body, "^lpterm{}:", u8::from(in_cleanup));
-            self.emit(format!("llvm.landingpad cleanup : {EH_TY}"));
-            self.terminate(in_cleanup);
+            match to {
+                Ok(bb) => {
+                    let slot = self.eh_slot();
+                    self.emit_void(format!("llvm.store {e}, {slot} : {EH_TY}, !llvm.ptr"));
+                    self.emit_void(format!("llvm.br ^bb{bb}"));
+                }
+                Err(in_cleanup) => self.terminate(in_cleanup),
+            }
         }
         Ok(())
     }
@@ -1501,10 +1495,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     /// unsize 的源与目标的被指向类型（同 cg_ssa 的 `unsize_ptr`）：指针（`&T`、`*T`、`Box<T>`）直接取；
-    /// 同一个结构体（`Arc<T>` → `Arc<dyn Tr>`、`NonNull<T>` …）沿唯一的非 ZST 字段往下找，它的值的表示与那个字段相同
+    /// 同一个结构体（`Arc<T>` → `Arc<dyn Tr>`、`NonNull<T>` …）沿唯一的非 ZST 字段往下找，它的值的表示与那个字段相同；
+    /// 模式类型剥掉模式
     fn unsize_pointees(&self, from: Ty<'tcx>, to: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
         if let (Some(src), Some(dst)) = (from.builtin_deref(true), to.builtin_deref(true)) {
             return Some((src, dst));
+        }
+        // 模式类型（`NonNull` 的字段 `pattern_type!(*const T is !null)`）：值的表示同里面的类型
+        if let (ty::Pat(a, _), ty::Pat(b, _)) = (from.kind(), to.kind()) {
+            return self.unsize_pointees(*a, *b);
         }
         let (ty::Adt(a, args_a), ty::Adt(b, args_b)) = (from.kind(), to.kind()) else { return None };
         if a != b || !a.is_struct() {
