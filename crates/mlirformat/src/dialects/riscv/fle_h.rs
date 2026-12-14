@@ -36,6 +36,7 @@ impl FleH {
 }
 
 impl<'a> Op<'a> for FleH {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fle_h";
     const DIALECT: &str = "riscv";
 

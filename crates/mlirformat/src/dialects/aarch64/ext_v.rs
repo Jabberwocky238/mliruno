@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "aarch64.ext_v",
     format = "$rn `,` $rm `[` `imm` `=` $imm `]` attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`ext` $rd `,` $rn `,` $rm `,` `#` $imm",
-    mcfmt = "0 {rd.q,rn.q,rm.q}:1 101110 000 rm:5 0 imm:4 0 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q,rm.q}:1 101110 000 rm:5 0 imm:4 0 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct ExtV {

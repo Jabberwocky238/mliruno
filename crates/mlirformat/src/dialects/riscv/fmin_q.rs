@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.fmin_q",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`fmin.q` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0010111 rs2:5 rs1:5 000 rd:5 1010011"
+    mcfmt = "0010111 rs2:5 rs1:5 000 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FminQ {

@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.umlal2_4s",
     format = "$acc `,` $rn `,` $rm attr-dict `:` type($acc) `,` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`umlal2` $rd `,` $rn `,` $rm",
-    mcfmt = "0 1 1 01110 10 1 rm:5 1000 00 rn:5 {rd,acc}:5"
+    mcfmt = "0 1 1 01110 10 1 rm:5 1000 00 rn:5 {rd,acc}:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Umlal2V4s {

@@ -11,7 +11,8 @@ use crate::mlir;
     "aarch64.fcmpe_zero",
     format = "$rn `[` `size` `=` $size `]` attr-dict `:` type($rn) `->` type($nzcv)",
     asmfmt = "`fcmpe` $rn `,` `#0.0`",
-    mcfmt = "00011110 {size,rn.size}:2 1 00000 001000 rn:5 11000"
+    mcfmt = "00011110 {size,rn.size}:2 1 00000 001000 rn:5 11000",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FcmpeZero {

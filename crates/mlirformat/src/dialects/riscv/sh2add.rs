@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.sh2add",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`sh2add` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0010000 rs2:5 rs1:5 100 rd:5 0110011"
+    mcfmt = "0010000 rs2:5 rs1:5 100 rd:5 0110011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Sh2add {

@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.fmaxm_s",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`fmaxm.s` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0010100 rs2:5 rs1:5 011 rd:5 1010011"
+    mcfmt = "0010100 rs2:5 rs1:5 011 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FmaxmS {

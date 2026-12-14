@@ -13,7 +13,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.sbcs",
     format = "$rn `,` $rm `,` $carry attr-dict `:` type($rn) `,` type($rm) `,` type($carry) `->` type($rd) `,` type($nzcv)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 1 11010000 rm:5 000000 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 1 11010000 rm:5 000000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Sbcs {

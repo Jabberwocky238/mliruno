@@ -45,6 +45,7 @@ impl Movz {
 }
 
 impl<'a> Op<'a> for Movz {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "movz";
     const DIALECT: &str = "aarch64";
 

@@ -45,6 +45,7 @@ impl COr {
 }
 
 impl<'a> Op<'a> for COr {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_or";
     const DIALECT: &str = "riscv";
 

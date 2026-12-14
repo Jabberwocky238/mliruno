@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fcvtzs_v",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`fcvtzs` $rd `,` $rn",
-    mcfmt = "0 {rd.q,rn.q}:1 0 01110 1 {rd.sz,rn.sz}:1 10000 11011 10 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q}:1 0 01110 1 {rd.sz,rn.sz}:1 10000 11011 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FcvtzsV {

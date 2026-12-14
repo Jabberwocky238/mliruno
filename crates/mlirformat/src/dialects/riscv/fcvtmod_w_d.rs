@@ -11,7 +11,8 @@ use crate::mlir;
     "riscv.fcvtmod_w_d",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fcvtmod.w.d` $rd `,` $rs1 `,` `rtz`",
-    mcfmt = "1100001 01000 rs1:5 001 rd:5 1010011"
+    mcfmt = "1100001 01000 rs1:5 001 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FcvtmodWD {

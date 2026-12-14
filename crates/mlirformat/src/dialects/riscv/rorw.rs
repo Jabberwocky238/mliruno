@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.rorw",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`rorw` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0110000 rs2:5 rs1:5 101 rd:5 0111011"
+    mcfmt = "0110000 rs2:5 rs1:5 101 rd:5 0111011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Rorw {

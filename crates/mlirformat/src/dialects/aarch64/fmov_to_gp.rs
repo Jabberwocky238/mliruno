@@ -37,6 +37,7 @@ impl FmovToGp {
 }
 
 impl<'a> Op<'a> for FmovToGp {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fmov_to_gp";
     const DIALECT: &str = "aarch64";
 

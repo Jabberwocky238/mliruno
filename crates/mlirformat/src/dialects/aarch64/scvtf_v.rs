@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.scvtf_v",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`scvtf` $rd `,` $rn",
-    mcfmt = "0 {rd.q,rn.q}:1 0 01110 0 {rd.sz,rn.sz}:1 10000 11101 10 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q}:1 0 01110 0 {rd.sz,rn.sz}:1 10000 11101 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct ScvtfV {

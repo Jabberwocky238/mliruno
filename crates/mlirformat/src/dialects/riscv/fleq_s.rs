@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.fleq_s",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`fleq.s` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "1010000 rs2:5 rs1:5 100 rd:5 1010011"
+    mcfmt = "1010000 rs2:5 rs1:5 100 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FleqS {

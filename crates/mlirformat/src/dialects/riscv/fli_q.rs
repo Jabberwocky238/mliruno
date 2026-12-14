@@ -9,7 +9,8 @@ use crate::mlir;
     "riscv.fli_q",
     format = "`[` `imm` `=` $imm `]` attr-dict `:` type($rd)",
     asmfmt = "`fli.q` $rd `,` $imm",
-    mcfmt = "1111011 00001 imm:5 000 rd:5 1010011"
+    mcfmt = "1111011 00001 imm:5 000 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FliQ {

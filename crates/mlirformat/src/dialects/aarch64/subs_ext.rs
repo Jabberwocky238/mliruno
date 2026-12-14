@@ -57,6 +57,7 @@ impl SubsExt {
 }
 
 impl<'a> Op<'a> for SubsExt {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "subs_ext";
     const DIALECT: &str = "aarch64";
 

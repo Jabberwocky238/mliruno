@@ -57,6 +57,7 @@ impl OrnShift {
 }
 
 impl<'a> Op<'a> for OrnShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "orn_shift";
     const DIALECT: &str = "aarch64";
 

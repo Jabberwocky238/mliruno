@@ -12,7 +12,8 @@ use crate::mlir;
     "riscv.fmul_q",
     format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fmul.q` $rd `,` $rs1 `,` $rs2 (`,` $rm^)?",
-    mcfmt = "0001011 rs2:5 rs1:5 rm:3 rd:5 1010011"
+    mcfmt = "0001011 rs2:5 rs1:5 rm:3 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FmulQ {

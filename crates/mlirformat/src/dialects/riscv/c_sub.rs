@@ -45,6 +45,7 @@ impl CSub {
 }
 
 impl<'a> Op<'a> for CSub {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_sub";
     const DIALECT: &str = "riscv";
 

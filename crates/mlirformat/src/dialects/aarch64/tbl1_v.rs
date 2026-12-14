@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.tbl1_v",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`tbl` $rd `,` `{` $rn `}` `,` $rm",
-    mcfmt = "0 {rd.q,rm.q}:1 001110 000 rm:5 0 00 0 00 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rm.q}:1 001110 000 rm:5 0 00 0 00 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Tbl1V {

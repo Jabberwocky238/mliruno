@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.uzp2_v",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`uzp2` $rd `,` $rn `,` $rm",
-    mcfmt = "0 {rd.q,rn.q,rm.q}:1 0 01110 {rd.size,rn.size,rm.size}:2 0 rm:5 0 101 10 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q,rm.q}:1 0 01110 {rd.size,rn.size,rm.size}:2 0 rm:5 0 101 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Uzp2V {

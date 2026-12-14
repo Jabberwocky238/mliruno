@@ -37,6 +37,7 @@ impl Srli {
 }
 
 impl<'a> Op<'a> for Srli {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "srli";
     const DIALECT: &str = "riscv";
 

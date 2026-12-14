@@ -57,6 +57,7 @@ impl BicsShift {
 }
 
 impl<'a> Op<'a> for BicsShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "bics_shift";
     const DIALECT: &str = "aarch64";
 

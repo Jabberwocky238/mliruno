@@ -57,6 +57,7 @@ impl AddsShift {
 }
 
 impl<'a> Op<'a> for AddsShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "adds_shift";
     const DIALECT: &str = "aarch64";
 

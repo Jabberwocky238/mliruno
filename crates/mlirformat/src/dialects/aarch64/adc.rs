@@ -11,7 +11,8 @@ use crate::mlir;
     "aarch64.adc",
     format = "$rn `,` $rm `,` $carry attr-dict `:` type($rn) `,` type($rm) `,` type($carry) `->` type($rd)",
     asmfmt = "`adc` $rd `,` $rn `,` $rm",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010000 rm:5 000000 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010000 rm:5 000000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Adc {

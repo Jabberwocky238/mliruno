@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.rorv",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 001011 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 001011 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Rorv {

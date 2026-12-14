@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "riscv.binvi",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`binvi` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "011010 shamt:6 rs1:5 001 rd:5 0010011"
+    mcfmt = "011010 shamt:6 rs1:5 001 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Binvi {

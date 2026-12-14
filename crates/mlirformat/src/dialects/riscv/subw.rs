@@ -37,6 +37,7 @@ impl Subw {
 }
 
 impl<'a> Op<'a> for Subw {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "subw";
     const DIALECT: &str = "riscv";
 

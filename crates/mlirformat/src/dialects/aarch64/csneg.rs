@@ -14,7 +14,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.csneg",
     format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 0 11010100 rm:5 cond:4 0 1 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 0 11010100 rm:5 cond:4 0 1 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Csneg {

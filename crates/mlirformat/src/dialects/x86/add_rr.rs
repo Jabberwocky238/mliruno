@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.add_rr",
     generic_only,
     mcfmt = "8: 00 /r | 16: 66 01 /r | 32: 01 /r | 64: REX.W 01 /r | 8: 02 /r (RM) | 16: 66 03 /r (RM) | 32: 03 /r (RM) | 64: REX.W 03 /r (RM)",
-    op_en = "MR"
+    op_en = "MR",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct AddRr {

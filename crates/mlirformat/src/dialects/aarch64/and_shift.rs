@@ -57,6 +57,7 @@ impl AndShift {
 }
 
 impl<'a> Op<'a> for AndShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "and_shift";
     const DIALECT: &str = "aarch64";
 

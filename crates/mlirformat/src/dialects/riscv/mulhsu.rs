@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.mulhsu",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`mulhsu` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0000001 rs2:5 rs1:5 010 rd:5 0110011"
+    mcfmt = "0000001 rs2:5 rs1:5 010 rd:5 0110011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Mulhsu {

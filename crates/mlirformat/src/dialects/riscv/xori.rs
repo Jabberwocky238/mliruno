@@ -37,6 +37,7 @@ impl Xori {
 }
 
 impl<'a> Op<'a> for Xori {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "xori";
     const DIALECT: &str = "riscv";
 

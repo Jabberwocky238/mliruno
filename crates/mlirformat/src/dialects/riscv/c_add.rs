@@ -45,6 +45,7 @@ impl CAdd {
 }
 
 impl<'a> Op<'a> for CAdd {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_add";
     const DIALECT: &str = "riscv";
 

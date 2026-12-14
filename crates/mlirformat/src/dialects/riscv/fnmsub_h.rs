@@ -12,7 +12,8 @@ use crate::mlir;
     "riscv.fnmsub_h",
     format = "$rs1 `,` $rs2 `,` $rs3 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) `,` type($rs3) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fnmsub.h` $rd `,` $rs1 `,` $rs2 `,` $rs3 (`,` $rm^)?",
-    mcfmt = "rs3:5 10 rs2:5 rs1:5 rm:3 rd:5 1001011"
+    mcfmt = "rs3:5 10 rs2:5 rs1:5 rm:3 rd:5 1001011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FnmsubH {

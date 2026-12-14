@@ -12,7 +12,8 @@ use crate::mlir;
     "aarch64.fcsel",
     format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
     asmfmt = "`fcsel` $rd `,` $rn `,` $rm `,` $cond",
-    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 cond:4 11 rn:5 rd:5"
+    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 cond:4 11 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fcsel {

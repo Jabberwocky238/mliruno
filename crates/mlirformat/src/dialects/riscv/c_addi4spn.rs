@@ -45,6 +45,7 @@ impl CAddi4spn {
 }
 
 impl<'a> Op<'a> for CAddi4spn {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_addi4spn";
     const DIALECT: &str = "riscv";
 

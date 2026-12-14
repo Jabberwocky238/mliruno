@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.rev8",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`rev8` $rd `,` $rs1",
-    mcfmt = "0110101 11000 rs1:5 101 rd:5 0010011"
+    mcfmt = "0110101 11000 rs1:5 101 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Rev8 {

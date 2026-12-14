@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.sub_ri",
     generic_only,
     mcfmt = "8: 2C ib (I) | 16: 66 2D iw (I) | 32: 2D id (I) | 64: REX.W 2D id (I) | 8: 80 /5 ib | 16: 66 81 /5 iw | 32: 81 /5 id | 64: REX.W 81 /5 id | 16: 66 83 /5 ib | 32: 83 /5 ib | 64: REX.W 83 /5 ib",
-    op_en = "MI"
+    op_en = "MI",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct SubRi {

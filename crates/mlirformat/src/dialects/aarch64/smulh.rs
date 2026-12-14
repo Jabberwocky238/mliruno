@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.smulh",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`smulh` $rd `,` $rn `,` $rm",
-    mcfmt = "1 0011011 010 rm:5 0 11111 rn:5 rd:5"
+    mcfmt = "1 0011011 010 rm:5 0 11111 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Smulh {

@@ -53,6 +53,7 @@ impl Ubfm {
 }
 
 impl<'a> Op<'a> for Ubfm {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "ubfm";
     const DIALECT: &str = "aarch64";
 

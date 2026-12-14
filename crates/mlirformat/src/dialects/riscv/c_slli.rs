@@ -45,6 +45,7 @@ impl CSlli {
 }
 
 impl<'a> Op<'a> for CSlli {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_slli";
     const DIALECT: &str = "riscv";
 

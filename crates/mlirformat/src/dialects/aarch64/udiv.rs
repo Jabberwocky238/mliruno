@@ -15,7 +15,8 @@ use crate::mlir;
     "aarch64.udiv",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`udiv` $rd `,` $rn `,` $rm",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 000010 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 000010 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Udiv {

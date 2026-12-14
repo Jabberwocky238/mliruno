@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.rev32",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`rev32` $rd `,` $rn",
-    mcfmt = "1 1011010110 00000 000010 rn:5 rd:5"
+    mcfmt = "1 1011010110 00000 000010 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Rev32 {

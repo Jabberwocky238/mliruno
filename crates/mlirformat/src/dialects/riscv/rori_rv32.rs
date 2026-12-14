@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "riscv.rori_rv32",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`rori` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "0110000 shamt:5 rs1:5 101 rd:5 0010011"
+    mcfmt = "0110000 shamt:5 rs1:5 101 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct RoriRv32 {

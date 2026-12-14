@@ -36,6 +36,7 @@ impl Sltu {
 }
 
 impl<'a> Op<'a> for Sltu {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "sltu";
     const DIALECT: &str = "riscv";
 

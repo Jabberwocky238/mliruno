@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.neg_v",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`neg` $rd `,` $rn",
-    mcfmt = "0 {rd.q,rn.q}:1 1 01110 {rd.size,rn.size}:2 10000 01011 10 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q}:1 1 01110 {rd.size,rn.size}:2 10000 01011 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct NegV {

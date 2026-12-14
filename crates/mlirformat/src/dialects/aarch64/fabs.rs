@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fabs",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`fabs` $rd `,` $rn",
-    mcfmt = "00011110 {rd.size,rn.size}:2 1 000001 10000 rn:5 rd:5"
+    mcfmt = "00011110 {rd.size,rn.size}:2 1 000001 10000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fabs {

@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "riscv.slli_uw",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`slli.uw` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "000010 shamt:6 rs1:5 001 rd:5 0011011"
+    mcfmt = "000010 shamt:6 rs1:5 001 rd:5 0011011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct SlliUw {

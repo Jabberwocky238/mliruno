@@ -35,6 +35,7 @@ impl Adrp {
 }
 
 impl<'a> Op<'a> for Adrp {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "adrp";
     const DIALECT: &str = "aarch64";
 

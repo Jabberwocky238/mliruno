@@ -57,6 +57,7 @@ impl AddsExt {
 }
 
 impl<'a> Op<'a> for AddsExt {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "adds_ext";
     const DIALECT: &str = "aarch64";
 

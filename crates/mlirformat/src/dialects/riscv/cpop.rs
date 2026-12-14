@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.cpop",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`cpop` $rd `,` $rs1",
-    mcfmt = "0110000 00010 rs1:5 001 rd:5 0010011"
+    mcfmt = "0110000 00010 rs1:5 001 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Cpop {

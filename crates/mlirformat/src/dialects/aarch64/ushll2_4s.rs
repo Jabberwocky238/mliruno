@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.ushll2_4s",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`ushll2` $rd `,` $rn `,` `#0`",
-    mcfmt = "0 1 1 011110 0100 000 10100 1 rn:5 rd:5"
+    mcfmt = "0 1 1 011110 0100 000 10100 1 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Ushll2V4s {

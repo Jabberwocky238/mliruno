@@ -54,6 +54,7 @@ impl AddsImm {
 }
 
 impl<'a> Op<'a> for AddsImm {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "adds_imm";
     const DIALECT: &str = "aarch64";
 

@@ -18,7 +18,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.cmp_rr",
     generic_only,
     mcfmt = "8: 38 /r | 16: 66 39 /r | 32: 39 /r | 64: REX.W 39 /r | 8: 3A /r (RM) | 16: 66 3B /r (RM) | 32: 3B /r (RM) | 64: REX.W 3B /r (RM)",
-    op_en = "MR"
+    op_en = "MR",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CmpRr {

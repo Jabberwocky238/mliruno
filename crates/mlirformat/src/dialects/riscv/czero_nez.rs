@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.czero_nez",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`czero.nez` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0000111 rs2:5 rs1:5 111 rd:5 0110011"
+    mcfmt = "0000111 rs2:5 rs1:5 111 rd:5 0110011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CzeroNez {

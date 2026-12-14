@@ -39,6 +39,7 @@ impl Rev {
 }
 
 impl<'a> Op<'a> for Rev {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "rev";
     const DIALECT: &str = "aarch64";
 

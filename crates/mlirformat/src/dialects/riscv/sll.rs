@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.sll",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`sll` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0000000 rs2:5 rs1:5 001 rd:5 0110011"
+    mcfmt = "0000000 rs2:5 rs1:5 001 rd:5 0110011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Sll {

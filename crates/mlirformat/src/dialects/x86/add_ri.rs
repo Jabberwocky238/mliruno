@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.add_ri",
     generic_only,
     mcfmt = "8: 04 ib (I) | 16: 66 05 iw (I) | 32: 05 id (I) | 64: REX.W 05 id (I) | 8: 80 /0 ib | 16: 66 81 /0 iw | 32: 81 /0 id | 64: REX.W 81 /0 id | 16: 66 83 /0 ib | 32: 83 /0 ib | 64: REX.W 83 /0 ib",
-    op_en = "MI"
+    op_en = "MI",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct AddRi {

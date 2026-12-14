@@ -39,6 +39,7 @@ impl AddTprel {
 }
 
 impl<'a> Op<'a> for AddTprel {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "add_tprel";
     const DIALECT: &str = "aarch64";
 

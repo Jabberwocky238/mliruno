@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.rbit",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`rbit` $rd `,` $rn",
-    mcfmt = "{rd.wide,rn.wide}:1 1011010110 00000 000000 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide}:1 1011010110 00000 000000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Rbit {

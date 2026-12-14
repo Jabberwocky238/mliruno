@@ -57,6 +57,7 @@ impl EorShift {
 }
 
 impl<'a> Op<'a> for EorShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "eor_shift";
     const DIALECT: &str = "aarch64";
 

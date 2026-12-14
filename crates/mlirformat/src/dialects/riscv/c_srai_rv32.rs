@@ -45,6 +45,7 @@ impl CSraiRv32 {
 }
 
 impl<'a> Op<'a> for CSraiRv32 {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_srai_rv32";
     const DIALECT: &str = "riscv";
 

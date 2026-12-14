@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fnmsub",
     format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
     asmfmt = "`fnmsub` $rd `,` $rn `,` $rm `,` $ra",
-    mcfmt = "00011111 {rd.size,rn.size,rm.size,ra.size}:2 1 rm:5 1 ra:5 rn:5 rd:5"
+    mcfmt = "00011111 {rd.size,rn.size,rm.size,ra.size}:2 1 rm:5 1 ra:5 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fnmsub {

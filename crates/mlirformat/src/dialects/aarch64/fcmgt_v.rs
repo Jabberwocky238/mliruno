@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fcmgt_v",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`fcmgt` $rd `,` $rn `,` $rm",
-    mcfmt = "0 {rd.q,rn.q,rm.q}:1 1 01110 1 {rd.sz,rn.sz,rm.sz}:1 1 rm:5 11100 1 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q,rm.q}:1 1 01110 1 {rd.sz,rn.sz,rm.sz}:1 1 rm:5 11100 1 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FcmgtV {

@@ -34,6 +34,7 @@ impl FmovImm {
 }
 
 impl<'a> Op<'a> for FmovImm {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fmov_imm";
     const DIALECT: &str = "aarch64";
 

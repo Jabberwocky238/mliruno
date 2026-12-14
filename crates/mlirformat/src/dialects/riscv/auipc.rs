@@ -36,6 +36,7 @@ impl Auipc {
 }
 
 impl<'a> Op<'a> for Auipc {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "auipc";
     const DIALECT: &str = "riscv";
 

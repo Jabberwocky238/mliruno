@@ -45,6 +45,7 @@ impl CAddi16sp {
 }
 
 impl<'a> Op<'a> for CAddi16sp {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_addi16sp";
     const DIALECT: &str = "riscv";
 

@@ -36,6 +36,7 @@ impl FsgnjnD {
 }
 
 impl<'a> Op<'a> for FsgnjnD {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fsgnjn_d";
     const DIALECT: &str = "riscv";
 

@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "riscv.bexti",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`bexti` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "010010 shamt:6 rs1:5 101 rd:5 0010011"
+    mcfmt = "010010 shamt:6 rs1:5 101 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Bexti {

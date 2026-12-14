@@ -52,6 +52,7 @@ impl Movk {
 }
 
 impl<'a> Op<'a> for Movk {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "movk";
     const DIALECT: &str = "aarch64";
 

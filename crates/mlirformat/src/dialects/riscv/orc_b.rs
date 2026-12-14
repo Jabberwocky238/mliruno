@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.orc_b",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`orc.b` $rd `,` $rs1",
-    mcfmt = "0010100 00111 rs1:5 101 rd:5 0010011"
+    mcfmt = "0010100 00111 rs1:5 101 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct OrcB {

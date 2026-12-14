@@ -45,6 +45,7 @@ impl Movn {
 }
 
 impl<'a> Op<'a> for Movn {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "movn";
     const DIALECT: &str = "aarch64";
 

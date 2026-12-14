@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.not_v",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`mvn` $rd `,` $rn",
-    mcfmt = "0 {rd.q,rn.q}:1 1 01110 00 10000 00101 10 rn:5 rd:5"
+    mcfmt = "0 {rd.q,rn.q}:1 1 01110 00 10000 00101 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct NotV {

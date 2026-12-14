@@ -11,7 +11,8 @@ use crate::{UImm, mlir};
     "aarch64.ccmp_imm",
     format = "$rn `,` $flags `[` `imm` `=` $imm5 `,` `nzcv` `=` $nzcv `,` `cond` `=` $cond `]` (`wide` $wide^)? attr-dict `:` type($rn) `,` type($flags) `->` type($out)",
     asmfmt = "`ccmp` $rn `,` `#` $imm5 `,` `#` $nzcv `,` $cond",
-    mcfmt = "{wide,rn.wide}:1 1 1 11010010 imm5:5 cond:4 1 0 rn:5 0 nzcv:4"
+    mcfmt = "{wide,rn.wide}:1 1 1 11010010 imm5:5 cond:4 1 0 rn:5 0 nzcv:4",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CcmpImm {

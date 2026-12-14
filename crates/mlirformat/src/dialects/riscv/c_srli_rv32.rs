@@ -45,6 +45,7 @@ impl CSrliRv32 {
 }
 
 impl<'a> Op<'a> for CSrliRv32 {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_srli_rv32";
     const DIALECT: &str = "riscv";
 

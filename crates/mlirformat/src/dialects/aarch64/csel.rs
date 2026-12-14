@@ -12,7 +12,8 @@ use crate::mlir;
     "aarch64.csel",
     format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
     asmfmt = "`csel` $rd `,` $rn `,` $rm `,` $cond",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010100 rm:5 cond:4 0 0 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010100 rm:5 cond:4 0 0 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Csel {

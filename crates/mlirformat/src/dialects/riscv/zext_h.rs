@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.zext_h",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`zext.h` $rd `,` $rs1",
-    mcfmt = "0000100 00000 rs1:5 100 rd:5 0111011"
+    mcfmt = "0000100 00000 rs1:5 100 rd:5 0111011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct ZextH {

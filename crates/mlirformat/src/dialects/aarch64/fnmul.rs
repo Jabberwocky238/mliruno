@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fnmul",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`fnmul` $rd `,` $rn `,` $rm",
-    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 1000 10 rn:5 rd:5"
+    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 1000 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fnmul {

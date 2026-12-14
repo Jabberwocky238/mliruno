@@ -54,6 +54,7 @@ impl SubsImm {
 }
 
 impl<'a> Op<'a> for SubsImm {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "subs_imm";
     const DIALECT: &str = "aarch64";
 

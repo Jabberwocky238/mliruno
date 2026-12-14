@@ -36,6 +36,7 @@ impl FmovToFp {
 }
 
 impl<'a> Op<'a> for FmovToFp {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fmov_to_fp";
     const DIALECT: &str = "aarch64";
 

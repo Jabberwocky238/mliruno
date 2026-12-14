@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "32: 8D /r | 64: REX.W 8D /r",
     op_en = "RM",
-    traits(AttrSizedOperandSegments)
+    traits(NoMemoryEffect, AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
 pub struct Lea {

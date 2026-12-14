@@ -11,7 +11,8 @@ use crate::mlir;
     "aarch64.fcmpe",
     format = "$rn `,` $rm `[` `size` `=` $size `]` attr-dict `:` type($rn) `,` type($rm) `->` type($nzcv)",
     asmfmt = "`fcmpe` $rn `,` $rm",
-    mcfmt = "00011110 {size,rn.size,rm.size}:2 1 rm:5 001000 rn:5 10000"
+    mcfmt = "00011110 {size,rn.size,rm.size}:2 1 rm:5 001000 rn:5 10000",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fcmpe {

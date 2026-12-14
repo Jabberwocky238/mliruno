@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.fclass_h",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fclass.h` $rd `,` $rs1",
-    mcfmt = "1110010 00000 rs1:5 001 rd:5 1010011"
+    mcfmt = "1110010 00000 rs1:5 001 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FclassH {

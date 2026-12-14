@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.fmv_d_x",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fmv.d.x` $rd `,` $rs1",
-    mcfmt = "1111001 00000 rs1:5 000 rd:5 1010011"
+    mcfmt = "1111001 00000 rs1:5 000 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FmvDX {

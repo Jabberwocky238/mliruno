@@ -37,6 +37,7 @@ impl Lui {
 }
 
 impl<'a> Op<'a> for Lui {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "lui";
     const DIALECT: &str = "riscv";
 

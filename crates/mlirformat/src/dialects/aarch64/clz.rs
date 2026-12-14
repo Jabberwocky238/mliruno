@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.clz",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`clz` $rd `,` $rn",
-    mcfmt = "{rd.wide,rn.wide}:1 1011010110 00000 000100 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide}:1 1011010110 00000 000100 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Clz {

@@ -12,7 +12,8 @@ use crate::mlir;
     "riscv.fnmadd_s",
     format = "$rs1 `,` $rs2 `,` $rs3 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) `,` type($rs3) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fnmadd.s` $rd `,` $rs1 `,` $rs2 `,` $rs3 (`,` $rm^)?",
-    mcfmt = "rs3:5 00 rs2:5 rs1:5 rm:3 rd:5 1001111"
+    mcfmt = "rs3:5 00 rs2:5 rs1:5 rm:3 rd:5 1001111",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FnmaddS {

@@ -12,7 +12,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.umsubl",
     format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
-    mcfmt = "1 0011011 101 rm:5 1 ra:5 rn:5 rd:5"
+    mcfmt = "1 0011011 101 rm:5 1 ra:5 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Umsubl {

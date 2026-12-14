@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.czero_eqz",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`czero.eqz` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0000111 rs2:5 rs1:5 101 rd:5 0110011"
+    mcfmt = "0000111 rs2:5 rs1:5 101 rd:5 0110011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct CzeroEqz {

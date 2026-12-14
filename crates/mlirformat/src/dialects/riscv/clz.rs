@@ -10,7 +10,8 @@ use crate::mlir;
     "riscv.clz",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`clz` $rd `,` $rs1",
-    mcfmt = "0110000 00000 rs1:5 001 rd:5 0010011"
+    mcfmt = "0110000 00000 rs1:5 001 rd:5 0010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Clz {

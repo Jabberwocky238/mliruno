@@ -57,6 +57,7 @@ impl SubShift {
 }
 
 impl<'a> Op<'a> for SubShift {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "sub_shift";
     const DIALECT: &str = "aarch64";
 

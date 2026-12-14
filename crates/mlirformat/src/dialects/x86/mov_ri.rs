@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.mov_ri",
     generic_only,
     mcfmt = "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib | 16: 66 C7 /0 iw | 32: C7 /0 id | 64: REX.W C7 /0 id",
-    op_en = "MI"
+    op_en = "MI",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct MovRi {

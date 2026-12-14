@@ -12,7 +12,8 @@ use crate::mlir;
     "riscv.fcvt_l_d",
     format = "$rs1 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fcvt.l.d` $rd `,` $rs1 (`,` $rm^)?",
-    mcfmt = "1100001 00010 rs1:5 rm:3 rd:5 1010011"
+    mcfmt = "1100001 00010 rs1:5 rm:3 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FcvtLD {

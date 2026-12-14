@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.xor_rr",
     generic_only,
     mcfmt = "8: 30 /r | 16: 66 31 /r | 32: 31 /r | 64: REX.W 31 /r | 8: 32 /r (RM) | 16: 66 33 /r (RM) | 32: 33 /r (RM) | 64: REX.W 33 /r (RM)",
-    op_en = "MR"
+    op_en = "MR",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct XorRr {

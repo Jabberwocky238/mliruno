@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.crc32cw",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`crc32cw` $rd `,` $rn `,` $rm",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010110 rm:5 010 1 10 rn:5 rd:5"
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010110 rm:5 010 1 10 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Crc32cw {

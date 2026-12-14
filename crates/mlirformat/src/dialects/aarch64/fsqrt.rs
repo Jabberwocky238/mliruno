@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.fsqrt",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`fsqrt` $rd `,` $rn",
-    mcfmt = "00011110 {rd.size,rn.size}:2 1 000011 10000 rn:5 rd:5"
+    mcfmt = "00011110 {rd.size,rn.size}:2 1 000011 10000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Fsqrt {

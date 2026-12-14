@@ -37,6 +37,7 @@ impl Fcvt {
 }
 
 impl<'a> Op<'a> for Fcvt {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "fcvt";
     const DIALECT: &str = "aarch64";
 

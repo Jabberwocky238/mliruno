@@ -43,6 +43,7 @@ impl CMv {
 }
 
 impl<'a> Op<'a> for CMv {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_mv";
     const DIALECT: &str = "riscv";
 

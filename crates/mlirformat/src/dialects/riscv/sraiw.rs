@@ -10,7 +10,8 @@ use crate::{UImm, mlir};
     "riscv.sraiw",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`sraiw` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "0100000 shamt:5 rs1:5 101 rd:5 0011011"
+    mcfmt = "0100000 shamt:5 rs1:5 101 rd:5 0011011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Sraiw {

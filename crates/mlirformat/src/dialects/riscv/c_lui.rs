@@ -44,6 +44,7 @@ impl CLui {
 }
 
 impl<'a> Op<'a> for CLui {
+    const TRAITS: &[&str] = &[mlircontext::Traits::NO_MEMORY_EFFECT];
     const NAME: &str = "c_lui";
     const DIALECT: &str = "riscv";
 

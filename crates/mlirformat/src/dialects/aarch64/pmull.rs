@@ -10,7 +10,8 @@ use crate::mlir;
     "aarch64.pmull",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`pmull` $rd `,` $rn `,` $rm",
-    mcfmt = "0 0 0 01110 11 1 rm:5 111000 rn:5 rd:5"
+    mcfmt = "0 0 0 01110 11 1 rm:5 111000 rn:5 rd:5",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct Pmull {

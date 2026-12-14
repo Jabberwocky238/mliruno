@@ -12,7 +12,8 @@ use crate::mlir;
     "riscv.fround_q",
     format = "$rs1 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fround.q` $rd `,` $rs1 (`,` $rm^)?",
-    mcfmt = "0100011 00100 rs1:5 rm:3 rd:5 1010011"
+    mcfmt = "0100011 00100 rs1:5 rm:3 rd:5 1010011",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct FroundQ {

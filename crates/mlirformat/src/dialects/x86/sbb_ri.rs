@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.sbb_ri",
     generic_only,
     mcfmt = "8: 1C ib (I) | 16: 66 1D iw (I) | 32: 1D id (I) | 64: REX.W 1D id (I) | 8: 80 /3 ib | 16: 66 81 /3 iw | 32: 81 /3 id | 64: REX.W 81 /3 id | 16: 66 83 /3 ib | 32: 83 /3 ib | 64: REX.W 83 /3 ib",
-    op_en = "MI"
+    op_en = "MI",
+    traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
 pub struct SbbRi {
