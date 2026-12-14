@@ -15,6 +15,7 @@ use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 use super::instcombine::cint;
+use crate::alias::{uses_of, LlvmLayout, UseKind};
 use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
@@ -35,18 +36,6 @@ fn sym(a: &Attribute<'_>) -> Option<String> {
     }
 }
 
-/// `o` 是复制（`memcpy`）时的（目的、源、长度）
-fn copy_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, ValueId)> {
-    if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
-        return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
-    }
-    let c = ssa.op(o).get::<llvm::CallOp>()?;
-    if c.callee.as_ref().and_then(sym).as_deref() != Some("memcpy") || c.nobuiltins.is_some() {
-        return None;
-    }
-    let [d, s, n] = c.callee_operands[..] else { return None };
-    Some((d, s, n))
-}
 
 /// alloca 的字节数（元素是 `i8`、个数是常量时）
 fn alloca_bytes(ssa: &SsaCfg<'_>, a: &llvm::AllocaOp) -> Option<u64> {
@@ -73,49 +62,31 @@ impl Pass for ConstantCopyElim {
             let Some(al) = ssa.op(a).get::<llvm::AllocaOp>() else { continue };
             let Some(size) = alloca_bytes(ssa, &al) else { continue };
             let root = ssa.op(a).result(0);
-            // 看全部用处：复制进来的、读、getelementptr、lifetime
+            // 看全部用处：从同一个常量全局量整块复制进来的、读、getelementptr、lifetime
             let (mut copies, mut lifetimes) = (Vec::new(), Vec::new());
             let mut global: Option<(String, ValueId)> = None;
             let mut ok = true;
-            let mut work = alloc::vec![root];
-            while let Some(v) = work.pop() {
-                for u in ssa.value(v).uses() {
-                    let o = u.op;
-                    if let Some((d, s, n)) = copy_of(ssa, o) {
-                        let src = ssa.value(s).defining::<llvm::AddressOfOp>().and_then(|g| sym(&g.global_name));
-                        let good = v == root && d == root && s != root && cint(ssa, n) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
-                        let same = match (&global, &src) {
-                            (Some((g, _)), Some(n)) => g == n,
-                            _ => true,
-                        };
+            for u in uses_of(ssa, root, &LlvmLayout { ptr_bits: 64 }) {
+                match u.kind {
+                    UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
+                        let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(&g.global_name));
+                        let good = cint(ssa, len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
+                        let same = global.is_none() || matches!((&global, &src), (Some((g, _)), Some(n)) if g == n);
                         if !good || !same {
                             ok = false;
                             break;
                         }
                         if global.is_none() {
-                            global = src.map(|g| (g, s));
+                            global = src.map(|g| (g, other));
                         }
-                        copies.push(o);
-                    } else if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {
-                        if l.volatile_ || l.ordering.is_some() {
-                            ok = false;
-                            break;
-                        }
-                    } else if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
-                        if g.base != v {
-                            ok = false;
-                            break;
-                        }
-                        work.push(ssa.op(o).result(0));
-                    } else if ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() {
-                        lifetimes.push(o);
-                    } else {
+                        copies.push(u.op);
+                    }
+                    UseKind::Load { volatile: false, .. } | UseKind::Gep => {}
+                    UseKind::Lifetime => lifetimes.push(u.op),
+                    _ => {
                         ok = false;
                         break;
                     }
-                }
-                if !ok {
-                    break;
                 }
             }
             let Some((_, src)) = global.filter(|_| ok && !copies.is_empty()) else { continue };

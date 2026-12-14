@@ -26,6 +26,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::{Build, LlvmTy, parse_int};
+use crate::alias::{uses_of, LlvmLayout, UseKind};
 use crate::{Pass, PassCx, PassError};
 
 /// 一个分区最多这么多字节（再大的 `alloca` 不拆：按字节记覆盖情况）
@@ -82,46 +83,18 @@ impl Pass for ScalarReplacementOfAggregates {
     }
 }
 
-/// `p` 经常量偏移的 `getelementptr` 追到的 `llvm.alloca`
-fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
-    loop {
-        let d = ssa.value(p).defining_op()?;
-        if ssa.op(d).is::<llvm::AllocaOp>() {
-            return Some(d);
-        }
-        let g = ssa.op(d).get::<llvm::GEPOp>()?;
-        if !g.dynamic_indices.is_empty() {
-            return None;
-        }
-        p = g.base;
-    }
-}
 
 /// 槽 `alloca`（经 gep）上有没有比 `bits` 位窄的读写
 fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
-    let mut work = vec![ssa.op(alloca).result(0)];
-    while let Some(v) = work.pop() {
-        for u in ssa.value(v).uses() {
-            let o = u.op;
-            let width = |t: &Type<'_>| match t {
-                Type::Integer { width, .. } => Some(*width),
-                Type::Float(_) => Some(64),
-                _ => None,
-            };
-            if ssa.op(o).get::<llvm::GEPOp>().is_some_and(|g| g.base == v) {
-                work.push(ssa.op(o).result(0));
-            } else if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {
-                if width(&l.res).is_some_and(|w| w < bits) {
-                    return true;
-                }
-            } else if let Some(st) = ssa.op(o).get::<llvm::StoreOp>() {
-                if width(ssa.value(st.value).ty()).is_some_and(|w| w < bits) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    let width = |t: &Type<'_>| match t {
+        Type::Integer { width, .. } => Some(*width),
+        Type::Float(_) => Some(64),
+        _ => None,
+    };
+    uses_of(ssa, ssa.op(alloca).result(0), &LlvmLayout { ptr_bits: 64 }).iter().any(|u| match &u.kind {
+        UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => width(ty).is_some_and(|w| w < bits),
+        _ => false,
+    })
 }
 
 /// 删掉落在 alloca 上的 `lifetime.start` / `lifetime.end`：它们也是槽的使用者，会挡住拆分与提升（LLVM 的 SROA 认得它们；
@@ -132,7 +105,7 @@ fn drop_lifetimes(ssa: &mut SsaCfg<'_>, root: OpId) {
         .preorder()
         .filter(|&o| {
             let p = ssa.op(o).get::<llvm::LifetimeStartOp>().map(|l| l.ptr).or_else(|| ssa.op(o).get::<llvm::LifetimeEndOp>().map(|l| l.ptr));
-            p.is_some_and(|p| root_alloca(ssa, p).is_some())
+            p.is_some_and(|p| crate::alias::root_alloca(ssa, p).is_some())
         })
         .collect();
     for o in marks {
@@ -158,7 +131,7 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
         if st.value != r || st.addr == r || st.volatile_ || st.ordering.is_some() || ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
             continue;
         }
-        let (Some(src), Some(dst)) = (root_alloca(ssa, l.addr), root_alloca(ssa, st.addr)) else { continue };
+        let (Some(src), Some(dst)) = (crate::alias::root_alloca(ssa, l.addr), crate::alias::root_alloca(ssa, st.addr)) else { continue };
         if !has_narrower(ssa, src, width) && !has_narrower(ssa, dst, width) {
             continue;
         }
@@ -254,12 +227,6 @@ fn low_bit(x: u64) -> u64 {
     if x == 0 { u64::MAX } else { 1 << x.trailing_zeros() }
 }
 
-/// 调 C 库函数 `name` 的 `llvm.call`（直接调用）的实参
-fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
-    let Some(Attribute::SymbolRef(path)) = &c.callee else { return None };
-    let last = path.last()?;
-    (last.trim_matches('"') == name).then_some(&c.callee_operands[..])
-}
 
 
 /// 标量类型的种类：整数（位宽）、浮点、指针
@@ -292,49 +259,36 @@ impl ScalarReplacementOfAggregates {
     /// 收集槽 `slot`（`size` 字节）的全部使用与经过的 `getelementptr`；有不认识的使用为 `None`
     fn collect(&self, ssa: &SsaCfg<'_>, slot: ValueId, size: u64) -> Option<(Vec<Access>, Vec<OpId>)> {
         let bits = self.ptr_bits;
+        let layout = LlvmLayout { ptr_bits: bits };
         let mut accs = Vec::new();
         let mut geps = Vec::new();
-        let mut work = vec![(slot, 0i64)];
-        while let Some((v, base)) = work.pop() {
-            for u in ssa.value(v).uses() {
-                let o = u.op;
-                let at = |len: u64| -> Option<u64> {
-                    let off = u64::try_from(base).ok()?;
-                    (off.checked_add(len)? <= size).then_some(off)
-                };
-                if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
-                    if g.base != v || g.dynamic_indices.contains(&v) {
-                        return None;
-                    }
-                    let d = crate::alias::gep_offset(ssa, &g, &crate::alias::LlvmLayout { ptr_bits: bits })?;
-                    work.push((ssa.op(o).result(0), base.checked_add(d)?));
+        for u in uses_of(ssa, slot, &layout) {
+            let o = u.op;
+            let at = |len: u64| -> Option<u64> {
+                let off = u64::try_from(u.off?).ok()?;
+                (off.checked_add(len)? <= size).then_some(off)
+            };
+            match u.kind {
+                UseKind::Gep => {
+                    // 下标要是常量（偏移算得出）
+                    crate::alias::gep_offset(ssa, &ssa.op(o).get::<llvm::GEPOp>()?, &layout)?;
                     geps.push(o);
-                } else if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {
-                    if l.volatile_ || l.ordering.is_some() || l.addr != v {
-                        return None;
-                    }
-                    let n = LlvmTy::of_xlen(&l.res, bits)?;
-                    n.ir()?;
-                    accs.push(Access::Load { op: o, off: at(n.size())?, ty: l.res.clone() });
-                } else if let Some(s) = ssa.op(o).get::<llvm::StoreOp>() {
-                    if s.volatile_ || s.ordering.is_some() || s.addr != v || s.value == v {
-                        return None;
-                    }
-                    let ty = ssa.value(s.value).ty().clone();
+                }
+                UseKind::Load { ty, volatile: false } => {
                     let n = LlvmTy::of_xlen(&ty, bits)?;
                     n.ir()?;
-                    accs.push(Access::Store { op: o, off: at(n.size())?, ty: mlircontext::IntoStatic::into_static(ty) });
-                } else if let Some((dst, src, len)) = Self::copy(ssa, o) {
-                    if dst == src {
-                        return None;
-                    }
+                    accs.push(Access::Load { op: o, off: at(n.size())?, ty });
+                }
+                UseKind::Store { ty, volatile: false } => {
+                    let n = LlvmTy::of_xlen(&ty, bits)?;
+                    n.ir()?;
+                    accs.push(Access::Store { op: o, off: at(n.size())?, ty });
+                }
+                UseKind::Copy { dst, other, len, volatile: false, call: false, .. } => {
                     let len = ssa.const_int(len)?.as_u64()?;
-                    let (is_dst, other) = if dst == v { (true, src) } else { (false, dst) };
-                    accs.push(Access::Copy { op: o, off: at(len)?, len, dst: is_dst, other });
-                } else if let Some((dst, val, len)) = Self::set(ssa, o) {
-                    if dst != v || val == Err(v) {
-                        return None;
-                    }
+                    accs.push(Access::Copy { op: o, off: at(len)?, len, dst, other });
+                }
+                UseKind::Set { val, len, volatile: false, call: false } => {
                     let len = ssa.const_int(len)?.as_u64()?;
                     let val = match val {
                         Ok(b) => Fill::Const(b),
@@ -344,9 +298,8 @@ impl ScalarReplacementOfAggregates {
                         },
                     };
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
-                } else {
-                    return None;
                 }
+                _ => return None,
             }
         }
         // 两边都在本槽里的复制
@@ -356,37 +309,6 @@ impl ScalarReplacementOfAggregates {
             return None;
         }
         Some((accs, geps))
-    }
-
-    /// 复制（`memcpy` / `memmove`，intrinsic 或 C 库调用）：目的、源、长度
-    fn copy(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, ValueId)> {
-        if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
-            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
-        }
-        if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
-            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
-        }
-        let c = ssa.op(o).get::<llvm::CallOp>()?;
-        let args = libc_args(&c, "memcpy").or_else(|| libc_args(&c, "memmove"))?;
-        if args.len() != 3 || ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
-            return None;
-        }
-        Some((args[0], args[1], args[2]))
-    }
-
-    /// 填充（`memset`）：目的、字节（`Err` 为 `i8` / `i32` 值，`Ok` 不会出现在这里）、长度
-    fn set(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Result<u8, ValueId>, ValueId)> {
-        if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
-            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, Err(m.val), m.len));
-        }
-        let c = ssa.op(o).get::<llvm::CallOp>()?;
-        let args = libc_args(&c, "memset")?;
-        if args.len() != 3 || ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
-            return None;
-        }
-        // C 库的 `memset` 的字节是 `int`：只收常量
-        let b = u8::try_from(ssa.const_int(args[1])?.trunc(8).unsigned()).ok()?;
-        Some((args[0], Ok(b), args[2]))
     }
 
     /// 分区：重叠的不可拆切片并块，其余被碰到的字节按块间的空隙成段

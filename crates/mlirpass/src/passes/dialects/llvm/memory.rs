@@ -12,69 +12,17 @@
 //!
 //! 都不碰 volatile 的访问。
 
-use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
+use crate::alias::{self, LlvmLayout, PtrUse, UseKind};
 use crate::{Rewriter, Rule, RuleTable};
 
-/// 一个指针的用处
-enum Use {
-    /// 经它（或它派生的地址）写，可删
-    Write(OpId),
-    /// 被复制出去（`memcpy` / `memmove` 的源）
-    CopySrc,
-    /// `lifetime.start` / `lifetime.end`
-    Lifetime(OpId),
-    /// 派生地址
-    Gep(OpId),
-    /// 别的（读、逃逸、volatile …）
-    Other,
-}
-
-/// `p` 派生出的全部用处（经 `getelementptr` 往下找）；`getelementptr` 按先父后子的顺序出现
-fn uses_of(ssa: &SsaCfg<'_>, p: ValueId) -> Vec<Use> {
-    let mut out = Vec::new();
-    let mut work = alloc::vec![p];
-    while let Some(v) = work.pop() {
-        for u in ssa.value(v).uses() {
-            let o = u.op;
-            let op = ssa.op(o);
-            let k = if let Some(s) = op.get::<llvm::StoreOp>() {
-                if s.addr == v && s.value != v && !s.volatile_ { Use::Write(o) } else { Use::Other }
-            } else if let Some(m) = op.get::<llvm::MemsetOp>() {
-                if m.dst == v && (m.is_volatile.as_bool() == Some(false)) { Use::Write(o) } else { Use::Other }
-            } else if let Some(m) = op.get::<llvm::MemcpyOp>() {
-                copy_use(v, m.dst, m.src, &m.is_volatile, o)
-            } else if let Some(m) = op.get::<llvm::MemmoveOp>() {
-                copy_use(v, m.dst, m.src, &m.is_volatile, o)
-            } else if op.is::<llvm::LifetimeStartOp>() || op.is::<llvm::LifetimeEndOp>() {
-                Use::Lifetime(o)
-            } else if let Some(g) = op.get::<llvm::GEPOp>() {
-                if g.base == v {
-                    work.push(op.result(0));
-                    Use::Gep(o)
-                } else {
-                    Use::Other
-                }
-            } else {
-                Use::Other
-            };
-            out.push(k);
-        }
-    }
-    out
-}
-
-/// `memcpy` / `memmove` 对 `v` 的用处
-fn copy_use(v: ValueId, dst: ValueId, src: ValueId, vol: &Attribute<'_>, o: OpId) -> Use {
-    match (dst == v, src == v, (vol.as_bool() == Some(false))) {
-        (true, false, true) => Use::Write(o),
-        (false, true, true) => Use::CopySrc,
-        _ => Use::Other,
-    }
+/// 经它（或它派生的地址）的非易变的写：store、填充、作复制的目的（调用库函数且返回值有人用的不算）
+fn is_write(u: &PtrUse) -> bool {
+    matches!(u.kind, UseKind::Store { volatile: false, .. } | UseKind::Set { volatile: false, call: false, .. } | UseKind::Copy { dst: true, volatile: false, call: false, .. })
 }
 
 /// 只写不读的 `llvm.alloca`
@@ -84,41 +32,28 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
     type Root = llvm::AllocaOp;
 
     fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let p = rw.ssa().op(op).result(0);
-        let uses = uses_of(rw.ssa(), p);
-        if uses.iter().any(|u| matches!(u, Use::CopySrc | Use::Other)) {
+        let uses = alias::uses_of(rw.ssa(), rw.ssa().op(op).result(0), &LlvmLayout { ptr_bits: 64 });
+        if !uses.iter().all(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep)) {
             return false;
         }
-        let mut geps = Vec::new();
-        for u in uses {
-            match u {
-                Use::Write(o) | Use::Lifetime(o) => rw.erase(o),
-                Use::Gep(o) => geps.push(o),
-                Use::CopySrc | Use::Other => {}
-            }
+        // 先删读写与 lifetime，再按先子后父删 getelementptr
+        for u in uses.iter().filter(|u| !matches!(u.kind, UseKind::Gep)) {
+            rw.erase(u.op);
         }
-        for g in geps.into_iter().rev() {
-            rw.erase(g);
+        for u in uses.iter().rev().filter(|u| matches!(u.kind, UseKind::Gep)) {
+            rw.erase(u.op);
         }
         rw.erase(op);
         true
     }
 }
 
-/// `p` 的基对象：往上越过 `getelementptr` 找到的 `llvm.alloca`
-fn alloca_base(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<ValueId> {
-    loop {
-        if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
-            return Some(p);
-        }
-        p = ssa.value(p).defining::<llvm::GEPOp>()?.base;
-    }
-}
-
 /// 源对象从没写过（只被复制、`lifetime`）
 fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
-    let Some(base) = alloca_base(ssa, src) else { return false };
-    uses_of(ssa, base).iter().all(|u| matches!(u, Use::CopySrc | Use::Lifetime(_) | Use::Gep(_)))
+    let Some(base) = alias::root_alloca(ssa, src) else { return false };
+    alias::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout { ptr_bits: 64 })
+        .iter()
+        .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }
 
 /// 从没写过的对象 `memcpy` 出去
@@ -199,13 +134,8 @@ impl<'a> Rule<'a> for SmallCopyCall {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(Attribute::SymbolRef(path)) = &r.callee else { return false };
-        let [name] = &path[..] else { return false };
-        if !matches!(&**name, "memcpy" | "memmove") || r.nobuiltins.is_some() || r.var_callee_type.is_some() || !r.op_bundle_operands.is_empty() {
-            return false;
-        }
         let ssa = rw.ssa();
-        let [dst, src, len] = r.callee_operands[..] else { return false };
+        let Some(&[dst, src, len]) = alias::libc_args(r, "memcpy").or_else(|| alias::libc_args(r, "memmove")) else { return false };
         let Some(n) = small_len(ssa, len) else { return false };
         copy_once(rw, op, dst, src, n);
         let results = rw.ssa().op(op).results().to_vec();
