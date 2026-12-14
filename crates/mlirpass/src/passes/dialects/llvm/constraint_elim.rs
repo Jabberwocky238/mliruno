@@ -321,12 +321,134 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
     Some((rows, needs))
 }
 
-/// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件
+/// 从块 `from` 跳到 `to` 时传的块参数（`llvm.br` / `llvm.cond_br`，只有一条边到 `to`）
+fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::BlockId) -> Option<Vec<ValueId>> {
+    let t = ssa.block(from).last_op()?;
+    if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
+        return (br.dest == to).then_some(br.dest_operands);
+    }
+    let br = ssa.op(t).get::<llvm::CondBrOp>()?;
+    match (br.true_dest == to, br.false_dest == to) {
+        (true, false) => Some(br.true_dest_operands),
+        (false, true) => Some(br.false_dest_operands),
+        _ => None,
+    }
+}
+
+/// `v` 是 `add x, c`（c 为常量）时的（x, c）
+fn add_const(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, i128)> {
+    let a = ssa.value(v).defining::<llvm::AddOp>()?;
+    let c = |w: ValueId| -> Option<i128> { ssa.value(w).defining::<llvm::ConstantOp>()?.value.int().ok().map(i128::from) };
+    c(a.rhs).map(|k| (a.lhs, k)).or_else(|| c(a.lhs).map(|k| (a.rhs, k)))
+}
+
+/// 循环头 `h`（只有一条从循环外进来的边）处的归纳事实：
+/// - 进来那条边若是 `cond_br` 的一边，它的条件成立；
+/// - 计数器 k（进来时常量 k0，每条回边传 k + 1）与另一个块参数 a（进来时 a0，每条回边传 a + d，d 为常量）：
+///   a = a0 + d·(k − k0)。d < 0 时要每条回边上的 `add a, d` 不回绕（a ≥ −d 由那个 add 所在块的事实证出，不用归纳事实，
+///   免得循环论证）；d > 0 不做（可能回绕）。crc32fast 的 `for _ in 0..4 { …; buf = &buf[16..] }`：len = len0 − 16·k，
+///   加上 len0 ≥ 64、k < 4 推出 len ≥ 16，每字节的越界检查都折掉
+fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Vec<Row> {
+    let mut out = Vec::new();
+    let hb = cfg.blocks[h];
+    let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
+    let [p] = outside[..] else { return out };
+    if latches.is_empty() {
+        return out;
+    }
+    let Some(entry) = edge_args(ssa, cfg.blocks[p], hb) else { return out };
+    // 进来那条边的条件
+    if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
+        if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
+            if br.true_dest != br.false_dest {
+                if let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() {
+                    if let Some((rows, needs)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
+                        if needs.is_empty() {
+                            out.extend(rows);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let args = ssa.block(hb).args().to_vec();
+    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, cfg.blocks[l], hb)).collect();
+    let Some(backs) = backs else { return out };
+    if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
+        return out;
+    }
+    // 每条回边上第 i 个参数都是 add(a_i, d) 时的 d
+    let step = |i: usize| -> Option<i128> {
+        let mut d = None;
+        for b in &backs {
+            let (x, c) = add_const(ssa, b[i])?;
+            if x != args[i] || d.is_some_and(|e| e != c) {
+                return None;
+            }
+            d = Some(c);
+        }
+        d
+    };
+    // 计数器的 k + 1 也不能回绕：i64 的要 2^64 圈，不管；更窄的要在那个 add 所在块证出 k ≤ 2^w − 2
+    let no_wrap_inc = |i: usize| -> bool {
+        let w = match ssa.value(args[i]).ty() {
+            mlircontext::Type::Integer { width, .. } => *width,
+            mlircontext::Type::Index => 64,
+            _ => return false,
+        };
+        w >= 64
+            || backs.iter().all(|b| {
+                let Some(blk) = ssa.value(b[i]).defining_op().and_then(|d| ssa.op(d).parent_block()).and_then(|x| cfg.index(x)) else { return false };
+                let facts = facts_at_plain(ssa, cfg, blk, rng);
+                proves(&facts, &Lin::var(args[i]).add(&Lin::konst((1i128 << w) - 2), -1), rng)
+            })
+    };
+    let counters: Vec<(usize, i128)> = (0..args.len()).filter(|&i| step(i) == Some(1) && no_wrap_inc(i)).filter_map(|i| cint(ssa, entry[i]).map(|c| (i, i128::from(c)))).collect();
+    for &(k, k0) in &counters {
+        for j in 0..args.len() {
+            if j == k {
+                continue;
+            }
+            let Some(d) = step(j).filter(|&d| d < 0) else { continue };
+            // 每条回边的 add a, d 不回绕：a + d ≥ 0
+            let safe = backs.iter().all(|b| {
+                let Some(def) = ssa.value(b[j]).defining_op() else { return false };
+                let Some(blk) = ssa.op(def).parent_block().and_then(|x| cfg.index(x)) else { return false };
+                let facts = facts_at_plain(ssa, cfg, blk, rng);
+                proves(&facts, &Lin::var(args[j]).add(&Lin::konst(d), 1).scale(-1), rng)
+            });
+            if !safe {
+                continue;
+            }
+            // a − a0 − d·k + d·k0 = 0
+            let e = Lin::var(args[j]).add(&Lin::var(entry[j]), -1).add(&Lin::var(args[k]).scale(d), -1).add(&Lin::konst(d * k0), 1);
+            out.push(e.clone());
+            out.push(e.scale(-1));
+        }
+    }
+    out
+}
+
+/// 块 `b` 处成立的事实（含循环头的归纳事实，见 [`induction_facts`]）
 fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
+    facts_from(ssa, cfg, b, rng, true)
+}
+
+/// 同 [`facts_at`]，不含归纳事实（证归纳事实的前提时用）
+fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
+    facts_from(ssa, cfg, b, rng, false)
+}
+
+/// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件；
+/// `induction` 时支配者里的循环头另加 [`induction_facts`]
+fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction: bool) -> Vec<Row> {
     let mut base: Vec<Row> = Vec::new();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut cur = Some(b);
     while let Some(x) = cur {
+        if induction && cfg.preds[x].len() > 1 {
+            base.extend(induction_facts(ssa, cfg, x, rng));
+        }
         if let [p] = cfg.preds[x][..] {
             if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
                 if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
@@ -411,6 +533,47 @@ mod tests {
 
     /// `for i in 0..n/2 { xs.swap(i, n-1-i) }`：从 `i < n/2` 推出 `i < n` 与 `n-1-i < n`，两个越界检查都折成真；
     /// 与 `n/2` 无关的 `i < m` 留下
+    /// crc32fast update_fast_16：外层 while len >= 64，里层 for _ in 0..4 { 读 block[3]（len > 3）; len -= 16（len > 15） }：
+    /// 里层循环头的归纳事实 len = len0 − 16·k、len0 ≥ 64、k < 4 推出 len ≥ 16，两处越界检查都折成真
+    #[test]
+    fn induction_len_minus_16k() {
+        let src = r#"llvm.func @p()
+llvm.func @f(%n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %c4 = llvm.mlir.constant(4 : i64) : i64
+  %c15 = llvm.mlir.constant(15 : i64) : i64
+  %c64 = llvm.mlir.constant(64 : i64) : i64
+  %m16 = llvm.mlir.constant(-16 : i64) : i64
+  llvm.br ^bb1(%n : i64)
+^bb1(%len: i64):
+  %big = llvm.icmp "uge" %len, %c64 : i64
+  llvm.cond_br %big, ^bb2(%len, %c0 : i64, i64), ^bb9
+^bb2(%l: i64, %k: i64):
+  %more = llvm.icmp "ult" %k, %c4 : i64
+  llvm.cond_br %more, ^bb3, ^bb1(%l : i64)
+^bb3:
+  %ok3 = llvm.icmp "ugt" %l, %c3 : i64
+  llvm.cond_br %ok3, ^bb4, ^bb8
+^bb4:
+  %ok15 = llvm.icmp "ugt" %l, %c15 : i64
+  llvm.cond_br %ok15, ^bb5, ^bb8
+^bb5:
+  %l2 = llvm.add %l, %m16 : i64
+  %k2 = llvm.add %k, %c1 : i64
+  llvm.br ^bb2(%l2, %k2 : i64, i64)
+^bb8:
+  llvm.call @p() : () -> ()
+  llvm.unreachable
+^bb9:
+  llvm.return %len : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("\"ugt\""), "两处越界检查都该折掉：{got}");
+    }
+
     #[test]
     fn reverse_bounds() {
         let src = r#"llvm.func @f(%n: i64, %m: i64) -> i64 {
