@@ -66,6 +66,11 @@ impl Form {
         (MASK as u64, Self::bits(self.variants[i]) as u64)
     }
 
+    /// 访存事实：地址 rn + rm（不是常量），算作 rn 所指的整个对象
+    pub(super) fn mem_access(&self, f: &Fields) -> alloc::vec::Vec<crate::Access> {
+        alloc::vec![if self.store { crate::Access::write(f.rn, crate::AccessSize::Whole) } else { crate::Access::read(f.rn, crate::AccessSize::Whole) }]
+    }
+
     fn variant(&self, wide: bool) -> Option<Variant> {
         self.variants.iter().copied().find(|v| v.wide == wide)
     }

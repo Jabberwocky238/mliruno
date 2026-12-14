@@ -1,13 +1,14 @@
 //! 机器方言的地址（SPEC 12.17.2）：选指令之后、寄存器分配之前的 SSA 机器 IR 上，把地址拆成基对象 + 常量偏移，
 //! 供调度判断两条访存会不会重叠。
 //!
-//! - 地址算术：riscv `addi rd, rs1, 立即数` 是 `rs1 + 立即数`；
-//! - 帧：入口块的 live-in 参数 `sp_in`（riscv `x2`）——帧对象是 `sp_in - 偏移`，同一基址按偏移区间区分；
-//! - 全局量：riscv `auipc %pcrel_hi(符号)`（及其上的 `addi %pcrel_lo`）。
+//! - 地址算术：riscv `addi rd, rs1, 立即数`、aarch64 `add` / `sub rd, rn, #立即数{, lsl #12}` 是基址加常量；
+//! - 帧：入口块的 live-in 参数 `sp_in`（riscv `x2`；aarch64 第一个 `x31`）——帧对象是 `sp_in - 偏移`，同一基址按偏移区间区分；
+//! - 全局量：riscv `auipc %pcrel_hi(符号)`（及其上的 `addi %pcrel_lo`）、aarch64 `adrp 符号`（及其上的 `add :lo12:符号`）。
 
 use alloc::string::String;
 
 use mlircontext::{Str, ValueId};
+use mlirformat::dialects::aarch64;
 use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12};
 use mlirformat::{Def, SsaCfg};
 
@@ -15,11 +16,15 @@ use super::Base;
 
 /// `p = base + k`（常量 `k`）时的（`base`，`k`）
 pub(super) fn derive(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, i64)> {
-    let a = ssa.value(p).defining::<riscv::Addi>()?;
-    match a.imm {
-        Lo12::Imm(k) => Some((a.rs1, k)),
-        _ => None,
+    let shift = |k: i64, lsl12: bool| if lsl12 { k.checked_mul(4096) } else { Some(k) };
+    if let Some(a) = ssa.value(p).defining::<riscv::Addi>() {
+        return if let Lo12::Imm(k) = a.imm { Some((a.rs1, k)) } else { None };
     }
+    if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>() {
+        return if let aarch64::Lo12::Imm(k) = a.imm { Some((a.rn, shift(k, a.lsl12)?)) } else { None };
+    }
+    let s = ssa.value(p).defining::<aarch64::SubImm>()?;
+    Some((s.rn, shift(-i64::from(s.imm12), s.lsl12)?))
 }
 
 /// 机器层的根对象：帧（`sp_in`）或全局量；别的为 `None`
@@ -32,6 +37,20 @@ pub(super) fn root(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Base> {
     if let Some(Hi20::Symbol(s)) = ssa.value(p).defining::<riscv::Auipc>().map(|a| a.imm) {
         return Some(Base::Global(Str::from(String::from(s.name))));
     }
-    let entry_arg = matches!(ssa.value(p).def(), Def::Arg(b, _) if ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) == Some(b));
-    (entry_arg && Gpr::try_from(ssa.value(p).ty()) == Ok(Gpr::x(2))).then_some(Base::Frame)
+    if let Some(a) = ssa.value(p).defining::<aarch64::AddImm>()
+        && matches!(a.imm, aarch64::Lo12::Symbol(_))
+    {
+        return root(ssa, a.rn);
+    }
+    if let Some(aarch64::PcRel::Symbol(s)) = ssa.value(p).defining::<aarch64::Adrp>().map(|a| a.target) {
+        return Some(Base::Global(Str::from(String::from(s.name))));
+    }
+    // 入口块参数：riscv 的 x2、aarch64 的第一个 x31 是 sp_in
+    let Def::Arg(b, _) = ssa.value(p).def() else { return None };
+    if ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) != Some(b) {
+        return None;
+    }
+    let ty = |v: ValueId| ssa.value(v).ty();
+    let a64_sp = ssa.block(b).args().iter().copied().find(|&v| aarch64::Gpr::try_from(ty(v)) == Ok(aarch64::Gpr::x(31)));
+    (Gpr::try_from(ty(p)) == Ok(Gpr::x(2)) || a64_sp == Some(p)).then_some(Base::Frame)
 }

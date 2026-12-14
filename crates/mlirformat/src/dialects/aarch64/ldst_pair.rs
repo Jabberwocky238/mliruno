@@ -82,6 +82,14 @@ impl Form {
         (MASK as u64, self.bits(self.variants[i]) as u64)
     }
 
+    /// 访存事实：基址 rn；后变址的地址是 rn，其余是 rn + 偏移；两个寄存器合起来的宽度
+    pub(super) fn mem_access(&self, f: &Fields) -> alloc::vec::Vec<crate::Access> {
+        let size = self.variant(self.width(f)).map_or(crate::AccessSize::Whole, |v| crate::AccessSize::Fixed(Some(2 << v.size)));
+        let offset = if matches!(self.mode, PairMode::Post) { 0 } else { f.offset };
+        let a = if self.store { crate::Access::write(f.rn, size) } else { crate::Access::read(f.rn, size) };
+        alloc::vec![crate::Access { offset, ..a }]
+    }
+
     fn variant(&self, wide: bool) -> Option<Variant> {
         self.variants.iter().copied().find(|v| v.wide == wide)
     }

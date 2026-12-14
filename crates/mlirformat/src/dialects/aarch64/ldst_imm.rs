@@ -202,6 +202,19 @@ impl Form {
         (mask as u64, bits as u64)
     }
 
+    /// 访存事实：基址 rn；偏移与前变址的地址是 rn + 偏移，后变址的是 rn；宽度按数据寄存器的种类；`:lo12:` 符号偏移
+    /// 不是常量，算作基址所指的整个对象
+    pub(super) fn mem_access(&self, f: &Fields) -> alloc::vec::Vec<crate::Access> {
+        let bytes = self.variant(self.width(f)).map(|v| 1u64 << v.scale());
+        let (size, offset) = match (&f.offset, self.mode, bytes) {
+            (_, Mode::Post, Some(b)) => (crate::AccessSize::Fixed(Some(b)), 0),
+            (Lo12::Imm(i), _, Some(b)) => (crate::AccessSize::Fixed(Some(b)), *i),
+            _ => (crate::AccessSize::Whole, 0),
+        };
+        let a = if self.store { crate::Access::write(f.rn, size) } else { crate::Access::read(f.rn, size) };
+        alloc::vec![crate::Access { offset, ..a }]
+    }
+
     fn variant(&self, kind: DataKind) -> Option<Access> {
         self.variants.iter().copied().find(|v| v.kind == kind)
     }
