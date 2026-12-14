@@ -2278,17 +2278,30 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         _ => t.trim_start_matches('i').parse().unwrap_or(64),
                     }
                 };
-                // aarch64 上 u32x2 → u64x2（同 42 的约定）：取低半的 shufflevector 再整个 zext，选成 ushll（与 mul / add 合成
-                // umull / umlal）。别的宽度 / 有符号的选指令还没认，仍逐元素
-                if !fi && !ti && !et.is_signed() && st == "i32" && tt == "i64" && n == 2 && self.neon_vector(n, s, &st) {
+                // aarch64 上整数宽窄转换整个向量做（同 cg_llvm 的 trunc / zext / sext 向量）：
+                // - 扩展：源 64 位、结果 128 位（u8x8 → u16x8、u32x2 → u64x2）：读进来的 128 位取低半（shufflevector），再整个
+                //   zext / sext（选成 ushll / sshll，与 mul / add 合成 umull / umlal）；
+                // - 截断：源 128 位、结果 64 位（u16x8 → u8x8，memchr 的 vshrn_n_u16）：整个 trunc（xtn，前面的右移合成 shrn），
+                //   64 位的结果直接按短向量写回。
+                // 别的形状仍逐元素
+                let (sb, db) = (n * bits(&st), n * bits(&tt));
+                if !fi && !ti && self.neon_vector(n, s, &st) && self.neon_vector(n, ds, &tt) && ((sb == 64 && db == 128) || (sb == 128 && db == 64)) {
                     let w = self.neon_lanes(s);
                     let v = self.vload(&a, n, s, &st);
-                    let mask: Vec<String> = (0..n).map(|k| format!("{k}")).collect();
-                    let lo = self.emit(format!("llvm.shufflevector {v}, {v} [{}] : vector<{w}x{st}>", mask.join(", ")));
-                    let ext = if et.is_signed() { "sext" } else { "zext" };
-                    let r = self.emit(format!("llvm.{ext} {lo} : vector<{n}x{st}> to vector<{n}x{tt}>"));
+                    let r = if sb == 64 {
+                        let mask: Vec<String> = (0..n).map(|k| format!("{k}")).collect();
+                        let lo = self.emit(format!("llvm.shufflevector {v}, {v} [{}] : vector<{w}x{st}>", mask.join(", ")));
+                        let ext = if et.is_signed() { "sext" } else { "zext" };
+                        self.emit(format!("llvm.{ext} {lo} : vector<{n}x{st}> to vector<{n}x{tt}>"))
+                    } else {
+                        self.emit(format!("llvm.trunc {v} : vector<{n}x{st}> to vector<{n}x{tt}>"))
+                    };
                     if let Some(d) = daddr.as_deref() {
-                        self.vstore(&r, d, n, ds, &tt);
+                        if db == 128 {
+                            self.vstore(&r, d, n, ds, &tt);
+                        } else {
+                            let _ = writeln!(self.body, "  llvm.store {r}, {d} : vector<{n}x{tt}>, !llvm.ptr");
+                        }
                     }
                     return Ok(true);
                 }
