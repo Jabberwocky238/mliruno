@@ -42,11 +42,15 @@ pub(crate) trait Select<'a> {
 }
 
 /// 把源 op `O` 的 [`Select`] 登成目标 `T` 的一条规则
-pub(crate) struct SelectRule<T, O>(PhantomData<fn() -> (T, O)>);
+pub(crate) struct SelectRule<T, O> {
+    /// 目标（带着目标的运行时配置，如 riscv 的浮点约定）
+    target: T,
+    _o: PhantomData<fn() -> O>,
+}
 
 impl<T, O> SelectRule<T, O> {
-    pub(crate) const fn new() -> Self {
-        Self(PhantomData)
+    pub(crate) const fn new(target: T) -> Self {
+        Self { target, _o: PhantomData }
     }
 }
 
@@ -54,7 +58,7 @@ impl<'a, T: IselTarget, O: Select<'a> + mlircontext::Op<'a>> Rule<'a> for Select
     type Root = O;
 
     fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = T::emit(rw, op);
+        let mut e = self.target.emit(rw, op);
         r.select(op, &mut e)
     }
 }
@@ -141,7 +145,7 @@ pub(crate) enum VecOp {
 }
 
 /// 选指令的目标：标记类型
-pub(crate) trait IselTarget: 'static {
+pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
     /// 向量寄存器的位宽；0 是不做向量（循环向量化不动）
     const VECTOR_BITS: u32;
 
@@ -155,7 +159,7 @@ pub(crate) trait IselTarget: 'static {
         'a: 's;
 
     /// 在 `at` 之前生成指令的发射器
-    fn emit<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
     where
         's: 'r,
         'a: 's;

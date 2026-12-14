@@ -457,6 +457,6 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则；`darwin`：按 Apple arm64 的调用约定（见 [`Conv`]）
 pub(super) fn register(t: &mut RuleTable, darwin: bool) {
-    crate::behaviors::register_ctrl::<super::isel::Aarch64>(t);
+    crate::behaviors::register_ctrl(t, super::isel::Aarch64);
     t.add(Return { darwin }).add(Call { darwin }).add(Unreachable).add(Trap);
 }

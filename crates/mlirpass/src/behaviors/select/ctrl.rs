@@ -256,6 +256,6 @@ fn bisect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut c
 }
 
 /// 登记本文件的规则（目标 `T`）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::BrOp>::new()).add(SelectRule::<T, llvm::CondBrOp>::new()).add(SelectRule::<T, llvm::SwitchOp>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::BrOp>::new(target)).add(SelectRule::<T, llvm::CondBrOp>::new(target)).add(SelectRule::<T, llvm::SwitchOp>::new(target));
 }

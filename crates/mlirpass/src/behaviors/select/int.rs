@@ -1026,14 +1026,14 @@ impl<'a> IntBinary<'a> for llvm::URemOp {
 }
 
 /// 登记目标 `T` 的 llvm 整数选指令（静态的类型列表）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::AddOp>::new()).add(SelectRule::<T, llvm::SubOp>::new()).add(SelectRule::<T, llvm::MulOp>::new());
-    t.add(SelectRule::<T, llvm::AndOp>::new()).add(SelectRule::<T, llvm::OrOp>::new()).add(SelectRule::<T, llvm::XOrOp>::new());
-    t.add(SelectRule::<T, llvm::ShlOp>::new()).add(SelectRule::<T, llvm::LShrOp>::new()).add(SelectRule::<T, llvm::AShrOp>::new());
-    t.add(SelectRule::<T, llvm::SDivOp>::new()).add(SelectRule::<T, llvm::UDivOp>::new());
-    t.add(SelectRule::<T, llvm::SRemOp>::new()).add(SelectRule::<T, llvm::URemOp>::new());
-    t.add(SelectRule::<T, llvm::ICmpOp>::new()).add(SelectRule::<T, llvm::SelectOp>::new()).add(SelectRule::<T, llvm::ZExtOp>::new());
-    t.add(SelectRule::<T, llvm::SExtOp>::new()).add(SelectRule::<T, llvm::TruncOp>::new()).add(SelectRule::<T, llvm::PtrToIntOp>::new());
-    t.add(SelectRule::<T, llvm::IntToPtrOp>::new()).add(SelectRule::<T, llvm::ConstantOp>::new());
-    t.add(SelectRule::<T, llvm::ZeroOp>::new()).add(SelectRule::<T, llvm::PoisonOp>::new()).add(SelectRule::<T, llvm::UndefOp>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::AddOp>::new(target)).add(SelectRule::<T, llvm::SubOp>::new(target)).add(SelectRule::<T, llvm::MulOp>::new(target));
+    t.add(SelectRule::<T, llvm::AndOp>::new(target)).add(SelectRule::<T, llvm::OrOp>::new(target)).add(SelectRule::<T, llvm::XOrOp>::new(target));
+    t.add(SelectRule::<T, llvm::ShlOp>::new(target)).add(SelectRule::<T, llvm::LShrOp>::new(target)).add(SelectRule::<T, llvm::AShrOp>::new(target));
+    t.add(SelectRule::<T, llvm::SDivOp>::new(target)).add(SelectRule::<T, llvm::UDivOp>::new(target));
+    t.add(SelectRule::<T, llvm::SRemOp>::new(target)).add(SelectRule::<T, llvm::URemOp>::new(target));
+    t.add(SelectRule::<T, llvm::ICmpOp>::new(target)).add(SelectRule::<T, llvm::SelectOp>::new(target)).add(SelectRule::<T, llvm::ZExtOp>::new(target));
+    t.add(SelectRule::<T, llvm::SExtOp>::new(target)).add(SelectRule::<T, llvm::TruncOp>::new(target)).add(SelectRule::<T, llvm::PtrToIntOp>::new(target));
+    t.add(SelectRule::<T, llvm::IntToPtrOp>::new(target)).add(SelectRule::<T, llvm::ConstantOp>::new(target));
+    t.add(SelectRule::<T, llvm::ZeroOp>::new(target)).add(SelectRule::<T, llvm::PoisonOp>::new(target)).add(SelectRule::<T, llvm::UndefOp>::new(target));
 }

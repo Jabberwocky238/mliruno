@@ -7,6 +7,7 @@ use super::emit::Emit;
 use crate::Rewriter;
 
 /// AArch64
+#[derive(Clone, Copy)]
 pub(crate) struct Aarch64;
 
 impl IselTarget for Aarch64 {
@@ -44,7 +45,7 @@ impl IselTarget for Aarch64 {
         's: 'r,
         'a: 's;
 
-    fn emit<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
     where
         's: 'r,
         'a: 's,

@@ -351,7 +351,7 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
-    crate::behaviors::register_ctrl::<super::isel::X86>(t);
+    crate::behaviors::register_ctrl(t, super::isel::X86);
     t.add(Return).add(Call).add(Unreachable).add(Trap);
 }
 

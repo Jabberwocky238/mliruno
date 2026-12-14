@@ -72,6 +72,6 @@ impl<'a> Select<'a> for llvm::FshrOp {
 }
 
 /// 登记本文件的规则（目标 `T`）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::FshlOp>::new()).add(SelectRule::<T, llvm::FshrOp>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::FshlOp>::new(target)).add(SelectRule::<T, llvm::FshrOp>::new(target));
 }

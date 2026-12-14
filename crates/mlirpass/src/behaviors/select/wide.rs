@@ -381,6 +381,6 @@ pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed
 }
 
 /// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::LoadOp>::new()).add(SelectRule::<T, llvm::StoreOp>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target));
 }

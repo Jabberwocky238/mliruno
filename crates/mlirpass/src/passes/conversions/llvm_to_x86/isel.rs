@@ -9,6 +9,7 @@ use super::emit::Emit;
 use crate::Rewriter;
 
 /// x86-64
+#[derive(Clone, Copy)]
 pub(crate) struct X86;
 
 impl IselTarget for X86 {
@@ -50,7 +51,7 @@ impl IselTarget for X86 {
         's: 'r,
         'a: 's;
 
-    fn emit<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
+    fn emit<'r, 's, 'a>(&self, rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Emit<'r, 's, 'a>
     where
         's: 'r,
         'a: 's,

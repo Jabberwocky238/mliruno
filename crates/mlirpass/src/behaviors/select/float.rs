@@ -364,11 +364,11 @@ pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<
 }
 
 /// 登记目标 `T` 的 llvm 浮点选指令（`select`、常量、`zero` / `poison` / `undef` 随整数的登记）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::FAddOp>::new()).add(SelectRule::<T, llvm::FSubOp>::new());
-    t.add(SelectRule::<T, llvm::FMulOp>::new()).add(SelectRule::<T, llvm::FDivOp>::new()).add(SelectRule::<T, llvm::FRemOp>::new());
-    t.add(SelectRule::<T, llvm::FNegOp>::new()).add(SelectRule::<T, llvm::FCmpOp>::new());
-    t.add(SelectRule::<T, llvm::SIToFPOp>::new()).add(SelectRule::<T, llvm::UIToFPOp>::new());
-    t.add(SelectRule::<T, llvm::FPToSIOp>::new()).add(SelectRule::<T, llvm::FPToUIOp>::new());
-    t.add(SelectRule::<T, llvm::FPExtOp>::new()).add(SelectRule::<T, llvm::FPTruncOp>::new()).add(SelectRule::<T, llvm::BitcastOp>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::FAddOp>::new(target)).add(SelectRule::<T, llvm::FSubOp>::new(target));
+    t.add(SelectRule::<T, llvm::FMulOp>::new(target)).add(SelectRule::<T, llvm::FDivOp>::new(target)).add(SelectRule::<T, llvm::FRemOp>::new(target));
+    t.add(SelectRule::<T, llvm::FNegOp>::new(target)).add(SelectRule::<T, llvm::FCmpOp>::new(target));
+    t.add(SelectRule::<T, llvm::SIToFPOp>::new(target)).add(SelectRule::<T, llvm::UIToFPOp>::new(target));
+    t.add(SelectRule::<T, llvm::FPToSIOp>::new(target)).add(SelectRule::<T, llvm::FPToUIOp>::new(target));
+    t.add(SelectRule::<T, llvm::FPExtOp>::new(target)).add(SelectRule::<T, llvm::FPTruncOp>::new(target)).add(SelectRule::<T, llvm::BitcastOp>::new(target));
 }

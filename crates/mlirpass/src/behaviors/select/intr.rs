@@ -456,13 +456,13 @@ impl<'a> Select<'a> for llvm::SSubSat {
 }
 
 /// 登记本文件的规则（目标 `T`）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
-    t.add(SelectRule::<T, llvm::LifetimeStartOp>::new()).add(SelectRule::<T, llvm::LifetimeEndOp>::new());
-    t.add(SelectRule::<T, llvm::MemcpyOp>::new()).add(SelectRule::<T, llvm::MemmoveOp>::new()).add(SelectRule::<T, llvm::MemsetOp>::new());
-    t.add(SelectRule::<T, llvm::CountLeadingZerosOp>::new()).add(SelectRule::<T, llvm::CountTrailingZerosOp>::new()).add(SelectRule::<T, llvm::CtPopOp>::new());
-    t.add(SelectRule::<T, llvm::ByteSwapOp>::new()).add(SelectRule::<T, llvm::BitReverseOp>::new());
-    t.add(SelectRule::<T, llvm::UMaxOp>::new()).add(SelectRule::<T, llvm::UMinOp>::new());
-    t.add(SelectRule::<T, llvm::SMaxOp>::new()).add(SelectRule::<T, llvm::SMinOp>::new());
-    t.add(SelectRule::<T, llvm::UAddSat>::new()).add(SelectRule::<T, llvm::USubSat>::new());
-    t.add(SelectRule::<T, llvm::SAddSat>::new()).add(SelectRule::<T, llvm::SSubSat>::new());
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, llvm::LifetimeStartOp>::new(target)).add(SelectRule::<T, llvm::LifetimeEndOp>::new(target));
+    t.add(SelectRule::<T, llvm::MemcpyOp>::new(target)).add(SelectRule::<T, llvm::MemmoveOp>::new(target)).add(SelectRule::<T, llvm::MemsetOp>::new(target));
+    t.add(SelectRule::<T, llvm::CountLeadingZerosOp>::new(target)).add(SelectRule::<T, llvm::CountTrailingZerosOp>::new(target)).add(SelectRule::<T, llvm::CtPopOp>::new(target));
+    t.add(SelectRule::<T, llvm::ByteSwapOp>::new(target)).add(SelectRule::<T, llvm::BitReverseOp>::new(target));
+    t.add(SelectRule::<T, llvm::UMaxOp>::new(target)).add(SelectRule::<T, llvm::UMinOp>::new(target));
+    t.add(SelectRule::<T, llvm::SMaxOp>::new(target)).add(SelectRule::<T, llvm::SMinOp>::new(target));
+    t.add(SelectRule::<T, llvm::UAddSat>::new(target)).add(SelectRule::<T, llvm::USubSat>::new(target));
+    t.add(SelectRule::<T, llvm::SAddSat>::new(target)).add(SelectRule::<T, llvm::SSubSat>::new(target));
 }
