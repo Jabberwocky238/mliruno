@@ -1785,3 +1785,20 @@ dev：regex_lite 卡死（RematerializeConstants → loops() 平方，转 42）�
    选指令：aarch64 NEON（e7 已有 128 位向量后端与 umull / ext / uzp）、x86 SSE2；向量归约收尾（addv / uaddlv 等）。
 2. **简单闭包没内联**：`chunks_exact(8).map(|c| from_le_bytes(..))` 的闭包每元素调用一次（h2b 内联门限 50）；h3 的 681c76a4e（150）+ 796f5072c（代价模型）应覆盖，统筹量后确认，不够再改代价模型。
 分工：42 = llvm-loop-vectorize（中端，与别名层配合）；e7 = 向量 op 的 aarch64 / x86 选指令与向量归约收尾；73 = 闭包内联（代价模型若不够）；43 = 小算子里的标量项（32 位乘、字节反转、扩展、除常量、浮点转换，逐个看反汇编）。统筹：每轮跑小算子并逐项分派。
+
+**llvm-loop-vectorize 设计**（42 起草，e7 对齐选指令接口，用户 2026-12-14 定；第 2、3 点用户原话"学习 LLVM"）：
+- 按函数跑，放在 indvars / constraint-elim 之后、llvm-loop-unroll 之前（管线归 1f）。不原地改循环：前置块后新建"次数检查 → 向量循环 → 收尾"，
+  原循环原样留作余数（标量尾）循环；不合法就什么都不建。
+- 认的循环（v1）：最内层、有前置块、单回边单出口；次数在前置块算得出（整数计数 IV，或指针 IV 走到循环不变的 end——chunks_exact）；
+  循环里无别的分支（不做 if-conversion）、无调用 / volatile / 原子；每个块参数能归类成归纳变量（整数步长常量 / 指针步长 = 元素字节）
+  或归约（唯一的循环内更新：add / mul / and / or / xor / smin / smax / umin / umax，含 icmp + select 形式），归类不了就放弃。
+- 访存：连续读（地址 = 指针 IV 或 base + IV·元素宽；LoadCombine 合出的宽读也算）、循环不变读（铺满）；连续写。写与其余读写用别名层
+  FuncAlias 证明整个迭代范围不重叠，v1 证不出就放弃（v2 加运行时检查）。
+- VF = 128 / 循环里最宽的道宽（同 LLVM 默认），窄的值用短向量（只做读写与 zext / sext / trunc，选指令放 q 低半）；交错 IC = 2。
+  归约：向量累加器初值 = 单位元向量（第 0 道放原初值），收尾 `llvm.intr.vector.reduce.*`；余数循环从 IV = start + n_vec·step、累加器 = 归约值接着跑。
+- 没有向量指令时（i64 mul、u128 乘法高半）照 LLVM 只交错不向量化：VF = 1、多个标量累加器。
+- 浮点照 LLVM 的有序归约（rustc 不给 reassoc）：读 / 转换 / 逐元素运算走向量，累加在收尾逐道 extractelement 按原序 fadd，不重排。
+- 目标查询（e7 写，behaviors/select）：`IselTarget::VECTOR_BITS`（aarch64 / x86 128，riscv 0）+ `fn vector_op(VecOp, 道宽, 浮点) -> bool`
+  （VecOp 枚举：算术 / 位运算 / 移位 / min / max / 比较 / select / 扩展 / 截断 / shuffle / Load / Store / Splat / Reduce(种类)），无字符串；
+  pass 带类型参数 `LoopVectorize<T: IselTarget>` 静态派发，不进全局。循环里有一个 op 回答"没有"就不向量化（v1 无代价模型）。
+- 计划：v1 只读归约 + 逐元素整数 → v2 写 + 运行时别名检查 → v3 只交错 + 浮点。每步单测 + unotest `llvm-loop-vectorize`（期望输出手写）。
