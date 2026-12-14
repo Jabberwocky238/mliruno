@@ -64,9 +64,25 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     done(e, op, lo, hi)
 }
 
-/// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来，或高半为 0 的常量
+/// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来、高半为 0 的常量，或它们的 or / xor（两边都是）、
+/// and（一边是）——mul128 的 `w as u128 | 1`：原来高半当未知，多一条乘零寄存器的 madd
 fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
+    hi_zero_at(rw, v, xlen, 4)
+}
+
+fn hi_zero_at(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32, depth: u32) -> bool {
     let ssa = rw.ssa();
+    if depth > 0 {
+        if let Some(o) = ssa.value(v).defining::<llvm::OrOp>() {
+            return hi_zero_at(rw, o.lhs, xlen, depth - 1) && hi_zero_at(rw, o.rhs, xlen, depth - 1);
+        }
+        if let Some(o) = ssa.value(v).defining::<llvm::XOrOp>() {
+            return hi_zero_at(rw, o.lhs, xlen, depth - 1) && hi_zero_at(rw, o.rhs, xlen, depth - 1);
+        }
+        if let Some(o) = ssa.value(v).defining::<llvm::AndOp>() {
+            return hi_zero_at(rw, o.lhs, xlen, depth - 1) || hi_zero_at(rw, o.rhs, xlen, depth - 1);
+        }
+    }
     if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
         return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen);
     }
