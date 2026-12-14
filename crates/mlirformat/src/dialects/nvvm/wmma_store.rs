@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.wmma.store",
     format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)",
-    traits(I32Attr(m, n, k), LLVM_AnyPointer(ptr), LLVM_Type(args), I32(stride))
+    traits(I32Attr(m, n, k), LLVM_AnyPointer(ptr), LLVM_Type(args), I32(stride), WmmaStore(ptr, m, n, k, eltype, args))
 )]
 pub struct WMMAStoreOp {
     pub ptr: ValueId,

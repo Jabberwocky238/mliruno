@@ -227,6 +227,7 @@ impl NvvmDialect {
 }
 
 mod constraints;
+mod mma_tables;
 mod addf;
 mod read_ptx_sreg_aggr_smem_size;
 mod barrier_arrive;
@@ -657,3 +658,4 @@ use constraints::Mapa;
 
 #[cfg(test)]
 mod test_verify;
+use constraints::{MmaBlockScale, MmaSpBlockScale, MmaSpSync, MmaSync, WmmaLoad, WmmaMma, WmmaStore};

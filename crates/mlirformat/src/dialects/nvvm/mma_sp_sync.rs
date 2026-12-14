@@ -6,7 +6,7 @@ use super::*;
 /// 能从 A、B 的类型推出的 `multiplicandAPtxType` / `multiplicandBPtxType` 不写，读时没写就按推出的补上。
 #[mlir::op(
     "nvvm.mma.sp.sync",
-    traits(LLVM_Type(operand_a, operand_b, operand_c), I32(sparse_metadata, sparsity_selector), LLVM_AnyStruct(res), AttrSizedOperandSegments)
+    traits(LLVM_Type(operand_a, operand_b, operand_c), I32(sparse_metadata, sparsity_selector), LLVM_AnyStruct(res), AttrSizedOperandSegments, MmaSpSync(shape, int_overflow_behavior, multiplicand_a_ptx_type, operand_a, operand_b, operand_c, sparse_metadata, sparsity_selector, res))
 )]
 pub struct MmaSpOp {
     #[attr(dialect = "nvvm.shape")]

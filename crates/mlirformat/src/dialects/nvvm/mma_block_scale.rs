@@ -6,7 +6,7 @@ use super::*;
 /// : (tA, tB, tC) -> tRes`；能从 A、B 的类型推出的 `multiplicandAPtxType` / `multiplicandBPtxType` 不写，读时没写就按推出的补上。
 #[mlir::op(
     "nvvm.mma.block_scale",
-    traits(LLVM_Type(operand_a, operand_b, operand_c), I32(scale_a_data), I16(byte_id_a, thread_id_a), I32(scale_b_data), I16(byte_id_b, thread_id_b), LLVM_AnyStruct(res), AttrSizedOperandSegments)
+    traits(LLVM_Type(operand_a, operand_b, operand_c), I32(scale_a_data), I16(byte_id_a, thread_id_a), I32(scale_b_data), I16(byte_id_b, thread_id_b), LLVM_AnyStruct(res), AttrSizedOperandSegments, MmaBlockScale(shape, multiplicand_a_ptx_type, multiplicand_b_ptx_type, scale_vec_size, block_scale_format, kind))
 )]
 pub struct MmaBlockScaleOp {
     #[attr(dialect = "nvvm.shape")]

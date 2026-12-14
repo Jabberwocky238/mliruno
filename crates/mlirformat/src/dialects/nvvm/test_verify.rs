@@ -1,5 +1,5 @@
 //! nvvm 方言的 op 约束（`traits(..)` 里的约束项，宏生成 `IRVerify`）：用例由上游 `Dialect/LLVMIR/invalid.mlir`、
-//! `Target/LLVMIR/nvvmir-invalid.mlir`、`Target/LLVMIR/nvvm/*invalid*.mlir` 逐段改写（mma / wmma 未搬）
+//! `Target/LLVMIR/nvvmir-invalid.mlir`、`Target/LLVMIR/nvvm/*invalid*.mlir` 逐段改写
 use mlircontext::{Context, Op};
 
 use crate::dialects::{arith, builtin, func, gpu, llvm, nvvm, vector};
@@ -44,6 +44,165 @@ fn upstream_invalid() {
     err::<nvvm::ShflOp>(r#"func.func @nvvm_invalid_shfl_pred_3(%arg0 : i32, %arg1 : i32, %arg2 : i32, %arg3 : i32) {
 %0 = nvvm.shfl.sync bfly %arg0, %arg3, %arg1, %arg2 {return_value_and_is_valid} : i32 -> !llvm.struct<(i32, i32)>
 }"#, "expected second element in the returned struct to be of type 'i1' but got 'i32' instead");
+    err::<nvvm::MmaOp>(r#"func.func @nvvm_invalid_mma_0(%a0 : f16, %a1 : f16,
+%b0 : vector<2xf16>, %b1 : vector<2xf16>,
+%c0 : f32, %c1 : f32, %c2 : f32, %c3 : f32,
+%c4 : f32, %c5 : f32, %c6 : f32, %c7 : f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)> {
+%0 = nvvm.mma.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1, %c2, %c3, %c4, %c5, %c6, %c7]
+{layoutA=#nvvm.mma_layout<row>, layoutB=#nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 4>} : (f16, vector<2xf16>, f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)>
+llvm.return %0 : !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)>
+}"#, "Could not match types for the A operands; expected one of 2xvector<2xf16> but got f16, f16");
+    err::<nvvm::MmaOp>(r#"func.func @nvvm_invalid_mma_1(%a0 : vector<2xf16>, %a1 : vector<2xf16>,
+%b0 : vector<2xf16>, %b1 : vector<2xf16>,
+%c0 : f32, %c1 : f32, %c2 : f32, %c3 : f32,
+%c4 : f32, %c5 : f32, %c6 : f32, %c7 : f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f16)> {
+%0 = nvvm.mma.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1, %c2, %c3, %c4, %c5, %c6, %c7]
+{layoutA=#nvvm.mma_layout<row>, layoutB=#nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 4>} : (vector<2xf16>, vector<2xf16>, f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f16)>
+llvm.return %0 : !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f16)>
+}"#, "Could not match allowed types for the result; expected one of !llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>, !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)> but got !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f16)>");
+    err::<nvvm::MmaOp>(r#"func.func @nvvm_invalid_mma_3(%a0 : vector<2xf16>, %a1 : vector<2xf16>,
+%b0 : vector<2xf16>, %b1 : vector<2xf16>,
+%c0 : vector<2xf16>, %c1 : vector<2xf16>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)> {
+%0 = nvvm.mma.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1] {layoutA=#nvvm.mma_layout<row>, layoutB=#nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 16>} : (vector<2xf16>, vector<2xf16>, vector<2xf16>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)>
+llvm.return %0 : !llvm.struct<(vector<2xf16>, vector<2xf16>)>
+}"#, "unimplemented variant for MMA shape <8, 8, 16>");
+    err::<nvvm::MmaOp>(r#"func.func @nvvm_invalid_mma_8(%a0 : i32, %a1 : i32,
+%b0 : i32,
+%c0 : i32, %c1 : i32, %c2 : i32, %c3 : i32) -> !llvm.struct<(i32, i32, i32, i32)> {
+%0 = nvvm.mma.sync A[%a0, %a1] B[%b0] C[%c0, %c1, %c2, %c3]
+{layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>,
+multiplicandAPtxType = #nvvm.mma_type<b1>, multiplicandBPtxType = #nvvm.mma_type<b1>,
+shape = #nvvm.shape<m = 16, n = 8, k = 128>} : (i32, i32, i32) -> !llvm.struct<(i32,i32,i32,i32)>
+llvm.return %0 : !llvm.struct<(i32,i32,i32,i32)>
+}"#, "op requires b1Op attribute");
+    err::<nvvm::MmaOp>(r#"llvm.func @nvvm_mma_m16n8k16_f32_f16(%a0 : vector<2xf16>, %a1 : vector<2xf16>,
+%a2 : vector<2xf16>, %a3 : vector<2xf16>,
+%b0 : vector<2xf16>, %b1 : vector<2xf16>,
+%c0 : vector<2xf16>, %c1 : vector<2xf16>) -> !llvm.struct<(f32, f32, f32, f32)> {
+%0 = nvvm.mma.sync A[%a0, %a1, %a2, %a3] B[%b0, %b1] C[%c0, %c1]
+{layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>,
+shape = #nvvm.shape<m = 16, n = 8, k = 16>} : (vector<2xf16>, vector<2xf16>, vector<2xf16>) -> !llvm.struct<(f32, f32, f32, f32)>
+llvm.return %0 : !llvm.struct<(f32, f32, f32, f32)>
+}"#, "ctype does not match dtype");
+    err::<nvvm::MmaOp>(r#"llvm.func @nvvm_mma_m16n8k16_f16_f32(%a0 : vector<2xf16>, %a1 : vector<2xf16>,
+%a2 : vector<2xf16>, %a3 : vector<2xf16>,
+%b0 : vector<2xf16>, %b1 : vector<2xf16>,
+%c0 : f32, %c1 : f32, %c2 : f32, %c3 : f32) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)> {
+%0 = nvvm.mma.sync A[%a0, %a1, %a2, %a3] B[%b0, %b1] C[%c0, %c1, %c2, %c3]
+{layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>,
+shape = #nvvm.shape<m = 16, n = 8, k = 16>} : (vector<2xf16>, vector<2xf16>, f32) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)>
+llvm.return %0 : !llvm.struct<(vector<2xf16>, vector<2xf16>)>
+}"#, "ctype does not match dtype");
+    err::<nvvm::WMMALoadOp>(r#"llvm.func @wmmaLoadOp_invalid_mem_space(%arg0: !llvm.ptr<5>, %arg1: i32) {
+%0 = nvvm.wmma.load %arg0, %arg1
+{eltype = #nvvm.mma_type<f16>, frag = #nvvm.mma_frag<a>, k = 16 : i32, layout = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (!llvm.ptr<5>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>
+llvm.return
+}"#, "expected source pointer in memory space 0, 1, 3");
+    err::<nvvm::WMMALoadOp>(r#"llvm.func @wmmaLoadOp_invalid_AOp(%arg0: !llvm.ptr<3>, %arg1: i32) {
+%0 = nvvm.wmma.load %arg0, %arg1
+{eltype = #nvvm.mma_type<f16>, frag = #nvvm.mma_frag<a>, k = 16 : i32, layout = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (!llvm.ptr<3>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>
+llvm.return
+}"#, "expected destination type is a structure of 8 elements of type 'vector<2xf16>'");
+    err::<nvvm::WMMALoadOp>(r#"llvm.func @wmmaLoadOp_invalid_BOp(%arg0: !llvm.ptr<3>, %arg1: i32) {
+%0 = nvvm.wmma.load %arg0, %arg1
+{eltype = #nvvm.mma_type<f16>, frag = #nvvm.mma_frag<b>, k = 16 : i32, layout = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (!llvm.ptr<3>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>
+llvm.return
+}"#, "expected destination type is a structure of 8 elements of type 'vector<2xf16>'");
+    err::<nvvm::WMMALoadOp>(r#"llvm.func @wmmaLoadOp_invalid_COp(%arg0: !llvm.ptr<3>, %arg1: i32) {
+%0 = nvvm.wmma.load %arg0, %arg1
+{eltype = #nvvm.mma_type<f16>, frag = #nvvm.mma_frag<c>, k = 16 : i32, layout = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (!llvm.ptr<3>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)>
+llvm.return
+}"#, "expected destination type is a structure of 4 elements of type 'vector<2xf16>'");
+    err::<nvvm::WMMAStoreOp>(r#"llvm.func @wmmaStoreOp_invalid_mem_space(%arg0: !llvm.ptr<5>, %arg1: i32,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 xf16>) {
+nvvm.wmma.store %arg0, %arg1, %arg2, %arg3, %arg4, %arg5
+{eltype = #nvvm.mma_type<f16>, k = 16 : i32, layout = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: !llvm.ptr<5>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>
+llvm.return
+}"#, "expected operands to be a source pointer in memory space 0, 1, 3");
+    err::<nvvm::WMMAMmaOp>(r#"llvm.func @gpu_wmma_mma_op_invalid_operands(%arg0: vector<2 x f16>, %arg1: vector<2 x f16>,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 x f16>,
+%arg6: vector<2 x f16>, %arg7: vector<2 x f16>,
+%arg8: vector<2 x f16>, %arg9: vector<2 x f16>,
+%arg10: vector<2 x f16>, %arg11: vector<2 x f16>,
+%arg12: vector<2 x f16>, %arg13: vector<2 x f16>,
+%arg14: vector<2 x f16>, %arg15: vector<2 x f16>,
+%arg16: vector<2 x f16>, %arg17: vector<2 x f16>,
+%arg18: vector<2 x f16>) {
+%0 = nvvm.wmma.mma %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18
+{eltypeA = #nvvm.mma_type<f16>, eltypeB = #nvvm.mma_type<f16>, k = 16 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>,
+vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>)
+-> !llvm.struct<(vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>)>
+llvm.return
+}"#, "expected 20 arguments");
+    err::<nvvm::WMMAMmaOp>(r#"llvm.func @gpu_wmma_mma_op_results(%arg0: vector<2 x f16>, %arg1: vector<2 x f16>,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 x f16>,
+%arg6: vector<2 x f16>, %arg7: vector<2 x f16>,
+%arg8: vector<2 x f16>, %arg9: vector<2 x f16>,
+%arg10: vector<2 x f16>, %arg11: vector<2 x f16>,
+%arg12: vector<2 x f16>, %arg13: vector<2 x f16>,
+%arg14: vector<2 x f16>, %arg15: vector<2 x f16>,
+%arg16: vector<2 x f16>, %arg17: vector<2 x f16>,
+%arg18: vector<2 x f16>, %arg19: vector<2 x f16>) {
+%0 = nvvm.wmma.mma %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18, %arg19
+{eltypeA = #nvvm.mma_type<f16>, eltypeB = #nvvm.mma_type<f16>, k = 16 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>,
+vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>, vector<2 x f16>)
+-> !llvm.struct<(vector<2 x f16>, vector<2 x f16>, vector<2 x f16>)>  llvm.return
+}"#, "expected destination type is a structure of 4 elements of type 'vector<2xf16>'");
+    err::<nvvm::WMMAMmaOp>(r#"llvm.func @gpu_wmma_mma_op_invalid_ab_operands(%arg0: vector<2 x f16>, %arg1: vector<2 x f16>,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 x f16>,
+%arg6: vector<2 x f16>, %arg7: vector<2 x f16>,
+%arg8: vector<2 x f16>, %arg9: vector<2 x f16>,
+%arg10: vector<2 x f16>, %arg11: vector<2 x f16>,
+%arg12: vector<2 x f16>, %arg13: vector<2 x f16>,
+%arg14: vector<2 x f16>, %arg15: f32,
+%arg16: f32, %arg17: f32, %arg18: f32, %arg19: f32,
+%arg20: f32, %arg21: f32, %arg22: f32, %arg23: f32) {
+%0 = nvvm.wmma.mma %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18, %arg19, %arg20, %arg21, %arg22, %arg23
+{eltypeA = #nvvm.mma_type<f16>, eltypeB = #nvvm.mma_type<f32>, k = 16 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, f32, f32, f32, f32, f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)>
+llvm.return
+}"#, "expected argument 15 to be of type 'vector<2xf16>'");
+    err::<nvvm::WMMAMmaOp>(r#"llvm.func @gpu_wmma_mma_op_invalid_c_operand(%arg0: vector<2 x f16>, %arg1: vector<2 x f16>,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 x f16>,
+%arg6: vector<2 x f16>, %arg7: vector<2 x f16>,
+%arg8: vector<2 x f16>, %arg9: vector<2 x f16>,
+%arg10: vector<2 x f16>, %arg11: vector<2 x f16>,
+%arg12: vector<2 x f16>, %arg13: vector<2 x f16>,
+%arg14: vector<2 x f16>, %arg15: vector<2xf16>,
+%arg16: f32, %arg17: f32, %arg18: f32, %arg19: f32,
+%arg20: f32, %arg21: f32, %arg22: f32, %arg23: vector<2xf16>) {
+%0 = nvvm.wmma.mma %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18, %arg19, %arg20, %arg21, %arg22, %arg23
+{eltypeA = #nvvm.mma_type<f16>, eltypeB = #nvvm.mma_type<f32>, k = 16 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, f32, f32, f32, vector<2xf16>) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, f32)>
+llvm.return
+}"#, "expected argument 23 to be of type 'f32'");
+    err::<nvvm::WMMAMmaOp>(r#"llvm.func @gpu_wmma_mma_op_invalid_result(%arg0: vector<2 x f16>, %arg1: vector<2 x f16>,
+%arg2: vector<2 x f16>, %arg3: vector<2 x f16>,
+%arg4: vector<2 x f16>, %arg5: vector<2 x f16>,
+%arg6: vector<2 x f16>, %arg7: vector<2 x f16>,
+%arg8: vector<2 x f16>, %arg9: vector<2 x f16>,
+%arg10: vector<2 x f16>, %arg11: vector<2 x f16>,
+%arg12: vector<2 x f16>, %arg13: vector<2 x f16>,
+%arg14: vector<2 x f16>, %arg15: vector<2xf16>,
+%arg16: f32, %arg17: f32, %arg18: f32, %arg19: f32,
+%arg20: f32, %arg21: f32, %arg22: f32, %arg23: f32) {
+%0 = nvvm.wmma.mma %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13, %arg14, %arg15, %arg16, %arg17, %arg18, %arg19, %arg20, %arg21, %arg22, %arg23
+{eltypeA = #nvvm.mma_type<f16>, eltypeB = #nvvm.mma_type<f32>, k = 16 : i32, layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<row>, m = 16 : i32, n = 16 : i32}
+: (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, f32, f32, f32, f32) -> !llvm.struct<(f32, f32, f32, f32, f32, f32, f32, vector<2xf16>)>
+llvm.return
+}"#, "expected destination type is a structure of 8 elements of type 'f32'");
     err::<nvvm::MapaOp>(r#"func.func @mapa(%a: !llvm.ptr, %b : i32) {
 %0 = nvvm.mapa %a, %b: !llvm.ptr -> !llvm.ptr<7>
 return
@@ -188,6 +347,20 @@ llvm.return
 %res = nvvm.clusterlaunchcontrol.query.cancel query = get_first_cta_id_x, %try_cancel_response : i1
 llvm.return
 }"#, "get_first_cta_id_x, get_first_cta_id_y, get_first_cta_id_z query types return an i32");
+    err::<nvvm::MmaOp>(r#"llvm.func @nvvm_mma_m16n8k32_s4_s4(%a0 : i32, %a1 : i32, %b0 : i32, %c0 : i32, %c1 : i32, %c2 : i32, %c3 : i32) -> !llvm.struct<(i32,i32,i32,i32)> {
+%0 = nvvm.mma.sync A[%a0, %a1] B[%b0] C[%c0, %c1, %c2, %c3]
+{layoutA = #nvvm.mma_layout<col>, layoutB = #nvvm.mma_layout<col>,
+multiplicandAPtxType = #nvvm.mma_type<s4>, multiplicandBPtxType = #nvvm.mma_type<s4>,
+intOverflowBehavior=#nvvm.mma_int_overflow<satfinite>,
+shape = #nvvm.shape<m = 16, n = 8, k = 32>} : (i32, i32, i32) -> !llvm.struct<(i32,i32,i32,i32)>
+llvm.return %0 : !llvm.struct<(i32,i32,i32,i32)>
+}"#, "Only m8n8k4 with f16 supports other layouts.");
+    err::<nvvm::WMMALoadOp>(r#"llvm.func @nvvm_wmma_load_a_f64(%arg0: !llvm.ptr, %arg1 : i32) {
+%0 = nvvm.wmma.load %arg0, %arg1
+{eltype = #nvvm.mma_type<f64>, frag = #nvvm.mma_frag<a>, k = 4 : i32, layout = #nvvm.mma_layout<row>, m = 8 : i32, n = 8 : i32}
+: (!llvm.ptr) -> !llvm.struct<(f64)>
+llvm.return
+}"#, "expected destination type to be f64");
     err::<nvvm::AddFOp>(r#"llvm.func @addf_invalid_f64_sat_ftz(%a : f64, %b : f64) -> f64 {
 %f1 = nvvm.addf %a, %b {sat = #nvvm.sat_mode<sat>, ftz=true} : f64
 llvm.return %f1 : f64

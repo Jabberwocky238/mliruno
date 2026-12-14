@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.wmma.load",
     format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)",
-    traits(I32Attr(m, n, k), LLVM_AnyPointer(ptr), I32(stride), AnyTypeOf<(LLVM_AnyStruct, F64)>(res))
+    traits(I32Attr(m, n, k), LLVM_AnyPointer(ptr), I32(stride), AnyTypeOf<(LLVM_AnyStruct, F64)>(res), WmmaLoad(ptr, m, n, k, eltype, frag, res))
 )]
 pub struct WMMALoadOp {
     pub ptr: ValueId,

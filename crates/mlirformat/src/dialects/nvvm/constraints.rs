@@ -1275,3 +1275,458 @@ impl Constraint<(&ValueId, &Type<'static>)> for Mapa {
         Ok(())
     }
 }
+
+// mma.sync / mma.sp.sync / mma(.sp).block_scale / wmma.*（上游 `MmaOp::verify` 等）。wmma 支持的组合见 `mma_tables.rs`（脚本生成）。
+
+/// 按文字建类型（`vector<2xf16>`、`!llvm.struct<(f32, f32)>`）
+fn ty(s: &str) -> Type<'static> {
+    crate::Cursor::fixed_type(s)
+}
+
+/// n 个 `elem` 的字面 struct
+fn struct_of(n: usize, elem: &str) -> Type<'static> {
+    ty(&format!("!llvm.struct<({})>", alloc::vec![elem; n].join(", ")))
+}
+
+/// 上游 `MmaOp::inferOperandMMAType`
+fn infer_mma_type(t: &Type<'_>, accumulator: bool) -> Option<&'static str> {
+    if is_kind(t, FloatKind::F64) {
+        return Some("f64");
+    }
+    if is_kind(t, FloatKind::F16) || *t == ty("vector<2xf16>") {
+        return Some("f16");
+    }
+    if is_kind(t, FloatKind::F32) {
+        return Some(if accumulator { "f32" } else { "tf32" });
+    }
+    if matches!(t, Type::Integer { .. }) {
+        return accumulator.then_some("s32");
+    }
+    let fs = struct_fields(t)?;
+    infer_mma_type(fs.first()?, accumulator)
+}
+
+fn is_int4(t: &str) -> bool {
+    t == "s4" || t == "u4"
+}
+
+fn is_int8(t: &str) -> bool {
+    t == "s8" || t == "u8"
+}
+
+fn is_int_ptx(t: &str) -> bool {
+    is_int4(t) || is_int8(t) || t == "b1" || t == "s32"
+}
+
+/// 乘数的 PTX 类型：写了属性取属性，否则同上游读入时由第一个操作数推断
+fn ptx_type(ssa: &SsaCfg<'_>, attr: &Option<Attribute<'static>>, operands: &[ValueId]) -> String {
+    if let Some(a) = attr {
+        return enum_text(a);
+    }
+    operands.first().and_then(|v| infer_mma_type(ssa.value(*v).ty(), true)).map_or_else(String::new, String::from)
+}
+
+/// 允许的一组操作数类型：n 个某类型
+type Frag = (usize, Type<'static>);
+
+/// `MmaOp::verify` / `MmaSpOp::verify` 共同的形状与类型检查；`sparse` 时按 mma.sp 的表
+fn mma_common(
+    ssa: &SsaCfg<'_>,
+    sparse: bool,
+    shape: &Attribute<'_>,
+    a_type: &str,
+    operands: [&Vec<ValueId>; 3],
+    res: &Type<'_>,
+) -> Result<(), String> {
+    let (i32_, f16x2, f32_, f64_) = (|| Type::int(32), || ty("vector<2xf16>"), || Type::Float(FloatKind::F32), || Type::Float(FloatKind::F64));
+    let f16x2x2 = || ty("!llvm.struct<(vector<2xf16>, vector<2xf16>)>");
+    let f16x2x4 = || ty("!llvm.struct<(vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>)>");
+    let f32x4 = || struct_of(4, "f32");
+    let shape3 = [shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k")];
+    let (mut allowed, mut ea, mut eb, mut ec, mut er): (Vec<[i64; 3]>, Vec<Frag>, Vec<Frag>, Vec<Frag>, Vec<Type<'static>>) = Default::default();
+    if shape3[0] == 16 {
+        let fp8 = ["e4m3", "e5m2", "e3m2", "e2m3", "e2m1"];
+        let (k_factor, mut frag_ty): (i64, Option<Type<'static>>) = match a_type {
+            "tf32" => {
+                er.push(f32x4());
+                if sparse {
+                    allowed.extend([[16, 8, 8], [16, 8, 16]]);
+                }
+                (4, Some(i32_()))
+            }
+            "bf16" => {
+                er.push(f32x4());
+                if sparse {
+                    allowed.extend([[16, 8, 16], [16, 8, 32]]);
+                }
+                (8, Some(i32_()))
+            }
+            "f16" => {
+                er.extend([f16x2x2(), f32x4()]);
+                if sparse {
+                    allowed.extend([[16, 8, 16], [16, 8, 32]]);
+                }
+                (8, Some(f16x2()))
+            }
+            t if (t == "e4m3" || t == "e5m2") || (sparse && fp8.contains(&t)) => {
+                er.extend([f16x2x2(), f32x4()]);
+                if sparse {
+                    allowed.push([16, 8, 64]);
+                }
+                (16, Some(i32_()))
+            }
+            t if is_int4(t) => {
+                if sparse {
+                    allowed.extend([[16, 8, 64], [16, 8, 128]]);
+                }
+                (32, None)
+            }
+            "b1" if !sparse => (128, None),
+            t if is_int8(t) => {
+                if sparse {
+                    allowed.extend([[16, 8, 32], [16, 8, 64]]);
+                }
+                (16, None)
+            }
+            t => return Err(format!("invalid shape or multiplicand type: {t}")),
+        };
+        if is_int_ptx(a_type) {
+            er.push(struct_of(4, "i32"));
+            ec.push((4, i32_()));
+            frag_ty = Some(i32_());
+        } else {
+            ec.extend([(2, f16x2()), (4, f32_())]);
+        }
+        let frag_ty = frag_ty.unwrap_or_else(i32_);
+        let unit_a = (shape3[0] / 8) * (shape3[2] / k_factor) / if sparse { 2 } else { 1 };
+        let unit_b = (shape3[1] / 8) * (shape3[2] / k_factor);
+        ea.push((unit_a.max(0) as usize, frag_ty.clone()));
+        eb.push((unit_b.max(0) as usize, frag_ty));
+        if !sparse {
+            allowed.extend([[16, 8, k_factor], [16, 8, k_factor * 2]]);
+        }
+        let result_ptx = infer_mma_type(res, true);
+        let accum_ptx = operands[2].first().and_then(|v| infer_mma_type(ssa.value(*v).ty(), true));
+        if result_ptx != accum_ptx {
+            return Err(String::from("ctype does not match dtype"));
+        }
+    }
+    if shape3[0] == 8 {
+        if a_type == "f16" {
+            ea.push((2, f16x2()));
+            eb.push((2, f16x2()));
+            er.extend([f16x2x4(), struct_of(8, "f32")]);
+            ec.extend([(4, f16x2()), (8, f32_())]);
+            allowed.push([8, 8, 4]);
+        }
+        if a_type == "f64" {
+            ea.push((1, f64_()));
+            eb.push((1, f64_()));
+            ec.push((2, f64_()));
+            er.push(struct_of(2, "f64"));
+            allowed.push([8, 8, 4]);
+        }
+        if is_int_ptx(a_type) {
+            ea.push((1, i32_()));
+            eb.push((1, i32_()));
+            ec.push((2, i32_()));
+            er.push(struct_of(2, "i32"));
+            if is_int4(a_type) {
+                allowed.push([8, 8, 32]);
+            }
+            if is_int8(a_type) {
+                allowed.push([8, 8, 16]);
+            }
+            if a_type == "b1" && !sparse {
+                allowed.push([8, 8, 128]);
+            }
+        }
+    }
+    if ea.is_empty() || eb.is_empty() || ec.is_empty() || !allowed.contains(&shape3) {
+        return Err(format!("unimplemented variant for MMA shape <{}, {}, {}>", shape3[0], shape3[1], shape3[2]));
+    }
+    for ((name, want), vals) in ["A", "B", "C"].iter().zip([&ea, &eb, &ec]).zip(operands) {
+        let got: Vec<&Type<'_>> = vals.iter().map(|v| ssa.value(*v).ty()).collect();
+        if !want.iter().any(|(n, t)| got.len() == *n && got.iter().all(|g| *g == t)) {
+            let exp: String = want.iter().map(|(n, t)| format!("{n}x{t} ")).collect();
+            let got: Vec<String> = got.iter().map(|t| format!("{t}")).collect();
+            return Err(format!("Could not match types for the {name} operands; expected one of {exp}but got {}", got.join(", ")));
+        }
+    }
+    if !er.iter().any(|t| t == res) {
+        let exp: Vec<String> = er.iter().map(|t| format!("{t}")).collect();
+        return Err(format!("Could not match allowed types for the result; expected one of {} but got {res}", exp.join(", ")));
+    }
+    Ok(())
+}
+
+/// `nvvm.mma.sync`（`MmaOp::verify`）
+pub struct MmaSync;
+
+type MmaArgs<'f> = (
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Option<Attribute<'static>>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Option<Attribute<'static>>,
+    &'f Vec<ValueId>,
+    &'f Vec<ValueId>,
+    &'f Vec<ValueId>,
+    &'f Type<'static>,
+);
+
+impl Constraint<MmaArgs<'_>> for MmaSync {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (shape, b1, ovf, la, lb, ta, tb, a, b, c, res): MmaArgs<'_>) -> Result<(), String> {
+        let a_type = ptx_type(ssa, ta, a);
+        mma_common(ssa, false, shape, &a_type, [a, b, c], res)?;
+        if a_type == "b1" && b1.is_none() {
+            return Err(String::from("op requires b1Op attribute"));
+        }
+        if (is_int4(&a_type) || is_int8(&a_type)) && ovf.is_none() {
+            return Err(String::from("op requires intOverflowBehavior attribute"));
+        }
+        let (m, n, k) = (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k"));
+        let m8n8k4_f16 = m == 8 && n == 8 && k == 4 && a_type == "f16";
+        if !m8n8k4_f16 && (enum_text(la) != "row" || enum_text(lb) != "col") {
+            let b_type = ptx_type(ssa, tb, b);
+            return Err(format!(
+                "requires layoutA = #nvvm.mma_layout<row> and layoutB = #nvvm.mma_layout<col> for shape <{m}, {n}, {k}> with element types {a_type} and {b_type}. Only m8n8k4 with f16 supports other layouts."
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.mma.sp.sync`（`MmaSpOp::verify`）
+pub struct MmaSpSync;
+
+type MmaSpArgs<'f> = (
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Option<Attribute<'static>>,
+    &'f Vec<ValueId>,
+    &'f Vec<ValueId>,
+    &'f Vec<ValueId>,
+    &'f ValueId,
+    &'f ValueId,
+    &'f Type<'static>,
+);
+
+impl Constraint<MmaSpArgs<'_>> for MmaSpSync {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (shape, ovf, ta, a, b, c, meta, sel, res): MmaSpArgs<'_>) -> Result<(), String> {
+        let a_type = ptx_type(ssa, ta, a);
+        mma_common(ssa, true, shape, &a_type, [a, b, c], res)?;
+        if (is_int4(&a_type) || is_int8(&a_type)) && ovf.is_none() {
+            return Err(String::from("op requires intOverflowBehavior attribute"));
+        }
+        if !int_w(ssa.value(*meta).ty(), 32) {
+            return Err(String::from("sparse metadata must be i32 type"));
+        }
+        if !int_w(ssa.value(*sel).ty(), 32) {
+            return Err(String::from("sparsity selector must be i32 type"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.mma.block_scale`（`MmaBlockScaleOp::verify`：报最后一条）
+pub struct MmaBlockScale;
+
+type BlockScaleArgs<'f> = (
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Option<Attribute<'static>>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+);
+
+/// mxf4 / mxf4nvf4 两种 kind 在 `geom`（`m16n8k64` / `m16n8k128`）上的检查（报最后一条）
+fn block_scale_fp4(geom: &str, ta: &str, tb: &str, kind: &str, vec: &str, fmt: &str) -> Result<(), String> {
+    let mut out = Ok(());
+    if ta != "e2m1" || tb != "e2m1" {
+        out = Err(format!("unsupported MMATypes attribute for mma.{geom}.(mxf4nvf4|mxf4)"));
+    }
+    match kind {
+        "mxf4" => {
+            if vec != "x2" {
+                out = Err(format!("unsupported ScaleVecSize attribute for mma.{geom}.mxf4"));
+            }
+            if fmt != "ue8m0" {
+                out = Err(format!("unsupported BlockScaleFormat attribute for mma.{geom}.mxf4"));
+            }
+        }
+        "mxf4nvf4" => {
+            if !((vec == "x2" && fmt == "ue8m0") || (vec == "x4" && (fmt == "ue4m3" || fmt == "ue8m0"))) {
+                out = Err(format!("unsupported ScaleVecSize and BlockScaleFormat attributes for mma.{geom}.mxf4nvf4"));
+            }
+        }
+        _ => out = Err(format!("unsupported Kind attribute for mma.{geom}")),
+    }
+    out
+}
+
+fn block_scale_f8f6f4(geom: &str, kind: &str, vec: &str, fmt: &str) -> Result<(), String> {
+    if !(kind == "mxf8f6f4" && vec == "x1" && fmt == "ue8m0") {
+        return Err(format!("unsupported Kind, ScaleVecSize and BlockScaleFormat attributes for mma.{geom}"));
+    }
+    Ok(())
+}
+
+impl Constraint<BlockScaleArgs<'_>> for MmaBlockScale {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, ta, tb, vec, fmt, kind): BlockScaleArgs<'_>) -> Result<(), String> {
+        let (ta, tb) = (ta.as_ref().map(enum_text).unwrap_or_default(), tb.as_ref().map(enum_text).unwrap_or_default());
+        let (vec, fmt, kind) = (enum_text(vec), enum_text(fmt), enum_text(kind));
+        match (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k")) {
+            (16, 8, 64) => block_scale_fp4("m16n8k64", &ta, &tb, &kind, &vec, &fmt),
+            (16, 8, 32) => block_scale_f8f6f4("m16n8k32", &kind, &vec, &fmt),
+            _ => Err(String::from("unsupported Geom for mma with block scaling")),
+        }
+    }
+}
+
+/// `nvvm.mma.sp.block_scale`（`MmaSpBlockScaleOp::verify`）
+pub struct MmaSpBlockScale;
+
+type SpBlockScaleArgs<'f> = (
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Option<Attribute<'static>>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f bool,
+);
+
+impl Constraint<SpBlockScaleArgs<'_>> for MmaSpBlockScale {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, ta, tb, vec, fmt, kind, ordered): SpBlockScaleArgs<'_>) -> Result<(), String> {
+        if !*ordered {
+            return Err(String::from("'orderedMetadata' attribute is mandatory"));
+        }
+        let (ta, tb) = (ta.as_ref().map(enum_text).unwrap_or_default(), tb.as_ref().map(enum_text).unwrap_or_default());
+        let (vec, fmt, kind) = (enum_text(vec), enum_text(fmt), enum_text(kind));
+        match (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k")) {
+            (16, 8, 128) => block_scale_fp4("m16n8k128", &ta, &tb, &kind, &vec, &fmt),
+            (16, 8, 64) => block_scale_f8f6f4("m16n8k64", &kind, &vec, &fmt),
+            _ => Err(String::from("unsupported Geom for sparse mma with block scaling")),
+        }
+    }
+}
+
+/// 上游 `inferMMATypeFromMNK`：片段的元素类型与个数
+fn mma_frag_type(eltype: &str, frag: &str, m: i64, n: i64, k: i64) -> Option<(Type<'static>, usize)> {
+    let (rows, cols) = match frag {
+        "a" => (m, k),
+        "b" => (k, n),
+        _ => (m, n),
+    };
+    let ab = frag == "a" || frag == "b";
+    let (elem, count) = match eltype {
+        "f16" => (ty("vector<2xf16>"), if ab { 8 } else { 4 }),
+        "f32" => (Type::Float(FloatKind::F32), 8),
+        "f64" => (Type::Float(FloatKind::F64), if ab { 1 } else { 2 }),
+        "tf32" => (Type::int(32), 4),
+        "s8" | "u8" => {
+            let par = match frag {
+                "a" => rows,
+                "b" => cols,
+                _ => 0,
+            };
+            (Type::int(32), match par {
+                16 => 2,
+                8 => 1,
+                32 => 4,
+                _ => 0,
+            })
+        }
+        "s32" => (Type::int(32), 8),
+        _ => return None,
+    };
+    (count != 0).then_some((elem, count))
+}
+
+fn attr_i64(a: &Attribute<'_>) -> i64 {
+    int(a).unwrap_or(0)
+}
+
+/// `nvvm.wmma.load`（`WMMALoadOp::verify`）
+pub struct WmmaLoad;
+
+type WmmaLoadArgs<'f> = (&'f ValueId, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'static>);
+
+impl Constraint<WmmaLoadArgs<'_>> for WmmaLoad {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ptr, m, n, k, eltype, frag, res): WmmaLoadArgs<'_>) -> Result<(), String> {
+        if !matches!(space(ssa.value(*ptr).ty()), Some(0 | 1 | 3)) {
+            return Err(String::from("expected source pointer in memory space 0, 1, 3"));
+        }
+        let (m, n, k, eltype, frag) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(eltype), enum_text(frag));
+        if !super::mma_tables::WMMA_LOAD.iter().any(|r| *r == (m, n, k, frag.as_str(), eltype.as_str())) {
+            return Err(String::from("invalid attribute combination"));
+        }
+        let Some((elem, count)) = mma_frag_type(&eltype, &frag, m, n, k) else { return Err(String::from("invalid attribute combination")) };
+        if is_kind(&elem, FloatKind::F64) && count == 1 {
+            if !is_kind(res, FloatKind::F64) {
+                return Err(String::from("expected destination type to be f64"));
+            }
+            return Ok(());
+        }
+        if *res != struct_of(count, &format!("{elem}")) {
+            return Err(format!("expected destination type is a structure of {count} elements of type '{elem}'"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.wmma.store`（`WMMAStoreOp::verify`）
+pub struct WmmaStore;
+
+type WmmaStoreArgs<'f> = (&'f ValueId, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Vec<ValueId>);
+
+impl Constraint<WmmaStoreArgs<'_>> for WmmaStore {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ptr, m, n, k, eltype, args): WmmaStoreArgs<'_>) -> Result<(), String> {
+        if !matches!(space(ssa.value(*ptr).ty()), Some(0 | 1 | 3)) {
+            return Err(String::from("expected operands to be a source pointer in memory space 0, 1, 3"));
+        }
+        let (m, n, k, eltype) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(eltype));
+        if !super::mma_tables::WMMA_STORE.iter().any(|r| *r == (m, n, k, "d", eltype.as_str())) {
+            return Err(String::from("invalid attribute combination"));
+        }
+        let Some((elem, count)) = mma_frag_type(&eltype, "c", m, n, k) else { return Err(String::from("invalid attribute combination")) };
+        if args.len() != count {
+            return Err(format!("expected {count} data operands"));
+        }
+        if args.iter().any(|v| *ssa.value(*v).ty() != elem) {
+            return Err(format!("expected data operands of type '{elem}'"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.wmma.mma`（`WMMAMmaOp::verify`）
+pub struct WmmaMma;
+
+type WmmaMmaArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Vec<ValueId>, &'f Type<'static>);
+
+impl Constraint<WmmaMmaArgs<'_>> for WmmaMma {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (m, n, k, ea, eb, args, res): WmmaMmaArgs<'_>) -> Result<(), String> {
+        let (m, n, k, ea, eb) = (attr_i64(m), attr_i64(n), attr_i64(k), enum_text(ea), enum_text(eb));
+        if !super::mma_tables::WMMA_MMA.iter().any(|r| *r == (m, n, k, ea.as_str(), eb.as_str())) {
+            return Err(String::from("invalid attribute combination"));
+        }
+        let frags = [mma_frag_type(&ea, "a", m, n, k), mma_frag_type(&ea, "b", m, n, k), mma_frag_type(&eb, "c", m, n, k)];
+        let [Some(fa), Some(fb), Some(fc)] = frags else { return Err(String::from("invalid attribute combination")) };
+        let want: Vec<&Type<'static>> = [&fa, &fb, &fc].iter().flat_map(|(t, n)| core::iter::repeat_n(t, *n)).collect();
+        if args.len() != want.len() {
+            return Err(format!("expected {} arguments", want.len()));
+        }
+        if let Some(i) = args.iter().zip(&want).position(|(v, t)| ssa.value(*v).ty() != *t) {
+            return Err(format!("expected argument {i} to be of type '{}'", want[i]));
+        }
+        if *res != struct_of(fc.1, &format!("{}", fc.0)) {
+            return Err(format!("expected destination type is a structure of {} elements of type '{}'", fc.1, fc.0));
+        }
+        Ok(())
+    }
+}
