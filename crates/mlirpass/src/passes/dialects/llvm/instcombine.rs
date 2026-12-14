@@ -743,6 +743,22 @@ impl<'a> Rule<'a> for SplatOfExtract {
     }
 }
 
+/// 取反的谓词（!(a p b) = a p' b）
+fn invert_pred(p: ICmpPredicate) -> ICmpPredicate {
+    match p {
+        ICmpPredicate::Eq => ICmpPredicate::Ne,
+        ICmpPredicate::Ne => ICmpPredicate::Eq,
+        ICmpPredicate::Ult => ICmpPredicate::Uge,
+        ICmpPredicate::Uge => ICmpPredicate::Ult,
+        ICmpPredicate::Ule => ICmpPredicate::Ugt,
+        ICmpPredicate::Ugt => ICmpPredicate::Ule,
+        ICmpPredicate::Slt => ICmpPredicate::Sge,
+        ICmpPredicate::Sge => ICmpPredicate::Slt,
+        ICmpPredicate::Sle => ICmpPredicate::Sgt,
+        ICmpPredicate::Sgt => ICmpPredicate::Sle,
+    }
+}
+
 /// llvm.or
 struct Or;
 
@@ -1046,7 +1062,23 @@ impl<'a> Rule<'a> for ICmp {
                     let (t, f) = (one(rw, a), one(rw, b));
                     return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: Type::int(1), ..Default::default() });
                 }
-                // 只有一臂已知时折成 c && / || 另一臂的比较：选指令没有 ccmp，与 / 或的 i1 要 cset 物化，hex 反而变长（同 LLVM 要配 ccmp 才划算），不做
+                // 只有一臂已知：c && / || 另一臂的比较（c 取反时取反谓词）。c 要是 icmp：与 / 或的两边都是只用一次的新 icmp，
+                // 选指令出 cmp + ccmp（5b c7f7f939c），i1 不物化（没有 ccmp 时 hex 反而变长）
+                (Some(a), None) | (None, Some(a)) => {
+                    let true_known = ka.is_some();
+                    let Some(c) = rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>() else { return false };
+                    // 真臂已知：结果 = c ? a : (B op C)；a 为真 → c || cmp_B，a 为假 → !c && cmp_B
+                    // 假臂已知：结果 = c ? (A op C) : a；a 为真 → !c || cmp_A，a 为假 → c && cmp_A
+                    let other = if true_known { sel.false_value } else { sel.true_value };
+                    let negate = true_known != a;
+                    let pred = if negate { invert_pred(c.predicate) } else { c.predicate };
+                    let cc = rw.create_value(&llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: pred, res: Type::int(1), ..Default::default() }, op);
+                    let cmp = rw.create_value(&llvm::ICmpOp { lhs: other, rhs: r.rhs, predicate: r.predicate, res: Type::int(1), ..Default::default() }, op);
+                    if a {
+                        return rw.replace_with(op, &llvm::OrOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+                    }
+                    return rw.replace_with(op, &llvm::AndOp { lhs: cc, rhs: cmp, res: Type::int(1), ..Default::default() });
+                }
                 _ => {}
             }
         }
