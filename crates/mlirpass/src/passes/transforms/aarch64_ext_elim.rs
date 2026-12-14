@@ -48,6 +48,7 @@ impl Pass for Aarch64ExtElim {
             sink_sub_into_cmp(ssa, region, cx.dialects());
             post_index(ssa, region, cx.dialects());
             merge_flags(ssa, region);
+            merge_flags_across(ssa, region);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -330,6 +331,101 @@ fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::
     op
 }
 
+/// 比较 `o` 与前面的 `p` 一样（同名、同属性、操作数同值），`o` 的数值结果（`cmp` 即 `subs zr, …` 丢弃的差）没人用
+fn same_compare(ssa: &SsaCfg<'_>, p: OpId, o: OpId) -> bool {
+    ssa.op(p).name() == ssa.op(o).name()
+        && ssa.op(p).operands().len() == ssa.op(o).operands().len()
+        && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
+        && ssa.op(o).regions().is_empty()
+        && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types() }
+        && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses() || Gpr::try_from(ssa.value(r).ty()).map_or(true, |g| g.num.is_none()))
+}
+
+/// `o` 写的 NZCV
+fn flags_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<ValueId> {
+    ssa.op(o).results().iter().copied().find(|&r| Nzcv::try_from(ssa.value(r).ty()).is_ok())
+}
+
+/// 同一块里两次一样的比较 `c1` …… `c2`，中间隔着别的比较组（比较和读它标志的 op）：把中间的组（连同块内排在 `c2`
+/// 最后一个读者之前、用到它们结果的纯运算）挪到 `c2` 最后一个读者之后，`c2` 的读者改读 `c1` 的标志、删掉 `c2`
+/// （同 LLVM 把读同一个标志的 op 排在一起；调度保持 NZCV 的先后，不会再排回去）。u128 按变量移位要测 `s & 64`、给几个
+/// `csel` 用（ryu format64）
+fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    for b in ssa.region(region).blocks().to_vec() {
+        'again: loop {
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            let pos = |o: OpId| ops.iter().position(|&x| x == o);
+            for j in 0..ops.len() {
+                let c2 = ops[j];
+                if !is_compare(ssa, c2) {
+                    continue;
+                }
+                let Some(f2) = flags_of(ssa, c2) else { continue };
+                // 往前找一样的比较；中间有调用 / region 一类的写标志 op 就停
+                let Some(i) = (0..j).rev().take_while(|&k| !writes_flags(ssa, ops[k]) || is_compare(ssa, ops[k])).find(|&k| is_compare(ssa, ops[k]) && same_compare(ssa, ops[k], c2)) else { continue };
+                if (i + 1..j).all(|k| !writes_flags(ssa, ops[k])) {
+                    continue; // 相邻的由 merge_flags 合并
+                }
+                let c1 = ops[i];
+                let Some(f1) = flags_of(ssa, c1) else { continue };
+                let readers: Vec<OpId> = ssa.value(f2).uses().iter().map(|u| u.op).collect();
+                let Some(rp) = readers.iter().map(|&r| pos(r)).collect::<Option<Vec<usize>>>() else { continue };
+                let Some(&last) = rp.iter().max() else { continue };
+                // 读者里有终结符（`b.cond`）：后面挪不进去
+                if last + 1 >= ops.len() {
+                    continue;
+                }
+                // `c1` 的读者都在中间第一个写标志的 op 之前
+                let first_w = (i + 1..j).find(|&k| writes_flags(ssa, ops[k])).unwrap_or(j);
+                if ssa.value(f1).uses().iter().any(|u| pos(u.op).is_none_or(|p| p > first_w)) {
+                    continue;
+                }
+                // 要挪的：中间写标志的 op、它们的标志读者、块内 `last` 之前用到这些结果的 op（闭包）
+                let mut mv: Vec<bool> = vec![false; ops.len()];
+                for k in i + 1..j {
+                    if writes_flags(ssa, ops[k]) {
+                        mv[k] = true;
+                    }
+                }
+                let mut changed = true;
+                while changed {
+                    changed = false;
+                    for k in i + 1..=last {
+                        if mv[k] || k == j {
+                            continue;
+                        }
+                        let uses_moved = ssa.op(ops[k]).operands().iter().any(|&v| ssa.value(v).defining_op().and_then(pos).is_some_and(|d| mv[d]));
+                        if uses_moved {
+                            mv[k] = true;
+                            changed = true;
+                        }
+                    }
+                }
+                // 挪的 op 都是有结果的纯运算（不读写内存、不是调用 / 跳转），里面没有 `c2` 和它的读者
+                let ok = (i + 1..=last).filter(|&k| mv[k]).all(|k| {
+                    let op = ssa.op(ops[k]);
+                    let n = op.name();
+                    !op.results().is_empty() && op.regions().is_empty() && !is_call(n) && !n.starts_with("aarch64.ld") && !n.starts_with("aarch64.st") && !n.starts_with("aarch64.ca") && !n.starts_with("aarch64.sw") && !readers.contains(&ops[k])
+                });
+                if !ok {
+                    continue;
+                }
+                let mut after = ops[last];
+                for k in i + 1..=last {
+                    if mv[k] {
+                        ssa.op_mut(ops[k]).move_to(mlirformat::At::After(after));
+                        after = ops[k];
+                    }
+                }
+                ssa.value_mut(f2).replace_all_uses(f1);
+                ssa.op_mut(c2).erase();
+                continue 'again;
+            }
+            break;
+        }
+    }
+}
+
 /// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
 fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
     for b in ssa.region(region).blocks().to_vec() {
@@ -344,13 +440,7 @@ fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
                 continue;
             }
             if let Some(p) = last
-                && ssa.op(p).name() == ssa.op(o).name()
-                && ssa.op(p).operands().len() == ssa.op(o).operands().len()
-                && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
-                && ssa.op(o).regions().is_empty()
-                && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types() }
-                // 物理寄存器的结果（`cmp` 即 `subs zr, …` 丢弃的差）只在没人用时合并
-                && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses() || Gpr::try_from(ssa.value(r).ty()).map_or(true, |g| g.num.is_none()))
+                && same_compare(ssa, p, o)
             {
                 let (old, new): (Vec<ValueId>, Vec<ValueId>) = (ssa.op(o).results().to_vec(), ssa.op(p).results().to_vec());
                 for (r, n) in old.into_iter().zip(new) {
