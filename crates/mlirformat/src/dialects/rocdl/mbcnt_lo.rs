@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.mbcnt.lo",
     format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, I32(in0), I32(in1), I32(res))
 )]
 pub struct MbcntLoOp {
     pub in0: ValueId,

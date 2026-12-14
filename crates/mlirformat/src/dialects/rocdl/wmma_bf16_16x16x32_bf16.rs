@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.wmma.bf16.16x16x32.bf16",
-    format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)",
+    traits(LLVM_ScalarOrVectorOf<BF16>(a), LLVM_ScalarOrVectorOf<BF16>(b), LLVM_ScalarOrVectorOf<BF16>(c), LLVM_ScalarOrVectorOf<BF16>(res))
 )]
 pub struct WmmaBf1616x16x32Bf16Op {
     pub a: ValueId,

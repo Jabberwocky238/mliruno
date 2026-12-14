@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.raw.ptr.buffer.store",
-    format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)"
+    format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)",
+    traits(LLVM_Type(vdata), LLVM_PointerInAddressSpace<8>(rsrc), I32(offset), I32(soffset), NonAtomicBufferAux(aux))
 )]
 pub struct RawPtrBufferStoreOp {
     pub vdata: ValueId,

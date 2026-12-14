@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.ds.atomic.barrier.arrive.rtn.b64",
-    format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)"
+    format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)",
+    traits(LLVM_PointerInAddressSpace<3>(barrier_ptr), I64(val), I64(res))
 )]
 pub struct DsAtomicBarrierArriveRtnOp {
     #[name = "barrierPtr"]

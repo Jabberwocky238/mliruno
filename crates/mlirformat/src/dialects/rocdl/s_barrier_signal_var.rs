@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.s.barrier.signal.var",
-    format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))"
+    format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))",
+    traits(LLVM_PointerInAddressSpace<3>(ptr))
 )]
 pub struct BarrierSignalVarOp {
     pub ptr: ValueId,

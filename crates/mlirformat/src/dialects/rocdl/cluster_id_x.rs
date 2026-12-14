@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cluster.id.x",
     format = "(`range` $range^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_Type(res))
 )]
 pub struct ClusterIdXOp {
     #[attr(dialect = "llvm.constant_range")]

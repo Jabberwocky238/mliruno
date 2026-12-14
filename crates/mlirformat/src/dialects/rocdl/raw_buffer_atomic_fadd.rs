@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.buffer.atomic.fadd",
     format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)",
-    traits(AllTypesMatch(res, vdata))
+    traits(AllTypesMatch(res, vdata), AtomicBufferAux(aux))
 )]
 pub struct RawBufferAtomicFAddOp {
     pub vdata: ValueId,

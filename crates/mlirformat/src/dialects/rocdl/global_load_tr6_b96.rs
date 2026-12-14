@@ -3,7 +3,8 @@ use super::*;
 /// Loads and transposes a matrix from global memory to registers (available in gfx1250+).
 #[mlir::op(
     "rocdl.global.load.tr6.b96",
-    format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)"
+    format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)",
+    traits(LLVM_PointerInAddressSpace<1>(ptr), LLVM_Type(res))
 )]
 pub struct GlobalLoadTr6B96Op {
     pub ptr: ValueId,

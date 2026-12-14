@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.s.setprio",
-    format = "$priority attr-dict"
+    format = "$priority attr-dict",
+    traits(Setprio(priority))
 )]
 pub struct SetPrioOp {
     #[attr(int = "i16")]

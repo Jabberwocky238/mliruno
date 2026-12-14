@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.wmma.i32.16x16x16.iu4",
-    format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)",
+    traits(LLVM_ScalarOrVectorOf<AnyInteger>(a), LLVM_ScalarOrVectorOf<AnyInteger>(b), LLVM_ScalarOrVectorOf<AnyInteger>(c), LLVM_ScalarOrVectorOf<AnyInteger>(res))
 )]
 pub struct WmmaI3216x16x16Iu4Op {
     #[name = "signA"]

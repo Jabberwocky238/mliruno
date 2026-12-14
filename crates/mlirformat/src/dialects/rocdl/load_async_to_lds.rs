@@ -3,7 +3,8 @@ use super::*;
 /// Gathering load to LDS that requires explicit async memory tracking
 #[mlir::op(
     "rocdl.load.async.to.lds",
-    format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))"
+    format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))",
+    traits(LLVM_AnyPointer(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), PreGfx12Aux(aux))
 )]
 pub struct LoadAsyncToLDSOp {
     #[name = "globalPtr"]

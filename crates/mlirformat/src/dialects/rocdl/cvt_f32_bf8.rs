@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cvt.f32.bf8",
     format = "attr-dict $srcA `[` $byteSel `]` `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, I32(src_a), LLVM_Type(res))
 )]
 pub struct CvtF32Bf8Op {
     #[name = "srcA"]

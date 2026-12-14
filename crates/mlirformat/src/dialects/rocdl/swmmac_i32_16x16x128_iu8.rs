@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.swmmac.i32.16x16x128.iu8",
-    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type(operands, $res)",
+    traits(LLVM_ScalarOrVectorOf<AnyInteger>(a), LLVM_ScalarOrVectorOf<AnyInteger>(b), LLVM_ScalarOrVectorOf<AnyInteger>(c), I32(index), LLVM_ScalarOrVectorOf<AnyInteger>(res))
 )]
 pub struct SwmmacI3216x16x128Iu8Op {
     #[name = "signA"]

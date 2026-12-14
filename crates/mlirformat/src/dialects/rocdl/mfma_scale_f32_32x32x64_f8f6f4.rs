@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.mfma.scale.f32.32x32x64.f8f6f4",
-    format = "$a `,` $b `,` $c `,` $cbsz `,` $blgp `,` $opselA `,` $scaleA `,` $opselB `,` $scaleB attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c `,` $cbsz `,` $blgp `,` $opselA `,` $scaleA `,` $opselB `,` $scaleB attr-dict `:` functional-type(operands, $res)",
+    traits(LLVM_VectorOf<I32>(a), LLVM_VectorOf<I32>(b), LLVM_VectorOf<F32>(c), I32(scale_a), I32(scale_b), LLVM_ScalarOrVectorOf<F32>(res))
 )]
 pub struct MfmaScaleF3232x32x64F8f6f4Op {
     pub a: ValueId,

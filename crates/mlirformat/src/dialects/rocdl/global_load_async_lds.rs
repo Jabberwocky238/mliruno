@@ -3,7 +3,8 @@ use super::*;
 /// Version of rocdl.load.async.to.lds specialized to global pointers
 #[mlir::op(
     "rocdl.global.load.async.lds",
-    format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))"
+    format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))",
+    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), PreGfx12Aux(aux))
 )]
 pub struct GlobalLoadAsyncLDSOp {
     #[name = "globalPtr"]

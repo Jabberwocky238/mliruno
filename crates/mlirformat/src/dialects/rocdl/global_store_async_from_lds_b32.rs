@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.global.store.async.from.lds.b32",
-    format = "$globalPtr `,` $ldsPtr `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))"
+    format = "$globalPtr `,` $ldsPtr `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))",
+    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), Gfx12Aux(aux))
 )]
 pub struct GlobalStoreAsyncFromLDSB32Op {
     #[name = "globalPtr"]

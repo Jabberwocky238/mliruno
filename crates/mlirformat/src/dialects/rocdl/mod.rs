@@ -5,6 +5,7 @@ use mlircontext::{Attribute, BlockId, Context, Extended, IntoStatic, RegionId, S
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, PropValue, SsaCfg};
+use constraints::{AtomicBufferAux, CountI16, CountI32, Gfx12Aux, Gfx12CachePolicy, Gfx12Cpol, IdI16, IdI32, IglpOpt, NonAtomicBufferAux, PreGfx12Aux, ROCDL_I32PairStruct, SchedBarrier, SchedGroupBarrier, Setprio, Waitcnt};
 
 #[mlir::dialect("rocdl")]
 pub struct RocdlDialect;
@@ -466,6 +467,9 @@ impl PropValue for CachePolicy {
     }
 }
 
+mod constraints;
+#[cfg(test)]
+mod test_verify;
 mod cos;
 mod exp;
 mod exp2;

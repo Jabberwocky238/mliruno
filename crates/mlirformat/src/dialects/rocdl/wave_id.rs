@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.wave.id",
     format = "(`range` $range^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_Type(res))
 )]
 pub struct WaveIdOp {
     #[attr(dialect = "llvm.constant_range")]

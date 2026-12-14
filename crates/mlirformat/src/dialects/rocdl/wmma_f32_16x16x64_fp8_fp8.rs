@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.wmma.f32.16x16x64.fp8_fp8",
-    format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)",
+    traits(LLVM_ScalarOrVectorOf<AnyInteger>(a), LLVM_ScalarOrVectorOf<AnyInteger>(b), LLVM_ScalarOrVectorOf<F32>(c), LLVM_ScalarOrVectorOf<F32>(res))
 )]
 pub struct WmmaF3216x16x64Fp8Fp8Op {
     pub a: ValueId,

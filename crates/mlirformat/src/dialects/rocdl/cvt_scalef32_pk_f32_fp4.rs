@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cvt.scalef32.pk.f32.fp4",
     format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, I32(src), F32(scale), FixedVectorOfLengthAndType<2, F32>(res))
 )]
 pub struct CvtScaleF32PkF32Fp4Op {
     #[dtype(is = i32)]

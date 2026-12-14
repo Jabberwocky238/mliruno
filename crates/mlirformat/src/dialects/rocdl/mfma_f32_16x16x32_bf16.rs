@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.mfma.f32.16x16x32.bf16",
-    format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type(operands, $res)"
+    format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type(operands, $res)",
+    traits(FixedVectorOfLengthAndType<8, BF16>(a), FixedVectorOfLengthAndType<8, BF16>(b), FixedVectorOfLengthAndType<4, F32>(c), FixedVectorOfLengthAndType<4, F32>(res))
 )]
 pub struct MfmaF3216x16x32Bf16Op {
     pub a: ValueId,

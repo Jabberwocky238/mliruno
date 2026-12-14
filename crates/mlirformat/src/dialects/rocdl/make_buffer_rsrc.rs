@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.make.buffer.rsrc",
     format = "operands attr-dict `:` type($base) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_AnyPointer(base), I16(stride), I64(num_records), I32(flags), LLVM_AnyPointer(res))
 )]
 pub struct MakeBufferRsrcOp {
     #[dtype(stripped = "!llvm.ptr")]

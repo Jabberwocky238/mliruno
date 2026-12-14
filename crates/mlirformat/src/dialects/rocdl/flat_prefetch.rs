@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.flat.prefetch",
-    format = "$ptr `,` $cachePolicy attr-dict `:` qualified(type($ptr))"
+    format = "$ptr `,` $cachePolicy attr-dict `:` qualified(type($ptr))",
+    traits(Gfx12CachePolicy(cache_policy))
 )]
 pub struct FlatPrefetchOp {
     pub ptr: ValueId,

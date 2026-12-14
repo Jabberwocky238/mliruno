@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.permlane16.swap",
-    format = "attr-dict $old `,` $src `,` $fi `,` $boundControl `:` `(` type($old) `,` type($src) `)` `->` type($res)"
+    format = "attr-dict $old `,` $src `,` $fi `,` $boundControl `:` `(` type($old) `,` type($src) `)` `->` type($res)",
+    traits(I32(old), I32(src), AnyTypeOf<ROCDL_I32PairStruct>(res))
 )]
 pub struct Permlane16SwapOp {
     pub old: ValueId,
