@@ -49,6 +49,7 @@ impl Pass for Aarch64ExtElim {
             post_index(ssa, region, cx.dialects());
             merge_flags(ssa, region);
             merge_flags_across(ssa, region);
+            cset_add_to_cinc(ssa, region, cx.dialects());
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -422,6 +423,54 @@ fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
                 continue 'again;
             }
             break;
+        }
+    }
+}
+
+/// `c = cset cond`（`csinc c, zr, zr, !cond`）只给同一块里一条 `add r, x, c`（不移位）用：合成 `cinc r, x, cond`
+/// （`csinc r, x, x, !cond`，同 LLVM；按比较推进下标，如快排的分区）。新的放在 `cset` 处（标志在那里一定有效），要求
+/// `x` 在那之前已经有了；否则放在 `add` 处，要求两者之间没有写标志的 op
+fn cset_add_to_cinc(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{AddShift, Csinc};
+    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let pos = |o: OpId| ops.iter().position(|&x| x == o);
+        for (i, &c) in ops.iter().enumerate() {
+            if !ssa.op(c).exists() {
+                continue;
+            }
+            let Some(s) = ssa.op(c).get::<Csinc>() else { continue };
+            if !zr(ssa, s.rn) || !zr(ssa, s.rm) || s.rd.num.is_some() {
+                continue;
+            }
+            let v = ssa.op(c).result(0);
+            let [u] = ssa.value(v).uses() else { continue };
+            let a = u.op;
+            let Some(add) = ssa.op(a).get::<AddShift>() else { continue };
+            if add.amount != 0 || add.rd.num.is_some() || add.rd.wide != s.rd.wide {
+                continue;
+            }
+            let x = if add.rm == v && add.rn != v { add.rn } else if add.rn == v && add.shift == 0 && add.rm != v { add.rm } else { continue };
+            if zr(ssa, x) {
+                continue;
+            }
+            let Some(j) = pos(a) else { continue };
+            // 放的位置：`x` 定义在 `cset` 之前（或块外）就放 `cset` 处；否则 `add` 处，中间不能写标志
+            let x_before = ssa.value(x).defining_op().and_then(pos).is_none_or(|d| d < i);
+            let at = if x_before {
+                c
+            } else if (i + 1..j).all(|k| !writes_flags(ssa, ops[k])) {
+                a
+            } else {
+                continue;
+            };
+            let n = put(ssa, dialects, &Csinc { rn: x, rm: x, flags: s.flags, rd: add.rd, cond: s.cond, ..Default::default() }, at);
+            let r = ssa.op(n).result(0);
+            let old = ssa.op(a).result(0);
+            ssa.value_mut(old).replace_all_uses(r);
+            ssa.op_mut(a).erase();
+            ssa.op_mut(c).erase();
         }
     }
 }
