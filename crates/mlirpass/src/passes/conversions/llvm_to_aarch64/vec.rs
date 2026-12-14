@@ -442,11 +442,42 @@ enum FBin {
     Div,
 }
 
+/// 已转换的 `v` 是 `dup v.T, v.T[k]`（`lane` 位道）铺满的、只给 `op` 用（经它的类型转换）：（源, k, dup, 类型转换）
+fn single_dup_lane(e: &Emit<'_, '_, '_>, v: ValueId, op: OpId, lane: u32) -> Option<(ValueId, u32, OpId, OpId)> {
+    let ssa = e.rw.ssa();
+    let d = ssa.value(v).defining_op()?;
+    let (src, k) = match lane {
+        32 => ssa.op(d).get::<aarch64::DupLane4s>().map(|x| (x.rn, x.index.0))?,
+        64 => ssa.op(d).get::<aarch64::DupLane2d>().map(|x| (x.rn, x.index.0))?,
+        _ => return None,
+    };
+    let [u] = ssa.value(v).uses() else { return None };
+    let cast = u.op;
+    ssa.op(cast).get::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
+    let only = ssa.op(cast).results().iter().all(|&c| ssa.value(c).uses().iter().all(|w| w.op == op));
+    only.then_some((src, k, d, cast))
+}
+
 fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some((lane, true)) = lanes(res) else { return false };
     let mut e = Emit::new(rw, op);
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
     let rd = VRegF::q(lane == 64);
+    // 乘的一边是只给它用的 `dup v.T, v.T[k]`：`fmul v.T, v.T, v.T[k]`（FMUL by element，同 LLVM），不出 dup
+    if k == FBin::Mul && lhs != rhs {
+        let side = single_dup_lane(&e, rm, op, lane).map(|d| (rn, d)).or_else(|| single_dup_lane(&e, rn, op, lane).map(|d| (rm, d)));
+        if let Some((other, (src, idx, dup, cast))) = side {
+            let v = if lane == 32 {
+                e.v(&aarch64::FmulElem4s { rn: other, rm: src, index: UImm::<2>(idx), rd: aarch64::V4s::default(), ..Default::default() })
+            } else {
+                e.v(&aarch64::FmulElem2d { rn: other, rm: src, index: UImm::<1>(idx), rd: aarch64::V2d::default(), ..Default::default() })
+            };
+            Cast::replace(e.rw, op, &[v]);
+            e.rw.erase(cast);
+            e.rw.erase(dup);
+            return true;
+        }
+    }
     let v = match k {
         FBin::Add => e.v(&aarch64::FaddV { rn, rm, rd, ..Default::default() }),
         FBin::Sub => e.v(&aarch64::FsubV { rn, rm, rd, ..Default::default() }),
