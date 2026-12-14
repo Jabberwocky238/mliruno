@@ -124,8 +124,12 @@ fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
     (!v.contains(&(i64::from(i32::MIN)))).then_some(v)
 }
 
-/// `getelementptr` 相对基址的字节偏移（MLIR 缺省布局，别名层统一算；负的不要）
+/// `getelementptr` 相对基址的字节偏移（MLIR 缺省布局，别名层统一算）：同上游只认原始常量下标（有动态下标不算，即使值是常量），
+/// 负的不要
 fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<u64> {
+    if !g.dynamic_indices.is_empty() {
+        return None;
+    }
     crate::alias::gep_offset(ssa, g, &MlirDefaultLayout).and_then(|o| u64::try_from(o).ok())
 }
 
