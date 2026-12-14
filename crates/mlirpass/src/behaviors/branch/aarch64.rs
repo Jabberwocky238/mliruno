@@ -56,8 +56,11 @@ impl<'a> Branch<'a> for aarch64::BrTable {
         &[]
     }
 
-    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
-        assert!(vs.is_empty(), "aarch64.br_table 的去向不能带实参");
+    /// 只会被设成空（[`Branch::accepts`] 拒绝非空）
+    fn set_successor_operands(&mut self, _: usize, _: Vec<ValueId>) {}
+
+    fn accepts(&self, _: usize, n: usize) -> bool {
+        n == 0
     }
 }
 

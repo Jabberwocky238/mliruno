@@ -281,6 +281,8 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
+/// 一个值跨的候选调用不超过这么多个才拆
+const SPLIT_MAX_CALLS: usize = 2;
 
 struct Func<'s, 'a, 'i, I: Isa> {
     cx: Cx<'s, 'a>,
@@ -1126,104 +1128,198 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if l.2.iter().all(|&latch| dominates(k, latch)) {
                 continue;
             }
-            calls.extend(self.ssa().block(b).ops().filter(|&o| roles.is_call(self.ssa(), o)));
+            // 兼作终结符的调用（invoke）之后放不了拷贝，不拆
+            calls.extend(self.ssa().block(b).ops().filter(|&o| o != t && roles.is_call(self.ssa(), o)));
         }
-        for c in calls {
-            self.split_at_call(c, &blocks, &index, &succs, &preds, &dom);
-        }
+        let frontiers = dom.frontiers(&succs);
+        self.split_values(&calls, &blocks, &index, &succs, &preds, &dom, &frontiers);
     }
 
-    /// 跨调用 `c` 活着的虚拟寄存器值各拆一次（见 [`Func::split_around_calls`]）
+    /// 跨候选调用活着的虚拟寄存器值批量拆开（见 [`Func::split_around_calls`]）：活跃分析在原程序上只做一次；每个值一次 SSA 重建，
+    /// 定义是它自己与各调用之后拷回的值（调用之前拷一份，读那一点的到达定义）
     #[allow(clippy::too_many_arguments)]
-    fn split_at_call(&mut self, c: OpId, blocks: &[BlockId], index: &BTreeMap<BlockId, usize>, succs: &[Vec<usize>], preds: &[Vec<usize>], dom: &Dominators) {
-        let virt = |ssa: &SsaCfg<'_>, isa: &I, v: ValueId| isa.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_none());
-        // 块级活跃（只看虚拟寄存器值；块参数在块头定义，跳转实参是终结符的 operand）
+    fn split_values(&mut self, calls: &[OpId], blocks: &[BlockId], index: &BTreeMap<BlockId, usize>, succs: &[Vec<usize>], preds: &[Vec<usize>], dom: &Dominators, frontiers: &[Vec<usize>]) {
+        let isa = self.isa;
+        let virt = |ssa: &SsaCfg<'_>, v: ValueId| isa.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_none());
+        // 块级活跃（只看虚拟寄存器值；块参数在块头定义，跳转实参是终结符的 operand）：值编号后用位集
         let n = blocks.len();
-        let mut live_in: Vec<BTreeSet<ValueId>> = vec![BTreeSet::new(); n];
-        let scan = |ssa: &SsaCfg<'_>, k: usize, mut live: BTreeSet<ValueId>, stop: Option<OpId>| -> BTreeSet<ValueId> {
-            let ops: Vec<OpId> = ssa.block(blocks[k]).ops().collect();
-            for &o in ops.iter().rev() {
-                if Some(o) == stop {
-                    return live;
+        let mut ids: BTreeMap<ValueId, usize> = BTreeMap::new();
+        {
+            let ssa = self.ssa();
+            for &b in blocks {
+                for &a in ssa.block(b).args() {
+                    if virt(ssa, a) {
+                        let k = ids.len();
+                        ids.entry(a).or_insert(k);
+                    }
                 }
-                for r in ssa.op(o).results() {
-                    live.remove(r);
-                }
-                for &x in ssa.op(o).operands() {
-                    if virt(ssa, self.isa, x) {
-                        live.insert(x);
+                for o in ssa.block(b).ops() {
+                    for &r in ssa.op(o).results() {
+                        if virt(ssa, r) {
+                            let k = ids.len();
+                            ids.entry(r).or_insert(k);
+                        }
                     }
                 }
             }
-            for a in ssa.block(blocks[k]).args() {
-                live.remove(a);
+        }
+        let words = ids.len().div_ceil(64).max(1);
+        let bit = |set: &[u64], i: usize| set[i / 64] >> (i % 64) & 1 == 1;
+        let mut gen_: Vec<Vec<u64>> = vec![vec![0; words]; n];
+        let mut kill: Vec<Vec<u64>> = vec![vec![0; words]; n];
+        {
+            let ssa = self.ssa();
+            for k in 0..n {
+                let ops: Vec<OpId> = ssa.block(blocks[k]).ops().collect();
+                for &o in ops.iter().rev() {
+                    for r in ssa.op(o).results() {
+                        if let Some(&i) = ids.get(r) {
+                            kill[k][i / 64] |= 1 << (i % 64);
+                            gen_[k][i / 64] &= !(1 << (i % 64));
+                        }
+                    }
+                    for x in ssa.op(o).operands() {
+                        if let Some(&i) = ids.get(x) {
+                            gen_[k][i / 64] |= 1 << (i % 64);
+                        }
+                    }
+                }
+                for a in ssa.block(blocks[k]).args() {
+                    if let Some(&i) = ids.get(a) {
+                        kill[k][i / 64] |= 1 << (i % 64);
+                        gen_[k][i / 64] &= !(1 << (i % 64));
+                    }
+                }
             }
-            live
+        }
+        let mut live_in: Vec<Vec<u64>> = vec![vec![0; words]; n];
+        let out_of = |live_in: &[Vec<u64>], k: usize| -> Vec<u64> {
+            let mut o = vec![0; words];
+            for &s in &succs[k] {
+                for (a, b) in o.iter_mut().zip(&live_in[s]) {
+                    *a |= *b;
+                }
+            }
+            o
         };
-        let out = |live_in: &[BTreeSet<ValueId>], k: usize| -> BTreeSet<ValueId> { succs[k].iter().flat_map(|&s| live_in[s].iter().copied()).collect() };
         let mut changed = true;
         while changed {
             changed = false;
             for k in (0..n).rev() {
-                let li = scan(self.ssa(), k, out(&live_in, k), None);
+                let o = out_of(&live_in, k);
+                let li: Vec<u64> = (0..words).map(|w| gen_[k][w] | (o[w] & !kill[k][w])).collect();
                 if li != live_in[k] {
                     live_in[k] = li;
                     changed = true;
                 }
             }
         }
-        let Some(cb) = self.ssa().op(c).parent_block() else { return };
-        let kc = index[&cb];
-        // 调用之后还活着、不是调用自己定义的
-        let after: BTreeSet<ValueId> = scan(self.ssa(), kc, out(&live_in, kc), Some(c));
-        let results: Vec<ValueId> = self.ssa().op(c).results().to_vec();
-        let frontiers = dom.frontiers(succs);
-        for v in after {
-            if results.contains(&v) {
+        // 各值跨的候选调用（调用之后还活着、不是调用自己定义的）
+        let mut across: BTreeMap<ValueId, Vec<OpId>> = BTreeMap::new();
+        {
+            let ssa = self.ssa();
+            for &c in calls {
+                let Some(cb) = ssa.op(c).parent_block() else { continue };
+                let o = out_of(&live_in, index[&cb]);
+                let mut live: BTreeSet<ValueId> = ids.iter().filter(|&(_, &i)| bit(&o, i)).map(|(&v, _)| v).collect();
+                let ops: Vec<OpId> = ssa.block(cb).ops().collect();
+                for &x in ops.iter().rev() {
+                    if x == c {
+                        break;
+                    }
+                    for r in ssa.op(x).results() {
+                        live.remove(r);
+                    }
+                    for &y in ssa.op(x).operands() {
+                        if ids.contains_key(&y) {
+                            live.insert(y);
+                        }
+                    }
+                }
+                for r in ssa.op(c).results() {
+                    live.remove(r);
+                }
+                for v in live {
+                    across.entry(v).or_default().push(c);
+                }
+            }
+        }
+        let live_at = |k: usize, v: ValueId| ids.get(&v).is_some_and(|&i| bit(&live_in[k], i));
+        for (v, cs) in across {
+            // 跨的候选调用多了，补出的块参数（多前驱的循环头上）自己又被整个溢出，得不偿失：只拆跨得少的
+            if cs.len() > SPLIT_MAX_CALLS {
                 continue;
             }
-            // 定义所在块
-            let def_block = self.ssa().value(v).block();
-            let Some(kd) = def_block.and_then(|b| index.get(&b).copied()) else { continue };
-            // 要补块参数的块：{定义块, 调用块} 的迭代支配边界里 v 活着进来的
+            let Some(kd) = self.ssa().value(v).block().and_then(|b| index.get(&b).copied()) else { continue };
+            let call_block = |ssa: &SsaCfg<'_>, c: OpId| ssa.op(c).parent_block().map(|b| index[&b]);
+            let def_blocks: BTreeSet<usize> = cs.iter().filter_map(|&c| call_block(self.ssa(), c)).chain([kd]).collect();
+            // 要补块参数的块：各定义块的迭代支配边界里 v 活着进来的
             let mut phis: BTreeSet<usize> = BTreeSet::new();
-            let mut work = alloc::vec![kd, kc];
+            let mut work: Vec<usize> = def_blocks.iter().copied().collect();
             while let Some(x) = work.pop() {
                 for &f in &frontiers[x] {
-                    if live_in[f].contains(&v) && phis.insert(f) {
+                    if live_at(f, v) && phis.insert(f) {
                         work.push(f);
                     }
                 }
             }
             // 补块参数要改前驱的跳转：都认识才拆
-            if phis.iter().any(|&f| {
-                preds[f].iter().any(|&p| {
-                    let Some(t) = self.ssa().block(blocks[p]).ops().last() else { return true };
+            let known = phis.iter().all(|&f| {
+                preds[f].iter().all(|&p| {
+                    let Some(t) = self.ssa().block(blocks[p]).ops().last() else { return false };
                     let ss = self.ssa().op(t).successors().to_vec();
-                    ss.iter().enumerate().any(|(i, &s)| s == blocks[f] && self.branches.operands(self.ssa(), t, i).is_none())
+                    ss.iter().enumerate().all(|(i, &s)| {
+                        s != blocks[f] || self.branches.operands(self.ssa(), t, i).is_some_and(|xs| self.branches.can_pass(self.ssa(), t, i, xs.len() + 1))
+                    })
                 })
-            }) {
+            });
+            if !known {
                 continue;
             }
             let ty = self.ssa().value(v).ty().clone();
-            let mut cur = Cursor { at: At::Before(c) };
-            let s = self.isa.mv(&mut self.cx, &mut cur, v, 0);
-            self.cx.ssa.value_mut(s).set_ty(ty.clone());
-            let Some(copy) = self.ssa().value(s).defining_op() else { continue };
-            let mut cur = Cursor { at: At::After(c) };
-            let v2 = self.isa.mv(&mut self.cx, &mut cur, s, 0);
-            self.cx.ssa.value_mut(v2).set_ty(ty.clone());
-            let back = self.ssa().value(v2).defining_op();
+            // 第一步：各调用前后的拷贝（调用前那份先读 v，到达定义定了再改）
+            let mut copies: Vec<(OpId, ValueId)> = Vec::new();
+            let mut backs: Vec<(usize, OpId, ValueId)> = Vec::new();
+            for &c in &cs {
+                let Some(kc) = call_block(self.ssa(), c) else { continue };
+                let mut cur = Cursor { at: At::Before(c) };
+                let s = self.isa.mv(&mut self.cx, &mut cur, v, 0);
+                self.cx.ssa.value_mut(s).set_ty(ty.clone());
+                let mut cur = Cursor { at: At::After(c) };
+                let v2 = self.isa.mv(&mut self.cx, &mut cur, s, 0);
+                self.cx.ssa.value_mut(v2).set_ty(ty.clone());
+                let (Some(sc), Some(bc)) = (self.ssa().value(s).defining_op(), self.ssa().value(v2).defining_op()) else { continue };
+                copies.push((sc, s));
+                backs.push((kc, bc, v2));
+            }
             let params: BTreeMap<usize, ValueId> = phis.iter().map(|&f| (f, self.cx.ssa.block_mut(blocks[f]).add_arg(ty.clone(), None))).collect();
-            // 到达定义：块末尾
+            // 块内各定义的位置（块参数为 0、op 为序号 + 1）
+            let mut pos: BTreeMap<OpId, usize> = BTreeMap::new();
+            for &k in &def_blocks {
+                for (i, o) in self.ssa().block(blocks[k]).ops().enumerate() {
+                    pos.insert(o, i + 1);
+                }
+            }
+            let v_pos = self.ssa().value(v).defining_op().map_or(0, |d| pos.get(&d).copied().unwrap_or(0));
+            // 块 `k` 里位置 `p` 之前的最后一个定义
+            let in_block = |k: usize, p: usize| -> Option<ValueId> {
+                let mut best: Option<(usize, ValueId)> = None;
+                if k == kd && v_pos < p {
+                    best = Some((v_pos, v));
+                }
+                for &(kb, bc, v2) in &backs {
+                    let q = pos.get(&bc).copied().unwrap_or(0);
+                    if kb == k && q < p && best.is_none_or(|(b, _)| q > b) {
+                        best = Some((q, v2));
+                    }
+                }
+                best.map(|(_, x)| x)
+            };
             let end_def = |k: usize| -> ValueId {
                 let mut x = k;
                 loop {
-                    if x == kc {
-                        return v2;
-                    }
-                    if x == kd {
-                        return v;
+                    if let Some(d) = in_block(x, usize::MAX) {
+                        return d;
                     }
                     if let Some(&p) = params.get(&x) {
                         return p;
@@ -1234,7 +1330,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                 }
             };
-            // 块头
             let start_def = |k: usize| -> ValueId {
                 if let Some(&p) = params.get(&k) {
                     return p;
@@ -1244,46 +1339,47 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     _ => v,
                 }
             };
-            // 改写各使用处（拷贝 op 自己读 v，不改）
-            let uses: Vec<(OpId, usize)> = self.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
-            for (o, i) in uses {
-                if o == copy {
-                    continue;
+            let at = |k: usize, o: OpId| -> ValueId {
+                match pos.get(&o) {
+                    Some(&p) if def_blocks.contains(&k) => in_block(k, p).unwrap_or_else(|| start_def(k)),
+                    _ => start_def(k),
                 }
+            };
+            // 第二步：调用前的拷贝读到达定义；各使用处改读到达定义
+            let fixes: Vec<(OpId, ValueId)> = copies.iter().filter_map(|&(sc, _)| self.ssa().op(sc).parent_block().map(|b| (sc, at(index[&b], sc)))).collect();
+            let uses: Vec<(OpId, usize)> = self.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).filter(|(o, _)| !copies.iter().any(|&(sc, _)| sc == *o)).collect();
+            let mut sets: Vec<(OpId, usize, ValueId)> = Vec::new();
+            for (o, i) in uses {
                 let Some(ob) = self.ssa().op(o).parent_block() else { continue };
-                let k = index[&ob];
-                let after_c = k == kc && {
-                    let ops: Vec<OpId> = self.ssa().block(cb).ops().collect();
-                    let pc = ops.iter().position(|&x| x == c);
-                    let po = ops.iter().position(|&x| x == o);
-                    pc.zip(po).is_some_and(|(a, b)| b > a)
-                };
-                let r = if after_c {
-                    v2
-                } else if k == kc || k == kd {
-                    // 本块里调用之前 / 定义块里：块头的到达定义，定义块里就是 v
-                    if k == kd { v } else { start_def(k) }
-                } else {
-                    start_def(k)
-                };
-                if Some(o) != back && r != v {
-                    self.cx.ssa.op_mut(o).set_operand(i, r);
+                let r = at(index[&ob], o);
+                if r != v {
+                    sets.push((o, i, r));
                 }
             }
             // 新块参数的各进边实参
-            for (&f, _) in &params {
-                for &p in &preds[f] {
+            let mut edges: Vec<(OpId, usize, ValueId)> = Vec::new();
+            for &f in params.keys() {
+                // 同一前驱经两个后继槽跳来时在 preds 里出现两次：去重，各槽各补一次
+                let ps: BTreeSet<usize> = preds[f].iter().copied().collect();
+                for p in ps {
                     let Some(t) = self.ssa().block(blocks[p]).ops().last() else { continue };
-                    let ss = self.ssa().op(t).successors().to_vec();
-                    for (i, &s) in ss.iter().enumerate() {
-                        if s != blocks[f] {
-                            continue;
+                    for (i, &s) in self.ssa().op(t).successors().iter().enumerate() {
+                        if s == blocks[f] {
+                            edges.push((t, i, end_def(p)));
                         }
-                        let mut xs = self.branches.operands(self.ssa(), t, i).unwrap_or_default();
-                        xs.push(end_def(p));
-                        self.branches.set_operands(self.cx.ssa, t, i, xs);
                     }
                 }
+            }
+            for (sc, r) in fixes {
+                self.cx.ssa.op_mut(sc).set_operand(0, r);
+            }
+            for (o, i, r) in sets {
+                self.cx.ssa.op_mut(o).set_operand(i, r);
+            }
+            for (t, i, r) in edges {
+                let mut xs = self.branches.operands(self.ssa(), t, i).unwrap_or_default();
+                xs.push(r);
+                self.branches.set_operands(self.cx.ssa, t, i, xs);
             }
         }
     }

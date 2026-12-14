@@ -24,6 +24,11 @@ pub trait Branch<'a>: Op<'a> {
     /// 改写传给第 `i` 个后继的操作数
     fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>);
 
+    /// 第 `i` 个后继能传 `n` 个操作数（跳转表的各项不传实参）
+    fn accepts(&self, _i: usize, _n: usize) -> bool {
+        true
+    }
+
     /// 按操作数的常量值确定一定走哪个后继（MLIR 的 `getSuccessorForOperands`）；`konst(v)`：`v` 的常量值。定不了返回 `None`
     fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
         None
@@ -34,6 +39,7 @@ pub trait Branch<'a>: Op<'a> {
 pub trait Handler: Send + Sync {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
+    fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool;
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
 }
 
@@ -44,12 +50,19 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
 
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
         let Some(mut t) = ssa.op(op).get::<T>() else { return false };
+        if !t.accepts(i, vs.len()) {
+            return false;
+        }
         t.set_successor_operands(i, vs);
         ssa.op_mut(op).update(&t).is_ok()
     }
 
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
         ssa.op(op).get::<T>()?.taken_successor(konst)
+    }
+
+    fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool {
+        ssa.op(op).get::<T>().is_some_and(|t| t.accepts(i, n))
     }
 }
 
@@ -107,6 +120,11 @@ impl BranchTable {
     /// `op` 传给第 `i` 个后继的操作数；不知道时为 `None`
     pub(crate) fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         self.handler(ssa, op)?.operands(ssa, op, i)
+    }
+
+    /// `op` 的第 `i` 个后继能改成传 `n` 个操作数（登记过、且接受）
+    pub(crate) fn can_pass(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool {
+        self.handler(ssa, op).is_some_and(|h| h.accepts(ssa, op, i, n))
     }
 
     /// 改写 `op` 传给第 `i` 个后继的操作数；改不了返回 `false`
