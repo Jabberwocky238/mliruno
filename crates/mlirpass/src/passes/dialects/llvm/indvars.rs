@@ -116,12 +116,6 @@ impl IndVarSimplify {
                     if wi != wj || si != sj || !ssa.value(args[j]).has_uses() {
                         continue;
                     }
-                    let d = if init[i] == init[j] {
-                        0
-                    } else {
-                        let (Some(a), Some(b)) = (cint(ssa, init[i]), cint(ssa, init[j])) else { continue };
-                        mask(b.wrapping_sub(a), wi)
-                    };
                     // b 的用处（除了它自己回边上的 b + C）换成 a + d
                     let (a, b) = (args[i], args[j]);
                     let nb = ssa.value(next[j]).defining_op();
@@ -129,14 +123,30 @@ impl IndVarSimplify {
                     if uses.is_empty() {
                         continue;
                     }
+                    // 相差 d：都是常量时直接算；否则在入口块的跳转前算一次 init_b - init_a（两个进入值都是这条跳转的实参，在那里可用）
+                    enum D {
+                        Const(u64),
+                        Value(ValueId),
+                    }
+                    let d = if init[i] == init[j] {
+                        D::Const(0)
+                    } else if let (Some(a), Some(b)) = (cint(ssa, init[i]), cint(ssa, init[j])) {
+                        D::Const(mask(b.wrapping_sub(a), wi))
+                    } else {
+                        let Some(pt) = ssa.block(pb).last_op() else { continue };
+                        let ty = mlircontext::IntoStatic::into_static(ssa.value(args[j]).ty().clone());
+                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
+                    };
                     let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
-                    let repl = if d == 0 {
-                        a
-                    } else {
-                        let mut bld = Build::new(ssa, cx.dialects());
-                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", d as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
-                        bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
+                    let repl = match d {
+                        D::Const(0) => a,
+                        D::Const(d) => {
+                            let mut bld = Build::new(ssa, cx.dialects());
+                            let dc = bld.value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", d as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+                            bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
+                        }
+                        D::Value(dv) => Build::new(ssa, cx.dialects()).value(&llvm::AddOp { lhs: a, rhs: dv, res: ty, ..Default::default() }, at),
                     };
                     for u in uses {
                         ssa.op_mut(u.op).set_operand(u.index as usize, repl);
@@ -773,6 +783,28 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 写入位置 k 从运行时的 len 起、下标 i 从 1 起，每圈都加 1：k = i + (len - 1)，入口算一次差
+    #[test]
+    fn merge_lockstep_ivs_runtime_init() {
+        let got = run(r#"llvm.func @g(i64, i64)
+llvm.func @f(%n: i64, %len: i64) {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c1, %len : i64, i64)
+^bb1(%i: i64, %k: i64):
+  %lt = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %lt, ^bb2, ^bb3
+^bb2:
+  llvm.call @g(%i, %k) : (i64, i64) -> ()
+  %i1 = llvm.add %i, %c1 : i64
+  %k1 = llvm.add %k, %c1 : i64
+  llvm.br ^bb1(%i1, %k1 : i64, i64)
+^bb3:
+  llvm.return
+}
+"#);
+        assert!(got.contains("llvm.sub %arg1"), "入口算 len - 1：{got}");
     }
 
     /// 下标 i 与写入位置 k 都从 0 起每圈加 1：k 换成 i，循环头只剩一个计数参数
