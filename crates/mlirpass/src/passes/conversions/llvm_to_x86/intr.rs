@@ -366,7 +366,7 @@ impl<'a> Rule<'a> for FAbs {
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let mask = if c == Class::F32 { 0x7fff_ffff } else { i64::MAX };
-        let m = super::float::fbits(&mut e, c, mask);
+        let m = super::super::isel::FIsel::fbits(&mut e, c == Class::F64, mask);
         let v = e.v(&x86::AndpsRr { src1: x, src2: m, dst: VV, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
         true

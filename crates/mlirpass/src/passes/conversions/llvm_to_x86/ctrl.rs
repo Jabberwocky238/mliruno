@@ -23,7 +23,7 @@ use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, case_values_wide, normalize, struct_fields, var_fixed};
 use super::emit::{CC_E, CC_NE, Class, Emit, RSP, VV, XV, at, imm32, phys, xmm};
-use super::float::fcmp_cond;
+use super::super::isel::{fcmp_flags, fcmp_single};
 use super::super::isel::{fused_into_branch, icmp};
 use super::super::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
@@ -204,16 +204,13 @@ impl<'a> Rule<'a> for CondBr {
         let cmp = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch(rw, d) == Some(op));
         let ic = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>());
         // 浮点比较里要两个条件的（`oeq`、`une`…）不合成
-        let fc = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::FCmpOp>()).and_then(|c| match fcmp_cond(c.predicate) {
-            Some((cond, None, swap)) => Some((c, cond, swap)),
-            _ => None,
-        });
+        let fc = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::FCmpOp>()).and_then(|c| fcmp_single::<Emit<'_, '_, '_>>(c.predicate).map(|(cond, swap)| (c, cond, swap)));
         let mut e = Emit::new(rw, op);
         let (flags, cond, fused) = if let Some(c) = ic {
             let Some((flags, cond)) = icmp(&mut e, &c) else { return false };
             (flags, cond, true)
         } else if let Some((c, cond, swap)) = fc {
-            let Some(flags) = super::float::fcmp(&mut e, &c, swap) else { return false };
+            let Some(flags) = fcmp_flags(&mut e, &c, swap) else { return false };
             (flags, cond, true)
         } else {
             let Some(c) = e.get(r.condition) else { return false };

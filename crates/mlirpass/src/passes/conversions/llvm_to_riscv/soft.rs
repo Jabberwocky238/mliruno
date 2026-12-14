@@ -460,7 +460,7 @@ impl<'a> Rule<'a> for Constant {
             Type::Integer { width: w @ (32 | 64), .. } => *w,
             _ => return false,
         };
-        let Some(bits) = super::float::float_bits(lit, w == 64) else { return false };
+        let Some(bits) = super::float::const_bits(lit, w == 64) else { return false };
         let mut e = Emit::with_xlen(rw, op, self.xlen);
         if w == 64 && self.xlen == RV32 {
             let lo = e.li(i64::from(bits as i32));

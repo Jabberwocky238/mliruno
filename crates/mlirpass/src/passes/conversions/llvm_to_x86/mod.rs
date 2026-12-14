@@ -56,7 +56,7 @@ impl LlvmToX86 {
         super::isel::register_int::<isel::X86>(&mut rules);
         mem::register(&mut rules);
         ctrl::register(&mut rules);
-        float::register(&mut rules);
+        super::isel::register_float::<isel::X86>(&mut rules);
         super::isel::register_wide::<isel::X86>(&mut rules);
         intr::register(&mut rules);
         rotate::register(&mut rules);

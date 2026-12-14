@@ -26,7 +26,7 @@ use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV, is_wide};
-use super::float::fcmp_cond;
+use super::super::isel::{fcmp_flags, fcmp_single};
 use super::super::isel::{fused_into_branch, icmp};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -251,16 +251,13 @@ impl<'a> Rule<'a> for CondBr {
         let cmp = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch(rw, d) == Some(op));
         let ic = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>());
         // 浮点比较里要两个条件的（`one`、`ueq`）不合成
-        let fc = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::FCmpOp>()).and_then(|c| match fcmp_cond(c.predicate) {
-            Some((cond, None)) => Some((c, cond)),
-            _ => None,
-        });
+        let fc = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::FCmpOp>()).and_then(|c| fcmp_single::<Emit<'_, '_, '_>>(c.predicate).map(|(cond, _)| (c, cond)));
         let mut e = Emit::new(rw, op);
         let test = if let Some(c) = ic {
             let Some((flags, cond)) = icmp(&mut e, &c) else { return false };
             Test::Flags(flags, cond)
         } else if let Some((c, cond)) = fc {
-            let Some(flags) = super::float::fcmp(&mut e, &c) else { return false };
+            let Some(flags) = fcmp_flags(&mut e, &c, false) else { return false };
             Test::Flags(flags, cond)
         } else {
             let Some(c) = e.get(r.condition) else { return false };

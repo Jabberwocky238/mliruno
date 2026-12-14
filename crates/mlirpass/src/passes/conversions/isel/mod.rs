@@ -4,11 +4,13 @@
 //! - [`IselTarget`]：目标的标记类型，给出它的发射器类型（[`Isel`] 的实现，即各目标的 `Emit`）；
 //! - [`Isel`]：发射器能做的基本运算：取值 / 取一对值、常量、整数运算、移位、比较与条件码、条件选择、取数存数、
 //!   调库函数。条件码是目标自己的编号（`u8`），由 [`Isel::int_cond`] 与几个常量给出；
+//! - [`FIsel`]：浮点标量的基本指令（[`float`] 的规则用）；
 //! - 规则（如 [`wide`] 的 `i128` 拆分）是 `Rule<T: IselTarget>`，目标在自己的 `register` 里登记 `wide::register::<目标>`。
 //!
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
 
+mod float;
 mod int;
 mod wide;
 
@@ -22,6 +24,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::Rewriter;
 
+pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
 pub(super) use wide::register as register_wide;
 
@@ -66,8 +69,8 @@ pub(super) trait IselTarget: 'static {
     }
 }
 
-/// 发射器：目标的基本指令
-pub(super) trait Isel<'s, 'a> {
+/// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
+pub(super) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;

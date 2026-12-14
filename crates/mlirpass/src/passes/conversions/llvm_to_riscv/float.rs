@@ -414,14 +414,10 @@ pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, 
     true
 }
 
-/// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
-pub(super) fn float_bits(lit: &str, double: bool) -> Option<i64> {
-    let lit = lit.trim();
-    if let Some(h) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
-        return Some(u64::from_str_radix(h, 16).ok()? as i64);
-    }
-    let x: f64 = lit.parse().ok()?;
-    Some(if double { x.to_bits() as i64 } else { i64::from((x as f32).to_bits() as i32) })
+/// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`float_bits`](super::super::isel::float_bits)）
+pub(super) fn const_bits(lit: &str, double: bool) -> Option<i64> {
+    let b = super::super::isel::float_bits(lit, double)?;
+    Some(if double { b } else { i64::from(b as i32) })
 }
 
 /// llvm.mlir.constant（浮点）：位放进通用寄存器再 `fmv`（0 直接用 `x0`）
@@ -540,7 +536,7 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
     };
     // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
-    let Some(bits) = float_bits(lit, double) else { return false };
+    let Some(bits) = const_bits(lit, double) else { return false };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let v = if double && xlen == RV32 {
         let x = f64::from_bits(bits as u64);
