@@ -190,6 +190,8 @@ fn model() -> Model {
     // 访存
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
+    // 后变址（分配前合成，见 aarch64-ext-elim 的 post_index）：回写的基址按取数的延迟算，偏保守
+    m.load::<aarch64::LdrPost>(4).load::<aarch64::LdrbPost>(4).load::<aarch64::LdrhPost>(4).store::<aarch64::StrPost>();
     // 寄存器偏移 `[xn, xm{, lsl #n}]`（选指令把 `add xn, xm, lsl` 的地址并进访存）
     m.load::<aarch64::LdrReg>(4).load::<aarch64::LdrbReg>(4).load::<aarch64::LdrhReg>(4).load::<aarch64::LdrsbReg>(4).load::<aarch64::LdrshReg>(4).load::<aarch64::LdrswReg>(4);
     m.store::<aarch64::StrReg>().store::<aarch64::StrbReg>().store::<aarch64::StrhReg>();

@@ -46,6 +46,7 @@ impl Pass for Aarch64ExtElim {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, &table);
             sink_sub_into_cmp(ssa, region, cx.dialects());
+            post_index(ssa, region, cx.dialects());
             merge_flags(ssa, region);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
@@ -226,6 +227,96 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
             ssa.value_mut(flags).replace_all_uses(f);
             ssa.op_mut(c).erase();
             ssa.op_mut(d).erase();
+        }
+    }
+}
+
+/// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
+/// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
+/// 与 `a` 放同一个寄存器（[`super::machine::MachineOp::tied_defs`]）。只给这两条用，所以中间没有别的读 `a`
+fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64 as a64;
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (i, &o) in ops.iter().enumerate() {
+            if !ssa.op(o).exists() {
+                continue;
+            }
+            // （基址, 种类：0 ldr 1 ldrb 2 ldrh 3 str）
+            let (base, kind) = if let Some(l) = ssa.op(o).get::<a64::Ldr>() {
+                if l.unscaled || l.offset != Lo12::Imm(0) {
+                    continue;
+                }
+                (l.rn, 0)
+            } else if let Some(l) = ssa.op(o).get::<a64::Ldrb>() {
+                if l.unscaled || l.offset != Lo12::Imm(0) {
+                    continue;
+                }
+                (l.rn, 1)
+            } else if let Some(l) = ssa.op(o).get::<a64::Ldrh>() {
+                if l.unscaled || l.offset != Lo12::Imm(0) {
+                    continue;
+                }
+                (l.rn, 2)
+            } else if let Some(s) = ssa.op(o).get::<a64::Str>() {
+                if s.unscaled || s.offset != Lo12::Imm(0) {
+                    continue;
+                }
+                (s.rn, 3)
+            } else {
+                continue;
+            };
+            let uses: Vec<OpId> = ssa.value(base).uses().iter().map(|u| u.op).collect();
+            if uses.len() != 2 || uses.iter().filter(|&&u| u == o).count() != 1 {
+                continue;
+            }
+            let Some(&a) = ops[i + 1..].iter().find(|&&x| uses.contains(&x)) else { continue };
+            let k = if let Some(x) = ssa.op(a).get::<AddImm>() {
+                match (x.rn == base, x.imm, x.lsl12, x.rd.num) {
+                    (true, Lo12::Imm(k), false, None) => Some((k, x.rd)),
+                    _ => None,
+                }
+            } else if let Some(x) = ssa.op(a).get::<a64::SubImm>() {
+                (x.rn == base && !x.lsl12 && x.rd.num.is_none()).then(|| (-i64::from(x.imm12), x.rd))
+            } else {
+                None
+            };
+            let Some((k, wb)) = k else { continue };
+            // 基址是虚拟的通用寄存器（不是 sp / 固定寄存器）
+            if !(-256..=255).contains(&k) || Gpr::try_from(ssa.value(base).ty()).ok().is_none_or(|g| g.num.is_some() || !g.wide) {
+                continue;
+            }
+            let upd = ssa.op(a).result(0);
+            let p = match kind {
+                0 => {
+                    let l = ssa.op(o).get::<a64::Ldr>().unwrap_or_default();
+                    put(ssa, dialects, &a64::LdrPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                }
+                1 => {
+                    let l = ssa.op(o).get::<a64::Ldrb>().unwrap_or_default();
+                    put(ssa, dialects, &a64::LdrbPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                }
+                2 => {
+                    let l = ssa.op(o).get::<a64::Ldrh>().unwrap_or_default();
+                    put(ssa, dialects, &a64::LdrhPost { rt: l.rt, rn: base, wb, offset: k }, o)
+                }
+                _ => {
+                    let s = ssa.op(o).get::<a64::Str>().unwrap_or_default();
+                    put(ssa, dialects, &a64::StrPost { data: s.data, kind: s.kind, rn: base, wb, offset: k }, o)
+                }
+            };
+            // 取数：结果依次是读出的值、回写的基址；存数只有回写的基址
+            let news: Vec<ValueId> = ssa.op(p).results().to_vec();
+            let olds: Vec<ValueId> = ssa.op(o).results().iter().copied().chain(core::iter::once(upd)).collect();
+            if news.len() != olds.len() {
+                ssa.op_mut(p).erase();
+                continue;
+            }
+            for (x, y) in olds.into_iter().zip(news) {
+                ssa.value_mut(x).replace_all_uses(y);
+            }
+            ssa.op_mut(o).erase();
+            ssa.op_mut(a).erase();
         }
     }
 }

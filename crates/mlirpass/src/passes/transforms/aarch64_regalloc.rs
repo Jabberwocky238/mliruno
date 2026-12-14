@@ -135,6 +135,8 @@ impl Aarch64 {
         // 加宽乘加：累加值与结果同一个寄存器
         roles.add::<aarch64::UmlalV8b>().add::<aarch64::Umlal2V16b>().add::<aarch64::UmlalV4h>().add::<aarch64::Umlal2V8h>().add::<aarch64::UmlalV2s>().add::<aarch64::Umlal2V4s>().add::<aarch64::SmlalV8b>().add::<aarch64::Smlal2V16b>().add::<aarch64::SmlalV4h>().add::<aarch64::Smlal2V8h>().add::<aarch64::SmlalV2s>().add::<aarch64::Smlal2V4s>();
         roles.add::<aarch64::MlaV>().add::<aarch64::MlsV>();
+        // 后变址：回写的基址与基址同一个寄存器
+        roles.add::<aarch64::LdrPost>().add::<aarch64::LdrbPost>().add::<aarch64::LdrhPost>().add::<aarch64::LdrsbPost>().add::<aarch64::LdrshPost>().add::<aarch64::LdrswPost>().add::<aarch64::StrPost>();
         roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
@@ -625,6 +627,55 @@ impl<'a> MachineOp<'a> for aarch64::InsGprB {
 impl<'a> MachineOp<'a> for aarch64::InsLaneB {
     fn tied(&self) -> Option<usize> {
         Some(0)
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrbPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrhPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrsbPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrshPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址取数：回写的基址（第 1 个结果）与基址（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::LdrswPost {
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        alloc::vec![(1, 0)]
+    }
+}
+
+/// 后变址存数：回写的基址（唯一的结果）与基址（第 1 个 operand，第 0 个是存的值）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::StrPost {
+    fn tied(&self) -> Option<usize> {
+        Some(1)
     }
 }
 
