@@ -67,16 +67,16 @@ impl LlvmToAarch64 {
 
     fn with_abi(darwin: bool) -> Self {
         let mut rules = RuleTable::new();
-        super::isel::register_int::<isel::Aarch64>(&mut rules);
+        crate::behaviors::register_int::<isel::Aarch64>(&mut rules);
         mem::register(&mut rules);
         ctrl::register(&mut rules, darwin);
-        super::isel::register_float::<isel::Aarch64>(&mut rules);
-        super::isel::register_intr::<isel::Aarch64>(&mut rules);
+        crate::behaviors::register_float::<isel::Aarch64>(&mut rules);
+        crate::behaviors::register_intr::<isel::Aarch64>(&mut rules);
         intr::register(&mut rules);
-        super::isel::register_rotate::<isel::Aarch64>(&mut rules);
+        crate::behaviors::register_rotate::<isel::Aarch64>(&mut rules);
         atomic::register(&mut rules);
         asm::register(&mut rules);
-        super::isel::register_wide::<isel::Aarch64>(&mut rules);
+        crate::behaviors::register_wide::<isel::Aarch64>(&mut rules);
         vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream(), darwin }
     }

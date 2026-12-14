@@ -9,7 +9,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -106,7 +106,7 @@ impl<'a> Rule<'a> for Crc32 {
             return false;
         }
         let insn = alloc::string::String::from(insn);
-        let loose = super::super::isel::low_bits_only(rw, op);
+        let loose = crate::behaviors::low_bits_only(rw, op);
         let rd = aarch64::Gpr { wide: false, num: None };
         let mut e = Emit::new(rw, op);
         let (Some(rn), Some(rm)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };

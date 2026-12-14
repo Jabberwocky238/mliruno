@@ -16,7 +16,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{DataReg, Fpr, Gpr};
 use mlirformat::dialects::llvm;
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};

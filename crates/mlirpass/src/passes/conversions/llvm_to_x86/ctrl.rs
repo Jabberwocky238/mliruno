@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, Vreg};
 use mlirformat::{At, Reg};
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, RSP, VV, XV, at, phys, xmm};
@@ -351,7 +351,7 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
-    super::super::isel::register_ctrl::<super::isel::X86>(t);
+    crate::behaviors::register_ctrl::<super::isel::X86>(t);
     t.add(Return).add(Call).add(Unreachable).add(Trap);
 }
 

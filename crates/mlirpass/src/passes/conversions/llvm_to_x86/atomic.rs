@@ -13,7 +13,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::{Rewriter, Rule, RuleTable};

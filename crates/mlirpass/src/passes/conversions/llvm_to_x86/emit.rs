@@ -15,7 +15,7 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
-use super::super::isel::{Dest, Isel, Ret, Test};
+use crate::behaviors::{Dest, Isel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -497,7 +497,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     /// `bswap`；按位翻转再在字节内按 4 / 2 / 1 位对换
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
-        use super::super::isel::swap_bits;
+        use crate::behaviors::swap_bits;
         let mut r = self.v(&x86::BswapR { src1: a, dst: XV, ..Default::default() });
         if !bytes {
             r = swap_bits(self, r, 4, 0x0f0f_0f0f_0f0f_0f0f);
@@ -589,7 +589,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.op(&x86::MovMr { base: Some(addr), addr: at(off.into()), src: v, size: Size::Q, ..Default::default() });
     }
 
-    fn funnel(&mut self, f: &super::super::isel::Funnel) -> Option<ValueId> {
+    fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
         self.funnel_fast(f)
     }
 

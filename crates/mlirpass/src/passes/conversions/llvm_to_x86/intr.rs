@@ -8,7 +8,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86;
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_E, Class, Emit, VV, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -42,7 +42,7 @@ impl<'a> Rule<'a> for FAbs {
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let mask = if c == Class::F32 { 0x7fff_ffff } else { i64::MAX };
-        let m = super::super::isel::FIsel::fbits(&mut e, c == Class::F64, mask);
+        let m = crate::behaviors::FIsel::fbits(&mut e, c == Class::F64, mask);
         let v = e.v(&x86::AndpsRr { src1: x, src2: m, dst: VV, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
         true

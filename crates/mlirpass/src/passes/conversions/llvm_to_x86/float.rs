@@ -12,7 +12,7 @@ use mlircontext::ValueId;
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::dialects::x86::{self, Gpr, Size};
 
-use super::super::isel::{FBin, FCond, FIsel, Isel as _};
+use crate::behaviors::{FBin, FCond, FIsel, Isel as _};
 use super::emit::{CC_A, CC_AE, CC_B, CC_BE, CC_E, CC_NE, CC_NP, CC_P, Emit, VV, XV};
 
 impl Emit<'_, '_, '_> {

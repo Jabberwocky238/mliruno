@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use super::super::isel::{Dest, Isel, Ret, Test};
+use crate::behaviors::{Dest, Isel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -553,8 +553,8 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     /// `cbnz`
-    fn branch_test(&mut self, c: ValueId) -> super::super::isel::Test {
-        super::super::isel::Test::Nonzero(c)
+    fn branch_test(&mut self, c: ValueId) -> crate::behaviors::Test {
+        crate::behaviors::Test::Nonzero(c)
     }
 
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
@@ -610,7 +610,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.op(&aarch64::Str { data: v, kind, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false });
     }
 
-    fn funnel(&mut self, f: &super::super::isel::Funnel) -> Option<ValueId> {
+    fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
         self.funnel_fast(f)
     }
 

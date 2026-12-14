@@ -10,7 +10,7 @@ use mlircontext::ValueId;
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::FCmpPredicate;
 
-use super::super::isel::{FBin, FCond, FIsel, Isel as _};
+use crate::behaviors::{FBin, FCond, FIsel, Isel as _};
 use super::emit::{Emit, XV, fv};
 
 fn size(double: bool) -> FpSize {

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::ctrl::{Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};

@@ -414,9 +414,9 @@ pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, 
     true
 }
 
-/// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`float_bits`](super::super::isel::float_bits)）
+/// 浮点常量的位（`f32` 的 32 位按 RV64 约定符号扩展，见 [`float_bits`](crate::behaviors::float_bits)）
 pub(super) fn const_bits(lit: &str, double: bool) -> Option<i64> {
-    let b = super::super::isel::float_bits(lit, double)?;
+    let b = crate::behaviors::float_bits(lit, double)?;
     Some(if double { b } else { i64::from(b as i32) })
 }
 

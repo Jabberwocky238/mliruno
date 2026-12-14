@@ -6,11 +6,11 @@
 use mlircontext::ValueId;
 use mlirformat::dialects::x86;
 
-use super::super::isel::Funnel;
+use crate::behaviors::Funnel;
 use super::emit::{Emit, XV, phys};
 
 impl Emit<'_, '_, '_> {
-    /// 见 [`Isel::funnel`](super::super::isel::Isel::funnel)
+    /// 见 [`Isel::funnel`](crate::behaviors::Isel::funnel)
     pub(super) fn funnel_fast(&mut self, f: &Funnel) -> Option<ValueId> {
         if !(f.same && f.w == 64) {
             return None;

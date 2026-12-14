@@ -24,7 +24,7 @@ use mlircontext::{Attribute, Const, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 use mlirformat::dialects::x86::{self, Gpr, Size};
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, VV, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};

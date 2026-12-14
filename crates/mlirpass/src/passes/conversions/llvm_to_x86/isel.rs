@@ -4,7 +4,7 @@
 
 use mlircontext::OpId;
 
-use super::super::isel::IselTarget;
+use crate::behaviors::IselTarget;
 use super::emit::Emit;
 use crate::Rewriter;
 

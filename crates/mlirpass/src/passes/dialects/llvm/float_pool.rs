@@ -19,7 +19,8 @@ use mlircontext::{Attribute, BlockId, Extended, FloatKind, OpId, Str, Type, Valu
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, float_bits};
+use super::super::super::conversions::Build;
+use crate::behaviors::float_bits;
 use crate::{Pass, PassCx, PassError};
 
 /// 选指令的目标：决定哪些浮点常量便宜

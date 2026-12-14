@@ -53,14 +53,14 @@ impl LlvmToX86 {
     /// 按 SysV x86-64（Linux 等）
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
-        super::isel::register_int::<isel::X86>(&mut rules);
+        crate::behaviors::register_int::<isel::X86>(&mut rules);
         mem::register(&mut rules);
         ctrl::register(&mut rules);
-        super::isel::register_float::<isel::X86>(&mut rules);
-        super::isel::register_intr::<isel::X86>(&mut rules);
-        super::isel::register_wide::<isel::X86>(&mut rules);
+        crate::behaviors::register_float::<isel::X86>(&mut rules);
+        crate::behaviors::register_intr::<isel::X86>(&mut rules);
+        crate::behaviors::register_wide::<isel::X86>(&mut rules);
         intr::register(&mut rules);
-        super::isel::register_rotate::<isel::X86>(&mut rules);
+        crate::behaviors::register_rotate::<isel::X86>(&mut rules);
         atomic::register(&mut rules);
         vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }

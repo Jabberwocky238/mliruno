@@ -21,7 +21,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV};
@@ -440,6 +440,6 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则；`darwin`：按 Apple arm64 的调用约定（见 [`Conv`]）
 pub(super) fn register(t: &mut RuleTable, darwin: bool) {
-    super::super::isel::register_ctrl::<super::isel::Aarch64>(t);
+    crate::behaviors::register_ctrl::<super::isel::Aarch64>(t);
     t.add(Return { darwin }).add(Call { darwin }).add(Unreachable).add(Trap);
 }

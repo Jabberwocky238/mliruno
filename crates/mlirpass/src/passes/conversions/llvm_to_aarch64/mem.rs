@@ -16,7 +16,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
-use super::super::isel::Isel as _;
+use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, parse_int};
 use super::emit::{Class, Emit, XV, is_mask};
@@ -104,7 +104,7 @@ impl<'a> Rule<'a> for Load {
             return false;
         }
         // 窄整数只被 zext 或只看低位的使用者用到：零扩展取数（省掉 `ldrsb` 之后 zext 的 `ubfx`）
-        let zero = matches!(c, Class::X(8 | 16 | 32)) && super::super::isel::low_bits_only(rw, op);
+        let zero = matches!(c, Class::X(8 | 16 | 32)) && crate::behaviors::low_bits_only(rw, op);
         let mut e = Emit::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
