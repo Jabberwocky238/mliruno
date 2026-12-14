@@ -38,8 +38,9 @@ impl<'a> IRParse<'a> for SwitchOp {
         if !p.eat("]") {
             loop {
                 let neg = p.eat("-");
-                let n: i64 = p.number()?;
-                values.push(if neg { -n } else { n });
+                // 按 u64 读再取负：`-9223372036854775808`（i64 的最小值）的绝对值放不进 i64
+                let n: u64 = p.number()?;
+                values.push(if neg { (n as i64).wrapping_neg() } else { n as i64 });
                 p.expect(":")?;
                 let (b, vs) = parse_successor(p, ssa)?;
                 case_destinations.push(b);

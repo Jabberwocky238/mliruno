@@ -257,6 +257,17 @@ pub(in crate::passes) fn parse_int(lit: &str) -> Option<i64> {
     Some(if neg { v.wrapping_neg() } else { v })
 }
 
+/// 选指令前的准备：删掉代码生成时什么也不做的 op（`llvm.intr.experimental.noalias.scope.decl`，只给别名分析用，
+/// 同 LLVM 选指令时丢掉），再排块（[`layout_blocks`]）
+pub(super) fn prepare(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    let blocks = ssa.region(region).blocks().to_vec();
+    let dead: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::NoAliasScopeDeclOp>()).collect();
+    for o in dead {
+        ssa.op_mut(o).erase();
+    }
+    layout_blocks(ssa, region);
+}
+
 /// 选指令前排块（选指令按"下一块"决定落空，见各目标的 `branch` / `jump`）：从入口起贪心地把一个后继接在后面——
 /// 优先当前块为头的循环里的（循环体，让循环出口去跳；按支配树判断），其次原来的次序；以 `llvm.unreachable` 结尾的冷块（panic 等）放到最后。
 /// 链断了就接原来次序里下一个还没排的块
@@ -380,9 +391,7 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
             .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i]))
             .or_else(|| (0..n).find(|&i| !placed[i]));
     }
-    for (i, &k) in order.iter().enumerate() {
-        ssa.block_mut(blocks[k]).move_to(region, i);
-    }
+    ssa.region_mut(region).reorder(order.iter().map(|&k| blocks[k]).collect());
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数

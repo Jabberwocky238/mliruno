@@ -76,13 +76,30 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         b
     }
 
-    /// Moves every block of `from` into `to`, before its `index`th
+    /// Moves every block of `from` into `to`, before its `index`th (all at once: linear in the blocks moved
+    /// plus the blocks of `to`)
     pub fn splice(&mut self, to: RegionId, index: usize) {
         let from = self.id;
         let blocks = core::mem::take(&mut self.ssa.region_data_mut(from).blocks);
-        for (k, b) in blocks.into_iter().enumerate() {
-            self.ssa.block_mut(b).move_to(to, index + k);
+        for &b in &blocks {
+            self.ssa.block_data_mut(b).parent = Some(to);
         }
+        let dest = &mut self.ssa.region_data_mut(to).blocks;
+        let index = index.min(dest.len());
+        dest.insert_many(index, blocks);
+    }
+
+    /// Puts the blocks of `r` in the order `order` (a permutation of them)
+    ///
+    /// # Panics
+    ///
+    /// If `order` is not a permutation of the blocks of `r`
+    pub fn reorder(&mut self, order: alloc::vec::Vec<BlockId>) {
+        let r = self.id;
+        let blocks = &mut self.ssa.region_data_mut(r).blocks;
+        assert_eq!(order.len(), blocks.len(), "reorder: not a permutation of the region's blocks");
+        debug_assert!(order.iter().all(|b| blocks.contains(b)), "reorder: not a permutation of the region's blocks");
+        *blocks = order.into_iter().collect();
     }
 }
 

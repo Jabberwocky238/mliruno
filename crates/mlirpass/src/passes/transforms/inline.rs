@@ -768,9 +768,8 @@ impl Inline {
         let head = ssa.op(call).parent_block()?;
         let post = ssa.op_mut(call).split_block();
         let at = ssa.region(dest).blocks().iter().position(|&b| b == post)?;
-        for (k, &b) in blocks.iter().enumerate() {
-            ssa.block_mut(b).move_to(dest, at + k);
-        }
+        // 整段挪（逐块 move_to 是平方的）
+        ssa.region_mut(body).splice(dest, at);
         let new_entry = blocks[0];
         for (a, o) in ssa.block(new_entry).args().to_vec().into_iter().zip(operands) {
             ssa.value_mut(a).replace_all_uses(o);
