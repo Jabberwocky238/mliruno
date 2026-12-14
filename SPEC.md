@@ -1700,6 +1700,19 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
   - switch（42 查出 inflate 312 cmp / 141 b.eq vs LLVM 156）：case 多于 3 个的非 i128 switch 按值二分（4fa9c6d67）。动态比较数 n/2 → log2 n + 3，静态条数不降；
     跳转表（分支表 adr + add + br，br 带后继、adr 认块偏移）等用户确认设计后做。
 
+- 42（xxh3 ①②、regex、hex、卡死；统筹派）：
+  - xxh3 ①：llvm-sroa 认固定长度向量（读写大小走 alias::size_of，LlvmLayout 补向量；分区有整向量读写就取该向量类型），
+    u64x2 累加器能提升成 SSA 向量（21c15b8d3）。②：rustc 后端 neon_vector 放开 i64 / f64 的 128 位（04cf39ea1）。
+    ③ NEON 选指令（ushll / umull / umlal / uzp / ext）与加宽 simd_cast 由 e7 做（9c399dae8）。
+  - regex `epsilon_closure`（e7 查：前置块 13 个 cmp+cset 全溢出）：llvm-licm 不外提给循环内分支 / 随循环变的 select 用的比较（e85154b4e）；
+    外提的同址读两份没合并 → licm 挪到 gvn 前（1f，7c428867d）。
+  - regex_lite dev 卡死（采样九成多在 loops.rs:150）：loops() 只走各循环自己的块，加循环嵌套树 nest()，remat 沿嵌套树找；
+    licm 插前置块一轮插完（47fb4462b）。
+  - hex（5b 读反汇编）：①解码 Result 的 4 字节槽 i32 / i8 混合读写 + 部分 memcpy → llvm-sroa 整数加宽（同 LLVM，6837840cd）；
+    剩 3 字节槽之间的 memcpy 链（要 i24 或合并复制链，待量）。②"两次的常量循环"实为 Result 判别值（前驱传 0 / -1，合流块
+    add / icmp / select 后 switch）→ 跳转线程认 switch 型后继（thread_switch，含 ptrtoint null；同处修好 43 的 sha1 取数据循环出口，ad592466e）。
+  - 中端 SwitchToLookupTable：`llvm-switch-to-table`（f02a9abb6；1f 接进管线 bc93ade93）。循环展开门限放宽为直接 200 / 试展开 ≤600（42 定数，43 改，87a505239）。
+
 #### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
 
 现状（`exts/rustc_codegen_mliruno/src/target.rs:177`）：中端 26 个 pass 平铺在顶层——SROA ×3、Mem2Reg ×3、InstCombine ×9、GVN ×2、Inline、ConstantCopyElim、
