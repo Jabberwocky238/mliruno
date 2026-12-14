@@ -82,8 +82,8 @@ impl Pass for FloatConstantPool {
                 Some(Attribute::Str { lit, .. }) => String::from(&*lit),
                 _ => continue,
             };
-            // 要进池的常量：（op, 位型, 是否 f64）
-            let consts: Vec<(OpId, u64, bool)> = ssa
+            // 要进池的常量：（op, 位型, 宽度）
+            let consts: Vec<(OpId, u64, FpWidth)> = ssa
                 .op(f)
                 .preorder()
                 .filter_map(|o| float_const(ssa, o).filter(|&(b, d)| !self.target.cheap(b, d)).map(|(b, d)| (o, b, d)))
