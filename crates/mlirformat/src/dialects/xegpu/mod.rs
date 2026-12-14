@@ -60,7 +60,7 @@ mod store_nd;
 mod store;
 mod truncf;
 
-use constraints::{AllocNbarrier, Fence, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadNd, Prefetch, PrefetchNd, StoreMatrix, StoreNd, StoreScatter, Truncf, XeGPU_Nbarrier};
+use constraints::{CreateNdDesc, PrefetchNd, LoadNd, StoreNd, Prefetch, LoadGather, StoreScatter, Dpas, ConvertLayout, LoadMatrix, StoreMatrix, Truncf, DpasMx, AtomicRmw, CreateMemDesc, XeGPU_Nbarrier, AllocNbarrier, Fence, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_SlmMemRef, LoadMatrixElem, StoreMatrixElem};
 pub use alloc_nbarrier::AllocNbarrierOp;
 pub use atomic_rmw::AtomicRMWOp;
 pub use convert_layout::ConvertLayoutOp;

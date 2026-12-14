@@ -201,7 +201,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'s
         }
         if *bypass_l1 && bytes != 16 {
             let req = if w > 0 { 16 * 8 / w } else { 0 };
-            return Err(format!("bypassL1 does not satify alignment for {d} with destination element {n}. Unset bypassL1, or set destination element to {req}"));
+            return Err(format!("bypassL1 does not satify alignment for '{d}' with destination element {n}. Unset bypassL1, or set destination element to {req}"));
         }
         Ok(())
     }
@@ -425,13 +425,13 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)> fo
         }
         let (ec, ea, eb) = (mc.element_type(), a.element_type(), b.element_type());
         if !wgmma_types(ec, ea, eb) {
-            return Err(format!("{ec} += {ea} * {eb}, it is not supported."));
+            return Err(format!("'{ec}' += '{ea}' * '{eb}', it is not supported."));
         }
         if !wgmma_n(sb[1], ea) {
-            return Err(format!("has input type {b} n is set to {}, it is not supported", sb[1]));
+            return Err(format!("has input type '{b}' n is set to {}, it is not supported", sb[1]));
         }
         if !float(ec, FloatKind::F32) && !float(ea, FloatKind::F16) && !float(ea, FloatKind::BF16) {
-            return Err(format!("hit a limitation: {ec} += {ea} * {eb}, it is not supported yet"));
+            return Err(format!("hit a limitation: '{ec}' += '{ea}' * '{eb}', it is not supported yet"));
         }
         Ok(())
     }
@@ -497,10 +497,10 @@ fn rnd(a: Option<&Attribute<'_>>) -> String {
 /// 上游 `verifyConversionShapes`
 fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), String> {
     if is_vector(i) != is_vector(o) {
-        return Err(format!("input and output must both be scalars or both be vectors, got {i} and {o}"));
+        return Err(format!("input and output must both be scalars or both be vectors, got '{i}' and '{o}'"));
     }
     if is_vector(i) && shape(i) != shape(o) {
-        return Err(format!("input and output shapes must match, got {i} and {o}"));
+        return Err(format!("input and output shapes must match, got '{i}' and '{o}'"));
     }
     Ok(())
 }
@@ -517,7 +517,7 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<
         let shown = rnd_attr.as_ref().map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), ToString::to_string);
         conversion_shapes(i, out)?;
         if sw <= dw {
-            return Err(format!("result type {dst} must be narrower than operand type {src}"));
+            return Err(format!("result type '{dst}' must be narrower than operand type '{src}'"));
         }
         if !matches!(sw, 64 | 32 | 16) {
             return Err(format!("input type must be 64/32/16 bitwidth, but got {sw}"));
@@ -528,7 +528,7 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<
             }
         } else if r == "rs" {
             if !(sw == 32 && dw == 16) {
-                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got {src} -> {dst}"));
+                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'"));
             }
             if random_bits.is_none() {
                 return Err(String::from("random_bits operand is required with RS rounding"));
@@ -561,7 +561,7 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'stati
         let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
         conversion_shapes(i, out)?;
         if sw >= dw {
-            return Err(format!("result type {dst} must be wider than operand type {src}"));
+            return Err(format!("result type '{dst}' must be wider than operand type '{src}'"));
         }
         if !matches!(dw, 16 | 32 | 64) {
             return Err(format!("result type must be 16, 32, or 64 bitwidth, but got {dw}"));
@@ -634,5 +634,38 @@ impl crate::TypeConstraint for NVGPU_TensorMapDescriptor {
     }
     fn summary() -> String {
         String::from("TensorMap descriptor")
+    }
+}
+
+/// ODS `AnyTypeOf<[AnyFloat, VectorOfNonZeroRankOf<[AnyFloat]>]>`（`extf` / `truncf` 的输入输出）
+#[allow(non_camel_case_types)]
+pub struct NVGPU_FloatLike;
+
+impl crate::TypeConstraint for NVGPU_FloatLike {
+    fn holds(ty: &Type<'_>) -> bool {
+        match ty.shaped() {
+            Some(s) => s.kind == ShapedKind::Vector && ty.dims().is_some_and(|d| !d.is_empty()) && matches!(ty.element_type(), Type::Float(_)),
+            None => matches!(ty, Type::Float(_)),
+        }
+    }
+
+    fn summary() -> String {
+        String::from("floating-point or vector of floating-point values")
+    }
+}
+
+/// `truncf` 的 `sat`：NVVM 饱和模式里只许 `none` / `satfinite`
+#[allow(non_camel_case_types)]
+pub struct NVGPU_SatMode;
+
+impl crate::AttrConstraint for NVGPU_SatMode {
+    fn holds(a: &Attribute<'_>) -> bool {
+        let t = a.to_string();
+        let v = t.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("");
+        t.starts_with("#nvvm.sat_mode") && matches!(v, "none" | "satfinite")
+    }
+
+    fn summary() -> String {
+        String::from("Describes the saturation mode whose value is one of {none, satfinite}")
     }
 }

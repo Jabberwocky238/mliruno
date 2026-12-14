@@ -728,3 +728,37 @@ fn case_75() {
   return
 }"#, r#"contiguity = 4 (must divide the innermost offsets dim 6)"#);
 }
+
+/// 读入 `src`，每个 `T` 都须校验通过（回归里误报过的正例）
+fn ok<T: for<'a> Op<'a> + IRVerify>(src: &str) {
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare_traits(&mut ctx);
+    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+    let ids: alloc::vec::Vec<_> = ssa.op(top).preorder().filter(|o| ssa.op(*o).is::<T>()).collect();
+    assert!(!ids.is_empty(), "找到 op");
+    for id in ids {
+        ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).unwrap_or_else(|e| panic!("不该报错：{e}"));
+    }
+}
+
+/// unotest `Conversion/XeGPUToXeVM/fence`：枚举值写成裸词
+#[test]
+fn ok_fence() {
+    ok::<xegpu::FenceOp>("func.func @f() {\n  xegpu.fence memory_kind = global, fence_scope = workgroup\n  return\n}");
+}
+
+/// unotest `Dialect/XeGPU/peephole-optimize/0006-xevm_module`：`array_length = 2 : i64` 带类型后缀
+#[test]
+fn ok_load_nd_array_length() {
+    ok::<xegpu::LoadNdOp>(
+        r#"#b = #xegpu.layout<lane_layout = [16, 1], lane_data = [1, 2], order = [0, 1]>
+func.func @f(%arg1: memref<256x256xf16>, %c0: index, %arg3: index) {
+  %3 = xegpu.create_nd_tdesc %arg1 : memref<256x256xf16>
+    -> !xegpu.tensor_desc<32x16xf16, #b, #xegpu.block_tdesc_attr<array_length = 2 : i64>>
+  %6 = xegpu.load_nd %3[%c0, %arg3]  { layout = #b }
+    : !xegpu.tensor_desc<32x16xf16, #b, #xegpu.block_tdesc_attr<array_length = 2 : i64>> -> vector<2x32x16xf16>
+  return
+}"#,
+    );
+}

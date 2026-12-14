@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.prefetch",
     format = "$source `[` $offsets `]` prop-dict attr-dict `:` type(operands)",
-    traits(Prefetch(source, offsets, l1_hint, l2_hint, l3_hint, offset_align_byte, layout), I64Attr(offset_align_byte))
+    traits(AnyTypeOf<XeGPU_GatherScatterBaseAddrType>(source), Prefetch(source, offsets, l1_hint, l2_hint, l3_hint, offset_align_byte, layout), I64Attr(offset_align_byte))
 )]
 pub struct PrefetchOp {
     pub source: ValueId,

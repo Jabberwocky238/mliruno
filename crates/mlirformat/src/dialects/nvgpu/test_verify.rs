@@ -707,3 +707,31 @@ fn case_74() {
   return
 }"#, r#"operand #0 must be floating-point or vector of floating-point values, but got 'vector<f8E4M3FN>'"#);
 }
+
+/// 读入 `src`，每个 `T` 都须校验通过（回归里误报过的正例）
+fn ok<T: for<'a> Op<'a> + IRVerify>(src: &str) {
+    let (mut ctx, d) = (Context::new(), dialects());
+    d.declare_traits(&mut ctx);
+    let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
+    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+    let ids: alloc::vec::Vec<_> = ssa.op(top).preorder().filter(|o| ssa.op(*o).is::<T>()).collect();
+    assert!(!ids.is_empty(), "找到 op");
+    for id in ids {
+        ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).unwrap_or_else(|e| panic!("不该报错：{e}"));
+    }
+}
+
+/// unotest `pass/nvgpu-optimize-shared-memory/small_column_size_f64`：`device_async_copy` 的结果是 `!nvgpu.device.async.token`
+#[test]
+fn ok_async_token() {
+    let src = r#"func.func @f(%arg0: memref<32x32xf64>, %ldRow: index, %ldCol: index, %stRow: index, %stCol: index) {
+  %shm = memref.alloc() : memref<32x4xf64, 3>
+  %0 = nvgpu.device_async_copy %arg0[%ldRow, %ldCol], %shm[%stRow, %stCol], 2
+      : memref<32x32xf64> to memref<32x4xf64, 3>
+  %1 = nvgpu.device_async_create_group %0
+  nvgpu.device_async_wait %1 { numGroups = 1 : i32}
+  return
+}"#;
+    ok::<nvgpu::DeviceAsyncCopyOp>(src);
+    ok::<nvgpu::DeviceAsyncCreateGroupOp>(src);
+}

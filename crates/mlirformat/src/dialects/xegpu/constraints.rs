@@ -40,7 +40,9 @@ fn field<'t>(text: &'t str, key: &str) -> Option<&'t str> {
         if before_ok && let Some(v) = rest.strip_prefix('=') {
             let v = v.trim_start();
             let end = if v.starts_with('[') { v.find(']').map_or(v.len(), |e| e + 1) } else { v.find(|c: char| c == ',' || c == '>').unwrap_or(v.len()) };
-            return Some(v[..end].trim());
+            let v = v[..end].trim();
+            // 整数可带类型后缀（`2 : i64`）
+            return Some(if v.starts_with('[') { v } else { v.split(':').next().unwrap_or(v).trim() });
         }
         at = i + key.len();
     }
@@ -125,7 +127,11 @@ fn distribute(shape: &[i64], layout: &[i64], sub: &[i64]) -> Option<Vec<i64>> {
 
 /// 上游 `DistributeLayoutAttr::isDistributable`；拿不准时为真
 fn distributable(layout: &Attribute<'_>, shape: &[i64]) -> bool {
-    let text = layout.to_string();
+    distributable_text(&layout.to_string(), shape)
+}
+
+fn distributable_text(text: &str, shape: &[i64]) -> bool {
+    let text = String::from(text);
     if !text.starts_with("#xegpu.layout") {
         return true;
     }
@@ -775,7 +781,8 @@ pub struct Fence;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for Fence {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, scope): (&Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let case = |a: &Attribute<'_>| a.to_string().rsplit('<').next().unwrap_or("").trim_end_matches('>').trim().to_ascii_lowercase();
+        // 枚举值是文字里最后一个词（`#xegpu.memory_space<global>`、`#xegpu<memory_space global>` 或裸的 `global`）
+        let case = |a: &Attribute<'_>| a.to_string().rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').find(|w| !w.is_empty()).unwrap_or("").to_ascii_lowercase();
         if !matches!(case(kind).as_str(), "global" | "slm") {
             return Err(String::from("attribute 'memory_kind' failed to satisfy constraint: Describe the location of data described by a `TensorDesc`:\n                 Global device memory (`Global`) or Shared local memory (`SLM`)."));
         }
@@ -783,5 +790,118 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for Fence {
             return Err(String::from("attribute 'fence_scope' failed to satisfy constraint: Describes the scope of fence."));
         }
         Ok(())
+    }
+}
+
+/// 上游 `TensorDescType::verify`（类型自身的校验；读入类型时上游就查，这里在用到它的 op 上查）
+fn tdesc_type(ty: &Type<'_>) -> Result<(), String> {
+    let Type::Extended(e) = ty else { return Ok(()) };
+    if &*e.name != "xegpu.tensor_desc" {
+        return Ok(());
+    }
+    let Some(body) = e.body.as_deref() else { return Ok(()) };
+    let ps = parts(body);
+    let Some(v) = ps.first().and_then(|p| crate::text::parse_type(&format!("vector<{p}>")).ok()) else { return Ok(()) };
+    let shape = v.dims().unwrap_or_default();
+    if shape.is_empty() {
+        return Err(String::from("expected non-zero rank tensor"));
+    }
+    if ps.iter().any(|p| p.starts_with("#xegpu.block_tdesc_attr")) && shape.len() > 1 && field(body, "memory_space") == Some("slm") {
+        return Err(String::from("SLM is only supported for 1D block tensor"));
+    }
+    let elem = v.element_type();
+    if !matches!(elem, Type::Integer { .. } | Type::Float(_)) {
+        return Err(format!("unsupported element type '{elem}': expected integer or float"));
+    }
+    if let Some(l) = ps.iter().find(|p| p.starts_with("#xegpu.layout")) {
+        let rank = ["sg_layout", "inst_data", "lane_layout", "sg_data", "lane_data"].iter().find_map(|k| layout_ints(l, k)).map(|v| v.len());
+        if rank.is_some_and(|r| r != shape.len()) {
+            return Err(String::from("expected layout rank to match tensor rank"));
+        }
+        if !distributable_text(l, &shape) {
+            return Err(format!("cannot distribute [{}] using {l}", shape.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    Ok(())
+}
+
+/// `!xegpu.tensor_desc` 类型自身的校验（`TensorDescType::verify`），挂在产出 / 用到它的 op 上
+pub struct TensorDescType;
+
+impl Constraint<(&Type<'static>,)> for TensorDescType {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ty,): (&Type<'static>,)) -> Result<(), String> {
+        tdesc_type(ty)
+    }
+}
+
+/// ODS `XeGPU_ScalarType`：元素类型
+fn scalar(t: &Type<'_>) -> bool {
+    matches!(
+        t.to_string().as_str(),
+        "i1" | "i4" | "i8" | "i16" | "i32" | "i64" | "si1" | "si8" | "si16" | "si32" | "si64" | "ui1" | "ui8" | "ui16" | "ui32" | "ui64" | "f4E2M1FN" | "f8E4M3FN" | "f8E5M2" | "f8E8M0FNU" | "f16" | "f32" | "f64" | "bf16" | "tf32"
+    )
+}
+
+const SCALARS: &str = "1-bit signless integer or 4-bit signless integer or 8-bit signless integer or 16-bit signless integer or 32-bit signless integer or 64-bit signless integer or 1-bit signed integer or 8-bit signed integer or 16-bit signed integer or 32-bit signed integer or 64-bit signed integer or 1-bit unsigned integer or 8-bit unsigned integer or 16-bit unsigned integer or 32-bit unsigned integer or 64-bit unsigned integer or f4E2M1FN type or f8E4M3FN type or f8E5M2 type or f8E8M0FNU type or 16-bit float or 32-bit float or 64-bit float or bfloat16 type or tf32 type values";
+
+fn memref_rank(t: &Type<'_>) -> Option<usize> {
+    t.shaped().filter(|s| s.kind == ShapedKind::MemRef).map(|_| t.dims().unwrap_or_default().len())
+}
+
+/// ODS `XeGPU_GatherScatterBaseAddrType`：1D memref 或指针（`ui64` / `ui32` / `i64` / `i32`）
+#[allow(non_camel_case_types)]
+pub struct XeGPU_GatherScatterBaseAddrType;
+
+impl crate::TypeConstraint for XeGPU_GatherScatterBaseAddrType {
+    fn holds(ty: &Type<'_>) -> bool {
+        (memref_rank(ty) == Some(1) && scalar(ty.element_type())) || matches!(ty.to_string().as_str(), "ui64" | "ui32" | "i64" | "i32")
+    }
+
+    fn summary() -> String {
+        format!("1D memref of {SCALARS} or 64-bit unsigned integer or 32-bit unsigned integer or 64-bit signless integer or 32-bit signless integer")
+    }
+}
+
+/// `create_mem_desc` 的源：SLM（地址空间 3）上静态 1D / 2D 的 memref
+#[allow(non_camel_case_types)]
+pub struct XeGPU_SlmMemRef;
+
+impl crate::TypeConstraint for XeGPU_SlmMemRef {
+    fn holds(ty: &Type<'_>) -> bool {
+        let Some(r) = memref_rank(ty) else { return false };
+        let space = mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.memory_space().and_then(|a| a.int().ok()));
+        (r == 1 || r == 2) && space == Some(3) && ty.dims().is_some_and(|d| d.iter().all(|&x| x >= 0)) && scalar(ty.element_type())
+    }
+
+    fn summary() -> String {
+        format!("reside in share memory and statically 1d shaped memref of {SCALARS} or reside in share memory and statically 2d shaped memref of {SCALARS}")
+    }
+}
+
+/// 数据与 `!xegpu.mem_desc` 的元素类型是否相同（ODS `AllElementTypesMatch`）
+fn same_elem(data: &Type<'_>, md: &Type<'_>, what: &str) -> Result<(), String> {
+    let Type::Extended(e) = md else { return Ok(()) };
+    let Some(v) = e.body.as_deref().and_then(|b| parts(b).first().and_then(|p| crate::text::parse_type(&format!("vector<{p}>")).ok())) else { return Ok(()) };
+    if data.element_type() != v.element_type() {
+        return Err(format!("failed to verify that all of {{mem_desc, {what}}} have same element type"));
+    }
+    Ok(())
+}
+
+/// `load_matrix`：`AllElementTypesMatch<["mem_desc", "res"]>`
+pub struct LoadMatrixElem;
+
+impl Constraint<(&ValueId, &Type<'static>)> for LoadMatrixElem {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (md, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        same_elem(res, ssa.value(*md).ty(), "res")
+    }
+}
+
+/// `store_matrix`：`AllElementTypesMatch<["mem_desc", "data"]>`
+pub struct StoreMatrixElem;
+
+impl Constraint<(&ValueId, &ValueId)> for StoreMatrixElem {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (data, md): (&ValueId, &ValueId)) -> Result<(), String> {
+        same_elem(ssa.value(*data).ty(), ssa.value(*md).ty(), "data")
     }
 }
