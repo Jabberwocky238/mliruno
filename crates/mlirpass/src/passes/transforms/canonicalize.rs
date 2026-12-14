@@ -269,7 +269,7 @@ impl<'a> Driver<'_, 'a> {
         }
         let regions = ssa.op(self.root).regions().to_vec();
         // 上一轮最后的区域化简刚删过不可达块，之后没再改 IR（合并相同块会改 CFG，那时照删）
-        let mut changed = !self.reachable && erase_unreachable_blocks(ssa, &regions, &self.skip);
+        let mut changed = self.pass.simplify != RegionSimplify::Disabled && !self.reachable && erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
             if !ssa.op(o).exists() {
                 continue;
@@ -310,7 +310,9 @@ impl<'a> Driver<'_, 'a> {
             skip: &self.skip,
         };
         let merge = self.pass.simplify == RegionSimplify::Aggressive;
-        changed |= s.simplify(ssa, &regions, merge);
+        if self.pass.simplify != RegionSimplify::Disabled {
+            changed |= s.simplify(ssa, &regions, merge);
+        }
         self.reachable = !merge;
         changed
     }

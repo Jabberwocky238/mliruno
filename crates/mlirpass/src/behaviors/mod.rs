@@ -9,6 +9,7 @@ mod branch;
 mod bufferize;
 mod effects;
 mod fold;
+mod int_range;
 mod promote;
 mod region_branch;
 mod rewrite;
@@ -26,6 +27,7 @@ pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, 
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use rewrite::INLINE_ASM;
 pub(crate) use speculation::Speculation;
+pub(crate) use int_range::{ConstantIntRanges, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]

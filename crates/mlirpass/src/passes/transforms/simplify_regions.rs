@@ -27,6 +27,8 @@ pub enum RegionSimplify {
     Normal,
     /// 再加上合并相同块、删冗余块参数（`region-simplify=aggressive`）
     Aggressive,
+    /// 不做区域化简（`region-simplify=disabled`，同 `GreedySimplifyRegionLevel::Disabled`）
+    Disabled,
 }
 
 pub(super) struct Simplifier<'p> {
