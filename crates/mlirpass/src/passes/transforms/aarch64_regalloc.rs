@@ -9,6 +9,7 @@
 //!   调用是 `bl` / `blr`，返回是 `ret`；跳转经 `b` / 落空 / `b.cond` / `cbz` / `cbnz`（落空是第 1 个后继）。
 //! - 栈槽 8 字节，`ldr` / `str` 的偏移放不进缩放的 12 位时用 `x14` 现算地址。
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -851,36 +852,64 @@ impl Isa for Aarch64 {
         &self.roles
     }
 
-    /// 函数里有 128 位值（`q` / 向量）时不用 v8–v15：AAPCS64 只保证它们的低 64 位跨调用保存，被调者也只需存低 64 位，
+    /// 有 128 位值（`q` / 向量）跨调用活着时不用 v8–v15：AAPCS64 只保证它们的低 64 位跨调用保存，被调者也只需存低 64 位，
     /// 当作调用者保存会弄坏调用方的 d8–d15，当作被调者保存又放不住跨调用的向量
     fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let mut regs = self.regs(with_fp);
         let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
-        // v8–v15 被调用方只保存低 64 位：只有 128 位的值跨调用活着时才不能放进它们。保守地看：128 位的块参数、在别的块里
-        // 用到的 128 位值都算跨调用；同块里只用到的，看定义到最后一次使用之间有没有调用（`cmeq` 的结果紧接着 `fmov` 读出
-        // 之类的不算，64 位的值照样能放 v8–v15 跨调用）
+        // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
+        // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
+        // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算
         let roles = &self.roles;
-        // 块 `b` 里第 `at` 个 op 定义的 `r`：用在别的块，或定义到最后一次使用之间（各 op 的块内序号 `pos`）有调用
-        let across_call = |b: mlircontext::BlockId, ops: &[OpId], at: usize, r: ValueId| -> bool {
-            let mut last = at;
-            for u in ssa.value(r).uses() {
-                if ssa.op(u.op).parent_block() != Some(b) {
-                    return true;
-                }
-                match ops.iter().position(|&o| o == u.op) {
-                    Some(k) => last = last.max(k),
-                    None => return true,
+        let blocks = ssa.region(region).blocks().to_vec();
+        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let mut live_in: Vec<BTreeSet<ValueId>> = vec![BTreeSet::new(); blocks.len()];
+        // 块 `k` 末尾活着的 128 位值（各后继块头活着的并起来）
+        let live_out = |live_in: &[BTreeSet<ValueId>], k: usize| -> BTreeSet<ValueId> {
+            let mut out = BTreeSet::new();
+            if let Some(t) = ssa.block(blocks[k]).ops().last() {
+                for s in ssa.op(t).successors() {
+                    out.extend(live_in[index[s]].iter().copied());
                 }
             }
-            ops[at + 1..last].iter().any(|&o| roles.is_call(ssa, o))
+            out
         };
-        let has_vec = ssa.region(region).blocks().iter().any(|&b| {
-            if ssa.block(b).args().iter().any(|&a| wide(ssa.value(a).ty())) {
-                return true;
+        // 从块末往前扫：`at_call` 在每个调用处拿到调用之后活着的值
+        let scan = |k: usize, mut live: BTreeSet<ValueId>, at_call: &mut dyn FnMut(&BTreeSet<ValueId>)| -> BTreeSet<ValueId> {
+            let ops: Vec<OpId> = ssa.block(blocks[k]).ops().collect();
+            for &o in ops.iter().rev() {
+                for r in ssa.op(o).results() {
+                    live.remove(r);
+                }
+                if roles.is_call(ssa, o) {
+                    at_call(&live);
+                }
+                for &x in ssa.op(o).operands() {
+                    if wide(ssa.value(x).ty()) {
+                        live.insert(x);
+                    }
+                }
             }
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            ops.iter().enumerate().any(|(k, &o)| ssa.op(o).results().iter().any(|&r| wide(ssa.value(r).ty()) && across_call(b, &ops, k, r)))
-        });
+            for a in ssa.block(blocks[k]).args() {
+                live.remove(a);
+            }
+            live
+        };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for k in (0..blocks.len()).rev() {
+                let li = scan(k, live_out(&live_in, k), &mut |_| {});
+                if li != live_in[k] {
+                    live_in[k] = li;
+                    changed = true;
+                }
+            }
+        }
+        let mut has_vec = false;
+        for k in 0..blocks.len() {
+            scan(k, live_out(&live_in, k), &mut |live| has_vec |= !live.is_empty());
+        }
         if has_vec {
             for k in &mut regs.classes {
                 if k.class == RegClass::Float {
