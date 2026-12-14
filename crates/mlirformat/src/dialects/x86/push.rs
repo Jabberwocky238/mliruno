@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.push",
     generic_only,
     mcfmt = "64: 50+rd",
-    op_en = "O"
+    op_en = "O",
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct Push {
@@ -87,5 +88,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<Push>(&["push eax"]);
+    }
+}
+
+/// 访存事实：写进来的 rsp 下方 8 字节
+impl crate::MemAccess for Push {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: -8, ..crate::Access::write(self.rsp, crate::AccessSize::Fixed(Some(8))) }])
     }
 }

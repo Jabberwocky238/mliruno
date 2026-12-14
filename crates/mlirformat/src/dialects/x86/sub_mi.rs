@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "8: 80 /5 ib | 16: 66 81 /5 iw | 32: 81 /5 id | 64: REX.W 81 /5 id | 16: 66 83 /5 ib | 32: 83 /5 ib | 64: REX.W 83 /5 ib | 8: F0 80 /5 ib | 16: F0 66 81 /5 iw | 32: F0 81 /5 id | 64: F0 REX.W 81 /5 id | 16: F0 66 83 /5 ib | 32: F0 83 /5 ib | 64: F0 REX.W 83 /5 ib",
     op_en = "MI",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct SubMi {
@@ -101,5 +101,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<SubMi>(&["sub [rax], 1", "sub qword ptr [rax], 2147483648"]);
+    }
+}
+
+/// 访存事实：读后写内存操作数（宽度同操作宽度）
+impl crate::MemAccess for SubMi {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(self.addr.accesses(self.base, self.index, self.size.bytes(), true, true))
     }
 }

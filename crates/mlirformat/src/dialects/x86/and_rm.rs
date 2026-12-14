@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "8: 22 /r | 16: 66 23 /r | 32: 23 /r | 64: REX.W 23 /r",
     op_en = "RM",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct AndRm {
@@ -100,5 +100,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<AndRm>(&["and rax, dword ptr [rcx]", "and rax, [cx]"]);
+    }
+}
+
+/// 访存事实：读内存操作数（宽度同操作宽度）
+impl crate::MemAccess for AndRm {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(self.addr.accesses(self.base, self.index, self.rd.size.bytes(), true, false))
     }
 }

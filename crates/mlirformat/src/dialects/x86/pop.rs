@@ -16,7 +16,8 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     "x86.pop",
     generic_only,
     mcfmt = "64: 58+rd",
-    op_en = "O"
+    op_en = "O",
+    traits(CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct Pop {
@@ -86,5 +87,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<Pop>(&["pop eax", "pop rsp"]);
+    }
+}
+
+/// 访存事实：读进来的 rsp 处 8 字节
+impl crate::MemAccess for Pop {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: 0, ..crate::Access::read(self.rsp, crate::AccessSize::Fixed(Some(8))) }])
     }
 }

@@ -20,7 +20,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "8: 84 /r | 16: 66 85 /r | 32: 85 /r | 64: REX.W 85 /r",
     op_en = "MR",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct TestMr {
@@ -102,5 +102,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<TestMr>(&["test dword ptr [rcx], rax"]);
+    }
+}
+
+/// 访存事实：读内存操作数（宽度同操作宽度）
+impl crate::MemAccess for TestMr {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(self.addr.accesses(self.base, self.index, self.size.bytes(), true, false))
     }
 }

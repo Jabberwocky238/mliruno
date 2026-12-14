@@ -107,4 +107,9 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for CFlw {}
-impl crate::MemAccess for CFlw {}
+/// 读 rs1 + imm 处 4 字节
+impl crate::MemAccess for CFlw {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![crate::Access { offset: self.imm, ..crate::Access::read(self.rs1, crate::AccessSize::Fixed(Some(4))) }])
+    }
+}

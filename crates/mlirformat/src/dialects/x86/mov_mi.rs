@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "8: C6 /0 ib | 16: 66 C7 /0 iw | 32: C7 /0 id | 64: REX.W C7 /0 id",
     op_en = "MI",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct MovMi {
@@ -97,5 +97,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<MovMi>(&["mov [rax], 1", "mov qword ptr [rax], 4294967295"]);
+    }
+}
+
+/// 访存事实：写内存操作数（宽度同操作宽度）
+impl crate::MemAccess for MovMi {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(self.addr.accesses(self.base, self.index, self.size.bytes(), false, true))
     }
 }

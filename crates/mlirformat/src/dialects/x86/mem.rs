@@ -386,6 +386,33 @@ pub struct Addr {
     pub a64: bool,
 }
 
+impl Addr {
+    /// 访存事实（读 `read`、写 `write`，宽 `bytes` 字节）：基址加常量位移、没有变址时是定长访问，偏移为位移；
+    /// 有变址或位移是符号时算基址所指的整个对象；没有基址（绝对地址、rip 相对）或带段超越（`fs` / `gs` 的线程局部）时是内存里不特定的位置
+    pub(super) fn accesses(&self, base: Option<ValueId>, index: Option<ValueId>, bytes: usize, read: bool, write: bool) -> Vec<crate::Access> {
+        let one = |kind_write: bool| match base {
+            Some(b) if self.seg.is_none() && !self.rip => {
+                let (size, offset) = match (&self.disp, index) {
+                    (Disp::Imm(d), None) => (crate::AccessSize::Fixed(Some(bytes as u64)), *d),
+                    _ => (crate::AccessSize::Whole, 0),
+                };
+                let a = if kind_write { crate::Access::write(b, size) } else { crate::Access::read(b, size) };
+                crate::Access { offset, ..a }
+            }
+            _ if kind_write => crate::Access::write_any(crate::AccessResource::Memory),
+            _ => crate::Access::read_any(crate::AccessResource::Memory),
+        };
+        let mut v = Vec::new();
+        if read {
+            v.push(one(false));
+        }
+        if write {
+            v.push(one(true));
+        }
+        v
+    }
+}
+
 impl Default for Addr {
     fn default() -> Self {
         Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false, a16: false, a64: false }

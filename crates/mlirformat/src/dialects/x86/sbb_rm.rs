@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
     generic_only,
     mcfmt = "8: 1A /r | 16: 66 1B /r | 32: 1B /r | 64: REX.W 1B /r",
     op_en = "RM",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, CustomMemAccess)
 )]
 #[derive(PartialEq)]
 pub struct SbbRm {
@@ -103,5 +103,12 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<SbbRm>(&["sbb rax, dword ptr [rcx]", "sbb rax, [cx]"]);
+    }
+}
+
+/// 访存事实：读内存操作数（宽度同操作宽度）
+impl crate::MemAccess for SbbRm {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(self.addr.accesses(self.base, self.index, self.rd.size.bytes(), true, false))
     }
 }
