@@ -13,7 +13,7 @@ impl IselTarget for Aarch64 {
     /// NEON 的 q 寄存器
     const VECTOR_BITS: u32 = 128;
 
-    /// 与 `vec.rs` 的规则对应：`i64` 乘拆成标量（不值得）；短向量的扩展 / 截断还没做
+    /// 与 `vec.rs` 的规则对应：`i64` 乘拆成标量（不值得）；整数 ⇄ 浮点、f32 ⇄ f64 的转换还没做
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
         if float {
             return matches!(lane, 32 | 64)
@@ -25,7 +25,9 @@ impl IselTarget for Aarch64 {
         match op {
             VecOp::Mul => lane < 64,
             VecOp::IToF { .. } | VecOp::FToI { .. } | VecOp::FPExt | VecOp::FPTrunc => false,
-            VecOp::ZExt | VecOp::SExt | VecOp::Trunc | VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
+            // 短向量（窄的一边）逐级 ushll / sshll / xtn
+            VecOp::ZExt | VecOp::SExt | VecOp::Trunc => lane < 64,
+            VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
             _ => true,
         }
     }

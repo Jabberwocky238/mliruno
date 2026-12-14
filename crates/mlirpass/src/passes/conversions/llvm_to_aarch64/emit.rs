@@ -33,8 +33,9 @@ pub(super) enum Class {
     /// 浮点寄存器：单精度 / 双精度
     F32,
     F64,
-    /// 128 位向量（一个 `q` 寄存器）：每道 `lane` 位，`float` 为浮点道（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）
-    V { lane: u32, float: bool },
+    /// 向量（一个 `v` 寄存器）：每道 `lane` 位，`float` 为浮点道，共 `bits` 位（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）。
+    /// `bits` < 128 的是短向量（循环向量化里比最宽的道窄的值，SPEC 12.20）：放在寄存器低位，只做读写与加宽 / 截断
+    V { lane: u32, float: bool, bits: u32 },
 }
 
 impl Class {
@@ -56,7 +57,9 @@ impl Class {
                     Type::Float(FloatKind::F64) => (64, true),
                     _ => return None,
                 };
-                (matches!(bits, 8 | 16 | 32 | 64) && bits * n == 128).then_some(Self::V { lane: bits, float })
+                let total = bits * n;
+                let short = matches!(&*s.elem, Type::Integer { width: 1, .. }) && total != 128;
+                (matches!(bits, 8 | 16 | 32 | 64) && matches!(total, 16 | 32 | 64 | 128) && !short).then_some(Self::V { lane: bits, float, bits: total })
             }
             _ => None,
         }
@@ -101,7 +104,10 @@ impl Class {
     /// 放在浮点 / SIMD 寄存器里时的大小（向量为 `q`）；通用寄存器为 `None`
     pub(super) const fn fp_reg(self) -> Option<FpSize> {
         match self {
-            Self::V { .. } => Some(FpSize::Q),
+            Self::V { bits: 128, .. } => Some(FpSize::Q),
+            Self::V { bits: 64, .. } => Some(FpSize::D),
+            Self::V { bits: 32, .. } => Some(FpSize::S),
+            Self::V { .. } => Some(FpSize::H),
             _ => self.fp(),
         }
     }

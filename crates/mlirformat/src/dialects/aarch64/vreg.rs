@@ -453,6 +453,12 @@ impl<const Q: bool, const S: u8> Reg for VArr<Q, S> {
     }
 }
 
+/// `v<n>.8b`
+pub type V8b = VArr<false, 0>;
+/// `v<n>.8h`
+pub type V8h = VArr<true, 1>;
+/// `v<n>.4h`
+pub type V4h = VArr<false, 1>;
 /// `v<n>.2s`
 pub type V2s = VArr<false, 2>;
 /// `v<n>.4s`

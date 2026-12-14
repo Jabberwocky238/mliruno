@@ -17,6 +17,7 @@
 //! - 加宽乘：`zext(shufflevector 取半)` → `ushll{2}`；两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
 //!   `<4 x i32>` 取偶 / 奇道 → `uzp1` / `uzp2`，`<2 x i64>` 交换 / 拼接、取高半 → `ext #8`。
 //!
+//! - 短向量（不到 128 位，放寄存器低位；SPEC 12.20）：读写按位宽用 h / s / d；`zext` / `sext` 逐级 `ushll` / `sshll`，`trunc` 逐级 `xtn`。
 //! - 归约 `llvm.intr.vector.reduce.{add,mul,and,or,xor,smax,smin,umax,umin}`：`ext` 两两折半后取第 0 道。
 //!
 //! 动态下标、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
@@ -41,7 +42,7 @@ const VB: VBytes = VBytes::Q;
 /// 向量类型的（道宽, 浮点道）；不是 128 位向量为 `None`
 fn lanes(t: &Type<'_>) -> Option<(u32, bool)> {
     match Class::of(t)? {
-        Class::V { lane, float } => Some((lane, float)),
+        Class::V { lane, float, bits: 128 } => Some((lane, float)),
         _ => None,
     }
 }
@@ -1177,7 +1178,120 @@ impl<'a> Rule<'a> for VReduce<llvm::VectorReduceUMinOp> {
     }
 }
 
+/// 短向量的（道宽, 道数）：寄存器低位、不到 128 位的整数向量（SPEC 12.20）；其余为 `None`
+fn short_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
+    match Class::of(t)? {
+        Class::V { lane, float: false, bits } if !is_mask(t) => Some((lane, bits / lane)),
+        _ => None,
+    }
+}
+
+/// 各道从 `from` 位逐级加宽到 `to` 位：每级 `ushll` / `sshll` 把低 64 位的各道翻倍（同 LLVM 的 `uxtl` 链）
+fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool) -> Option<ValueId> {
+    let (mut x, mut l) = (v, from);
+    while l < to {
+        x = match (l, signed) {
+            (8, false) => e.v(&aarch64::UshllV8b { rn: x, rd: aarch64::V8h::default(), ..Default::default() }),
+            (16, false) => e.v(&aarch64::UshllV4h { rn: x, rd: aarch64::V4s::default(), ..Default::default() }),
+            (32, false) => e.v(&aarch64::UshllV2s { rn: x, rd: aarch64::V2d::default(), ..Default::default() }),
+            (8, true) => e.v(&aarch64::SshllV8b { rn: x, rd: aarch64::V8h::default(), ..Default::default() }),
+            (16, true) => e.v(&aarch64::SshllV4h { rn: x, rd: aarch64::V4s::default(), ..Default::default() }),
+            (32, true) => e.v(&aarch64::SshllV2s { rn: x, rd: aarch64::V2d::default(), ..Default::default() }),
+            _ => return None,
+        };
+        l *= 2;
+    }
+    Some(x)
+}
+
+/// 各道从 `from` 位逐级截到 `to` 位：每级 `xtn` 把各道减半、放进低 64 位
+fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<ValueId> {
+    let (mut x, mut l) = (v, from);
+    while l > to {
+        x = match l {
+            16 => e.v(&aarch64::XtnV8b { rn: x, rd: aarch64::V8b::default(), ..Default::default() }),
+            32 => e.v(&aarch64::XtnV4h { rn: x, rd: aarch64::V4h::default(), ..Default::default() }),
+            64 => e.v(&aarch64::XtnV2s { rn: x, rd: aarch64::V2s::default(), ..Default::default() }),
+            _ => return None,
+        };
+        l /= 2;
+    }
+    Some(x)
+}
+
+/// 向量的（道宽, 道数）：整向量或短向量（整数、非掩码）
+fn int_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
+    match lanes(t) {
+        Some((lane, false)) if !is_mask(t) => Some((lane, count(lane))),
+        Some(_) => None,
+        None => short_lanes(t),
+    }
+}
+
+/// `zext` / `sext`（道数不变、道加宽，源是短向量）：逐级 `ushll` / `sshll`
+fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let from = rw.ssa().value(arg).ty().clone();
+    let (Some((l, n)), Some((r, m))) = (short_lanes(&from), int_lanes(res)) else { return false };
+    if n != m || r <= l {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(x) = e.get(arg) else { return false };
+    let Some(v) = widen(&mut e, x, l, r, signed) else { return false };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 短向量的加宽：根是 `zext` / `sext`
+struct VExtShort<T> {
+    signed: bool,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> VExtShort<T> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _t: core::marker::PhantomData }
+    }
+}
+
+impl<'a> Rule<'a> for VExtShort<llvm::ZExtOp> {
+    type Root = llvm::ZExtOp;
+
+    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        ext_short(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+impl<'a> Rule<'a> for VExtShort<llvm::SExtOp> {
+    type Root = llvm::SExtOp;
+
+    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        ext_short(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+/// `trunc`（道数不变、道变窄，结果是短向量）：逐级 `xtn`
+struct VTruncShort;
+
+impl<'a> Rule<'a> for VTruncShort {
+    type Root = llvm::TruncOp;
+
+    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let from = rw.ssa().value(r.arg).ty().clone();
+        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(&r.res)) else { return false };
+        if n != m || t >= l {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(x) = e.get(r.arg) else { return false };
+        let Some(v) = narrow(&mut e, x, l, t) else { return false };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
+    t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
         .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
         .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))

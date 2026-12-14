@@ -86,7 +86,7 @@ const fn bytes(c: Class) -> Option<i64> {
         Class::X(16) => Some(2),
         Class::X(32) | Class::F32 => Some(4),
         Class::X(64) | Class::F64 => Some(8),
-        Class::V { .. } => Some(16),
+        Class::V { bits, .. } => Some((bits / 8) as i64),
         Class::X(_) => None,
     }
 }
@@ -144,7 +144,7 @@ impl<'a> Rule<'a> for Load {
             Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
             Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
             Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
-            Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::Q, num: None }), rn, offset, unscaled }),
+            Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: c.fp_reg().expect("向量"), num: None }), rn, offset, unscaled }),
         };
         if at_least(r.ordering, AtomicOrdering::Acquire) {
             dmb(&mut e);
@@ -196,7 +196,7 @@ impl<'a> Rule<'a> for Store {
             Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
             Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
             Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
-            Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::Q), rn, offset, unscaled }),
+            Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(c.fp_reg().expect("向量")), rn, offset, unscaled }),
         };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
             dmb(&mut e);
