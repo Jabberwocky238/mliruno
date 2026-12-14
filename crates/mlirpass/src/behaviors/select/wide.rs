@@ -522,6 +522,29 @@ pub(super) fn fptoui<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm:
     fp_to_int(e, op, false, r.arg)
 }
 
+/// `uadd.sat`（`i128`）：带进位加，进位出（高半相加溢出或加低半进位后溢出）时两半都取全 1
+pub(super) fn uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAddSat) -> bool {
+    if !wide_result(e.rw(), op) {
+        return false;
+    }
+    let Some(((a0, a1), (b0, b1))) = operands(e, r.a, r.b) else { return false };
+    let lo_cc = cc(e).2;
+    let lo = e.add(a0, b0);
+    let f = e.cmp(lo, a0);
+    let c0 = e.setcc(f, lo_cc);
+    let h = e.add(a1, b1);
+    let f = e.cmp(h, a1);
+    let c1 = e.setcc(f, lo_cc);
+    let hi = e.add(h, c0);
+    let f = e.cmp(hi, h);
+    let c2 = e.setcc(f, lo_cc);
+    let c = e.or(c1, c2);
+    let m = e.neg(c);
+    let lo = e.or(lo, m);
+    let hi = e.or(hi, m);
+    done(e, op, lo, hi)
+}
+
 /// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
     t.add(SelectRule::<T, llvm::LoadOp>::new()).add(SelectRule::<T, llvm::StoreOp>::new());

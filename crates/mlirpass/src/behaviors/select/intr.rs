@@ -341,6 +341,9 @@ impl<'a> Select<'a> for llvm::UAddSat {
         'a: 's,
     {
         let r = self;
+        if wide::uadd_sat(e, op, r) {
+            return true;
+        }
         saturate(e, op, r.a, r.b, true, false)
     }
 }

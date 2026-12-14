@@ -8,11 +8,13 @@
 //!   且只被同块的 `cond_br` 用一次的留给 `cond_br`（[`fcmp_single`]）；
 //! - 浮点常量的原文换成位（[`float_bits`]），位经通用寄存器搬进浮点寄存器。
 
+use alloc::string::String;
+
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::wide;
-use super::{FBin, Isel, IselTarget, Select, SelectRule, fused_into_branch};
+use super::{FBin, Isel, IselTarget, Ret, Select, SelectRule, fused_into_branch};
 use crate::RuleTable;
 
 /// `t` 是 `f64`（`Some(true)`）/ `f32`（`Some(false)`）；其余浮点、非浮点为 `None`
@@ -148,6 +150,20 @@ pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm
         let (Some(c), Some(t), Some(f)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
         let v = e.fselect(double, c, t, f);
         e.replace(op, &[v]);
+        true
+    }
+}
+
+/// llvm.frem：调 C 库的 `fmod` / `fmodf`（同 llc）
+impl<'a> Select<'a> for llvm::FRemOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let Some(double) = fkind(&self.res) else { return false };
+        let (name, ret) = if double { ("fmod", Ret::F64) } else { ("fmodf", Ret::F32) };
+        let Some(v) = e.libcall(String::from(name), &[self.lhs, self.rhs], &[ret]) else { return false };
+        e.replace(op, &v);
         true
     }
 }
@@ -326,7 +342,7 @@ pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<
 /// 登记目标 `T` 的 llvm 浮点选指令（`select`、常量、`zero` / `poison` / `undef` 随整数的登记）
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
     t.add(SelectRule::<T, llvm::FAddOp>::new()).add(SelectRule::<T, llvm::FSubOp>::new());
-    t.add(SelectRule::<T, llvm::FMulOp>::new()).add(SelectRule::<T, llvm::FDivOp>::new());
+    t.add(SelectRule::<T, llvm::FMulOp>::new()).add(SelectRule::<T, llvm::FDivOp>::new()).add(SelectRule::<T, llvm::FRemOp>::new());
     t.add(SelectRule::<T, llvm::FNegOp>::new()).add(SelectRule::<T, llvm::FCmpOp>::new());
     t.add(SelectRule::<T, llvm::SIToFPOp>::new()).add(SelectRule::<T, llvm::UIToFPOp>::new());
     t.add(SelectRule::<T, llvm::FPToSIOp>::new()).add(SelectRule::<T, llvm::FPToUIOp>::new());

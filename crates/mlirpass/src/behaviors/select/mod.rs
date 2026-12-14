@@ -68,8 +68,73 @@ pub(crate) enum Ret {
     F64,
 }
 
+/// `llvm.intr.vector.reduce.*` 的种类（整数；浮点归约由循环向量化在收尾时按道有序展开，不问目标）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReduceKind {
+    Add,
+    Mul,
+    And,
+    Or,
+    Xor,
+    SMax,
+    SMin,
+    UMax,
+    UMin,
+}
+
+/// 循环向量化问目标"这个道宽的整向量（[`IselTarget::VECTOR_BITS`] 位）运算选得出来、且值得做吗"的 op（SPEC 12.20）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VecOp {
+    /// 整向量读 / 写（寻址形式不限）
+    Load,
+    Store,
+    /// 标量铺满各道
+    Splat,
+    Add,
+    Sub,
+    Mul,
+    And,
+    Or,
+    Xor,
+    /// 移位量是各道相同的常量
+    Shl,
+    LShr,
+    AShr,
+    /// 移位量是各道不同的变量
+    ShlVar,
+    LShrVar,
+    AShrVar,
+    SMax,
+    SMin,
+    UMax,
+    UMin,
+    /// 任意谓词的比较（结果是 `i1` 向量）
+    ICmp,
+    FCmp,
+    /// 按 `i1` 向量选
+    Select,
+    /// 道宽 `lane` 的短向量（道数同整向量）零 / 符号扩展到更宽的道，`trunc` 反过来（`lane` 是窄的一边）
+    ZExt,
+    SExt,
+    Trunc,
+    /// 常量掩码的 `shufflevector`
+    Shuffle,
+    FAdd,
+    FSub,
+    FMul,
+    FDiv,
+    FNeg,
+    Reduce(ReduceKind),
+}
+
 /// 选指令的目标：标记类型
 pub(crate) trait IselTarget: 'static {
+    /// 向量寄存器的位宽；0 是不做向量（循环向量化不动）
+    const VECTOR_BITS: u32;
+
+    /// 道宽 `lane` 位（`float` 是浮点道）的 [`VecOp`] 有没有（选得出来、且不比标量慢）
+    fn vector_op(op: VecOp, lane: u32, float: bool) -> bool;
+
     /// 发射器：在某个 op 之前生成目标指令
     type E<'r, 's, 'a>: Isel<'s, 'a>
     where
