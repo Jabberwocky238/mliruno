@@ -1037,6 +1037,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
             return self.err(format!("`{name}`: not a valid `{name}`"));
         };
         ssa.regroup(id, &st);
+        // 同上游：属性的存储类不对时，读入阶段就报（property 转换失败）
+        if let Err(m) = (entry.ir.props)(ssa.op(id).data()) {
+            let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
+            return self.err(format!("invalid properties {dict} for op {name}: {m}"));
+        }
         let _ = ctx;
         Ok(id)
     }

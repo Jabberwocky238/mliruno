@@ -218,6 +218,30 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     })
 }
 
+/// `ir_props` 的函数体：各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序
+pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
+    let is_prop = |id: &Ident| s.by_ident(id).is_some_and(|f| matches!(f.role, Role::Prop { .. }));
+    let mut vocab = Vec::new();
+    let mut stmts = Vec::new();
+    for (c, g, fields) in items.iter().filter_map(|(c, g, f)| Some((c, g.as_ref(), f.as_ref()?))) {
+        if !is_type(c, g) || fields.is_empty() || !fields.iter().all(is_prop) {
+            continue;
+        }
+        let ty = constraint_ty(c, g);
+        vocab_in(ty.clone(), &mut vocab);
+        for id in fields {
+            let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
+            stmts.push(quote!(<#ty as ::mliruno::format::AttrConstraint>::check_kind(#name, &self.#id)?;));
+        }
+    }
+    let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use ::mliruno::format::{#(#vocab),*};) };
+    quote! {
+        #uses
+        #(#stmts)*
+        ::core::result::Result::Ok(())
+    }
+}
+
 /// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
 fn has_parent(ops: &[Ident]) -> TokenStream {
     let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as ::mliruno::context::Op<'_>>::DIALECT, <#t as ::mliruno::context::Op<'_>>::NAME));

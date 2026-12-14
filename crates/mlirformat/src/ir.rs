@@ -56,4 +56,9 @@ pub trait IRVerify {
         let _ = (ctx, ssa, op);
         Ok(())
     }
+
+    /// 读入通用格式时查属性的存储类（上游 property 转换）：宏按属性约束项生成，报 "Invalid attribute `x` in property conversion: .."
+    fn ir_props(&self) -> Result<(), String> {
+        Ok(())
+    }
 }

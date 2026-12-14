@@ -39,6 +39,21 @@ pub trait AttrConstraint {
 
     fn summary() -> String;
 
+    /// 属性的存储类对（上游 property 转换能成功：`IntegerAttr`、`StringAttr`、`DenseI64ArrayAttr` 等，不看位宽与取值）；
+    /// 缺省同 [`holds`](Self::holds)
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        Self::holds(a)
+    }
+
+    /// 读入通用格式时查存储类；不对时报错同上游（"Invalid attribute `name` in property conversion: <属性>"，调用方加
+    /// "invalid properties {..} for op <名>: " 前缀）
+    fn check_kind(name: &str, field: &impl AttrField) -> Result<(), String> {
+        match field.attr() {
+            Some(a) if !Self::kind_holds(a) => Err(format!("Invalid attribute `{name}` in property conversion: {a}")),
+            _ => Ok(()),
+        }
+    }
+
     /// 名为 `name` 的属性须满足约束；字段里没有属性时不查。报错同上游
     fn check(name: &str, field: &impl AttrField) -> Result<(), String> {
         match field.attr() {
@@ -75,6 +90,10 @@ pub struct ConfinedAttr<A, P>(PhantomData<(A, P)>);
 impl<A: AttrConstraint, P: AttrConstraint> AttrConstraint for ConfinedAttr<A, P> {
     fn holds(a: &Attribute<'_>) -> bool {
         A::holds(a) && P::holds(a)
+    }
+
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        A::kind_holds(a)
     }
 
     fn summary() -> String {
@@ -116,6 +135,11 @@ impl<T: AnyOfAttrs> AttrConstraint for AnyAttrOf<T> {
         T::holds_any(a)
     }
 
+    /// 存储类是 `::mlir::Attribute`：什么都能转
+    fn kind_holds(_: &Attribute<'_>) -> bool {
+        true
+    }
+
     fn summary() -> String {
         T::summaries().join(" or ")
     }
@@ -142,6 +166,11 @@ fn int_of(a: &Attribute<'_>, signedness: Signedness, w: u32) -> bool {
 pub struct IntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for IntAttr<W> {
+    /// 存储类 `IntegerAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Int { .. } | Attribute::Bool(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         // `true` / `false` 就是 `i1` 的整数属性（上游 BoolAttr 是 IntegerAttr<i1>）
         (W == 1 && matches!(a, Attribute::Bool(_))) || int_of(a, Signedness::Signless, W)
@@ -162,6 +191,11 @@ pub type I64Attr = IntAttr<64>;
 pub struct SIntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for SIntAttr<W> {
+    /// 存储类 `IntegerAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Int { .. } | Attribute::Bool(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         int_of(a, Signedness::Signed, W)
     }
@@ -178,6 +212,11 @@ pub type SI64Attr = SIntAttr<64>;
 pub struct UIntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for UIntAttr<W> {
+    /// 存储类 `IntegerAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Int { .. } | Attribute::Bool(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         int_of(a, Signedness::Unsigned, W)
     }
@@ -194,6 +233,10 @@ pub type UI64Attr = UIntAttr<64>;
 pub struct IndexAttr;
 
 impl AttrConstraint for IndexAttr {
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Int { .. })
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         matches!(int_attr(a), Some((_, Some(Type::Index))))
     }
@@ -207,6 +250,11 @@ impl AttrConstraint for IndexAttr {
 pub struct FloatAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for FloatAttr<W> {
+    /// 存储类 `FloatAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Float { .. })
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         let want = match W {
             16 => FloatKind::F16,
@@ -282,6 +330,10 @@ impl AttrConstraint for TypeAttr {
 pub struct TypeAttrOf<T>(PhantomData<T>);
 
 impl<T: super::TypeConstraint> AttrConstraint for TypeAttrOf<T> {
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Type(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         matches!(a, Attribute::Type(t) if T::holds(t))
     }
@@ -308,6 +360,11 @@ impl AttrConstraint for ArrayAttr {
 pub struct IntArrayAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for IntArrayAttr<W> {
+    /// 存储类 `ArrayAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Array(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         matches!(a, Attribute::Array(xs) if xs.iter().all(|x| int_of(x, Signedness::Signless, W)))
     }
@@ -408,6 +465,11 @@ impl AttrConstraint for AffineMapAttr {
 pub struct TypedArrayAttr<E, const N: u8>(PhantomData<E>);
 
 impl<E: AttrConstraint, const N: u8> AttrConstraint for TypedArrayAttr<E, N> {
+    /// 存储类 `ArrayAttr`
+    fn kind_holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Array(_))
+    }
+
     fn holds(a: &Attribute<'_>) -> bool {
         matches!(a, Attribute::Array(xs) if xs.iter().all(E::holds))
     }
@@ -692,6 +754,17 @@ mod tests {
         assert_eq!(R::summary(), "64-bit signless integer attribute whose minimum value is 0 whose maximum value is 15");
         assert!(R::holds(&int(15, 64)) && !R::holds(&int(-1, 64)));
         assert_eq!(<ConfinedAttr<I32Attr, IntMinValue<{ -1 }>>>::summary(), "32-bit signless integer attribute whose minimum value is -1");
+    }
+
+    /// 同上游两层：存储类不对在读入时报 property conversion；存储类对、位宽 / 取值不对在校验时报 failed to satisfy constraint
+    #[test]
+    fn kind_then_constraint() {
+        let s = Attribute::Str { lit: Str::from("x"), ty: None };
+        assert_eq!(I64Attr::check_kind("alignment", &s), Err(String::from("Invalid attribute `alignment` in property conversion: \"x\"")));
+        assert_eq!(I64Attr::check_kind("alignment", &int(4, 32)), Ok(()));
+        assert_eq!(I64Attr::check("alignment", &int(4, 32)), Err(String::from("attribute 'alignment' failed to satisfy constraint: 64-bit signless integer attribute")));
+        assert_eq!(<ConfinedAttr<I32Attr, IntIsOneOf<16, 32>>>::check_kind("m", &int(8, 32)), Ok(()));
+        assert_eq!(<AnyAttrOf<(I32Attr, StrAttr)>>::check_kind("x", &Attribute::Unit), Ok(()));
     }
 
     #[test]

@@ -47,6 +47,8 @@ pub struct IrFns {
     pub default_state: fn() -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
     pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), String>,
+    /// 读入通用格式时查属性的存储类（[`IRVerify::ir_props`]）；转不成结构体时不查
+    pub props: fn(&Operation<'_>) -> Result<(), String>,
     /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
     pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
 }
@@ -98,6 +100,10 @@ fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) ->
     t.ir_verify(ctx, ssa, op)
 }
 
+fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>) -> Result<(), String> {
+    T::try_from(op).map_or(Ok(()), |t| t.ir_props())
+}
+
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
     T::try_from(ssa.op(op).data()).ok()?.mem_access(ssa, op)
 }
@@ -112,6 +118,7 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
         verify: ir_verify::<T>,
+        props: ir_props::<T>,
         mem_access: ir_mem_access::<T>,
     };
 }
@@ -301,6 +308,16 @@ pub trait Dialect {
     /// 本方言的 fixup 回填（SPEC 6.9）。默认没有：本方言的 op 不引用块地址。
     fn fixups(&self) -> Option<Box<dyn Fixups>> {
         None
+    }
+
+    /// 本方言的 op 属于哪台机器（汇编助记符表、机器码判定表、fixup 按机器存）。默认就是本方言：方言自成一台机器。
+    /// 插件方言（同一颗核的厂商扩展，如 riscv 上的玄铁扩展、CCU 的宽指令）写宿主的命名空间：它的 op 与宿主的一起读写、反汇编，
+    /// 机器模式与前缀仍由宿主定
+    fn machine() -> &'static str
+    where
+        Self: Sized,
+    {
+        Self::NAMESPACE
     }
 
     /// 本方言的机器模式（含义由方言定，如 x86 的 64 / 32 位；默认 0）。汇编、机器码读写时由
@@ -509,6 +526,8 @@ pub struct Dialects {
     /// 各方言给出的别名规则（属性文字的开头，基础名）
     aliases: Vec<(&'static str, &'static str)>,
     machines: HashMap<&'static str, Machine>,
+    /// 插件方言 ⇒ 宿主机器（[`Dialect::machine`]；不在表里的方言自成一台）
+    homes: HashMap<&'static str, &'static str>,
 }
 
 impl core::fmt::Debug for Dialects {
@@ -533,12 +552,19 @@ impl Dialects {
         let table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
         let fixups = d.fixups();
-        let machine = self.machines.entry(D::NAMESPACE).or_default();
+        let home = D::machine();
+        if home != D::NAMESPACE {
+            self.homes.insert(D::NAMESPACE, home);
+        }
+        let machine = self.machines.entry(home).or_default();
         if fixups.is_some() {
             machine.fixups = fixups;
         }
-        machine.mode = d.mode();
-        machine.prefixes = d.mc_prefixes();
+        // 模式、前缀归宿主（插件不改）
+        if home == D::NAMESPACE {
+            machine.mode = d.mode();
+            machine.prefixes = d.mc_prefixes();
+        }
         for (_, _, &e) in table.table.iter() {
             let kind = self.ops.insert((e.ir.dialect, e.ir.name), e) as u32;
             if let Some(asm) = e.asm {
@@ -670,6 +696,11 @@ impl Dialects {
     }
 
     /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
+    /// 方言 `ns` 的 op 所属的机器（插件方言为宿主，见 [`Dialect::machine`]）
+    pub fn machine_of<'s>(&'s self, ns: &'s str) -> &'s str {
+        self.homes.get(ns).copied().unwrap_or(ns)
+    }
+
     pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
         self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
     }

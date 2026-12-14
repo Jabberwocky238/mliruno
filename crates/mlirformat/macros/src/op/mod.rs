@@ -597,6 +597,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     };
     let names = result_names(&schema, &args);
     let check = verify::body(&schema, &args.items)?;
+    let props = verify::props(&schema, &args.items);
     let mem = mem_access::expand(&schema, &args.items)?;
     let ident = &schema.ident;
     let verify = quote! {
@@ -604,6 +605,10 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             fn ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::result::Result<(), ::std::string::String> {
                 let _ = (ctx, op);
                 #check
+            }
+
+            fn ir_props(&self) -> ::core::result::Result<(), ::std::string::String> {
+                #props
             }
         }
     };
