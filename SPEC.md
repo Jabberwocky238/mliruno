@@ -1677,3 +1677,17 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
 | jw238-43 [1d8e41] | sha1、sha256、sha512、b64（暂停 vector / affine verify） |
 | 四个同事广播协作 [0461d9]（e7） | regex、json、itoa、ryu（暂停 tosa 手写 verify） |
 | jw238-1f [f201c8] | 编译速度：`SsaCfg::unlend` / `Slab::absorb` 整行扩容热点（编译时间九成）；之后回 verify |
+
+#### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
+
+现状（`exts/rustc_codegen_mliruno/src/target.rs:177`）：中端 26 个 pass 平铺在顶层——SROA ×3、Mem2Reg ×3、InstCombine ×9、GVN ×2、Inline、ConstantCopyElim、
+TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist、CSE、DivByConstant、RematerializeConstants，之后选指令、调度、寄存器分配。
+每个顶层 pass 都对整个模块逐函数 lend → 跑 → unlend 一遍；采样显示 unlend / absorb 占编译时间约九成（12.19），pass 越多这笔越大。
+
+要做（先 1 后 2，每步统筹量编译时间与产物速度，**产物不许变慢**）：
+1. **按函数成组**：用 `PassManager::nest("llvm.func", ..)`，把相邻的函数级 pass 收成一组，每个函数只借出一次、组内依次跑完再归还；
+   只有真正跨函数的（Inline；选指令里改签名 / 全局量的部分）留在模块级。目标：顶层只剩 ≤ 4 段（前段函数组 → Inline → 后段函数组 → 选指令 + 调度 + 寄存器分配的函数组）。
+2. **合并内容重复的 pass**：SROA 与 Mem2Reg 合成一个（拆聚合后直接提升，同 LLVM SROA）；InstCombine 不再夹在每个 pass 之间——
+   各 pass 自己的局部化简走同一个 Rewriter 驱动，组尾统一跑一次 InstCombine；GVN 之后的 CSE 去掉（GVN 已覆盖）；RematerializeConstants 并进选指令前的那一组。
+   每合并一处，量产物速度，变慢就不合。
+分工：jw238-1f（与 unlend / absorb 热点同属编译速度，一起做）。
