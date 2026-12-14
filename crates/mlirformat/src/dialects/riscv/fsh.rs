@@ -116,4 +116,8 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for Fsh {}
-impl crate::MemAccess for Fsh {}
+impl crate::MemAccess for Fsh {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(alloc::vec![FORM.access(self.rs1, &self.offset)])
+    }
+}

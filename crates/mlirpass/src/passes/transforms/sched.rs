@@ -7,7 +7,8 @@
 //!
 //! 依赖（都在块内）：
 //! - 数据：operand 由块内的 op 定义，边权是定义者的延迟；
-//! - 内存：读在之前的写之后；写在之前的读写之后；
+//! - 内存：读在之前可能与它重叠的写之后，写在之前可能与它重叠的读写之后（访存事实 + 别名层 [`FuncAlias`]；
+//!   访存事实不明的按什么都可能重叠）；
 //! - 屏障（调用、跳转、原子、fence 等）：前面的都在它之前，后面的都在它之后；
 //! - 唯一的资源：类型是物理寄存器（实参、返回值、`sp` 等）或不参与分配的寄存器（如 aarch64 的 `nzcv`）的值，
 //!   同一个资源的定义在之前的定义与使用之后、使用在之前的定义之后——重排后这些值的活跃区间不交叠；
@@ -24,8 +25,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
-use mlirformat::{At, Def, Entry, OpRef, SsaCfg, Table, Typed};
+use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use regalloc2::RegClass;
+
+use crate::alias::{AliasResult, FuncAlias, MemEffects};
+use crate::PassCx;
 
 /// op 的类别
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,14 +174,16 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 }
 
 /// 调度 `root` 里每个 `func.func` 的每个块
-pub(super) fn run(ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
+pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let through = live_through(ssa, t, region);
+        let fa = FuncAlias::new(ssa, f, region, 64);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default())?;
+            let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -223,7 +229,7 @@ fn live_through(ssa: &SsaCfg<'_>, t: &dyn Target, region: RegionId) -> IdMap<Blo
 }
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2]) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias, mem: &[Option<Vec<Access>>]) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -232,8 +238,12 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2]) ->
     }
     let index: IdMap<OpId, usize> = ops.iter().enumerate().map(|(i, &o)| (o, i)).collect();
     let mut preds: Vec<Vec<Edge>> = (0..n).map(|_| Vec::new()).collect();
-    let mut last_store: Option<usize> = None;
-    let mut loads: Vec<usize> = Vec::new();
+    // 上一个屏障之后的读写；两条访存要排序：至少一边写，且可能重叠（访存事实不明的都算）
+    let mut accesses: Vec<usize> = Vec::new();
+    let overlap = |i: usize, j: usize| match (&mem[i], &mem[j]) {
+        (Some(a), Some(b)) => a.iter().any(|x| b.iter().any(|y| (x.kind == AccessKind::Write || y.kind == AccessKind::Write) && fa.alias(ssa, x, y) != AliasResult::No)),
+        _ => true,
+    };
     let mut last_barrier: Option<usize> = None;
     let mut since_barrier: Vec<usize> = Vec::new();
     let mut res_def: BTreeMap<Res, usize> = BTreeMap::new();
@@ -252,23 +262,16 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2]) ->
         }
         match info[i].kind {
             Kind::Pure => {}
-            Kind::Load => {
-                if let Some(s) = last_store {
-                    p.push(Edge { from: s, lat: 0 });
-                }
-                loads.push(i);
-            }
-            Kind::Store => {
-                p.extend(last_store.iter().chain(&loads).map(|&j| Edge { from: j, lat: 0 }));
-                last_store = Some(i);
-                loads.clear();
+            Kind::Load | Kind::Store => {
+                let load = info[i].kind == Kind::Load;
+                p.extend(accesses.iter().filter(|&&j| !(load && info[j].kind == Kind::Load) && overlap(i, j)).map(|&j| Edge { from: j, lat: 0 }));
+                accesses.push(i);
             }
             Kind::Barrier => {
                 p.extend(since_barrier.iter().map(|&j| Edge { from: j, lat: 0 }));
                 last_barrier = Some(i);
                 since_barrier.clear();
-                last_store = None;
-                loads.clear();
+                accesses.clear();
             }
         }
         if info[i].kind != Kind::Barrier {

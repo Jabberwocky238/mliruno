@@ -24,6 +24,7 @@ use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
 mod effects;
 mod layout;
+mod machine;
 mod uses;
 
 pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
@@ -56,6 +57,8 @@ enum Base {
     Other(ValueId),
     /// 不特定的位置（访存事实里没有地址：`ReadsAny` / `WritesAny` 等）
     Unknown,
+    /// 机器层的帧：进入函数时的 sp（`sp_in`）之下本函数的帧对象
+    Frame,
 }
 
 /// 一处访存的位置：基对象、相对它的字节偏移（不是常量时为 `None`）、字节数（不知道时为 `None`）
@@ -141,12 +144,16 @@ impl FuncAlias {
     /// 地址 `p` 处 `size` 字节的位置
     fn loc_at(&self, ssa: &SsaCfg<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
         let mut off = Some(0i64);
-        while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-            off = match (off, gep_offset(ssa, &g, &LlvmLayout { ptr_bits: self.ptr_bits })) {
-                (Some(a), Some(d)) => a.checked_add(d),
-                _ => None,
+        loop {
+            let (base, d) = if let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
+                (g.base, gep_offset(ssa, &g, &LlvmLayout { ptr_bits: self.ptr_bits }))
+            } else if let Some((b, k)) = machine::derive(ssa, p) {
+                (b, Some(k))
+            } else {
+                break;
             };
-            p = g.base;
+            off = off.zip(d).and_then(|(a, d)| a.checked_add(d));
+            p = base;
         }
         let base = self.classify(ssa, p);
         // 看穿 select 与块参数（各个来源的偏移不同，只用来判断基对象是否不同）
@@ -159,7 +166,9 @@ impl FuncAlias {
 
     /// 值 `p` 作为基对象的种类
     fn classify(&self, ssa: &SsaCfg<'_>, p: ValueId) -> Base {
-        if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
+        if let Some(b) = machine::root(ssa, p) {
+            b
+        } else if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
             Base::Alloca(p)
         } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
             match &a.global_name {
@@ -201,13 +210,14 @@ impl FuncAlias {
                 _ => AliasResult::May,
             };
         }
-        let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_));
+        let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_) | Base::Frame);
         // 两个不同的基对象不重叠；看穿 select / 块参数时要求两边的每一对对象都不重叠
         let disjoint = |x: &Base, y: &Base| {
             x != y
                 && match (x, y) {
                     _ if identified(x) && identified(y) => true,
-                    (Base::Alloca(_), Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_)) => true,
+                    // 参数指不到本函数新开的栈对象
+                    (Base::Alloca(_) | Base::Frame, Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_) | Base::Frame) => true,
                     // 没逃逸的 `alloca` 只经它自己的地址访问
                     (Base::Alloca(v), _) | (_, Base::Alloca(v)) if !self.escaped.contains(v) => true,
                     // 没逃逸的 noalias 参数：经它访问的内存不经别的指针访问

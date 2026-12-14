@@ -33,6 +33,21 @@ pub(super) struct Form {
     pub(super) lr: bool,
 }
 
+impl Form {
+    /// 访存事实（都是原子访问，`ordered`）：`lr` 读、`sc` 写、`amo*` 读改写，地址 `rs1`，4 / 8 字节
+    pub(super) fn accesses(&self, rs1: ValueId) -> alloc::vec::Vec<crate::Access> {
+        let size = crate::AccessSize::Fixed(Some(if self.double { 8 } else { 4 }));
+        let read = crate::Access { ordered: true, ..crate::Access::read(rs1, size.clone()) };
+        let write = crate::Access { ordered: true, ..crate::Access::write(rs1, size) };
+        match (self.lr, self.funct5) {
+            (true, _) => alloc::vec![read],
+            // sc 的 funct5 为 00011
+            (false, 0b00011) => alloc::vec![write],
+            _ => alloc::vec![read, write],
+        }
+    }
+}
+
 /// 各成员共有的字段（`lr` 不用 `rs2`）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Fields {

@@ -40,6 +40,19 @@ pub(super) struct Form {
     pub(super) rvc: &'static [Rvc],
 }
 
+impl Form {
+    /// 访存事实：基址 `rs1` 加偏移，宽度由 funct3 的低两位定（1 / 2 / 4 / 8 字节）；偏移是 `%lo` / `%pcrel_lo` 符号时不是常量，
+    /// 算作基址所指的整个对象
+    pub(super) fn access(&self, rs1: ValueId, offset: &Lo12) -> crate::Access {
+        let size = match offset {
+            Lo12::Imm(_) => crate::AccessSize::Fixed(Some(1 << (self.funct3 & 3))),
+            _ => crate::AccessSize::Whole,
+        };
+        let a = if self.store { crate::Access::write(rs1, size) } else { crate::Access::read(rs1, size) };
+        crate::Access { offset: if let Lo12::Imm(i) = offset { *i } else { 0 }, ..a }
+    }
+}
+
 /// 各成员共有的字段（取数不用 `data`，存数不用 `rd`）；`R` 为数据寄存器的类
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Fields<R = Gpr> {

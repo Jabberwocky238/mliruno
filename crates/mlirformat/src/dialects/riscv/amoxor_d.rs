@@ -121,4 +121,8 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for AmoxorD {}
-impl crate::MemAccess for AmoxorD {}
+impl crate::MemAccess for AmoxorD {
+    fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
+        Some(FORM.accesses(self.rs1))
+    }
+}

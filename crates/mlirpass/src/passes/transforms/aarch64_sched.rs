@@ -35,8 +35,8 @@ impl Pass for Aarch64Sched {
         "aarch64-sched"
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        sched::run(ssa, op, self).map_err(|e| PassError::new(self.name(), e))
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
 }
 
