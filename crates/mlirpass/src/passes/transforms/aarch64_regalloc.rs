@@ -1001,12 +1001,28 @@ impl Isa for Aarch64 {
         reg_of(t)
     }
 
-    /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），隐式读参数寄存器与读回的 x30；间接调用暂不做
+    /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），`blr <Xn>` → `br x16 / x17`（`aarch64.tail_br`）；隐式读参数寄存器与读回的 x30
+    /// `bl`，以及跳转地址在 x0–x17 的 `blr`（尾声不恢复这些寄存器，拆完栈帧地址还在）
     fn can_tail_call(&self, ssa: &SsaCfg<'_>, call: OpId) -> bool {
-        ssa.op(call).get::<aarch64::Bl>().is_some()
+        if ssa.op(call).get::<aarch64::Bl>().is_some() {
+            return true;
+        }
+        ssa.op(call).get::<aarch64::Blr>().is_some_and(|blr| matches!(reg_of(ssa.value(blr.rn).ty()), Some((RegClass::Int, Some(n))) if n <= 17))
     }
 
     fn tail_call(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
+        // 间接调用：`br` 经 x16 / x17 跳（同 LLVM TCRETURNri，兼容 BTI），地址不在这两个里先拷进 x16
+        if let Some(blr) = cx.ssa.op(call).get::<aarch64::Blr>() {
+            let Some((RegClass::Int, Some(n))) = reg_of(cx.ssa.value(blr.rn).ty()) else { return false };
+            if n > 17 {
+                return false;
+            }
+            let rn = if n >= 16 { blr.rn } else { self.mv(cx, c, blr.rn, 16) };
+            let mut implicit_uses = blr.implicit_uses.clone();
+            implicit_uses.extend(ra);
+            cx.put(c, &aarch64::TailBr { rn, implicit_uses });
+            return true;
+        }
         let Some(bl) = cx.ssa.op(call).get::<aarch64::Bl>() else { return false };
         let mut implicit_uses = bl.implicit_uses.clone();
         implicit_uses.extend(ra);
