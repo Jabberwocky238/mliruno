@@ -127,3 +127,4 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for Msr {}
+impl crate::MemAccess for Msr {}

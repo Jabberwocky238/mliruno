@@ -308,10 +308,18 @@ impl EffectsTable {
     fn declared(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let Some(acc) = self.accesses.of(ctx, ssa, op) else { return false };
         for a in &acc {
-            out.push(match a.kind {
-                mlirformat::AccessKind::Read => Effect::read(a.addr),
-                mlirformat::AccessKind::Write => Effect::write(a.addr),
-            });
+            let resource = match a.resource {
+                mlirformat::AccessResource::Memory => Resource::Memory,
+                mlirformat::AccessResource::Volatile => Resource::Volatile,
+                mlirformat::AccessResource::AutomaticAllocationScope => Resource::AutomaticAllocationScope,
+            };
+            let kind = match a.kind {
+                mlirformat::AccessKind::Read => EffectKind::Read,
+                mlirformat::AccessKind::Write => EffectKind::Write,
+                mlirformat::AccessKind::Alloc => EffectKind::Alloc,
+                mlirformat::AccessKind::Free => EffectKind::Free,
+            };
+            out.push(Effect { kind, on: a.addr, resource });
         }
         if acc.iter().any(|a| a.ordered) {
             out.push(Effect { kind: EffectKind::Write, on: None, resource: Resource::Memory });

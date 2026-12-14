@@ -94,3 +94,4 @@ impl MCPrint for Fallthrough {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for Fallthrough {}
+impl crate::MemAccess for Fallthrough {}

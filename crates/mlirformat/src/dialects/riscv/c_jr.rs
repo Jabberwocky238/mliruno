@@ -104,3 +104,4 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for CJr {}
+impl crate::MemAccess for CJr {}

@@ -15,17 +15,17 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot, ValueId};
+use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{Access, AsmCursor, AsmParse, MemAccess, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
-pub trait OpUNO<'a>: Op<'a> + IRParse<'a> + IRPrint + IRVerify {}
+pub trait OpUNO<'a>: Op<'a> + IRParse<'a> + IRPrint + IRVerify + MemAccess {}
 
-impl<'a, T: Op<'a> + IRParse<'a> + IRPrint + IRVerify> OpUNO<'a> for T {}
+impl<'a, T: Op<'a> + IRParse<'a> + IRPrint + IRVerify + MemAccess> OpUNO<'a> for T {}
 
 /// IR 文字读写的函数指针组（为每个 [`OpUNO`] 类型编译期填好）
 #[derive(Clone, Copy)]
@@ -47,6 +47,8 @@ pub struct IrFns {
     pub default_state: fn() -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
     pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), String>,
+    /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
+    pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
 }
 
 impl FnSet for IrFns {}
@@ -96,6 +98,10 @@ fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) ->
     t.ir_verify(ctx, ssa, op)
 }
 
+fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+    T::try_from(ssa.op(op).data()).ok()?.mem_access(ssa, op)
+}
+
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
     const OF: Self = Self {
         parse: ir_parse::<T>,
@@ -106,6 +112,7 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
         verify: ir_verify::<T>,
+        mem_access: ir_mem_access::<T>,
     };
 }
 
@@ -608,6 +615,28 @@ impl Dialects {
             }
         }
         Ok(())
+    }
+
+    /// `op` 的访存（SPEC 12.17.1）：`NoMemoryEffect` 为空；声明了访存事实的取声明的；`HasRecursiveMemoryEffects` 再并上
+    /// region 里各 op 的（其中有未知的则整体未知）；都不是为 `None`（未知，调用方按什么都可能读写处理）
+    pub fn mem_access(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+        let data = ssa.op(op).data();
+        if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
+            return Some(Vec::new());
+        }
+        let own = self.entry(data).and_then(|r| (r.ir.mem_access)(ssa, op));
+        if !ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+            return own;
+        }
+        let mut out = own.unwrap_or_default();
+        for &r in ssa.op(op).regions() {
+            for &b in ssa.region(r).blocks() {
+                for o in ssa.block(b).ops() {
+                    out.extend(self.mem_access(ctx, ssa, o)?);
+                }
+            }
+        }
+        Some(out)
     }
 
     /// 编号 `kind` 的汇编读写

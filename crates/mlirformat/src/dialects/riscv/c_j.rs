@@ -94,3 +94,4 @@ impl MCPrint for CJ {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for CJ {}
+impl crate::MemAccess for CJ {}

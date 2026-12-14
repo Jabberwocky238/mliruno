@@ -45,6 +45,7 @@ impl<'a> IRParse<'a> for AddOp {
 }
 
 impl mlirformat::IRVerify for AddOp {}
+impl mlirformat::MemAccess for AddOp {}
 
 impl IRPrint for AddOp {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
@@ -86,6 +87,7 @@ impl<'a> IRParse<'a> for ArgOp {
 }
 
 impl mlirformat::IRVerify for ArgOp {}
+impl mlirformat::MemAccess for ArgOp {}
 
 impl IRPrint for ArgOp {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {

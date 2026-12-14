@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, Context, IdSet, OpId, RegionId, Str, Traits, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessSize, Def, Entry, MemAccess, SsaCfg, Table, Typed};
+use mlirformat::{Access, AccessResource, AccessSize, Def, Entry, MemAccess, SsaCfg, Table, Typed};
 
 use crate::passes::{LlvmTy, gep_offset};
 
@@ -37,8 +37,8 @@ trait Handler: Send + Sync {
 
 impl<T: for<'a> mlircontext::Op<'a> + MemAccess> Handler for Typed<T> {
     fn accesses(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Access>) -> bool {
-        let Some(t) = ssa.op(op).get::<T>() else { return false };
-        t.mem_access(ssa, out);
+        let Some(acc) = ssa.op(op).get::<T>().and_then(|t| t.mem_access(ssa, op)) else { return false };
+        out.extend(acc);
         true
     }
 }
@@ -91,6 +91,8 @@ enum Base {
     Arg(ValueId),
     /// 别的值（读出来的指针、块参数等）
     Other(ValueId),
+    /// 不特定的位置（访存事实里没有地址：`ReadsAny` / `WritesAny` 等）
+    Unknown,
 }
 
 /// 一处访存的位置：基对象、相对它的字节偏移（不是常量时为 `None`）、字节数（不知道时为 `None`）
@@ -197,8 +199,15 @@ impl FuncAlias {
             AccessSize::Type(t) => LlvmTy::of_xlen(t, self.ptr_bits).map(|t| t.size()),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
+            AccessSize::Whole => None,
         };
-        self.loc_at(ssa, a.addr, size)
+        let Some(addr) = a.addr else { return MemLoc { base: Base::Unknown, off: None, size: None } };
+        let mut l = self.loc_at(ssa, addr, size);
+        l.off = l.off.and_then(|o| o.checked_add(a.offset));
+        if a.size == AccessSize::Whole {
+            l.off = None;
+        }
+        l
     }
 
     /// 地址 `p` 的基对象上不知道偏移、大小的位置（副作用里只给了地址的写）
@@ -232,6 +241,10 @@ impl FuncAlias {
 
     /// 两处访存的关系（含别名域）
     pub(crate) fn alias(&self, ssa: &SsaCfg<'_>, a: &Access, b: &Access) -> AliasResult {
+        // 易变状态只与易变状态冲突
+        if (a.resource == AccessResource::Volatile) != (b.resource == AccessResource::Volatile) {
+            return AliasResult::No;
+        }
         if scoped_no_alias(a, b) || scoped_no_alias(b, a) {
             return AliasResult::No;
         }

@@ -123,3 +123,4 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for SrliRv32 {}
+impl crate::MemAccess for SrliRv32 {}

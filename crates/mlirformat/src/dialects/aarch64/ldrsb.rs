@@ -119,3 +119,4 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for Ldrsb {}
+impl crate::MemAccess for Ldrsb {}

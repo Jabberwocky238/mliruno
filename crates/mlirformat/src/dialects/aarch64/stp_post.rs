@@ -141,3 +141,4 @@ mod tests {
 
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for StpPost {}
+impl crate::MemAccess for StpPost {}
