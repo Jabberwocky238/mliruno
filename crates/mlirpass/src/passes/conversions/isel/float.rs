@@ -14,51 +14,8 @@ use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::super::Cast;
-use super::{Isel, IselTarget, R, fused_into_branch};
+use super::{FBin, FIsel, Isel, IselTarget, R, fused_into_branch};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// 浮点二元运算
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum FBin {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-
-/// `fcmp` 之后取值的条件：条件码、第二个条件码（与第一个相与 / 相或，见 `and`）、是否对调两个操作数
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) struct FCond {
-    pub cc: u8,
-    pub second: Option<u8>,
-    pub swap: bool,
-    /// 两个条件相与（否则相或）
-    pub and: bool,
-}
-
-/// 发射器的浮点基本指令；`double` 为 `f64`，否则 `f32`
-pub(in super::super) trait FIsel<'s, 'a> {
-    /// `fcmp` 谓词的条件；`false` / `true` 为 `None`
-    fn fcond(p: FCmpPredicate) -> Option<FCond>;
-    fn fbin(&mut self, k: FBin, double: bool, a: ValueId, b: ValueId) -> ValueId;
-    fn fneg(&mut self, double: bool, a: ValueId) -> ValueId;
-    /// 位 `bits` 放进浮点寄存器（`f32` 用低 32 位）
-    fn fbits(&mut self, double: bool, bits: i64) -> ValueId;
-    /// 比较 `a`、`b`，结果是标志
-    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> ValueId;
-    /// 条件 `c`（0 / 1）成立取 `t`，否则 `f`
-    fn fselect(&mut self, double: bool, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
-    /// 整数转浮点；`a` 是已按约定扩展到 64 位的 `w` 位整数
-    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
-    /// 浮点转 `w` 位整数（向零舍入），结果 64 位，低 `w` 位有效
-    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
-    /// 精度转换到 `double`（`f32` → `f64` 或反之）
-    fn fp_convert(&mut self, to_double: bool, a: ValueId) -> ValueId;
-    /// 浮点寄存器的位搬到通用寄存器（`f32` 为低 32 位）
-    fn fp_to_gp(&mut self, double: bool, a: ValueId) -> ValueId;
-    /// 通用寄存器的位搬到浮点寄存器
-    fn gp_to_fp(&mut self, double: bool, a: ValueId) -> ValueId;
-}
 
 /// `t` 是 `f64`（`Some(true)`）/ `f32`（`Some(false)`）；其余浮点、非浮点为 `None`
 pub(in super::super) fn fkind(t: &Type<'_>) -> Option<bool> {

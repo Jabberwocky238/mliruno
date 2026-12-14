@@ -14,8 +14,6 @@ use crate::Rewriter;
 pub(super) struct X86;
 
 impl IselTarget for X86 {
-    const LOOSE: bool = false;
-
     type E<'r, 's, 'a>
         = Emit<'r, 's, 'a>
     where

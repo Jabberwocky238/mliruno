@@ -8,25 +8,8 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 
 use super::super::Cast;
-use super::{Isel, IselTarget, R, low_bits_only};
+use super::{Funnel, Isel, IselTarget, R, low_bits_only};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// 交给 [`Isel::funnel`] 的一次漏斗移位
-pub(in super::super) struct Funnel {
-    /// 位宽（8 / 16 / 32 / 64）
-    pub w: u32,
-    /// `fshl`（否则 `fshr`）
-    pub left: bool,
-    /// 两个操作数相同（循环移位）
-    pub same: bool,
-    /// 窄结果不必补符号扩展
-    pub loose: bool,
-    pub x: ValueId,
-    pub y: ValueId,
-    /// 取模后的常量位移（不为 0）；可变位移为 `None`，位移量在 `n`
-    pub k: Option<u32>,
-    pub n: ValueId,
-}
 
 /// `fshl(a, b, c)`：`left` 为假时是 `fshr`
 fn funnel<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {

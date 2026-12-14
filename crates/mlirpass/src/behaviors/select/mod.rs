@@ -1,0 +1,285 @@
+//! 选指令行为 `Select`（SPEC 12.17.4-1′，用户 2026-12-14 定）：选指令是机器方言上的变换，按源 op 实现一次、对目标泛型。
+//!
+//! - [`Select`]：源 op（`llvm.add`、以后 `arith.addi` …）实现 `select`，拿目标的发射器（[`Isel`] 的实现）发指令；
+//!   与目标无关的展开（整数运算的约定、比较与分支 / 选择的融合 …）都写在这里一次；
+//! - [`Isel`] / [`FIsel`]：目标的机器原语（取值、常量、整数 / 浮点运算、比较与条件码、条件选择、访存、调用），
+//!   实现放在各目标目录（`llvm_to_x86` / `llvm_to_aarch64` 的 `Emit`）；[`IselTarget`] 是目标的标记类型；
+//! - [`SelectRule`]：把实现了 `Select` 的 op 登进规则表（静态的类型列表，见各 `register`）。
+//!
+//! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
+//! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共的展开按这个次序写。
+
+mod int;
+
+use core::marker::PhantomData;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, OpId, Type, ValueId};
+use mlirformat::At;
+use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
+
+use crate::{Rewriter, Rule};
+
+pub(crate) use int::{bool_signed, fused_into_branch, icmp, low_bits_only, register as register_int};
+
+/// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
+pub(crate) trait Select<'a> {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, t: &mut E) -> bool
+    where
+        'a: 's;
+}
+
+/// 把源 op `O` 的 [`Select`] 登成目标 `T` 的一条规则
+pub(crate) struct SelectRule<T, O>(PhantomData<fn() -> (T, O)>);
+
+impl<T, O> SelectRule<T, O> {
+    pub(crate) const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<'a, T: IselTarget, O: Select<'a> + mlircontext::Op<'a>> Rule<'a> for SelectRule<T, O> {
+    type Root = O;
+
+    fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut e = T::emit(rw, op);
+        r.select(op, &mut e)
+    }
+}
+
+/// 调库函数时结果放在哪类寄存器
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ret {
+    /// 64 位通用寄存器
+    X64,
+    F32,
+    F64,
+}
+
+/// 选指令的目标：标记类型
+pub(crate) trait IselTarget: 'static {
+    /// 发射器：在某个 op 之前生成目标指令
+    type E<'r, 's, 'a>: Isel<'s, 'a>
+    where
+        's: 'r,
+        'a: 's;
+
+    /// 在 `at` 之前生成指令的发射器
+    fn emit<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
+    where
+        's: 'r,
+        'a: 's;
+
+    /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）；同发射器的 [`Isel::LOOSE`]
+    const LOOSE: bool = <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::LOOSE;
+
+    /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
+    fn width_of(t: &Type<'_>) -> Option<u32> {
+        <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::width_of(t)
+    }
+
+    /// 在 `at` 处无条件跳到 `dest`；`fall` 时 `dest` 是布局上的下一块（落空）
+    fn jump(rw: &mut Rewriter<'_, '_>, dest: Dest, fall: bool, at: At);
+    /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
+    fn cond_jump(rw: &mut Rewriter<'_, '_>, test: Test, negate: bool, dest: Dest, fall: Dest, at: At);
+    /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
+    fn cmp_at(rw: &mut Rewriter<'_, '_>, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId;
+}
+
+/// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
+pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
+    /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
+    const LOOSE: bool;
+    /// 相等 / 不等 / 无符号小于 的条件码
+    const EQ: u8;
+    const NE: u8;
+    const LO: u8;
+
+    fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
+    /// 用 `with`（寄存器里的值）替换 `op` 的结果（还没转换的使用者经类型转换取回）
+    fn replace(&mut self, op: OpId, with: &[ValueId]);
+
+    /// 物理寄存器里的值拷进虚拟寄存器（块参数要虚拟寄存器）；已是虚拟寄存器的原样
+    fn to_virt(&mut self, x: ValueId) -> ValueId;
+    /// `cond_br` 按寄存器 `c` 非零跳转的条件
+    fn branch_test(&mut self, c: ValueId) -> Test {
+        Test::Flags(self.test(c), Self::NE)
+    }
+
+    /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
+    fn width_of(t: &Type<'_>) -> Option<u32>;
+    /// 值 `v` 的 [`Isel::width_of`]
+    fn value_width(&self, v: ValueId) -> Option<u32>;
+    /// 放得进加减 / 比较的立即数
+    fn imm_arith(k: i64) -> bool;
+    /// 放得进与 / 或 / 异或的立即数
+    fn imm_logic(k: i64) -> bool;
+
+    /// 值 `v` 在寄存器里的样子（还没转换的值经类型转换取回）
+    fn get(&mut self, v: ValueId) -> Option<ValueId>;
+    /// `i128` 值的（低半，高半）
+    fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)>;
+    /// `v` 是整数常量时的值
+    fn const_wide(&self, v: ValueId) -> Option<i128>;
+    /// `v` 是整数常量时按其位宽规范化后的值
+    fn const_int(&self, v: ValueId) -> Option<i64>;
+    /// `v` 已经是零扩展的（如零扩展的取数），`zext` 不用再扩展
+    fn zero_extended(&mut self, _: ValueId) -> bool {
+        false
+    }
+
+    fn li(&mut self, k: i64) -> ValueId;
+
+    /// 0（aarch64 是零寄存器，x86 是 `xor`，会改标志）
+    fn zero(&mut self) -> ValueId;
+    fn add(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn add_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn and(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn and_imm(&mut self, a: ValueId, k: u64) -> ValueId;
+    fn or_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn xor_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn or(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 按位取反
+    fn not(&mut self, a: ValueId) -> ValueId;
+    fn neg(&mut self, a: ValueId) -> ValueId;
+    /// 64 位乘的低 64 位
+    fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 64 位无符号乘的高 64 位
+    fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// `a * b + c`（低 64 位）
+    fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// `c - a * b`（低 64 位）
+    fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
+        let m = self.mul(a, b);
+        self.sub(c, m)
+    }
+    /// 64 位除法（`signed` 有符号），`rem` 取余数否则取商
+    fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId;
+    /// 常量移位（0..64）
+    fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
+    fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;
+    fn ashr(&mut self, a: ValueId, n: u8) -> ValueId;
+    /// 变量移位（移位量只看低 6 位）
+    fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    /// 低 `w` 位符号 / 零扩展到 64 位
+    fn sext(&mut self, a: ValueId, w: u32) -> ValueId;
+    fn zext(&mut self, a: ValueId, w: u32) -> ValueId;
+    /// 64 位前导零 / 尾随零个数（0 时为 64）
+    fn clz(&mut self, a: ValueId) -> ValueId;
+    fn ctz(&mut self, a: ValueId) -> ValueId;
+    /// 已知不为 0 的 `a` 的尾随零个数（x86 省掉为 0 时的修正）
+    fn ctz_nonzero(&mut self, a: ValueId) -> ValueId {
+        self.ctz(a)
+    }
+    /// 漏斗移位里目标有专门指令的情形；没有时为 `None`（见 `rotate.rs`）
+    fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
+        None
+    }
+    /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
+    fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
+
+    /// 比较 `a`、`b`，结果是标志
+    fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn cmp_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    /// 与 0 比较
+    fn test(&mut self, a: ValueId) -> ValueId;
+    /// 条件成立为 1，否则 0
+    fn setcc(&mut self, flags: ValueId, cc: u8) -> ValueId;
+    /// 条件成立取 `t`，否则 `f`
+    fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId;
+    /// 64 位整数比较谓词的条件码
+    fn cc(p: ICmpPredicate) -> u8;
+    /// 整数比较谓词（操作数 `w` 位）的条件码
+    fn int_cond(p: ICmpPredicate, w: u32) -> u8 {
+        Self::cc(if w == 1 { bool_signed(p) } else { p })
+    }
+
+    /// 取 / 存 `addr + off` 处的 64 位
+    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId;
+    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId);
+
+    /// 调库函数 `name`，结果放在 `rets` 类的寄存器里
+    fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;
+}
+
+/// `i128`
+pub(crate) fn is_wide(t: &Type<'_>) -> bool {
+    matches!(t, Type::Integer { width: 128, .. })
+}
+
+/// 浮点二元运算
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FBin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+/// `fcmp` 之后取值的条件：条件码、第二个条件码（与第一个相与 / 相或，见 `and`）、是否对调两个操作数
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FCond {
+    pub cc: u8,
+    pub second: Option<u8>,
+    pub swap: bool,
+    /// 两个条件相与（否则相或）
+    pub and: bool,
+}
+
+/// 发射器的浮点基本指令；`double` 为 `f64`，否则 `f32`
+pub(crate) trait FIsel<'s, 'a> {
+    /// `fcmp` 谓词的条件；`false` / `true` 为 `None`
+    fn fcond(p: FCmpPredicate) -> Option<FCond>;
+    fn fbin(&mut self, k: FBin, double: bool, a: ValueId, b: ValueId) -> ValueId;
+    fn fneg(&mut self, double: bool, a: ValueId) -> ValueId;
+    /// 位 `bits` 放进浮点寄存器（`f32` 用低 32 位）
+    fn fbits(&mut self, double: bool, bits: i64) -> ValueId;
+    /// 比较 `a`、`b`，结果是标志
+    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> ValueId;
+    /// 条件 `c`（0 / 1）成立取 `t`，否则 `f`
+    fn fselect(&mut self, double: bool, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
+    /// 整数转浮点；`a` 是已按约定扩展到 64 位的 `w` 位整数
+    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
+    /// 浮点转 `w` 位整数（向零舍入），结果 64 位，低 `w` 位有效
+    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
+    /// 精度转换到 `double`（`f32` → `f64` 或反之）
+    fn fp_convert(&mut self, to_double: bool, a: ValueId) -> ValueId;
+    /// 浮点寄存器的位搬到通用寄存器（`f32` 为低 32 位）
+    fn fp_to_gp(&mut self, double: bool, a: ValueId) -> ValueId;
+    /// 通用寄存器的位搬到浮点寄存器
+    fn gp_to_fp(&mut self, double: bool, a: ValueId) -> ValueId;
+}
+
+/// 条件跳转的条件：标志 + 条件码，或寄存器非零
+#[derive(Clone, Copy)]
+pub(crate) enum Test {
+    Flags(ValueId, u8),
+    Nonzero(ValueId),
+}
+
+/// 跳转目标与块参数
+pub(crate) type Dest = (BlockId, Vec<ValueId>);
+
+/// 交给 [`Isel::funnel`] 的一次漏斗移位
+pub(crate) struct Funnel {
+    /// 位宽（8 / 16 / 32 / 64）
+    pub w: u32,
+    /// `fshl`（否则 `fshr`）
+    pub left: bool,
+    /// 两个操作数相同（循环移位）
+    pub same: bool,
+    /// 窄结果不必补符号扩展
+    pub loose: bool,
+    pub x: ValueId,
+    pub y: ValueId,
+    /// 取模后的常量位移（不为 0）；可变位移为 `None`，位移量在 `n`
+    pub k: Option<u32>,
+    pub n: ValueId,
+}
+

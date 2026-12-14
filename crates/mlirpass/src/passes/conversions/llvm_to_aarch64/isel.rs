@@ -12,8 +12,6 @@ use crate::Rewriter;
 pub(super) struct Aarch64;
 
 impl IselTarget for Aarch64 {
-    const LOOSE: bool = true;
-
     type E<'r, 's, 'a>
         = Emit<'r, 's, 'a>
     where

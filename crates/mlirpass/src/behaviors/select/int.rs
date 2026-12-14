@@ -1,18 +1,15 @@
-//! 整数运算、比较、选择、扩展与截断、常量的选指令规则。不是 pass。
+//! llvm 整数运算、比较、选择、扩展与截断、常量的 [`Select`]（与目标无关的展开写一次）。
 //!
 //! 值的约定：一律 64 位运算，`i8` / `i16` / `i32` 回绕的运算（加、减、乘、左移）后补一次符号扩展，
 //! 无符号的除法、余数、右移先零扩展；`i1` 的加减即异或、乘即与。右边是常量且放得进目标的立即数时用立即数形式
 //! （[`Isel::imm_arith`] / [`Isel::imm_logic`]）。除法、余数由目标给（[`Isel::divrem`]）。
-//! 目标开了 [`IselTarget::LOOSE`] 时，结果只被只看低位的使用者用到（[`low_bits_only`]）就不补符号扩展。
-
-use core::marker::PhantomData;
+//! 目标开了 [`Isel::LOOSE`] 时，结果只被只看低位的使用者用到（[`low_bits_only`]）就不补符号扩展。
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::super::Cast;
-use super::{Isel, IselTarget, R, is_wide};
-use crate::{Rewriter, Rule, RuleTable};
+use super::{Isel, IselTarget, Select, SelectRule, is_wide};
+use crate::{Rewriter, RuleTable};
 
 /// 二元整数运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +32,7 @@ enum Bin {
 /// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`、`llvm.zext`（自己补零扩展）、
 /// `crc32*` 内建，或自己回绕后会补符号扩展的 `add` / `sub` / `mul` / `shl`（左操作数）。这时结果不必补符号扩展
 /// （高位不定，使用者只读低 `w` 位）。使用者已转换过（不再是 llvm op）时保守地返回 `false`
-pub(in super::super) fn low_bits_only(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(crate) fn low_bits_only(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     users_ok(rw, op, 0)
 }
 
@@ -90,13 +87,14 @@ fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
     ok.then_some(u.op)
 }
 
-fn binary<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
-    let Some(w) = T::width_of(rw.ssa().value(lhs).ty()) else { return false };
+fn binary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
+    let rw = &*e.rw();
+    let Some(w) = E::width_of(rw.ssa().value(lhs).ty()) else { return false };
     if w > 1 && k == Bin::Mul && fused_mul(rw, op).is_some() {
         // 留给使用它的 add / sub 合成乘加 / 乘减
         return false;
     }
-    let loose = T::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op);
+    let loose = E::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op);
     if w > 1 && matches!(k, Bin::Add | Bin::Sub) {
         let cand: &[ValueId] = if k == Bin::Add { &[rhs, lhs] } else { &[rhs] };
         let found = cand.iter().find_map(|&v| {
@@ -106,20 +104,18 @@ fn binary<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: Value
         });
         if let Some((v, d, x, y)) = found {
             let other = if v == rhs { lhs } else { rhs };
-            let mut e = T::emit(rw, op);
             let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return false };
             let r = if k == Bin::Add { e.mul_add(x, y, c) } else { e.mul_sub(x, y, c) };
             let r = if w < 64 && !loose { e.sext(r, w) } else { r };
-            Cast::replace(e.rw(), op, &[r]);
+            e.replace(op, &[r]);
             e.rw().erase(d);
             return true;
         }
     }
-    let mut e = T::emit(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
-    let r = if w == 1 { bool_op(&mut e, k, a, b) } else { int_op(&mut e, k, w, a, b, imm, loose) };
-    Cast::replace(e.rw(), op, &[r]);
+    let r = if w == 1 { bool_op(e, k, a, b) } else { int_op(e, k, w, a, b, imm, loose) };
+    e.replace(op, &[r]);
     true
 }
 
@@ -207,7 +203,7 @@ fn int_op<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Bin, w: u32, a: ValueId, b: Val
 // ---- 比较 ----
 
 /// `i1` 上的有符号谓词换成等价的无符号谓词（`i1` 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反）
-pub(super) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
+pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
     match p {
         ICmpPredicate::Slt => ICmpPredicate::Ugt,
         ICmpPredicate::Sle => ICmpPredicate::Uge,
@@ -218,7 +214,7 @@ pub(super) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
 }
 
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
-pub(in super::super) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(ValueId, u8)> {
+pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(ValueId, u8)> {
     let w = e.value_width(c.lhs)?;
     let a = e.get(c.lhs)?;
     let flags = match e.const_int(c.rhs) {
@@ -232,7 +228,7 @@ pub(in super::super) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpO
 }
 
 /// `icmp` / `fcmp` 的结果只给同一块里的 `cond_br` 当条件时，返回那个 `cond_br`
-pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
@@ -246,7 +242,7 @@ pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> O
 
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
 /// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）
-fn fused_into_select<T: IselTarget>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
     if is_wide(ssa.value(c.lhs).ty()) {
@@ -255,36 +251,23 @@ fn fused_into_select<T: IselTarget>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     let s = ssa.op(u.op).get::<llvm::SelectOp>()?;
-    (s.condition == v && s.true_value != v && s.false_value != v && T::width_of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block()).then_some(u.op)
-}
-
-/// 规则的种类（`R<T, K>` 的 `K`）
-mod kind {
-    pub(super) struct ICmp;
-    pub(super) struct Select;
-    pub(super) struct ZExt;
-    pub(super) struct SExt;
-    pub(super) struct Trunc;
-    pub(super) struct PtrToInt;
-    pub(super) struct IntToPtr;
-    pub(super) struct Constant;
-    pub(super) struct Zero;
-    pub(super) struct Poison;
-    pub(super) struct Undef;
+    (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block()).then_some(u.op)
 }
 
 /// llvm.icmp：只被同一块里的 `cond_br` 用一次时不在这里转，留给 `cond_br` 合成比较 + 条件跳转
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::ICmp> {
-    type Root = llvm::ICmpOp;
-
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if fused_into_branch(rw, op).is_some() || fused_into_select::<T>(rw, op).is_some() {
+impl<'a> Select<'a> for llvm::ICmpOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let rw = &*e.rw();
+        if fused_into_branch(rw, op).is_some() || fused_into_select::<E>(rw, op).is_some() {
             return false;
         }
-        let mut e = T::emit(rw, op);
-        let Some((flags, cond)) = icmp(&mut e, r) else { return false };
+        let Some((flags, cond)) = icmp(e, r) else { return false };
         let v = e.setcc(flags, cond);
-        Cast::replace(e.rw(), op, &[v]);
+        e.replace(op, &[v]);
         true
     }
 }
@@ -297,24 +280,26 @@ fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
 }
 
 /// llvm.select（整数、指针）：`c` 与 0 比较 + 条件选择；浮点见各目标的 `float.rs`
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Select> {
-    type Root = llvm::SelectOp;
-
-    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<T>(rw, d) == Some(op));
-        let mut e = T::emit(rw, op);
+impl<'a> Select<'a> for llvm::SelectOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let rw = &*e.rw();
+        let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<E>(rw, d) == Some(op));
         if let Some(d) = fused {
             let Some(c) = e.rw().ssa().op(d).get::<llvm::ICmpOp>() else { return false };
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
-            let Some((flags, cond)) = icmp(&mut e, &c) else { return false };
+            let Some((flags, cond)) = icmp(e, &c) else { return false };
             let v = e.select(flags, cond, a, b);
-            Cast::replace(e.rw(), op, &[v]);
+            e.replace(op, &[v]);
             e.rw().erase(d);
             return true;
         }
-        let Some(v) = select(&mut e, r) else { return false };
-        Cast::replace(e.rw(), op, &[v]);
+        let Some(v) = select(e, r) else { return false };
+        e.replace(op, &[v]);
         true
     }
 }
@@ -331,13 +316,14 @@ fn zext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId>
 }
 
 /// llvm.zext
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::ZExt> {
-    type Root = llvm::ZExtOp;
-
-    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = T::emit(rw, op);
-        let Some(v) = zext(&mut e, r) else { return false };
-        Cast::replace(e.rw(), op, &[v]);
+impl<'a> Select<'a> for llvm::ZExtOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let Some(v) = zext(e, r) else { return false };
+        e.replace(op, &[v]);
         true
     }
 }
@@ -350,13 +336,14 @@ fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId>
 }
 
 /// llvm.sext：源已符号扩展，不用指令；`i1` 取负（0 / 1 → 0 / -1）
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::SExt> {
-    type Root = llvm::SExtOp;
-
-    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = T::emit(rw, op);
-        let Some(v) = sext(&mut e, r) else { return false };
-        Cast::replace(e.rw(), op, &[v]);
+impl<'a> Select<'a> for llvm::SExtOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let Some(v) = sext(e, r) else { return false };
+        e.replace(op, &[v]);
         true
     }
 }
@@ -378,99 +365,111 @@ fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
 }
 
 /// llvm.trunc
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Trunc> {
-    type Root = llvm::TruncOp;
-
-    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+impl<'a> Select<'a> for llvm::TruncOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let rw = &*e.rw();
         // 结果只被只看低位的使用者用到（如紧跟的 zext）：不补符号扩展，直接用源的寄存器
-        let to = T::width_of(&r.res);
-        let loose = T::LOOSE && to.is_some_and(|w| w > 1 && w < 64) && low_bits_only(rw, op);
-        let mut e = T::emit(rw, op);
+        let to = E::width_of(&r.res);
+        let loose = E::LOOSE && to.is_some_and(|w| w > 1 && w < 64) && low_bits_only(rw, op);
         // 源是零扩展的取数时不透传：下游 zext 会以为已零扩展（零扩展的是取数的宽度，不是截断后的宽度）
         let pass = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)).filter(|&a| !e.zero_extended(a)) } else { None };
-        let v = if pass.is_some() { pass } else { trunc(&mut e, r) };
+        let v = if pass.is_some() { pass } else { trunc(e, r) };
         let Some(v) = v else { return false };
-        Cast::replace(e.rw(), op, &[v]);
+        e.replace(op, &[v]);
         true
     }
 }
 
 /// llvm.ptrtoint：同 trunc（指针 64 位）
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::PtrToInt> {
-    type Root = llvm::PtrToIntOp;
-
-    fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(to) = T::width_of(&r.res) else { return false };
-        let mut e = T::emit(rw, op);
-        let Some(v) = narrow(&mut e, r.arg, to) else { return false };
-        Cast::replace(e.rw(), op, &[v]);
+impl<'a> Select<'a> for llvm::PtrToIntOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let Some(to) = E::width_of(&r.res) else { return false };
+        let Some(v) = narrow(e, r.arg, to) else { return false };
+        e.replace(op, &[v]);
         true
     }
 }
 
 /// llvm.inttoptr：零扩展到 64 位（同 LLVM）
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::IntToPtr> {
-    type Root = llvm::IntToPtrOp;
-
-    fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = T::width_of(rw.ssa().value(r.arg).ty()) else { return false };
-        let mut e = T::emit(rw, op);
+impl<'a> Select<'a> for llvm::IntToPtrOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let rw = &*e.rw();
+        let Some(from) = E::width_of(rw.ssa().value(r.arg).ty()) else { return false };
         let Some(a) = e.get(r.arg) else { return false };
         let v = if from == 1 { a } else { e.zext(a, from) };
-        Cast::replace(e.rw(), op, &[v]);
+        e.replace(op, &[v]);
         true
     }
 }
 
 /// llvm.mlir.constant（整数 / 布尔；浮点见各目标的 `float.rs`）
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Constant> {
-    type Root = llvm::ConstantOp;
-
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if T::width_of(&r.res).is_none() {
+impl<'a> Select<'a> for llvm::ConstantOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        let rw = &*e.rw();
+        if E::width_of(&r.res).is_none() {
             return false;
         }
         let res = rw.ssa().op(op).result(0);
-        let mut e = T::emit(rw, op);
         let Some(v) = e.const_int(res) else { return false };
         let x = e.li(v);
-        Cast::replace(e.rw(), op, &[x]);
+        e.replace(op, &[x]);
         true
     }
 }
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
-fn zero<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
-    if T::width_of(ty).is_none() {
+fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
+    if E::width_of(ty).is_none() {
         return false;
     }
-    let mut e = T::emit(rw, op);
     let v = e.li(0);
-    Cast::replace(e.rw(), op, &[v]);
+    e.replace(op, &[v]);
     true
 }
 
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Zero> {
-    type Root = llvm::ZeroOp;
-
-    fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero::<T>(rw, op, &r.res)
+impl<'a> Select<'a> for llvm::ZeroOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        zero(e, op, &r.res)
     }
 }
 
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Poison> {
-    type Root = llvm::PoisonOp;
-
-    fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero::<T>(rw, op, &r.res)
+impl<'a> Select<'a> for llvm::PoisonOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        zero(e, op, &r.res)
     }
 }
 
-impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Undef> {
-    type Root = llvm::UndefOp;
-
-    fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero::<T>(rw, op, &r.res)
+impl<'a> Select<'a> for llvm::UndefOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let r = self;
+        zero(e, op, &r.res)
     }
 }
 
@@ -480,15 +479,14 @@ trait BinOp<'a>: mlircontext::Op<'a> {
     fn operands(&self) -> (ValueId, ValueId);
 }
 
-/// 二元运算的规则：根是 llvm op `O`
-struct Binary<T, O>(PhantomData<fn() -> (T, O)>);
-
-impl<'a, T: IselTarget, O: BinOp<'a>> Rule<'a> for Binary<T, O> {
-    type Root = O;
-
-    fn rewrite(&self, r: &O, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (lhs, rhs) = r.operands();
-        binary::<T>(rw, op, O::K, lhs, rhs)
+/// 二元整数 op 的 [`Select`]
+impl<'a, O: BinOp<'a>> Select<'a> for O {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let (lhs, rhs) = self.operands();
+        binary(e, op, O::K, lhs, rhs)
     }
 }
 
@@ -583,15 +581,15 @@ impl<'a> BinOp<'a> for llvm::URemOp {
     }
 }
 
-/// 登记目标 `T` 的整数规则
-pub(in super::super) fn register<T: IselTarget>(t: &mut RuleTable) {
-    use kind::*;
-    t.add(Binary::<T, llvm::AddOp>(PhantomData)).add(Binary::<T, llvm::SubOp>(PhantomData)).add(Binary::<T, llvm::MulOp>(PhantomData));
-    t.add(Binary::<T, llvm::AndOp>(PhantomData)).add(Binary::<T, llvm::OrOp>(PhantomData)).add(Binary::<T, llvm::XOrOp>(PhantomData));
-    t.add(Binary::<T, llvm::ShlOp>(PhantomData)).add(Binary::<T, llvm::LShrOp>(PhantomData)).add(Binary::<T, llvm::AShrOp>(PhantomData));
-    t.add(Binary::<T, llvm::SDivOp>(PhantomData)).add(Binary::<T, llvm::UDivOp>(PhantomData));
-    t.add(Binary::<T, llvm::SRemOp>(PhantomData)).add(Binary::<T, llvm::URemOp>(PhantomData));
-    t.add(R::<T, ICmp>::new()).add(R::<T, Select>::new()).add(R::<T, ZExt>::new()).add(R::<T, SExt>::new());
-    t.add(R::<T, Trunc>::new()).add(R::<T, PtrToInt>::new()).add(R::<T, IntToPtr>::new()).add(R::<T, Constant>::new());
-    t.add(R::<T, Zero>::new()).add(R::<T, Poison>::new()).add(R::<T, Undef>::new());
+/// 登记目标 `T` 的 llvm 整数选指令（静态的类型列表）
+pub(crate) fn register<T: IselTarget>(t: &mut RuleTable) {
+    t.add(SelectRule::<T, llvm::AddOp>::new()).add(SelectRule::<T, llvm::SubOp>::new()).add(SelectRule::<T, llvm::MulOp>::new());
+    t.add(SelectRule::<T, llvm::AndOp>::new()).add(SelectRule::<T, llvm::OrOp>::new()).add(SelectRule::<T, llvm::XOrOp>::new());
+    t.add(SelectRule::<T, llvm::ShlOp>::new()).add(SelectRule::<T, llvm::LShrOp>::new()).add(SelectRule::<T, llvm::AShrOp>::new());
+    t.add(SelectRule::<T, llvm::SDivOp>::new()).add(SelectRule::<T, llvm::UDivOp>::new());
+    t.add(SelectRule::<T, llvm::SRemOp>::new()).add(SelectRule::<T, llvm::URemOp>::new());
+    t.add(SelectRule::<T, llvm::ICmpOp>::new()).add(SelectRule::<T, llvm::SelectOp>::new()).add(SelectRule::<T, llvm::ZExtOp>::new());
+    t.add(SelectRule::<T, llvm::SExtOp>::new()).add(SelectRule::<T, llvm::TruncOp>::new()).add(SelectRule::<T, llvm::PtrToIntOp>::new());
+    t.add(SelectRule::<T, llvm::IntToPtrOp>::new()).add(SelectRule::<T, llvm::ConstantOp>::new());
+    t.add(SelectRule::<T, llvm::ZeroOp>::new()).add(SelectRule::<T, llvm::PoisonOp>::new()).add(SelectRule::<T, llvm::UndefOp>::new());
 }

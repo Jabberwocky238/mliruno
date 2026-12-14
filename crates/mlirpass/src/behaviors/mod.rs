@@ -12,6 +12,7 @@ mod int_range;
 mod promote;
 mod region_branch;
 mod rewrite;
+mod select;
 mod speculation;
 
 pub use branch::{Branch, BranchTable};
@@ -25,6 +26,7 @@ pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, 
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use rewrite::INLINE_ASM;
 pub(crate) use speculation::Speculation;
+pub(crate) use select::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, fused_into_branch, icmp, is_wide, low_bits_only, register_int};
 pub(crate) use int_range::{ConstantIntRanges, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 

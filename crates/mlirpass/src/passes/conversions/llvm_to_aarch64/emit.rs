@@ -295,6 +295,12 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+    const LOOSE: bool = true;
+
+    fn replace(&mut self, op: OpId, with: &[ValueId]) {
+        Cast::replace(self.rw, op, with);
+    }
+
     const EQ: u8 = 0;
     const NE: u8 = 1;
     const LO: u8 = 3;

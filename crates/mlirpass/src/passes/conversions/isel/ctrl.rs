@@ -14,18 +14,8 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::llvm_lower::{case_values, case_values_wide, normalize};
-use super::{Isel, IselTarget, R, fcmp_flags, fcmp_single, fused_into_branch, icmp, is_wide};
+use super::{Dest, Test, Isel, IselTarget, R, fcmp_flags, fcmp_single, fused_into_branch, icmp, is_wide};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// 条件跳转的条件：标志 + 条件码，或寄存器非零
-#[derive(Clone, Copy)]
-pub(in super::super) enum Test {
-    Flags(ValueId, u8),
-    Nonzero(ValueId),
-}
-
-/// 跳转目标与块参数
-pub(in super::super) type Dest = (BlockId, Vec<ValueId>);
 
 /// 块 `b` 在布局上的下一块
 fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
