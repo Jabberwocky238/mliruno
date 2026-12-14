@@ -579,3 +579,60 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'stati
         Ok(())
     }
 }
+
+/// nvgpu 的类型是不是 `!nvgpu.<name>`
+fn nvgpu_type(ty: &Type<'_>, name: &str) -> bool {
+    matches!(ty, Type::Extended(e) if &*e.name == name)
+}
+
+/// ODS `NVGPU_DeviceAsyncToken`
+#[allow(non_camel_case_types)]
+pub struct NVGPU_DeviceAsyncToken;
+
+impl crate::TypeConstraint for NVGPU_DeviceAsyncToken {
+    fn holds(ty: &Type<'_>) -> bool {
+        nvgpu_type(ty, "nvgpu.device.async.token")
+    }
+    fn summary() -> String {
+        String::from("device async token type")
+    }
+}
+
+/// ODS `NVGPU_MBarrierGroup`
+#[allow(non_camel_case_types)]
+pub struct NVGPU_MBarrierGroup;
+
+impl crate::TypeConstraint for NVGPU_MBarrierGroup {
+    fn holds(ty: &Type<'_>) -> bool {
+        nvgpu_type(ty, "nvgpu.mbarrier.group")
+    }
+    fn summary() -> String {
+        String::from("mbarrier barrier type")
+    }
+}
+
+/// ODS `NVGPU_MBarrierToken`（上游 summary 为空）
+#[allow(non_camel_case_types)]
+pub struct NVGPU_MBarrierToken;
+
+impl crate::TypeConstraint for NVGPU_MBarrierToken {
+    fn holds(ty: &Type<'_>) -> bool {
+        nvgpu_type(ty, "nvgpu.mbarrier.token")
+    }
+    fn summary() -> String {
+        String::new()
+    }
+}
+
+/// ODS `NVGPU_TensorMapDescriptor`
+#[allow(non_camel_case_types)]
+pub struct NVGPU_TensorMapDescriptor;
+
+impl crate::TypeConstraint for NVGPU_TensorMapDescriptor {
+    fn holds(ty: &Type<'_>) -> bool {
+        nvgpu_type(ty, "nvgpu.tensormap.descriptor")
+    }
+    fn summary() -> String {
+        String::from("TensorMap descriptor")
+    }
+}

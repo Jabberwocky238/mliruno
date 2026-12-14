@@ -3,7 +3,8 @@ use super::*;
 /// Prefetch given `nvgpu.tensormap.descriptor`
 #[mlir::op(
     "nvgpu.tma.prefetch.descriptor",
-    format = "$tensorMapDescriptor (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor)"
+    format = "$tensorMapDescriptor (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor)",
+    traits(AnyTypeOf<NVGPU_TensorMapDescriptor>(tensor_map_descriptor), I1(predicate))
 )]
 pub struct TmaPrefetchOp {
     #[name = "tensorMapDescriptor"]

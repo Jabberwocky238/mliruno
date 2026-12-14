@@ -72,7 +72,7 @@ mod warpgroup_mma_init_accumulator;
 mod warpgroup_mma;
 mod warpgroup_mma_store;
 
-use constraints::{DeviceAsyncCopy, Extf, LdMatrix, MmaSparseSync, MmaSync, Rcp, SameAbElement, TmaAsync, TmaCreateDescriptor, Truncf, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaInitAccumulator, WarpgroupMmaStore};
+use constraints::{NVGPU_DeviceAsyncToken, NVGPU_MBarrierGroup, NVGPU_MBarrierToken, NVGPU_TensorMapDescriptor, DeviceAsyncCopy, Extf, LdMatrix, MmaSparseSync, MmaSync, Rcp, SameAbElement, TmaAsync, TmaCreateDescriptor, Truncf, WarpgroupGenerateDescriptor, WarpgroupMma, WarpgroupMmaInitAccumulator, WarpgroupMmaStore};
 pub use device_async_copy::DeviceAsyncCopyOp;
 pub use device_async_create_group::DeviceAsyncCreateGroupOp;
 pub use device_async_wait::DeviceAsyncWaitOp;
