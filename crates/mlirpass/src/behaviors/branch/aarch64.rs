@@ -50,6 +50,17 @@ impl<'a> Branch<'a> for aarch64::Invoke {
     }
 }
 
+/// 跳转表：各项都不传实参（选指令只给不带块参数的去向查表）
+impl<'a> Branch<'a> for aarch64::BrTable {
+    fn successor_operands(&self, _: usize) -> &[ValueId] {
+        &[]
+    }
+
+    fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
+        assert!(vs.is_empty(), "aarch64.br_table 的去向不能带实参");
+    }
+}
+
 /// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::BCond {
     fn successor_operands(&self, i: usize) -> &[ValueId] {

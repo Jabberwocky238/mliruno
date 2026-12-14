@@ -177,6 +177,10 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         }
         let Some(default_args) = pass_args(e, &r.default_operands) else { return false };
         let eq = E::EQ;
+        if E::JUMP_TABLE && !wide && default_args.is_empty() && cases.iter().all(|c| c.3.is_empty()) && let Some((lo, span)) = dense(&cases) {
+            table(e, op, from, v, &cases, r.default_destination, lo, span);
+            return true;
+        }
         if !wide && cases.len() > BISECT_MIN {
             bisect(e, op, from, cases, (r.default_destination, default_args));
             return true;
@@ -196,6 +200,49 @@ impl<'a> Select<'a> for llvm::SwitchOp {
 
 /// case 多于这么多个时按二分比较（同 LLVM 的 `SwitchLowering`：先按值二分，剩下不多于这么多个的逐个比较）
 const BISECT_MIN: usize = 3;
+
+/// 跳转表至少这么多个 case（同 LLVM `-min-jump-table-entries` 的缺省 4）
+const TABLE_MIN: usize = 4;
+/// 跳转表至多这么多项
+const TABLE_MAX: i128 = 4096;
+/// 跳转表的密度下限（case 数 / 表长，百分比；同 LLVM 非 optsize 的 40%）
+const TABLE_DENSITY: i128 = 40;
+
+/// case 值稠密到能查表：（最小值，表长）
+fn dense(cases: &[Case]) -> Option<(i64, i64)> {
+    if cases.len() < TABLE_MIN {
+        return None;
+    }
+    let lo = cases.iter().map(|c| c.4).min()?;
+    let hi = cases.iter().map(|c| c.4).max()?;
+    let span = i128::from(hi) - i128::from(lo) + 1;
+    (span <= TABLE_MAX && cases.len() as i128 * 100 >= span * TABLE_DENSITY).then_some((lo, span as i64))
+}
+
+/// switch 查表（同 LLVM 的跳转表）：`idx = v - lo`，无符号大于 `span - 1` 走 default，否则按 `idx` 查表；表里没有 case 的项是 default
+#[allow(clippy::too_many_arguments)]
+fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: ValueId, cases: &[Case], default: BlockId, lo: i64, span: i64) {
+    let idx = if lo == 0 {
+        v
+    } else if E::imm_arith(lo.wrapping_neg()) {
+        e.add_imm(v, lo.wrapping_neg())
+    } else {
+        let k = e.li(lo);
+        e.sub(v, k)
+    };
+    let last = span - 1;
+    let rhs = if E::imm_arith(last) { Err(last) } else { Ok(e.li(last)) };
+    let mut targets = alloc::vec![default; span as usize];
+    for c in cases {
+        targets[(c.4 - lo) as usize] = c.2;
+    }
+    let body = e.rw().split_block(op);
+    let end = At::End(from);
+    let flags = e.cmp_at(idx, rhs, end);
+    e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, (default, Vec::new()), (body, Vec::new()), end);
+    e.jump_table(idx, targets, At::Before(op));
+    e.rw().erase(op);
+}
 
 /// 二分比较的一步（按块的布局次序排好）
 enum Step {

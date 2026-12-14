@@ -57,6 +57,9 @@ pub(super) const TPREL_HI12: FixupKind = FixupKind(14);
 /// TLS Local Exec：`add` 的 `:tprel_lo12_nc:`
 pub(super) const TPREL_LO12_NC: FixupKind = FixupKind(15);
 
+/// 跳转表的一项（[`BrTable`](super::BrTable)）：有符号半字，（目标 − 表头）/ 4；表头 = op 开头 + 16
+pub(super) const JT_ENTRY16: FixupKind = FixupKind(16);
+
 /// aarch64 的 fixup 回填：PC 为本指令开头，位移以 4 字节为单位。
 #[derive(Debug, Default)]
 pub struct Aarch64Fixups;
@@ -108,11 +111,22 @@ impl Fixups for Aarch64Fixups {
             13 => "call26",
             14 => "tprel_hi12",
             15 => "tprel_lo12_nc",
+            16 => "jt_entry16",
             _ => return None,
         })
     }
 
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
+        if f.kind == JT_ENTRY16 {
+            let off = target - (f.insn + super::br_table::TABLE) as i64;
+            if off & 3 != 0 || !(-(1i64 << 17)..1i64 << 17).contains(&off) {
+                return Err(PrintError::new(format!("跳转表项 {off} 不是 4 的倍数或超出 ±128 KiB")));
+            }
+            let h = ((off >> 2) as i16).to_le_bytes();
+            let at = insn.get_mut(f.at..f.at + 2).ok_or_else(|| PrintError::new("跳转表项越界"))?;
+            at.copy_from_slice(&h);
+            return Ok(());
+        }
         let (bits, lsb) = field_of(f.kind).ok_or_else(|| PrintError::new(format!("未知的 fixup 种类 {}", f.kind.0)))?;
         let field = encode_offset(target - f.insn as i64, bits).map_err(PrintError::new)?;
         let b: &mut [u8; 4] = insn.try_into().map_err(|_| PrintError::new("aarch64 指令应为 4 字节"))?;

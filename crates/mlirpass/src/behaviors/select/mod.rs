@@ -238,6 +238,12 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn jump(&mut self, dest: Dest, fall: bool, at: At);
     /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
     fn cond_jump(&mut self, test: Test<Self::Flags>, negate: bool, dest: Dest, fall: Dest, at: At);
+    /// 有跳转表分派（[`Isel::jump_table`]）：稠密的 `switch` 查表跳，不按值二分
+    const JUMP_TABLE: bool = false;
+    /// 在 `at` 处按下标 `index`（已零扩展、已和表长比过）跳到 `targets[index]`（各项不带块参数）
+    fn jump_table(&mut self, _index: ValueId, _targets: Vec<BlockId>, _at: At) {
+        unreachable!("JUMP_TABLE 为 false 时不查表")
+    }
     /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> Self::Flags;
 

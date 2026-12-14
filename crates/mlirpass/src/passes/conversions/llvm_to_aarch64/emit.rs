@@ -612,6 +612,18 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
     }
 
+    const JUMP_TABLE: bool = false;
+
+    /// 下标拷进 x16、x17 占住（`movz #0`），`br_table`
+    fn jump_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
+        let rw = &mut *self.rw;
+        let i = rw.create_at(&aarch64::AddImm { rn: index, rd: Gpr::x(aarch64::BrTable::INDEX), imm: Lo12::Imm(0), lsl12: false }, at);
+        let index = rw.ssa().op(i).result(0);
+        let s = rw.create_at(&aarch64::Movz { rd: Gpr::x(aarch64::BrTable::SCRATCH), imm16: 0, hw: 0 }, at);
+        let scratch = rw.ssa().op(s).result(0);
+        rw.create_at(&aarch64::BrTable { index, scratch, targets, ..Default::default() }, at);
+    }
+
     /// `subs xzr, v, k` / `subs xzr, v, #k` / `adds xzr, v, #-k`
     fn cmp_at(&mut self, rn: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         let rw = &mut *self.rw;

@@ -1,0 +1,137 @@
+//! `aarch64.br_table`：跳转表分派（同 LLVM AArch64 的 `JumpTableDest16` + `BR`），稠密 `switch` 选指令的去向。
+//!
+//! 展开成 4 条指令加一张表（表紧跟在 `br` 后面，同一段 `.text` 里）：
+//!
+//! ```text
+//! adr   x17, 1f                      // 表头（本 op 开头 + 16）
+//! ldrsh x16, [x17, x16, lsl #1]      // 第 x16 项
+//! add   x16, x17, x16, lsl #2        // 表头 + 项 × 4
+//! br    x16
+//! 1: .hword (目标 0 - 1b) / 4, ...   // 有符号半字，项数为奇数时补 2 字节对齐
+//! ```
+//!
+//! - `index` 在 x16，已经零扩展、已经和表长比过（越界走 default 的比较在前面）；`scratch` 在 x17，只为占住 x17
+//!   （展开时改写它），值不用。两个都是固定寄存器的 operand，寄存器分配不会把跨这条指令的值放进 x16 / x17。
+//! - 终结 op，后继是表的各项（可以重复）；不带块参数。
+//! - 表项由 fixup [`JT_ENTRY16`] 在整段编码排好布局后回填，目标块须在表头 ±128 KiB 内。
+//! - 汇编、机器码只打印、不读（读回的是 `adr` / `ldrsh` / `add` / `br` 与数据，不知道是跳转表）。
+//! - IR 文字：` %i, %t [^bb1, ^bb2, ^bb1] : !aarch64.x<16>, !aarch64.x<17>`
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, Context, ValueId};
+
+use super::branch::JT_ENTRY16;
+use super::common::gpr_read;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, Target, mlir};
+
+/// 跳转表分派
+#[mlir::op(
+    "aarch64.br_table",
+    format = "$index `,` $scratch `[` $targets `]` attr-dict `:` type($index) `,` type($scratch)",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
+pub struct BrTable {
+    /// 表的下标（x16）
+    #[dtype(reg = Gpr)]
+    pub index: ValueId,
+    /// 占住 x17（展开时改写）
+    #[dtype(reg = Gpr)]
+    pub scratch: ValueId,
+    /// 表的各项
+    pub targets: Vec<BlockId>,
+}
+
+const OP: &str = "aarch64.br_table";
+
+/// `adr x17, #16`、`ldrsh x16, [x17, x16, lsl #1]`、`add x16, x17, x16, lsl #2`、`br x16`（llvm-mc -show-encoding）
+const CODE: [u32; 4] = [0x1000_0091, 0x78B0_7A30, 0x8B10_0A30, 0xD61F_0200];
+/// 表头相对本 op 开头的字节偏移
+pub(super) const TABLE: usize = 16;
+
+impl BrTable {
+    /// 下标寄存器（x16）
+    pub const INDEX: u8 = 16;
+    /// 占位 / 表头寄存器（x17）
+    pub const SCRATCH: u8 = 17;
+
+    /// 两个 operand 须在 x16 / x17
+    fn check(&self, ssa: &SsaCfg<'_>) -> Result<(), PrintError> {
+        let (i, s) = (gpr_read(ssa, self.index, true, OP)?, gpr_read(ssa, self.scratch, true, OP)?);
+        if i.num != Some(Self::INDEX) || s.num != Some(Self::SCRATCH) {
+            return Err(PrintError::new(format!("{OP}：下标须在 x16、占位须在 x17")));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> AsmParse<'a> for BrTable {
+    const MNEMONICS: &'static [&'static str] = &[];
+
+    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        p.err("br_table 不从汇编读")
+    }
+}
+
+impl AsmPrint for BrTable {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        self.check(ssa)?;
+        let mut s = String::from("adr x17, 1f\n\tldrsh x16, [x17, x16, lsl #1]\n\tadd x16, x17, x16, lsl #2\n\tbr x16\n1:");
+        for &b in &self.targets {
+            s.push_str(&format!("\n\t.hword ({} - 1b) >> 2", p.label(b)?));
+        }
+        if self.targets.len() % 2 == 1 {
+            s.push_str("\n\t.p2align 2");
+        }
+        Ok(s)
+    }
+}
+
+impl<'a> MCParse<'a> for BrTable {
+    const MATCH: &'static [(u64, u64)] = &[];
+
+    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        p.err("br_table 不从机器码读")
+    }
+}
+
+impl MCPrint for BrTable {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        self.check(ssa)?;
+        for w in CODE {
+            out.u32_le(w);
+        }
+        for (k, &b) in self.targets.iter().enumerate() {
+            out.fixup(TABLE + 2 * k, JT_ENTRY16, Target::Block(b), 0);
+            out.bytes(&[0, 0]);
+        }
+        if self.targets.len() % 2 == 1 {
+            out.bytes(&[0, 0]);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 4 条指令的编码、每项一条 JT_ENTRY16、奇数项补齐
+    #[test]
+    fn layout() {
+        let ctx = Context::new();
+        let mut ssa = SsaCfg::new();
+        let index = ssa.forward(super::super::reg::Gpr::x(BrTable::INDEX).into());
+        let scratch = ssa.forward(super::super::reg::Gpr::x(BrTable::SCRATCH).into());
+        let b = ssa.create_block();
+        let mut out = McOut::new();
+        BrTable { index, scratch, targets: alloc::vec![b, b, b], ..BrTable::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
+        assert_eq!(&out.as_bytes()[..4], &0x1000_0091u32.to_le_bytes());
+        assert_eq!(out.as_bytes().len(), 16 + 8);
+        assert_eq!(out.fixups().len(), 3);
+        assert!(out.fixups().iter().all(|f| f.kind == JT_ENTRY16));
+    }
+}
