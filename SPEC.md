@@ -1802,3 +1802,8 @@ dev：regex_lite 卡死（RematerializeConstants → loops() 平方，转 42）�
   （VecOp 枚举：算术 / 位运算 / 移位 / min / max / 比较 / select / 扩展 / 截断 / shuffle / Load / Store / Splat / Reduce(种类)），无字符串；
   pass 带类型参数 `LoopVectorize<T: IselTarget>` 静态派发，不进全局。循环里有一个 op 回答"没有"就不向量化（v1 无代价模型）。
 - 计划：v1 只读归约 + 逐元素整数 → v2 写 + 运行时别名检查 → v3 只交错 + 浮点。每步单测 + unotest `llvm-loop-vectorize`（期望输出手写）。
+- 进度（42，均只 cargo check，倍数待统筹量）：v1 只读整数归约 9c9ce67cd（管线 1f 19cb197c2）；只交错 + 浮点有序归约 72f98a24f；
+  转换类 VecOp 71a489366（等 e7 答"是"）；补前置块 cc8da10a6；整数下标 base[i + c] 8272f45cb；只交错照抄无 VecOp 的纯运算（除法 / ctpop / bswap / i128）10b83622f；
+  整向量读写明元素对齐 cb631202c。v2（写）因小算子几乎全是只读归约，排后。
+  覆盖不到（需新机制）：累加器上两步以上的递推（rotate / saturate / fmul_div / f32ops）、归约互相引用（minmax）、非连续读（sext_zext / stride_load）、
+  循环内分支（branchy / switch / bsearch / fcmp，需 if-conversion）；sum_u8 等 e7 的短向量扩展。
