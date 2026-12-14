@@ -13,7 +13,7 @@ use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{Dest, Isel, IselTarget, Select, SelectRule, Test, fcmp_flags, fcmp_single, fused_into_branch, icmp, wide_of};
+use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, fcmp_flags, fcmp_single, fused_into_branch, icmp, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -137,7 +137,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         } else {
             let Some(v) = e.get(r.value) else { return false };
             // 二分用有符号比较：窄值显式按位宽符号扩展一次（取数、zext 等来的可能是零扩展的，不依赖约定）
-            let v = if (ks.len() > BISECT_MIN || E::ANYEXT) && w < E::XLEN { e.sext(v, w) } else { v };
+            let v = if (ks.len() > BISECT_MIN || E::HighBits::ANYEXT) && w < E::XLEN { e.sext(v, w) } else { v };
             (v, None)
         };
         // 先在原块里备好各分支的比较值（放不进立即数的）与块参数

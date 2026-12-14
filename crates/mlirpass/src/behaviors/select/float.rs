@@ -14,7 +14,7 @@ use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::wide;
-use super::{FBin, Isel, IselTarget, Ret, Select, SelectRule, fused_into_branch};
+use super::{HighBits, FBin, Isel, IselTarget, Ret, Select, SelectRule, fused_into_branch};
 use crate::RuleTable;
 
 /// 浮点道宽：`f32` / `f64`（IR 里的数据类型，不是目标变体）
@@ -199,7 +199,7 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let src = match (w, signed) {
         // i1 为 0 / 1：有符号时 1 即 -1
         (1, true) => e.neg(a),
-        (2..32, true) if E::ANYEXT => e.sext(a, w),
+        (2..32, true) if E::HighBits::ANYEXT => e.sext(a, w),
         (1, false) | (_, true) => a,
         (w, _) if w >= E::XLEN => a,
         (32, false) if E::CVTF_W32 => a,
@@ -254,7 +254,7 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let v = e.fp_to_int(fw, signed, w, a);
     let v = match w {
         1 => e.and_imm(v, 1),
-        2..=32 if E::ANYEXT => v,
+        2..=32 if E::HighBits::ANYEXT => v,
         w if w < E::XLEN => e.sext(v, w),
         _ => v,
     };
@@ -356,7 +356,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
             (Scalar::Gp(64), Scalar::Fp(FpWidth::F64)) => e.gp_to_fp(FpWidth::F64, a),
             (Scalar::Fp(FpWidth::F32), Scalar::Gp(32)) => {
                 let w = e.fp_to_gp(FpWidth::F32, a);
-                if E::ANYEXT { w } else { e.sext(w, 32) }
+                if E::HighBits::ANYEXT { w } else { e.sext(w, 32) }
             }
             (Scalar::Fp(FpWidth::F64), Scalar::Gp(64)) => e.fp_to_gp(FpWidth::F64, a),
             _ => return false,

@@ -14,7 +14,7 @@ use alloc::string::String;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{Isel, IselTarget, Ret, Select, SelectRule, wide_of};
+use super::{HighBits, Isel, IselTarget, Ret, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
 /// 结果是不是 `i128`
@@ -274,7 +274,7 @@ pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: b
     let (lo, hi) = if signed {
         let lo = match w {
             1 => e.neg(x),
-            w if E::ANYEXT && w <= 32 => e.sext(x, w),
+            w if E::HighBits::ANYEXT && w <= 32 => e.sext(x, w),
             _ => x,
         };
         let hi = e.ashr(lo, (E::XLEN - 1) as u8);

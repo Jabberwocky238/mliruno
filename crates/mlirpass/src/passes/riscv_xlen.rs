@@ -2,6 +2,7 @@
 //! pass（`riscv_regalloc` 等）共用一套。差异只写在 [`RvXlen`] 的两个实现里（[`Rv32`]、[`Rv64`]），公共部分按
 //! `impl<X: RvXlen>` 写，不再按运行时的 `xlen == 32` 分支。
 
+use crate::behaviors::{HighBits, SignExt, SignExtW};
 use mlircontext::{Op, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12, Rv32, Rv64, Xlen};
 
@@ -29,6 +30,9 @@ pub trait RvXlen: Xlen + 'static {
     type MvToFp: for<'a> Op<'a>;
     /// 寄存器分配用：浮点 → 整数寄存器按寄存器宽的位拷贝：`fmv.x.w` / `fmv.x.d`
     type MvToGp: for<'a> Op<'a>;
+
+    /// 选指令的窄整数约定：RV32 [`SignExt`]，RV64 [`SignExtW`]（`i32` 用 `*w`）
+    type HighBits: HighBits;
 
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> Self::AddImmWord;
 
@@ -80,6 +84,7 @@ impl RvXlen for Rv32 {
     }
 
     type AddImmWord = riscv::Addi;
+    type HighBits = SignExt;
     type MvToFp = riscv::FmvWX;
     type MvToGp = riscv::FmvXW;
 
@@ -131,6 +136,7 @@ impl RvXlen for Rv64 {
     }
 
     type AddImmWord = riscv::Addiw;
+    type HighBits = SignExtW;
     type MvToFp = riscv::FmvDX;
     type MvToGp = riscv::FmvXD;
 

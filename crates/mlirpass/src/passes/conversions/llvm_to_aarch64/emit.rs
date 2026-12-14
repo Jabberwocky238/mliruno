@@ -13,7 +13,7 @@ use core::marker::PhantomData;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use crate::behaviors::{Dest, Isel, Ret, Test};
+use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
 use mlirformat::At;
 use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -480,7 +480,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.view()
     }
 
-    const LOOSE: bool = true;
     const SATURATING_FCVT: bool = true;
     const CVTF_W32: bool = true;
 
@@ -674,7 +673,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     const MUL_U32: bool = true;
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
-    const ANYEXT: bool = true;
+    type HighBits = AnyExt;
 
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
     fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {

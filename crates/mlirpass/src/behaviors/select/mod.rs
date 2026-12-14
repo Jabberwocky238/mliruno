@@ -32,7 +32,7 @@ pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWi
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
-pub(crate) use int::{bool_signed, fused_into_branch, icmp, low_bits_only, register as register_int};
+pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
@@ -167,18 +167,56 @@ pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
 
 }
 
+/// 比 XLEN 窄的整数在寄存器里高位的约定：目标差异写在各自的实现里
+pub trait HighBits {
+    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::w32`]），
+    /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；否则是"按符号扩展存放"的约定
+    const ANYEXT: bool;
+    /// 有 32 位形式、且结果自带符号扩展（riscv RV64 的 `addw` / `mulw` / `sllw` / `divw` …，读源的低 32 位）：
+    /// `i32` 的运算用它（[`Isel::w32`]），不用补扩展、无符号的也不用先零扩展
+    const W32_SEXT: bool;
+
+    /// `w` 位的值高位不定义（2..=32 位）
+    fn anyext(w: u32) -> bool {
+        Self::ANYEXT && w > 1 && w <= 32
+    }
+
+    /// `w` 位的运算用自带符号扩展的 32 位形式
+    fn w32_sext(w: u32) -> bool {
+        Self::W32_SEXT && w == 32
+    }
+}
+
+/// 高位不定义（aarch64，同 LLVM）
+pub struct AnyExt;
+
+impl HighBits for AnyExt {
+    const ANYEXT: bool = true;
+    const W32_SEXT: bool = false;
+}
+
+/// 按符号扩展存放（x86、RV32）
+pub struct SignExt;
+
+impl HighBits for SignExt {
+    const ANYEXT: bool = false;
+    const W32_SEXT: bool = false;
+}
+
+/// 按符号扩展存放，`i32` 用自带符号扩展的 `*w` 形式（RV64）
+pub struct SignExtW;
+
+impl HighBits for SignExtW {
+    const ANYEXT: bool = false;
+    const W32_SEXT: bool = true;
+}
+
 /// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
 pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
-    /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
     /// 通用寄存器的位宽（riscv 的 RV32 为 32）：比它窄的整数按约定扩展，两倍宽的拆成一对（见 `wide.rs`）
     const XLEN: u32 = 64;
-    const LOOSE: bool;
-    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::w32`]），
-    /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；关着时是"按符号扩展存放"的约定
-    const ANYEXT: bool = false;
-    /// 有 32 位形式、且结果自带符号扩展（riscv RV64 的 `addw` / `mulw` / `sllw` / `divw` …，读源的低 32 位）：
-    /// 旧约定下 `i32` 的运算用它（[`Isel::w32`]），不用补扩展、无符号的也不用先零扩展
-    const W32_SEXT: bool = false;
+    /// 比 XLEN 窄的整数在寄存器里高位的约定（[`AnyExt`] / [`SignExt`] / [`SignExtW`]）
+    type HighBits: HighBits;
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
     /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
     const SATURATING_FCVT: bool = false;

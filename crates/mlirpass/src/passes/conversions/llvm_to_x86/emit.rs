@@ -15,7 +15,7 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
-use crate::behaviors::{Dest, Isel, Ret, Test};
+use crate::behaviors::{Dest, Isel, Ret, SignExt, Test};
 use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -257,6 +257,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+    type HighBits = SignExt;
+
     /// 没有 32 位形式：借出同样的发射器
     type W32<'e>
         = Emit<'e, 's, 'a>
@@ -267,7 +269,6 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         Emit::new(&mut *self.rw, self.at)
     }
 
-    const LOOSE: bool = false;
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);

@@ -16,7 +16,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::wide;
-use super::{Isel, IselTarget, Select, SelectRule};
+use super::{HighBits, Isel, IselTarget, Select, SelectRule};
 use crate::consts::ConstQuery;
 use crate::{Rewriter, RuleTable};
 
@@ -136,7 +136,7 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
         // 高位不定义的约定下 32 位直接 `clz w`
-        let n = if E::ANYEXT && w == 32 {
+        let n = if E::HighBits::ANYEXT && w == 32 {
             e.w32().clz(x)
         } else {
             let z = e.zext(x, w);
@@ -217,7 +217,7 @@ fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: 
     let Some(w) = width::<E>(e.rw(), x) else { return false };
     let Some(a) = e.get(x) else { return false };
     // 高位不定义的约定下 32 位直接 `rev w` / `rbit w`
-    let w32 = E::ANYEXT && w == 32;
+    let w32 = E::HighBits::ANYEXT && w == 32;
     let r = if w32 { e.w32().reverse(a, bytes) } else { e.reverse(a, bytes) };
     let Some(r) = r else { return false };
     let r = if w < E::XLEN && !w32 { e.ashr(r, (E::XLEN - w) as u8) } else { r };
@@ -265,13 +265,13 @@ impl<'a> Select<'a> for llvm::BitReverseOp {
 fn min_max<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, p: ICmpPredicate) -> bool {
     let Some(w) = width::<E>(e.rw(), a) else { return false };
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
-    let f = if E::ANYEXT && w < 32 {
+    let f = if E::HighBits::ANYEXT && w < 32 {
         let (sx, sy) = (e.sext(x, w), e.sext(y, w));
         e.cmp(sx, sy)
     } else {
-        if E::ANYEXT && w == 32 { e.w32().cmp(x, y) } else { e.cmp(x, y) }
+        if E::HighBits::ANYEXT && w == 32 { e.w32().cmp(x, y) } else { e.cmp(x, y) }
     };
-    let r = if E::ANYEXT && w <= 32 { e.w32().select(f, E::cc(p), x, y) } else { e.select(f, E::cc(p), x, y) };
+    let r = if E::HighBits::ANYEXT && w <= 32 { e.w32().select(f, E::cc(p), x, y) } else { e.select(f, E::cc(p), x, y) };
     e.replace(op, &[r]);
     true
 }
@@ -324,7 +324,7 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
     let r = if w < E::XLEN {
         // 在 64 位里算准，再夹到 N 位的范围
-        let (x, y) = match (signed, E::ANYEXT && w <= 32) {
+        let (x, y) = match (signed, E::HighBits::ANYEXT && w <= 32) {
             (false, _) => (e.zext(x, w), e.zext(y, w)),
             (true, true) => (e.sext(x, w), e.sext(y, w)),
             (true, false) => (x, y),
@@ -347,7 +347,7 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
             s
         };
         // 回到约定：N 位符号扩展（高位不定义的约定下不用）
-        if E::ANYEXT && w <= 32 { s } else { e.sext(s, w) }
+        if E::HighBits::ANYEXT && w <= 32 { s } else { e.sext(s, w) }
     } else if !signed {
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         if add {

@@ -2,18 +2,18 @@
 //!
 //! 目标有专门指令的情形先交给 [`Isel::funnel`]（x86 64 位同操作数的 `rol` / `ror`，aarch64 的 `extr` / `rorv`）；
 //! 其余位移量按位宽取模后用两次移位或起来（可变位移时另一半先多移一位，避开移满位宽），窄整数补回符号扩展的约定
-//! （目标开了 [`Isel::LOOSE`] 且结果只被只看低位的使用者用到时不补）。
+//! （高位不定义的约定下不补，见 [`HighBits::ANYEXT`]）。
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 
-use super::{Funnel, Isel, IselTarget, Select, SelectRule, low_bits_only};
+use super::{HighBits, Funnel, Isel, IselTarget, Select, SelectRule};
 use crate::RuleTable;
 
 /// `fshl(a, b, c)`：`left` 为假时是 `fshr`
 fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
     let Some(w) = e.rw().ssa().value(a).ty().int_width().map(|(w, _)| w).filter(|w| matches!(w, 8 | 16 | 32 | 64)) else { return false };
-    let loose = (E::ANYEXT && w <= 32) || (E::LOOSE && w < E::XLEN && low_bits_only(e.rw(), op));
+    let loose = E::HighBits::ANYEXT && w <= 32;
     let (Some(x), Some(y), Some(n)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let k = e.const_int(c).map(|k| u32::try_from(k.rem_euclid(i64::from(w))).unwrap_or(0));
     let ext = |e: &mut E, r: ValueId| if w < E::XLEN && !loose { e.sext(r, w) } else { r };

@@ -2,7 +2,7 @@
 //!
 //! - XLEN 是类型参数（[`riscv::Rv32`] / [`riscv::Rv64`]），给 [`Isel::XLEN`]；浮点调用约定（调库函数用）是运行时的值，
 //!   放在目标 [`RiscvTarget`] 里。
-//! - 值的约定同 `emit.rs`：比 XLEN 窄的整数符号扩展存放；RV64 的 `i32` 运算用 `*w`（[`Isel::W32_SEXT`]）。
+//! - 值的约定同 `emit.rs`：比 XLEN 窄的整数符号扩展存放；RV64 的 `i32` 运算用 `*w`（[`crate::behaviors::HighBits::W32_SEXT`]）。
 //! - 没有标志寄存器：比较先记成 [`Cmp`]（两个操作数），到 `setcc` / `select` / 条件跳转时才按条件码选
 //!   `slt` / `sltu` / `seqz` / `b<cond>`；浮点比较的条件码就是谓词本身（[`FIsel::fcond`]），`setcc` 时按
 //!   `fcmp_value` 展开（与 `float.rs` 同一段）。
@@ -292,8 +292,7 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     }
 
     const XLEN: u32 = X::BITS;
-    const LOOSE: bool = false;
-    const W32_SEXT: bool = X::BITS > 32;
+    type HighBits = X::HighBits;
     /// `fcvt.{s,d}.wu` 读源的低 32 位
     const CVTF_W32: bool = true;
     const EQ: u8 = 0;
