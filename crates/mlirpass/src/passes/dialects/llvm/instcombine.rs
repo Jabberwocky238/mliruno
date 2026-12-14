@@ -537,6 +537,92 @@ fn nonzero_arg(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
     })
 }
 
+/// [`low_zeros`] 往下看的层数
+const LOW_ZERO_DEPTH: u32 = 8;
+
+/// w 位的 `v` 已知为 0 的最低位数：常量、and 常量、add / sub（两边取小）、shl 常量、mul 常量；块参数看每条进来的边
+/// （`assume` 里的块参数当作已满足，归纳：循环里 rem = rem - 8 自己传回自己）
+fn low_zeros(ssa: &SsaCfg<'_>, v: ValueId, w: u32, assume: &mut Vec<(ValueId, u32)>, depth: u32) -> u32 {
+    if let Some(c) = cint(ssa, v) {
+        let c = mask(c, w);
+        return if c == 0 { w } else { c.trailing_zeros().min(w) };
+    }
+    if let Some(&(_, k)) = assume.iter().find(|(a, _)| *a == v) {
+        return k;
+    }
+    if depth == 0 {
+        return 0;
+    }
+    if let mlirformat::Def::Arg(b, i) = ssa.value(v).def() {
+        let i = i as usize;
+        let preds = ssa.block(b).preds();
+        if preds.is_empty() {
+            return 0;
+        }
+        // 先取入口那些边（不经过自己的）的最小值作假设，再验证每条边都至少这么多
+        let incoming: Vec<ValueId> = preds
+            .iter()
+            .filter_map(|u| {
+                let t = u.op;
+                if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
+                    br.dest_operands.get(i).copied()
+                } else if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
+                    if u.index == 0 { cb.true_dest_operands.get(i).copied() } else { cb.false_dest_operands.get(i).copied() }
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if incoming.len() != preds.len() {
+            return 0;
+        }
+        let mut k = w;
+        assume.push((v, w));
+        for &x in &incoming {
+            // 第一轮：以"自己有 w 个"为假设求各边
+            k = k.min(low_zeros(ssa, x, w, assume, depth - 1));
+            if k == 0 {
+                break;
+            }
+        }
+        assume.pop();
+        if k == 0 {
+            return 0;
+        }
+        // 第二轮：以 k 为假设验证
+        assume.push((v, k));
+        let ok = incoming.iter().all(|&x| low_zeros(ssa, x, w, assume, depth - 1) >= k);
+        assume.pop();
+        return if ok { k } else { 0 };
+    }
+    let Some(d) = ssa.value(v).defining_op() else { return 0 };
+    let op = ssa.op(d);
+    let mut lz = |x: ValueId| low_zeros(ssa, x, w, assume, depth - 1);
+    if let Some(a) = op.get::<llvm::AndOp>() {
+        return lz(a.lhs).max(lz(a.rhs));
+    }
+    if let Some(a) = op.get::<llvm::AddOp>() {
+        return lz(a.lhs).min(lz(a.rhs));
+    }
+    if let Some(a) = op.get::<llvm::SubOp>() {
+        // x - (x & (2^k - 1))：低 k 位清掉（chunks_exact 的 n - n % 8）
+        if let Some(m) = ssa.value(a.rhs).defining::<llvm::AndOp>()
+            && let Some(c) = [(m.lhs, m.rhs), (m.rhs, m.lhs)].iter().find(|(x, _)| *x == a.lhs).and_then(|&(_, c)| cint(ssa, c))
+            && (mask(c, w).wrapping_add(1)).is_power_of_two()
+        {
+            return mask(c, w).wrapping_add(1).trailing_zeros().min(w);
+        }
+        return lz(a.lhs).min(lz(a.rhs));
+    }
+    if let Some(a) = op.get::<llvm::ShlOp>() {
+        return cint(ssa, a.rhs).map_or(0, |k| (lz(a.lhs) as u64 + k).min(u64::from(w)) as u32);
+    }
+    if let Some(a) = op.get::<llvm::MulOp>() {
+        return (lz(a.lhs) + lz(a.rhs)).min(w);
+    }
+    0
+}
+
 /// `v` 是 `~x`（`xor x, -1`）时的 `x`
 fn not_of(ssa: &SsaCfg<'_>, v: ValueId, w: u32) -> Option<ValueId> {
     let x = ssa.value(v).defining::<llvm::XOrOp>()?;
@@ -846,6 +932,24 @@ impl<'a> Rule<'a> for ICmp {
             let t = matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Sle | ICmpPredicate::Sge | ICmpPredicate::Ule | ICmpPredicate::Uge);
             return to_const(rw, op, 1, u64::from(t));
         }
+        // x 的低 k 位已知为 0：x ≥u 2^k ⇔ x ≠ 0，x <u 2^k ⇔ x == 0（同 LLVM 按已知位化简）。slice::chunks_exact(8) 的计数：
+        // 剩余长度从 8 的倍数起每圈减 8，`rem >= 8` 成了 `rem != 0`，之后 sub + 与 0 比合成 subs
+        if let Some(c) = cb.filter(|&c| c > 1) {
+            let p2 = |k: u64| k.is_power_of_two().then(|| k.trailing_zeros());
+            let pred = match r.predicate {
+                ICmpPredicate::Uge => p2(c).map(|k| (k, ICmpPredicate::Ne)),
+                ICmpPredicate::Ult => p2(c).map(|k| (k, ICmpPredicate::Eq)),
+                ICmpPredicate::Ugt => c.checked_add(1).and_then(p2).map(|k| (k, ICmpPredicate::Ne)),
+                ICmpPredicate::Ule => c.checked_add(1).and_then(p2).map(|k| (k, ICmpPredicate::Eq)),
+                _ => None,
+            };
+            if let Some((k, np)) = pred
+                && low_zeros(rw.ssa(), r.lhs, w, &mut Vec::new(), LOW_ZERO_DEPTH) >= k
+            {
+                let z = konst(rw, op, w, 0);
+                return rw.replace_with(op, &llvm::ICmpOp { rhs: z, predicate: np, ..r.clone() });
+            }
+        }
         // usub.sat(a, C) 与 0 比（ne / ugt 0 → a >u C；eq / ule 0 → a ≤u C，同 LLVM）：base64 的 `while i <= len.saturating_sub(26)` 的入口
         // 守卫直接给出 len > 26，constraint-elim 才证得出循环里 i + 26 ≤ len
         if cb == Some(0)
@@ -884,6 +988,35 @@ impl<'a> Rule<'a> for ICmp {
         // 栈上槽的地址不是 0（同 LLVM isKnownNonZero 对 alloca）：切片判空 `ptrtoint(alloca) <= 0` 折掉，
         // 否则 ptrtoint 让 SROA 把槽当逃逸（matmul4 末尾 m.iter().flatten() 的 m）
         let alloca_addr = rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>().is_some_and(|p| rw.ssa().value(p.arg).defining::<llvm::AllocaOp>().is_some());
+        // icmp eq / ne (select c, A, B), C：各臂是常量、或按可能为 1 的位不可能等于 C 时，比较分到两臂（同 LLVM
+        // foldICmpSelect / 值域已知的臂）——Rust 压缩编码的 enum 判别式 `select (x <= M), zext x, D` 再比某个判别值
+        // （hex 的 chars().next() 判 None 等）原来折不掉
+        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
+            && let Some(k) = cb
+            && let Some(sel) = rw.ssa().value(r.lhs).defining::<llvm::SelectOp>()
+            && rw.ssa().value(r.lhs).uses().len() == 1
+        {
+            let eq = r.predicate == ICmpPredicate::Eq;
+            // 这一臂与 C 比较的已知结果（按谓词：eq 时"相等"、ne 时"不等"）
+            let known = |v: ValueId| -> Option<bool> {
+                let ssa = rw.ssa();
+                if let Some(a) = cint(ssa, v) {
+                    return Some((mask(a, w) == mask(k, w)) == eq);
+                }
+                // C 有一位这一臂不可能为 1：一定不等
+                (mask(k, w) & !maybe_one(ssa, v, w, MAYBE_ONE_DEPTH) != 0).then_some(!eq)
+            };
+            let (ka, kb) = (known(sel.true_value), known(sel.false_value));
+            let one = |rw: &mut Rewriter<'_, 'a>, b: bool| konst(rw, op, 1, u64::from(b));
+            match (ka, kb) {
+                (Some(a), Some(b)) => {
+                    let (t, f) = (one(rw, a), one(rw, b));
+                    return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: t, false_value: f, res: Type::int(1), ..Default::default() });
+                }
+                // 只有一臂已知时折成 c && / || 另一臂的比较：选指令没有 ccmp，与 / 或的 i1 要 cset 物化，hex 反而变长（同 LLVM 要配 ccmp 才划算），不做
+                _ => {}
+            }
+        }
         // (a - b) 与 0：ugt / ne → a != b，ule / eq → a == b（减法回绕，差为 0 当且仅当相等；同 LLVM instcombine）。
         // 数组 IntoIter 的 `end - start > 0`（stride_load 外层）由此成计数出口，可以完全展开
         if cb == Some(0)
@@ -1440,6 +1573,25 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
+    /// 压缩编码的 enum 判别式：`select (x ule 9), zext x, 0x110000` 与 0x110000 比——真臂按位不可能等于它，折成 `!(x ule 9)`
+    #[test]
+    fn icmp_eq_select_arm_known() {
+        let src = r#"llvm.func @f(%c: i8) -> i1 {
+  %k = llvm.mlir.constant(-48 : i8) : i8
+  %m = llvm.mlir.constant(9 : i8) : i8
+  %d = llvm.mlir.constant(1114112 : i32) : i32
+  %x = llvm.add %c, %k : i8
+  %t = llvm.icmp "ule" %x, %m : i8
+  %z = llvm.zext %x : i8 to i32
+  %s = llvm.select %t, %z, %d : i1, i32
+  %r = llvm.icmp "eq" %s, %d : i32
+  llvm.return %r : i1
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.select") && !got.contains(r#"icmp "eq""#), "{got}");
+    }
+
     /// 数组 IntoIter 的 `end - start > 0` 化成 `start != end`
     #[test]
     fn sub_gt_zero_is_ne() {
@@ -1760,6 +1912,28 @@ llvm.func @f(%p0: !llvm.ptr, %n0: i64) {
 "#);
         assert!(!got.contains("llvm.xor"), "{got}");
         assert!(got.contains("llvm.select %0, %arg3, %arg2") || got.contains("%arg3, %arg2"), "两臂对调：{got}");
+    }
+
+    /// chunks_exact(8) 的计数：剩余长度从 n - n % 8 起每圈减 8（低 3 位总是 0），`rem >= 8` 成 `rem != 0`
+    #[test]
+    fn multiple_of_eight_ge_is_ne() {
+        let got = run(r#"llvm.func @g()
+llvm.func @f(%n: i64) {
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  %c8 = llvm.mlir.constant(8 : i64) : i64
+  %lo = llvm.and %n, %c7 : i64
+  %r0 = llvm.sub %n, %lo : i64
+  llvm.br ^bb1(%r0 : i64)
+^bb1(%r: i64):
+  llvm.call @g() : () -> ()
+  %r2 = llvm.sub %r, %c8 : i64
+  %more = llvm.icmp "uge" %r2, %c8 : i64
+  llvm.cond_br %more, ^bb1(%r2 : i64), ^bb2
+^bb2:
+  llvm.return
+}
+"#);
+        assert!(got.contains(r#"icmp "ne""#) && !got.contains(r#"icmp "uge""#), "{got}");
     }
 
     #[test]
