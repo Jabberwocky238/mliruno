@@ -268,6 +268,16 @@ impl OpTable {
         self.table.is_empty()
     }
 
+    /// 只留 `keep` 说留的 op（按 op 名，不含方言前缀），次序不变：去掉某个扩展（扩展是否启用就看 op 有没有注册）
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        let old = core::mem::take(&mut self.table);
+        for (_, &k, &e) in old.iter() {
+            if keep(k) {
+                self.table.insert(k, e);
+            }
+        }
+    }
+
     /// 改已注册的 `name` 的记录（位置不变）
     fn update(&mut self, name: &'static str, f: impl FnOnce(&mut Entry)) {
         let mut r = *self.table.get(name).unwrap_or_else(|| panic!("op `{name}` 须先 register_op 再登记汇编 / 机器码"));

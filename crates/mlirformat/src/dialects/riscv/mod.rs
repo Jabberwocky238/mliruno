@@ -1150,6 +1150,18 @@ impl<X: Xlen> Riscv<X> {
     }
 
     /// 注册 C 扩展（压缩指令） 的 op（XLEN 独有的部分见 [`Xlen::c`]）
+    /// 去掉 A 扩展（原子：`lr` / `sc` / `amo*`）：没有原子的核（如 KS1 CCU 的标量核，RV32IMF）
+    pub fn without_a(&mut self) -> &mut Self {
+        self.ops.retain(|n| !(n.starts_with("amo") || n.starts_with("lr_") || n.starts_with("sc_")));
+        self
+    }
+
+    /// 去掉 D 扩展（双精度：`fld` / `fsd` 与名字带 `_d` 的 op，压缩的 `c_fld*` / `c_fsd*` 一并）：只有 F 的核
+    pub fn without_d(&mut self) -> &mut Self {
+        self.ops.retain(|n| !(matches!(n, "fld" | "fsd" | "c_fld" | "c_fsd" | "c_fldsp" | "c_fsdsp") || n.ends_with("_d") || n.contains("_d_")));
+        self
+    }
+
     pub fn register_c(&mut self) -> &mut Self {
         X::c(self);
         self
