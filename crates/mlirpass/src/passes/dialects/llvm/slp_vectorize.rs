@@ -677,11 +677,16 @@ fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
         let mut b = Build::new(ssa, cx.dialects());
         let mut done = vec![None; tree.nodes.len()];
         let v = tree.emit(&mut b, root, at, &mut done);
-        let ety = b.ty(vals[0]);
-        for (j, _) in vals.iter().enumerate() {
-            let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
-            let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety.clone(), ..Default::default() }, at);
-            b.ssa.op_mut(term).set_operand(i + j, x);
+        // 后继的这 vf 个块参数换成一个向量块参数（同 LLVM SLP 把 phi 向量化）：循环携带的 m[i][0..4] 留在向量寄存器里，
+        // 不在回边上逐道拆开（ext）、下一圈再逐个铺满（dup）；做不了（有前驱的跳转改不了实参）就在跳转前逐道取出
+        if !vectorize_phi(cx, b.ssa, term, br.dest, i, vf, v) {
+            let mut b = Build::new(ssa, cx.dialects());
+            let ety = b.ty(vals[0]);
+            for (j, _) in vals.iter().enumerate() {
+                let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+                let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety.clone(), ..Default::default() }, at);
+                b.ssa.op_mut(term).set_operand(i + j, x);
+            }
         }
         let mut members = tree.members;
         loop {
@@ -697,6 +702,80 @@ fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
         return true;
     }
     false
+}
+
+/// 块 `dest` 的第 `i`..`i + vf` 个块参数换成一个向量块参数：`latch` 这条边传 `v`，别的前驱在跳转前逐道拼；块里原来的用处改用
+/// 块首的逐道 extractelement（随后 instcombine 把"取一道再铺满"合成按道铺满）。有前驱的跳转改不了实参返回假（IR 没动）
+fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlircontext::BlockId, i: usize, vf: usize, v: ValueId) -> bool {
+    let branches = crate::BranchTable::upstream();
+    // 各前驱的（跳转, 第几个后继）
+    let mut edges: Vec<(OpId, usize)> = Vec::new();
+    for u in ssa.block(dest).preds().to_vec() {
+        let p = u.op;
+        let succs = ssa.op(p).successors().to_vec();
+        for (si, s) in succs.into_iter().enumerate() {
+            if s != dest || edges.contains(&(p, si)) {
+                continue;
+            }
+            let Some(ops) = branches.operands(ssa, p, si) else { return false };
+            if ops.len() < i + vf || !branches.can_pass(ssa, p, si, ops.len() - vf + 1) {
+                return false;
+            }
+            edges.push((p, si));
+        }
+    }
+    if !edges.iter().any(|&(p, _)| p == latch) {
+        return false;
+    }
+    let mut b = Build::new(ssa, cx.dialects());
+    let vt = b.ty(v);
+    let args: Vec<ValueId> = b.ssa.block(dest).args()[i..i + vf].to_vec();
+    let ety = b.ty(args[0]);
+    let nv = b.ssa.block_mut(dest).add_arg(vt.clone(), None);
+    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+    // 每道的 extractelement 放在用到它的块里、第一个用处前（不放块首：matmul4 的 m 只在循环后的出口块里逐道用，放块首就每圈都取）
+    for (j, &a) in args.iter().enumerate() {
+        let users: Vec<OpId> = b.ssa.value(a).uses().iter().map(|u| u.op).collect();
+        let mut blocks: Vec<mlircontext::BlockId> = users.iter().filter_map(|&o| b.ssa.op(o).parent_block()).collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        for blk in blocks {
+            let first = users.iter().copied().filter(|&o| b.ssa.op(o).parent_block() == Some(blk)).fold(None, |best: Option<OpId>, o| match best {
+                Some(x) if b.ssa.op(x).is_before(o) => Some(x),
+                _ => Some(o),
+            });
+            let Some(first) = first else { continue };
+            let at = At::Before(first);
+            let k = k64(&mut b, j, at);
+            let e = b.value(&llvm::ExtractElementOp { vector: nv, position: k, res: ety.clone(), ..Default::default() }, at);
+            let here: Vec<(OpId, usize)> = b.ssa.value(a).uses().iter().filter(|u| b.ssa.op(u.op).parent_block() == Some(blk)).map(|u| (u.op, u.index as usize)).collect();
+            for (o, idx) in here {
+                b.ssa.op_mut(o).set_operand(idx, e);
+            }
+        }
+    }
+    for (p, si) in edges {
+        let ops = branches.operands(b.ssa, p, si).expect("上面查过");
+        let vec = if p == latch {
+            v
+        } else {
+            let pat = At::Before(p);
+            let mut acc = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, pat);
+            for j in 0..vf {
+                let k = k64(&mut b, j, pat);
+                acc = b.value(&llvm::InsertElementOp { vector: acc, value: ops[i + j], position: k, res: vt.clone(), ..Default::default() }, pat);
+            }
+            acc
+        };
+        let mut new_ops: Vec<ValueId> = ops[..i].iter().chain(ops[i + vf..].iter()).copied().collect();
+        new_ops.push(vec);
+        let ok = branches.set_operands(b.ssa, p, si, new_ops);
+        debug_assert!(ok, "can_pass 查过");
+    }
+    for j in (i..i + vf).rev() {
+        b.ssa.block_mut(dest).erase_arg(j);
+    }
+    true
 }
 
 #[cfg(test)]

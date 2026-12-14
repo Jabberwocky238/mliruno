@@ -710,6 +710,39 @@ fn byte_splat(ssa: &SsaCfg<'_>, op: OpId, w: u32) -> Option<ValueId> {
     (maybe_one(ssa, b, w, MAYBE_ONE_DEPTH) & !0xff == 0).then_some(b)
 }
 
+/// 铺满取出的一道：`shufflevector (insertelement poison, (extractelement V, k), 0), _, [0, …]` 而结果与 V 同型
+/// → `shufflevector V, V, [k, …]`（同 LLVM instcombine；选指令成 dup v.4s, v.s[k]）——SLP 把循环携带的行向量化后，
+/// 循环头里每个 m[i][k] 先逐道取出再铺满（matmul4 原来每个 ext + dup 两条）
+struct SplatOfExtract;
+
+impl<'a> Rule<'a> for SplatOfExtract {
+    type Root = llvm::ShuffleVectorOp;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Attribute::DenseArray { values, .. } = &r.mask else { return false };
+        if values.is_empty() || !values.iter().all(|v| v.trim() == "0") {
+            return false;
+        }
+        let Some(ins) = ssa.value(r.v1).defining::<llvm::InsertElementOp>() else { return false };
+        if cint(ssa, ins.position) != Some(0) {
+            return false;
+        }
+        let Some(ext) = ssa.value(ins.value).defining::<llvm::ExtractElementOp>() else { return false };
+        let Some(k) = cint(ssa, ext.position) else { return false };
+        if ssa.value(ext.vector).ty() != &r.res {
+            return false;
+        }
+        let lanes = crate::alias::fixed_vector(&r.res).map_or(0, |(n, _)| n);
+        if k >= lanes {
+            return false;
+        }
+        let mask = Attribute::DenseArray { ty: Type::int(32), values: values.iter().map(|_| Str::from(alloc::format!("{k}"))).collect::<Vec<_>>().into_boxed_slice() };
+        let v = ext.vector;
+        rw.replace_with(op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: r.res.clone(), ..Default::default() })
+    }
+}
+
 /// llvm.or
 struct Or;
 
@@ -1551,6 +1584,7 @@ impl<'a> Rule<'a> for ThreeWay {
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
