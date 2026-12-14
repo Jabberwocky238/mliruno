@@ -136,6 +136,8 @@ mod constraints;
 mod structured;
 #[cfg(test)]
 mod test_structured;
+#[cfg(test)]
+mod test_verify;
 #[allow(unused_imports)]
 use constraints::{LinalgIndex, LinalgYield, Softmax, UnPack, WinogradFilter, WinogradInput, WinogradOutput};
 use structured::{BatchMatmulMaps, BatchReduceMatmulMaps, ElementwiseMaps, MatmulMaps, MemoMaps, StructuredMaps, StructuredOp};
