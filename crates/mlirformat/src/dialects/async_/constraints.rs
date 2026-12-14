@@ -84,3 +84,49 @@ impl Constraint<(&Vec<ValueId>,)> for AsyncReturn {
         Ok(())
     }
 }
+
+// 方言自己的类型约束（`AsyncTypes.td`），在 `traits(..)` 里写 `AnyTypeOf<名字>(字段)`，名字同 ODS。
+
+macro_rules! async_type {
+    ($name:ident, $mnemonic:literal, $summary:literal) => {
+        #[doc = concat!("`", stringify!($name), "`：`!", $mnemonic, "`")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+
+        impl crate::TypeConstraint for $name {
+            fn holds(ty: &Type<'_>) -> bool {
+                is_ext(ty, $mnemonic)
+            }
+
+            fn summary() -> String {
+                String::from($summary)
+            }
+        }
+    };
+}
+
+async_type!(Async_TokenType, "async.token", "async token type");
+async_type!(Async_ValueType, "async.value", "async value type");
+async_type!(Async_GroupType, "async.group", "async group type");
+async_type!(Async_CoroIdType, "async.coro.id", "switched-resume coroutine identifier");
+async_type!(Async_CoroHandleType, "async.coro.handle", "coroutine handle");
+async_type!(Async_CoroStateType, "async.coro.state", "saved coroutine state");
+
+/// `Async_AnyValueOrTokenType`
+#[allow(non_camel_case_types)]
+pub type Async_AnyValueOrTokenType = (Async_ValueType, Async_TokenType);
+
+/// `Async_AnyAsyncType`
+#[allow(non_camel_case_types)]
+pub type Async_AnyAsyncType = (Async_ValueType, Async_TokenType, Async_GroupType);
+
+/// `runtime.load` / `runtime.store`：值的类型是 `!async.value<T>` 的 `T`
+pub struct ValueOfStorage;
+
+impl crate::TypesMatchWith for ValueOfStorage {
+    const SUMMARY: &'static str = "type of 'value' matches element type of 'storage'";
+
+    fn transform(from: &Type<'_>) -> Option<Type<'static>> {
+        unwrapped(from)
+    }
+}

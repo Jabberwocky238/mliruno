@@ -3,7 +3,8 @@ use super::*;
 /// async call operation
 #[mlir::op(
     "async.call",
-    format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)"
+    format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)",
+    traits(AnyType(operands), AnyTypeOf<Async_AnyValueOrTokenType>(results))
 )]
 pub struct CallOp {
     pub callee: Attribute<'static>,

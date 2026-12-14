@@ -7,7 +7,10 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 /// `async.runtime.load %v [{attrs}] : <T>`：从 `!async.value<T>` 读出 `T`（结果类型由操作数类型解开，同上游
 /// `InferTypeOpInterface`；操作数类型按 `!async.value` 去掉前缀写）
-#[mlir::op("async.runtime.load")]
+#[mlir::op(
+    "async.runtime.load",
+    traits(AnyTypeOf<Async_ValueType>(storage), AnyType(result), TypesMatchWith<ValueOfStorage>(storage, result))
+)]
 pub struct RuntimeLoadOp {
     pub storage: ValueId,
     pub result: Type<'static>,

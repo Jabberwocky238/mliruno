@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "async.coro.suspend",
     format = "$state `,` $suspendDest `,` $resumeDest `,` $cleanupDest attr-dict",
-    traits(IsTerminator)
+    traits(AnyTypeOf<Async_CoroStateType>(state), IsTerminator)
 )]
 pub struct CoroSuspendOp {
     #[dtype(is = "!async.coro.state")]
