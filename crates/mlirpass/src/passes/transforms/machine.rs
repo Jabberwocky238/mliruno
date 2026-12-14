@@ -230,8 +230,8 @@ pub(super) fn copy_prop(
             if let Some(src) = roles.copy_src(ssa, o) {
                 let dst = ssa.op(o).result(0);
                 let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
-                // 两端类型须相同：aarch64 的 w / x 是同一个寄存器编号，但 w 的拷贝清高 32 位，把源当 x 读就错了
-                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && ssa.value(dst).ty() == ssa.value(src).ty() {
+                // 两端须是同一种寄存器（同宽）：aarch64 的 w / x 是同一个寄存器编号，但 w 的拷贝清高 32 位，把源当 x 读就错了
+                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
                     live.push((dst, src));
                     copies.push(o);
                 }
@@ -242,5 +242,50 @@ pub(super) fn copy_prop(
         if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() {
             ssa.op_mut(o).erase();
         }
+    }
+    // 后向：`s = op ..; d ← s`，`s` 只给这次拷贝用、两者之间 `d` 的寄存器没被读写、没有调用时，让 op 直接写 `d` 的寄存器，
+    // 删掉拷贝（同 LLVM `MachineCopyPropagation` 的后向传播）；传播后两端同一个寄存器的拷贝也删掉
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (i, &c) in ops.iter().enumerate() {
+            if !ssa.op(c).exists() {
+                continue;
+            }
+            let Some(src) = roles.copy_src(ssa, c) else { continue };
+            let dst = ssa.op(c).result(0);
+            let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
+            if d.0 != s.0 || d.1 == sp || s.1 == sp || !same_kind(ssa.value(dst).ty(), ssa.value(src).ty()) {
+                continue;
+            }
+            if d == s {
+                ssa.value_mut(dst).replace_all_uses(src);
+                ssa.op_mut(c).erase();
+                continue;
+            }
+            let Some(o) = ssa.value(src).defining_op() else { continue };
+            let Some(j) = ops[..i].iter().position(|&x| x == o) else { continue };
+            if ssa.value(src).uses().len() != 1 || ssa.op(o).results().len() != 1 || !plain(ssa, o) || roles.tied(ssa, o).is_some() {
+                continue;
+            }
+            let touches = |x: OpId| {
+                roles.is_call(ssa, x)
+                    || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&v| phys(ssa, v) == Some(d))
+            };
+            if ops[j + 1..i].iter().any(|&x| ssa.op(x).exists() && touches(x)) {
+                continue;
+            }
+            let ty = ssa.value(dst).ty().clone();
+            ssa.value_mut(src).set_ty(ty);
+            ssa.value_mut(dst).replace_all_uses(src);
+            ssa.op_mut(c).erase();
+        }
+    }
+}
+
+/// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型
+fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
+    match (a, b) {
+        (Type::Extended(x), Type::Extended(y)) => x.name == y.name,
+        _ => a == b,
     }
 }

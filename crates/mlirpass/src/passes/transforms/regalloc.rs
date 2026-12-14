@@ -292,6 +292,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         self.remat_offsets(fp);
         self.remat();
+        self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
@@ -509,6 +510,34 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !self.ssa().value(v).has_uses() {
                 self.erase_chain(d);
             }
+        }
+    }
+
+    /// 有调用的函数：返回地址（进入时的返回地址寄存器）在入口存进自己的栈槽，每个返回之前读回返回地址寄存器
+    /// （同 LLVM 序言 / 尾声里存取 `x30` / `ra`）。否则它是一个跨调用活着的值，要占一个被调用者保存寄存器，
+    /// 那个寄存器又得在序言 / 尾声里存取，还多两次拷贝
+    fn save_return_address(&mut self, regs: &RegFile, entry: BlockId) {
+        let Some(lr) = regs.lr else { return };
+        let roles = self.isa.roles();
+        let ops = self.ops();
+        if !ops.iter().any(|&o| roles.is_call(self.ssa(), o)) {
+            return;
+        }
+        let rets: Vec<OpId> = ops.into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
+        let Some(&first) = rets.first() else { return };
+        let ra = self.ssa().op(first).operand(0);
+        if self.isa.reg_of(self.ssa().value(ra).ty()) != Some((RegClass::Int, Some(lr))) || rets.iter().any(|&r| self.ssa().op(r).operand(0) != ra) {
+            return;
+        }
+        let slot = self.new_slot();
+        let sp1 = self.sp1;
+        let mut c = Cursor { at: At::Start(entry) };
+        self.isa.store(&mut self.cx, &mut c, ra, sp1, slot);
+        let ty = self.ssa().value(ra).ty().clone();
+        for r in rets {
+            let mut c = Cursor { at: At::Before(r) };
+            let v = self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, lr);
+            self.cx.ssa.op_mut(r).set_operand(0, v);
         }
     }
 
