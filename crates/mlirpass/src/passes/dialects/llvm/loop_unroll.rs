@@ -5,8 +5,9 @@
 //! - 计数出口：循环里支配回边起点的块以 `llvm.cond_br (icmp pred (iv + off), K)` 结束（`off`、`K` 为常量），一个后继在循环外。
 //!   按位宽逐轮算出第几轮走出口；别的出口（`break`、panic）只会更早离开，不影响。
 //! - 展开：循环体复制成"轮数"份首尾相接，第 k 份的回边接第 k+1 份的头，最后一份的回边接只有 `llvm.unreachable` 的块；
-//!   常量折叠、删死块留给之后的 instcombine。轮数不超过 `max-trip`；轮数 × 循环里 op 数不超过 `threshold` 的直接展开，
-//!   不超过 `trial-threshold` 的先在函数的副本上展开并跑 instcombine，不比原来大才展开（同 LLVM 完全展开时估算化简后的大小）。
+//!   常量折叠、删死块留给之后的 instcombine。轮数不超过 `max-trip`；轮数 × 循环里 op 数不超过 `threshold`（缺省 200）的直接展开，
+//!   不超过 `trial-threshold`（缺省 600）的先在函数的副本上展开并跑 instcombine，展开后不超过原来的 1.25 倍或多 200 个 op
+//!   （取宽的）才展开（同 LLVM 完全展开时估算化简后的大小；门限接近 LLVM 的 UnrollThreshold 300 打折）。
 //! - 循环外直接用到的循环里的值：改由出口块的块参数传出（各份传各自的值；出口块别的前驱须被它支配，传这个参数自己）；
 //!   做不到（出口块有别的循环外前驱、定义不支配出口边）
 //!   就不展开。循环里有 `noduplicate` / `convergent` 调用的不展开。
@@ -34,7 +35,7 @@ pub struct LoopUnroll {
 
 impl Default for LoopUnroll {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 32, trial_threshold: 1024, branches: BranchTable::upstream(), combine: InstCombine::new() }
+        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new() }
     }
 }
 
@@ -217,7 +218,8 @@ impl LoopUnroll {
         };
         let after = ssa.op(copy).preorder().count();
         ssa.op_mut(copy).erase();
-        ok && after <= before
+        // 允许变大到原来的 1.25 倍或多 200 个 op，取宽的（产物速度优先，12.19；数字由 42 定）
+        ok && after <= (before + before / 4).max(before + 200)
     }
 
     /// 找归纳变量与计数出口
@@ -413,14 +415,16 @@ mod tests {
         assert_eq!(got, want, "{got}");
     }
 
-    /// 超过直接展开的大小：试展开后能折掉的展开，折不掉的（每轮有调用）不展开
+    /// 超过直接展开的大小（30 轮 × 约 11 个 op）：试展开后折不掉、变大超过 1.25 倍且多出 200 个 op 以上的不展开；
+    /// 能折成常量的（20 轮平方和）照样展开
     #[test]
     fn trial() {
         let src = r#"llvm.func @g(i64)
-llvm.func @f() -> i64 {
+llvm.func @f(%a: i64, %b: i64) -> i64 {
   %c0 = llvm.mlir.constant(0 : i64) : i64
   %c1 = llvm.mlir.constant(1 : i64) : i64
   %c20 = llvm.mlir.constant(20 : i64) : i64
+  %c30 = llvm.mlir.constant(30 : i64) : i64
   llvm.br ^bb1(%c0, %c0 : i64, i64)
 ^bb1(%i: i64, %s: i64):
   %sq = llvm.mul %i, %i : i64
@@ -430,12 +434,17 @@ llvm.func @f() -> i64 {
   %done = llvm.icmp "eq" %n, %c20 : i64
   llvm.cond_br %done, ^bb2(%c0 : i64), ^bb1(%n, %t : i64, i64)
 ^bb2(%j: i64):
-  %sq2 = llvm.mul %j, %j : i64
-  %x2 = llvm.xor %sq2, %t : i64
-  %y2 = llvm.or %x2, %j : i64
+  %a1 = llvm.mul %j, %a : i64
+  %a2 = llvm.xor %a1, %b : i64
+  %a3 = llvm.add %a2, %a : i64
+  %a4 = llvm.mul %a3, %b : i64
+  %a5 = llvm.xor %a4, %a1 : i64
+  %a6 = llvm.add %a5, %a2 : i64
+  %a7 = llvm.or %a6, %a3 : i64
+  %y2 = llvm.xor %a7, %t : i64
   llvm.call @g(%y2) : (i64) -> ()
   %n2 = llvm.add %j, %c1 : i64
-  %d2 = llvm.icmp "eq" %n2, %c20 : i64
+  %d2 = llvm.icmp "eq" %n2, %c30 : i64
   llvm.cond_br %d2, ^bb3, ^bb2(%n2 : i64)
 ^bb3:
   llvm.return %t : i64
