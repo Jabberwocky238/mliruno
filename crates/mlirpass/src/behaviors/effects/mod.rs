@@ -7,6 +7,7 @@
 
 mod affine;
 mod bufferization;
+mod cf;
 mod gpu;
 mod linalg;
 mod llvm;
@@ -39,6 +40,8 @@ pub enum Resource {
     /// 易变的状态：每次读都可能不同（周期 / 时间 / 指令计数器等）。只读它的 op 结果没人用时可以删，
     /// 但两次读不能合并（CSE / GVN），也不能挪动出循环（LICM）
     Volatile,
+    /// 自动分配域（MLIR `AutomaticAllocationScopeResource`）：栈上分配，离开所在的域自动释放
+    AutomaticAllocationScope,
 }
 
 /// 一项副作用：种类、资源，以及作用在哪个值上（`None` 为资源里不特定的位置）
@@ -143,6 +146,7 @@ impl EffectsTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::default();
+        t.add::<dialects::cf::Assert>();
         t.add::<dialects::bufferization::CloneOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::gpu::AllocOp>().add::<dialects::gpu::DeallocOp>().add::<dialects::gpu::MemsetOp>().add::<dialects::gpu::MemcpyOp>();
         t.add::<dialects::linalg::Abs>();

@@ -17,7 +17,7 @@ impl<'a> Effects<'a> for memref::AllocOp {
 
 impl<'a> Effects<'a> for memref::AllocaOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect::alloc(ssa.op(op).result(0)));
+        out.push(Effect { resource: super::Resource::AutomaticAllocationScope, ..Effect::alloc(ssa.op(op).result(0)) });
     }
 }
 
