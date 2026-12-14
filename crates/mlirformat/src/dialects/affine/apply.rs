@@ -3,7 +3,7 @@ use super::*;
 /// `affine.apply #map(%d, ..)[%s, ..] {attrs}`：结果为 index
 #[mlir::op(
     "affine.apply",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Index(map_operands))
 )]
 pub struct ApplyOp {
     pub map: Attribute<'static>,

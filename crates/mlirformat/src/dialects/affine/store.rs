@@ -3,7 +3,7 @@ use super::*;
 /// `affine.store %v, %m[%i + 1, symbol(%n)] {attrs} : memref<..>`：`%v` 为元素类型
 #[mlir::op(
     "affine.store",
-    traits(Writes(memref))
+    traits(Writes(memref), AnyMemRef(memref), Index(indices))
 )]
 pub struct StoreOp {
     #[dtype(el = memref)]

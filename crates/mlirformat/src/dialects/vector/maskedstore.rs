@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.maskedstore",
     format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)",
-    traits(Writes(base))
+    traits(Writes(base), AnyMemRef(base), Index(indices), VectorOfNonZeroRankOf<I1>(mask), AnyVectorOfNonZeroRank(value_to_store), MaskedStore(base, indices, mask, value_to_store))
 )]
 pub struct MaskedStoreOp {
     pub base: ValueId,

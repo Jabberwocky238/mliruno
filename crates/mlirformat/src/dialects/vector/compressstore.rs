@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.compressstore",
     format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)",
-    traits(Writes(base))
+    traits(Writes(base), AnyMemRef(base), Index(indices), FixedVectorOfAnyRank<I1>(mask), AnyVectorOfNonZeroRank(value_to_store), CompressStore(base, indices, mask, value_to_store))
 )]
 pub struct CompressStoreOp {
     pub base: ValueId,

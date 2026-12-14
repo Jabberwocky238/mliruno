@@ -3,7 +3,7 @@ use super::*;
 /// `affine.vector_load %m[%i + 1] {attrs} : memref<..>, vector<..>`
 #[mlir::op(
     "affine.vector_load",
-    traits(Reads(memref))
+    traits(Reads(memref), AnyMemRef(memref), Index(indices), AnyVectorOfNonZeroRank(result))
 )]
 pub struct VectorLoadOp {
     pub memref: ValueId,

@@ -513,3 +513,164 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for Store {
         load_store(ssa.value(*value).ty(), ssa.value(*base).ty(), indices.len(), "valueToStore")
     }
 }
+
+// ---- 带掩码 / 收集散布 / 压缩展开的读写（上游 MaskedLoadOp / MaskedStoreOp / GatherOp / ScatterOp / ExpandLoadOp / CompressStoreOp::verify） ----
+
+/// memref 有负的静态步长（上游 `memref::hasNegativeStaticStride`）
+fn negative_stride(ty: &Type<'_>) -> bool {
+    MemRefType::try_from(ty).ok().and_then(|m| m.strides_and_offset()).is_some_and(|(s, _)| s.iter().any(|&x| x != Dim::DYNAMIC && x < 0))
+}
+
+/// 上游 `verifyElementTypesMatch`
+fn elems_match(lhs: &Type<'_>, rhs: &Type<'_>, ln: &str, rn: &str) -> Result<(), String> {
+    let (a, b) = (lhs.element_type(), rhs.element_type());
+    if a != b {
+        return Err(format!("{ln} element type ({a}) does not match {rn} element type ({b})"));
+    }
+    Ok(())
+}
+
+fn shape_of(ty: &Type<'_>) -> Option<Vec<Dim>> {
+    ty.shape().map(<[Dim]>::to_vec)
+}
+
+/// 基址、下标个数、元素类型、掩码形状（`what` 为 "result" / "valueToStore"）；`pass` 为读的 pass_thru
+fn masked(ssa: &SsaCfg<'_>, base: &ValueId, indices: usize, mask: &ValueId, vec: &Type<'_>, pass: Option<&ValueId>, what: &str, strides: bool) -> Result<(), String> {
+    let mem = ssa.value(*base).ty();
+    if strides && negative_stride(mem) {
+        return Err(String::from("memref strides must be non-negative"));
+    }
+    elems_match(mem, vec, "base", what)?;
+    let r = mem.shape().map_or(0, <[Dim]>::len);
+    if indices != r {
+        return Err(format!("requires {r} indices"));
+    }
+    if shape_of(vec) != shape_of(ssa.value(*mask).ty()) {
+        return Err(format!("expected {what} shape to match mask shape"));
+    }
+    if let Some(p) = pass {
+        if ssa.value(*p).ty() != vec {
+            return Err(String::from("expected pass_thru of same type as result type"));
+        }
+    }
+    Ok(())
+}
+
+/// `vector.maskedload`
+pub struct MaskedLoad;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)> for MaskedLoad {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, pass, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
+        masked(ssa, base, indices.len(), mask, result, Some(pass), "result", true)
+    }
+}
+
+/// `vector.maskedstore`
+pub struct MaskedStore;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId)> for MaskedStore {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, value): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId)) -> Result<(), String> {
+        masked(ssa, base, indices.len(), mask, ssa.value(*value).ty(), None, "valueToStore", true)
+    }
+}
+
+/// `vector.expandload`
+pub struct ExpandLoad;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)> for ExpandLoad {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, pass, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &Type<'static>)) -> Result<(), String> {
+        masked(ssa, base, indices.len(), mask, result, Some(pass), "result", false)
+    }
+}
+
+/// `vector.compressstore`
+pub struct CompressStore;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId)> for CompressStore {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, indices, mask, value): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId)) -> Result<(), String> {
+        masked(ssa, base, indices.len(), mask, ssa.value(*value).ty(), None, "valueToStore", false)
+    }
+}
+
+/// 收集 / 散布（`what` 为 "result" / "valueToStore"）
+fn gather_scatter(ssa: &SsaCfg<'_>, base: &ValueId, offsets: usize, indices: &ValueId, mask: &ValueId, vec: &Type<'_>, pass: Option<&ValueId>, alignment: &Option<Attribute<'static>>, what: &str) -> Result<(), String> {
+    let b = ssa.value(*base).ty();
+    let kind = b.shaped().map(|s| (s.kind, s.shape.is_some()));
+    if !matches!(kind, Some((ShapedKind::MemRef, _) | (ShapedKind::Tensor, true))) {
+        return Err(String::from("requires base to be a memref or ranked tensor type"));
+    }
+    if negative_stride(b) {
+        return Err(String::from("memref strides must be non-negative"));
+    }
+    elems_match(b, vec, "base", what)?;
+    let r = b.shape().map_or(0, <[Dim]>::len);
+    if offsets != r {
+        return Err(format!("requires {r} indices"));
+    }
+    if shape_of(vec) != shape_of(ssa.value(*indices).ty()) {
+        return Err(format!("expected {what} dim to match indices dim"));
+    }
+    if shape_of(vec) != shape_of(ssa.value(*mask).ty()) {
+        return Err(format!("expected {what} dim to match mask dim"));
+    }
+    if let Some(p) = pass {
+        if ssa.value(*p).ty() != vec {
+            return Err(String::from("expected pass_thru of same type as result type"));
+        }
+    }
+    if alignment.is_some() && kind.map(|k| k.0) != Some(ShapedKind::MemRef) {
+        return Err(String::from("alignment is only supported for memref bases, not tensor bases"));
+    }
+    Ok(())
+}
+
+/// `vector.gather`
+pub struct Gather;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Type<'static>)> for Gather {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, offsets, indices, mask, pass, align, result): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
+        gather_scatter(ssa, base, offsets.len(), indices, mask, result, Some(pass), align, "result")
+    }
+}
+
+/// `vector.scatter`
+pub struct Scatter;
+
+impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>)> for Scatter {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (base, offsets, indices, mask, value, align): (&ValueId, &Vec<ValueId>, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>)) -> Result<(), String> {
+        gather_scatter(ssa, base, offsets.len(), indices, mask, ssa.value(*value).ty(), None, align, "valueToStore")
+    }
+}
+
+/// `vector.type_cast`：恒等布局、同内存空间、底层标量相同、展开后的形状相同
+pub struct TypeCast;
+
+impl Constraint<(&ValueId, &Type<'static>)> for TypeCast {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*memref).ty();
+        let (Ok(s), Ok(r)) = (MemRefType::try_from(src), MemRefType::try_from(result)) else { return Ok(()) };
+        if s.layout().is_some_and(|l| !l.is_identity_map()) {
+            return Err(String::from("expects operand to be a memref with identity layout"));
+        }
+        if r.layout().is_some_and(|l| !l.is_identity_map()) {
+            return Err(String::from("expects result to be a memref with identity layout"));
+        }
+        if s.memory_space() != r.memory_space() {
+            return Err(String::from("expects result in same memory space"));
+        }
+        let scalar = |t: &Type<'_>| t.element_type().element_type().to_static();
+        if scalar(src) != scalar(result) {
+            return Err(format!("expects result and operand with same underlying scalar type: {result}"));
+        }
+        // 上游 extractShape：memref 的形状接上元素 vector 的形状
+        let flat = |t: &Type<'_>| -> Vec<i64> {
+            let mut d = t.dims().unwrap_or_default();
+            d.extend(t.element_type().dims().unwrap_or_default());
+            d
+        };
+        if flat(src) != flat(result) {
+            return Err(format!("expects concatenated result and operand shapes to be equal: {result}"));
+        }
+        Ok(())
+    }
+}

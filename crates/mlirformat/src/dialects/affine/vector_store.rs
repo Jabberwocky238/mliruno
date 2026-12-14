@@ -3,7 +3,7 @@ use super::*;
 /// `affine.vector_store %v, %m[%i + 1] {attrs} : memref<..>, vector<..>`
 #[mlir::op(
     "affine.vector_store",
-    traits(Writes(memref))
+    traits(Writes(memref), AnyVectorOfNonZeroRank(value), AnyMemRef(memref), Index(indices))
 )]
 pub struct VectorStoreOp {
     pub value: ValueId,

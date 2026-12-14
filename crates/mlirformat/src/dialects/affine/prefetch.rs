@@ -1,7 +1,10 @@
 use super::*;
 
 /// `affine.prefetch %m[%i + 1], read|write, locality<3>, data|instr {attrs} : memref<..>`
-#[mlir::op("affine.prefetch")]
+#[mlir::op(
+    "affine.prefetch",
+    traits(AnyMemRef(memref), Index(indices))
+)]
 pub struct PrefetchOp {
     pub memref: ValueId,
     #[dtype(is = index)]

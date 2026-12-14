@@ -3,7 +3,7 @@ use super::*;
 /// `affine.load %m[%i + 1, symbol(%n)] {attrs} : memref<..>`：结果为元素类型
 #[mlir::op(
     "affine.load",
-    traits(Reads(memref))
+    traits(Reads(memref), AnyMemRef(memref), Index(indices))
 )]
 pub struct LoadOp {
     pub memref: ValueId,
