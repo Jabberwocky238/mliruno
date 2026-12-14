@@ -22,7 +22,7 @@ use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
-use crate::alias::{self, LlvmLayout, PtrUse, UseKind};
+use crate::alias::{self, LlvmLayout, PtrUse, UseKind, P64};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 经它（或它派生的地址）的非易变的写：store、填充、作复制的目的（调用库函数且返回值有人用的不算）
@@ -37,7 +37,7 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
     type Root = llvm::AllocaOp;
 
     fn rewrite(&self, _: &llvm::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let uses = alias::uses_of(rw.ssa(), rw.ssa().op(op).result(0), &LlvmLayout { ptr_bits: 64 });
+        let uses = alias::uses_of(rw.ssa(), rw.ssa().op(op).result(0), &LlvmLayout::<P64>::new());
         if !uses.iter().all(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep)) {
             return false;
         }
@@ -56,7 +56,7 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
 /// 源对象从没写过（只被复制、`lifetime`）
 fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
     let Some(base) = alias::root_alloca(ssa, src) else { return false };
-    alias::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout { ptr_bits: 64 })
+    alias::uses_of(ssa, ssa.op(base).result(0), &LlvmLayout::<P64>::new())
         .iter()
         .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }

@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
@@ -171,33 +171,39 @@ impl Machine {
         d
     }
 
-    /// llvm 方言 → 机器指令
+    /// llvm 方言 → 机器指令；指针宽度按目标实例化（RV32 为 [`P32`]，其余 [`P64`]）
     fn passes(&self) -> PassManager {
-        let bits = if matches!(self, Machine::Riscv32 { .. }) { 32 } else { 64 };
+        match self {
+            Machine::Riscv32 { .. } => self.passes_for::<P32>(),
+            _ => self.passes_for::<P64>(),
+        }
+    }
+
+    fn passes_for<P: PtrWidth>(&self) -> PassManager {
         // 浮点常量池（模块层，同 ConstantCopyElim 一组）：目标不能便宜生成的浮点常量放进每函数一个的池（同 LLVM 的 ConstantPool）
         let pool = match self {
             Machine::Aarch64 => Some(PoolTarget::Aarch64),
             Machine::X86_64 => Some(PoolTarget::X86),
             Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => None,
         };
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
             .add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         let pm = match pool {
             Some(t) => pm.add(FloatConstantPool::new(t)),
             None => pm,
         };
-        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new());
+        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new());
         // 循环向量化（边界检查先消掉，再展开之前；同 LLVM）：按目标选向量宽度，riscv 不加
         let pm = match self {
             Machine::Aarch64 => pm.add(mliruno::pass::LoopVectorize::aarch64()),
             Machine::X86_64 => pm.add(mliruno::pass::LoopVectorize::x86()),
             _ => pm,
         };
-        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::new().ptr_bits(bits)).add(GlobalValueNumbering::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new()).add(StackColoring::new().ptr_bits(bits));
+        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new()).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {
-            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::new().ptr_bits(bits)).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()),
-            Machine::X86_64 => pm.add(LlvmToX86::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::new().ptr_bits(bits)).add(X86RegAlloc::new()),
+            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()),
+            Machine::X86_64 => pm.add(LlvmToX86::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(X86RegAlloc::new()),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv64>::new()),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv32>::new()),
         }

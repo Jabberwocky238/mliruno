@@ -23,7 +23,7 @@ use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 use super::instcombine::cint;
-use crate::alias::{agg, decompose, is_llvm_ptr, size_align, struct_layout, uses_of, Agg, LlvmLayout, UseKind};
+use crate::alias::{agg, decompose, is_llvm_ptr, size_align, struct_layout, uses_of, Agg, LlvmLayout, UseKind, P64};
 use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
@@ -65,7 +65,7 @@ fn pointer_fields(ssa: &SsaCfg<'_>, g: OpId) -> Vec<(i64, String)> {
         return out;
     }
     let Some(Agg::Struct { packed: true, fields }) = agg(&gl.global_type) else { return out };
-    let l = LlvmLayout { ptr_bits: 64 };
+    let l = LlvmLayout::<P64>::new();
     let Some(lay) = struct_layout(&fields, true, |f| size_align(&l, f)) else { return out };
     let Some(&b) = ssa.region(gl.initializer).blocks().first() else { return out };
     let Some(ret) = ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<llvm::ReturnOp>()) else { return out };
@@ -169,7 +169,7 @@ impl Pass for ConstantCopyElim {
             let (mut copies, mut lifetimes) = (Vec::new(), Vec::new());
             let mut global: Option<(String, ValueId)> = None;
             let mut ok = true;
-            for u in uses_of(ssa, root, &LlvmLayout { ptr_bits: 64 }) {
+            for u in uses_of(ssa, root, &LlvmLayout::<P64>::new()) {
                 match u.kind {
                     UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
                         let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(&g.global_name));

@@ -45,7 +45,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 }
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{gep_offset, AliasResult, FuncAlias, LlvmLayout};
+use crate::alias::{gep_offset, AliasResult, FuncAlias, LlvmLayout, P64};
 use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -261,7 +261,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             _ => false,
         };
         // 每个块参数：归纳变量或归约
-        let layout = LlvmLayout { ptr_bits: 64 };
+        let layout = LlvmLayout::<P64>::new();
         let mut roles = Vec::with_capacity(args.len());
         let mut terms: Vec<Vec<ValueId>> = Vec::new();
         for (i, &a) in args.iter().enumerate() {
@@ -405,7 +405,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             plan.store(ssa, r, st, &mut lanes)?;
         }
         if !stores.is_empty() {
-            let fa = FuncAlias::new(ssa, func, r, 64);
+            let fa = FuncAlias::<P64>::new(ssa, func, r);
             let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
             let mem: Vec<OpId> = plan.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
             for (i, &st) in stores.iter().enumerate() {
@@ -611,7 +611,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         _ => return self.generic(ssa, r, v, o, lanes),
                     }
                 } else if let Some(g) = op.get::<llvm::GEPOp>() {
-                    let layout = LlvmLayout { ptr_bits: 64 };
+                    let layout = LlvmLayout::<P64>::new();
                     match self.classify(ssa, r, g.base, lanes)? {
                         Cls::Addr { gep, iv, off } => Cls::Addr { gep, iv, off: off.checked_add(gep_offset(ssa, &g, &layout)?)? },
                         // base[i + c]：循环外的 base、唯一的下标是整数归纳变量加常量
@@ -667,7 +667,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             (Role::Iv(Step::Ptr(s)), None) => Some(s),
             (Role::Iv(Step::Int(s)), Some(g)) => {
                 let Attribute::Type(et) = &ssa.op(g).get::<llvm::GEPOp>()?.elem_type else { return None };
-                s.checked_mul(i64::try_from(crate::alias::size_of(&LlvmLayout { ptr_bits: 64 }, et)?).ok()?)
+                s.checked_mul(i64::try_from(crate::alias::size_of(&LlvmLayout::<P64>::new(), et)?).ok()?)
             }
             _ => None,
         }

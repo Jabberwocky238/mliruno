@@ -10,7 +10,7 @@ use mlirformat::SsaCfg;
 
 use super::super::super::transforms::Dominators;
 use super::instcombine::cint;
-use crate::alias::{gep_offset, LlvmLayout};
+use crate::alias::{gep_offset, LlvmLayout, P64};
 use crate::BranchTable;
 
 /// 一个 region 的控制流图
@@ -226,7 +226,7 @@ fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
             return Some(off);
         }
         let g = ssa.value(v).defining::<llvm::GEPOp>()?;
-        off = off.checked_add(gep_offset(ssa, &g, &LlvmLayout { ptr_bits: 64 })?)?;
+        off = off.checked_add(gep_offset(ssa, &g, &LlvmLayout::<P64>::new())?)?;
         v = g.base;
     }
     None

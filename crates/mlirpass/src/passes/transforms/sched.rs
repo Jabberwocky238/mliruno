@@ -28,7 +28,7 @@ use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use regalloc2::RegClass;
 
-use crate::alias::{AliasResult, FuncAlias, MemEffects};
+use crate::alias::{AliasResult, FuncAlias, MemEffects, P64};
 use crate::PassCx;
 
 /// op 的类别
@@ -182,7 +182,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
         let through = live_through(ssa, t, region);
-        let fa = FuncAlias::new(ssa, f, region, 64);
+        let fa = FuncAlias::<P64>::new(ssa, f, region);
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
@@ -232,7 +232,7 @@ fn live_through(ssa: &SsaCfg<'_>, t: &dyn Target, region: RegionId) -> IdMap<Blo
 }
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias, mem: &[Option<Vec<Access>>]) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>]) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;

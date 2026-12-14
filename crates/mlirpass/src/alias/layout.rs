@@ -7,6 +7,7 @@
 //!
 //! 偏移全部用 `checked_*`，溢出即"不知道"（`None`）。
 
+use core::marker::PhantomData;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, ShapedKind, Type};
@@ -22,13 +23,39 @@ pub(crate) trait DataLayout {
     fn scalar(&self, t: &Type<'_>) -> Option<(u64, u64)>;
 }
 
-/// LLVM 的数据布局，指针 `ptr_bits` 位（32 时 `index` 也是 32 位）
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct LlvmLayout {
-    pub(crate) ptr_bits: u32,
+/// 指针宽度（目标差异，SPEC e0329abf6：做成类型参数，公共部分写在 `impl<P: PtrWidth>` 里）
+pub trait PtrWidth: 'static {
+    /// 指针（与 `index`）的位数
+    const BITS: u32;
 }
 
-impl DataLayout for LlvmLayout {
+/// 32 位指针（RV32 等）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct P32;
+
+impl PtrWidth for P32 {
+    const BITS: u32 = 32;
+}
+
+/// 64 位指针
+#[derive(Debug, Clone, Copy, Default)]
+pub struct P64;
+
+impl PtrWidth for P64 {
+    const BITS: u32 = 64;
+}
+
+/// LLVM 的数据布局，指针 `P::BITS` 位（32 时 `index` 也是 32 位）
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LlvmLayout<P = P64>(PhantomData<fn() -> P>);
+
+impl<P> LlvmLayout<P> {
+    pub(crate) const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<P: PtrWidth> DataLayout for LlvmLayout<P> {
     fn scalar(&self, t: &Type<'_>) -> Option<(u64, u64)> {
         // 固定长度的一维向量：道数 × 元素字节，按大小向上取 2 的幂对齐（同 LLVM 的向量自然对齐）
         if let Some((n, elem)) = fixed_vector(t) {
@@ -36,7 +63,7 @@ impl DataLayout for LlvmLayout {
             let size = e.checked_mul(n)?;
             return Some((size, size.next_power_of_two()));
         }
-        match LlvmTy::of_xlen(t, self.ptr_bits)? {
+        match LlvmTy::of_xlen(t, P::BITS)? {
             LlvmTy::Array(..) | LlvmTy::Struct { .. } => None,
             ty => Some((ty.size(), ty.align())),
         }

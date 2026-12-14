@@ -14,6 +14,7 @@
 //! 5. 别名域（内联 noalias 参数时生成的 `alias_scopes` / `noalias_scopes`）：一方所属的域全在另一方的"不重叠域"里
 //!    时不重叠（同 LLVM ScopedNoAliasAA，不分 domain，偏保守）。
 
+use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -35,6 +36,7 @@ pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
 pub(crate) use effects::MemEffects;
 
 pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
+pub use layout::{PtrWidth, P32, P64};
 
 /// 两处访存的关系
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +83,7 @@ impl MemLoc {
     }
 
     /// 基对象是没逃逸的 `alloca` 或没逃逸的 noalias 参数：调用、访存不明的 op 拿不到它的地址，改不到它
-    pub(crate) fn is_private(&self, fa: &FuncAlias) -> bool {
+    pub(crate) fn is_private<P: PtrWidth>(&self, fa: &FuncAlias<P>) -> bool {
         self.objects().iter().all(|b| match b {
             Base::Alloca(a) => !fa.escaped.contains(a),
             Base::Arg(a) => fa.noalias.contains(a),
@@ -96,8 +98,8 @@ impl MemLoc {
 }
 
 /// 一个函数（region）里的别名分析：建一次，之后的查询不改 IR
-pub(crate) struct FuncAlias {
-    ptr_bits: u32,
+pub(crate) struct FuncAlias<P = P64> {
+    width: PhantomData<fn() -> P>,
     /// 函数参数
     args: Vec<ValueId>,
     /// 带 `llvm.noalias` 且没逃逸的参数
@@ -108,9 +110,9 @@ pub(crate) struct FuncAlias {
     deref: Vec<(ValueId, u64)>,
 }
 
-impl FuncAlias {
-    /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `ptr_bits` 位
-    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId, ptr_bits: u32) -> Self {
+impl<P: PtrWidth> FuncAlias<P> {
+    /// 函数 `func` 的第 `region` 个 region（通常是函数体）；指针宽 `P::BITS` 位
+    pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId) -> Self {
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
         let mut deref = Vec::new();
@@ -122,7 +124,7 @@ impl FuncAlias {
                     escaped.insert(a);
                 }
                 let elem = match &al.elem_type {
-                    Attribute::Type(t) => size_of(&LlvmLayout { ptr_bits }, t),
+                    Attribute::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
                     _ => None,
                 };
                 if let (Some(e), Some(n)) = (elem, ssa.const_int(al.array_size).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
@@ -141,7 +143,7 @@ impl FuncAlias {
                 }
             }
         }
-        Self { ptr_bits, args, noalias, escaped, deref }
+        Self { width: PhantomData, args, noalias, escaped, deref }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -149,7 +151,7 @@ impl FuncAlias {
         let mut off = Some(0i64);
         for _ in 0..MAX_CHAIN {
             let (base, d) = if let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-                (g.base, gep_offset(ssa, &g, &LlvmLayout { ptr_bits: self.ptr_bits }))
+                (g.base, gep_offset(ssa, &g, &LlvmLayout::<P>::new()))
             } else if let Some((b, k)) = machine::derive(ssa, p) {
                 (b, Some(k))
             } else {
@@ -188,7 +190,7 @@ impl FuncAlias {
     /// 一处访存的位置
     pub(crate) fn loc(&self, ssa: &SsaCfg<'_>, a: &Access) -> MemLoc {
         let size = match &a.size {
-            AccessSize::Type(t) => size_of(&LlvmLayout { ptr_bits: self.ptr_bits }, t),
+            AccessSize::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
             AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
             AccessSize::Whole => None,
@@ -265,7 +267,7 @@ fn scoped_no_alias(a: &Access, b: &Access) -> bool {
 
 /// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
 fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    uses_of(ssa, a, &LlvmLayout { ptr_bits: 64 }).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+    uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
 }
 
 /// 第 `i` 个参数有属性 `name`
@@ -332,8 +334,8 @@ pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<Val
 
 /// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
 pub(crate) fn const_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
-    let a = gep_offset(ssa, g, &LlvmLayout { ptr_bits: 32 })?;
-    (gep_offset(ssa, g, &LlvmLayout { ptr_bits: 64 })? == a).then_some(a)
+    let a = gep_offset(ssa, g, &LlvmLayout::<P32>::new())?;
+    (gep_offset(ssa, g, &LlvmLayout::<P64>::new())? == a).then_some(a)
 }
 
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下

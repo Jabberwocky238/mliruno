@@ -23,6 +23,7 @@ mod machine;
 use machine::Machine;
 
 use mliruno::format::dialects::riscv::{Rv32, Rv64};
+use mliruno::pass::{P32, P64};
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
@@ -467,15 +468,11 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "sroa" => no_opts(&kv).map(|()| Box::new(Sroa::new()) as Box<dyn Pass>),
         "instcombine" => no_opts(&kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>),
         "gvn" => {
-            let mut p = GlobalValueNumbering::new();
-            for (k, v) in kv {
-                match (k, v) {
-                    ("ptr-bits", "32") => p = p.ptr_bits(32),
-                    ("ptr-bits", "64") => p = p.ptr_bits(64),
-                    _ => return Err(format!("gvn 不认识选项 {k}={v}")),
-                }
+            match kv.as_slice() {
+                [] | [("ptr-bits", "64")] => Ok(Box::new(GlobalValueNumbering::<P64>::new()) as Box<dyn Pass>),
+                [("ptr-bits", "32")] => Ok(Box::new(GlobalValueNumbering::<P32>::new()) as Box<dyn Pass>),
+                _ => Err(String::from("gvn 只认选项 ptr-bits=32|64")),
             }
-            Ok(Box::new(p) as Box<dyn Pass>)
         }
         "llvm-const-copy-elim" => no_opts(&kv).map(|()| Box::new(ConstantCopyElim::new()) as Box<dyn Pass>),
         "llvm-div-by-constant" => no_opts(&kv).map(|()| Box::new(DivByConstant::new()) as Box<dyn Pass>),
@@ -486,7 +483,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         },
         "llvm-switch-to-table" => no_opts(&kv).map(|()| Box::new(SwitchToTable::new()) as Box<dyn Pass>),
         "llvm-remat-constants" => no_opts(&kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass>),
-        "llvm-stack-coloring" => no_opts(&kv).map(|()| Box::new(StackColoring::new()) as Box<dyn Pass>),
+        "llvm-stack-coloring" => no_opts(&kv).map(|()| Box::new(StackColoring::<P64>::new()) as Box<dyn Pass>),
         "llvm-float-const-pool" => match kv.as_slice() {
             [("target", "x86")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::X86)) as Box<dyn Pass>),
             [] | [("target", "aarch64")] => Ok(Box::new(FloatConstantPool::new(PoolTarget::Aarch64)) as Box<dyn Pass>),
@@ -495,15 +492,11 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "llvm-constraint-elim" => no_opts(&kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass>),
         "llvm-indvars" => no_opts(&kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass>),
         "llvm-licm" => {
-            let mut p = LoopHoist::new();
-            for (k, v) in kv {
-                match (k, v) {
-                    ("ptr-bits", "32") => p = p.ptr_bits(32),
-                    ("ptr-bits", "64") => p = p.ptr_bits(64),
-                    _ => return Err(format!("llvm-licm 不认识选项 {k}={v}")),
-                }
+            match kv.as_slice() {
+                [] | [("ptr-bits", "64")] => Ok(Box::new(LoopHoist::<P64>::new()) as Box<dyn Pass>),
+                [("ptr-bits", "32")] => Ok(Box::new(LoopHoist::<P32>::new()) as Box<dyn Pass>),
+                _ => Err(String::from("llvm-licm 只认选项 ptr-bits=32|64")),
             }
-            Ok(Box::new(p) as Box<dyn Pass>)
         }
         "llvm-tailcallelim" => no_opts(&kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>),
         "llvm-loop-rotate" => {
@@ -529,15 +522,11 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(p) as Box<dyn Pass>)
         }
         "llvm-sroa" => {
-            let mut p = ScalarReplacementOfAggregates::new();
-            for (k, v) in kv {
-                match (k, v) {
-                    ("ptr-bits", "32") => p = p.ptr_bits(32),
-                    ("ptr-bits", "64") => p = p.ptr_bits(64),
-                    _ => return Err(format!("llvm-sroa 不认识选项 {k}={v}")),
-                }
+            match kv.as_slice() {
+                [] | [("ptr-bits", "64")] => Ok(Box::new(ScalarReplacementOfAggregates::<P64>::new()) as Box<dyn Pass>),
+                [("ptr-bits", "32")] => Ok(Box::new(ScalarReplacementOfAggregates::<P32>::new()) as Box<dyn Pass>),
+                _ => Err(String::from("llvm-sroa 只认选项 ptr-bits=32|64")),
             }
-            Ok(Box::new(p))
         }
         "aarch64-sched" => no_opts(&kv).map(|()| Box::new(Aarch64Sched::new()) as Box<dyn Pass>),
         "aarch64-ext-elim" => no_opts(&kv).map(|()| Box::new(Aarch64ExtElim::new()) as Box<dyn Pass>),

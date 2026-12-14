@@ -1282,7 +1282,7 @@ fn stack_alignment_bits(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
 
 /// 上游 `hasLifetimeMarkers`：alloca（经 bitcast）已有 lifetime 标记
 fn has_lifetime_markers(ssa: &SsaCfg<'_>, alloca: OpId) -> bool {
-    crate::alias::uses_of(ssa, ssa.op(alloca).result(0), &crate::alias::LlvmLayout { ptr_bits: 64 }).iter().any(|u| matches!(u.kind, crate::alias::UseKind::Lifetime))
+    crate::alias::uses_of(ssa, ssa.op(alloca).result(0), &crate::alias::LlvmLayout::<crate::alias::P64>::new()).iter().any(|u| matches!(u.kind, crate::alias::UseKind::Lifetime))
 }
 
 /// 指针 `v` 已知的对齐；不够 `want` 时尽量提高（原 `llvm.alloca` 改对齐；缺省数据布局没有栈对齐上限）。

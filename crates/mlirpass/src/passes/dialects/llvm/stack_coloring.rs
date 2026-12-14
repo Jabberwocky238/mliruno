@@ -10,6 +10,7 @@
 //!
 //! 最后删掉函数里所有 lifetime 标记（合并后它们已不对应单个对象；选指令本来也不要它们）。
 
+use core::marker::PhantomData;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,28 +19,26 @@ use mlircontext::{Attribute, BlockId, IdMap, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, ConstQuery, Exec, SsaCfg};
 
-use crate::alias::{is_llvm_ptr, LlvmLayout};
+use crate::alias::{is_llvm_ptr, LlvmLayout, PtrWidth, P64};
 use crate::{Pass, PassCx, PassError};
 
 /// 栈槽着色
-#[derive(Default)]
-pub struct StackColoring {
-    ptr_bits: u32,
+/// 指针宽度是类型参数（[`P64`] / [`P32`]）
+pub struct StackColoring<P = P64>(PhantomData<fn() -> P>);
+
+impl<P> Default for StackColoring<P> {
+    fn default() -> Self {
+        Self(PhantomData)
+    }
 }
 
-impl StackColoring {
+impl<P> StackColoring<P> {
     pub fn new() -> Self {
-        Self { ptr_bits: 64 }
-    }
-
-    /// 指针位数（缺省 64）
-    pub fn ptr_bits(mut self, bits: u32) -> Self {
-        self.ptr_bits = bits;
-        self
+        Self::default()
     }
 }
 
-impl Pass for StackColoring {
+impl<P: PtrWidth> Pass for StackColoring<P> {
     fn name(&self) -> &str {
         "llvm-stack-coloring"
     }
@@ -50,7 +49,7 @@ impl Pass for StackColoring {
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
-        let layout = LlvmLayout { ptr_bits: if self.ptr_bits == 0 { 64 } else { self.ptr_bits } };
+        let layout = LlvmLayout::<P>::new();
         for f in funcs {
             color(ssa, f, &layout);
         }
@@ -68,7 +67,7 @@ struct Slot {
     live: Vec<(BlockId, usize, usize)>,
 }
 
-fn color(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout) {
+fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
     let Some(&region) = ssa.op(f).regions().first() else { return };
     let blocks: Vec<BlockId> = ssa.region(region).blocks().to_vec();
     let Some(&entry) = blocks.first() else { return };

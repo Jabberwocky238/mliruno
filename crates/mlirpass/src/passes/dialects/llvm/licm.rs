@@ -13,6 +13,7 @@
 //!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移）。
 //! - 里层循环先提（提到里层前置块，它在外层循环里，外层再接着提）。
 
+use core::marker::PhantomData;
 use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
@@ -22,35 +23,27 @@ use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg}
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, mask, width};
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{AliasResult, FuncAlias};
+use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
 /// 循环不变量外提
-pub struct LoopHoist {
-    ptr_bits: u32,
-}
+/// 指针宽度是类型参数（[`P64`] / [`P32`]）
+pub struct LoopHoist<P = P64>(PhantomData<fn() -> P>);
 
-impl Default for LoopHoist {
+impl<P> Default for LoopHoist<P> {
     fn default() -> Self {
-        Self { ptr_bits: 64 }
+        Self(PhantomData)
     }
 }
 
-impl LoopHoist {
-    /// 指针 64 位
+impl<P> LoopHoist<P> {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// 指针的宽度（32 或 64）
-    pub fn ptr_bits(mut self, bits: u32) -> Self {
-        self.ptr_bits = bits;
-        self
-    }
 }
 
-impl Pass for LoopHoist {
+impl<P: PtrWidth> Pass for LoopHoist<P> {
     fn name(&self) -> &str {
         "llvm-licm"
     }
@@ -75,7 +68,7 @@ impl Pass for LoopHoist {
                 }
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let fa = FuncAlias::new(ssa, op, r, self.ptr_bits);
+            let fa = FuncAlias::<P>::new(ssa, op, r);
             let mem = Mem { ctx, fa: &fa, dialects: cx.dialects() };
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
@@ -119,7 +112,7 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
 }
 
 /// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
-fn hoistable(ssa: &SsaCfg<'_>, mem: &Mem<'_>, o: OpId) -> bool {
+fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     let op = ssa.op(o);
     if !op.regions().is_empty() || op.results().len() != 1 {
         return false;
@@ -158,9 +151,9 @@ fn hoistable(ssa: &SsaCfg<'_>, mem: &Mem<'_>, o: OpId) -> bool {
 }
 
 /// 判断读能不能提要用的
-struct Mem<'m> {
+struct Mem<'m, P> {
     ctx: &'m Context,
-    fa: &'m FuncAlias,
+    fa: &'m FuncAlias<P>,
     dialects: &'m Dialects,
 }
 
@@ -174,7 +167,7 @@ struct Writes {
     ordered: bool,
 }
 
-impl Mem<'_> {
+impl<P: PtrWidth> Mem<'_, P> {
     fn writes(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Writes {
         let mut w = Writes { known: Vec::new(), unknown: false, ordered: false };
         for &b in &l.body {
@@ -220,7 +213,7 @@ fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 比较留在循环里：有用处留在循环里（条件分支、操作数随循环变的 select 等）。提出去只会把 0 / 1 物化在前置块、
 /// 整个循环占一个寄存器（多半溢出），用处还得重新比较一次（同 LLVM CodeGenPrepare 把比较沉回分支旁边）；
 /// 用处自己也是能提的循环不变量（其余操作数都在循环外）时照常提
-fn cmp_stays(ssa: &SsaCfg<'_>, mem: &Mem<'_>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
+fn cmp_stays<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
     let outside = |v: ValueId| {
         let def = match ssa.value(v).defining_op() {
             Some(d) => block_in(ssa, d, r),
@@ -239,7 +232,7 @@ fn cmp_stays(ssa: &SsaCfg<'_>, mem: &Mem<'_>, r: RegionId, cfg: &Cfg, l: &Loop, 
 }
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
-fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) -> bool {
+fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);

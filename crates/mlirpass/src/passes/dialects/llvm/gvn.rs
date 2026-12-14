@@ -18,6 +18,7 @@
 //!
 //! 指针宽度同 `llvm-sroa`，由选项 `ptr-bits` 给（缺省 64）。
 
+use core::marker::PhantomData;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -30,35 +31,29 @@ use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{AliasResult, FuncAlias, MemLoc};
+use crate::alias::{AliasResult, FuncAlias, MemLoc, PtrWidth, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
-pub struct GlobalValueNumbering {
-    ptr_bits: u32,
+/// 指针宽度是类型参数（[`P64`] / [`P32`]）
+pub struct GlobalValueNumbering<P = P64> {
+    width: PhantomData<fn() -> P>,
     branches: BranchTable,
 }
 
-impl Default for GlobalValueNumbering {
+impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
-        Self { ptr_bits: 64, branches: BranchTable::upstream() }
+        Self { width: PhantomData, branches: BranchTable::upstream() }
     }
 }
 
-impl GlobalValueNumbering {
-    /// 指针 64 位
+impl<P> GlobalValueNumbering<P> {
     pub fn new() -> Self {
         Self::default()
     }
-
-    /// 指针的宽度（32 或 64）
-    pub fn ptr_bits(mut self, bits: u32) -> Self {
-        self.ptr_bits = bits;
-        self
-    }
 }
 
-impl Pass for GlobalValueNumbering {
+impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
     fn name(&self) -> &str {
         "gvn"
     }
@@ -101,13 +96,13 @@ struct Known {
     val: ValueId,
 }
 
-struct Func<'g, 'c> {
-    gvn: &'g GlobalValueNumbering,
+struct Func<'g, 'c, P> {
+    gvn: &'g GlobalValueNumbering<P>,
     ctx: &'c Context,
     cx: PassCx<'c>,
 }
 
-impl Func<'_, '_> {
+impl<P: PtrWidth> Func<'_, '_, P> {
     fn region(&mut self, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId) {
         let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
@@ -156,7 +151,7 @@ impl Func<'_, '_> {
         }
 
         // 2. 冗余读
-        let mem = FuncAlias::new(ssa, func, r, self.gvn.ptr_bits);
+        let mem = FuncAlias::<P>::new(ssa, func, r);
         let clobbers: Vec<Vec<Clobber>> = blocks.iter().map(|&b| self.block_clobbers(ssa, b)).collect();
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
@@ -383,7 +378,7 @@ impl Func<'_, '_> {
     }
 
     /// 块里自上而下：删冗余读、记下读写的值
-    fn loads(&self, ssa: &mut SsaCfg<'_>, mem: &FuncAlias, b: BlockId, known: &mut Vec<Known>) {
+    fn loads(&self, ssa: &mut SsaCfg<'_>, mem: &FuncAlias<P>, b: BlockId, known: &mut Vec<Known>) {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for o in ops {
             if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
@@ -452,7 +447,7 @@ fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
 }
 
 /// 写 `cl` 之后忘掉可能被改的值
-fn forget(ssa: &SsaCfg<'_>, mem: &FuncAlias, known: &mut Vec<Known>, cl: &Clobber) {
+fn forget<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, known: &mut Vec<Known>, cl: &Clobber) {
     known.retain(|k| match cl {
         Clobber::Write(w) => mem.alias(ssa, w, &k.acc) == AliasResult::No,
         Clobber::Escaped => !mem.unknown_clobbers(&k.loc),
