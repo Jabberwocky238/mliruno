@@ -14,7 +14,7 @@
 //! - 取一道（常量下标）：`ext` 把它挪到第 0 道，浮点就是结果，整数再 `fmov` 到通用寄存器并按值的约定符号扩展（`i1` 取最低位）。
 //! - 放一道（常量下标）：铺满后按常量掩码合并。`shufflevector`：两个源各 `tbl` 一次（另一个源的字节下标越界取 0）再相或。
 //!
-//! - 加宽乘：`zext(shufflevector 取半)` → `ushll{2}`；两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
+//! - 加宽：`zext` / `sext`(shufflevector 取低半 / 高半) → `ushll{2}` / `sshll{2}`（道宽 8 / 16 / 32）；加宽乘：两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
 //!   `<4 x i32>` 取偶 / 奇道 → `uzp1` / `uzp2`，`<2 x i64>` 交换 / 拼接、取高半 → `ext #8`。
 //!
 //! - 短向量（不到 128 位，放寄存器低位；SPEC 12.20）：读写按位宽用 h / s / d；`zext` / `sext` 逐级 `ushll` / `sshll`，`trunc` 逐级 `xtn`。
@@ -975,37 +975,79 @@ impl<'a> Rule<'a> for VShuffleSpecial {
     }
 }
 
-/// `zext`（`<2 x i32>` → `<2 x i64>`）的源是 128 位 `<4 x i32>` 取低半的 `shufflevector`（rustc 后端的 64 位向量放在
-/// q 低半，加宽写成"取低半再扩展"）：`ushll .2d, .2s, #0`；取高半时 `ushll2`。中间那个 64 位的洗牌随后没人用，删掉
-struct VWidenU32;
+/// `zext` / `sext` 的源是 128 位向量取低半 / 高半的 `shufflevector`（循环向量化逐级加宽、rustc 后端的 64 位向量都这样写，
+/// 同 LLVM 的 `uxtl` / `uxtl2`）：低半 `ushll` / `sshll`，高半 `ushll2` / `sshll2`，道宽 8 / 16 / 32 → 翻倍。
+/// 中间那个 64 位的洗牌随后没人用，收尾时删掉
+struct VWidenHalf<T> {
+    signed: bool,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
 
-impl<'a> Rule<'a> for VWidenU32 {
+impl<T> VWidenHalf<T> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _t: core::marker::PhantomData }
+    }
+}
+
+fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let Some((r, false)) = lanes(res) else { return false };
+    if is_mask(res) {
+        return false;
+    }
+    let Some(sh) = rw.ssa().value(arg).defining::<llvm::ShuffleVectorOp>() else { return false };
+    let src = rw.ssa().value(sh.v1).ty().clone();
+    let Some((l, false)) = lanes(&src) else { return false };
+    if is_mask(&src) || r != 2 * l {
+        return false;
+    }
+    let Some(mask) = shuffle_mask(&sh.mask) else { return false };
+    let half = count(l) / 2;
+    let hi = if mask.iter().enumerate().all(|(k, m)| *m == Some(k as u32)) {
+        false
+    } else if mask.iter().enumerate().all(|(k, m)| *m == Some(half + k as u32)) {
+        true
+    } else {
+        return false;
+    };
+    if mask.len() != half as usize {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(rn) = e.get(sh.v1) else { return false };
+    let w = match (l, hi, signed) {
+        (8, false, false) => e.v(&aarch64::UshllV8b { rn, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, false, false) => e.v(&aarch64::UshllV4h { rn, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, false, false) => e.v(&aarch64::UshllV2s { rn, rd: aarch64::V2d::default(), ..Default::default() }),
+        (8, true, false) => e.v(&aarch64::Ushll2V16b { rn, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, true, false) => e.v(&aarch64::Ushll2V8h { rn, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, true, false) => e.v(&aarch64::Ushll2V4s { rn, rd: aarch64::V2d::default(), ..Default::default() }),
+        (8, false, true) => e.v(&aarch64::SshllV8b { rn, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, false, true) => e.v(&aarch64::SshllV4h { rn, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, false, true) => e.v(&aarch64::SshllV2s { rn, rd: aarch64::V2d::default(), ..Default::default() }),
+        (8, true, true) => e.v(&aarch64::Sshll2V16b { rn, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, true, true) => e.v(&aarch64::Sshll2V8h { rn, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, true, true) => e.v(&aarch64::Sshll2V4s { rn, rd: aarch64::V2d::default(), ..Default::default() }),
+        _ => return false,
+    };
+    Cast::replace(e.rw, op, &[w]);
+    true
+}
+
+impl<'a> Rule<'a> for VWidenHalf<llvm::ZExtOp> {
     type Root = llvm::ZExtOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
-            return false;
-        }
-        let Some(sh) = rw.ssa().value(r.arg).defining::<llvm::ShuffleVectorOp>() else { return false };
-        if lanes(rw.ssa().value(sh.v1).ty()) != Some((32, false)) {
-            return false;
-        }
-        let Some(mask) = shuffle_mask(&sh.mask) else { return false };
-        let hi = match mask.as_slice() {
-            [Some(0), Some(1)] => false,
-            [Some(2), Some(3)] => true,
-            _ => return false,
-        };
-        let mut e = Emit::new(rw, op);
-        let Some(v) = e.get(sh.v1) else { return false };
-        let w = if hi {
-            e.v(&aarch64::Ushll2V4s { rn: v, rd: aarch64::V2d::default(), ..Default::default() })
-        } else {
-            e.v(&aarch64::UshllV2s { rn: v, rd: aarch64::V2d::default(), ..Default::default() })
-        };
-        Cast::replace(e.rw, op, &[w]);
-        true
+        widen_half(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+impl<'a> Rule<'a> for VWidenHalf<llvm::SExtOp> {
+    type Root = llvm::SExtOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        widen_half(rw, op, self.signed, r.arg, &r.res)
     }
 }
 
@@ -1320,7 +1362,7 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(VReduce::<llvm::VectorReduceSMinOp>::new(Red::MinMax { unsigned: false, max: false }))
         .add(VReduce::<llvm::VectorReduceUMaxOp>::new(Red::MinMax { unsigned: true, max: true }))
         .add(VReduce::<llvm::VectorReduceUMinOp>::new(Red::MinMax { unsigned: true, max: false }));
-    t.add(VShuffleSpecial).add(VWidenU32).add(VMulWiden).add(VMulAddWiden);
+    t.add(VShuffleSpecial).add(VWidenHalf::<llvm::ZExtOp>::new(false)).add(VWidenHalf::<llvm::SExtOp>::new(true)).add(VMulWiden).add(VMulAddWiden);
     t.add(VInt::<llvm::AddOp>::new(IBin::Add));
     t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
     t.add(VInt::<llvm::MulOp>::new(IBin::Mul));
