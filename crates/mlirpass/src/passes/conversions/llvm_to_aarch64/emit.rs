@@ -693,6 +693,19 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
     type HighBits = AnyExt;
 
+    /// `ubfm x, x, #0, #31`（uxtw）的源；W 型虚拟寄存器的值（写 W 清零高 32 位，如 `ldr w`）就是它自己
+    fn u32_src(&self, x: ValueId) -> Option<ValueId> {
+        let v = self.rw.ssa().value(x);
+        if let Some(u) = v.defining::<aarch64::Ubfm>()
+            && u.immr == 0
+            && u.imms == 31
+            && u.rd.num.is_none()
+        {
+            return Some(u.rn);
+        }
+        Gpr::try_from(v.ty()).is_ok_and(|g| !g.wide && g.num.is_none()).then_some(x)
+    }
+
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
     fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let ra = self.zero();

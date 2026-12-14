@@ -18,7 +18,15 @@ use crate::{Rewriter, RuleTable};
 /// 同 LLVM 的 `madd` / `msub`）
 /// `i64` 乘法 `mul` 能用 [`Isel::mul_u32`]：两边各是 `i32` 的 `zext`（给出源与只被这次乘法用的 `zext`）或 0..=`u32::MAX` 的常量，
 /// 且至少一边是 `zext`。只认源恰为 32 位的：更窄的源按约定是符号扩展的，低 32 位不等于零扩展的值
-fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[(ValueId, Option<OpId>); 2]> {
+/// `umull` 的一边：还没转换的 `zext i32`（llvm 的源，只被这次乘法用时连 zext 一起删），或已经转换成 32 位零扩展的
+/// 寄存器值（[`Isel::u32_src`]：转换会立即改接使用者，先转换了的 zext 按 llvm op 认不出）
+#[derive(Clone, Copy)]
+enum U32Src {
+    Llvm(ValueId, Option<OpId>),
+    Reg(ValueId),
+}
+
+fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U32Src; 2]> {
     if !E::MUL_U32 {
         return None;
     }
@@ -27,17 +35,29 @@ fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[(
     if E::width_of(&m.res) != Some(64) {
         return None;
     }
-    let part = |v: ValueId| -> Option<(ValueId, Option<OpId>)> {
+    let part = |v: ValueId| -> Option<U32Src> {
         let d = ssa.value(v).defining_op()?;
         let z = ssa.op(d).get::<llvm::ZExtOp>()?;
-        (ssa.value(z.arg).ty().int_width().map(|(w, _)| w) == Some(32)).then(|| (z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
+        (ssa.value(z.arg).ty().int_width().map(|(w, _)| w) == Some(32)).then(|| U32Src::Llvm(z.arg, (ssa.value(v).uses().len() == 1).then_some(d)))
+    };
+    // 已转换的一边：类型转换的输入是目标的 32 位零扩展
+    let cast_in = |v: ValueId| -> Option<ValueId> {
+        let c = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
+        match c.inputs[..] {
+            [x] => Some(x),
+            _ => None,
+        }
     };
     let (pa, pb) = (part(m.lhs), part(m.rhs));
+    let (ca, cb) = (cast_in(m.lhs), cast_in(m.rhs));
+    let (lhs, rhs) = (m.lhs, m.rhs);
+    let pa = pa.or_else(|| ca.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
+    let pb = pb.or_else(|| cb.and_then(|x| e.u32_src(x)).map(U32Src::Reg));
     let small = |k: Option<i64>| k.is_some_and(|k| (0..=i64::from(u32::MAX)).contains(&k));
     match (pa, pb) {
         (Some(a), Some(b)) => Some([a, b]),
-        (Some(a), None) if small(e.const_int(m.rhs)) => Some([a, (m.rhs, None)]),
-        (None, Some(b)) if small(e.const_int(m.lhs)) => Some([(m.lhs, None), b]),
+        (Some(a), None) if small(e.const_int(rhs)) => Some([a, U32Src::Llvm(rhs, None)]),
+        (None, Some(b)) if small(e.const_int(lhs)) => Some([U32Src::Llvm(lhs, None), b]),
         _ => None,
     }
 }
@@ -444,7 +464,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
             && let user = u.op
             && e.rw().ssa().op(user).get::<llvm::MulOp>().is_some()
             && fused_mul(e.rw(), user).is_none()
-            && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|&(_, z)| z == Some(op)))
+            && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
         {
             return false;
         }
@@ -742,11 +762,22 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
         if fused_mul(e.rw(), op).is_some() {
             return Some(false);
         }
-        let [(x, zx), (y, zy)] = mul_u32_parts(e, op)?;
-        let (Some(a), Some(b)) = (e.get(x), e.get(y)) else { return Some(false) };
-        let r = e.mul_u32(a, b);
+        let parts = mul_u32_parts(e, op)?;
+        let mut regs = [ValueId::default(); 2];
+        let mut dead = [None; 2];
+        for (i, p) in parts.into_iter().enumerate() {
+            regs[i] = match p {
+                U32Src::Llvm(v, z) => {
+                    dead[i] = z;
+                    let Some(r) = e.get(v) else { return Some(false) };
+                    r
+                }
+                U32Src::Reg(r) => r,
+            };
+        }
+        let r = e.mul_u32(regs[0], regs[1]);
         e.replace(op, &[r]);
-        for z in [zx, zy].into_iter().flatten() {
+        for z in dead.into_iter().flatten() {
             e.rw().erase(z);
         }
         Some(true)

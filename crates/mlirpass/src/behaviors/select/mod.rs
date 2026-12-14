@@ -312,6 +312,11 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn w32(&mut self) -> Self::W32<'_>;
     /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
     const MUL_U32: bool = false;
+    /// 已转换的寄存器值 `x` 是 32 位零扩展来的（aarch64 `ubfm x, #0, #31`、`ldr w` 一类）时，`umull` 能直接读的源；
+    /// 见 [`Isel::mul_u32`]
+    fn u32_src(&self, _x: ValueId) -> Option<ValueId> {
+        None
+    }
     /// `a`、`b` 各取低 32 位的无符号 64 位积
     fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let a = self.zext(a, 32);
