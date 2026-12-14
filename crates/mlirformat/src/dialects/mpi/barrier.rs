@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "mpi.barrier",
     format = "`(` $comm `)` attr-dict (`->` type($retval)^)?",
-    traits(ReadsAny, WritesAny)
+    traits(ReadsAny, WritesAny, AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct BarrierOp {
     pub comm: ValueId,

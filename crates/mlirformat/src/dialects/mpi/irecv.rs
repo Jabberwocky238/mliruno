@@ -3,7 +3,7 @@ use super::*;
 /// Equivalent to `MPI_Irecv(ptr, size, dtype, source, tag, comm, &req)`
 #[mlir::op(
     "mpi.irecv",
-    traits(Writes(ref_), ReadsAny, WritesAny)
+    traits(Writes(ref_), ReadsAny, WritesAny, AnyMemRef(ref_), I32(tag, source), AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval), AnyTypeOf<MPI_Request>(req))
 )]
 pub struct IRecvOp {
     #[name = "ref"]

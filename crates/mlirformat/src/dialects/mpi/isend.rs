@@ -3,7 +3,7 @@ use super::*;
 /// Equivalent to `MPI_Isend(ptr, size, dtype, dest, tag, comm)`
 #[mlir::op(
     "mpi.isend",
-    traits(Reads(ref_), ReadsAny, WritesAny)
+    traits(Reads(ref_), ReadsAny, WritesAny, AnyMemRef(ref_), I32(tag, dest), AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval), AnyTypeOf<MPI_Request>(req))
 )]
 pub struct ISendOp {
     #[name = "ref"]

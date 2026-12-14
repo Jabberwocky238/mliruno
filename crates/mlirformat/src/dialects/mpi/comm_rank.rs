@@ -1,7 +1,10 @@
 use super::*;
 
 /// Get the current rank, equivalent to `MPI_Comm_rank(comm, &rank)`
-#[mlir::op("mpi.comm_rank")]
+#[mlir::op(
+    "mpi.comm_rank",
+    traits(AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval), I32(rank))
+)]
 pub struct CommRankOp {
     pub comm: ValueId,
     /// 可选的 `!mpi.retval`（0 或 1 个）

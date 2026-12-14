@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "mpi.init",
     format = "attr-dict (`:` type($retval)^)?",
-    traits(ReadsAny, WritesAny)
+    traits(ReadsAny, WritesAny, AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct InitOp {
     #[dtype(stripped = "!mpi.retval")]

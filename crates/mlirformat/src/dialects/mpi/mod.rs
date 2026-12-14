@@ -13,7 +13,7 @@ use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 mod constraints;
-use constraints::{SameBufferElementType};
+use constraints::{AnyNon0RankedMemRef, MPI_Comm, MPI_ErrorClassAttr, MPI_Request, MPI_Retval, SameBufferElementType};
 
 #[mlir::dialect("mpi")]
 pub struct MpiDialect;

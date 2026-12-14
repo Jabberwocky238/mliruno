@@ -1,7 +1,10 @@
 use super::*;
 
 /// Get the size of the group associated to the communicator, equivalent to `MPI_Comm_size(comm, &size)`
-#[mlir::op("mpi.comm_size")]
+#[mlir::op(
+    "mpi.comm_size",
+    traits(AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval), I32(size))
+)]
 pub struct CommSizeOp {
     pub comm: ValueId,
     /// 可选的 `!mpi.retval`（0 或 1 个）

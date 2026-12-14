@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "mpi.recv",
     format = "`(` $ref `,` $tag `,` $source `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($source) (`->` type($retval)^)?",
-    traits(Writes(ref_), ReadsAny, WritesAny)
+    traits(Writes(ref_), ReadsAny, WritesAny, AnyMemRef(ref_), I32(tag, source), AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct RecvOp {
     #[name = "ref"]

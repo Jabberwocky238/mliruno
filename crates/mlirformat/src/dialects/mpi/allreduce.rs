@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "mpi.allreduce",
     format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?",
-    traits(Reads(sendbuf), Writes(recvbuf))
+    traits(Reads(sendbuf), Writes(recvbuf), AnyMemRef(sendbuf, recvbuf), AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct AllReduceOp {
     pub sendbuf: ValueId,

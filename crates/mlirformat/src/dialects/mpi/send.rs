@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "mpi.send",
     format = "`(` $ref `,` $tag `,` $dest `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest)(`->` type($retval)^)?",
-    traits(Reads(ref_), ReadsAny, WritesAny)
+    traits(Reads(ref_), ReadsAny, WritesAny, AnyMemRef(ref_), I32(tag, dest), AnyTypeOf<MPI_Comm>(comm), AnyTypeOf<MPI_Retval>(retval))
 )]
 pub struct SendOp {
     #[name = "ref"]
