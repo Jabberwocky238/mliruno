@@ -58,7 +58,7 @@ pub(super) use self::wide::{
 pub(super) use self::emit::{Emit, fits12};
 pub(super) use self::mem::frame_object;
 pub(super) use self::float::{FBin, MinMax, bitcast, fbinary, fcmp, fconstant, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
-pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
+pub(super) use self::int::{Bin, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::Ty;
 use super::{Build, Split};
@@ -106,6 +106,11 @@ impl InstructionSelect<RiscvSelect<riscv::Rv32>> {
     pub fn rv32_with(float: FloatAbi) -> Self {
         Self::with_conv(Conv::new(float))
     }
+}
+
+/// arith / index 的整数二元运算走公共的 Select（给 `arith_to_riscv` 登记；目标的内部类型不外露）
+pub(super) fn register_arith_int<X: RvXlen>(rules: &mut RuleTable, cc: Conv<X>) {
+    crate::behaviors::register_arith(rules, isel::RiscvTarget::<X>::new(cc.float));
 }
 
 impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {

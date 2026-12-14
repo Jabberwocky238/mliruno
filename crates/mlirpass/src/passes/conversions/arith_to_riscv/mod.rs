@@ -76,6 +76,8 @@ impl ArithToRiscv<riscv::Rv32> {
 impl<X: RvXlen> ArithToRiscv<X> {
     fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
+        // 整数二元运算：公共的 Select（与 llvm op 同一套）
+        super::llvm_to_riscv::register_arith_int(&mut rules, cc);
         int::register::<X>(&mut rules);
         float::register::<X>(&mut rules);
         memref::register::<X>(&mut rules);

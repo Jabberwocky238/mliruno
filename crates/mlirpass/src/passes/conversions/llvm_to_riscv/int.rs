@@ -4,7 +4,7 @@
 //! 与 XLEN 等宽的用基本指令，RV64 上的 `i32` 用 `*w` 指令（结果自带符号扩展），更窄的运算后补一次符号扩展，
 //! `i1` 的加减即异或、乘即与。右边是放得下 12 位的常量时用立即数形式。
 //!
-//! 与源方言无关的部分（[`binary`]、[`compare`]、[`select`] …）也给 `arith_to_riscv` 用。
+//! 与源方言无关的部分（[`int_op`]、[`compare`]、[`select`] …）也给 `arith_to_riscv` 用（arith / index 的二元运算已走公共 Select）。
 
 use crate::passes::RvXlen;
 use mlircontext::{IntoStatic, OpId, ValueId};
@@ -32,30 +32,6 @@ pub(in super::super) enum Bin {
     UDiv,
     SRem,
     URem,
-}
-
-/// 二元运算：转换并替换 `op`（寄存器宽 `xlen`）；类型不支持时返回 `false`
-pub(in super::super) fn binary<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let imm = e.const_int(rhs);
-    let r = if w == 1 { bool_op(&mut e, k, a, b) } else { int_op(&mut e, k, w, a, b, imm) };
-    Cast::replace(e.rw, op, &[r]);
-    true
-}
-
-/// `i1` 的运算（0 / 1）
-fn bool_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, a: ValueId, b: ValueId) -> ValueId {
-    match k {
-        Bin::Add | Bin::Sub | Bin::Xor => e.xor(a, b),
-        Bin::Mul | Bin::And => e.and(a, b),
-        Bin::Or => e.or(a, b),
-        // 移位量只能是 0；除数只能是 1
-        Bin::Shl | Bin::LShr | Bin::AShr | Bin::SDiv | Bin::UDiv => a,
-        Bin::SRem | Bin::URem => e.li(0),
-    }
 }
 
 /// `w` 位（2..=XLEN）整数的运算；`imm`：右边是常量时的值
