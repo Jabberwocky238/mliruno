@@ -1765,3 +1765,13 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 xxh3 28.99、map 6.45、crc32 2.63、regex 2.57、hex 2.39、b64 1.92、json 1.79、rand 1.69、adler32 1.68、sha1 1.60、ryu 1.43、libm 1.38、itoa 1.38、deflate 1.36、sha512 1.25、sha256 1.23、sip 1.15、sort 1.15、sea 1.11、fnv 1.10、xxh64 1.04。
 编译（release，cargo 并行 + -Zthreads）：kern 15.5 s / LLVM 11.9 s；regex_lite 1.2 s（c7c83e92d 为 24.2）、serde_json 0.7（20.5）、kern crate 0.7（18.0）。exe 1,587,664 / 862,784（不分节，61ee1bd29 已修待量）。
 dev：regex_lite 卡死（RematerializeConstants → loops() 平方，转 42）；dev 档数字缺。
+
+#### 12.20 自动向量化 + 小算子（用户 2026-12-14："这几个差距都出来了"）
+
+小算子（bench `-F k_ops`，36 项，kern/src/ops.rs；h2b 后端初测，校验全一致）：32 位乘 84×、字节反转 84×、64 位加求和 57×、128 位乘取高 35×、浮点转换 37×、32 位除常量 26×、扩展 24×、64 位乘 24×、除常量 13×、浮点加 10×；switch / 分支 1.2–1.6×，大块拷贝 / 填充 ≈1×。
+两个主因：
+1. **没有循环向量化**：LLVM 把逐元素 / 归约循环向量化成 NEON（128 位）。mliruno 无此 pass。
+   做法（照 LLVM LoopVectorize 的最小子集，llvm 方言上的中端 pass `llvm-loop-vectorize`）：内层单块 / 可合并成单块的计数循环；逐元素运算与可交换归约（add / mul / and / or / xor / min / max，整数；浮点仅在 fast-math 标志允许时）；连续访存（步长 1，含 chunks_exact + from_le_bytes 合成的宽读）；向量宽 128 位 ÷ 元素宽、交错 2 份；剩余部分走原标量循环；需要别名层证明读写不重叠（12.17.2 FuncAlias）。代价：目标给"向量宽度 / 是否有该向量指令"的查询（Isel 原语），没有就不向量化。
+   选指令：aarch64 NEON（e7 已有 128 位向量后端与 umull / ext / uzp）、x86 SSE2；向量归约收尾（addv / uaddlv 等）。
+2. **简单闭包没内联**：`chunks_exact(8).map(|c| from_le_bytes(..))` 的闭包每元素调用一次（h2b 内联门限 50）；h3 的 681c76a4e（150）+ 796f5072c（代价模型）应覆盖，统筹量后确认，不够再改代价模型。
+分工：42 = llvm-loop-vectorize（中端，与别名层配合）；e7 = 向量 op 的 aarch64 / x86 选指令与向量归约收尾；73 = 闭包内联（代价模型若不够）；43 = 小算子里的标量项（32 位乘、字节反转、扩展、除常量、浮点转换，逐个看反汇编）。统筹：每轮跑小算子并逐项分派。
