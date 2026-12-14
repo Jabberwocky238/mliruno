@@ -2,9 +2,11 @@
 //! `behaviors/rewrite/cf.rs`，上游的 llvm 方言没有这些规则）：
 //! - `llvm.br`：后继只有这一条入边时并进来；越过只有一个 `llvm.br` 的后继（空转块）；各前驱传来同一个值的块参数换成那个值。
 //! - `llvm.cond_br`：条件为常量、两个后继相同（操作数不同时用 `llvm.select` 选）→ `llvm.br`；越过空转后继；
-//!   一个后继只有 `llvm.unreachable` → 跳到另一个。
+//!   一个后继只有 `llvm.unreachable` → 跳到另一个；两臂（菱形）或一臂（三角形）只有几条纯运算、跳到同一块时把它们提上来，
+//!   不同的参数用 `llvm.select` 选（同 LLVM `FoldTwoEntryPHINode` / `SpeculativelyExecuteBB`，每臂至多 [`SPECULATE_BUDGET`] 条）。
 //! - `llvm.switch`：只有默认分支、值为常量 → `llvm.br`；越过空转后继；去掉与默认分支去向、操作数都相同的分支；
-//!   默认分支只有 `llvm.unreachable` 时，各分支只是把分支值当参数传给同一块 → 直接跳过去，否则最后一个分支当默认分支。
+//!   默认分支只有 `llvm.unreachable` 时，各分支只是把分支值当参数传给同一块 → 直接跳过去，否则最后一个分支当默认分支；
+//!   只剩一个分支时 → `icmp eq` + `llvm.cond_br`（同 LLVM SimplifyCFG 把两个去向的 switch 换成条件跳转）。
 //!
 //! 不可达块与死块参数由规范化驱动每轮的区域化简删掉。
 
@@ -553,8 +555,117 @@ impl<'a> Rule<'a> for CondBr {
             rw.replace(op, &[]);
             return true;
         }
+        // 线程化都试过之后：短臂折成 select
+        if fold_arms(rw, op, r) {
+            return true;
+        }
         uniform_successors(rw, op)
     }
+}
+
+/// 分支一臂上提上来的纯运算至多这么多条（同 LLVM 的 two-entry-phi-node-folding-threshold = 4）
+const SPECULATE_BUDGET: usize = 4;
+
+/// `cond_br` 的一臂 `arm`（传入 `operands`）：只有这一条入边、没有 region 的纯运算不超过 [`SPECULATE_BUDGET`] 条、以 `llvm.br` 结尾时，
+/// 给出（这些运算，跳去的块，传给它的值）
+fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<(Vec<OpId>, BlockId, Vec<ValueId>)> {
+    let ssa = rw.ssa();
+    if arm == here || ssa.block(arm).preds().len() != 1 {
+        return None;
+    }
+    let (t, br) = br_of(ssa, arm)?;
+    if br.dest == arm {
+        return None;
+    }
+    let spec = rw.behaviors().speculation();
+    let mut body = Vec::new();
+    for o in ssa.block(arm).ops() {
+        if o == t {
+            break;
+        }
+        if body.len() == SPECULATE_BUDGET || !ssa.op(o).regions().is_empty() || !spec.pure(rw.ctx(), rw.dialects(), ssa, o) {
+            return None;
+        }
+        body.push(o);
+    }
+    Some((body, br.dest, br.dest_operands))
+}
+
+/// `cond_br c, ^T, ^F`：两臂都是可推测执行的短块、跳到同一个块（菱形），或一臂跳到另一个后继（三角形）时，
+/// 把臂上的运算提到这里，不同的参数用 `llvm.select` 选，换成 `llvm.br`（同 LLVM `FoldTwoEntryPHINode` / `SpeculativelyExecuteBB`）
+fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+    let ssa = rw.ssa();
+    let Some(here) = ssa.op(op).parent_block() else { return false };
+    if r.true_dest == r.false_dest {
+        return false;
+    }
+    let t = speculable_arm(rw, r.true_dest, here);
+    let f = speculable_arm(rw, r.false_dest, here);
+    // 菱形：两臂跳同一块；三角形：一臂跳到另一个后继
+    let (merge, t_arm, f_arm) = match (&t, &f) {
+        (Some(a), Some(b)) if a.1 == b.1 && a.1 != here => (a.1, t.clone(), f.clone()),
+        (Some(a), _) if a.1 == r.false_dest => (r.false_dest, t.clone(), None),
+        (_, Some(b)) if b.1 == r.true_dest => (r.true_dest, None, f.clone()),
+        _ => return false,
+    };
+    if merge == r.true_dest && t_arm.is_some() || merge == r.false_dest && f_arm.is_some() {
+        return false;
+    }
+    // 臂传给汇合块的值：臂自己的块参数换成传进臂的值（先算好再改 IR）
+    let through = |ssa: &SsaCfg<'_>, arm: BlockId, operands: &[ValueId], vals: &[ValueId]| -> Vec<ValueId> {
+        let args = ssa.block(arm).args();
+        vals.iter().map(|v| args.iter().position(|a| a == v).and_then(|i| operands.get(i).copied()).unwrap_or(*v)).collect()
+    };
+    let tv = match &t_arm {
+        Some((_, _, vals)) => through(rw.ssa(), r.true_dest, &r.true_dest_operands, vals),
+        None => r.true_dest_operands.clone(),
+    };
+    let fv = match &f_arm {
+        Some((_, _, vals)) => through(rw.ssa(), r.false_dest, &r.false_dest_operands, vals),
+        None => r.false_dest_operands.clone(),
+    };
+    if tv.len() != fv.len() {
+        return false;
+    }
+    // 要选的那个块参数在汇合块里决定分支（Option 判别式一类）：留给跳转线程化，不折（折了以后各边传来的常量就丢了）
+    let ssa = rw.ssa();
+    let margs = ssa.block(merge).args();
+    let mterm = ssa.block(merge).last_op();
+    let decides = |i: usize| {
+        let Some(&a) = margs.get(i) else { return false };
+        let Some(t) = mterm else { return false };
+        let cond = ssa.op(t).get::<llvm::CondBrOp>().map(|c| c.condition).or_else(|| ssa.op(t).get::<llvm::SwitchOp>().map(|s| s.value));
+        cond.is_some_and(|c| c == a || ssa.value(c).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(merge) && ssa.op(d).operands().contains(&a)))
+    };
+    if tv.iter().zip(&fv).enumerate().any(|(i, (a, b))| a != b && decides(i)) {
+        return false;
+    }
+    // 臂的块参数换成传进来的值，运算挪到这里
+    let hoist = |rw: &mut Rewriter<'_, '_>, arm: BlockId, operands: &[ValueId], body: &[OpId]| {
+        let args = rw.ssa().block(arm).args().to_vec();
+        for (&a, &v) in args.iter().zip(operands) {
+            rw.replace_all_uses(a, v);
+        }
+        for &o in body {
+            rw.move_before(o, op);
+        }
+    };
+    if let Some((body, ..)) = &t_arm {
+        hoist(rw, r.true_dest, &r.true_dest_operands, body);
+    }
+    if let Some((body, ..)) = &f_arm {
+        hoist(rw, r.false_dest, &r.false_dest_operands, body);
+    }
+    let mut merged = Vec::with_capacity(tv.len());
+    for (&a, &b) in tv.iter().zip(&fv) {
+        if a == b {
+            merged.push(a);
+            continue;
+        }
+        let res = rw.ssa().value(a).ty().clone().into_static();
+        merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: a, false_value: b, res, ..Default::default() }, op));
+    }
+    replace_with_br(rw, op, merge, merged)
 }
 
 // ---- llvm.switch ----
@@ -678,6 +789,16 @@ impl<'a> Rule<'a> for Switch {
                 changed = true;
             }
         }
+        // 只剩一个分支：换成 icmp eq + cond_br（同 LLVM SimplifyCFG），之后 cond_br 的线程化 / 折成 select 都能用上
+        if let [c] = &kept[..] {
+            let ty = ssa.value(r.value).ty().clone().into_static();
+            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", c.value)), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, op);
+            let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Type::I1, ..Default::default() }, op);
+            let n = llvm::CondBrOp { condition: cmp, true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
+            rw.create(&n, op);
+            rw.erase(op);
+            return true;
+        }
         if changed || kept.is_empty() {
             return rebuild(rw, op, r, default, kept);
         }
@@ -742,6 +863,56 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→
+    /// 提上来，传回的累加值用 select 选，不再分支（同 LLVM FoldTwoEntryPHINode）
+    #[test]
+    fn diamond_to_select() {
+        let src = r#"llvm.func @f(%n: i64, %x: i64, %k: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%s: i64, %i: i64):
+  %done = llvm.icmp "uge" %i, %n : i64
+  llvm.cond_br %done, ^bb5, ^bb2
+^bb2:
+  %eq = llvm.icmp "eq" %x, %i : i64
+  %i1 = llvm.add %i, %c1 : i64
+  llvm.cond_br %eq, ^bb3(%k : i64), ^bb4
+^bb3(%v: i64):
+  %a = llvm.add %s, %v : i64
+  llvm.br ^bb1(%a, %i1 : i64, i64)
+^bb4:
+  %b = llvm.xor %s, %c1 : i64
+  llvm.br ^bb1(%b, %i1 : i64, i64)
+^bb5:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.select"), "{got}");
+        assert_eq!(got.matches("llvm.cond_br").count(), 1, "{got}");
+    }
+
+    /// 只剩一个分支的 switch → icmp eq + cond_br
+    #[test]
+    fn single_case_switch() {
+        let src = r#"llvm.func @f(%x: i8) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  llvm.switch %x : i8, ^bb2 [
+    3: ^bb1
+  ]
+^bb1:
+  "llvm.intr.trap"() : () -> ()
+  llvm.return %c7 : i64
+^bb2:
+  llvm.return %c0 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch") && got.contains("llvm.icmp \"eq\"") && got.contains("llvm.cond_br"), "{got}");
     }
 
     /// hashbrown 的探测：BitMask 非零判断 `select(x <= 0, x, 1)` 上的 switch → cond_br；Option<usize>（判别式, 载荷）
