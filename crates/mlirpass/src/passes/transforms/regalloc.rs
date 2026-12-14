@@ -329,6 +329,16 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
+        // 区的起点也对齐，`str q` / `ldr q` 才能直接以 sp 为基址（否则偏移不是 16 的倍数，先算地址），分配后删多余存回也认得
+        let wide_spill = out.edits.iter().any(|(_, e)| {
+            let regalloc2::Edit::Move { from, to } = e;
+            let wide = |a: &regalloc2::Allocation| a.as_reg().is_some_and(|r| self.isa.slot_units(r.class()) > 1);
+            (from.is_stack() && wide(to)) || (to.is_stack() && wide(from))
+        });
+        if wide_spill {
+            self.used = (self.used + 15) / 16 * 16;
+        }
         let slots = self.used;
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs)?;
