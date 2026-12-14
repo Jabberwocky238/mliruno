@@ -10,8 +10,12 @@
 //!   pass 按函数并行跑看不到模块层的声明）；
 //!   调用的结果（返回目的指针）换成目的指针。
 //!
+//! - 读合并：`or` 树里 2 / 4 / 8 个相邻字节的 `zext(load i8) << 8j` 换成一次宽读（大端顺序再 `bswap`），见 [`LoadCombine`]。
+//!
 //! 都不碰 volatile 的访问。
 
+
+use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
@@ -150,9 +154,126 @@ impl<'a> Rule<'a> for SmallCopyCall {
     }
 }
 
+/// 读合并（同 LLVM InstCombine / AggressiveInstCombine 的 load combine）：`or` 树里 N（2 / 4 / 8）个
+/// `zext(load i8 p + k) << 8j`，字节地址连续、同一块里、中间没有写内存的 op：
+/// 移位按地址递增（小端）→ 一次 `load iN`；按地址递减（大端，`from_be_bytes`）→ `load iN` + `llvm.intr.bswap`；结果更宽再 `zext`
+struct LoadCombine;
+
+/// `or` 树的叶子（只穿过本身没有别处用到的内层 `or`）
+fn or_leaves(ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<ValueId>) {
+    match ssa.value(v).defining::<llvm::OrOp>() {
+        Some(o) if ssa.value(v).uses().len() == 1 => {
+            or_leaves(ssa, o.lhs, out);
+            or_leaves(ssa, o.rhs, out);
+        }
+        _ => out.push(v),
+    }
+}
+
+/// 叶子 `zext(load i8 p) << s`（`s` 可为 0）：（读的 op，地址基址，偏移，移位）
+fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> {
+    let (x, s) = match ssa.value(v).defining::<llvm::ShlOp>() {
+        Some(sh) => (sh.lhs, super::instcombine::cint(ssa, sh.rhs)?),
+        None => (v, 0),
+    };
+    let z = ssa.value(x).defining::<llvm::ZExtOp>()?;
+    let lop = ssa.value(z.arg).defining_op()?;
+    let l = ssa.op(lop).get::<llvm::LoadOp>()?;
+    if l.res != Type::int(8) || l.volatile_ || l.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
+        return None;
+    }
+    let (base, off) = alias::decompose(ssa, l.addr);
+    Some((lop, base, off, s))
+}
+
+/// 块里 `from` 到 `to`（都含）之间有没有可能写内存的 op
+fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId) -> bool {
+    let Some(b) = ssa.op(to).parent_block() else { return true };
+    let mut on = false;
+    for o in ssa.block(b).ops() {
+        on |= o == from;
+        if on {
+            let n = ssa.op(o).name();
+            if n == "llvm.store" || n == "llvm.call" || n == "llvm.invoke" || n == "llvm.inline_asm" || n == "llvm.atomicrmw" || n == "llvm.cmpxchg" || n == "llvm.fence" || n.starts_with("llvm.intr.mem") {
+                return true;
+            }
+        }
+        if o == to {
+            return !on;
+        }
+    }
+    true
+}
+
+impl<'a> Rule<'a> for LoadCombine {
+    type Root = llvm::OrOp;
+
+    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let res = ssa.op(op).results()[0];
+        // 外层还有 `or` 时留给外层合
+        if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).is::<llvm::OrOp>()) {
+            return false;
+        }
+        let Some(w) = r.res.int_width().map(|(w, _)| w) else { return false };
+        let mut leaves = Vec::new();
+        or_leaves(ssa, r.lhs, &mut leaves);
+        or_leaves(ssa, r.rhs, &mut leaves);
+        let n = leaves.len();
+        if !matches!(n, 2 | 4 | 8) || u32::try_from(8 * n).unwrap_or(u32::MAX) > w {
+            return false;
+        }
+        let Some(bytes) = leaves.iter().map(|&v| byte_leaf(ssa, v)).collect::<Option<Vec<_>>>() else { return false };
+        let base = bytes[0].1;
+        if bytes.iter().any(|b| b.1 != base) {
+            return false;
+        }
+        let lo = bytes.iter().map(|b| b.2).min().unwrap_or(0);
+        let (mut le, mut be) = (true, true);
+        let mut seen = [false; 8];
+        for &(_, _, off, s) in &bytes {
+            let Ok(t) = usize::try_from(off - lo) else { return false };
+            if t >= n || seen[t] {
+                return false;
+            }
+            seen[t] = true;
+            le &= s == 8 * t as u64;
+            be &= s == 8 * (n - 1 - t) as u64;
+        }
+        if !(le || be) {
+            return false;
+        }
+        // 都在根所在的块里，最早的读到根之间不写内存
+        let block = ssa.op(op).parent_block();
+        if bytes.iter().any(|b| ssa.op(b.0).parent_block() != block) {
+            return false;
+        }
+        let Some(b) = block else { return false };
+        let first = ssa.block(b).ops().find(|o| bytes.iter().any(|x| x.0 == *o));
+        let Some(first) = first else { return false };
+        if writes_between(ssa, first, op) {
+            return false;
+        }
+        // 最低字节的地址
+        let Some(lo_op) = bytes.iter().find(|b| b.2 == lo).map(|b| b.0) else { return false };
+        let Some(addr) = ssa.op(lo_op).get::<llvm::LoadOp>().map(|l| l.addr) else { return false };
+        let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        let nt = Type::int(u32::try_from(8 * n).unwrap_or(64));
+        let mut v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: nt.clone(), ..Default::default() }, op);
+        if !le {
+            v = rw.create_value(&llvm::ByteSwapOp { in_: v, res: nt.clone(), ..Default::default() }, op);
+        }
+        if u32::try_from(8 * n).unwrap_or(0) < w {
+            v = rw.create_value(&llvm::ZExtOp { arg: v, res: r.res.clone(), ..Default::default() }, op);
+        }
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
 /// 登记到 instcombine
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall);
+    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(LoadCombine);
 }
 
 #[cfg(test)]
@@ -228,5 +349,21 @@ mod tests {
         assert_eq!(f.matches("llvm.store").count(), 2, "{got}");
         assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && f.contains("llvm.intr.memcpy"), "{got}");
         assert!(f.contains("llvm.return %arg0"), "{got}");
+    }
+
+    /// 四个相邻字节按大端拼成 i32（`u32::from_be_bytes`）→ 一次 `load i32` + `bswap`；小端顺序 → 只有 `load i32`
+    #[test]
+    fn load_combine() {
+        let src = |shifts: [u32; 4]| {
+            let mut body = String::new();
+            for (k, s) in shifts.iter().enumerate() {
+                body += &alloc::format!("    %g{k} = llvm.getelementptr %p[{k}] : (!llvm.ptr) -> !llvm.ptr, i8\n    %b{k} = llvm.load %g{k} : !llvm.ptr -> i8\n    %z{k} = llvm.zext %b{k} : i8 to i32\n    %c{k} = llvm.mlir.constant({s} : i32) : i32\n    %s{k} = llvm.shl %z{k}, %c{k} : i32\n");
+            }
+            alloc::format!("llvm.func @f(%p: !llvm.ptr) -> i32 {{\n{body}    %o1 = llvm.or %s0, %s1 : i32\n    %o2 = llvm.or %o1, %s2 : i32\n    %o3 = llvm.or %o2, %s3 : i32\n    llvm.return %o3 : i32\n}}\n")
+        };
+        let be = run(&src([24, 16, 8, 0]));
+        assert!(be.contains("llvm.load") && be.contains("-> i32") && be.contains("llvm.intr.bswap") && !be.contains("-> i8"), "{be}");
+        let le = run(&src([0, 8, 16, 24]));
+        assert!(le.contains("-> i32") && !le.contains("llvm.intr.bswap") && !le.contains("-> i8"), "{le}");
     }
 }
