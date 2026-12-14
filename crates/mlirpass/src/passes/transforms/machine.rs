@@ -216,7 +216,8 @@ pub(super) fn copy_prop(
             if let Some(src) = roles.copy_src(ssa, o) {
                 let dst = ssa.op(o).result(0);
                 let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
-                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s {
+                // 两端类型须相同：aarch64 的 w / x 是同一个寄存器编号，但 w 的拷贝清高 32 位，把源当 x 读就错了
+                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s && ssa.value(dst).ty() == ssa.value(src).ty() {
                     live.push((dst, src));
                     copies.push(o);
                 }
