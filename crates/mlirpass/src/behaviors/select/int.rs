@@ -273,7 +273,17 @@ pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
 
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
 pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(E::Flags, u8)> {
+    use ICmpPredicate as P;
     let w = e.value_width(c.lhs)?;
+    // 与 0 比、只看 N / Z（V 为 0）的谓词：`and` 的结果直接给标志（`and; cmp #0` → `ands`）
+    if matches!(c.predicate, P::Eq | P::Ne | P::Slt | P::Sge | P::Sgt | P::Sle)
+        && e.const_int(c.rhs) == Some(0)
+        && (w == E::XLEN || (w == 32 && E::HighBits::anyext(32)))
+        && let Some(a) = e.get(c.lhs)
+        && let Some(f) = e.ands_zero(a, w)
+    {
+        return Some((f, E::int_cond(c.predicate, w)));
+    }
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
     Some((flags, E::int_cond(c.predicate, w)))
 }
@@ -481,8 +491,8 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
     let (hi, lo) = (flt(over.rhs)?, flt(under.rhs)?);
     let two = |e: u32| 2f64.powi(e as i32);
     let conv = s1.false_value;
-    // 向量：浮点道与整数道同宽
-    if ssa.value(x).ty().element_count().is_some() && FpWidth::of(ssa.value(x).ty().element_type()).map(|f| if f == FpWidth::F64 { 64 } else { 32 }) != Some(w) {
+    // 向量：浮点道与整数道同宽（`element_count` 对标量也给 Some(1)，按有没有形状分：标量 f64 → i32 照常认）
+    if ssa.value(x).ty().shape().is_some() && FpWidth::of(ssa.value(x).ty().element_type()).map(|f| if f == FpWidth::F64 { 64 } else { 32 }) != Some(w) {
         return None;
     }
     let d = ssa.value(conv).defining_op()?;
