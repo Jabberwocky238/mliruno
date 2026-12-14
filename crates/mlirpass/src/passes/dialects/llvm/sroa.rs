@@ -173,7 +173,16 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
             }
             let x = ssa.op(o);
             let name = x.name();
-            if name == "llvm.store" || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
+            // 写到别的栈槽（两边都是 alloca 时，与它们都不是同一个）不重叠，不挡（sha256 的 compress256：
+            // `load %a; load %b; store → %c; store → %d`，第二对之间夹着第一对的写，原来一律当挡路）
+            let other_slot = name == "llvm.store"
+                && src.is_some()
+                && dst.is_some()
+                && x.get::<llvm::StoreOp>().is_some_and(|w| {
+                    let r = crate::alias::root_alloca(ssa, w.addr);
+                    r.is_some() && r != src && r != dst
+                });
+            if (name == "llvm.store" && !other_slot) || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
                 writes = true;
                 break;
             }
