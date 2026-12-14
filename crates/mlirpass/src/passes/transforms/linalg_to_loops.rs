@@ -122,7 +122,7 @@ impl Lower<'_, '_, '_> {
     }
 
     /// 各循环的大小（上游 `createLoopRanges`：按操作数、维的次序取第一个直接以该循环为下标的维）
-    fn loop_sizes(&mut self) -> Option<Vec<ValueId>> {
+    fn loop_sizes(&mut self) -> Option<Vec<crate::passes::Ofr>> {
         let operands: Vec<ValueId> = self.s.inputs.iter().chain(&self.s.outputs).copied().collect();
         let n = self.s.iters.len();
         // 每个循环取哪个（操作数, 维）
@@ -137,7 +137,8 @@ impl Lower<'_, '_, '_> {
             }
         }
         // 按操作数、维的次序建出来
-        let mut built: Vec<((usize, usize), ValueId)> = Vec::new();
+        // 动态维此时建 `memref.dim`，静态维先记下（同上游，常量等建循环时才建）
+        let mut built: Vec<((usize, usize), crate::passes::Ofr)> = Vec::new();
         for (k, &v) in operands.iter().enumerate() {
             let Some(shape) = self.rw.ssa().value(v).ty().dims() else { continue };
             for (i, &d) in shape.iter().enumerate() {
@@ -146,9 +147,9 @@ impl Lower<'_, '_, '_> {
                 }
                 let size = if d == i64::MIN {
                     let c = self.index(i as i64);
-                    self.rw.create_value(&memref::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }, self.op)
+                    crate::passes::Ofr::V(self.rw.create_value(&memref::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }, self.op))
                 } else {
-                    self.index(d)
+                    crate::passes::Ofr::C(d)
                 };
                 built.push(((k, i), size));
             }
@@ -157,8 +158,16 @@ impl Lower<'_, '_, '_> {
     }
 
     fn run(&mut self) {
-        let Some(ubs) = self.loop_sizes() else { return };
+        let Some(sizes) = self.loop_sizes() else { return };
+        // 同上游各循环依次建下界、上界、步长（之后整理时去重）
         let zero = self.index(0);
+        let ubs: Vec<ValueId> = sizes
+            .into_iter()
+            .map(|x| match x {
+                crate::passes::Ofr::V(v) => v,
+                crate::passes::Ofr::C(k) => self.index(k),
+            })
+            .collect();
         let one = self.index(1);
         let (ivs, at) = match self.kind {
             LoopKind::For => self.for_nest(&ubs, zero, one),

@@ -4,7 +4,8 @@
 //! - 没有要释放的：各保留值的所有权都是 `false`。
 //! - 一个要释放、没有保留的：`scf.if %cond { memref.dealloc %m }`。
 //! - 一个要释放、若干保留的：比较对齐后的基址判断别名，线性展开。
-//! - 一般情形：基址与条件存进临时 memref，调用每个符号表里只建一次的 `@dealloc_helper`，再按它算出的结果释放；
+//! - 一般情形：基址与条件存进临时 memref，调用每个符号表里只建一次的 `@dealloc_helper`（建在模块末尾；
+//!   `convert-bufferization-to-memref` 用时建在开头），再按它算出的结果释放；
 //!   根是函数时建不了辅助函数，报错。
 //!
 //! 同上游的部分转换：只改 `dealloc`，不折叠、不去重常量。
@@ -43,20 +44,29 @@ impl Pass for LowerDeallocations {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let fail = |m: &str| PassError::new(self.name(), String::from(m));
-        let module = ssa.op(root).name() == "builtin.module";
-        if !module && !ssa.op(root).is::<func::FuncOp>() {
+        if ssa.op(root).name() != "builtin.module" && !ssa.op(root).is::<func::FuncOp>() {
             return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
-        let deallocs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::DeallocOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        // 每个符号表（模块）一个辅助函数，建在它的末尾
+        Self::lower(&mut rw, root, false, self.name())
+    }
+}
+
+impl LowerDeallocations {
+    /// 降低 `root` 之下的各 `bufferization.dealloc`；`helper_at_start`：辅助函数建在模块开头（`convert-bufferization-to-memref`）
+    /// 还是末尾（`bufferization-lower-deallocations`）
+    pub(crate) fn lower<'s, 'a>(rw: &mut Rewriter<'s, 'a>, root: OpId, helper_at_start: bool, pass: &str) -> Result<(), PassError> {
+        let fail = |m: &str| PassError::new(pass, String::from(m));
+        let module = rw.ssa().op(root).name() == "builtin.module";
+        let deallocs: Vec<OpId> = rw.ssa().op(root).preorder().filter(|&o| rw.ssa().op(o).is::<bufferization::DeallocOp>()).collect();
+        // 每个符号表（模块）一个辅助函数
         let mut helpers: BTreeSet<OpId> = BTreeSet::new();
         if module {
             for &d in &deallocs {
                 let Some(table) = Lowering::symbol_table(rw.ssa(), d) else { continue };
                 let many = rw.ssa().op(d).get::<bufferization::DeallocOp>().is_some_and(|x| x.memrefs.len() > 1);
                 if many && !helpers.contains(&table) {
-                    Lowering::build_helper(&mut rw, table);
+                    Lowering::build_helper(rw, table, helper_at_start);
                     helpers.insert(table);
                 }
             }
@@ -64,7 +74,7 @@ impl Pass for LowerDeallocations {
         for d in deallocs {
             let Some(x) = rw.ssa().op(d).get::<bufferization::DeallocOp>() else { continue };
             let has_helper = Lowering::symbol_table(rw.ssa(), d).is_some_and(|t| helpers.contains(&t));
-            let mut l = Lowering { rw: &mut rw, at: At::Before(d) };
+            let mut l = Lowering { rw: &mut *rw, at: At::Before(d) };
             let replacements = match (x.memrefs.len(), x.retained.len()) {
                 (0, n) => {
                     let f = l.boolean(false);
@@ -260,7 +270,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     /// 在符号表 `table` 末尾建私有的 `@dealloc_helper`（上游 `buildDeallocationLibraryFunction`）
-    fn build_helper(rw: &mut Rewriter<'s, 'a>, table: OpId) {
+    fn build_helper(rw: &mut Rewriter<'s, 'a>, table: OpId, at_start: bool) {
         let Some(&r) = rw.ssa().op(table).regions().first() else { return };
         let Some(&body) = rw.ssa().region(r).blocks().first() else { return };
         let (idx, bit) = (Self::dyn_memref(Type::Index), Self::dyn_memref(Type::I1));
@@ -268,7 +278,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let sig = FunctionType { inputs: inputs.clone(), results: Vec::new() };
         let f = rw.create_at(
             &func::FuncOp { sym_name: String::from("dealloc_helper"), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() },
-            At::End(body),
+            if at_start { At::Start(body) } else { At::End(body) },
         );
         let fr = rw.ssa().op(f).regions()[0];
         let entry = rw.add_block(fr);

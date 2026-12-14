@@ -1,5 +1,6 @@
 //! 通用变换（不属于某个方言）
 
+mod fold_tensor_subset_ops;
 mod aarch64_regalloc;
 mod lower_vector_mask;
 mod vector_multi_reduction;
@@ -80,6 +81,7 @@ mod test_simplify_regions;
 mod verifier;
 mod x86_regalloc;
 
+pub use fold_tensor_subset_ops::FoldTensorSubsetOps;
 pub use aarch64_regalloc::Aarch64RegAlloc;
 pub use x86_regalloc::X86RegAlloc;
 pub(super) use dominance::Dominators;

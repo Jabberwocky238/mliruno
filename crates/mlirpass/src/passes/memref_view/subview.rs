@@ -26,6 +26,12 @@ impl SubViewParts {
         })
     }
 
+    /// 由偏移、尺寸、步长与降维后的类型（extract_slice 的结果 / insert_slice 的源）给出（张量的切片用）
+    pub(crate) fn new(offsets: Vec<Ofr>, sizes: Vec<Ofr>, strides: Vec<Ofr>, reduced: &mlircontext::Type<'_>) -> Self {
+        let result = reduced.dims().unwrap_or_default().into_iter().map(|d| (d != i64::MIN).then_some(d)).collect();
+        Self { offsets, sizes, strides, result }
+    }
+
     /// 降掉的维：从左往右与结果形状对齐，对得上就对上，对不上的大小为 1 的维降掉
     pub(crate) fn dropped_dims(&self) -> Vec<usize> {
         let (sub_sizes, result) = (&self.sizes, &self.result);
