@@ -21,6 +21,11 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn tied(&self) -> Option<usize> {
         None
     }
+    /// 所有必须同一个寄存器的（结果下标, operand 下标）：默认就是 [`MachineOp::tied`] 的第 0 个结果；多个结果里有
+    /// 读改写的（如 aarch64 后变址取数回写的基址是第 1 个结果）覆写这个
+    fn tied_defs(&self) -> Vec<(usize, usize)> {
+        self.tied().map(|o| vec![(0, o)]).unwrap_or_default()
+    }
     fn is_call(&self) -> bool {
         false
     }
@@ -65,7 +70,7 @@ pub(super) trait MachineOp<'a>: Op<'a> {
 /// [`Roles`] 的表项：知道具体类型
 pub(super) trait Role {
     fn copy_src(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
-    fn tied(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
+    fn tied_defs(&self, op: OpRef<&SsaCfg<'_>>) -> Vec<(usize, usize)>;
     fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
@@ -82,8 +87,8 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
         op.get::<T>()?.copy_src()
     }
 
-    fn tied(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize> {
-        op.get::<T>()?.tied()
+    fn tied_defs(&self, op: OpRef<&SsaCfg<'_>>) -> Vec<(usize, usize)> {
+        op.get::<T>().map(|t| t.tied_defs()).unwrap_or_default()
     }
 
     fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
@@ -147,8 +152,14 @@ impl Roles {
         self.table.handler(ssa, op)?.copy_src(ssa.op(op))
     }
 
+    /// 第 0 个结果 tied 到的 operand（[`Roles::tied_defs`] 里结果下标为 0 的那对）
     pub(super) fn tied(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
-        self.table.handler(ssa, op)?.tied(ssa.op(op))
+        self.tied_defs(ssa, op).into_iter().find(|&(r, _)| r == 0).map(|(_, o)| o)
+    }
+
+    /// （结果下标, operand 下标）必须同一个寄存器的各对，见 [`MachineOp::tied_defs`]
+    pub(super) fn tied_defs(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<(usize, usize)> {
+        self.table.handler(ssa, op).map(|h| h.tied_defs(ssa.op(op))).unwrap_or_default()
     }
 
     pub(super) fn is_call(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
