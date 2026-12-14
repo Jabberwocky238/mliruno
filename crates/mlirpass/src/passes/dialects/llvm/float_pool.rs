@@ -31,15 +31,15 @@ pub enum PoolTarget {
 }
 
 impl PoolTarget {
-    /// 位型 `bits`（`double` 为 `f64`）的常量不用进池
-    fn cheap(self, bits: u64, double: bool) -> bool {
+    /// 宽 `fw`、位型 `bits` 的常量不用进池
+    fn cheap(self, bits: u64, fw: FpWidth) -> bool {
         if bits == 0 {
             return true;
         }
         match self {
             PoolTarget::X86 => false,
             // VFPExpandImm：指数 = NOT(b6):b6 重复:b5:b4，尾数 = b3..b0 后面补 0
-            PoolTarget::Aarch64 if double => bits & 0xffff_ffff_ffff == 0 && matches!((bits >> 54) & 0x1ff, 0x100 | 0x0ff),
+            PoolTarget::Aarch64 if fw == FpWidth::F64 => bits & 0xffff_ffff_ffff == 0 && matches!((bits >> 54) & 0x1ff, 0x100 | 0x0ff),
             PoolTarget::Aarch64 => bits & 0x7_ffff == 0 && matches!((bits >> 25) & 0x3f, 0x20 | 0x1f),
         }
     }
@@ -56,17 +56,13 @@ impl FloatConstantPool {
     }
 }
 
-/// 常量 op 的（位型, 是否 `f64`）；不是 `f32` / `f64` 常量为 `None`
-fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, bool)> {
+/// 常量 op 的（位型, 宽度）；不是 `f32` / `f64` 常量为 `None`
+fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, FpWidth)> {
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
-    let double = match c.res {
-        Type::Float(FloatKind::F64) => true,
-        Type::Float(FloatKind::F32) => false,
-        _ => return None,
-    };
+    let fw = FpWidth::of(&c.res)?;
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &c.value else { return None };
-    let bits = FpWidth::of_double(double).literal_bits(lit)?.cast_unsigned();
-    Some((if double { bits } else { bits & 0xffff_ffff }, double))
+    let bits = fw.literal_bits(lit)?.cast_unsigned();
+    Some((if fw == FpWidth::F64 { bits } else { bits & 0xffff_ffff }, fw))
 }
 
 impl Pass for FloatConstantPool {
@@ -126,7 +122,7 @@ impl Pass for FloatConstantPool {
             );
             // 每块一个 addressof（放在块里第一个要进池的常量处）
             let mut bases: Vec<(BlockId, ValueId)> = Vec::new();
-            for (c, bits, double) in consts {
+            for (c, bits, fw) in consts {
                 let Some(blk) = b.ssa.op(c).parent_block() else { continue };
                 let at = At::Before(c);
                 let base = match bases.iter().find(|(x, _)| *x == blk) {
@@ -148,7 +144,10 @@ impl Pass for FloatConstantPool {
                     },
                     at,
                 );
-                let ty = Type::Float(if double { FloatKind::F64 } else { FloatKind::F32 });
+                let ty = Type::Float(match fw {
+                    FpWidth::F64 => FloatKind::F64,
+                    FpWidth::F32 => FloatKind::F32,
+                });
                 let v = b.value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
                 b.ssa.op_mut(c).replace(&[v]);
             }
