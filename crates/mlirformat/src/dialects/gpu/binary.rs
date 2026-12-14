@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "gpu.binary",
-    format = "$sym_name ` ` (`<` $offloadingHandler^ `>`)? attr-dict $objects"
+    format = "$sym_name ` ` (`<` $offloadingHandler^ `>`)? attr-dict $objects",
+    traits(ConfinedAttr<GPUObjectArrayAttr, ArrayMinCount<1>>(objects))
 )]
 pub struct BinaryOp {
     #[attr(symbol)]

@@ -12,7 +12,7 @@ use crate::function::{EntryArg, dict_at, dict_text, parse_args, parse_results, p
 use crate::{mlir, Cursor, DynamicSizes, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 mod constraints;
-use constraints::{DynamicSharedMemory, GpuAllocSymbols, GpuReturn, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope, AnyIntegerOrFloat, AnyUnrankedMemRef, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle};
+use constraints::{GPUObjectArrayAttr, DynamicSharedMemory, GpuAllocSymbols, GpuReturn, MemcpyCompatible, MmaLoad, MmaStore, NamedBarrierScope, AnyIntegerOrFloat, AnyUnrankedMemRef, GPU_AsyncToken, GPU_DynamicSharedMemRef, GPU_MMAMatrix, GPU_MMAMemRef, GPU_MMAStoreSrc, GPU_NamedBarrier, GPU_PrintfArg, GPU_SparseDnTensorHandle, GPU_SparseSpGEMMOpHandle, GPU_SparseSpMatHandle};
 
 #[mlir::dialect("gpu")]
 pub struct GpuDialect;

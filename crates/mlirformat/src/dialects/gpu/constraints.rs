@@ -202,3 +202,17 @@ impl Constraint<(&ValueId, &ValueId)> for MmaStore {
         Ok(())
     }
 }
+
+/// `GPUObjectArrayAttr`：`#gpu.object<..>` 的数组（`CompilationAttrs.td`，`TypedArrayAttrBase<GPU_ObjectAttr, ..>`）
+pub struct GPUObjectArrayAttr;
+
+impl crate::AttrConstraint for GPUObjectArrayAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        let Attribute::Array(xs) = a else { return false };
+        xs.iter().all(|x| matches!(x, Attribute::Extended { ext, .. } if &*ext.name == "gpu.object"))
+    }
+
+    fn summary() -> String {
+        String::from("an array of GPU object attributes")
+    }
+}
