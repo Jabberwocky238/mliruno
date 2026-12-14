@@ -9,7 +9,8 @@
 //!
 //! 另外把扩展套扩展合成一个：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源值，内层没人用了就删掉。
 //!
-//! 块参数（循环里传递的值）当作未知；只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
+//! 块参数的已知位取各前驱传来的值的交汇（乐观初值，迭代到不动点，循环里传递的值也算得出）；没有前驱的块参数
+//! （函数形参）当作未知。只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
 use alloc::vec::Vec;
 
@@ -17,7 +18,7 @@ use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Gpr};
 use mlirformat::{Exec, SsaCfg};
 use mlircontext::{IdMap, OpId, ValueId};
 
-use crate::{Pass, PassCx, PassError};
+use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// aarch64 的多余扩展消除
 #[derive(Default)]
@@ -40,10 +41,11 @@ impl Pass for Aarch64ExtElim {
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+        let branches = BranchTable::machine();
         for f in funcs {
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
-                if !round(ssa, f) {
+                if !round(ssa, f, &branches) {
                     break;
                 }
             }
@@ -76,7 +78,8 @@ fn ext_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<Ext> {
     None
 }
 
-/// 一个值的已知位：`zero` 位往上都是 0；`sign`：值等于自己低 `sign` 位的符号扩展。都是 64 时什么也不知道
+/// 一个值的已知位：`zero` 位往上都是 0；`sign`：值等于自己低 `sign` 位的符号扩展。都是 64 时什么也不知道；
+/// 交汇取较宽者（[`Known::join`]）
 #[derive(Clone, Copy)]
 struct Known {
     zero: u8,
@@ -85,7 +88,14 @@ struct Known {
 
 const UNKNOWN: Known = Known { zero: 64, sign: 64 };
 
+/// 还没算到（乐观初值：值是 0）
+const BOTTOM: Known = Known { zero: 0, sign: 1 };
+
 impl Known {
+    fn join(self, o: Known) -> Known {
+        Known { zero: self.zero.max(o.zero), sign: self.sign.max(o.sign) }
+    }
+
     fn zext(w: u8) -> Self {
         Known { zero: w, sign: (w + 1).min(64) }
     }
@@ -113,13 +123,22 @@ fn bits(m: u64) -> u8 {
 
 /// `o` 的结果（第一个）的已知位
 fn known_of(ssa: &SsaCfg<'_>, o: OpId, k: &IdMap<ValueId, Known>) -> Known {
-    let get = |v: ValueId| k.get(&v).copied().unwrap_or(UNKNOWN);
+    let get = |v: ValueId| k.get(&v).copied().unwrap_or(BOTTOM);
     let op = ssa.op(o);
     let mut r = if let Some(e) = ext_of(ssa, o) {
         if e.signed { Known::sext(e.width) } else { Known::zext(e.width) }
     } else if let Some(u) = op.get::<aarch64::Ubfm>() {
-        // `lsr #s`：imms = 63，immr = s
-        if u.imms == 63 { Known::zext(64 - u.immr) } else { UNKNOWN }
+        if u.imms == 63 {
+            // `lsr #s`：imms = 63，immr = s
+            Known::zext(get(u.rn).zero.saturating_sub(u.immr))
+        } else if u.imms >= u.immr {
+            // `ubfx`：取 immr..=imms 位放到最低
+            Known::zext((u.imms - u.immr + 1).min(get(u.rn).zero.saturating_sub(u.immr)))
+        } else {
+            // `ubfiz` / `lsl #s`：低 imms + 1 位左移 64 - immr 位（lsl 时 imms + 1 = 64 - s 正是全部有效位）
+            let s = 64 - u.immr;
+            Known::zext((get(u.rn).zero.min(u.imms + 1) + s).min(64))
+        }
     } else if let Some(m) = op.get::<aarch64::Movz>() {
         Known::constant(u64::from(m.imm16) << (16 * u32::from(m.hw)))
     } else if let Some(m) = op.get::<aarch64::Movn>() {
@@ -145,6 +164,19 @@ fn known_of(ssa: &SsaCfg<'_>, o: OpId, k: &IdMap<ValueId, Known>) -> Known {
         if l.rt.wide { Known::sext(16) } else { Known::zext(32) }
     } else if op.get::<aarch64::Ldrsw>().is_some() || op.get::<aarch64::LdrswReg>().is_some() {
         Known::sext(32)
+    } else if let Some(a) = op.get::<aarch64::AndShift>().filter(|a| a.amount == 0) {
+        Known::zext(get(a.rn).zero.min(get(a.rm).zero))
+    } else if let Some(a) = op.get::<aarch64::OrrShift>().filter(|a| a.amount == 0) {
+        Known::zext(get(a.rn).zero.max(get(a.rm).zero))
+    } else if let Some(a) = op.get::<aarch64::EorShift>().filter(|a| a.amount == 0) {
+        Known::zext(get(a.rn).zero.max(get(a.rm).zero))
+    } else if let Some(a) = op.get::<aarch64::AddShift>().filter(|a| a.amount == 0) {
+        // 进位最多多一位
+        Known::zext((get(a.rn).zero.max(get(a.rm).zero) + 1).min(64))
+    } else if let Some(l) = op.get::<aarch64::Lsrv>() {
+        Known::zext(get(l.rn).zero)
+    } else if let Some(d) = op.get::<aarch64::Udiv>() {
+        Known::zext(get(d.rn).zero)
     } else if let Some(c) = op.get::<aarch64::Csel>() {
         let (a, b) = (get(c.rn), get(c.rm));
         Known { zero: a.zero.max(b.zero), sign: a.sign.max(b.sign) }
@@ -227,18 +259,52 @@ fn replaceable(ssa: &SsaCfg<'_>, r: ValueId, src: ValueId) -> bool {
 }
 
 /// 一遍：算已知位与所需位，删 / 改扩展。有改动返回 `true`
-fn round(ssa: &mut SsaCfg<'_>, f: OpId) -> bool {
+fn round(ssa: &mut SsaCfg<'_>, f: OpId, branches: &BranchTable) -> bool {
     let Some(&region) = ssa.op(f).regions().first() else { return false };
-    let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
-    // 已知位：按块的次序向前算两遍（定义在后面的块里的值第二遍才有）
+    let blocks: Vec<_> = ssa.region(region).blocks().to_vec();
+    let ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
+    // 已知位：从"还没算到"往上涨到不动点（块参数取各前驱传来的值的交汇；交汇与各 op 的推算都是单调的）
     let mut known: IdMap<ValueId, Known> = IdMap::default();
-    for _ in 0..2 {
+    let mut converged = false;
+    for _ in 0..64 {
+        let mut changed = false;
+        let mut set = |known: &mut IdMap<ValueId, Known>, v: ValueId, k: Known| {
+            if known.get(&v).is_none_or(|&o| o.zero != k.zero || o.sign != k.sign) {
+                known.insert(v, k);
+                changed = true;
+            }
+        };
+        for &b in &blocks {
+            let preds = ssa.block(b).preds();
+            for (i, &a) in ssa.block(b).args().iter().enumerate() {
+                let mut k = if preds.is_empty() { UNKNOWN } else { BOTTOM };
+                for p in preds {
+                    match branches.operands(ssa, p.op, p.index as usize).and_then(|vs| vs.get(i).copied()) {
+                        Some(x) => k = k.join(known.get(&x).copied().unwrap_or(BOTTOM)),
+                        None => k = UNKNOWN,
+                    }
+                }
+                set(&mut known, a, k);
+            }
+        }
         for &o in &ops {
             if ssa.op(o).results().len() == 1 {
                 let k = known_of(ssa, o, &known);
-                known.insert(ssa.op(o).result(0), k);
+                set(&mut known, ssa.op(o).result(0), k);
+            } else {
+                for &r in ssa.op(o).results() {
+                    set(&mut known, r, UNKNOWN);
+                }
             }
         }
+        if !changed {
+            converged = true;
+            break;
+        }
+    }
+    // 没收敛（到了迭代上限）时乐观值不可信，全当未知
+    if !converged {
+        known.clear();
     }
     // 所需位：从 0 往上涨到不动点
     let mut dem: IdMap<ValueId, u8> = IdMap::default();
