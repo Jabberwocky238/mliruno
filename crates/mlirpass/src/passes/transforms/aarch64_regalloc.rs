@@ -43,6 +43,11 @@ impl Pass for Aarch64RegAlloc {
         "aarch64-regalloc"
     }
 
+    /// 逐函数分配（含分配后的 ldp / stp 合并），函数间互不依赖：与前面的调度合成一组，按函数并行
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         regalloc::run(ssa, cx.dialects(), op, &Aarch64::new(), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         pair_ldst(ssa, cx.dialects(), op);

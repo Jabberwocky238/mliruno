@@ -44,6 +44,11 @@ impl Pass for X86RegAlloc {
         "x86-regalloc"
     }
 
+    /// 逐函数分配，函数间互不依赖：按函数并行
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         regalloc::run(ssa, cx.dialects(), op, &X86::new(), self.fast).map_err(|e| PassError::new(self.name(), e))
     }

@@ -101,6 +101,12 @@ impl Pass for RiscvRegAlloc {
         "riscv-regalloc"
     }
 
+    /// 逐函数分配（含分支松弛），函数间互不依赖：与前面的调度合成一组，按函数并行。常量池是模块级的（池在模块里、
+    /// 基址寄存器整个模块共用），打开时不按函数
+    fn per_function(&self) -> bool {
+        self.pool.is_empty()
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         if !self.pool.is_empty() {
             riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
