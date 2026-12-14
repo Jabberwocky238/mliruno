@@ -1393,6 +1393,24 @@ impl<'a> Rule<'a> for PtrToInt {
     }
 }
 
+/// llvm.inttoptr：`inttoptr(ptrtoint p)` → `p`（指针类型相同、整数是 64 位；同 LLVM InstCombine 折往返）。闭包按 `&mut` 捕获的
+/// 局部变量的指针经整数槽转一圈（`Map<Range, 闭包>` 的状态被 SROA 拆成 i64 片）后，别名分析、SROA 都认不出它指向哪个 alloca：
+/// bench 的 input() 里 xorshift 的 x 因此每圈读一次写三次栈
+struct IntToPtr;
+
+impl<'a> Rule<'a> for IntToPtr {
+    type Root = llvm::IntToPtrOp;
+
+    fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Some(p) = ssa.value(r.arg).defining::<llvm::PtrToIntOp>() else { return false };
+        if width(ssa.value(r.arg).ty()) != Some(64) || *ssa.value(p.arg).ty() != r.res || r.dereferenceable.is_some() {
+            return false;
+        }
+        to_value(rw, op, p.arg)
+    }
+}
+
 /// 上游 `matchFunnelShift` 的常量情形：`or (shl x, c), (lshr x, w - c)` → `llvm.intr.fshl(x, x, c)`（循环移位；
 /// 两边可以交换，`0 < c < w`）
 struct FunnelShift;
@@ -1615,7 +1633,7 @@ impl<'a> Rule<'a> for ThreeWay {
 
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
     super::memory::register(t);
