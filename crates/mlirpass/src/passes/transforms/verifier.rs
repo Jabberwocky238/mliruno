@@ -4,7 +4,7 @@
 //!   定义所在的 region 里）；用在定义它的 op 自己的 region 里不行；图 region（`HasOnlyGraphRegion`）里同一块不论先后；
 //!   不可达的块里的使用不查（同 MLIR）。
 //! - 符号引用（MLIR `SymbolUserOpInterface::verifySymbolUses`）：`func.call` 的被调函数存在、实参 / 结果的个数与类型
-//!   与签名一致；`memref.get_global` 的全局存在、类型一致；`llvm.call` 的被调函数（函数、别名或 ifunc）存在。
+//!   与签名一致；`func.constant` 引用的函数存在、类型一致；`memref.get_global` 的全局存在、类型一致；`llvm.call` 的被调函数（函数、别名或 ifunc）存在。
 //!
 //! 不自动跑：需要时调 [`Verifier::verify`]（uno-opt 的选项、测试、调试某个 pass）。
 
@@ -189,6 +189,13 @@ impl Run<'_, '_, '_> {
             if let Some(i) = ft.results.iter().zip(&call.results).position(|(a, b)| a != b) {
                 return Err(format!("result type mismatch at index {i}"));
             }
+        } else if let Some(c) = o.get::<func::Constant>() {
+            let name = Self::leaf(&c.value);
+            let f = self.lookup(op, &name).and_then(|f| self.ssa.op(f).get::<func::FuncOp>());
+            let Some(f) = f else { return Err(format!("reference to undefined function '{name}'")) };
+            if f.function_type != c.result {
+                return Err(String::from("reference to function with mismatched type"));
+            }
         } else if let Some(g) = o.get::<memref::GetGlobalOp>() {
             let name = Self::leaf(&g.name);
             let global = self.lookup(op, &name).and_then(|x| self.ssa.op(x).get::<memref::GlobalOp>());
@@ -278,5 +285,14 @@ mod tests {
 }
 ";
         assert_eq!(verify(src), Err(String::from("'arith.addi' op operand #0 does not dominate this use")));
+    }
+
+    /// `func.constant` 引用的函数（上游 Dialect/Func/invalid.mlir）
+    #[test]
+    fn func_constant_symbol() {
+        let undefined = "module {\n  func.func @f() {\n    %x = constant @qux : (i32) -> ()\n    return\n  }\n}\n";
+        assert_eq!(verify(undefined), Err(String::from("'func.constant' op reference to undefined function 'qux'")));
+        let mismatch = "module {\n  func.func @foo() {\n    %x = constant @foo : (i32) -> ()\n    return\n  }\n}\n";
+        assert_eq!(verify(mismatch), Err(String::from("'func.constant' op reference to function with mismatched type")));
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "func.func",
     default_dialect = "func",
-    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
+    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, DictArrayAttr(arg_attrs, res_attrs), EntryMatchesSignature(function_type, body))
 )]
 pub struct FuncOp {
     pub sym_name: String,

@@ -27,11 +27,16 @@ impl FuncDialect {
 
 mod call;
 mod call_indirect;
+mod constraints;
 mod constant;
 mod func_op;
 mod return_;
+#[cfg(test)]
+mod test_verify;
 
 pub use call::Call;
+#[allow(unused_imports)]
+use constraints::{CalleeTypes, EntryMatchesSignature, ReturnMatchesFunc};
 pub use call_indirect::CallIndirect;
 pub use constant::Constant;
 pub use func_op::FuncOp;

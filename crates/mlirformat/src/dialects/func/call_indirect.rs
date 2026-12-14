@@ -1,7 +1,10 @@
 use super::*;
 
 /// `func.call_indirect %callee(%args) {attrs} : (ins) -> outs`
-#[mlir::op("func.call_indirect")]
+#[mlir::op(
+    "func.call_indirect",
+    traits(AnyType(callee_operands, results), CalleeTypes(callee, callee_operands, results))
+)]
 pub struct CallIndirect {
     pub callee: ValueId,
     #[name = "calleeOperands"]
