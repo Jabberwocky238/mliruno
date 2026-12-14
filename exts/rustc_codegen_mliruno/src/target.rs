@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, RangeCheckSplit, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
@@ -224,7 +224,9 @@ impl Machine {
             Machine::X86_64 => pm.add(mliruno::pass::LoopVectorize::x86()),
             _ => pm,
         };
-        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
+        // 循环不变的分支提到循环前（同 LLVM SimpleLoopUnswitch 在 LICM 之前）：hashbrown get 的空表判断拆出去后，读种子成了必经、LICM 才提得出
+        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
+        let pm = pm.add(LoopUnswitch::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
         // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
         let pm = match self {
             Machine::Aarch64 { .. } => pm.add(mliruno::pass::SlpVectorize::aarch64()),
