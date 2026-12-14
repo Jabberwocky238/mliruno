@@ -299,6 +299,8 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
+/// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
+const COLD_EDGE_TO_END: bool = false;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
 const REBASE_FRAME: bool = false;
 /// 调用所在块相对循环头的频率不超过这么多才算冷
@@ -473,8 +475,112 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
         self.ret_fixups(&regs, n, &saves, fp_slot);
+        if COLD_EDGE_TO_END {
+            self.sink_cold_edges();
+        }
         self.thread_jumps();
         Ok(())
+    }
+
+    /// 各自然循环的（头，块）：回边 b → h，h 支配 b；循环体为不经 h 能走到 b 的块与 h
+    fn natural_loops(&self, blocks: &[BlockId]) -> Vec<(BlockId, BTreeSet<BlockId>)> {
+        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let succ = |b: BlockId| -> Vec<usize> { self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default() };
+        let sv: Vec<Vec<usize>> = blocks.iter().map(|&b| succ(b)).collect();
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
+        for (b, ss) in sv.iter().enumerate() {
+            for &s in ss {
+                preds[s].push(b);
+            }
+        }
+        let dom = Dominators::new(&sv);
+        let dominates = |a: usize, mut b: usize| -> bool {
+            loop {
+                if a == b {
+                    return true;
+                }
+                match dom.idom[b] {
+                    Some(p) if p != b => b = p,
+                    _ => return false,
+                }
+            }
+        };
+        let mut loops = Vec::new();
+        for (b, ss) in sv.iter().enumerate() {
+            for &h in ss {
+                if dom.idom[b].is_none() || !dominates(h, b) {
+                    continue;
+                }
+                let mut body: BTreeSet<usize> = BTreeSet::from([h]);
+                let mut work = vec![b];
+                while let Some(x) = work.pop() {
+                    if body.insert(x) {
+                        work.extend(preds[x].iter().copied());
+                    }
+                }
+                loops.push((blocks[h], body.into_iter().map(|k| blocks[k]).collect()));
+            }
+        }
+        loops
+    }
+
+    /// 分配后的冷边块外移（同 LLVM MachineBlockPlacement 把只拷贝再跳走的冷边块移出热链）：条件跳转落空到一个只有它一个前驱、
+    /// 不止一条 op、以无条件跳转结尾的边块（拆边放的拷贝），而跳转目标正是边块之后的块（热路径每次都跳过它）时，若边块那一侧冷——
+    /// 分支权重说它少走，或条件跳转在循环里、边块跳出循环而另一侧留在循环里——就条件取反（跳到边块、落空到之后的块），边块挪到函数末尾
+    fn sink_cold_edges(&mut self) {
+        let roles = self.isa.roles();
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let n = blocks.len();
+        if n < 3 {
+            return;
+        }
+        let loops: Vec<(BlockId, BTreeSet<BlockId>)> = self.natural_loops(&blocks);
+        // 单前驱、无条件跳走的边块（拆边放的拷贝与搬运）
+        let edge_blocks: BTreeSet<BlockId> = blocks
+            .iter()
+            .copied()
+            .filter(|&b| {
+                let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+                self.ssa().block(b).preds().len() == 1 && ops.last().is_some_and(|&j| roles.fall(self.ssa(), j).is_none() && self.ssa().op(j).successors().len() == 1)
+            })
+            .collect();
+        let mut moved: Vec<BlockId> = Vec::new();
+        for k in 0..n - 2 {
+            let (x, e, next) = (blocks[k], blocks[k + 1], blocks[k + 2]);
+            if moved.contains(&x) || moved.contains(&e) {
+                continue;
+            }
+            let Some(t) = self.ssa().block(x).ops().last() else { continue };
+            // 条件跳转：后继 0 跳转目标、1 落空
+            if roles.fall(self.ssa(), t) != Some(1) || self.ssa().op(t).successors() != [next, e] {
+                continue;
+            }
+            // 边块：只有这一个前驱、不止一条 op、无条件跳走（不落空）
+            let eops: Vec<OpId> = self.ssa().block(e).ops().collect();
+            let Some(&j) = eops.last() else { continue };
+            if eops.len() < 2 || self.ssa().block(e).preds().len() != 1 || roles.fall(self.ssa(), j).is_some() {
+                continue;
+            }
+            let [dest] = self.ssa().op(j).successors()[..] else { continue };
+            // 边块那一侧冷
+            let w = self.ssa().op(t).attrs().iter().find(|a| &*a.name == crate::behaviors::WEIGHTS).and_then(|a| a.value.as_ref()?.dense_values());
+            // 错误汇合块：不是循环头，许多条（≥ 4）边经只拷贝的边块汇到这里
+            let sink = !loops.iter().any(|(h, _)| *h == dest) && self.ssa().block(dest).preds().iter().filter(|u| self.ssa().op(u.op).parent_block().is_some_and(|b| edge_blocks.contains(&b))).count() >= 4;
+            let cold = match w.as_deref() {
+                Some(&[taken, fall]) => fall.saturating_mul(16) <= taken,
+                _ => loops.iter().any(|(_, l)| l.contains(&x) && l.contains(&next) && !l.contains(&dest)) || sink,
+            };
+            if !cold || !roles.invert(&mut self.cx.ssa, t) {
+                continue;
+            }
+            moved.push(e);
+        }
+        if moved.is_empty() {
+            return;
+        }
+        let mut order: Vec<BlockId> = blocks.iter().copied().filter(|b| !moved.contains(b)).collect();
+        order.extend(moved);
+        self.cx.ssa.region_mut(self.region).reorder(order);
     }
 
     /// 只有一条无条件跳转的块（拆边后没有搬运的，如循环回边）：不经落空到它的前驱直接跳到它的目标，没人再到它就删掉
