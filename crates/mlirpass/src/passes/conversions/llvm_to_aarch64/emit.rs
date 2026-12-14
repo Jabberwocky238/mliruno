@@ -252,6 +252,40 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         W::BITS
     }
 
+    /// `v` 是全 1（`movn #0`，或还没转的 llvm 常量 `-1`）
+    fn is_ones(&self, v: ValueId) -> bool {
+        let ssa = self.rw.ssa();
+        if let Some(m) = ssa.value(v).defining::<aarch64::Movn>() {
+            return m.imm16 == 0 && m.hw == 0 && (m.rd.wide || W::BITS == 32);
+        }
+        ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(x) == Some(-1)))
+    }
+
+    /// `v` 是只被一处用的按位取反（`eor x, 全1` 或 `orn zr, x`，同宽）时的 `x`：`and` / `orr` / `eor` 改成
+    /// `bic` / `orn` / `eon`（同 LLVM）
+    fn inverted(&self, v: ValueId) -> Option<ValueId> {
+        let ssa = self.rw.ssa();
+        let val = ssa.value(v);
+        if val.uses().len() != 1 {
+            return None;
+        }
+        let wide = W::BITS == 64;
+        if let Some(x) = val.defining::<aarch64::EorShift>()
+            && x.amount == 0
+            && x.rd.num.is_none()
+            && x.rd.wide == wide
+        {
+            if self.is_ones(x.rm) {
+                return Some(x.rn);
+            }
+            if self.is_ones(x.rn) {
+                return Some(x.rm);
+            }
+        }
+        let o = val.defining::<aarch64::OrnShift>()?;
+        (o.amount == 0 && o.rd.num.is_none() && o.rd.wide == wide && self.is_zero_reg(o.rn)).then_some(o.rm)
+    }
+
     /// 同 [`Self::shifted`]，再加循环右移（`ror` 即 `extr x, x, x, #r`，shift 字段 3）：`and` / `orr` / `eor` 用，`add` / `sub` 没有
     fn shifted_logic(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
         if let Some(s) = self.shifted(v) {
@@ -722,6 +756,12 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        if let Some(x) = self.inverted(b) {
+            return self.v(&aarch64::BicShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
+        if let Some(x) = self.inverted(a) {
+            return self.v(&aarch64::BicShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
@@ -736,6 +776,12 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        if let Some(x) = self.inverted(b) {
+            return self.v(&aarch64::OrnShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
+        if let Some(x) = self.inverted(a) {
+            return self.v(&aarch64::OrnShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
@@ -745,6 +791,17 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        // 全 1：`mvn`（`orn rd, zr, a`），一条
+        if self.is_ones(b) && !self.is_ones(a) {
+            let z = self.zero();
+            return self.v(&aarch64::OrnShift { rn: z, rm: a, rd: self.xv(), shift: 0, amount: 0 });
+        }
+        if let Some(x) = self.inverted(b) {
+            return self.v(&aarch64::EonShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
+        if let Some(x) = self.inverted(a) {
+            return self.v(&aarch64::EonShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
         let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),

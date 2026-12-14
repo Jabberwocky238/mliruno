@@ -87,6 +87,24 @@ impl SchedOp<'_> for aarch64::AddsShift {
     }
 }
 
+impl SchedOp<'_> for aarch64::BicShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::OrnShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
+impl SchedOp<'_> for aarch64::EonShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
 impl SchedOp<'_> for aarch64::AndShift {
     fn sched(&self) -> Sched {
         shifted(self.amount)
@@ -157,6 +175,7 @@ fn model() -> Model {
     m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
     m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>().typed::<aarch64::AddsShift>();
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
+    m.typed::<aarch64::BicShift>().typed::<aarch64::OrnShift>().typed::<aarch64::EonShift>();
     m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
     m.pure::<aarch64::Umulh>(5);
     // 32 × 32 → 64 位乘加（`umull` 即 `umaddl` 加零寄存器）：同 32 位乘加 3 拍（A510 的 `[SU]MADDLrrr`）
