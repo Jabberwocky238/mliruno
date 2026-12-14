@@ -1687,7 +1687,8 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
   - 原因 5：sha1 每块的取数据：16 字的清零循环 + 逐字节 `ldrb` 拼大端字（各带边界检查）没展开、没合成 `ldr` + `rev`。修法（部分）：
     读合并——instcombine 把 or 树里相邻字节的 `zext(load i8) << 8j` 换成一次宽读、大端再 `bswap`（eb26debb5）；
     约束消除认 `add` / `shl` / `mul` 的上界事实 v ≤ 线性式，由 i < 16 推出 4i + 3 < 64（a9cecd5f6），边界检查消掉后读合并才生效。
-    待续：16 次常量循环为何没展开（等统筹的逐 pass IR）。
+    出口只比指针（chunks_exact + enumerate）所以没有 i < 16 → llvm-indvars 加 LFTR，指针出口换成同步计数器比较（9f3c9dbd6，设计同 42，42 已复核）。
+    待续：16 次常量循环为何没展开（可用 73 的 MLIRUNO_DUMP_DIR 逐 pass 看，由统筹跑）。
   - 原因 4 进展：统筹同意 INLINE_LIMIT 150 + 认 `#[inline]`（×2）/ `#[inline(always)]`（不受限），补丁已备好，等 73 修内联放大后选指令留下 `unrealized_conversion_cast` 再提交。
 - 5b（rand、hex、crc32、adler32 + 42 转来的浮点常量池 / switch）静态对比 objdump（基线 22:37 产物）：
   - rand `kern::rand` 540 字节 vs LLVM 252。原因 1：u64×u64→u128（fastrand wyrand）出 `mul` + `umulh` + 两条乘零寄存器的 `madd` 交叉积 →
