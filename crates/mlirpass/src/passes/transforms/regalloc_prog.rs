@@ -106,7 +106,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
             let Some(j) = ops[..i].iter().position(|&x| x == d) else { continue };
-            if roles.tied(ssa, d).is_some() || roles.is_call(ssa, d) {
+            if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
                 continue;
             }
             let touches = |x: OpId| {
@@ -218,18 +218,20 @@ impl Prog {
                     });
                     ins.slots.push(Slot::Use(i, vr));
                 }
-                let tied = roles.tied(ssa, o).and_then(|t| at_operand.get(&t).copied());
+                // 读改写：（第几个结果，交给 regalloc2 的第几个 operand）
+                let tied: Vec<(usize, usize)> = roles.tied_defs(ssa, o).into_iter().filter_map(|(r, t)| at_operand.get(&t).map(|&k| (r, k))).collect();
                 let mut fixed_defs = PRegSet::empty();
                 for (i, &v) in r.results().iter().enumerate() {
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
-                    ins.operands.push(match (fixed, tied) {
+                    let reuse = tied.iter().find(|&&(r, _)| r == i).map(|&(_, k)| k);
+                    ins.operands.push(match (fixed, reuse) {
                         (Some(pr), _) => {
                             fixed_defs.add(pr);
                             Operand::reg_fixed_def(vr, pr)
                         }
-                        (None, None) if let Some(&pr) = hints.get(&v) => Operand::reg_fixed_def(vr, pr),
-                        (None, Some(t)) if i == 0 => Operand::reg_reuse_def(vr, t),
-                        (None, _) => Operand::reg_def(vr),
+                        (None, Some(k)) => Operand::reg_reuse_def(vr, k),
+                        (None, None) if tied.is_empty() && let Some(&pr) = hints.get(&v) => Operand::reg_fixed_def(vr, pr),
+                        (None, None) => Operand::reg_def(vr),
                     });
                     if fixed.is_none() {
                         p.virtual_defs.push(v);
