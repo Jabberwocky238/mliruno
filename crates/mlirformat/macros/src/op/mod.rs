@@ -80,9 +80,10 @@ impl Parse for Args {
                 "traits" => {
                     let c;
                     syn::parenthesized!(c in input);
-                    // `Name` 或 `Name(a, b, ..)`
+                    // `Name`、`Name(a, b, ..)` 或 `Name<参数>(a, b, ..)`
                     while !c.is_empty() {
                         let t: Ident = c.parse()?;
+                        let generics: Option<syn::AngleBracketedGenericArguments> = if c.peek(Token![<]) { Some(c.parse()?) } else { None };
                         if c.peek(syn::token::Paren) {
                             let inner;
                             syn::parenthesized!(inner in c);
@@ -90,9 +91,12 @@ impl Parse for Args {
                             if t == "AllTypesMatch" {
                                 a.matches.push(list.clone());
                             }
-                            a.items.push((t, Some(list)));
+                            a.items.push((t, generics, Some(list)));
                         } else {
-                            a.items.push((t.clone(), None));
+                            if let Some(g) = generics {
+                                return Err(Error::new_spanned(g, "带参数的项要写字段：`名字<参数>(字段, ..)`"));
+                            }
+                            a.items.push((t.clone(), None, None));
                             a.traits.push(t);
                         }
                         if c.parse::<Option<Token![,]>>()?.is_none() {

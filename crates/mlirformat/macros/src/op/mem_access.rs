@@ -13,8 +13,8 @@ pub const NAMES: [&str; 6] = ["Reads", "Writes", "ReadsBytes", "WritesBytes", "O
 
 /// `MemAccess` 的实现；没有访存项时为空
 pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
-    let list = |name: &'static str| items.iter().filter(move |(c, _)| c == name).filter_map(|(c, a)| a.as_ref().map(|a| (c, a)));
-    if !items.iter().any(|(c, a)| a.is_some() && NAMES.iter().any(|n| c == n)) {
+    let list = |name: &'static str| items.iter().filter(move |(c, _, _)| c == name).filter_map(|(c, _, a)| a.as_ref().map(|a| (c, a)));
+    if !items.iter().any(|(c, _, a)| a.is_some() && NAMES.iter().any(|n| c == n)) {
         return Ok(quote!());
     }
     // 单个 operand 字段

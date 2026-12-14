@@ -1,32 +1,39 @@
 //! op 自己的约束（SPEC 6.4 / 12.13）：按 `traits(..)` 生成 `IRVerify::ir_verify` 的函数体。
 //!
 //! 生成的语句在 `&self`、`ctx`、`ssa: &SsaCfg`、`op: OpId`（自己的 id）之下求值，返回 `Result<(), String>`：
-//! 1. 先是全部类型约束项 `约束名(字段, ..)`（同 ODS 先查操作数、结果的类型）：字段是 operand 时查它的值的类型，是结果时查字段里的类型；
-//!    约束名是 `mlirformat::TypeConstraint` 的变体，报错 "operand #k must be .., but got '..'"（k 为第几个 operand / 结果字段）；
+//! 1. 先是全部类型约束项 `约束名(字段, ..)` / `约束名<参数>(字段, ..)`（同 ODS 依次查全部操作数、再查全部结果）：
+//!    约束是实现 `mlirformat::TypeConstraint` 的类型，报错 "operand #k must be [variadic of ].., but got '..'"（k 按平铺的位置数）；
 //! 2. 其余的项按写的次序（MLIR 里 ODS 的谓词、trait、接口、手写的校验各有先后，写的次序就是检查的次序）：
-//!    - `AllTypesMatch(a, b, ..)`：各字段类型相同；
+//!    - `AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b, ..)`：`mlirformat::TypeMatch`；
+//!    - `TypesMatchWith<X>(from, to)`：`<X as mlirformat::TypesMatchWith>::check`；`HasParent` / `ParentOneOf(A, ..)`：父 op；
+//!    - `AttrSizedOperandSegments` / `AttrSizedResultSegments`：`Constraint<()>`；
 //!    - 无参的 trait 位：`mlirformat::OpTypes` 上同名的方法（`SameOperandsAndResultShape` → `same_operands_and_result_shape`）；
 //!      没有检查的 trait 位（`NoMemoryEffect` 等）不生成；
 //!    - 其余带参数的项 `名字(字段, ..)`：`<名字 as mlirformat::Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`。
 
-use proc_macro2::TokenStream;
+use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote};
-use syn::{Error, Ident};
+use syn::{AngleBracketedGenericArguments, Error, Ident};
 
 use super::{Arity, Field, Role, Schema};
 
-/// 类型约束名（`mlirformat::TypeConstraint` 的变体）；其余带参数的项是结构约束
-const TYPE_CONSTRAINTS: [&str; 9] = [
-    "I1",
-    "BoolLike",
-    "SignlessIntegerOrIndex",
-    "FloatLike",
-    "SignlessIntegerOrIndexLike",
-    "NonZeroSignlessIntegerOrIndexLike",
-    "SignlessFixedWidthIntegerLike",
-    "IndexCastLike",
-    "BitcastLike",
+/// 公共类型约束词汇（`mlirformat` 导出的、实现 `TypeConstraint` 的类型，名字同 ODS）：`traits(..)` 里的这些名字（及其泛型参数里出现的）
+/// 由宏从 `::mliruno::format` 引入；不在表里的名字（方言自己的约束）按写的路径解析。带 `<..>` 的项都是类型约束
+const TYPE_CONSTRAINTS: [&str; 63] = [
+    "AnyTypeOf", "AnyType", "I", "I1", "I8", "I16", "I32", "I64", "I128", "SI", "UI", "AnyI", "AnyInteger", "AnySignlessInteger", "AnySignedInteger",
+    "AnyUnsignedInteger", "Index", "AnySignlessIntegerOrIndex", "AnyFloat", "F", "F16", "F32", "F64", "F80", "F128", "BF16", "TF32", "AnyComplex", "Complex",
+    "BoolLike", "FloatLike", "SignlessIntegerOrIndexLike", "NonZeroSignlessIntegerOrIndexLike", "SignlessFixedWidthIntegerLike", "IndexCastLike", "BitcastLike",
+    "VectorOfNonZeroRankOf", "VectorOfAnyRankOf", "FixedVectorOfAnyRank", "VectorOfLengthAndType", "FixedVectorOfLengthAndType", "VectorOfRankAndType",
+    "AnyVectorOfNonZeroRank", "AnyVectorOfAnyRank", "TensorOf", "RankedTensorOf", "AnyTensor", "AnyRankedTensor", "AnySparseTensor", "MemRefOf", "AnyMemRef",
+    "LLVM_Type", "LLVM_AnyFloat", "LLVM_AnyPointer", "LLVM_PointerInAddressSpace", "LLVM_AnyStruct", "LLVM_AnyAggregate", "LLVM_AnyVector", "LLVM_VectorOf",
+    "LLVM_ScalarOrVectorOf", "TransformHandleTypeInterface", "TransformParamTypeInterface", "TransformValueHandleTypeInterface",
 ];
+
+/// 多字段类型关系的项与 `mlirformat::TypeMatch` 的变体
+const TYPE_MATCHES: [(&str, &str); 4] = [("AllTypesMatch", "Type"), ("AllElementTypesMatch", "ElementType"), ("AllShapesMatch", "Shape"), ("AllRanksMatch", "Rank")];
+
+/// 无参、按 `Constraint<()>` 检查的 trait 位
+const UNIT_CONSTRAINTS: [&str; 2] = ["AttrSizedOperandSegments", "AttrSizedResultSegments"];
 
 /// 有检查方法的 trait 位（无参）
 const TRAIT_CHECKS: [(&str, &str); 7] = [
@@ -39,45 +46,84 @@ const TRAIT_CHECKS: [(&str, &str); 7] = [
     ("Elementwise", "elementwise"),
 ];
 
-/// traits(..) 里的一项：名字，带参数时是参数（字段）
-pub type Item = (Ident, Option<Vec<Ident>>);
+/// traits(..) 里的一项：名字，`<..>` 参数，带字段时是字段
+pub type Item = (Ident, Option<AngleBracketedGenericArguments>, Option<Vec<Ident>>);
+
+/// 是类型约束项：带 `<..>`（`TypesMatchWith` 除外），或是词汇表里的名字（trait 位除外）
+fn is_type(c: &Ident, g: Option<&AngleBracketedGenericArguments>) -> bool {
+    if c == "TypesMatchWith" {
+        return false;
+    }
+    g.is_some() || TYPE_CONSTRAINTS.iter().any(|t| c == t)
+}
+
+/// 类型约束项写成的类型（`名字` 或 `名字<..>`）
+fn constraint_ty(c: &Ident, g: Option<&AngleBracketedGenericArguments>) -> TokenStream {
+    quote!(#c #g)
+}
+
+/// `ts` 里出现的词汇名（去重）
+fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
+    for t in ts {
+        match t {
+            TokenTree::Ident(i) if TYPE_CONSTRAINTS.iter().any(|n| i == n) && !out.contains(&i) => out.push(i),
+            TokenTree::Group(g) => vocab_in(g.stream(), out),
+            _ => {}
+        }
+    }
+}
 
 /// 校验函数体；`items` 是 traits(..) 里的项，按写的次序
 pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     let operands: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).collect();
-    let is_type = |c: &Ident| TYPE_CONSTRAINTS.iter().any(|t| c == t);
-    let mut stmts = Vec::new();
-    for (c, fields) in items.iter().filter_map(|(c, f)| Some((c, f.as_ref()?))).filter(|(c, _)| is_type(c)) {
-        for id in fields {
-            let (what, k, f) = if let Some(k) = operands.iter().position(|f| f.ident == *id) {
-                ("operand", k, operands[k])
-            } else if let Some(k) = results.iter().position(|f| f.ident == *id) {
-                ("result", k, results[k])
-            } else {
+    let type_items: Vec<(&Ident, Option<&AngleBracketedGenericArguments>, &Vec<Ident>)> =
+        items.iter().filter_map(|(c, g, f)| Some((c, g.as_ref(), f.as_ref()?))).filter(|(c, g, _)| is_type(c, *g)).collect();
+    for (c, _, fields) in &type_items {
+        for id in *fields {
+            if !operands.iter().chain(&results).any(|f| f.ident == *id) {
                 return Err(Error::new(id.span(), format!("{c}: `{id}` 不是 operand 或（非寄存器的）结果字段")));
-            };
-            let check = |ty: TokenStream| quote!(::mliruno::format::TypeConstraint::#c.check(#what, #k, #ty)?;);
-            stmts.push(match (what, f.arity) {
-                ("operand", Arity::One) => check(quote!(ssa.value(self.#id).ty())),
-                ("operand", Arity::Optional) => {
-                    let c = check(quote!(ssa.value(*__v).ty()));
-                    quote!(if let ::core::option::Option::Some(__v) = &self.#id { #c })
+            }
+        }
+    }
+    let mut stmts = Vec::new();
+    // 用到的词汇名从 mlirformat 引入
+    let mut vocab = Vec::new();
+    for (c, g, _) in items.iter().filter(|(c, g, f)| f.is_some() && is_type(c, g.as_ref())) {
+        vocab_in(constraint_ty(c, g.as_ref()), &mut vocab);
+    }
+    for (c, g, _) in items.iter().filter(|(c, _, _)| c == "TypesMatchWith") {
+        vocab_in(quote!(#c #g), &mut vocab);
+    }
+    if !vocab.is_empty() {
+        stmts.push(quote!(#[allow(unused_imports)] use ::mliruno::format::{#(#vocab),*};));
+    }
+    // 同 ODS：先按次序查全部操作数、再查全部结果的类型，下标按平铺的位置数
+    for (what, fields) in [("operand", &operands), ("result", &results)] {
+        let mut each = Vec::new();
+        for f in fields.iter() {
+            let id = &f.ident;
+            let cs: Vec<TokenStream> = type_items.iter().filter(|(_, _, fs)| fs.contains(id)).map(|(c, g, _)| constraint_ty(c, *g)).collect();
+            let variadic = f.arity == Arity::Variadic;
+            let operand = what == "operand";
+            let checks = |t: TokenStream| quote!(#(<#cs as ::mliruno::format::TypeConstraint>::check(#what, __i, #variadic, #t)?;)*);
+            each.push(match f.arity {
+                Arity::One => {
+                    let c = checks(if operand { quote!(ssa.value(self.#id).ty()) } else { quote!(&self.#id) });
+                    quote!({ #c __i += 1; })
                 }
-                ("operand", Arity::Variadic) => {
-                    let c = check(quote!(ssa.value(*__v).ty()));
-                    quote!(for __v in &self.#id { #c })
+                Arity::Optional => {
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(__x) });
+                    quote!(if let ::core::option::Option::Some(__x) = &self.#id { #c __i += 1; })
                 }
-                (_, Arity::One) => check(quote!(&self.#id)),
-                (_, Arity::Optional) => {
-                    let c = check(quote!(__t));
-                    quote!(if let ::core::option::Option::Some(__t) = &self.#id { #c })
-                }
-                (_, Arity::Variadic) => {
-                    let c = check(quote!(__t));
-                    quote!(for __t in &self.#id { #c })
+                Arity::Variadic => {
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(__x) });
+                    quote!(for __x in &self.#id { #c __i += 1; })
                 }
             });
+        }
+        if fields.iter().any(|f| type_items.iter().any(|(_, _, fs)| fs.contains(&f.ident))) {
+            stmts.push(quote!({ let mut __i = 0usize; #(#each)* let _ = __i; }));
         }
     }
     // 单个字段的类型：operand 取值的类型，结果取字段；有可选 / 可变个数字段的 `AllTypesMatch` 组不查
@@ -92,22 +138,23 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     };
     // trait 位的检查要全部操作数、结果的类型，用到时建一次
     let mut types_built = false;
-    for (c, args) in items {
+    for (c, g, args) in items {
         match args {
-            Some(_) if is_type(c) => {}
-            Some(m) if c == "AllTypesMatch" => {
+            Some(_) if is_type(c, g.as_ref()) => {}
+            Some(m) if TYPE_MATCHES.iter().any(|(t, _)| c == t) => {
+                let variant = format_ident!("{}", TYPE_MATCHES.iter().find(|(t, _)| c == t).map_or("Type", |(_, v)| *v));
                 let names = m.iter().map(|x| s.by_ident(x).map_or_else(|| x.to_string(), |f| f.name.clone())).collect::<Vec<_>>().join(", ");
-                let msg = format!("failed to verify that all of {{{names}}} have same type");
                 let Some(tys) = m.iter().map(one_ty).collect::<Option<Vec<_>>>() else { continue };
-                let (first, rest) = (&tys[0], &tys[1..]);
-                stmts.push(quote! {
-                    let __first = #first;
-                    if #(*__first != *#rest)||* {
-                        return ::core::result::Result::Err(::std::string::String::from(#msg));
-                    }
-                });
+                stmts.push(quote!(::mliruno::format::TypeMatch::#variant.check(#names, &[#(#tys),*])?;));
             }
-            Some(ops) if c == "HasParent" => stmts.push(has_parent(ops)),
+            Some(m) if c == "TypesMatchWith" => {
+                let Some(g) = g else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to)：X 实现 mlirformat::TypesMatchWith")) };
+                let x = &g.args;
+                let [from, to] = &m[..] else { return Err(Error::new(c.span(), "TypesMatchWith<X>(from, to) 要两个字段")) };
+                let (Some(from), Some(to)) = (one_ty(from), one_ty(to)) else { continue };
+                stmts.push(quote!(<#x as ::mliruno::format::TypesMatchWith>::check(#from, #to)?;));
+            }
+            Some(ops) if c == "HasParent" || c == "ParentOneOf" => stmts.push(has_parent(ops)),
             // 访存事实（见 `mem_access.rs`），不是约束
             Some(_) if super::mem_access::NAMES.iter().any(|n| c == n) => {}
             Some(fields) => {
@@ -119,8 +166,11 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                 stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(&self.#fields,)*))?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
-                let no_terminator = items.iter().any(|(t, a)| a.is_none() && t == "NoTerminator");
+                let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");
                 stmts.push(regions(s, &c.to_string(), no_terminator));
+            }
+            None if UNIT_CONSTRAINTS.iter().any(|t| c == t) => {
+                stmts.push(quote!(<::mliruno::format::#c as ::mliruno::format::Constraint<()>>::check(ctx, ssa, op, ())?;));
             }
             None => {
                 let Some((_, m)) = TRAIT_CHECKS.iter().find(|(t, _)| c == t) else { continue };

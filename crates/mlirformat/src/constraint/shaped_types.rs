@@ -1,0 +1,173 @@
+//! 有形状容器的类型约束（上游 `CommonTypeConstraints.td`、`SparseTensorAttrDefs.td`），名字同 ODS；`T` 是元素的约束（元组为任一）。
+
+use alloc::{format, string::String};
+use core::marker::PhantomData;
+
+use mlircontext::{Attribute, Dim, Shaped, ShapedKind, Type};
+
+use super::types::{AnyType, TypeConstraint};
+
+/// `ty` 是 `kind` 种的容器、满足 `more`，且元素满足 `T`
+fn container<T: TypeConstraint>(ty: &Type<'_>, kind: ShapedKind, more: impl Fn(&Shaped<'_>) -> bool) -> bool {
+    ty.shaped().is_some_and(|s| s.kind == kind && more(s) && T::holds(&s.elem))
+}
+
+fn rank(s: &Shaped<'_>) -> Option<usize> {
+    s.shape.as_ref().map(alloc::vec::Vec::len)
+}
+
+/// 定长向量：没有可伸缩的维
+fn fixed(s: &Shaped<'_>) -> bool {
+    s.shape.as_ref().is_some_and(|d| !d.iter().any(|x| matches!(x, Dim::Scalable(_))))
+}
+
+/// 元素个数（各维之积，可伸缩维取其基数）
+fn elements(s: &Shaped<'_>) -> Option<i64> {
+    s.shape.as_ref()?.iter().try_fold(1i64, |n, d| match d {
+        Dim::Static(x) | Dim::Scalable(x) => n.checked_mul(*x),
+        Dim::Dynamic => None,
+    })
+}
+
+/// `VectorOfNonZeroRankOf<[T]>`：秩大于 0 的 vector
+pub struct VectorOfNonZeroRankOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for VectorOfNonZeroRankOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0))
+    }
+
+    fn summary() -> String {
+        format!("vector of {} values", T::summary())
+    }
+}
+
+/// `VectorOfAnyRankOf<[T]>`：任意秩（含 0 维）的 vector
+pub struct VectorOfAnyRankOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for VectorOfAnyRankOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |_| true)
+    }
+
+    fn summary() -> String {
+        format!("vector of {} values", T::summary())
+    }
+}
+
+/// `FixedVectorOfAnyRank<[T]>`：定长（没有可伸缩维）的 vector
+pub struct FixedVectorOfAnyRank<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for FixedVectorOfAnyRank<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, fixed)
+    }
+
+    fn summary() -> String {
+        format!("fixed-length vector of {} values", T::summary())
+    }
+}
+
+/// `VectorOfLengthAndType<[N], [T]>`：秩大于 0、元素个数为 `N` 的 vector
+pub struct VectorOfLengthAndType<const N: i64, T>(PhantomData<T>);
+
+impl<const N: i64, T: TypeConstraint> TypeConstraint for VectorOfLengthAndType<N, T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0) && elements(s) == Some(N))
+    }
+
+    fn summary() -> String {
+        format!("vector of {} values of length {N}", T::summary())
+    }
+}
+
+/// `FixedVectorOfLengthAndType<[N], [T]>`：定长、元素个数为 `N` 的 vector
+pub struct FixedVectorOfLengthAndType<const N: i64, T>(PhantomData<T>);
+
+impl<const N: i64, T: TypeConstraint> TypeConstraint for FixedVectorOfLengthAndType<N, T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |s| fixed(s) && elements(s) == Some(N))
+    }
+
+    fn summary() -> String {
+        format!("fixed-length vector of {} values of length {N}", T::summary())
+    }
+}
+
+/// `VectorOfRankAndType<[R], [T]>`：秩为 `R`（大于 0）的 vector
+pub struct VectorOfRankAndType<const R: usize, T>(PhantomData<T>);
+
+impl<const R: usize, T: TypeConstraint> TypeConstraint for VectorOfRankAndType<R, T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |s| R > 0 && rank(s) == Some(R))
+    }
+
+    fn summary() -> String {
+        format!("vector of {} values of ranks {R}", T::summary())
+    }
+}
+
+/// `AnyVectorOfNonZeroRank`
+pub type AnyVectorOfNonZeroRank = VectorOfNonZeroRankOf<AnyType>;
+/// `AnyVectorOfAnyRank`
+pub type AnyVectorOfAnyRank = VectorOfAnyRankOf<AnyType>;
+
+/// `TensorOf<[T]>`：有秩或无秩的 tensor
+pub struct TensorOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for TensorOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Tensor, |_| true)
+    }
+
+    fn summary() -> String {
+        format!("tensor of {} values", T::summary())
+    }
+}
+
+/// `RankedTensorOf<[T]>`
+pub struct RankedTensorOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for RankedTensorOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Tensor, |s| s.shape.is_some())
+    }
+
+    fn summary() -> String {
+        format!("ranked tensor of {} values", T::summary())
+    }
+}
+
+/// `AnyTensor`
+pub type AnyTensor = TensorOf<AnyType>;
+/// `AnyRankedTensor`
+pub type AnyRankedTensor = RankedTensorOf<AnyType>;
+
+/// `AnySparseTensor`：带 `#sparse_tensor.encoding` 的有秩 tensor
+pub struct AnySparseTensor;
+
+impl TypeConstraint for AnySparseTensor {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<AnyType>(ty, ShapedKind::Tensor, |s| s.shape.is_some() && matches!(s.extras.first(), Some(Attribute::Extended { ext, .. }) if &*ext.name == "sparse_tensor.encoding"))
+    }
+
+    fn summary() -> String {
+        String::from("sparse tensor of any type values")
+    }
+}
+
+/// `MemRefOf<[T]>`：有秩的 memref
+pub struct MemRefOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for MemRefOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::MemRef, |s| s.shape.is_some())
+    }
+
+    fn summary() -> String {
+        format!("memref of {} values", T::summary())
+    }
+}
+
+/// `AnyMemRef`
+pub type AnyMemRef = MemRefOf<AnyType>;
