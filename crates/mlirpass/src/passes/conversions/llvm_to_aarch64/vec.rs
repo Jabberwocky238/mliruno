@@ -1208,21 +1208,19 @@ impl<'a> Rule<'a> for VShuffleSpecial {
     }
 }
 
-/// 按 `w` 位一道看洗牌（源道宽 `lane`、两源连起来编号，`None` 不定）：每个 `w` 位道的字节要么都不定，要么是同一个
-/// `w` 位源道的顺序字节；看不成为 `None`
-fn lift_mask(mask: &[Option<u32>], lane: u32, w: u32) -> Option<Vec<Option<u32>>> {
+/// 按 `w` 位一道看洗牌（源道宽 `lane`、两源连起来按字节编号，`None` 不定）：每个 `w` 位道要么都不定，要么是同一个源里
+/// 顺序的 `w / 8` 个字节，给出起始字节（不一定对齐 `w`）；看不成为 `None`
+fn lane_starts(mask: &[Option<u32>], lane: u32, w: u32) -> Option<Vec<Option<u32>>> {
     let b = lane / 8;
     let bytes: Vec<Option<u32>> = mask.iter().flat_map(|&k| (0..b).map(move |j| k.map(|k| k * b + j))).collect();
-    let wb = (w / 8) as usize;
+    let wb = w / 8;
     bytes
-        .chunks(wb)
+        .chunks(wb as usize)
         .map(|c| {
             let Some(j) = c.iter().position(Option::is_some) else { return Some(None) };
             let start = c[j]?.checked_sub(j as u32)?;
-            if start % wb as u32 != 0 {
-                return None;
-            }
-            c.iter().enumerate().all(|(i, &x)| x.is_none_or(|x| x == start + i as u32)).then_some(Some(start / wb as u32))
+            let fits = start / 16 == (start + wb - 1) / 16;
+            (fits && c.iter().enumerate().all(|(i, &x)| x.is_none_or(|x| x == start + i as u32))).then_some(Some(start))
         })
         .collect()
 }
@@ -1297,8 +1295,8 @@ fn ins_lane(e: &mut Emit<'_, '_, '_>, w: u32, acc: ValueId, rn: ValueId, i: u32,
     }
 }
 
-/// 常量洗牌：按能看成的最宽道，选一条指令的基底（源本身 / `uzp` / `zip1` / `ext` / `dup`），不合的道逐个
-/// `ins v.T[i], v.T[j]` 补上；总共不超过 2 条（用到两个源时 3 条，同 `tbl` 两次加 `orr`）才用，否则留给 `tbl`。
+/// 常量洗牌：按各种道宽，选一条指令的基底（源本身 / `uzp` / `zip1` / `ext` / `dup`），不合的道逐个
+/// `ins v.T[i], v.T[j]` 补上（源里没对齐道的字段先把源 `ext` 到位，同源同挪法共用一条），取总条数最少的；总共不超过 2 条（用到两个源时 3 条，同 `tbl` 两次加 `orr`）才用，否则留给 `tbl`。
 /// 同 LLVM 的 AArch64 洗牌降级（先认单指令形状，再认 `ins` 补道，最后 `tbl`）；结构体字段的整块读（几个字段交错）
 /// 就是这样拆
 struct VShuffleIns;
@@ -1324,35 +1322,61 @@ impl<'a> Rule<'a> for VShuffleIns {
         {
             return false;
         }
-        let Some((w, m)) = [64, 32, 16, 8].into_iter().filter(|&w| w >= lane).find_map(|w| lift_mask(&mask, lane, w).map(|m| (w, m))) else {
-            return false;
-        };
-        let n = 128 / w;
-        // 两个源是同一个值：第 k 道与第 k + n 道相同
+        // 两个源是同一个值：第 k 字节与第 k + 16 字节相同
         let same = r.v1 == r.v2;
-        let norm = |k: u32| if same { k % n } else { k };
-        let mut bases = alloc::vec![Base::Src(0), Base::Src(1)];
-        for swap in [false, true] {
-            bases.extend([Base::Uzp { hi: false, swap }, Base::Uzp { hi: true, swap }, Base::Zip { swap }]);
-            bases.extend((1..n).map(|k| Base::Ext { k, swap }));
-        }
-        bases.extend(m.iter().flatten().map(|&k| Base::Dup(k)));
-        let misses = |b: Base| m.iter().enumerate().filter(|&(i, k)| k.is_some_and(|k| norm(b.lane(i as u32, n)) != norm(k))).count() as u32;
-        // 条数相同时少用 `ins`：它与基底同一个寄存器，基底之后还有用时寄存器分配要先拷贝
-        let Some((best, total)) = bases.iter().map(|&b| (b, b.cost() + misses(b))).min_by_key(|&(b, c)| (c, misses(b))) else { return false };
-        let two = !same && m.iter().flatten().any(|&k| k < n) && m.iter().flatten().any(|&k| k >= n);
+        let norm = |k: u32| if same { k % 16 } else { k };
+        // 每种道宽一个方案：（道宽，各道起始字节，基底，不合的道，要的 `ext`（源, 字节数），总条数）
+        let plans = [64, 32, 16, 8].into_iter().filter(|&w| w >= lane).filter_map(|w| {
+            let st = lane_starts(&mask, lane, w)?;
+            let (n, wb) = (128 / w, w / 8);
+            let mut bases = alloc::vec![Base::Src(0), Base::Src(1)];
+            for swap in [false, true] {
+                bases.extend([Base::Uzp { hi: false, swap }, Base::Uzp { hi: true, swap }, Base::Zip { swap }]);
+                bases.extend((1..n).map(|k| Base::Ext { k, swap }));
+            }
+            bases.extend(st.iter().flatten().filter(|&&s| s % wb == 0).map(|&s| Base::Dup(s / wb)));
+            let plan = |b: Base| {
+                let miss: Vec<(u32, u32)> = st.iter().enumerate().filter_map(|(i, s)| {
+                    let s = (*s)?;
+                    (norm(b.lane(i as u32, n) * wb) != norm(s)).then_some((i as u32, norm(s)))
+                }).collect();
+                // 起始字节没对齐道的：先把那个源 `ext` 成第 i 道正好是它（同一源同一挪法共用一条）
+                let mut exts: Vec<(u32, u32)> = miss.iter().filter(|&&(_, s)| s % wb != 0).map(|&(i, s)| (s / 16, (s % 16 + 16 - i * wb) % 16)).collect();
+                exts.sort_unstable();
+                exts.dedup();
+                let total = b.cost() + miss.len() as u32 + exts.len() as u32;
+                (b, miss, exts, total)
+            };
+            // 条数相同时少用 `ins`：它与基底同一个寄存器，基底之后还有用时寄存器分配要先拷贝
+            let (b, miss, exts, total) = bases.into_iter().map(plan).min_by_key(|p| (p.3, p.1.len()))?;
+            Some((w, b, miss, exts, total))
+        });
+        // 总条数最少的道宽（相同时取宽的）
+        let Some((w, best, miss, exts, total)) = plans.min_by_key(|p| p.4) else { return false };
+        let wb = w / 8;
+        let two = !same && mask.iter().flatten().any(|&k| k < n0) && mask.iter().flatten().any(|&k| k >= n0);
         if total == 0 || total > if two { 3 } else { 2 } {
             return false;
         }
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        let shifted: Vec<((u32, u32), ValueId)> = exts
+            .iter()
+            .map(|&(src, k)| {
+                let s = if src == 0 { a } else { b };
+                ((src, k), e.v(&aarch64::ExtV { rn: s, rm: s, imm: UImm::<4>(k), rd: VB, ..Default::default() }))
+            })
+            .collect();
         let mut v = best.emit(&mut e, w, a, b);
-        for (i, k) in m.iter().enumerate() {
-            let Some(k) = *k else { continue };
-            if norm(best.lane(i as u32, n)) != norm(k) {
-                let k = norm(k);
-                v = ins_lane(&mut e, w, v, if k < n { a } else { b }, i as u32, k % n);
-            }
+        for (i, s) in miss {
+            let (src, j) = if s % wb == 0 {
+                (if s < 16 { a } else { b }, (s % 16) / wb)
+            } else {
+                let k = (s % 16 + 16 - i * wb) % 16;
+                let Some(&(_, t)) = shifted.iter().find(|&&(x, _)| x == (s / 16, k)) else { return false };
+                (t, i)
+            };
+            v = ins_lane(&mut e, w, v, src, i, j);
         }
         Cast::replace(e.rw, op, &[v]);
         true
