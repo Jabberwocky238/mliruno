@@ -1461,7 +1461,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | rocdl | 373 | 364 | 0 | 349 | 0 |
 | nvvm | 208 | 194 | 98 | 182 | 92 |
 | llvm | 296 | 294 | 37 | 171 | 30 |
-| transform | 234 | 150 | 46 | 136 | 36 |
+| ~~transform~~ | 234 | 150 | 46 | 136 | 36 |（**不做**：用户 12-11 定 transform 方言不兼容，unotest 不收；73 已交的 ca6577d4a / 08287dfed / 9f5b25541 原样保留，不再追加，unotest `verify/transform/` 删除）
 | tosa | 102 | 102 | 52 | 61 | 45 |
 | gpu | 68 | 68 | 16 | 58 | 7 |
 | shape | 40 | 40 | 12 | 37 | 11 |
