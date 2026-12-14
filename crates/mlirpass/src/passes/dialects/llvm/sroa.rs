@@ -425,8 +425,11 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             } else if tys.iter().any(|t| crate::alias::fixed_vector(t).is_some()) {
                 // 向量与标量（如 i128）混着读写：选指令没有 i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
                 None
-            } else {
+            } else if len <= 16 {
                 Some(Type::int(len as u32 * 8))
+            } else {
+                // 更宽的整数分区段内插入 / 取出的掩码算不了（也没有那么宽的选指令），不定类型
+                None
             };
         }
         Some(parts)
@@ -588,8 +591,9 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 }
 
 /// `w` 位整数常量（按无符号的位给）
-fn iconst(b: &mut Build<'_, '_>, w: u32, v: u64, at: At) -> ValueId {
-    let x = if w < 64 { (((v << (64 - w)) as i64) >> (64 - w)) as i64 } else { v as i64 };
+/// `w` 位（≤ 128）整数常量，值按 `w` 位截断后按有符号写出
+fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
+    let x = if w < 128 { ((v << (128 - w)) as i128) >> (128 - w) } else { v as i128 };
     b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{x}")), ty: Some(Type::int(w)) }, res: Type::int(w), ..Default::default() }, at)
 }
 
@@ -597,7 +601,7 @@ fn iconst(b: &mut Build<'_, '_>, w: u32, v: u64, at: At) -> ValueId {
 fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
     let w = ((p.end - p.start) * 8) as u32;
     let v = if at_byte == 0 { v } else {
-        let sh = iconst(b, w, at_byte * 8, at);
+        let sh = iconst(b, w, u128::from(at_byte * 8), at);
         b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: Type::int(w), ..Default::default() }, at)
     };
     if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: Type::int(n as u32 * 8), ..Default::default() }, at) }
@@ -609,12 +613,15 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
     let wt = Type::int(w);
     let ptr = p.ptr.expect("新槽");
     let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: wt.clone(), ..Default::default() }, at);
-    let field = if n == 8 { u64::MAX } else { (1u64 << (n * 8)) - 1 } << (at_byte * 8);
-    let keep = iconst(b, w, !field & if w == 64 { u64::MAX } else { (1u64 << w) - 1 }, at);
+    // 掩码按 u128 算：分区可以是 i128（原来按 u64 算，w = 128 时 `1 << w` 溢出成 0，keep 成了 0，写一段就把整个分区清掉——
+    // b64 的 Result 载荷按段拷进 i128 分区后其余字节全丢）
+    let all = |bits: u64| if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
+    let field = all(n * 8) << (at_byte * 8);
+    let keep = iconst(b, w, !field & all(u64::from(w)), at);
     let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: wt.clone(), ..Default::default() }, at);
     let x = b.value(&llvm::ZExtOp { arg: x, res: wt.clone(), ..Default::default() }, at);
     let x = if at_byte == 0 { x } else {
-        let sh = iconst(b, w, at_byte * 8, at);
+        let sh = iconst(b, w, u128::from(at_byte * 8), at);
         b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: wt.clone(), ..Default::default() }, at)
     };
     let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: wt, ..Default::default() }, at);
@@ -746,6 +753,23 @@ llvm.func @f(%x: i64) -> i64 {
         let got = run(src);
         assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
         assert_eq!(got.matches("llvm.intr.lifetime").count(), 2, "{got}");
+    }
+
+    /// b64：i128 分区里按段插入（复制进 4 字节）——保留其余位的掩码要按 128 位算（原来按 u64 算成 0，整个分区被清掉）
+    #[test]
+    fn insert_into_i128_partition_keeps_other_bits() {
+        let src = r#"llvm.func @f(%x: i128, %q: !llvm.ptr) -> i128 {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %four = llvm.mlir.constant(4 : i64) : i64
+  %p = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.store %x, %p : i128, !llvm.ptr
+  "llvm.intr.memcpy"(%p, %q, %four) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  %y = llvm.load %p : !llvm.ptr -> i128
+  llvm.return %y : i128
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
     }
 
     /// b64：整块读与写之间夹着源槽的 lifetime.end 时不预拆分（复制放在写处会读到已结束生命期的槽）
