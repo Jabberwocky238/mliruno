@@ -1896,14 +1896,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// `splat`；逐元素的算术 / 位运算 / 比较（整数与浮点；比较结果的元素是全 1 / 0）、取负 / 绝对值 / 开方；
     /// 取元素 / 插元素（`extract` / `insert`，含 `_dyn`）、逐元素转换（`cast` / `as`）；以下只做整数元素：`select`、`shuffle`、
     /// `bitmask`（第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
-    /// aarch64 上 `n` 个 `t` 元素正好 128 位、NEON 选指令接得住（元素 i8 / i16 / i32 / f32）的向量
+    /// aarch64 上 NEON 选指令接得住的向量：元素 i8 / i16 / i32 / f32 的 128 位或 64 位，元素 i64 / f64 的 128 位
+    /// （llvm-sroa 认向量后栈上的整向量临时区会提升成 SSA 向量，两道的 64 位元素不再经内存拼进 / 拆出 q 寄存器）
     fn neon_vector(&self, n: u64, s: Scalar, t: &str) -> bool {
+        let bits = n * s.size(&self.cx).bits();
         self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
-            // 只做元素不宽于 32 位的：两道的 64 位元素经内存拼进 / 拆出 q 寄存器，比逐元素两次标量运算还贵
-            // （等 SROA / mem2reg 能把只按整个向量读写的临时区提升成 SSA 向量后再放开 i64 / f64）
-            && matches!(t, "i8" | "i16" | "i32" | "f32")
             // 128 位整个做；64 位（`uint8x8_t` 等）放在 q 寄存器的低半做，见 [`Self::vload`]
-            && matches!(n * s.size(&self.cx).bits(), 64 | 128)
+            && match t {
+                "i8" | "i16" | "i32" | "f32" => matches!(bits, 64 | 128),
+                "i64" | "f64" => bits == 128,
+                _ => false,
+            }
     }
 
     /// NEON 路径上向量的道数：总按 128 位算（64 位的向量放在低半，高半的道跟着算、结果不用）
