@@ -7,7 +7,9 @@
 //! - 所需位（demanded bits）：扩展结果的所有使用者只看低 w 位（`strb` / `strh` / `str w` 存的值、更窄的扩展、
 //!   `and` 立即数，以及低位只依赖低位的 `add` / `sub` / `mul` / 逻辑运算，结果又只被看低位）时，扩展也是多余的。
 //!
-//! 另外把扩展套扩展合成一个：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源值，内层没人用了就删掉。
+//! 另外把扩展套扩展合成一个：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源值，内层没人用了就删掉；
+//! 同一块里物化同一个立即数（`movz` / `movn` / `movk` 链，值与类型都相同）的，后面的改用前面的那份
+//! （如 i32 与 i64 各写一次的常量，选指令后成了同一个 64 位值）。
 //!
 //! 块参数的已知位取各前驱传来的值的交汇（乐观初值，迭代到不动点，循环里传递的值也算得出）；没有前驱的块参数
 //! （函数形参）当作未知。只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
@@ -43,6 +45,7 @@ impl Pass for Aarch64ExtElim {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
         let branches = BranchTable::machine();
         for f in funcs {
+            merge_consts(ssa, f);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, f, &branches) {
@@ -375,4 +378,62 @@ fn round(ssa: &mut SsaCfg<'_>, f: OpId, branches: &BranchTable) -> bool {
         }
     }
     changed
+}
+
+/// 常量物化链（`movz` / `movn` 起头、`movk` 接着改）的 64 位值；不是常量为 `None`
+fn const_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<u64> {
+    let op = ssa.op(o);
+    let w = |rd: Gpr, v: u64| if rd.wide { v } else { v & 0xffff_ffff };
+    if let Some(m) = op.get::<aarch64::Movz>() {
+        return Some(w(m.rd, u64::from(m.imm16) << (16 * u32::from(m.hw))));
+    }
+    if let Some(m) = op.get::<aarch64::Movn>() {
+        return Some(w(m.rd, !(u64::from(m.imm16) << (16 * u32::from(m.hw)))));
+    }
+    if let Some(m) = op.get::<aarch64::Movk>() {
+        let base = const_of(ssa, ssa.value(m.rd_in).defining_op()?)?;
+        let sh = 16 * u32::from(m.hw);
+        return Some(w(m.rd, (base & !(0xffff_u64 << sh)) | (u64::from(m.imm16) << sh)));
+    }
+    None
+}
+
+/// 删掉没人用的常量链 `o`（`movk` 的输入跟着删）
+fn erase_const_chain(ssa: &mut SsaCfg<'_>, o: OpId) {
+    let inputs = ssa.op(o).operands().to_vec();
+    ssa.op_mut(o).erase();
+    for x in inputs {
+        if !ssa.value(x).has_uses()
+            && let Some(d) = ssa.value(x).defining_op()
+            && const_of(ssa, d).is_some()
+        {
+            erase_const_chain(ssa, d);
+        }
+    }
+}
+
+/// 同一块里同值、同类型的常量物化合成一份：链的最后一条（结果给常量以外的 op 用）按值查，后面的改用前面的
+fn merge_consts(ssa: &mut SsaCfg<'_>, f: OpId) {
+    let Some(&region) = ssa.op(f).regions().first() else { return };
+    for b in ssa.region(region).blocks().to_vec() {
+        let mut seen: Vec<(u64, ValueId)> = Vec::new();
+        for o in ssa.block(b).ops().collect::<Vec<_>>() {
+            if !ssa.op(o).exists() || ssa.op(o).results().len() != 1 {
+                continue;
+            }
+            let Some(v) = const_of(ssa, o) else { continue };
+            let r = ssa.op(o).result(0);
+            // 链中间的（只给下一条 movk 用）不算
+            if ssa.value(r).uses().iter().all(|u| ssa.op(u.op).get::<aarch64::Movk>().is_some()) {
+                continue;
+            }
+            match seen.iter().find(|&&(k, x)| k == v && replaceable(ssa, r, x)) {
+                Some(&(_, x)) => {
+                    ssa.value_mut(r).replace_all_uses(x);
+                    erase_const_chain(ssa, o);
+                }
+                None => seen.push((v, r)),
+            }
+        }
+    }
 }
