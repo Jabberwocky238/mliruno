@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.intr.bfmmla",
     format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(src1, src2), AllTypesMatch(acc, res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(src1, src2), AllTypesMatch(acc, res), ScalableVectorOfLengthAndType<4, F32>(acc, res), ScalableVectorOfLengthAndType<8, BF16>(src1, src2))
 )]
 pub struct SveBfmmlaOp {
     pub acc: ValueId,

@@ -13,7 +13,7 @@ use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 mod constraints;
-use constraints::{AnyNon0RankedMemRef, AnyNon0RankedTensor, Grid, SameAsDestination, Shard_Sharding, Sharding};
+use constraints::{Grid, SameAsDestination, Shard_Sharding, Sharding};
 
 #[mlir::dialect("shard")]
 pub struct ShardDialect;

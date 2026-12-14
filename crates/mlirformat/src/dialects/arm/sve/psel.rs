@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.psel",
     format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(p1, result))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(p1, result), AnyTypeOf<SVEPredicate>(p1, p2, result), Index(index))
 )]
 pub struct SvePselOp {
     pub p1: ValueId,

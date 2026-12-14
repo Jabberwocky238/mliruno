@@ -158,7 +158,7 @@ use constraints::{
     SpecifierAccess, ToCoordinates, ToCoordinatesBuffer, ToPositions, ToValues, Unary,
 };
 #[allow(unused_imports)]
-use constraints::{AnyNon0RankedMemRef, AnySparseTensorSlice, SparseTensorStorageSpecifier, Strided1DMemRefOf, StridedMemRefRankOf};
+use constraints::{AnySparseTensorSlice, SparseTensorStorageSpecifier, Strided1DMemRefOf, StridedMemRefRankOf};
 
 #[cfg(test)]
 mod test_verify;

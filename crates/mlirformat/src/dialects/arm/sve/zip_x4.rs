@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.zip.x4",
     format = "$sourceV1 `,` $sourceV2 `,` $sourceV3 `,` $sourceV4 attr-dict `:` type($sourceV1)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(source_v1, source_v2, source_v3, source_v4, result_v1, result_v2, result_v3, result_v4))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(source_v1, source_v2, source_v3, source_v4, result_v1, result_v2, result_v3, result_v4), AnyTypeOf<SVEVector>(source_v1, source_v2, source_v3, source_v4, result_v1, result_v2, result_v3, result_v4))
 )]
 pub struct SveZipX4Op {
     #[name = "sourceV1"]

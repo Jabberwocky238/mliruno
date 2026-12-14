@@ -6,6 +6,10 @@ use mlircontext::{Attribute, Type, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 
+mod constraints;
+
+use constraints::{NeonVectorOfLength, Sdot2dShapes, SdotResult, SmullWidened};
+
 mod intr_bfmmla;
 mod intr_smmla;
 mod intr_ummla;

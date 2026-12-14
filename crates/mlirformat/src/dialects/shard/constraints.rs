@@ -87,34 +87,6 @@ impl crate::TypeConstraint for Shard_Sharding {
     }
 }
 
-/// `AnyNon0RankedTensor`：秩大于 0 的有秩张量
-pub struct AnyNon0RankedTensor;
-
-impl crate::TypeConstraint for AnyNon0RankedTensor {
-    fn holds(ty: &mlircontext::Type<'_>) -> bool {
-        use mlircontext::ShapedType as _;
-        mlircontext::TensorType::try_from(ty).ok().and_then(|t| t.rank()).is_some_and(|r| r > 0)
-    }
-
-    fn summary() -> String {
-        String::from("non-0-ranked.tensor of any non-token type values")
-    }
-}
-
-/// `AnyNon0RankedMemRef`：秩大于 0 的有秩 memref
-pub struct AnyNon0RankedMemRef;
-
-impl crate::TypeConstraint for AnyNon0RankedMemRef {
-    fn holds(ty: &mlircontext::Type<'_>) -> bool {
-        use mlircontext::ShapedType as _;
-        mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.rank()).is_some_and(|r| r > 0)
-    }
-
-    fn summary() -> String {
-        String::from("non-0-ranked.memref of any non-token type values")
-    }
-}
-
 /// `update_halo`：结果与 destination 同类型（上游 `TypesMatchWith<"result has same type as destination", ..>`）
 pub struct SameAsDestination;
 

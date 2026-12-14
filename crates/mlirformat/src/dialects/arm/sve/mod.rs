@@ -19,6 +19,10 @@ fn svbool(t: &Type<'_>) -> Type<'static> {
     t
 }
 
+mod constraints;
+
+use constraints::{FromSvbool, MaskMatchesOperands, SVBoolMask, SVEPredicate, SVEPredicateMask, SVEVector, ToSvbool};
+
 mod convert_from_svbool;
 mod convert_to_svbool;
 mod dupq_lane;

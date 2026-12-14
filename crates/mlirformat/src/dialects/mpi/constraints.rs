@@ -66,19 +66,6 @@ impl crate::TypeConstraint for MPI_Request {
     }
 }
 
-/// `AnyNon0RankedMemRef`：秩大于 0 的有秩 memref
-pub struct AnyNon0RankedMemRef;
-
-impl crate::TypeConstraint for AnyNon0RankedMemRef {
-    fn holds(ty: &mlircontext::Type<'_>) -> bool {
-        MemRefType::try_from(ty).ok().and_then(|m| m.rank()).is_some_and(|r| r > 0)
-    }
-
-    fn summary() -> String {
-        String::from("non-0-ranked.memref of any non-token type values")
-    }
-}
-
 /// `MPI_ErrorClassAttr`：`#mpi.errclass<..>`
 #[allow(non_camel_case_types)]
 pub struct MPI_ErrorClassAttr;

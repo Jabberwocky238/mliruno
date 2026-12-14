@@ -696,20 +696,6 @@ fn strided_memref<T: crate::TypeConstraint>(ty: &Type<'_>, rank: Option<usize>) 
     rank.is_none_or(|r| shape.len() == r) && m.strides_and_offset().is_some() && memref_elem(ty).is_some_and(T::holds)
 }
 
-/// `AnyNon0RankedMemRef`：秩不为 0 的有秩 memref
-#[allow(non_camel_case_types)]
-pub struct AnyNon0RankedMemRef;
-
-impl crate::TypeConstraint for AnyNon0RankedMemRef {
-    fn holds(ty: &Type<'_>) -> bool {
-        mlircontext::MemRefType::try_from(ty).ok().and_then(|m| m.shape().map(|s| !s.is_empty())).unwrap_or(false) && *memref_elem(ty).unwrap_or(&Type::Token) != Type::Token
-    }
-
-    fn summary() -> String {
-        String::from("non-0-ranked.memref of any non-token type values")
-    }
-}
-
 /// `Strided1DMemRefOf<[T]>`：一维、步长形式的 memref
 #[allow(non_camel_case_types)]
 pub struct Strided1DMemRefOf<T>(core::marker::PhantomData<T>);

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.masked.subf",
     format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)",
-    traits(AllTypesMatch(src1, src2, res))
+    traits(AllTypesMatch(src1, src2, res), ScalableVectorOfAnyRank<I1>(mask), ScalableVectorOfAnyRank<AnyFloat>(src1, src2, res), MaskMatchesOperands(mask, src1))
 )]
 pub struct SveMaskedSubFOp {
     pub mask: ValueId,

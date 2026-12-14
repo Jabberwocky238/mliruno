@@ -104,6 +104,37 @@ impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i6
     }
 }
 
+/// 至少有一维可伸缩
+fn scalable_any(s: &Shaped<'_>) -> bool {
+    s.shape.as_ref().is_some_and(|d| d.iter().any(|x| matches!(x, Dim::Scalable(_))))
+}
+
+/// `ScalableVectorOfAnyRank<[T]>`：至少一维可伸缩的 vector
+pub struct ScalableVectorOfAnyRank<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for ScalableVectorOfAnyRank<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, scalable_any)
+    }
+
+    fn summary() -> String {
+        format!("scalable vector of {} values", T::summary())
+    }
+}
+
+/// `ScalableVectorOfLengthAndType<[N, N2, ..], [T]>`：至少一维可伸缩、元素个数（可伸缩维取基数）为所列之一的 vector（写法同 `VectorOfLengthAndType`）
+pub struct ScalableVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
+
+impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for ScalableVectorOfLengthAndType<N, T, N2, N3, N4> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Vector, |s| scalable_any(s) && length_in(s, &[N, N2, N3, N4]))
+    }
+
+    fn summary() -> String {
+        format!("scalable vector of {} values of length {}", T::summary(), lengths(&[N, N2, N3, N4]))
+    }
+}
+
 /// `VectorOfRankAndType<[R], [T]>`：秩为 `R`（大于 0）的 vector
 pub struct VectorOfRankAndType<const R: usize, T>(PhantomData<T>);
 

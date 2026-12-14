@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sve.masked.divi_signed",
     format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)",
-    traits(AllTypesMatch(src1, src2, res))
+    traits(AllTypesMatch(src1, src2, res), ScalableVectorOfAnyRank<I1>(mask), ScalableVectorOfAnyRank<(I8, I16, I32, I64)>(src1, src2, res), MaskMatchesOperands(mask, src1))
 )]
 pub struct SveMaskedDivISOp {
     pub mask: ValueId,

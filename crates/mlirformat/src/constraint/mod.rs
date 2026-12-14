@@ -27,6 +27,7 @@ pub use llvm_types::{LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_AnyPointer, LLVM_Any
 pub use segments::{AttrSizedOperandSegments, AttrSizedResultSegments};
 pub use shaped_types::{
     MemRefRankOf,
+    ScalableVectorOfAnyRank, ScalableVectorOfLengthAndType,
     TensorOrMemRef,
     TensorRankOf,
     AnyShaped,

@@ -47,7 +47,6 @@ gpu_type!(
         mma_scalar(e) || mlircontext::VectorType::try_from(e).is_ok_and(|v| v.rank() == Some(1) && mma_scalar(v.elem()))
     })
 );
-gpu_type!(AnyUnrankedMemRef, "unranked.memref of any non-token type values", |t| MemRefType::try_from(t).is_ok_and(|m| m.rank().is_none()));
 gpu_type!(AnyIntegerOrFloat, "Integer or Float", |t| matches!(t, Type::Integer { .. } | Type::Float(_)));
 gpu_type!(GPU_DynamicSharedMemRef, "1D memref of 8-bit signless integer values", |t| MemRefType::try_from(t)
     .is_ok_and(|m| m.rank() == Some(1) && matches!(m.elem(), Type::Integer { width: 8, signedness: mlircontext::Signedness::Signless })));
