@@ -2,7 +2,8 @@
 //! 1. 块内复制传播（[`machine::copy_prop`]，同 LLVM `MachineCopyPropagation`）：只改 operand 寄存器可任意换的 op
 //!    （事实表里的 `MachineOp::plain_operands`）；
 //! 2. 多余的写栈槽删掉（[`machine::redundant_slot_stores`]：写进去的值正是槽里一定装着的，如分配在拆分处的原样存回）；
-//! 3. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`。
+//! 3. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`；
+//! 4. `ldr [rn]` 后面的 `add rn, rn, #k` 合成后变址 `ldr [rn], #k`。
 //!
 //! 先传播再配对：传播删掉的拷贝可能让两条读写变得相邻。
 
@@ -49,6 +50,7 @@ impl Pass for Aarch64PostRa {
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp);
         }
         pair_ldst(ssa, cx.dialects(), op);
+        post_index(ssa, cx.dialects(), op);
         Ok(())
     }
 }
@@ -108,6 +110,62 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
                 }
             }
             i += 1;
+        }
+    }
+}
+
+/// 分配之后的窥孔：`ldr rt, [rn]` 之后同一块里的 `add rn', rn, #k`（`sub` 取 `-k`），`rn'` 与 `rn` 同一个寄存器、
+/// `rn` 只给这两条用、`rt` 不占 `rn` 的寄存器、`-256 <= k <= 255`：合成后变址 `ldr rt, [rn], #k`（同 LLVM
+/// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
+fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+    let mut blocks = Vec::new();
+    let mut stack = vec![root];
+    while let Some(o) = stack.pop() {
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                blocks.push(b);
+                stack.extend(ssa.block(b).ops());
+            }
+        }
+    }
+    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    for b in blocks {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (i, &o) in ops.iter().enumerate() {
+            if !ssa.op(o).exists() {
+                continue;
+            }
+            let Some(l) = ssa.op(o).get::<aarch64::Ldr>() else { continue };
+            if l.unscaled || l.offset != Lo12::Imm(0) {
+                continue;
+            }
+            let uses: Vec<OpId> = ssa.value(l.rn).uses().iter().map(|u| u.op).collect();
+            let Some(&a) = ops[i + 1..].iter().find(|&&x| uses.contains(&x)) else { continue };
+            let k = if let Some(x) = ssa.op(a).get::<aarch64::AddImm>() {
+                match (x.rn == l.rn, x.imm, x.lsl12) {
+                    (true, Lo12::Imm(k), false) => Some((k, x.rd)),
+                    _ => None,
+                }
+            } else if let Some(x) = ssa.op(a).get::<aarch64::SubImm>() {
+                (x.rn == l.rn && !x.lsl12).then(|| (-i64::from(x.imm12), x.rd))
+            } else {
+                None
+            };
+            let Some((k, wb)) = k else { continue };
+            let (r0, r1) = (ssa.op(o).result(0), ssa.op(a).result(0));
+            let base = num(ssa, l.rn);
+            if !(-256..=255).contains(&k) || base.is_none() || num(ssa, r1) != base || num(ssa, r0) == base && matches!(l.rt, DataReg::Gpr(_)) {
+                continue;
+            }
+            if uses.iter().any(|&u| u != o && u != a) {
+                continue;
+            }
+            let p = put(ssa, dialects, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: k }, o);
+            let (n0, n1) = (ssa.op(p).result(0), ssa.op(p).result(1));
+            ssa.value_mut(r0).replace_all_uses(n0);
+            ssa.value_mut(r1).replace_all_uses(n1);
+            ssa.op_mut(o).erase();
+            ssa.op_mut(a).erase();
         }
     }
 }
