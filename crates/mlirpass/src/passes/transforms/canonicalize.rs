@@ -29,6 +29,11 @@ use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx
 /// 缺省最多跑几轮
 const MAX_ITERATIONS: usize = 10;
 
+/// 一轮里处理 op 的次数上限：开始时入工作表的 op 数的这么多倍，再加 [`REWRITE_FLOOR`]（正常每个 op 只处理几次；
+/// 远超时是规则互相改回去，报错退出而不是无限涨内存）
+const REWRITE_BUDGET: usize = 256;
+const REWRITE_FLOOR: usize = 1 << 20;
+
 /// 规范化
 pub struct Canonicalize {
     behaviors: Behaviors,
@@ -131,7 +136,7 @@ impl Pass for Canonicalize {
             inert: Vec::new(),
         };
         for _ in 0..self.max_iterations {
-            let mut changed = d.iteration(ssa);
+            let mut changed = d.iteration(ssa).map_err(|m| PassError::new(self.name(), m).at(op))?;
             if self.cse_between_iterations {
                 changed |= eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip);
             }
@@ -247,8 +252,9 @@ struct Driver<'p, 'a> {
 }
 
 impl<'a> Driver<'_, 'a> {
-    /// 一轮；有改动返回 `true`
-    fn iteration(&mut self, ssa: &mut SsaCfg<'a>) -> bool {
+    /// 一轮；有改动返回 `true`。一轮里改动的次数超过 [`REWRITE_BUDGET`] 倍于开始时的 op 数（再加一个常数）时报错：
+    /// 多半是两条规则互相改回去，任它跑会无限涨内存（变更日志、工作表）
+    fn iteration(&mut self, ssa: &mut SsaCfg<'a>) -> Result<bool, alloc::string::String> {
         self.work.clear();
         self.known.clear();
         let mut ops: Vec<OpId> = Vec::new();
@@ -268,12 +274,18 @@ impl<'a> Driver<'_, 'a> {
         if top_down {
             self.work.reverse();
         }
+        let budget = self.work.list.len().saturating_mul(REWRITE_BUDGET).saturating_add(REWRITE_FLOOR);
+        let mut steps = 0usize;
         let regions = ssa.op(self.root).regions().to_vec();
         // 上一轮最后的区域化简刚删过不可达块，之后没再改 IR（合并相同块会改 CFG，那时照删）
         let mut changed = self.pass.simplify != RegionSimplify::Disabled && !self.reachable && erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
             if !ssa.op(o).exists() {
                 continue;
+            }
+            steps += 1;
+            if steps > budget {
+                return Err(alloc::format!("pattern rewriting did not converge: more than {budget} ops processed in one iteration (rules undoing each other?)"));
             }
             if self.dialects.trivially_dead(self.ctx, ssa, o) {
                 self.erase(ssa, o);
@@ -316,7 +328,7 @@ impl<'a> Driver<'_, 'a> {
             changed |= s.simplify(ssa, &regions, merge);
         }
         self.reachable = !merge;
-        changed
+        Ok(changed)
     }
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
