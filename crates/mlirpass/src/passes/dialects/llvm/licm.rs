@@ -192,6 +192,11 @@ impl<P: PtrWidth> Mem<'_, P> {
         for &b in &l.body {
             for o in ssa.block(cfg.blocks[b]).ops() {
                 for x in ssa.op(o).preorder() {
+                    // 机器方言的普通跳转（条件 / 无条件 / 落空）只声明了终结符、没声明访存，但不读写内存；不算访存不明
+                    // （尾调用等会调函数的终结符照旧算）
+                    if plain_branch(self.ctx, ssa, x) {
+                        continue;
+                    }
                     match self.dialects.mem_access(self.ctx, ssa, x) {
                         Some(acc) => {
                             w.ordered |= acc.iter().any(|a| a.ordered);
@@ -222,6 +227,17 @@ impl<P: PtrWidth> Mem<'_, P> {
         }
         w.known.iter().all(|x| self.fa.alias(ssa, x, a) == AliasResult::No)
     }
+}
+
+/// 机器方言里不调用、不读写内存的跳转类终结符（`b` / `b.cond` / `cbz` / `cbnz` / `tbz` / `tbnz` / `fallthrough`，riscv
+/// 的条件跳转 / `j` 同理）：终结符、没有 region、名字不是调用 / 返回 / 跳转表一类
+fn plain_branch(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let op = ssa.op(o);
+    let name = op.name();
+    op.data().dialect() != "llvm"
+        && ctx.has_trait(op.data(), Traits::IS_TERMINATOR)
+        && op.regions().is_empty()
+        && !["tail", "ret", "invoke", "call", "table", "svc", "brk", "ecall", "ebreak", "trap", "unreachable"].iter().any(|k| name.contains(k))
 }
 
 fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
