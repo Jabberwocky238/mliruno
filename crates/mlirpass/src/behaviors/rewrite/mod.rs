@@ -263,6 +263,14 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.log.push(Change::Modified(op));
     }
 
+    /// 给 `op` 加（或换掉同名的）可丢弃属性 `name`
+    pub(crate) fn set_attr(&mut self, op: OpId, name: &'static str, value: mlircontext::Attribute<'a>) {
+        let attrs = self.ssa.op_mut(op).attrs_mut();
+        attrs.retain(|a| &*a.name != name);
+        attrs.push(mlircontext::NamedAttr { name: name.into(), value: Some(value) });
+        self.log.push(Change::Modified(op));
+    }
+
     /// 把块参数 `v` 的类型原地改成 `ty`
     pub(crate) fn set_arg_type(&mut self, v: ValueId, ty: Type<'a>) {
         self.ssa.value_mut(v).set_ty(ty);

@@ -52,21 +52,35 @@ fn jump<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: A
 }
 
 /// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
-fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest) {
+/// `weights`：llvm `cond_br` 的（真去向，假去向）权重，按机器条件跳转的后继次序（跳转目标，落空目标）挂成可丢弃属性
+/// [`WEIGHTS`]，给机器层的块频率（`BlockFreq`）用
+fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest, weights: Option<(i64, i64)>) {
     let next = next_block(e.rw(), from);
-    if next == Some(f.0) {
+    // 条件跳转所在的块与（跳转目标，落空目标）的权重
+    let (at, w) = if next == Some(f.0) {
         e.cond_jump(test, false, t, f, At::Before(op));
+        (from, weights)
     } else if next == Some(t.0) {
         e.cond_jump(test, true, f, t, At::Before(op));
+        (from, weights.map(|(a, b)| (b, a)))
     } else {
         // 拆块会把 `op` 挪进新块：要在 `op` 前算的比较先算好（riscv 的浮点比较，见 [`Isel::settle`]）
         let test = e.settle(test);
         let cont = e.rw().split_block(op);
         e.cond_jump(test, false, t, (cont, Vec::new()), At::End(from));
         e.jump(f, false, At::Before(op));
+        (from, weights)
+    };
+    if let Some((a, b)) = w
+        && let Some(j) = e.rw().ssa().block(at).ops().filter(|&o| o != op).last()
+    {
+        e.rw().set_attr(j, WEIGHTS, mlircontext::Attribute::dense_array(32, &[a, b]));
     }
     e.rw().erase(op);
 }
+
+/// 机器条件跳转上的分支权重属性（各后继依次）
+pub(crate) const WEIGHTS: &str = "weights";
 
 impl<'a> Select<'a> for llvm::BrOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
@@ -114,7 +128,8 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let dead = if matches!(test, Test::Flags(..)) && !chain { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
-        branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa));
+        let weights = r.branch_weights.as_ref().and_then(|a| a.dense_values()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
+        branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);
         if chain {
             erase_chain(e, r.condition);
         }

@@ -28,6 +28,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use ctrl::register as register_ctrl;
+pub(crate) use ctrl::WEIGHTS;
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;

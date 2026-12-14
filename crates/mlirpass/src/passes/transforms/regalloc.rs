@@ -1121,7 +1121,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return;
         }
         // 块频率（分支权重以后由选指令带到机器分支上，现在只有启发式）
-        let freq = BlockFreq::new(self.ssa(), roles, &blocks, &succs, &dom, |_, _| None);
+        let ssa = self.ssa();
+        let freq = BlockFreq::new(ssa, roles, &blocks, &succs, &dom, |t, i| {
+            let w = ssa.op(t).attrs().iter().find(|a| &*a.name == crate::behaviors::WEIGHTS)?.value.as_ref()?.dense_values()?;
+            u64::try_from(*w.get(i)?).ok()
+        });
         // 候选：会返回的调用（块以返回或跳转结束，不以 trap 结束），在循环里且不是每圈都走
         let mut calls: Vec<OpId> = Vec::new();
         for (k, &b) in blocks.iter().enumerate() {
