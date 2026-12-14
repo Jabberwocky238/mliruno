@@ -76,6 +76,8 @@ pub struct SsaCfg<'a> {
     top: BlockId,
     /// The ops lent out ([`lend`](Self::lend)), and where they were
     lent: Vec<(OpId, Links)>,
+    /// 本 IR 是 [`lend`](Self::lend) 借出的时：借出的是哪个 op（顶块里的 op 可被换掉，归还时新 op 顶替它的位置）
+    root: Option<OpId>,
     resources: Vec<Resource<'a>>,
 }
 
@@ -102,7 +104,7 @@ impl<'a> SsaCfg<'a> {
 
     fn in_segment(segs: Arc<AtomicU32>) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new() };
+        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), root: None, resources: Vec::new() };
         s.top = s.new_block(None);
         s
     }
@@ -632,6 +634,7 @@ impl<'a> SsaCfg<'a> {
         child.regions.put_many(cregions);
         let links = child.node(op).links;
         child.node_mut(op).links = Links::default();
+        child.root = Some(op);
         self.lent.push((op, links));
         let top = child.top;
         child.op_mut(op).insert(At::End(top));
@@ -640,10 +643,14 @@ impl<'a> SsaCfg<'a> {
 
     /// Takes back an IR [`lend`](Self::lend) made: its op goes back to its place, with all that
     /// was done to it
+    ///
+    /// 子 IR 顶块里的 op 可以换成别的 op（如选指令把 `llvm.func` 换成 `func.func`）：新 op 顶替借出的 op 的位置
+    /// （块里的前后、源位置）；借出的 op 须已在子 IR 里删掉
     pub fn unlend(&mut self, child: SsaCfg<'a>) -> Result<(), SsaError> {
-        let op = child.block(child.top).first_op().ok_or(SsaError::NotLent)?;
+        let now = child.block(child.top).first_op().ok_or(SsaError::NotLent)?;
+        let op = child.root.unwrap_or(now);
         let at = self.lent.iter().position(|(o, _)| *o == op).ok_or(SsaError::NotLent)?;
-        if child.block(child.top).len() != 1 {
+        if child.block(child.top).len() != 1 || (now != op && child.ops.get(op).is_some()) {
             return Err(SsaError::NotLent);
         }
         let (_, links) = self.lent.remove(at);
@@ -654,7 +661,20 @@ impl<'a> SsaCfg<'a> {
         self.values.absorb(values);
         self.blocks.absorb(blocks);
         self.regions.absorb(regions);
-        self.node_mut(op).links = links;
+        if now != op {
+            // 新 op 顶替：前后邻居、所在块的首尾指向它，源位置随之
+            if let Some(p) = links.prev {
+                self.set_links(p, |l| l.next = Some(now));
+            } else if let Some(b) = links.parent {
+                self.block_data_mut(b).first = Some(now);
+            }
+            if let Some(n) = links.next {
+                self.set_links(n, |l| l.prev = Some(now));
+            } else if let Some(b) = links.parent {
+                self.block_data_mut(b).last = Some(now);
+            }
+        }
+        self.node_mut(now).links = links;
         self.add_resources(resources);
         Ok(())
     }
@@ -895,5 +915,33 @@ mod tests {
         let ret = ssa.op(f).preorder().last().unwrap();
         let t = ssa.op(first_add(&ssa)).get::<arith::AddI>().unwrap();
         assert!(matches!(ssa.op_mut(ret).rewrite(&t, None), Err(SsaError::Mismatch { .. })));
+    }
+
+    /// 借出的 op 在子 IR 里被换掉（同选指令把 `llvm.func` 换成 `func.func`）：归还后新 op 顶替原位，前后邻居与块首尾跟着改
+    #[test]
+    fn unlend_replaced_root() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let src = "func.func @a() {\n  return\n}\nfunc.func @b() {\n  return\n}\nfunc.func @c() {\n  return\n}\n";
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let ops: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        let (a, b, c) = (ops[0], ops[1], ops[2]);
+        let mut child = ssa.lend(b).unwrap();
+        let top = child.top();
+        let copy = child.clone_tree(b, &mut Mapping::new());
+        child.op_mut(copy).insert(At::End(top));
+        child.op_mut(b).erase();
+        ssa.unlend(child).unwrap();
+        let now: Vec<OpId> = ssa.block(ssa.top()).ops().collect();
+        assert_eq!(now, alloc::vec![a, copy, c]);
+        assert_eq!(ssa.op(copy).parent_block(), Some(ssa.top()));
+        // 借出的是最后一个时，块尾指向新 op
+        let mut child = ssa.lend(c).unwrap();
+        let top = child.top();
+        let copy2 = child.clone_tree(c, &mut Mapping::new());
+        child.op_mut(copy2).insert(At::End(top));
+        child.op_mut(c).erase();
+        ssa.unlend(child).unwrap();
+        assert_eq!(ssa.block(ssa.top()).last_op(), Some(copy2));
+        assert_eq!(ssa.block(ssa.top()).ops().collect::<Vec<_>>(), alloc::vec![a, copy, copy2]);
     }
 }
