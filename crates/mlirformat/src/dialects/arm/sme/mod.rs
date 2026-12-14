@@ -7,7 +7,7 @@ use mlircontext::{Attribute, Type, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 #[allow(unused_imports)]
-use constraints::{ExtractSlice, InsertSlice, LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SVEPredicate, SVEVector, StoreSliceMask, TileLoad, TileStore, Widening2Way, Widening4Way};
+use constraints::{SveF16BF16x8, SveI16x8, SveI8x16, Tile2xI64, Tile4xF32, Tile4xI32, ExtractSlice, InsertSlice, LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SVEPredicate, SVEVector, StoreSliceMask, TileLoad, TileStore, Widening2Way, Widening4Way};
 
 use alloc::boxed::Box;
 use alloc::vec;

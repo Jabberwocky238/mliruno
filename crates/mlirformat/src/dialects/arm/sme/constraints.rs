@@ -66,6 +66,95 @@ impl TypeConstraint for SVEPredicate {
     }
 }
 
+/// 宽化外积的输入：一维可伸缩、基数 `n`、元素满足 `elem` 的 vector（上游 `ScalableVectorOfRankAndLengthAndType<[1], [n], [..]>`，
+/// summary 照上游的拼法：" of ranks 1" 紧接 "scalable vector of .. values"，再接 " of length n"）
+fn sve_in(ty: &Type<'_>, n: i64, elem: impl Fn(&Type<'_>) -> bool) -> bool {
+    scalable(ty).is_some_and(|(d, e)| d == [n] && elem(e))
+}
+
+/// `ScalableVectorOfRankAndLengthAndType<[1], [8], [F16, BF16]>`
+pub struct SveF16BF16x8;
+
+impl TypeConstraint for SveF16BF16x8 {
+    fn holds(ty: &Type<'_>) -> bool {
+        sve_in(ty, 8, |e| matches!(e, Type::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16)))
+    }
+
+    fn summary() -> String {
+        String::from(" of ranks 1scalable vector of 16-bit float or bfloat16 type values of length 8")
+    }
+}
+
+/// `ScalableVectorOfRankAndLengthAndType<[1], [8], [I16]>`
+pub struct SveI16x8;
+
+impl TypeConstraint for SveI16x8 {
+    fn holds(ty: &Type<'_>) -> bool {
+        sve_in(ty, 8, |e| *e == Type::int(16))
+    }
+
+    fn summary() -> String {
+        String::from(" of ranks 1scalable vector of 16-bit signless integer values of length 8")
+    }
+}
+
+/// `ScalableVectorOfRankAndLengthAndType<[1], [16], [I8]>`
+pub struct SveI8x16;
+
+impl TypeConstraint for SveI8x16 {
+    fn holds(ty: &Type<'_>) -> bool {
+        sve_in(ty, 16, |e| *e == Type::int(8))
+    }
+
+    fn summary() -> String {
+        String::from(" of ranks 1scalable vector of 8-bit signless integer values of length 16")
+    }
+}
+
+/// `SMETileType<elem, [n, n], "vector<[n]x[n]xT>">`：summary 是描述接 " of <元素> values"
+fn tile_of(ty: &Type<'_>, n: i64, elem: &Type<'_>) -> bool {
+    scalable(ty).is_some_and(|(d, e)| d == [n, n] && e == elem)
+}
+
+/// `nxnxv4f32`
+pub struct Tile4xF32;
+
+impl TypeConstraint for Tile4xF32 {
+    fn holds(ty: &Type<'_>) -> bool {
+        tile_of(ty, 4, &Type::Float(mlircontext::FloatKind::F32))
+    }
+
+    fn summary() -> String {
+        String::from("vector<[4]x[4]xf32> of 32-bit float values")
+    }
+}
+
+/// `nxnxv4i32`
+pub struct Tile4xI32;
+
+impl TypeConstraint for Tile4xI32 {
+    fn holds(ty: &Type<'_>) -> bool {
+        tile_of(ty, 4, &Type::int(32))
+    }
+
+    fn summary() -> String {
+        String::from("vector<[4]x[4]xi32> of 32-bit signless integer values")
+    }
+}
+
+/// `nxnxv2i64`
+pub struct Tile2xI64;
+
+impl TypeConstraint for Tile2xI64 {
+    fn holds(ty: &Type<'_>) -> bool {
+        tile_of(ty, 2, &Type::int(64))
+    }
+
+    fn summary() -> String {
+        String::from("vector<[2]x[2]xi64> of 64-bit signless integer values")
+    }
+}
+
 fn fail(what: &str) -> Result<(), String> {
     Err(format!("failed to verify that {what}"))
 }
