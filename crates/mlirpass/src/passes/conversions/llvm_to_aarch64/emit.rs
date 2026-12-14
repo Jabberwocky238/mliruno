@@ -397,6 +397,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// `a + (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `add x, x, w, sxtw #sh`（同 LLVM）
     pub(super) fn add_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
         if sh <= 4
+            && !self.is_zero_reg(a)
             && let Some((src, option)) = self.ext_src(b)
         {
             return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: sh });
@@ -608,11 +609,16 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// 64 位加扩展来的值用带扩展的形式（`add x, x, w, sxtw`）
+    /// 带扩展的形式里编号 31 的 `Rn` 是 `sp` 不是零寄存器：`a` 是零寄存器时不用（`neg` 即 `sub zr, ..`）
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if let Some((src, option)) = W::ext_src(self, b) {
+        if !self.is_zero_reg(a)
+            && let Some((src, option)) = W::ext_src(self, b)
+        {
             return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0 });
         }
-        if let Some((src, option)) = W::ext_src(self, a) {
+        if !self.is_zero_reg(b)
+            && let Some((src, option)) = W::ext_src(self, a)
+        {
             return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
         }
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
@@ -623,8 +629,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.add_imm_to(a, c, self.xv())
     }
 
+    /// 带扩展的形式里编号 31 的 `Rn` 是 `sp`：`a` 是零寄存器（`neg`）时不用
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if let Some((src, option)) = W::ext_src(self, b) {
+        if !self.is_zero_reg(a)
+            && let Some((src, option)) = W::ext_src(self, b)
+        {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0 });
         }
         self.v(&aarch64::SubShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
