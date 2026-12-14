@@ -492,6 +492,8 @@ impl<'a> Rule<'a> for Invoke {
         let (ptr_at, sel_at) = (eh(&implicit_defs, 0), eh(&implicit_defs, 1));
         let Some(first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
         let Some(lp) = rw.ssa().block(r.unwind_dest).first_op().filter(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
+        // 落地块的标记要的信息先取好：之后就改 IR 了，失败不能留半截
+        let Some(pad) = pad_marker(rw, lp) else { return false };
         let mut e = Emit::new(rw, op);
         let mut classes = Vec::with_capacity(shape.args.len());
         for &v in &shape.args {
@@ -522,22 +524,17 @@ impl<'a> Rule<'a> for Invoke {
         let mut e = Emit::new(e.rw, first);
         let vals = call_results(&mut e, call, &rets);
         shape.replace(e.rw, op, &vals);
-        landing_pad(e.rw, lp, ptr, sel)
+        landing_pad(e.rw, lp, &pad, ptr, sel);
+        true
     }
 }
 
 /// llvm.landingpad（落地块的第一个 op，`lp`）：`aarch64.landing_pad` 标记落地点，记下函数的 personality 与是否捕获一切
 /// （`catch null`）；异常指针 / 选择子是 invoke 的隐式写 x0 / x1（`ptr` / `sel`），拷回虚拟寄存器。结果的 `extractvalue`
 /// 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
-fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, ptr: ValueId, sel: ValueId) -> bool {
-    let ssa = rw.ssa();
-    let Some(r) = ssa.op(lp).get::<llvm::LandingpadOp>() else { return false };
-    let Some(f) = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>()) else { return false };
-    let Some(Attribute::SymbolRef(path)) = &f.personality else { return false };
-    let Some(personality) = path.last().map(|p| String::from(&**p)) else { return false };
-    let catch_all = !r.operand.is_empty();
+fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &aarch64::LandingPad, ptr: ValueId, sel: ValueId) {
     let mut e = Emit::new(rw, lp);
-    e.op(&aarch64::LandingPad { personality, catch_all });
+    e.op(pad);
     let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
     let res = e.rw.ssa().op(lp).result(0);
     let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
@@ -548,7 +545,15 @@ fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, ptr: ValueId, sel: ValueId) 
         Cast::replace(e.rw, u, &[p]);
     }
     Cast::replace_many(e.rw, lp, &parts);
-    true
+}
+
+/// 落地块 `lp`（`llvm.landingpad`）的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
+fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<aarch64::LandingPad> {
+    let ssa = rw.ssa();
+    let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
+    let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
+    let Some(Attribute::SymbolRef(path)) = &f.personality else { return None };
+    Some(aarch64::LandingPad { personality: String::from(&**path.last()?), catch_all: !r.operand.is_empty() })
 }
 
 /// llvm.resume：`bl _Unwind_Resume(异常指针)`，不返回（`brk #1` 结束本块）。异常指针是落地块的第 0 个字段
