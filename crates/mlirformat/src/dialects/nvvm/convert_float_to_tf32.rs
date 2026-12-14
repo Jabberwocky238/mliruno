@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.convert.float.to.tf32",
     format = "$src attr-dict",
-    traits(F32(src), I32(res))
+    traits(F32(src), I32(res), ConvertToTf32(rnd, relu))
 )]
 pub struct ConvertFloatToTF32Op {
     #[dtype(is = f32)]

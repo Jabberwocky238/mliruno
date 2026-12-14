@@ -226,6 +226,7 @@ impl NvvmDialect {
     }
 }
 
+mod constraints;
 mod addf;
 mod read_ptx_sreg_aggr_smem_size;
 mod barrier_arrive;
@@ -643,3 +644,7 @@ pub use wgmma_fence_aligned::WgmmaFenceAlignedOp;
 pub use wgmma_commit_group_sync_aligned::WgmmaGroupSyncAlignedOp;
 pub use wgmma_mma_async::WgmmaMmaAsyncOp;
 pub use wgmma_wait_group_sync_aligned::WgmmaWaitGroupSyncOp;
+
+use constraints::{
+    BulkLoad, BulkStore, ConvertBf16x2ToF8x2, ConvertF16x2ToF8x2, ConvertF32x2ToBf16x2, ConvertF32x2ToF16x2, ConvertF32x2ToF4x2, ConvertF32x2ToF6x2, ConvertF32x2ToF8x2, ConvertF32x4ToF4x4, ConvertF32x4ToF6x4, ConvertF32x4ToF8x4, ConvertF8x2ToBf16x2, ConvertToTf32, CpAsync, MBarrierArrive, MBarrierArriveExpectTx, MBarrierScope, Permute, PmEvent, TensorLoad, TensorPrefetch, TensorReduce, TensorStore,
+};

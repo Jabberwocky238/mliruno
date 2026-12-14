@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.mbarrier.arrive.expect_tx",
     format = "$addr `,` $txcount (`,` `predicate` `=` $predicate^)? attr-dict `:` type(operands) (`->` type($res)^)?",
-    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>, LLVM_PointerInAddressSpace<7>)>(addr), I32(txcount), I1(predicate), I64(res))
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>, LLVM_PointerInAddressSpace<7>)>(addr), I32(txcount), I1(predicate), I64(res), MBarrierArriveExpectTx(addr, scope, relaxed, predicate, res))
 )]
 pub struct MBarrierArriveExpectTxOp {
     pub addr: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.convert.f32x4.to.f8x4",
     format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`",
-    traits(VectorOfLengthAndType<4, F32>(src), I32(rbits), VectorOfLengthAndType<4, I8>(dst), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(VectorOfLengthAndType<4, F32>(src), I32(rbits), VectorOfLengthAndType<4, I8>(dst), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ConvertF32x4ToF8x4(dst_ty))
 )]
 pub struct ConvertF32x4ToF8x4Op {
     pub src: ValueId,
