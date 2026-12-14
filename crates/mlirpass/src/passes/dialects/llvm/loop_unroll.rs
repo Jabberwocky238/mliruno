@@ -196,6 +196,12 @@ fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
     indexed
 }
 
+/// 块参数 `a` 是指针归纳变量：初值落在 `alloca` 上，下一圈是 `a` 的常量偏移 getelementptr
+fn ptr_walks_stack(ssa: &SsaCfg<'_>, a: ValueId, init: ValueId, next: ValueId) -> bool {
+    let Some(g) = ssa.value(next).defining::<llvm::GEPOp>() else { return false };
+    g.base == a && g.dynamic_indices.is_empty() && crate::alias::root_alloca(ssa, init).is_some()
+}
+
 /// 从 `x` 出发走得到 `l` 里的块
 fn reaches_loop(cfg: &Cfg, x: usize, l: &Loop) -> bool {
     let mut seen = alloc::vec![false; cfg.blocks.len()];
@@ -264,7 +270,8 @@ impl LoopUnroll {
         // 归纳变量在循环里只当栈上数组（alloca）的下标：展开后下标成常量，之后的 SROA 把数组拆进寄存器（matmul4 的 4×4 数组）；
         // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽（展开后能提升的栈访问算作省掉的代价）：
         // 上限放到试展开上限的 STACK_FACTOR 倍，直接展开。matmul4 的 i 循环（里面 j、k 已展开）约 900 个 op，原来被 600 挡住
-        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i]));
+        // 或者有一个指针归纳变量从栈上数组出发、每圈按常量偏移走（sha1 / sha256 填消息字 W[16] 的 iter_mut()）：展开后地址都是常量
+        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i])) || (0..args.len()).any(|j| ptr_walks_stack(ssa, args[j], init[j], next[j]));
         if total > if stack { self.trial_threshold.saturating_mul(STACK_FACTOR) } else { self.trial_threshold } {
             return false;
         }
