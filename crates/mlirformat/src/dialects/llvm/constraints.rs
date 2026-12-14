@@ -374,3 +374,129 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandB
         Ok(())
     }
 }
+
+/// 上游 `satisfiesLLVMModule`：所在的 op 是模块（`builtin.module`）
+fn at_module_level(ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+    match ssa.op(op).parent_op() {
+        Some(p) if ssa.op(p).name() != "builtin.module" => Err(String::from("must appear at the module level")),
+        _ => Ok(()),
+    }
+}
+
+/// `llvm.linker_options`：只在模块里
+pub struct LinkerOptions;
+
+impl Constraint<(&Attribute<'static>,)> for LinkerOptions {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, _: (&Attribute<'static>,)) -> Result<(), String> {
+        at_module_level(ssa, op)
+    }
+}
+
+/// `llvm.module_flags`：只在模块里，每项是 `#llvm.mlir.module_flag`，非 require 的键不重复
+pub struct ModuleFlags;
+
+impl Constraint<(&Attribute<'static>,)> for ModuleFlags {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (flags,): (&Attribute<'static>,)) -> Result<(), String> {
+        at_module_level(ssa, op)?;
+        let Attribute::Array(xs) = flags else { return Ok(()) };
+        let mut seen: Vec<String> = Vec::new();
+        for f in xs {
+            let Some(inner) = f.case_of("llvm.mlir.module_flag") else { return Err(String::from("expected a module flag attribute")) };
+            let mut parts = inner.splitn(3, ',').map(str::trim);
+            let (behavior, key) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'));
+            if behavior == "require" {
+                continue;
+            }
+            if seen.iter().any(|k| k == key) {
+                return Err(format!("expected module flag key '{key}' to be unique for non-require flags"));
+            }
+            seen.push(String::from(key));
+        }
+        Ok(())
+    }
+}
+
+/// `checkGlobalXtorData` 与三组个数相同
+fn xtors(what: &str, fns: &Attribute<'_>, priorities: &Attribute<'_>, data: &Attribute<'_>) -> Result<(), String> {
+    let items = |a: &Attribute<'_>| match a {
+        Attribute::Array(xs) => xs.len(),
+        _ => 0,
+    };
+    if let Attribute::Array(xs) = data {
+        if !xs.iter().all(|v| matches!(v, Attribute::SymbolRef(p) if p.len() == 1) || v.case_of("llvm.zero").is_some() || v.to_string() == "#llvm.zero") {
+            return Err(String::from("data element must be symbol or #llvm.zero"));
+        }
+    }
+    if items(fns) == items(priorities) && items(fns) == items(data) {
+        Ok(())
+    } else {
+        Err(format!("{what}, priorities, and data must have the same number of elements"))
+    }
+}
+
+/// `llvm.mlir.global_ctors`
+pub struct GlobalCtors;
+
+impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for GlobalCtors {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        xtors("ctors", c, p, d)
+    }
+}
+
+/// `llvm.mlir.global_dtors`
+pub struct GlobalDtors;
+
+impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for GlobalDtors {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        xtors("dtors", c, p, d)
+    }
+}
+
+/// `llvm.mlir.ifunc`：只支持部分链接方式
+pub struct IFuncLinkage;
+
+impl Constraint<(&Attribute<'static>,)> for IFuncLinkage {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (linkage,): (&Attribute<'static>,)) -> Result<(), String> {
+        let l = linkage.case_of("llvm.linkage").unwrap_or("external").trim();
+        if matches!(l, "external" | "internal" | "private" | "weak" | "weak_odr" | "linkonce" | "linkonce_odr") {
+            Ok(())
+        } else {
+            Err(format!("'{l}' linkage not supported in ifuncs, available options: private, internal, linkonce, weak, linkonce_odr, weak_odr, or external linkage"))
+        }
+    }
+}
+
+/// 方言属性 `#<name><..>` 才是该种属性（上游在属性转换时就拒绝，报错同上游的后半句）
+fn prop_kind(field: &str, a: &Attribute<'_>, names: &[&str]) -> Result<(), String> {
+    match a {
+        Attribute::Extended { ext, .. } if names.iter().any(|n| *n == &*ext.name) => Ok(()),
+        _ => Err(format!("Invalid attribute `{field}` in property conversion: {a}")),
+    }
+}
+
+/// `llvm.blocktag` 的 `tag` 是 `#llvm.blocktag<..>`
+pub struct BlockTag;
+
+impl Constraint<(&Attribute<'static>,)> for BlockTag {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+        prop_kind("tag", a, &["llvm.blocktag"])
+    }
+}
+
+/// `llvm.intr.dbg.label` 的 `label` 是 `#llvm.di_label<..>`
+pub struct DbgLabel;
+
+impl Constraint<(&Attribute<'static>,)> for DbgLabel {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+        prop_kind("label", a, &["llvm.di_label"])
+    }
+}
+
+/// `llvm.intr.experimental.noalias.scope.decl` 的 `scope` 是 `#llvm.alias_scope<..>`
+pub struct NoAliasScopeDecl;
+
+impl Constraint<(&Attribute<'static>,)> for NoAliasScopeDecl {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+        prop_kind("scope", a, &["llvm.alias_scope"])
+    }
+}

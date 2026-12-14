@@ -366,7 +366,7 @@ mod common;
 mod constraints;
 #[cfg(test)]
 mod test_verify;
-use constraints::{AtomicLoad, AtomicStore, Bitcast, ExtOp, ExtractValue, Fence, Gep, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, MaskedGather, MaskedScatter, OperandBundles, Return, Sincos, Token};
+use constraints::{BlockTag, DbgLabel, NoAliasScopeDecl, GlobalCtors, GlobalDtors, IFuncLinkage, LinkerOptions, ModuleFlags, AtomicLoad, AtomicStore, Bitcast, ExtOp, ExtractValue, Fence, Gep, LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, MaskedGather, MaskedScatter, OperandBundles, Return, Sincos, Token};
 mod enums;
 pub use enums::*;
 mod add;
