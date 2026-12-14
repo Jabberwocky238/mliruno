@@ -12,7 +12,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, RegionId, Traits};
+use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
 
@@ -227,6 +227,32 @@ impl Mem<'_> {
     }
 }
 
+fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let op = ssa.op(o);
+    op.is::<llvm::ICmpOp>() || op.is::<llvm::FCmpOp>()
+}
+
+/// 比较留在循环里：有用处留在循环里（条件分支、操作数随循环变的 select 等）。提出去只会把 0 / 1 物化在前置块、
+/// 整个循环占一个寄存器（多半溢出），用处还得重新比较一次（同 LLVM CodeGenPrepare 把比较沉回分支旁边）；
+/// 用处自己也是能提的循环不变量（其余操作数都在循环外）时照常提
+fn cmp_stays(ssa: &SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
+    let outside = |v: ValueId| {
+        let def = match ssa.value(v).defining_op() {
+            Some(d) => block_in(ssa, d, r),
+            None => match ssa.value(v).def() {
+                mlirformat::Def::Arg(b, _) => Some(b),
+                _ => None,
+            },
+        };
+        def.and_then(|d| cfg.index(d)).is_some_and(|d| !l.contains(d))
+    };
+    let res = ssa.op(o).result(0);
+    ssa.value(res).uses().iter().map(|u| u.op).any(|u| {
+        let in_loop = block_in(ssa, u, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        in_loop && !(hoistable(ssa, u) && ssa.op(u).operands().iter().all(|&v| v == res || outside(v)))
+    })
+}
+
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
 fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) -> bool {
     let Some(p) = preheader(ssa, cfg, l) else { return false };
@@ -250,7 +276,7 @@ fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) 
                 };
                 def.and_then(|d| cfg.index(d)).is_some_and(|d| !l.contains(d))
             });
-            if invariant {
+            if invariant && !(is_cmp(ssa, o) && cmp_stays(ssa, r, cfg, l, o)) {
                 ssa.op_mut(o).move_to(At::Before(term));
                 moved = true;
             }
@@ -328,6 +354,35 @@ mod tests {
     }
 
     /// 读：noalias + dereferenceable 的参数上的读，循环里只有经别的指针的写、调用，提出去；参数没有 noalias 时不提
+    /// 循环不变的比较：给循环里的条件分支用的留在原处（不物化成 0 / 1 占寄存器）；只给能提的 select 用的随它一起提
+    #[test]
+    fn invariant_cmp_stays_at_branch() {
+        let src = r#"llvm.func @f(%a: i64, %b: i64, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %k = llvm.icmp "ult" %a, %b : i64
+  llvm.cond_br %k, ^bb2, ^bb3(%s : i64)
+^bb2:
+  %e = llvm.icmp "eq" %a, %c0 : i64
+  %m = llvm.select %e, %b, %a : i1, i64
+  %s1 = llvm.add %s, %m : i64
+  llvm.br ^bb3(%s1 : i64)
+^bb3(%s2: i64):
+  %i1 = llvm.add %i, %c1 : i64
+  %c = llvm.icmp "ult" %i1, %n : i64
+  llvm.cond_br %c, ^bb1(%i1, %s2 : i64, i64), ^bb4
+^bb4:
+  llvm.return %s2 : i64
+}
+"#;
+        let got = run(src);
+        let head = got.split("^bb1(").next().unwrap_or("");
+        assert!(!head.contains("\"ult\" %arg0, %arg1"), "分支用的比较不该提：{got}");
+        assert!(head.contains("icmp \"eq\"") && head.contains("llvm.select"), "select 及其比较应提：{got}");
+    }
+
     #[test]
     fn hoist_noalias_load() {
         let f = |attr: &str| {
