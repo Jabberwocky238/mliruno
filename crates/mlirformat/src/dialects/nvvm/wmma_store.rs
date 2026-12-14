@@ -3,7 +3,8 @@ use super::*;
 /// Warp synchronous matrix store
 #[mlir::op(
     "nvvm.wmma.store",
-    format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)"
+    format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)",
+    traits(LLVM_AnyPointer(ptr), LLVM_Type(args), I32(stride))
 )]
 pub struct WMMAStoreOp {
     pub ptr: ValueId,

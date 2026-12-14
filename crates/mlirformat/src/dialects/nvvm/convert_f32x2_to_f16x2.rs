@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.convert.f32x2.to.f16x2",
     format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(F32(src_hi, src_lo), I32(random_bits), VectorOfLengthAndType<2, F16>(dst), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ConvertF32x2ToF16x2Op {
     #[dtype(is = f32)]

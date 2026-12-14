@@ -7,7 +7,7 @@ use super::*;
 /// 能从 operand 类型推出的 `multiplicandAPtxType` / `multiplicandBPtxType` 不写；读时没写就按推出的补上。
 #[mlir::op(
     "nvvm.mma.sync",
-    traits(AttrSizedOperandSegments)
+    traits(LLVM_Type(operand_a, operand_b, operand_c), LLVM_AnyStruct(res), AttrSizedOperandSegments)
 )]
 pub struct MmaOp {
     #[attr(dialect = "nvvm.shape")]

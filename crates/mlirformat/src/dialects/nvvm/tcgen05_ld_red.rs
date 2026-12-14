@@ -3,7 +3,8 @@ use super::*;
 /// Tcgen05 tensor memory load and reduce instructions
 #[mlir::op(
     "nvvm.tcgen05.ld.red",
-    format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)"
+    format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)",
+    traits(LLVM_PointerInAddressSpace<6>(addr), I64(offset), AnyTypeOf<(I32, F32)>(red_val))
 )]
 pub struct Tcgen05LdRedOp {
     #[attr(dialect = "nvvm.tcgen05_ldst_shape")]

@@ -3,7 +3,8 @@ use super::*;
 /// NVVM Dialect Op for shfl.sync
 #[mlir::op(
     "nvvm.shfl.sync",
-    format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)"
+    format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)",
+    traits(I32(thread_mask), AnyTypeOf<(I32, F32)>(val), I32(offset, mask_and_clamp))
 )]
 pub struct ShflOp {
     #[dtype(is = i32)]

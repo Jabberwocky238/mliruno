@@ -3,7 +3,8 @@ use super::*;
 /// Warp synchronous matrix-multiply accumulate using tensor cores.
 #[mlir::op(
     "nvvm.wmma.mma",
-    format = "$args attr-dict `:` functional-type($args, $res)"
+    format = "$args attr-dict `:` functional-type($args, $res)",
+    traits(LLVM_Type(args), LLVM_AnyStruct(res))
 )]
 pub struct WMMAMmaOp {
     #[attr(int = "i32")]

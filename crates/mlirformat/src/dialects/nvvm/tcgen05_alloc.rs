@@ -3,7 +3,8 @@ use super::*;
 /// Tcgen05 alloc operation
 #[mlir::op(
     "nvvm.tcgen05.alloc",
-    format = "$addr `,` $nCols attr-dict `:` type(operands)"
+    format = "$addr `,` $nCols attr-dict `:` type(operands)",
+    traits(AnyTypeOf<(LLVM_AnyPointer, LLVM_PointerInAddressSpace<3>)>(addr), I32(n_cols))
 )]
 pub struct Tcgen05AllocOp {
     pub addr: ValueId,

@@ -3,7 +3,8 @@ use super::*;
 /// Bulk Store Op
 #[mlir::op(
     "nvvm.st.bulk",
-    format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)"
+    format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)",
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>)>(addr), I64(size))
 )]
 pub struct BulkStoreOp {
     pub addr: ValueId,

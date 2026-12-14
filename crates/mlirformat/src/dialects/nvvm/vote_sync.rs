@@ -3,7 +3,8 @@ use super::*;
 /// Vote across thread group
 #[mlir::op(
     "nvvm.vote.sync",
-    format = "$kind $mask `,` $pred attr-dict `->` type($res)"
+    format = "$kind $mask `,` $pred attr-dict `->` type($res)",
+    traits(I32(mask), I1(pred), AnyTypeOf<(I32, I1)>(res))
 )]
 pub struct VoteSyncOp {
     #[dtype(is = i32)]

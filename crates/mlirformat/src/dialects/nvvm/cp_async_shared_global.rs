@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "nvvm.cp.async.shared.global",
-    format = "$dst `,` $src `,` $size `,` `cache` `=` $modifier (`,` $cpSize^)? attr-dict `:` type(operands)"
+    format = "$dst `,` $src `,` $size `,` `cache` `=` $modifier (`,` $cpSize^)? attr-dict `:` type(operands)",
+    traits(LLVM_PointerInAddressSpace<3>(dst), LLVM_PointerInAddressSpace<1>(src), I32(cp_size))
 )]
 pub struct CpAsyncOp {
     pub dst: ValueId,

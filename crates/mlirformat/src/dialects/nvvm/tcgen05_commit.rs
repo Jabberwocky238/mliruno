@@ -3,7 +3,8 @@ use super::*;
 /// Tcgen05 commit operations
 #[mlir::op(
     "nvvm.tcgen05.commit",
-    format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type(operands)"
+    format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type(operands)",
+    traits(AnyTypeOf<(LLVM_AnyPointer, LLVM_PointerInAddressSpace<3>)>(addr), I16(multicast_mask))
 )]
 pub struct Tcgen05CommitOp {
     pub addr: ValueId,

@@ -3,7 +3,8 @@ use super::*;
 /// Brings the cache line containing an address into the specified cache level
 #[mlir::op(
     "nvvm.prefetch",
-    format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type(operands)"
+    format = "(`level` `=` $cacheLevel^ (`uniform` $uniform^)? `,`)? (`tensormap` $tensormap^ (`in_param_space` $in_param_space^)? `,`)? (`evict_priority` `=` $evictPriority^ `,`)? $addr (`,` `predicate` `=` $predicate^)? attr-dict `:` type(operands)",
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<1>, LLVM_PointerInAddressSpace<5>, LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<4>)>(addr), I1(predicate))
 )]
 pub struct PrefetchOp {
     #[name = "cacheLevel"]

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.cos",
     format = "$src attr-dict `:` type($src)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(F32(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct CosOp {
     pub src: ValueId,

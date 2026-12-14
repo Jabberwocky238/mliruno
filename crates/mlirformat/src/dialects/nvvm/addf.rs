@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.addf",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+    traits(AnyTypeOf<(F16, BF16, F32, F64, VectorOfLengthAndType<2, (F16, BF16, F32, F64)>)>(lhs, rhs, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct AddFOp {
     pub lhs: ValueId,

@@ -3,7 +3,8 @@ use super::*;
 /// Convert a pair of float inputs to f6x2
 #[mlir::op(
     "nvvm.convert.f32x2.to.f6x2",
-    format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`"
+    format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`",
+    traits(F32(a, b), AnyTypeOf<(I16, VectorOfLengthAndType<2, I8>)>(dst))
 )]
 pub struct ConvertF32x2ToF6x2Op {
     #[dtype(is = f32)]

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.read.ptx.sreg.clusterid.y",
     format = "(`range` $range^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ClusterIdYOp {
     #[attr(dialect = "llvm.constant_range")]

@@ -3,7 +3,8 @@ use super::*;
 /// Warp synchronous matrix load
 #[mlir::op(
     "nvvm.wmma.load",
-    format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)"
+    format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)",
+    traits(LLVM_AnyPointer(ptr), I32(stride), AnyTypeOf<(LLVM_AnyStruct, F64)>(res))
 )]
 pub struct WMMALoadOp {
     pub ptr: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.read.ptx.sreg.nctaid.z",
     format = "(`range` $range^)? attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(I32(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct GridDimZOp {
     #[attr(dialect = "llvm.constant_range")]

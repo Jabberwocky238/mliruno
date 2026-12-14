@@ -3,7 +3,8 @@ use super::*;
 /// Two-way 16-bit to 8-bit dot product-accumulate instruction
 #[mlir::op(
     "nvvm.dot.accumulate.2way",
-    format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)"
+    format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)",
+    traits(VectorOfLengthAndType<2, I16>(a), VectorOfLengthAndType<4, I8>(b), I32(c, res))
 )]
 pub struct DotAccumulate2WayOp {
     pub a: ValueId,

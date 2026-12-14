@@ -3,7 +3,8 @@ use super::*;
 /// Warp-level matrix transpose
 #[mlir::op(
     "nvvm.movmatrix",
-    format = "$src attr-dict `:` type($src)"
+    format = "$src attr-dict `:` type($src)",
+    traits(I32(src, dst))
 )]
 pub struct MovMatrixOp {
     pub src: ValueId,

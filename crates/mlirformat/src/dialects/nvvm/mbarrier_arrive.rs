@@ -3,7 +3,8 @@ use super::*;
 /// MBarrier Arrive Operation
 #[mlir::op(
     "nvvm.mbarrier.arrive",
-    format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?"
+    format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?",
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>, LLVM_PointerInAddressSpace<7>)>(addr), I32(count), I64(res))
 )]
 pub struct MBarrierArriveOp {
     pub addr: ValueId,

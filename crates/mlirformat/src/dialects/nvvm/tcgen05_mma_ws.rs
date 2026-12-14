@@ -3,7 +3,8 @@ use super::*;
 /// Performs weight stationary convolution MMA operation on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.ws",
-    format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type(operands) `)`"
+    format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type(operands) `)`",
+    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), I64(zero_col_mask))
 )]
 pub struct Tcgen05MMAWsOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]

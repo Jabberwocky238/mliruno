@@ -3,7 +3,8 @@ use super::*;
 /// MBarrier arrive_drop with expected transaction count
 #[mlir::op(
     "nvvm.mbarrier.arrive_drop.expect_tx",
-    format = "$addr `,` $txcount attr-dict `:` type(operands) (`->` type($res)^)?"
+    format = "$addr `,` $txcount attr-dict `:` type(operands) (`->` type($res)^)?",
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>, LLVM_PointerInAddressSpace<7>)>(addr), I32(txcount), I64(res))
 )]
 pub struct MBarrierArriveDropExpectTxOp {
     pub addr: ValueId,

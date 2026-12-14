@@ -3,7 +3,8 @@ use super::*;
 /// cooperative matrix store
 #[mlir::op(
     "nvvm.stmatrix",
-    format = "$ptr `,` $sources attr-dict `:` type(operands)"
+    format = "$ptr `,` $sources attr-dict `:` type(operands)",
+    traits(LLVM_PointerInAddressSpace<3>(ptr), I32(sources))
 )]
 pub struct StMatrixOp {
     pub ptr: ValueId,

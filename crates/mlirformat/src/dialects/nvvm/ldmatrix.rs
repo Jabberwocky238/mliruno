@@ -3,7 +3,8 @@ use super::*;
 /// cooperative matrix load
 #[mlir::op(
     "nvvm.ldmatrix",
-    format = "$ptr attr-dict `:` functional-type($ptr, $res)"
+    format = "$ptr attr-dict `:` functional-type($ptr, $res)",
+    traits(LLVM_PointerInAddressSpace<3>(ptr))
 )]
 pub struct LdMatrixOp {
     pub ptr: ValueId,

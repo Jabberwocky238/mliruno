@@ -3,7 +3,8 @@ use super::*;
 /// Tcgen05 copy operation
 #[mlir::op(
     "nvvm.tcgen05.cp",
-    format = "$taddr`,` $smem_desc attr-dict"
+    format = "$taddr`,` $smem_desc attr-dict",
+    traits(LLVM_PointerInAddressSpace<6>(taddr), I64(smem_desc))
 )]
 pub struct Tcgen05CpOp {
     #[attr(dialect = "nvvm.tcgen05_cp_shape")]

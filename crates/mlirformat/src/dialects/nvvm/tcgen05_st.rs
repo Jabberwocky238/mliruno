@@ -3,7 +3,8 @@ use super::*;
 /// tensor memory store instructions
 #[mlir::op(
     "nvvm.tcgen05.st",
-    format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)"
+    format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)",
+    traits(LLVM_PointerInAddressSpace<6>(tmem_addr), I64(offset))
 )]
 pub struct Tcgen05StOp {
     pub unpack: bool,

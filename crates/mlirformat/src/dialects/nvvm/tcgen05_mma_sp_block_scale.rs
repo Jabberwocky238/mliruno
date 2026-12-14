@@ -3,7 +3,8 @@ use super::*;
 /// Performs block scaled MMA operation with sparse A matrix on 5th-gen tensor cores
 #[mlir::op(
     "nvvm.tcgen05.mma.sp.block_scale",
-    format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata `,` $scaleA `,` $scaleB attr-dict `:` `(` type(operands) `)`"
+    format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata `,` $scaleA `,` $scaleB attr-dict `:` `(` type(operands) `)`",
+    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(sparse_metadata, scale_a, scale_b))
 )]
 pub struct Tcgen05MMASparseBlockScaleOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]

@@ -3,7 +3,8 @@ use super::*;
 /// Convert the given float input to TF32
 #[mlir::op(
     "nvvm.convert.float.to.tf32",
-    format = "$src attr-dict"
+    format = "$src attr-dict",
+    traits(F32(src), I32(res))
 )]
 pub struct ConvertFloatToTF32Op {
     #[dtype(is = f32)]

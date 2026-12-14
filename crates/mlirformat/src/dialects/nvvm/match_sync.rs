@@ -3,7 +3,8 @@ use super::*;
 /// Broadcast and compare a value across threads in warp
 #[mlir::op(
     "nvvm.match.sync",
-    format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)"
+    format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)",
+    traits(I32(thread_mask), AnyTypeOf<(I32, I64)>(val))
 )]
 pub struct MatchSyncOp {
     #[dtype(is = i32)]

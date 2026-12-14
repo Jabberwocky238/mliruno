@@ -3,7 +3,8 @@ use super::*;
 /// MBarrier try wait on state or phase with an optional timelimit
 #[mlir::op(
     "nvvm.mbarrier.try_wait",
-    format = "$addr `,` $stateOrPhase (`,` $ticks^)? attr-dict `:` type(operands) `->` type($res)"
+    format = "$addr `,` $stateOrPhase (`,` $ticks^)? attr-dict `:` type(operands) `->` type($res)",
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>)>(addr), AnyTypeOf<(I64, I32)>(state_or_phase), I32(ticks), I1(res))
 )]
 pub struct MBarrierTryWaitOp {
     pub addr: ValueId,

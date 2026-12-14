@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.cp.async.bulk.tensor.shared.cluster.global",
     format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)",
-    traits(AttrSizedOperandSegments)
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<3>, LLVM_PointerInAddressSpace<7>)>(dst_mem), LLVM_PointerInAddressSpace<0>(tma_descriptor), I32(coordinates), LLVM_PointerInAddressSpace<3>(mbar), I16(im2col_offsets, multicast_mask), I64(l2_cache_hint), I1(predicate), AttrSizedOperandSegments)
 )]
 pub struct CpAsyncBulkTensorGlobalToSharedClusterOp {
     #[name = "dstMem"]

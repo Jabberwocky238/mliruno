@@ -3,7 +3,8 @@ use super::*;
 /// tensor memory load instructions
 #[mlir::op(
     "nvvm.tcgen05.ld",
-    format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)"
+    format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)",
+    traits(LLVM_PointerInAddressSpace<6>(tmem_addr), I64(offset))
 )]
 pub struct Tcgen05LdOp {
     pub pack: bool,

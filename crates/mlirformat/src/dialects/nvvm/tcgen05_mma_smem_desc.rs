@@ -3,7 +3,8 @@ use super::*;
 /// Constructs a Shared Memory descriptor for MMA Operands A or B
 #[mlir::op(
     "nvvm.tcgen05.mma_smem_desc",
-    format = "`(` operands `)` attr-dict `:` `(` type(operands) `)` `->` type($res)"
+    format = "`(` operands `)` attr-dict `:` `(` type(operands) `)` `->` type($res)",
+    traits(I32(start_addr, leading_dim_offset, stride_dim_offset), I8(base_offset), I1(leading_dim_mode), I8(swizzle_mode), I64(res))
 )]
 pub struct Tcgen05MmaSmemDescOp {
     #[name = "startAddr"]
