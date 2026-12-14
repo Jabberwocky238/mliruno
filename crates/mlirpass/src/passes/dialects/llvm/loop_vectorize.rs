@@ -43,6 +43,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
         _ => None,
     }
 }
+use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{gep_offset, LlvmLayout};
 use crate::behaviors::{IselTarget, ReduceKind, VecOp};
@@ -119,6 +120,11 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: Regi
             let hb = cfg.blocks[l.header];
             if done.contains(&hb) {
                 continue;
+            }
+            // 没有专门的前置块（进入块以 cond_br 结尾等）先补一个（同 LLVM 的 LoopSimplify），重算 CFG 再来
+            if ensure_preheader(cx, ssa, &cfg, l) {
+                changed = true;
+                break;
             }
             done.push(hb);
             if let Some(plan) = Plan::<T>::analyze(ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(ssa, &cfg, r, l, true)) {
@@ -1074,6 +1080,29 @@ mod tests {
         let got = run(src);
         assert!(got.contains("-> vector<2xi64>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert_eq!(got.matches("llvm.load").count(), 3, "两个整向量读 + 余数循环的标量读：{got}");
+    }
+
+    /// 进入块以 cond_br 结尾（先判 p == e 再进循环）、没有专门的前置块：先补前置块再向量化
+    #[test]
+    fn guarded_entry() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %empty = llvm.icmp "eq" %p, %e : !llvm.ptr
+  llvm.cond_br %empty, ^bb3(%c0 : i64), ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3(%s : i64), ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i64
+  %s2 = llvm.xor %s, %x : i64
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3(%r: i64):
+  llvm.return %r : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.xor"), "{got}");
     }
 
     /// u64 连乘：aarch64 没有 64 位向量乘，只交错不向量化（4 个标量累加器，收尾相乘），不出向量

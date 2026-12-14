@@ -90,7 +90,7 @@ fn preheader(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Option<usize> {
 }
 
 /// 缺前置块（唯一外前驱还跳别处）时插一个；插了返回真
-fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
+pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
     if preheader(ssa, cfg, l).is_some() {
         return false;
     }
