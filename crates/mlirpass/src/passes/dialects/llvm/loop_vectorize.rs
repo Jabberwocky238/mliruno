@@ -371,8 +371,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 if !scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
                     return None;
                 }
+                // 项只能是各道不同的值或循环外的值：归纳变量本身（`s += i`）、地址当数据用的还没有
+                // （要按道的步长向量 <i, i+1, …>；当成循环外的值铺满会用到原循环头的块参数，向量化后它不支配向量循环）
                 for x in plan.terms[t].clone() {
-                    plan.classify(ssa, r, x, &mut lanes)?;
+                    if !matches!(plan.classify(ssa, r, x, &mut lanes)?, Cls::Varying | Cls::Uniform) {
+                        return None;
+                    }
                 }
             }
             if let Role::Ord(_, other) = plan.roles[i] {
@@ -381,7 +385,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     return None;
                 }
                 lanes.push(lane_of(ssa, args[i])?.0);
-                plan.classify(ssa, r, other, &mut lanes)?;
+                if !matches!(plan.classify(ssa, r, other, &mut lanes)?, Cls::Varying | Cls::Uniform) {
+                    return None;
+                }
             }
         }
         // 写：先逐个排进去；再看向量循环里会执行的每对"写 × 其余读写"：别名层证明不重叠、或同一个地址值
@@ -1705,6 +1711,29 @@ mod tests {
         let got = run(src);
         assert!(got.contains("llvm.intr.vector.reduce.add") && got.contains(": vector<2xi32> to vector<2xi64>"), "{got}");
         assert!(got.lines().any(|l| l.contains("llvm.mul") && l.contains("vector<2xi64>")), "{got}");
+    }
+
+    /// `for i in 0..n { s += i }`（basic.rs 的 sum_to）：归约项是归纳变量本身——没有步长向量，不向量化（只交错）；
+    /// 以前把它当循环外的值铺满，用了原循环头的块参数（向量化后不支配向量循环，EntryLivein）
+    #[test]
+    fn iv_as_term_not_splatted() {
+        let src = r#"llvm.func @f(%n: i32) -> i32 {
+  %c1 = llvm.mlir.constant(1 : i32) : i32
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  llvm.br ^bb1(%c0, %c0 : i32, i32)
+^bb1(%s: i32, %i: i32):
+  %more = llvm.icmp "ugt" %n, %i : i32
+  llvm.cond_br %more, ^bb2, ^bb3
+^bb2:
+  %s2 = llvm.add %s, %i : i32
+  %i2 = llvm.add %i, %c1 : i32
+  llvm.br ^bb1(%s2, %i2 : i32, i32)
+^bb3:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("vector<"), "{got}");
     }
 
     /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加
