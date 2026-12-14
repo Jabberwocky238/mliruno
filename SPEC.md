@@ -1528,6 +1528,15 @@ x86 / riscv / aarch64 / ks 等机器方言上游 MLIR 没有，不在此项（�
 （改接口时调用方同一次改完；做到一半编不过的改动不要留在工作区——先写在新文件里不接入，或者一口气改完）。回归结果会混进别人未提交的改动，
 统筹按"上次通过以来的提交 + 当时工作区改了哪些文件"归因，退步派回最可能的作者，作者自查。
 
+**及时留 unotest 用例（用户 2026-12-13）**：每做完一步，**同一时间**把对应用例写进 `~/unotest`（README 的格式，一个文件一个点），提交 unotest 仓库，
+unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，但用例必须留下，由统筹跑。
+- verify：每条新约束至少一个报错用例，放 `test/mlir/mlir23/hand/verify/<方言>/<op>/<点>-bad.uno`：`args: --verify %s`，`negative:` 的 `phase: parse`、`message:` 写报错文字
+  （同上游 `expected-error` 的文字）；上游 `*invalid*.mlir` 里有的用上游原文改写，`source:` 写出处；op 改了 traits 后用 `tools/gen_decl.py` 刷新 `decl/`。
+- 访存事实 / 别名层 / 地址模型：每条行为变化（能越过的读写、能删的 alloca、能提的读、调度能交换的访存）一对 `test/pass/<pass>/<名字>.before.uno` + `.after.uno`；
+  不该变的也要一个（证明保守处不出错）。
+- 选指令公共层、小工具 trait：纯重构，行为不变，不新增用例；如果合并时统一了原来不一致的行为（常量、偏移、布局），给统一后的行为补用例。
+- 回归时统筹先跑这些新用例，再跑全量。
+
 | 会话 | 结构性任务 | verify 份额（12.17.3） | 先后 |
 |---|---|---|---|
 | indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 | 别名层由 b506ae 先提交（它写的），之后归你 |
