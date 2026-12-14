@@ -58,8 +58,17 @@ impl<'s, 'a, W: Width> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Fneg { rn, rd: fv(size(fw)), ..Default::default() })
     }
 
-    /// 0 直接用零寄存器
+    /// 0 直接用零寄存器；8 位浮点立即数能表示的（1.0、0.5、-2.0 一类）一条 `fmov d, #imm`（同 LLVM），不经通用寄存器
     fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
+        if bits != 0 {
+            let v = match fw {
+                FpWidth::F32 => f64::from(f32::from_bits(bits as u32)),
+                FpWidth::F64 => f64::from_bits(bits as u64),
+            };
+            if let Some(i) = aarch64::FmovImm::of(Fpr { size: size(fw), num: None }, v) {
+                return self.v(&i);
+            }
+        }
         let x = if bits == 0 { self.zero() } else { self.li(bits) };
         self.gp_to_fp(fw, x)
     }

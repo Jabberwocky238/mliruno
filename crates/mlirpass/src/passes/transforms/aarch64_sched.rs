@@ -226,6 +226,8 @@ fn model() -> Model {
     m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4);
     m.pure::<aarch64::FaddV>(4).pure::<aarch64::FsubV>(4).pure::<aarch64::FmulV>(4).pure::<aarch64::FnegV>(4).pure::<aarch64::FabsV>(4);
     m.pure::<aarch64::FmulElem4s>(4).pure::<aarch64::FmulElem2d>(4);
+    // 浮点立即数 `fmov d, #imm`（A510：同 fmov 寄存器间拷贝，2 拍）
+    m.pure::<aarch64::FmovImm>(2);
     m.pure::<aarch64::FcmeqV>(4).pure::<aarch64::FcmgeV>(4).pure::<aarch64::FcmgtV>(4).pure::<aarch64::FmaxV>(4).pure::<aarch64::FminV>(4);
     m.pure::<aarch64::ScvtfV>(4).pure::<aarch64::UcvtfV>(4).pure::<aarch64::FcvtzsV>(4).pure::<aarch64::FcvtzuV>(4);
     m.typed::<aarch64::FdivV>().typed::<aarch64::FsqrtV>();

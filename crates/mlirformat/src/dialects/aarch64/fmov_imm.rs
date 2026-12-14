@@ -31,6 +31,11 @@ impl FmovImm {
     fn fields(&self) -> Fields {
         Fields { rd: self.rd, imm8: self.imm8 }
     }
+
+    /// 把值 `v` 装进 `rd` 的 `fmov #imm`；`v` 不是 8 位浮点立即数能表示的（±(16..31)/16 × 2^(-3..4)）为 `None`
+    pub fn of(rd: Fpr, v: f64) -> Option<Self> {
+        super::fpimm::encode(v).map(|imm8| Self { rd, imm8 })
+    }
 }
 
 impl<'a> Op<'a> for FmovImm {
