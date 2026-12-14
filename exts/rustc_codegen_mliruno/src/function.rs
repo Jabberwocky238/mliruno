@@ -2568,9 +2568,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let w = self.neon_lanes(s);
                     let va = self.vload(&a, n, s, &t);
                     let vb = self.vload(&b, n, s, &t);
-                    // 下标 k < n 取 a 的第 k 道；否则取 b 的第 k - n 道（在 128 位里是第 w + k - n 道）；结果多出来的道填 a 的第 0 道
+                    // 下标 k < n 取 a 的第 k 道；否则取 b 的第 k - n 道（在 128 位里是第 w + k - n 道）；结果多出来的道（64 位的高半，
+                    // 结果不用）填它自己的下标：取低半成了恒等、取高半成了 `ext #8`，选指令不用 `tbl`
                     let mut mask: Vec<String> = idx.iter().map(|&k| u64::from(k)).map(|k| if k < n { k } else { w + k - n }).map(|k| format!("{k}")).collect();
-                    mask.resize(w as usize, String::from("0"));
+                    let filled = mask.len() as u64;
+                    mask.extend((filled..w).map(|i| format!("{i}")));
                     let vt = format!("vector<{w}x{t}>");
                     let r = self.emit(format!("llvm.shufflevector {va}, {vb} [{}] : {vt}", mask.join(", ")));
                     if let Some(d) = daddr.as_deref() {

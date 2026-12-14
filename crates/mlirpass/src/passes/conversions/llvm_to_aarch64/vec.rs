@@ -877,6 +877,16 @@ impl<'a> Rule<'a> for VInsert {
         // 放进全 0 向量的第 0 道（rustc 后端读 64 位 NEON 向量就是这样）：`fmov d, x` / `fmov s, w` 写低位、清零其余（同 LLVM）
         if i == 0 && !float && !mask && matches!(lane, 32 | 64) && zero_vector(&e, r.vector) {
             let Some(s) = e.get(r.value) else { return false };
+            // 放的是另一个向量的低 64 位（`fmov x, d` 取出来的，rustc 后端存 / 读 64 位向量就是这样）：`fmov d, d` 一条，
+            // 写 d 同样清零其余位，不经通用寄存器倒一次
+            if lane == 64
+                && let Some(g) = e.rw.ssa().value(s).defining::<aarch64::FmovToGp>()
+                && g.from == FpSize::D
+            {
+                let x = e.v(&aarch64::Fmov { rn: g.rn, rd: super::emit::fv(FpSize::D), ..Default::default() });
+                Cast::replace(e.rw, op, &[x]);
+                return true;
+            }
             let x = to_vec(&mut e, s, lane == 64);
             Cast::replace(e.rw, op, &[x]);
             return true;
@@ -979,6 +989,11 @@ impl<'a> Rule<'a> for VShuffleSpecial {
         let same = r.v1 == r.v2;
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        // 恒等（rustc 后端取 64 位向量的低半时就是这样）：就是源本身
+        if m.iter().enumerate().all(|(i, &k)| k as usize == i) {
+            Cast::replace(e.rw, op, &[a]);
+            return true;
+        }
         let v = match (lane, m.as_slice()) {
             (32, [0, 2, 4, 6]) => e.v(&aarch64::Uzp1V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
             (32, [1, 3, 5, 7]) => e.v(&aarch64::Uzp2V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
