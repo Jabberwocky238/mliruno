@@ -476,6 +476,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if rets.is_empty() || tails.iter().any(Option::is_none) || !calls.iter().all(|c| tails.contains(&Some(*c))) {
             return;
         }
+        // 返回地址存进栈后 x30 是可分配的：分配器把别的值放进过 x30（调用写的、返回前读回的不算，它们之后删掉）就得保留存取
+        let writes_lr = ops.iter().any(|&o| !calls.contains(&o) && !self.ra_loads.contains(&o) && self.ssa().op(o).results().iter().any(|&v| self.isa.reg_of(self.ssa().value(v).ty()) == Some((RegClass::Int, Some(lr)))));
+        if writes_lr {
+            return;
+        }
         let ra = self.live_in(regs, entry, RegClass::Int, lr);
         for &r in &rets {
             self.cx.ssa.op_mut(r).set_operand(0, ra);
