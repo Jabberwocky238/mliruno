@@ -900,6 +900,27 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// 逻辑左移常量位
+    /// 同 LLVM AArch64 的 `decomposeMulByConstant`：`2^k`：`lsl`；`2^k + 1`：`add x, x, x, lsl #k`；`1 - 2^k`：
+    /// `sub x, x, x, lsl #k`；`2^k - 1`：`lsl` 再 `sub`（两条 1 拍的整数运算，`mul` 3 拍以上，链上更短）
+    fn mul_imm(&mut self, a: ValueId, c: i64) -> Option<ValueId> {
+        let bits = u32::from(self.bits());
+        let k = |p: u64| (p.is_power_of_two() && p.trailing_zeros() < bits).then(|| p.trailing_zeros() as u8);
+        if c > 1 && let Some(s) = k(c as u64) {
+            return Some(self.shl(a, s));
+        }
+        if c > 2 && let Some(s) = k(c as u64 - 1) {
+            return Some(self.v(&aarch64::AddShift { rn: a, rm: a, rd: self.xv(), shift: 0, amount: s }));
+        }
+        if c < -1 && let Some(s) = k(1u64.wrapping_sub(c as u64)) {
+            return Some(self.v(&aarch64::SubShift { rn: a, rm: a, rd: self.xv(), shift: 0, amount: s }));
+        }
+        if c > 2 && let Some(s) = k(c as u64 + 1) {
+            let t = self.shl(a, s);
+            return Some(self.v(&aarch64::SubShift { rn: t, rm: a, rd: self.xv(), shift: 0, amount: 0 }));
+        }
+        None
+    }
+
     fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
         if s == 0 {
             return a;

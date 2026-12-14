@@ -344,6 +344,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     }
     /// 64 位除法（`signed` 有符号），`rem` 取余数否则取商
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId;
+    /// 乘常量 `c`（结果的低位对即可，扩展由调用方补）拆成移位加减；拆不划算为 `None`，走 `mul`
+    fn mul_imm(&mut self, _a: ValueId, _c: i64) -> Option<ValueId> {
+        None
+    }
     /// 常量移位（0..64）
     fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
     fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;

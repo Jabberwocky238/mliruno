@@ -951,6 +951,11 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
         e.and(a, b)
     }
+    /// 乘常量：目标拆成移位加减（[`Isel::mul_imm`]）
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        let r = e.mul_imm(a, c)?;
+        Some(ext(e, r, w, extend))
+    }
     fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
