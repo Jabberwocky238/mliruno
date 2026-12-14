@@ -136,7 +136,10 @@ pub(super) fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     }
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
     let lo = f(e, a0, b0);
-    let hi = f(e, a1, b1);
+    // 两边高半都是零寄存器：and / or / xor 的高半还是 0，交出零寄存器（不出 orr x, xzr, xzr）——随后的乘法认得高半为 0
+    // （mul128 的 `w as u128 | 1`：or 先于乘法转换，乘法看到的高半原来是一个装 0 的寄存器，多一条乘零的 madd）
+    let z = e.zero();
+    let hi = if a1 == z && b1 == z { z } else { f(e, a1, b1) };
     done(e, op, lo, hi)
 }
 

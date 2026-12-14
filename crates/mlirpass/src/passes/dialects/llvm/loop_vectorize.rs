@@ -28,13 +28,22 @@ use super::instcombine::{cint, mask, width};
 
 /// 值 `v` 的整数位宽
 fn wv(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
-    width(ssa.value(v).ty())
+    width_128(ssa.value(v).ty())
+}
+
+/// 整数位宽（1..=128）：128 位的只能只交错（VF = 1；目标没有 128 位道的向量运算，问 vector_op 都是否），
+/// 如 mul128 的 u128 乘积归约、mulhi64 的 u128 乘取高半——同 LLVM 交错打断依赖链
+fn width_128(t: &Type<'_>) -> Option<u32> {
+    match t {
+        Type::Integer { width, .. } if (1..=128).contains(width) => Some(*width),
+        _ => None,
+    }
 }
 
 /// 值 `v` 的道宽与是否浮点（整数 / f32 / f64）
 fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
     let t = ssa.value(v).ty();
-    if let Some(w) = width(t) {
+    if let Some(w) = width_128(t) {
         return Some((w, false));
     }
     match alloc::format!("{t}").as_str() {
@@ -306,7 +315,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 let (kind, items, bottom) = red_chain(widen, ssa, a, n)?;
                 // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
                 let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || exit_use(u) || !in_loop_op(ssa, r, &blocks, u.op));
-                if !a_ok || !n_uses_ok || wv(ssa, a).is_none() {
+                // 只交错（VF = 1）时累加器照原类型复制 IC 份，宽度不限：128 位整数的乘积归约（mul128）也打断依赖链，同 LLVM
+                let wide_ok = scalar && ssa.value(a).ty().int_width().is_some_and(|(w, _)| w == 128);
+                if !a_ok || !n_uses_ok || (wv(ssa, a).is_none() && !wide_ok) {
                     return None;
                 }
                 terms.push(items);
