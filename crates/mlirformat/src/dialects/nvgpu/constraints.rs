@@ -107,7 +107,7 @@ fn swizzle_bytes(kind: &str) -> i64 {
 }
 
 /// 上游 `verifyTmaDescriptorWithMemref`：描述符本身，以及（给了时）与目的 / 源 memref 的一致
-fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crate::VerifyMsg> {
+fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), String> {
     let Some(d) = tensor_of(desc) else { return Ok(()) };
     let interleave = param(desc, "interleave").unwrap_or("none").to_ascii_lowercase();
     if !matches!(interleave.as_str(), "none" | "interleave_none") {
@@ -161,25 +161,25 @@ fn tma_descriptor(desc: &Type<'_>, memref: Option<&Type<'_>>) -> Result<(), crat
 pub struct DeviceAsyncCopy;
 
 impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'static>, &bool)> for DeviceAsyncCopy {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dst, dst_indices, src, src_indices, dst_elements, bypass_l1): (&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'static>, &bool)) -> Result<(), String> {
         let (s, d) = (ssa.value(*src).ty(), ssa.value(*dst).ty());
         if !last_dim_unit_stride(s) {
-            return Err(String::from("source memref most minor dim must have unit stride").into());
+            return Err(String::from("source memref most minor dim must have unit stride"));
         }
         if !last_dim_unit_stride(d) {
-            return Err(String::from("destination memref most minor dim must have unit stride").into());
+            return Err(String::from("destination memref most minor dim must have unit stride"));
         }
         if !shared(d) {
             return Err(VerifyMsg::plain(format!("destination memref must have a memory space attribute of IntegerAttr({SHARED_MEMORY}) or gpu::AddressSpaceAttr(Workgroup)")));
         }
         if d.element_type() != s.element_type() {
-            return Err(String::from("source and destination must have the same element type").into());
+            return Err(String::from("source and destination must have the same element type"));
         }
         if shape(s).len() != src_indices.len() {
-            return Err(format!("expected {} source indices, got {}", shape(s).len(), src_indices.len()).into());
+            return Err(format!("expected {} source indices, got {}", shape(s).len(), src_indices.len()));
         }
         if shape(d).len() != dst_indices.len() {
-            return Err(format!("expected {} destination indices, got {}", shape(d).len(), dst_indices.len()).into());
+            return Err(format!("expected {} destination indices, got {}", shape(d).len(), dst_indices.len()));
         }
         let n = dst_elements.int().map_or(0, |v| v as i64);
         let w = elem_bits(d);
@@ -201,17 +201,17 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'s
         }
         if *bypass_l1 && bytes != 16 {
             let req = if w > 0 { 16 * 8 / w } else { 0 };
-            return Err(format!("bypassL1 does not satify alignment for '{d}' with destination element {n}. Unset bypassL1, or set destination element to {req}").into());
+            return Err(format!("bypassL1 does not satify alignment for '{d}' with destination element {n}. Unset bypassL1, or set destination element to {req}"));
         }
         Ok(())
     }
 }
 
 /// 上游 `verifyMmaSyncOp`（`mma.sync` 与 `mma.sp.sync` 共用）
-fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), crate::VerifyMsg> {
+fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &Attribute<'_>, tf32: bool, sparse: bool) -> Result<(), String> {
     let shape3 = mma_shape.int_values().unwrap_or_default();
     if shape3.len() != 3 {
-        return Err(String::from("mmaShape must have exactly 3 elements").into());
+        return Err(String::from("mmaShape must have exactly 3 elements"));
     }
     let (at, bt, ct) = (ssa.value(a).ty(), ssa.value(b).ty(), ssa.value(c).ty());
     let (ash, bsh, csh) = (shape(at), shape(bt), shape(ct));
@@ -240,26 +240,26 @@ fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &At
     let (m, n, k) = (shape3[0], shape3[1], shape3[2]);
     let factor = if sparse { 2 } else { 1 };
     if ash[0] * ash[1] * WARP_SIZE != m * k / factor {
-        return Err(format!("expected {} warp-wide matrix A elements", m * k).into());
+        return Err(format!("expected {} warp-wide matrix A elements", m * k));
     }
     if bsh[0] * bsh[1] * WARP_SIZE != k * n {
-        return Err(format!("expected {} warp-wide matrix B elements", k * n).into());
+        return Err(format!("expected {} warp-wide matrix B elements", k * n));
     }
     if csh[0] * csh[1] * WARP_SIZE != m * n {
-        return Err(format!("expected {} warp-wide matrix C elements", m * n).into());
+        return Err(format!("expected {} warp-wide matrix C elements", m * n));
     }
     if tf32 && !float(ae, FloatKind::F32) {
-        return Err(String::from("expected tf32 tensor cores only for F32 operands").into());
+        return Err(String::from("expected tf32 tensor cores only for F32 operands"));
     }
     let (mt, nt, kt) = (m / shape_m, n / shape_n, k / shape_k);
     if ash[0] != mt * kt / factor || ash[1] != num_a {
-        return Err(format!("expected matrix A to be shaped ({} x {num_a})", mt * kt).into());
+        return Err(format!("expected matrix A to be shaped ({} x {num_a})", mt * kt));
     }
     if bsh[0] != kt * nt || bsh[1] != num_b {
-        return Err(format!("expected matrix B to be shaped ({} x {num_b})", kt * nt).into());
+        return Err(format!("expected matrix B to be shaped ({} x {num_b})", kt * nt));
     }
     if csh[0] != mt * nt || csh[1] != 2 {
-        return Err(format!("expected matrix C to be shaped ({} x 2)", mt * nt).into());
+        return Err(format!("expected matrix C to be shaped ({} x 2)", mt * nt));
     }
     Ok(())
 }
@@ -268,7 +268,7 @@ fn mma_sync(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, c: ValueId, mma_shape: &At
 pub struct MmaSync;
 
 impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)> for MmaSync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)) -> Result<(), String> {
         mma_sync(ssa, *a, *b, *c, s, *tf32, false)
     }
 }
@@ -277,9 +277,9 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &bool)> for 
 pub struct MmaSparseSync;
 
 impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)> for MmaSparseSync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, selector, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b, c, s, selector, tf32): (&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attribute<'static>>, &bool)) -> Result<(), String> {
         if selector.as_ref().and_then(|x| x.int().ok()).unwrap_or(0) > 1 {
-            return Err(String::from("sparsity selector should be 0 or 1").into());
+            return Err(String::from("sparsity selector should be 0 or 1"));
         }
         mma_sync(ssa, *a, *b, *c, s, *tf32, true)
     }
@@ -289,11 +289,11 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &Attribute<'static>, &Option<Attr
 pub struct SameAbElement;
 
 impl Constraint<(&ValueId, &ValueId)> for SameAbElement {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, b): (&ValueId, &ValueId)) -> Result<(), String> {
         if ssa.value(*a).ty().element_type() == ssa.value(*b).ty().element_type() {
             Ok(())
         } else {
-            Err(String::from("failed to verify that matrixA and matrixB have same element type").into())
+            Err(String::from("failed to verify that matrixA and matrixB have same element type"))
         }
     }
 }
@@ -302,10 +302,10 @@ impl Constraint<(&ValueId, &ValueId)> for SameAbElement {
 pub struct LdMatrix;
 
 impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)> for LdMatrix {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, transpose, num_tiles, res): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, transpose, num_tiles, res): (&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let src = ssa.value(*src).ty();
         if src.element_type() != res.element_type() {
-            return Err(String::from("failed to verify that srcMemref and res have same element type").into());
+            return Err(String::from("failed to verify that srcMemref and res have same element type"));
         }
         let w = elem_bits(res);
         let per32 = if w > 0 { 32 / w } else { 0 };
@@ -336,7 +336,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'stat
 pub struct TmaAsync;
 
 impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for TmaAsync {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, desc, coordinates): (&ValueId, &ValueId, &Vec<ValueId>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (memref, desc, coordinates): (&ValueId, &ValueId, &Vec<ValueId>)) -> Result<(), String> {
         let desc = ssa.value(*desc).ty();
         tma_descriptor(desc, Some(ssa.value(*memref).ty()))?;
         if coordinates.len() > MAX_TMA_TENSOR_DIMENSION {
@@ -353,7 +353,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>)> for TmaAsync {
 pub struct TmaCreateDescriptor;
 
 impl Constraint<(&Vec<ValueId>, &Type<'static>)> for TmaCreateDescriptor {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (box_dimensions, tensor_map): (&Vec<ValueId>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (box_dimensions, tensor_map): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
         if box_dimensions.len() > MAX_TMA_TENSOR_DIMENSION {
             return Err(VerifyMsg::plain(format!("Maximum {MAX_TMA_TENSOR_DIMENSION} coordinates are supported.")));
         }
@@ -365,7 +365,7 @@ impl Constraint<(&Vec<ValueId>, &Type<'static>)> for TmaCreateDescriptor {
 pub struct WarpgroupGenerateDescriptor;
 
 impl Constraint<(&ValueId,)> for WarpgroupGenerateDescriptor {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor_map,): (&ValueId,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor_map,): (&ValueId,)) -> Result<(), String> {
         let t = ssa.value(*tensor_map).ty();
         tma_descriptor(t, None)?;
         if param(t, "swizzle").map(str::to_ascii_lowercase).as_deref() != Some("swizzle_128b") {
@@ -402,36 +402,36 @@ fn wgmma_n(n: i64, a: &Type<'_>) -> bool {
 pub struct WarpgroupMma;
 
 impl Constraint<(&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)> for WarpgroupMma {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (da, db, ta, tb, c, d): (&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (da, db, ta, tb, c, d): (&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)) -> Result<(), String> {
         if *ta && !*tb {
-            return Err(String::from("supports non-transpose A (Row Major) and transpose B (Column Major) for the time being ").into());
+            return Err(String::from("supports non-transpose A (Row Major) and transpose B (Column Major) for the time being "));
         }
         let (Some(a), Some(b), Some(mc), Some(md)) = (tensor_of(ssa.value(*da).ty()), tensor_of(ssa.value(*db).ty()), fragmented(ssa.value(*c).ty()), fragmented(d)) else { return Ok(()) };
         if mc != md {
-            return Err(String::from("type of matrix C and matrix D must be the same").into());
+            return Err(String::from("type of matrix C and matrix D must be the same"));
         }
         let (sa, sb, sc) = (shape(&a), shape(&b), shape(&mc));
         if sa.len() != 2 || sb.len() != 2 || sc.len() != 2 || shape(&md).len() != 2 {
-            return Err(String::from("has matrices A, B, C and D, they must be 2 dimensional").into());
+            return Err(String::from("has matrices A, B, C and D, they must be 2 dimensional"));
         }
         if sa[1] != sb[0] {
-            return Err(format!("2nd dim matrix-A ({})!= 1st dim matrix-B ({} )", sa[1], sb[0]).into());
+            return Err(format!("2nd dim matrix-A ({})!= 1st dim matrix-B ({} )", sa[1], sb[0]));
         }
         if sa[0] != sc[0] {
-            return Err(format!("1st dim matrix-A ( {} )!= 1st dim matrix-C ( {} )", sa[0], sc[0]).into());
+            return Err(format!("1st dim matrix-A ( {} )!= 1st dim matrix-C ( {} )", sa[0], sc[0]));
         }
         if sb[1] != sc[1] {
-            return Err(format!("2nd dim matrix-B ( {} ) != 2nd dim matrix-C ( {} )", sb[1], sc[1]).into());
+            return Err(format!("2nd dim matrix-B ( {} ) != 2nd dim matrix-C ( {} )", sb[1], sc[1]));
         }
         let (ec, ea, eb) = (mc.element_type(), a.element_type(), b.element_type());
         if !wgmma_types(ec, ea, eb) {
-            return Err(format!("'{ec}' += '{ea}' * '{eb}', it is not supported.").into());
+            return Err(format!("'{ec}' += '{ea}' * '{eb}', it is not supported."));
         }
         if !wgmma_n(sb[1], ea) {
-            return Err(format!("has input type '{b}' n is set to {}, it is not supported", sb[1]).into());
+            return Err(format!("has input type '{b}' n is set to {}, it is not supported", sb[1]));
         }
         if !float(ec, FloatKind::F32) && !float(ea, FloatKind::F16) && !float(ea, FloatKind::BF16) {
-            return Err(format!("hit a limitation: '{ec}' += '{ea}' * '{eb}', it is not supported yet").into());
+            return Err(format!("hit a limitation: '{ec}' += '{ea}' * '{eb}', it is not supported yet"));
         }
         Ok(())
     }
@@ -441,16 +441,16 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &ValueId, &Type<'static>)> fo
 pub struct WarpgroupMmaStore;
 
 impl Constraint<(&ValueId, &ValueId)> for WarpgroupMmaStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (matrix_d, dst): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (matrix_d, dst): (&ValueId, &ValueId)) -> Result<(), String> {
         let Some(v) = fragmented(ssa.value(*matrix_d).ty()) else { return Ok(()) };
         let m = ssa.value(*dst).ty();
         if !float(v.element_type(), FloatKind::F32) {
-            return Err(String::from("hit a limitation: only f32 results for the time being").into());
+            return Err(String::from("hit a limitation: only f32 results for the time being"));
         }
         let (vs, ms) = (shape(&v), shape(m));
         if vs.get(0) != ms.get(0) || vs.get(1) != ms.get(1) {
             let at = |s: &[i64], i: usize| s.get(i).copied().unwrap_or(0);
-            return Err(format!("results [{v}][{}] values. However, destination memref[{}][{}]  does not have same size as results", at(&vs, 1), at(&ms, 0), at(&ms, 1)).into());
+            return Err(format!("results [{v}][{}] values. However, destination memref[{}][{}]  does not have same size as results", at(&vs, 1), at(&ms, 0), at(&ms, 1)));
         }
         Ok(())
     }
@@ -460,12 +460,12 @@ impl Constraint<(&ValueId, &ValueId)> for WarpgroupMmaStore {
 pub struct WarpgroupMmaInitAccumulator;
 
 impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (acc,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (acc,): (&Type<'static>,)) -> Result<(), String> {
         let Some(v) = fragmented(acc) else { return Ok(()) };
         let s = shape(&v);
         let (m, n) = (s.first().copied().unwrap_or(0), s.get(1).copied().unwrap_or(0));
         if m % WGMMA_SIZE_M != 0 || !wgmma_n(n, v.element_type()) {
-            return Err(format!("has type {v}. It does not fit into warp-group level (wgmma) matrix multiplication instruction (or not supported yet)").into());
+            return Err(format!("has type {v}. It does not fit into warp-group level (wgmma) matrix multiplication instruction (or not supported yet)"));
         }
         Ok(())
     }
@@ -475,15 +475,15 @@ impl Constraint<(&Type<'static>,)> for WarpgroupMmaInitAccumulator {
 pub struct Rcp;
 
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Rcp {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rounding, approx, ftz): (&Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         let on = |a: &Option<Attribute<'static>>| a.as_ref().and_then(Attribute::as_bool).unwrap_or(false);
         if !on(approx) || !on(ftz) {
-            return Err(String::from("has a limitation. non-approx or non-ftz is not supported yet.").into());
+            return Err(String::from("has a limitation. non-approx or non-ftz is not supported yet."));
         }
         if let Some(r) = rounding
             && rnd(Some(r)) != "none"
         {
-            return Err(format!("has a limitation. {r} is not supported yet.").into());
+            return Err(format!("has a limitation. {r} is not supported yet."));
         }
         Ok(())
     }
@@ -495,12 +495,12 @@ fn rnd(a: Option<&Attribute<'_>>) -> String {
 }
 
 /// 上游 `verifyConversionShapes`
-fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), crate::VerifyMsg> {
+fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), String> {
     if is_vector(i) != is_vector(o) {
-        return Err(format!("input and output must both be scalars or both be vectors, got '{i}' and '{o}'").into());
+        return Err(format!("input and output must both be scalars or both be vectors, got '{i}' and '{o}'"));
     }
     if is_vector(i) && shape(i) != shape(o) {
-        return Err(format!("input and output shapes must match, got '{i}' and '{o}'").into());
+        return Err(format!("input and output shapes must match, got '{i}' and '{o}'"));
     }
     Ok(())
 }
@@ -509,7 +509,7 @@ fn conversion_shapes(i: &Type<'_>, o: &Type<'_>) -> Result<(), crate::VerifyMsg>
 pub struct Truncf;
 
 impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<'static>)> for Truncf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, random_bits, out): (&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, random_bits, out): (&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
         let i = ssa.value(*input).ty();
         let (src, dst) = (i.element_type(), out.element_type());
         let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
@@ -517,35 +517,35 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<
         let shown = rnd_attr.as_ref().map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), ToString::to_string);
         conversion_shapes(i, out)?;
         if sw <= dw {
-            return Err(format!("result type '{dst}' must be narrower than operand type '{src}'").into());
+            return Err(format!("result type '{dst}' must be narrower than operand type '{src}'"));
         }
         if !matches!(sw, 64 | 32 | 16) {
-            return Err(format!("input type must be 64/32/16 bitwidth, but got {sw}").into());
+            return Err(format!("input type must be 64/32/16 bitwidth, but got {sw}"));
         }
         if float(dst, FloatKind::F8E8M0FNU) {
             if r != "rz" && r != "rp" {
-                return Err(format!("expects RZ or RP rounding mode when result type is e8m0, but got {shown}").into());
+                return Err(format!("expects RZ or RP rounding mode when result type is e8m0, but got {shown}"));
             }
         } else if r == "rs" {
             if !(sw == 32 && dw == 16) {
-                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'").into());
+                return Err(format!("RS (stochastic) rounding is only supported for f32->f16/bf16, got '{src}' -> '{dst}'"));
             }
             if random_bits.is_none() {
-                return Err(String::from("random_bits operand is required with RS rounding").into());
+                return Err(String::from("random_bits operand is required with RS rounding"));
             }
         } else if float(src, FloatKind::F64) && dw >= 16 {
             if r != "rn" {
-                return Err(format!("expects RN rounding mode for f64 input, but got {shown}").into());
+                return Err(format!("expects RN rounding mode for f64 input, but got {shown}"));
             }
         } else if sw == 32 && dw == 16 {
             if r != "rn" && r != "rz" {
-                return Err(format!("expects RN or RZ rounding mode for f32 to f16/bf16, but got {shown}").into());
+                return Err(format!("expects RN or RZ rounding mode for f32 to f16/bf16, but got {shown}"));
             }
         } else if r != "rn" {
-            return Err(format!("expects RN rounding mode, but got {shown}").into());
+            return Err(format!("expects RN rounding mode, but got {shown}"));
         }
         if random_bits.is_some() && r != "rs" {
-            return Err(String::from("random_bits can only be used with RS rounding mode").into());
+            return Err(String::from("random_bits can only be used with RS rounding mode"));
         }
         Ok(())
     }
@@ -555,26 +555,26 @@ impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<ValueId>, &Type<
 pub struct Extf;
 
 impl Constraint<(&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Extf {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, relu, out): (&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, rnd_attr, relu, out): (&ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
         let i = ssa.value(*input).ty();
         let (src, dst) = (i.element_type(), out.element_type());
         let (sw, dw) = (src.bit_width().map_or(0, i64::from), dst.bit_width().map_or(0, i64::from));
         conversion_shapes(i, out)?;
         if sw >= dw {
-            return Err(format!("result type '{dst}' must be wider than operand type '{src}'").into());
+            return Err(format!("result type '{dst}' must be wider than operand type '{src}'"));
         }
         if !matches!(dw, 16 | 32 | 64) {
-            return Err(format!("result type must be 16, 32, or 64 bitwidth, but got {dw}").into());
+            return Err(format!("result type must be 16, 32, or 64 bitwidth, but got {dw}"));
         }
         if float(src, FloatKind::F8E8M0FNU) && !float(dst, FloatKind::BF16) && !float(dst, FloatKind::F32) {
-            return Err(String::from("expects bf16 or f32 output type when input type is e8m0.").into());
+            return Err(String::from("expects bf16 or f32 output type when input type is e8m0."));
         }
         if rnd(rnd_attr.as_ref()) != "rn" {
             let shown = rnd_attr.as_ref().map_or_else(|| String::from("#nvvm.fp_rnd_mode<rn>"), ToString::to_string);
-            return Err(format!("expects RN rounding mode, but got {shown}").into());
+            return Err(format!("expects RN rounding mode, but got {shown}"));
         }
         if relu.as_ref().and_then(Attribute::as_bool) == Some(true) && float(dst, FloatKind::BF16) {
-            return Err(String::from("relu is not supported for bf16 destination").into());
+            return Err(String::from("relu is not supported for bf16 destination"));
         }
         Ok(())
     }
