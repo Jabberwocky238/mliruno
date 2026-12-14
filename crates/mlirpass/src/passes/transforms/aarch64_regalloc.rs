@@ -856,8 +856,30 @@ impl Isa for Aarch64 {
     fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let mut regs = self.regs(with_fp);
         let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
+        // v8–v15 被调用方只保存低 64 位：只有 128 位的值跨调用活着时才不能放进它们。保守地看：128 位的块参数、在别的块里
+        // 用到的 128 位值都算跨调用；同块里只用到的，看定义到最后一次使用之间有没有调用（`cmeq` 的结果紧接着 `fmov` 读出
+        // 之类的不算，64 位的值照样能放 v8–v15 跨调用）
+        let roles = &self.roles;
+        // 块 `b` 里第 `at` 个 op 定义的 `r`：用在别的块，或定义到最后一次使用之间（各 op 的块内序号 `pos`）有调用
+        let across_call = |b: mlircontext::BlockId, ops: &[OpId], at: usize, r: ValueId| -> bool {
+            let mut last = at;
+            for u in ssa.value(r).uses() {
+                if ssa.op(u.op).parent_block() != Some(b) {
+                    return true;
+                }
+                match ops.iter().position(|&o| o == u.op) {
+                    Some(k) => last = last.max(k),
+                    None => return true,
+                }
+            }
+            ops[at + 1..last].iter().any(|&o| roles.is_call(ssa, o))
+        };
         let has_vec = ssa.region(region).blocks().iter().any(|&b| {
-            ssa.block(b).args().iter().any(|&a| wide(ssa.value(a).ty())) || ssa.block(b).ops().any(|o| ssa.op(o).results().iter().any(|&r| wide(ssa.value(r).ty())))
+            if ssa.block(b).args().iter().any(|&a| wide(ssa.value(a).ty())) {
+                return true;
+            }
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            ops.iter().enumerate().any(|(k, &o)| ssa.op(o).results().iter().any(|&r| wide(ssa.value(r).ty()) && across_call(b, &ops, k, r)))
         });
         if has_vec {
             for k in &mut regs.classes {
