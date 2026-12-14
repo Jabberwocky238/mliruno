@@ -58,6 +58,9 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
                 s.value == res && s.addr != res
             } else if let Some(s) = o.get::<llvm::ShlOp>() {
                 s.lhs == res && s.rhs != res
+            } else if let Some(c) = o.get::<llvm::CallIntrinsicOp>() {
+                // `crc32*` 的两个操作数都只读低位（crc 是 W，数据按宽度读 W / X 的低位）
+                matches!(&c.intrin, mlircontext::Attribute::Str { lit, .. } if lit.starts_with("llvm.aarch64.crc32"))
             } else if o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>() {
                 depth < 6 && users_ok(rw, u.op, false, depth + 1)
             } else {

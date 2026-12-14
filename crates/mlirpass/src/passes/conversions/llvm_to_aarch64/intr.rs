@@ -92,7 +92,42 @@ impl<'a> Rule<'a> for Pmull64 {
     }
 }
 
+/// `llvm.call_intrinsic "llvm.aarch64.crc32{,c}{b,h,w,x}"(crc: i32, 数据) -> i32`：一条 `crc32*`，虚拟寄存器（同 LLVM）。
+/// 结果写 W（高 32 位为 0），按约定补符号扩展；只被只看低位的使用者用到（下一次 `crc32*` 的 crc 等）时不补
+struct Crc32;
+
+impl<'a> Rule<'a> for Crc32 {
+    type Root = llvm::CallIntrinsicOp;
+
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let Some(insn) = lit.strip_prefix("llvm.aarch64.") else { return false };
+        if r.args.len() != 2 {
+            return false;
+        }
+        let insn = alloc::string::String::from(insn);
+        let loose = super::super::isel::low_bits_only(rw, op);
+        let rd = aarch64::Gpr { wide: false, num: None };
+        let mut e = Emit::new(rw, op);
+        let (Some(rn), Some(rm)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
+        let v = match insn.as_str() {
+            "crc32b" => e.v(&aarch64::Crc32b { rn, rm, rd, ..Default::default() }),
+            "crc32h" => e.v(&aarch64::Crc32h { rn, rm, rd, ..Default::default() }),
+            "crc32w" => e.v(&aarch64::Crc32w { rn, rm, rd, ..Default::default() }),
+            "crc32x" => e.v(&aarch64::Crc32x { rn, rm, rd, ..Default::default() }),
+            "crc32cb" => e.v(&aarch64::Crc32cb { rn, rm, rd, ..Default::default() }),
+            "crc32ch" => e.v(&aarch64::Crc32ch { rn, rm, rd, ..Default::default() }),
+            "crc32cw" => e.v(&aarch64::Crc32cw { rn, rm, rd, ..Default::default() }),
+            "crc32cx" => e.v(&aarch64::Crc32cx { rn, rm, rd, ..Default::default() }),
+            _ => return false,
+        };
+        let v = if loose { v } else { e.sext(v, 32) };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
     t.add(FAbs).add(MaxNum).add(MinNum);
-    t.add(Pmull64);
+    t.add(Pmull64).add(Crc32);
 }

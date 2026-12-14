@@ -1,7 +1,7 @@
 //! core::arch 里经 `link_name = "llvm.…"` 声明的 LLVM 内建函数：在调用处展开。
 //! 向量实参与结果在内存里（同 `simd()`），逐元素算。
 //!
-//! 已做：`fptosi.sat` / `fptoui.sat`（向量或标量，饱和转换，同 `as`）；`aarch64.crc32{,c}{b,h,w,x}`（写成内联汇编）；
+//! 已做：`fptosi.sat` / `fptoui.sat`（向量或标量，饱和转换，同 `as`）；`aarch64.crc32{,c}{b,h,w,x}`（`llvm.call_intrinsic`，选成 `crc32*`）；
 //! `aarch64.{isb,dmb,dsb}`（按 `sy`）；`aarch64.neon.pmull64`（`llvm.call_intrinsic`，结果 i128，选成 `pmull`）；`aarch64.neon.{u,s}{max,min}p.*`（逐对取最值，逐元素）；
 //! `aarch64.neon.sqdmulh.*`（两倍宽度里算再饱和）；`aarch64.neon.tbl1.*`（逐字节查表，越界取 0）。
 //! 其余报"还不支持"。
@@ -59,7 +59,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.emit_void(format!("llvm.inline_asm has_side_effects \"{insn} sy\", \"\"  : () -> ()"));
                 Ok(())
             }
-            // CRC32 / CRC32C：(crc: i32, 数据: i32 或 i64) -> i32，借内联汇编的通道写成一条指令
+            // CRC32 / CRC32C：(crc: i32, 数据: i32 或 i64) -> i32，`llvm.call_intrinsic`，选指令选成虚拟寄存器上的一条 `crc32*`
+            // （原来借内联汇编写死 x9 / x10，每条前后各多一次拷贝）
             _ if name.starts_with("aarch64.crc32") => {
                 let insn = &name["aarch64.".len()..];
                 if !matches!(insn, "crc32b" | "crc32h" | "crc32w" | "crc32x" | "crc32cb" | "crc32ch" | "crc32cw" | "crc32cx") {
@@ -69,10 +70,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let crc = self.imm(&args[0].node)?;
                 let data = self.imm(&args[1].node)?;
                 let dt = if wide { "i64" } else { "i32" };
-                let rm = if wide { "x10" } else { "w10" };
-                let v = self.emit(format!(
-                    "llvm.inline_asm \"{insn} w9, w9, {rm}\", \"={{x9}},{{x9}},{{x10}}\" {crc}, {data} : (i32, {dt}) -> i32"
-                ));
+                let v = self.emit(format!("llvm.call_intrinsic \"llvm.aarch64.{insn}\"({crc}, {data}) : (i32, {dt}) -> i32"));
                 let (dpv, dl) = self.place(dest)?;
                 self.store(Val::Imm(v), dpv.addr.as_deref(), dl)
             }
