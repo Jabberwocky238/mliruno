@@ -343,6 +343,15 @@ impl<'a> Rule<'a> for Or {
 struct Xor;
 
 impl<'a> Rule<'a> for Xor {
+        // (x + y) - x → y、(x + y) - y → x（切片 `s[i..i + N]` 的长度：省下后面逐字节的边界检查）
+        if let Some(a) = rw.ssa().value(r.lhs).defining::<llvm::AddOp>() {
+            if a.lhs == r.rhs {
+                return to_value(rw, op, a.rhs);
+            }
+            if a.rhs == r.rhs {
+                return to_value(rw, op, a.lhs);
+            }
+        }
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
