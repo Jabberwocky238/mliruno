@@ -451,6 +451,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if let Some(fp) = fp {
             self.remat_frame_addrs(fp);
         }
+        self.remat_offsets(fp);
         self.remat();
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
@@ -710,6 +711,125 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.cx.ssa.op_mut(d).erase();
             }
         }
+    }
+
+    /// 跨调用的 `base + 常量`（[`MachineOp::adds_const`]，帧指针的见 [`Self::remat_frame_addrs`]）在用处重做（同 LLVM 寄存器
+    /// 分配的重算：操作数在那里本来就活着才做）：只在调用之后（从调用走得到的块，或块里经过了调用）、`base` 在那一点
+    /// 还活着时，在块里第一个用处前算一份。这样它不必占着被调用者保存寄存器（或进溢出槽）跨过调用，`base` 也不多活
+    fn remat_offsets(&mut self, fp: Option<ValueId>) {
+        let roles = self.isa.roles();
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let reached = self.after_calls(&blocks);
+        let defs: Vec<OpId> = blocks
+            .iter()
+            .flat_map(|&b| self.ssa().block(b).ops().collect::<Vec<_>>())
+            .filter(|&o| {
+                let op = self.ssa().op(o);
+                roles.adds_const(self.ssa(), o) && op.results().len() == 1 && op.operands().len() == 1 && Some(op.operands()[0]) != fp
+            })
+            .collect();
+        for d in defs {
+            let v = self.ssa().op(d).result(0);
+            let base = self.ssa().op(d).operands()[0];
+            let home = self.ssa().op(d).parent_block();
+            let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+            if users.iter().all(|&u| self.ssa().op(u).parent_block() == home) {
+                continue;
+            }
+            let live_out = self.live_out(base);
+            for &b in &blocks {
+                if Some(b) == home || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
+                    continue;
+                }
+                let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+                // 块入口是否已过调用；当前可用的副本
+                let mut crossed = reached.contains(&b);
+                let mut cur: Option<ValueId> = None;
+                for (i, &o) in ops.iter().enumerate() {
+                    if users.contains(&o) && crossed {
+                        let now = match cur {
+                            Some(x) => x,
+                            None => {
+                                // `base` 在这一点活着：块里之后还用到，或活出本块
+                                let used_later = ops[i..].iter().any(|&p| self.ssa().op(p).operands().contains(&base));
+                                if !used_later && !live_out.contains(&b) {
+                                    continue;
+                                }
+                                let mut map = Mapping::new();
+                                let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
+                                self.cx.ssa.op_mut(c).insert(At::Before(o));
+                                let x = self.ssa().op(c).result(0);
+                                cur = Some(x);
+                                x
+                            }
+                        };
+                        let operands = self.ssa().op(o).operands().to_vec();
+                        for (k, x) in operands.into_iter().enumerate() {
+                            if x == v {
+                                self.cx.ssa.op_mut(o).set_operand(k, now);
+                            }
+                        }
+                    }
+                    if roles.is_call(self.ssa(), o) {
+                        crossed = true;
+                        cur = None;
+                    }
+                }
+            }
+            if !self.ssa().value(v).has_uses() {
+                self.cx.ssa.op_mut(d).erase();
+            }
+        }
+    }
+
+    /// 从调用走得到的块（块入口时已经过某次调用）
+    fn after_calls(&self, blocks: &[BlockId]) -> BTreeSet<BlockId> {
+        let roles = self.isa.roles();
+        let mut reached: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = blocks.iter().copied().filter(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))).collect();
+        let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+        while let Some(b) = work.pop() {
+            if !seen.insert(b) {
+                continue;
+            }
+            if let Some(t) = self.ssa().block(b).ops().last() {
+                for &s in self.ssa().op(t).successors() {
+                    reached.insert(s);
+                    work.push(s);
+                }
+            }
+        }
+        reached
+    }
+
+    /// 值 `v` 活出哪些块（单个变量的活跃分析：从各用处沿前驱往回走到定义所在的块）
+    fn live_out(&self, v: ValueId) -> BTreeSet<BlockId> {
+        let def_block = match self.ssa().value(v).def() {
+            mlirformat::Def::Result(o, _) => self.ssa().op(o).parent_block(),
+            mlirformat::Def::Arg(b, _) => Some(b),
+            mlirformat::Def::Forward => None,
+        };
+        let mut live_in: BTreeSet<BlockId> = BTreeSet::new();
+        let mut out: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = Vec::new();
+        for u in self.ssa().value(v).uses() {
+            if let Some(b) = self.ssa().op(u.op).parent_block()
+                && Some(b) != def_block
+                && live_in.insert(b)
+            {
+                work.push(b);
+            }
+        }
+        while let Some(b) = work.pop() {
+            for p in self.ssa().block(b).preds() {
+                let Some(pb) = self.ssa().op(p.op).parent_block() else { continue };
+                out.insert(pb);
+                if Some(pb) != def_block && live_in.insert(pb) {
+                    work.push(pb);
+                }
+            }
+        }
+        out
     }
 
     /// 在 `at` 前重做 `d` 那条常量链，返回新值
