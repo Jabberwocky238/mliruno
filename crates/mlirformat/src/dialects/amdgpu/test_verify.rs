@@ -86,6 +86,22 @@ func.return %d : vector<32xf32>
 %d = amdgpu.mfma 32x32x1 %a * %b + %c { blocks = 2 : i32, abid = 0 : i32, cbsz = 0 : i32, negateA} blgp = none : f32, f32, vector<32xf32>
 func.return %d : vector<32xf32>
 }"#, "negation flags only available for double-precision operations");
+    err::<amdgpu::MFMAOp>(r#"func.func @mfma_invalid_m(%a: f32, %b: f32, %c: vector<32xf32>) -> vector<32xf32> {
+%d = amdgpu.mfma 7x32x1 %a * %b + %c { abid = 0 : i32, cbsz = 0 : i32 } blgp = none : f32, f32, vector<32xf32>
+func.return %d : vector<32xf32>
+}"#, "attribute 'm' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {4, 16, 32}");
+    err::<amdgpu::MFMAOp>(r#"func.func @mfma_invalid_n(%a: f32, %b: f32, %c: vector<32xf32>) -> vector<32xf32> {
+%d = amdgpu.mfma 32x7x1 %a * %b + %c { abid = 0 : i32, cbsz = 0 : i32 } blgp = none : f32, f32, vector<32xf32>
+func.return %d : vector<32xf32>
+}"#, "attribute 'n' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {4, 16, 32}");
+    err::<amdgpu::MFMAOp>(r#"func.func @mfma_invalid_k(%a: f32, %b: f32, %c: vector<32xf32>) -> vector<32xf32> {
+%d = amdgpu.mfma 32x32x3 %a * %b + %c { abid = 0 : i32, cbsz = 0 : i32 } blgp = none : f32, f32, vector<32xf32>
+func.return %d : vector<32xf32>
+}"#, "attribute 'k' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {1, 2, 4, 8, 16, 32, 64, 128}");
+    err::<amdgpu::MFMAOp>(r#"func.func @mfma_invalid_blocks(%a: f32, %b: f32, %c: vector<32xf32>) -> vector<32xf32> {
+%d = amdgpu.mfma 32x32x1 %a * %b + %c { blocks = 7 : i32, abid = 0 : i32, cbsz = 0 : i32 } blgp = none : f32, f32, vector<32xf32>
+func.return %d : vector<32xf32>
+}"#, "attribute 'blocks' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {1, 2, 4, 16}");
     err::<amdgpu::WMMAOp>(r#"func.func @wmma_f16_i32(%arg0 : vector<16xf16>, %arg1 : vector<8xi32>) -> vector<8xi32> {
 %0 = amdgpu.wmma 16x16x16 %arg0 * %arg0 + %arg1 : vector<16xf16>, vector<16xf16>, vector<8xi32>
 func.return %0 : vector<8xi32>
@@ -94,6 +110,14 @@ func.return %0 : vector<8xi32>
 %0 = amdgpu.wmma 16x16x16 %arg0 * %arg0 + %arg1 : vector<16xi8>, vector<16xi8>, vector<8xf32>
 func.return %0 : vector<8xf32>
 }"#, "expected float sources with float destination");
+    err::<amdgpu::WMMAOp>(r#"func.func @wmma_wrong_n_dim(%arg0 : vector<16xi8>, %arg1 : vector<8xi32>) -> vector<8xi32> {
+%0 = amdgpu.wmma 16x32x16 %arg0 * %arg0 + %arg1 : vector<16xi8>, vector<16xi8>, vector<8xi32>
+func.return %0 : vector<8xi32>
+}"#, "attribute 'n' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {16}");
+    err::<amdgpu::WMMAOp>(r#"func.func @wmma_wrong_k_dim(%arg0 : vector<16xi8>, %arg1 : vector<8xi32>) -> vector<8xi32> {
+%0 = amdgpu.wmma 16x16x24 %arg0 * %arg0 + %arg1 : vector<16xi8>, vector<16xi8>, vector<8xi32>
+func.return %0 : vector<8xi32>
+}"#, "attribute 'k' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {4, 16, 32, 64, 128}");
     err::<amdgpu::WMMAOp>(r#"func.func @wmma_source_length_mismatch(%arg0 : vector<8xf16>, %arg1 : vector<16xf16>, %arg2 : vector<8xf32>) -> vector<8xf32> {
 %0 = amdgpu.wmma 16x16x16 %arg0 * %arg1 + %arg2 : vector<8xf16>, vector<16xf16>, vector<8xf32>
 func.return %0 : vector<8xf32>
@@ -263,6 +287,18 @@ amdgpu.global_load_async_to_lds %src[%idx, %idx], %dst[%idx]
 memref<32x32xf32, #gpu.address_space<workgroup>>
 func.return
 }"#, "expected 2 destination indices, got 1");
+    err::<amdgpu::ScaledMFMAOp>(r#"func.func @scaled_mfma_invalid_m(%arg0 : vector<4xf8E8M0FNU>, %arg1 : vector<32xf4E2M1FN>, %arg2 : vector<16xf32>) -> vector<16xf32> {
+%0 = amdgpu.scaled_mfma 8x32x64 (%arg0[0] * %arg1) * (%arg0[1] * %arg1) + %arg2 : vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<16xf32>
+func.return %0 : vector<16xf32>
+}"#, "attribute 'm' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {16, 32}");
+    err::<amdgpu::ScaledMFMAOp>(r#"func.func @scaled_mfma_invalid_n(%arg0 : vector<4xf8E8M0FNU>, %arg1 : vector<32xf4E2M1FN>, %arg2 : vector<16xf32>) -> vector<16xf32> {
+%0 = amdgpu.scaled_mfma 32x8x64 (%arg0[0] * %arg1) * (%arg0[1] * %arg1) + %arg2 : vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<16xf32>
+func.return %0 : vector<16xf32>
+}"#, "attribute 'n' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {16, 32}");
+    err::<amdgpu::ScaledMFMAOp>(r#"func.func @scaled_mfma_invalid_k(%arg0 : vector<4xf8E8M0FNU>, %arg1 : vector<32xf4E2M1FN>, %arg2 : vector<16xf32>) -> vector<16xf32> {
+%0 = amdgpu.scaled_mfma 32x32x32 (%arg0[0] * %arg1) * (%arg0[1] * %arg1) + %arg2 : vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<4xf8E8M0FNU>, vector<32xf4E2M1FN>, vector<16xf32>
+func.return %0 : vector<16xf32>
+}"#, "attribute 'k' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {64, 128}");
     err::<amdgpu::MakeDmaBaseOp>(r#"func.func @make_dma_base_invalid_addressspace(%idx: index, %mem: memref<8xi32>) {
 amdgpu.make_dma_base %mem[%idx], %mem[%idx] : memref<8xi32>, memref<8xi32> -> !amdgpu.tdm_base<i32>
 }"#, "lds memref must have workgroup address space attribute.");
@@ -466,6 +502,18 @@ func.return %old_state : !amdgpu.ds_barrier_state
 %old_state = amdgpu.ds_barrier_arrive %barrier[%idx], %count : memref<8x8x!amdgpu.ds_barrier_state, #gpu.address_space<workgroup>>, i64 -> !amdgpu.ds_barrier_state
 func.return %old_state : !amdgpu.ds_barrier_state
 }"#, "expected 2 barrier indices, got 1");
+    err::<amdgpu::SparseWMMAOp>(r#"func.func @sparse_wmma_invalid_m(%a: vector<8xf16>, %b: vector<16xf16>, %c: vector<8xf32>, %idx: vector<4xi8>) -> vector<8xf32> {
+%d = amdgpu.sparse_wmma 32x16x32 %a * %b + %c sparse(%idx : vector<4xi8>) : vector<8xf16>, vector<16xf16>, vector<8xf32>
+func.return %d : vector<8xf32>
+}"#, "attribute 'm' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {16}");
+    err::<amdgpu::SparseWMMAOp>(r#"func.func @sparse_wmma_invalid_n(%a: vector<8xf16>, %b: vector<16xf16>, %c: vector<8xf32>, %idx: vector<4xi8>) -> vector<8xf32> {
+%d = amdgpu.sparse_wmma 16x32x32 %a * %b + %c sparse(%idx : vector<4xi8>) : vector<8xf16>, vector<16xf16>, vector<8xf32>
+func.return %d : vector<8xf32>
+}"#, "attribute 'n' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {16}");
+    err::<amdgpu::SparseWMMAOp>(r#"func.func @sparse_wmma_invalid_k(%a: vector<8xf16>, %b: vector<16xf16>, %c: vector<8xf32>, %idx: vector<4xi8>) -> vector<8xf32> {
+%d = amdgpu.sparse_wmma 16x16x16 %a * %b + %c sparse(%idx : vector<4xi8>) : vector<8xf16>, vector<16xf16>, vector<8xf32>
+func.return %d : vector<8xf32>
+}"#, "attribute 'k' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {32, 64, 128}");
     err::<amdgpu::SparseWMMAOp>(r#"func.func @sparse_wmma_dense_not_double_sparse(%a: vector<8xf16>, %b: vector<8xf16>, %c: vector<8xf32>, %idx: vector<4xi8>) -> vector<8xf32> {
 %d = amdgpu.sparse_wmma 16x16x32 %a * %b + %c sparse(%idx : vector<4xi8>) : vector<8xf16>, vector<8xf16>, vector<8xf32>
 func.return %d : vector<8xf32>

@@ -379,6 +379,10 @@ llvm.return
 nvvm.tensormap.replace field = rank[1], new_value = %new_val in %addr : !llvm.ptr<1>, i32
 llvm.return
 }"#, "ordinal is not supported for rank field");
+    err::<nvvm::TensormapReplaceOp>(r#"llvm.func @tensormap_replace_ordinal_out_of_range(%addr : !llvm.ptr<1>, %new_val : i32) {
+nvvm.tensormap.replace field = box_dim[6], new_value = %new_val in %addr : !llvm.ptr<1>, i32
+llvm.return
+}"#, "attribute 'ord' failed to satisfy constraint: 32-bit signless integer attribute whose minimum value is 0 whose maximum value is 4");
     err::<nvvm::TensormapReplaceOp>(r#"llvm.func @tensormap_replace_missing_new_val(%addr : !llvm.ptr<1>) {
 nvvm.tensormap.replace field = rank, new_value = in %addr : !llvm.ptr<1>
 llvm.return
