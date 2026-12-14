@@ -385,7 +385,7 @@ impl<'a> Rule<'a> for And {
             // sroa 整数加宽写出的逐字节插入 and(上一步, ~字节) | (zext 字节 << 8j) 由此化成 or 树，读合并再合成一次宽读
             for (x, c) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
                 let Some(c) = cint(ssa, c) else { continue };
-                let ones = maybe_one(ssa, x, w, 6);
+                let ones = maybe_one(ssa, x, w, MAYBE_ONE_DEPTH);
                 if ones & !c & mask(u64::MAX, w) == 0 {
                     return to_value(rw, op, x);
                 }
@@ -398,22 +398,26 @@ impl<'a> Rule<'a> for And {
     }
 }
 
-/// `w` 位的值 `v` 可能为 1 的位（看 `depth` 层：常量、zext、常量移位、and、or；其余都可能为 1）
+/// [`maybe_one`] 看的层数：u64::from_le_bytes 的 8 字节 or 树（7 层 or + shl + zext）连同 sroa 插入的 and 掩码要看到底
+const MAYBE_ONE_DEPTH: u32 = 10;
+
+/// `w` 位的值 `v` 可能为 1 的位（看 `depth` 层：常量、zext、常量移位、and、or；其余都可能为 1）。zext 不必再往下看就知道高位是 0
 fn maybe_one(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
     let all = mask(u64::MAX, w);
     if let Some(c) = cint(ssa, v) {
         return mask(c, w);
     }
-    if depth == 0 {
-        return all;
-    }
     let Some(o) = ssa.value(v).defining_op() else { return all };
     let op = ssa.op(o);
     if let Some(z) = op.get::<llvm::ZExtOp>() {
         return match width(ssa.value(z.arg).ty()) {
+            Some(n) if n < w && depth == 0 => mask(u64::MAX, n),
             Some(n) if n < w => maybe_one(ssa, z.arg, n, depth - 1) & mask(u64::MAX, n),
             _ => all,
         };
+    }
+    if depth == 0 {
+        return all;
     }
     if let Some(x) = op.get::<llvm::ShlOp>() {
         return match cint(ssa, x.rhs) {
@@ -903,6 +907,50 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// u64::from_le_bytes 的 8 字节 or 树里夹着 sroa 插入的 and 掩码（清的位本来就是 0）：要看到 or 树底才知道多余（op_add64）
+    #[test]
+    fn deep_or_tree_masks_dropped() {
+        let src = r#"llvm.func @f(%b0: i8, %b1: i8, %b2: i8, %b3: i8, %b4: i8, %b5: i8, %b6: i8, %b7: i8) -> i64 {
+  %c8 = llvm.mlir.constant(8 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %c24 = llvm.mlir.constant(24 : i64) : i64
+  %c32 = llvm.mlir.constant(32 : i64) : i64
+  %c40 = llvm.mlir.constant(40 : i64) : i64
+  %c48 = llvm.mlir.constant(48 : i64) : i64
+  %c56 = llvm.mlir.constant(56 : i64) : i64
+  %m6 = llvm.mlir.constant(-71776119061217281 : i64) : i64
+  %m7 = llvm.mlir.constant(72057594037927935 : i64) : i64
+  %z0 = llvm.zext %b0 : i8 to i64
+  %z1 = llvm.zext %b1 : i8 to i64
+  %s1 = llvm.shl %z1, %c8 : i64
+  %o1 = llvm.or %z0, %s1 : i64
+  %z2 = llvm.zext %b2 : i8 to i64
+  %s2 = llvm.shl %z2, %c16 : i64
+  %o2 = llvm.or %o1, %s2 : i64
+  %z3 = llvm.zext %b3 : i8 to i64
+  %s3 = llvm.shl %z3, %c24 : i64
+  %o3 = llvm.or %o2, %s3 : i64
+  %z4 = llvm.zext %b4 : i8 to i64
+  %s4 = llvm.shl %z4, %c32 : i64
+  %o4 = llvm.or %o3, %s4 : i64
+  %z5 = llvm.zext %b5 : i8 to i64
+  %s5 = llvm.shl %z5, %c40 : i64
+  %o5 = llvm.or %o4, %s5 : i64
+  %z6 = llvm.zext %b6 : i8 to i64
+  %s6 = llvm.shl %z6, %c48 : i64
+  %a6 = llvm.and %o5, %m6 : i64
+  %o6 = llvm.or %a6, %s6 : i64
+  %z7 = llvm.zext %b7 : i8 to i64
+  %s7 = llvm.shl %z7, %c56 : i64
+  %a7 = llvm.and %o6, %m7 : i64
+  %o7 = llvm.or %a7, %s7 : i64
+  llvm.return %o7 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.and"), "{got}");
     }
 
     /// 常量下标的 getelementptr 换成按字节的；同一基址的指针判等、ptrtoint 相减算出常量；类型里有指针的不动
