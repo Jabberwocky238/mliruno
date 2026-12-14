@@ -202,6 +202,8 @@ struct Plan<'w, T> {
     checks: Vec<(OpId, OpId)>,
     /// 步长读：逐道读标量拼成整向量
     gathers: Vec<OpId>,
+    /// 当数据用的整数归纳变量（加常量）：向量循环里按道建 <i, i+s, …>（[`Plan::iv_parts`]）
+    iv_data: Vec<ValueId>,
     vf: u64,
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
@@ -353,6 +355,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             advance: IdMap::default(),
             checks: Vec::new(),
             gathers: Vec::new(),
+            iv_data: Vec::new(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
@@ -371,11 +374,13 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 if !scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
                     return None;
                 }
-                // 项只能是各道不同的值或循环外的值：归纳变量本身（`s += i`）、地址当数据用的还没有
-                // （要按道的步长向量 <i, i+1, …>；当成循环外的值铺满会用到原循环头的块参数，向量化后它不支配向量循环）
+                // 项是各道不同的值、循环外的值，或整数归纳变量本身（`s += i`：按道建步长向量 <i, i+s, …>，见 iv_parts；
+                // 不能当循环外的值铺满——那会用到原循环头的块参数，向量化后它不支配向量循环）；地址当数据用的不做
                 for x in plan.terms[t].clone() {
-                    if !matches!(plan.classify(ssa, r, x, &mut lanes)?, Cls::Varying | Cls::Uniform) {
-                        return None;
+                    match plan.classify(ssa, r, x, &mut lanes)? {
+                        Cls::Varying | Cls::Uniform => {}
+                        Cls::Idx(..) => plan.iv_as_data(ssa, x, &mut lanes)?,
+                        Cls::Addr { .. } => return None,
                     }
                 }
             }
@@ -524,6 +529,57 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         vector < scalar * self.vf
     }
 
+    /// 整数归纳变量（加常量）`v` 当数据用：记进 `iv_data`，道宽计入 `lanes`；向量模式要目标有铺满与加法
+    fn iv_as_data(&mut self, ssa: &SsaCfg<'_>, v: ValueId, lanes: &mut Vec<u32>) -> Option<()> {
+        let w = wv(ssa, v)?;
+        if !self.scalar && (!T::vector_op(VecOp::Splat, w, false) || !T::vector_op(VecOp::Add, w, false)) {
+            return None;
+        }
+        if !self.iv_data.contains(&v) {
+            self.iv_data.push(v);
+        }
+        lanes.push(w);
+        Some(())
+    }
+
+    /// 当数据用的归纳变量 `v`（= 第 i 个块参数 + c，步长 s）在向量循环里的各套各子向量（同 `parts` 的排法）：
+    /// 第 q 套第 t 个子向量第 j 道是第 q·VF + t·L + j 圈，值 = iv + c + (q·VF + t·L + j)·s；
+    /// 向量时 = splat(iv + c) + 常量向量（同 LLVM 的 induction widening；常量向量由 licm 提出循环），只交错时是标量加常量
+    fn iv_parts(&self, b: &mut Build<'_, '_>, v: ValueId, vargs: &[Vec<ValueId>], at: At) -> Option<Vec<ValueId>> {
+        let Cls::Idx(i, c) = *self.cls.get(&v)? else { return None };
+        let Role::Iv(Step::Int(s)) = self.roles[i] else { return None };
+        let w = wv(b.ssa, v)?;
+        let ty = Type::int(w);
+        let wrap = |x: i128| -> i64 { (((x as u128) << (128 - w)) as i128 >> (128 - w)) as i64 };
+        let iv = vargs[i][0];
+        let base = if c == 0 { iv } else {
+            let k = int_const(b, &ty, wrap(i128::from(c)), at);
+            b.value(&llvm::AddOp { lhs: iv, rhs: k, res: ty.clone(), ..Default::default() }, at)
+        };
+        let (sub, l) = (self.sub(w), self.sub_lanes(w));
+        let mut out = Vec::with_capacity((self.ic * sub) as usize);
+        for q in 0..self.ic {
+            for t in 0..sub {
+                let first = i128::from(q * self.vf + t * l);
+                if l == 1 {
+                    let off = wrap(first * i128::from(s));
+                    out.push(if off == 0 { base } else {
+                        let k = int_const(b, &ty, off, at);
+                        b.value(&llvm::AddOp { lhs: base, rhs: k, res: ty.clone(), ..Default::default() }, at)
+                    });
+                    continue;
+                }
+                let vt = vector_ty(&ty, l);
+                let lanes: Vec<String> = (0..l).map(|j| alloc::format!("{}", wrap((first + i128::from(j)) * i128::from(s)))).collect();
+                let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", lanes.join(", "))), ty: Some(vt.clone()) };
+                let offs = b.value(&llvm::ConstantOp { value, res: vt.clone(), ..Default::default() }, at);
+                let sp = splat(b, base, &vt, at);
+                out.push(b.value(&llvm::AddOp { lhs: sp, rhs: offs, res: vt, ..Default::default() }, at));
+            }
+        }
+        Some(out)
+    }
+
     /// 给值 `v` 分类，要在向量循环里算的 op 按定义先于使用记进 `order`；做不了返回 `None`
     fn classify(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, lanes: &mut Vec<u32>) -> Option<Cls> {
         if let Some(&c) = self.cls.get(&v) {
@@ -665,7 +721,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         return None;
                     }
                 }
-                Cls::Addr { .. } | Cls::Idx(..) => return None,
+                Cls::Idx(..) => {
+                    self.iv_as_data(ssa, x, lanes)?;
+                    any = true;
+                }
+                Cls::Addr { .. } => return None,
             }
         }
         if !any {
@@ -754,6 +814,10 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let bt = At::End(body);
         let mut parts: IdMap<ValueId, Vec<ValueId>> = IdMap::default();
         let mut uni: IdMap<ValueId, ValueId> = IdMap::default();
+        for &v in &self.iv_data {
+            let p = self.iv_parts(&mut b, v, &vargs, bt).expect("分析时认过是整数归纳变量");
+            parts.insert(v, p);
+        }
         for &o in &self.order {
             self.widen(&mut b, o, &vargs, &mut parts, &mut uni, bt);
         }
@@ -1713,10 +1777,10 @@ mod tests {
         assert!(got.lines().any(|l| l.contains("llvm.mul") && l.contains("vector<2xi64>")), "{got}");
     }
 
-    /// `for i in 0..n { s += i }`（basic.rs 的 sum_to）：归约项是归纳变量本身——没有步长向量，不向量化（只交错）；
-    /// 以前把它当循环外的值铺满，用了原循环头的块参数（向量化后不支配向量循环，EntryLivein）
+    /// `for i in 0..n { s += i }`（basic.rs 的 sum_to）：归约项是归纳变量本身——按道建步长向量
+    /// splat(i) + <0, 1, 2, 3>（第二套 + <4, 5, 6, 7>），VF = 4；不能把原循环头的块参数铺满（它不支配向量循环，EntryLivein）
     #[test]
-    fn iv_as_term_not_splatted() {
+    fn iv_as_term_widened() {
         let src = r#"llvm.func @f(%n: i32) -> i32 {
   %c1 = llvm.mlir.constant(1 : i32) : i32
   %c0 = llvm.mlir.constant(0 : i32) : i32
@@ -1733,7 +1797,7 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(!got.contains("vector<"), "{got}");
+        assert!(got.contains("dense<[0, 1, 2, 3]>") && got.contains("dense<[4, 5, 6, 7]>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
     }
 
     /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加
