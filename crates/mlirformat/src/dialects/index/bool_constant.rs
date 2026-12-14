@@ -4,7 +4,7 @@ use super::*;
     "index.bool.constant",
     asm_names = names,
     format = "attr-dict $value",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ConstantLike)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ConstantLike, BoolAttr(value), I1(result))
 )]
 pub struct BoolConstantOp {
     pub value: Attribute<'static>,

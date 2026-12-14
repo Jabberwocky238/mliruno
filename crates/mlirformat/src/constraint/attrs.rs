@@ -237,8 +237,9 @@ impl AttrConstraint for IndexAttr {
         matches!(a, Attribute::Int { .. })
     }
 
+    /// 没写类型的算满足（同 [`IntAttr`]：自定义格式读入的不带类型）
     fn holds(a: &Attribute<'_>) -> bool {
-        matches!(int_attr(a), Some((_, Some(Type::Index))))
+        matches!(int_attr(a), Some((_, None | Some(Type::Index))))
     }
 
     fn summary() -> String {

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "index.sizeof",
     format = "attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Index(result))
 )]
 pub struct SizeOfOp {
     #[dtype(is = index)]

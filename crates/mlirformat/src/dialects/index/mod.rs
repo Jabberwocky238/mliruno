@@ -4,6 +4,8 @@
 use mlircontext::{Attribute, Type, ValueId};
 
 use crate::{mlir, SsaCfg};
+#[allow(unused_imports)]
+use constraints::IndexCastPair;
 
 #[mlir::dialect("index")]
 pub struct IndexDialect;
@@ -64,6 +66,7 @@ mod add;
 mod r#and;
 mod bool_constant;
 mod casts;
+mod constraints;
 mod castu;
 mod ceildivs;
 mod ceildivu;
@@ -113,3 +116,6 @@ pub use shru::ShrUOp;
 pub use sizeof::SizeOfOp;
 pub use sub::SubOp;
 pub use xor::XOrOp;
+
+#[cfg(test)]
+mod test_verify;

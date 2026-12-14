@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "index.casts",
     format = "$input attr-dict `:` type($input) `to` type($output)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<(AnyInteger, Index)>(input, output), IndexCastPair(input, output))
 )]
 pub struct CastSOp {
     pub input: ValueId,
