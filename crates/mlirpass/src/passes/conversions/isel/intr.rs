@@ -46,21 +46,26 @@ fn libc<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, args: &[
     true
 }
 
-/// 不超过这么多字节、且是 8 的倍数的常量长度复制就地展开成 64 位读写（同 llc 的 `MaxStoresPerMemcpy` 做法）
+/// 不超过这么多字节（至少 8）的常量长度复制就地展开成 64 位读写（同 llc 的 `MaxStoresPerMemcpy` 做法）；
+/// 不是 8 的倍数时最后一个字从 `n - 8` 处读写，与前一个字重叠（同 LLVM 的 overlapping 展开）
 const INLINE_COPY_BYTES: u64 = 64;
 
 /// 常量长度 `len` 的小复制：全部先读再全部写（重叠的 memmove 也对），替换 `op`；不是小常量返回 `false`
 fn copy_inline<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
     let Some(n) = rw.ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
-    if n == 0 || n > INLINE_COPY_BYTES || n % 8 != 0 || volatile.as_bool() != Some(false) {
+    if n < 8 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
     }
     let mut e = T::emit(rw, op);
     // 地址取选指令后的值（直接用 llvm 的指针值会留下 unrealized_conversion_cast）
     let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
-    let words: alloc::vec::Vec<ValueId> = (0..n / 8).map(|i| e.load64(src, i32::try_from(i * 8).unwrap_or(0))).collect();
-    for (i, w) in words.into_iter().enumerate() {
-        e.store64(dst, i32::try_from(i * 8).unwrap_or(0), w);
+    let mut offs: alloc::vec::Vec<i32> = (0..n / 8).map(|i| i32::try_from(i * 8).unwrap_or(0)).collect();
+    if n % 8 != 0 {
+        offs.push(i32::try_from(n - 8).unwrap_or(0));
+    }
+    let words: alloc::vec::Vec<ValueId> = offs.iter().map(|&o| e.load64(src, o)).collect();
+    for (&o, w) in offs.iter().zip(words) {
+        e.store64(dst, o, w);
     }
     e.rw().erase(op);
     true
