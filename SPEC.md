@@ -1666,7 +1666,8 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha512 1.25×、sort 1.18×、sea 1.12×、sip 1.15×、fnv 1.08×、xxh64 1.07×。
 .text：mliruno 1.58 MB / LLVM 0.86 MB。编译（release，多线程）：25.1 s / 5.7 s；最慢 regex_lite 24 s、serde_json 20.5 s、kern 18 s（LLVM 各 1–2 s）。
 
-**目标**：每项 ≤ 1.5×，几何平均 ≤ 1.2×；之后向 1.0× 推。
+**目标**（用户 12-14 上调，取代原"每项 ≤ 1.5×、几何平均 ≤ 1.2×"）：release 产物要求**快于 LLVM**，至少**每项 ≤ 1.1×**（mliruno ÷ LLVM）。
+现状 h16（统筹 12-14 06:12）：21 项几何平均 1.17×；超 1.1× 的有 xxh3 2.80×、map 1.77×、regex 1.49×、sha1 1.41×、hex 1.28×、libm 1.25×、ryu 1.18×、sip 1.16×、b64 1.15×、sha256 1.15×、sort 1.11×；deflate release 运行 abort（rc=134）。
 
 **方法**（每个内核）：`objdump -d` 对比 mliruno 与 LLVM 产物里该内核的热循环（bench 入口按 `k_*` feature 选），数指令、看缺了什么
 （没内联、没展开 / 向量化、i128 乘法没用 umulh、溢出检查没消掉、多余的栈往返 / 复制、边界检查没消、调用约定差、选指令差）；
