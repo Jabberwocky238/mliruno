@@ -69,6 +69,10 @@ impl Pass for LoopUnroll {
         "llvm-loop-unroll"
     }
 
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {

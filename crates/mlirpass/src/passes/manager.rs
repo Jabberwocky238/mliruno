@@ -81,17 +81,45 @@ impl PassManager {
         r
     }
 
-    /// 在 `op` 上依次跑各个 pass（查锚点）
+    /// 在 `op` 上依次跑各个 pass（查锚点）；`op` 是模块时，相邻的按函数的 pass（[`Pass::per_function`]）成组按函数并行
     fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        for p in &self.passes {
+        let module = ssa.op(op).is::<builtin::ModuleOp>();
+        let mut i = 0;
+        while i < self.passes.len() {
+            let p = &self.passes[i];
             if let Some(a) = p.anchor()
                 && &**ssa.op(op).data().name() != a
             {
                 return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).data().name())).at(op));
             }
-            p.run(cx, ssa, op, exec)?;
+            let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
+            if n == 0 {
+                p.run(cx, ssa, op, exec)?;
+                i += 1;
+                continue;
+            }
+            let children = isolated_children(cx.ctx(), ssa, op);
+            run_each(&Group(&self.passes[i..i + n]), cx, ssa, children, exec)?;
+            i += n;
         }
         Ok(())
+    }
+}
+
+/// 一组按函数的 pass：在一个函数上依次跑完
+struct Group<'p>(&'p [Box<dyn Pass>]);
+
+impl Pass for Group<'_> {
+    fn name(&self) -> &str {
+        self.0.first().map_or("group", |p| p.name())
+    }
+
+    fn per_function(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        self.0.iter().try_for_each(|p| p.run(cx, ssa, op, exec))
     }
 }
 

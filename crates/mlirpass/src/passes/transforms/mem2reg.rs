@@ -58,6 +58,10 @@ impl Pass for Mem2Reg {
         "mem2reg"
     }
 
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         loop {
             let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();

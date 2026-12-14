@@ -64,6 +64,10 @@ impl Pass for ScalarReplacementOfAggregates {
         "llvm-sroa"
     }
 
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         drop_lifetimes(ssa, op);
         for _ in 0..MAX_ROUNDS {

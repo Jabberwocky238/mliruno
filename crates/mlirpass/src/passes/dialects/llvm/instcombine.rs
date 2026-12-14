@@ -49,6 +49,10 @@ impl Pass for InstCombine {
         "instcombine"
     }
 
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         self.driver.run(cx, ssa, op, exec)
     }

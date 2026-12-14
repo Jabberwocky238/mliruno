@@ -36,6 +36,10 @@ impl Pass for RiscvSched {
         "riscv-sched"
     }
 
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         sched::run(cx, ssa, op, self).map_err(|e| PassError::new(self.name(), e))
     }
