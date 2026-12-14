@@ -5,7 +5,7 @@ use super::*;
     "shard.broadcast",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), AnyRankedTensor(input, result), DenseI64ArrayAttr(root), Index(root_dynamic), AllShapesMatch(input, result), AllElementTypesMatch(input, result))
 )]
 pub struct BroadcastOp {
     pub grid: Attribute<'static>,

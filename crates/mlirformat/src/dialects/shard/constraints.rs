@@ -72,3 +72,42 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         Ok(())
     }
 }
+
+/// `Shard_Sharding`：`!shard.sharding`
+#[allow(non_camel_case_types)]
+pub struct Shard_Sharding;
+
+impl crate::TypeConstraint for Shard_Sharding {
+    fn holds(ty: &mlircontext::Type<'_>) -> bool {
+        matches!(ty, mlircontext::Type::Extended(e) if &*e.name == "shard.sharding")
+    }
+
+    fn summary() -> String {
+        String::from("sharding definition")
+    }
+}
+
+/// `AnyNon0RankedTensor`：秩大于 0 的有秩张量
+pub struct AnyNon0RankedTensor;
+
+impl crate::TypeConstraint for AnyNon0RankedTensor {
+    fn holds(ty: &mlircontext::Type<'_>) -> bool {
+        use mlircontext::ShapedType as _;
+        mlircontext::TensorType::try_from(ty).ok().and_then(|t| t.rank()).is_some_and(|r| r > 0)
+    }
+
+    fn summary() -> String {
+        String::from("non-0-ranked.tensor of any non-token type values")
+    }
+}
+
+/// `update_halo`：结果与 destination 同类型（上游 `TypesMatchWith<"result has same type as destination", ..>`）
+pub struct SameAsDestination;
+
+impl crate::TypesMatchWith for SameAsDestination {
+    const SUMMARY: &'static str = "result has same type as destination";
+
+    fn transform(from: &mlircontext::Type<'_>) -> Option<mlircontext::Type<'static>> {
+        Some(mlircontext::IntoStatic::into_static(from.clone()))
+    }
+}

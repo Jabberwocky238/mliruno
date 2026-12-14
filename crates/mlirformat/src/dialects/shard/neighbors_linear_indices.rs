@@ -5,7 +5,7 @@ use super::*;
     "shard.neighbors_linear_indices",
     asm_names = names,
     format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` type(results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), Index(device, neighbor_down, neighbor_up))
 )]
 pub struct NeighborsLinearIndicesOp {
     pub grid: Attribute<'static>,

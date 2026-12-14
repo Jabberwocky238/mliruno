@@ -5,7 +5,7 @@ use super::*;
     "shard.gather",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` index_list($root_dynamic, $root) attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), AnyTypeOf<AnyNon0RankedTensor>(input, result), IndexAttr(gather_axis), DenseI64ArrayAttr(root), Index(root_dynamic), AllRanksMatch(input, result), AllElementTypesMatch(input, result))
 )]
 pub struct GatherOp {
     pub grid: Attribute<'static>,

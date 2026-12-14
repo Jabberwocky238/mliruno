@@ -5,7 +5,7 @@ use super::*;
     "shard.process_linear_index",
     asm_names = names,
     format = "`on` $grid attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), Index(result))
 )]
 pub struct ProcessLinearIndexOp {
     pub grid: Attribute<'static>,

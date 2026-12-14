@@ -6,7 +6,7 @@ use super::*;
 #[mlir::op(
     "shape.func",
     generic_only,
-    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
+    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, DictArrayAttr(arg_attrs, res_attrs))
 )]
 pub struct FuncOp {
     pub sym_name: String,

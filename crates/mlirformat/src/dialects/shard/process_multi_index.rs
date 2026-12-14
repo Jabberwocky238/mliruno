@@ -5,7 +5,7 @@ use super::*;
     "shard.process_multi_index",
     asm_names = names,
     format = "`on` $grid (`axes` `=` $axes^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, FlatSymbolRefAttr(grid), Index(result))
 )]
 pub struct ProcessMultiIndexOp {
     pub grid: Attribute<'static>,
