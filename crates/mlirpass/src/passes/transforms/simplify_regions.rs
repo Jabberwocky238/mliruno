@@ -398,6 +398,11 @@ impl Simplifier<'_> {
                 if has_region || ssa.block(b).args().iter().any(|&a| used_outside(ssa, a, b)) {
                     continue;
                 }
+                // 展开（SPEC 12.22）：落地块（以 llvm.landingpad 开头）与 invoke 的去向都只能有那一条入边，不合并
+                let landing = ssa.block(b).first_op().is_some_and(|o| ssa.op(o).name() == "llvm.landingpad");
+                if landing || ssa.block(b).preds().iter().any(|u| ssa.op(u.op).name() == "llvm.invoke") {
+                    continue;
+                }
                 let data = Equivalence::new(ssa, b);
                 if !clusters.iter_mut().any(|c| c.add(ssa, &data)) {
                     clusters.push(Cluster::new(data));
