@@ -187,3 +187,120 @@ impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for ElementwiseMaps {
         check_maps(ssa, &operands, &maps)
     }
 }
+
+// ---- matmul 一族写了非缺省 indexing_maps 时的广播 / 转置语义（上游 verifyExtendedMatmulSemantic 等） ----
+
+/// 表达式里有没有循环维 `d`（上游 `isFunctionOfDim`）
+fn involves(e: &AffineExpr, d: u32) -> bool {
+    match e {
+        AffineExpr::Dim(x) => *x == d,
+        AffineExpr::Bin(_, a, b) => involves(a, d) || involves(b, d),
+        _ => false,
+    }
+}
+
+/// `dims` 维、结果为各维的 map
+fn map_of(dims: u32, results: &[u32]) -> AffineMap {
+    AffineMap { dims, syms: 0, results: results.iter().map(|&d| AffineExpr::Dim(d)).collect() }
+}
+
+/// 结果都在缺省 map 的结果里（上游 `areResultExprsSubsetOf`）
+fn subset(m: &AffineMap, default: &AffineMap) -> bool {
+    m.results.iter().all(|r| default.results.contains(r))
+}
+
+/// 写了的 maps；与缺省相同（没有自定义）时为 `None`
+fn user_maps(maps: &Option<Attribute<'static>>, defaults: &[AffineMap]) -> Option<Vec<AffineMap>> {
+    let maps = maps.as_ref().and_then(NamedParts::maps_of)?;
+    (maps != defaults).then_some(maps)
+}
+
+/// `linalg.matmul`
+pub struct MatmulMaps;
+
+impl Constraint<(&Option<Attribute<'static>>,)> for MatmulMaps {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+        let defaults = [map_of(3, &[0, 2]), map_of(3, &[2, 1]), map_of(3, &[0, 1])];
+        let Some(maps) = user_maps(maps, &defaults) else { return Ok(()) };
+        for i in 0..2 {
+            let (Some(m), d) = (maps.get(i), &defaults[i]) else { continue };
+            if !subset(m, d) {
+                return Err(String::from("Unexpected dim expression in map result."));
+            }
+            if m.results.len() < d.results.len() && !(m.results.len() == 1 && involves(&m.results[0], m.dims.saturating_sub(1))) {
+                return Err(String::from("Invalid broadcast requested, should be (d2)."));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 上游 `isValidLhsRhsBroadcastMap`（batch_matmul / batch_reduce_matmul）：批、m、n、k 是 d0..d3
+fn batch_broadcast_ok(m: &AffineMap, lhs: bool) -> bool {
+    match &m.results[..] {
+        [e] => involves(e, 3),
+        [a, b] if lhs => (involves(a, 0) || involves(a, 1)) && involves(b, 3),
+        [a, b] => (involves(a, 0) && involves(b, 3)) || (involves(a, 3) && involves(b, 2)),
+        _ => false,
+    }
+}
+
+/// 上游 `verifyExtendedBatchVariantMatmulSemantic`；`reduce` 为 batch_reduce_matmul（输出是二维）
+fn batch_maps(maps: &[AffineMap], defaults: &[AffineMap; 3], reduce: bool) -> Result<(), String> {
+    if maps.len() != 3 {
+        return Err(String::from("Indexing_map attribute must have 3 affine maps."));
+    }
+    for (i, (m, d)) in maps.iter().zip(defaults).enumerate() {
+        if i == 2 {
+            let want = if reduce { 2 } else { 3 };
+            if m.results.len() != want {
+                return Err(format!("expects {want} dims, but got ({}).", m.results.len()));
+            }
+            let ok = if reduce { involves(&m.results[0], 1) && involves(&m.results[1], 2) } else { (0..3).all(|k| involves(&m.results[k], u32::try_from(k).unwrap_or(0))) };
+            if !ok {
+                return Err(String::from("Invalid output map result dimension."));
+            }
+            continue;
+        }
+        if !subset(m, d) {
+            return Err(String::from("Unexpected result dim expression (outside the set of default result dims)."));
+        }
+        if m.results.len() > 3 {
+            return Err(String::from("no. of result dim expressions exceeds 3."));
+        }
+        if m.results.len() < d.results.len() {
+            if !batch_broadcast_ok(m, i == 0) {
+                return Err(String::from("Invalid broadcast requested."));
+            }
+        } else if !m.results.first().is_some_and(|e| involves(e, 0)) {
+            return Err(String::from("Invalid batch dimension expression."));
+        }
+    }
+    Ok(())
+}
+
+/// `linalg.batch_matmul`
+pub struct BatchMatmulMaps;
+
+impl Constraint<(&Option<Attribute<'static>>,)> for BatchMatmulMaps {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+        let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[0, 1, 2])];
+        match user_maps(maps, &defaults) {
+            Some(m) => batch_maps(&m, &defaults, false),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `linalg.batch_reduce_matmul`
+pub struct BatchReduceMatmulMaps;
+
+impl Constraint<(&Option<Attribute<'static>>,)> for BatchReduceMatmulMaps {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (maps,): (&Option<Attribute<'static>>,)) -> Result<(), String> {
+        let defaults = [map_of(4, &[0, 1, 3]), map_of(4, &[0, 3, 2]), map_of(4, &[1, 2])];
+        match user_maps(maps, &defaults) {
+            Some(m) => batch_maps(&m, &defaults, true),
+            None => Ok(()),
+        }
+    }
+}

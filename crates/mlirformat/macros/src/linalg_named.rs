@@ -35,6 +35,8 @@ struct Args {
     binds: Vec<(u32, Ident, usize)>,
     body: LitStr,
     attrs: Vec<Ident>,
+    /// `verify = X`：op 自己另有的校验（上游 `verify()`），生成 `X(indexing_maps)` 约束项
+    verify: Option<Ident>,
 }
 
 /// `s2 = strides[0]`
@@ -52,7 +54,7 @@ fn bind(input: ParseStream) -> syn::Result<(u32, Ident, usize)> {
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: LitStr = input.parse()?;
-        let (mut maps, mut memo, mut body, mut attrs, mut maps_required, mut binds) = (Vec::new(), Vec::new(), None, Vec::new(), false, Vec::new());
+        let (mut maps, mut memo, mut body, mut attrs, mut maps_required, mut binds, mut verify) = (Vec::new(), Vec::new(), None, Vec::new(), false, Vec::new(), None);
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -73,19 +75,23 @@ impl Parse for Args {
                     input.parse::<Token![=]>()?;
                     body = Some(input.parse()?);
                 }
+                "verify" => {
+                    input.parse::<Token![=]>()?;
+                    verify = Some(input.parse()?);
+                }
                 "attrs" => {
                     let c;
                     syn::parenthesized!(c in input);
                     attrs = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
-                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `maps_required`, `memo = [..]`, `binds(..)`, `body = \"..\"` or `attrs(..)`")),
+                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `maps_required`, `memo = [..]`, `binds(..)`, `body = \"..\"`, `verify = X` or `attrs(..)`")),
             }
         }
         let body = body.ok_or_else(|| Error::new(name.span(), "命名 op 需要 `body = \"..\"`"))?;
         if let Some((_, a, _)) = binds.iter().find(|(_, a, _)| !attrs.contains(a)) {
             return Err(Error::new(a.span(), "绑定的属性要列在 `attrs(..)` 里"));
         }
-        Ok(Self { name, maps, memo, maps_required, binds, body, attrs })
+        Ok(Self { name, maps, memo, maps_required, binds, body, attrs, verify })
     }
 }
 
@@ -319,11 +325,13 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     } else {
         quote!(, ElementwiseMaps(inputs, outputs))
     };
+    // 上游 op 自己的 verify() 先于结构化接口的检查报错
+    let own_check = args.verify.as_ref().map_or_else(|| quote!(), |v| quote!(#v(indexing_maps),));
     // 生成的 `#[mlir::op(..)]` 参数都用本属性的位置（排版检查据此认出是生成的）
     let op_name = LitStr::new(&name.value(), proc_macro2::Span::call_site());
     Ok(quote! {
         #(#attrs_outer)*
-        #[::mliruno::format::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), StructuredOp(inputs, outputs, region) #maps_check))]
+        #[::mliruno::format::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), #own_check StructuredOp(inputs, outputs, region) #maps_check))]
         #vis struct #ident {
             pub inputs: ::std::vec::Vec<::mliruno::context::ValueId>,
             pub outputs: ::std::vec::Vec<::mliruno::context::ValueId>,

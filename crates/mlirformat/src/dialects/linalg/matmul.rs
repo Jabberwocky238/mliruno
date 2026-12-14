@@ -5,6 +5,7 @@ use super::*;
     "linalg.matmul",
     maps = ["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)", "(d0, d1, d2) -> (d0, d1)"],
     body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))",
-    attrs(cast)
+    attrs(cast),
+    verify = MatmulMaps
 )]
 pub struct Matmul;

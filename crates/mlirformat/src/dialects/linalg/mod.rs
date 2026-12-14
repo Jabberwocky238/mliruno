@@ -135,7 +135,7 @@ mod named;
 mod structured;
 #[cfg(test)]
 mod test_structured;
-use structured::{ElementwiseMaps, MemoMaps, StructuredMaps, StructuredOp};
+use structured::{BatchMatmulMaps, BatchReduceMatmulMaps, ElementwiseMaps, MatmulMaps, MemoMaps, StructuredMaps, StructuredOp};
 
 mod contract;
 mod conv_1d;
