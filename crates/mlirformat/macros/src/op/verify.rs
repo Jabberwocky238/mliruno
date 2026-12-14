@@ -225,7 +225,7 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     })
 }
 
-/// `ir_props` 的函数体：各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序
+/// `ir_props` 的函数体：先逐个 property 转成字段类型（上游 property 转换），再查各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序
 pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
     let is_prop = |id: &Ident| s.by_ident(id).is_some_and(|f| matches!(f.role, Role::Prop { .. }));
     let mut vocab = Vec::new();
@@ -238,13 +238,36 @@ pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
         vocab_in(ty.clone(), &mut vocab);
         for id in fields {
             let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
-            stmts.push(quote!(<#ty as ::mliruno::format::AttrConstraint>::check_kind(#name, &self.#id)?;));
+            stmts.push(quote!(<#ty as ::mliruno::format::AttrConstraint>::check_kind(#name, &__t.#id)?;));
         }
     }
     let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use ::mliruno::format::{#(#vocab),*};) };
+    // 各 property 先转成字段的类型（上游 setPropertiesFromAttr）：只看 `<{..}>` 里写了的
+    let convs = s.props().map(|f| {
+        let (ty, sp) = (&f.ty, super::spec(f));
+        let Role::Prop { name, .. } = &f.role else { unreachable!() };
+        quote! {
+            if let ::core::option::Option::Some(__a) = op.prop(#name).and_then(|p| p.value.as_ref()) {
+                if <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(__a), &#sp).is_err() {
+                    return ::core::result::Result::Err(::std::format!("Invalid attribute `{}` in property conversion: {}", #name, __a));
+                }
+            }
+        }
+    });
+    let kinds = if stmts.is_empty() {
+        quote!()
+    } else {
+        quote! {
+            let ::core::result::Result::Ok(__t) = <Self as ::core::convert::TryFrom<&::mliruno::context::Operation<'_>>>::try_from(op) else {
+                return ::core::result::Result::Ok(());
+            };
+            #(#stmts)*
+        }
+    };
     quote! {
         #uses
-        #(#stmts)*
+        #(#convs)*
+        #kinds
         ::core::result::Result::Ok(())
     }
 }

@@ -47,7 +47,7 @@ pub struct IrFns {
     pub default_state: fn() -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
     pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>,
-    /// 读入通用格式时查属性的存储类（[`IRVerify::ir_props`]）；转不成结构体时不查
+    /// 读入通用格式时的 property 转换（[`IRVerify::ir_props`]）
     pub props: fn(&Operation<'_>) -> Result<(), String>,
     /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
     pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
@@ -101,7 +101,7 @@ fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) ->
 }
 
 fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>) -> Result<(), String> {
-    T::try_from(op).map_or(Ok(()), |t| t.ir_props())
+    T::ir_props(op)
 }
 
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {

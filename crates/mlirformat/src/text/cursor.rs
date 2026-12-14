@@ -1034,6 +1034,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let id = self.build(ssa, Str::from(name), state, regions);
         // 读进来是每类一组；经结构体整理成它的分组
         let Some(st) = (entry.ir.restate)(ssa.op(id).data()) else {
+            // 转不成结构体：先看是不是 property 转换失败（同上游，报在读入阶段）
+            if let Err(m) = (entry.ir.props)(ssa.op(id).data()) {
+                let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
+                return self.err(format!("invalid properties {dict} for op {name}: {m}"));
+            }
             return self.err(format!("`{name}`: not a valid `{name}`"));
         };
         ssa.regroup(id, &st);

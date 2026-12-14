@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.ptr.buffer.atomic.cmpswap",
     format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($res)",
-    traits(AllTypesMatch(res, src, cmp), AnyAttrOf<(ROCDL_AtomicBufferCachePolicyCompatAttr,)>(aux), Reads(rsrc), Writes(rsrc))
+    traits(AllTypesMatch(res, src, cmp), AnyAttrOf<(ROCDL_AtomicBufferCachePolicyCompatAttr,)>(aux), Reads(rsrc), Writes(rsrc), LLVM_Type(src, cmp, res), LLVM_PointerInAddressSpace<8>(rsrc), I32(offset, soffset))
 )]
 pub struct RawPtrBufferAtomicCmpSwapOp {
     pub src: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.memcpy",
     generic_only,
-    traits(WritesBytes(dst, len), ReadsBytes(src, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(dst), LLVM_AnyPointer(src), AnySignlessInteger(len))
+    traits(WritesBytes(dst, len), ReadsBytes(src, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(dst), LLVM_AnyPointer(src), AnySignlessInteger(len), I1Attr(is_volatile))
 )]
 pub struct MemcpyOp {
     pub dst: ValueId,

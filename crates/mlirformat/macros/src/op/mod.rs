@@ -607,7 +607,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                 #check
             }
 
-            fn ir_props(&self) -> ::core::result::Result<(), ::std::string::String> {
+            fn ir_props(op: &::mliruno::context::Operation<'_>) -> ::core::result::Result<(), ::std::string::String> {
                 #props
             }
         }
