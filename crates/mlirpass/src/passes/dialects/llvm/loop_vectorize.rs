@@ -533,7 +533,31 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
             return None;
         }
+        plan.budget_ic(ssa);
         Some(plan)
+    }
+
+    /// 按向量寄存器预算收 IC（同 LLVM selectInterleaveCount：可用寄存器 / 每套同时活着的向量值）：每套里累加器（每个归约按
+    /// 子向量数）与读出的值（整向量读、逐道拼的读按子向量数）都要活过循环体的大半；宽累加器拆的子向量也算进去
+    /// （struct_aos：u64 累加 × 4 道要 2 个子向量，IC 4 时连同各字段的读超过 32 个，溢出到栈上）
+    fn budget_ic(&mut self, ssa: &SsaCfg<'_>) {
+        if self.vf == 1 {
+            return;
+        }
+        let mut per = 0u64;
+        let args = ssa.block(self.header).args().to_vec();
+        for (i, &a) in args.iter().enumerate() {
+            if matches!(self.roles[i], Role::Red(..)) {
+                per += self.sub(lane_of(ssa, a).map_or(64, |(w, _)| w));
+            }
+        }
+        for &o in &self.order {
+            if ssa.op(o).is::<llvm::LoadOp>() {
+                per += self.sub(lane_of(ssa, ssa.op(o).result(0)).map_or(64, |(w, _)| w));
+            }
+        }
+        let budget = u64::from(T::VECTOR_REGS);
+        self.ic = self.ic.min((budget / per.max(1)).max(1));
     }
 
     /// 向量循环一圈（VF 个原圈）的指令数粗估是否少于 VF 个原圈：逐道拼的读每道 1 条，整向量读 / 逐元素运算每个子向量 1 条，

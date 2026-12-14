@@ -15,6 +15,8 @@ pub(crate) struct X86;
 impl IselTarget for X86 {
     /// SSE2 的 xmm（x86-64 的基线）
     const VECTOR_BITS: u32 = 128;
+    /// SSE2 的 xmm0–xmm15
+    const VECTOR_REGS: u32 = 16;
 
     /// 与 `vec.rs` 的规则对应：`i8` 乘与移位、变量移位、`i64` 的比较 / 最值 / 算术右移没有；
     /// 16 / 8 位道的洗牌逐道做（不值得）；整数 ⇄ 浮点（道宽不同）还没做

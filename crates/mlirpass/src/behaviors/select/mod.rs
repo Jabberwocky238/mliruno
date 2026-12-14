@@ -150,6 +150,8 @@ pub(crate) enum VecOp {
 pub(crate) trait IselTarget: Copy + Send + Sync + 'static {
     /// 向量寄存器的位宽；0 是不做向量（循环向量化不动）
     const VECTOR_BITS: u32;
+    /// 向量寄存器个数（循环向量化按它收交错次数；aarch64 v0–v31）
+    const VECTOR_REGS: u32 = 32;
 
     /// 道宽 `lane` 位（`float` 是浮点道）的 [`VecOp`] 有没有（选得出来、且不比标量慢）
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool;
