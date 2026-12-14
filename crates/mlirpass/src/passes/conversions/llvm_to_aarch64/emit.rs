@@ -11,6 +11,11 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
+use super::super::isel::{Isel, Ret};
+use super::ctrl::{Conv, emit_call};
+use super::int::int_cond;
+use mlirformat::dialects::llvm::ICmpPredicate;
+use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
 use super::super::llvm_lower::{normalize, parse_int};
 use crate::Rewriter;
@@ -176,28 +181,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.rw.ssa().op(n).result(1)
     }
 
-    /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
-    pub(super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = Class::of(self.rw.ssa().value(v).ty())?;
-        let virt = c.virt();
-        // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
-        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
-            && let [input] = cast.inputs[..]
-            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && (a.name == b.name
-                || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
-                // 虚拟的 w 寄存器（零扩展的取数 `ldrb` / `ldrh` / `ldr w`）：写 w 清零高 32 位，当 x 读就是零扩展的值
-                || (matches!(c, Class::X(_)) && Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
-        {
-            // 零寄存器（一对寄存器里为 0 的半边）不能原样交出去：`add_imm` / `subs_imm` / 取数存数的基址里 31 号是 SP
-            if Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {
-                return Some(self.li(0));
-            }
-            return Some(input);
-        }
-        Some(Cast::to(self.rw, v, &virt, self.at))
-    }
-
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
     pub(super) fn parts(&mut self, v: ValueId) -> Option<Vec<ValueId>> {
         if Class::of(self.rw.ssa().value(v).ty()).is_some() {
@@ -205,48 +188,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         }
         let (lo, hi) = self.pair(v)?;
         Some(alloc::vec![lo, hi])
-    }
-
-    /// `i128` 值 `v` 的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；否则插一个一转二的转换
-    /// （定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
-    pub(super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        if !is_wide(self.rw.ssa().value(v).ty()) {
-            return None;
-        }
-        if let Some(k) = self.const_wide(v) {
-            let (lo, hi) = (k as i64, (k >> 64) as i64);
-            let lo = if lo == 0 { self.zero() } else { self.li(lo) };
-            let hi = if hi == 0 { self.zero() } else { self.li(hi) };
-            return Some((lo, hi));
-        }
-        // 已转换的：两半可能有物理寄存器（零寄存器），直接用
-        if let Some(c) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
-            && let [lo, hi] = c.inputs[..]
-            && Gpr::try_from(self.rw.ssa().value(lo).ty()).is_ok()
-            && Gpr::try_from(self.rw.ssa().value(hi).ty()).is_ok()
-        {
-            return Some((lo, hi));
-        }
-        let g: Type<'static> = XV.into();
-        let at = self.at;
-        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
-        Some((p[0], p[1]))
-    }
-
-    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
-    pub(super) fn const_wide(&self, v: ValueId) -> Option<i128> {
-        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(&c.res) {
-            return None;
-        }
-        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
-        let lit = lit.trim();
-        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
-        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-            Some(h) => u128::from_str_radix(h, 16).ok()?,
-            None => body.parse::<u128>().ok()?,
-        };
-        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -286,11 +227,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.r31(0)
     }
 
-    /// 零寄存器
-    pub(super) fn zero(&mut self) -> ValueId {
-        self.r31(1)
-    }
-
     /// 入口块里物理寄存器 `r` 的 live-in（编号不为 31；没有就添一个入口块参数）
     pub(super) fn live_in(&mut self, r: Gpr) -> ValueId {
         let entry = self.entry();
@@ -301,11 +237,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     // ---- 整数 ----
-
-    /// `a + c`（`c` 任意）
-    pub(super) fn add_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.add_imm_to(a, c, XV)
-    }
 
     /// `rd = a + c`（`c` 任意；`a` / `rd` 可以是 sp）
     pub(super) fn add_imm_to(&mut self, a: ValueId, c: i64, rd: Gpr) -> ValueId {
@@ -331,85 +262,9 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&aarch64::AddExt { rn: a, rm: k, rd, option: 3, amount: 0 })
     }
 
-    pub(super) fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
-    }
-
     /// `a + (b << sh)`
     pub(super) fn add_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: sh })
-    }
-
-    pub(super) fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::SubShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
-    }
-
-    pub(super) fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::AndShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
-    }
-
-    pub(super) fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
-    }
-
-    pub(super) fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::EorShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
-    }
-
-    /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）
-    pub(super) fn and_imm(&mut self, a: ValueId, imm: u64) -> ValueId {
-        self.v(&aarch64::AndImm { rn: a, rd: XV, imm })
-    }
-
-    pub(super) fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let z = self.zero();
-        self.v(&aarch64::Madd { rn: a, rm: b, ra: z, rd: XV, ..Default::default() })
-    }
-
-    /// `-a`
-    pub(super) fn neg(&mut self, a: ValueId) -> ValueId {
-        let z = self.zero();
-        self.sub(z, a)
-    }
-
-    /// 逻辑左移常量位
-    pub(super) fn lsl(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: (64 - s) % 64, imms: 63 - s })
-    }
-
-    /// 逻辑右移常量位
-    pub(super) fn lsr(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: s, imms: 63 })
-    }
-
-    /// 算术右移常量位
-    pub(super) fn asr(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&aarch64::Sbfm { rn: a, rd: XV, immr: s, imms: 63 })
-    }
-
-    /// 低 `w` 位符号扩展到 64 位
-    pub(super) fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
-        if w >= 64 {
-            return a;
-        }
-        self.v(&aarch64::Sbfm { rn: a, rd: XV, immr: 0, imms: (w - 1) as u8 })
-    }
-
-    /// 低 `w` 位零扩展到 64 位
-    pub(super) fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
-        if w >= 64 {
-            return a;
-        }
-        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: 0, imms: (w - 1) as u8 })
     }
 
     /// 寄存器拷贝（`mov`，即 `add rd, a, #0`），结果为 `rd`（虚拟或物理）
@@ -468,11 +323,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     // ---- 比较 ----
 
-    /// `cmp a, b`，返回标志
-    pub(super) fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: Gpr::x(R31), shift: 0, amount: 0 })
-    }
-
     /// `cmp a, #c`（`c` 放不进立即数时先放进寄存器），返回标志
     pub(super) fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
         if (0..4096).contains(&c) {
@@ -485,12 +335,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.cmp(a, k)
     }
 
-    /// 条件成立为 1，否则 0（`cset`）
-    pub(super) fn cset(&mut self, flags: ValueId, cond: u8) -> ValueId {
-        let z = self.zero();
-        self.v(&aarch64::Csinc { rn: z, rm: z, flags, rd: XV, cond: Cond(cond ^ 1), ..Default::default() })
-    }
-
     // ---- 地址 ----
 
     /// 全局符号的地址（`adrp` + `add :lo12:`）
@@ -498,5 +342,252 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         let sym = Symbol { name: name.into(), addend: 0 };
         let hi = self.v(&aarch64::Adrp { rd: XV, target: PcRel::Symbol(sym.clone()) });
         self.v(&aarch64::AddImm { rn: hi, rd: XV, imm: Lo12::Symbol(sym), lsl12: false })
+    }
+}
+
+impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+    const EQ: u8 = 0;
+    const NE: u8 = 1;
+    const LO: u8 = 3;
+
+    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+        self.rw
+    }
+
+    /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
+    fn get(&mut self, v: ValueId) -> Option<ValueId> {
+        let c = Class::of(self.rw.ssa().value(v).ty())?;
+        let virt = c.virt();
+        // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
+        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [input] = cast.inputs[..]
+            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
+            && (a.name == b.name
+                || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
+                // 虚拟的 w 寄存器（零扩展的取数 `ldrb` / `ldrh` / `ldr w`）：写 w 清零高 32 位，当 x 读就是零扩展的值
+                || (matches!(c, Class::X(_)) && Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
+        {
+            // 零寄存器（一对寄存器里为 0 的半边）不能原样交出去：`add_imm` / `subs_imm` / 取数存数的基址里 31 号是 SP
+            if Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {
+                return Some(self.li(0));
+            }
+            return Some(input);
+        }
+        Some(Cast::to(self.rw, v, &virt, self.at))
+    }
+
+    /// `i128` 值 `v` 的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；否则插一个一转二的转换
+    /// （定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
+    fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+        if !is_wide(self.rw.ssa().value(v).ty()) {
+            return None;
+        }
+        if let Some(k) = self.const_wide(v) {
+            let (lo, hi) = (k as i64, (k >> 64) as i64);
+            let lo = if lo == 0 { self.zero() } else { self.li(lo) };
+            let hi = if hi == 0 { self.zero() } else { self.li(hi) };
+            return Some((lo, hi));
+        }
+        // 已转换的：两半可能有物理寄存器（零寄存器），直接用
+        if let Some(c) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [lo, hi] = c.inputs[..]
+            && Gpr::try_from(self.rw.ssa().value(lo).ty()).is_ok()
+            && Gpr::try_from(self.rw.ssa().value(hi).ty()).is_ok()
+        {
+            return Some((lo, hi));
+        }
+        let g: Type<'static> = XV.into();
+        let at = self.at;
+        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
+        Some((p[0], p[1]))
+    }
+
+    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
+    fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        if !is_wide(&c.res) {
+            return None;
+        }
+        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
+        let lit = lit.trim();
+        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            Some(h) => u128::from_str_radix(h, 16).ok()?,
+            None => body.parse::<u128>().ok()?,
+        };
+        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
+    }
+
+    /// 零寄存器
+    fn zero(&mut self) -> ValueId {
+        self.r31(1)
+    }
+
+    fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+    }
+
+    /// `a + c`（`c` 任意）
+    fn add_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        self.add_imm_to(a, c, XV)
+    }
+
+    fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::SubShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+    }
+
+    fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::AndShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+    }
+
+    /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）
+    fn and_imm(&mut self, a: ValueId, imm: u64) -> ValueId {
+        self.v(&aarch64::AndImm { rn: a, rd: XV, imm })
+    }
+
+    fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+    }
+
+    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::EorShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+    }
+
+    fn not(&mut self, a: ValueId) -> ValueId {
+        let ones = Emit::li(self, -1);
+        Emit::xor(self, a, ones)
+    }
+
+    /// `-a`
+    fn neg(&mut self, a: ValueId) -> ValueId {
+        let z = self.zero();
+        self.sub(z, a)
+    }
+
+    fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let z = self.zero();
+        self.v(&aarch64::Madd { rn: a, rm: b, ra: z, rd: XV, ..Default::default() })
+    }
+
+    fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&aarch64::Umulh { rn: a, rm: b, rd: GprX::default(), ..Default::default() })
+    }
+
+    fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
+        self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
+    }
+
+    /// 逻辑左移常量位
+    fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: (64 - s) % 64, imms: 63 - s })
+    }
+
+    /// 逻辑右移常量位
+    fn lshr(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: s, imms: 63 })
+    }
+
+    /// 算术右移常量位
+    fn ashr(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&aarch64::Sbfm { rn: a, rd: XV, immr: s, imms: 63 })
+    }
+
+    fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        self.v(&aarch64::Lslv { rn: a, rm: s, rd: XV, ..Default::default() })
+    }
+
+    fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        self.v(&aarch64::Lsrv { rn: a, rm: s, rd: XV, ..Default::default() })
+    }
+
+    fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        self.v(&aarch64::Asrv { rn: a, rm: s, rd: XV, ..Default::default() })
+    }
+
+    /// 低 `w` 位符号扩展到 64 位
+    fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
+        if w >= 64 {
+            return a;
+        }
+        self.v(&aarch64::Sbfm { rn: a, rd: XV, immr: 0, imms: (w - 1) as u8 })
+    }
+
+    /// 低 `w` 位零扩展到 64 位
+    fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
+        if w >= 64 {
+            return a;
+        }
+        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: 0, imms: (w - 1) as u8 })
+    }
+
+    fn clz(&mut self, a: ValueId) -> ValueId {
+        self.v(&aarch64::Clz { rn: a, rd: XV, ..Default::default() })
+    }
+
+    /// `rbit` + `clz`
+    fn ctz(&mut self, a: ValueId) -> ValueId {
+        let r = self.v(&aarch64::Rbit { rn: a, rd: XV, ..Default::default() });
+        self.v(&aarch64::Clz { rn: r, rd: XV, ..Default::default() })
+    }
+
+    /// `rev` / `rbit`
+    fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
+        Some(if bytes {
+            self.v(&aarch64::Rev { rn: a, rd: XV, ..Default::default() })
+        } else {
+            self.v(&aarch64::Rbit { rn: a, rd: XV, ..Default::default() })
+        })
+    }
+
+    /// `cmp a, b`，返回标志
+    fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: Gpr::x(R31), shift: 0, amount: 0 })
+    }
+
+    fn test(&mut self, a: ValueId) -> ValueId {
+        let z = Emit::zero(self);
+        Emit::cmp(self, a, z)
+    }
+
+    /// 条件成立为 1，否则 0（`cset`）
+    fn setcc(&mut self, flags: ValueId, cond: u8) -> ValueId {
+        let z = self.zero();
+        self.v(&aarch64::Csinc { rn: z, rm: z, flags, rd: XV, cond: Cond(cond ^ 1), ..Default::default() })
+    }
+
+    fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId {
+        self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: XV, cond: Cond(cc), ..Default::default() })
+    }
+
+    fn int_cond(p: ICmpPredicate, w: u32) -> u8 {
+        int_cond(p, w)
+    }
+
+    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
+        let rt = aarch64::DataReg::Gpr(XV);
+        self.v(&aarch64::Ldr { rt, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false })
+    }
+
+    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId) {
+        let kind = aarch64::DataKind::X;
+        self.op(&aarch64::Str { data: v, kind, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false });
+    }
+
+    fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
+        let rets: Vec<Class> = rets.iter().map(|r| match r {
+            Ret::X64 => Class::X(64),
+            Ret::F32 => Class::F32,
+            Ret::F64 => Class::F64,
+        }).collect();
+        emit_call(self, Ok(name), args, &Conv::default(), &rets)
     }
 }

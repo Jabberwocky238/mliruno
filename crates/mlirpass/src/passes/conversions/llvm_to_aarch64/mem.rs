@@ -16,6 +16,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, parse_int};
 use super::emit::{Class, Emit, XV, is_mask};

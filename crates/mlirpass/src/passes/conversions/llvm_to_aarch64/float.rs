@@ -10,6 +10,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, XV, fv};
 use crate::{Rewriter, Rule, RuleTable};
@@ -142,11 +143,11 @@ impl<'a> Rule<'a> for FCmp {
             None => e.li(i64::from(r.predicate == FCmpPredicate::True)),
             Some((c1, c2)) => {
                 let Some(flags) = fcmp(&mut e, r) else { return false };
-                let x = e.cset(flags, c1);
+                let x = e.setcc(flags, c1);
                 match c2 {
                     None => x,
                     Some(c2) => {
-                        let y = e.cset(flags, c2);
+                        let y = e.setcc(flags, c2);
                         e.or(x, y)
                     }
                 }

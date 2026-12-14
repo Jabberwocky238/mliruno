@@ -18,6 +18,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86;
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::ctrl::emit_call;
 use super::emit::{CC_A, CC_B, CC_E, CC_G, CC_L, Class, Emit, VV, XV};
@@ -76,7 +77,7 @@ pub(super) fn clz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
     let b = e.op(&x86::BsrRr { src1: x, src2: x, dst: XV, ..Default::default() });
     let (pos, zf) = (e.rw.ssa().op(b).result(0), e.rw.ssa().op(b).result(1));
     let m1 = e.li(-1);
-    let pos = e.cmov(zf, CC_E, m1, pos);
+    let pos = e.select(zf, CC_E, m1, pos);
     let k = e.li(63);
     e.sub(k, pos)
 }
@@ -86,7 +87,7 @@ pub(super) fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
     let b = e.op(&x86::BsfRr { src1: x, src2: x, dst: XV, ..Default::default() });
     let (pos, zf) = (e.rw.ssa().op(b).result(0), e.rw.ssa().op(b).result(1));
     let k = e.li(64);
-    e.cmov(zf, CC_E, k, pos)
+    e.select(zf, CC_E, k, pos)
 }
 
 /// llvm.intr.ctlz
@@ -132,7 +133,7 @@ impl<'a> Rule<'a> for Cttz {
 /// `a & c`（`c` 任意 64 位常量）
 fn and_k(e: &mut Emit<'_, '_, '_>, a: ValueId, c: i64) -> ValueId {
     if super::emit::imm32(c) {
-        e.and_imm(a, c)
+        e.and_imm(a, c as u64)
     } else {
         let k = e.li(c);
         e.and(a, k)
@@ -150,19 +151,19 @@ impl<'a> Rule<'a> for Ctpop {
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.zext(x, w);
-        let a = e.shr(v, 1);
+        let a = e.lshr(v, 1);
         let a = and_k(&mut e, a, 0x5555_5555_5555_5555);
         let v = e.sub(v, a);
         let a = and_k(&mut e, v, 0x3333_3333_3333_3333);
-        let b = e.shr(v, 2);
+        let b = e.lshr(v, 2);
         let b = and_k(&mut e, b, 0x3333_3333_3333_3333);
         let v = e.add(a, b);
-        let b = e.shr(v, 4);
+        let b = e.lshr(v, 4);
         let v = e.add(v, b);
         let v = and_k(&mut e, v, 0x0f0f_0f0f_0f0f_0f0f);
         let h = e.li(0x0101_0101_0101_0101);
         let v = e.mul(v, h);
-        let n = e.shr(v, 56);
+        let n = e.lshr(v, 56);
         Cast::replace(e.rw, op, &[n]);
         true
     }
@@ -170,7 +171,7 @@ impl<'a> Rule<'a> for Ctpop {
 
 /// 相邻 `s` 位一组对换：`((x >> s) & m) | ((x & m) << s)`
 fn swap_bits(e: &mut Emit<'_, '_, '_>, x: ValueId, s: u8, m: i64) -> ValueId {
-    let a = e.shr(x, s);
+    let a = e.lshr(x, s);
     let a = and_k(e, a, m);
     let b = and_k(e, x, m);
     let b = e.shl(b, s);
@@ -188,7 +189,7 @@ fn reverse(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, bytes: bool) -> bool
         r = swap_bits(&mut e, r, 2, 0x3333_3333_3333_3333);
         r = swap_bits(&mut e, r, 1, 0x5555_5555_5555_5555);
     }
-    let r = if w < 64 { e.sar(r, (64 - w) as u8) } else { r };
+    let r = if w < 64 { e.ashr(r, (64 - w) as u8) } else { r };
     Cast::replace(e.rw, op, &[r]);
     true
 }
@@ -221,7 +222,7 @@ fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, cond: u8
     let mut e = Emit::new(rw, op);
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
     let f = e.cmp(x, y);
-    let r = e.cmov(f, cond, x, y);
+    let r = e.select(f, cond, x, y);
     Cast::replace(e.rw, op, &[r]);
     true
 }
@@ -279,9 +280,9 @@ fn saturate(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bo
         let khi = e.li(hi);
         let klo = e.li(lo);
         let f = e.cmp(s, khi);
-        let s = e.cmov(f, CC_G, khi, s);
+        let s = e.select(f, CC_G, khi, s);
         let f = e.cmp(s, klo);
-        let s = e.cmov(f, CC_L, klo, s);
+        let s = e.select(f, CC_L, klo, s);
         // 回到约定：N 位符号扩展
         e.sext(s, w)
     } else if !signed {
@@ -290,12 +291,12 @@ fn saturate(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bo
             // 和 < 加数：进位，取全 1
             let ones = e.li(-1);
             let f = e.cmp(s, x);
-            e.cmov(f, CC_B, ones, s)
+            e.select(f, CC_B, ones, s)
         } else {
             // 被减数 < 减数：借位，取 0
             let z = e.li(0);
             let f = e.cmp(x, y);
-            e.cmov(f, CC_B, z, s)
+            e.select(f, CC_B, z, s)
         }
     } else {
         // 溢出（加：a、b 同号且与和异号；减：a、b 异号且与差异号）时取 a 的符号决定的极值：a < 0 为 MIN，否则 MAX
@@ -304,11 +305,11 @@ fn saturate(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bo
         let q = if add { e.xor(y, s) } else { e.xor(x, y) };
         let m = e.and(p, q);
         // 极值先算好（移位、异或改标志），比较紧挨着 `cmov`
-        let sign = e.sar(x, 63);
+        let sign = e.ashr(x, 63);
         let max = e.li(i64::MAX);
         let ext = e.xor(sign, max);
         let f = e.test(m);
-        e.cmov(f, super::emit::CC_S, ext, s)
+        e.select(f, super::emit::CC_S, ext, s)
     };
     Cast::replace(e.rw, op, &[r]);
     true

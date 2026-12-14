@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::ctrl::{Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};
@@ -72,7 +73,7 @@ impl<'a> Rule<'a> for CmpXchg {
         };
         let Some(want) = e.get(r.cmp) else { return false };
         let f = e.cmp(old, want);
-        let eq = e.cset(f, EQ);
+        let eq = e.setcc(f, EQ);
         for u in users {
             let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
             let v = match x.position.dense_values().and_then(|p| p.first().copied()) {

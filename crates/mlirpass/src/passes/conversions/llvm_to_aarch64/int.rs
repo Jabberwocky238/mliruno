@@ -7,6 +7,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, XV, logical_imm};
 use crate::{Rewriter, Rule, RuleTable};
@@ -117,15 +118,15 @@ fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm:
             (Bin::Or, _) if logical_imm(c as u64) => return e.v(&aarch64::OrrImm { rn: a, rd: XV, imm: c as u64 }),
             (Bin::Xor, _) if logical_imm(c as u64) => return e.v(&aarch64::EorImm { rn: a, rd: XV, imm: c as u64 }),
             (Bin::Shl, Some(s)) => {
-                let r = e.lsl(a, s);
+                let r = e.shl(a, s);
                 return wrap(e, r);
             }
             (Bin::LShr | Bin::AShr, Some(0)) => return a,
             (Bin::LShr, Some(s)) => {
                 let z = if small { e.zext(a, w) } else { a };
-                return e.lsr(z, s);
+                return e.lshr(z, s);
             }
-            (Bin::AShr, Some(s)) => return e.asr(a, s),
+            (Bin::AShr, Some(s)) => return e.ashr(a, s),
             _ => {}
         }
     }
@@ -225,7 +226,7 @@ impl<'a> Rule<'a> for ICmp {
         }
         let mut e = Emit::new(rw, op);
         let Some((flags, cond)) = icmp(&mut e, r) else { return false };
-        let v = e.cset(flags, cond);
+        let v = e.setcc(flags, cond);
         Cast::replace(e.rw, op, &[v]);
         true
     }

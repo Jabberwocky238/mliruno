@@ -8,6 +8,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::x86;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_A, CC_AE, CC_B, CC_BE, CC_E, CC_G, CC_GE, CC_L, CC_LE, CC_NE, Class, Emit, XV, imm32, phys};
 use crate::{Rewriter, Rule, RuleTable};
@@ -87,7 +88,7 @@ fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm:
                 let r = e.add_imm(a, -c);
                 return wrap(e, r);
             }
-            (Bin::And, _) if imm32(c) => return e.and_imm(a, c),
+            (Bin::And, _) if imm32(c) => return e.and_imm(a, c as u64),
             (Bin::Or, _) if imm32(c) => return e.or_imm(a, c),
             (Bin::Xor, _) if imm32(c) => return e.xor_imm(a, c),
             (Bin::Shl, Some(s)) => {
@@ -97,10 +98,10 @@ fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm:
             (Bin::LShr | Bin::AShr, Some(0)) => return a,
             (Bin::LShr, Some(s)) => {
                 let z = if small { e.zext(a, w) } else { a };
-                let r = e.shr(z, s);
+                let r = e.lshr(z, s);
                 return wrap(e, r);
             }
-            (Bin::AShr, Some(s)) => return e.sar(a, s),
+            (Bin::AShr, Some(s)) => return e.ashr(a, s),
             _ => {}
         }
     }
@@ -225,7 +226,7 @@ impl<'a> Rule<'a> for Select {
         let mut e = Emit::new(rw, op);
         let (Some(c), Some(a), Some(b)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
         let flags = e.test(c);
-        let v = e.cmov(flags, CC_NE, a, b);
+        let v = e.select(flags, CC_NE, a, b);
         Cast::replace(e.rw, op, &[v]);
         true
     }

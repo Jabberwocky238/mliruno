@@ -23,6 +23,7 @@ use mlirformat::UImm;
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, VBytes, VReg, VRegF, VSize};
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};

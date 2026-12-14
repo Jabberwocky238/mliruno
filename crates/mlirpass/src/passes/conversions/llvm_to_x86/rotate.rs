@@ -7,6 +7,7 @@
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::{llvm, x86};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{Emit, XV, phys};
 use crate::{Rewriter, Rule, RuleTable};
@@ -50,19 +51,19 @@ fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueI
             // fshl = (a << k) | (b >> (w - k))；fshr = (a << (w - k)) | (b >> k)
             let (l, rr) = if left { (k, w - k) } else { (w - k, k) };
             let p = e.shl(ua, l as u8);
-            let q = e.shr(ub, rr as u8);
+            let q = e.lshr(ub, rr as u8);
             let r = e.or(p, q);
             if w < 64 { e.sext(r, w) } else { r }
         }
         (None, false) => {
             // m = c mod w；fshl = (a << m) | ((b >> 1) >> (w - 1 - m))，fshr = ((a << 1) << (w - 1 - m)) | (b >> m)
-            let m = e.and_imm(n, i64::from(w - 1));
+            let m = e.and_imm(n, u64::from(w - 1));
             let mask = e.li(i64::from(w - 1));
             let rest = e.sub(mask, m);
             let (ua, ub) = (x, if w < 64 { e.zext(y, w) } else { y });
             let (p, q) = if left {
                 let p = e.shift_var(0, ua, m);
-                let b1 = e.shr(ub, 1);
+                let b1 = e.lshr(ub, 1);
                 (p, e.shift_var(1, b1, rest))
             } else {
                 let a1 = e.shl(ua, 1);

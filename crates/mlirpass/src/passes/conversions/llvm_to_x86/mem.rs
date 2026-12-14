@@ -12,6 +12,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::x86::{self, Addr, Disp, Size};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, parse_int};
 use super::emit::{Class, Emit, VV, XV, at, is_mask};

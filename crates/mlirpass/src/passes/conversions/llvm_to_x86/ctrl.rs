@@ -19,6 +19,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86::{self, Gpr, PcRel, Size, Symbol, Vreg};
 use mlirformat::{At, Reg};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, case_values_wide, normalize, struct_fields, var_fixed};
 use super::emit::{CC_E, CC_NE, Class, Emit, RSP, VV, XV, at, imm32, phys, xmm};

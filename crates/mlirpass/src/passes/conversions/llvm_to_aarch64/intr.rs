@@ -17,6 +17,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::ctrl::{Conv, emit_call};
 use super::emit::{Class, Emit, XV};
@@ -143,19 +144,19 @@ impl<'a> Rule<'a> for Ctpop {
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.zext(x, w);
-        let a = e.lsr(v, 1);
+        let a = e.lshr(v, 1);
         let a = e.and_imm(a, 0x5555_5555_5555_5555);
         let v = e.sub(v, a);
         let a = e.and_imm(v, 0x3333_3333_3333_3333);
-        let b = e.lsr(v, 2);
+        let b = e.lshr(v, 2);
         let b = e.and_imm(b, 0x3333_3333_3333_3333);
         let v = e.add(a, b);
-        let b = e.lsr(v, 4);
+        let b = e.lshr(v, 4);
         let v = e.add(v, b);
         let v = e.and_imm(v, 0x0f0f_0f0f_0f0f_0f0f);
         let h = e.li(0x0101_0101_0101_0101);
         let v = e.mul(v, h);
-        let n = e.lsr(v, 56);
+        let n = e.lshr(v, 56);
         Cast::replace(e.rw, op, &[n]);
         true
     }
@@ -167,7 +168,7 @@ fn reverse(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, bytes: bool) -> bool
     let mut e = Emit::new(rw, op);
     let Some(a) = e.get(x) else { return false };
     let r = if bytes { e.v(&aarch64::Rev { rn: a, rd: XV, ..Default::default() }) } else { rbit(&mut e, a) };
-    let r = if w < 64 { e.asr(r, (64 - w) as u8) } else { r };
+    let r = if w < 64 { e.ashr(r, (64 - w) as u8) } else { r };
     Cast::replace(e.rw, op, &[r]);
     true
 }
@@ -284,7 +285,7 @@ fn saturate(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, add: bo
         let m = e.and(p, q);
         let z = e.zero();
         let f = e.cmp(m, z);
-        let sign = e.asr(x, 63);
+        let sign = e.ashr(x, 63);
         let max = e.li(i64::MAX);
         let ext = e.xor(sign, max);
         csel(&mut e, ext, s, f, LT)

@@ -22,6 +22,7 @@ use mlirformat::At;
 use mlirformat::dialects::aarch64::{self, Cond, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV, is_wide};

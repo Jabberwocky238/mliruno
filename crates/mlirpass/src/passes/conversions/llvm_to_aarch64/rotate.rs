@@ -7,6 +7,7 @@
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::{aarch64, llvm};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{Emit, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -39,7 +40,7 @@ fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueI
                     e.v(&aarch64::Extr { rn: x, rm: y, rd: XV, lsb: s as u8 })
                 } else {
                     // 低半放 b 的低 w 位于高位：(a : b << (64 - w)) >> (64 - w + s)
-                    let lo = e.lsl(y, (64 - w) as u8);
+                    let lo = e.shl(y, (64 - w) as u8);
                     let r = e.v(&aarch64::Extr { rn: x, rm: lo, rd: XV, lsb: (64 - w + s) as u8 });
                     if loose { r } else { e.sext(r, w) }
                 }
@@ -57,11 +58,11 @@ fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueI
             let (ua, ub) = if w < 64 { (x, e.zext(y, w)) } else { (x, y) };
             let (p, q) = if left {
                 let p = e.v(&aarch64::Lslv { rn: ua, rm: m, rd: XV, ..Default::default() });
-                let b1 = e.lsr(ub, 1);
+                let b1 = e.lshr(ub, 1);
                 let q = e.v(&aarch64::Lsrv { rn: b1, rm: rest, rd: XV, ..Default::default() });
                 (p, q)
             } else {
-                let a1 = e.lsl(ua, 1);
+                let a1 = e.shl(ua, 1);
                 let p = e.v(&aarch64::Lslv { rn: a1, rm: rest, rd: XV, ..Default::default() });
                 let q = e.v(&aarch64::Lsrv { rn: ub, rm: m, rd: XV, ..Default::default() });
                 (p, q)

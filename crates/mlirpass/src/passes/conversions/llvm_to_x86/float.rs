@@ -12,6 +12,7 @@ use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::x86::{self, Gpr, Size};
 
+use super::super::isel::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_A, CC_AE, CC_B, CC_BE, CC_E, CC_NE, CC_NP, CC_P, Class, Emit, VV, XV};
 use crate::{Rewriter, Rule, RuleTable};
@@ -211,12 +212,12 @@ fn cvt_from(e: &mut Emit<'_, '_, '_>, c: Class, src2: ValueId) -> ValueId {
 /// 两个都算，按 `x` 的符号用掩码选
 fn u64_to_fp(e: &mut Emit<'_, '_, '_>, c: Class, x: ValueId) -> ValueId {
     let a = cvt_from(e, c, x);
-    let h = e.shr(x, 1);
+    let h = e.lshr(x, 1);
     let l = e.and_imm(x, 1);
     let h = e.or(h, l);
     let b = cvt_from(e, c, h);
     let b = if c == Class::F32 { e.v(&x86::AddssRr { src1: b, src2: b, dst: VV, ..Default::default() }) } else { e.v(&x86::AddsdRr { src1: b, src2: b, dst: VV, ..Default::default() }) };
-    let m = e.sar(x, 63);
+    let m = e.ashr(x, 63);
     let m = e.v(&x86::MovqRg { src1: m, dst: VV, ..Default::default() });
     let b = e.v(&x86::AndpsRr { src1: b, src2: m, dst: VV, ..Default::default() });
     let a = e.v(&x86::AndnpsRr { src1: m, src2: a, dst: VV, ..Default::default() });
@@ -288,7 +289,7 @@ fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, re
         let top = e.li(i64::MIN);
         let big = e.xor(big, top);
         let f = if c == Class::F32 { e.v(&x86::UcomissRr { src1, src2: k, ..Default::default() }) } else { e.v(&x86::UcomisdRr { src1, src2: k, ..Default::default() }) };
-        let v = e.cmov(f, super::emit::CC_AE, big, v);
+        let v = e.select(f, super::emit::CC_AE, big, v);
         Cast::replace(e.rw, op, &[v]);
         return true;
     }

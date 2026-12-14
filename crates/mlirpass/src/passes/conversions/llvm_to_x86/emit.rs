@@ -15,6 +15,10 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
+use super::super::isel::{Isel, Ret};
+use super::ctrl::emit_call;
+use super::int::int_cond;
+use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
 use super::super::llvm_lower::{normalize, parse_int};
 use crate::Rewriter;
@@ -171,21 +175,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.nth(t, 0)
     }
 
-    /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
-    pub(super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = Class::of(self.rw.ssa().value(v).ty())?;
-        let virt = c.virt();
-        // 转换前已是同一类的寄存器值（物理寄存器的拷贝等）：直接用
-        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
-            && let [input] = cast.inputs[..]
-            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && a.name == b.name
-        {
-            return Some(input);
-        }
-        Some(Cast::to(self.rw, v, &virt, self.at))
-    }
-
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
     pub(super) fn parts(&mut self, v: ValueId) -> Option<Vec<ValueId>> {
         if Class::of(self.rw.ssa().value(v).ty()).is_some() {
@@ -204,36 +193,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         let g: Type<'static> = XV.into();
         let at = self.at;
         Some(Cast::to_many(self.rw, v, &[g.clone(), g], at))
-    }
-
-    /// `i128` 值的（低半, 高半）；常量直接装
-    pub(super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        if !is_wide(self.rw.ssa().value(v).ty()) {
-            return None;
-        }
-        if let Some(k) = self.const_wide(v) {
-            let lo = self.li(k as i64);
-            let hi = self.li((k >> 64) as i64);
-            return Some((lo, hi));
-        }
-        let p = self.parts(v)?;
-        Some((p[0], p[1]))
-    }
-
-    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
-    pub(super) fn const_wide(&self, v: ValueId) -> Option<i128> {
-        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        if !is_wide(&c.res) {
-            return None;
-        }
-        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
-        let lit = lit.trim();
-        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
-        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-            Some(h) => u128::from_str_radix(h, 16).ok()?,
-            None => body.parse::<u128>().ok()?,
-        };
-        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -291,46 +250,9 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&x86::MovapsRr { src1: a, dst: rd, ..Default::default() })
     }
 
-    pub(super) fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AddRr { dst: a, src: b, rd: XV, ..Default::default() })
-    }
-
-    /// `a + c`（`c` 任意）：放得进 32 位用 `lea`（不改标志），否则先装常量
-    pub(super) fn add_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        if c == 0 {
-            return a;
-        }
-        if imm32(c) {
-            return self.v(&x86::Lea { base: Some(a), index: None, addr: at(c), rd: XV, ..Default::default() });
-        }
-        let k = self.li(c);
-        self.add(a, k)
-    }
-
     /// `a + b * s`（`s` 为 1 / 2 / 4 / 8）
     pub(super) fn add_scaled(&mut self, a: ValueId, b: ValueId, s: u8) -> ValueId {
         self.v(&x86::Lea { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::SubRr { dst: a, src: b, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AndRr { dst: a, src: b, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::OrRr { dst: a, src: b, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::XorRr { dst: a, src: b, rd: XV, ..Default::default() })
-    }
-
-    /// `a & c`（`c` 放得进 32 位）
-    pub(super) fn and_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::AndRi { dst: a, imm: c, rd: XV, ..Default::default() })
     }
 
     pub(super) fn or_imm(&mut self, a: ValueId, c: i64) -> ValueId {
@@ -339,39 +261,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     pub(super) fn xor_imm(&mut self, a: ValueId, c: i64) -> ValueId {
         self.v(&x86::XorRi { dst: a, imm: c, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::ImulRr { src1: a, src2: b, dst: XV, ..Default::default() })
-    }
-
-    pub(super) fn neg(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::NegR { src1: a, dst: XV, ..Default::default() })
-    }
-
-    pub(super) fn not(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::NotR { src1: a, dst: XV, ..Default::default() })
-    }
-
-    pub(super) fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&x86::ShlRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
-    }
-
-    pub(super) fn shr(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&x86::ShrRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
-    }
-
-    pub(super) fn sar(&mut self, a: ValueId, s: u8) -> ValueId {
-        if s == 0 {
-            return a;
-        }
-        self.v(&x86::SarRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
     }
 
     /// 移位量在寄存器里：拷进 `rcx`，按 `cl` 移（`k`：0 左移、1 逻辑右移、2 算术右移）
@@ -384,46 +273,218 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         }
     }
 
-    /// 低 `w` 位符号扩展到 64 位
-    pub(super) fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
-        if w >= 64 {
-            return a;
-        }
-        let s = (64 - w) as u8;
-        let l = self.shl(a, s);
-        self.sar(l, s)
-    }
-
-    /// 低 `w` 位零扩展到 64 位
-    pub(super) fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
-        match w {
-            64.. => a,
-            1..=31 => self.and_imm(a, (1i64 << w) - 1),
-            _ => {
-                let s = (64 - w) as u8;
-                let l = self.shl(a, s);
-                self.shr(l, s)
-            }
-        }
-    }
-
-    /// `cmp a, b`，返回标志
-    pub(super) fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::CmpRr { dst: a, src: b, size: Size::Q, ..Default::default() })
-    }
-
     /// `cmp a, c`（`c` 放得进 32 位）
     pub(super) fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
         self.v(&x86::CmpRi { dst: a, imm: c, size: Size::Q, ..Default::default() })
     }
 
+    /// 符号 `name` 的地址：`lea rd, [rip + name]`
+    pub(super) fn addr_of(&mut self, name: &str) -> ValueId {
+        let addr = Addr { rip: true, disp: Disp::Symbol(Symbol { name: String::from(name), addend: 0 }), ..Addr::default() };
+        self.v(&x86::Lea { base: None, index: None, addr, rd: XV, ..Default::default() })
+    }
+}
+
+impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+    const EQ: u8 = CC_E;
+    const NE: u8 = CC_NE;
+    const LO: u8 = CC_B;
+
+    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+        self.rw
+    }
+
+    /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
+    fn get(&mut self, v: ValueId) -> Option<ValueId> {
+        let c = Class::of(self.rw.ssa().value(v).ty())?;
+        let virt = c.virt();
+        // 转换前已是同一类的寄存器值（物理寄存器的拷贝等）：直接用
+        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [input] = cast.inputs[..]
+            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
+            && a.name == b.name
+        {
+            return Some(input);
+        }
+        Some(Cast::to(self.rw, v, &virt, self.at))
+    }
+
+    /// `i128` 值的（低半, 高半）；常量直接装
+    fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+        if !is_wide(self.rw.ssa().value(v).ty()) {
+            return None;
+        }
+        if let Some(k) = self.const_wide(v) {
+            let lo = self.li(k as i64);
+            let hi = self.li((k >> 64) as i64);
+            return Some((lo, hi));
+        }
+        let p = self.parts(v)?;
+        Some((p[0], p[1]))
+    }
+
+    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
+    fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        if !is_wide(&c.res) {
+            return None;
+        }
+        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
+        let lit = lit.trim();
+        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            Some(h) => u128::from_str_radix(h, 16).ok()?,
+            None => body.parse::<u128>().ok()?,
+        };
+        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
+    }
+
+    fn zero(&mut self) -> ValueId {
+        Emit::li(self, 0)
+    }
+
+    fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::AddRr { dst: a, src: b, rd: XV, ..Default::default() })
+    }
+
+    /// `a + c`（`c` 任意）：放得进 32 位用 `lea`（不改标志），否则先装常量
+    fn add_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        if c == 0 {
+            return a;
+        }
+        if imm32(c) {
+            return self.v(&x86::Lea { base: Some(a), index: None, addr: at(c), rd: XV, ..Default::default() });
+        }
+        let k = self.li(c);
+        self.add(a, k)
+    }
+
+    fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::SubRr { dst: a, src: b, rd: XV, ..Default::default() })
+    }
+
+    fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::AndRr { dst: a, src: b, rd: XV, ..Default::default() })
+    }
+
+    /// `a & c`（`c` 放得进 32 位）
+    fn and_imm(&mut self, a: ValueId, c: u64) -> ValueId {
+        self.v(&x86::AndRi { dst: a, imm: c as i64, rd: XV, ..Default::default() })
+    }
+
+    fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::OrRr { dst: a, src: b, rd: XV, ..Default::default() })
+    }
+
+    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::XorRr { dst: a, src: b, rd: XV, ..Default::default() })
+    }
+
+    fn not(&mut self, a: ValueId) -> ValueId {
+        self.v(&x86::NotR { src1: a, dst: XV, ..Default::default() })
+    }
+
+    fn neg(&mut self, a: ValueId) -> ValueId {
+        self.v(&x86::NegR { src1: a, dst: XV, ..Default::default() })
+    }
+
+    fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::ImulRr { src1: a, src2: b, dst: XV, ..Default::default() })
+    }
+
+    /// `mul`（rdx:rax）的 rdx
+    fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let rax = self.mv_to(a, phys(0));
+        let m = self.op(&x86::MulR64 { src1: b, rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+        let h = self.rw.ssa().op(m).result(1);
+        self.mv_to(h, XV)
+    }
+
+    fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
+        let m = Emit::mul(self, a, b);
+        Emit::add(self, c, m)
+    }
+
+    fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&x86::ShlRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+    }
+
+    fn lshr(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&x86::ShrRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+    }
+
+    fn ashr(&mut self, a: ValueId, s: u8) -> ValueId {
+        if s == 0 {
+            return a;
+        }
+        self.v(&x86::SarRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+    }
+
+    fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        Emit::shift_var(self, 0, a, s)
+    }
+
+    fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        Emit::shift_var(self, 1, a, s)
+    }
+
+    fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        Emit::shift_var(self, 2, a, s)
+    }
+
+    /// 低 `w` 位符号扩展到 64 位
+    fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
+        if w >= 64 {
+            return a;
+        }
+        let s = (64 - w) as u8;
+        let l = self.shl(a, s);
+        self.ashr(l, s)
+    }
+
+    /// 低 `w` 位零扩展到 64 位
+    fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
+        match w {
+            64.. => a,
+            1..=31 => self.and_imm(a, (1u64 << w) - 1),
+            _ => {
+                let s = (64 - w) as u8;
+                let l = self.shl(a, s);
+                self.lshr(l, s)
+            }
+        }
+    }
+
+    fn clz(&mut self, a: ValueId) -> ValueId {
+        super::intr::clz(self, a)
+    }
+
+    fn ctz(&mut self, a: ValueId) -> ValueId {
+        super::intr::ctz(self, a)
+    }
+
+    fn reverse(&mut self, _: ValueId, _: bool) -> Option<ValueId> {
+        None
+    }
+
+    /// `cmp a, b`，返回标志
+    fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&x86::CmpRr { dst: a, src: b, size: Size::Q, ..Default::default() })
+    }
+
     /// `test a, a`
-    pub(super) fn test(&mut self, a: ValueId) -> ValueId {
+    fn test(&mut self, a: ValueId) -> ValueId {
         self.v(&x86::TestRr { dst: a, src: a, size: Size::Q, ..Default::default() })
     }
 
     /// 条件成立为 1，否则 0（`setcc` 写进清零的寄存器的低 8 位，再按 64 位读出）
-    pub(super) fn setcc(&mut self, flags: ValueId, cond: u8) -> ValueId {
+    fn setcc(&mut self, flags: ValueId, cond: u8) -> ValueId {
         let z = self.li(0);
         let b = Gpr { size: Size::B, num: None };
         let s = match cond {
@@ -448,7 +509,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     /// 条件成立取 `t`，否则 `f`（`cmovcc`）
-    pub(super) fn cmov(&mut self, flags: ValueId, cond: u8, t: ValueId, f: ValueId) -> ValueId {
+    fn select(&mut self, flags: ValueId, cond: u8, t: ValueId, f: ValueId) -> ValueId {
         let (src1, src2) = (f, t);
         let e = Default::default();
         match cond {
@@ -471,9 +532,24 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         }
     }
 
-    /// 符号 `name` 的地址：`lea rd, [rip + name]`
-    pub(super) fn addr_of(&mut self, name: &str) -> ValueId {
-        let addr = Addr { rip: true, disp: Disp::Symbol(Symbol { name: String::from(name), addend: 0 }), ..Addr::default() };
-        self.v(&x86::Lea { base: None, index: None, addr, rd: XV, ..Default::default() })
+    fn int_cond(p: ICmpPredicate, w: u32) -> u8 {
+        int_cond(p, w)
+    }
+
+    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
+        self.v(&x86::MovRm { base: Some(addr), addr: at(off.into()), rd: XV, ..Default::default() })
+    }
+
+    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId) {
+        self.op(&x86::MovMr { base: Some(addr), addr: at(off.into()), src: v, size: Size::Q, ..Default::default() });
+    }
+
+    fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
+        let rets: Vec<Class> = rets.iter().map(|r| match r {
+            Ret::X64 => Class::X(64),
+            Ret::F32 => Class::F32,
+            Ret::F64 => Class::F64,
+        }).collect();
+        emit_call(self, Ok(name), args, None, &rets)
     }
 }
