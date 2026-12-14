@@ -35,11 +35,17 @@ impl DivByConstant {
 
 /// 无符号除以 `d` 的魔数（`w` 位，`1 < d < 2^w` 且不是 2 的幂）：(乘数 M（低 w 位）, 要不要加法修正, 移位 s)
 fn magic(d: u64, w: u32) -> (u64, bool, u32) {
+    magic_lz(d, w, 0)
+}
+
+/// 同 [`magic`]，但被除数已知有 `lz` 个前导 0（只到 2^(w-lz) - 1，LLVM UnsignedDivisionByConstantInfo 的 LeadingZeros）
+fn magic_lz(d: u64, w: u32, lz: u32) -> (u64, bool, u32) {
     let d = u128::from(d);
     let two_w = 1u128 << w;
     let half = 1u128 << (w - 1);
     let mask = two_w - 1;
-    let nc = (two_w - 1) - ((two_w - d) % d);
+    let nmax = (1u128 << (w - lz)) - 1;
+    let nc = nmax - ((nmax + 1 - d) % d);
     let mut p = w - 1;
     let (mut q1, mut r1) = (half / nc, half - (half / nc) * nc);
     let (mut q2, mut r2) = ((half - 1) / d, (half - 1) - ((half - 1) / d) * d);
@@ -143,13 +149,29 @@ fn mask(w: u32) -> u64 {
 /// 按魔数算 `x / d`（`x < 2^w`），用来核对
 #[cfg(test)]
 fn eval(x: u64, d: u64, w: u32) -> u64 {
-    let (m, add, s) = magic(d, w);
-    if add {
+    let (pre, m, add, s) = udiv_plan(d, w);
+    let (x, m) = (u128::from(x >> pre), u128::from(m));
+    (if add {
         let t = (x * m) >> w;
         (((x - t) >> 1) + t) >> (s - 1)
     } else {
         (x * m) >> (w + s)
+    }) as u64
+}
+
+/// 无符号除以 `d`（`w` 位）的做法：(被除数先右移几位, 乘数, 要不要加法修正, 移位)。要修正且 `d` 是偶数时，同 LLVM BuildUDIV
+/// 先把被除数右移 d 的末尾 0 的个数 z，按"被除数有 z 个前导 0"重算 d >> z 的魔数，多半就不用修正了（除以 100：
+/// `lsr 2; umulh; lsr 2`，不用 umulh / sub / add lsr 1 / lsr）
+fn udiv_plan(d: u64, w: u32) -> (u32, u64, bool, u32) {
+    let (m, add, s) = magic(d, w);
+    let z = d.trailing_zeros();
+    if add && z > 0 {
+        let (m2, add2, s2) = magic_lz(d >> z, w, z);
+        if !add2 {
+            return (z, m2, false, s2);
+        }
     }
+    (0, m, add, s)
 }
 
 impl DivByConstant {
@@ -369,11 +391,18 @@ impl Pass for DivByConstant {
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
             }
-            let (m, add, s) = magic(dv, w);
+            let (pre, m, add, s) = udiv_plan(dv, w);
             let mut b = Build::new(ssa, cx.dialects());
             let at = At::Before(o);
+            // 求商用的被除数（偶数除数先右移，见 udiv_plan）；取余仍用原来的 x
+            let xq = if pre > 0 {
+                let c = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{pre}")), ty: Some(res.clone()) }, res: res.clone(), ..Default::default() }, at);
+                b.value(&llvm::LShrOp { lhs: x, rhs: c, res: res.clone(), ..Default::default() }, at)
+            } else {
+                x
+            };
             if w > 32 {
-                let q = Self::wide_quotient(&mut b, x, m, add, s, w, &res, at);
+                let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at);
                 let out = if rem {
                     let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
@@ -386,7 +415,7 @@ impl Pass for DivByConstant {
                 continue;
             }
             let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
-            let x64 = b.value(&llvm::ZExtOp { arg: x, res: Type::int(64), ..Default::default() }, at);
+            let x64 = b.value(&llvm::ZExtOp { arg: xq, res: Type::int(64), ..Default::default() }, at);
             let mc = k64(&mut b, m);
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: Type::int(64), ..Default::default() }, at);
             let q64 = if add {
@@ -553,5 +582,18 @@ mod tests {
                 assert_eq!(eval(x, d, 32), x / d, "d={d} x={x}");
             }
         }
+        // 64 位（含偶数除数的预移位：100、10000、1e8 是 ryu / itoa 的除数）
+        for d in [3u64, 6, 10, 100, 10000, 100_000_000, 1_000_000_000_000, 7 << 40, u64::MAX - 1, u64::MAX, (1 << 63) + 1] {
+            for x in [0u64, 1, d - 1, d, d.wrapping_add(1), u64::MAX, u64::MAX - 1, 1 << 63] {
+                assert_eq!(eval(x, d, 64), x / d, "w=64 d={d} x={x}");
+            }
+            for _ in 0..20000 {
+                let x = next();
+                assert_eq!(eval(x, d, 64), x / d, "w=64 d={d} x={x}");
+            }
+        }
+        // 100 走预移位、不要修正
+        let (pre, _, add, _) = udiv_plan(100, 64);
+        assert!(pre == 2 && !add);
     }
 }
