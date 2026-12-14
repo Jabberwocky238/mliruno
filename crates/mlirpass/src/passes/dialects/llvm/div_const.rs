@@ -186,7 +186,9 @@ impl DivByConstant {
             b.value(&llvm::ShuffleVectorOp { v1, v2, mask, res: res.clone(), ..Default::default() }, at)
         };
         // (x · M) 的高 32 位：两半各自零扩展相乘（umull / umull2），按 32 位道看取奇数道（uzp2），同 LLVM
-        let mn = k(&mut b, &half_t, m);
+        // 魔数铺成 128 位的 vector<4xi32> 再取低半（同 x 的两半）：选指令不认 vector<2xi32> 的 poison
+        let m4 = k(&mut b, res, m);
+        let mn = shuffle(&mut b, m4, m4, &[0, 1], &half_t);
         let mw = b.value(&llvm::ZExtOp { arg: mn, res: wide.clone(), ..Default::default() }, at);
         let mut prods = Vec::new();
         for lanes in [[0, 1], [2, 3]] {
