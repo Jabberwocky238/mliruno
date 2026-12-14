@@ -486,6 +486,10 @@ fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         || op.is::<llvm::ExpectOp>()
         || op.is::<llvm::NoAliasScopeDeclOp>()
         || op.is::<llvm::ReturnOp>()
+        // 同 LLVM InlineCost：无条件跳转（内联后多半并块）、unreachable、全局量的地址（常量）不计
+        || op.is::<llvm::BrOp>()
+        || op.is::<llvm::UnreachableOp>()
+        || op.is::<llvm::AddressOfOp>()
 }
 
 fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
