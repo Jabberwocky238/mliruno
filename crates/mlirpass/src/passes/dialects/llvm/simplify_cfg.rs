@@ -26,6 +26,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(Br);
     t.add(CondBr);
     t.add(Switch);
+    t.add(EdgeSelect);
 }
 
 /// 块 `b` 末尾的 `llvm.br`
@@ -448,6 +449,62 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
     thread_const_wide(rw.ssa(), succ, operands)
 }
 
+/// 按边上已知的条件化简 select：`s = select c, x, y` 所在块以 `cond_br c` 结束时，`s` 的用处若只能从假边到达
+/// （用处所在块沿唯一前驱往上走，最后从这个块的假边进来）就换成 `y`，只能从真边到达就换成 `x`（同 LLVM 按支配条件化简；
+/// 切片迭代器 next = done ? p : p + 4 在循环体里就是 p + 4，归纳变量才认得出、enumerate 的溢出检查才折得掉）
+struct EdgeSelect;
+
+/// [`EdgeSelect`] 沿唯一前驱往上走的块数
+const EDGE_WALK: usize = 8;
+
+impl<'a> Rule<'a> for EdgeSelect {
+    type Root = llvm::SelectOp;
+
+    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Some(home) = ssa.op(op).parent_block() else { return false };
+        let Some(t) = ssa.block(home).last_op() else { return false };
+        let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>().filter(|c| c.condition == r.condition && c.true_dest != c.false_dest) else { return false };
+        // 用处所在块从哪条边来：Some(true / false)；判不了 None
+        let side = |b: BlockId| -> Option<bool> {
+            let mut x = b;
+            for _ in 0..EDGE_WALK {
+                let preds = ssa.block(x).preds();
+                let [u] = preds else { return None };
+                let p = ssa.op(u.op).parent_block()?;
+                if p == home {
+                    if x == home {
+                        return None;
+                    }
+                    return if x == cb.true_dest { Some(true) } else if x == cb.false_dest { Some(false) } else { None };
+                }
+                x = p;
+            }
+            None
+        };
+        let res = ssa.op(op).result(0);
+        let fixes: Vec<(OpId, usize, ValueId)> = ssa
+            .value(res)
+            .uses()
+            .iter()
+            .filter_map(|u| {
+                let b = ssa.op(u.op).parent_block()?;
+                if b == home {
+                    return None;
+                }
+                side(b).map(|t| (u.op, u.index as usize, if t { r.true_value } else { r.false_value }))
+            })
+            .collect();
+        if fixes.is_empty() {
+            return false;
+        }
+        for (o, i, v) in fixes {
+            rw.set_operand(o, i, v);
+        }
+        true
+    }
+}
+
 /// [`thread_dup`] 复制的后继里至多这么多个纯运算
 const DUP_LIMIT: usize = 12;
 
@@ -611,6 +668,33 @@ impl<'a> Rule<'a> for CondBr {
             } else {
                 replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone())
             };
+        }
+        // 边上传的 select 按的就是这个条件：真边上取真臂、假边上取假臂（切片迭代器的 next = done ? p : p + 4 在回边上
+        // 就是 p + 4，归纳变量才认得出；同 LLVM 按边上已知的条件化简）
+        let pick = |ops: &[ValueId], taken: bool| -> Option<Vec<ValueId>> {
+            let mut changed = false;
+            let out = ops
+                .iter()
+                .map(|&v| match ssa.value(v).defining::<llvm::SelectOp>() {
+                    Some(sel) if sel.condition == r.condition => {
+                        changed = true;
+                        if taken { sel.true_value } else { sel.false_value }
+                    }
+                    _ => v,
+                })
+                .collect();
+            changed.then_some(out)
+        };
+        if r.true_dest != r.false_dest {
+            let (t, f) = (pick(&r.true_dest_operands, true), pick(&r.false_dest_operands, false));
+            if t.is_some() || f.is_some() {
+                let n = llvm::CondBrOp {
+                    true_dest_operands: t.unwrap_or_else(|| r.true_dest_operands.clone()),
+                    false_dest_operands: f.unwrap_or_else(|| r.false_dest_operands.clone()),
+                    ..r.clone()
+                };
+                return rw.update(op, &n);
+            }
         }
         // 两个后继相同
         if r.true_dest == r.false_dest {
@@ -1110,6 +1194,49 @@ llvm.func @f(%a: i1, %x: i64, %y: i64) {
         // 传 1 的那条边：复制品里条件定为假，直接带着 %x 跳到 ^bb4
         assert!(got.contains("(%arg1 : i64)"), "{got}");
         assert_eq!(got.matches("llvm.icmp \"eq\"").count(), 1, "原来的汇合块还在、复制品里的比较折掉了：{got}");
+    }
+
+    /// 切片迭代器：next = done ? p : p + 4，回边（!done 那边）传的就是 p + 4，出口那边传的就是 p
+    #[test]
+    fn select_on_branch_condition() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> !llvm.ptr {
+  llvm.br ^bb1(%p : !llvm.ptr)
+^bb1(%q: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  %q4 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %next = llvm.select %done, %q, %q4 : i1, !llvm.ptr
+  llvm.cond_br %done, ^bb2(%next : !llvm.ptr), ^bb1(%next : !llvm.ptr)
+^bb2(%r: !llvm.ptr):
+  llvm.return %r : !llvm.ptr
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.select"), "两条边各取一臂，select 没人用了：{got}");
+    }
+
+    /// bsearch 建表（iter_mut().enumerate()）：头里 next = done ? p : p + 4、cur = done ? null : p，循环体（只能从
+    /// !done 那边进来）用的就是 p + 4 与 p
+    #[test]
+    fn select_known_in_body() {
+        let src = r#"llvm.func @g(!llvm.ptr)
+llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) {
+  %null = llvm.mlir.zero : !llvm.ptr
+  llvm.br ^bb1(%p : !llvm.ptr)
+^bb1(%q: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  %q4 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %cur = llvm.select %done, %null, %q : i1, !llvm.ptr
+  %next = llvm.select %done, %q, %q4 : i1, !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  llvm.call @g(%cur) : (!llvm.ptr) -> ()
+  llvm.br ^bb1(%next : !llvm.ptr)
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.select"), "{got}");
     }
 
     /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→
