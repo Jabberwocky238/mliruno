@@ -236,17 +236,18 @@ pub(in super::super) fn icmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, p: 
     true
 }
 
-/// 比较（`icmp` / `arith.cmpi` / `index.cmp`）的结果只给同一块里的 `cond_br`（llvm / cf）当条件时，返回那个
-/// `cond_br`
+/// 比较（`icmp` / `arith.cmpi` / `index.cmp`）的结果只给一个 `cond_br`（llvm / cf）当条件时，返回那个 `cond_br`。
+/// 不要求同块：比较只有这一个使用者，比较的操作数支配比较、比较支配跳转，在跳转处直接比是对的（整数 select
+/// 拆块后，比较与跳转常被分到前后两块）
 pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(icmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     let user = u.op;
-    (matches!(ssa.op(user).name(), "llvm.cond_br" | "cf.cond_br") && ssa.op(user).parent_block() == ssa.op(icmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
+    (matches!(ssa.op(user).name(), "llvm.cond_br" | "cf.cond_br") && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
-/// llvm.select：`b ^ ((a ^ b) & -c)`；浮点先把位搬到通用寄存器（`fmv.x.*`），选完再搬回
+/// llvm.select：整数用短的前向分支；浮点 `b ^ ((a ^ b) & -c)`（先把位搬到通用寄存器 `fmv.x.*`，选完再搬回）
 struct Select {
     xlen: u32,
 }
@@ -273,7 +274,9 @@ pub(in super::super) fn select(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, c
 
 /// 寄存器里的 `c ? a : b`（类 `class`），见 [`select`]：插在 `e` 的位置之前（用分支时位置所在块从那里拆开）
 pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
-    if e.xlen() == RV32 && class == Class::F64 {
+    // 整数：同 LLVM 的 riscv 后端（没有 Zicond 时 `Select_GPR_Using_CC` 展开成短的前向分支），分支比
+    // 无分支的 `b ^ ((a ^ b) & -c)` 少三条，同条件的几个 select 也不必各算一遍掩码
+    if (e.xlen() == RV32 && class == Class::F64) || matches!(class, Class::X(_)) {
         return select_branch(e, c, a, b);
     }
     let (a, b) = match class {
