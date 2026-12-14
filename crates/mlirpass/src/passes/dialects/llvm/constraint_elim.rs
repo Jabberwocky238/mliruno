@@ -8,6 +8,7 @@
 //!   （x ≥ c、x ≥ y）同样要证出来才用；其余的值本身是一个变量。
 //! - 证明：把要证的不等式取反加进事实，用 Fourier–Motzkin 消元找矛盾（整数上收紧：`a < b` 写成 `a - b + 1 ≤ 0`，
 //!   消元后按系数的最大公约数取整）。比较能证真或证假时换成 `i1` 常量。
+//! - 每个变量另加整数范围分析（`IntRanges`）给出的无符号上下界作事实。
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -19,6 +20,7 @@ use mlirformat::{At, Exec, SsaCfg};
 use super::super::super::conversions::Build;
 use super::instcombine::cint;
 use super::loops::Cfg;
+use crate::behaviors::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -48,9 +50,10 @@ impl Pass for ConstraintElimination {
             let children = isolated_children(ctx, ssa, op);
             return run_each(self, cx, ssa, children, exec);
         }
+        let rng = IntRanges::analyze(ssa, op);
         for r in ssa.op(op).regions().to_vec() {
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
-            let decided = decide(ssa, &cfg);
+            let decided = decide(ssa, &cfg, &rng);
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
                 let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: mlircontext::Type::I1, ..Default::default() }, At::Before(o));
@@ -190,11 +193,15 @@ fn tighten(mut r: Row) -> Row {
 }
 
 /// `rows`（每条 `≤ 0`，变量都 ≥ 0）无解
-fn infeasible(mut rows: Vec<Row>) -> bool {
-    // 变量非负
+fn infeasible(mut rows: Vec<Row>, rng: &IntRanges) -> bool {
+    // 变量非负；整数范围分析给出的无符号上下界（上界太大的不用，免得消元时溢出）
     let vars: Vec<Var> = rows.iter().flat_map(|r| r.coef.keys().copied()).collect::<alloc::collections::BTreeSet<_>>().into_iter().collect();
     for &v in &vars {
-        rows.push(Lin::var(v).scale(-1));
+        let (lo, hi) = rng.get(v).map_or((0, None), |r| (r.umin.unsigned(), Some(r.umax.unsigned()).filter(|&h| h < 1 << 40)));
+        rows.push(Lin::konst(i128::try_from(lo.min(1 << 40)).unwrap_or(0)).add(&Lin::var(v), -1));
+        if let Some(h) = hi {
+            rows.push(Lin::var(v).add(&Lin::konst(i128::try_from(h).unwrap_or(0)), -1));
+        }
     }
     rows = rows.into_iter().map(tighten).collect();
     for v in vars {
@@ -228,11 +235,11 @@ fn infeasible(mut rows: Vec<Row>) -> bool {
 }
 
 /// 已知事实下能证出 `lin ≤ 0`
-fn proves(facts: &[Row], lin: &Lin) -> bool {
+fn proves(facts: &[Row], lin: &Lin, rng: &IntRanges) -> bool {
     let mut rows = facts.to_vec();
     // 取反：lin ≥ 1，即 -lin + 1 ≤ 0
     rows.push(lin.scale(-1).add(&Lin::konst(1), 1));
-    infeasible(rows)
+    infeasible(rows, rng)
 }
 
 /// 比较 `pred a b` 写成要同时成立的不等式（`≤ 0`）；只认无符号比较与 eq
@@ -274,7 +281,7 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
 }
 
 /// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件
-fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize) -> Vec<Row> {
+fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
     let mut base: Vec<Row> = Vec::new();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut cur = Some(b);
@@ -302,7 +309,7 @@ fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize) -> Vec<Row> {
     // 带前提的事实：前提能从无前提的事实证出才用
     let mut facts = base.clone();
     for (rows, needs) in guarded {
-        if needs.iter().all(|n| proves(&base, &n.scale(-1))) {
+        if needs.iter().all(|n| proves(&base, &n.scale(-1), rng)) {
             facts.extend(rows);
         }
     }
@@ -310,7 +317,7 @@ fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize) -> Vec<Row> {
 }
 
 /// 能证出结果的比较
-fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg) -> Vec<(OpId, bool)> {
+fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
     let mut out = Vec::new();
     for b in 0..cfg.blocks.len() {
         if !cfg.reachable(b) {
@@ -320,10 +327,7 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg) -> Vec<(OpId, bool)> {
         if cmps.is_empty() {
             continue;
         }
-        let facts = facts_at(ssa, cfg, b);
-        if facts.is_empty() {
-            continue;
-        }
+        let facts = facts_at(ssa, cfg, b, rng);
         for (o, cmp) in cmps {
             for holds in [true, false] {
                 let Some((rows, needs)) = fact_rows(ssa, &cmp, holds) else { break };
@@ -331,11 +335,11 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg) -> Vec<(OpId, bool)> {
                 let side: Vec<Row> = rows.iter().skip(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
                 let mut known = facts.clone();
                 known.extend(side);
-                if !needs.iter().all(|n| proves(&known, &n.scale(-1))) {
+                if !needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) {
                     continue;
                 }
                 let main: Vec<Row> = rows.iter().take(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
-                if !main.is_empty() && main.iter().all(|g| proves(&known, g)) {
+                if !main.is_empty() && main.iter().all(|g| proves(&known, g, rng)) {
                     out.push((o, holds));
                     break;
                 }
@@ -394,5 +398,22 @@ mod tests {
         let out = run(src);
         assert!(!out.contains("icmp \"ugt\" %arg0, %"), "{out}");
         assert!(out.contains("icmp \"ult\""), "{out}");
+    }
+
+    /// 没有支配条件：`and a, 15` 的范围是 [0, 15]（整数范围分析），`x < 16` 折成真、`x > 15` 折成假
+    #[test]
+    fn range_facts() {
+        let src = r#"llvm.func @f(%a: i64) -> i1 {
+  %c15 = llvm.mlir.constant(15 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %x = llvm.and %a, %c15 : i64
+  %lt = llvm.icmp "ult" %x, %c16 : i64
+  %gt = llvm.icmp "ugt" %x, %c15 : i64
+  %r = llvm.xor %lt, %gt : i1
+  llvm.return %r : i1
+}
+"#;
+        let out = run(src);
+        assert!(!out.contains("llvm.icmp"), "{out}");
     }
 }

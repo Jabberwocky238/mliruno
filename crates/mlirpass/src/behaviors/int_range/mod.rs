@@ -11,6 +11,7 @@
 
 mod arith;
 mod index;
+mod llvm;
 mod nvvm;
 mod infer;
 mod shaped;
@@ -225,6 +226,7 @@ impl IntRangeTable {
         arith::register(&mut t.table);
         index::register(&mut t.table);
         nvvm::register(&mut t.table);
+        llvm::register(&mut t.table);
         shaped::register(&mut t.table);
         t
     }
