@@ -476,7 +476,12 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 widen &= *off >= p.start && off + n <= p.end && matches!(kind::<P>(ty), Some(Kind::Int(w)) if u64::from(w) == n * 8);
                 tys.push(ty);
             }
-            p.ty = if !exact {
+            let lanes = if exact { None } else { lane_vector::<P>(accs, p, &tys) };
+            p.ty = if let Some(v) = lanes {
+                // 整向量读写之外只有按道对齐、道类型的标量读写（xxh3 收尾按 u64 读 acc[i]）：分区取向量类型，标量经
+                // extractelement / insertelement（同 LLVM SROA 的向量分区）
+                Some(v)
+            } else if !exact {
                 widen.then(|| Type::int(len as u32 * 8))
             } else if tys.is_empty() {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| Type::int(len as u32 * 8))
@@ -670,6 +675,10 @@ fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
 
 /// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
 fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
+    if let Some((lane, ety)) = vector_lane(p, at_byte, n) {
+        let k = int64(b, lane, at);
+        return b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety, ..Default::default() }, at);
+    }
     let w = ((p.end - p.start) * 8) as u32;
     let v = if at_byte == 0 { v } else {
         let sh = iconst(b, w, u128::from(at_byte * 8), at);
@@ -680,6 +689,15 @@ fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at
 
 /// 把 `n` 字节的整数 `x` 写进加宽的整数分区第 `at_byte` 字节起：读整块、清掉这几个字节、或进移好位的 `x`、写回
 fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at: At) {
+    if let Some((lane, _)) = vector_lane(p, at_byte, n) {
+        let vt = p.ty.clone().expect("向量分区");
+        let ptr = p.ptr.expect("新槽");
+        let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: vt.clone(), ..Default::default() }, at);
+        let k = int64(b, lane, at);
+        let v = b.value(&llvm::InsertElementOp { vector: cur, value: x, position: k, res: vt, ..Default::default() }, at);
+        b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
+        return;
+    }
     let w = ((p.end - p.start) * 8) as u32;
     let wt = Type::int(w);
     let ptr = p.ptr.expect("新槽");
@@ -697,6 +715,46 @@ fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at:
     };
     let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: wt, ..Default::default() }, at);
     b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
+}
+
+/// 向量分区里按道对齐的 `n` 字节读写（道宽恰好 `n`）：（第几道，道类型）
+fn vector_lane(p: &Part, at_byte: u64, n: u64) -> Option<(i64, Type<'static>)> {
+    let vt = p.ty.as_ref()?;
+    let (lanes, ety) = crate::alias::fixed_vector(vt)?;
+    let len = p.end - p.start;
+    let lane_bytes = len / lanes;
+    (lane_bytes == n && at_byte % n == 0 && lanes * n == len).then(|| (i64::try_from(at_byte / n).unwrap_or(0), mlircontext::IntoStatic::into_static(ety.clone())))
+}
+
+/// 分区 `p` 里的读写要么是同一个整向量类型 `<N x T>`（`tys` 里的向量都是它），要么是按道对齐、类型恰为 `T` 的标量：给出这个向量类型
+fn lane_vector<P: PtrWidth>(accs: &[Access], p: &Part, tys: &[&Type<'static>]) -> Option<Type<'static>> {
+    let v = tys.iter().find(|t| crate::alias::fixed_vector(t).is_some())?;
+    let (lanes, ety) = crate::alias::fixed_vector(v)?;
+    let len = p.end - p.start;
+    if type_size::<P>(v)? != len || len % lanes != 0 {
+        return None;
+    }
+    let n = len / lanes;
+    for a in accs {
+        // 复制 / 填充只许整个分区（部分复制的拆法只认整数分区）
+        if let Access::Copy { off, len: l, .. } | Access::Set { off, len: l, .. } = a {
+            if *off < p.end && p.start < off + l && (*off > p.start || off + l < p.end) {
+                return None;
+            }
+            continue;
+        }
+        let (Access::Load { off, ty, .. } | Access::Store { off, ty, .. }) = a else { continue };
+        let sz = type_size::<P>(ty)?;
+        if *off >= p.end || off + sz <= p.start {
+            continue;
+        }
+        let whole = *off == p.start && ty == *v;
+        let lane = *ty == *ety && sz == n && (off - p.start) % n == 0 && *off >= p.start && off + sz <= p.end;
+        if !whole && !lane {
+            return None;
+        }
+    }
+    Some((*v).clone())
 }
 
 /// `i64` 常量
@@ -841,6 +899,25 @@ llvm.func @f(%x: i64) -> i64 {
 "#;
         let got = run(src);
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
+    }
+
+    /// xxh3 的 acc：整向量读写之外按 u64 读一道——分区取 vector<2xi64>，标量读成 extractelement，槽能整个提升
+    #[test]
+    fn vector_partition_with_lane_reads() {
+        let src = r#"llvm.func @f(%x: vector<2xi64>) -> i64 {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 16 : i64} : (i64) -> !llvm.ptr
+  llvm.store %x, %a : vector<2xi64>, !llvm.ptr
+  %v = llvm.load %a : !llvm.ptr -> vector<2xi64>
+  %w = llvm.add %v, %x : vector<2xi64>
+  llvm.store %w, %a : vector<2xi64>, !llvm.ptr
+  %h = llvm.getelementptr %a[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %r = llvm.load %h : !llvm.ptr -> i64
+  llvm.return %r : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.extractelement") && got.contains("x vector<2xi64>"), "{got}");
     }
 
     /// stride_load 的数组 IntoIter：start@0、end@8 按常量偏移读写，data 经 `inbounds nuw` 的动态下标读——start / end 拆出去，
