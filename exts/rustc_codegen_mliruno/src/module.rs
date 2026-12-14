@@ -1,6 +1,7 @@
 //! 一个代码生成单元（CGU）：逐个单态项翻译，拼成 `module` 的 llvm 方言文本。
 
 use rustc_attr_ir::Linkage;
+use rustc_data_structures::sync::par_map;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::mono::MonoItem;
 use rustc_middle::ty::TyCtxt;
@@ -16,35 +17,43 @@ use crate::cx::Cx;
 use crate::function::{FnCx, Unsupported};
 use crate::globals::Unit;
 
-/// 翻译一个 CGU；有不支持的构造时报错并返回 `None`（错误已交给 rustc 的诊断）
+/// 翻译一个 CGU；有不支持的构造时报错并返回 `None`（错误已交给 rustc 的诊断）。
+///
+/// 各函数先各自翻译（rustc 以多线程模式运行时并行，见 `par_map`），每个函数用自己的局部 [`Unit`]；
+/// 再按 `items_in_deterministic_order` 的顺序并入 CGU 的 `Unit`、报错，输出与逐个串行翻译逐字节相同
 pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
+    let items = cgu.items_in_deterministic_order(tcx);
+    let translated: Vec<_> = par_map(&items, |(item, data)| {
+        let MonoItem::Fn(instance) = *item else { return None };
+        if tcx.codegen_instance_attrs(instance.def).flags.contains(CodegenFnAttrFlags::NAKED) {
+            return None;
+        }
+        let sym = tcx.symbol_name(instance).name.to_string();
+        let mut local = Unit::local(cx);
+        let text = FnCx::new(cx, instance, &mut local).translate(&sym, data.linkage == Linkage::Internal);
+        Some((sym, text.map(|t| (t, local))))
+    });
     let mut funcs = String::new();
     let mut unit = Unit::new(cx, name.as_str());
     let mut ok = true;
-    for (item, data) in cgu.items_in_deterministic_order(tcx) {
-        match item {
-            MonoItem::Fn(instance) => {
-                let span = tcx.def_span(instance.def_id());
-                if tcx.codegen_instance_attrs(instance.def).flags.contains(CodegenFnAttrFlags::NAKED) {
-                    tcx.dcx().span_err(span, "mliruno: 还不支持 naked 函数");
+    for ((item, data), done) in items.iter().zip(translated) {
+        match *item {
+            MonoItem::Fn(instance) => match done {
+                None => {
+                    tcx.dcx().span_err(tcx.def_span(instance.def_id()), "mliruno: 还不支持 naked 函数");
                     ok = false;
-                    continue;
                 }
-                let sym = tcx.symbol_name(instance).name.to_string();
-                let internal = data.linkage == Linkage::Internal;
-                match FnCx::new(cx, instance, &mut unit).translate(&sym, internal) {
-                    Ok(text) => {
-                        funcs.push_str(&text);
-                        unit.defined.insert(sym);
-                    }
-                    Err(Unsupported(at, what)) => {
-                        tcx.dcx().span_err(at, format!("mliruno: 还不支持{what}（在 `{instance}` 里）"));
-                        ok = false;
-                    }
+                Some((sym, Ok((text, local)))) => {
+                    funcs.push_str(&unit.absorb(local, &text));
+                    unit.defined.insert(sym);
                 }
-            }
+                Some((_, Err(Unsupported(at, what)))) => {
+                    tcx.dcx().span_err(at, format!("mliruno: 还不支持{what}（在 `{instance}` 里）"));
+                    ok = false;
+                }
+            },
             MonoItem::Static(def_id) => {
                 if let Err(what) = unit.define_static(def_id, data.linkage == Linkage::Internal) {
                     tcx.dcx().span_err(tcx.def_span(def_id), format!("mliruno: 还不支持{what}"));
@@ -81,21 +90,16 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     Some(text)
 }
 
-/// `--emit=llvm-ir`：用 mliruno 解析生成的文本（不合法就是本后端的错），再按 custom 形式打印
-pub(crate) fn validate(tcx: TyCtxt<'_>, text: &str) -> String {
+/// `--emit=llvm-ir`：用 mliruno 解析生成的文本（不合法就是本后端的错），再按 custom 形式打印。不碰 `TyCtxt`，可在线程池里跑
+pub(crate) fn validate(text: &str, exec: &ThreadMulti) -> Result<String, String> {
     let mut dialects = Dialects::new();
     dialects.add(BuiltinDialect::all());
     dialects.add(LlvmDialect::all());
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
-    let exec = ThreadMulti::default();
-    match dialects.parse(&ctx, text, &exec) {
-        Ok(ssa) => dialects.print(&ctx, &ssa, false, &exec),
-        Err(e) => {
-            let dump = std::env::temp_dir().join("rustc_codegen_mliruno-invalid.mlir");
-            let _ = std::fs::write(&dump, text);
-            tcx.dcx().fatal(format!("mliruno: 后端生成的 IR 不合法: {e}（原文已写到 {}）", dump.display()))
-        }
+    match dialects.parse(&ctx, text, exec) {
+        Ok(ssa) => Ok(dialects.print(&ctx, &ssa, false, exec)),
+        Err(e) => Err(format!("后端生成的 IR 不合法: {e}")),
     }
 }
 

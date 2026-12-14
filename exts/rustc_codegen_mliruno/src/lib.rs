@@ -39,6 +39,7 @@ use std::sync::Arc;
 use rustc_codegen_ssa::back::write::produce_final_output_artifacts;
 use rustc_codegen_ssa::traits::CodegenBackend;
 use rustc_codegen_ssa::{CompiledModule, CompiledModules, CrateInfo, ModuleKind, TargetConfig};
+use rustc_data_structures::sync::par_map;
 use rustc_data_structures::unord::UnordSet;
 use rustc_middle::dep_graph::IncrCompSession;
 use rustc_middle::mono::MonoItemPartitions;
@@ -49,7 +50,7 @@ use rustc_target::spec::Arch;
 use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
-use mliruno::moremath::ThreadMulti;
+use mliruno::moremath::{Executor, ThreadMulti};
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
 struct Ongoing {
@@ -117,58 +118,73 @@ impl CodegenBackend for MlirunoBackend {
         } else {
             None
         };
+        // 整个后端共用的线程池
         let exec = ThreadMulti::default();
-        let write = |path: &std::path::Path, bytes: &[u8]| {
-            if let Err(e) = std::fs::write(path, bytes) {
-                tcx.dcx().fatal(format!("mliruno: 写 {} 失败: {e}", path.display()));
-            }
-        };
-        let mut modules = Vec::new();
-        for cgu in codegen_units {
-            let name = cgu.name();
-            let Some(text) = module::codegen_cgu(tcx, name) else { continue };
-            let llvm_ir = want_ir.then(|| {
-                let path = outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name.as_str());
-                write(&path, module::validate(tcx, &text).as_bytes());
-                path
-            });
-            let object = machine.as_ref().map(|m| {
-                let path = outputs.temp_path_for_cgu(OutputType::Object, name.as_str());
-                if let Err(e) = m.object(&text, &path, &exec) {
-                    let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
-                    let _ = std::fs::write(&dump, &text);
-                    tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}（输入已写到 {}）", dump.display()));
+        // 一、生成各 CGU 的文本（要 `TyCtxt`：rustc 以多线程模式运行时并行，否则在本线程依次做）；分配器垫片同列最后
+        let texts: Vec<Option<String>> = par_map(codegen_units, |cgu| module::codegen_cgu(tcx, cgu.name()));
+        let mut jobs: Vec<(String, ModuleKind, String)> = codegen_units
+            .iter()
+            .zip(texts)
+            .filter_map(|(cgu, text)| Some((cgu.name().to_string(), ModuleKind::Regular, text?)))
+            .collect();
+        if let Some(kind) = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx)
+            && machine.is_some()
+        {
+            // 同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`
+            let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
+            let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
+            jobs.push((name, ModuleKind::Allocator, allocator::module_text(tcx, &methods)));
+        }
+        // 二、读入 → pass → 发射（不碰 `TyCtxt`）：全部 CGU 一起交给线程池，各自内部再用同一个池；结果按原顺序收集
+        let paths: Vec<_> = jobs
+            .iter()
+            .map(|(name, kind, _)| {
+                let ir = (want_ir && *kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name));
+                let obj = machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, name));
+                (ir, obj)
+            })
+            .collect();
+        let tasks: Vec<_> = jobs
+            .iter()
+            .zip(&paths)
+            .map(|((_, _, text), (ir, obj))| {
+                let (exec, machine) = (&exec, machine.as_ref());
+                move || -> Result<(), String> {
+                    if let Some(path) = ir {
+                        let printed = module::validate(text, exec)?;
+                        std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
+                    }
+                    if let (Some(m), Some(path)) = (machine, obj) {
+                        m.object(text, path, exec)?;
+                    }
+                    Ok(())
                 }
-                path
-            });
-            modules.push(CompiledModule {
-                name: name.to_string(),
-                kind: ModuleKind::Regular,
-                object,
+            })
+            .collect();
+        let results = exec.execute(tasks);
+        let mut modules = Vec::new();
+        let mut allocator_module = None;
+        for (((name, kind, text), (ir, obj)), result) in jobs.into_iter().zip(paths).zip(results) {
+            if let Err(e) = result {
+                let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
+                let _ = std::fs::write(&dump, &text);
+                tcx.dcx().fatal(format!("mliruno: `{name}`: {e}（输入已写到 {}）", dump.display()));
+            }
+            let module = CompiledModule {
+                name,
+                kind,
+                object: obj,
                 global_asm_object: None,
                 dwarf_object: None,
                 bytecode: None,
                 assembly: None,
-                llvm_ir,
-            });
+                llvm_ir: ir,
+            };
+            match kind {
+                ModuleKind::Allocator => allocator_module = Some(module),
+                _ => modules.push(module),
+            }
         }
-        // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
-        let allocator_module = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx).and_then(|kind| {
-            let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
-            let text = allocator::module_text(tcx, &methods);
-            let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-            let object = machine.as_ref().map(|m| {
-                let path = outputs.temp_path_for_cgu(OutputType::Object, &name);
-                if let Err(e) = m.object(&text, &path, &exec) {
-                    let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
-                    let _ = std::fs::write(&dump, &text);
-                    tcx.dcx().fatal(format!("mliruno: 分配器垫片: {e}（输入已写到 {}）", dump.display()));
-                }
-                path
-            });
-            object.as_ref()?;
-            Some(CompiledModule { name, kind: ModuleKind::Allocator, object, global_asm_object: None, dwarf_object: None, bytecode: None, assembly: None, llvm_ir: None })
-        });
         tcx.dcx().abort_if_errors();
         Box::new(Ongoing { modules: CompiledModules { modules, allocator_module }, outputs: outputs.clone() })
     }

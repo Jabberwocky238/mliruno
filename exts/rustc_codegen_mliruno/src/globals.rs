@@ -34,14 +34,18 @@ pub(crate) struct Unit<'tcx> {
     names: HashMap<AllocId, String>,
     /// 本 CGU 定义的符号（函数与静态量），组装时剔除同名声明
     pub(crate) defined: HashSet<String>,
-    /// 已命名、还没生成的匿名内存
-    pending: Vec<(String, ConstAllocation<'tcx>)>,
-    prefix: String,
+    /// 已命名、还没生成的匿名内存（按命名的先后）
+    pending: Vec<(String, AllocId, ConstAllocation<'tcx>)>,
+    /// 匿名内存的名字前缀；`None` 是单个函数的局部 Unit：名字是占位名，合并时换成 CGU 里的名字（见 [`Unit::absorb`]）
+    prefix: Option<String>,
 }
+
+/// 局部 Unit 里匿名内存的占位名 `__mliruno_ph<k>x`（`k` 是命名的先后；末尾的 `x` 使 `ph1x` 不是 `ph12x` 的一段）
+const PLACEHOLDER: &str = "__mliruno_ph";
 
 impl<'tcx> Unit<'tcx> {
     pub(crate) fn new(cx: Cx<'tcx>, cgu: &str) -> Self {
-        let prefix = cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let prefix = Some(cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect());
         Unit {
             cx,
             decls: BTreeMap::new(),
@@ -52,6 +56,56 @@ impl<'tcx> Unit<'tcx> {
             pending: Vec::new(),
             prefix,
         }
+    }
+
+    /// 翻译单个函数用的局部 Unit：可与同一 CGU 的其他函数并行翻译，之后按原顺序 [`absorb`](Unit::absorb) 进 CGU 的 Unit
+    pub(crate) fn local(cx: Cx<'tcx>) -> Self {
+        Unit {
+            cx,
+            decls: BTreeMap::new(),
+            static_decls: BTreeMap::new(),
+            globals: String::new(),
+            names: HashMap::new(),
+            defined: HashSet::new(),
+            pending: Vec::new(),
+            prefix: None,
+        }
+    }
+
+    /// 并入一个函数的局部 Unit，返回换好名字的函数文本。按函数在 CGU 里的顺序调用：
+    /// 匿名内存按函数里首次引用的先后在这里重新命名，与整个 CGU 串行翻译时的名字、顺序都相同
+    pub(crate) fn absorb(&mut self, local: Unit<'tcx>, text: &str) -> String {
+        debug_assert!(local.prefix.is_none() && local.globals.is_empty());
+        let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
+        for (sym, d) in local.decls {
+            self.decls.entry(sym).or_insert(d);
+        }
+        for (sym, d) in local.static_decls {
+            self.static_decls.entry(sym).or_insert(d);
+        }
+        self.defined.extend(local.defined);
+        if names.is_empty() {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(i) = rest.find(PLACEHOLDER) {
+            out.push_str(&rest[..i]);
+            let tail = &rest[i + PLACEHOLDER.len()..];
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            match (tail[..digits].parse::<usize>(), tail.as_bytes().get(digits)) {
+                (Ok(k), Some(b'x')) if k < names.len() => {
+                    out.push_str(&names[k]);
+                    rest = &tail[digits + 1..];
+                }
+                _ => {
+                    out.push_str(PLACEHOLDER);
+                    rest = tail;
+                }
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     /// 指针的去向；需要的全局量 / 声明顺手记下
@@ -92,9 +146,12 @@ impl<'tcx> Unit<'tcx> {
         if let Some(n) = self.names.get(&id) {
             return n.clone();
         }
-        let name = format!("__mliruno_{}_{}", self.prefix, self.names.len());
+        let name = match &self.prefix {
+            Some(p) => format!("__mliruno_{p}_{}", self.names.len()),
+            None => format!("{PLACEHOLDER}{}x", self.names.len()),
+        };
         self.names.insert(id, name.clone());
-        self.pending.push((name.clone(), alloc));
+        self.pending.push((name.clone(), id, alloc));
         name
     }
 
@@ -252,7 +309,7 @@ impl<'tcx> Unit<'tcx> {
 
     /// 生成所有待生成的匿名内存（生成过程中可能又引出新的），返回全部全局量与声明的文本
     pub(crate) fn finish(mut self) -> Result<(String, Vec<String>), String> {
-        while let Some((name, alloc)) = self.pending.pop() {
+        while let Some((name, _, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
             self.global(&name, alloc, constant, true, false)?;
         }
