@@ -125,6 +125,7 @@ impl Aarch64 {
         roles.add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Fmov>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::Bfm>();
         // 加宽乘加：累加值与结果同一个寄存器
         roles.add::<aarch64::UmlalV8b>().add::<aarch64::Umlal2V16b>().add::<aarch64::UmlalV4h>().add::<aarch64::Umlal2V8h>().add::<aarch64::UmlalV2s>().add::<aarch64::Umlal2V4s>().add::<aarch64::SmlalV8b>().add::<aarch64::Smlal2V16b>().add::<aarch64::SmlalV4h>().add::<aarch64::Smlal2V8h>().add::<aarch64::SmlalV2s>().add::<aarch64::Smlal2V4s>();
+        roles.add::<aarch64::MlaV>().add::<aarch64::MlsV>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
         roles.add::<aarch64::OrrV>();
@@ -592,6 +593,20 @@ impl<'a> MachineOp<'a> for aarch64::UmlalV4h {
 
 /// 加宽乘加：结果与累加值（第 0 个 operand）同一个寄存器
 impl<'a> MachineOp<'a> for aarch64::Umlal2V8h {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 乘加 / 乘减（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::MlaV {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 见 [`aarch64::MlaV`]
+impl<'a> MachineOp<'a> for aarch64::MlsV {
     fn tied(&self) -> Option<usize> {
         Some(0)
     }

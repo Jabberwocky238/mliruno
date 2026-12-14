@@ -255,6 +255,27 @@ fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: Valu
         return true;
     }
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
+    // 加 / 减一个只给它用的乘积：`mla` / `mls`（同 LLVM，如常数除法的余数 `x - q * d`）
+    if matches!(k, IBin::Add | IBin::Sub) && lane < 64 {
+        let mul = |e: &Emit<'_, '_, '_>, v: ValueId| {
+            let val = e.rw.ssa().value(v);
+            val.defining::<aarch64::MulV>().filter(|_| val.uses().len() == 1).map(|m| (m.rn, m.rm))
+        };
+        let fused = match (mul(&e, rm), k) {
+            (Some(p), _) => Some((rn, p)),
+            (None, IBin::Add) => mul(&e, rn).map(|p| (rm, p)),
+            _ => None,
+        };
+        if let Some((acc, (a, b))) = fused {
+            let v = if k == IBin::Add {
+                e.v(&aarch64::MlaV { acc, rn: a, rm: b, rd: vq(lane), ..Default::default() })
+            } else {
+                e.v(&aarch64::MlsV { acc, rn: a, rm: b, rd: vq(lane), ..Default::default() })
+            };
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+    }
     let v = ivec(&mut e, k, lane, rn, rm);
     Cast::replace(e.rw, op, &[v]);
     true
