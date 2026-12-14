@@ -4,10 +4,12 @@
 //!   （`DropLinearizeLeadingZero`）。
 //! - `load` / `store` / `vector_load` / `vector_store`：下标来自 `affine.apply` 的合并进映射，常量下标代进映射，
 //!   合法的符号提升成符号，去重、去掉用不到的操作数（`SimplifyAffineOp`）。
+//! - `for`：上下界的映射与操作数规范化（常量代进映射、能作符号的维改成符号，同上游 `AffineForOp::fold` 的
+//!   `canonicalizeLoopBounds`）；界全是常量时下界取最大、上界取最小，折成单个常量（`foldLoopBounds`）（`SimplifyAffineFor`）。
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Dim, OpId, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, OpId, ValueId};
 use mlirformat::dialects::{affine, arith};
 
 use crate::passes::MapComposer;
@@ -20,6 +22,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(SimplifyAffineStore);
     t.add(SimplifyAffineVectorLoad);
     t.add(SimplifyAffineVectorStore);
+    t.add(SimplifyAffineFor);
 }
 
 /// MLIR `SimplifyAffineOp` 的公共部分：合并、规范化（映射，下标）；没有变化时为 `None`
@@ -116,5 +119,53 @@ impl<'a> Rule<'a> for DropLinearizeLeadingZero {
             ..l.clone()
         };
         rw.replace_with(op, &new)
+    }
+}
+
+/// 循环界规范化后的（映射，操作数）；`lower` 为下界（常量界取最大，上界取最小）。没有变化时为 `None`
+fn simplify_bound(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], lower: bool) -> Option<(Attribute<'static>, Vec<ValueId>)> {
+    let old = AffineMap::try_from(map).ok()?;
+    let mut m = old.clone();
+    let mut ops = operands.to_vec();
+    MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors()).canonicalize(&mut m, &mut ops);
+    let mut m = m.simplified();
+    // 上游 `foldLoopBounds`：全是常量时取一个
+    if ops.is_empty() && m.results.len() > 1 {
+        let cs: Option<Vec<i64>> = m.results.iter().map(|r| if let AffineExpr::Const(c) = r { Some(*c) } else { None }).collect();
+        if let Some(cs) = cs {
+            let pick = if lower { cs.iter().max() } else { cs.iter().min() };
+            if let Some(&c) = pick {
+                m = AffineMap::constant(c);
+            }
+        }
+    }
+    if m == old && ops == operands {
+        return None;
+    }
+    Some((Attribute::from(&m), ops))
+}
+
+/// 上游 `AffineForOp::fold` 的界规范化
+struct SimplifyAffineFor;
+
+impl<'a> Rule<'a> for SimplifyAffineFor {
+    type Root = affine::ForOp;
+
+    fn rewrite(&self, f: &affine::ForOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let lb = simplify_bound(rw, &f.lower_bound_map, &f.lower_bound_operands, true);
+        let ub = simplify_bound(rw, &f.upper_bound_map, &f.upper_bound_operands, false);
+        if lb.is_none() && ub.is_none() {
+            return false;
+        }
+        let mut n = f.clone();
+        if let Some((m, o)) = lb {
+            n.lower_bound_map = m;
+            n.lower_bound_operands = o;
+        }
+        if let Some((m, o)) = ub {
+            n.upper_bound_map = m;
+            n.upper_bound_operands = o;
+        }
+        rw.update(op, &n)
     }
 }
