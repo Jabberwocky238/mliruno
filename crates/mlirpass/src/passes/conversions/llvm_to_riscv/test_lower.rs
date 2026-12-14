@@ -143,9 +143,9 @@ const WANT2: &str = r#"module {
     %22 = riscv.xor %18, %21 : !riscv.x, !riscv.x -> !riscv.x
     %23 = riscv.fmv_d_x %22 : !riscv.x -> !riscv.f
     %24 = riscv.addi %arg4 [imm = 1] : !riscv.x<0> -> !riscv.x
-    %25 = riscv.addi %arg4 [imm = 7] : !riscv.x<0> -> !riscv.x
     riscv.bcond %3, %24 [cond = 0] ^bb3, ^bb1 : !riscv.x, !riscv.x -> ()
   ^bb1:  // pred: ^bb0
+    %25 = riscv.addi %arg4 [imm = 7] : !riscv.x<0> -> !riscv.x
     riscv.bcond %3, %25 [cond = 0] ^bb4(%23), ^bb2 : !riscv.x, !riscv.x, !riscv.f -> ()
   ^bb2:  // pred: ^bb1
     riscv.j ^bb5 : -> ()
