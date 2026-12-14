@@ -1038,6 +1038,54 @@ fn gep_inbounds(g: &llvm::GEPOp) -> bool {
     matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0))
 }
 
+/// [`known_nonnull`] 看的层数
+const NONNULL_DEPTH: u32 = 8;
+
+/// 指针 `p` 一定不是 null（同 LLVM isKnownNonZero 对指针）：`alloca`、全局量地址、带 `llvm.nonnull` 的参数、非空指针上
+/// inbounds 的 gep、两臂都非空的 select、各入边都非空的块参数（在环上按归纳法：先假定自己非空）
+fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>) -> bool {
+    let ssa = rw.ssa();
+    if seen.contains(&p) {
+        return true;
+    }
+    if depth == 0 {
+        return false;
+    }
+    match ssa.value(p).def() {
+        mlirformat::Def::Result(o, _) => {
+            let x = ssa.op(o);
+            if x.is::<llvm::AllocaOp>() || x.is::<llvm::AddressOfOp>() {
+                return true;
+            }
+            if let Some(g) = x.get::<llvm::GEPOp>().filter(gep_inbounds) {
+                return known_nonnull(rw, g.base, depth - 1, seen);
+            }
+            if let Some(sel) = x.get::<llvm::SelectOp>() {
+                return known_nonnull(rw, sel.true_value, depth - 1, seen) && known_nonnull(rw, sel.false_value, depth - 1, seen);
+            }
+            false
+        }
+        mlirformat::Def::Arg(b, i) => {
+            let blk = ssa.block(b);
+            let preds = blk.preds();
+            if preds.is_empty() {
+                // 函数参数
+                let Some(f) = blk.parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return false };
+                let Some(Attribute::Array(all)) = &f.arg_attrs else { return false };
+                return matches!(all.get(i as usize), Some(Attribute::Dict(d)) if d.iter().any(|n| &*n.name == "llvm.nonnull"));
+            }
+            seen.push(p);
+            let ok = preds.iter().all(|u| match rw.behaviors().branch().operands(ssa, u.op, u.index as usize) {
+                Some(ops) => ops.get(i as usize).is_some_and(|&v| known_nonnull(rw, v, depth - 1, seen)),
+                None => false,
+            });
+            seen.pop();
+            ok
+        }
+        _ => false,
+    }
+}
+
 /// 判空穿过 inbounds 的 gep（同 LLVM foldGEPICmp：inbounds 的 gep 只有基址为 null 时结果才可能是 null）：
 /// `icmp eq/ne/ule/ugt (ptrtoint (gep inbounds p, ..)), 0` → 同样比 `ptrtoint p`。hashbrown 查找里
 /// `Option<Bucket>` 判空的基址是表的 ctrl 指针，剥掉后循环不变、LICM 提出去；基址是栈槽时随后折成常量
@@ -1053,6 +1101,31 @@ impl<'a> Rule<'a> for GepNull {
             return false;
         }
         let Some(pi) = ssa.value(r.lhs).defining::<llvm::PtrToIntOp>() else { return false };
+        let is_null = matches!(r.predicate, P::Eq | P::Ule);
+        // 一定非空：判空折成常量
+        if known_nonnull(rw, pi.arg, NONNULL_DEPTH, &mut Vec::new()) {
+            return to_const(rw, op, 1, u64::from(!is_null));
+        }
+        // select c, null, x（x 非空）判空 → c；select c, x, null → !c（Option<&T> 的空指针判别：切片迭代器到头时传 null）
+        if let Some(sel) = ssa.value(pi.arg).defining::<llvm::SelectOp>() {
+            let null = |v: ValueId| ssa.value(v).defining::<llvm::ZeroOp>().is_some();
+            let arm = if null(sel.true_value) && known_nonnull(rw, sel.false_value, NONNULL_DEPTH, &mut Vec::new()) {
+                Some(true)
+            } else if null(sel.false_value) && known_nonnull(rw, sel.true_value, NONNULL_DEPTH, &mut Vec::new()) {
+                Some(false)
+            } else {
+                None
+            };
+            if let Some(null_when_true) = arm {
+                // 判空：条件选中 null 那边时为真；判非空反过来
+                if null_when_true == is_null {
+                    return to_value(rw, op, sel.condition);
+                }
+                let t = konst(rw, op, 1, 1);
+                return rw.replace_with(op, &llvm::XOrOp { lhs: sel.condition, rhs: t, res: Type::int(1), ..Default::default() });
+            }
+        }
+        let ssa = rw.ssa();
         let mut p = pi.arg;
         while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>().filter(gep_inbounds) {
             p = g.base;
@@ -1398,5 +1471,36 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
         let got = run(src);
         assert!(!got.contains("llvm.sub") && !got.contains("llvm.zext"), "{got}");
         assert!(got.contains("llvm.icmp \"ult\" %arg0, %arg1") && got.contains("llvm.icmp \"sle\" %arg0, %arg1"), "{got}");
+    }
+
+    /// 切片 iter_mut 走栈上数组：游标从 alloca 起每圈 inbounds +4（块参数），到头时 select 出 null；
+    /// 判空就是到头的条件本身（游标一定非空）
+    #[test]
+    fn select_null_on_nonnull_cursor() {
+        let src = r#"llvm.func @f() -> i64 {
+  %n = llvm.mlir.constant(64 : i64) : i64
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %n x i8 : (i64) -> !llvm.ptr
+  %e = llvm.getelementptr inbounds %a[64] : (!llvm.ptr) -> !llvm.ptr, i8
+  %null = llvm.mlir.zero : !llvm.ptr
+  llvm.br ^bb1(%a, %z : !llvm.ptr, i64)
+^bb1(%p: !llvm.ptr, %k: i64):
+  %end = llvm.icmp "eq" %p, %e : !llvm.ptr
+  %q = llvm.getelementptr inbounds %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %cur = llvm.select %end, %null, %p : i1, !llvm.ptr
+  %next = llvm.select %end, %p, %q : i1, !llvm.ptr
+  %ci = llvm.ptrtoint %cur : !llvm.ptr to i64
+  %none = llvm.icmp "ule" %ci, %z : i64
+  llvm.cond_br %none, ^bb2, ^bb3
+^bb3:
+  %k1 = llvm.add %k, %one : i64
+  llvm.br ^bb1(%next, %k1 : !llvm.ptr, i64)
+^bb2:
+  llvm.return %k : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.ptrtoint"), "判空换成到头的比较：{got}");
     }
 }
