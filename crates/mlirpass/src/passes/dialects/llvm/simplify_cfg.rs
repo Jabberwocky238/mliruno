@@ -141,8 +141,10 @@ fn width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
 
 /// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
 fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
+    // `llvm.mlir.zero`（空指针 / 全 0）当常量 0
     let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
         Some(c) => Some(Known::Const(c)),
+        None if ssa.value(x).defining::<llvm::ZeroOp>().is_some() => Some(Known::Const(0)),
         None => Some(Known::Val(x)),
     };
     let o = match ssa.value(v).def() {
@@ -169,10 +171,42 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
             Known::Val(_) => None,
         };
     }
+    if let Some(p) = op.get::<llvm::PtrToIntOp>() {
+        return match eval(ssa, succ, operands, p.arg)? {
+            Known::Const(c) => Some(Known::Const(mask(w, c))),
+            Known::Val(_) => None,
+        };
+    }
+    if let Some(z) = op.get::<llvm::SExtOp>() {
+        let n = width(ssa, z.arg)?;
+        return match eval(ssa, succ, operands, z.arg)? {
+            Known::Const(c) => Some(Known::Const(mask(w, signed(n, c) as u64))),
+            Known::Val(_) => None,
+        };
+    }
+    let bin = |l: ValueId, r: ValueId, f: fn(u64, u64) -> u64| match (eval(ssa, succ, operands, l)?, eval(ssa, succ, operands, r)?) {
+        (Known::Const(a), Known::Const(b)) => Some(Known::Const(mask(w, f(a, b)))),
+        _ => None,
+    };
     if let Some(x) = op.get::<llvm::XOrOp>() {
-        return match (eval(ssa, succ, operands, x.lhs)?, eval(ssa, succ, operands, x.rhs)?) {
-            (Known::Const(a), Known::Const(b)) => Some(Known::Const(mask(w, a ^ b))),
-            _ => None,
+        return bin(x.lhs, x.rhs, |a, b| a ^ b);
+    }
+    if let Some(x) = op.get::<llvm::AddOp>() {
+        return bin(x.lhs, x.rhs, u64::wrapping_add);
+    }
+    if let Some(x) = op.get::<llvm::SubOp>() {
+        return bin(x.lhs, x.rhs, u64::wrapping_sub);
+    }
+    if let Some(x) = op.get::<llvm::AndOp>() {
+        return bin(x.lhs, x.rhs, |a, b| a & b);
+    }
+    if let Some(x) = op.get::<llvm::OrOp>() {
+        return bin(x.lhs, x.rhs, |a, b| a | b);
+    }
+    if let Some(x) = op.get::<llvm::SelectOp>() {
+        return match eval(ssa, succ, operands, x.condition)? {
+            Known::Const(c) => eval(ssa, succ, operands, if c & 1 == 1 { x.true_value } else { x.false_value }),
+            Known::Val(_) => None,
         };
     }
     if let Some(c) = op.get::<llvm::ICmpOp>() {
@@ -242,6 +276,78 @@ fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option
     }
 }
 
+/// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
+/// （同 LLVM JumpThreading 对 phi 常量入值的处理）。`succ` 定义的值可以在别的块用，只要从去向出发不经过 `succ`
+/// 走不到那些块（改道后 `succ` 不再支配去向，但仍支配那些块）；去向的操作数不能用块里算的值
+fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let t = ssa.block(succ).last_op()?;
+    let sw = ssa.op(t).get::<llvm::SwitchOp>()?;
+    let mut defined: Vec<ValueId> = ssa.block(succ).args().to_vec();
+    for o in ssa.block(succ).ops() {
+        if o == t {
+            break;
+        }
+        let op = ssa.op(o);
+        let pure = op.is::<llvm::TruncOp>()
+            || op.is::<llvm::ZExtOp>()
+            || op.is::<llvm::SExtOp>()
+            || op.is::<llvm::PtrToIntOp>()
+            || op.is::<llvm::XOrOp>()
+            || op.is::<llvm::AddOp>()
+            || op.is::<llvm::SubOp>()
+            || op.is::<llvm::AndOp>()
+            || op.is::<llvm::OrOp>()
+            || op.is::<llvm::ICmpOp>()
+            || op.is::<llvm::SelectOp>();
+        if !pure {
+            return None;
+        }
+        defined.extend(op.results().iter().copied());
+    }
+    let Known::Const(k) = eval(ssa, succ, operands, sw.value)? else { return None };
+    let w = width(ssa, sw.value)?;
+    let (dest, ops) = match cases(&sw)?.into_iter().find(|c| mask(w, c.value as u64) == k) {
+        Some(c) => (c.dest, c.operands),
+        None => (sw.default_destination, sw.default_operands.clone()),
+    };
+    if dest == succ {
+        return None;
+    }
+    let mapped = ops
+        .iter()
+        .map(|&v| match ssa.value(v).def() {
+            Def::Arg(b, i) if b == succ => Some(operands[i as usize]),
+            Def::Result(o, _) if ssa.op(o).parent_block() == Some(succ) => None,
+            _ => Some(v),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // 块外用到 `succ` 定义的值的块：从去向出发（不经过 `succ`）走不到它们
+    let users: HashSet<BlockId> = defined
+        .iter()
+        .flat_map(|&v| ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()))
+        .filter(|&b| b != succ)
+        .collect();
+    if !users.is_empty() {
+        let mut seen: HashSet<BlockId> = HashSet::new();
+        let mut work = alloc::vec![dest];
+        while let Some(b) = work.pop() {
+            if b == succ || !seen.insert(b) {
+                continue;
+            }
+            if users.contains(&b) || seen.len() > MAX_WALK {
+                return None;
+            }
+            if let Some(l) = ssa.block(b).last_op() {
+                work.extend(ssa.op(l).successors().iter().copied());
+            }
+        }
+    }
+    Some((dest, mapped))
+}
+
+/// [`thread_switch`] 判可达时最多走的块数（超过就不改道）
+const MAX_WALK: usize = 256;
+
 // ---- llvm.br ----
 
 struct Br;
@@ -279,6 +385,9 @@ impl<'a> Rule<'a> for Br {
                 return true;
             }
             _ => {}
+        }
+        if let Some((dest, ops)) = thread_switch(ssa, succ, &r.dest_operands) {
+            return replace_with_br(rw, op, dest, ops);
         }
         uniform_block_args(rw, succ)
     }
@@ -335,6 +444,8 @@ impl<'a> Rule<'a> for CondBr {
         let parent = ssa.op(op).parent_block();
         let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(ssa, r.true_dest, &r.true_dest_operands)).flatten());
         let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, r.false_dest, &r.false_dest_operands)).flatten());
+        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_switch(ssa, r.true_dest, &r.true_dest_operands)).flatten());
+        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_switch(ssa, r.false_dest, &r.false_dest_operands)).flatten());
         if t.is_some() || f.is_some() {
             let (true_dest, true_dest_operands) = t.unwrap_or((r.true_dest, r.true_dest_operands.clone()));
             let (false_dest, false_dest_operands) = f.unwrap_or((r.false_dest, r.false_dest_operands.clone()));
@@ -515,6 +626,67 @@ mod tests {
     }
 
     /// 条件由前驱传来的值决定（regex 的 epsilon_closure）：传常量的直接跳到去向，传 `zext x` 的在前驱里按 `x` 分支
+    #[test]
+    fn thread_switch_on_tag() {
+        // hex 解码里 Result 判别值的样子：前驱传 0 / -1，合流块算 tag + 1 ≤ 0 ? tag + 1 : 1 再 switch；
+        // 块参数 %v 还在 ^bb4 里用（^bb4 只能经 ^bb3 到达），传 -1 的前驱可以直接跳 ^bb5
+        let src = r#"llvm.func @f(%c: i1, %x: i64, %y: i64) -> i64 {
+  %m1 = llvm.mlir.constant(-1 : i32) : i32
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.br ^bb3(%z, %x : i32, i64)
+^bb2:
+  llvm.br ^bb3(%m1, %y : i32, i64)
+^bb3(%t: i32, %v: i64):
+  %one = llvm.mlir.constant(1 : i32) : i32
+  %a = llvm.add %t, %one : i32
+  %le = llvm.icmp "ule" %a, %z : i32
+  %w = llvm.zext %a : i32 to i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %s = llvm.select %le, %w, %c1 : i1, i64
+  llvm.switch %s : i64, ^bb4 [
+    0: ^bb5
+  ]
+^bb4:
+  llvm.return %v : i64
+^bb5:
+  llvm.return %y : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
+    }
+
+    /// sha1 取数据循环的样子：空指针传进 Option 的 niche 块参数，块里 switch(select(ptrtoint p ≤ 0, …))；
+    /// 传 null 的边直接接到出口
+    #[test]
+    fn thread_switch_on_null() {
+        let src = r#"llvm.func @f(%c: i1, %p: !llvm.ptr) -> i64 {
+  %null = llvm.mlir.zero : !llvm.ptr
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  llvm.cond_br %c, ^bb1(%null : !llvm.ptr), ^bb1(%p : !llvm.ptr)
+^bb1(%q: !llvm.ptr):
+  %i = llvm.ptrtoint %q : !llvm.ptr to i64
+  %le = llvm.icmp "ule" %i, %c0 : i64
+  %s = llvm.select %le, %i, %c1 : i1, i64
+  llvm.switch %s : i64, ^bb3 [
+    0: ^bb2
+  ]
+^bb2:
+  llvm.return %c7 : i64
+^bb3:
+  %v = llvm.load %q : !llvm.ptr -> i64
+  llvm.return %v : i64
+}
+"#;
+        let got = run(src);
+        // 传 null 的那条边改道后空指针不再有人用
+        assert!(!got.contains("llvm.mlir.zero"), "{got}");
+    }
+
     #[test]
     fn thread_known_condition() {
         let src = r#"llvm.func @f(%c: i1, %d: i1, %x: i64, %y: i64) -> i64 {
