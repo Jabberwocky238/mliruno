@@ -50,6 +50,10 @@ use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
+/// 留给完全展开的循环：次数不超过这么多、次数 × 循环里的 op 数不超过这么多（llvm-loop-unroll 的缺省上限）
+const UNROLL_MAX_TRIP: u64 = 32;
+const UNROLL_MAX_OPS: u64 = 600;
+
 /// 交错数：向量化时每圈 2 套向量累加器；只交错（VF = 1）时 4 个标量累加器
 const IC_VECTOR: u64 = 2;
 const IC_SCALAR: u64 = 4;
@@ -130,6 +134,11 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
             }
             done.push(hb);
             if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true)) {
+                // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
+                // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
+                if plan.const_trip(ssa).is_some_and(|n| n <= UNROLL_MAX_TRIP && n.saturating_mul(plan.body_ops(ssa)) <= UNROLL_MAX_OPS) {
+                    continue;
+                }
                 plan.build(cx, ssa);
                 changed = true;
                 break;
@@ -578,6 +587,32 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
         }
         Some(out)
+    }
+
+    /// 循环的次数（出口归纳变量的初值与界都是常量，或指针从同一基址的常量偏移走到常量偏移）；不知道为 `None`
+    fn const_trip(&self, ssa: &SsaCfg<'_>) -> Option<u64> {
+        let Role::Iv(step) = self.roles[self.exit.iv] else { return None };
+        let (from, to, s) = match step {
+            Step::Int(s) => (i128::from(cint(ssa, self.init[self.exit.iv])? as i64), i128::from(cint(ssa, self.exit.bound)? as i64), i128::from(s)),
+            Step::Ptr(s) => {
+                let (b0, o0) = crate::alias::decompose(ssa, self.init[self.exit.iv]);
+                let (b1, o1) = crate::alias::decompose(ssa, self.exit.bound);
+                if b0 != b1 {
+                    return None;
+                }
+                (i128::from(o0), i128::from(o1), i128::from(s))
+            }
+        };
+        if s == 0 {
+            return None;
+        }
+        let n = (to - from) / s;
+        u64::try_from(n).ok()
+    }
+
+    /// 循环里的 op 数
+    fn body_ops(&self, ssa: &SsaCfg<'_>) -> u64 {
+        self.blocks.iter().map(|&b| ssa.block(b).ops().count() as u64).sum()
     }
 
     /// 给值 `v` 分类，要在向量循环里算的 op 按定义先于使用记进 `order`；做不了返回 `None`
@@ -1800,6 +1835,32 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("dense<[0, 1, 2, 3]>") && got.contains("dense<[4, 5, 6, 7]>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
+    }
+
+    /// 次数是常量 16、整个展开不大（sha1 填 words[16] 的循环）：留给 llvm-loop-unroll 整个展开，不向量化
+    #[test]
+    fn small_constant_trip_left_to_unroll() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr) -> i32 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.br ^bb1(%c0, %z : i64, i32)
+^bb1(%i: i64, %s: i32):
+  %more = llvm.icmp "ult" %i, %c16 : i64
+  llvm.cond_br %more, ^bb2, ^bb3
+^bb2:
+  %a = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %x = llvm.load %a : !llvm.ptr -> i32
+  %s2 = llvm.add %s, %x : i32
+  %i2 = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%i2, %s2 : i64, i32)
+^bb3:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("vector<"), "{got}");
     }
 
     /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加
