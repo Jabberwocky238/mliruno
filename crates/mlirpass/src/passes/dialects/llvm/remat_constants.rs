@@ -6,6 +6,8 @@
 //! 作为分支实参传给后继块参数的，算在分支所在的块。使用在不含常量所在块的循环里时，副本退到循环外（循环头的直接支配者），
 //! 不在循环里每圈重算（相当于 LLVM 的 MachineLICM 把物化提出循环）。只用在本块的不动；复制后原来的没人用了就删掉。
 //! 浮点常量池的读（[`pool_load`]）同样按块复制。
+//! 一个循环要提出去的常量超过 [`HOIST_LIMIT`] 个时，便宜的整数常量（两条指令以内生成）不提、就地复制到用处
+//! （同 LLVM MachineLICM 看寄存器压力：sha256 的 64 个轮常量全提到循环外就全溢出到栈上、每次读回来）。
 
 use alloc::vec::Vec;
 
@@ -16,6 +18,22 @@ use mlirformat::{At, Exec, Mapping, SsaCfg};
 use super::loops::{loops, nest, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
+
+/// 一个循环至多提出这么多个常量（超过时便宜的不提，见模块说明）
+const HOIST_LIMIT: usize = 8;
+
+/// 两条指令以内生成的整数常量（mov / movn + 一条 movk：高 32 位全 0 或全 1，或本身不超过 32 位）
+fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
+    let mlircontext::Attribute::Int { lit, .. } = &c.value else { return false };
+    let Some(w) = super::instcombine::width(&c.res) else { return false };
+    if w <= 32 {
+        return true;
+    }
+    let Ok(v) = lit.trim().parse::<i64>() else { return false };
+    let hi = (v as u64) >> 32;
+    hi == 0 || hi == 0xffff_ffff
+}
 
 /// 便宜常量按块复制
 #[derive(Default)]
@@ -77,7 +95,22 @@ impl Pass for RematerializeConstants {
                 None
             };
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
+            // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
+            let mut hoisted = alloc::vec![0usize; lps.len()];
+            for &c in &consts {
+                let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                let mut seen: Vec<usize> = Vec::new();
+                for u in ssa.value(ssa.op(c).result(0)).uses() {
+                    let Some(b) = ssa.op(u.op).parent_block().and_then(|b| cfg.index(b)) else { continue };
+                    if let Some(i) = escape(b, home).filter(|i| !seen.contains(i)) {
+                        seen.push(i);
+                        hoisted[i] += 1;
+                    }
+                }
+            }
             for c in consts {
+                // 便宜的整数常量在提出太多常量的循环里就地复制
+                let stay_in = cheap_int(ssa, c);
                 let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
                 let res = ssa.op(c).result(0);
                 // 每个使用放副本的块：使用所在的块，在不含 home 的循环里时退到循环头的直接支配者
@@ -88,6 +121,9 @@ impl Pass for RematerializeConstants {
                         continue;
                     }
                     while let Some(i) = escape(b, home) {
+                        if stay_in && hoisted[i] > HOIST_LIMIT {
+                            break;
+                        }
                         let Some(d) = cfg.idom(lps[i].header) else { break };
                         b = d;
                     }
@@ -185,5 +221,47 @@ mod tests {
         let entry = &got[got.find("llvm.func @f").expect("函数")..got.find("^bb1:").expect("分支")];
         assert!(!entry.contains("llvm.load"), "入口不再读：{got}");
         assert_eq!(got.matches("llvm.load").count(), 2, "{got}");
+    }
+
+    /// 循环里用 10 个两条指令以内的常量（超过 HOIST_LIMIT）：就地复制进循环，不全提到循环外（sha256 的轮常量）
+    #[test]
+    fn many_cheap_constants_stay_in_loop() {
+        let src = r#"llvm.func @f(%n: i32, %x: i32) -> i32 {
+  %c0 = llvm.mlir.constant(0 : i32) : i32
+  %c1 = llvm.mlir.constant(1 : i32) : i32
+  %k0 = llvm.mlir.constant(1000 : i32) : i32
+  %k1 = llvm.mlir.constant(1001 : i32) : i32
+  %k2 = llvm.mlir.constant(1002 : i32) : i32
+  %k3 = llvm.mlir.constant(1003 : i32) : i32
+  %k4 = llvm.mlir.constant(1004 : i32) : i32
+  %k5 = llvm.mlir.constant(1005 : i32) : i32
+  %k6 = llvm.mlir.constant(1006 : i32) : i32
+  %k7 = llvm.mlir.constant(1007 : i32) : i32
+  %k8 = llvm.mlir.constant(1008 : i32) : i32
+  %k9 = llvm.mlir.constant(1009 : i32) : i32
+  llvm.br ^bb1(%c0, %x : i32, i32)
+^bb1(%i: i32, %s: i32):
+  %go = llvm.icmp "ult" %i, %n : i32
+  llvm.cond_br %go, ^bb2, ^bb3
+^bb2:
+  %a0 = llvm.add %s, %k0 : i32
+  %a1 = llvm.add %a0, %k1 : i32
+  %a2 = llvm.add %a1, %k2 : i32
+  %a3 = llvm.add %a2, %k3 : i32
+  %a4 = llvm.add %a3, %k4 : i32
+  %a5 = llvm.add %a4, %k5 : i32
+  %a6 = llvm.add %a5, %k6 : i32
+  %a7 = llvm.add %a6, %k7 : i32
+  %a8 = llvm.add %a7, %k8 : i32
+  %a9 = llvm.add %a8, %k9 : i32
+  %i1 = llvm.add %i, %c1 : i32
+  llvm.br ^bb1(%i1, %a9 : i32, i32)
+^bb3:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        let body = &got[got.find("^bb2:").expect("循环体")..got.find("^bb3:").expect("出口")];
+        assert!(body.matches("llvm.mlir.constant(100").count() == 10, "{got}");
     }
 }
