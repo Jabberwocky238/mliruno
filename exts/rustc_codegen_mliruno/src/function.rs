@@ -1619,6 +1619,25 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 return Ok(true);
             }
+            // 交换两处的 T（同 rustc_codegen_ssa）：标量读出来对调写回；其余经一块临时内存做三次定长拷贝，
+            // 交给 sroa / mem2reg 拆成寄存器读写（不走 core 里按字节数循环的通用实现）
+            "typed_swap_nonoverlapping" => {
+                let l = self.layout(gargs.type_at(0));
+                let size = l.size.bytes();
+                let x = self.imm(&args[0].node)?;
+                let y = self.imm(&args[1].node)?;
+                if let Repr::Scalar(s) = self.repr(l) {
+                    let (a, b) = (self.load_scalar(&x, s)?, self.load_scalar(&y, s)?);
+                    self.store_scalar(&b, &x, s)?;
+                    self.store_scalar(&a, &y, s)?;
+                } else if size > 0 {
+                    let tmp = self.alloca(size, l.align.bytes());
+                    self.memcpy(&tmp, &x, size);
+                    self.memcpy(&x, &y, size);
+                    self.memcpy(&y, &tmp, size);
+                }
+                return Ok(true);
+            }
             // 类型不满足要求时 rustc 在这里 panic；无人居住的类型直接陷入，其余什么也不做
             "assert_inhabited" | "assert_zero_valid" | "assert_mem_uninitialized_valid" => {
                 if name.as_str() == "assert_inhabited" && self.layout(gargs.type_at(0)).is_uninhabited() {
