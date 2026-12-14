@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xevm.prefetch",
     format = "operands prop-dict attr-dict `:` `(` type(operands) `)`",
-    traits(LLVM_AnyPointer(ptr))
+    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<1>, LLVM_PointerInAddressSpace<4>)>(ptr))
 )]
 pub struct PrefetchOp {
     pub ptr: ValueId,

@@ -130,3 +130,12 @@ fn case_11() {
   llvm.return %c_result : vector<8xf32>
 }"#, r#"op type of C operand must match result type"#);
 }
+
+/// 上游 `AnyTypeOf<[LLVM_PointerInAddressSpace<1>, LLVM_PointerInAddressSpace<4>]>`：地址空间 3 的指针不行
+#[test]
+fn prefetch_address_space() {
+    err::<xevm::PrefetchOp>(r#"llvm.func @f(%ptr: !llvm.ptr<3>) {
+  xevm.prefetch %ptr <{cache_control = #xevm.load_cache_control<L1uc_L2uc_L3uc>}> : (!llvm.ptr<3>)
+  llvm.return
+}"#, "operand #0 must be LLVM pointer in address space 1 or LLVM pointer in address space 4, but got '!llvm.ptr<3>'");
+}
