@@ -242,13 +242,14 @@ impl DivByConstant {
 
     /// 位宽 `w`（33..=64）的 `x / d`：魔数乘法的高半经 i128 乘法取（选指令时成 `umulh`）
     #[allow(clippy::too_many_arguments)]
-    fn wide_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, m: u64, add: bool, s: u32, w: u32, ty: &Type<'static>, at: At) -> mlircontext::ValueId {
+    /// 魔数乘数建在 `cat`（函数入口）：多条 mov/movk 的常量不留在循环里每圈重算，交给 llvm-remat-constants 放到循环外
+    fn wide_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, m: u64, add: bool, s: u32, w: u32, ty: &Type<'static>, at: At, cat: At) -> mlircontext::ValueId {
         let i128 = Type::int(128);
         let k = |b: &mut Build<'_, '_>, v: u128, t: &Type<'static>| {
             b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(t.clone()) }, res: t.clone(), ..Default::default() }, at)
         };
         let x128 = b.value(&llvm::ZExtOp { arg: x, res: i128.clone(), ..Default::default() }, at);
-        let mc = k(b, u128::from(m), &i128);
+        let mc = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{m}")), ty: Some(i128.clone()) }, res: i128.clone(), ..Default::default() }, cat);
         let prod = b.value(&llvm::MulOp { lhs: x128, rhs: mc, res: i128.clone(), ..Default::default() }, at);
         let c = k(b, u128::from(w), &i128);
         let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: c, res: i128.clone(), ..Default::default() }, at);
@@ -272,7 +273,8 @@ impl DivByConstant {
 impl DivByConstant {
     /// 位宽 `w` 的有符号 `x / d`（`d` 按 w 位有符号数给，|d| ≥ 2）
     #[allow(clippy::too_many_arguments)]
-    fn signed_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, d: i64, w: u32, ty: &Type<'static>, at: At) -> mlircontext::ValueId {
+    /// 魔数乘数建在 `cat`（函数入口），同 [`Self::wide_quotient`]
+    fn signed_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, d: i64, w: u32, ty: &Type<'static>, at: At, cat: At) -> mlircontext::ValueId {
         let k = |b: &mut Build<'_, '_>, v: i128, t: &Type<'static>| {
             b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(t.clone()) }, res: t.clone(), ..Default::default() }, at)
         };
@@ -298,7 +300,7 @@ impl DivByConstant {
         let (t, wt, tty) = if w <= 32 {
             let i64t = Type::int(64);
             let x64 = b.value(&llvm::SExtOp { arg: x, res: i64t.clone(), ..Default::default() }, at);
-            let mc = k(b, i128::from(m), &i64t);
+            let mc = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{m}")), ty: Some(i64t.clone()) }, res: i64t.clone(), ..Default::default() }, cat);
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: i64t.clone(), ..Default::default() }, at);
             let cw = k(b, i128::from(w), &i64t);
             let hi = b.value(&llvm::AShrOp { lhs: prod, rhs: cw, res: i64t.clone(), ..Default::default() }, at);
@@ -306,7 +308,7 @@ impl DivByConstant {
         } else {
             let i128t = Type::int(128);
             let x128 = b.value(&llvm::SExtOp { arg: x, res: i128t.clone(), ..Default::default() }, at);
-            let m64 = k(b, i128::from(sign_w(m as u64, w)), ty);
+            let m64 = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{}", sign_w(m as u64, w))), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, cat);
             let m128 = b.value(&llvm::SExtOp { arg: m64, res: i128t.clone(), ..Default::default() }, at);
             let prod = b.value(&llvm::MulOp { lhs: x128, rhs: m128, res: i128t.clone(), ..Default::default() }, at);
             let cw = k(b, i128::from(w), &i128t);
@@ -349,7 +351,11 @@ impl Pass for DivByConstant {
             return run_each(self, cx, ssa, children, exec);
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
+        // 魔数乘数建在函数入口块开头（支配所有用处）；每次现取（入口块的第一个 op 可能就是刚换掉的除法）
+        let Some(entry) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) else { return Ok(()) };
         for o in ops {
+            let Some(first) = ssa.block(entry).first_op() else { break };
+            let cat = At::Before(first);
             if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), true))) {
                 let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
                 let Some(dv) = cint(ssa, d) else { continue };
@@ -359,7 +365,7 @@ impl Pass for DivByConstant {
                 }
                 let mut b = Build::new(ssa, cx.dialects());
                 let at = At::Before(o);
-                let q = Self::signed_quotient(&mut b, x, dv, w, &res, at);
+                let q = Self::signed_quotient(&mut b, x, dv, w, &res, at, cat);
                 let out = if rem {
                     let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
@@ -402,7 +408,7 @@ impl Pass for DivByConstant {
                 x
             };
             if w > 32 {
-                let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at);
+                let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at, cat);
                 let out = if rem {
                     let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
@@ -416,7 +422,7 @@ impl Pass for DivByConstant {
             }
             let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
             let x64 = b.value(&llvm::ZExtOp { arg: xq, res: Type::int(64), ..Default::default() }, at);
-            let mc = k64(&mut b, m);
+            let mc = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{m}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, cat);
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: Type::int(64), ..Default::default() }, at);
             let q64 = if add {
                 let cw = k64(&mut b, u64::from(w));
@@ -546,7 +552,7 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let mut check_all = |w: u32, d: u64| {
+        let check_all = |w: u32, d: u64| {
             if d >= 3 && !d.is_power_of_two() {
                 for x in 0..(1u64 << w) {
                     assert_eq!(eval(x, d, w), x / d, "w={w} d={d} x={x}");
