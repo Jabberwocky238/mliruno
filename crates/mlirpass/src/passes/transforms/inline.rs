@@ -737,7 +737,18 @@ impl Inline {
             // （LLVM 的 LastCallToStaticBonus 也有上限：原来不限，regex_lite 的 Parser::parse_inner 两轮内联后 11 万条指令，
             // LLVM 2500 条——单处调用的大函数层层并进来，里面的 Vec::push / drop 再各复制几百份）
             let (n, single) = count_ops_at(ssa, call, target);
-            let cap = if st.uses(ssa, target) == Some(1) { SINGLE_USE_LIMIT.max(limit) } else if single { limit + limit / 2 } else { limit };
+            // 冷调用（被调者带 cold——Rust 的 #[cold]，serde_json 的 error()、panic 格式化——或调用点之后只通向 unreachable）：
+            // 上限降到 COLD_LIMIT（同 LLVM InlineCost 的 ColdThreshold）；冷路径上展开大函数只让代码变大
+            let cold = ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold) || cold_site(ssa, call);
+            let cap = if cold {
+                COLD_LIMIT
+            } else if st.uses(ssa, target) == Some(1) {
+                SINGLE_USE_LIMIT.max(limit)
+            } else if single {
+                limit + limit / 2
+            } else {
+                limit
+            };
             if n > cap {
                 return false;
             }
@@ -1005,6 +1016,40 @@ impl Inline {
         ssa.op_mut(copy).erase();
         Some(new_ops.into_iter().filter(|&o| ssa.op(o).exists()).collect())
     }
+}
+
+/// 冷调用的被调者上限（op 数；同 LLVM 的 ColdThreshold = 45）
+const COLD_LIMIT: usize = 45;
+
+/// [`cold_site`] 往后看的块数
+const COLD_WALK: usize = 8;
+
+/// 调用 `call` 之后只会走到 `llvm.unreachable`（panic 路径）：从所在块往后走（至多 [`COLD_WALK`] 个块），
+/// 碰到的出口都是 unreachable、没有 return / 回到走过的块以外的环
+fn cold_site(ssa: &SsaCfg<'_>, call: OpId) -> bool {
+    let Some(b) = ssa.op(call).parent_block() else { return false };
+    let mut seen: Vec<mlircontext::BlockId> = Vec::new();
+    let mut work = alloc::vec![b];
+    while let Some(x) = work.pop() {
+        if seen.contains(&x) {
+            continue;
+        }
+        if seen.len() >= COLD_WALK {
+            return false;
+        }
+        seen.push(x);
+        let Some(t) = ssa.block(x).last_op() else { return false };
+        if ssa.op(t).is::<llvm::UnreachableOp>() {
+            continue;
+        }
+        let succs = ssa.op(t).successors().to_vec();
+        if succs.is_empty() {
+            // return 或别的出口
+            return false;
+        }
+        work.extend(succs);
+    }
+    true
 }
 
 /// 一个 `byval` 参数：序号、元素类型、要求的对齐、元素字节数与 ABI 对齐、被调者是否只读参数内存
@@ -1772,5 +1817,97 @@ func.func @caller() -> i32 {
 }
 "#;
         assert_eq!(run(src), want);
+    }
+
+    /// 冷调用点（调用之后只通向 unreachable，panic 路径）：超过 COLD_LIMIT 的被调者不内联；同一个被调者在热路径上照常内联
+    #[test]
+    fn cold_site_not_inlined() {
+        let src = r#"module {
+  llvm.func internal @big(%v0: i64) -> i64 {
+    %v1 = llvm.add %v0, %v0 : i64
+    %v2 = llvm.add %v1, %v1 : i64
+    %v3 = llvm.add %v2, %v2 : i64
+    %v4 = llvm.add %v3, %v3 : i64
+    %v5 = llvm.add %v4, %v4 : i64
+    %v6 = llvm.add %v5, %v5 : i64
+    %v7 = llvm.add %v6, %v6 : i64
+    %v8 = llvm.add %v7, %v7 : i64
+    %v9 = llvm.add %v8, %v8 : i64
+    %v10 = llvm.add %v9, %v9 : i64
+    %v11 = llvm.add %v10, %v10 : i64
+    %v12 = llvm.add %v11, %v11 : i64
+    %v13 = llvm.add %v12, %v12 : i64
+    %v14 = llvm.add %v13, %v13 : i64
+    %v15 = llvm.add %v14, %v14 : i64
+    %v16 = llvm.add %v15, %v15 : i64
+    %v17 = llvm.add %v16, %v16 : i64
+    %v18 = llvm.add %v17, %v17 : i64
+    %v19 = llvm.add %v18, %v18 : i64
+    %v20 = llvm.add %v19, %v19 : i64
+    %v21 = llvm.add %v20, %v20 : i64
+    %v22 = llvm.add %v21, %v21 : i64
+    %v23 = llvm.add %v22, %v22 : i64
+    %v24 = llvm.add %v23, %v23 : i64
+    %v25 = llvm.add %v24, %v24 : i64
+    %v26 = llvm.add %v25, %v25 : i64
+    %v27 = llvm.add %v26, %v26 : i64
+    %v28 = llvm.add %v27, %v27 : i64
+    %v29 = llvm.add %v28, %v28 : i64
+    %v30 = llvm.add %v29, %v29 : i64
+    %v31 = llvm.add %v30, %v30 : i64
+    %v32 = llvm.add %v31, %v31 : i64
+    %v33 = llvm.add %v32, %v32 : i64
+    %v34 = llvm.add %v33, %v33 : i64
+    %v35 = llvm.add %v34, %v34 : i64
+    %v36 = llvm.add %v35, %v35 : i64
+    %v37 = llvm.add %v36, %v36 : i64
+    %v38 = llvm.add %v37, %v37 : i64
+    %v39 = llvm.add %v38, %v38 : i64
+    %v40 = llvm.add %v39, %v39 : i64
+    %v41 = llvm.add %v40, %v40 : i64
+    %v42 = llvm.add %v41, %v41 : i64
+    %v43 = llvm.add %v42, %v42 : i64
+    %v44 = llvm.add %v43, %v43 : i64
+    %v45 = llvm.add %v44, %v44 : i64
+    %v46 = llvm.add %v45, %v45 : i64
+    %v47 = llvm.add %v46, %v46 : i64
+    %v48 = llvm.add %v47, %v47 : i64
+    %v49 = llvm.add %v48, %v48 : i64
+    %v50 = llvm.add %v49, %v49 : i64
+    %v51 = llvm.add %v50, %v50 : i64
+    %v52 = llvm.add %v51, %v51 : i64
+    %v53 = llvm.add %v52, %v52 : i64
+    %v54 = llvm.add %v53, %v53 : i64
+    %v55 = llvm.add %v54, %v54 : i64
+    %v56 = llvm.add %v55, %v55 : i64
+    %v57 = llvm.add %v56, %v56 : i64
+    %v58 = llvm.add %v57, %v57 : i64
+    %v59 = llvm.add %v58, %v58 : i64
+    %v60 = llvm.add %v59, %v59 : i64
+    llvm.return %v60 : i64
+  }
+  llvm.func @panic(i64)
+  llvm.func @f(%c: i1, %x: i64) -> i64 {
+    llvm.cond_br %c, ^bb1, ^bb2
+  ^bb1:
+    %a = llvm.call @big(%x) : (i64) -> i64
+    llvm.call @panic(%a) : (i64) -> ()
+    llvm.unreachable
+  ^bb2:
+    %b = llvm.call @big(%x) : (i64) -> i64
+    llvm.return %b : i64
+  }
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let f = &got[got.find("llvm.func @f").expect("f")..];
+        assert_eq!(f.matches("llvm.call @big").count(), 1, "冷路径上的那次留着、热路径上的内联：{got}");
     }
 }

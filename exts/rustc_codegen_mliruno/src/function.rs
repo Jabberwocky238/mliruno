@@ -234,6 +234,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             rustc_attr_ir::InlineAttr::Hint => "inline_hint, ",
             rustc_attr_ir::InlineAttr::None => "",
         };
+        // `#[cold]`：同 rustc_codegen_llvm 给函数加 cold；内联 pass 对它的调用点用低阈值（LLVM InlineCost 的 ColdThreshold）
+        let cold = if self.cx.tcx.codegen_instance_attrs(self.instance.def).flags.contains(rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags::COLD) { "cold, " } else { "" };
         // 同 cg_ssa 的 `eh_personality`：有 eh_personality 语言项用它的符号，没有（std 不在本 crate 里标它）时 gnu 目标用
         // 外部的 `rust_eh_personality`
         let personality = if self.personality {
@@ -248,7 +250,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
-            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, if arg_attrs.is_empty() { sret } else { None }, &format!("{arg_attrs}{inline}{personality}")),
+            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, if arg_attrs.is_empty() { sret } else { None }, &format!("{arg_attrs}{inline}{cold}{personality}")),
             args.join(", "),
             self.entry,
             self.body
