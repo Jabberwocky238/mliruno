@@ -292,6 +292,11 @@ impl LoopUnroll {
             if in_t == in_f {
                 continue;
             }
+            // 出到以 unreachable 收尾的块（越界检查的 panic）不是计数出口：先找真的出口，否则会多算圈数
+            let out = if in_t { br.false_dest } else { br.true_dest };
+            if ssa.block(out).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>()) {
+                continue;
+            }
             let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
             if let Some(c) = pointer_counted(ssa, &cmp, args, init, next, !in_t) {
                 return Some(c);
@@ -328,7 +333,11 @@ impl LoopUnroll {
                     if l.contains(ub) {
                         continue;
                     }
-                    let Some(&x) = exits.iter().find(|&&x| cfg.dominates(x, ub)) else { return false };
+                    // 支配这个用处的出口里最近的那个（其余的都支配它）：外层循环的头也是出口、支配整个外层循环体，
+                    // 不能把越界检查 panic 块里的用处算到它头上（xxh3 accumulate_512 的 lane 循环因此展开不了）
+                    let mut doms = exits.iter().copied().filter(|&x| cfg.dominates(x, ub));
+                    let Some(first) = doms.next() else { return false };
+                    let x = doms.fold(first, |best, y| if cfg.dominates(best, y) { y } else { best });
                     match by_exit.iter_mut().find(|(e, _)| *e == x) {
                         Some((_, us)) => us.push(*u),
                         None => by_exit.push((x, alloc::vec![*u])),
@@ -511,25 +520,14 @@ impl LoopUnroll {
             mlirformat::Def::Result(o, _) => ssa.op(o).parent_block().is_some_and(|b| !in_loop(b)),
             _ => false,
         };
-        // 由循环里一条纯运算算出、操作数都在循环外的值也算循环不变（LICM 在后面才跑：sip 的 chunk 长度 & !7 在头里算），
-        // 展开前把那条 op 挪到入口块
-        let pure_inv = |v: ValueId| -> Option<OpId> {
-            let d = ssa.value(v).defining_op()?;
-            let x = ssa.op(d);
-            let pure = x.is::<llvm::AddOp>() || x.is::<llvm::SubOp>() || x.is::<llvm::AndOp>() || x.is::<llvm::OrOp>() || x.is::<llvm::XOrOp>() || x.is::<llvm::ShlOp>() || x.is::<llvm::LShrOp>() || x.is::<llvm::MulOp>() || x.is::<llvm::ZExtOp>() || x.is::<llvm::TruncOp>();
-            (pure && x.regions().is_empty() && x.operands().iter().all(|&o| outside(o))).then_some(d)
-        };
-        let mut hoist = Vec::new();
         if !outside(n) {
-            let Some(d) = pure_inv(n) else { return false };
-            hoist.push(d);
+            return false;
         }
         // 回边上 iv 的下一个值是 iv + st，st 循环不变
         let Some(add) = ssa.value(next[k]).defining::<llvm::AddOp>() else { return false };
         let st = if add.lhs == iv { add.rhs } else if add.rhs == iv { add.lhs } else { return false };
         if !outside(st) {
-            let Some(d) = pure_inv(st) else { return false };
-            hoist.push(d);
+            return false;
         }
         let ty = ssa.value(iv).ty().clone().into_static();
         let Some(w) = width(&ty) else { return false };
@@ -547,9 +545,6 @@ impl LoopUnroll {
         }
         if size > RUNTIME_MAX_OPS {
             return false;
-        }
-        for d in hoist {
-            ssa.op_mut(d).move_to(At::Before(pt));
         }
         let dialects = cx.dialects();
         let k_of = |b: &mut Build<'_, '_>, v: u64, at: At| {
