@@ -660,6 +660,19 @@ impl<'a> Rule<'a> for Select {
         if r.true_value == r.false_value {
             return to_value(rw, op, r.true_value);
         }
+        // 条件成立时真值已知：select(icmp eq x, K), x, y → K；select(icmp ule x, 0), x, y → 0
+        // （hashbrown 的 BitMask::lowest_set_bit 判非零出的 `x <= 0 ? x : 1`，之后 switch 在两个常量上直接变 cond_br）
+        if let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
+            && cmp.lhs == r.true_value
+            && let Some(k) = cint(rw.ssa(), cmp.rhs)
+            && (cmp.predicate == ICmpPredicate::Eq || (cmp.predicate == ICmpPredicate::Ule && k == 0))
+            && let Some(w) = width(&r.res)
+            && cint(rw.ssa(), r.true_value).is_none()
+        {
+            let kv = konst(rw, op, w, k);
+            let n = llvm::SelectOp { true_value: kv, ..r.clone() };
+            return rw.replace_with(op, &n);
+        }
         if width(&r.res) == Some(1) && width(rw.ssa().value(r.condition).ty()) == Some(1) {
             match (cint(rw.ssa(), r.true_value), cint(rw.ssa(), r.false_value)) {
                 (Some(1), Some(0)) => return to_value(rw, op, r.condition),

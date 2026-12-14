@@ -530,6 +530,22 @@ impl<'a> Rule<'a> for Switch {
                 None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
             };
         }
+        // 值是两个常量的 select：按条件直接 cond_br 到两个常量对应的去向
+        if let Some(sel) = ssa.value(r.value).defining::<llvm::SelectOp>()
+            && let (Some(t), Some(f)) = (ssa.const_int(sel.true_value), ssa.const_int(sel.false_value))
+        {
+            let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
+            let m = |x: i64| if w >= 64 { x as u64 } else { (x as u64) & ((1u64 << w) - 1) };
+            let pick = |k: &ApInt| match all.iter().find(|c| Some(m(c.value)) == k.as_u64()) {
+                Some(c) => (c.dest, c.operands.clone()),
+                None => (r.default_destination, r.default_operands.clone()),
+            };
+            let ((td, tops), (fd, fops)) = (pick(&t), pick(&f));
+            let n = llvm::CondBrOp { condition: sel.condition, true_dest: td, true_dest_operands: tops, false_dest: fd, false_dest_operands: fops, ..Default::default() };
+            rw.create(&n, op);
+            rw.erase(op);
+            return true;
+        }
         let n = all.len();
         // 去掉与默认分支相同的分支；越过空转后继
         let mut changed = false;
@@ -566,8 +582,49 @@ impl<'a> Rule<'a> for Switch {
         if changed || kept.is_empty() {
             return rebuild(rw, op, r, default, kept);
         }
+        if forward_tag_args(rw, op, r) {
+            return true;
+        }
         uniform_successors(rw, op)
     }
+}
+
+/// 按块参数（Option / Result 的判别式）分支的 `llvm.switch`：某个去向只有这一条入边、直接用了本块的别的块参数
+/// （载荷）时，给去向加同类型的块参数、由这条边传入，去向里的用处改用新参数（同 LLVM 跳转线程化前的 phi 改写）。
+/// 之后前驱传常量判别式时 [`thread_switch`] 才能把边直接改到去向（否则去向用着本块的参数，改道后本块不再支配它）
+fn forward_tag_args(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::SwitchOp) -> bool {
+    let ssa = rw.ssa();
+    let Some(own) = ssa.op(op).parent_block() else { return false };
+    if !matches!(ssa.value(r.value).def(), Def::Arg(b, _) if b == own) {
+        return false;
+    }
+    let args = ssa.block(own).args().to_vec();
+    let succs = ssa.op(op).successors().to_vec();
+    for (k, &d) in succs.iter().enumerate() {
+        if d == own || ssa.block(d).preds().len() != 1 || succs.iter().filter(|&&x| x == d).count() != 1 {
+            continue;
+        }
+        // 去向里直接用到的本块参数（判别式本身不算，线程化后它在去向里是常量也照样正确，但多传一个没必要）
+        let used: Vec<ValueId> = args.iter().copied().filter(|&a| a != r.value && ssa.value(a).uses().iter().any(|u| ssa.op(u.op).parent_block() == Some(d))).collect();
+        if used.is_empty() {
+            continue;
+        }
+        let Some(mut ops) = rw.behaviors().branch().operands(ssa, op, k) else { continue };
+        let uses: Vec<(ValueId, Vec<(OpId, usize)>)> = used
+            .iter()
+            .map(|&a| (a, ssa.value(a).uses().iter().filter(|u| ssa.op(u.op).parent_block() == Some(d)).map(|u| (u.op, u.index as usize)).collect()))
+            .collect();
+        for (a, us) in uses {
+            let ty = rw.ssa().value(a).ty().clone();
+            let n = rw.add_arg(d, ty);
+            for (o, i) in us {
+                rw.set_operand(o, i, n);
+            }
+            ops.push(a);
+        }
+        return rw.set_branch_operands(rw.behaviors().branch(), op, k, ops);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -586,6 +643,36 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// hashbrown 的探测：BitMask 非零判断 `select(x <= 0, x, 1)` 上的 switch → cond_br；Option<usize>（判别式, 载荷）
+    /// 作块参数、下一块按判别式 switch 且去向用载荷：载荷先改由去向的块参数传入，再把传常量判别式的边直接线程化到去向
+    #[test]
+    fn bitmask_option_threaded() {
+        let src = r#"llvm.func @f(%x: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %z = llvm.icmp "ule" %x, %c0 : i64
+  %s = llvm.select %z, %x, %c1 : i1, i64
+  llvm.switch %s : i64, ^bb1(%c0, %c0 : i64, i64) [
+    1: ^bb2
+  ]
+^bb2:
+  %t = "llvm.intr.cttz"(%x) <{is_zero_poison = true}> : (i64) -> i64
+  llvm.br ^bb1(%c1, %t : i64, i64)
+^bb1(%tag: i64, %v: i64):
+  llvm.switch %tag : i64, ^bb4 [
+    1: ^bb3
+  ]
+^bb3:
+  %r = llvm.add %v, %c1 : i64
+  llvm.return %r : i64
+^bb4:
+  llvm.return %c0 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
     }
 
     /// 默认分支走不到：只是把分支值传下去的 switch 直接跳；别的 switch 最后一个分支当默认分支
