@@ -12,6 +12,8 @@ use mlircontext::{Attribute, RegionId, Type, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 
+use constraints::{AssumingAllInputs, CstrBroadcastableShapes, ShapeOrExtentTensor, SizeOrIndex, YieldMatchesParent};
+
 #[mlir::dialect("shape")]
 pub struct ShapeDialect;
 
@@ -65,6 +67,9 @@ impl ShapeDialect {
 }
 
 mod add;
+mod constraints;
+#[cfg(test)]
+mod test_verify;
 mod any;
 mod assuming_all;
 mod assuming;

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.div",
     format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SizeOrIndex(result))
 )]
 pub struct DivOp {
     pub lhs: ValueId,

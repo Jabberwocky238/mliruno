@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.assuming_all",
     format = "$inputs attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, AssumingAllInputs(inputs))
 )]
 pub struct AssumingAllOp {
     pub inputs: Vec<ValueId>,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.broadcast",
     format = "$shapes attr-dict `:` type($shapes) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, ShapeOrExtentTensor(result))
 )]
 pub struct BroadcastOp {
     pub shapes: Vec<ValueId>,

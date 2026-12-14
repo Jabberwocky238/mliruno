@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.get_extent",
     format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SizeOrIndex(extent))
 )]
 pub struct GetExtentOp {
     pub shape: ValueId,
