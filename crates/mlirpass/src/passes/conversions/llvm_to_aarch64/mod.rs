@@ -143,7 +143,7 @@ impl SelectTarget for Aarch64Select {
 /// 有副作用的 aarch64 op（结果没人用也不能删）：调用、系统指令
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("aarch64.");
-    matches!(n, "bl" | "blr" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf")
+    matches!(n, "bl" | "blr" | "invoke" | "landing_pad" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf")
 }
 
 /// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；
