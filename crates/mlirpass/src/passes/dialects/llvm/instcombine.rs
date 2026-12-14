@@ -1065,9 +1065,53 @@ impl<'a> Rule<'a> for GepNull {
     }
 }
 
+/// 三路比较（Rust `Ord::cmp` 的 `(a > b) as i8 - (a < b) as i8`）再与 -1 / 0 / 1 比：一次比较（同 LLVM InstCombine
+/// 对 `sub (zext (icmp ugt)), (zext (icmp ult))` 的折叠）。`== -1` → `a < b`、`== 0` → `a == b`、`== 1` → `a > b`，ne 取反；
+/// 有符号的同理。bsearch 的二分循环每圈少 5 条
+struct ThreeWay;
+
+impl<'a> Rule<'a> for ThreeWay {
+    type Root = llvm::ICmpOp;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use ICmpPredicate as P;
+        let ssa = rw.ssa();
+        if !matches!(r.predicate, P::Eq | P::Ne) {
+            return false;
+        }
+        let (Some(w), Some(c)) = (width(ssa.value(r.lhs).ty()), cint(ssa, r.rhs)) else { return false };
+        let Some(sub) = ssa.value(r.lhs).defining::<llvm::SubOp>() else { return false };
+        let cmp_of = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
+        let (Some(g), Some(l)) = (cmp_of(sub.lhs), cmp_of(sub.rhs)) else { return false };
+        let (x, y) = (g.lhs, g.rhs);
+        let signed = match (g.predicate, l.predicate) {
+            (P::Ugt, P::Ult) => false,
+            (P::Sgt, P::Slt) => true,
+            _ => return false,
+        };
+        // l 也要是 x < y（或写成 y > x 的不认）
+        if (l.lhs, l.rhs) != (x, y) {
+            return false;
+        }
+        let (lt, gt) = if signed { (P::Slt, P::Sgt) } else { (P::Ult, P::Ugt) };
+        let eq = r.predicate == P::Eq;
+        let pred = if c == mask(u64::MAX, w) {
+            if eq { lt } else if signed { P::Sge } else { P::Uge }
+        } else if c == 0 {
+            if eq { P::Eq } else { P::Ne }
+        } else if c == 1 {
+            if eq { gt } else if signed { P::Sle } else { P::Ule }
+        } else {
+            // 三路比较只会是 -1 / 0 / 1：其余常量 eq 恒假、ne 恒真
+            return to_const(rw, op, 1, u64::from(!eq));
+        };
+        rw.update(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, ..r.clone() })
+    }
+}
+
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(GepNull).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    t.add(ICmp).add(GepNull).add(ThreeWay).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
@@ -1327,5 +1371,32 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
         let got = run(src);
         assert!(!got.contains("i128"), "{got}");
         assert_eq!(got.matches("llvm.xor").count(), 1, "高半是 0，只剩 x ^ s：{got}");
+    }
+
+    /// `Ord::cmp` 的三路比较与 -1 / 0 / 1 比：各成一次比较（u32 与 i32）
+    #[test]
+    fn three_way_compare() {
+        let src = r#"llvm.func @f(%a: i32, %b: i32) -> i1 {
+  %m1 = llvm.mlir.constant(-1 : i8) : i8
+  %one = llvm.mlir.constant(1 : i8) : i8
+  %g = llvm.icmp "ugt" %a, %b : i32
+  %l = llvm.icmp "ult" %a, %b : i32
+  %zg = llvm.zext %g : i1 to i8
+  %zl = llvm.zext %l : i1 to i8
+  %o = llvm.sub %zg, %zl : i8
+  %lt = llvm.icmp "eq" %o, %m1 : i8
+  %gs = llvm.icmp "sgt" %a, %b : i32
+  %ls = llvm.icmp "slt" %a, %b : i32
+  %zgs = llvm.zext %gs : i1 to i8
+  %zls = llvm.zext %ls : i1 to i8
+  %os = llvm.sub %zgs, %zls : i8
+  %ngt = llvm.icmp "ne" %os, %one : i8
+  %r = llvm.and %lt, %ngt : i1
+  llvm.return %r : i1
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.sub") && !got.contains("llvm.zext"), "{got}");
+        assert!(got.contains("llvm.icmp \"ult\" %arg0, %arg1") && got.contains("llvm.icmp \"sle\" %arg0, %arg1"), "{got}");
     }
 }
