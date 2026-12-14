@@ -751,7 +751,9 @@ impl<T: IselTarget> Plan<T> {
             let mut out = Vec::with_capacity(self.ic as usize);
             for q in 0..self.ic as i64 {
                 let addr = byte_gep(b, base, off + q * self.vf as i64 * size, at);
-                out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment: ld.alignment.clone(), ..Default::default() }, at));
+                // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
+                let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
+                out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment, ..Default::default() }, at));
             }
             parts.insert(res, out);
             return;
