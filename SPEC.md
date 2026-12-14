@@ -1369,3 +1369,164 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
   - 测试库（basic / globals / arith）补 panic handler：O0 的检查失败现在同 rustc 调 core 的 panic
 - 遗留：Rust ABI 里 ≤16 字节的聚合实参后端仍按指针传（rustc 按整数放寄存器），与 LLVM 编的非泛型 core 函数互调时会错位，
   探测程序没碰到；aarch64 的 `nand` / 最值 / 浮点 `atomicrmw` 未做；SIMD 只做整数元素。
+
+### 12.17 访存事实与别名层、verify 补齐、冗余压缩（用户 2026-12-13 定；统筹：会话 011c98"mliruno 冗余实现与 alias/verify 覆盖情况"）
+
+用户的要求原话归纳：
+1. 访存信息只留一套：op 定义里声明的访存事实（`traits(Reads(..), Writes(..), ..)`，`mlirformat::MemAccess`）**顶替** `mlirpass/src/behaviors/effects/` 的手写副作用；
+2. 自己判断访存的 pass 一律改问别名层；重复的地址 / 常量 / 布局计算**用"trait + 实现 + 操作 trait"抽离**，目标是**减少代码行数、消除各份实现之间不一致的行为（UB）**；
+3. 上游 MLIR 有 verify（hasVerifier / 类型约束 / 检查型 trait）的 op，mliruno 要**全部**补上；
+4. 第三节列出的冗余全部压缩（选指令公共层、小工具函数、地址追溯）。
+
+总原则（四项都适用）：
+- **顶替，不新增**（"Replace, don't add"）：新机制落地的同一提交里删掉旧实现；不留"新旧两条路都能走"。每个提交说明里写 `wc -l` 前后的行数，**行数必须下降**（verify 补齐除外）。
+- **trait + 实现 + 操作 trait**：
+  - "实现"——事实挂在**数据所在的那层**：op 的事实（访存、是否常量、地址派生）由 op 结构体实现 trait（多数由 `#[mlir::op]` 按 `traits(..)` 生成，手写读写的 op 手写 `impl`）；
+  - "操作 trait"——pass 用的查询挂在 `SsaCfg` / `Rewriter` / `Type` 上（扩展 trait，`impl ... for SsaCfg<'_>`），pass 里只调方法，不写自由函数（同"No free functions"）；
+  - 不开视图口子（同 6.4"不开视图"）、不用函数指针表做 pass 层派发、op 集合静态列出。
+- **消除不一致**：同一个问题只有一个答案。下面 12.17.2 列了已查到的不一致，合并时以"保守且正确"的一份为准，其余调用方的行为随之改变的要在提交里写明并跑回归。
+- 回归：`~/unotest/run.py`（全量，报 x/7651 不得下降）+ 改到的 crate 的 `cargo test --release`（用自己的 `CARGO_TARGET_DIR`）+ 碰到后端的跑 `exts/rustc_codegen_mliruno/tests/run-*.sh` 三个架构；只 add 自己的 hunk、不 push、不 `cargo fmt`。
+- 完成一项：在本节表里划掉、写提交号，并 SendMessage 告诉统筹 011c98。
+
+#### 12.17.1 访存事实顶替 `behaviors/effects`（A）
+
+现状（HEAD 81f0e8ba8 + 工作区未提交的别名层）：
+- 新机制：`mlirformat/src/mem_access.rs`（`MemAccess` / `Access` / `AccessKind{Read,Write}` / `AccessSize{Type,Bytes,Fixed}` / `ordered` / 别名域），
+  宏 `macros/src/op/mem_access.rs` 认 `Reads(地址, 值)` / `Writes` / `ReadsBytes(地址, 长度)` / `WritesBytes` / `Ordered(字段..)` / `AliasScopes(域, 不重叠域)`。
+  只有 7 个 llvm op 声明了（load、store、memcpy、memcpy.inline、memmove、memset、memset.inline）。
+- 旧机制：`behaviors/effects/` 1543 行，`EffectsTable::upstream()` 手工登记 139 个 op：linalg 98（全是"memref 操作数读写 + RECURSIVE"一个模式）、memref 11、vector 11、affine 6、
+  gpu 4、bufferization 3、llvm 3（alloca、inline_asm、noalias.scope.decl）、riscv 2（csrrs）、cf 1（assert）。`EffectsTable` 还有 7 个使用处（cse、canonicalize、trivial_dce、
+  通用 licm、remove_dead_values、ownership_dealloc 等），`alias::AccessTable` 又是一张按 op 名登记的表——两张表、两套来源。
+- `MemAccess` 现在表达不了旧机制里的：分配 / 释放（`Alloc` / `Free`，含 `AutomaticAllocationScope` 资源）、"整个对象"（memref 操作数，没有字节大小）、可变个数操作数
+  （linalg 的 ins/outs）、只在操作数是缓冲区类型时才算（vector.transfer_* 作用在张量上没有副作用）、不特定位置的读写（cf.assert、vector.print、inline_asm 带 side effects）、
+  易变资源（riscv csrrs 读计数器）、递归副作用（linalg 体）。
+
+做法：
+1. 扩 `mlirformat::Access`：`kind` 加 `Alloc` / `Free`；`addr: Option<ValueId>`（`None` = 不特定位置）；`resource: Resource{Memory, Volatile, AutomaticAllocationScope}`
+   （`Resource` 从 mlirpass 挪到 mlirformat，mlirpass 的 `Effect` / `EffectKind` / `Resource` 删除，pass 直接用 `Access`）；`AccessSize` 加 `Whole`（整个对象，memref）。
+2. 扩 traits 词汇（宏 `mem_access.rs`，`NAMES` 同步，verify 不当约束）：
+   - `Reads(x)` / `Writes(x)` 单参数：读写 `x` 指向的整个对象；`x` 可以是可变个数 / 可选字段；**只在值的类型是缓冲区（memref / unranked memref / `!llvm.ptr`）时生效**，
+     张量自动跳过（统一了 vector.transfer_*、bufferization.materialize_in_destination、linalg 的"只算 memref 操作数"）；
+   - `Allocates(结果)` / `AllocatesScoped(结果)`（栈上，`AutomaticAllocationScope`）/ `Frees(操作数)`；
+   - `ReadsAny` / `WritesAny`（无参：不特定位置；带一个字段参数：字段成立时才有，同 `Ordered` 的"成立"）——cf.assert、vector.print、`llvm.inline_asm`（`WritesAny(has_side_effects)`）；
+   - `VolatileRead` / `VolatileWrite`（同上，可带条件字段）；riscv csrrs 的"rs1 不是 zero 才写"放不进字段条件的，在 riscv 方言手写 `impl MemAccess`（riscv 本来就是手写读写的 op）；
+   - affine.dma_start / dma_wait 的操作数位置靠 map 算，手写 `impl MemAccess`（与 op 同文件）；
+   - linalg 结构化 op：`HasRecursiveMemoryEffects` trait 位 + `Reads(inputs) Writes(outputs)`（字段名按 `linalg_named` 宏生成的结构体；从严时 inputs 也写，保持现行为再收紧要另提）。
+3. `#[mlir::op]` 生成的 `MemAccess` 进 `OpRecord`（`IrFns` 加 `mem_access`，没声明的 op 为"未知"，`NoMemoryEffect` 的为空），**删掉 `alias::AccessTable` 与 `EffectsTable` 的登记表**：
+   副作用查询变成 `Dialects` / 注册表上的一个方法，所有 pass 不再各自 `EffectsTable::upstream()`。查询语义保持：`NoMemoryEffect` → 空；声明了 → 声明的；`HasRecursiveMemoryEffects` → 并上内部；否则未知。
+4. 逐个方言把 139 个登记改成 op 定义里的 traits，删 `behaviors/effects/*.rs`（预计 −1400 行；只剩 mod.rs 里的查询与 `trivially_dead` 等，挪到别名层旁边）。
+5. 补上旧机制本来就没覆盖、上游有 `MemRead` / `MemWrite` / `MemAlloc` / `MemFree` 的 op（memref.alloca_scope、gpu 其余、sparse_tensor、nvgpu、amdgpu、xegpu 的 load/store 类）——
+   用 tblgen JSON 里操作数 / 结果上的 `MemoryEffects` 装饰逐个对照，清单写进本节。
+6. 机器方言（riscv / aarch64 / x86）的访存指令声明访存事实：地址 = 基址寄存器值 + 立即数偏移（`Reads(base, 值)` 加 `Offset(imm)` 项，宏生成 `Access.offset`），供 12.17.2 的调度用。
+
+验收：`EffectsTable` 类型、`behaviors/effects/` 目录、`alias::AccessTable` 都不存在；全仓库 `Effects for` 0 处；unotest 不降；`cse` / `licm` / `trivial_dce` 的测试全过。
+
+#### 12.17.2 地址模型统一进别名层，自己判断访存的 pass 改问别名层（B）
+
+查到的重复与不一致（"UB"）：
+| 重复 | 位置 | 不一致 |
+|---|---|---|
+| gep 常量偏移 3 份 | `passes/transforms/sroa.rs:297 gep_offset`、`passes/dialects/llvm/sroa.rs:285 gep_offset`（别名层用这份）、`passes/dialects/llvm/instcombine.rs:673 const_gep_bytes`+`gep_indices` | transforms/sroa：`idx[0] as u64 * size` 不查溢出（debug panic / release 回绕），负下标直接放弃，只认原始常量下标；llvm/sroa：`checked_*`，动态下标是常量也认；instcombine：所有动态下标都按 `dynamic_indices[0]` 的位宽做符号扩展（下标位宽不同就算错），且要求 32/64 位指针两种布局结果相同 |
+| 数据布局 2 套 | `conversions::LlvmTy`（按 `ptr_bits`，LLVM 布局）、`transforms/sroa.rs` 的 `size_of` / `layout` / `agg`（MLIR 缺省布局：`w<64` 对齐取 2 的幂否则 4） | 同一个 `!llvm.struct<(i8, i64)>` 两份算出的大小不同 |
+| 底层对象 2 份 | `alias/mod.rs loc_at`（只穿 gep）、`transforms/inline.rs:1064 underlying_objects`（穿 gep、select、块参数） | 别名层看不穿 select / 块参数，inline 看得穿 |
+| 逃逸分析 3 份 | `alias/mod.rs escapes`、`dialects/llvm/memory.rs`（instcombine 的 alloca 用途分类）、两份 sroa / mem2reg 的用途遍历 | 认的"不算逃逸"的 op 集合各不相同（memcpy 源、lifetime、volatile） |
+| 溢出 | `alias/mod.rs alias_loc` 里 `y + n as i64`、`x >= y + n` | 偏移接近 i64 上界时 debug panic、release 判错 |
+| 常量 7+ 份 | 见 12.17.4 的 `const_int` | |
+
+做法（trait + 实现 + 操作 trait）：
+1. **实现**（op 层）：派生地址的 op 实现 `PtrDerive`（mlirpass 别名层定义）：`fn base(&self) -> ValueId`、`fn offset(&self, ssa, layout: &dyn ..) -> Offset{Const(i64), Unknown}`、
+   是否"同一对象内"（inbounds）。实现者：`llvm.getelementptr`、`llvm.bitcast`、`llvm.addrspacecast`、`memref` 的视图类 op（subview / reinterpret_cast / cast，偏移按 strides 算）、
+   机器方言的 `addi` 类地址计算。`select` / 块参数 由别名层统一处理成"多个来源"。
+2. **布局**：一个 `DataLayout` trait（`size`、`align`、`field_offset`），两个实现 `LlvmLayout{ptr_bits}` 与 `MlirDefaultLayout`；`LlvmTy` 的布局计算与 `transforms/sroa.rs` 的
+   `size_of`/`layout`/`agg` 都并进去（上游 mlir `sroa` 用 `MlirDefaultLayout`，`llvm-sroa`、别名层用 `LlvmLayout`）。
+3. **操作 trait**（别名层，`FuncAlias` 的方法）：`decompose(p) -> (Base, Offset)`、`underlying_objects(p) -> Option<Vec<ValueId>>`、`escapes(v)`、`uses_of(alloca) -> 用途分类`（只读 / 只写 / 复制源 / lifetime / gep / 其他），
+   全部偏移运算用 `checked_*`，溢出即"不知道"。
+4. 改调用方（删自己的那份）：
+   - `transforms/inline.rs`：`underlying_objects` 删，改用别名层；
+   - `dialects/llvm/memory.rs`：用途分类改用 `uses_of`；
+   - `transforms/sroa.rs`、`dialects/llvm/sroa.rs`、`transforms/mem2reg.rs`：偏移、用途遍历改用别名层；
+   - `dialects/llvm/instcombine.rs`：`gep_indices` / `const_gep_bytes` / `ptr_base_off` 删，改用 `decompose`（顺带修掉按 `dynamic_indices[0]` 扩展位宽的错）；
+   - `transforms/cse.rs`、`transforms/licm.rs`、`transforms/affine_licm/`、`transforms/canonicalize.rs`：读与写之间问 `FuncAlias::alias`，No 的可以越过（现在只读 op 跨不过任何写）；
+     memref 层由 12.17.1 的 `Reads(x)` 给出对象，别名层对 memref 的基对象（alloc / alloca / get_global / 函数参数 + `noalias`）同样分类；
+   - `transforms/sched.rs`（pre-RA 调度）及 `aarch64_sched.rs` / `riscv_sched.rs`：读写边只在 `alias != No` 时加（现在任意两次读写都串行），依赖 12.17.1 第 6 步。
+5. 验收：全仓库只剩一处 gep 偏移、一处布局、一处底层对象、一处逃逸；`rg "fn (gep_offset|const_gep_bytes|underlying_objects|escapes)"` 只在别名层；调度后指令数 / 动态指令数（12.3 的口径）不变差。
+
+#### 12.17.3 verify 按上游补齐（C）
+
+口径：`scripts/verify/gap.py <清单>`（本节新增；llvm-tblgen 导出上游 td 的 JSON，对照 mliruno op 的 traits(..)）。2026-12-13 结果：已移植的上游 op 1855 个，上游带校验 1735 个，
+**mliruno 没有任何检查的 1262 个，其中上游有手写 hasVerifier 的 346 个**。按方言（ported / 上游有校验 / 上游 hasVerifier / 缺 / 缺中 hasVerifier）：
+
+| 方言 | 移植 | 上游有 | hasVerifier | 缺 | 缺中 hasVerifier |
+|---|---|---|---|---|---|
+| rocdl | 373 | 364 | 0 | 349 | 0 |
+| nvvm | 208 | 194 | 98 | 182 | 92 |
+| llvm | 296 | 294 | 37 | 171 | 30 |
+| transform | 234 | 150 | 46 | 136 | 36 |
+| tosa | 102 | 102 | 52 | 61 | 45 |
+| gpu | 68 | 68 | 16 | 58 | 7 |
+| shape | 40 | 40 | 12 | 37 | 11 |
+| sparse_tensor | 32 | 32 | 24 | 32 | 24 |
+| amdgpu | 47 | 45 | 33 | 29 | 20 |
+| async | 29 | 29 | 4 | 28 | 3 |
+| nvgpu | 26 | 26 | 14 | 25 | 13 |
+| xevm | 26 | 25 | 9 | 25 | 9 |
+| xegpu | 20 | 20 | 13 | 19 | 12 |
+| vector | 39 | 39 | 28 | 18 | 10 |
+| mpi | 17 | 17 | 1 | 17 | 1 |
+| shard | 22 | 22 | 2 | 16 | 2 |
+| affine | 16 | 16 | 16 | 11 | 11 |
+| linalg（非结构化） | 8 | 8 | 8 | 8 | 8 |
+| ml_program | 11 | 9 | 3 | 8 | 3 |
+| memref | 32 | 31 | 19 | 7 | 1 |
+| tensor | 21 | 21 | 15 | 5 | 0 |
+| index | 26 | 26 | 0 | 5 | 0 |
+| func | 5 | 5 | 1 | 5 | 0 |
+| cf | 4 | 4 | 1 | 4 | 1 |
+| quant | 3 | 3 | 3 | 3 | 3 |
+| bufferization | 7 | 6 | 3 | 3 | 2 |
+| complex | 29 | 29 | 2 | 2 | 2 |
+| arith / math / scf / ub | — | — | — | 0 | 0 |
+
+另：`LinalgStructuredOps.td`（98 个具名结构化 op，`#[mlir::linalg_named]`）、ArmSME、OpenMP、OpenACC、SMT、部分 SPIR-V 的 td 导不出 JSON，不在上表；
+其中 **linalg 98 个具名 op 上游都走 `LinalgStructuredInterface::verifyStructuredOpInterface`**（indexing_maps 个数 = 操作数个数、每个 map 的维数 = 循环数、
+结果的秩、region 块参数类型），由 `linalg_named` 宏统一生成一个检查即可；arm 方言（含 SME/SVE/NEON）按 `ArmSMEOps.td` 手工对照。
+x86 / riscv / aarch64 / ks 等机器方言上游 MLIR 没有，不在此项（寄存器类、立即数范围由类型与读写保证）。
+
+做法：
+- 先补**词汇**（`mlirformat::TypeConstraint` 变体与宏 `TYPE_CONSTRAINTS`、`TRAIT_CHECKS` 同步）：缺口里上游用得最多的类型约束是 `I32`(442)、`LLVM_Type`(137)、`F32`(116)、`Index`(85)、
+  `Tosa_Shape`(80)、`LLVM_AnyPointer`(46)、`I1`、`AnyMemRef`、`Tosa_TensorAtLeast1D`、`AnySignlessInteger`、`LLVM_AnyVector`、`AnyVectorOfNonZeroRank`、`I64`、
+  `TransformHandleTypeInterface`(197)、`TransformParamTypeInterface`、`Tosa_Tensor*`、`LLVM_AnyFloat`、`ROCDL_V{2,3,6}I32Type`、`AnySparseTensor`、`Shape_SizeOrIndexType`；
+  trait：`AllElementTypesMatch`(22)、`TypesMatchWith`(11)、`AllShapesMatch`(8)、`AttrSizedOperandSegments`(49，段长之和 = 操作数个数)、`HasParent`/`ParentOneOf`、`PredOpTrait`（逐个写成 Constraint）。
+  名字一律同 ODS；带参数的类型（`ROCDL_V3I32Type`、`I32`）用通用变体 `Int(32)`、`VectorOf(Int(32), 3)` 之类表达，不要一族一个变体。
+  公共词汇加在 `mlirformat/src/constraint/`，只一个方言用的放方言目录的 `constraints.rs`（同 6.4）。
+- hasVerifier 的逻辑照上游 `*.cpp` 的 `verify()` 逐条写成 `Constraint`，报错文字同上游（`-verify-diagnostics` 要逐字对上）；每个方言一个 `test_verify.rs`，用上游 `*invalid*.mlir` 的用例。
+- 每做完一个方言，`gap.py` 该方言的"缺"归零（个别做不了的写进本节"遗留"并说明原因）；`--verify` 在上游 660 个 fixture 上不得新增误报。
+
+#### 12.17.4 冗余压缩（D）
+
+1. **选指令公共层**（`passes/conversions/llvm_to_{x86,aarch64,riscv}`，共 16903 行）：x86 与 aarch64 连续 ≥3 行相同的约 2500 行
+   （`wide.rs` 601/695、`int.rs` 444/521、`ctrl.rs` 323/626、`intr.rs` 288/406、`float.rs` 224/332、`emit.rs` 209/457、`mod.rs` 164/207、`mem.rs` 141/212、`atomic.rs` 62/144、`rotate.rs` 38/95），
+   riscv 与它们相同 25–50%。做法：`conversions/isel/`（新目录，不是新 crate）放与目标无关的部分——i128 / 宽整数拆分、浮点字面量转位（`float_bits(lit, double)` 三份逐字相同）、
+   intrinsic 展开为调用 / 序列、控制流与 switch 降级、`Emit` 的通用部分；定义"目标"trait（`IselTarget`：寄存器类、立即数范围、加减乘移位比较的具体 op、调用约定），三家各实现一份，
+   公共层按 trait 写一次。验收：三家合计至少 −2000 行；`run-*.sh` 三个架构、`probe.sh`、x86 探测 34/34、llvm-mc 对照不退。
+2. **小工具函数**（pass 层的自由函数复制）：`ty_of` 16 份、`const_int` 7 份（返回 i64 / u64 / i128 三种，认的常量 op 与字面量写法各不相同：gvn 把负数 `as u64`、
+   ownership_dealloc 只认 arith.constant、alias / llvm::sroa 只认 llvm.mlir.constant、有的认 `true`/`false` 有的不认、有的 `parse_int`（十六进制）有的 `trim().parse()`）、`int_attr` 7、`konst` 6、
+   `float_bits` 6、`index_const` 5、`i32c` 5、`is_int` 5、`static_shape` 4、`const_index` 4、`cint`、`attr_int`、`truthy`/`is_false`/`not_volatile`、`parse_int`。做法：
+   - 实现：常量类 op（`arith.constant`、`llvm.mlir.constant`、`index.constant`、`index.bool.constant`、`ub.poison` 除外）实现 `ConstantLike { fn value(&self) -> &Attribute }`（mlirformat，op 层）；
+   - 操作 trait（mlirpass）：`ConstQuery for SsaCfg`：`const_int(v) -> Option<ApInt>`（按值的类型位宽解释，有符号 / 无符号由调用方 `.as_i64()` / `.as_u64()` 显式取，不许 `as`）、`const_index`、`const_float`、`const_attr`；
+     `Build for Rewriter`：`ty_of`、`index_const`、`int_const(w, v)`、`i32_const`；`Attribute` 的 `as_int` / `is_true`（mlircontext 已有的就用已有的）；`Type::static_shape` / `is_int(w)` / `float_bits`（mlircontext）。
+   - 删掉全部复制；`rg "^fn (ty_of|const_int|konst|cint|index_const|i32c|const_index|static_shape|is_int|int_attr|attr_int|float_bits)\b"` 结果为 0。预计 −400 行。
+3. **地址追溯**：并入 12.17.2。
+4. 两份 sroa（`llvm-sroa` 与上游 `sroa`）是 12.3 定下的，**不合并 pass**，只合并它们的布局 / 偏移 / 用途遍历（12.17.2）。
+
+#### 12.17.5 分派（2026-12-13，统筹 011c98；四个会话均摊，每人一个结构性任务 + 约 330 个 verify 缺口，没有人空手）
+
+| 会话 | 结构性任务 | verify 份额（12.17.3，约 330 个） | 先后 |
+|---|---|---|---|
+| indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 + nvvm 182 = 353 | 先提交工作区里未提交的别名层（若是你写的），再做 |
+| 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表；cse / licm / affine_licm / canonicalize 改问别名层 | transform 136 + tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 325 | 与 a00e77 共用别名层文件，先约好接口（`Access` 结构由你定，`FuncAlias` 由 a00e77 定） |
+| mliruno 编译 Rust、C、C++ 支持 [b506ae] | 12.17.4-1 选指令公共层（`conversions/isel/` + `IselTarget`，三家合计 ≥ −2000 行）；12.17.1 第 6 步机器方言访存事实 | rocdl 349 | 选指令改完先跑三个架构的 run-*.sh |
+| jw238-1f [f201c8]（verify 负责人） | 12.17.3 公共词汇（`TypeConstraint` 通用变体、`AllElementTypesMatch` / `TypesMatchWith` / `AllShapesMatch` / `AttrSizedOperandSegments` / `ParentOneOf`）——**最先做，别人等它**；12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build`） | 其余 27 个方言：sparse_tensor 32、amdgpu 29、async 28、nvgpu 25、xevm 25、xegpu 19、vector 18、affine 11、linalg 8 + 98 个具名结构化 op（宏统一生成）、ml_program 8、memref 7、tensor 5、index 5、func 5、cf 4、quant 3、bufferization 3、complex 2、ub 1、arm（手工对照 ArmSME）≈ 336 | 词汇先行；`ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
+
+- 共享文件（`mlirformat/src/constraint/`、`macros/src/op/*.rs`、`alias/mod.rs`、`mlirformat/src/mem_access.rs`）按 hunk 提交，冲突时等 3 秒重读重试，三次不成找对方协商（CLAUDE.md）。
+- 进度：每人完成一个方言 / 一步就在本表后面追加"完成：…（提交号，行数变化，unotest x/7651）"。统筹 011c98 汇总、答疑；统筹答不了的问用户。
