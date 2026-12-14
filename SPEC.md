@@ -1573,11 +1573,13 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 |---|---|---|---|
 | indvars 续做 [a00e77]（中端） | 12.17.2 地址模型与别名层：`PtrDerive` / `DataLayout` / `decompose` / `underlying_objects` / `escapes` / `uses_of`；改 inline、instcombine、memory.rs、两份 sroa、mem2reg、sched | llvm 171 | 别名层由 b506ae 先提交（它写的），之后归你 |
 | 四个同事广播协作 [0461d9] | 12.17.1 访存事实顶替 effects：扩 `Access` 与 traits 词汇、`OpRecord` 带 `mem_access`、139 个 op 迁移、删 `behaviors/effects/` 与两张登记表（上游同名 pass 不改语义） | tosa 61 + gpu 58 + shape 37 + mpi 17 + shard 16 = 189 | `Access` 结构由你定，`FuncAlias` 由 a00e77 定 |
-| mliruno 编译 Rust、C、C++ 支持 [b506ae] | 先提交工作区的别名层；12.17.4-1 选指令公共层（`conversions/isel/` + `IselTarget`，三家合计 ≥ −2000 行）；12.17.1 第 6 步机器方言访存事实 | —（结构性任务最重） | |
+| mliruno 编译 Rust、C、C++ 支持 [b506ae] | 别名层（23d6d70b9）、选指令公共层前三步（3fbd4d7cd、c338af9a2、f751a06b5，累计 −736）已交；**12-13 用户改派去 ~/docc-mliruno，余下转出**（见下两行） | — | |
 | jw238-1f [f201c8]（verify 负责人） | 12.17.3 公共词汇（`TypeConstraint` 通用变体、`AllElementTypesMatch` / `TypesMatchWith` / `AllShapesMatch` / `AttrSizedOperandSegments` / `ParentOneOf`）——**最先做，别人等它** | 核心方言：vector 18、affine 11、linalg 8 + 98 个具名结构化 op（宏统一生成）、ml_program 8、memref 7、tensor 5、index 5、func 5、cf 4、quant 3、bufferization 3、complex 2、ub 1、arm（对照 ArmSME）≈ 180 | 词汇做完通知全体 |
 | jw238-43 [1d8e41] | 12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build` / `Type`、`Attribute` 方法），删光复制 | rocdl 349（多为 `I32` / 向量类型约束） | `ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
 | jw238-5b [c05196] | — | nvvm 182 + sparse_tensor 32 + amdgpu 29 + async 28 = 271 | |
 | 12.11 x86 [3fe3bb] | — | transform 136 + nvgpu 25 + xevm 25 + xegpu 19 = 205 | |
+| ↳ 12.11 x86 [3fe3bb]（接 b506ae） | 12.17.1 第 6 步机器方言访存事实（riscv / aarch64 / x86 访存指令 impl MemAccess；需求清单见 42 → b506ae 转来的 8 条：成对形式一条合计、addr=基址 + offset=已乘比例字节偏移、寄存器偏移用 Whole、pre/post-index、ordered、调用 / 屏障 ReadsAny+WritesAny、x86 disp / index），每做完一个架构报 42 | — | 42 的调度读写边等它 |
+| ↳ jw238-5b [c05196]（接 b506ae，nvvm 之后） | 12.17.4-1 选指令公共层余下步骤（三家合计 ≥ −2000 行，已减 736；下一步 float / mem / call 规则并入 `conversions/isel/`） | — | |
 
 - 共享文件（`mlirformat/src/constraint/`、`macros/src/op/*.rs`、`alias/mod.rs`、`mlirformat/src/mem_access.rs`）按 hunk 提交，冲突时等 3 秒重读重试，三次不成找对方协商（CLAUDE.md）。
 - 进度：每人完成一个方言 / 一步就在本表后面追加"完成：…（提交号，行数变化）"，并 SendMessage 给 011c98；回归结果由 011c98 追加。统筹答不了的问用户。
