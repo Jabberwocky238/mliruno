@@ -40,28 +40,54 @@ use mlircontext::{Attribute, Context, Dim, OpId, ShapedType as _, Type, ValueId}
 
 use crate::SsaCfg;
 
-/// 校验报错的两种写法，对应上游的 `emitOpError`（调用方加 "'<op 名>' op " 前缀，约束直接返回文字即可）与 `emitError`（不加前缀）。
-/// 报错仍是 `String`：[`plain`](Self::plain) 在文字前加一个标记字符，加前缀的调用方一律经 [`line`](Self::line) 拼出完整一行。
-/// 移植上游手写 verify 时，上游是 `emitError()` 的用 `plain`
-pub struct VerifyMsg;
+/// 校验报错：同上游 `emitOpError`（[`Op`](Self::Op)，报出时加 "'<op 名>' op " 前缀）或 `emitError`（[`Plain`](Self::Plain)，不加）。
+/// `From<String>` 是 `Op`：约束直接返回文字即可；移植上游手写 verify 时，上游是 `emitError()` 的写 [`plain`](Self::plain)。
+/// 报出的一行由 [`line`](Self::line) 拼出；`Display` 只是文字本身（不带前缀）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyMsg {
+    /// 上游 `emitOpError`
+    Op(String),
+    /// 上游 `emitError()`
+    Plain(String),
+}
 
 impl VerifyMsg {
-    /// 不加前缀的标记
-    const PLAIN: char = '\u{1}';
-
     /// 同上游 `emitError()`：报出的一行不带 "'<op 名>' op "
-    pub fn plain(msg: impl Into<String>) -> String {
-        let mut s = String::from(Self::PLAIN);
-        s.push_str(&msg.into());
-        s
+    pub fn plain(msg: impl Into<String>) -> Self {
+        Self::Plain(msg.into())
     }
 
-    /// op `name` 的报错 `msg` 的完整一行：一般的加 "'<op 名>' op " 前缀，[`plain`](Self::plain) 的原样
-    pub fn line(name: &str, msg: &str) -> String {
-        match msg.strip_prefix(Self::PLAIN) {
-            Some(m) => String::from(m),
-            None => format!("'{name}' op {msg}"),
+    /// 文字本身（不带前缀）
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Op(m) | Self::Plain(m) => m,
         }
+    }
+
+    /// 报给 op `name` 的完整一行：`Op` 加 "'<op 名>' op " 前缀，`Plain` 原样
+    pub fn line(&self, name: &str) -> String {
+        match self {
+            Self::Op(m) => format!("'{name}' op {m}"),
+            Self::Plain(m) => m.clone(),
+        }
+    }
+}
+
+impl From<String> for VerifyMsg {
+    fn from(m: String) -> Self {
+        Self::Op(m)
+    }
+}
+
+impl From<&str> for VerifyMsg {
+    fn from(m: &str) -> Self {
+        Self::Op(String::from(m))
+    }
+}
+
+impl core::fmt::Display for VerifyMsg {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.text())
     }
 }
 
@@ -69,8 +95,10 @@ impl VerifyMsg {
 /// `<名字 as Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`（`op` 是被校验的 op 自己，查父 op、相邻 op 时用）。
 /// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是字段引用的元组，由编译器核对字段类型。
 /// 报错的文字不带 op 名
+///
+/// 实现者返回 `Result<(), String>`（同 `emitOpError`）或 `Result<(), VerifyMsg>`（要 `emitError` 时）；宏统一转成 [`VerifyMsg`]
 pub trait Constraint<A> {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, args: A) -> Result<(), String>;
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, args: A) -> Result<(), impl Into<VerifyMsg>>;
 }
 
 // 按 trait 位的通用检查（MLIR `OpDefinition.cpp` 的 `OpTrait::impl::verify*`），文字同上游。
@@ -343,7 +371,7 @@ mod tests {
 
     #[test]
     fn verify_msg_prefix() {
-        assert_eq!(VerifyMsg::line("func.return", "has 0 operands"), "'func.return' op has 0 operands");
-        assert_eq!(VerifyMsg::line("func.return", &VerifyMsg::plain("type of return operand 0")), "type of return operand 0");
+        assert_eq!(VerifyMsg::from("has 0 operands").line("func.return"), "'func.return' op has 0 operands");
+        assert_eq!(VerifyMsg::plain("type of return operand 0").line("func.return"), "type of return operand 0");
     }
 }

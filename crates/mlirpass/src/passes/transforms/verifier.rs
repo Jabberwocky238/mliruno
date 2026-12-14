@@ -57,7 +57,7 @@ impl Verifier {
     pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), VerifyError> {
         let mut run = Run { ctx, ssa, symbols: &self.symbols, tables: SymbolTables::new(), position: IdMap::default(), trees: IdMap::default() };
         for op in ssa.op(root).preorder() {
-            run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::line(ssa.op(op).name(), &m) })?;
+            run.op(op).map_err(|m| VerifyError { op, message: VerifyMsg::from(m).line(ssa.op(op).name()) })?;
         }
         Ok(())
     }

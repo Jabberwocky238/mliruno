@@ -69,7 +69,7 @@ impl TypeConstraint for quant_IntegerOrQuantizedScalarOrTensor {
 pub struct SameScalarOrTensorShape;
 
 impl Constraint<(&ValueId, &Type<'static>)> for SameScalarOrTensorShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let i = ssa.value(*input).ty();
         let scalar = |t: &Type<'_>| signless_int(t) || matches!(t, Type::Float(_)) || quantized(t);
         let tensor = |t: &Type<'_>| t.shaped().filter(|s| s.kind == ShapedKind::Tensor).map(|s| s.shape.clone());
@@ -79,7 +79,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for SameScalarOrTensorShape {
             (Some(Some(a)), Some(Some(b))) => a == b,
             _ => false,
         };
-        if ok { Ok(()) } else { Err(String::from("failed to verify that input and result are both scalars or both tensors with matching shape")) }
+        if ok { Ok(()) } else { Err(String::from("failed to verify that input and result are both scalars or both tensors with matching shape").into()) }
     }
 }
 
@@ -87,11 +87,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for SameScalarOrTensorShape {
 pub struct IntegerAndQuantizedCombination;
 
 impl Constraint<(&ValueId, &Type<'static>)> for IntegerAndQuantizedCombination {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let i = ssa.value(*input).ty();
         let (iq, ii) = (scalar_or_tensor(i, quantized), scalar_or_tensor(i, signless_int));
         let (rq, ri) = (scalar_or_tensor(result, quantized), scalar_or_tensor(result, signless_int));
-        if (iq && ri) || (ii && rq) { Ok(()) } else { Err(String::from("failed to verify that input must be integer and result must be quantized, or vice versa")) }
+        if (iq && ri) || (ii && rq) { Ok(()) } else { Err(String::from("failed to verify that input must be integer and result must be quantized, or vice versa").into()) }
     }
 }
 
@@ -192,30 +192,30 @@ fn elem_of<'t>(ty: &'t Type<'t>) -> &'t Type<'t> {
 }
 
 /// 上游 `verifyPerAxisQuantization`
-fn per_axis(container: &Type<'_>, axis: i64, scales: usize) -> Result<(), String> {
-    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use per-axis quantization")) };
+fn per_axis(container: &Type<'_>, axis: i64, scales: usize) -> Result<(), crate::VerifyMsg> {
+    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use per-axis quantization").into()) };
     let Some(dims) = s.dims() else { return Ok(()) };
     let rank = i64::try_from(dims.len()).unwrap_or(i64::MAX);
     if axis >= rank {
-        return Err(String::from("quantized dimension must be less than tensor rank"));
+        return Err(String::from("quantized dimension must be less than tensor rank").into());
     }
     let size = dims[usize::try_from(axis).unwrap_or(0)];
     if size != mlircontext::Dim::DYNAMIC && usize::try_from(size).ok() != Some(scales) {
-        return Err(String::from("quantized dimension size does not match number of scales"));
+        return Err(String::from("quantized dimension size does not match number of scales").into());
     }
     Ok(())
 }
 
 /// 上游 `verifyQuantizationOp`：表达类型同浮点类型，按轴量化时轴与尺度个数对得上
-fn quantization(q: &Type<'_>, float: &Type<'_>, container: &Type<'_>) -> Result<(), String> {
+fn quantization(q: &Type<'_>, float: &Type<'_>, container: &Type<'_>) -> Result<(), crate::VerifyMsg> {
     let Some((_, expressed, axis)) = uniform(q) else { return Ok(()) };
     if expressed != format!("{float}") {
-        return Err(String::from("expressed type in quantized type expected to match float type"));
+        return Err(String::from("expressed type in quantized type expected to match float type").into());
     }
     granularity(container, &axis)
 }
 
-fn granularity(container: &Type<'_>, g: &Granularity) -> Result<(), String> {
+fn granularity(container: &Type<'_>, g: &Granularity) -> Result<(), crate::VerifyMsg> {
     match g {
         Granularity::Plain => Ok(()),
         Granularity::PerAxis(a, n) => per_axis(container, *a, *n),
@@ -224,30 +224,30 @@ fn granularity(container: &Type<'_>, g: &Granularity) -> Result<(), String> {
 }
 
 /// 上游 `verifySubChannelQuantization`
-fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) -> Result<(), String> {
-    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use sub-channel quantization")) };
-    let Some(dims) = s.dims() else { return Err(String::from("tensor containing the sub-channel quantized type must be ranked")) };
+fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) -> Result<(), crate::VerifyMsg> {
+    let Some(s) = container.shaped().filter(|s| s.kind == ShapedKind::Tensor) else { return Err(String::from("scalar types may not use sub-channel quantization").into()) };
+    let Some(dims) = s.dims() else { return Err(String::from("tensor containing the sub-channel quantized type must be ranked").into()) };
     let rank = i64::try_from(dims.len()).unwrap_or(i64::MAX);
     let mut expected: Vec<i64> = alloc::vec![1; dims.len()];
     for &(axis, block) in blocks {
         if axis >= rank {
-            return Err(format!("quantized dimension {axis} must be less than tensor rank {rank}"));
+            return Err(format!("quantized dimension {axis} must be less than tensor rank {rank}").into());
         }
         let d = dims[usize::try_from(axis).unwrap_or(0)];
         if d != mlircontext::Dim::DYNAMIC && block != 0 && d % block != 0 {
-            return Err(format!("tensor dimension size {d} at axis {axis} must be divisible by the corresponding block size {block}"));
+            return Err(format!("tensor dimension size {d} at axis {axis} must be divisible by the corresponding block size {block}").into());
         }
         expected[usize::try_from(axis).unwrap_or(0)] = if d == mlircontext::Dim::DYNAMIC || block == 0 { mlircontext::Dim::DYNAMIC } else { d / block };
     }
     if dims.contains(&0) {
-        return Err(String::from("tensor dimension size of zero is not allowed with sub-channel quantization"));
+        return Err(String::from("tensor dimension size of zero is not allowed with sub-channel quantization").into());
     }
     if scales.len() != dims.len() {
-        return Err(format!("Rank of scales {} must match the rank of the tensor {}", scales.len(), dims.len()));
+        return Err(format!("Rank of scales {} must match the rank of the tensor {}", scales.len(), dims.len()).into());
     }
     for (i, (&e, &sd)) in expected.iter().zip(scales).enumerate() {
         if e != mlircontext::Dim::DYNAMIC && usize::try_from(e).ok() != Some(sd) {
-            return Err(format!("dimension size {sd} of scales tensor at axis {i} should match (tensor dimension at axis / block sizes at axis) = {e}"));
+            return Err(format!("dimension size {sd} of scales tensor at axis {i} should match (tensor dimension at axis / block sizes at axis) = {e}").into());
         }
     }
     Ok(())
@@ -257,9 +257,9 @@ fn sub_channel(container: &Type<'_>, blocks: &[(i64, i64)], scales: &[usize]) ->
 pub struct Dcast;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Dcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let i = ssa.value(*input).ty();
-        quantization(elem_of(i), elem_of(result), i).map_err(VerifyMsg::plain)
+        quantization(elem_of(i), elem_of(result), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 
@@ -267,9 +267,9 @@ impl Constraint<(&ValueId, &Type<'static>)> for Dcast {
 pub struct Qcast;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Qcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let i = ssa.value(*input).ty();
-        quantization(elem_of(result), elem_of(i), i).map_err(VerifyMsg::plain)
+        quantization(elem_of(result), elem_of(i), i).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 
@@ -277,7 +277,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Qcast {
 pub struct Scast;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Scast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let i = ssa.value(*input).ty();
         let (ie, re) = (elem_of(i), elem_of(result));
         let (q, int) = if quantized(ie) { (ie, re) } else { (re, ie) };
@@ -285,7 +285,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Scast {
         if !matches!(int, Type::Integer { width, .. } if *width == bits) {
             return Err(VerifyMsg::plain("storage type in quantized type expected to match integer type"));
         }
-        granularity(i, &axis).map_err(VerifyMsg::plain)
+        granularity(i, &axis).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 

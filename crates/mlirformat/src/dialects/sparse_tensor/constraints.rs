@@ -143,7 +143,7 @@ fn matching_width(t: &Type<'_>, width: u32) -> bool {
 }
 
 /// `verifyPackUnPack`
-fn pack_unpack(require_static: bool, stt: &Stt, values: &Type<'_>, levels: &[&Type<'_>]) -> Result<(), String> {
+fn pack_unpack(require_static: bool, stt: &Stt, values: &Type<'_>, levels: &[&Type<'_>]) -> Result<(), crate::VerifyMsg> {
     if require_static && !stt.static_shape() {
         return Err(VerifyMsg::plain(String::from("the sparse-tensor must have static shape")));
     }
@@ -178,7 +178,7 @@ fn pack_unpack(require_static: bool, stt: &Stt, values: &Type<'_>, levels: &[&Ty
 pub struct Assemble;
 
 impl Constraint<(&Vec<ValueId>, &ValueId, &Type<'static>)> for Assemble {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (levels, values, result): (&Vec<ValueId>, &ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (levels, values, result): (&Vec<ValueId>, &ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::of(result) else { return Ok(()) };
         let lv: Vec<&Type<'_>> = levels.iter().map(|v| ssa.value(*v).ty()).collect();
         pack_unpack(true, &stt, ssa.value(*values).ty(), &lv)
@@ -191,7 +191,7 @@ pub struct Disassemble;
 type DisassembleArgs<'f> = (&'f ValueId, &'f Vec<ValueId>, &'f ValueId, &'f Vec<Type<'static>>, &'f Type<'static>);
 
 impl Constraint<DisassembleArgs<'_>> for Disassemble {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, out_levels, out_values, ret_levels, ret_values): DisassembleArgs<'_>) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, out_levels, out_values, ret_levels, ret_values): DisassembleArgs<'_>) -> Result<(), crate::VerifyMsg> {
         if ssa.value(*out_values).ty() != ret_values {
             return Err(VerifyMsg::plain(String::from("output values and return value type mismatch")));
         }
@@ -208,7 +208,7 @@ impl Constraint<DisassembleArgs<'_>> for Disassemble {
 pub struct Convert;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Convert {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let (Some(a), Some(b)) = (Stt::value(ssa, *source), Stt::of(dest)) else { return Ok(()) };
         if a.dim_rank() != b.dim_rank() {
             return Err(VerifyMsg::plain(String::from("unexpected conversion mismatch in rank")));
@@ -227,7 +227,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for Convert {
 pub struct CrdTranslate;
 
 impl Constraint<(&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Type<'static>>)> for CrdTranslate {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ins, dir, enc, outs): (&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Type<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (ins, dir, enc, outs): (&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Type<'static>>)) -> Result<(), crate::VerifyMsg> {
         let Some(e) = encoding_attr(enc) else { return Ok(()) };
         let (mut i, mut o) = (e.lvl_rank(), e.dim_rank());
         if *dir == CrdTransDirection::dim_to_lvl {
@@ -244,7 +244,7 @@ impl Constraint<(&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Ty
 pub struct Lvl;
 
 impl Constraint<(&ValueId, &ValueId)> for Lvl {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
         let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::value(ssa, *source)) else { return Ok(()) };
         if l as u64 >= stt.lvl_rank() as u64 {
             return Err(VerifyMsg::plain(String::from("Level index exceeds the rank of the input sparse tensor")));
@@ -257,7 +257,7 @@ impl Constraint<(&ValueId, &ValueId)> for Lvl {
 pub struct ReinterpretMap;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ReinterpretMap {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let (Some(s), Some(d)) = (Stt::value(ssa, *source), Stt::of(dest)) else { return Ok(()) };
         let (sl, dl) = (s.lvl_types(), d.lvl_types());
         if sl.len() != dl.len() {
@@ -283,7 +283,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ReinterpretMap {
 pub struct ToPositions;
 
 impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToPositions {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
@@ -299,7 +299,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToPositions
 pub struct ToCoordinates;
 
 impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToCoordinates {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
@@ -315,7 +315,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToCoordinat
 pub struct ToCoordinatesBuffer;
 
 impl Constraint<(&ValueId,)> for ToCoordinatesBuffer {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor,): (&ValueId,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor,): (&ValueId,)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if stt.aos_coo_start() >= stt.lvl_rank() {
             return Err(VerifyMsg::plain(String::from("expected sparse tensor with a COO region")));
@@ -328,7 +328,7 @@ impl Constraint<(&ValueId,)> for ToCoordinatesBuffer {
 pub struct ToValues;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ToValues {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if memref_elem(result) != Some(&stt.elem) {
             return Err(VerifyMsg::plain(String::from("unexpected mismatch in element types")));
@@ -341,7 +341,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ToValues {
 pub struct SliceDim;
 
 impl Constraint<(&ValueId, &Attribute<'static>)> for SliceDim {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (slice, dim): (&ValueId, &Attribute<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (slice, dim): (&ValueId, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         let rank = ssa.value(*slice).ty().dims().map_or(0, |d| d.len()) as i64;
         if attr_int(dim).is_none_or(|d| d < 0 || rank <= d) {
             return Err(VerifyMsg::plain(String::from("requested dimension out of bound")));
@@ -367,7 +367,7 @@ fn specifier_encoding(t: &Type<'_>) -> Option<SparseEncoding> {
 pub struct SpecifierAccess;
 
 impl Constraint<(&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)> for SpecifierAccess {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (spec, kind, level): (&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (spec, kind, level): (&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         use StorageSpecifierKind as K;
         if *kind == K::val_mem_sz && level.is_some() {
             return Err(VerifyMsg::plain(String::from("redundant level argument for querying value memory size")));
@@ -390,7 +390,7 @@ impl Constraint<(&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)> 
 }
 
 /// `verifyNumBlockArgs`：region（非空时）的参数个数与类型、以 `sparse_tensor.yield` 结尾、产出一个 `output` 类型的值
-fn block_args(ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, name: &str, inputs: &[&Type<'_>], output: &Type<'_>) -> Result<(), String> {
+fn block_args(ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, name: &str, inputs: &[&Type<'_>], output: &Type<'_>) -> Result<(), crate::VerifyMsg> {
     let Some(&b) = ssa.region(r).blocks().first() else { return Ok(()) };
     let args = ssa.block(b).args();
     if args.len() != inputs.len() {
@@ -419,7 +419,7 @@ pub struct Binary;
 type BinaryArgs<'f> = (&'f ValueId, &'f ValueId, &'f bool, &'f bool, &'f RegionId, &'f RegionId, &'f RegionId, &'f Type<'static>);
 
 impl Constraint<BinaryArgs<'_>> for Binary {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, y, left_id, right_id, overlap, left, right, out): BinaryArgs<'_>) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, y, left_id, right_id, overlap, left, right, out): BinaryArgs<'_>) -> Result<(), crate::VerifyMsg> {
         let (lt, rt) = (ssa.value(*x).ty(), ssa.value(*y).ty());
         block_args(ctx, ssa, *overlap, "overlap", &[lt, rt], out)?;
         if !region_empty(ssa, *left) {
@@ -440,7 +440,7 @@ impl Constraint<BinaryArgs<'_>> for Binary {
 pub struct Unary;
 
 impl Constraint<(&ValueId, &RegionId, &RegionId, &Type<'static>)> for Unary {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (x, present, absent, out): (&ValueId, &RegionId, &RegionId, &Type<'static>)) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (x, present, absent, out): (&ValueId, &RegionId, &RegionId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         block_args(ctx, ssa, *present, "present", &[ssa.value(*x).ty()], out)?;
         let Some(&ab) = ssa.region(*absent).blocks().first() else { return Ok(()) };
         block_args(ctx, ssa, *absent, "absent", &[], out)?;
@@ -465,7 +465,7 @@ impl Constraint<(&ValueId, &RegionId, &RegionId, &Type<'static>)> for Unary {
 pub struct Reduce;
 
 impl Constraint<(&ValueId, &RegionId)> for Reduce {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
         let t = ssa.value(*x).ty();
         block_args(ctx, ssa, *r, "reduce", &[t, t], t)
     }
@@ -475,7 +475,7 @@ impl Constraint<(&ValueId, &RegionId)> for Reduce {
 pub struct Select;
 
 impl Constraint<(&ValueId, &RegionId)> for Select {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), String> {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (x, r): (&ValueId, &RegionId)) -> Result<(), crate::VerifyMsg> {
         block_args(ctx, ssa, *r, "select", &[ssa.value(*x).ty()], &Type::I1)
     }
 }
@@ -484,7 +484,7 @@ impl Constraint<(&ValueId, &RegionId)> for Select {
 pub struct Concatenate;
 
 impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concatenate {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inputs, dimension, result): (&Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inputs, dimension, result): (&Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(dst) = Stt::of(result) else { return Ok(()) };
         let dim = attr_int(dimension).unwrap_or(0) as usize;
         let rank = dst.dim_rank();
@@ -531,12 +531,12 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
 pub struct PushBack;
 
 impl Constraint<(&ValueId, &ValueId, &Option<ValueId>)> for PushBack {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (in_buffer, value, n): (&ValueId, &ValueId, &Option<ValueId>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (in_buffer, value, n): (&ValueId, &ValueId, &Option<ValueId>)) -> Result<(), crate::VerifyMsg> {
         if memref_elem(ssa.value(*in_buffer).ty()).is_some_and(|e| e != ssa.value(*value).ty()) {
-            return Err(String::from("failed to verify that value type matches element type of inBuffer"));
+            return Err(String::from("failed to verify that value type matches element type of inBuffer").into());
         }
         if n.and_then(|n| const_int(ssa, n)).is_some_and(|n| n < 1) {
-            return Err(String::from("n must be not less than 1"));
+            return Err(String::from("n must be not less than 1").into());
         }
         Ok(())
     }
@@ -546,10 +546,10 @@ impl Constraint<(&ValueId, &ValueId, &Option<ValueId>)> for PushBack {
 pub struct Compress;
 
 impl Constraint<(&ValueId, &Vec<ValueId>)> for Compress {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, coords): (&ValueId, &Vec<ValueId>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, coords): (&ValueId, &Vec<ValueId>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if stt.lvl_rank() != 1 + coords.len() {
-            return Err(String::from("incorrect number of coordinates"));
+            return Err(String::from("incorrect number of coordinates").into());
         }
         Ok(())
     }
@@ -564,7 +564,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId
         ssa: &SsaCfg<'_>,
         _: OpId,
         (tensor, init, order, region, results): (&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId, &Vec<Type<'static>>),
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::VerifyMsg> {
         let Some(t) = Stt::value(ssa, *tensor) else { return Ok(()) };
         let Some(&b) = ssa.region(*region).blocks().first() else { return Ok(()) };
         let args = ssa.block(b).args();
@@ -603,7 +603,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId
 pub struct ReorderCoo;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ReorderCoo {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let (Some(s), Some(d)) = (Stt::value(ssa, *input), Stt::of(result)) else { return Ok(()) };
         if !s.is_coo() || !d.is_coo() {
             return Err(VerifyMsg::plain(String::from("Expected COO sparse tensors only")));
@@ -627,7 +627,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
         ssa: &SsaCfg<'_>,
         _: OpId,
         (n, xy, ys, perm, ny): (&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option<Attribute<'static>>),
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::VerifyMsg> {
         let Ok(m) = AffineMap::try_from(perm) else { return Ok(()) };
         let nx = m.dims as i64;
         if nx < 1 {
@@ -643,7 +643,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
             return Err(VerifyMsg::plain(format!("Expected a permutation map, got {m}")));
         }
         let Some(n) = const_int(ssa, *n) else { return Ok(()) };
-        let check = |v: ValueId, min: i64, msg: &str| -> Result<(), String> {
+        let check = |v: ValueId, min: i64, msg: &str| -> Result<(), crate::VerifyMsg> {
             let sh = ssa.value(v).ty().dims().and_then(|d| d.first().copied()).unwrap_or(Dim::DYNAMIC);
             if sh != Dim::DYNAMIC && sh < min {
                 return Err(VerifyMsg::plain(format!("{msg} got {sh} < {min}")));

@@ -23,7 +23,7 @@ fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     d.declare_traits(&mut ctx);
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let id = ssa.block(ssa.top()).ops().flat_map(|top| ssa.op(top).preorder().collect::<Vec<_>>()).find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id)
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text()))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {

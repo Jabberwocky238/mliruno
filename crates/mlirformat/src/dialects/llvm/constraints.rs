@@ -105,7 +105,7 @@ fn int_width(ty: &Type<'_>) -> Option<u32> {
 pub struct ExtOp;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ExtOp {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let a = ssa.value(*arg).ty();
         let (iw, ow) = match (vector_of(a), vector_of(res)) {
             (Some((n, ie)), Some((m, oe))) => {
@@ -129,7 +129,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ExtOp {
 pub struct Bitcast;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Bitcast {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (arg, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let a = ssa.value(*arg).ty();
         let (se, de) = (elem_of(a), elem_of(res));
         let byte = |t: &Type<'_>| t.extended().is_some_and(|e| &*e.name == "llvm.byte");
@@ -141,16 +141,16 @@ impl Constraint<(&ValueId, &Type<'static>)> for Bitcast {
             (None, None) => Ok(()),
             (Some(s), Some(d)) => {
                 if vector_of(res).is_some() && vector_of(a).is_none() {
-                    Err(String::from("cannot cast pointer to vector of pointers"))
+                    Err(String::from("cannot cast pointer to vector of pointers").into())
                 } else if vector_of(res).is_none() && vector_of(a).is_some() {
-                    Err(String::from("cannot cast vector of pointers to pointer"))
+                    Err(String::from("cannot cast vector of pointers to pointer").into())
                 } else if s != d {
-                    Err(String::from("cannot cast pointers of different address spaces, use 'llvm.addrspacecast' instead"))
+                    Err(String::from("cannot cast pointers of different address spaces, use 'llvm.addrspacecast' instead").into())
                 } else {
                     Ok(())
                 }
             }
-            _ => Err(String::from("can only cast pointers from and to pointers")),
+            _ => Err(String::from("can only cast pointers from and to pointers").into()),
         }
     }
 }
@@ -159,13 +159,13 @@ impl Constraint<(&ValueId, &Type<'static>)> for Bitcast {
 pub struct Sincos;
 
 impl Constraint<(&ValueId, &Type<'static>)> for Sincos {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let t = ssa.value(*val).ty();
         let fields = res.extended().filter(|e| &*e.name == "llvm.struct").and_then(|_| Some([element_type(res, &[0])?, element_type(res, &[1])?]));
         let two = element_type(res, &[2]).is_none();
         match fields {
             Some([a, b]) if two && a == *t && b == *t => Ok(()),
-            _ => Err(format!("expected result type to be an homogeneous struct with two elements matching the operand type, but got '{res}'")),
+            _ => Err(format!("expected result type to be an homogeneous struct with two elements matching the operand type, but got '{res}'").into()),
         }
     }
 }
@@ -179,11 +179,11 @@ fn ptrs_like(ptrs: &Type<'_>, n: i64) -> Type<'static> {
 pub struct MaskedGather;
 
 impl Constraint<(&ValueId, &Type<'static>)> for MaskedGather {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ptrs, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ptrs, res): (&ValueId, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let p = ssa.value(*ptrs).ty();
         let Some((n, _)) = vector_of(res) else { return Ok(()) };
         let want = ptrs_like(p, n);
-        if *p != want { Err(format!("expected operand #1 type to be '{want}'")) } else { Ok(()) }
+        if *p != want { Err(format!("expected operand #1 type to be '{want}'").into()) } else { Ok(()) }
     }
 }
 
@@ -191,11 +191,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for MaskedGather {
 pub struct MaskedScatter;
 
 impl Constraint<(&ValueId, &ValueId)> for MaskedScatter {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, ptrs): (&ValueId, &ValueId)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, ptrs): (&ValueId, &ValueId)) -> Result<(), crate::VerifyMsg> {
         let p = ssa.value(*ptrs).ty();
         let Some((n, _)) = vector_of(ssa.value(*value).ty()) else { return Ok(()) };
         let want = ptrs_like(p, n);
-        if *p != want { Err(format!("expected operand #2 type to be '{want}'")) } else { Ok(()) }
+        if *p != want { Err(format!("expected operand #2 type to be '{want}'").into()) } else { Ok(()) }
     }
 }
 
@@ -203,9 +203,9 @@ impl Constraint<(&ValueId, &ValueId)> for MaskedScatter {
 pub struct Fence;
 
 impl Constraint<(&AtomicOrdering,)> for Fence {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (o,): (&AtomicOrdering,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (o,): (&AtomicOrdering,)) -> Result<(), crate::VerifyMsg> {
         if matches!(o, AtomicOrdering::NotAtomic | AtomicOrdering::Unordered | AtomicOrdering::Monotonic) {
-            Err(String::from("can be given only acquire, release, acq_rel, and seq_cst orderings"))
+            Err(String::from("can be given only acquire, release, acq_rel, and seq_cst orderings").into())
         } else {
             Ok(())
         }
@@ -224,21 +224,21 @@ fn atomic_ok(ty: &Type<'_>) -> bool {
 }
 
 /// 上游 `verifyAtomicMemOp`
-fn atomic_mem(ty: &Type<'_>, ordering: Option<AtomicOrdering>, alignment: &Option<Attribute<'static>>, syncscope: &Option<Attribute<'static>>, bad: [AtomicOrdering; 2]) -> Result<(), String> {
+fn atomic_mem(ty: &Type<'_>, ordering: Option<AtomicOrdering>, alignment: &Option<Attribute<'static>>, syncscope: &Option<Attribute<'static>>, bad: [AtomicOrdering; 2]) -> Result<(), crate::VerifyMsg> {
     match ordering {
         Some(o) if o != AtomicOrdering::NotAtomic => {
             if !atomic_ok(ty) {
-                return Err(format!("unsupported type '{ty}' for atomic access"));
+                return Err(format!("unsupported type '{ty}' for atomic access").into());
             }
             if bad.contains(&o) {
-                return Err(format!("unsupported ordering '{}'", o.word()));
+                return Err(format!("unsupported ordering '{}'", o.word()).into());
             }
             if alignment.is_none() {
-                return Err(String::from("expected alignment for atomic access"));
+                return Err(String::from("expected alignment for atomic access").into());
             }
             Ok(())
         }
-        _ if syncscope.is_some() => Err(String::from("expected syncscope to be null for non-atomic access")),
+        _ if syncscope.is_some() => Err(String::from("expected syncscope to be null for non-atomic access").into()),
         _ => Ok(()),
     }
 }
@@ -247,7 +247,7 @@ fn atomic_mem(ty: &Type<'_>, ordering: Option<AtomicOrdering>, alignment: &Optio
 pub struct AtomicLoad;
 
 impl Constraint<(&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for AtomicLoad {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res, o, align, scope): (&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res, o, align, scope): (&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         atomic_mem(res, *o, align, scope, [AtomicOrdering::Release, AtomicOrdering::AcqRel])
     }
 }
@@ -256,7 +256,7 @@ impl Constraint<(&Type<'static>, &Option<AtomicOrdering>, &Option<Attribute<'sta
 pub struct AtomicStore;
 
 impl Constraint<(&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for AtomicStore {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, o, align, scope): (&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (value, o, align, scope): (&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         atomic_mem(ssa.value(*value).ty(), *o, align, scope, [AtomicOrdering::Acquire, AtomicOrdering::AcqRel])
     }
 }
@@ -265,16 +265,16 @@ impl Constraint<(&ValueId, &Option<AtomicOrdering>, &Option<Attribute<'static>>,
 pub struct Return;
 
 impl Constraint<(&Vec<ValueId>,)> for Return {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (arg,): (&Vec<ValueId>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (arg,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) else { return Ok(()) };
         let Attribute::Type(ft) = &f.function_type else { return Ok(()) };
         let Some(ret) = func_result(ft) else { return Ok(()) };
         let void = ret.extended().is_some_and(|e| &*e.name == "llvm.void");
         match (void, arg.first()) {
             (true, None) => Ok(()),
-            (true, Some(_)) => Err(String::from("expected no operands")),
-            (false, None) => Err(String::from("expected 1 operand")),
-            (false, Some(v)) if *ssa.value(*v).ty() != ret => Err(String::from("mismatching result types")),
+            (true, Some(_)) => Err(String::from("expected no operands").into()),
+            (false, None) => Err(String::from("expected 1 operand").into()),
+            (false, Some(v)) if *ssa.value(*v).ty() != ret => Err(String::from("mismatching result types").into()),
             _ => Ok(()),
         }
     }
@@ -302,19 +302,19 @@ fn func_result(ft: &Type<'_>) -> Option<Type<'static>> {
 pub struct ExtractValue;
 
 impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ExtractValue {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (container, position, res): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (container, position, res): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let c = ssa.value(*container).ty();
         let mut t = c.clone().into_static();
         for idx in position.dense_values().unwrap_or_default() {
             let aggregate = t.extended().is_some_and(|e| matches!(&*e.name, "llvm.array" | "llvm.struct"));
             t = match element_type(&t, &[idx]) {
                 Some(x) => x,
-                None if aggregate => return Err(format!("position out of bounds: {idx}")),
-                None => return Err(format!("expected LLVM IR structure/array type, got: '{t}'")),
+                None if aggregate => return Err(format!("position out of bounds: {idx}").into()),
+                None => return Err(format!("expected LLVM IR structure/array type, got: '{t}'").into()),
             };
         }
         if t != *res {
-            return Err(format!("Type mismatch: extracting from '{c}' should produce '{t}' but this op returns '{res}'"));
+            return Err(format!("Type mismatch: extracting from '{c}' should produce '{t}' but this op returns '{res}'").into());
         }
         Ok(())
     }
@@ -326,13 +326,13 @@ pub struct Gep;
 const DYNAMIC_INDEX: i64 = i32::MIN as i64;
 
 impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)> for Gep {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, raw, elem, flags): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, raw, elem, flags): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let raw = raw.dense_values().unwrap_or_default();
         if raw.iter().filter(|&&k| k == DYNAMIC_INDEX).count() != dynamic.len() {
-            return Err(String::from("expected as many dynamic indices as specified in 'rawConstantIndices'"));
+            return Err(String::from("expected as many dynamic indices as specified in 'rawConstantIndices'").into());
         }
         if flags.as_ref().and_then(Attribute::as_i64) == Some(1) {
-            return Err(String::from("'inbounds_flag' cannot be used directly."));
+            return Err(String::from("'inbounds_flag' cannot be used directly.").into());
         }
         let Attribute::Type(mut t) = elem.clone() else { return Ok(()) };
         for (pos, &k) in raw.iter().enumerate().skip(1) {
@@ -340,14 +340,14 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Optio
             t = match name.as_deref() {
                 Some("llvm.struct") => {
                     if k == DYNAMIC_INDEX {
-                        return Err(format!("expected index {pos} indexing a struct to be constant"));
+                        return Err(format!("expected index {pos} indexing a struct to be constant").into());
                     }
                     element_type(&t, &[k]).ok_or_else(|| format!("index {pos} indexing a struct is out of bounds"))?
                 }
                 Some("llvm.array") => element_type(&t, &[0]).ok_or_else(|| format!("type '{t}' cannot be indexed (index #{pos})"))?,
                 _ => match vector_of(&t) {
                     Some((_, e)) => e.clone().into_static(),
-                    None => return Err(format!("type '{t}' cannot be indexed (index #{pos})")),
+                    None => return Err(format!("type '{t}' cannot be indexed (index #{pos})").into()),
                 },
             };
         }
@@ -359,7 +359,7 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Optio
 pub struct OperandBundles;
 
 impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandBundles {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, tags): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sizes, tags): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), crate::VerifyMsg> {
         let n = sizes.dense_values().map_or(0, |v| v.len());
         let tags: &[Attribute<'static>] = match tags {
             Some(Attribute::Array(xs)) => xs,
@@ -376,9 +376,9 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandB
 }
 
 /// 上游 `satisfiesLLVMModule`：所在的 op 是模块（`builtin.module`）
-fn at_module_level(ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+fn at_module_level(ssa: &SsaCfg<'_>, op: OpId) -> Result<(), crate::VerifyMsg> {
     match ssa.op(op).parent_op() {
-        Some(p) if ssa.op(p).name() != "builtin.module" => Err(String::from("must appear at the module level")),
+        Some(p) if ssa.op(p).name() != "builtin.module" => Err(String::from("must appear at the module level").into()),
         _ => Ok(()),
     }
 }
@@ -387,7 +387,7 @@ fn at_module_level(ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
 pub struct LinkerOptions;
 
 impl Constraint<(&Attribute<'static>,)> for LinkerOptions {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, _: (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, _: (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         at_module_level(ssa, op)
     }
 }
@@ -396,19 +396,19 @@ impl Constraint<(&Attribute<'static>,)> for LinkerOptions {
 pub struct ModuleFlags;
 
 impl Constraint<(&Attribute<'static>,)> for ModuleFlags {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (flags,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (flags,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         at_module_level(ssa, op)?;
         let Attribute::Array(xs) = flags else { return Ok(()) };
         let mut seen: Vec<String> = Vec::new();
         for f in xs {
-            let Some(inner) = f.case_of("llvm.mlir.module_flag") else { return Err(String::from("expected a module flag attribute")) };
+            let Some(inner) = f.case_of("llvm.mlir.module_flag") else { return Err(String::from("expected a module flag attribute").into()) };
             let mut parts = inner.splitn(3, ',').map(str::trim);
             let (behavior, key) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'));
             if behavior == "require" {
                 continue;
             }
             if seen.iter().any(|k| k == key) {
-                return Err(format!("expected module flag key '{key}' to be unique for non-require flags"));
+                return Err(format!("expected module flag key '{key}' to be unique for non-require flags").into());
             }
             seen.push(String::from(key));
         }
@@ -417,7 +417,7 @@ impl Constraint<(&Attribute<'static>,)> for ModuleFlags {
 }
 
 /// `checkGlobalXtorData` 与三组个数相同
-fn xtors(what: &str, fns: &Attribute<'_>, priorities: &Attribute<'_>, data: &Attribute<'_>) -> Result<(), String> {
+fn xtors(what: &str, fns: &Attribute<'_>, priorities: &Attribute<'_>, data: &Attribute<'_>) -> Result<(), crate::VerifyMsg> {
     let items = |a: &Attribute<'_>| match a {
         Attribute::Array(xs) => xs.len(),
         _ => 0,
@@ -438,7 +438,7 @@ fn xtors(what: &str, fns: &Attribute<'_>, priorities: &Attribute<'_>, data: &Att
 pub struct GlobalCtors;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for GlobalCtors {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         xtors("ctors", c, p, d)
     }
 }
@@ -447,7 +447,7 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)>
 pub struct GlobalDtors;
 
 impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for GlobalDtors {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (c, p, d): (&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         xtors("dtors", c, p, d)
     }
 }
@@ -456,21 +456,21 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>, &Attribute<'static>)>
 pub struct IFuncLinkage;
 
 impl Constraint<(&Attribute<'static>,)> for IFuncLinkage {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (linkage,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (linkage,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let l = linkage.case_of("llvm.linkage").unwrap_or("external").trim();
         if matches!(l, "external" | "internal" | "private" | "weak" | "weak_odr" | "linkonce" | "linkonce_odr") {
             Ok(())
         } else {
-            Err(format!("'{l}' linkage not supported in ifuncs, available options: private, internal, linkonce, weak, linkonce_odr, weak_odr, or external linkage"))
+            Err(format!("'{l}' linkage not supported in ifuncs, available options: private, internal, linkonce, weak, linkonce_odr, weak_odr, or external linkage").into())
         }
     }
 }
 
 /// 方言属性 `#<name><..>` 才是该种属性（上游在属性转换时就拒绝，报错同上游的后半句）
-fn prop_kind(field: &str, a: &Attribute<'_>, names: &[&str]) -> Result<(), String> {
+fn prop_kind(field: &str, a: &Attribute<'_>, names: &[&str]) -> Result<(), crate::VerifyMsg> {
     match a {
         Attribute::Extended { ext, .. } if names.iter().any(|n| *n == &*ext.name) => Ok(()),
-        _ => Err(format!("Invalid attribute `{field}` in property conversion: {a}")),
+        _ => Err(format!("Invalid attribute `{field}` in property conversion: {a}").into()),
     }
 }
 
@@ -478,7 +478,7 @@ fn prop_kind(field: &str, a: &Attribute<'_>, names: &[&str]) -> Result<(), Strin
 pub struct BlockTag;
 
 impl Constraint<(&Attribute<'static>,)> for BlockTag {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         prop_kind("tag", a, &["llvm.blocktag"])
     }
 }
@@ -487,7 +487,7 @@ impl Constraint<(&Attribute<'static>,)> for BlockTag {
 pub struct DbgLabel;
 
 impl Constraint<(&Attribute<'static>,)> for DbgLabel {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         prop_kind("label", a, &["llvm.di_label"])
     }
 }
@@ -496,7 +496,7 @@ impl Constraint<(&Attribute<'static>,)> for DbgLabel {
 pub struct NoAliasScopeDecl;
 
 impl Constraint<(&Attribute<'static>,)> for NoAliasScopeDecl {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         prop_kind("scope", a, &["llvm.alias_scope"])
     }
 }
@@ -505,7 +505,7 @@ impl Constraint<(&Attribute<'static>,)> for NoAliasScopeDecl {
 pub struct Landingpad;
 
 impl Constraint<(&Vec<ValueId>, &bool)> for Landingpad {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, cleanup): (&Vec<ValueId>, &bool)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, cleanup): (&Vec<ValueId>, &bool)) -> Result<(), crate::VerifyMsg> {
         if let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) {
             if f.personality.is_none() {
                 return Err(VerifyMsg::plain("llvm.landingpad needs to be in a function with a personality"));
@@ -540,16 +540,16 @@ impl Constraint<(&Vec<ValueId>, &bool)> for Landingpad {
 pub struct Func;
 
 impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Attribute<'static>>, &bool, &bool, &bool)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Attribute<'static>>, &bool, &bool, &bool)) -> Result<(), crate::VerifyMsg> {
         let l = linkage.as_ref().and_then(|a| a.case_of("llvm.linkage")).unwrap_or("external").trim();
         if l == "common" {
-            return Err(String::from("functions cannot have 'common' linkage"));
+            return Err(String::from("functions cannot have 'common' linkage").into());
         }
         let o = ssa.op(op);
         let external = o.regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty());
         if external {
             if l != "external" && l != "extern_weak" {
-                return Err(String::from("external functions must have 'external' or 'extern_weak' linkage"));
+                return Err(String::from("external functions must have 'external' or 'extern_weak' linkage").into());
             }
             return Ok(());
         }
@@ -557,7 +557,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
             return Err(VerifyMsg::plain("no_inline and always_inline attributes are incompatible"));
         }
         if *optimize_none && !*no_inline {
-            return Err(String::from("with optimize_none must also be no_inline"));
+            return Err(String::from("with optimize_none must also be no_inline").into());
         }
         let mut seen: Option<Type<'_>> = None;
         for x in o.preorder().skip(1) {
@@ -580,49 +580,49 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
 pub struct Constant;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (value, ty): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (value, ty): (&Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let name = ty.extended().map(|e| String::from(&*e.name));
         if let Attribute::Str { .. } = value {
             let n = value.text().map(|s| s.len()).unwrap_or(0);
             let arr = name.as_deref() == Some("llvm.array");
             let ok = arr && element_type(ty, &[0]).is_some_and(|e| e == Type::int(8)) && element_type(ty, &[i64::try_from(n).unwrap_or(i64::MAX).saturating_sub(1).max(0)]).is_some() && (n == 0 || element_type(ty, &[i64::try_from(n).unwrap_or(0)]).is_none());
-            return if ok { Ok(()) } else { Err(format!("expected array type of {n} i8 elements for the string constant")) };
+            return if ok { Ok(()) } else { Err(format!("expected array type of {n} i8 elements for the string constant").into()) };
         }
         match name.as_deref() {
             Some("llvm.struct") => {
-                let Attribute::Array(xs) = value else { return Err(String::from("expected array attribute for struct type")) };
+                let Attribute::Array(xs) = value else { return Err(String::from("expected array attribute for struct type").into()) };
                 let mut count = 0usize;
                 while element_type(ty, &[i64::try_from(count).unwrap_or(i64::MAX)]).is_some() {
                     count += 1;
                 }
                 if xs.len() != count {
-                    return Err(format!("expected array attribute of size {count}"));
+                    return Err(format!("expected array attribute of size {count}").into());
                 }
                 for (i, a) in xs.iter().enumerate() {
                     let et = element_type(ty, &[i64::try_from(i).unwrap_or(0)]).unwrap_or(Type::NoneType);
                     if !matches!(et, Type::Integer { .. } | Type::Index | Type::Float(_)) {
-                        return Err(String::from("expected struct element types to be floating point type or integer type"));
+                        return Err(String::from("expected struct element types to be floating point type or integer type").into());
                     }
                     let own = match a {
                         Attribute::Int { ty, .. } | Attribute::Float { ty, .. } => ty.clone(),
                         Attribute::Bool(_) => Some(Type::I1),
-                        _ => return Err(String::from("expected element of array attribute to be floating point or integer")),
+                        _ => return Err(String::from("expected element of array attribute to be floating point or integer").into()),
                     };
                     if own.is_some_and(|t| t != et) {
-                        return Err(format!("struct element at index {i} is of wrong type"));
+                        return Err(format!("struct element at index {i} is of wrong type").into());
                     }
                 }
                 Ok(())
             }
-            Some("llvm.target") => Err(String::from("does not support target extension type.")),
+            Some("llvm.target") => Err(String::from("does not support target extension type.").into()),
             _ => match value {
                 Attribute::Float { ty: Some(Type::Float(k)), .. } | Attribute::Int { ty: Some(Type::Float(k)), .. } => match ty {
-                    Type::Float(t) if t != k => Err(String::from("attribute and type have different float semantics")),
-                    Type::Integer { width, .. } if *width != k.bits() => Err(format!("expected integer type of width {}", k.bits())),
+                    Type::Float(t) if t != k => Err(String::from("attribute and type have different float semantics").into()),
+                    Type::Integer { width, .. } if *width != k.bits() => Err(format!("expected integer type of width {}", k.bits()).into()),
                     _ => Ok(()),
                 },
-                Attribute::Int { .. } | Attribute::Bool(_) if !matches!(ty, Type::Integer { .. }) && !matches!(value, Attribute::Int { ty: Some(Type::Float(_)), .. }) => Err(String::from("expected integer type")),
-                Attribute::Array(_) if name.as_deref() != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute")),
+                Attribute::Int { .. } | Attribute::Bool(_) if !matches!(ty, Type::Integer { .. }) && !matches!(value, Attribute::Int { ty: Some(Type::Float(_)), .. }) => Err(String::from("expected integer type").into()),
+                Attribute::Array(_) if name.as_deref() != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute").into()),
                 _ => Ok(()),
             },
         }
@@ -633,10 +633,10 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
 pub struct Zero;
 
 impl Constraint<(&Type<'static>,)> for Zero {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res,): (&Type<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
         let Some(e) = res.extended().filter(|e| &*e.name == "llvm.target") else { return Ok(()) };
         let name = e.body.as_deref().unwrap_or("").trim_start_matches('<').trim_start().trim_start_matches('"');
-        if name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer")) }
+        if name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer").into()) }
     }
 }
 
@@ -655,10 +655,10 @@ fn ptr_index_bits(ssa: &SsaCfg<'_>, op: OpId) -> u32 {
 pub struct PtrToAddr;
 
 impl Constraint<(&Type<'static>,)> for PtrToAddr {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (res,): (&Type<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (res,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
         let Some(w) = int_width(elem_of(res)) else { return Ok(()) };
         let bits = ptr_index_bits(ssa, op);
-        if w == bits { Ok(()) } else { Err(format!("bit-width of integer result type '{}' must match the pointer bitwidth ({bits}) specified in the datalayout", elem_of(res))) }
+        if w == bits { Ok(()) } else { Err(format!("bit-width of integer result type '{}' must match the pointer bitwidth ({bits}) specified in the datalayout", elem_of(res)).into()) }
     }
 }
 
@@ -674,16 +674,16 @@ fn block_addr(a: &Attribute<'_>) -> Option<(String, String)> {
 pub struct BlockAddress;
 
 impl Constraint<(&Attribute<'static>,)> for BlockAddress {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let missing = || String::from("expects an existing block label target in the referenced function");
-        let Some((f, id)) = block_addr(a) else { return Err(missing()) };
+        let Some((f, id)) = block_addr(a) else { return Err(missing().into()) };
         let func = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).find(|&o| {
             ssa.op(o).get::<super::LLVMFuncOp>().is_some_and(|g| matches!(&g.sym_name, Attribute::Str { lit, .. } if &**lit == f))
         });
-        let Some(func) = func else { return Err(missing()) };
+        let Some(func) = func else { return Err(missing().into()) };
         let found = ssa.op(func).preorder().any(|o| {
             ssa.op(o).get::<super::BlockTagOp>().is_some_and(|t| t.tag.to_string().split("id = ").nth(1).and_then(|x| x.split('>').next()).map(str::trim) == Some(id.as_str()))
         });
-        if found { Ok(()) } else { Err(missing()) }
+        if found { Ok(()) } else { Err(missing().into()) }
     }
 }

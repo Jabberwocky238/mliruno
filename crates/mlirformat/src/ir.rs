@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Context, OpId, ValueId};
 
-use crate::{Cursor, ParseError, Printer, SsaCfg};
+use crate::{Cursor, ParseError, Printer, SsaCfg, VerifyMsg};
 
 /// IR 文字模式的解析：从游标读出本结构体（op 读的是名字之后的 custom 形式）。
 ///
@@ -52,7 +52,7 @@ pub trait IRPrint {
 ///
 /// 不自动跑，需要时调用；`op` 是 `self` 在 `ssa` 里的 id。报错的文字不带 op 名（调用方加 `'<op 名>' op ` 前缀）。
 pub trait IRVerify {
-    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
         let _ = (ctx, ssa, op);
         Ok(())
     }

@@ -1,4 +1,6 @@
 //! mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 `SsaCfg`。
+// `Constraint::check` 声明返回 `Result<(), impl Into<VerifyMsg>>`，各实现写具体的 `Result<(), String>` 或 `Result<(), VerifyMsg>`
+#![allow(refining_impl_trait)]
 
 extern crate alloc;
 // 宏生成的代码写 `::mliruno::format::..` / `::mliruno::context::..`（使用方只依赖 mliruno）；

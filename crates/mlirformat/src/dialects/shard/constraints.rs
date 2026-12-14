@@ -11,13 +11,13 @@ use crate::{Constraint, SsaCfg};
 pub struct Grid;
 
 impl Constraint<(&Attribute<'static>,)> for Grid {
-    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape,): (&Attribute<'static>,)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape,): (&Attribute<'static>,)) -> Result<(), crate::VerifyMsg> {
         let dims = shape.dense_values().unwrap_or_default();
         if dims.is_empty() {
-            return Err(String::from("rank of grid is expected to be a positive integer"));
+            return Err(String::from("rank of grid is expected to be a positive integer").into());
         }
         if dims.iter().any(|&d| d < 0 && d != Dim::DYNAMIC) {
-            return Err(String::from("dimension size of a grid is expected to be non-negative or dynamic"));
+            return Err(String::from("dimension size of a grid is expected to be non-negative or dynamic").into());
         }
         Ok(())
     }
@@ -49,7 +49,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         _: &SsaCfg<'_>,
         _: OpId,
         (axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>),
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::VerifyMsg> {
         let Some(groups) = split_axes(axes) else { return Ok(()) };
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {
@@ -64,7 +64,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         let len = |x: &Option<Attribute<'static>>| x.as_ref().and_then(Attribute::dense_values).map_or(0, |v| v.len());
         let (halo, offsets) = (len(halo), len(offsets));
         if halo != 0 && offsets != 0 {
-            return Err(String::from("halo sizes and shard offsets are mutually exclusive"));
+            return Err(String::from("halo sizes and shard offsets are mutually exclusive").into());
         }
         if halo != 0 && halo != 2 * groups.iter().filter(|g| !g.is_empty()).count() {
             return Err(crate::VerifyMsg::plain("halo sizes must be specified for all split axes."));

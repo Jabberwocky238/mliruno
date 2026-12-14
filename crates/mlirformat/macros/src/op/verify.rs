@@ -186,7 +186,7 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                         return Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`")));
                     }
                 }
-                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(&self.#fields,)*))?;));
+                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(&self.#fields,)*)).map_err(::core::convert::Into::<::mliruno::format::VerifyMsg>::into)?;));
             }
             None if c == "SingleBlock" || c == "NoRegionArguments" => {
                 let no_terminator = items.iter().any(|(t, _, a)| a.is_none() && t == "NoTerminator");
@@ -254,7 +254,7 @@ fn has_parent(ops: &[Ident]) -> TokenStream {
     };
     quote! {
         if !ssa.op(op).parent_op().is_some_and(|__p| #(ssa.op(__p).is::<#ops>())||*) {
-            return ::core::result::Result::Err(#msg);
+            return ::core::result::Result::Err(::mliruno::format::VerifyMsg::from(#msg));
         }
     }
 }
@@ -269,21 +269,21 @@ fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
             } else {
                 quote! {
                     if __blocks.first().is_some_and(|b| ssa.block(*b).first_op().is_none()) {
-                        return ::core::result::Result::Err(::std::string::String::from("expects a non-empty block"));
+                        return ::core::result::Result::Err(::mliruno::format::VerifyMsg::from("expects a non-empty block"));
                     }
                 }
             };
             quote! {
                 let __blocks = ssa.region(__r).blocks();
                 if __blocks.len() > 1 {
-                    return ::core::result::Result::Err(::std::format!("expects region #{} to have 0 or 1 blocks", __k));
+                    return ::core::result::Result::Err(::mliruno::format::VerifyMsg::from(::std::format!("expects region #{} to have 0 or 1 blocks", __k)));
                 }
                 #empty
             }
         }
         _ => quote! {
             if ssa.region(__r).blocks().first().is_some_and(|b| !ssa.block(*b).args().is_empty()) {
-                return ::core::result::Result::Err(::std::format!("region #{} should have no arguments", __k));
+                return ::core::result::Result::Err(::mliruno::format::VerifyMsg::from(::std::format!("region #{} should have no arguments", __k)));
             }
         },
     };

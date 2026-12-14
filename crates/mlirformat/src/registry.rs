@@ -19,7 +19,7 @@ use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot, Traits, Va
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
-use crate::{Access, AsmCursor, AsmParse, MemAccess, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{Access, AsmCursor, AsmParse, MemAccess, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, VerifyMsg};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
@@ -46,7 +46,7 @@ pub struct IrFns {
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
     pub default_state: fn() -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
-    pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), String>,
+    pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>,
     /// 读入通用格式时查属性的存储类（[`IRVerify::ir_props`]）；转不成结构体时不查
     pub props: fn(&Operation<'_>) -> Result<(), String>,
     /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
@@ -94,9 +94,9 @@ fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
     <T as Op<'static>>::state(&T::default())
 }
 
-fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
     let o = ssa.op(op);
-    let t = T::try_from(o.data()).map_err(|_| alloc::format!("`{}` 的属性或类型不合法", o.name()))?;
+    let t = T::try_from(o.data()).map_err(|_| VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", o.name())))?;
     t.ir_verify(ctx, ssa, op)
 }
 
@@ -644,7 +644,7 @@ impl Dialects {
 
     /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
     /// 跨 op 的全局约束（支配、符号引用）不在这里
-    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), (OpId, String)> {
+    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
         for op in ssa.op(root).preorder() {
             if let Some(r) = self.entry(ssa.op(op).data()) {
                 (r.ir.verify)(ctx, ssa, op).map_err(|m| (op, m))?;

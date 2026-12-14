@@ -24,7 +24,7 @@ fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id)
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text()))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
@@ -738,7 +738,7 @@ fn ok<T: for<'a> Op<'a> + IRVerify>(src: &str) {
     let ids: alloc::vec::Vec<_> = ssa.op(top).preorder().filter(|o| ssa.op(*o).is::<T>()).collect();
     assert!(!ids.is_empty(), "找到 op");
     for id in ids {
-        ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).unwrap_or_else(|e| panic!("不该报错：{e}"));
+        ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text())).unwrap_or_else(|e| panic!("不该报错：{e}"));
     }
 }
 

@@ -13,11 +13,11 @@ use crate::{Constraint, SsaCfg, VerifyMsg};
 pub struct ReturnMatchesFunc;
 
 impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands,): (&Vec<ValueId>,)) -> Result<(), crate::VerifyMsg> {
         let Some(f) = ssa.op(op).parent_op().and_then(|p| ssa.op(p).get::<FuncOp>()) else { return Ok(()) };
         let Some(ft) = f.function_type.function() else { return Ok(()) };
         if operands.len() != ft.results.len() {
-            return Err(format!("has {} operands, but enclosing function (@{}) returns {}", operands.len(), f.sym_name, ft.results.len()));
+            return Err(format!("has {} operands, but enclosing function (@{}) returns {}", operands.len(), f.sym_name, ft.results.len()).into());
         }
         for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
             let got = ssa.value(*v).ty();
@@ -34,13 +34,13 @@ impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
 pub struct CalleeTypes;
 
 impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)> for CalleeTypes {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (callee, args, results): (&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (callee, args, results): (&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)) -> Result<(), crate::VerifyMsg> {
         let Some(ft) = ssa.value(*callee).ty().function() else { return Ok(()) };
         if ft.inputs.len() != args.len() || ft.inputs.iter().zip(args).any(|(t, v)| ssa.value(*v).ty() != t) {
-            return Err(String::from("failed to verify that callee input types match argument types"));
+            return Err(String::from("failed to verify that callee input types match argument types").into());
         }
         if ft.results != *results {
-            return Err(String::from("failed to verify that callee result types match result types"));
+            return Err(String::from("failed to verify that callee result types match result types").into());
         }
         Ok(())
     }
@@ -50,17 +50,17 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Vec<Type<'static>>)> for CalleeTypes 
 pub struct EntryMatchesSignature;
 
 impl Constraint<(&Type<'static>, &RegionId)> for EntryMatchesSignature {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ty, body): (&Type<'static>, &RegionId)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ty, body): (&Type<'static>, &RegionId)) -> Result<(), crate::VerifyMsg> {
         let Some(ft) = ty.function() else { return Ok(()) };
         let Some(&entry) = ssa.region(*body).blocks().first() else { return Ok(()) };
         let args = ssa.block(entry).args();
         if args.len() != ft.inputs.len() {
-            return Err(format!("entry block must have {} arguments to match function signature", ft.inputs.len()));
+            return Err(format!("entry block must have {} arguments to match function signature", ft.inputs.len()).into());
         }
         for (i, (v, want)) in args.iter().zip(&ft.inputs).enumerate() {
             let got = ssa.value(*v).ty();
             if got != want {
-                return Err(format!("type of entry block argument #{i}('{got}') must match the type of the corresponding argument in function signature('{want}')"));
+                return Err(format!("type of entry block argument #{i}('{got}') must match the type of the corresponding argument in function signature('{want}')").into());
             }
         }
         Ok(())
