@@ -238,7 +238,9 @@ impl Machine {
         let pm = pm.add(LoopHoist::<P>::new());
         // 循环转成先判断一次、回边上判断（同 LLVM LoopRotate：每圈少一次跳转）。放在循环 pass（向量化、展开、LICM）之后，
         // 它们认的都是"头里判断"的形状；入口那次判断多半是常量，随后的 instcombine 折掉
-        let pm = pm.add(LoopRotate::new()).add(InstCombine::new());
+        // 转完再提一次：回边上判断的循环里，判断所在的块每次进循环都一定执行，那里的读地址证不出一定能访问也能提
+        // （sort 分区循环每圈重读的 pivot、bidirectional_merge 每圈重读的上界；同 LLVM 在 LoopRotate 之后跑 LICM）
+        let pm = pm.add(LoopRotate::new()).add(InstCombine::new()).add(LoopHoist::<P>::new());
         // 循环外对归纳变量旧值的用处改用新值（LSR 的一小块，放在最后一次 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
         let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(LoopRotate::new().exit_uses_only()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {

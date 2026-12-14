@@ -242,7 +242,35 @@ impl<P: PtrWidth> FuncAlias<P> {
         if scoped_no_alias(a, b) || scoped_no_alias(b, a) {
             return AliasResult::No;
         }
-        self.alias_loc(&self.loc(ssa, a), &self.loc(ssa, b))
+        let (la, lb) = (self.loc(ssa, a), self.loc(ssa, b));
+        match self.alias_loc(&la, &lb) {
+            AliasResult::May if self.block_args_disjoint(ssa, &la, &lb) => AliasResult::No,
+            r => r,
+        }
+    }
+
+    /// 两个位置的基址是同一个块的两个参数，且每条入边上送进来的两个地址（加上各自的偏移）都不重叠：这两个位置
+    /// 不重叠——两个参数总是从同一条边同时取值（同 LLVM BasicAA 的 `aliasPHI` 对同块两个 phi 逐个前驱比较；只看
+    /// 一层，送进来的值不再往上追块参数）。sort 分区循环里的 `gap` / `right` 两个游标：进循环时是 v+8 / v+16，回边上
+    /// 是 right+8 / right+16，每圈 right 处的读不会被 gap 处的写改到
+    fn block_args_disjoint(&self, ssa: &SsaCfg<'_>, a: &MemLoc, b: &MemLoc) -> bool {
+        let (Base::Other(x), Base::Other(y), Some(ox), Some(oy)) = (&a.base, &b.base, a.off, b.off) else { return false };
+        let (Def::Arg(bx, ix), Def::Arg(by, iy)) = (ssa.value(*x).def(), ssa.value(*y).def()) else { return false };
+        if bx != by || ix == iy {
+            return false;
+        }
+        let preds = ssa.block(bx).preds();
+        !preds.is_empty()
+            && preds.iter().all(|u| {
+                let Some(ops) = branch_operands(ssa, u.op, u.index as usize) else { return false };
+                let (Some(&vx), Some(&vy)) = (ops.get(ix as usize), ops.get(iy as usize)) else { return false };
+                let shift = |mut l: MemLoc, o: i64| {
+                    l.off = l.off.and_then(|k| k.checked_add(o));
+                    l
+                };
+                let (lx, ly) = (shift(self.loc_at(ssa, vx, a.size), ox), shift(self.loc_at(ssa, vy, b.size), oy));
+                self.alias_loc(&lx, &ly) == AliasResult::No
+            })
     }
 
     /// 位置 `l` 一定能访问（读它不会出错，可以提前读）：基对象是一定能访问的参数 / `alloca`，且区间在范围内

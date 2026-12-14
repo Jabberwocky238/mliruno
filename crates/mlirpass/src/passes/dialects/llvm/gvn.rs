@@ -517,6 +517,40 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
+    /// 同块的两个游标参数：进来时是 p+8 / p+16，回边上是 r+8 / r+16，每条边上都差 8 字节——经 g 的写改不到 r 处，
+    /// r 处的第二次读合并（sort 的 lomuto 分区循环）；改成回边上 r+8 / r+8 时两个游标会重合，不合并
+    #[test]
+    fn block_arg_cursors_disjoint() {
+        let f = |back: &str| {
+            alloc::format!(
+                r#"llvm.func @f(%p: !llvm.ptr, %n: !llvm.ptr) -> i64 {{
+  %g0 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %r0 = llvm.getelementptr %p[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%g0, %r0 : !llvm.ptr, !llvm.ptr)
+^bb1(%g: !llvm.ptr, %r: !llvm.ptr):
+  %c = llvm.icmp "ult" %r, %n : !llvm.ptr
+  llvm.cond_br %c, ^bb2, ^bb3
+^bb2:
+  %x = llvm.load %r : !llvm.ptr -> i64
+  llvm.store %x, %g : i64, !llvm.ptr
+  %y = llvm.load %r : !llvm.ptr -> i64
+  %g2 = llvm.getelementptr %r[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %r2 = llvm.getelementptr %r[{back}] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %y, %r2 : i64, !llvm.ptr
+  llvm.br ^bb1(%g2, %r2 : !llvm.ptr, !llvm.ptr)
+^bb3:
+  llvm.return %c0 : i64
+}}
+"#
+            )
+            .replace("llvm.return %c0", "%z = llvm.load %g : !llvm.ptr -> i64\n  llvm.return %z")
+        };
+        let out = run(&f("16"));
+        assert_eq!(out.matches("llvm.load").count(), 2, "{out}");
+        let out = run(&f("8"));
+        assert_eq!(out.matches("llvm.load").count(), 3, "{out}");
+    }
+
     /// 写→读转发、重复读合并；调用改不到没逃逸的槽，但会改到参数指向的内存
     #[test]
     fn redundant_loads() {

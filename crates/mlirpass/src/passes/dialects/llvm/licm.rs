@@ -10,7 +10,8 @@
 //!   所以不要求循环一定执行。
 //! - 读内存（`llvm.load` 等声明了访存事实的读）由别名分析（`crate::alias`）判断：不是 volatile / 原子、地址循环不变、
 //!   循环里没有可能改到它的写（访存不明的 op 只改不到没逃逸的 `alloca`），且提前读不会出错（地址一定能访问：
-//!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移）。
+//!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移；或者读每次进循环都一定执行、循环里没有
+//!   访存不明的 op——原本就要读，提前读出错也是原本就会出错）。
 //! - 里层循环先提（提到里层前置块，它在外层循环里，外层再接着提）。
 
 use core::marker::PhantomData;
@@ -211,8 +212,9 @@ impl<P: PtrWidth> Mem<'_, P> {
         w
     }
 
-    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错
-    fn load_hoistable(&self, ssa: &SsaCfg<'_>, o: OpId, w: &Writes) -> bool {
+    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错。`always`：`o` 每次进循环都一定执行（见 [`always_runs`]），
+    /// 地址证不出一定能访问也能提——原本就要读，只是提前到前置块
+    fn load_hoistable(&self, ssa: &SsaCfg<'_>, o: OpId, w: &Writes, always: bool) -> bool {
         if w.ordered {
             return false;
         }
@@ -222,7 +224,7 @@ impl<P: PtrWidth> Mem<'_, P> {
             return false;
         }
         let loc = self.fa.loc(ssa, a);
-        if !self.fa.dereferenceable(&loc) || (w.unknown && self.fa.unknown_clobbers(&loc)) {
+        if !(self.fa.dereferenceable(&loc) || always && !w.unknown) || (w.unknown && self.fa.unknown_clobbers(&loc)) {
             return false;
         }
         w.known.iter().all(|x| self.fa.alias(ssa, x, a) == AliasResult::No)
@@ -266,6 +268,16 @@ fn cmp_stays<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, r: RegionId, cfg: 
     })
 }
 
+/// 块 `b` 每次进循环都一定执行（同 LLVM `isGuaranteedToExecute`）：它支配循环里每个离开循环的块（有后继在循环外，
+/// 或没有后继——`unreachable` / 返回）。转成先判断一次、回边上判断（LoopRotate）的循环，判断所在的块就是这样；
+/// 头里判断的循环，循环体不是（零圈时不执行）。循环里没有访存不明的 op（调用可能不返回）由调用方另查
+fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
+    l.body.iter().all(|&x| {
+        let leaves = cfg.succs[x].is_empty() || cfg.succs[x].iter().any(|&s| !l.contains(s));
+        !leaves || cfg.dominates(b, x)
+    })
+}
+
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
 fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
     let Some(p) = preheader(ssa, cfg, l) else { return false };
@@ -283,7 +295,7 @@ fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, me
     for b in cfg.dom_order(&l.body) {
         let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
         for o in ops {
-            if !hoistable(ssa, mem, o) && !mem.load_hoistable(ssa, o, &writes) {
+            if !hoistable(ssa, mem, o) && !mem.load_hoistable(ssa, o, &writes, always_runs(cfg, l, b)) {
                 continue;
             }
             let invariant = ssa.op(o).operands().iter().all(|&v| {
@@ -401,6 +413,54 @@ mod tests {
         let head = got.split("^bb1(").next().unwrap_or("");
         assert!(!head.contains("\"ult\" %arg0, %arg1"), "分支用的比较不该提：{got}");
         assert!(head.contains("icmp \"eq\"") && head.contains("llvm.select"), "select 及其比较应提：{got}");
+    }
+
+    /// 地址证不出一定能访问（普通参数）的读：每次进循环都一定执行（回边上判断的循环里，判断所在的块）时提；
+    /// 头里判断的循环，读在循环体里（零圈时不执行），不提。循环里的写只写没逃逸的 alloca
+    #[test]
+    fn hoist_load_that_always_runs() {
+        let rotated = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %v = llvm.load %p : !llvm.ptr -> i64
+  llvm.store %i, %a : i64, !llvm.ptr
+  %s2 = llvm.add %s, %v : i64
+  %i2 = llvm.add %i, %c1 : i64
+  %c = llvm.icmp "ult" %i2, %n : i64
+  llvm.cond_br %c, ^bb1(%i2, %s2 : i64, i64), ^bb2
+^bb2:
+  %w = llvm.load %a : !llvm.ptr -> i64
+  %r = llvm.add %s2, %w : i64
+  llvm.return %r : i64
+}
+"#;
+        let got = run(rotated);
+        assert!(!got.split("\n^bb1").nth(1).is_some_and(|b| b.split("\n^bb2").next().is_some_and(|l| l.contains("llvm.load %arg0"))), "{got}");
+        let header_test = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %c = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %c, ^bb2, ^bb3
+^bb2:
+  %v = llvm.load %p : !llvm.ptr -> i64
+  llvm.store %i, %a : i64, !llvm.ptr
+  %s2 = llvm.add %s, %v : i64
+  %i2 = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%i2, %s2 : i64, i64)
+^bb3:
+  %w = llvm.load %a : !llvm.ptr -> i64
+  %r = llvm.add %s, %w : i64
+  llvm.return %r : i64
+}
+"#;
+        let got = run(header_test);
+        assert!(got.split("\n^bb2").nth(1).is_some_and(|b| b.split("\n^bb3").next().is_some_and(|l| l.contains("llvm.load %arg0"))), "{got}");
     }
 
     #[test]
