@@ -8,5 +8,6 @@ use super::*;
 )]
 pub struct CstrEqOp {
     pub shapes: Vec<ValueId>,
+    #[dtype(is = "!shape.witness")]
     pub result: Type<'static>,
 }

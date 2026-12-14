@@ -10,5 +10,6 @@ pub struct CstrRequireOp {
     #[dtype(is = i1)]
     pub pred: ValueId,
     pub msg: String,
+    #[dtype(is = "!shape.witness")]
     pub result: Type<'static>,
 }

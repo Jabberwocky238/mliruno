@@ -8,5 +8,6 @@ use super::*;
 )]
 pub struct AssumingAllOp {
     pub inputs: Vec<ValueId>,
+    #[dtype(is = "!shape.witness")]
     pub result: Type<'static>,
 }

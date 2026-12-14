@@ -49,6 +49,9 @@ fn error_propagation() {
 fn operand_counts() {
     err::<shape::AssumingAllOp>("func.func @f() { %0 = shape.assuming_all  return }", "no operands specified");
     err::<shape::CstrBroadcastableOp>("func.func @f(%a: !shape.shape) { %0 = shape.cstr_broadcastable %a : !shape.shape  return }", "required at least 2 input shapes");
+    // 结果类型由格式里省掉的 !shape.witness 补上（同上游可推出的结果类型），合法的不报类型错
+    assert_eq!(verify::<shape::AssumingAllOp>("func.func @f() { %w = shape.const_witness true  %0 = shape.assuming_all %w  return }"), Ok(()));
+    assert_eq!(verify::<shape::CstrEqOp>("func.func @f(%a: !shape.shape, %b: !shape.shape) { %0 = shape.cstr_eq %a, %b : !shape.shape, !shape.shape  return }"), Ok(()));
 }
 
 #[test]
