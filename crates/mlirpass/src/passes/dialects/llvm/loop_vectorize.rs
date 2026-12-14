@@ -344,7 +344,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 if !plain {
                     return None;
                 }
-                if !widen.covers(ssa, o) {
+                // 登记了 Widen 但这个实例做不了向量版的（i64 除以常量等）也照抄
+                if !widen.covers(ssa, o) || widen.lanes(ssa, o).is_none() {
                     pure.push(o);
                 }
             }
