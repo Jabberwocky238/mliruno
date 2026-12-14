@@ -430,19 +430,39 @@ pub(crate) fn saturating_inner(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
 /// 后端为 Rust `as`（浮点转整数）生成的夹紧链的最外一层：
 /// `select(uno x x, 0, select(oge x hi, MAX, select(olt x lo, MIN, fptosi/fptoui x)))`，结果 32 / 64 位，
 /// 界限是有符号 `∓2^(w-1)` / 无符号 `0、2^w`、MIN / MAX 是该类型的极值——是时给出转换的结果
-fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
+/// `v` 是前端 / 向量化的铺满（`shufflevector (insertelement _, s, k), _, [k, k, …]`，不定的道随它）时的标量 `s`
+pub(crate) fn splat_scalar(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+    use crate::consts::ConstQuery;
+    let sh = ssa.value(v).defining::<llvm::ShuffleVectorOp>()?;
+    let mlircontext::Attribute::DenseArray { values, .. } = &sh.mask else { return None };
+    let ks: Vec<i64> = values.iter().map(|s| s.trim().parse::<i64>().ok()).collect::<Option<_>>()?;
+    let &k = ks.iter().find(|&&k| k >= 0)?;
+    if ks.iter().any(|&x| x >= 0 && x != k) {
+        return None;
+    }
+    let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
+    (ssa.const_int(ins.position).and_then(|p| p.as_i64()) == Some(k)).then_some(ins.value)
+}
+
+/// 向量的（循环向量化出的同一条链，各道一样）也认：界限与极值是铺满的常量；只认浮点与整数道同宽的（`fcvtz* .4s / .2d`
+/// 本身饱和；变窄的要先转再 `xtn` 截断，截断不饱和）
+pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Option<ValueId> {
     use crate::consts::ConstQuery;
     use llvm::FCmpPredicate as F;
-    let w = match outer.res {
-        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => w,
+    let w = match outer.res.element_type() {
+        mlircontext::Type::Integer { width: w @ (32 | 64), .. } => *w,
         _ => return None,
     };
     let fcmp = |v: ValueId, p: F| ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.predicate == p);
-    let int = |v: ValueId| ssa.const_int(v);
+    let int = |v: ValueId| {
+        let v = splat_scalar(ssa, v).unwrap_or(v);
+        ssa.const_int(v).or_else(|| mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.splat_value()?.int())
+    };
     // f32 常量的十进制字面量（`4.2949673E+9`）按 f64 读出来要舍入回 f32 才是它的值（2^32）
     let flt = |v: ValueId| {
+        let v = splat_scalar(ssa, v).unwrap_or(v);
         let x = mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlircontext::ApFloat::to_f64)?;
-        Some(if FpWidth::of(ssa.value(v).ty()) == Some(FpWidth::F32) { f64::from(x as f32) } else { x })
+        Some(if FpWidth::of(ssa.value(v).ty().element_type()) == Some(FpWidth::F32) { f64::from(x as f32) } else { x })
     };
     // NaN → 0
     let nan = fcmp(outer.condition, F::Uno)?;
@@ -461,6 +481,10 @@ fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Opti
     let (hi, lo) = (flt(over.rhs)?, flt(under.rhs)?);
     let two = |e: u32| 2f64.powi(e as i32);
     let conv = s1.false_value;
+    // 向量：浮点道与整数道同宽
+    if ssa.value(x).ty().element_count().is_some() && FpWidth::of(ssa.value(x).ty().element_type()).map(|f| if f == FpWidth::F64 { 64 } else { 32 }) != Some(w) {
+        return None;
+    }
     let d = ssa.value(conv).defining_op()?;
     let op = ssa.op(d);
     let ok = if let Some(c) = op.get::<llvm::FPToSIOp>() {

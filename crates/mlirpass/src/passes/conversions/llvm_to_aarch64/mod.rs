@@ -126,7 +126,7 @@ impl SelectTarget for Aarch64Select {
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
             2
-        } else if crate::behaviors::saturating_inner(ssa, o) {
+        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) {
             1
         } else {
             0
@@ -148,6 +148,27 @@ impl SelectTarget for Aarch64Select {
 }
 
 /// 有副作用的 aarch64 op（结果没人用也不能删）：调用、系统指令
+/// 夹紧链界限的常量铺满（[`splat_scalar`](crate::behaviors::splat_scalar) 是常量，只给 fcmp / select 用），以及只给这样的
+/// 铺满用的 insertelement：放第 1 轮，等外层 select 认完链（先转成 `dup` 就认不出常量了），认成了就没人用、直接删
+fn chain_splat(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    use crate::consts::ConstQuery;
+    let op = ssa.op(o);
+    let Some(&r) = op.results().first() else { return false };
+    let chain_users = |v: mlircontext::ValueId| {
+        let u = ssa.value(v).uses();
+        !u.is_empty() && u.iter().all(|u| ssa.op(u.op).is::<llvm::FCmpOp>() || ssa.op(u.op).is::<llvm::SelectOp>())
+    };
+    let const_splat = |v: mlircontext::ValueId| crate::behaviors::splat_scalar(ssa, v).is_some_and(|s| ssa.const_attr(s).is_some()) && chain_users(v);
+    if op.is::<llvm::ShuffleVectorOp>() {
+        return const_splat(r);
+    }
+    if op.is::<llvm::InsertElementOp>() {
+        let u = ssa.value(r).uses();
+        return !u.is_empty() && u.iter().all(|u| ssa.op(u.op).is::<llvm::ShuffleVectorOp>() && const_splat(ssa.op(u.op).result(0)));
+    }
+    false
+}
+
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("aarch64.");
     matches!(n, "bl" | "blr" | "invoke" | "landing_pad" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf")

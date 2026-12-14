@@ -624,6 +624,13 @@ impl<'a> Rule<'a> for VSelect {
         if lanes(&r.res).is_none() {
             return false;
         }
+        // Rust `as` 向量化后的夹紧链：整条就是一条饱和的 `fcvtzs` / `fcvtzu .4s / .2d`（链的内层在第 1 轮，见 `round`）
+        if let Some(conv) = crate::behaviors::saturating_cast(rw.ssa(), r) {
+            let mut e = Emit::new(rw, op);
+            let Some(v) = e.get(conv) else { return false };
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
         let scalar = !is_mask(rw.ssa().value(r.condition).ty());
         let mut e = Emit::new(rw, op);
         let (Some(c), Some(t), Some(f)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
