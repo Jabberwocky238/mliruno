@@ -566,10 +566,10 @@ impl<'a> SsaCfg<'a> {
     pub fn absorb(&mut self, other: SsaCfg<'a>, at: BlockId) {
         assert!(Arc::ptr_eq(&self.segs, &other.segs), "absorbing an IR not forked from this one");
         let SsaCfg { ops, values, blocks, regions, top, resources, .. } = other;
-        self.ops.absorb(ops, OpId::at);
-        self.values.absorb(values, ValueId::at);
-        self.blocks.absorb(blocks, BlockId::at);
-        self.regions.absorb(regions, RegionId::at);
+        self.ops.absorb(ops);
+        self.values.absorb(values);
+        self.blocks.absorb(blocks);
+        self.regions.absorb(regions);
         self.block_mut(top).splice(At::End(at));
         self.blocks.take(top);
         self.add_resources(resources);
@@ -606,26 +606,30 @@ impl<'a> SsaCfg<'a> {
             }
         }
         let mut child = self.fork();
+        // 先都取出来，再按段成批放进子 IR（逐项放时 id 不单调会反复在行首插入、反复扩容）
+        let (mut cops, mut cvalues, mut cblocks, mut cregions) = (Vec::with_capacity(ops.len()), Vec::new(), Vec::new(), Vec::new());
         for &o in &ops {
             let node = self.ops.take(o).expect("an op lent");
             for &v in node.op.results() {
-                let d = self.values.take(v).expect("a value lent");
-                child.values.put(v, d);
+                cvalues.push((v, self.values.take(v).expect("a value lent")));
             }
             for &r in node.op.regions() {
                 let rd = self.regions.take(r).expect("a region lent");
                 for &b in &rd.blocks {
                     let bd = self.blocks.take(b).expect("a block lent");
                     for &v in &bd.args {
-                        let d = self.values.take(v).expect("a value lent");
-                        child.values.put(v, d);
+                        cvalues.push((v, self.values.take(v).expect("a value lent")));
                     }
-                    child.blocks.put(b, bd);
+                    cblocks.push((b, bd));
                 }
-                child.regions.put(r, rd);
+                cregions.push((r, rd));
             }
-            child.ops.put(o, node);
+            cops.push((o, node));
         }
+        child.ops.put_many(cops);
+        child.values.put_many(cvalues);
+        child.blocks.put_many(cblocks);
+        child.regions.put_many(cregions);
         let links = child.node(op).links;
         child.node_mut(op).links = Links::default();
         self.lent.push((op, links));
@@ -643,12 +647,13 @@ impl<'a> SsaCfg<'a> {
             return Err(SsaError::NotLent);
         }
         let (_, links) = self.lent.remove(at);
-        let SsaCfg { ops, values, blocks, regions, top, resources, .. } = child;
-        self.ops.absorb(ops, OpId::at);
-        self.values.absorb(values, ValueId::at);
-        self.blocks.absorb(blocks, BlockId::at);
-        self.regions.absorb(regions, RegionId::at);
-        self.blocks.take(top);
+        let SsaCfg { ops, values, mut blocks, regions, top, resources, .. } = child;
+        // 顶块先取走：它的段里常就只有它，取走后整行为空，不再并进来
+        blocks.take(top);
+        self.ops.absorb(ops);
+        self.values.absorb(values);
+        self.blocks.absorb(blocks);
+        self.regions.absorb(regions);
         self.node_mut(op).links = links;
         self.add_resources(resources);
         Ok(())

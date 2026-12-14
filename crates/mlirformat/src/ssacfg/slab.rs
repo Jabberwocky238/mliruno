@@ -99,18 +99,32 @@ impl<K: Id, T> Slab<K, T> {
     pub(super) fn put(&mut self, k: K, v: T) {
         let r = self.row_mut(k.seg());
         let i = k.index();
-        if r.items.is_empty() {
-            r.base = i;
-        } else if i < r.base {
-            let n = (r.base - i) as usize;
-            r.items.splice(0..0, core::iter::repeat_with(|| None).take(n));
-            r.base = i;
+        r.cover(i, i);
+        r.items[(i - r.base) as usize] = Some(v);
+    }
+
+    /// 放进一批项：按段分组，每段的行只调整一次范围（借出时用：逐项放会在 id 不单调时反复在行首插入、反复扩容）
+    pub(super) fn put_many(&mut self, mut items: Vec<(K, T)>) {
+        items.sort_unstable_by_key(|(k, _)| (k.seg(), k.index()));
+        let mut it = items.into_iter().peekable();
+        while let Some((k, v)) = it.next() {
+            let seg = k.seg();
+            let mut group = alloc::vec![(k.index(), v)];
+            while let Some((k2, _)) = it.peek() {
+                if k2.seg() != seg {
+                    break;
+                }
+                let (k2, v2) = it.next().expect("peek 过");
+                group.push((k2.index(), v2));
+            }
+            let (lo, hi) = (group[0].0, group[group.len() - 1].0);
+            let r = self.row_mut(seg);
+            r.cover(lo, hi);
+            let base = r.base;
+            for (i, v) in group {
+                r.items[(i - base) as usize] = Some(v);
+            }
         }
-        let at = (i - r.base) as usize;
-        if r.items.len() <= at {
-            r.items.resize_with(at + 1, || None);
-        }
-        r.items[at] = Some(v);
     }
 
     #[inline]
@@ -127,16 +141,23 @@ impl<K: Id, T> Slab<K, T> {
     }
 
     /// Takes every item of `other`, under the same ids
-    pub(super) fn absorb(&mut self, other: Slab<K, T>, id: impl Fn(u32, u32) -> K) {
+    ///
+    /// 全空的行不要（借出的 IR 的顶块所在的行归还时已取空）；本 IR 还没有这一段时整行搬过来（并行读入时各段都是新的）；
+    /// 已有这一段时目标行一次扩到盖住来源行有项的范围，再按下标落位
+    pub(super) fn absorb(&mut self, other: Slab<K, T>) {
         for r in other.rows {
-            // 本 IR 还没有这一段：整行搬过来（并行读入时各段都是新的，免得逐项搬）
+            let (Some(first), Some(last)) = (r.items.iter().position(Option::is_some), r.items.iter().rposition(Option::is_some)) else { continue };
             if self.find(r.seg).is_none() {
                 self.insert_row(r);
                 continue;
             }
-            for (i, x) in r.items.into_iter().enumerate() {
-                if let Some(x) = x {
-                    self.put(id(r.seg, r.base + i as u32), x);
+            let (lo, hi) = (r.base + first as u32, r.base + last as u32);
+            let t = self.row_mut(r.seg);
+            t.cover(lo, hi);
+            let off = (r.base - t.base) as usize;
+            for (i, x) in r.items.into_iter().enumerate().skip(first).take(last - first + 1) {
+                if x.is_some() {
+                    t.items[off + i] = x;
                 }
             }
         }
