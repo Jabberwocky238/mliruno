@@ -68,8 +68,9 @@ impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
         self.v(&aarch64::Fcsel { rn, rm, flags, rd: fv(size(double)), cond: aarch64::Cond(1), ..Default::default() })
     }
 
-    fn int_to_fp(&mut self, double: bool, signed: bool, _: u32, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(double), num: None }, wide: true, signed })
+    /// 不超过 32 位的源读 W（窄的已按约定扩展过，低 32 位就是原值；`uitofp i32` 不再先零扩展，见 `CVTF_W32`）
+    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, rn: ValueId) -> ValueId {
+        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(double), num: None }, wide: w > 32, signed })
     }
 
     /// 不超过 32 位的结果用 W 形式（越界饱和到 32 位极值，`as i32` / `as u32` 的语义，见 `SATURATING_FCVT`）

@@ -164,6 +164,8 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
     /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
     const SATURATING_FCVT: bool = false;
+    /// 整数转浮点能直接读 32 位源（aarch64 的 `ucvtf` / `scvtf` 读 W）：`uitofp i32` 不用先零扩展
+    const CVTF_W32: bool = false;
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;

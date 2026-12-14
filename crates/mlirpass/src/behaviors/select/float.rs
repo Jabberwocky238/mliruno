@@ -177,6 +177,7 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
         // i1 为 0 / 1：有符号时 1 即 -1
         (1, true) => e.neg(a),
         (1, false) | (64, _) | (_, true) => a,
+        (32, false) if E::CVTF_W32 => a,
         (_, false) => e.zext(a, w),
     };
     let v = e.int_to_fp(double, signed, w, src);

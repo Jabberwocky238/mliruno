@@ -296,12 +296,21 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
         let (x, y) = if signed { (x, y) } else { (e.zext(x, w), e.zext(y, w)) };
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         let (lo, hi) = if signed { (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1) } else { (0, ((1u64 << w) - 1).cast_signed()) };
-        let khi = e.li(hi);
-        let klo = e.li(lo);
-        let f = e.cmp(s, khi);
-        let s = e.select(f, cc(ICmpPredicate::Sgt), khi, s);
-        let f = e.cmp(s, klo);
-        let s = e.select(f, cc(ICmpPredicate::Slt), klo, s);
+        // 无符号加只会超上界、无符号减只会低于 0：只夹一边
+        let s = if signed || add {
+            let khi = e.li(hi);
+            let f = e.cmp(s, khi);
+            e.select(f, cc(ICmpPredicate::Sgt), khi, s)
+        } else {
+            s
+        };
+        let s = if signed || !add {
+            let klo = e.li(lo);
+            let f = e.cmp(s, klo);
+            e.select(f, cc(ICmpPredicate::Slt), klo, s)
+        } else {
+            s
+        };
         // 回到约定：N 位符号扩展
         e.sext(s, w)
     } else if !signed {

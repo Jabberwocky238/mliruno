@@ -304,6 +304,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     const LOOSE: bool = true;
     const SATURATING_FCVT: bool = true;
+    const CVTF_W32: bool = true;
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);
