@@ -225,7 +225,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     // ---------- 基础设施 ----------
 
-    /// 引用类型形参的 `arg_attrs` 字典（同 rustc 给 LLVM 的：`&T` 且 `T: Freeze` 为 readonly；都有 nonnull、noundef、
+    /// 引用类型形参的 `arg_attrs` 字典（同 rustc 给 LLVM 的：`&T` 且 `T: Freeze` 为 noalias + readonly，`&mut T` 且
+    /// `T: Unpin` 为 noalias；都有 nonnull、noundef、
     /// align，`sized` 时另有 dereferenceable）。
     /// 不是引用（含 `Box`、裸指针）返回 `None`。按内存传的形参不标：调用方可能直接传自己变量的地址
     fn ref_attrs(&self, ty: Ty<'tcx>, sized: bool) -> Option<String> {
@@ -233,11 +234,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let tcx = self.cx.tcx;
         let env = self.cx.typing_env();
         let mut d: Vec<String> = Vec::new();
-        // noalias（`&T` 且 `T: Freeze`、`&mut T` 且 `T: Unpin`）暂不标：内联遇到 noalias 形参会插
-        // `llvm.intr.experimental.noalias.scope.decl`，GVN 现在把它当成会改内存，反而挡住了提升（iters 动态指令 +24%）。
-        // 等别名层认得它再标
-        if m == ty::Mutability::Not && inner.is_freeze(tcx, env) {
-            d.push("llvm.readonly".into());
+        // noalias 同 rustc：`&T` 且 `T: Freeze`（另有 readonly）、`&mut T` 且 `T: Unpin`。内联插的
+        // `llvm.intr.experimental.noalias.scope.decl` 登记为无副作用，别名层（GVN / LICM）不把它当写
+        match m {
+            ty::Mutability::Not if inner.is_freeze(tcx, env) => d.extend(["llvm.noalias".into(), "llvm.readonly".into()]),
+            ty::Mutability::Mut if inner.is_unpin(tcx, env) => d.push("llvm.noalias".into()),
+            _ => {}
         }
         d.extend(["llvm.nonnull".into(), "llvm.noundef".into()]);
         // `dyn Tr` 的对齐在虚表里，布局给的 1 不算数，不标
