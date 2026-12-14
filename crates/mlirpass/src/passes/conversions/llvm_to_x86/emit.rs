@@ -524,6 +524,10 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.op(&x86::MovMr { base: Some(addr), addr: at(off.into()), src: v, size: Size::Q, ..Default::default() });
     }
 
+    fn funnel(&mut self, f: &super::super::isel::Funnel) -> Option<ValueId> {
+        self.funnel_fast(f)
+    }
+
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
         let rets: Vec<Class> = rets.iter().map(|r| match r {
             Ret::X64 => Class::X(64),

@@ -72,7 +72,7 @@ impl LlvmToAarch64 {
         ctrl::register(&mut rules, darwin);
         super::isel::register_float::<isel::Aarch64>(&mut rules);
         intr::register(&mut rules);
-        rotate::register(&mut rules);
+        super::isel::register_rotate::<isel::Aarch64>(&mut rules);
         atomic::register(&mut rules);
         asm::register(&mut rules);
         super::isel::register_wide::<isel::Aarch64>(&mut rules);

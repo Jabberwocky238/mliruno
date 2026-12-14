@@ -59,7 +59,7 @@ impl LlvmToX86 {
         super::isel::register_float::<isel::X86>(&mut rules);
         super::isel::register_wide::<isel::X86>(&mut rules);
         intr::register(&mut rules);
-        rotate::register(&mut rules);
+        super::isel::register_rotate::<isel::X86>(&mut rules);
         atomic::register(&mut rules);
         vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }

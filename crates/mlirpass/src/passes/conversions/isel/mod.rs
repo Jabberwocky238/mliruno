@@ -12,6 +12,7 @@
 
 mod float;
 mod int;
+mod rotate;
 mod wide;
 
 use core::marker::PhantomData;
@@ -26,6 +27,7 @@ use crate::Rewriter;
 
 pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
+pub(super) use rotate::{Funnel, register as register_rotate};
 pub(super) use wide::register as register_wide;
 
 /// 目标 `T` 的一条规则（`K` 区分规则种类）
@@ -138,6 +140,10 @@ pub(super) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 64 位前导零 / 尾随零个数（0 时为 64）
     fn clz(&mut self, a: ValueId) -> ValueId;
     fn ctz(&mut self, a: ValueId) -> ValueId;
+    /// 漏斗移位里目标有专门指令的情形；没有时为 `None`（见 `rotate.rs`）
+    fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
+        None
+    }
     /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
 
