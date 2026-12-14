@@ -1572,6 +1572,28 @@ impl<'a> Rule<'a> for VTruncShort {
     }
 }
 
+/// 向量 `bswap`（整向量或 64 位短向量，道宽 16 / 32 / 64）：`rev16` / `rev32` / `rev64`（同 LLVM）
+struct VByteSwap;
+
+impl<'a> Rule<'a> for VByteSwap {
+    type Root = llvm::ByteSwapOp;
+
+    fn rewrite(&self, r: &llvm::ByteSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(Class::V { lane, float: false, bits: bits @ (64 | 128) }) = Class::of(&r.res) else { return false };
+        let mut e = Emit::new(rw, op);
+        let Some(rn) = e.get(r.in_) else { return false };
+        let rd = aarch64::VBytes { q: bits == 128, num: None };
+        let v = match lane {
+            16 => e.v(&aarch64::Rev16V { rn, rd, ..Default::default() }),
+            32 => e.v(&aarch64::Rev32V { rn, rd, ..Default::default() }),
+            64 => e.v(&aarch64::Rev64V { rn, rd, ..Default::default() }),
+            _ => return false,
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// `fpext <2 x f32> → <2 x f64>`（源是短向量）：`fcvtl`
 struct VFpExt;
 
@@ -1614,7 +1636,7 @@ impl<'a> Rule<'a> for VFpTrunc {
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
-    t.add(VFpExt).add(VFpTrunc);
+    t.add(VFpExt).add(VFpTrunc).add(VByteSwap);
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
         .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
         .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))

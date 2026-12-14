@@ -185,6 +185,8 @@ fn model() -> Model {
     m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
     // FCVTL / FCVTN：A510 同为 4
     m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4);
+    // REV16 / REV32 / REV64（向量）：A510 为 2
+    m.pure::<aarch64::Rev16V>(2).pure::<aarch64::Rev32V>(2).pure::<aarch64::Rev64V>(2);
     m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);
     m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3);
     m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4);

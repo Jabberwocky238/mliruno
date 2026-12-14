@@ -51,6 +51,7 @@ fn put<'a, T: Op<'a>>(ssa: &mut SsaCfg<'a>, x: &T, at: At) -> ValueId {
 
 pub(super) fn register(t: &mut WidenTable) {
     t.add::<llvm::AddOp>();
+    t.add::<llvm::ByteSwapOp>();
     t.add::<llvm::SubOp>();
     t.add::<llvm::MulOp>();
     t.add::<llvm::UDivOp>();
@@ -445,6 +446,16 @@ impl<'a> Widen<'a> for llvm::FPToSIOp {
 
     fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
         put(ssa, &llvm::FPToSIOp { arg: xs[0], res, ..self.clone() }, at)
+    }
+}
+
+impl<'a> Widen<'a> for llvm::ByteSwapOp {
+    fn lanes(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<Lanes> {
+        int_res(ssa, op, VecOp::ByteSwap)
+    }
+
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        put(ssa, &llvm::ByteSwapOp { in_: xs[0], res, ..self.clone() }, at)
     }
 }
 

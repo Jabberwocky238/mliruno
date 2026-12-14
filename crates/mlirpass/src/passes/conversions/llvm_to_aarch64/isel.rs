@@ -35,6 +35,8 @@ impl IselTarget for Aarch64 {
             VecOp::Mul => lane < 64,
             // umull{2} / smull{2}（加上累加即 umlal / smlal），窄的一边道宽 8 / 16 / 32（vec.rs 的 VMulWiden）
             VecOp::MulWide { .. } => lane < 64,
+            // rev16 / rev32 / rev64（vec.rs 的 VByteSwap）
+            VecOp::ByteSwap => lane > 8,
             // 短向量（窄的一边）逐级 ushll / sshll / xtn
             VecOp::ZExt | VecOp::SExt | VecOp::Trunc => lane < 64,
             VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,

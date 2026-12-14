@@ -142,6 +142,8 @@ pub(crate) enum VecOp {
     /// f32 ⇄ f64；`lane` 填窄的一边
     FPExt,
     FPTrunc,
+    /// 各道字节倒序（`llvm.intr.bswap`）
+    ByteSwap,
 }
 
 /// 选指令的目标：标记类型
