@@ -1671,11 +1671,11 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
 
 | 会话 | 内核 |
 |---|---|
-| indvars 续做 [a00e77]（42，中端） | xxh3（28×，疑缺向量化 / 128 位乘）、libm、deflate；先修 12-13 两处卡死 |
+| indvars 续做 [a00e77]（42，中端） | libm、deflate；两处卡死已修（0f733dd02）。xxh3 已查清（见下行）转 e7 |
 | 12.11 x86 [3fe3bb]（73，后端 / 寄存器分配） | map（10.3×，下午 7.5×，先二分退步）、sort、sip |
 | jw238-5b [c05196]（选指令） | rand、hex、crc32、adler32（选指令质量为主），isel 公共层合并照做但排后 |
 | jw238-43 [1d8e41] | sha1、sha256、sha512、b64（暂停 vector / affine verify） |
-| 四个同事广播协作 [0461d9]（e7） | regex、json、itoa、ryu（暂停 tosa 手写 verify） |
+| 四个同事广播协作 [0461d9]（e7） | **xxh3 第一**（42 查明：core::arch NEON 内建被展开成 64 位标量 + 栈临时区，accumulate_512_neon 319 条 / 帧 0x1e0，LLVM 1289 条 NEON 我们 4 条；修 rustc 后端 SIMD 值表示与 NEON 选指令，function.rs 与 73 协调），然后 regex、json、itoa、ryu |
 | jw238-1f [f201c8] | 编译速度：`SsaCfg::unlend` / `Slab::absorb` 整行扩容热点（编译时间九成）；之后回 verify |
 
 #### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
