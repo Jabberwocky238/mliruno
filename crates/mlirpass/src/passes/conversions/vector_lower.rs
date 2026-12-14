@@ -15,6 +15,8 @@
 //!
 //! 未做：`contract` 的降级、可伸缩的 `shape_cast`。
 
+use mlirformat::At;
+use crate::consts::IrBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -51,10 +53,6 @@ pub(super) fn prelowering(force32: bool, llvm_intr: LlvmIntr) -> RuleTable {
 }
 
 // ---------------------------------------------------------------- 辅助
-
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().clone().into_static()
-}
 
 /// 向量类型的（各维长度，各维是否可伸缩）
 fn shape(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
@@ -103,7 +101,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, source: ValueId, pos: &[i64], at: OpId) ->
 }
 
 fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], at: OpId) -> ValueId {
-    let result = ty_of(rw, dest);
+    let result = rw.ty_of(dest);
     value(rw, &vector::InsertOp { value_to_store: v, dest, static_position: Attribute::dense_i64(pos), result, ..Default::default() }, at)
 }
 
@@ -125,10 +123,6 @@ fn zero(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, at: OpId) -> Option<Value
     let z = Scalar::zero(ty.element_type())?;
     let elements = ty.shaped().is_some();
     Some(constant(rw, Const { ty: ty.clone(), values: vec![z], elements }, at))
-}
-
-fn index_const(rw: &mut Rewriter<'_, '_>, k: i64, at: OpId) -> ValueId {
-    constant(rw, Const::int(ApInt::new(64, i128::from(k)), Type::Index), at)
 }
 
 fn bool_scalar(b: bool) -> Scalar {
@@ -204,7 +198,7 @@ impl<'a> Rule<'a> for BroadcastLowering {
 
     fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let dst = &r.vector;
-        let src_ty = ty_of(rw, r.source);
+        let src_ty = rw.ty_of(r.source);
         let Some((sd, _)) = shape(&src_ty) else { return false };
         let Some((dd, ds)) = shape(dst) else { return false };
         if product(&sd) == 1 && !scalable(&src_ty) {
@@ -257,7 +251,7 @@ const INT_KINDS: [&str; 7] = ["and", "minui", "minsi", "maxui", "maxsi", "or", "
 
 /// `x * y`（再与 `acc` 按 `kind` 合并；浮点 `add` 且 `acc` 是向量时用 `fma`）。MLIR `createContractArithOp`
 fn contract_arith(rw: &mut Rewriter<'_, '_>, x: ValueId, y: ValueId, acc: Option<ValueId>, kind: &str, int: bool, mask: Option<ValueId>, at: OpId) -> ValueId {
-    let ty = ty_of(rw, x);
+    let ty = rw.ty_of(x);
     let mul = if int {
         value(rw, &arith::MulI { lhs: x, rhs: y, result: ty.clone(), ..Default::default() }, at)
     } else {
@@ -296,8 +290,8 @@ impl<'a> Rule<'a> for OuterProductLowering {
             None => (op, None),
         };
         let acc = r.acc.first().copied();
-        let lhs_ty = ty_of(rw, r.lhs);
-        let rhs_ty = ty_of(rw, r.rhs);
+        let lhs_ty = rw.ty_of(r.lhs);
+        let rhs_ty = rw.ty_of(r.rhs);
         if shape(&rhs_ty).is_none() {
             let b = broadcast(rw, &lhs_ty, r.rhs, root);
             let m = contract_arith(rw, r.lhs, b, acc, &kind, int, mask, root);
@@ -337,7 +331,7 @@ impl<'a> Rule<'a> for CreateMaskLowering {
         let Some(f) = zero(rw, &low, op) else { return false };
         let Some(mut res) = zero(rw, &r.result, op) else { return false };
         for i in 0..d[0] {
-            let bnd = index_const(rw, i, op);
+            let bnd = rw.index_const(i, At::Before(op));
             let c = value(rw, &arith::CmpI { predicate: arith::CmpIPredicate::slt, lhs: bnd, rhs: idx, result: Type::int(1), ..Default::default() }, op);
             let sel = value(rw, &arith::Select { condition: c, true_value: t, false_value: f, result: low.clone(), ..Default::default() }, op);
             res = insert(rw, sel, res, &[i], op);
@@ -412,7 +406,7 @@ fn vector_comparison(rw: &mut Rewriter<'_, '_>, force32: bool, dim: Option<i64>,
     };
     let indices = constant(rw, Const { ty: ty.clone(), values, elements: true }, at);
     if force32 {
-        let max = index_const(rw, (1 << 31) - 1, at);
+        let max = rw.index_const((1 << 31) - 1, At::Before(at));
         b = value(rw, &arith::MinSI { lhs: b, rhs: max, result: Type::Index, ..Default::default() }, at);
     }
     let bound = value(rw, &arith::IndexCast { input: b, out: idx, ..Default::default() }, at);
@@ -459,7 +453,7 @@ impl<'a> Rule<'a> for ShapeCastLowering {
     type Root = vector::ShapeCastOp;
 
     fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, r.source);
+        let src_ty = rw.ty_of(r.source);
         let res_ty = r.result.clone();
         let (Some((sd, _)), Some((rd, _))) = (shape(&src_ty), shape(&res_ty)) else { return false };
         if scalable(&src_ty) || scalable(&res_ty) {
@@ -622,7 +616,7 @@ impl<'a> Rule<'a> for TransposeLowering {
     type Root = vector::TransposeOp;
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let in_ty = ty_of(rw, r.vector);
+        let in_ty = rw.ty_of(r.vector);
         let Some((ind, _)) = shape(&in_ty) else { return false };
         if scalable(&in_ty) {
             return false;
@@ -685,7 +679,7 @@ impl<'a> Rule<'a> for TransposeToMatrixTranspose {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let in_ty = ty_of(rw, r.vector);
+        let in_ty = rw.ty_of(r.vector);
         let Some((d, _)) = shape(&r.result) else { return false };
         if scalable(&in_ty) || d.len() != 2 || dense(&r.permutation) != [1, 0] {
             return false;
@@ -722,7 +716,7 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
         if scalable(&r.result) {
             return false;
         }
-        let lhs_ty = ty_of(rw, r.lhs);
+        let lhs_ty = rw.ty_of(r.lhs);
         let e = elem(&lhs_ty);
         if !matches!(e, Type::Integer { .. } | Type::Float(_)) || e != *r.result.element_type() {
             return false;
@@ -756,19 +750,19 @@ impl<'a> Rule<'a> for ContractToMatrixMultiply {
             _ => return false,
         };
         let transpose = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
-            let (d, _) = shape(&ty_of(rw, v)).unwrap_or_default();
-            let result = Type::vector(&[d[1], d[0]], &[], elem(&ty_of(rw, v)));
+            let (d, _) = shape(&rw.ty_of(v)).unwrap_or_default();
+            let result = Type::vector(&[d[1], d[0]], &[], elem(&rw.ty_of(v)));
             value(rw, &vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result, ..Default::default() }, op)
         };
         let lhs = if lhs_t { transpose(rw, r.lhs) } else { r.lhs };
         let rhs = if rhs_t { transpose(rw, r.rhs) } else { r.rhs };
-        let (Some((ld, _)), Some((rd, _))) = (shape(&ty_of(rw, lhs)), shape(&ty_of(rw, rhs))) else { return false };
+        let (Some((ld, _)), Some((rd, _))) = (shape(&rw.ty_of(lhs)), shape(&rw.ty_of(rhs))) else { return false };
         let (rows, cols, rcols) = (ld[0], ld[1], rd[1]);
         let lf = value(rw, &vector::ShapeCastOp { source: lhs, result: flat(rows * cols, e.clone()), ..Default::default() }, op);
         let rf = value(rw, &vector::ShapeCastOp { source: rhs, result: flat(product(&rd), e.clone()), ..Default::default() }, op);
         let mul = llvm::MatrixMultiplyOp { lhs: lf, rhs: rf, lhs_rows: i32_attr(rows), lhs_columns: i32_attr(cols), rhs_columns: i32_attr(rcols), res: flat(rows * rcols, e.clone()), ..Default::default() };
         let mul = value(rw, &mul, op);
-        let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: Type::vector(&[rows, rcols], &[], elem(&ty_of(rw, r.acc))), ..Default::default() }, op);
+        let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: Type::vector(&[rows, rcols], &[], elem(&rw.ty_of(r.acc))), ..Default::default() }, op);
         if acc_t {
             mul = transpose(rw, mul);
         }
@@ -832,7 +826,7 @@ impl<'a> Rule<'a> for TransferReadToLoad {
         }
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
         let Some(bdims) = minor_identity_with_broadcast(&map) else { return false };
-        let base_ty = ty_of(rw, r.base);
+        let base_ty = rw.ty_of(r.base);
         if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
@@ -872,7 +866,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
     type Root = vector::TransferWriteOp;
 
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let vty = ty_of(rw, r.value_to_store);
+        let vty = rw.ty_of(r.value_to_store);
         let Some((vd, _)) = shape(&vty) else { return false };
         if self.0.is_some_and(|m| vd.len() > m) || masking(rw, op).is_some() {
             return false;
@@ -881,7 +875,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
         if minor_identity_with_broadcast(&map).is_none_or(|b| !b.is_empty()) {
             return false;
         }
-        let base_ty = ty_of(rw, r.base);
+        let base_ty = rw.ty_of(r.base);
         if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
@@ -912,7 +906,7 @@ fn transfer_mask(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], 
         return None;
     }
     let off = indices[last];
-    let k = index_const(rw, last as i64, at);
+    let k = rw.index_const(last as i64, At::Before(at));
     let dim = value(rw, &memref::DimOp { source: base, index: k, result: Type::Index, ..Default::default() }, at);
     let b = value(rw, &arith::SubI { lhs: dim, rhs: off, result: Type::Index, ..Default::default() }, at);
     let (d, s) = shape(vty)?;
@@ -944,7 +938,7 @@ impl<'a> Rule<'a> for MaterializeWriteMask {
     type Root = vector::TransferWriteOp;
 
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let vty = ty_of(rw, r.value_to_store);
+        let vty = rw.ty_of(r.value_to_store);
         if !out_of_bounds(&r.permutation_map, &r.in_bounds) || shape(&vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !MemRefType::try_from(rw.ssa().value(r.base).ty()).is_ok() {
             return false;
         }
@@ -977,7 +971,7 @@ impl<'a> Rule<'a> for DecomposeDifferentRankInsertStridedSlice {
             return false;
         }
         let e = extract(rw, r.dest, &offsets[..diff], op);
-        let ety = ty_of(rw, e);
+        let ety = rw.ty_of(e);
         let inner = value(
             rw,
             &vector::InsertStridedSliceOp { value_to_store: r.value_to_store, dest: e, offsets: Attribute::int_array(&offsets[diff..]), strides: r.strides.clone(), result: ety, ..Default::default() },
@@ -996,7 +990,7 @@ impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
     type Root = vector::InsertStridedSliceOp;
 
     fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, r.value_to_store);
+        let src_ty = rw.ty_of(r.value_to_store);
         let (Some((sd, _)), Some((dd, _))) = (shape(&src_ty), shape(&r.result)) else { return false };
         if sd.len() == 1 && (scalable(&src_ty) || scalable(&r.result)) {
             return false;
@@ -1030,7 +1024,7 @@ impl<'a> Rule<'a> for SameRankInsertStridedSliceToShuffle {
             let mut es = extract(rw, r.value_to_store, &[idx], op);
             if shape(rw.ssa().value(es).ty()).is_some() {
                 let ed = extract(rw, r.dest, &[off], op);
-                let ety = ty_of(rw, ed);
+                let ety = rw.ty_of(ed);
                 es = value(
                     rw,
                     &vector::InsertStridedSliceOp { value_to_store: es, dest: ed, offsets: Attribute::int_array(&offsets[1..]), strides: Attribute::int_array(&strides[1..]), result: ety, ..Default::default() },
@@ -1109,7 +1103,7 @@ impl<'a> Rule<'a> for DecomposeNdExtractStridedSlice {
         let (mut off, mut idx) = (offset, 0);
         while off < offset + size * stride {
             let one = extract(rw, r.source, &[off], op);
-            let one_ty = ty_of(rw, one);
+            let one_ty = rw.ty_of(one);
             let Some((od, os)) = shape(&one_ty) else { return false };
             let dims: Vec<i64> = od.iter().enumerate().map(|(i, &d)| sizes.get(i + 1).copied().unwrap_or(d)).collect();
             let ety = Type::vector(&dims, &os, el.clone());
@@ -1210,7 +1204,7 @@ impl<'a> Rule<'a> for UnrollToElements {
     type Root = vector::ToElementsOp;
 
     fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, r.source);
+        let src_ty = rw.ty_of(r.source);
         let Some((d, s)) = shape(&src_ty) else { return false };
         if d.len() < 2 || s[0] {
             return false;

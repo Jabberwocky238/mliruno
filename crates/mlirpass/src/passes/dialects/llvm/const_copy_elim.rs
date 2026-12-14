@@ -27,14 +27,6 @@ impl ConstantCopyElim {
     }
 }
 
-fn not_volatile(a: &Attribute<'_>) -> bool {
-    match a {
-        Attribute::Bool(b) => !b,
-        Attribute::Int { lit, .. } => matches!(lit.trim(), "0" | "false"),
-        _ => false,
-    }
-}
-
 /// 符号引用里的名字
 fn sym(a: &Attribute<'_>) -> Option<String> {
     match a {
@@ -46,7 +38,7 @@ fn sym(a: &Attribute<'_>) -> Option<String> {
 /// `o` 是复制（`memcpy`）时的（目的、源、长度）
 fn copy_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, ValueId)> {
     if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
-        return not_volatile(&m.is_volatile).then_some((m.dst, m.src, m.len));
+        return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
     }
     let c = ssa.op(o).get::<llvm::CallOp>()?;
     if c.callee.as_ref().and_then(sym).as_deref() != Some("memcpy") || c.nobuiltins.is_some() {

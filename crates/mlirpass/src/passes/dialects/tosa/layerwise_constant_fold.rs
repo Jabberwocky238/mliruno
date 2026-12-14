@@ -79,11 +79,6 @@ fn one_use(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     rw.ssa().value(v).uses().len() == 1
 }
 
-fn static_shape(ty: &Type<'_>) -> Option<Vec<i64>> {
-    let d = ty.dims()?;
-    (!d.contains(&mlircontext::Dim::DYNAMIC)).then_some(d)
-}
-
 /// 常量 `tosa.reciprocal`：逐元素 1 / x（浮点）
 struct FoldReciprocal;
 
@@ -112,7 +107,7 @@ impl<'a> Rule<'a> for FoldTranspose {
     type Root = tosa::TransposeOp;
 
     fn rewrite(&self, t: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(out_shape) = static_shape(&t.output) else { return false };
+        let Some(out_shape) = t.output.static_shape() else { return false };
         if !matches!(t.output.element_type(), Type::Integer { .. } | Type::Index | Type::Float(_)) {
             return false;
         }
@@ -233,12 +228,12 @@ impl<'a, T: Reduction + mlircontext::Op<'a> + 'static> Rule<'a> for Reduce<T> {
         if !one_use(rw, input) && !self.aggressive {
             return false;
         }
-        let Some(new_shape) = static_shape(output) else { return false };
+        let Some(new_shape) = output.static_shape() else { return false };
         let Some(values) = Const::elements_attr(&c.values) else { return false };
         if !matches!(values.ty.element_type(), Type::Integer { .. }) {
             return false;
         }
-        let Some(old_shape) = static_shape(&values.ty) else { return false };
+        let Some(old_shape) = values.ty.static_shape() else { return false };
         let Ok(axis) = axis.int() else { return false };
         let Ok(axis) = usize::try_from(axis) else { return false };
         if axis >= old_shape.len() {

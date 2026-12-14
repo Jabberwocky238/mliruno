@@ -1,15 +1,16 @@
 //! 预处理规则：contract 规整成 gemm 的标准下标形式，转置并进 `transfer_read`
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, vector};
 
-use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, out_of_bounds, perm_map, ty_of};
+use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, out_of_bounds, perm_map};
 use crate::{Rewriter, Rule};
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
-    let t = ty_of(rw, v);
+    let t = rw.ty_of(v);
     let d = fixed_dims(&t).unwrap_or_default();
     let shape: Vec<i64> = d.iter().rev().copied().collect();
     let result = Type::vector(&shape, &[], t.element_type().owned());
@@ -68,12 +69,12 @@ fn transpose_ext(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
     let ssa = rw.ssa();
     if let Some(e) = ssa.value(v).defining::<arith::ExtSI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(&ty_of(rw, t)).unwrap_or_default(), &[], e.out.element_type().owned());
+        let out = Type::vector(&fixed_dims(&rw.ty_of(t)).unwrap_or_default(), &[], e.out.element_type().owned());
         return rw.create_value(&arith::ExtSI { input: t, out, ..Default::default() }, before);
     }
     if let Some(e) = ssa.value(v).defining::<arith::ExtUI>() {
         let t = transpose(rw, e.input, before);
-        let out = Type::vector(&fixed_dims(&ty_of(rw, t)).unwrap_or_default(), &[], e.out.element_type().owned());
+        let out = Type::vector(&fixed_dims(&rw.ty_of(t)).unwrap_or_default(), &[], e.out.element_type().owned());
         return rw.create_value(&arith::ExtUI { input: t, out, ..Default::default() }, before);
     }
     transpose(rw, v, before)
@@ -145,7 +146,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         });
         if let Some((_, input)) = ext {
             source = input;
-            result_ty = Type::vector(&fixed_dims(&t.result).unwrap_or_default(), &[], ty_of(rw, source).element_type().owned());
+            result_ty = Type::vector(&fixed_dims(&t.result).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned());
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(map) = perm_map(&read.permutation_map) else { return false };

@@ -16,3 +16,9 @@ pub struct BoolConstantOp {
 fn names(op: &BoolConstantOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     vec![Some(String::from(if op.value == Attribute::Bool(true) { "true" } else { "false" }))]
 }
+
+impl crate::ConstantLike<'_> for BoolConstantOp {
+    fn value(&self) -> &Attribute<'static> {
+        &self.value
+    }
+}

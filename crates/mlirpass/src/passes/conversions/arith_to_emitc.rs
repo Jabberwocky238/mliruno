@@ -4,6 +4,7 @@
 //! 位运算、无符号除余与无符号移位在无符号类型上做，前后用 `emitc.cast` 转；移位另外判断移位量不超过位宽（超过给 0，
 //! 包在一个 `emitc.expression` 里）。浮点比较按有序 / 无序补上 NaN 判断。转不了的 op 报错（arith 是非法方言）。
 
+use crate::consts::IrBuild;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -107,14 +108,6 @@ fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
     rw.ssa().op(o).result(0)
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone())
-}
-
-fn is_int(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { .. })
-}
-
 fn is_i1(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { width: 1, .. })
 }
@@ -149,7 +142,7 @@ fn in_type(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, arit
 /// 上游 `IntegerOpConversion`：没有 `nsw` 的有符号 / 无符号性不定的整数在无符号类型上算
 fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Type<'static>) -> OpId) -> bool {
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(is_int(&ty) || is_pointer_wide(&ty)) || is_i1(&ty) {
+    if !(matches!(&ty, Type::Integer { .. }) || is_pointer_wide(&ty)) || is_i1(&ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
@@ -164,7 +157,7 @@ fn integer(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, flag
 /// 上游 `BitwiseOpConversion`：i1 直接做，其余在无符号类型上做
 fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Type<'static>) -> OpId) -> bool {
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !is_int(&ty) {
+    if !matches!(&ty, Type::Integer { .. }) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
@@ -182,7 +175,7 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make
 /// 上游 `BinaryUIOpConversion`：在无符号类型上做（无符号除、余）
 fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Type<'static>) -> OpId) -> bool {
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !is_int(&ty) {
+    if !matches!(&ty, Type::Integer { .. }) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
@@ -195,13 +188,13 @@ fn binary_ui(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, ma
 /// `8 * sizeof(8)`
 fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsigned: bool, make: impl FnOnce(&mut Rewriter<'_, '_>, ValueId, ValueId, Type<'static>, At) -> OpId) -> bool {
     let Some(ty) = result_ty(rw, op) else { return false };
-    if !(is_int(&ty) || is_pointer_wide(&ty)) || is_i1(&ty) {
+    if !(matches!(&ty, Type::Integer { .. }) || is_pointer_wide(&ty)) || is_i1(&ty) {
         return false;
     }
     let (Some(l), Some(r)) = (operand(rw, lhs, op), operand(rw, rhs, op)) else { return false };
     let arith_ty = with_signedness(&ty, unsigned);
     let l = adapt(rw, l, &arith_ty, op);
-    let rhs_ty = with_signedness(&ty_of(rw, r), true);
+    let rhs_ty = with_signedness(&rw.ty_of(r), true);
     let r = adapt(rw, r, &rhs_ty, op);
     let width = if is_pointer_wide(&ty) {
         let eight = constant(rw, Attribute::of_int(8, Type::Index), rhs_ty.clone(), op);
@@ -215,7 +208,7 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
     };
     let cmp = rw.create(&emitc::CmpOp { predicate: emitc::CmpPredicate::lt, lhs: r, rhs: width, result: Type::I1, ..Default::default() }, op);
     let excess = value(rw, cmp);
-    let zero = if is_int(&arith_ty) { Attribute::of_int(0, arith_ty.clone()) } else { Attribute::of_int(0, Type::Index) };
+    let zero = if matches!(&arith_ty, Type::Integer { .. }) { Attribute::of_int(0, arith_ty.clone()) } else { Attribute::of_int(0, Type::Index) };
     let poison = constant(rw, zero, arith_ty.clone(), op);
     let e = rw.create(&emitc::ExpressionOp { defs: vec![l, r, excess, poison], result: arith_ty.clone(), ..Default::default() }, op);
     let region = rw.ssa().op(e).regions()[0];
@@ -236,12 +229,12 @@ fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, lhs: ValueId, rhs: ValueId, unsign
 /// 上游 `CastConversion`：整数之间（含 `size_t` 一类）的转换；`unsigned` 为零扩展一类
 fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let Some(ret) = result_ty(rw, op) else { return false };
-    if !(is_int(&ret) || is_pointer_wide(&ret)) {
+    if !(matches!(&ret, Type::Integer { .. }) || is_pointer_wide(&ret)) {
         return false;
     }
     let Some(input) = operand(rw, input, op) else { return false };
-    let in_ty = ty_of(rw, input);
-    if !(is_int(&in_ty) || is_pointer_wide(&in_ty)) || (is_i1(&in_ty) && !unsigned) {
+    let in_ty = rw.ty_of(input);
+    if !(matches!(&in_ty, Type::Integer { .. }) || is_pointer_wide(&in_ty)) || (is_i1(&in_ty) && !unsigned) {
         return false;
     }
     if is_i1(&ret) {
@@ -266,7 +259,7 @@ fn int_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool)
 /// 上游 `ItoFCastOpConversion`：`unsigned` 时先转成同宽的无符号整数
 fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let Some(input) = operand(rw, input, op) else { return false };
-    let in_ty = ty_of(rw, input);
+    let in_ty = rw.ty_of(input);
     if !is_supported_int(&in_ty) {
         return false;
     }
@@ -288,7 +281,7 @@ fn int_to_float(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 /// 上游 `FtoICastOpConversion`：`unsigned` 时先转成同宽的无符号整数再转回
 fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: bool) -> bool {
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(&ty_of(rw, input)) {
+    if !is_supported_float(&rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
@@ -310,7 +303,7 @@ fn float_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, unsigned: b
 /// 上游 `FpCastOpConversion`：浮点之间；带舍入方式的不转
 fn float_cast(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId) -> bool {
     let Some(input) = operand(rw, input, op) else { return false };
-    if !is_supported_float(&ty_of(rw, input)) {
+    if !is_supported_float(&rw.ty_of(input)) {
         return false;
     }
     let Some(dst) = result_ty(rw, op) else { return false };
@@ -651,7 +644,7 @@ impl<'a> Rule<'a> for NegFRule {
 
     fn rewrite(&self, r: &arith::NegF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(v) = operand(rw, r.operand, op) else { return false };
-        let t = ty_of(rw, v);
+        let t = rw.ty_of(v);
         if !is_supported_float(&t) {
             return false;
         }
@@ -668,7 +661,7 @@ impl<'a> Rule<'a> for SelectRule {
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(ty) = result_ty(rw, op) else { return false };
         let (Some(c), Some(t), Some(f)) = (operand(rw, r.condition, op), operand(rw, r.true_value, op), operand(rw, r.false_value, op)) else { return false };
-        if !is_i1(&ty_of(rw, c)) {
+        if !is_i1(&rw.ty_of(c)) {
             return false;
         }
         Cast::replace_with(rw, op, &emitc::ConditionalOp { condition: c, true_value: t, false_value: f, result: ty, ..Default::default() })
@@ -685,8 +678,8 @@ impl<'a> Rule<'a> for CmpIRule {
         use arith::CmpIPredicate as P;
         use emitc::CmpPredicate as E;
         let (Some(l), Some(rh)) = (operand(rw, r.lhs, op), operand(rw, r.rhs, op)) else { return false };
-        let ty = ty_of(rw, l);
-        if !(is_int(&ty) || is_pointer_wide(&ty)) {
+        let ty = rw.ty_of(l);
+        if !(matches!(&ty, Type::Integer { .. }) || is_pointer_wide(&ty)) {
             return false;
         }
         let unsigned = matches!(r.predicate, P::ult | P::ule | P::ugt | P::uge);
@@ -735,7 +728,7 @@ impl<'a> Rule<'a> for CmpFRule {
         use arith::CmpFPredicate as P;
         use emitc::CmpPredicate as E;
         let (Some(l), Some(rh)) = (operand(rw, r.lhs, op), operand(rw, r.rhs, op)) else { return false };
-        if !matches!(ty_of(rw, rh), Type::Float(_)) {
+        if !matches!(rw.ty_of(rh), Type::Float(_)) {
             return false;
         }
         let (unordered, predicate) = match r.predicate {

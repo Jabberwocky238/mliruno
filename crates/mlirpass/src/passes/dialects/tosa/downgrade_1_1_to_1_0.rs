@@ -5,6 +5,7 @@
 //! - 布尔值、`i32` 下标的 `gather` / `scatter` 先转 `i8` 再转回；
 //! - `matmul_t` 换成 `transpose` 后的 `matmul`，`b` 的批维为 1 而 `a` 不为 1 时再 `tile` 广播。
 
+use crate::consts::IrBuild;
 use mlircontext::{Dim, FloatKind, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::tosa;
 use mlirformat::{Exec, SsaCfg};
@@ -43,10 +44,6 @@ impl Pass for TosaDowngrade1p1To1p0 {
     }
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().clone().into_static()
-}
-
 fn is_i1(t: &Type<'_>) -> bool {
     *t.element_type() == Type::int(1)
 }
@@ -73,7 +70,7 @@ impl<'a> Rule<'a> for BoolFp32CastRewrite {
     type Root = tosa::CastOp;
 
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let in_ty = ty_of(rw, r.input);
+        let in_ty = rw.ty_of(r.input);
         if !((is_f32(&in_ty) && is_i1(&r.output)) || (is_i1(&in_ty) && is_f32(&r.output))) {
             return false;
         }
@@ -88,8 +85,8 @@ impl<'a> Rule<'a> for BoolGatherRewrite {
     type Root = tosa::GatherOp;
 
     fn rewrite(&self, r: &tosa::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let values_ty = ty_of(rw, r.values);
-        if !is_i1(&values_ty) || !is_i32(&ty_of(rw, r.indices)) {
+        let values_ty = rw.ty_of(r.values);
+        if !is_i1(&values_ty) || !is_i32(&rw.ty_of(r.indices)) {
             return false;
         }
         let values = cast(rw, r.values, to_i8(&values_ty), op);
@@ -104,11 +101,11 @@ impl<'a> Rule<'a> for BoolScatterRewrite {
     type Root = tosa::ScatterOp;
 
     fn rewrite(&self, r: &tosa::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let values_ty = ty_of(rw, r.values_in);
-        if !is_i1(&values_ty) || !is_i32(&ty_of(rw, r.indices)) {
+        let values_ty = rw.ty_of(r.values_in);
+        if !is_i1(&values_ty) || !is_i32(&rw.ty_of(r.indices)) {
             return false;
         }
-        let input_ty = ty_of(rw, r.input);
+        let input_ty = rw.ty_of(r.input);
         let values_in = cast(rw, r.values_in, to_i8(&values_ty), op);
         let input = cast(rw, r.input, to_i8(&input_ty), op);
         let scatter = rw.create_value(&tosa::ScatterOp { values_in, indices: r.indices, input, values_out: to_i8(&r.values_out), ..Default::default() }, op);
@@ -139,7 +136,7 @@ impl<'a> Rule<'a> for MatMulTRewrite {
     type Root = tosa::MatmulTOp;
 
     fn rewrite(&self, r: &tosa::MatmulTOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (a_ty, b_ty) = (ty_of(rw, r.a), ty_of(rw, r.b));
+        let (a_ty, b_ty) = (rw.ty_of(r.a), rw.ty_of(r.b));
         if !matmul_types_ok(&tosa_storage(&a_ty), &tosa_storage(&b_ty), &tosa_storage(&r.output)) {
             return false;
         }

@@ -1,11 +1,12 @@
 //! `vector.gather` / `scatter` / `load` / `store` → xegpu（MLIR `GatherLowering` / `ScatterLowering` / `LoadLowering` / `StoreLowering`）
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank, ty_of};
+use super::{as_ofr, index_ptr, memref_meta, nd_desc, split_mixed, store_load_ok, tensor_desc, to_target_rank};
 use crate::{Rewriter, Rule};
 
 fn is_memref(t: &Type<'_>) -> bool {
@@ -19,7 +20,7 @@ fn gather_offsets(rw: &mut Rewriter<'_, '_>, offsets: &[ValueId], indices: Value
         let c = rw.create_value(&arith::MulI { lhs: o, rhs: strides[i], result: Type::Index, ..Default::default() }, before);
         base = rw.create_value(&arith::AddI { lhs: base, rhs: c, result: Type::Index, ..Default::default() }, before);
     }
-    let it = ty_of(rw, indices);
+    let it = rw.ty_of(indices);
     let shape = it.dims()?;
     let sv = rw.create_value(&vector::BroadcastOp { source: *strides.last()?, vector: it.clone(), ..Default::default() }, before);
     let strided = rw.create_value(&arith::MulI { lhs: sv, rhs: indices, result: it, ..Default::default() }, before);
@@ -34,7 +35,7 @@ impl<'a> Rule<'a> for GatherLowering {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !is_memref(&ty_of(rw, g.base)) {
+        if !is_memref(&rw.ty_of(g.base)) {
             return false;
         }
         let Some((strides, base)) = memref_meta(rw, g.base, op) else { return false };
@@ -53,7 +54,7 @@ impl<'a> Rule<'a> for ScatterLowering {
     type Root = vector::ScatterOp;
 
     fn rewrite(&self, s: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !is_memref(&ty_of(rw, s.base)) || !s.result.is_empty() {
+        if !is_memref(&rw.ty_of(s.base)) || !s.result.is_empty() {
             return false;
         }
         let Some((strides, base)) = memref_meta(rw, s.base, op) else { return false };
@@ -83,7 +84,7 @@ impl<'a> Rule<'a> for LoadLowering {
     type Root = vector::LoadOp;
 
     fn rewrite(&self, l: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !store_load_ok(&l.result, &ty_of(rw, l.base)) {
+        if !store_load_ok(&l.result, &rw.ty_of(l.base)) {
             return false;
         }
         let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, &l.result, op) else { return false };
@@ -99,8 +100,8 @@ impl<'a> Rule<'a> for StoreLowering {
     type Root = vector::StoreOp;
 
     fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let vt = ty_of(rw, s.value_to_store);
-        if !store_load_ok(&vt, &ty_of(rw, s.base)) {
+        let vt = rw.ty_of(s.value_to_store);
+        if !store_load_ok(&vt, &rw.ty_of(s.base)) {
             return false;
         }
         let Some((d, offsets, const_offsets)) = block_desc(rw, s.base, &s.indices, &vt, op) else { return false };

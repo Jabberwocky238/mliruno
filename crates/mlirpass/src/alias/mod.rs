@@ -17,7 +17,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, IdSet, OpId, RegionId, Str, Traits, ValueId};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, Context, IdSet, OpId, RegionId, Str, Traits, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessSize, Def, Entry, MemAccess, SsaCfg, Table, Typed};
 
@@ -146,7 +147,7 @@ impl FuncAlias {
                     Attribute::Type(t) => LlvmTy::of_xlen(t, ptr_bits).map(|t| t.size()),
                     _ => None,
                 };
-                if let (Some(e), Some(n)) = (elem, const_int(ssa, al.array_size).and_then(|n| u64::try_from(n).ok())) {
+                if let (Some(e), Some(n)) = (elem, ssa.const_int(al.array_size).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok())) {
                     deref.push((a, e.saturating_mul(n)));
                 }
             }
@@ -194,7 +195,7 @@ impl FuncAlias {
     pub(crate) fn loc(&self, ssa: &SsaCfg<'_>, a: &Access) -> MemLoc {
         let size = match &a.size {
             AccessSize::Type(t) => LlvmTy::of_xlen(t, self.ptr_bits).map(|t| t.size()),
-            AccessSize::Bytes(v) => const_int(ssa, *v).and_then(|n| u64::try_from(n).ok()),
+            AccessSize::Bytes(v) => ssa.const_int(*v).and_then(ApInt::as_i64).and_then(|n| u64::try_from(n).ok()),
             AccessSize::Fixed(n) => *n,
         };
         self.loc_at(ssa, a.addr, size)
@@ -295,15 +296,6 @@ fn arg_int(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> Option<u64> {
     let Some(Attribute::Dict(d)) = all.get(i) else { return None };
     match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {
         Attribute::Int { lit, .. } => lit.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// 整数常量（`llvm.mlir.constant`）的值
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    match &c.value {
-        Attribute::Int { lit, .. } => crate::passes::parse_int(lit.trim()),
         _ => None,
     }
 }

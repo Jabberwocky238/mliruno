@@ -94,10 +94,6 @@ fn is_unsigned(ty: &Type<'_>) -> bool {
     matches!(ty.element_type(), Type::Integer { signedness: Signedness::Unsigned, .. })
 }
 
-fn is_int(ty: &Type<'_>) -> bool {
-    matches!(ty.element_type(), Type::Integer { .. })
-}
-
 fn is_int_index_float(ty: &Type<'_>) -> bool {
     matches!(ty.element_type(), Type::Integer { .. } | Type::Index | Type::Float(_))
 }
@@ -399,7 +395,7 @@ impl<'a> Fold<'a> for tosa::IntdivOp {
         let (lt, rt) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2));
         let (ls, rs) = (ranked(lt)?, ranked(rt)?);
         ranked(&self.output)?;
-        if lt.element_type() != rt.element_type() || !is_int(&self.output) {
+        if lt.element_type() != rt.element_type() || !matches!(self.output.element_type(), Type::Integer { .. }) {
             return None;
         }
         let (l, r) = (splat_at(c, 0), splat_at(c, 1));
@@ -442,7 +438,7 @@ impl<'a> Fold<'a> for tosa::GreaterEqualOp {
 
 impl<'a> Fold<'a> for tosa::EqualOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if is_int(ty_of(ssa, self.input1)) && static_dims(&self.output).is_some() && self.input1 == self.input2 {
+        if matches!(ty_of(ssa, self.input1).element_type(), Type::Integer { .. }) && static_dims(&self.output).is_some() && self.input1 == self.input2 {
             return Some(vec![splat(&self.output, Scalar::Int(ApInt::new(1, 1)))]);
         }
         binary::<CmpF<false, true>>(&elems(c, 0)?, &elems(c, 1)?, &self.output, false)

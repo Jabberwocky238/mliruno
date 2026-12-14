@@ -201,6 +201,18 @@ impl ApInt {
         self.bits.lo
     }
 
+    /// 按有符号解释，放得进 `i64` 时的值
+    #[inline]
+    pub fn as_i64(self) -> Option<i64> {
+        i64::try_from(self.signed()).ok()
+    }
+
+    /// 按无符号解释，放得进 `u64` 时的值
+    #[inline]
+    pub fn as_u64(self) -> Option<u64> {
+        u64::try_from(self.unsigned()).ok()
+    }
+
     pub fn signed(self) -> i128 {
         if self.width == 0 || self.width >= Self::NARROW {
             return self.bits.lo as i128;

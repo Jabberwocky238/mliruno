@@ -22,7 +22,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlircontext::{Attribute, BlockId, OpId, RegionId, ShapedKind, Type, ValueId};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -122,20 +123,11 @@ enum Ownership {
     Unknown,
 }
 
-/// 值是整数常量时它的值
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i128> {
-    let c = ssa.value(v).defining::<arith::Constant>()?;
-    match &c.value {
-        Attribute::Bool(b) => Some(i128::from(*b)),
-        a => a.int().ok().map(i128::from),
-    }
-}
-
 impl Ownership {
     fn combined(self, other: Self, ssa: &SsaCfg<'_>) -> Self {
         match (self, other) {
             (x, Self::Uninitialized) | (Self::Uninitialized, x) => x,
-            (Self::Unique(a), Self::Unique(b)) if a == b || const_int(ssa, a).is_some_and(|x| const_int(ssa, b) == Some(x)) => self,
+            (Self::Unique(a), Self::Unique(b)) if a == b || ssa.const_int(a).is_some_and(|x| ssa.const_int(b) == Some(x)) => self,
             _ => Self::Unknown,
         }
     }
@@ -969,7 +961,7 @@ impl Dealloc<'_, '_, '_> {
     /// 保证有所有权（上游 `materializeMemrefWithGuaranteedOwnership`）：条件不是 `true` 时 `scf.if` 里按需克隆
     fn guaranteed(&mut self, m: ValueId, b: BlockId, at: At) -> ValueId {
         let (n, cond) = self.unique(m, b, at);
-        if const_int(self.rw.ssa(), cond) == Some(1) {
+        if self.rw.ssa().const_int(cond).is_some_and(ApInt::is_one) {
             return n;
         }
         let ty = self.rw.ssa().value(n).ty().owned();

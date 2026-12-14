@@ -4,6 +4,7 @@
 //! 同上游的 partial conversion：改写前先折叠 `tensor.pad`，常量的上下填充量挪进静态属性；结果的动态维是
 //! 源维长加上下填充量（`arith.addi` 建出就折叠：加 0 消去、常量换到右边）。
 
+use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -47,16 +48,10 @@ impl Pass for TensorToLinalg {
     }
 }
 
-/// 常量 index 的值
-fn const_index(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-    let a = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v)?;
-    a.int().ok().and_then(|k| i64::try_from(k).ok())
-}
-
 /// 混合的填充量；常量的值当静态的（上游 conversion 先折叠 `tensor.pad`）
 fn mixed(rw: &Rewriter<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Ofr> {
     Ofr::mixed_attr(statics, dynamic).into_iter().map(|x| match x {
-        Ofr::V(v) => const_index(rw, v).map_or(Ofr::V(v), Ofr::C),
+        Ofr::V(v) => rw.ssa().const_index(v).map_or(Ofr::V(v), Ofr::C),
         c => c,
     }).collect()
 }
@@ -76,7 +71,7 @@ fn value(rw: &mut Rewriter<'_, '_>, x: Ofr, at: At) -> ValueId {
 
 /// `arith.addi` 建出就折叠（上游 `createOrFold`）：加 0 消去，两边常量算出来，常量换到右边
 fn add(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, at: At) -> ValueId {
-    match (const_index(rw, a), const_index(rw, b)) {
+    match (rw.ssa().const_index(a), rw.ssa().const_index(b)) {
         (Some(x), Some(y)) => index(rw, x.wrapping_add(y), at),
         (_, Some(0)) => a,
         (Some(0), _) => b,

@@ -1,5 +1,6 @@
 //! 换成 `gpu.subgroup_mma_*`（MLIR `convertVectorToMMAOps`）
 
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -8,7 +9,7 @@ use mlircontext::{AffineExpr, Attribute, Const, Extended, OpId, Str, Traits, Typ
 use mlirformat::dialects::{arith, gpu, vector};
 
 use super::slice::row_stride;
-use super::{Mapping, fixed_dims, perm_map, ty_of};
+use super::{Mapping, fixed_dims, perm_map};
 use crate::{PassCx, Rewriter};
 
 /// 能映射成 `gpu.subgroup_mma_elementwise` 的 op 与其种类名（MLIR `convertElementwiseOpToMMA`）
@@ -129,7 +130,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         rw.erase(op);
     } else if let Some(c) = r.get::<vector::ContractionOp>() {
         let (Some(a), Some(b), Some(acc)) = (map.get(c.lhs), map.get(c.rhs), map.get(c.acc)) else { return };
-        let res = ty_of(rw, acc);
+        let res = rw.ty_of(acc);
         let old = r.result(0);
         let v = rw.create_value(&gpu::SubgroupMmaComputeOp { op_a: a, op_b: b, op_c: acc, res, ..Default::default() }, op);
         map.set(old, v);
@@ -152,11 +153,11 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
     } else if let Some(kind) = elementwise_kind(r.name()) {
         let operands = r.operands().to_vec();
         let Some(args) = operands.iter().map(|&v| map.get(v)).collect::<Option<alloc::vec::Vec<_>>>() else { return };
-        let Some(mut res) = args.first().map(|&a| ty_of(rw, a)) else { return };
+        let Some(mut res) = args.first().map(|&a| rw.ty_of(a)) else { return };
         if matches!(kind, "extf" | "truncf")
             && let Some((shape, _, frag)) = mma_parts(&res)
         {
-            let out = ty_of(rw, r.result(0));
+            let out = rw.ty_of(r.result(0));
             res = mma_type(&shape, &format!("{}", out.element_type()), &frag);
         }
         let op_type = Attribute::Extended { ext: Box::new(Extended { name: Str::from("gpu"), body: Some(Str::from(format!("<mma_element_wise {kind}>"))), params: alloc::vec::Vec::new() }), ty: None };

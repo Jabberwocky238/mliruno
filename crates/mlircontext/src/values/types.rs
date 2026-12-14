@@ -111,18 +111,36 @@ impl<'a> Type<'a> {
         match self.element_type() {
             Type::Integer { width, .. } => Some(*width),
             Type::Index => Some(64),
-            Type::Float(k) => Some(match k {
-                FloatKind::F16 | FloatKind::BF16 => 16,
-                FloatKind::TF32 => 19,
-                FloatKind::F32 => 32,
-                FloatKind::F64 => 64,
-                FloatKind::F80 => 80,
-                FloatKind::F128 => 128,
-                FloatKind::F4E2M1FN => 4,
-                FloatKind::F6E2M3FN | FloatKind::F6E3M2FN => 6,
-                _ => 8,
-            }),
+            Type::Float(k) => Some(k.bits()),
             _ => None,
+        }
+    }
+
+    /// 各维都是静态大小时的形状（动态维、可伸缩维都不算；不是有形状的类型为 `None`）
+    pub fn static_shape(&self) -> Option<Vec<i64>> {
+        self.shape()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect()
+    }
+
+    /// 是否宽度为 `w` 的整数类型（不论符号；`index` 不算）
+    #[inline]
+    pub fn is_int(&self, w: u32) -> bool {
+        matches!(self, Type::Integer { width, .. } if *width == w)
+    }
+}
+
+impl FloatKind {
+    /// 位宽
+    pub const fn bits(self) -> u32 {
+        match self {
+            FloatKind::F16 | FloatKind::BF16 => 16,
+            FloatKind::TF32 => 19,
+            FloatKind::F32 => 32,
+            FloatKind::F64 => 64,
+            FloatKind::F80 => 80,
+            FloatKind::F128 => 128,
+            FloatKind::F4E2M1FN => 4,
+            FloatKind::F6E2M3FN | FloatKind::F6E3M2FN => 6,
+            _ => 8,
         }
     }
 }
@@ -245,6 +263,24 @@ impl Extended<'_> {
 }
 
 impl Attribute<'_> {
+    /// 布尔值：`true` / `false`、整数字面量（含 `true` / `false` 写法）非零为真；别的属性为 `None`
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Attribute::Bool(b) => Some(*b),
+            Attribute::Int { lit, .. } => match lit.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => self.int().ok().map(|v| v != 0),
+            },
+            _ => None,
+        }
+    }
+
+    /// 整数属性的值（放得进 `i64` 时）
+    pub fn as_i64(&self) -> Option<i64> {
+        i64::try_from(self.int().ok()?).ok()
+    }
+
     pub fn int(&self) -> Result<i128, Error> {
         let Attribute::Int { lit, .. } = self else { return Err(format!("expected an integer, found `{self}`").into()) };
         let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));

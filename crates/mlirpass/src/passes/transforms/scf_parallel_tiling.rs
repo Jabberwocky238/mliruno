@@ -9,10 +9,12 @@
 //!
 //! 常量都现建，不复用已有的（同上游 `arith::ConstantIndexOp::create`）。块大小为 0 时报错。
 
+use crate::consts::ConstQuery;
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, BlockId, Const, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, OpId, Type, ValueId};
 use mlirformat::dialects::{affine, arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -91,24 +93,9 @@ impl Pass for ScfParallelLoopTiling {
     }
 }
 
-fn index_const(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let c = Const::int(ApInt::new(64, i128::from(k)), Type::Index);
-    let o = rw.create_at(&arith::Constant { value: Attribute::from(c), result: Type::Index, ..Default::default() }, at);
-    rw.ssa().op(o).results()[0]
-}
-
 fn value<'a, T: mlircontext::Op<'a>>(rw: &mut Rewriter<'_, 'a>, t: &T, at: At) -> ValueId {
     let o = rw.create_at(t, at);
     rw.ssa().op(o).results()[0]
-}
-
-fn const_index(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-    let mlirformat::Def::Result(o, _) = rw.ssa().value(v).def() else { return None };
-    let c = rw.ssa().op(o).get::<arith::Constant>()?;
-    if c.result != Type::Index {
-        return None;
-    }
-    Const::try_from(&c.value).ok()?.scalar_i64()
 }
 
 /// 建一个 `scf.parallel`，体是一个带归纳变量的块（终结符 `scf.reduce` 由调用方决定是否补）
@@ -134,12 +121,12 @@ fn replace_except(rw: &mut Rewriter<'_, '_>, v: ValueId, new: ValueId, except: O
 /// 上游 `tileParallelLoop`
 fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64], no_min_max: bool) {
     let before = At::Before(op);
-    let zero = index_const(rw, 0, before);
+    let zero = rw.index_const(0, before);
     let n = x.upper_bound.len();
     let tiles: Vec<(i64, ValueId)> = (0..n)
         .map(|i| {
             let k = sizes.get(i).copied().unwrap_or(1);
-            (k, index_const(rw, k, before))
+            (k, rw.index_const(k, before))
         })
         .collect();
     let new_steps: Vec<ValueId> =
@@ -152,7 +139,7 @@ fn tile(rw: &mut Rewriter<'_, '_>, op: OpId, x: &scf::ParallelOp, sizes: &[i64],
     let mut need_check = false;
     for i in 0..n {
         let (lb, ub, step) = (x.lower_bound[i], x.upper_bound[i], x.step[i]);
-        if let (Some(l), Some(u), Some(s)) = (const_index(rw, lb), const_index(rw, ub), const_index(rw, step))
+        if let (Some(l), Some(u), Some(s)) = (rw.ssa().const_index(lb), rw.ssa().const_index(ub), rw.ssa().const_index(step))
             && s != 0
         {
             let iters = (u - l + s - 1).div_euclid(s);

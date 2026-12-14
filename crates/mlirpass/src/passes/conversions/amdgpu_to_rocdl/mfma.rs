@@ -31,10 +31,6 @@ fn is(t: &Type<'_>, k: FloatKind) -> bool {
     matches!(t, Type::Float(x) if *x == k)
 }
 
-fn is_int(t: &Type<'_>, w: u32) -> bool {
-    matches!(t, Type::Integer { width, .. } if *width == w)
-}
-
 fn ocp_fp8(c: Chipset) -> bool {
     (c.major == 9 && c.minor >= 5) || c.major >= 12
 }
@@ -112,7 +108,7 @@ fn mfma_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: &Type<'_>, bt: &Type
         if is_(32, 32, 4, 1) { return Some("rocdl.mfma.f32.32x32x4bf16"); }
         if is_(16, 16, 8, 1) { return Some("rocdl.mfma.f32.16x16x8bf16"); }
     }
-    if is_int(a, 8) && is_int(d, 32) {
+    if a.is_int(8) && d.is_int(32) {
         if c >= GFX950 {
             if is_(32, 32, 32, 1) { return Some("rocdl.mfma.i32.32x32x32.i8"); }
             if is_(16, 16, 64, 1) { return Some("rocdl.mfma.i32.16x16x64.i8"); }
@@ -190,7 +186,7 @@ fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool)
     if is(&e, FloatKind::BF16) && !allow_bf16 {
         return bitcast(rw, op, v, Type::vector(&[n], &[], int(16)));
     }
-    if is_int(&e, 8) && n <= 8 {
+    if e.is_int(8) && n <= 8 {
         return bitcast(rw, op, v, int((n * 8) as u32));
     }
     if let Type::Integer { width, .. } = e
@@ -422,7 +418,7 @@ fn smfmac_name(c: Chipset, m: i64, n: i64, k: i64, a: &Type<'_>, b: &Type<'_>, d
     let g950 = c >= GFX950;
     let f32d = is(d, FloatKind::F32);
     let both = |k: FloatKind| is(a, k) && is(b, k);
-    let i8i32 = is_int(a, 8) && is_int(b, 8) && is_int(d, 32);
+    let i8i32 = a.is_int(8) && b.is_int(8) && d.is_int(32);
     let f8 = |sa: bool, sb: bool| f32d && (if sa { fp8(c, a) } else { bf8(c, a) }) && (if sb { fp8(c, b) } else { bf8(c, b) });
     match (m, n, k) {
         (16, 16, 32) if both(FloatKind::F16) && f32d => Some("rocdl.smfmac.f32.16x16x32.f16"),

@@ -5,6 +5,7 @@
 //! 8 位元素、宽 32 的块按 16 位元素、个数减半处理。名字为
 //! `_Z<长度>intel_sub_group_2d_block_<种类>_<位宽>b_<高>r<宽>x<块数>cPU3AS1viiiDv2_i[P<元素>]`。
 
+use crate::consts::IrBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -51,10 +52,6 @@ fn i32t() -> Type<'static> {
     Type::int(32)
 }
 
-fn i32c(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), i32t()), res: i32t(), ..Default::default() }, at)
-}
-
 /// 换掉了就返回 `true`
 pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
@@ -72,8 +69,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let at = At::Before(o);
     let v2 = Type::vector(&[2], &[], i32t());
     let mut coord = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
-    let zero = i32c(b, 0, at);
-    let one = i32c(b, 1, at);
+    let zero = b.llvm_int_const(32, 0, at);
+    let one = b.llvm_int_const(32, 1, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2.clone(), ..Default::default() }, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2.clone(), ..Default::default() }, at);
     let ptr = ann.annotate(b, o, blk.ptr, blk.cc.as_ref(), !matches!(kind, Kind::Store(_)), at);
@@ -97,7 +94,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             elem = Type::int(16);
             n /= 2;
         }
-        let num = i32c(b, n, at);
+        let num = b.llvm_int_const(32, n, at);
         let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: super::super::LlvmTypes::new(0).ptr(), ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);

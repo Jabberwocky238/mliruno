@@ -21,11 +21,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{Access, AccessKind, At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, case_values, parse_int};
+use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
@@ -318,9 +319,9 @@ impl Func<'_, '_> {
                     _ => false,
                 };
                 if eq {
-                    if let Some(k) = const_int(ssa, i.rhs) {
+                    if let Some(k) = ssa.const_int(i.rhs).and_then(ApInt::as_u64) {
                         facts.push((i.lhs, k));
-                    } else if let Some(k) = const_int(ssa, i.lhs) {
+                    } else if let Some(k) = ssa.const_int(i.lhs).and_then(ApInt::as_u64) {
                         facts.push((i.rhs, k));
                     }
                 }
@@ -338,7 +339,7 @@ impl Func<'_, '_> {
             return;
         }
         for (v, k) in facts {
-            if const_int(ssa, v).is_some() {
+            if ssa.const_int(v).is_some() {
                 continue;
             }
             let ty = ssa.value(v).ty().clone();
@@ -472,20 +473,6 @@ fn forget(ssa: &SsaCfg<'_>, mem: &FuncAlias, known: &mut Vec<Known>, cl: &Clobbe
         Clobber::At(l) => mem.alias_loc(l, &k.loc) == AliasResult::No,
         Clobber::Escaped => !mem.unknown_clobbers(&k.loc),
     });
-}
-
-/// 整数常量（`llvm.mlir.constant`）的值（`i1` 的 `true` 为 1）
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u64> {
-    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    match &c.value {
-        Attribute::Bool(b) => Some(u64::from(*b)),
-        Attribute::Int { lit, .. } => match lit.trim() {
-            "true" => Some(1),
-            "false" => Some(0),
-            s => parse_int(s).map(|x| x as u64),
-        },
-        _ => None,
-    }
 }
 
 /// 比较的取值域

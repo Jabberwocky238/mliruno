@@ -10,6 +10,8 @@
 //!   （`scf.while` + `async.execute`），再 `async.await_all`；`false` 时顺序循环提交第 1 块起的各块，第 0 块在本线程算。
 //! - 同上游的贪心驱动：改写后整个模块做一遍折叠（常量合并、提到作用域开头，删掉死 op）。
 
+use mlircontext::ApInt;
+use crate::consts::ConstQuery;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -87,12 +89,6 @@ struct Rewrite<'c, 'p> {
     names: Names,
 }
 
-/// 整数常量的值
-fn konst(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<arith::Constant>())?;
-    i64::try_from(c.value.int().ok()?).ok()
-}
-
 impl<'c> Rewrite<'c, '_> {
     fn b<'s, 'a>(&self, ssa: &'s mut SsaCfg<'a>) -> Build<'s, 'a>
     where
@@ -140,7 +136,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// `createOrFold<arith::SubIOp>`
     fn sub_or_fold(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        match (konst(ssa, lhs), konst(ssa, rhs)) {
+        match (ssa.const_int(lhs).and_then(ApInt::as_i64), ssa.const_int(rhs).and_then(ApInt::as_i64)) {
             (Some(a), Some(b)) => self.index(ssa, a - b, at),
             (_, Some(0)) => lhs,
             _ if lhs == rhs => self.index(ssa, 0, at),
@@ -150,7 +146,7 @@ impl<'c> Rewrite<'c, '_> {
 
     /// `createOrFold<arith::CeilDivSIOp>`
     fn ceildiv_or_fold(&self, ssa: &mut SsaCfg<'_>, lhs: ValueId, rhs: ValueId, at: At) -> ValueId {
-        match (konst(ssa, lhs), konst(ssa, rhs)) {
+        match (ssa.const_int(lhs).and_then(ApInt::as_i64), ssa.const_int(rhs).and_then(ApInt::as_i64)) {
             (Some(a), Some(b)) if b != 0 => {
                 let q = a / b + i64::from(a % b != 0 && ((a < 0) == (b < 0)));
                 self.index(ssa, q, at)
@@ -435,9 +431,9 @@ impl<'c> Rewrite<'c, '_> {
         self.yield_at(ssa, Vec::new(), At::End(noop));
         let at = At::End(dispatch);
         let bounds = Bounds {
-            trip_counts: trip_counts.iter().map(|&v| konst(ssa, v)).collect(),
-            lower: p.lower_bound.iter().map(|&v| konst(ssa, v)).collect(),
-            steps: p.step.iter().map(|&v| konst(ssa, v)).collect(),
+            trip_counts: trip_counts.iter().map(|&v| ssa.const_int(v).and_then(ApInt::as_i64)).collect(),
+            lower: p.lower_bound.iter().map(|&v| ssa.const_int(v).and_then(ApInt::as_i64)).collect(),
+            steps: p.step.iter().map(|&v| ssa.const_int(v).and_then(ApInt::as_i64)).collect(),
         };
         let mut num_iterations = alloc::vec![0i64; n];
         num_iterations[n - 1] = bounds.trip_counts[n - 1].unwrap_or(0);

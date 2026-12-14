@@ -192,10 +192,6 @@ fn with_elem(t: &Type<'_>, elem: &Type<'static>) -> Type<'static> {
     }
 }
 
-fn int_attr(v: i64, ty: Type<'static>) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(format!("{v}")), ty: Some(ty) }
-}
-
 /// `[..]` 按 `shape` 嵌套；元素全相同时写成 splat（`<v>`，同 MLIR 打印）
 fn dense_body(shape: &[i64], leaves: &[String]) -> String {
     if let Some(first) = leaves.first()
@@ -237,7 +233,7 @@ impl<'a> Lower<'_, '_, 'a> {
     }
 
     fn index(&mut self, k: i64) -> ValueId {
-        self.constant(int_attr(k, Type::Index), Type::Index)
+        self.constant(Attribute::of_int(i128::from(k), Type::Index), Type::Index)
     }
 
     /// 上游 `tensor::getMixedSizes` 里的动态维（`tensor.dim`）
@@ -286,8 +282,8 @@ impl<'a> Lower<'_, '_, 'a> {
             let st = with_elem(&in_ty, &q.storage());
             let int = if q.signed { self.val(&arith::FPToSI { input: stored, out: st.clone(), ..Default::default() }) } else { self.val(&arith::FPToUI { input: stored, out: st.clone(), ..Default::default() }) };
             let Some((lo, hi)) = q.bounds else { return int };
-            let lo = self.constant(int_attr(lo, q.storage()), q.storage());
-            let hi = self.constant(int_attr(hi, q.storage()), q.storage());
+            let lo = self.constant(Attribute::of_int(i128::from(lo), q.storage()), q.storage());
+            let hi = self.constant(Attribute::of_int(i128::from(hi), q.storage()), q.storage());
             let lo = self.splat(lo, &st, sizes);
             let hi = self.splat(hi, &st, sizes);
             return if q.signed {
@@ -392,7 +388,7 @@ impl<'a> Lower<'_, '_, 'a> {
             Params::Layer(s, z) => {
                 let (input, shape) = if unranked { let (v, s) = self.flatten(input, None); (v, Some(s)) } else { (input, None) };
                 let scale = self.constant(Attribute::Float { lit: Str::from(s.clone()), ty: Some(q.expressed.clone()) }, q.expressed.clone());
-                let zero = self.constant(int_attr(*z, q.storage()), q.storage());
+                let zero = self.constant(Attribute::of_int(i128::from(*z), q.storage()), q.storage());
                 let sizes = self.dynamic_sizes(input);
                 let r = self.convert(q, input, &sizes, scale, zero);
                 Some(match shape {

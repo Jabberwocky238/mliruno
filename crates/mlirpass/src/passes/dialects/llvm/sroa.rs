@@ -20,6 +20,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::consts::ConstQuery;
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
@@ -238,24 +239,6 @@ struct Part {
     align: u64,
 }
 
-/// 整数常量（`llvm.mlir.constant`）的值
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    match &c.value {
-        Attribute::Int { lit, .. } => parse_int(lit),
-        _ => None,
-    }
-}
-
-/// 属性是假（`false` / 0）
-fn is_false(a: &Attribute<'_>) -> bool {
-    match a {
-        Attribute::Bool(b) => !b,
-        Attribute::Int { lit, .. } => matches!(lit.trim(), "0" | "false"),
-        _ => false,
-    }
-}
-
 /// 对齐属性的值
 fn align_of(a: &Option<Attribute<'_>>) -> Option<u64> {
     match a {
@@ -292,7 +275,7 @@ pub(crate) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option
     for (i, v) in values.iter().enumerate() {
         let mut k = parse_int(v)?;
         if k == DYNAMIC {
-            k = const_int(ssa, *dynamic.next()?)?;
+            k = ssa.const_int(*dynamic.next()?)?.as_i64()?;
         }
         if i == 0 {
             off = off.checked_add(k.checked_mul(cur.size() as i64)?)?;
@@ -374,18 +357,18 @@ impl ScalarReplacementOfAggregates {
                     if dst == src {
                         return None;
                     }
-                    let len = u64::try_from(const_int(ssa, len)?).ok()?;
+                    let len = ssa.const_int(len)?.as_u64()?;
                     let (is_dst, other) = if dst == v { (true, src) } else { (false, dst) };
                     accs.push(Access::Copy { op: o, off: at(len)?, len, dst: is_dst, other });
                 } else if let Some((dst, val, len)) = Self::set(ssa, o) {
                     if dst != v || val == Err(v) {
                         return None;
                     }
-                    let len = u64::try_from(const_int(ssa, len)?).ok()?;
+                    let len = ssa.const_int(len)?.as_u64()?;
                     let val = match val {
                         Ok(b) => Fill::Const(b),
-                        Err(x) => match const_int(ssa, x) {
-                            Some(b) => Fill::Const(b as u8),
+                        Err(x) => match ssa.const_int(x) {
+                            Some(b) => Fill::Const(u8::try_from(b.trunc(8).unsigned()).ok()?),
                             None => Fill::Value(x),
                         },
                     };
@@ -407,10 +390,10 @@ impl ScalarReplacementOfAggregates {
     /// 复制（`memcpy` / `memmove`，intrinsic 或 C 库调用）：目的、源、长度
     fn copy(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, ValueId)> {
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
-            return is_false(&m.is_volatile).then_some((m.dst, m.src, m.len));
+            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
         }
         if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
-            return is_false(&m.is_volatile).then_some((m.dst, m.src, m.len));
+            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, m.src, m.len));
         }
         let c = ssa.op(o).get::<llvm::CallOp>()?;
         let args = libc_args(&c, "memcpy").or_else(|| libc_args(&c, "memmove"))?;
@@ -423,7 +406,7 @@ impl ScalarReplacementOfAggregates {
     /// 填充（`memset`）：目的、字节（`Err` 为 `i8` / `i32` 值，`Ok` 不会出现在这里）、长度
     fn set(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Result<u8, ValueId>, ValueId)> {
         if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
-            return is_false(&m.is_volatile).then_some((m.dst, Err(m.val), m.len));
+            return (m.is_volatile.as_bool() == Some(false)).then_some((m.dst, Err(m.val), m.len));
         }
         let c = ssa.op(o).get::<llvm::CallOp>()?;
         let args = libc_args(&c, "memset")?;
@@ -431,8 +414,8 @@ impl ScalarReplacementOfAggregates {
             return None;
         }
         // C 库的 `memset` 的字节是 `int`：只收常量
-        let b = const_int(ssa, args[1])?;
-        Some((args[0], Ok(b as u8), args[2]))
+        let b = u8::try_from(ssa.const_int(args[1])?.trunc(8).unsigned()).ok()?;
+        Some((args[0], Ok(b), args[2]))
     }
 
     /// 分区：重叠的不可拆切片并块，其余被碰到的字节按块间的空隙成段
@@ -514,8 +497,8 @@ impl ScalarReplacementOfAggregates {
             return false;
         }
         let Attribute::Type(elem) = &a.elem_type else { return false };
-        let (Some(n), Some(et)) = (const_int(ssa, a.array_size), LlvmTy::of_xlen(elem, bits)) else { return false };
-        let Some(size) = u64::try_from(n).ok().and_then(|n| n.checked_mul(et.size())) else { return false };
+        let (Some(n), Some(et)) = (ssa.const_int(a.array_size), LlvmTy::of_xlen(elem, bits)) else { return false };
+        let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(et.size())) else { return false };
         if size == 0 || size > MAX_BYTES {
             return false;
         }
@@ -528,7 +511,7 @@ impl ScalarReplacementOfAggregates {
             && p.end == size
         {
             let direct = geps.is_empty() && accs.iter().all(|x| matches!(x, Access::Load { ty, .. } | Access::Store { ty, .. } if Some(ty) == p.ty.as_ref()));
-            if p.ty.is_none() || (direct && n == 1 && Some(elem) == p.ty.as_ref()) {
+            if p.ty.is_none() || (direct && n.is_one() && Some(elem) == p.ty.as_ref()) {
                 return false;
             }
         }

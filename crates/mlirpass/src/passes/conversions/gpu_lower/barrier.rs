@@ -28,10 +28,6 @@ fn word<'s>(a: &'s Attribute<'_>) -> Option<&'s str> {
     ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next()
 }
 
-fn int_attr(v: i64, bits: u32) -> Attribute<'static> {
-    Attribute::of_int(v.into(), Type::int(bits))
-}
-
 fn fences(rw: &mut Rewriter<'_, '_>, spaces: &Option<Attribute<'_>>, scope: &str, before: bool, op: OpId) {
     let (global, lds) = match spaces {
         Some(Attribute::Array(xs)) => (xs.iter().any(|a| word(a) == Some("global")), xs.iter().any(|a| word(a) == Some("workgroup"))),
@@ -76,8 +72,8 @@ impl<'a> Rule<'a> for Barrier {
                     return false;
                 }
                 fences(rw, sp, "cluster", true, op);
-                rw.create(&rocdl::BarrierSignalOp { id: int_attr(WHOLE_CLUSTER, 32), ..Default::default() }, op);
-                rw.create(&rocdl::BarrierWaitOp { id: int_attr(WHOLE_CLUSTER, 16), ..Default::default() }, op);
+                rw.create(&rocdl::BarrierSignalOp { id: Attribute::of_int(i128::from(WHOLE_CLUSTER), Type::int(32)), ..Default::default() }, op);
+                rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(WHOLE_CLUSTER), Type::int(16)), ..Default::default() }, op);
                 fences(rw, sp, "cluster", false, op);
             }
             _ => {
@@ -88,15 +84,15 @@ impl<'a> Rule<'a> for Barrier {
                     let named = Cast::to(rw, named, &mlirformat::Cursor::fixed_type("!llvm.ptr<3>"), op);
                     fences(rw, sp, "workgroup", true, op);
                     rw.create(&rocdl::BarrierJoinOp { ptr: named, ..Default::default() }, op);
-                    rw.create(&rocdl::BarrierSignalVarOp { ptr: named, member_cnt: int_attr(0, 32), ..Default::default() }, op);
-                    rw.create(&rocdl::BarrierWaitOp { id: int_attr(1, 16), ..Default::default() }, op);
+                    rw.create(&rocdl::BarrierSignalVarOp { ptr: named, member_cnt: Attribute::of_int(i128::from(0), Type::int(32)), ..Default::default() }, op);
+                    rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(1), Type::int(16)), ..Default::default() }, op);
                 } else {
                     fences(rw, sp, "workgroup", true, op);
                     if self.0.major < 12 {
                         rw.create(&rocdl::SBarrierOp::default(), op);
                     } else {
-                        rw.create(&rocdl::BarrierSignalOp { id: int_attr(WHOLE_WORKGROUP, 32), ..Default::default() }, op);
-                        rw.create(&rocdl::BarrierWaitOp { id: int_attr(WHOLE_WORKGROUP, 16), ..Default::default() }, op);
+                        rw.create(&rocdl::BarrierSignalOp { id: Attribute::of_int(i128::from(WHOLE_WORKGROUP), Type::int(32)), ..Default::default() }, op);
+                        rw.create(&rocdl::BarrierWaitOp { id: Attribute::of_int(i128::from(WHOLE_WORKGROUP), Type::int(16)), ..Default::default() }, op);
                     }
                 }
                 fences(rw, sp, "workgroup", false, op);
@@ -153,7 +149,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     }
     let target = mlirformat::Cursor::fixed_type("!llvm.target<\"amdgcn.named.barrier\", 0>");
     let linkage = Attribute::Extended { ext: Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<internal>")), params: Vec::new() }), ty: None };
-    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(int_attr(3, 32)), ..Default::default() }, mlirformat::At::End(body));
+    let g = rw.create_at(&llvm::GlobalOp { global_type: target.clone(), sym_name: name.clone(), linkage, addr_space: Some(Attribute::of_int(i128::from(3), Type::int(32))), ..Default::default() }, mlirformat::At::End(body));
     let init = rw.ssa().op(g).get::<llvm::GlobalOp>().map(|x| x.initializer);
     if let Some(reg) = init {
         let b = rw.add_block(reg);
@@ -163,7 +159,7 @@ fn init_named(rw: &mut Rewriter<'_, '_>, r: &gpu::InitializeNamedBarrierOp, op: 
     }
     let ptr = mlirformat::Cursor::fixed_type("!llvm.ptr<3>");
     let addr = rw.create_value(&llvm::AddressOfOp { global_name: Attribute::SymbolRef(alloc::vec![Str::from(name)]), res: ptr, ..Default::default() }, op);
-    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: int_attr(count as i64, 32), ..Default::default() }, op);
+    rw.create(&rocdl::BarrierInitOp { ptr: addr, member_cnt: Attribute::of_int(i128::from(count as i64), Type::int(32)), ..Default::default() }, op);
     rw.replace(op, &[addr]);
     true
 }

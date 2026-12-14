@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod alias;
 mod behaviors;
+mod consts;
 mod error;
 mod pass;
 mod passes;

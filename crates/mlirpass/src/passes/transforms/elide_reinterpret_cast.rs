@@ -7,6 +7,7 @@
 //!
 //! 同上游（一次 partial conversion）：按先序访问各 op，只改写一次，不折叠、不删死代码。
 
+use crate::consts::ConstQuery;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -56,12 +57,6 @@ impl Pass for ElideReinterpretCast {
     }
 }
 
-/// 静态形状（有动态维时 `None`）
-fn static_shape(ty: &Type<'_>) -> Option<Vec<i64>> {
-    let d = ty.dims()?;
-    d.iter().all(|&x| x != i64::MIN).then_some(d)
-}
-
 fn identity_layout(ty: &Type<'_>) -> bool {
     MemRefType::try_from(ty).is_ok_and(|m| m.layout().is_none_or(|l| AffineMap::try_from(l).is_ok_and(|a| a.is_identity())))
 }
@@ -73,14 +68,6 @@ fn identity_strides(shape: &[i64]) -> Vec<i64> {
         s[i] = s[i + 1] * shape[i + 1];
     }
     s
-}
-
-fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining::<arith::Constant>()?;
-    if c.result != Type::Index {
-        return None;
-    }
-    c.value.int().ok().and_then(|k| i64::try_from(k).ok())
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
@@ -98,8 +85,8 @@ struct DimsAndOffsets {
 
 fn dims_and_offsets(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<DimsAndOffsets> {
     let src_ty = ssa.value(rc.source).ty();
-    let src = static_shape(src_ty)?;
-    let res = static_shape(&rc.result)?;
+    let src = src_ty.static_shape()?;
+    let res = rc.result.static_shape()?;
     if src.len() != res.len() || !identity_layout(src_ty) {
         return None;
     }
@@ -151,13 +138,13 @@ fn dims_and_offsets(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<
 /// `memref.copy` 进 reinterpret_cast → 逐元素 load / store（上游 `CopyToLoadAndStore`）
 fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let ssa = rw.ssa();
-    let Some(cp_shape) = static_shape(ssa.value(x.source).ty()) else { return false };
+    let Some(cp_shape) = ssa.value(x.source).ty().static_shape() else { return false };
     let Some(rc) = ssa.value(x.target).defining::<memref::ReinterpretCastOp>() else { return false };
     let Some(rc_op) = ssa.value(x.target).defining_op() else { return false };
     let Some(d) = dims_and_offsets(ssa, &rc) else { return false };
     let dst = rc.source;
-    let Some(dst_shape) = static_shape(ssa.value(dst).ty()) else { return false };
-    let Some(res_shape) = static_shape(&rc.result) else { return false };
+    let Some(dst_shape) = ssa.value(dst).ty().static_shape() else { return false };
+    let Some(res_shape) = rc.result.static_shape() else { return false };
     if let Some(offs) = &d.offsets
         && res_shape.iter().enumerate().any(|(i, &n)| offs[i] + n > dst_shape[i])
     {
@@ -264,7 +251,7 @@ fn load(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::LoadOp) -> bool {
     let Some(rc_op) = ssa.value(x.memref).defining_op() else { return false };
     let Some(mapping) = non_unit_mapping(ssa, &rc) else { return false };
     let rank = ssa.value(rc.source).ty().dims().map_or(0, |d| d.len());
-    let zero = match x.indices.iter().copied().find(|&v| const_index(ssa, v) == Some(0)) {
+    let zero = match x.indices.iter().copied().find(|&v| ssa.const_index(v) == Some(0)) {
         Some(z) => z,
         None => index(rw, 0, At::Before(op)),
     };

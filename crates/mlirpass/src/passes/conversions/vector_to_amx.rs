@@ -52,11 +52,6 @@ impl Pass for VectorToAmx {
     }
 }
 
-/// 静态形状（有动态维为 `None`）
-fn static_shape(t: &Type<'_>) -> Option<Vec<i64>> {
-    t.shape()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect()
-}
-
 /// 整数 / 浮点元素的位宽
 fn elem_bits(t: &Type<'_>) -> Option<i64> {
     match t {
@@ -73,7 +68,7 @@ fn elem_bits(t: &Type<'_>) -> Option<i64> {
 
 /// 形状放得进 AMX 瓦片（MLIR `verifyAmxShape`）
 fn amx_shape(t: &Type<'_>) -> bool {
-    let (Some(shape), Some(bits)) = (static_shape(t), elem_bits(t.element_type())) else { return false };
+    let (Some(shape), Some(bits)) = (t.static_shape(), elem_bits(t.element_type())) else { return false };
     if shape.len() != 2 && shape.len() != 3 {
         return false;
     }
@@ -109,7 +104,7 @@ fn amx_contract(ssa: &SsaCfg<'_>, c: &vector::ContractionOp) -> bool {
     let i = |t: &Type<'_>, w: u32| matches!(t, Type::Integer { width, .. } if *width == w);
     let f = |t: &Type<'_>, n: &str| t.to_string() == n;
     let types = (i(ae, 32) && i(le, 8) && i(re, 8)) || (f(ae, "f32") && ((f(le, "f16") && f(re, "f16")) || (f(le, "bf16") && f(re, "bf16"))));
-    let ranks = static_shape(at).is_some_and(|s| s.len() == 2) && static_shape(lt).is_some_and(|s| s.len() == 3) && static_shape(rt).is_some_and(|s| s.len() == 3);
+    let ranks = at.static_shape().is_some_and(|s| s.len() == 2) && lt.static_shape().is_some_and(|s| s.len() == 3) && rt.static_shape().is_some_and(|s| s.len() == 3);
     if !types || !ranks || !amx_shape(lt) || !amx_shape(rt) || !amx_shape(at) {
         return false;
     }
@@ -250,7 +245,7 @@ fn transfer_ok(ssa: &SsaCfg<'_>, base: ValueId, map: &Attribute<'_>, in_bounds: 
 /// 向量 `v` 装进瓦片（MLIR `loadTile`）
 fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
     let vty = e.ty(v);
-    let shape = static_shape(&vty)?;
+    let shape = vty.static_shape()?;
     let packed = shape.len() == 3;
     let elem = vty.element_type().clone().into_static();
     let tile = tile_type(shape[0], shape[1..].iter().product(), &elem);
@@ -302,7 +297,7 @@ impl<'a> Rule<'a> for ContractionToAmx {
         } else {
             e.rw.create_value(&x86::TileMulIOp { lhs, rhs, acc, res: res.clone(), ..Default::default() }, op)
         };
-        let shape = static_shape(&c.result).unwrap_or_default();
+        let shape = c.result.static_shape().unwrap_or_default();
         // 只给一个合适的 transfer_write 用：直接存到它的目标
         let out = e.rw.ssa().op(op).result(0);
         let uses = e.rw.ssa().value(out).uses().to_vec();

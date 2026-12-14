@@ -5,6 +5,7 @@
 //! `copy` 调 `memcpy`（秩 0 的直接读出写入）；`global` / `get_global` 是 emitc 的全局变量。用到的库函数在模块开头
 //! 补 `emitc.include`（`lower-to-cpp` 时为 C++ 头文件）。
 
+use crate::consts::IrBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -129,10 +130,6 @@ fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
     rw.ssa().op(o).result(0)
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().clone().into_static()
-}
-
 fn ptr(t: &Type<'static>) -> Type<'static> {
     emitc_type("ptr", Some(format!("<{t}>")))
 }
@@ -204,7 +201,7 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
     let Some((&first, rest)) = indices.split_first() else {
         return constant(rw, index_attr(0), Type::Index, before);
     };
-    let ty = ty_of(rw, first);
+    let ty = rw.ty_of(first);
     let mut lin = first;
     for (&d, &i) in dims.iter().skip(1).zip(rest) {
         let size = constant(rw, index_attr(d), ty.clone(), before);
@@ -218,13 +215,13 @@ fn linear_index(rw: &mut Rewriter<'_, '_>, dims: &[i64], indices: &[ValueId], be
 
 /// `load` / `store` 的左值：数组直接按下标取；指针按行主序线性下标取
 fn element(rw: &mut Rewriter<'_, '_>, types: EmitcTypes, mem: ValueId, indices: &[ValueId], elem: &Type<'static>, op: OpId) -> Option<ValueId> {
-    let mem_ty = ty_of(rw, mem);
+    let mem_ty = rw.ty_of(mem);
     let dims = legal_shape(&mem_ty);
     let m = operand(rw, types, mem, op)?;
     let idx: Vec<ValueId> = indices.iter().map(|&i| operand(rw, types, i, op)).collect::<Option<_>>()?;
     let p = memref_pointer(rw, m);
     let s = match p {
-        None if is(&ty_of(rw, m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: lvalue(elem), ..Default::default() }, op),
+        None if is(&rw.ty_of(m), "array") => rw.create(&emitc::SubscriptOp { value: m, indices: idx, result: lvalue(elem), ..Default::default() }, op),
         None => return None,
         Some(p) => {
             let lin = linear_index(rw, &dims?, &idx, op);
@@ -313,7 +310,7 @@ impl<'a> Rule<'a> for CopyRule {
     type Root = memref::CopyOp;
 
     fn rewrite(&self, r: &memref::CopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (src_ty, dst_ty) = (ty_of(rw, r.source), ty_of(rw, r.target));
+        let (src_ty, dst_ty) = (rw.ty_of(r.source), rw.ty_of(r.target));
         let (Some(dims), Some(_)) = (legal_shape(&src_ty), legal_shape(&dst_ty)) else { return false };
         let Some(elem) = elem_of(&src_ty).and_then(|e| self.0.convert(&e)) else { return false };
         let (Some(src), Some(dst)) = (operand(rw, self.0, r.source, op), operand(rw, self.0, r.target, op)) else { return false };
@@ -330,7 +327,7 @@ impl<'a> Rule<'a> for CopyRule {
             rw.erase(op);
             return true;
         }
-        if !is(&ty_of(rw, src), "array") || !is(&ty_of(rw, dst), "array") {
+        if !is(&rw.ty_of(src), "array") || !is(&rw.ty_of(dst), "array") {
             return false;
         }
         let sp = array_pointer(rw, src, dims.len(), &elem, op);
@@ -428,7 +425,7 @@ impl<'a> Rule<'a> for StoreRule {
     type Root = memref::StoreOp;
 
     fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mem_ty = ty_of(rw, r.memref);
+        let mem_ty = rw.ty_of(r.memref);
         let Some(elem) = elem_of(&mem_ty).and_then(|e| self.0.convert(&e)) else { return false };
         let Some(s) = element(rw, self.0, r.memref, &r.indices, &elem, op) else { return false };
         let Some(v) = operand(rw, self.0, r.value, op) else { return false };

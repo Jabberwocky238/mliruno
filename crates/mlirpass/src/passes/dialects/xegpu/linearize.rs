@@ -6,6 +6,7 @@
 //! 3. 线性化（MLIR `populateVectorLinearize*`）：vector 方言的 op、常量与可向量化 op 的秩 ≥ 2 向量换成一维，
 //!    `extract` / `insert`（及 strided 版）与 `shuffle` 改成一维 `shuffle`；与没改的 op 之间用 `vector.shape_cast` 接上。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -82,10 +83,6 @@ fn flat(ty: &Type<'_>) -> Type<'static> {
     Type::vector(&[n], &[], ty.element_type().owned())
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().owned()
-}
-
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
     a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
 }
@@ -100,7 +97,7 @@ struct Casts {
 /// 值的一维形式（MLIR 转换驱动的目标物化）：本身由一维值 `shape_cast` 来的就取那个一维值；否则在值的定义处
 /// （块参数在块首）补一个 `shape_cast`，同一个值只补一次
 fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId {
-    let ty = ty_of(rw, v);
+    let ty = rw.ty_of(v);
     if !linearizable(&ty) {
         return v;
     }
@@ -127,7 +124,7 @@ fn flat_of(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, v: ValueId) -> ValueId 
 
 /// 一维结果 `lin` 换回 `op` 原来的结果类型，替换 `op`
 fn finish(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, op: OpId, lin: ValueId) {
-    let orig = ty_of(rw, rw.ssa().op(op).result(0));
+    let orig = rw.ty_of(rw.ssa().op(op).result(0));
     let c = rw.create(&vector::ShapeCastOp { source: lin, result: orig, ..Default::default() }, op);
     casts.made.push(c);
     let back = rw.ssa().op(c).result(0);
@@ -334,7 +331,7 @@ fn typed(rw: &mut Rewriter<'_, '_>, casts: &mut Casts, o: OpId) -> bool {
         return true;
     }
     if let Some(s) = op.get::<vector::StoreOp>() {
-        let ty = ty_of(rw, s.value_to_store);
+        let ty = rw.ty_of(s.value_to_store);
         if !fixed_dims(&ty).is_some_and(|d| d[..d.len() - 1].iter().all(|&x| x == 1)) {
             return false;
         }
@@ -362,7 +359,7 @@ impl<'a> Rule<'a> for TransposeToShuffle {
     type Root = vector::TransposeOp;
 
     fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, t.vector);
+        let src_ty = rw.ty_of(t.vector);
         let Some(shape) = fixed_dims(&src_ty) else { return false };
         let Some((m, n)) = transpose_2d(&shape, &ints(&t.permutation)) else { return false };
         let elem = src_ty.element_type().owned();
@@ -395,7 +392,7 @@ fn shuffle_128x4(mask: u8) -> Vec<i64> {
 
 /// 16×16 转置的 shuffle 序列（MLIR `transposeToShuffle16x16`）
 fn shuffle_16x16(rw: &mut Rewriter<'_, '_>, source: ValueId, op: OpId) -> ValueId {
-    let src_ty = ty_of(rw, source);
+    let src_ty = rw.ty_of(source);
     let elem = src_ty.element_type().owned();
     let row = Type::vector(&[16], &[], elem);
     let vs: Vec<ValueId> = (0..16)
@@ -500,7 +497,7 @@ impl<'a> Rule<'a> for UnrollStore {
     type Root = vector::StoreOp;
 
     fn rewrite(&self, s: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = ty_of(rw, s.value_to_store);
+        let ty = rw.ty_of(s.value_to_store);
         let Some((shape, tile)) = native(&ty) else { return false };
         let tile_ty = Type::vector(&tile, &[], ty.element_type().owned());
         let ones = vec![1; tile.len()];
@@ -530,7 +527,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
 
     fn rewrite(&self, g: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(shape) = fixed_dims(&g.result).filter(|d| d.len() == 1) else { return false };
-        let base_ty = ty_of(rw, g.base);
+        let base_ty = rw.ty_of(g.base);
         let Ok(mem) = MemRefType::try_from(&base_ty) else { return false };
         // 最内维步长须为 1
         if mem.strides_and_offset().is_some_and(|(s, _)| s.last().is_some_and(|&x| x != 1)) && shape[0] != 1 {
@@ -539,7 +536,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         let Some(base_shape) = base_ty.dims() else { return false };
         let elem = g.result.element_type().owned();
         let one_ty = Type::vector(&[1], &[], elem.clone());
-        let idx_ty = ty_of(rw, g.indices);
+        let idx_ty = rw.ty_of(g.indices);
         let index_vec = if *idx_ty.element_type() == Type::Index {
             g.indices
         } else {

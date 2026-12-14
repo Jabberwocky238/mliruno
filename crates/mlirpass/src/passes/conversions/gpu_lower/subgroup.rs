@@ -6,6 +6,8 @@
 //! - ballot：i32 / i64 → `rocdl.ballot`；
 //! - shuffle：`ds_bpermute`，目标 lane 越界时取自己；值按 32 位拆开（32 位直接 bitcast，64 位经 `vector<2xi32>`）。
 
+use mlirformat::At;
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
@@ -23,10 +25,6 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 fn word<'s>(a: &'s Attribute<'_>) -> &'s str {
     let Attribute::Extended { ext, .. } = a else { return "" };
     ext.body.as_deref().unwrap_or("").trim_matches(|c| c == '<' || c == '>' || c == ' ').rsplit(' ').next().unwrap_or("")
-}
-
-fn i32c(rw: &mut Rewriter<'_, '_>, op: OpId, v: i64) -> ValueId {
-    Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(v.into(), I32), res: I32, ..Default::default() })
 }
 
 struct SubgroupId(LlvmTypes, Chipset);
@@ -166,7 +164,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     }
     let v = bitcast(rw, op, src, Type::vector(&[i64::from(n)], &[], dst.clone()));
     for i in 0..n {
-        let idx = i32c(rw, op, i64::from(i));
+        let idx = rw.llvm_int_const(32, i64::from(i), At::Before(op));
         out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() }));
     }
 }
@@ -211,7 +209,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], k: &mut usize, 
     let vt = Type::vector(&[i64::from(n)], &[], ft);
     let mut res = Cast::make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
     for i in 0..n {
-        let idx = i32c(rw, op, i64::from(i));
+        let idx = rw.llvm_int_const(32, i64::from(i), At::Before(op));
         res = Cast::make(rw, op, &llvm::InsertElementOp { vector: res, value: src[*k], position: idx, res: vt.clone(), ..Default::default() });
         *k += 1;
     }
@@ -296,7 +294,7 @@ impl<'a> Rule<'a> for Shuffle {
         let Some(n) = bits(&ty).filter(|b| *b == 32 || *b == 64) else { return false };
         let none = OverflowFlags::NONE;
         let src = lane_id(rw, op);
-        let zero = i32c(rw, op, 0);
+        let zero = rw.llvm_int_const(32, 0, At::Before(op));
         let neg = Cast::make(rw, op, &llvm::SubOp { lhs: zero, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
         let add = Cast::make(rw, op, &llvm::AddOp { lhs: src, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
         let limit = Cast::make(rw, op, &llvm::AndOp { lhs: add, rhs: neg, res: I32, ..Default::default() });
@@ -308,7 +306,7 @@ impl<'a> Rule<'a> for Shuffle {
         };
         let active = Cast::make(rw, op, &llvm::ICmpOp { lhs: dst, rhs: limit, predicate: llvm::ICmpPredicate::Slt, res: Type::int(1), ..Default::default() });
         let sel = Cast::make(rw, op, &llvm::SelectOp { condition: active, true_value: dst, false_value: src, res: I32, ..Default::default() });
-        let two = i32c(rw, op, 2);
+        let two = rw.llvm_int_const(32, 2, At::Before(op));
         let lane = Cast::make(rw, op, &llvm::ShlOp { lhs: sel, rhs: two, overflow_flags: none, res: I32, ..Default::default() });
         let v = if n == 32 {
             let x = if matches!(ty, Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: I32, ..Default::default() }) };
@@ -320,12 +318,12 @@ impl<'a> Rule<'a> for Shuffle {
             let mut acc = Cast::make(rw, op, &llvm::PoisonOp { res: v2.clone(), ..Default::default() });
             let mut parts = Vec::new();
             for i in 0..2 {
-                let idx = i32c(rw, op, i);
+                let idx = rw.llvm_int_const(32, i, At::Before(op));
                 let e = Cast::make(rw, op, &llvm::ExtractElementOp { vector: x, position: idx, res: I32, ..Default::default() });
                 parts.push(Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: e, res: I32, ..Default::default() }));
             }
             for (i, p) in parts.into_iter().enumerate() {
-                let idx = i32c(rw, op, i as i64);
+                let idx = rw.llvm_int_const(32, i as i64, At::Before(op));
                 acc = Cast::make(rw, op, &llvm::InsertElementOp { vector: acc, value: p, position: idx, res: v2.clone(), ..Default::default() });
             }
             Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: ty.clone(), ..Default::default() })

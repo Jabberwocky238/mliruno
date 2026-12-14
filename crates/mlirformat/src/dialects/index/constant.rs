@@ -21,3 +21,9 @@ fn names(op: &ConstantOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     };
     vec![Some(format!("idx{v}"))]
 }
+
+impl crate::ConstantLike<'_> for ConstantOp {
+    fn value(&self) -> &Attribute<'static> {
+        &self.value
+    }
+}

@@ -2,6 +2,7 @@
 //! `GpuAllReduceRewrite`）。控制流照上游拆块：`cf.cond_br` 到 then / else 块，再 `cf.br` 汇合到带参数的后继块。
 //! 只做按 `op` 属性归约的形式；带归约体的形式不改。
 
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
@@ -35,10 +36,6 @@ struct Gen<'r, 's, 'a> {
 }
 
 impl Gen<'_, '_, '_> {
-    fn i32c(&mut self, k: i64, at: OpId) -> ValueId {
-        self.rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), self.i32.clone()), result: self.i32.clone(), ..Default::default() }, at)
-    }
-
     fn dim(&mut self, block: bool, d: &str, at: OpId) -> ValueId {
         let dimension = ext("gpu", &alloc::format!("<dim {d}>"));
         let v = if block {
@@ -66,7 +63,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn div_subgroup(&mut self, v: ValueId, at: OpId) -> ValueId {
-        let n = self.i32c(SUBGROUP, at);
+        let n = self.rw.int_const(32, SUBGROUP, At::Before(at));
         self.rw.create_value(&arith::DivSI { lhs: v, rhs: n, result: self.i32.clone(), ..Default::default() }, at)
     }
 
@@ -134,7 +131,7 @@ impl Gen<'_, '_, '_> {
 
     /// 子组内归约（MLIR `createSubgroupReduce`）
     fn subgroup_reduce(&mut self, active: ValueId, operand: ValueId, at: OpId) -> ValueId {
-        let size = self.i32c(SUBGROUP, at);
+        let size = self.rw.int_const(32, SUBGROUP, At::Before(at));
         let partial = self.cmp(arith::CmpIPredicate::slt, active, size, at);
         let r = self.branch(
             partial,
@@ -143,7 +140,7 @@ impl Gen<'_, '_, '_> {
                 let mut value = operand;
                 let mut i = 1;
                 while i < SUBGROUP {
-                    let off = g.i32c(i, at);
+                    let off = g.rw.int_const(32, i, At::Before(at));
                     let (sv, valid) = g.shuffle(value, off, active, at);
                     let cur = value;
                     let r = g.branch(valid, at, &mut |g, at| vec![g.accum(cur, sv, at)], &mut |_, _| vec![cur]);
@@ -156,7 +153,7 @@ impl Gen<'_, '_, '_> {
                 let mut value = operand;
                 let mut i = 1;
                 while i < SUBGROUP {
-                    let off = g.i32c(i, at);
+                    let off = g.rw.int_const(32, i, At::Before(at));
                     let (sv, _) = g.shuffle(value, off, size, at);
                     value = g.accum(value, sv, at);
                     i <<= 1;
@@ -224,9 +221,9 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let t4 = g.mul(dim_x, dim_y, at);
     let inv = g.add(t3, tid_x, at);
     let wg = g.mul(t4, dim_z, at);
-    let mask = g.i32c(SUBGROUP - 1, at);
+    let mask = g.rw.int_const(32, SUBGROUP - 1, At::Before(at));
     let lane = g.rw.create_value(&arith::AndI { lhs: inv, rhs: mask, result: Type::int(32), ..Default::default() }, at);
-    let zero = g.i32c(0, at);
+    let zero = g.rw.int_const(32, 0, At::Before(at));
     let first = g.cmp(arith::CmpIPredicate::eq, lane, zero, at);
     let smaller = g.sub(inv, lane, at);
     let active = g.sub(wg, smaller, at);

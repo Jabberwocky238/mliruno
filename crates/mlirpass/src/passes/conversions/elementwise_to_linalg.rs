@@ -7,12 +7,13 @@
 //! - 输出：每个结果取第一个类型相同的操作数；没有就按第一个操作数的形状建 `tensor.empty`（动态维用 `tensor.dim` 取）。
 //! - 体：把原 op 克隆一份，操作数换成块参数、结果类型换成元素类型（属性原样带上），再 `linalg.yield`。
 
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, ApInt, Attribute, Const, Dim, Extended, OpId, ShapedKind, Str, Traits, Type, ValueId};
-use mlirformat::dialects::{arith, linalg, tensor};
+use mlircontext::{AffineMap, Attribute, Dim, Extended, OpId, ShapedKind, Str, Traits, Type};
+use mlirformat::dialects::{linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
@@ -73,12 +74,6 @@ impl Pass for ElementwiseToLinalg {
     }
 }
 
-fn index_const(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
-    let c = Const::int(ApInt::new(64, i128::from(k)), Type::Index);
-    let o = rw.create_at(&arith::Constant { value: Attribute::from(c), result: Type::Index, ..Default::default() }, at);
-    rw.ssa().op(o).results()[0]
-}
-
 /// 上游 `ConvertAnyElementwiseMappableOpOnRankedTensors::matchAndRewrite`
 fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
     let operands = rw.ssa().op(o).operands().to_vec();
@@ -105,7 +100,7 @@ fn convert(rw: &mut Rewriter<'_, '_>, o: OpId) {
         let mut dynamic_sizes = Vec::new();
         for (i, d) in shape.iter().enumerate() {
             if matches!(d, Dim::Dynamic) {
-                let c = index_const(rw, i as i64, before);
+                let c = rw.index_const(i as i64, before);
                 let dim = rw.create_at(&tensor::DimOp { source: first, index: c, result: Type::Index, ..Default::default() }, before);
                 dynamic_sizes.push(rw.ssa().op(dim).results()[0]);
             }

@@ -5,6 +5,7 @@
 //! 都插在根 op 之前，最后用新 op 的结果替换根 op。新建的常量不去重，留给驱动下一轮的预扫描。
 //! 优先级是源模式里 op 的个数；同一根 op 的规则按 MLIR 登记的先后登记。
 
+use crate::consts::IrBuild;
 use mlircontext::{ApInt, Const, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::OverflowFlags;
@@ -506,11 +507,6 @@ impl<'a> Rule<'a> for XOrINotCmpI {
 
 // ---- 第二批：共用 ----
 
-/// 值的类型（'static 副本）
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    mlircontext::IntoStatic::into_static(rw.ssa().value(v).ty().clone())
-}
-
 /// 标量或元素的位宽（`getScalarOrElementWidth`）
 fn elem_width(rw: &Rewriter<'_, '_>, v: ValueId) -> u32 {
     rw.ssa().value(v).ty().bit_width().unwrap_or(0)
@@ -615,7 +611,7 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
         if !(one.is_one() && one.width > 1) {
             return false;
         }
-        let ty = ty_of(rw, r.lhs);
+        let ty = rw.ty_of(r.lhs);
         let shaped = ty.shaped().is_some();
         let Some(z) = Scalar::zero(ty.element_type()) else { return false };
         if shaped && ty.element_count().is_none() {
@@ -692,7 +688,7 @@ enum Bitwise {
 }
 
 fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: ValueId) -> ValueId {
-    let result = ty_of(rw, x);
+    let result = rw.ty_of(x);
     match k {
         Bitwise::And => rw.create_value(&arith::AndI {
                 lhs: x,
@@ -891,7 +887,7 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
         // 移位量照原样再建一个常量
         let Ok(k) = Const::try_from(&c) else { return false };
         let c = constant(rw, k, op);
-        let result = ty_of(rw, sh.lhs);
+        let result = rw.ty_of(sh.lhs);
         let shr = rw.create_value(&arith::ShRUI {
                 lhs: sh.lhs,
                 rhs: c,
@@ -1244,7 +1240,7 @@ impl<'a> Rule<'a> for SelectI1ToNot {
             return false;
         }
         let one = int_constant(rw, ApInt::new(1, 1), &i1, op);
-        let result = ty_of(rw, r.condition);
+        let result = rw.ty_of(r.condition);
         rw.replace_with(op, &arith::XOrI {
                 lhs: r.condition,
                 rhs: one,
@@ -1323,7 +1319,7 @@ impl<'a> Rule<'a> for SelectToExtUI {
         }
         let int = |rw: &Rewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
         let (t, f) = (int(rw, r.true_value), int(rw, r.false_value));
-        let cond_ty = ty_of(rw, r.condition);
+        let cond_ty = rw.ty_of(r.condition);
         if t.is_some_and(ApInt::is_one) && f.is_some_and(ApInt::is_zero) {
             return rw.replace_with(op, &arith::ExtUI {
                     input: r.condition,
@@ -1458,7 +1454,7 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
         } else {
             return false;
         };
-        let int_ty = ty_of(rw, x);
+        let int_ty = rw.ty_of(x);
         let Type::Integer { width: w, .. } = int_ty else { return false };
         let value_bits = if unsigned { w } else { w - 1 } as i32;
         // 整数比尾数宽：转换会丢精度，丢的精度可能影响比较时不做

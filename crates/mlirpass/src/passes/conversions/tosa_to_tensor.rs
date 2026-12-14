@@ -4,10 +4,11 @@
 //! 部分转换：其余 tosa op（`const_shape` 等）原样留着。上游 `createOrFold` 的地方照样先建、能折就折
 //! （同类型的 `tensor.cast` / 重排直接取源，`divsi x, 1` 取 `x`，`tensor.extract` 常量取标量常量）；op 的创建顺序与上游一致。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Signedness, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Signedness, Str, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::{arith, tensor, tosa};
 use mlirformat::{At, Exec, SsaCfg};
@@ -47,10 +48,6 @@ impl Pass for TosaToTensor {
 const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
 
 // ---------------------------------------------------------------- 辅助
-
-pub(super) fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().clone().into_static()
-}
 
 fn shape_of(ty: &Type<'_>) -> Vec<i64> {
     ty.dims().unwrap_or_default()
@@ -96,7 +93,7 @@ impl Size {
 
 /// 各维大小，动态的建 `tensor.dim`（MLIR `tensor::getMixedSizes`）
 fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Vec<Size> {
-    let shape = shape_of(&ty_of(rw, v));
+    let shape = shape_of(&rw.ty_of(v));
     shape.iter().enumerate().map(|(d, &k)| if k == DYNAMIC { Size::V(dim(rw, v, d, before)) } else { Size::C(k) }).collect()
 }
 
@@ -114,7 +111,7 @@ pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
 
 /// 类型不同才建 `tensor.cast`（`createOrFold`）
 fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
-    if ty_of(rw, v) == *to {
+    if rw.ty_of(v) == *to {
         return v;
     }
     rw.create_value(&tensor::CastOp { source: v, dest: to.clone(), ..Default::default() }, before)
@@ -132,7 +129,7 @@ fn signless(ty: &Type<'static>) -> Type<'static> {
 
 /// 类型不同时插 `builtin.unrealized_conversion_cast`
 fn materialize(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
-    if ty_of(rw, v) == *to {
+    if rw.ty_of(v) == *to {
         return v;
     }
     rw.create_value(&UnrealizedConversionCast { inputs: vec![v], outputs: vec![to.clone()], ..Default::default() }, before)
@@ -243,7 +240,7 @@ fn collapse_groups(src: &[i64], dst: &[i64]) -> Vec<Vec<usize>> {
 
 /// `collapse_shape`，同类型就是源（`createOrFold`）
 fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
-    let from = ty_of(rw, input);
+    let from = rw.ty_of(input);
     if from == *to {
         return input;
     }
@@ -253,7 +250,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, befor
 
 /// `expand_shape`，输出形状由结果类型推（MLIR `inferExpandShapeOutputShape`）；同类型取源，`expand(collapse(x))` 同 x 类型取 x
 fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
-    let from = ty_of(rw, input);
+    let from = rw.ty_of(input);
     let out = shape_of(to);
     let groups = collapse_groups(&out, &shape_of(&from));
     let in_sizes = mixed_sizes(rw, input, before);
@@ -276,7 +273,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, input: ValueId, to: &Type<'static>, before:
         return input;
     }
     if let Some(c) = rw.ssa().value(input).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CollapseShapeOp>())
-        && ty_of(rw, c.src) == *to
+        && rw.ty_of(c.src) == *to
     {
         return c.src;
     }
@@ -291,14 +288,14 @@ impl<'a> Rule<'a> for Reshape {
     type Root = tosa::ReshapeOp;
 
     fn rewrite(&self, r: &tosa::ReshapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let input_ty = ty_of(rw, r.input1);
+        let input_ty = rw.ty_of(r.input1);
         if input_ty.dims().is_none() {
             return false;
         }
         let Some(new_shape) = const_shape(rw, r.shape) else { return false };
         // 类型转换（MLIR `populateTosaTypeConversion`）：无符号整数元素换成无符号位的，两头用 unrealized_conversion_cast 接上
         let input = materialize(rw, r.input1, &signless(&input_ty), op);
-        let input_ty = ty_of(rw, input);
+        let input_ty = rw.ty_of(input);
         let result_ty = signless(&r.output);
         let in_ty = reshape_input_type(&input_ty, &new_shape);
         let expanded_ty = reshape_expanded_type(&in_ty, &new_shape);
@@ -369,12 +366,12 @@ impl<'a> Rule<'a> for Pad {
 
     fn rewrite(&self, p: &tosa::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(padding) = const_shape(rw, p.padding) else { return false };
-        let rank = shape_of(&ty_of(rw, p.input1)).len();
+        let rank = shape_of(&rw.ty_of(p.input1)).len();
         if padding.len() < 2 * rank {
             return false;
         }
         let zero = index(rw, 0, op);
-        let pad_ty = ty_of(rw, p.pad_const);
+        let pad_ty = rw.ty_of(p.pad_const);
         let elem = pad_ty.element_type().clone();
         let folded = rw
             .ssa()
@@ -432,7 +429,7 @@ impl<'a> Rule<'a> for Concat {
         let mut sizes = mixed_sizes(rw, first, op);
         let mut offsets = vec![Size::C(0), sizes[axis]];
         for &arg in &c.input1[1..] {
-            let k = shape_of(&ty_of(rw, arg))[axis];
+            let k = shape_of(&rw.ty_of(arg))[axis];
             let size = if k == DYNAMIC { Size::V(rw.create_value(&tensor::DimOp { source: arg, index: axis_value, result: Type::Index, ..Default::default() }, op)) } else { Size::C(k) };
             let total = match (*offsets.last().expect("非空"), size) {
                 (Size::C(a), Size::C(b)) => Size::C(a + b),
@@ -457,7 +454,7 @@ impl<'a> Rule<'a> for Concat {
             offs[axis] = offset;
             let (offsets_v, static_offsets) = split(&offs);
             let (sizes_v, static_sizes) = split(&arg_sizes);
-            let ty = ty_of(rw, result);
+            let ty = rw.ty_of(result);
             result = rw.create_value(
                 &tensor::InsertSliceOp {
                     source: arg,

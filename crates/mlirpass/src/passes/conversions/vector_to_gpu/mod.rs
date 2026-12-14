@@ -11,6 +11,7 @@ mod prepare;
 mod slice;
 mod wmma;
 
+use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -90,10 +91,6 @@ impl Mapping {
     }
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().owned()
-}
-
 /// 是向量类型
 fn is_vec(ty: &Type<'_>) -> bool {
     ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector)
@@ -170,13 +167,13 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     let mut inits = f.init_args.clone();
     inits.extend(&extra);
     let mut results = f.results.clone();
-    results.extend(extra.iter().map(|&v| ty_of(rw, v)));
+    results.extend(extra.iter().map(|&v| rw.ty_of(v)));
     let n = rw.create(&scf::For { init_args: inits, results, ..f.clone() }, op);
     let (a, b) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
     rw.swap_regions(a, b);
     let Some(&body) = rw.ssa().region(b).blocks().first() else { return false };
     for &v in &extra {
-        let t = ty_of(rw, v);
+        let t = rw.ty_of(v);
         rw.add_arg(body, t);
     }
     let (olds, news) = (rw.ssa().op(op).results().to_vec(), rw.ssa().op(n).results().to_vec());

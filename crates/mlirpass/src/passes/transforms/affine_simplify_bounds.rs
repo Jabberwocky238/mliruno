@@ -13,11 +13,13 @@
 //! 展开时看穿 `arith.constant`、`arith.muli`，以及结果只是乘积的 `affine.apply`；别的 `affine.apply` 按（map, 操作数）比。上游另有化简 `affine.for` 上下界 map
 //! 的规则（要用值的上下界比较），这里没做。
 
+use mlirformat::At;
+use crate::consts::IrBuild;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, OpId, Type, ValueId};
 use mlirformat::Def;
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Exec, SsaCfg};
@@ -156,11 +158,6 @@ fn match_product(rw: &Rewriter<'_, '_>, lhs: &[Ofr], lhs_tail: usize, rhs: &[Ofr
     (1..=end).find(|&k| product(rw, &lhs[end - k..end]).is_some_and(|p| p == want))
 }
 
-fn index_const(rw: &mut Rewriter<'_, '_>, k: i64, at: OpId) -> ValueId {
-    let c = Const::int(ApInt::new(64, i128::from(k)), Type::Index);
-    rw.create_value(&arith::Constant { value: Attribute::from(c), result: Type::Index, ..Default::default() }, at)
-}
-
 fn linearize(rw: &mut Rewriter<'_, '_>, inputs: &[ValueId], basis: &[Ofr], disjoint: bool, at: OpId) -> ValueId {
     let (dynamic_basis, static_basis) = Ofr::split(basis);
     rw.create_value(&affine::LinearizeIndexOp { multi_index: inputs.to_vec(), dynamic_basis, static_basis, disjoint, linear_index: Type::Index, ..Default::default() }, at)
@@ -221,7 +218,7 @@ impl<'a> Rule<'a> for DelinearizeOfLinearize {
             results.extend(delinearize(rw, lin, &delin_basis[..delin_basis.len() - delin_tail], outer, op));
         } else if !outer {
             match rest_inputs {
-                [] => results.push(index_const(rw, 0, op)),
+                [] => results.push(rw.index_const(0, At::Before(op))),
                 [x] => results.push(*x),
                 _ => results.push(linearize(rw, rest_inputs, rest_lin, l.disjoint, op)),
             }

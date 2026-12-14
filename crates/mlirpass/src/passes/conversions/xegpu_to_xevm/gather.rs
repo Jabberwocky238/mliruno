@@ -9,7 +9,7 @@ use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, scf, xegpu, xevm};
 
 use super::super::Build;
-use super::{Conv, bits, int_attr, load_cc, store_cc};
+use super::{Conv, bits, load_cc, store_cc};
 
 /// 换掉了就返回 `true`
 pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
@@ -75,7 +75,7 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let lv = b.ssa.op(l).result(0);
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
     let e = res.shape().map_or(res.clone(), |_| res.element_type().clone());
-    let zero = if matches!(e, Type::Float(_)) { Attribute::Float { lit: "0.000000e+00".into(), ty: Some(e.clone()) } } else { int_attr(0, bits(&e) as u32) };
+    let zero = if matches!(e, Type::Float(_)) { Attribute::Float { lit: "0.000000e+00".into(), ty: Some(e.clone()) } } else { Attribute::of_int(i128::from(0), Type::int(bits(&e) as u32)) };
     let zero = if res.shape().is_some() { Attribute::Builtin { name: "dense".into(), body: alloc::format!("<{}>", if matches!(e, Type::Float(_)) { "0.000000e+00" } else { "0" }).into(), ty: Some(res.clone()) } } else { zero };
     let z = b.value(&arith::Constant { value: zero, result: res.clone(), ..Default::default() }, At::End(else_b));
     b.op(&scf::YieldOp { results: vec![z], ..Default::default() }, At::End(else_b));

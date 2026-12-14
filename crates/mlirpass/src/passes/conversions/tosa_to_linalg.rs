@@ -8,6 +8,7 @@
 //!
 //! 部分转换：其余 tosa op 原样留着。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -16,7 +17,7 @@ use mlirformat::dialects::{arith, linalg, tensor, tosa};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::Lowering;
-use super::tosa_to_tensor::{const_shape, dim, groups_attr, ty_of};
+use super::tosa_to_tensor::{const_shape, dim, groups_attr};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// tosa → linalg
@@ -69,7 +70,7 @@ fn maps(ms: &[AffineMap]) -> Attribute<'static> {
 
 /// 只有批维（第 0 维）动态时取 `tensor.dim v, 0`（`checkHasDynamicBatchDims`）；其余维动态返回 `None`
 fn dynamic_batch(rw: &mut Rewriter<'_, '_>, values: &[ValueId], output: &Type<'static>, before: OpId) -> Option<Vec<ValueId>> {
-    let mut tys: Vec<Type<'static>> = values.iter().map(|&v| ty_of(rw, v)).collect();
+    let mut tys: Vec<Type<'static>> = values.iter().map(|&v| rw.ty_of(v)).collect();
     tys.push(output.clone());
     let dyn_tys: Vec<Vec<i64>> = tys.iter().filter_map(|t| t.dims()).filter(|d| d.contains(&DYNAMIC)).collect();
     if dyn_tys.is_empty() {
@@ -112,7 +113,7 @@ impl<'a> Body<'_, '_, 'a> {
     }
 
     fn ty(&self, v: ValueId) -> Type<'static> {
-        ty_of(self.rw, v)
+        self.rw.ty_of(v)
     }
 
     fn muli(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -255,7 +256,7 @@ fn empty(rw: &mut Rewriter<'_, '_>, result: Type<'static>, dynamic_sizes: Vec<Va
 // ---------------------------------------------------------------- resize
 
 fn image_dims(rw: &Rewriter<'_, '_>, r: &tosa::ResizeOp) -> Option<(Vec<i64>, Vec<i64>)> {
-    let (i, o) = (ty_of(rw, r.input).dims()?, r.output.dims()?);
+    let (i, o) = (rw.ty_of(r.input).dims()?, r.output.dims()?);
     (i.len() == 4 && o.len() == 4).then_some((i, o))
 }
 
@@ -337,7 +338,7 @@ impl<'a> Rule<'a> for ResizeUnary {
         if i[1] != 1 || i[2] != 1 || o[1] != 1 || o[2] != 1 || !supported_mode(r) {
             return false;
         }
-        let in_ty = ty_of(rw, r.input);
+        let in_ty = rw.ty_of(r.input);
         if in_ty == r.output {
             rw.replace(op, &[r.input]);
             return true;

@@ -1,6 +1,7 @@
 //! `xevm.mma`、`xevm.prefetch`、`xevm.memfence` → OpenCL 内建函数调用（上游 `MMAToOCLPattern`、`PrefetchToOCLPattern`、
 //! `MemfenceToOCLPattern`）
 
+use crate::consts::IrBuild;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -25,10 +26,6 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
         return false;
     }
     true
-}
-
-pub(super) fn i32c(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(32)), res: Type::int(32), ..Default::default() }, at)
 }
 
 /// `#xevm.mma_types<d=.., a=.., b=.., c=..>` 里 `key` 的元素类型名
@@ -111,9 +108,9 @@ fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
         _ => return,
     };
     let at = At::Before(o);
-    let acq_rel = i32c(b, 4, at);
-    let sc = i32c(b, scope, at);
-    let sp = i32c(b, space, at);
+    let acq_rel = b.llvm_int_const(32, 4, at);
+    let sc = b.llvm_int_const(32, scope, at);
+    let sp = b.llvm_int_const(32, space, at);
     let tys = vec![Type::int(32); 3];
     let name = mangle("atomic_work_item_fence", &tys, &[]);
     let fa = FuncAttrs { no_unwind: true, ..Default::default() };

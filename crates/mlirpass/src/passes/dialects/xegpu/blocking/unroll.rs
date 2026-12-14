@@ -3,6 +3,7 @@
 //! 不像上游那样每个 op 先拆再拼（`extract_strided_slice` / `insert_strided_slice` 与临时 cast，最后靠折叠消掉），
 //! 这里记下每个值已有的分块（[`State`]），后面的 op 直接取；没有分块的向量才现切。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -42,10 +43,6 @@ impl State {
     }
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().owned()
-}
-
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
     a.dense_values().or_else(|| a.int_values()).unwrap_or_default()
 }
@@ -65,7 +62,7 @@ fn unrolled_desc(ty: &Type<'_>, tile: &[i64]) -> Option<Type<'static>> {
 /// 值按 `tile` 切块后起点为 `off` 的那一块：已有这种分块直接取；形状正好就是自己；已按更大的块分过就从所在的块里切；
 /// 否则从整个值切（MLIR `extractVectorsWithShapeFromValue` 的一块；上游先拼回再切，折叠后相同）
 pub(super) fn piece(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i64], off: &[i64], before: OpId) -> Option<ValueId> {
-    let ty = ty_of(rw, v);
+    let ty = rw.ty_of(v);
     let dims = fixed_dims(&ty)?;
     if dims == tile {
         return Some(v);
@@ -101,7 +98,7 @@ pub(super) fn tiles(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
     if let Some(p) = st.vec(v, tile) {
         return Some(p);
     }
-    let dims = fixed_dims(&ty_of(rw, v))?;
+    let dims = fixed_dims(&rw.ty_of(v))?;
     if dims == tile {
         return Some(vec![v]);
     }
@@ -217,7 +214,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
     let Some(shape) = TensorDesc::parse(&c.tensor_desc).map(|d| d.shape) else { return false };
     let Some(new_ty) = unrolled_desc(&c.tensor_desc, tile) else { return false };
-    let src_ty = ty_of(rw, c.source);
+    let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
     if rank <= 2 || MemRefType::try_from(&src_ty).is_err() {
         let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: new_ty, ..c.clone() }, op);
@@ -321,7 +318,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
         b
     };
     let (ab, bb, cb) = (block(m, k), block(k, n), block(m, n));
-    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&ty_of(rw, d.lhs)), fixed_dims(&ty_of(rw, d.rhs))) else { return false };
+    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&rw.ty_of(d.lhs)), fixed_dims(&rw.ty_of(d.rhs))) else { return false };
     let Some(av) = tiles(rw, st, d.lhs, &ab, op) else { return false };
     let Some(bv) = tiles(rw, st, d.rhs, &bb, op) else { return false };
     let cv = match d.acc {
@@ -364,12 +361,12 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 /// 逐元素 op：每块切出各向量操作数、克隆一份、拼进整值（MLIR `UnrollElementwisePattern`）
 pub(super) fn elementwise(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let res = rw.ssa().op(op).result(0);
-    let res_ty = ty_of(rw, res);
+    let res_ty = rw.ty_of(res);
     let Some(dims) = fixed_dims(&res_ty) else { return false };
     let operands = rw.ssa().op(op).operands().to_vec();
     let mut vec_ops = Vec::new();
     for (i, &v) in operands.iter().enumerate() {
-        match fixed_dims(&ty_of(rw, v)) {
+        match fixed_dims(&rw.ty_of(v)) {
             Some(d) if d == dims => vec_ops.push(i),
             Some(_) => return false,
             None => {}
@@ -419,7 +416,7 @@ fn kind_name(a: &Attribute<'_>) -> Option<alloc::string::String> {
 /// `multi_reduction`：保留维逐块；每块先把归约维上的各块按 `kind` 合并，再对一块做归约（MLIR `UnrollMultiReductionOp`）
 pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(m) = rw.ssa().op(op).get::<vector::MultiDimReductionOp>() else { return false };
-    let Some(src) = fixed_dims(&ty_of(rw, m.source)) else { return false };
+    let Some(src) = fixed_dims(&rw.ty_of(m.source)) else { return false };
     if tile.len() != src.len() || src.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
@@ -509,7 +506,7 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     if tile.len() != res.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
-    let src_dims = fixed_dims(&ty_of(rw, b.source));
+    let src_dims = fixed_dims(&rw.ty_of(b.source));
     let ty = Type::vector(tile, &[], b.vector.element_type().owned());
     let Some(mut chain) = Chain::new(rw, &b.vector, op) else { return false };
     let mut out = Vec::new();
@@ -548,7 +545,7 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
     let mut os = Vec::new();
     let mut ms = Vec::new();
     for (bo, bm) in base_o.into_iter().zip(base_m) {
-        let oty = ty_of(rw, bo);
+        let oty = rw.ty_of(bo);
         for i in 0..n {
             ms.push(bm);
             let inc = index(rw, i * blocked, op);
@@ -630,7 +627,7 @@ pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 /// `store_matrix` 逐块
 pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<xegpu::StoreMatrixOp>() else { return false };
-    let Some(shape) = fixed_dims(&ty_of(rw, s.data)) else { return false };
+    let Some(shape) = fixed_dims(&rw.ty_of(s.data)) else { return false };
     let Some(vs) = tiles(rw, st, s.data, tile, op) else { return false };
     let base = mixed(&ints(&s.const_offsets), &s.offsets);
     let layout = drop_inst(&s.layout);
@@ -758,7 +755,7 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
         b.extend([x, y]);
         b
     };
-    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&ty_of(rw, d.a)), fixed_dims(&ty_of(rw, d.b))) else { return false };
+    let (Some(a_shape), Some(b_shape)) = (fixed_dims(&rw.ty_of(d.a)), fixed_dims(&rw.ty_of(d.b))) else { return false };
     let get = |rw: &mut Rewriter<'_, '_>, v: Option<ValueId>, t: Vec<i64>| -> Option<Option<Vec<ValueId>>> {
         match v {
             None => Some(None),

@@ -121,10 +121,6 @@ fn ext(name: &str, body: &str) -> Attribute<'static> {
     Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None }
 }
 
-fn int_attr(v: i64, bits: u32) -> Attribute<'static> {
-    Attribute::of_int(v.into(), Type::int(bits))
-}
-
 fn vec_of(n: i64, e: Type<'static>) -> Type<'static> {
     Type::vector(&[n], &[], e)
 }
@@ -199,7 +195,7 @@ impl Conv {
     fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: &Type<'static>, at: At) -> ValueId {
         let v = match *x {
             Ofr::Value(v) => v,
-            Ofr::Const(k) => b.value(&arith::Constant { value: int_attr(k, 64), result: Type::int(64), ..Default::default() }, at),
+            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: Type::int(64), ..Default::default() }, at),
         };
         Self::cast_int(b, v, to, at)
     }

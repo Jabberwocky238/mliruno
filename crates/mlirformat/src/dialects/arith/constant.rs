@@ -31,3 +31,9 @@ fn names(op: &Constant, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     };
     vec![Some(name)]
 }
+
+impl crate::ConstantLike<'_> for Constant {
+    fn value(&self) -> &Attribute<'static> {
+        &self.value
+    }
+}

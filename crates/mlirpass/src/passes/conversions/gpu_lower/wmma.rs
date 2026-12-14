@@ -10,6 +10,7 @@
 //! - constant_matrix：标量填满向量后填满结构体；
 //! - elementwise：逐个片段做 addf / mulf / divf / maxf / minf（max / min 为比较 + 选择，NaN 时取 NaN）。
 
+use crate::consts::IrBuild;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -150,11 +151,6 @@ fn layout(transpose: bool) -> Attribute<'static> {
     nvvm_attr("mma_layout", if transpose { "col" } else { "row" })
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    use mlircontext::IntoStatic;
-    rw.ssa().value(v).ty().clone().into_static()
-}
-
 /// 结构体的字段个数（不是结构体：`None`）
 fn field_count(ty: &Type<'_>) -> Option<usize> {
     let s = ty.to_string();
@@ -171,7 +167,7 @@ fn field_type(ty: &Type<'_>) -> Type<'static> {
 
 /// 把转换后的片段 `v`（结构体）拆成标量；不是结构体就是它自己
 fn unpack(rw: &mut Rewriter<'_, '_>, v: ValueId, op: OpId, out: &mut Vec<ValueId>) {
-    let ty = ty_of(rw, v);
+    let ty = rw.ty_of(v);
     let Some(n) = field_count(&ty) else {
         out.push(v);
         return;
@@ -219,7 +215,7 @@ impl<'a> Rule<'a> for Store {
     type Root = gpu::SubgroupMmaStoreMatrixOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaStoreMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, r.src);
+        let src_ty = rw.ty_of(r.src);
         let Some(t) = Mma::of(&src_ty) else { return false };
         let Some(k) = infer_k(t.rows, t.cols, t.eltype) else { return false };
         let src = Cast::operand(rw, &self.0, r.src, op);
@@ -252,7 +248,7 @@ impl<'a> Rule<'a> for Compute {
     type Root = gpu::SubgroupMmaComputeOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaComputeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (at, bt, ct) = (ty_of(rw, r.op_a), ty_of(rw, r.op_b), ty_of(rw, r.op_c));
+        let (at, bt, ct) = (rw.ty_of(r.op_a), rw.ty_of(r.op_b), rw.ty_of(r.op_c));
         let (Some(a), Some(b), Some(c)) = (Mma::of(&at), Mma::of(&bt), Mma::of(&ct)) else { return false };
         if a.eltype != b.eltype {
             return false;
@@ -327,7 +323,7 @@ fn qnan(elem: &str) -> Option<&'static str> {
 
 /// 标量（或向量）上的逐元素运算（同上游 `createScalarOp`）
 fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: OpId) -> Option<ValueId> {
-    let ty = ty_of(rw, a);
+    let ty = rw.ty_of(a);
     Some(match kind {
         "addf" => Cast::make(rw, op, &llvm::FAddOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
         "mulf" => Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: ty, ..Default::default() }),

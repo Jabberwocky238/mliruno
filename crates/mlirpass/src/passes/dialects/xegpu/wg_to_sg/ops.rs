@@ -1,6 +1,7 @@
 //! 各 op 的分发规则（MLIR `WgToSg*` 各 pattern）。每条规则：布局不是工作组级就不动；否则按 `sg_data` 建本子组的
 //! 若干块，记下原值到各块的对应，原 op 留到最后删。
 
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
@@ -439,10 +440,6 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     true
 }
 
-fn index_const(c: &mut Cx<'_, '_, '_>, k: i64, op: OpId) -> ValueId {
-    super::super::common::index(c.rw, k, op)
-}
-
 fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(k) = c.rw.ssa().op(op).get::<arith::Constant>() else { return false };
     let Some(wg_shape) = fixed_dims(&k.result) else { return false };
@@ -485,13 +482,13 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let base = c.rw.create_value(&arith::Constant { value: base_attr, result: nt.clone(), ..Default::default() }, op);
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &wg_shape, op) else { return false };
-    let mut strides = vec![index_const(c, col_stride, op)];
+    let mut strides = vec![c.rw.index_const(col_stride, At::Before(op))];
     if rows > 1 {
-        strides.insert(0, index_const(c, row_stride, op));
+        strides.insert(0, c.rw.index_const(row_stride, At::Before(op)));
     }
     let mut ps = Vec::new();
     for o in offs {
-        let mut acc = index_const(c, 0, op);
+        let mut acc = c.rw.index_const(0, At::Before(op));
         for (i, &s) in strides.iter().enumerate() {
             let m = coords::bin(c.rw, Bin::Mul, o[i], s, op);
             acc = coords::bin(c.rw, Bin::Add, acc, m, op);
@@ -599,7 +596,7 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(shape) = fixed_dims(&ty(c, res)) else { return false };
     let Some((l, sub, nt, _)) = result_split(c, op) else { return false };
     let sizes: Vec<ValueId> = match (r.get::<vector::ConstantMaskOp>(), r.get::<vector::CreateMaskOp>()) {
-        (Some(cm), _) => ints(&cm.mask_dim_sizes).into_iter().map(|k| index_const(c, k, op)).collect(),
+        (Some(cm), _) => ints(&cm.mask_dim_sizes).into_iter().map(|k| c.rw.index_const(k, At::Before(op))).collect(),
         (_, Some(cm)) => cm.mask_dim_sizes.clone(),
         _ => return false,
     };
@@ -609,9 +606,9 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     for o in offs {
         let mut dims = Vec::new();
         for (i, &w) in sizes.iter().enumerate() {
-            let dim = index_const(c, sub[i], op);
+            let dim = c.rw.index_const(sub[i], At::Before(op));
             let adj = coords::bin(c.rw, Bin::Sub, w, o[i], op);
-            let zero = index_const(c, 0, op);
+            let zero = c.rw.index_const(0, At::Before(op));
             let nn = c.rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Type::Index, ..Default::default() }, op);
             dims.push(c.rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Type::Index, ..Default::default() }, op));
         }

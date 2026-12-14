@@ -16,8 +16,9 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FloatKind, OpId, Shaped, ShapedKind, Str, Type, ValueId};
-use mlirformat::dialects::{arith, llvm, memref};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, Dim, OpId, Shaped, ShapedKind, Str, Type, ValueId};
+use mlirformat::dialects::{llvm, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::conversions::Build;
@@ -150,20 +151,6 @@ fn is_llvm_ptr(t: &Type<'_>) -> bool {
     ext(t).is_some_and(|(n, _)| n == "llvm.ptr")
 }
 
-fn float_bits(k: FloatKind) -> u64 {
-    match k {
-        FloatKind::F4E2M1FN => 4,
-        FloatKind::F6E2M3FN | FloatKind::F6E3M2FN => 6,
-        FloatKind::BF16 | FloatKind::F16 => 16,
-        FloatKind::TF32 => 19,
-        FloatKind::F32 => 32,
-        FloatKind::F64 => 64,
-        FloatKind::F80 => 80,
-        FloatKind::F128 => 128,
-        _ => 8,
-    }
-}
-
 fn align_to(x: u64, a: u64) -> u64 {
     x.div_ceil(a.max(1)) * a.max(1)
 }
@@ -177,7 +164,7 @@ pub(super) fn layout(t: &Type<'_>) -> Option<(u64, u64)> {
         }
         Type::Index => Some((8, 4)),
         Type::Float(k) => {
-            let size = float_bits(*k).div_ceil(8);
+            let size = u64::from(k.bits()).div_ceil(8);
             Some((size, size.next_power_of_two()))
         }
         Type::Shaped(s) if s.kind == ShapedKind::Vector => {
@@ -251,33 +238,6 @@ fn subelements(t: &Type<'_>) -> Option<BTreeMap<Index, Type<'static>>> {
 }
 
 // ---------------------------------------------------------------- 常量
-
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let lit = |a: &Attribute<'_>| match a {
-        Attribute::Int { lit, .. } => lit.trim().parse::<i64>().ok(),
-        Attribute::Bool(b) => Some(i64::from(*b)),
-        _ => None,
-    };
-    if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
-        return lit(&c.value);
-    }
-    ssa.value(v).defining::<arith::Constant>().and_then(|c| lit(&c.value))
-}
-
-fn truthy(a: &Attribute<'_>) -> bool {
-    match a {
-        Attribute::Bool(b) => *b,
-        Attribute::Int { lit, .. } => lit.trim() != "0" && lit.trim() != "false",
-        _ => false,
-    }
-}
-
-fn attr_int(a: &Attribute<'_>) -> Option<i64> {
-    match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
-        _ => None,
-    }
-}
 
 /// `getelementptr` 的常量下标（有动态下标为 `None`）
 fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
@@ -381,7 +341,7 @@ struct Info {
 
 fn slot_of(ssa: &SsaCfg<'_>, a: OpId) -> Option<Slot> {
     if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
-        if const_int(ssa, x.array_size) != Some(1) {
+        if !ssa.const_int(x.array_size).is_some_and(ApInt::is_one) {
             return None;
         }
         let Attribute::Type(elem) = &x.elem_type else { return None };
@@ -401,17 +361,17 @@ fn writes_within(ssa: &SsaCfg<'_>, dst: ValueId, len: Option<u64>, ptr: ValueId,
 /// 内存内建的（目的，源，长度，volatile）；不是为 `None`
 fn mem_intr(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, Option<ValueId>, Option<u64>, bool)> {
     let op = ssa.op(o);
-    let len = |v: ValueId| const_int(ssa, v).and_then(|l| u64::try_from(l).ok());
+    let len = |v: ValueId| ssa.const_int(v).and_then(ApInt::as_u64);
     if let Some(x) = op.get::<llvm::MemsetOp>() {
-        Some((x.dst, None, len(x.len), truthy(&x.is_volatile)))
+        Some((x.dst, None, len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemsetInlineOp>() {
-        Some((x.dst, None, attr_int(&x.len).and_then(|l| u64::try_from(l).ok()), truthy(&x.is_volatile)))
+        Some((x.dst, None, x.len.int().ok().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyOp>() {
-        Some((x.dst, Some(x.src), len(x.len), truthy(&x.is_volatile)))
+        Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemcpyInlineOp>() {
-        Some((x.dst, Some(x.src), attr_int(&x.len).and_then(|l| u64::try_from(l).ok()), truthy(&x.is_volatile)))
+        Some((x.dst, Some(x.src), x.len.int().ok().and_then(|l| u64::try_from(l).ok()), (x.is_volatile.as_bool() == Some(true))))
     } else if let Some(x) = op.get::<llvm::MemmoveOp>() {
-        Some((x.dst, Some(x.src), len(x.len), truthy(&x.is_volatile)))
+        Some((x.dst, Some(x.src), len(x.len), (x.is_volatile.as_bool() == Some(true))))
     } else {
         None
     }
@@ -427,7 +387,7 @@ fn memref_index(ssa: &SsaCfg<'_>, mem: ValueId, indices: &[ValueId]) -> Option<I
     let mut c = Vec::new();
     for (&i, d) in indices.iter().zip(shape) {
         let Dim::Static(n) = d else { return None };
-        let k = u64::try_from(const_int(ssa, i)?).ok()?;
+        let k = u64::try_from(ssa.const_int(i)?.as_i64()?).ok()?;
         if k >= u64::try_from(*n).ok()? {
             return None;
         }
@@ -636,10 +596,6 @@ fn info(ssa: &SsaCfg<'_>, slot: &Slot) -> Option<Info> {
 
 // ---------------------------------------------------------------- 改写
 
-fn int_attr(v: u64, ty: Type<'static>) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(ty) }
-}
-
 fn i32_indices(v: &[i64]) -> Attribute<'static> {
     Attribute::DenseArray { ty: Type::int(32), values: v.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() }
 }
@@ -755,14 +711,14 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
                 let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: int_attr(n, lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match &m.len {
                     Attribute::Int { ty: Some(t), .. } => t.clone(),
                     _ => Type::int(64),
                 };
-                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: int_attr(n, lt), ..m.clone() }, At::Before(o));
+                Build::new(ssa, cx.dialects()).op(&llvm::MemsetInlineOp { dst: ptr, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
             }
         }
         covered += size;
@@ -782,18 +738,18 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         let n = size_of(ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: int_attr(n, lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: int_attr(n, lt.clone()), res: lt, ..Default::default() }, At::Before(o));
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match &m.len {
                 Attribute::Int { ty: Some(t), .. } => t.clone(),
                 _ => Type::int(64),
             };
-            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: int_attr(n, lt), ..m.clone() }, At::Before(o));
+            Build::new(ssa, cx.dialects()).op(&llvm::MemcpyInlineOp { dst: d, src: s, len: Attribute::of_int(i128::from(n), lt), ..m.clone() }, At::Before(o));
         }
     }
 }

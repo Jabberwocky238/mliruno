@@ -4,6 +4,8 @@
 //! 上游用 `createOrFold` 建这些 index 运算：能折的当场折掉（`x + 0`、`x * 1`、`x % 1`、两个常量等），折成常量的
 //! 在原地新建一个常量；这里照做，保证输出的 op 序列与上游一致。
 
+use mlircontext::ApInt;
+use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -13,14 +15,9 @@ use super::super::common::{Ofr, index, tile_offsets};
 use super::super::layout::Layout;
 use crate::Rewriter;
 
-/// 值是 index 常量时取出来
-pub(super) fn konst(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-    rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64())
-}
-
 /// 常量值转成静态的（MLIR `getAsOpFoldResult`）
 pub(super) fn as_ofr(rw: &Rewriter<'_, '_>, v: ValueId) -> Ofr {
-    konst(rw, v).map_or(Ofr::V(v), Ofr::C)
+    rw.ssa().const_int(v).and_then(ApInt::as_i64).map_or(Ofr::V(v), Ofr::C)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,7 +41,7 @@ fn eval(k: Bin, a: i64, b: i64) -> Option<i64> {
 
 /// 一次折叠（MLIR 各 op 的 `fold`）：`Some(Ok(v))` 折成已有值，`Some(Err(k))` 折成常量
 fn fold_once(rw: &Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId) -> Option<Result<ValueId, i64>> {
-    let (ca, cb) = (konst(rw, a), konst(rw, b));
+    let (ca, cb) = (rw.ssa().const_int(a).and_then(ApInt::as_i64), rw.ssa().const_int(b).and_then(ApInt::as_i64));
     match k {
         Bin::Add if cb == Some(0) => return Some(Ok(a)),
         Bin::Sub if a == b => return Some(Err(0)),
@@ -62,7 +59,7 @@ fn fold_once(rw: &Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId) -> Option<Re
 pub(super) fn fold_bin(rw: &mut Rewriter<'_, '_>, k: Bin, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let (mut a, mut b) = (a, b);
     let mut r = fold_once(rw, k, a, b);
-    if r.is_none() && matches!(k, Bin::Add | Bin::Mul) && konst(rw, a).is_some() && konst(rw, b).is_none() {
+    if r.is_none() && matches!(k, Bin::Add | Bin::Mul) && rw.ssa().const_int(a).and_then(ApInt::as_i64).is_some() && rw.ssa().const_int(b).and_then(ApInt::as_i64).is_none() {
         core::mem::swap(&mut a, &mut b);
         r = fold_once(rw, k, a, b);
     }

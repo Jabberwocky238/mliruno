@@ -14,6 +14,7 @@ mod contract;
 mod slm;
 mod transfer;
 
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -82,10 +83,6 @@ use transfer::out_of_bounds as transfer_out_of_bounds;
 enum Ofr {
     C(i64),
     V(ValueId),
-}
-
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().owned()
 }
 
 fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
@@ -157,7 +154,7 @@ fn shared_memory(ty: &Type<'_>) -> bool {
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)
 fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)> {
-    let (op, rank) = StridedMetadata::op(src, &ty_of(rw, src))?;
+    let (op, rank) = StridedMetadata::op(src, &rw.ty_of(src))?;
     let m = rw.create(&op, before);
     let rs = rw.ssa().op(m).results().to_vec();
     Some((rs[0], rs[1], rs[2..2 + rank].to_vec(), rs[2 + rank..2 + 2 * rank].to_vec()))
@@ -165,7 +162,7 @@ fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(Va
 
 /// 把 n 维 memref 降到 `target` 维：前面几维按给的偏移取大小 1 的子视图（MLIR `convertMemrefAndOffsetsToTargetRank`）
 fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, target: usize, before: OpId) -> Option<(ValueId, Vec<Ofr>)> {
-    let ty = ty_of(rw, src);
+    let ty = rw.ty_of(src);
     let shape = ty.dims()?;
     let rank = shape.len();
     if rank <= target {
@@ -196,7 +193,7 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
 
 /// `xegpu.create_nd_tdesc`：静态 memref 直接传；否则传 i64 基址（加上偏移字节数）与大小、步长（MLIR `createNdDescriptor`）
 fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before: OpId) -> Option<ValueId> {
-    let ty = ty_of(rw, src);
+    let ty = rw.ty_of(src);
     let m = MemRefType::try_from(&ty).ok()?;
     let (strides, offset) = m.strides_and_offset()?;
     let shape = ty.dims()?;
@@ -221,7 +218,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before:
 
 /// memref 的各步长与偏移的值（MLIR `computeMemrefMeta`）：静态形状且步长、偏移都静态时建常量，否则取 `extract_strided_metadata`
 fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option<(Vec<ValueId>, ValueId)> {
-    let ty = ty_of(rw, base);
+    let ty = rw.ty_of(base);
     let shape = ty.dims()?;
     let mut strides = Vec::new();
     let mut offset = None;

@@ -1,13 +1,13 @@
 //! `vector.contract` → `xegpu.dpas`（MLIR `ContractionLowering`），以及先跑的 `populatePrepareVectorToMMAPatterns`：
 //! 把矩阵乘规整成行主序（`PrepareContractToGPUMMA`），转置并进前面的 `transfer_read`（`CombineTransferReadOpTranspose`）。
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use super::ty_of;
 use crate::{Rewriter, Rule};
 
 const M: AffineExpr = AffineExpr::Dim(0);
@@ -49,7 +49,7 @@ fn kind_is_add(k: &Option<Attribute<'_>>) -> bool {
 }
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<ValueId> {
-    let t = ty_of(rw, v);
+    let t = rw.ty_of(v);
     let mut shape = t.dims()?;
     shape.reverse();
     let result = Type::vector(&shape, &[], t.element_type().clone());
@@ -65,7 +65,7 @@ impl<'a> Rule<'a> for ContractionLowering {
         if !kind_is_add(&c.kind) {
             return false;
         }
-        let rank = |v: ValueId| ty_of(rw, v).dims().map(|d| d.len());
+        let rank = |v: ValueId| rw.ty_of(v).dims().map(|d| d.len());
         if rank(c.acc) != Some(2) || rank(c.lhs) != Some(2) || rank(c.rhs) != Some(2) {
             return false;
         }
@@ -152,7 +152,7 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         let mut result_ty = t.result.clone();
         if ext.is_some() {
             let Some(shape) = t.result.dims() else { return false };
-            result_ty = Type::vector(&shape, &[], ty_of(rw, source).element_type().clone());
+            result_ty = Type::vector(&shape, &[], rw.ty_of(source).element_type().clone());
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Ok(read_map) = AffineMap::try_from(&r.permutation_map) else { return false };

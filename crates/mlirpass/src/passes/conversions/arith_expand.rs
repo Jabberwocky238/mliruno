@@ -235,21 +235,6 @@ fn float_kind(t: &Type<'_>) -> Option<FloatKind> {
     }
 }
 
-/// 浮点格式的位宽
-fn float_bits(k: FloatKind) -> u32 {
-    match k {
-        FloatKind::F4E2M1FN => 4,
-        FloatKind::F6E2M3FN | FloatKind::F6E3M2FN => 6,
-        FloatKind::BF16 | FloatKind::F16 => 16,
-        FloatKind::TF32 => 19,
-        FloatKind::F32 => 32,
-        FloatKind::F64 => 64,
-        FloatKind::F80 => 80,
-        FloatKind::F128 => 128,
-        _ => 8,
-    }
-}
-
 /// fastmath 含 `nnan`（`fast` 也含）
 fn no_nan(fm: &Option<Attribute<'_>>) -> bool {
     fm.as_ref().is_some_and(|a| {
@@ -472,7 +457,7 @@ impl<'a> Rule<'a> for ExtFExpand {
                 bits = b.select(is_nan, f32_nan, bits);
             }
             let mut v = b.bitcast(f32, bits);
-            let w = float_bits(ok);
+            let w = ok.bits();
             if w < 32 {
                 v = b.truncf(r.out.clone(), v, None, r.fastmath.clone());
             } else if w > 32 {
@@ -553,7 +538,7 @@ impl<'a> Rule<'a> for TruncFExpand {
             let i8 = b.like(&in_ty, Type::int(8));
             let i32 = b.like(&in_ty, Type::int(32));
             let f32 = b.like(&in_ty, Type::Float(FloatKind::F32));
-            let w = float_bits(ik);
+            let w = ik.bits();
             let input = if w < 32 {
                 b.extf(f32, r.input, r.fastmath.clone())
             } else if w > 32 {
@@ -635,7 +620,7 @@ impl<'a> Rule<'a> for TruncFExpand {
 fn scale_to_e8m0(b: &mut B<'_, '_, '_>, scale: ValueId, fastmath: &Option<Attribute<'static>>) -> Option<ValueId> {
     let ty = b.ty(scale);
     let k = float_kind(&ty)?;
-    if float_bits(k) >= 16 {
+    if k.bits() >= 16 {
         let t = b.like(&ty, Type::Float(FloatKind::F8E8M0FNU));
         return Some(b.truncf(t, scale, None, fastmath.clone()));
     }
@@ -667,7 +652,7 @@ impl<'a> Rule<'a> for ScalingExtFExpand {
     fn rewrite(&self, r: &arith::ScalingExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
-        if float_kind(&scale_ty).is_none_or(|k| float_bits(k) < 16 && k != FloatKind::F8E8M0FNU) {
+        if float_kind(&scale_ty).is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
         let Some(scale) = scale_to_e8m0(&mut b, r.scale, &r.fastmath) else { return false };
@@ -687,7 +672,7 @@ impl<'a> Rule<'a> for ScalingTruncFExpand {
     fn rewrite(&self, r: &arith::ScalingTruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mut b = B { rw, at: op };
         let scale_ty = b.ty(r.scale);
-        if float_kind(&scale_ty).is_none_or(|k| float_bits(k) < 16 && k != FloatKind::F8E8M0FNU) {
+        if float_kind(&scale_ty).is_none_or(|k| k.bits() < 16 && k != FloatKind::F8E8M0FNU) {
             return false;
         }
         let Some(scale) = scale_to_e8m0(&mut b, r.scale, &r.fastmath) else { return false };

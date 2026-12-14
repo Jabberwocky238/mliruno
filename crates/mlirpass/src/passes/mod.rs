@@ -10,7 +10,7 @@ mod dialects;
 mod manager;
 mod memref_view;
 mod reify;
-pub(crate) use conversions::{LlvmTy, parse_int};
+pub(crate) use conversions::LlvmTy;
 pub(crate) use dialects::gep_offset;
 pub(crate) use reify::Reifier;
 pub(crate) use affine_apply::{ComposedApply, MapComposer, Ofr};

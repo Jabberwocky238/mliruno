@@ -9,7 +9,8 @@
 //! 写进槽是写（值从源读出），从槽里拷出去是读（提升后改成把当前值存到目标）。易变的都不提升。
 //! 不做 SROA，不处理 gep 进槽内部。
 
-use mlircontext::{Attribute, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
@@ -367,33 +368,6 @@ impl<'a> Conv<'_, 'a> {
     }
 }
 
-/// 常量整数（`llvm.mlir.constant` / `arith.constant`）
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i128> {
-    let d = ssa.value(v).defining_op()?;
-    let a = ssa.op(d).get::<llvm::ConstantOp>().map(|c| c.value).or_else(|| ssa.op(d).get::<mlirformat::dialects::arith::Constant>().map(|c| c.value))?;
-    match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// 整数属性的值（`memset.inline` 等的长度）
-fn attr_int(a: &Attribute<'_>) -> Option<i128> {
-    match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// `isVolatile` 为假
-fn not_volatile(a: &Attribute<'_>) -> bool {
-    match a {
-        Attribute::Bool(b) => !b,
-        Attribute::Int { lit, .. } => matches!(lit.trim(), "0" | "false"),
-        _ => false,
-    }
-}
-
 /// 整槽长度（字节）的内存内建函数能提升：槽 `slot` 的元素类型有确定的字节数且等于 `len`
 fn whole_slot(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, len: Option<i128>) -> bool {
     let Some(e) = elem_of(ssa, slot) else { return false };
@@ -404,7 +378,7 @@ fn whole_slot(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, len: Option<i128>) -> b
 /// `memset` 能提升：写满整槽，元素是宽度为整字节的整数 / 浮点
 fn memset_ok(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, dst: ValueId, volatile: &Attribute<'_>, len: Option<i128>) -> bool {
     let scalar = elem_of(ssa, slot).is_some_and(|e| matches!(e, Type::Integer { .. } | Type::Float(_)));
-    dst == slot && not_volatile(volatile) && scalar && whole_slot(ssa, op, slot, len)
+    dst == slot && (volatile.as_bool() == Some(false)) && scalar && whole_slot(ssa, op, slot, len)
 }
 
 impl Conv<'_, '_> {
@@ -412,8 +386,7 @@ impl Conv<'_, '_> {
     fn splat_byte(&mut self, val: ValueId, ty: &Type<'_>) -> ValueId {
         let w = self.bits(ty);
         let ity = Type::int(w);
-        let v = if let Some(c) = const_int(self.ssa, val) {
-            let byte = (c as u128) & 0xff;
+        let v = if let Some(byte) = self.ssa.const_int(val).map(|c| c.unsigned() & 0xff) {
             let mut x = 0u128;
             for k in 0..w / 8 {
                 x |= byte << (8 * k);
@@ -450,7 +423,7 @@ impl Conv<'_, '_> {
 
 impl<'a> SlotAccess<'a> for llvm::MemsetOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, const_int(ssa, self.len)).then_some(Access::Store(slot))
+        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, ssa.const_int(self.len).map(ApInt::signed)).then_some(Access::Store(slot))
     }
 
     fn stored(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> Option<ValueId> {
@@ -461,7 +434,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemsetInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, attr_int(&self.len)).then_some(Access::Store(slot))
+        memset_ok(ssa, op, slot, self.dst, &self.is_volatile, self.len.int().ok()).then_some(Access::Store(slot))
     }
 
     fn stored(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> Option<ValueId> {
@@ -472,7 +445,7 @@ impl<'a> SlotAccess<'a> for llvm::MemsetInlineOp {
 
 /// 整槽的拷贝：拷进槽是写、拷出槽是读（MLIR `memcpyCanUsesBeRemoved`）；源与目标相同、易变的不提升
 fn memcpy_access(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, dst: ValueId, src: ValueId, volatile: &Attribute<'_>, len: Option<i128>) -> Option<Access> {
-    if dst == src || !not_volatile(volatile) || !whole_slot(ssa, op, slot, len) {
+    if dst == src || volatile.as_bool() != Some(false) || !whole_slot(ssa, op, slot, len) {
         return None;
     }
     if dst == slot {
@@ -486,7 +459,7 @@ fn memcpy_access(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, dst: ValueId, src: V
 
 impl<'a> SlotAccess<'a> for llvm::MemcpyOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, const_int(ssa, self.len))
+        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, ssa.const_int(self.len).map(ApInt::signed))
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {
@@ -502,7 +475,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemcpyInlineOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, attr_int(&self.len))
+        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, self.len.int().ok())
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {
@@ -518,7 +491,7 @@ impl<'a> SlotAccess<'a> for llvm::MemcpyInlineOp {
 
 impl<'a> SlotAccess<'a> for llvm::MemmoveOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, const_int(ssa, self.len))
+        memcpy_access(ssa, op, slot, self.dst, self.src, &self.is_volatile, ssa.const_int(self.len).map(ApInt::signed))
     }
 
     fn loaded(&self, ssa: &mut SsaCfg<'a>, op: OpId, reaching: ValueId) -> ValueId {

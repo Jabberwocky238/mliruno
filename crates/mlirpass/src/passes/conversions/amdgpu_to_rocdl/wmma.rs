@@ -15,10 +15,6 @@ fn is(t: &Type<'_>, k: FloatKind) -> bool {
     matches!(t, Type::Float(x) if *x == k)
 }
 
-fn is_int(t: &Type<'_>, w: u32) -> bool {
-    matches!(t, Type::Integer { width, .. } if *width == w)
-}
-
 /// 布尔属性：真为 `true`，假不写（缺省就是假）
 fn flag(b: bool) -> Option<Attribute<'static>> {
     b.then_some(Attribute::Bool(true))
@@ -110,7 +106,7 @@ impl<'a> Rule<'a> for Dot {
             } else {
                 return false;
             }
-        } else if let (Type::Integer { width, .. }, Type::Integer { .. }, true) = (&ae, &be, is_int(&dest, 32)) {
+        } else if let (Type::Integer { width, .. }, Type::Integer { .. }, true) = (&ae, &be, dest.is_int(32)) {
             let w = *width;
             if ua != ub {
                 if !dot8(c) {
@@ -227,16 +223,16 @@ impl<'a> Rule<'a> for Wmma {
                 W::F16F16
             } else if is(&ae, FloatKind::BF16) && is(&de, FloatKind::BF16) {
                 W::Bf16Bf16
-            } else if is_int(&ae, 8) && is_int(&de, 32) {
+            } else if ae.is_int(8) && de.is_int(32) {
                 W::Iu8
-            } else if is_int(&ae, 4) && is_int(&de, 32) {
+            } else if ae.is_int(4) && de.is_int(32) {
                 W::Iu4
             } else if let (false, Some(fa), Some(fb), true) = (rdna3, f8(&ae), f8(&be), is(&de, FloatKind::F32)) {
                 W::F8(fa, fb)
             } else {
                 return false;
             }
-        } else if k == 32 && !rdna3 && is_int(&ae, 4) && is_int(&de, 32) {
+        } else if k == 32 && !rdna3 && ae.is_int(4) && de.is_int(32) {
             W::Iu4K32
         } else {
             return false;

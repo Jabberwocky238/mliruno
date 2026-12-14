@@ -5,11 +5,13 @@
 //! - barrier：workgroup → `nvvm.barrier`，subgroup → `nvvm.bar.warp.sync -1`，具名屏障取 (id, 线程数) 两项；
 //! - shuffle → `nvvm.shfl.sync`（`valid` 有用处时要结构体结果再拆）；ballot → `nvvm.vote.sync ballot`（i64 再 zext）。
 
+use mlirformat::At;
+use crate::consts::IrBuild;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, OpId, Str, Type};
 use mlirformat::dialects::{gpu, llvm, nvvm};
 use mlirformat::{Cursor, OverflowFlags};
 
@@ -37,10 +39,6 @@ fn dim(a: &Attribute<'_>) -> usize {
 
 fn nvvm_attr(body: &str) -> Attribute<'static> {
     Attribute::Extended { ext: Box::new(Extended { name: Str::from("nvvm"), body: Some(Str::from(format!("<{body}>"))), params: Vec::new() }), ty: None }
-}
-
-fn i32c(rw: &mut Rewriter<'_, '_>, op: OpId, v: i64) -> ValueId {
-    Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(v.into(), I32), res: I32, ..Default::default() })
 }
 
 /// 四种索引类 op 合在一条规则里：先按 op 种类取（种类，维，上界）
@@ -161,7 +159,7 @@ impl<'a> Rule<'a> for Barrier {
                     rw.create(&nvvm::BarrierOp::default(), op);
                 }
                 "subgroup" => {
-                    let mask = i32c(rw, op, -1);
+                    let mask = rw.llvm_int_const(32, -1, At::Before(op));
                     rw.create(&nvvm::SyncWarpOp { mask, ..Default::default() }, op);
                 }
                 _ => return false,
@@ -180,9 +178,9 @@ impl<'a> Rule<'a> for Shuffle {
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = r.shuffle_result.clone();
         let none = OverflowFlags::NONE;
-        let one = i32c(rw, op, 1);
-        let minus1 = i32c(rw, op, -1);
-        let thirty_two = i32c(rw, op, 32);
+        let one = rw.llvm_int_const(32, 1, At::Before(op));
+        let minus1 = rw.llvm_int_const(32, -1, At::Before(op));
+        let thirty_two = rw.llvm_int_const(32, 32, At::Before(op));
         let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
         let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: I32, ..Default::default() });
         let mode = word(&r.mode);
@@ -220,7 +218,7 @@ impl<'a> Rule<'a> for Ballot {
             Type::Integer { width: 64, .. } => true,
             _ => return false,
         };
-        let mask = i32c(rw, op, -1);
+        let mask = rw.llvm_int_const(32, -1, At::Before(op));
         let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: I32, ..Default::default() });
         let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result.clone(), ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);

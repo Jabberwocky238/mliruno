@@ -2,6 +2,8 @@
 //! 缓冲，读写最内维的下标与次内维的若干位异或，打散到不同 bank，避免冲突。读写只能是 `memref.load/store`、
 //! `vector.load/store`、`nvgpu.ldmatrix`（读）、`nvgpu.device_async_copy`（写）；有 `memref.subview` 时不做。
 
+use mlircontext::ApInt;
+use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
@@ -49,10 +51,6 @@ fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
 }
 
-fn konst(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-    rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64())
-}
-
 /// 最内维下标异或上次内维的几位（MLIR `permuteVectorOffset`）
 fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, before: OpId) -> ValueId {
     let (src, tgt) = (dims.len() - 2, dims.len() - 1);
@@ -68,7 +66,7 @@ fn permute(rw: &mut Rewriter<'_, '_>, idx: &[ValueId], dims: &[i64], bits: i64, 
     let shift = |rw: &mut Rewriter<'_, '_>, v: ValueId, k: i64, left: bool| {
         let c = index(rw, k, before);
         // createOrFold：两边都是常量时折成常量
-        if let (Some(a), Some(b)) = (konst(rw, v), konst(rw, c)) {
+        if let (Some(a), Some(b)) = (rw.ssa().const_int(v).and_then(ApInt::as_i64), rw.ssa().const_int(c).and_then(ApInt::as_i64)) {
             return index(rw, if left { a << b } else { ((a as u64) >> b) as i64 }, before);
         }
         if left {

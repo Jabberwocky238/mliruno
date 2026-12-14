@@ -180,7 +180,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
                     sym_name: gname.clone(),
                     linkage: Attribute::Extended { ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
                     value: Some(value),
-                    addr_space: Some(int_attr(0, 32)),
+                    addr_space: Some(Attribute::of_int(i128::from(0), Type::int(32))),
                     ..Default::default()
                 },
                 At::Start(top),
@@ -350,11 +350,6 @@ fn is_array(ty: &Type<'_>) -> bool {
     ty.to_string().starts_with("!llvm.array<")
 }
 
-/// `i32` / `i64` 的属性
-fn int_attr(v: i64, bits: u32) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(bits)) }
-}
-
 /// 标量类型的字节数与首选对齐（同 LLVM 缺省数据布局：整数、浮点按大小向上取 2 的幂；向量按整个向量的大小）
 fn pref_align(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
     let bits: u64 = match ty {
@@ -448,7 +443,7 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
 
 /// `getelementptr base[idx]`（元素 `elem`，结果 `res`）
 pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: &Type<'static>, res: &Type<'static>, nw: u32, op: OpId) -> ValueId {
-    let no_wrap_flags = (nw != 0).then(|| int_attr(i64::from(nw), 32));
+    let no_wrap_flags = (nw != 0).then(|| Attribute::of_int(i128::from(i64::from(nw)), Type::int(32)));
     Cast::make(
         rw,
         op,
@@ -655,7 +650,7 @@ impl<'a> Rule<'a> for ScalableInsert {
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
         let res = rw.ssa().value(dstvec).ty().clone().into_static();
         let pos = match &r.pos {
-            Attribute::Int { lit, .. } => int_attr(lit.parse().unwrap_or(0), 64),
+            Attribute::Int { lit, .. } => Attribute::of_int(i128::from(lit.parse().unwrap_or(0)), Type::int(64)),
             a => a.clone(),
         };
         Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res, ..Default::default() })
@@ -668,7 +663,7 @@ impl<'a> Rule<'a> for ScalableExtract {
     fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.source, op);
         let pos = match &r.pos {
-            Attribute::Int { lit, .. } => int_attr(lit.parse().unwrap_or(0), 64),
+            Attribute::Int { lit, .. } => Attribute::of_int(i128::from(lit.parse().unwrap_or(0)), Type::int(64)),
             a => a.clone(),
         };
         Cast::replace_with(rw, op, &llvm::VectorExtractOp { srcvec, pos, res: self.0.convert(&r.result), ..Default::default() })
@@ -944,7 +939,7 @@ impl<'a> Rule<'a> for Load {
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
         let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
-        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(int_attr(align as i64, 64)), nontemporal, res: vty, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Type::int(64))), nontemporal, res: vty, ..Default::default() })
     }
 }
 
@@ -966,7 +961,7 @@ impl<'a> Rule<'a> for Store {
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
         let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
-        rw.create(&llvm::StoreOp { value, addr: p, alignment: Some(int_attr(align as i64, 64)), nontemporal, ..Default::default() }, op);
+        rw.create(&llvm::StoreOp { value, addr: p, alignment: Some(Attribute::of_int(i128::from(align as i64), Type::int(64))), nontemporal, ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -989,7 +984,7 @@ impl<'a> Rule<'a> for MaskedLoad {
         let mask = Cast::operand(rw, t, r.mask, op);
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: int_attr(align as i64, 32), res: vty, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedLoadOp { data: p, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), res: vty, ..Default::default() })
     }
 }
 
@@ -1010,7 +1005,7 @@ impl<'a> Rule<'a> for MaskedStore {
         let mask = Cast::operand(rw, t, r.mask, op);
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
-        rw.create(&llvm::MaskedStoreOp { value, data: p, mask, alignment: int_attr(align as i64, 32), ..Default::default() }, op);
+        rw.create(&llvm::MaskedStoreOp { value, data: p, mask, alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -1045,7 +1040,7 @@ impl<'a> Rule<'a> for Gather {
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: int_attr(align as i64, 32), res: t.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), res: t.convert(&r.result), ..Default::default() })
     }
 }
 
@@ -1068,7 +1063,7 @@ impl<'a> Rule<'a> for Scatter {
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &vty, op) else { return false };
-        rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: int_attr(align as i64, 32), ..Default::default() }, op);
+        rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: Attribute::of_int(i128::from(align as i64), Type::int(32)), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -1083,7 +1078,7 @@ fn ptr_align_attrs(align: i64, ptr_pos: usize, n: usize) -> Option<Attribute<'st
     let dicts = (0..n)
         .map(|i| {
             if i == ptr_pos {
-                Attribute::Dict(alloc::vec![mlircontext::NamedAttr { name: Str::from("llvm.align"), value: Some(int_attr(align, 64)) }])
+                Attribute::Dict(alloc::vec![mlircontext::NamedAttr { name: Str::from("llvm.align"), value: Some(Attribute::of_int(i128::from(align), Type::int(64))) }])
             } else {
                 Attribute::Dict(Vec::new())
             }
@@ -1162,21 +1157,6 @@ fn fmf(a: &Option<Attribute<'_>>, reassoc: bool) -> Option<Attribute<'static>> {
     rename_flags(&Some(with), "llvm.fastmath")
 }
 
-fn is_int(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Integer { .. } | Type::Index)
-}
-
-fn float_bits(ty: &Type<'_>) -> u32 {
-    use mlircontext::FloatKind as F;
-    match ty {
-        Type::Float(F::F16 | F::BF16) => 16,
-        Type::Float(F::F64) => 64,
-        Type::Float(F::F80) => 80,
-        Type::Float(F::F128) => 128,
-        _ => 32,
-    }
-}
-
 /// 安静 NaN（正 / 负）的位模式
 fn qnan(ty: &Type<'_>, neg: bool) -> &'static str {
     use mlircontext::FloatKind as F;
@@ -1210,11 +1190,11 @@ enum Neutral {
 fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) -> ValueId {
     let bits = match ty {
         Type::Integer { width, .. } => *width,
-        _ => float_bits(ty),
+        _ => ty.bit_width().unwrap_or(32),
     };
     let int = |rw: &mut Rewriter<'_, '_>, v: i128| int_const_wide(rw, ty, v, op);
     match n {
-        Neutral::Zero if is_int(ty) => int(rw, 0),
+        Neutral::Zero if ty.int_width().is_some() => int(rw, 0),
         Neutral::Zero => LlvmConst::new(rw, op).float(ty, "0.000000e+00"),
         Neutral::IntOne => int(rw, 1),
         Neutral::FpOne => LlvmConst::new(rw, op).float(ty, "1.000000e+00"),
@@ -1242,7 +1222,7 @@ impl<'a> Rule<'a> for Reduction {
         let res = t.convert(&r.dest);
         let v = Cast::operand(rw, t, r.vector, op);
         let acc = r.acc.first().map(|&a| Cast::operand(rw, t, a, op));
-        if is_int(&r.dest) {
+        if r.dest.int_width().is_some() {
             let arith = |rw: &mut Rewriter<'_, '_>, red: ValueId, mk: &dyn Fn(&mut Rewriter<'_, '_>, ValueId, ValueId) -> ValueId| match acc {
                 Some(a) => mk(rw, a, red),
                 None => red,
@@ -1361,12 +1341,12 @@ impl<'a> Rule<'a> for MaskedReduction {
         let acc = red.acc.first().copied();
         let mask = r.mask;
         let vty = rw.ssa().value(v).ty().clone().into_static();
-        let int = is_int(&red.dest);
+        let int = red.dest.int_width().is_some();
         let fm = fmf(&red.fastmath, false);
         let out = match kind.as_str() {
             "maximumf" | "minimumf" => {
                 // 被掩掉的位置换成中性值：maximum 用最小的负数（-次正规最小值），minimum 用最大的有限值；写法同上游打印（6 位有效数字）
-                let lit = match (kind.as_str(), float_bits(&red.dest)) {
+                let lit = match (kind.as_str(), red.dest.bit_width().unwrap_or(32)) {
                     ("maximumf", 64) => "-4.940660e-324",
                     ("maximumf", 16) => "-5.960460e-08",
                     ("maximumf", _) => "-1.401300e-45",

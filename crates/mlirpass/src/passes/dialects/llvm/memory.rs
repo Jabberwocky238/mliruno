@@ -34,15 +34,6 @@ enum Use {
     Other,
 }
 
-/// `isVolatile` 属性为假
-fn not_volatile(a: &Attribute<'_>) -> bool {
-    match a {
-        Attribute::Bool(b) => !b,
-        Attribute::Int { lit, .. } => matches!(lit.trim(), "0" | "false"),
-        _ => false,
-    }
-}
-
 /// `p` 派生出的全部用处（经 `getelementptr` 往下找）；`getelementptr` 按先父后子的顺序出现
 fn uses_of(ssa: &SsaCfg<'_>, p: ValueId) -> Vec<Use> {
     let mut out = Vec::new();
@@ -54,7 +45,7 @@ fn uses_of(ssa: &SsaCfg<'_>, p: ValueId) -> Vec<Use> {
             let k = if let Some(s) = op.get::<llvm::StoreOp>() {
                 if s.addr == v && s.value != v && !s.volatile_ { Use::Write(o) } else { Use::Other }
             } else if let Some(m) = op.get::<llvm::MemsetOp>() {
-                if m.dst == v && not_volatile(&m.is_volatile) { Use::Write(o) } else { Use::Other }
+                if m.dst == v && (m.is_volatile.as_bool() == Some(false)) { Use::Write(o) } else { Use::Other }
             } else if let Some(m) = op.get::<llvm::MemcpyOp>() {
                 copy_use(v, m.dst, m.src, &m.is_volatile, o)
             } else if let Some(m) = op.get::<llvm::MemmoveOp>() {
@@ -79,7 +70,7 @@ fn uses_of(ssa: &SsaCfg<'_>, p: ValueId) -> Vec<Use> {
 
 /// `memcpy` / `memmove` 对 `v` 的用处
 fn copy_use(v: ValueId, dst: ValueId, src: ValueId, vol: &Attribute<'_>, o: OpId) -> Use {
-    match (dst == v, src == v, not_volatile(vol)) {
+    match (dst == v, src == v, (vol.as_bool() == Some(false))) {
         (true, false, true) => Use::Write(o),
         (false, true, true) => Use::CopySrc,
         _ => Use::Other,
@@ -137,7 +128,7 @@ impl<'a> Rule<'a> for CopyFromUninit {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !not_volatile(&r.is_volatile) || !never_written(rw.ssa(), r.src) {
+        if !(r.is_volatile.as_bool() == Some(false)) || !never_written(rw.ssa(), r.src) {
             return false;
         }
         rw.erase(op);
@@ -152,7 +143,7 @@ impl<'a> Rule<'a> for MoveFromUninit {
     type Root = llvm::MemmoveOp;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !not_volatile(&r.is_volatile) || !never_written(rw.ssa(), r.src) {
+        if !(r.is_volatile.as_bool() == Some(false)) || !never_written(rw.ssa(), r.src) {
             return false;
         }
         rw.erase(op);
@@ -180,7 +171,7 @@ impl<'a> Rule<'a> for SmallMemcpy {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| not_volatile(&r.is_volatile)) else { return false };
+        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| r.is_volatile.as_bool() == Some(false)) else { return false };
         copy_once(rw, op, r.dst, r.src, n);
         rw.erase(op);
         true
@@ -194,7 +185,7 @@ impl<'a> Rule<'a> for SmallMemmove {
     type Root = llvm::MemmoveOp;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| not_volatile(&r.is_volatile)) else { return false };
+        let Some(n) = small_len(rw.ssa(), r.len).filter(|_| r.is_volatile.as_bool() == Some(false)) else { return false };
         copy_once(rw, op, r.dst, r.src, n);
         rw.erase(op);
         true

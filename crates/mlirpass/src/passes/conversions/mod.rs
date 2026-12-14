@@ -999,6 +999,16 @@ impl Split {
     }
 }
 
+impl<'a> crate::consts::IrBuild<'a> for Build<'_, 'a> {
+    fn ir(&self) -> &SsaCfg<'a> {
+        self.ssa
+    }
+
+    fn new_value<T: Op<'a>>(&mut self, t: &T, at: At) -> ValueId {
+        self.value(t, at)
+    }
+}
+
 /// 直接改 SSA 的结构性转换（拆块、挪 region、换终结符）用的小工具：按 op 结构体新建 op，登记的 op 编号由名字查出
 pub(in crate::passes) struct Build<'s, 'a> {
     pub(in crate::passes) ssa: &'s mut SsaCfg<'a>,

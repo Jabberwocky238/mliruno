@@ -1,6 +1,7 @@
 //! 微缩放浮点：`xevm.truncf` / `xevm.extf` / `xevm.mma_mx` → IGC 内建函数（上游 `TruncfToOCLPattern`、
 //! `ExtfToOCLPattern`、`MMAMxToOCLPattern`）。只支持向量；f16 ↔ f8/bf8 一次 16 个元素，e2m1 另走查表 / 降尺度。
 
+use crate::consts::IrBuild;
 use alloc::format;
 
 
@@ -9,7 +10,7 @@ use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use super::super::Build;
-use super::misc::{i32c, lanes, mma_type, repack};
+use super::misc::{lanes, mma_type, repack};
 use super::{FuncAttrs, device_call, mangle, no_mem_effects};
 
 /// `src_etype = f16` 一类属性里的元素类型名
@@ -63,7 +64,7 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
     if de == "e2m1" {
         let cast = bitcast(b, src, vec_of(8, Type::int(32)), at);
         let name = if se == "f16" { "__builtin_IB_dnscl_hf16" } else { "__builtin_IB_dnscl_bf16" };
-        let c: alloc::vec::Vec<ValueId> = (0..4).map(|k| i32c(b, k, at)).collect();
+        let c: alloc::vec::Vec<ValueId> = (0..4).map(|k| b.llvm_int_const(32, k, at)).collect();
         let dnscl = |b: &mut Build<'_, '_>, i0: ValueId, i1: ValueId, ty: ValueId, mode: ValueId| -> Option<ValueId> {
             let a1 = b.value(&llvm::ExtractElementOp { vector: cast, position: i0, res: Type::int(32), ..Default::default() }, at);
             let a2 = b.value(&llvm::ExtractElementOp { vector: cast, position: i1, res: Type::int(32), ..Default::default() }, at);
@@ -72,7 +73,7 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         let even = dnscl(b, c[0], c[2], c[1], c[0])?;
         let odd = dnscl(b, c[1], c[3], c[1], c[2])?;
         let first = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: Type::int(32), ..Default::default() }, at);
-        let c2: alloc::vec::Vec<ValueId> = (4..8).map(|k| i32c(b, k, at)).collect();
+        let c2: alloc::vec::Vec<ValueId> = (4..8).map(|k| b.llvm_int_const(32, k, at)).collect();
         let even = dnscl(b, c2[0], c2[2], c[1], c[0])?;
         let odd = dnscl(b, c2[1], c2[3], c[1], c[2])?;
         let second = b.value(&llvm::OrOp { lhs: even, rhs: odd, res: Type::int(32), ..Default::default() }, at);
@@ -107,7 +108,7 @@ fn extf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::ExtfOp) -> Option<ValueId> {
         if lanes(&st) != 8 || lanes(&r.dst) != 16 {
             return None;
         }
-        let idx = i32c(b, if de == "f16" { 7 } else { 5 }, at);
+        let idx = b.llvm_int_const(32, if de == "f16" { 7 } else { 5 }, at);
         let lut = call(b, o, "__builtin_IB_shfl_idx4_lut", vec_of(16, Type::int(32)), &[idx])?;
         let packed = call(b, o, "__builtin_IB_shfl_idx4_to_fp16_8_packed", vec_of(8, Type::int(32)), &[lut, r.src])?;
         return Some(bitcast(b, packed, r.dst.clone(), at));

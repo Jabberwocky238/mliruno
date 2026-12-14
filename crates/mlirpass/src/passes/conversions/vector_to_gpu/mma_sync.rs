@@ -1,6 +1,7 @@
 //! `use-nvgpu`：换成 `nvgpu.ldmatrix` / `nvgpu.mma.sync` 与逐 lane 的读写（MLIR `convertVectorToNVVMCompatibleMMASync`，
 //! 片段推导照 `NVGPU/Utils/MMAUtils.cpp`）
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -9,7 +10,7 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
 
 use super::slice::user_contract;
-use super::{Mapping, fixed_dims, index, is_vec, minor_identity, perm_map, ty_of, xfer_indices};
+use super::{Mapping, fixed_dims, index, is_vec, minor_identity, perm_map, xfer_indices};
 use crate::Rewriter;
 
 const THREADS_PER_ROW: i64 = 4;
@@ -161,9 +162,9 @@ pub(super) fn convert(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) ->
         extract(rw, map, op).is_some()
     } else if let Some(c) = r.get::<vector::ContractionOp>() {
         let (Some(a), Some(b), Some(acc)) = (map.get(c.lhs), map.get(c.rhs), map.get(c.acc)) else { return false };
-        let (ls, rs) = (fixed_dims(&ty_of(rw, c.lhs)).unwrap_or_default(), fixed_dims(&ty_of(rw, c.rhs)).unwrap_or_default());
+        let (ls, rs) = (fixed_dims(&rw.ty_of(c.lhs)).unwrap_or_default(), fixed_dims(&rw.ty_of(c.rhs)).unwrap_or_default());
         let (m, n, k) = (ls[0], rs[0], ls[1]);
-        let res = ty_of(rw, acc);
+        let res = rw.ty_of(acc);
         let old = r.result(0);
         let shape = Attribute::Array(vec![Attribute::integer(i128::from(m), Type::int(64)), Attribute::integer(i128::from(n), Type::int(64)), Attribute::integer(i128::from(k), Type::int(64))]);
         let v = rw.create_value(&nvgpu::MmaSyncOp { matrix_a: a, matrix_b: b, matrix_c: acc, mma_shape: shape, res, ..Default::default() }, op);
@@ -191,7 +192,7 @@ fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
     let w = warp_info(rw.ssa(), op)?;
     let t = rw.ssa().op(op).get::<vector::TransferReadOp>()?;
     let pm = perm_map(&t.permutation_map)?;
-    let mut ld = shared_memory(&ty_of(rw, t.base)) && tile_width(&w) == 128;
+    let mut ld = shared_memory(&rw.ty_of(t.base)) && tile_width(&w) == 128;
     let shape = fixed_dims(&t.vector)?;
     let eb = bits(t.vector.element_type());
     if !minor_identity(&pm) && (eb != 16 || shape[1] < 8 || shape[0] * eb < 128) {
@@ -300,7 +301,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
     let src = map.get(rw.ssa().op(read).result(0))?;
     let ints = |a: &Attribute<'_>| a.dense_values().or_else(|| a.int_values()).unwrap_or_default();
     let offs = ints(&e.offsets);
-    let warp_shape = fixed_dims(&ty_of(rw, e.source))?;
+    let warp_shape = fixed_dims(&rw.ty_of(e.source))?;
     let mut slice_off = [0i64, 0];
     if offs[0] != 0 && offs[1] != 0 {
         return None;
@@ -311,7 +312,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
         slice_off[0] = warp_shape[1] / offs[1];
     }
     let shape = [f.regs, f.per_reg];
-    let result = Type::vector(&shape, &[], ty_of(rw, src).element_type().owned());
+    let result = Type::vector(&shape, &[], rw.ty_of(src).element_type().owned());
     let n = vector::ExtractStridedSliceOp {
         source: src,
         offsets: Attribute::int_array(&slice_off),

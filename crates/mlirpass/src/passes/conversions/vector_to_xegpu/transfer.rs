@@ -1,12 +1,13 @@
 //! `vector.transfer_read` / `transfer_write` → xegpu（MLIR `TransferReadLowering` / `TransferWriteLowering`）
 
+use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, vector, xegpu};
 
-use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank, ty_of};
+use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
 use crate::{Rewriter, Rule};
 
 /// `in_bounds` 里有越界的维（广播维总在界内；MLIR `hasOutOfBoundsDim`）
@@ -145,7 +146,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
         let oob = out_of_bounds(&map, &r.in_bounds);
-        let mem_ty = ty_of(rw, r.base);
+        let mem_ty = rw.ty_of(r.base);
         if !preconditions(&mem_ty, &r.vector, &r.mask, &map, oob) {
             return false;
         }
@@ -223,8 +224,8 @@ impl<'a> Rule<'a> for TransferWriteLowering {
         }
         let Ok(map) = AffineMap::try_from(&w.permutation_map) else { return false };
         let oob = out_of_bounds(&map, &w.in_bounds);
-        let mem_ty = ty_of(rw, w.base);
-        let vec_ty = ty_of(rw, w.value_to_store);
+        let mem_ty = rw.ty_of(w.base);
+        let vec_ty = rw.ty_of(w.value_to_store);
         if !preconditions(&mem_ty, &vec_ty, &w.mask, &map, oob) {
             return false;
         }

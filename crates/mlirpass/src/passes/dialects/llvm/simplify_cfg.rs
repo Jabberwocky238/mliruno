@@ -11,7 +11,8 @@
 use alloc::vec::Vec;
 use std::collections::HashSet;
 
-use mlircontext::{Attribute, BlockId, IntoStatic, OpId, ValueId};
+use crate::consts::ConstQuery;
+use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
@@ -88,7 +89,7 @@ fn forwarded(ssa: &SsaCfg<'_>, value: ValueId, cs: &[Case]) -> Option<Vec<ValueI
             }
             let is_value = cs.iter().all(|c| {
                 let v = c.operands[i];
-                ssa.value(v).ty() == ty && const_int(ssa, v).is_some_and(|k| m(k) == m(c.value))
+                ssa.value(v).ty() == ty && ssa.const_int(v).and_then(ApInt::as_u64) == Some(m(c.value))
             });
             is_value.then_some(value)
         })
@@ -107,20 +108,6 @@ fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         changed |= uniform_block_args(rw, s);
     }
     changed
-}
-
-/// 整数常量（`llvm.mlir.constant`）的值
-fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
-    match &c.value {
-        Attribute::Bool(b) => Some(i64::from(*b)),
-        Attribute::Int { lit, .. } => match lit.trim() {
-            "true" => Some(1),
-            "false" => Some(0),
-            s => super::super::super::conversions::parse_int(s),
-        },
-        _ => None,
-    }
 }
 
 // ---- 前驱里已知条件的跳转（LLVM SimplifyCFG 的 `FoldCondBranchOnValueKnownInPredecessor`，JumpThreading 的最小子集）----
@@ -154,8 +141,8 @@ fn width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
 
 /// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
 fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
-    let outside = |x: ValueId| match const_int(ssa, x) {
-        Some(c) => Some(Known::Const(mask(width(ssa, x)?, c as u64))),
+    let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
+        Some(c) => Some(Known::Const(c)),
         None => Some(Known::Val(x)),
     };
     let o = match ssa.value(v).def() {
@@ -307,8 +294,8 @@ impl<'a> Rule<'a> for CondBr {
     fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         // 条件是常量
-        if let Some(c) = const_int(ssa, r.condition) {
-            return if c & 1 == 1 {
+        if let Some(c) = ssa.const_int(r.condition) {
+            return if !c.is_zero() {
                 replace_with_br(rw, op, r.true_dest, r.true_dest_operands.clone())
             } else {
                 replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone())
@@ -424,10 +411,10 @@ impl<'a> Rule<'a> for Switch {
         let ssa = rw.ssa();
         let Some(all) = cases(r) else { return false };
         // 值是常量：跳到对应分支
-        if let Some(k) = const_int(ssa, r.value) {
+        if let Some(k) = ssa.const_int(r.value) {
             let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
             let m = |x: i64| if w >= 64 { x as u64 } else { (x as u64) & ((1u64 << w) - 1) };
-            return match all.into_iter().find(|c| m(c.value) == m(k)) {
+            return match all.into_iter().find(|c| Some(m(c.value)) == k.as_u64()) {
                 Some(c) => replace_with_br(rw, op, c.dest, c.operands),
                 None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
             };

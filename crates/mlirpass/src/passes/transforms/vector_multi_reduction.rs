@@ -2,6 +2,7 @@
 //! `LowerVectorMultiReduction.cpp`）。同上游分三轮贪心改写：先转置把归约维挪到最内（或最外），再摊平成二维，最后按行展开。
 //! 被 `vector.mask` 包着时遮罩跟着转置、摊平、取行。
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Type, ValueId, VectorType};
@@ -73,10 +74,6 @@ fn shape(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
     Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
 
-fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    rw.ssa().value(v).ty().clone().into_static()
-}
-
 /// 改写的根（被遮罩时是外面的 `vector.mask`）与遮罩
 fn root(rw: &Rewriter<'_, '_>, op: OpId) -> (OpId, Option<ValueId>) {
     vector_masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)))
@@ -86,7 +83,7 @@ fn root(rw: &Rewriter<'_, '_>, op: OpId) -> (OpId, Option<ValueId>) {
 fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> ValueId {
     let v = rw.ssa().op(inner).result(0);
     let Some(mask) = mask else { return v };
-    let ty = ty_of(rw, v);
+    let ty = rw.ty_of(v);
     let m = rw.create(&vector::MaskOp { mask, results: alloc::vec![ty], ..Default::default() }, inner);
     let b = rw.add_block(rw.ssa().op(m).region(0));
     let y = rw.create_at(&vector::YieldOp { operands: alloc::vec![v], ..Default::default() }, At::End(b));
@@ -98,7 +95,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) 
     let (d, s) = shape(rw.ssa().value(v).ty()).unwrap_or_default();
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
-    let result = Type::vector(&d, &s, ty_of(rw, v).element_type().clone());
+    let result = Type::vector(&d, &s, rw.ty_of(v).element_type().clone());
     rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result, ..Default::default() }, before)
 }
 
@@ -108,7 +105,7 @@ fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Type<'static>,
 
 /// `v[i]`
 fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> ValueId {
-    let ty = ty_of(rw, v);
+    let ty = rw.ty_of(v);
     let (d, s) = shape(&ty).unwrap_or_default();
     let result = if d.len() <= 1 { ty.element_type().clone() } else { Type::vector(&d[1..], &s[1..], ty.element_type().clone()) };
     rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result, ..Default::default() }, before)
@@ -117,7 +114,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> Value
 /// 新的 `multi_reduction`（`red` 是各维是否归约），被遮罩时包进 `vector.mask`
 fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, source: ValueId, acc: ValueId, red: &[bool], mask: Option<ValueId>, before: OpId) -> ValueId {
     let dims: Vec<i64> = red.iter().enumerate().filter(|&(_, &b)| b).map(|(i, _)| i as i64).collect();
-    let dest = ty_of(rw, acc);
+    let dest = rw.ty_of(acc);
     let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: Attribute::dense_i64(&dims), dest, ..Default::default() }, before);
     mask_op(rw, o, mask)
 }
@@ -165,7 +162,7 @@ impl<'a> Rule<'a> for Flatten {
     type Root = vector::MultiDimReductionOp;
 
     fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = ty_of(rw, r.source);
+        let src_ty = rw.ty_of(r.source);
         let Some((d, s)) = shape(&src_ty) else { return false };
         let Some(red) = r.reduction_dims.dense_values() else { return false };
         let rank = d.len();
@@ -207,7 +204,7 @@ impl<'a> Rule<'a> for Flatten {
         let elem = src_ty.element_type().clone().into_static();
         let (root, mask) = root(rw, op);
         let mask = mask.map(|m| {
-            let mt = Type::vector(&shape2, &[], ty_of(rw, m).element_type().clone());
+            let mt = Type::vector(&shape2, &[], rw.ty_of(m).element_type().clone());
             shape_cast(rw, m, mt, root)
         });
         let cast = shape_cast(rw, r.source, Type::vector(&shape2, &scal2, elem.clone()), root);
