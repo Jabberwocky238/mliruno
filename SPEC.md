@@ -1635,6 +1635,11 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 4. **验收**：`codegen-units = 1` 时，编最慢的三个 crate 的 CPU / 墙钟比 ≥ 机器核数的一半（负载空闲时测）；`codegen-units = 16` 时墙钟时间明显低于 1 的；
    run-{riscv,aarch64,x86}.sh、probe、rustc 对比（`~/.cache/mliruno-bench/work`，21 项校验和同 LLVM）全过——这些由统筹跑。
 
+**进展**：1、2 已交（73，2ed83121c）：生成文本走 `par_map`，读入→pass→发射与分配器垫片同一个 `ThreadMulti`，逐函数局部 `Unit` + `absorb` 合并。
+限制：rustc 默认单线程模式下 `TyCtxt` 不能跨线程，`par_map` 退化为依次执行，第一段（MIR→文本）只有 `-Zthreads=N>1` 才并行——是否在调用方默认加 `-Zthreads` 待用户定。
+"先取齐查询结果再并行"评估后否决（约 200 处链式 tcx 查询，等于重写后端前端）；改做 **5. 两段重叠**：主线程依次生成 CGU 文本、生成一个交一个给池，
+并发 CGU 数上限 = 池线程数，墙钟 ≈ max(第一段, 第二段/核数)；codegen-units = 1 时无收益（靠 -Zthreads 或第 3 项）。统筹测量第一段占总编译时间的比例。
+
 **分工**：
 
 | 会话 | 份额 |
