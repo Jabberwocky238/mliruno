@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.tcgen05.ld",
     format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)",
-    traits(LLVM_PointerInAddressSpace<6>(tmem_addr), I64(offset))
+    traits(LLVM_PointerInAddressSpace<6>(tmem_addr), I64(offset), Tcgen05Ld(shape, offset, res))
 )]
 pub struct Tcgen05LdOp {
     pub pack: bool,

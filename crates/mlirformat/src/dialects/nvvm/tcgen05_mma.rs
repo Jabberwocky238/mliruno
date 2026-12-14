@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.tcgen05.mma",
     format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`scale` `=` $scaleInputD^)? (`mask` `=` $disableOutputLane^)? attr-dict `:` `(` type(operands) `)`",
-    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), I64(scale_input_d), FixedVectorOfLengthAndType<4, I32, 8>(disable_output_lane), AttrSizedOperandSegments)
+    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), I64(scale_input_d), FixedVectorOfLengthAndType<4, I32, 8>(disable_output_lane), AttrSizedOperandSegments, Tcgen05Mma(cta_group, collector_op, a_shift, matrix_a, disable_output_lane))
 )]
 pub struct Tcgen05MMAOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]

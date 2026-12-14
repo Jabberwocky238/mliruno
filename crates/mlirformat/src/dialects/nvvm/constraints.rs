@@ -1055,3 +1055,123 @@ impl Constraint<DivArgs<'_>> for DivF {
         Ok(())
     }
 }
+
+/// vector 的元素个数（标量为 1）
+fn vec_len(t: &Type<'_>) -> i64 {
+    match t.shaped() {
+        Some(s) => s.shape.as_ref().map_or(1, |d| d.iter().map(i64::from).product()),
+        None => 1,
+    }
+}
+
+/// tcgen05.ld / st 的形状允许的长度（上游 `isValidVectorLength`）
+fn ldst_len_ok(shape: &str, n: i64) -> bool {
+    match shape {
+        "shape_16x128b" => n >= 2,
+        "shape_16x256b" => n >= 4,
+        _ => true,
+    }
+}
+
+/// `nvvm.tcgen05.ld`（`Tcgen05LdOp::verify`：报最后一条）
+pub struct Tcgen05Ld;
+
+impl Constraint<(&Attribute<'static>, &Option<ValueId>, &Type<'static>)> for Tcgen05Ld {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, offset, res): (&Attribute<'static>, &Option<ValueId>, &Type<'static>)) -> Result<(), String> {
+        let shape = enum_text(shape);
+        let mut out = Ok(());
+        if shape == "shape_16x32bx2" && offset.is_none() {
+            out = Err(String::from("shape 16x32bx2 requires offset argument"));
+        }
+        if shape != "shape_16x32bx2" && offset.is_some() {
+            out = Err(String::from("offset argument is only supported for shape 16x32bx2"));
+        }
+        let n = vec_len(res);
+        if !ldst_len_ok(&shape, n) {
+            out = Err(format!("invalid result type length {n} for shape {shape} in tcgen05.ld Op"));
+        }
+        out
+    }
+}
+
+/// `nvvm.tcgen05.st`（`Tcgen05StOp::verify`）
+pub struct Tcgen05St;
+
+impl Constraint<(&Attribute<'static>, &ValueId, &Option<ValueId>)> for Tcgen05St {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (shape, val, offset): (&Attribute<'static>, &ValueId, &Option<ValueId>)) -> Result<(), String> {
+        let shape = enum_text(shape);
+        let mut out = Ok(());
+        if shape == "shape_16x32bx2" && offset.is_none() {
+            out = Err(String::from("shape 16x32bx2 requires offset argument"));
+        }
+        let n = vec_len(ssa.value(*val).ty());
+        if !ldst_len_ok(&shape, n) {
+            out = Err(format!("invalid input length {n} for shape {shape} in tcgen05.st Op"));
+        }
+        out
+    }
+}
+
+/// `tcgen05.mma` / `mma.sp`（`verifyTcgen05MMAOp`）
+pub struct Tcgen05Mma;
+
+type Tcgen05MmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f bool, &'f ValueId, &'f Option<ValueId>);
+
+impl Constraint<Tcgen05MmaArgs<'_>> for Tcgen05Mma {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (group, collector, a_shift, a, lane): Tcgen05MmaArgs<'_>) -> Result<(), String> {
+        let group = enum_text(group);
+        if let Some(l) = lane {
+            let n = vec_len(ssa.value(*l).ty());
+            if (group == "cta_1" && n != 4) || (group == "cta_2" && n != 8) {
+                return Err(format!("Disable Output Lane of length {n} is incompatible with CtaGroupAttr"));
+            }
+        }
+        let a_tensor = crate::LLVM_AnyPointer::holds(ssa.value(*a).ty());
+        if *a_shift && !a_tensor {
+            return Err(String::from("A-shift can be applied only when matrix A is in tensor memory"));
+        }
+        let collector = collector.as_ref().map_or_else(|| String::from("discard"), enum_text);
+        if *a_shift && (collector == "fill" || collector == "use") {
+            return Err(String::from("Cannot use collector buffer operation fill or use with ashift"));
+        }
+        Ok(())
+    }
+}
+
+/// `tcgen05.mma.block_scale` / `mma.sp.block_scale`（`verifyTcgen05MMABlockScaleOp`）
+pub struct Tcgen05MmaBlockScale;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05MmaBlockScale {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, block): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let kind = enum_text(kind);
+        let block = block.as_ref().map_or_else(|| String::from("default"), enum_text);
+        if block == "default" && kind == "mxf4nvf4" {
+            return Err(String::from("mxf4nvf4 requires block scale attribute"));
+        }
+        if block == "block16" && kind != "mxf4nvf4" {
+            return Err(format!("{kind} kind does not support block16 attribute"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.tcgen05.ld.red`（`Tcgen05LdRedOp::verify`）
+pub struct Tcgen05LdRed;
+
+type LdRedArgs<'f> = (&'f Attribute<'static>, &'f bool, &'f bool, &'f Type<'static>, &'f Type<'static>);
+
+impl Constraint<LdRedArgs<'_>> for Tcgen05LdRed {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (op, abs, nan, data, red): LdRedArgs<'_>) -> Result<(), String> {
+        if base(data) != red {
+            return Err(String::from("type of reduction value and element type of vector data should match"));
+        }
+        let op = enum_text(op);
+        if op != "min" && op != "max" {
+            return Err(String::from("only min and max reduction kinds are supported"));
+        }
+        if matches!(red, Type::Integer { .. }) && (*abs || *nan) {
+            return Err(String::from("abs or nan is only applicable for f32 type"));
+        }
+        Ok(())
+    }
+}

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.tcgen05.mma.block_scale",
     format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $scaleA `,` $scaleB attr-dict `:` `(` type(operands) `)`",
-    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(scale_a, scale_b))
+    traits(LLVM_PointerInAddressSpace<6>(matrix_d), AnyTypeOf<(LLVM_PointerInAddressSpace<6>, I64)>(matrix_a), I64(matrix_b), I32(idesc), I1(enable_input_d), LLVM_PointerInAddressSpace<6>(scale_a, scale_b), Tcgen05MmaBlockScale(kind, block_scale))
 )]
 pub struct Tcgen05MMABlockScaleOp {
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]

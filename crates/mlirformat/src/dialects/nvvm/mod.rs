@@ -651,3 +651,4 @@ use constraints::{
 use constraints::{
     AddSubF, DivF, FenceProxy, FenceProxySyncRestrict, FenceProxyUni, Fma, LdMatrix, MatchSync, MovMatrix, Prefetch, QueryCancel, Redux, SetMaxRegister, Shfl, Sqrt, StMatrix, Tcgen05Cp, TensormapReplace, VoteSync,
 };
+use constraints::{Tcgen05Ld, Tcgen05LdRed, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St};
