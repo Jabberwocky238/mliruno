@@ -715,6 +715,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     Ok(())
                 }
             },
+            // 栈上局部变量的活跃范围（同 rustc 的 LLVM 后端）：llvm-sroa 留下的 alloca 据此由 llvm-stack-coloring 合用槽。
+            // 参数与返回值不写；零大小的没有地址
+            StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
+                if local.as_usize() > self.mir.arg_count
+                    && let Some(p) = self.locals[local.as_usize()].clone()
+                {
+                    let op = if matches!(kind, StatementKind::StorageLive(_)) { "start" } else { "end" };
+                    self.emit_void(format!("llvm.intr.lifetime.{op} {p} : !llvm.ptr"));
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
