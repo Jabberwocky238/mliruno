@@ -1,7 +1,8 @@
 //! `Aarch64PostRa`（`aarch64-post-ra`）：aarch64 寄存器分配之后的机器层 pass（物理寄存器上）：
 //! 1. 块内复制传播（[`machine::copy_prop`]，同 LLVM `MachineCopyPropagation`）：只改 operand 寄存器可任意换的 op
 //!    （事实表里的 `MachineOp::plain_operands`）；
-//! 2. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`。
+//! 2. 多余的写栈槽删掉（[`machine::redundant_slot_stores`]：写进去的值正是槽里一定装着的，如分配在拆分处的原样存回）；
+//! 3. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`。
 //!
 //! 先传播再配对：传播删掉的拷贝可能让两条读写变得相邻。
 
@@ -42,6 +43,10 @@ impl Pass for Aarch64PostRa {
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31);
+        }
+        for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect::<Vec<_>>() {
+            let Some(&region) = ssa.op(f).regions().first() else { continue };
+            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))));
         }
         pair_ldst(ssa, cx.dialects(), op);
         Ok(())

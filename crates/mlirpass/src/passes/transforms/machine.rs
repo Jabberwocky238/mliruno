@@ -4,11 +4,12 @@
 
 use alloc::boxed::Box;
 
+use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, Context, IdMap, Op, OpId, RegionId, Type, ValueId};
 use regalloc2::RegClass;
-use mlirformat::{Entry, OpRef, SsaCfg, Table, Typed};
+use mlirformat::{AccessKind, AccessSize, Dialects, Entry, OpRef, SsaCfg, Table, Typed};
 
 /// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]
 pub(super) trait MachineOp<'a>: Op<'a> {
@@ -55,6 +56,10 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn plain_operands(&self) -> bool {
         false
     }
+    /// 存数：存进内存的值（地址、大小见访存事实）
+    fn stored_value(&self) -> Option<ValueId> {
+        None
+    }
 }
 
 /// [`Roles`] 的表项：知道具体类型
@@ -69,6 +74,7 @@ pub(super) trait Role {
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId>;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
@@ -111,6 +117,10 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
         op.get::<T>().is_some_and(|t| t.plain_operands())
+    }
+
+    fn stored_value(&self, op: OpRef<&SsaCfg<'_>>) -> Option<ValueId> {
+        op.get::<T>()?.stored_value()
     }
 }
 
@@ -163,6 +173,11 @@ impl Roles {
 
     pub(super) fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         self.table.handler(ssa, op)?.sp_offset(ssa, op, sp)
+    }
+
+    /// 存数 `op` 存进内存的值（见 [`MachineOp::stored_value`]）
+    pub(super) fn stored_value(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+        self.table.handler(ssa, op)?.stored_value(ssa.op(op))
     }
 
     /// `op` 的 operand 寄存器可任意换（见 [`MachineOp::plain_operands`]）
@@ -287,5 +302,118 @@ fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
     match (a, b) {
         (Type::Extended(x), Type::Extended(y)) => x.name == y.name,
         _ => a == b,
+    }
+}
+
+/// 栈槽（以 `sp` 为基址的固定偏移）里一定装着的值：（基址，偏移，字节数）→ 值
+type Slots = Vec<((ValueId, i64, u64), ValueId)>;
+
+/// 分配后删掉多余的写栈槽：写进去的值正是这个槽此刻一定装着的（典型的是寄存器分配在拆分处把刚读出来的值原样存回）。
+/// 前向必然数据流：读 `[sp, #k]` 之后槽 k 装着结果，写之后装着写的值、与它重叠的作废；调用、访存不明的 op 全部作废
+/// （被调函数可以改写栈上传给它的实参区）；块入口取各前驱的交。只看以 `is_sp` 为真的值为基址的定长读写：
+/// 溢出槽的地址从不外泄，别的指针写不到它
+pub(super) fn redundant_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, dialects: &Dialects, ctx: &Context, is_sp: impl Fn(&Type<'_>) -> bool) {
+    let blocks = ssa.region(region).blocks().to_vec();
+    let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
+    // 一条读写栈槽：（基址，偏移，字节数，读？）
+    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
+        let acc = dialects.mem_access(ctx, ssa, o)?;
+        let [a] = acc.as_slice() else { return None };
+        let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
+        if a.ordered || !is_sp(ssa.value(base).ty()) {
+            return None;
+        }
+        match a.kind {
+            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, a.offset, *n), true)),
+            AccessKind::Write => Some(((base, a.offset, *n), false)),
+            _ => None,
+        }
+    };
+    let overlaps = |x: &(ValueId, i64, u64), y: &(ValueId, i64, u64)| x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64;
+    // 一个块从入口状态走到出口；`dead` 收集多余的写
+    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
+        for o in ssa.block(b).ops() {
+            if roles.is_call(ssa, o) {
+                st.clear();
+                continue;
+            }
+            match slot_of(ssa, o) {
+                Some((k, true)) => {
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    st.push((k, ssa.op(o).result(0)));
+                }
+                Some((k, false)) => {
+                    let Some(v) = roles.stored_value(ssa, o) else {
+                        st.retain(|(x, _)| !overlaps(x, &k));
+                        continue;
+                    };
+                    if st.iter().any(|&(x, w)| x == k && w == v) {
+                        dead.push(o);
+                        continue;
+                    }
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    st.push((k, v));
+                }
+                None => {
+                    // 其它写：访存不明的全部作废；写别处的不影响栈槽
+                    match dialects.mem_access(ctx, ssa, o) {
+                        None => st.clear(),
+                        Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        st
+    };
+    // 出口状态：`None` 为还没算（交运算里当全集）
+    let mut out: Vec<Option<Slots>> = vec![None; blocks.len()];
+    for _ in 0..64 {
+        let mut changed = false;
+        for (i, &b) in blocks.iter().enumerate() {
+            let entry = if i == 0 || preds[i].is_empty() {
+                Vec::new()
+            } else {
+                let mut it = preds[i].iter().filter_map(|&p| out[p].as_ref());
+                let Some(first) = it.next() else { continue };
+                let mut st = first.clone();
+                for o in it {
+                    st.retain(|e| o.contains(e));
+                }
+                // 有前驱还没算：先按已算的走，下一轮再收紧
+                st
+            };
+            let mut scratch = Vec::new();
+            let st = walk(ssa, b, entry, &mut scratch);
+            if out[i].as_ref() != Some(&st) {
+                out[i] = Some(st);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // 不动点之后按各块入口状态收集多余的写（没收敛就什么也不删）
+    if out.iter().any(Option::is_none) {
+        return;
+    }
+    let mut dead = Vec::new();
+    for (i, &b) in blocks.iter().enumerate() {
+        let entry = if i == 0 || preds[i].is_empty() {
+            Vec::new()
+        } else {
+            let mut st = out[preds[i][0]].clone().unwrap_or_default();
+            for &p in &preds[i][1..] {
+                let o = out[p].as_ref();
+                st.retain(|e| o.is_some_and(|o| o.contains(e)));
+            }
+            st
+        };
+        let _ = walk(ssa, b, entry, &mut dead);
+    }
+    for o in dead {
+        ssa.op_mut(o).erase();
     }
 }

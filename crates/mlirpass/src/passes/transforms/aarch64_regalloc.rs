@@ -670,6 +670,10 @@ impl<'a> MachineOp<'a> for aarch64::Str {
         true
     }
 
+    fn stored_value(&self) -> Option<ValueId> {
+        Some(self.data)
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
