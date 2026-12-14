@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::At;
-use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::llvm_lower::{case_values, case_values_wide, normalize};
 use super::{Isel, IselTarget, R, fcmp_flags, fcmp_single, fused_into_branch, icmp, is_wide};
@@ -152,6 +152,7 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::SwitchOp> {
             let n = usize::try_from(sizes.get(i).copied().unwrap_or(0)).unwrap_or(0);
             let Some(args) = r.case_operands.get(pos..pos + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
             pos += n;
+            let key = if halves.is_some() { 0 } else { normalize(k as i64, w) };
             let (lhs, rhs) = match halves {
                 Some((lo, hi)) => {
                     let mut half = |v, k: i64| {
@@ -171,12 +172,16 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::SwitchOp> {
                     (v, if <T::E<'_, '_, '_> as Isel<'_, '_>>::imm_arith(k) { Err(k) } else { Ok(e.li(k)) })
                 }
             };
-            cases.push((lhs, rhs, d, args));
+            cases.push((lhs, rhs, d, args, key));
         }
         let Some(default_args) = pass_args(&mut e, &r.default_operands) else { return false };
         let eq = <T::E<'_, '_, '_> as Isel<'_, '_>>::EQ;
         let rw = e.rw();
-        for (v, rhs, d, args) in cases {
+        if !wide && cases.len() > BISECT_MIN {
+            bisect::<T>(rw, op, from, cases, (r.default_destination, default_args));
+            return true;
+        }
+        for (v, rhs, d, args, _) in cases {
             let cont = rw.split_block(op);
             let end = At::End(from);
             let flags = T::cmp_at(rw, v, rhs, end);
@@ -186,6 +191,73 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::SwitchOp> {
         jump::<T>(rw, from, (r.default_destination, default_args), At::Before(op));
         rw.erase(op);
         true
+    }
+}
+
+/// case 多于这么多个时按二分比较（同 LLVM 的 `SwitchLowering`：先按值二分，剩下不多于这么多个的逐个比较）
+const BISECT_MIN: usize = 3;
+
+/// 二分比较的一步（按块的布局次序排好）
+enum Step {
+    /// 与第 `case` 个 case 的值比较：小于时落空到下一块（左半），不小于时跳到第 `right` 步的块（右半）
+    Pivot { case: usize, right: usize },
+    /// 与第 `case` 个 case 的值比较相等则跳到它的去向，否则落空到下一块
+    Case(usize),
+    /// 跳到 default
+    Default,
+}
+
+/// `cases[lo..hi]`（按值升序）的步骤按先序排进 `steps`
+fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize) {
+    if hi - lo <= BISECT_MIN {
+        steps.extend((lo..hi).map(Step::Case));
+        steps.push(Step::Default);
+        return;
+    }
+    let mid = lo + (hi - lo) / 2;
+    let at = steps.len();
+    steps.push(Step::Pivot { case: mid, right: 0 });
+    plan(steps, lo, mid);
+    let right = steps.len();
+    steps[at] = Step::Pivot { case: mid, right };
+    plan(steps, mid, hi);
+}
+
+/// 一个 case：（比较的值，右边：寄存器或立即数，去向，块参数，规范化后的值）
+type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
+
+/// switch 按 case 值二分：值按约定符号扩展在 64 位里，用有符号比较。先在 switch 处一次切出所有要用的块（布局次序同
+/// [`plan`] 的先序，落空的边都连到布局上的下一块），再逐块填比较与跳转
+fn bisect<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, mut cases: Vec<Case>, default: Dest) {
+    cases.sort_by_key(|c| c.4);
+    let mut steps = Vec::new();
+    plan(&mut steps, 0, cases.len());
+    let mut blocks = alloc::vec![from];
+    for _ in 1..steps.len() {
+        blocks.push(rw.split_block(op));
+    }
+    rw.erase(op);
+    let eq = <T::E<'_, '_, '_> as Isel<'_, '_>>::EQ;
+    let ge = <T::E<'_, '_, '_> as Isel<'_, '_>>::cc(ICmpPredicate::Sge);
+    for (i, s) in steps.iter().enumerate() {
+        let end = At::End(blocks[i]);
+        match *s {
+            Step::Pivot { case, right } => {
+                let (v, rhs) = (cases[case].0, cases[case].1);
+                let flags = T::cmp_at(rw, v, rhs, end);
+                T::cond_jump(rw, Test::Flags(flags, ge), false, (blocks[right], Vec::new()), (blocks[i + 1], Vec::new()), end);
+            }
+            Step::Case(c) => {
+                let (v, rhs, d) = (cases[c].0, cases[c].1, cases[c].2);
+                let args = core::mem::take(&mut cases[c].3);
+                let flags = T::cmp_at(rw, v, rhs, end);
+                T::cond_jump(rw, Test::Flags(flags, eq), false, (d, args), (blocks[i + 1], Vec::new()), end);
+            }
+            Step::Default => {
+                let fall = blocks.get(i + 1) == Some(&default.0);
+                T::jump(rw, (default.0, default.1.clone()), fall, end);
+            }
+        }
     }
 }
 
