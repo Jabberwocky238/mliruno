@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.collect_matching",
     format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)",
-    traits(TransformOpInterface, TransformHandleTypeInterface(root), AnyAttrOf<(SymbolRefAttr,)>(matcher))
+    traits(TransformOpInterface, TransformHandleTypeInterface(root), SymbolRefAttr(matcher))
 )]
 pub struct CollectMatchingOp {
     pub root: ValueId,

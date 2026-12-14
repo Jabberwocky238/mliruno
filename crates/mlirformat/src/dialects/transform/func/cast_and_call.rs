@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.func.cast_and_call",
     format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^ )? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type(operands, results)",
-    traits(TransformOpInterface, AttrSizedOperandSegments, HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, AnyAttrOf<(SymbolRefAttr,)>(function_name))
+    traits(TransformOpInterface, AttrSizedOperandSegments, HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, SymbolRefAttr(function_name))
 )]
 pub struct CastAndCallOp {
     pub insertion_point: ValueId,

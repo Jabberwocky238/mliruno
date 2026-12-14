@@ -772,16 +772,3 @@ impl Constraint<(&RegionId,)> for WithPdlPatterns {
         Ok(())
     }
 }
-
-/// ODS `SymbolRefAttr`（公共词汇里还没有；单独用写 `AnyAttrOf<(SymbolRefAttr,)>(字段)`）
-pub struct SymbolRefAttr;
-
-impl crate::AttrConstraint for SymbolRefAttr {
-    fn holds(a: &Attribute<'_>) -> bool {
-        matches!(a, Attribute::SymbolRef(_))
-    }
-
-    fn summary() -> String {
-        String::from("symbol reference attribute")
-    }
-}
