@@ -243,6 +243,13 @@ fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) 
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
     let writes = mem.writes(ssa, cfg, l);
+    // 机器方言（选指令之后）：循环里有调用（或访存不明的 op）时不提（同 LLVM MachineLICM 在压力高时不提廉价指令）——
+    // 提出去的值要跨过循环里的调用活着，只能占被调用者保存的寄存器，占满了寄存器分配就把循环携带的值溢出到栈上，
+    // 每圈存取（regex epsilon_closure）
+    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
+    if machine && writes.unknown {
+        return false;
+    }
     let mut moved = false;
     // 按支配树先序走：定义先于使用，提出去的 op 的结果接着算作循环外
     for b in cfg.dom_order(&l.body) {
