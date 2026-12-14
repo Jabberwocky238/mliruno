@@ -1,7 +1,8 @@
 //! 生成 aarch64 指令的小工具：都插在被转换的 op 之前，结果是虚拟寄存器。不是 pass。
 //!
-//! 值的约定（同 `llvm_to_riscv`）：整数与指针都放在 64 位的 `x` 寄存器里，`i8` / `i16` / `i32` **符号扩展**到 64 位，
-//! `i1` 为 0 / 1。这样比较只用 64 位的 `cmp`，`sext` 不用指令；只有回绕的运算要补一次扩展。浮点放 `s` / `d`。
+//! 值的约定（同 LLVM，SPEC 12.20.1）：`i64` 与指针放 `x`；`i8` / `i16` / `i32` 放 `w`（或当 `w` 读的 `x`），**高位不定义**，
+//! 32 位及更窄的运算用 W 形式；真要 64 位时才显式扩展（`sxtw` / `uxtw` / `ubfx`，或带扩展的 `add x, x, w, sxtw` 与
+//! `[x, w, sxtw]`），比 32 位窄的比较、有符号除余与算术右移先扩展。`i1` 为 0 / 1。浮点放 `s` / `d`。
 //!
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
@@ -24,7 +25,7 @@ use crate::Rewriter;
 pub(super) const XV: Gpr = Gpr { wide: true, num: None };
 
 /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）；关着时为"按符号扩展存放"的旧约定。见 [`Isel::ANYEXT`]
-pub(super) const ANYEXT: bool = false;
+pub(super) const ANYEXT: bool = true;
 /// 零寄存器 / sp 的编号
 pub(super) const R31: u8 = 31;
 
