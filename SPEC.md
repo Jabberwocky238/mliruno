@@ -1761,6 +1761,16 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 取值 / 发指令 / 替换删除用 `Isel` 已有的方法；"只看低位""比较与分支融合""switch 用比较还是跳转表"等公共决策写成 `Isel` / `IselTarget` 的默认方法或 `behaviors/select/mod.rs` 里的私有辅助函数。
 其余照草案：静态类型列表表、目标原语沿用 Isel / FIsel（Flags 关联类型、XLEN 常量）、泛型 InstructionSelect pass、迁移顺序 int → float → intr / rotate → ctrl → wide，每步删旧规则、产物不变。
 
+**12.17.4-1′ 进展（5b，12-14）**：llvm 方言部分迁完，`conversions/isel/` 删除。行为在 `behaviors/select/`：`Select<'a>`（`fn select<E: Isel>(&self, op, e: &mut E) -> bool`）+ `SelectRule<T, O>`（静态类型列表登记），机器原语 `Isel` / `FIsel` / `IselTarget` 也在这里，目标在各自 `emit.rs` 的 `Emit` 上实现。
+每个 op 只有一个 `Select`：i128 先试 `wide.rs` 的同名函数，浮点结果的 select / 常量 / zero 在同一实现里转 `fselect` / `fconst` / `fzero`（原来是同根多条规则先后试）。
+新原语 `Isel::replace` / `replace_many` / `LOOSE` / `jump` / `cond_jump` / `cmp_at`（原 `IselTarget` 静态钩子 + `Cast` 直接调用）。提交：9f351a408 int、134eb44e2 float、1b5cfbc30 intr + rotate、76d34076c ctrl、6d4b1ec39 wide、312b5a5db 删转出层；产物应不变（统筹回归）。
+待做：arith 直降（`arith_to_riscv`）与 riscv 并入（需 `Flags` 关联类型、`XLEN`）；泛型 `InstructionSelect<T>` pass 替换三个 `LlvmTo*` 的规则表；访存 / 调用 / 原子仍在各目标。
+
+**12.19 内核修正（5b，12-14；只过 cargo check，待统筹量）**：crc32 走 `llvm.aarch64.crc32*` 内建 + `crc32{b,h,w,x}` 指令（24c3736f4；bench 两边都跑查表 baseline，对它无效）；
+adler32 `mul` 只有一个 `add` / `sub` 使用者时合成 `madd` / `msub`（4ef2918d6）；hex `select(icmp ..)` 直接 cmp + csel，不再 cset + cmp + csel（87fb0575f）；
+rand / adler `trunc` 只被只看低位的使用者用时不补 sxtw、zext 算作只看低位的使用者（8f8aeccfb，91bae4d1b 修零扩展取数的边界）。
+hex 剩余差距在中端（解码迭代器 `[u8; 2]` 临时留在栈上、常量计数的两次循环没展开折叠）→ 42。
+
 **12.19 测量 h2b（统筹，12-14 00:28；后端 HEAD ba2322b98；aarch64 release，交替 5 轮取最小）**：21 项校验和全与 LLVM 一致；几何平均 **1.86×**（c7c83e92d 为 2.12×）。
 xxh3 28.99、map 6.45、crc32 2.63、regex 2.57、hex 2.39、b64 1.92、json 1.79、rand 1.69、adler32 1.68、sha1 1.60、ryu 1.43、libm 1.38、itoa 1.38、deflate 1.36、sha512 1.25、sha256 1.23、sip 1.15、sort 1.15、sea 1.11、fnv 1.10、xxh64 1.04。
 编译（release，cargo 并行 + -Zthreads）：kern 15.5 s / LLVM 11.9 s；regex_lite 1.2 s（c7c83e92d 为 24.2）、serde_json 0.7（20.5）、kern crate 0.7（18.0）。exe 1,587,664 / 862,784（不分节，61ee1bd29 已修待量）。
