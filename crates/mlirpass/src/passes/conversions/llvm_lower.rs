@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, FloatKind, FunctionType, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::{func, llvm};
 use mlirformat::{At, SsaCfg};
 
@@ -255,6 +255,134 @@ pub(in crate::passes) fn parse_int(lit: &str) -> Option<i64> {
         body.parse::<u64>().ok()? as i64
     };
     Some(if neg { v.wrapping_neg() } else { v })
+}
+
+/// 选指令前排块（选指令按"下一块"决定落空，见各目标的 `branch` / `jump`）：从入口起贪心地把一个后继接在后面——
+/// 优先当前块为头的循环里的（循环体，让循环出口去跳；按支配树判断），其次原来的次序；以 `llvm.unreachable` 结尾的冷块（panic 等）放到最后。
+/// 链断了就接原来次序里下一个还没排的块
+pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    let blocks = ssa.region(region).blocks().to_vec();
+    let n = blocks.len();
+    if n < 3 {
+        return;
+    }
+    let index = |b: BlockId| blocks.iter().position(|&x| x == b);
+    let succs: Vec<Vec<usize>> = blocks
+        .iter()
+        .map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|&s| index(s)).collect()).unwrap_or_default())
+        .collect();
+    let cold: Vec<bool> = blocks.iter().map(|&b| ssa.block(b).ops().last().is_some_and(|t| ssa.op(t).name() == "llvm.unreachable")).collect();
+    // 支配树（Cooper–Harvey–Kennedy，按逆后序迭代）；块多时不算，免得平方的开销
+    let small = n <= 2000;
+    let mut rpo = Vec::with_capacity(n);
+    if small {
+        let mut seen = alloc::vec![false; n];
+        let mut stack = alloc::vec![(0usize, 0usize)];
+        seen[0] = true;
+        while let Some(&mut (x, ref mut k)) = stack.last_mut() {
+            if let Some(&y) = succs[x].get(*k) {
+                *k += 1;
+                if !seen[y] {
+                    seen[y] = true;
+                    stack.push((y, 0));
+                }
+            } else {
+                rpo.push(x);
+                stack.pop();
+            }
+        }
+        rpo.reverse();
+    }
+    let mut num = alloc::vec![usize::MAX; n];
+    for (k, &x) in rpo.iter().enumerate() {
+        num[x] = k;
+    }
+    let mut preds: Vec<Vec<usize>> = alloc::vec![Vec::new(); n];
+    for (x, ss) in succs.iter().enumerate() {
+        for &y in ss {
+            preds[y].push(x);
+        }
+    }
+    let mut idom = alloc::vec![usize::MAX; n];
+    if small {
+        idom[0] = 0;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &x in rpo.iter().skip(1) {
+                let mut new = usize::MAX;
+                for &p in &preds[x] {
+                    if idom[p] == usize::MAX {
+                        continue;
+                    }
+                    new = if new == usize::MAX {
+                        p
+                    } else {
+                        let (mut a, mut c) = (p, new);
+                        while a != c {
+                            while num[a] > num[c] {
+                                a = idom[a];
+                            }
+                            while num[c] > num[a] {
+                                c = idom[c];
+                            }
+                        }
+                        a
+                    };
+                }
+                if new != usize::MAX && idom[x] != new {
+                    idom[x] = new;
+                    changed = true;
+                }
+            }
+        }
+    }
+    let dominated = |mut x: usize, b: usize| -> bool {
+        loop {
+            if x == b {
+                return true;
+            }
+            if x == 0 || idom[x] == usize::MAX {
+                return false;
+            }
+            x = idom[x];
+        }
+    };
+    // `s` 在以 `b` 为头的循环里：受 `b` 支配，且只经过受 `b` 支配的块能回到 `b`
+    // （外层循环的出口要绕过支配 `b` 的外层循环头才回得来，不算）
+    let in_loop = |s: usize, b: usize| -> bool {
+        if !small || !dominated(s, b) {
+            return false;
+        }
+        let mut seen = alloc::vec![false; n];
+        let mut stack = alloc::vec![s];
+        while let Some(x) = stack.pop() {
+            if x == b {
+                return true;
+            }
+            if core::mem::replace(&mut seen[x], true) || !dominated(x, b) {
+                continue;
+            }
+            stack.extend(succs[x].iter().copied());
+        }
+        false
+    };
+    let mut placed = alloc::vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    let mut cur = Some(0usize);
+    while let Some(b) = cur {
+        placed[b] = true;
+        order.push(b);
+        let cands: Vec<usize> = succs[b].iter().copied().filter(|&s| !placed[s] && !cold[s]).collect();
+        let looping = if cands.len() > 1 { cands.iter().copied().find(|&s| in_loop(s, b)) } else { None };
+        cur = looping
+            .or_else(|| cands.first().copied())
+            .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i]))
+            .or_else(|| (0..n).find(|&i| !placed[i]));
+    }
+    for (i, &k) in order.iter().enumerate() {
+        ssa.block_mut(blocks[k]).move_to(region, i);
+    }
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数

@@ -171,6 +171,7 @@ impl LlvmToRiscv {
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
             return Ok(());
         }
+        super::llvm_lower::layout_blocks(ssa, ssa.op(f).region(0));
         let xlen = self.cc.xlen;
         soft::retype(ssa, f, self.fpu);
         let hidden = block_args(pass, cx, ssa, f, self.cc)?;

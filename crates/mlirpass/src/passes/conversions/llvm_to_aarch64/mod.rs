@@ -125,6 +125,7 @@ impl LlvmToAarch64 {
     /// 函数 `f` 的函数体
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
         let region = ssa.op(f).region(0);
+        super::llvm_lower::layout_blocks(ssa, region);
         let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
