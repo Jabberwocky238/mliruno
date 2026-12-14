@@ -26,6 +26,7 @@ pub use branch::{BranchWeights, SuccessorOperands};
 pub use llvm_types::{LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_AnyPointer, LLVM_AnyStruct, LLVM_AnyVector, LLVM_PointerInAddressSpace, LLVM_ScalarOrVectorOf, LLVM_Type, LLVM_VectorOf};
 pub use segments::{AttrSizedOperandSegments, AttrSizedResultSegments};
 pub use shaped_types::{
+    MemRefRankOf,
     TensorOrMemRef,
     TensorRankOf,
     AnyShaped,

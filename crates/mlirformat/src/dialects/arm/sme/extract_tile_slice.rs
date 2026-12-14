@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.extract_tile_slice",
     format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SMETile>(tile), Index(tile_slice_index), AnyTypeOf<SVEVector>(result), ExtractSlice(tile, result))
 )]
 pub struct SmeExtractTileSliceOp {
     pub tile: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.zero",
     format = "attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SMETile>(res))
 )]
 pub struct SmeZeroOp {
     pub res: Type<'static>,

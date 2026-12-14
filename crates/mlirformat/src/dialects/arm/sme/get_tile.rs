@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.get_tile",
     format = "attr-dict `:` type($tile)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SMETile>(tile))
 )]
 pub struct SmeGetTileOp {
     pub tile: Type<'static>,

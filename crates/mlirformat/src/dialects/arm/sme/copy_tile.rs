@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.copy_tile",
     format = "$tile attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(tile, result))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(tile, result), AnyTypeOf<SMETile>(tile, result))
 )]
 pub struct SmeCopyTileOp {
     pub tile: ValueId,

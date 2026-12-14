@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.load_tile_slice",
     format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)",
-    traits(AllTypesMatch(tile, result))
+    traits(AllTypesMatch(tile, result), AnyMemRef(base), AnyTypeOf<SVEPredicate>(mask), AnyTypeOf<SMETile>(tile, result), Index(indices, tile_slice_index), AllElementTypesMatch(tile, base), LoadSliceMask(tile, mask))
 )]
 pub struct SmeLoadTileSliceOp {
     pub base: ValueId,

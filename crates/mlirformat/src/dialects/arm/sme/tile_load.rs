@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "arm.sme.tile_load",
     format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($result)",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, MemRefRankOf<AnyType, 2>(base), Index(indices), AnyVectorOfNonZeroRank(mask), AnyTypeOf<SMETile>(result), AllElementTypesMatch(result, base), TileLoad(padding, mask, result))
 )]
 pub struct SmeTileLoadOp {
     pub base: ValueId,

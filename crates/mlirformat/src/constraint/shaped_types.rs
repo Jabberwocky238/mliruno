@@ -263,6 +263,19 @@ impl<T: TypeConstraint> TypeConstraint for MemRefOf<T> {
 /// `AnyMemRef`
 pub type AnyMemRef = MemRefOf<AnyType>;
 
+/// `MemRefRankOf<[T], [r]>`：写成 `MemRefRankOf<T, r>`，秩为 `r` 的 memref
+pub struct MemRefRankOf<T, const R: usize>(PhantomData<T>);
+
+impl<T: TypeConstraint, const R: usize> TypeConstraint for MemRefRankOf<T, R> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::MemRef, |s| rank(s) == Some(R))
+    }
+
+    fn summary() -> String {
+        format!("{R}D memref of {} values", T::summary())
+    }
+}
+
 /// `AnyShaped`：任意带形状的类型（tensor / memref / vector，有秩无秩都算）
 pub struct AnyShaped;
 

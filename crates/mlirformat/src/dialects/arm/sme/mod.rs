@@ -6,6 +6,8 @@ use mlircontext::{Attribute, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;
+#[allow(unused_imports)]
+use constraints::{ExtractSlice, InsertSlice, LoadSliceMask, OuterProductMasks, OuterProductTile, SMETile, SVEPredicate, SVEVector, StoreSliceMask, TileLoad, TileStore, Widening2Way, Widening4Way};
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -22,6 +24,7 @@ fn square_tile(lhs: &Type<'_>) -> Type<'static> {
     Type::Shaped(Box::new(Shaped { kind: ShapedKind::Vector, shape: Some(vec![Dim::Scalable(n), Dim::Scalable(n)]), elem: Box::new((*s.elem).clone().into_static()), extras: alloc::vec::Vec::new() }))
 }
 
+mod constraints;
 mod copy_tile;
 mod extract_tile_slice;
 mod get_tile;
