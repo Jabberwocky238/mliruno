@@ -23,7 +23,7 @@ use crate::behaviors::uniform_block_args;
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Br);
+    t.add(Br).add(SinkCommonTail);
     t.add(CondBr);
     t.add(Switch);
     t.add(EdgeSelect);
@@ -620,6 +620,82 @@ const MAX_WALK: usize = 256;
 // ---- llvm.br ----
 
 struct Br;
+
+/// 前驱尾部相同的 op 下沉到公共后继（LLVM SimplifyCFG SinkCommonCodeFromPredecessors 的最小版）：几个前驱都以
+/// `X; br ^B(同样的实参)` 结尾、X 完全相同（同名、同属性、同操作数，没有 region，结果不用）时只留一份——全部前驱都是这样时
+/// 放到 B 的开头，只是一部分时给它们新建一个块放 X 再跳 B。libm 的 rem_pio2：四个分支各自 `call medium(x, ix)` 再跳返回块，
+/// 不先合并，内联就把 medium 复制四份（自身 Ir 比 LLVM 多 75%）
+struct SinkCommonTail;
+
+/// `o` 能下沉：不是终结符、没有 region、结果没人用
+fn sinkable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let x = ssa.op(o);
+    x.regions().is_empty() && x.successors().is_empty() && x.results().iter().all(|&r| !ssa.value(r).has_uses())
+}
+
+/// 两个 op 完全相同（操作数是同一批值）
+fn same_op(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
+    let (a, b) = (ssa.op(l).data(), ssa.op(r).data());
+    a.name() == b.name() && a.attrs() == b.attrs() && a.props() == b.props() && a.operands() == b.operands() && a.results().len() == b.results().len()
+}
+
+impl<'a> Rule<'a> for SinkCommonTail {
+    type Root = llvm::BrOp;
+
+    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let Some(parent) = ssa.op(op).parent_block() else { return false };
+        let dest = r.dest;
+        if dest == parent {
+            return false;
+        }
+        let Some(x) = ssa.op(op).prev() else { return false };
+        if !sinkable(ssa, x) {
+            return false;
+        }
+        // 以 `同样的 X; br ^dest(同样的实参)` 结尾的前驱（各自的 X）
+        let mut group: Vec<(OpId, OpId)> = Vec::new();
+        let preds: Vec<OpId> = ssa.block(dest).preds().iter().map(|u| u.op).collect();
+        for &t in &preds {
+            let Some(br) = ssa.op(t).get::<llvm::BrOp>() else { continue };
+            if br.dest_operands != r.dest_operands || group.iter().any(|&(g, _)| g == t) {
+                continue;
+            }
+            let Some(y) = ssa.op(t).prev() else { continue };
+            if sinkable(ssa, y) && same_op(ssa, x, y) {
+                group.push((t, y));
+            }
+        }
+        if group.len() < 2 {
+            return false;
+        }
+        if group.len() == preds.len() {
+            // 全部前驱：留一份放到 dest 开头，其余删掉
+            let Some(first) = ssa.block(dest).first_op() else { return false };
+            let (_, keep) = group[0];
+            rw.move_before(keep, first);
+            for &(_, y) in &group[1..] {
+                rw.erase(y);
+            }
+            return true;
+        }
+        // 一部分前驱：新块放一份 X 再跳 dest，这些前驱改跳新块
+        let Some(region) = ssa.block(dest).parent() else { return false };
+        let ops = r.dest_operands.clone();
+        let n = rw.add_block(region);
+        let jump = rw.create_at(&llvm::BrOp { dest, dest_operands: ops, ..Default::default() }, mlirformat::At::End(n));
+        let (_, keep) = group[0];
+        rw.move_before(keep, jump);
+        for &(t, y) in &group {
+            if y != keep {
+                rw.erase(y);
+            }
+            rw.create(&llvm::BrOp { dest: n, dest_operands: Vec::new(), ..Default::default() }, t);
+            rw.erase(t);
+        }
+        true
+    }
+}
 
 impl<'a> Rule<'a> for Br {
     type Root = llvm::BrOp;
