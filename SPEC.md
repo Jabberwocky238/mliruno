@@ -1872,3 +1872,10 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   （mlir23 的 4 条：Arith、Bufferization 各 1，`test/pass/shard-partition` 2）；重分片只做源与目标相同 / 都全复制时的直通。
 - 第二期：重分片四种模式（update_halo、move_last_split_axis = all_to_all、split_last_axis = all_slice、unsplit_last_axes = all_gather），
   linalg / tosa / tensor 的 `Partition` 实现，照上游全部做。
+
+### 12.22 panic 展开支持（用户 2026-12-14 批："做"；统筹分工）
+
+起因：crate 测试（12.19 的 19 个 crate）里 libtest 用 catch_unwind 包每个测试；mliruno 编的帧没有展开信息，任一测试 panic 即 `fatal runtime error: failed to initiate panic` 整个二进制 abort，消息被吞，`should_panic` 用例必挂。照 LLVM / cranelift 的做法补全：
+- 前端（exts/rustc_codegen_mliruno，**1f**）：`invoke` / 清理块 / `landingpad`（`llvm.landingpad` + personality `rust_eh_personality`），catch_unwind 不再恒返回 0；`-Cpanic=abort` 时照旧不生成。
+- 后端 CFI（**73**）：寄存器分配 / 分配后按最终帧布局给出每个函数的 CFI（CFA 规则、被调者保存寄存器的存放位置、prologue/epilogue 处的变化），mlirtarget 写 ELF `.eh_frame`（CIE + FDE，带 LSDA 指针）和 `.gcc_except_table`（调用点表，照 LLVM 的 EHStreamer）；先 aarch64-linux，再 x86-64、riscv64。
+- 验收：19 个 crate 的测试 mliruno 侧与 LLVM 侧结果一致（含 should_panic）；产物在不 panic 的路径上逐字节不变或更快（`.eh_frame` 是只读数据，不进热路径）。统计在完成前把 should_panic 用例单列。
