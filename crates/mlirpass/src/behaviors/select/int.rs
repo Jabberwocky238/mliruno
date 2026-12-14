@@ -90,7 +90,7 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
 
 fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
-    let res = ssa.op(mul).result(0);
+    let &[res] = ssa.op(mul).results() else { return None };
     let [u] = ssa.value(res).uses() else { return None };
     let user = ssa.op(u.op);
     if user.parent_block() != ssa.op(mul).parent_block() {
@@ -463,6 +463,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
         let res = e.rw().ssa().op(op).result(0);
         if let [u] = e.rw().ssa().value(res).uses()
             && let user = u.op
+            && e.rw().ssa().op(user).get::<llvm::MulOp>().is_some()
             && fused_mul(e.rw(), user).is_none()
             && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|&(_, z)| z == Some(op)))
         {
@@ -480,7 +481,7 @@ fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId>
     let a = e.get(r.arg)?;
     Some(match from {
         1 => e.neg(a),
-        w if anyext::<E>(w) => e.sext(a, w),
+        w if anyext::<E>(w) && !e.sign_extended(a, w) => e.sext(a, w),
         _ => a,
     })
 }

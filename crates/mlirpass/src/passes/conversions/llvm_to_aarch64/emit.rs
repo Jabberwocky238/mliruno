@@ -824,8 +824,18 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     /// 零扩展的取数（`ldrb` / `ldrh` / `ldr w`，见 `mem.rs` 的 Load）
     fn zero_extended(&mut self, v: ValueId, w: u32) -> bool {
         let v = self.rw.ssa().value(v);
-        (w >= 8 && v.defining::<aarch64::Ldrb>().is_some())
-            || (w >= 16 && v.defining::<aarch64::Ldrh>().is_some())
-            || (w >= 32 && v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide)))
+        (w >= 8 && (v.defining::<aarch64::Ldrb>().is_some() || v.defining::<aarch64::LdrbReg>().is_some()))
+            || (w >= 16 && (v.defining::<aarch64::Ldrh>().is_some() || v.defining::<aarch64::LdrhReg>().is_some()))
+            || (w >= 32
+                && (v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
+                    || v.defining::<aarch64::LdrReg>().is_some_and(|l| !l.rt.wide)))
+    }
+
+    /// 符号扩展到 x 的取数（`ldrsb` / `ldrsh` / `ldrsw`，见 `mem.rs` 的 Load）
+    fn sign_extended(&mut self, v: ValueId, w: u32) -> bool {
+        let v = self.rw.ssa().value(v);
+        (w >= 8 && (v.defining::<aarch64::Ldrsb>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide)) || v.defining::<aarch64::LdrsbReg>().is_some_and(|l| l.rt.wide)))
+            || (w >= 16 && (v.defining::<aarch64::Ldrsh>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide)) || v.defining::<aarch64::LdrshReg>().is_some_and(|l| l.rt.wide)))
+            || (w >= 32 && (v.defining::<aarch64::Ldrsw>().is_some() || v.defining::<aarch64::LdrswReg>().is_some()))
     }
 }

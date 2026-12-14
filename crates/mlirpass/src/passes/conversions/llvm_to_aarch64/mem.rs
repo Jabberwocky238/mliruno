@@ -104,6 +104,13 @@ const fn bytes(c: Class) -> Option<i64> {
     }
 }
 
+/// `op` 的结果有使用者、且都是 `sext`
+fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    let ssa = rw.ssa();
+    let uses = ssa.value(ssa.op(op).result(0)).uses();
+    !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).get::<llvm::SExtOp>().is_some())
+}
+
 /// llvm.load
 struct Load;
 
@@ -116,8 +123,14 @@ impl<'a> Rule<'a> for Load {
         if is_mask(&r.res) {
             return false;
         }
-        // 窄整数只被 zext 或只看低位的使用者用到：零扩展取数（省掉 `ldrsb` 之后 zext 的 `ubfx`）
-        let zero = matches!(c, Class::X(8 | 16 | 32)) && crate::behaviors::low_bits_only(rw, op);
+        // 高位不定义的约定（`ANYEXT`）：窄整数零扩展取数，只被 `sext` 用到时取符号扩展的（同 LLVM 把 sext 折进 ldrs*）；
+        // 旧约定下只被 zext 或只看低位的使用者用到时零扩展取数（省掉 `ldrsb` 之后 zext 的 `ubfx`）
+        let narrow = matches!(c, Class::X(1 | 8 | 16 | 32));
+        let zero = if <Emit<'_, '_, 'a> as crate::behaviors::Isel<'_, 'a>>::ANYEXT {
+            narrow && !only_sext(rw, op)
+        } else {
+            narrow && !matches!(c, Class::X(1)) && crate::behaviors::low_bits_only(rw, op)
+        };
         let mut e = Emit::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
@@ -128,7 +141,7 @@ impl<'a> Rule<'a> for Load {
         {
             let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
             let v = match c {
-                Class::X(8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
+                Class::X(1 | 8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
                 Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
                 Class::X(32) if zero => e.v(&aarch64::LdrReg { rn, rm, rt: w, option, shift }),
                 Class::X(1 | 8) => e.v(&aarch64::LdrsbReg { rn, rm, rt: x, option, shift }),
@@ -147,7 +160,7 @@ impl<'a> Rule<'a> for Load {
         let rt = DataReg::Gpr(XV);
         let w32 = DataReg::Gpr(aarch64::Gpr { wide: false, num: None });
         let v = match c {
-            Class::X(8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled }),
+            Class::X(1 | 8) if zero => e.v(&aarch64::Ldrb { rt: w32, rn, offset, unscaled }),
             Class::X(16) if zero => e.v(&aarch64::Ldrh { rt: w32, rn, offset, unscaled }),
             Class::X(32) if zero => e.v(&aarch64::Ldr { rt: w32, rn, offset, unscaled }),
             Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled }),

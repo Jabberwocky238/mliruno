@@ -218,6 +218,11 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
         false
     }
 
+    /// `v` 已经是从不多于 `w` 位符号扩展到 64 位来的（如符号扩展的取数），`sext` 不用再扩展
+    fn sign_extended(&mut self, _: ValueId, _: u32) -> bool {
+        false
+    }
+
     fn li(&mut self, k: i64) -> ValueId;
 
     /// 0（aarch64 是零寄存器，x86 是 `xor`，会改标志）
