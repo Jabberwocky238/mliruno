@@ -239,21 +239,10 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
 fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
-    let local_only = |v: ValueId| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(succ));
-    if !ssa.block(succ).args().iter().all(|&a| local_only(a)) {
-        return None;
-    }
-    for o in ssa.block(succ).ops() {
-        if o == t {
-            break;
-        }
-        let op = ssa.op(o);
-        let pure = op.is::<llvm::TruncOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::XOrOp>() || op.is::<llvm::ICmpOp>();
-        if !pure || !op.results().iter().all(|&r| local_only(r)) {
-            return None;
-        }
-    }
+    let defined = pure_defs(ssa, succ, t)?;
     let cond = eval(ssa, succ, operands, cb.condition)?;
+    // 改道后 `succ` 不再支配去向：`succ` 定义的值（含块参数）在块外的用处，从去向出发不经过 `succ` 要走不到
+    // （Option<&T> 的空指针判别：迭代器的 next 结果作块参数在下一块判空，判别后另一路还要用它）
     let edge = |dest: BlockId, ops: &[ValueId]| -> Option<Edge> {
         let mapped = ops
             .iter()
@@ -263,25 +252,16 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
                 _ => Some(v),
             })
             .collect::<Option<Vec<_>>>()?;
+        if dest == succ || reaches_users(ssa, succ, &defined, dest) {
+            return None;
+        }
         Some((dest, mapped))
     };
     Some((cond, edge(cb.true_dest, &cb.true_dest_operands), edge(cb.false_dest, &cb.false_dest_operands)))
 }
 
-/// 传常量给 `succ` 时条件确定：确定的去向
-fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
-    match thread(ssa, succ, operands)? {
-        (Known::Const(c), t, f) => if c & 1 == 1 { t } else { f },
-        _ => None,
-    }
-}
-
-/// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
-/// （同 LLVM JumpThreading 对 phi 常量入值的处理）。`succ` 定义的值可以在别的块用，只要从去向出发不经过 `succ`
-/// 走不到那些块（改道后 `succ` 不再支配去向，但仍支配那些块）；去向的操作数不能用块里算的值
-fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
-    let t = ssa.block(succ).last_op()?;
-    let sw = ssa.op(t).get::<llvm::SwitchOp>()?;
+/// 块 `succ` 在终结符 `t` 之前只有纯运算时，它定义的值（块参数与各 op 的结果）；有别的 op 为 `None`
+fn pure_defs(ssa: &SsaCfg<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
     let mut defined: Vec<ValueId> = ssa.block(succ).args().to_vec();
     for o in ssa.block(succ).ops() {
         if o == t {
@@ -304,6 +284,49 @@ fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Optio
         }
         defined.extend(op.results().iter().copied());
     }
+    Some(defined)
+}
+
+/// `succ` 定义的值 `defined` 在 `succ` 外的某个用处，从 `dest` 出发（不经过 `succ`）走得到（或走太远判不了）
+fn reaches_users(ssa: &SsaCfg<'_>, succ: BlockId, defined: &[ValueId], dest: BlockId) -> bool {
+    let users: HashSet<BlockId> = defined
+        .iter()
+        .flat_map(|&v| ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()))
+        .filter(|&b| b != succ)
+        .collect();
+    if users.is_empty() {
+        return false;
+    }
+    let mut seen: HashSet<BlockId> = HashSet::new();
+    let mut work = alloc::vec![dest];
+    while let Some(b) = work.pop() {
+        if b == succ || !seen.insert(b) {
+            continue;
+        }
+        if users.contains(&b) || seen.len() > MAX_WALK {
+            return true;
+        }
+        if let Some(l) = ssa.block(b).last_op() {
+            work.extend(ssa.op(l).successors().iter().copied());
+        }
+    }
+    false
+}
+
+fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    match thread(ssa, succ, operands)? {
+        (Known::Const(c), t, f) => if c & 1 == 1 { t } else { f },
+        _ => None,
+    }
+}
+
+/// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
+/// （同 LLVM JumpThreading 对 phi 常量入值的处理）。`succ` 定义的值可以在别的块用，只要从去向出发不经过 `succ`
+/// 走不到那些块（改道后 `succ` 不再支配去向，但仍支配那些块）；去向的操作数不能用块里算的值
+fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let t = ssa.block(succ).last_op()?;
+    let sw = ssa.op(t).get::<llvm::SwitchOp>()?;
+    let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(k) = eval(ssa, succ, operands, sw.value)? else { return None };
     let w = width(ssa, sw.value)?;
     let (dest, ops) = match cases(&sw)?.into_iter().find(|c| mask(w, c.value as u64) == k) {
@@ -322,25 +345,8 @@ fn thread_switch(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Optio
         })
         .collect::<Option<Vec<_>>>()?;
     // 块外用到 `succ` 定义的值的块：从去向出发（不经过 `succ`）走不到它们
-    let users: HashSet<BlockId> = defined
-        .iter()
-        .flat_map(|&v| ssa.value(v).uses().iter().filter_map(|u| ssa.op(u.op).parent_block()))
-        .filter(|&b| b != succ)
-        .collect();
-    if !users.is_empty() {
-        let mut seen: HashSet<BlockId> = HashSet::new();
-        let mut work = alloc::vec![dest];
-        while let Some(b) = work.pop() {
-            if b == succ || !seen.insert(b) {
-                continue;
-            }
-            if users.contains(&b) || seen.len() > MAX_WALK {
-                return None;
-            }
-            if let Some(l) = ssa.block(b).last_op() {
-                work.extend(ssa.op(l).successors().iter().copied());
-            }
-        }
+    if reaches_users(ssa, succ, &defined, dest) {
+        return None;
     }
     Some((dest, mapped))
 }
@@ -673,6 +679,37 @@ mod tests {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
+    }
+
+    /// 切片迭代器的 Option<&T>（sha1 的 words.iter_mut().enumerate()）：到头时传空指针给下一块判空、判空后另一路还要用这个指针——
+    /// 传空指针的那条边直接线程化到出口（cond_br 的线程化原来要块参数只在块里用、不认 ptrtoint）
+    #[test]
+    fn option_ptr_niche_threaded() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i32 {
+  %null = llvm.mlir.zero : !llvm.ptr
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.br ^bb1(%p, %z : !llvm.ptr, i32)
+^bb1(%q: !llvm.ptr, %s: i32):
+  %end = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %end, ^bb3(%null, %q : !llvm.ptr, !llvm.ptr), ^bb2
+^bb2:
+  %n = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb3(%q, %n : !llvm.ptr, !llvm.ptr)
+^bb3(%x: !llvm.ptr, %nx: !llvm.ptr):
+  %xi = llvm.ptrtoint %x : !llvm.ptr to i64
+  %none = llvm.icmp "eq" %xi, %c0 : i64
+  llvm.cond_br %none, ^bb4, ^bb5
+^bb5:
+  %v = llvm.load %x : !llvm.ptr -> i32
+  %s2 = llvm.add %s, %v : i32
+  llvm.br ^bb1(%nx, %s2 : !llvm.ptr, i32)
+^bb4:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.mlir.zero"), "空指针那条边应直接到出口：{got}");
     }
 
     /// 默认分支走不到：只是把分支值传下去的 switch 直接跳；别的 switch 最后一个分支当默认分支
