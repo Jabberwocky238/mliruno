@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "cf.assert",
     format = "$arg `,` $msg attr-dict",
-    traits(WritesAny)
+    traits(WritesAny, I1(arg))
 )]
 pub struct Assert {
     #[dtype(is = i1)]

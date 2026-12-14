@@ -6,6 +6,8 @@ use mlircontext::{Attribute, BlockId, Context, IntoStatic, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+#[allow(unused_imports)]
+use crate::{BranchWeights, SuccessorOperands};
 
 #[mlir::dialect("cf")]
 pub struct CfDialect;
@@ -35,3 +37,5 @@ pub use switch::Switch;
 
 #[cfg(test)]
 mod test_dialect;
+#[cfg(test)]
+mod test_verify;

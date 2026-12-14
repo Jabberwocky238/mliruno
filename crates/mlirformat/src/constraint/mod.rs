@@ -7,6 +7,7 @@
 //! - 带参数的结构约束：[`Constraint`]。
 
 mod attrs;
+mod branch;
 mod llvm_types;
 mod segments;
 mod shaped_types;
@@ -21,6 +22,7 @@ pub use attrs::{
     F32Attr, F64Attr, FloatAttr, I1Attr, I8Attr, I16Attr, I32ArrayAttr, I32Attr, I64ArrayAttr, I64Attr, IndexAttr, IntArrayAttr, IntAttr, IntIsOneOf, IntMaxValue, IntMinValue, IntNEQValue, IntNonNegative,
     IntPositive, IntPositivePowerOf2, IntPowerOf2, SI32Attr, SI64Attr, SIntAttr, StrAttr, TypeAttr, TypeAttrOf, UI32Attr, UI64Attr, UIntAttr, UnitAttr,
 };
+pub use branch::{BranchWeights, SuccessorOperands};
 pub use llvm_types::{LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_AnyPointer, LLVM_AnyStruct, LLVM_AnyVector, LLVM_PointerInAddressSpace, LLVM_ScalarOrVectorOf, LLVM_Type, LLVM_VectorOf};
 pub use segments::{AttrSizedOperandSegments, AttrSizedResultSegments};
 pub use shaped_types::{
