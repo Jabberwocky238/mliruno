@@ -20,11 +20,11 @@ impl IselTarget for X86 {
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
         if float {
             return matches!(lane, 32 | 64)
-                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
+                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Insert | VecOp::Extract | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
         }
         match (op, lane) {
             (_, l) if !matches!(l, 8 | 16 | 32 | 64) => false,
-            (VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Add | VecOp::Sub | VecOp::And | VecOp::Or | VecOp::Xor | VecOp::Select, _) => true,
+            (VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Insert | VecOp::Extract | VecOp::Add | VecOp::Sub | VecOp::And | VecOp::Or | VecOp::Xor | VecOp::Select, _) => true,
             (VecOp::Mul | VecOp::Shl | VecOp::LShr, l) => l > 8,
             (VecOp::AShr, l) => l == 16 || l == 32,
             (VecOp::ICmp | VecOp::SMax | VecOp::SMin | VecOp::UMax | VecOp::UMin, l) => l < 64,

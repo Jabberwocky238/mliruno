@@ -21,7 +21,7 @@ impl IselTarget for Aarch64 {
         }
         if float {
             return matches!(lane, 32 | 64)
-                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
+                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Insert | VecOp::Extract | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
         }
         if !matches!(lane, 8 | 16 | 32 | 64) {
             return false;

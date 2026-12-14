@@ -125,6 +125,9 @@ pub(crate) enum VecOp {
     FDiv,
     FNeg,
     Reduce(ReduceKind),
+    /// 常量下标：标量放进向量的某一道（`insertelement`）/ 取出一道（`extractelement`）
+    Insert,
+    Extract,
     /// 整数道（宽 `from`）转浮点；`lane` 填结果的浮点道宽，`from` 可与它不同（u32 → f64 先加宽）
     IToF { signed: bool, from: u32 },
     /// 浮点转整数道（宽 `to`）；`lane` 填源的浮点道宽
