@@ -64,6 +64,8 @@ pub(crate) struct MemLoc {
     base: Base,
     off: Option<i64>,
     size: Option<u64>,
+    /// 基对象是 `select` / 块参数时它可能指向的各个对象（[`underlying_objects`]）；空为只有 `base`
+    objs: Vec<Base>,
 }
 
 impl MemLoc {
@@ -74,11 +76,16 @@ impl MemLoc {
 
     /// 基对象是没逃逸的 `alloca` 或没逃逸的 noalias 参数：调用、访存不明的 op 拿不到它的地址，改不到它
     pub(crate) fn is_private(&self, fa: &FuncAlias) -> bool {
-        match self.base {
-            Base::Alloca(a) => !fa.escaped.contains(&a),
-            Base::Arg(a) => fa.noalias.contains(&a),
+        self.objects().iter().all(|b| match b {
+            Base::Alloca(a) => !fa.escaped.contains(a),
+            Base::Arg(a) => fa.noalias.contains(a),
             _ => false,
-        }
+        })
+    }
+
+    /// 可能指向的对象
+    fn objects(&self) -> &[Base] {
+        if self.objs.is_empty() { core::slice::from_ref(&self.base) } else { &self.objs }
     }
 }
 
@@ -141,7 +148,18 @@ impl FuncAlias {
             };
             p = g.base;
         }
-        let base = if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
+        let base = self.classify(ssa, p);
+        // 看穿 select 与块参数（各个来源的偏移不同，只用来判断基对象是否不同）
+        let objs = match base {
+            Base::Other(_) => underlying_objects(ssa, p).filter(|o| o.len() > 1 || o.first() != Some(&p)).map_or_else(Vec::new, |o| o.into_iter().map(|v| self.classify(ssa, v)).collect()),
+            _ => Vec::new(),
+        };
+        MemLoc { base, off, size, objs }
+    }
+
+    /// 值 `p` 作为基对象的种类
+    fn classify(&self, ssa: &SsaCfg<'_>, p: ValueId) -> Base {
+        if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
             Base::Alloca(p)
         } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
             match &a.global_name {
@@ -152,8 +170,7 @@ impl FuncAlias {
             Base::Arg(p)
         } else {
             Base::Other(p)
-        };
-        MemLoc { base, off, size }
+        }
     }
 
     /// 一处访存的位置
@@ -164,7 +181,7 @@ impl FuncAlias {
             AccessSize::Fixed(n) => *n,
             AccessSize::Whole => None,
         };
-        let Some(addr) = a.addr else { return MemLoc { base: Base::Unknown, off: None, size: None } };
+        let Some(addr) = a.addr else { return MemLoc { base: Base::Unknown, off: None, size: None, objs: Vec::new() } };
         let mut l = self.loc_at(ssa, addr, size);
         l.off = l.off.and_then(|o| o.checked_add(a.offset));
         if a.size == AccessSize::Whole {
@@ -185,16 +202,20 @@ impl FuncAlias {
             };
         }
         let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_));
-        let no = match (&a.base, &b.base) {
-            _ if identified(&a.base) && identified(&b.base) => true,
-            (Base::Alloca(_), Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_)) => true,
-            // 没逃逸的 `alloca` 只经它自己的地址访问
-            (Base::Alloca(x), _) | (_, Base::Alloca(x)) if !self.escaped.contains(x) => true,
-            // 没逃逸的 noalias 参数：经它访问的内存不经别的指针访问
-            (Base::Arg(x), _) | (_, Base::Arg(x)) if self.noalias.contains(x) => true,
-            _ => false,
+        // 两个不同的基对象不重叠；看穿 select / 块参数时要求两边的每一对对象都不重叠
+        let disjoint = |x: &Base, y: &Base| {
+            x != y
+                && match (x, y) {
+                    _ if identified(x) && identified(y) => true,
+                    (Base::Alloca(_), Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_)) => true,
+                    // 没逃逸的 `alloca` 只经它自己的地址访问
+                    (Base::Alloca(v), _) | (_, Base::Alloca(v)) if !self.escaped.contains(v) => true,
+                    // 没逃逸的 noalias 参数：经它访问的内存不经别的指针访问
+                    (Base::Arg(v), _) | (_, Base::Arg(v)) if self.noalias.contains(v) => true,
+                    _ => false,
+                }
         };
-        if no { AliasResult::No } else { AliasResult::May }
+        if a.objects().iter().all(|x| b.objects().iter().all(|y| disjoint(x, y))) { AliasResult::No } else { AliasResult::May }
     }
 
     /// 两处访存的关系（含别名域）
