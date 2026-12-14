@@ -1,5 +1,5 @@
 //! llvm 方言的副作用（同 `LLVMDialect.cpp` 的 `getEffects` 与 LLVMOps.td 里结果上的 `MemAlloc`）：
-//! - `llvm.alloca`：分配结果；
+//! - `llvm.alloca`：分配结果（自动分配域）；
 //! - `llvm.load` / `llvm.store`：读 / 写地址；易变或至少 monotonic 的原子访问另记一次不特定位置的读写；
 //! - `llvm.inline_asm`：带 `has_side_effects` 时不特定位置的读写，否则没有副作用。
 
@@ -22,9 +22,10 @@ fn synchronizing(volatile: bool, ordering: Option<AtomicOrdering>) -> bool {
     volatile || !matches!(ordering, None | Some(AtomicOrdering::NotAtomic | AtomicOrdering::Unordered))
 }
 
+/// 栈上分配（同上游 `MemAlloc<AutomaticAllocationScopeResource>`）
 impl<'a> Effects<'a> for llvm::AllocaOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect::alloc(ssa.op(op).result(0)));
+        out.push(Effect { resource: Resource::AutomaticAllocationScope, ..Effect::alloc(ssa.op(op).result(0)) });
     }
 }
 
