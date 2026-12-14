@@ -248,6 +248,20 @@ pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> O
     (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).parent_block() == ssa.op(cmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
+/// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
+/// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）
+fn fused_into_select<T: IselTarget>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+    let ssa = rw.ssa();
+    let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
+    if is_wide(ssa.value(c.lhs).ty()) {
+        return None;
+    }
+    let v = ssa.op(cmp).result(0);
+    let [u] = ssa.value(v).uses() else { return None };
+    let s = ssa.op(u.op).get::<llvm::SelectOp>()?;
+    (s.condition == v && s.true_value != v && s.false_value != v && T::width_of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block()).then_some(u.op)
+}
+
 /// 规则的种类（`R<T, K>` 的 `K`）
 mod kind {
     pub(super) struct ICmp;
@@ -268,7 +282,7 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::ICmp> {
     type Root = llvm::ICmpOp;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if fused_into_branch(rw, op).is_some() {
+        if fused_into_branch(rw, op).is_some() || fused_into_select::<T>(rw, op).is_some() {
             return false;
         }
         let mut e = T::emit(rw, op);
@@ -291,7 +305,18 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Select> {
     type Root = llvm::SelectOp;
 
     fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<T>(rw, d) == Some(op));
         let mut e = T::emit(rw, op);
+        if let Some(d) = fused {
+            let Some(c) = e.rw().ssa().op(d).get::<llvm::ICmpOp>() else { return false };
+            // 两个值先取好（不改标志），比较紧挨着条件选择
+            let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
+            let Some((flags, cond)) = icmp(&mut e, &c) else { return false };
+            let v = e.select(flags, cond, a, b);
+            Cast::replace(e.rw(), op, &[v]);
+            e.rw().erase(d);
+            return true;
+        }
         let Some(v) = select(&mut e, r) else { return false };
         Cast::replace(e.rw(), op, &[v]);
         true
