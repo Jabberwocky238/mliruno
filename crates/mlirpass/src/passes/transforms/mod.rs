@@ -1,5 +1,7 @@
 //! 通用变换（不属于某个方言）
 
+mod normalize_memrefs;
+mod flatten_memrefs;
 mod fold_tensor_subset_ops;
 mod aarch64_regalloc;
 mod lower_vector_mask;
@@ -81,6 +83,8 @@ mod test_simplify_regions;
 mod verifier;
 mod x86_regalloc;
 
+pub use normalize_memrefs::NormalizeMemRefs;
+pub use flatten_memrefs::FlattenMemRefs;
 pub use fold_tensor_subset_ops::FoldTensorSubsetOps;
 pub use aarch64_regalloc::Aarch64RegAlloc;
 pub use x86_regalloc::X86RegAlloc;

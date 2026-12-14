@@ -8,6 +8,7 @@
 //!   （[`Cast::operand`] / [`Cast::replace`]）；全部转完后由 [`ReconcileUnrealizedCasts`] 消掉成对的转换。
 //! - 跑完还剩源方言的 op 就报错（转换不完整）。
 
+mod apfloat;
 mod bufferization_to_memref;
 mod complex_to_libm;
 mod math_to_emitc;
@@ -76,6 +77,7 @@ use mlirformat::{At, Def, Dialects, Exec, SsaCfg};
 
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
+pub use apfloat::{ArithToApFloat, MathToApFloat};
 pub use bufferization_to_memref::BufferizationToMemRef;
 pub use complex_to_libm::ComplexToLibm;
 pub use math_to_emitc::{LanguageTarget, MathToEmitC};
