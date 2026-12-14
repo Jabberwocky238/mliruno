@@ -140,6 +140,9 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Mul> {
         let (za, zb) = (hi_zero(rw, r.lhs), hi_zero(rw, r.rhs));
         let mut e = T::emit(rw, op);
         let Some(((a0, a1), (b0, b1))) = operands(&mut e, r.lhs, r.rhs) else { return false };
+        // 规则按 op 次序跑，`zext` 多半已先换成一对值（高半是零寄存器），上面按 llvm op 认不出：再按换出来的高半认
+        let z = e.zero();
+        let (za, zb) = (za || a1 == z, zb || b1 == z);
         let lo = e.mul(a0, b0);
         let mut hi = e.mulhu(a0, b0);
         if !zb {
