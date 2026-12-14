@@ -30,7 +30,8 @@ use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
 use mlirformat::{Exec, SsaCfg};
 
-use super::llvm_to_riscv::{Conv, Float, apply_rules, block_args, const_pool, dead_code};
+use super::instruction_select::{apply_rounds, dead_code};
+use super::llvm_to_riscv::{Conv, Float, block_args, const_pool, removable};
 use super::{ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -98,7 +99,7 @@ impl<X: RvXlen> Pass for ArithToRiscv<X> {
         let name = self.name();
         Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip, root == op))?;
         ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
-        dead_code(ssa, op);
+        dead_code(ssa, op, removable);
         Ok(())
     }
 }
@@ -142,9 +143,9 @@ impl<X: RvXlen> ArithToRiscv<X> {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
             memref::frame_objects::<X>(&mut rw, f);
         }
-        apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| {
+        apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| {
             let o = ssa.op(o);
-            o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>()
+            if o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>() { 2 } else { 0 }
         });
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| is_source(ssa.op(o).name())) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));

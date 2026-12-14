@@ -1,0 +1,202 @@
+//! 选指令的公共遍历 [`InstructionSelect<T>`]：llvm → 目标方言（x86 / aarch64 / riscv）共用一份骨架，
+//! 目标差异都在 [`SelectTarget`] 的实现里。
+//!
+//! 每个函数：
+//! 1. 函数体：目标的准备（[`SelectTarget::prologue`]：块参数按调用约定换成寄存器、帧对象等），再按轮次
+//!    （[`SelectTarget::round`]）逐个 op 试规则表：其余的 op；铺满（倒着做，没人用就删）；常量（最后做，能折成立即数的
+//!    用完就没人用了，删掉）。之后删掉没人用的 `insertvalue` 链等（[`SelectTarget::dead_llvm`]），还剩 llvm op 就报错。
+//! 2. 函数头：有函数体的 `llvm.func` 换成 `func.func`，声明删掉。
+//! 3. 收尾：[`SelectTarget::join`]，[`ReconcileUnrealizedCasts`] 消掉成对的转换，再删掉结果没人用、也没有副作用的目标指令。
+
+use alloc::vec::Vec;
+
+use mlircontext::OpId;
+use mlirformat::dialects::llvm;
+use mlirformat::{Exec, SsaCfg};
+
+use super::llvm_lower::header;
+use super::{ReconcileUnrealizedCasts, Split};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+
+/// 选指令的目标：公共遍历之外的差异
+pub trait SelectTarget: Send + Sync {
+    /// pass 名
+    fn name(&self) -> &str;
+
+    /// 函数 `f` 的函数体走规则之前的准备；`Ok(false)` 时函数体没有要转换的（声明）
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError>;
+
+    /// op `o` 的转换轮次：0 其余的 op，1 标量常量的铺满（倒着做），2 常量
+    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() { 2 } else { 0 }
+    }
+
+    /// 规则做完后结果没人用就删掉的 llvm op（拼结构体的 `insertvalue` 链与它的起点等）
+    fn dead_llvm(&self, name: &str) -> bool {
+        matches!(name, "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison")
+    }
+
+    /// 整个模块一起做时，函数 `f` 换函数头之前
+    fn before_header(&self, _cx: PassCx<'_>, _ssa: &mut SsaCfg<'_>, _f: OpId) {}
+
+    /// 收尾时、[`ReconcileUnrealizedCasts`] 之前接上目标自己认得的成对转换
+    fn join(&self, _ssa: &mut SsaCfg<'_>, _root: OpId) {}
+
+    /// 结果没人用就能删的目标指令（目标方言里没有副作用的）
+    fn removable(&self, name: &str) -> bool;
+}
+
+/// llvm → 目标方言的选指令（目标是 `T`）
+pub struct InstructionSelect<T> {
+    rules: RuleTable,
+    behaviors: Behaviors,
+    target: T,
+}
+
+impl<T: SelectTarget> InstructionSelect<T> {
+    pub(super) fn with_rules(target: T, rules: RuleTable) -> Self {
+        Self { rules, behaviors: Behaviors::upstream(), target }
+    }
+
+    pub(super) const fn target_mut(&mut self) -> &mut T {
+        &mut self.target
+    }
+
+    /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
+    pub fn rules_mut(&mut self) -> &mut RuleTable {
+        &mut self.rules
+    }
+}
+
+impl<T: SelectTarget> Pass for InstructionSelect<T> {
+    fn name(&self) -> &str {
+        self.target.name()
+    }
+
+    /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
+    /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
+    fn per_function(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
+            return self.one(cx, ssa, op, exec);
+        }
+        let name = self.name();
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
+        self.finish(cx, ssa, op, exec)
+    }
+}
+
+impl<T: SelectTarget> InstructionSelect<T> {
+    /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
+    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let name = self.name();
+        self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
+        let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
+        header(cx, ssa, f);
+        // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
+        let at = match prev {
+            Some(q) => ssa.op(q).next(),
+            None => block.and_then(|b| ssa.block(b).first_op()),
+        };
+        if let Some(n) = at.filter(|&n| Some(n) != next) {
+            self.finish(cx, ssa, n, exec)?;
+        }
+        Ok(())
+    }
+
+    /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
+    /// 函数体与函数头
+    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
+            return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
+        }
+        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
+        for f in funcs {
+            if !skip.contains(&f) {
+                self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
+            }
+            self.target.before_header(cx, ssa, f);
+            header(cx, ssa, f);
+        }
+        Ok(())
+    }
+
+    /// 函数 `f` 的函数体
+    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+        if !self.target.prologue(pass, cx, ssa, f, &self.behaviors)? {
+            return Ok(());
+        }
+        apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| self.target.round(ssa, o));
+        loop {
+            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
+                .into_iter()
+                .filter(|&o| self.target.dead_llvm(ssa.op(o).name()))
+                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
+                .collect();
+            if dead.is_empty() {
+                break;
+            }
+            for o in dead.into_iter().rev() {
+                ssa.op_mut(o).erase();
+            }
+        }
+        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
+        }
+        Ok(())
+    }
+
+    /// 收尾：目标的成对转换、[`ReconcileUnrealizedCasts`]、删死指令
+    fn finish(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        self.target.join(ssa, root);
+        ReconcileUnrealizedCasts::new().run(cx, ssa, root, exec)?;
+        dead_code(ssa, root, |name| self.target.removable(name));
+        Ok(())
+    }
+}
+
+/// 对函数 `f` 里的 op 按轮次（`round`：0 其余，1 铺满，2 常量）逐个试 `rules`：第 0 轮按次序；第 1 轮倒着、
+/// 第 2 轮按次序，这两轮结果没人用的直接删掉
+pub(super) fn apply_rounds(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, round: impl Fn(&SsaCfg<'_>, OpId) -> u8) {
+    let mut rounds: [Vec<OpId>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for o in Split::ops_within(ssa, f, &[]) {
+        rounds[usize::from(round(ssa, o).min(2))].push(o);
+    }
+    let [others, splats, consts] = rounds;
+    for o in others {
+        if ssa.op(o).exists() {
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+            rules.apply(o, &mut rw);
+        }
+    }
+    for o in splats.into_iter().rev().chain(consts) {
+        if !ssa.op(o).exists() {
+            continue;
+        }
+        if !ssa.value(ssa.op(o).result(0)).has_uses() {
+            ssa.op_mut(o).erase();
+            continue;
+        }
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        rules.apply(o, &mut rw);
+    }
+}
+
+/// 反复删掉 `root` 里结果都没人用、`removable` 的 op，直到不再变化
+pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId, removable: impl Fn(&str) -> bool) {
+    loop {
+        let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
+            .into_iter()
+            .filter(|&o| removable(ssa.op(o).name()) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
+            .collect();
+        if dead.is_empty() {
+            return;
+        }
+        for o in dead.into_iter().rev() {
+            ssa.op_mut(o).erase();
+        }
+    }
+}

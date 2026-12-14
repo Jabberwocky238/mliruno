@@ -34,28 +34,29 @@ use mlircontext::{OpId, Type};
 use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use self::emit::{Class, R31, XV};
-use super::llvm_lower::header;
-use super::{Build, ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use super::instruction_select::{InstructionSelect, SelectTarget};
+use super::{Build, Split};
+use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
-/// llvm → aarch64 选指令
-pub struct LlvmToAarch64 {
-    rules: RuleTable,
-    behaviors: Behaviors,
+/// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
+pub type LlvmToAarch64 = InstructionSelect<Aarch64Select>;
+
+/// aarch64 选指令的目标差异
+pub struct Aarch64Select {
     /// 按 Apple arm64 的调用约定（macOS / iOS），否则按 AAPCS64（Linux 等）
     darwin: bool,
 }
 
-impl Default for LlvmToAarch64 {
+impl Default for InstructionSelect<Aarch64Select> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl LlvmToAarch64 {
+impl InstructionSelect<Aarch64Select> {
     /// 按 AAPCS64（Linux 等）
     pub fn new() -> Self {
         Self::with_abi(false)
@@ -79,81 +80,20 @@ impl LlvmToAarch64 {
         asm::register(&mut rules);
         crate::behaviors::register_wide(&mut rules, isel::Aarch64);
         vec::register(&mut rules);
-        Self { rules, behaviors: Behaviors::upstream(), darwin }
-    }
-
-    /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
-    pub fn rules_mut(&mut self) -> &mut RuleTable {
-        &mut self.rules
+        Self::with_rules(Aarch64Select { darwin }, rules)
     }
 }
 
-impl Pass for LlvmToAarch64 {
+impl SelectTarget for Aarch64Select {
     fn name(&self) -> &str {
         "convert-llvm-to-aarch64"
     }
 
-    /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
-    /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
-    fn per_function(&self) -> bool {
-        true
-    }
-
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.one(cx, ssa, op, exec);
-        }
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
-        join_vectors(ssa, op);
-        ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
-        dead_code(ssa, op);
-        Ok(())
-    }
-}
-
-impl LlvmToAarch64 {
-    /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let name = self.name();
-        self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
-        let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
-        header(cx, ssa, f);
-        // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
-        let at = match prev {
-            Some(q) => ssa.op(q).next(),
-            None => block.and_then(|b| ssa.block(b).first_op()),
-        };
-        if let Some(n) = at.filter(|&n| Some(n) != next) {
-            join_vectors(ssa, n);
-            ReconcileUnrealizedCasts::new().run(cx, ssa, n, exec)?;
-            dead_code(ssa, n);
-        }
-        Ok(())
-    }
-
-    /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
-    /// 函数体与函数头
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
-        }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
-        for f in funcs {
-            if !skip.contains(&f) {
-                self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
-            }
-            header(cx, ssa, f);
-        }
-        Ok(())
-    }
-
-    /// 函数 `f` 的函数体
-    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         let region = ssa.op(f).region(0);
         super::llvm_lower::prepare(ssa, region);
         let blocks = ssa.region(region).blocks().to_vec();
-        let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
+        let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
         let mut b = Build::new(ssa, cx.dialects());
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
         entry_args(pass, &mut b, entry, attrs.as_ref(), self.darwin)?;
@@ -176,51 +116,22 @@ impl LlvmToAarch64 {
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
             }
         }
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        mem::frame_objects(&mut rw, f);
+        Ok(true)
+    }
 
-        {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            mem::frame_objects(&mut rw, f);
-        }
+    /// 加宽乘里只作中间值的 64 位洗牌规则做完后也没人用了
+    fn dead_llvm(&self, name: &str) -> bool {
+        matches!(name, "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison" | "llvm.shufflevector")
+    }
 
-        // 先做常量以外的 op，常量最后（见模块文档）
-        let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
-        for o in others {
-            if ssa.op(o).exists() {
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-                self.rules.apply(o, &mut rw);
-            }
-        }
-        for o in consts {
-            if !ssa.op(o).exists() {
-                continue;
-            }
-            if !ssa.value(ssa.op(o).result(0)).has_uses() {
-                ssa.op_mut(o).erase();
-                continue;
-            }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            self.rules.apply(o, &mut rw);
-        }
+    fn join(&self, ssa: &mut SsaCfg<'_>, root: OpId) {
+        join_vectors(ssa, root);
+    }
 
-        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了；加宽乘里只作中间值的 64 位洗牌也是
-        loop {
-            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
-                .into_iter()
-                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison" | "llvm.shufflevector"))
-                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
-                .collect();
-            if dead.is_empty() {
-                break;
-            }
-            for o in dead.into_iter().rev() {
-                ssa.op_mut(o).erase();
-            }
-        }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
-        }
-        Ok(())
+    fn removable(&self, name: &str) -> bool {
+        name.starts_with("aarch64.") && !has_effects(name)
     }
 }
 
@@ -230,7 +141,6 @@ fn has_effects(name: &str) -> bool {
     matches!(n, "bl" | "blr" | "svc" | "hvc" | "smc" | "sys" | "sysl" | "msr" | "brk" | "hlt" | "udf")
 }
 
-/// 反复删掉 `root` 里结果都没人用、没有副作用的 aarch64 op，直到不再变化
 /// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；
 /// 标量浮点是第 0 道）：
 /// 都是同一个 128 位寄存器，直接接上；虚拟的 `w` → `x` 同样直接接上；余下的交给 [`ReconcileUnrealizedCasts`]
@@ -249,24 +159,6 @@ fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
         let virt_gpr = |t: &Type<'_>, wide: bool| Gpr::try_from(t).is_ok_and(|g| g.wide == wide && g.num.is_none());
         if (fp(a) && fp(b) && (q(a) || q(b))) || (virt_gpr(a, false) && virt_gpr(b, true)) {
             ssa.value_mut(out).replace_all_uses(src);
-        }
-    }
-}
-
-fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
-    loop {
-        let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
-            .into_iter()
-            .filter(|&o| {
-                let name = ssa.op(o).name();
-                name.starts_with("aarch64.") && !has_effects(name) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses())
-            })
-            .collect();
-        if dead.is_empty() {
-            return;
-        }
-        for o in dead.into_iter().rev() {
-            ssa.op_mut(o).erase();
         }
     }
 }

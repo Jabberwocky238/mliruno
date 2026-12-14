@@ -9,8 +9,8 @@
 //!      进入时的 `rsp` 用到时作入口块的物理寄存器参数（live-in）。
 //!    - 入口块里常量大小的 `llvm.alloca` 先放进帧里（`rsp_in - 偏移`，见 [`mem::frame_objects`]）。
 //!    - 还剩 llvm op 就报错。
-//! 2. 函数头：有函数体的 `llvm.func` 换成 `func.func`，声明删掉（见 [`header`]）。
-//! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 x86 指令。
+//! 2. 函数头：有函数体的 `llvm.func` 换成 `func.func`，声明删掉。
+//! 3. `ReconcileUnrealizedCasts` 消掉成对的转换；再删掉结果没人用、也没有副作用的 x86 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
 //! `float.rs`（浮点）、`isel.rs`（公共选指令规则 `conversions/isel/` 要的基本指令，`i128` 拆分在那里）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`vec.rs`（128 位向量）；`emit.rs` 是生成指令的小工具。
@@ -26,31 +26,30 @@ mod vec;
 mod isel;
 pub(crate) use isel::X86;
 
-use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, SsaCfg};
 
 use self::emit::{Class, XV};
-use super::llvm_lower::header;
-use super::{Build, ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use super::Build;
+use super::instruction_select::{InstructionSelect, SelectTarget};
+use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
-/// llvm → x86-64 选指令
-pub struct LlvmToX86 {
-    rules: RuleTable,
-    behaviors: Behaviors,
-}
+/// llvm → x86-64 选指令（公共遍历见 [`InstructionSelect`]）
+pub type LlvmToX86 = InstructionSelect<X86Select>;
 
-impl Default for LlvmToX86 {
+/// x86-64（SysV）选指令的目标差异
+pub struct X86Select;
+
+impl Default for InstructionSelect<X86Select> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl LlvmToX86 {
+impl InstructionSelect<X86Select> {
     /// 按 SysV x86-64（Linux 等）
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
@@ -64,79 +63,20 @@ impl LlvmToX86 {
         crate::behaviors::register_rotate(&mut rules, isel::X86);
         atomic::register(&mut rules);
         vec::register(&mut rules);
-        Self { rules, behaviors: Behaviors::upstream() }
-    }
-
-    /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
-    pub fn rules_mut(&mut self) -> &mut RuleTable {
-        &mut self.rules
+        Self::with_rules(X86Select, rules)
     }
 }
 
-impl Pass for LlvmToX86 {
+impl SelectTarget for X86Select {
     fn name(&self) -> &str {
         "convert-llvm-to-x86"
     }
 
-    /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
-    /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
-    fn per_function(&self) -> bool {
-        true
-    }
-
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.one(cx, ssa, op, exec);
-        }
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
-        ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
-        dead_code(ssa, op);
-        Ok(())
-    }
-}
-
-impl LlvmToX86 {
-    /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let name = self.name();
-        self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
-        let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
-        header(cx, ssa, f);
-        // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
-        let at = match prev {
-            Some(q) => ssa.op(q).next(),
-            None => block.and_then(|b| ssa.block(b).first_op()),
-        };
-        if let Some(n) = at.filter(|&n| Some(n) != next) {
-            ReconcileUnrealizedCasts::new().run(cx, ssa, n, exec)?;
-            dead_code(ssa, n);
-        }
-        Ok(())
-    }
-
-    /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
-    /// 函数体与函数头
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
-        }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
-        for f in funcs {
-            if !skip.contains(&f) {
-                self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
-            }
-            header(cx, ssa, f);
-        }
-        Ok(())
-    }
-
-    /// 函数 `f` 的函数体
-    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         let region = ssa.op(f).region(0);
         super::llvm_lower::prepare(ssa, region);
         let blocks = ssa.region(region).blocks().to_vec();
-        let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
+        let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
         let mut b = Build::new(ssa, cx.dialects());
         ctrl::entry_args(pass, &mut b, entry)?;
         for &blk in rest {
@@ -158,55 +98,26 @@ impl LlvmToX86 {
                 b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
             }
         }
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        mem::frame_objects(&mut rw, f);
+        Ok(true)
+    }
 
-        {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            mem::frame_objects(&mut rw, f);
+    /// 先做常量以外的 op，常量最后（见模块文档）；标量常量的铺满（循环向量化这样铺移位量等）也算常量，
+    /// 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉。
+    /// 铺满倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时下标、元素常量都还在
+    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() {
+            2
+        } else if const_like(ssa, o) {
+            1
+        } else {
+            0
         }
+    }
 
-        // 先做常量以外的 op，常量最后（见模块文档）；标量常量的铺满（循环向量化这样铺移位量等）也算常量，
-        // 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉
-        // 三轮：其余的 op；铺满（倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时
-        // 下标、元素常量都还在）；最后是常量
-        let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| const_like(ssa, o));
-        let (scalars, splats): (Vec<OpId>, Vec<OpId>) = consts.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
-        for o in others {
-            if ssa.op(o).exists() {
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-                self.rules.apply(o, &mut rw);
-            }
-        }
-        for o in splats.into_iter().rev().chain(scalars) {
-            if !ssa.op(o).exists() {
-                continue;
-            }
-            if !ssa.value(ssa.op(o).result(0)).has_uses() {
-                ssa.op_mut(o).erase();
-                continue;
-            }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            self.rules.apply(o, &mut rw);
-        }
-
-        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了
-        loop {
-            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
-                .into_iter()
-                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
-                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
-                .collect();
-            if dead.is_empty() {
-                break;
-            }
-            for o in dead.into_iter().rev() {
-                ssa.op_mut(o).erase();
-            }
-        }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
-        }
-        Ok(())
+    fn removable(&self, name: &str) -> bool {
+        name.starts_with("x86.") && !has_effects(name)
     }
 }
 
@@ -235,23 +146,4 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("x86.");
     n.starts_with("call") || n.starts_with("cmpxchg") || n.starts_with("xadd") || n.starts_with("xchg") || matches!(n, "syscall" | "int3" | "ud2" | "mfence" | "lfence" | "sfence" | "hlt")
-}
-
-/// 反复删掉 `root` 里结果都没人用、没有副作用的 x86 op，直到不再变化
-fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
-    loop {
-        let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
-            .into_iter()
-            .filter(|&o| {
-                let name = ssa.op(o).name();
-                name.starts_with("x86.") && !has_effects(name) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses())
-            })
-            .collect();
-        if dead.is_empty() {
-            return;
-        }
-        for o in dead.into_iter().rev() {
-            ssa.op_mut(o).erase();
-        }
-    }
 }
