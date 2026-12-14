@@ -427,8 +427,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     let blocks = self.ssa().region(self.region).blocks();
                     let next = blocks.iter().position(|&x| x == b).and_then(|k| blocks.get(k + 1)).copied();
                     let taken = self.ssa().op(t).successors().get(1 - i).copied();
+                    // 回边：`j` 的目标不在前驱块之后
+                    let at = |x: BlockId| blocks.iter().position(|&y| y == x);
+                    let back = self.ssa().op(t).parent_block().and_then(at).zip(at(to)).is_some_and(|(p, q)| q <= p);
                     if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(&mut self.cx.ssa, t) {
                         self.cx.ssa.op_mut(t).set_successor(0, to);
+                        continue;
+                    }
+                    // 回边（如循环体末尾 `b.eq 出口; b 循环头`）：条件取反直接跳回循环头，本块改成跳出口。每圈少一次跳转，
+                    // 只有出循环那一次多走一条 `b`（同 LLVM 把回边放在条件跳转上）
+                    if preds.len() == 1 && i == 1 && back && let Some(exit) = taken && roles.invert(&mut self.cx.ssa, t) {
+                        self.cx.ssa.op_mut(t).set_successor(0, to);
+                        self.cx.ssa.op_mut(t).set_successor(1, b);
+                        self.cx.ssa.op_mut(j).set_successor(0, exit);
+                        kept = true;
                         continue;
                     }
                     kept = true;
