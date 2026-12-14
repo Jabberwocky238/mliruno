@@ -16,7 +16,7 @@ use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
-use mliruno::format::Dialects;
+use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
 use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
@@ -204,22 +204,52 @@ impl Machine {
         }
     }
 
+    /// 跑管线。查错用：环境变量 `MLIRUNO_DUMP_DIR=<目录>` 设了时逐个 pass 跑，每个 pass 之后把模块写成
+    /// `<目录>/<CGU>.<序号>-<pass 名>.mlir`（序号从 00 起；`00-input` 是进管线前）；另设 `MLIRUNO_DUMP_FILTER=<子串>`
+    /// 时只写含这个子串（如函数名）的模块。没设时整条管线一起跑（按函数的 pass 成组并行）
+    fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &ThreadMulti) -> Result<(), mliruno::pass::PassError> {
+        let cx = PassCx::new(ctx, dialects);
+        let Some(dir) = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from) else { return self.passes().run(cx, ssa, exec) };
+        let filter = std::env::var("MLIRUNO_DUMP_FILTER").ok();
+        let cgu = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let _ = std::fs::create_dir_all(&dir);
+        let dump = |ssa: &SsaCfg<'_>, n: usize, name: &str| {
+            let text = dialects.print(ctx, ssa, false, exec);
+            if filter.as_deref().is_none_or(|f| text.contains(f)) {
+                let _ = std::fs::write(dir.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
+            }
+        };
+        dump(ssa, 0, "input");
+        for (i, (name, pm)) in self.passes().split().into_iter().enumerate() {
+            let r = pm.run(cx, ssa, exec);
+            dump(ssa, i + 1, &name);
+            r?;
+        }
+        Ok(())
+    }
+
     /// 一个 CGU 的 llvm 方言文本（`module { .. }`）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
     pub(crate) fn object(&self, text: &str, path: &Path, exec: &ThreadMulti) -> Result<(), String> {
         let dialects = self.dialects();
         let mut ctx = Context::new();
         dialects.declare_traits(&mut ctx);
         let mut ssa = dialects.parse(&ctx, text, exec).map_err(|e| format!("后端生成的 IR 不合法: {e}"))?;
-        self.passes().run(PassCx::new(&ctx, &dialects), &mut ssa, exec).map_err(|e| {
+        self.run_passes(&dialects, &ctx, &mut ssa, path, exec).map_err(|e| {
+            // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
+            let failed = path.with_extension("failed.mlir");
+            let dumped = match std::fs::write(&failed, dialects.print(&ctx, &ssa, false, exec)) {
+                Ok(()) => format!("；出错时的 IR 已写到 {}", failed.display()),
+                Err(_) => String::new(),
+            };
             // 出错的 op 所在的函数（沿父 op 找带 `sym_name` 的）
             let mut at = e.op();
             while let Some(o) = at {
                 if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr("sym_name") {
-                    return format!("{e}（在函数 `{lit}` 里）");
+                    return format!("{e}（在函数 `{lit}` 里{dumped}）");
                 }
                 at = ssa.op(o).parent_op();
             }
-            e.to_string()
+            format!("{e}（{}）", dumped.trim_start_matches('；'))
         })?;
         // 函数与全局量在顶层的 `builtin.module` 里
         let top = ssa.top();
