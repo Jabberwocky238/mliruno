@@ -68,14 +68,27 @@ pub(super) fn dmb(e: &mut Emit<'_, '_, '_>) {
 /// 访问的字节数
 /// 地址是 `add xd, xn, xm{, lsl #log2(size)}`（虚拟结果、基址不是零寄存器）时的（基址，下标，是否移位）：
 /// 整数访存改用寄存器偏移的编码 `[xn, xm{, lsl #n}]`（同 LLVM 的 `ro_Xindexed`）
-fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool)> {
-    let a = e.rw.ssa().value(v).defining::<aarch64::AddShift>()?;
-    if a.shift != 0 || a.rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(a.rn).ty()).is_ok_and(|g| g.num == Some(31)) {
+/// 下标是 32 位扩展来的（`add x, x, w, sxtw|uxtw{ #n}`）时 option 为 6 / 2，即 `[xn, wm, sxtw{ #n}]`；否则 3（lsl）
+fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, ValueId, bool, u8)> {
+    let val = e.rw.ssa().value(v);
+    let (rn, rm, rd, amount, option) = if let Some(a) = val.defining::<aarch64::AddShift>() {
+        if a.shift != 0 {
+            return None;
+        }
+        (a.rn, a.rm, a.rd, a.amount, 3)
+    } else {
+        let a = val.defining::<aarch64::AddExt>()?;
+        if !matches!(a.option, 2 | 6) {
+            return None;
+        }
+        (a.rn, a.rm, a.rd, a.amount, a.option)
+    };
+    if !rd.wide || rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num == Some(31)) {
         return None;
     }
-    match u32::from(a.amount) {
-        0 => Some((a.rn, a.rm, false)),
-        n if size > 1 && 1i64 << n == size => Some((a.rn, a.rm, true)),
+    match u32::from(amount) {
+        0 => Some((rn, rm, false, option)),
+        n if size > 1 && 1i64 << n == size => Some((rn, rm, true, option)),
         _ => None,
     }
 }
@@ -110,11 +123,10 @@ impl<'a> Rule<'a> for Load {
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
             dmb(&mut e);
         }
-        if let Some((rn, rm, shift)) = reg_offset(&e, addr, size)
+        if let Some((rn, rm, shift, option)) = reg_offset(&e, addr, size)
             && let Class::X(_) = c
         {
             let (x, w) = (XV, aarch64::Gpr { wide: false, num: None });
-            let option = 3;
             let v = match c {
                 Class::X(8) if zero => e.v(&aarch64::LdrbReg { rn, rm, rt: w, option, shift }),
                 Class::X(16) if zero => e.v(&aarch64::LdrhReg { rn, rm, rt: w, option, shift }),
@@ -171,10 +183,9 @@ impl<'a> Rule<'a> for Store {
         if at_least(r.ordering, AtomicOrdering::Release) {
             dmb(&mut e);
         }
-        if let Some((rn, rm, shift)) = reg_offset(&e, addr, size)
+        if let Some((rn, rm, shift, option)) = reg_offset(&e, addr, size)
             && let Class::X(_) = c
         {
-            let option = 3;
             match c {
                 Class::X(1 | 8) => e.op(&aarch64::StrbReg { rt: data, rn, rm, option, shift }),
                 Class::X(16) => e.op(&aarch64::StrhReg { rt: data, rn, rm, option, shift }),

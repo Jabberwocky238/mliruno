@@ -298,9 +298,40 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&aarch64::AddExt { rn: a, rm: k, rd, option: 3, amount: 0 })
     }
 
-    /// `a + (b << sh)`
+    /// `a + (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `add x, x, w, sxtw #sh`（同 LLVM）
     pub(super) fn add_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
+        if sh <= 4
+            && let Some((src, option)) = self.ext_src(b)
+        {
+            return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: sh });
+        }
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: sh })
+    }
+
+    /// `v` 是从低 8 / 16 / 32 位扩展到 64 位的（`ubfm` / `sbfm x, x, #0, #7|15|31`，即 uxtb … sxtw）时的
+    /// （源，带扩展形式的 option）：`add` / `sub` / 寄存器偏移的取数存数直接读源
+    pub(super) fn ext_src(&self, v: ValueId) -> Option<(ValueId, u8)> {
+        let val = self.rw.ssa().value(v);
+        let (rn, rd, signed, immr, imms) = if let Some(b) = val.defining::<aarch64::Ubfm>() {
+            (b.rn, b.rd, false, b.immr, b.imms)
+        } else {
+            let b = val.defining::<aarch64::Sbfm>()?;
+            (b.rn, b.rd, true, b.immr, b.imms)
+        };
+        if !rd.wide || rd.num.is_some() || immr != 0 {
+            return None;
+        }
+        let size = match imms {
+            7 => 0,
+            15 => 1,
+            31 => 2,
+            _ => return None,
+        };
+        // 源是零寄存器时 31 号在带扩展的形式里也是零寄存器（Rm），但不值得：留给常量折叠
+        if Gpr::try_from(self.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num.is_some()) {
+            return None;
+        }
+        Some((rn, size | u8::from(signed) << 2))
     }
 
     /// 寄存器拷贝（`mov`，即 `add rd, a, #0`），结果为 `rd`（虚拟或物理）
@@ -472,7 +503,16 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.r31(1)
     }
 
+    /// 64 位加扩展来的值用带扩展的形式（`add x, x, w, sxtw`）
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        if !self.w32 {
+            if let Some((src, option)) = self.ext_src(b) {
+                return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0 });
+            }
+            if let Some((src, option)) = self.ext_src(a) {
+                return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
+            }
+        }
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
@@ -482,6 +522,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        if !self.w32
+            && let Some((src, option)) = self.ext_src(b)
+        {
+            return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0 });
+        }
         self.v(&aarch64::SubShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
