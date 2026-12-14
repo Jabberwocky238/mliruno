@@ -627,9 +627,16 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             return None;
         }
         if let Some(k) = self.const_wide(v) {
+            // 物化在常量 op 自己的位置（llvm-remat-constants 已把它放到循环外），不在用处：mulhi64 的魔数原来每圈重算
+            // （mov + 3 × movk）。机器层 LICM 不提无 operand 的物化，只能在这里放对
+            let here = self.at;
+            if let Some(d) = self.rw.ssa().value(v).defining_op() {
+                self.at = d;
+            }
             let (lo, hi) = (k as i64, (k >> 64) as i64);
             let lo = if lo == 0 { self.zero() } else { self.li(lo) };
             let hi = if hi == 0 { self.zero() } else { self.li(hi) };
+            self.at = here;
             return Some((lo, hi));
         }
         // 已转换的：两半可能有物理寄存器（零寄存器），直接用
