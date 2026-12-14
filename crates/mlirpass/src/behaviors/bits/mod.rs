@@ -217,11 +217,10 @@ impl BitsTable {
                     continue;
                 }
                 let mut x = self.table.handler(ssa, o).map_or(Known::UNKNOWN, |h| h.known(ssa, o, &k));
-                // 窄寄存器写入清高位
-                if let Some(w) = self.width_of(ssa.value(rs[0]).ty())
-                    && x.zero > w
-                {
-                    x = Known::zext(w);
+                // 窄寄存器写入清高位。已知位一律按整个（64 位）寄存器看：高位清零后，op 在窄宽度里的符号扩展
+                // 在整个寄存器上就不成立了（如 `ldrsb w` 的负数），所以只留零扩展
+                if let Some(w) = self.width_of(ssa.value(rs[0]).ty()) {
+                    x = Known::zext(x.zero.min(w));
                 }
                 set(&mut k, rs[0], x);
             }

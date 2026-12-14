@@ -54,9 +54,11 @@ impl Pass for Aarch64ExtElim {
     }
 }
 
-/// 扩展的结果能直接换成源值：类型相同的虚拟寄存器
+/// 扩展的结果能直接换成源值：都是虚拟寄存器，类型相同，或结果是 `x`、源是 `w`（SPEC 12.20.1：`x` 形式的 op 直接读
+/// `w` 值，整个寄存器的高 32 位由已知位 / 所需位保证不影响结果）
 fn replaceable(ssa: &SsaCfg<'_>, r: ValueId, src: ValueId) -> bool {
-    ssa.value(r).ty() == ssa.value(src).ty() && Gpr::try_from(ssa.value(r).ty()).is_ok_and(|g| g.num.is_none())
+    let (Ok(a), Ok(b)) = (Gpr::try_from(ssa.value(r).ty()), Gpr::try_from(ssa.value(src).ty())) else { return false };
+    a.num.is_none() && b.num.is_none() && (a.wide == b.wide || (a.wide && !b.wide))
 }
 
 /// 一遍：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
@@ -83,7 +85,7 @@ fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &B
         if let Some(d) = ssa.value(e.src).defining_op()
             && let Some(inner) = table.ext(ssa, d)
             && inner.width >= e.width
-            && ssa.value(inner.src).ty() == ssa.value(e.src).ty()
+            && replaceable(ssa, e.src, inner.src)
         {
             ssa.op_mut(o).set_operand(0, inner.src);
             if ssa.value(e.src).uses().is_empty() {
