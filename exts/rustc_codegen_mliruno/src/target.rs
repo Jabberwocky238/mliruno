@@ -234,21 +234,34 @@ impl Machine {
 
     /// 跑管线。查错用：环境变量 `MLIRUNO_DUMP_DIR=<目录>` 设了时逐个 pass 跑，每个 pass 之后把模块写成
     /// `<目录>/<CGU>.<序号>-<pass 名>.mlir`（序号从 00 起；`00-input` 是进管线前）；另设 `MLIRUNO_DUMP_FILTER=<子串>`
-    /// 时只写含这个子串（如函数名）的模块。没设时整条管线一起跑（按函数的 pass 成组并行）
+    /// 时只写含这个子串（如函数名）的模块。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
+    /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
+    /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
     fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &ThreadMulti) -> Result<(), mliruno::pass::PassError> {
         let cx = PassCx::new(ctx, dialects);
-        let Some(dir) = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from) else { return self.passes().run(cx, ssa, exec) };
+        let dir = std::env::var_os("MLIRUNO_DUMP_DIR").map(std::path::PathBuf::from);
+        let skip: Vec<String> = std::env::var("MLIRUNO_SKIP_PASS").map(|s| s.split(',').map(|x| String::from(x.trim())).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+        if dir.is_none() && skip.is_empty() {
+            return self.passes().run(cx, ssa, exec);
+        }
         let filter = std::env::var("MLIRUNO_DUMP_FILTER").ok();
         let cgu = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let _ = std::fs::create_dir_all(&dir);
+        if let Some(d) = &dir {
+            let _ = std::fs::create_dir_all(d);
+        }
         let dump = |ssa: &SsaCfg<'_>, n: usize, name: &str| {
+            let Some(d) = &dir else { return };
             let text = dialects.print(ctx, ssa, false, exec);
             if filter.as_deref().is_none_or(|f| text.contains(f)) {
-                let _ = std::fs::write(dir.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
+                let _ = std::fs::write(d.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
             }
         };
         dump(ssa, 0, "input");
         for (i, (name, pm)) in self.passes().split().into_iter().enumerate() {
+            let numbered = format!("{:02}-{name}", i + 1);
+            if skip.iter().any(|x| *x == name || *x == numbered) {
+                continue;
+            }
             let r = pm.run(cx, ssa, exec);
             dump(ssa, i + 1, &name);
             r?;
