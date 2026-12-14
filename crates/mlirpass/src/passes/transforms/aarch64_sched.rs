@@ -157,6 +157,9 @@ fn model() -> Model {
     // 访存
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
+    // 寄存器偏移（`[xn, xm{, lsl #s}]`）：同立即数偏移（A510 的 `WriteLD` / `WriteST`，地址里的移位不另计）
+    m.load::<aarch64::LdrReg>(4).load::<aarch64::LdrbReg>(4).load::<aarch64::LdrhReg>(4).load::<aarch64::LdrsbReg>(4).load::<aarch64::LdrshReg>(4).load::<aarch64::LdrswReg>(4);
+    m.store::<aarch64::StrReg>().store::<aarch64::StrbReg>().store::<aarch64::StrhReg>();
     // 浮点
     m.pure::<aarch64::Fadd>(4).pure::<aarch64::Fsub>(4).pure::<aarch64::Fmul>(4).pure::<aarch64::Fabs>(4).pure::<aarch64::Fneg>(4);
     m.pure::<aarch64::Fmaxnm>(4).pure::<aarch64::Fminnm>(4).pure::<aarch64::Fdiv>(22);
