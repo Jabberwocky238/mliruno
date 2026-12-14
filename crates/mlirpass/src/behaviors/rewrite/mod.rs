@@ -18,6 +18,7 @@ mod index;
 mod linalg;
 mod linalg_pack;
 mod memref;
+mod nvvm;
 mod memref_alloca_scope;
 mod memref_reshape;
 mod memref_strided;
@@ -485,6 +486,7 @@ impl RuleTable {
         memref_reshape::register(&mut t);
         memref_alloca_scope::register(&mut t);
         memref_strided::register(&mut t);
+        nvvm::register(&mut t);
         scf::register(&mut t);
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);

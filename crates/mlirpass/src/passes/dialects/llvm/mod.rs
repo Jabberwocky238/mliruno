@@ -2,6 +2,7 @@
 
 mod constraint_elim;
 mod di_scope;
+mod export_prep;
 mod gvn;
 mod indvars;
 mod instcombine;
@@ -17,6 +18,7 @@ mod tail_call_elim;
 
 pub use constraint_elim::ConstraintElimination;
 pub use di_scope::DiScopeForLlvmFunc;
+pub use export_prep::{LegalizeForExport, UseDefaultVisibility};
 pub use gvn::GlobalValueNumbering;
 pub use indvars::IndVarSimplify;
 pub use instcombine::InstCombine;

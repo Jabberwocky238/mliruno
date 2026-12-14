@@ -41,7 +41,7 @@ pub struct MmaOp {
 
 impl MmaOp {
     /// MLIR 的 `MmaOp::inferOperandMMAType`（按类型的文字形式判断）
-    fn infer_mma_type(t: &str, accumulator: bool) -> Option<&'static str> {
+    pub(super) fn infer_mma_type(t: &str, accumulator: bool) -> Option<&'static str> {
         let t = t.trim();
         match t {
             "f64" => return Some("f64"),
@@ -73,8 +73,43 @@ impl MmaOp {
         Self::infer_mma_type(first, accumulator)
     }
 
-    fn mma_type_attr(word: &str) -> Attribute<'static> {
+    pub(super) fn mma_type_attr(word: &str) -> Attribute<'static> {
         Attribute::Extended { ext: Box::new(mlircontext::Extended { name: Str::from("nvvm.mma_type"), body: Some(Str::from(format!("<{word}>"))), params: Vec::new() }), ty: None }
+    }
+}
+
+impl MmaOp {
+    /// 读一段 `name[%a, ..]`（方括号可省，同上游 `parseMmaOperand`）
+    pub(super) fn parse_frag<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, name: &str) -> Result<Vec<ValueId>, ParseError> {
+        p.expect_lit(name)?;
+        if p.eat("[") {
+            return p.list("]", |p| p.value(ssa));
+        }
+        Ok(Vec::new())
+    }
+
+    /// 写一段 ` name[%a, ..]`（上游 `printOperandList`）
+    pub(super) fn print_frag(p: &Printer<'_>, name: &str, vs: &[ValueId]) -> String {
+        format!(" {name}[{}]", p.values(vs))
+    }
+
+    /// 读到的 `(tA, tB, tC)`，恰好三个
+    pub(super) fn parse_signature(p: &mut Cursor<'_, '_>) -> Result<Vec<Type<'static>>, ParseError> {
+        p.expect(":")?;
+        p.expect("(")?;
+        let types = p.list(")", |p| p.ty().map(IntoStatic::into_static))?;
+        if types.len() != 3 {
+            return p.err(format!("expected one type for each operand segment but got {} types", types.len()));
+        }
+        Ok(types)
+    }
+
+    /// 只有一个值的段
+    pub(super) fn single(p: &mut Cursor<'_, '_>, vs: Vec<ValueId>, name: &str) -> Result<ValueId, ParseError> {
+        match vs.as_slice() {
+            [v] => Ok(*v),
+            _ => p.err(format!("expected exactly one operand in `{name}`")),
+        }
     }
 }
 
