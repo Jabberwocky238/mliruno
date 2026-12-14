@@ -176,6 +176,9 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::set_w32`]），
     /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；关着时是"按符号扩展存放"的约定
     const ANYEXT: bool = false;
+    /// 有 32 位形式、且结果自带符号扩展（riscv RV64 的 `addw` / `mulw` / `sllw` / `divw` …，读源的低 32 位）：
+    /// 旧约定下 `i32` 的运算用它（[`Isel::set_w32`]），不用补扩展、无符号的也不用先零扩展
+    const W32_SEXT: bool = false;
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
     /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
     const SATURATING_FCVT: bool = false;

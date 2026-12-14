@@ -146,6 +146,11 @@ const fn anyext<'s, 'a, E: Isel<'s, 'a>>(w: u32) -> bool {
     E::ANYEXT && w > 1 && w <= 32
 }
 
+/// `w` 位的运算用目标自带符号扩展的 32 位形式（[`Isel::W32_SEXT`]，riscv RV64 的 `*w`）
+const fn w32_sext<'s, 'a, E: Isel<'s, 'a>>(w: u32) -> bool {
+    E::W32_SEXT && w == 32 && w < E::XLEN
+}
+
 /// 比较 `w` 位的 `lhs`、`rhs`（转换前的值；右边是放得进立即数的常量时用立即数），返回标志。高位不定义的约定下
 /// 32 位用 32 位比较，更窄的先两边符号扩展（有符号、无符号的次序都保持）再比
 pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
@@ -208,7 +213,8 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
 fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
     let small = w < E::XLEN;
     let ax = anyext::<E>(w);
-    let extend = small && !loose && !ax;
+    let ws = w32_sext::<E>(w);
+    let extend = small && !loose && !ax && !ws;
     // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式
     let pre = |e: &mut E, v: ValueId, z: bool, s: bool| match (ax && w < 32, z, s) {
         (true, true, _) => e.zext(v, w),
@@ -216,16 +222,16 @@ fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: V
         _ => v,
     };
     let a = pre(e, a, O::ZEXT_LHS, O::SEXT_LHS);
-    e.set_w32(ax);
+    e.set_w32(ax || ws);
     if let Some(c) = imm
         && let Some(r) = O::imm(e, a, c, w, extend)
     {
         e.set_w32(false);
         return r;
     }
-    let x = if small && !ax && O::ZEXT_LHS { e.zext(a, w) } else { a };
+    let x = if small && !ax && !ws && O::ZEXT_LHS { e.zext(a, w) } else { a };
     let b = pre(e, b, O::ZEXT_RHS, O::SEXT_RHS);
-    let y = if small && !ax && O::ZEXT_RHS { e.zext(b, w) } else { b };
+    let y = if small && !ax && !ws && O::ZEXT_RHS { e.zext(b, w) } else { b };
     let r = O::reg(e, x, y);
     e.set_w32(false);
     // 有符号的除法、余数、算术右移与按位运算不会越出 w 位的约定
@@ -250,10 +256,11 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     })?;
     let other = if v == rhs { lhs } else { rhs };
     let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
-    e.set_w32(anyext::<E>(w));
+    let ws = w32_sext::<E>(w);
+    e.set_w32(anyext::<E>(w) || ws);
     let r = acc(e, x, y, c);
     e.set_w32(false);
-    let r = ext(e, r, w, w < E::XLEN && !loose);
+    let r = ext(e, r, w, w < E::XLEN && !loose && !ws);
     e.replace(op, &[r]);
     e.rw().erase(d);
     Some(true)
@@ -897,7 +904,7 @@ impl<'a> IntBinary<'a> for llvm::LShrOp {
             0 => Some(a),
             s => {
                 // 高位不定义的约定下左边已零扩展（见 int_op），32 位形式直接右移
-                let z = if w < E::XLEN && !anyext::<E>(w) { e.zext(a, w) } else { a };
+                let z = if w < E::XLEN && !anyext::<E>(w) && !w32_sext::<E>(w) { e.zext(a, w) } else { a };
                 Some(e.lshr(z, s))
             }
         }
