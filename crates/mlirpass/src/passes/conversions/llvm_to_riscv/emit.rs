@@ -117,13 +117,17 @@ const fn normalize128(v: i128, w: u32) -> i64 {
 pub(in super::super) struct Emit<'r, 's, 'a, X> {
     pub(in super::super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
+    /// 所在函数的入口块（建发射器时记下：二分 switch 等拆块后 `at` 已删，[`Emit::live_in`] 仍要找入口块）
+    entry: Option<mlircontext::BlockId>,
     _x: core::marker::PhantomData<fn() -> X>,
 }
 
 impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 插在 `at` 之前（XLEN 是类型参数 `X`）
     pub(in super::super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self { rw, at, _x: core::marker::PhantomData }
+        let ssa = rw.ssa();
+        let entry = ssa.op(at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).map(|f| ssa.region(ssa.op(f).region(0)).blocks()[0]);
+        Self { rw, at, entry, _x: core::marker::PhantomData }
     }
 
     /// 同一处的发射器（重借用）
@@ -276,9 +280,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
     fn entry(&self) -> mlircontext::BlockId {
-        let ssa = self.rw.ssa();
-        let f = ssa.op(self.at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
-        ssa.region(ssa.op(f).region(0)).blocks()[0]
+        self.entry.expect("转换的 op 在函数里")
     }
 
     // ---- 整数 ----
