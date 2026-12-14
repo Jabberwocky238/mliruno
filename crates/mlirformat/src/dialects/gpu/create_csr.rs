@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.create_csr",
     format = "async($asyncToken, $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowPos `,` $colIdxs `,` $values attr-dict `:` type($rowPos) `,` type($colIdxs) `,` type($values)",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), Index(rows, cols, nnz), AnyMemRef(row_pos, col_idxs, values), AnyTypeOf<GPU_SparseSpMatHandle>(spmat))
 )]
 pub struct CreateCsrOp {
     #[name = "asyncDependencies"]

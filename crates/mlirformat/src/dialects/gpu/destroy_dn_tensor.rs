@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.destroy_dn_tensor",
     format = "async($asyncToken, $asyncDependencies) $dnTensor attr-dict",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseDnTensorHandle>(dn_tensor))
 )]
 pub struct DestroyDnTensorOp {
     #[name = "asyncDependencies"]

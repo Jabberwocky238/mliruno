@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.spgemm_copy",
     format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc attr-dict `:` $computeType",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseSpGEMMOpHandle>(desc), AnyTypeOf<GPU_SparseSpMatHandle>(spmat_a, spmat_b, spmat_c), TypeAttr(compute_type))
 )]
 pub struct SpGEMMCopyOp {
     #[name = "asyncDependencies"]

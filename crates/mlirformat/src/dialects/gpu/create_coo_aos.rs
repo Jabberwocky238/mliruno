@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.create_coo_aos",
     format = "async($asyncToken, $asyncDependencies) $rows `,` $cols `,` $nnz `,` $idxs `,` $values attr-dict `:` type($idxs) `,` type($values)",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), Index(rows, cols, nnz), AnyMemRef(idxs, values), AnyTypeOf<GPU_SparseSpMatHandle>(spmat))
 )]
 pub struct CreateCooAoSOp {
     #[name = "asyncDependencies"]

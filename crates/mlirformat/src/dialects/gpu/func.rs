@@ -5,7 +5,7 @@ use super::*;
 /// `sym_name` 是可丢弃属性；workgroup / private 附属内存是入口块里排在参数之后的块参数。
 #[mlir::op(
     "gpu.func",
-    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
+    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, DictArrayAttr(arg_attrs, res_attrs, workgroup_attrib_attrs, private_attrib_attrs))
 )]
 pub struct Func {
     #[attr]

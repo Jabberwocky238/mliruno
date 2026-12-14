@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.spmat_get_size",
     format = "async($asyncToken, $asyncDependencies) $spmat attr-dict",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseSpMatHandle>(spmat), Index(rows, cols, nnz))
 )]
 pub struct SpMatGetSizeOp {
     #[name = "asyncDependencies"]

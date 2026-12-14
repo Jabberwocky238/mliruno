@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.sddmm",
     format = "async($asyncToken, $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $buffer attr-dict `:` type($buffer) `into` $computeType",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseDnTensorHandle>(dnmat_a, dnmat_b), AnyTypeOf<GPU_SparseSpMatHandle>(spmat_c), TypeAttr(compute_type), AnyMemRef(buffer))
 )]
 pub struct SDDMMOp {
     #[name = "asyncDependencies"]

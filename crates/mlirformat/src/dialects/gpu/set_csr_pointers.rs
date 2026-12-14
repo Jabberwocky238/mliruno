@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.set_csr_pointers",
     format = "async($asyncToken, $asyncDependencies) $spmat `,` $positions `,` $coordinates `,` $values attr-dict `:` type($positions) `,` type($coordinates) `,` type($values)",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseSpMatHandle>(spmat), AnyMemRef(positions, coordinates, values))
 )]
 pub struct SetCsrPointersOp {
     #[name = "asyncDependencies"]

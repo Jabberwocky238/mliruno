@@ -4,7 +4,7 @@ use super::*;
     "gpu.global_id",
     asm_names = names,
     format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, IndexAttr(upper_bound), Index(result))
 )]
 pub struct GlobalIdOp {
     #[attr(dialect = "gpu<dim")]

@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.spgemm_work_estimation_or_compute",
     format = "async($asyncToken, $asyncDependencies) `{` $kind `}` $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc `,` $bufferSz `,` $buffer attr-dict `:` $computeType `into` type($buffer)",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseSpGEMMOpHandle>(desc), AnyTypeOf<GPU_SparseSpMatHandle>(spmat_a, spmat_b, spmat_c), TypeAttr(compute_type), Index(buffer_sz, buffer_sz_new), AnyMemRef(buffer))
 )]
 pub struct SpGEMMWorkEstimationOrComputeOp {
     #[name = "asyncDependencies"]

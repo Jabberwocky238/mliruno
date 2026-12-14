@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.memset",
     format = "async($asyncToken, $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict",
-    traits(Writes(dst))
+    traits(Writes(dst), AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyMemRef(dst))
 )]
 pub struct MemsetOp {
     #[name = "asyncDependencies"]

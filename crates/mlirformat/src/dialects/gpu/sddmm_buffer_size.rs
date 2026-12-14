@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.sddmm_buffer_size",
     format = "async($asyncToken, $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC attr-dict `into` $computeType",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyTypeOf<GPU_SparseDnTensorHandle>(dnmat_a, dnmat_b), AnyTypeOf<GPU_SparseSpMatHandle>(spmat_c), TypeAttr(compute_type), Index(buffer_sz))
 )]
 pub struct SDDMMBufferSizeOp {
     #[name = "asyncDependencies"]

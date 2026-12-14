@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.alloc",
     format = "async($asyncToken, $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)",
-    traits(AttrSizedOperandSegments, Allocates(memref))
+    traits(AttrSizedOperandSegments, Allocates(memref), Index(dynamic_sizes, symbol_operands), DynamicSizes(dynamic_sizes, memref), GpuAllocSymbols(symbol_operands, memref))
 )]
 pub struct AllocOp {
     #[name = "asyncDependencies"]

@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.create_2to4_spmat",
     format = "async($asyncToken, $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)",
+    traits(AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), Index(rows, cols), AnyMemRef(memref), AnyTypeOf<GPU_SparseSpMatHandle>(sp_mat))
 )]
 pub struct Create2To4SpMatOp {
     #[name = "asyncDependencies"]

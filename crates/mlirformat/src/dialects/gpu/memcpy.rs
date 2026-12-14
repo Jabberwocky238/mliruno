@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.memcpy",
     format = "async($asyncToken, $asyncDependencies) $dst`,` $src `:` type($dst)`,` type($src) attr-dict",
-    traits(Reads(src), Writes(dst))
+    traits(Reads(src), Writes(dst), AnyTypeOf<GPU_AsyncToken>(async_dependencies, async_token), AnyMemRef(dst, src), MemcpyCompatible(dst, src))
 )]
 pub struct MemcpyOp {
     #[name = "asyncDependencies"]
