@@ -180,7 +180,9 @@ impl Machine {
             Machine::X86_64 => Some(PoolTarget::X86),
             Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => None,
         };
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new());
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+            // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
+            .add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         let pm = match pool {
             Some(t) => pm.add(FloatConstantPool::new(t)),
             None => pm,
