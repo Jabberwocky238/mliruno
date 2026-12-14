@@ -2,14 +2,87 @@
 //!
 //! - `linearize_index`：最前面的下标是常量 0 时去掉它（有外界时连同最外层的基）；只剩一个下标时就是它
 //!   （`DropLinearizeLeadingZero`）。
+//! - `load` / `store` / `vector_load` / `vector_store`：下标来自 `affine.apply` 的合并进映射，常量下标代进映射，
+//!   合法的符号提升成符号，去重、去掉用不到的操作数（`SimplifyAffineOp`）。
 
-use mlircontext::{Attribute, Dim, OpId};
+use alloc::vec::Vec;
+
+use mlircontext::{AffineMap, Attribute, Dim, OpId, ValueId};
 use mlirformat::dialects::{affine, arith};
+
+use crate::passes::MapComposer;
 
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(DropLinearizeLeadingZero);
+    t.add(SimplifyAffineLoad);
+    t.add(SimplifyAffineStore);
+    t.add(SimplifyAffineVectorLoad);
+    t.add(SimplifyAffineVectorStore);
+}
+
+/// MLIR `SimplifyAffineOp` 的公共部分：合并、规范化（映射，下标）；没有变化时为 `None`
+fn simplify_map(rw: &Rewriter<'_, '_>, map: &Attribute<'_>, indices: &[ValueId]) -> Option<(Attribute<'static>, Vec<ValueId>)> {
+    let old = AffineMap::try_from(map).ok()?;
+    let mut m = old.clone();
+    let mut ops = indices.to_vec();
+    let composer = MapComposer::new(rw.ctx(), rw.ssa(), rw.behaviors());
+    composer.fully_compose(&mut m, &mut ops);
+    composer.canonicalize(&mut m, &mut ops);
+    let m = m.simplified();
+    if m == old && ops == indices {
+        return None;
+    }
+    Some((Attribute::from(&m), ops))
+}
+
+/// MLIR `SimplifyAffineOp<AffineLoadOp>`
+struct SimplifyAffineLoad;
+
+impl<'a> Rule<'a> for SimplifyAffineLoad {
+    type Root = affine::LoadOp;
+
+    fn rewrite(&self, l: &affine::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((map, indices)) = simplify_map(rw, &l.map, &l.indices) else { return false };
+        rw.update(op, &affine::LoadOp { map, indices, ..l.clone() })
+    }
+}
+
+/// MLIR `SimplifyAffineOp<AffineStoreOp>`
+struct SimplifyAffineStore;
+
+impl<'a> Rule<'a> for SimplifyAffineStore {
+    type Root = affine::StoreOp;
+
+    fn rewrite(&self, s: &affine::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((map, indices)) = simplify_map(rw, &s.map, &s.indices) else { return false };
+        rw.update(op, &affine::StoreOp { map, indices, ..s.clone() })
+    }
+}
+
+/// MLIR `SimplifyAffineOp<AffineVectorLoadOp>`
+struct SimplifyAffineVectorLoad;
+
+impl<'a> Rule<'a> for SimplifyAffineVectorLoad {
+    type Root = affine::VectorLoadOp;
+
+    fn rewrite(&self, l: &affine::VectorLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((map, indices)) = simplify_map(rw, &l.map, &l.indices) else { return false };
+        rw.update(op, &affine::VectorLoadOp { map, indices, ..l.clone() })
+    }
+}
+
+/// MLIR `SimplifyAffineOp<AffineVectorStoreOp>`
+struct SimplifyAffineVectorStore;
+
+impl<'a> Rule<'a> for SimplifyAffineVectorStore {
+    type Root = affine::VectorStoreOp;
+
+    fn rewrite(&self, s: &affine::VectorStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((map, indices)) = simplify_map(rw, &s.map, &s.indices) else { return false };
+        rw.update(op, &affine::VectorStoreOp { map, indices, ..s.clone() })
+    }
 }
 
 /// MLIR `DropLinearizeLeadingZero`
