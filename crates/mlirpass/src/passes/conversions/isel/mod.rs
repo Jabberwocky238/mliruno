@@ -11,7 +11,6 @@
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
 
 mod ctrl;
-mod float;
 mod intr;
 mod rotate;
 mod wide;
@@ -22,9 +21,8 @@ use core::marker::PhantomData;
 
 
 pub(super) use ctrl::register as register_ctrl;
-pub(super) use float::{fcmp_flags, fcmp_single, register as register_float};
-pub(in crate::passes) use float::float_bits;
-pub(super) use crate::behaviors::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, fused_into_branch, icmp, is_wide, low_bits_only, register_int};
+pub(in crate::passes) use crate::behaviors::float_bits;
+pub(super) use crate::behaviors::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, fcmp_flags, fcmp_single, fused_into_branch, register_float, icmp, is_wide, low_bits_only, register_int};
 pub(super) use intr::{register as register_intr, swap_bits};
 pub(super) use rotate::register as register_rotate;
 pub(super) use wide::register as register_wide;

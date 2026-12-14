@@ -8,6 +8,7 @@
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::float::{fconst, fkind, fselect, fzero};
 use super::{Isel, IselTarget, Select, SelectRule, is_wide};
 use crate::{Rewriter, RuleTable};
 
@@ -279,13 +280,16 @@ fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
     Some(e.select(flags, E::NE, a, b))
 }
 
-/// llvm.select（整数、指针）：`c` 与 0 比较 + 条件选择；浮点见各目标的 `float.rs`
+/// llvm.select：整数、指针为 `c` 与 0 比较 + 条件选择；浮点转 [`fselect`]
 impl<'a> Select<'a> for llvm::SelectOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
         let r = self;
+        if fkind(&r.res).is_some() {
+            return fselect(e, op, r);
+        }
         let rw = &*e.rw();
         let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<E>(rw, d) == Some(op));
         if let Some(d) = fused {
@@ -423,7 +427,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
         let r = self;
         let rw = &*e.rw();
         if E::width_of(&r.res).is_none() {
-            return false;
+            return fconst(e, op, r);
         }
         let res = rw.ssa().op(op).result(0);
         let Some(v) = e.const_int(res) else { return false };
@@ -436,7 +440,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
 fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
     if E::width_of(ty).is_none() {
-        return false;
+        return fzero(e, op, ty);
     }
     let v = e.li(0);
     e.replace(op, &[v]);

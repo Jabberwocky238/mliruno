@@ -9,6 +9,7 @@
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共的展开按这个次序写。
 
+mod float;
 mod int;
 
 use core::marker::PhantomData;
@@ -22,6 +23,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
 
+pub(crate) use float::{fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(crate) use int::{bool_signed, fused_into_branch, icmp, low_bits_only, register as register_int};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
