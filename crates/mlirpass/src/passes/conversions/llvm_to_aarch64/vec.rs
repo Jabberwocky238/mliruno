@@ -14,7 +14,7 @@
 //! - 取一道（常量下标）：`ext` 把它挪到第 0 道，浮点就是结果，整数再 `fmov` 到通用寄存器并按值的约定符号扩展（`i1` 取最低位）。
 //! - 放一道（常量下标）：铺满后按常量掩码合并。`shufflevector`：两个源各 `tbl` 一次（另一个源的字节下标越界取 0）再相或。
 //!
-//! - 加宽：`zext` / `sext`(shufflevector 取低半 / 高半) → `ushll{2}` / `sshll{2}`（道宽 8 / 16 / 32）；加宽乘：两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
+//! - 加宽：`zext` / `sext`(shufflevector 取低半 / 高半) → `ushll{2}` / `sshll{2}`（道宽 8 / 16 / 32）；加宽乘：两边都是它（同一半、同符号）的乘 → `umull{2}` / `smull{2}`，再加上累加 → `umlal{2}` / `smlal{2}`；加上一个加宽值 → `uaddw{2}` / `saddw{2}`；
 //!   `<4 x i32>` 取偶 / 奇道 → `uzp1` / `uzp2`，`<2 x i64>` 交换 / 拼接、取高半 → `ext #8`。
 //!
 //! - 短向量（不到 128 位，放寄存器低位；SPEC 12.20）：读写按位宽用 h / s / d；`zext` / `sext` 逐级 `ushll` / `sshll`，`trunc` 逐级 `xtn`。
@@ -1051,17 +1051,174 @@ impl<'a> Rule<'a> for VWidenHalf<llvm::SExtOp> {
     }
 }
 
-/// 已选成 `ushll` / `ushll2` 的值：（源，取的是不是高半）
-fn widened(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, bool)> {
-    let x = e.get(v)?;
-    let ssa = e.rw.ssa();
-    if let Some(u) = ssa.value(x).defining::<aarch64::UshllV2s>() {
-        return Some((u.rn, false));
-    }
-    ssa.value(x).defining::<aarch64::Ushll2V4s>().map(|u| (u.rn, true))
+/// 已选成 `ushll{2}` / `sshll{2}` 的加宽值
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Widened {
+    /// 加宽前的 128 位向量（取它的低半或高半）
+    src: ValueId,
+    /// 取的是高半（`*2` 形式）
+    hi: bool,
+    /// 加宽前的道宽（8 / 16 / 32）
+    from: u32,
+    signed: bool,
 }
 
-/// `<2 x i64>` 的 `mul`，两个操作数都是同一半的 u32 零扩展：`umull` / `umull2`（同 LLVM 的 `AArch64ISD::UMULL`）
+impl Widened {
+    /// 两个加宽值能合成一条（同一半、同道宽、同符号）
+    fn pairs(self, o: Self) -> bool {
+        self.hi == o.hi && self.from == o.from && self.signed == o.signed
+    }
+}
+
+/// 已选成 `ushll{2}` / `sshll{2}` 的值（见 `widen_half`）
+fn widened(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
+    let x = e.get(v)?;
+    let ssa = e.rw.ssa();
+    if let Some(u) = ssa.value(x).defining::<aarch64::UshllV8b>() {
+        return Some(Widened { src: u.rn, hi: false, from: 8, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Ushll2V16b>() {
+        return Some(Widened { src: u.rn, hi: true, from: 8, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::SshllV8b>() {
+        return Some(Widened { src: u.rn, hi: false, from: 8, signed: true });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Sshll2V16b>() {
+        return Some(Widened { src: u.rn, hi: true, from: 8, signed: true });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::UshllV4h>() {
+        return Some(Widened { src: u.rn, hi: false, from: 16, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Ushll2V8h>() {
+        return Some(Widened { src: u.rn, hi: true, from: 16, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::SshllV4h>() {
+        return Some(Widened { src: u.rn, hi: false, from: 16, signed: true });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Sshll2V8h>() {
+        return Some(Widened { src: u.rn, hi: true, from: 16, signed: true });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::UshllV2s>() {
+        return Some(Widened { src: u.rn, hi: false, from: 32, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Ushll2V4s>() {
+        return Some(Widened { src: u.rn, hi: true, from: 32, signed: false });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::SshllV2s>() {
+        return Some(Widened { src: u.rn, hi: false, from: 32, signed: true });
+    }
+    if let Some(u) = ssa.value(x).defining::<aarch64::Sshll2V4s>() {
+        return Some(Widened { src: u.rn, hi: true, from: 32, signed: true });
+    }
+    None
+}
+
+/// 已选成 `umull{2}` / `smull{2}` 的值：（Vn，Vm，两边的加宽方式）
+fn widened_product(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, ValueId, Widened)> {
+    let ssa = e.rw.ssa();
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmullV8b>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 8, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umull2V16b>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 8, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmullV8b>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 8, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smull2V16b>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 8, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmullV4h>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 16, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umull2V8h>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 16, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmullV4h>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 16, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smull2V8h>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 16, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmullV2s>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 32, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umull2V4s>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 32, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmullV2s>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 32, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smull2V4s>() {
+        return Some((m.rn, m.rm, Widened { src: m.rn, hi: true, from: 32, signed: true }));
+    }
+    None
+}
+
+/// 加宽乘：`umull{2}` / `smull{2}`
+fn mull(e: &mut Emit<'_, '_, '_>, w: Widened, rn: ValueId, rm: ValueId) -> Option<ValueId> {
+    Some(match (w.from, w.signed, w.hi) {
+        (8, false, false) => e.v(&aarch64::UmullV8b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, false, true) => e.v(&aarch64::Umull2V16b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, false) => e.v(&aarch64::SmullV8b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, true) => e.v(&aarch64::Smull2V16b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, false, false) => e.v(&aarch64::UmullV4h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, false, true) => e.v(&aarch64::Umull2V8h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, false) => e.v(&aarch64::SmullV4h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, true) => e.v(&aarch64::Smull2V8h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, false, false) => e.v(&aarch64::UmullV2s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, false, true) => e.v(&aarch64::Umull2V4s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, false) => e.v(&aarch64::SmullV2s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, true) => e.v(&aarch64::Smull2V4s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        _ => return None,
+    })
+}
+
+/// 加宽乘加：`umlal{2}` / `smlal{2}`
+fn mlal(e: &mut Emit<'_, '_, '_>, w: Widened, acc: ValueId, rn: ValueId, rm: ValueId) -> Option<ValueId> {
+    Some(match (w.from, w.signed, w.hi) {
+        (8, false, false) => e.v(&aarch64::UmlalV8b { acc, rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, false, true) => e.v(&aarch64::Umlal2V16b { acc, rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, false) => e.v(&aarch64::SmlalV8b { acc, rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, true) => e.v(&aarch64::Smlal2V16b { acc, rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, false, false) => e.v(&aarch64::UmlalV4h { acc, rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, false, true) => e.v(&aarch64::Umlal2V8h { acc, rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, false) => e.v(&aarch64::SmlalV4h { acc, rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, true) => e.v(&aarch64::Smlal2V8h { acc, rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, false, false) => e.v(&aarch64::UmlalV2s { acc, rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, false, true) => e.v(&aarch64::Umlal2V4s { acc, rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, false) => e.v(&aarch64::SmlalV2s { acc, rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, true) => e.v(&aarch64::Smlal2V4s { acc, rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        _ => return None,
+    })
+}
+
+/// 加宽加：`uaddw{2}` / `saddw{2}`（`rn` 是宽的一边）
+fn addw(e: &mut Emit<'_, '_, '_>, w: Widened, rn: ValueId, rm: ValueId) -> Option<ValueId> {
+    Some(match (w.from, w.signed, w.hi) {
+        (8, false, false) => e.v(&aarch64::UaddwV8b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, false, true) => e.v(&aarch64::Uaddw2V16b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, false) => e.v(&aarch64::SaddwV8b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (8, true, true) => e.v(&aarch64::Saddw2V16b { rn, rm, rd: aarch64::V8h::default(), ..Default::default() }),
+        (16, false, false) => e.v(&aarch64::UaddwV4h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, false, true) => e.v(&aarch64::Uaddw2V8h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, false) => e.v(&aarch64::SaddwV4h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (16, true, true) => e.v(&aarch64::Saddw2V8h { rn, rm, rd: aarch64::V4s::default(), ..Default::default() }),
+        (32, false, false) => e.v(&aarch64::UaddwV2s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, false, true) => e.v(&aarch64::Uaddw2V4s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, false) => e.v(&aarch64::SaddwV2s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        (32, true, true) => e.v(&aarch64::Saddw2V4s { rn, rm, rd: aarch64::V2d::default(), ..Default::default() }),
+        _ => return None,
+    })
+}
+
+/// 结果道宽 16 / 32 / 64 的整数向量（加宽指令的结果）
+fn widen_lanes(t: &Type<'_>) -> bool {
+    matches!(lanes(t), Some((16 | 32 | 64, false))) && !is_mask(t)
+}
+
+/// 整数向量的 `mul`，两个操作数是同一半、同道宽、同符号的加宽值：`umull{2}` / `smull{2}`（同 LLVM 的
+/// `AArch64ISD::UMULL` / `SMULL`）
 struct VMulWiden;
 
 impl<'a> Rule<'a> for VMulWiden {
@@ -1069,25 +1226,22 @@ impl<'a> Rule<'a> for VMulWiden {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
+        if !widen_lanes(&r.res) {
             return false;
         }
         let mut e = Emit::new(rw, op);
-        let (Some((a, ha)), Some((b, hb))) = (widened(&mut e, r.lhs), widened(&mut e, r.rhs)) else { return false };
-        if ha != hb {
+        let (Some(a), Some(b)) = (widened(&mut e, r.lhs), widened(&mut e, r.rhs)) else { return false };
+        if !a.pairs(b) {
             return false;
         }
-        let v = if ha {
-            e.v(&aarch64::Umull2V4s { rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
-        } else {
-            e.v(&aarch64::UmullV2s { rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
-        };
+        let Some(v) = mull(&mut e, a, a.src, b.src) else { return false };
         Cast::replace(e.rw, op, &[v]);
         true
     }
 }
 
-/// `<2 x i64>` 的 `add`，一边是 `umull` / `umull2`：`umlal` / `umlal2`（乘积单独的那条没人用就删了）
+/// 整数向量的 `add`：一边是加宽乘的积 → `umlal{2}` / `smlal{2}`；否则一边是加宽值 → `uaddw{2}` / `saddw{2}`
+/// （单独的乘积 / 加宽那条没人用就删了）
 struct VMulAddWiden;
 
 impl<'a> Rule<'a> for VMulAddWiden {
@@ -1095,28 +1249,21 @@ impl<'a> Rule<'a> for VMulAddWiden {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
+        if !widen_lanes(&r.res) {
             return false;
         }
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
-        let prod = |e: &Emit<'_, '_, '_>, v: ValueId| -> Option<(ValueId, ValueId, bool)> {
-            let ssa = e.rw.ssa();
-            if let Some(m) = ssa.value(v).defining::<aarch64::UmullV2s>() {
-                return Some((m.rn, m.rm, false));
-            }
-            ssa.value(v).defining::<aarch64::Umull2V4s>().map(|m| (m.rn, m.rm, true))
+        let v = match (widened_product(&e, y), widened_product(&e, x)) {
+            (Some((a, b, w)), _) => mlal(&mut e, w, x, a, b),
+            (None, Some((a, b, w))) => mlal(&mut e, w, y, a, b),
+            (None, None) => match (widened(&mut e, r.rhs), widened(&mut e, r.lhs)) {
+                (Some(w), _) => addw(&mut e, w, x, w.src),
+                (None, Some(w)) => addw(&mut e, w, y, w.src),
+                (None, None) => None,
+            },
         };
-        let (acc, (a, b, hi)) = match (prod(&e, y), prod(&e, x)) {
-            (Some(p), _) => (x, p),
-            (None, Some(p)) => (y, p),
-            (None, None) => return false,
-        };
-        let v = if hi {
-            e.v(&aarch64::Umlal2V4s { acc, rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
-        } else {
-            e.v(&aarch64::UmlalV2s { acc, rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
-        };
+        let Some(v) = v else { return false };
         Cast::replace(e.rw, op, &[v]);
         true
     }
