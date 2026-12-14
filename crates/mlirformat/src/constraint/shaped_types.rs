@@ -68,29 +68,39 @@ impl<T: TypeConstraint> TypeConstraint for FixedVectorOfAnyRank<T> {
     }
 }
 
-/// `VectorOfLengthAndType<[N], [T]>`：秩大于 0、元素个数为 `N` 的 vector
-pub struct VectorOfLengthAndType<const N: i64, T>(PhantomData<T>);
+/// 元素个数是 `ns` 中非 0 的某一个
+fn length_in(s: &Shaped<'_>, ns: &[i64]) -> bool {
+    elements(s).is_some_and(|e| ns.iter().any(|n| *n != 0 && *n == e))
+}
 
-impl<const N: i64, T: TypeConstraint> TypeConstraint for VectorOfLengthAndType<N, T> {
+/// 长度写成 `4/8/16`（0 表示没有）
+fn lengths(ns: &[i64]) -> String {
+    ns.iter().filter(|n| **n != 0).map(|n| format!("{n}")).collect::<alloc::vec::Vec<_>>().join("/")
+}
+
+/// `VectorOfLengthAndType<[N, N2, ..], [T]>`：秩大于 0、元素个数为所列之一的 vector（写成 `VectorOfLengthAndType<N, T, N2, N3, N4>`，没有的为 0）
+pub struct VectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
+
+impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for VectorOfLengthAndType<N, T, N2, N3, N4> {
     fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0) && elements(s) == Some(N))
+        container::<T>(ty, ShapedKind::Vector, |s| rank(s).is_some_and(|r| r > 0) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
-        format!("vector of {} values of length {N}", T::summary())
+        format!("vector of {} values of length {}", T::summary(), lengths(&[N, N2, N3, N4]))
     }
 }
 
-/// `FixedVectorOfLengthAndType<[N], [T]>`：定长、元素个数为 `N` 的 vector
-pub struct FixedVectorOfLengthAndType<const N: i64, T>(PhantomData<T>);
+/// `FixedVectorOfLengthAndType<[N, N2, ..], [T]>`：定长、元素个数为所列之一的 vector（写法同上）
+pub struct FixedVectorOfLengthAndType<const N: i64, T, const N2: i64 = 0, const N3: i64 = 0, const N4: i64 = 0>(PhantomData<T>);
 
-impl<const N: i64, T: TypeConstraint> TypeConstraint for FixedVectorOfLengthAndType<N, T> {
+impl<const N: i64, T: TypeConstraint, const N2: i64, const N3: i64, const N4: i64> TypeConstraint for FixedVectorOfLengthAndType<N, T, N2, N3, N4> {
     fn holds(ty: &Type<'_>) -> bool {
-        container::<T>(ty, ShapedKind::Vector, |s| fixed(s) && elements(s) == Some(N))
+        container::<T>(ty, ShapedKind::Vector, |s| fixed(s) && length_in(s, &[N, N2, N3, N4]))
     }
 
     fn summary() -> String {
-        format!("fixed-length vector of {} values of length {N}", T::summary())
+        format!("fixed-length vector of {} values of length {}", T::summary(), lengths(&[N, N2, N3, N4]))
     }
 }
 

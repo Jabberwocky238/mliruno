@@ -19,9 +19,9 @@ use super::{Arity, Field, Role, Schema};
 
 /// 公共类型约束词汇（`mlirformat` 导出的、实现 `TypeConstraint` 的类型，名字同 ODS）：`traits(..)` 里的这些名字（及其泛型参数里出现的）
 /// 由宏从 `::mliruno::format` 引入；不在表里的名字（方言自己的约束）按写的路径解析。带 `<..>` 的项都是类型约束
-const TYPE_CONSTRAINTS: [&str; 63] = [
+const TYPE_CONSTRAINTS: [&str; 71] = [
     "AnyTypeOf", "AnyType", "I", "I1", "I8", "I16", "I32", "I64", "I128", "SI", "UI", "AnyI", "AnyInteger", "AnySignlessInteger", "AnySignedInteger",
-    "AnyUnsignedInteger", "Index", "AnySignlessIntegerOrIndex", "AnyFloat", "F", "F16", "F32", "F64", "F80", "F128", "BF16", "TF32", "AnyComplex", "Complex",
+    "AnyUnsignedInteger", "Index", "AnySignlessIntegerOrIndex", "AnyFloat", "F", "F16", "F32", "F64", "F80", "F128", "BF16", "TF32", "F8E4M3FN", "F8E5M2", "F8E4M3FNUZ", "F8E5M2FNUZ", "F8E8M0FNU", "F6E2M3FN", "F6E3M2FN", "F4E2M1FN", "AnyComplex", "Complex",
     "BoolLike", "FloatLike", "SignlessIntegerOrIndexLike", "NonZeroSignlessIntegerOrIndexLike", "SignlessFixedWidthIntegerLike", "IndexCastLike", "BitcastLike",
     "VectorOfNonZeroRankOf", "VectorOfAnyRankOf", "FixedVectorOfAnyRank", "VectorOfLengthAndType", "FixedVectorOfLengthAndType", "VectorOfRankAndType",
     "AnyVectorOfNonZeroRank", "AnyVectorOfAnyRank", "TensorOf", "RankedTensorOf", "AnyTensor", "AnyRankedTensor", "AnySparseTensor", "MemRefOf", "AnyMemRef",

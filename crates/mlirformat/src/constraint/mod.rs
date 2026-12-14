@@ -22,7 +22,7 @@ pub use shaped_types::{
 pub use transform_types::{TransformHandleTypeInterface, TransformParamTypeInterface, TransformValueHandleTypeInterface};
 pub use type_matches::{TypeMatch, TypesMatchWith};
 pub use types::{
-    AnyComplex, AnyFloat, AnyI, AnyInteger, AnySignedInteger, AnySignlessInteger, AnySignlessIntegerOrIndex, AnyType, AnyTypeOf, AnyUnsignedInteger, BF16, BitcastLike, BoolLike, Complex, F, F16, F32, F64, F80, F128, FloatLike, I, I1, I8, I16, I32, I64,
+    AnyComplex, AnyFloat, AnyI, AnyInteger, AnySignedInteger, AnySignlessInteger, AnySignlessIntegerOrIndex, AnyType, AnyTypeOf, AnyUnsignedInteger, BF16, BitcastLike, BoolLike, Complex, F, F16, F32, F64, F80, F128, F4E2M1FN, F6E2M3FN, F6E3M2FN, F8E4M3FN, F8E4M3FNUZ, F8E5M2, F8E5M2FNUZ, F8E8M0FNU, FloatLike, I, I1, I8, I16, I32, I64,
     I128, Index, IndexCastLike, NonZeroSignlessIntegerOrIndexLike, SI, SignlessFixedWidthIntegerLike, SignlessIntegerOrIndexLike, TF32, TypeConstraint, UI,
 };
 

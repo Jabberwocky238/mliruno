@@ -285,6 +285,110 @@ impl TypeConstraint for TF32 {
     }
 }
 
+/// `F8E4M3FN`
+pub struct F8E4M3FN;
+
+impl TypeConstraint for F8E4M3FN {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F8E4M3FN)
+    }
+
+    fn summary() -> String {
+        String::from("f8E4M3FN type")
+    }
+}
+
+/// `F8E5M2`
+pub struct F8E5M2;
+
+impl TypeConstraint for F8E5M2 {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F8E5M2)
+    }
+
+    fn summary() -> String {
+        String::from("f8E5M2 type")
+    }
+}
+
+/// `F8E4M3FNUZ`
+pub struct F8E4M3FNUZ;
+
+impl TypeConstraint for F8E4M3FNUZ {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F8E4M3FNUZ)
+    }
+
+    fn summary() -> String {
+        String::from("f8E4M3FNUZ type")
+    }
+}
+
+/// `F8E5M2FNUZ`
+pub struct F8E5M2FNUZ;
+
+impl TypeConstraint for F8E5M2FNUZ {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F8E5M2FNUZ)
+    }
+
+    fn summary() -> String {
+        String::from("f8E5M2FNUZ type")
+    }
+}
+
+/// `F8E8M0FNU`
+pub struct F8E8M0FNU;
+
+impl TypeConstraint for F8E8M0FNU {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F8E8M0FNU)
+    }
+
+    fn summary() -> String {
+        String::from("f8E8M0FNU type")
+    }
+}
+
+/// `F6E2M3FN`
+pub struct F6E2M3FN;
+
+impl TypeConstraint for F6E2M3FN {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F6E2M3FN)
+    }
+
+    fn summary() -> String {
+        String::from("f6E2M3FN type")
+    }
+}
+
+/// `F6E3M2FN`
+pub struct F6E3M2FN;
+
+impl TypeConstraint for F6E3M2FN {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F6E3M2FN)
+    }
+
+    fn summary() -> String {
+        String::from("f6E3M2FN type")
+    }
+}
+
+/// `F4E2M1FN`
+pub struct F4E2M1FN;
+
+impl TypeConstraint for F4E2M1FN {
+    fn holds(ty: &Type<'_>) -> bool {
+        *ty == Type::Float(FloatKind::F4E2M1FN)
+    }
+
+    fn summary() -> String {
+        String::from("f4E2M1FN type")
+    }
+}
+
 /// `AnyComplex`
 pub struct AnyComplex;
 
