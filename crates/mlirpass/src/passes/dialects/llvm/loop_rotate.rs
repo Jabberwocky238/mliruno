@@ -12,6 +12,7 @@
 //!   个、没有 `alloca` 与 `noduplicate` / `convergent` 调用。
 //! - `H` 里定义、在 `H` 外用到的值改由 `B`（用处被 `B` 支配时）或 `X`（被 `X` 支配时）的块参数接；都不是就不转。
 //! - 每轮少一次跳转；入口的判断多数时候是常量，之后的 instcombine 折掉。
+//! - 出口块挪到回边块紧后面：回边上只要一条跳回循环的条件跳转，出口顺序落下。
 
 use alloc::vec::Vec;
 
@@ -201,6 +202,12 @@ impl LoopRotate {
         }
         // 3. 原来的头没有前驱了
         ssa.erase_blocks(&[hb]);
+        // 4. 布局：出口块紧跟回边块（同 LLVM 旋转后的布局）——选指令对回边的 cond_br 只出一条跳回循环的条件跳转、
+        //    出口顺序落下；不然出口在别处时是条件跳转 + 无条件跳转两条，旋转白做
+        let rest: Vec<BlockId> = ssa.region(r).blocks().iter().copied().filter(|&b| b != exit).collect();
+        if let Some(p) = rest.iter().position(|&b| b == lb) {
+            ssa.block_mut(exit).move_to(r, p + 1);
+        }
         true
     }
 }
