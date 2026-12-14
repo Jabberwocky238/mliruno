@@ -4,7 +4,9 @@
 //! - 去向：合流块本身，或只有一条 `llvm.br ^合流(常量..)`、前驱都是这个 switch 的块；全部去向（含 default）汇到同一个合流块；
 //! - case 至少 3 个，case 值的跨度 ≤ 256 且 ≤ case 数的两倍（够稠密）；default 是只有 `llvm.unreachable` 的块时没有缺省值；
 //! - 每个合流参数一张表（`private constant` 全局量，跨度内没有 case 的位置填缺省值）；各去向传的同一个常量不建表；
-//!   有缺省值时下标越界先钳到 0 再读（不越界读），读出的值再按越界选缺省值。
+//!   有缺省值时下标越界先钳到 0 再读（不越界读），读出的值再按越界选缺省值；
+//! - 同 LLVM 按 known bits 判下标必在表内：switch 值无符号的上界 M 已知（`and` 常量、`zext`、`urem` / `lshr` 常量）、case 都非负、
+//!   0..=M 够稠密时，表从 0 排到 M（没有 case 的位置填缺省值），不做越界检查（rustc 的 `match b & 7 { 0.. 6, _ }`）。
 //!
 //! 要在模块里加全局量，在模块层跑（各函数依次处理）。
 
@@ -17,6 +19,7 @@ use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::{case_values, Build};
+use super::instcombine::{cint, mask, width};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
@@ -55,6 +58,37 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
     Some((t, branches.operands(ssa, sw, k)?))
 }
 
+/// 整数值 `v` 无符号的上界（看不出时取位宽的全 1）
+fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
+    let w = width(ssa.value(v).ty())?;
+    let all = mask(u64::MAX, w);
+    if let Some(c) = cint(ssa, v) {
+        return Some(c);
+    }
+    if depth == 0 {
+        return Some(all);
+    }
+    let sub = |x: ValueId| umax(ssa, x, depth - 1).unwrap_or(all);
+    let m = if let Some(a) = ssa.value(v).defining::<llvm::AndOp>() {
+        sub(a.lhs).min(sub(a.rhs))
+    } else if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
+        sub(z.arg)
+    } else if let Some(r) = ssa.value(v).defining::<llvm::URemOp>() {
+        match cint(ssa, r.rhs) {
+            Some(c) if c > 0 => sub(r.lhs).min(c - 1),
+            _ => all,
+        }
+    } else if let Some(r) = ssa.value(v).defining::<llvm::LShrOp>() {
+        match cint(ssa, r.rhs) {
+            Some(k) if k < u64::from(w) => sub(r.lhs) >> k,
+            _ => all,
+        }
+    } else {
+        all
+    };
+    Some(m.min(all))
+}
+
 /// 只有 `llvm.unreachable` 的块
 fn unreachable_block(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
     let blk = ssa.block(b);
@@ -85,9 +119,21 @@ impl Pass for SwitchToTable {
                 if vals.len() < 3 || vals.len() != s.case_destinations.len() {
                     continue;
                 }
-                let (lo, hi) = (*vals.iter().min().expect("非空"), *vals.iter().max().expect("非空"));
-                let Some(range) = hi.checked_sub(lo).and_then(|r| r.checked_add(1)) else { continue };
-                if range > MAX_RANGE || range > 2 * vals.len() as i64 {
+                let (mut lo, hi) = (*vals.iter().min().expect("非空"), *vals.iter().max().expect("非空"));
+                let Some(mut range) = hi.checked_sub(lo).and_then(|r| r.checked_add(1)) else { continue };
+                // 下标必在表内：表排满 0..=M（缺省值也算一个去向，算稠密时多算一个）
+                let has_default = !unreachable_block(ssa, s.default_destination);
+                let covered = has_default
+                    && lo >= 0
+                    && umax(ssa, s.value, 6).is_some_and(|m| {
+                        let m = m as i64;
+                        m >= hi && m < MAX_RANGE && m + 1 <= 2 * (vals.len() as i64 + 1)
+                    });
+                if covered {
+                    lo = 0;
+                    range = umax(ssa, s.value, 6).expect("上面算过") as i64 + 1;
+                }
+                if range > MAX_RANGE || range > 2 * vals.len() as i64 + i64::from(covered) * 2 {
                     continue;
                 }
                 // 各去向：后继 0 是 default，之后依次是各 case
@@ -95,7 +141,6 @@ impl Pass for SwitchToTable {
                 if succs.first() != Some(&s.default_destination) {
                     continue;
                 }
-                let has_default = !unreachable_block(ssa, s.default_destination);
                 let mut merge: Option<BlockId> = None;
                 let mut rows: Vec<Vec<ValueId>> = Vec::new();
                 let mut ok = true;
@@ -124,7 +169,7 @@ impl Pass for SwitchToTable {
                 let x = s.value;
                 // 跨度要在 switch 值的位宽里写得下（越界比较的常量）
                 let Type::Integer { width, .. } = *ssa.value(x).ty() else { continue };
-                if width < 63 && range >= 1i64 << width {
+                if !covered && width < 63 && range >= 1i64 << width {
                     continue;
                 }
                 let at = At::Before(sw);
@@ -137,7 +182,7 @@ impl Pass for SwitchToTable {
                     let c = int(&mut b, lo, &xty);
                     b.value(&llvm::SubOp { lhs: x, rhs: c, res: xty.clone(), ..Default::default() }, at)
                 };
-                let (inb, safe) = if has_default {
+                let (inb, safe) = if has_default && !covered {
                     let n = int(&mut b, range, &xty);
                     let i1 = mlirformat::Cursor::fixed_type("i1");
                     let inb = b.value(&llvm::ICmpOp { predicate: llvm::ICmpPredicate::Ult, lhs: idx, rhs: n, res: i1, ..Default::default() }, at);
@@ -207,5 +252,59 @@ impl Pass for SwitchToTable {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::PassManager;
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(SwitchToTable::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// `match b & 7 { 0..=6 => .., _ => 37 }`：下标的上界 7 已知，表排满 0..=7（7 填缺省值），不做越界检查
+    #[test]
+    fn known_range_no_check() {
+        let src = r#"module {
+  llvm.func @f(%b: i8) -> i64 {
+    %c7 = llvm.mlir.constant(7 : i8) : i8
+    %x = llvm.and %b, %c7 : i8
+    llvm.switch %x : i8, ^d [
+      0: ^m(%k3 : i64),
+      1: ^m(%k7 : i64),
+      2: ^m(%k11 : i64),
+      3: ^m(%k19 : i64),
+      4: ^m(%k23 : i64),
+      5: ^m(%k29 : i64),
+      6: ^m(%k31 : i64)
+    ]
+  ^d:
+    llvm.br ^m(%k37 : i64)
+  ^m(%r: i64):
+    llvm.return %r : i64
+  }
+}
+"#;
+        // 常量定义在入口块前面（switch 的去向参数要支配）
+        let src = src.replace(
+            "    %c7 = llvm.mlir.constant(7 : i8) : i8\n",
+            "    %c7 = llvm.mlir.constant(7 : i8) : i8\n    %k3 = llvm.mlir.constant(3 : i64) : i64\n    %k7 = llvm.mlir.constant(7 : i64) : i64\n    %k11 = llvm.mlir.constant(11 : i64) : i64\n    %k19 = llvm.mlir.constant(19 : i64) : i64\n    %k23 = llvm.mlir.constant(23 : i64) : i64\n    %k29 = llvm.mlir.constant(29 : i64) : i64\n    %k31 = llvm.mlir.constant(31 : i64) : i64\n    %k37 = llvm.mlir.constant(37 : i64) : i64\n",
+        );
+        let got = run(&src);
+        assert!(!got.contains("llvm.switch"), "{got}");
+        assert!(got.contains("[3, 7, 11, 19, 23, 29, 31, 37]"), "{got}");
+        assert!(!got.contains("llvm.icmp") && !got.contains("llvm.select"), "{got}");
     }
 }
