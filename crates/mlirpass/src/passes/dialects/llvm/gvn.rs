@@ -152,15 +152,15 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 2. 冗余读
         let mem = FuncAlias::<P>::new(ssa, func, r);
-        let clobbers: Vec<Vec<Clobber>> = blocks.iter().map(|&b| self.block_clobbers(ssa, b)).collect();
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
             self.loads(ssa, &mem, blocks[b], &mut known);
             for &c in &children[b] {
                 let mut k = known.clone();
                 if preds[c] != [b] {
+                    // 写的位置用到时现取：前面块里的读被换掉、删掉后，写的地址可能已改成替换的值（预先取的会指向删掉的值）
                     for p in paths_between(&preds, b, c) {
-                        for cl in &clobbers[p] {
+                        for cl in &self.block_clobbers(ssa, blocks[p]) {
                             forget(ssa, &mem, &mut k, cl);
                         }
                     }
