@@ -143,6 +143,8 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::SwitchOp> {
             (p.0, Some(p))
         } else {
             let Some(v) = e.get(r.value) else { return false };
+            // 二分用有符号比较：窄值显式按位宽符号扩展一次（取数、zext 等来的可能是零扩展的，不依赖约定）
+            let v = if ks.len() > BISECT_MIN && w < 64 { e.sext(v, w) } else { v };
             (v, None)
         };
         // 先在原块里备好各分支的比较值（放不进立即数的）与块参数
@@ -226,7 +228,7 @@ fn plan(steps: &mut Vec<Step>, lo: usize, hi: usize) {
 /// 一个 case：（比较的值，右边：寄存器或立即数，去向，块参数，规范化后的值）
 type Case = (ValueId, Result<ValueId, i64>, BlockId, Vec<ValueId>, i64);
 
-/// switch 按 case 值二分：值按约定符号扩展在 64 位里，用有符号比较。先在 switch 处一次切出所有要用的块（布局次序同
+/// switch 按 case 值二分：值已按位宽符号扩展到 64 位（见 `Switch` 规则），用有符号比较。先在 switch 处一次切出所有要用的块（布局次序同
 /// [`plan`] 的先序，落空的边都连到布局上的下一块），再逐块填比较与跳转
 fn bisect<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, mut cases: Vec<Case>, default: Dest) {
     cases.sort_by_key(|c| c.4);
