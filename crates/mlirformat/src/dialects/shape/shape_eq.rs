@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.shape_eq",
     format = "$shapes attr-dict `:` type($shapes)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, NoMemoryEffect, AnyTypeOf<Shape_ShapeOrExtentTensorType>(shapes), I1(result))
 )]
 pub struct ShapeEqOp {
     pub shapes: Vec<ValueId>,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.size_to_index",
     format = "$arg attr-dict `:` type($arg)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<Shape_SizeOrIndexType>(arg), Index(result))
 )]
 pub struct SizeToIndexOp {
     pub arg: ValueId,

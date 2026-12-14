@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.meet",
     format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)",
-    traits(IsCommutative)
+    traits(IsCommutative, AnyTypeOf<Shape_AnyShapeOrSizeType>(arg0, arg1, result))
 )]
 pub struct MeetOp {
     pub arg0: ValueId,

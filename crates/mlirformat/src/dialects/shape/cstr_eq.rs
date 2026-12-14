@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.cstr_eq",
     format = "$shapes attr-dict `:` type($shapes)",
-    traits(IsCommutative)
+    traits(IsCommutative, AnyTypeOf<Shape_ShapeOrExtentTensorType>(shapes), AnyTypeOf<Shape_WitnessType>(result))
 )]
 pub struct CstrEqOp {
     pub shapes: Vec<ValueId>,

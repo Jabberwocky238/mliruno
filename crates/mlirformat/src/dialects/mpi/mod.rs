@@ -15,6 +15,27 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 mod constraints;
 use constraints::{AnyNon0RankedMemRef, MPI_Comm, MPI_ErrorClassAttr, MPI_Request, MPI_Retval, SameBufferElementType};
 
+/// 归约运算（上游 `MPI_ReductionOpEnum`，`I32EnumAttr`：custom 形式写关键字，通用形式存 `i32`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
+#[allow(non_camel_case_types)]
+pub enum MPI_ReductionOpEnum {
+    MPI_OP_NULL,
+    MPI_MAX,
+    MPI_MIN,
+    MPI_SUM,
+    MPI_PROD,
+    MPI_LAND,
+    MPI_BAND,
+    MPI_LOR,
+    MPI_BOR,
+    MPI_LXOR,
+    MPI_BXOR,
+    MPI_MINLOC,
+    MPI_MAXLOC,
+    MPI_REPLACE,
+}
+
 #[mlir::dialect("mpi")]
 pub struct MpiDialect;
 

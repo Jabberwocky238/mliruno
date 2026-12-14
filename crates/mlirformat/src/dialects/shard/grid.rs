@@ -28,7 +28,10 @@ impl<'a> IRParse<'a> for GridOp {
                 if p.eat("?") {
                     dims.push(mlircontext::Dim::DYNAMIC);
                 } else {
-                    dims.push(p.number::<i64>()?);
+                    // 负的维（上游读得进、由校验报错）
+                    let neg = p.eat("-");
+                    let n = p.number::<i64>()?;
+                    dims.push(if neg { -n } else { n });
                 }
                 if !p.eat("x") {
                     break;

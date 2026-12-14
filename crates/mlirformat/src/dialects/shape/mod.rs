@@ -12,7 +12,7 @@ use mlircontext::{Attribute, RegionId, Type, ValueId};
 #[allow(unused_imports)]
 use crate::mlir;
 
-use constraints::{AssumingAllInputs, CstrBroadcastableShapes, ShapeOrExtentTensor, SizeOrIndex, YieldMatchesParent};
+use constraints::{AnyShaped, AssumingAllInputs, CstrBroadcastableShapes, IndexElementsAttr, IndexTensor, ShapeOrExtentTensor, Shape_AnyShapeOrSizeType, Shape_ExtentTensorType, Shape_ShapeOrExtentTensorType, Shape_ShapeOrSizeType, Shape_ShapeType, Shape_SizeOrIndexType, Shape_SizeType, Shape_ValueShapeType, Shape_WitnessType, ShapedOrValueShape, SizeOrIndex, ValueAsShapeArg, YieldMatchesParent};
 
 #[mlir::dialect("shape")]
 pub struct ShapeDialect;

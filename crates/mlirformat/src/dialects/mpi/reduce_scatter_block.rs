@@ -9,7 +9,7 @@ use super::*;
 pub struct ReduceScatterBlockOp {
     pub sendbuf: ValueId,
     pub recvbuf: ValueId,
-    pub op: Attribute<'static>,
+    pub op: MPI_ReductionOpEnum,
     pub comm: ValueId,
     #[dtype(stripped = "!mpi.retval")]
     pub retval: Option<Type<'static>>,

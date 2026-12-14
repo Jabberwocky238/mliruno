@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Context, OpId, ShapedType as _, Type, ValueId};
 
 use crate::{Constraint, SsaCfg};
 
@@ -78,5 +78,62 @@ impl Constraint<(&alloc::vec::Vec<ValueId>,)> for YieldMatchesParent {
             return Err(String::from("types mismatch between yield op and its parent"));
         }
         Ok(())
+    }
+}
+
+/// 有秩、一维、元素为 `index` 的张量（上游 `Shape_ExtentTensorType`）
+fn extent_tensor(t: &Type<'_>) -> bool {
+    mlircontext::TensorType::try_from(t).is_ok_and(|x| x.rank() == Some(1) && *x.elem() == Type::Index)
+}
+
+/// shape 方言的类型约束：上游这几个 TypeDef 的 summary 为空，报错里就是空的（"must be , but got .."）
+macro_rules! shape_type {
+    ($name:ident, $summary:literal, |$t:ident| $holds:expr) => {
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+
+        impl crate::TypeConstraint for $name {
+            fn holds($t: &Type<'_>) -> bool {
+                $holds
+            }
+
+            fn summary() -> String {
+                String::from($summary)
+            }
+        }
+    };
+}
+
+shape_type!(Shape_ShapeType, "", |t| is_shape_type(t, "shape"));
+shape_type!(Shape_SizeType, "", |t| is_shape_type(t, "size"));
+shape_type!(Shape_WitnessType, "", |t| is_shape_type(t, "witness"));
+shape_type!(Shape_ValueShapeType, "", |t| is_shape_type(t, "value_shape"));
+shape_type!(Shape_ExtentTensorType, "1D tensor of index values", |t| extent_tensor(t));
+shape_type!(Shape_ShapeOrExtentTensorType, "shape or extent tensor", |t| is_shape_type(t, "shape") || extent_tensor(t));
+shape_type!(Shape_SizeOrIndexType, "size or index", |t| is_shape_type(t, "size") || *t == Type::Index);
+shape_type!(Shape_ShapeOrSizeType, "shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size"));
+shape_type!(Shape_AnyShapeOrSizeType, "any shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size") || extent_tensor(t) || *t == Type::Index);
+shape_type!(IndexTensor, "tensor of index values", |t| mlircontext::TensorType::try_from(t).is_ok_and(|x| *x.elem() == Type::Index));
+shape_type!(AnyShaped, "shaped of any non-token type values", |t| matches!(t, Type::Shaped(_)));
+shape_type!(ShapedOrValueShape, "shaped of any non-token type values or ", |t| matches!(t, Type::Shaped(_)) || is_shape_type(t, "value_shape"));
+shape_type!(ValueAsShapeArg, "1D tensor of integer or index values or ", |t| {
+    mlircontext::TensorType::try_from(t).is_ok_and(|x| x.rank() == Some(1) && matches!(x.elem(), Type::Integer { .. } | Type::Index)) || is_shape_type(t, "value_shape")
+});
+
+/// `IndexElementsAttr`：元素为 `index` 的 dense 属性
+pub struct IndexElementsAttr;
+
+impl crate::AttrConstraint for IndexElementsAttr {
+    fn holds(a: &mlircontext::Attribute<'_>) -> bool {
+        match a {
+            mlircontext::Attribute::Builtin { name, ty: Some(t), .. } if &**name == "dense" => {
+                mlircontext::TensorType::try_from(t).is_ok_and(|x| *x.elem() == Type::Index)
+            }
+            _ => false,
+        }
+    }
+
+    fn summary() -> String {
+        String::from("index elements attribute")
     }
 }

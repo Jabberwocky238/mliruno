@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.from_extents",
     format = "$extents attr-dict `:` type($extents)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<Shape_SizeOrIndexType>(extents), AnyTypeOf<Shape_ShapeType>(shape))
 )]
 pub struct FromExtentsOp {
     pub extents: Vec<ValueId>,

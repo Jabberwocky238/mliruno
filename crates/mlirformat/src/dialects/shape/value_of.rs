@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "shape.value_of",
     format = "$arg attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<Shape_ValueShapeType>(arg), AnyTypeOf<AnyShaped>(result))
 )]
 pub struct ValueOfOp {
     pub arg: ValueId,
