@@ -69,12 +69,14 @@ fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
         && ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).get::<llvm::MulOp>().is_some() && ssa.op(d).parent_block() == ssa.op(like).parent_block())
 }
 
-fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
+/// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
+/// 中间拆块的 op（riscv 的分支式 select）可能把 add 挪到别的块，这时 add 照样要合成，不然乘法没人转
+fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let &[res] = ssa.op(mul).results() else { return None };
     let [u] = ssa.value(res).uses() else { return None };
     let user = ssa.op(u.op);
-    if user.parent_block() != ssa.op(mul).parent_block() {
+    if same_block && user.parent_block() != ssa.op(mul).parent_block() {
         return None;
     }
     let ok = match (user.get::<llvm::AddOp>(), user.get::<llvm::SubOp>()) {
@@ -244,7 +246,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     let (v, d, x, y) = cand.iter().find_map(|&v| {
         let d = rw.ssa().value(v).defining_op()?;
         let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
-        (fused_mul(rw, d) == Some(op)).then_some((v, d, m.lhs, m.rhs))
+        (fused_mul(rw, d, false) == Some(op)).then_some((v, d, m.lhs, m.rhs))
     })?;
     let other = if v == rhs { lhs } else { rhs };
     let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
@@ -291,8 +293,9 @@ pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId, xlen: u32) -> 
 }
 
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
-/// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）
-fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+/// 不先把比较结果物化成 0 / 1 再比一次，同 LLVM 的 `cmp` + `csel`）。`same_block` 只在比较那边决定留不留时要：
+/// 留下之后 select 可能已被前面拆块的 op（riscv 的分支式 select）挪到别的块，这时 select 照样要合成，不然比较没人转
+fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
     if wide_of(ssa.value(c.lhs).ty(), E::XLEN) {
@@ -301,7 +304,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     let s = ssa.op(u.op).get::<llvm::SelectOp>()?;
-    (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block()).then_some(u.op)
+    (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
 /// `llvm::ICmpOp`（`i128`）
@@ -325,7 +328,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op).is_some() {
+        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() {
             return false;
         }
         let Some((flags, cond)) = icmp(e, r) else { return false };
@@ -451,7 +454,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
             return fselect(e, op, r);
         }
         let rw = &*e.rw();
-        let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<E>(rw, d) == Some(op));
+        let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<E>(rw, d, false) == Some(op));
         if let Some(d) = fused {
             let Some(c) = e.rw().ssa().op(d).get::<llvm::ICmpOp>() else { return false };
             // 两个值先取好（不改标志），比较紧挨着条件选择
@@ -499,7 +502,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
         if let [u] = e.rw().ssa().value(res).uses()
             && let user = u.op
             && e.rw().ssa().op(user).get::<llvm::MulOp>().is_some()
-            && fused_mul(e.rw(), user).is_none()
+            && fused_mul(e.rw(), user, true).is_none()
             && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
         {
             return false;
@@ -795,7 +798,7 @@ impl<'a> IntBinary<'a> for llvm::MulOp {
     where
         'a: 's,
     {
-        if fused_mul(e.rw(), op).is_some() {
+        if fused_mul(e.rw(), op, true).is_some() {
             return Some(false);
         }
         let parts = mul_u32_parts(e, op)?;
