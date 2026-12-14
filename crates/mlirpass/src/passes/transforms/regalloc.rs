@@ -157,6 +157,15 @@ pub(super) trait Isa {
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId;
     /// 把 `v` 存到 `base + off`（槽的大小见 [`Isa::slot_units`]）
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
+    /// 溢出：把 `v` 写进它的溢出槽（缺省同 [`Isa::store`]）。同一个槽先后放共用一个位置的几个值（跳转实参与块参数，
+    /// 如向量累加器的初值是 64 位的 `d`、块参数是 128 位的 `q`），写入要写满之后按最宽的值读回的宽度
+    fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        self.store(cx, c, v, base, off);
+    }
+    /// 寄存器类型 `t` 的字节数：从溢出槽读回时取共用这个位置的各值里最宽的类型
+    fn reg_bytes(&self, _t: &Type<'_>) -> u32 {
+        8
+    }
     /// 把 `a`、`b` 存到相邻的两个 8 字节槽 `base + off`、`base + off + 8`（序言保存被调用者保存寄存器用；aarch64 用 `stp`）
     fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
         self.store(cx, c, a, base, off);
@@ -1073,11 +1082,17 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), &ty, n))
             }
             (Loc::Slot(s), Loc::Reg(_, n)) => {
-                let ty = self.isa.assign(self.ssa().value(prog.value(held.vregs[0])).ty(), n);
+                // 共用这个位置的值里最宽的（同宽取头一个）：块参数比跳转实参宽时按块参数读满
+                let widest = held.vregs.iter().map(|&vr| prog.value(vr)).fold(None, |best: Option<ValueId>, v| match best {
+                    Some(b) if self.isa.reg_bytes(self.ssa().value(v).ty()) <= self.isa.reg_bytes(self.ssa().value(b).ty()) => Some(b),
+                    _ => Some(v),
+                });
+                let v = widest.ok_or_else(|| format!("栈槽 {s} 里没有值"))?;
+                let ty = self.isa.assign(self.ssa().value(v).ty(), n);
                 Some(self.isa.load(&mut self.cx, c, &ty, sp1, slots + 8 * s as i64, n))
             }
             (Loc::Reg(..), Loc::Slot(s)) => {
-                self.isa.store(&mut self.cx, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
+                self.isa.spill(&mut self.cx, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
                 None
             }
             (Loc::Slot(_), Loc::Slot(_)) => return Err(String::from("regalloc2 给了栈槽到栈槽的搬运")),

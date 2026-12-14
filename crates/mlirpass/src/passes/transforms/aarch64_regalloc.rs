@@ -940,6 +940,30 @@ impl Isa for Aarch64 {
         cx.put(c, &aarch64::Str { data: v, kind, rn: base, offset: Lo12::Imm(off), unscaled: false });
     }
 
+    /// 浮点 / SIMD 寄存器一律按 128 位写满 16 字节的槽：写 `b` / `h` / `s` / `d` 的指令都把寄存器其余位清零，
+    /// 写满不改值；共用这个槽的块参数可能是 `q`，按 128 位读回（op_add64 的向量累加器：初值 `d`，只写 8 字节时高半是栈上的旧值）
+    fn spill(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
+        if Fpr::try_from(cx.ssa.value(v).ty()).is_err() {
+            return self.store(cx, c, v, base, off);
+        }
+        let (base, off) = self.addr(cx, c, base, off, 16);
+        cx.put(c, &aarch64::Str { data: v, kind: DataKind::Fp(FpSize::Q), rn: base, offset: Lo12::Imm(off), unscaled: false });
+    }
+
+    fn reg_bytes(&self, t: &Type<'_>) -> u32 {
+        match (Gpr::try_from(t), Fpr::try_from(t)) {
+            (Ok(g), _) => if g.wide { 8 } else { 4 },
+            (_, Ok(f)) => match f.size {
+                FpSize::B => 1,
+                FpSize::H => 2,
+                FpSize::S => 4,
+                FpSize::D => 8,
+                FpSize::Q => 16,
+            },
+            _ => 8,
+        }
+    }
+
     fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
         let x = |v: ValueId| Gpr::try_from(cx.ssa.value(v).ty()).is_ok_and(|g| g.wide);
         // `stp` 的偏移：imm7 × 8，即 [-512, 504] 里 8 的倍数
