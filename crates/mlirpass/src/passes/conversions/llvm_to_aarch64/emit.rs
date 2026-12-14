@@ -489,6 +489,19 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     /// `rev` / `rbit`
+    /// 物理寄存器（零寄存器等）拷进虚拟寄存器
+    fn to_virt(&mut self, x: ValueId) -> ValueId {
+        match Gpr::try_from(self.rw.ssa().value(x).ty()) {
+            Ok(g) if g.num.is_some() => self.mv_to(x, XV),
+            _ => x,
+        }
+    }
+
+    /// `cbnz`
+    fn branch_test(&mut self, c: ValueId) -> super::super::isel::Test {
+        super::super::isel::Test::Nonzero(c)
+    }
+
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
         Some(if bytes {
             self.v(&aarch64::Rev { rn: a, rd: XV, ..Default::default() })

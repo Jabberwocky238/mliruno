@@ -437,6 +437,16 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         super::intr::ctz(self, a)
     }
 
+    /// 物理寄存器、窄的通用寄存器拷进 64 位虚拟寄存器
+    fn to_virt(&mut self, x: ValueId) -> ValueId {
+        let ty = self.rw.ssa().value(x).ty();
+        match (Gpr::try_from(ty), Vreg::from_type(ty)) {
+            (Ok(g), _) if g.num.is_some() || g.size != Size::Q => self.mv_to(x, XV),
+            (_, Ok(r)) if r.num.is_some() => self.fmv_to(x, VV),
+            _ => x,
+        }
+    }
+
     fn ctz_nonzero(&mut self, a: ValueId) -> ValueId {
         self.v(&x86::BsfRr { src1: a, src2: a, dst: XV, ..Default::default() })
     }

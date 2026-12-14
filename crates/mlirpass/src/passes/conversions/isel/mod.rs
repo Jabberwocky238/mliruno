@@ -10,6 +10,7 @@
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
 
+mod ctrl;
 mod float;
 mod int;
 mod intr;
@@ -22,10 +23,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
+use mlirformat::At;
 use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::Rewriter;
 
+pub(super) use ctrl::{Dest, Test, register as register_ctrl};
 pub(super) use float::{FBin, FCond, FIsel, fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
 pub(super) use intr::{register as register_intr, swap_bits};
@@ -71,6 +74,13 @@ pub(super) trait IselTarget: 'static {
     fn width_of(t: &Type<'_>) -> Option<u32> {
         <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::width_of(t)
     }
+
+    /// 在 `at` 处无条件跳到 `dest`；`fall` 时 `dest` 是布局上的下一块（落空）
+    fn jump(rw: &mut Rewriter<'_, '_>, dest: Dest, fall: bool, at: At);
+    /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
+    fn cond_jump(rw: &mut Rewriter<'_, '_>, test: Test, negate: bool, dest: Dest, fall: Dest, at: At);
+    /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
+    fn cmp_at(rw: &mut Rewriter<'_, '_>, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId;
 }
 
 /// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
@@ -81,6 +91,13 @@ pub(super) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     const LO: u8;
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
+
+    /// 物理寄存器里的值拷进虚拟寄存器（块参数要虚拟寄存器）；已是虚拟寄存器的原样
+    fn to_virt(&mut self, x: ValueId) -> ValueId;
+    /// `cond_br` 按寄存器 `c` 非零跳转的条件
+    fn branch_test(&mut self, c: ValueId) -> Test {
+        Test::Flags(self.test(c), Self::NE)
+    }
 
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
     fn width_of(t: &Type<'_>) -> Option<u32>;

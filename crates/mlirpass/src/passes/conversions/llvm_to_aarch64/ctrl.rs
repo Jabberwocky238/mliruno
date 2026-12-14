@@ -17,17 +17,14 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, ValueId};
-use mlirformat::At;
-use mlirformat::dialects::aarch64::{self, Cond, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
+use mlircontext::{Attribute, OpId, ValueId};
+use mlirformat::dialects::aarch64::{self, DataKind, DataReg, Fpr, Gpr, Lo12, PcRel, Symbol};
 use mlirformat::dialects::llvm;
 
 use super::super::isel::Isel as _;
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields, var_fixed};
-use super::emit::{Class, Emit, R31, XV, is_wide};
-use super::super::isel::{fcmp_flags, fcmp_single};
-use super::super::isel::{fused_into_branch, icmp};
+use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
+use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 参数 / 返回值寄存器的个数（`x0`–`x7`、`v0`–`v7`）
@@ -146,215 +143,6 @@ pub(super) fn reg(c: Class, n: u8) -> DataReg {
         None => DataReg::Gpr(Gpr::x(n)),
         Some(size) => DataReg::Fpr(Fpr { size, num: Some(n) }),
     }
-}
-
-/// 块 `b` 在布局上的下一块
-fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
-    let ssa = rw.ssa();
-    let r = ssa.block(b).parent()?;
-    let blocks = ssa.region(r).blocks();
-    let i = blocks.iter().position(|&x| x == b)?;
-    blocks.get(i + 1).copied()
-}
-
-/// 传给后继块的值换成寄存器里的值（`i128` 是两个，后继块的参数同样拆开）
-fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
-    // 与块参数的展开次序一致（见 `mod.rs`）：各值的第一部分依次在前，`i128` 的高半依次添在最后
-    let mut out = Vec::with_capacity(vs.len());
-    let mut his = Vec::new();
-    for &v in vs {
-        for (i, x) in e.parts(v)?.into_iter().enumerate() {
-            // 块参数是虚拟寄存器：物理寄存器（零寄存器等）先拷出来
-            let x = match Gpr::try_from(e.rw.ssa().value(x).ty()) {
-                Ok(g) if g.num.is_some() => e.mv_to(x, XV),
-                _ => x,
-            };
-            if i == 0 { out.push(x) } else { his.push(x) }
-        }
-    }
-    out.extend(his);
-    Some(out)
-}
-
-/// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空，否则 `b`
-fn jump(rw: &mut Rewriter<'_, '_>, from: BlockId, dest: BlockId, dest_args: Vec<ValueId>, at: At) {
-    if next_block(rw, from) == Some(dest) {
-        rw.create_at(&aarch64::Fallthrough { dest, dest_args }, at);
-    } else {
-        rw.create_at(&aarch64::B { dest, dest_args, ..Default::default() }, at);
-    }
-}
-
-/// 条件跳转的条件：标志 + 条件码，或寄存器非零
-#[derive(Clone, Copy)]
-enum Test {
-    Flags(ValueId, u8),
-    Nonzero(ValueId),
-}
-
-/// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
-fn cond_jump(rw: &mut Rewriter<'_, '_>, test: Test, negate: bool, dest: (BlockId, Vec<ValueId>), fall: (BlockId, Vec<ValueId>), at: At) {
-    let ((dest, dest_args), (fall, fall_args)) = (dest, fall);
-    match test {
-        Test::Flags(flags, cond) => {
-            let cond = Cond(if negate { cond ^ 1 } else { cond });
-            rw.create_at(&aarch64::BCond { flags, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
-        }
-        Test::Nonzero(rt) if negate => {
-            rw.create_at(&aarch64::Cbz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
-        }
-        Test::Nonzero(rt) => {
-            rw.create_at(&aarch64::Cbnz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
-        }
-    }
-}
-
-/// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
-fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, test: Test, t: (BlockId, Vec<ValueId>), f: (BlockId, Vec<ValueId>)) {
-    let next = next_block(rw, from);
-    if next == Some(f.0) {
-        cond_jump(rw, test, false, t, f, At::Before(op));
-    } else if next == Some(t.0) {
-        cond_jump(rw, test, true, f, t, At::Before(op));
-    } else {
-        let cont = rw.split_block(op);
-        cond_jump(rw, test, false, t, (cont, Vec::new()), At::End(from));
-        rw.create(&aarch64::B { dest: f.0, dest_args: f.1, ..Default::default() }, op);
-    }
-    rw.erase(op);
-}
-
-/// llvm.br
-struct Br;
-
-impl<'a> Rule<'a> for Br {
-    type Root = llvm::BrOp;
-
-    fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-        let mut e = Emit::new(rw, op);
-        let Some(args) = pass_args(&mut e, &r.dest_operands) else { return false };
-        jump(e.rw, from, r.dest, args, At::Before(op));
-        e.rw.erase(op);
-        true
-    }
-}
-
-/// llvm.cond_br
-struct CondBr;
-
-impl<'a> Rule<'a> for CondBr {
-    type Root = llvm::CondBrOp;
-
-    fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-        let cmp = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch(rw, d) == Some(op));
-        let ic = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>());
-        // 浮点比较里要两个条件的（`one`、`ueq`）不合成
-        let fc = cmp.and_then(|d| rw.ssa().op(d).get::<llvm::FCmpOp>()).and_then(|c| fcmp_single::<Emit<'_, '_, '_>>(c.predicate).map(|(cond, _)| (c, cond)));
-        let mut e = Emit::new(rw, op);
-        let test = if let Some(c) = ic {
-            let Some((flags, cond)) = icmp(&mut e, &c) else { return false };
-            Test::Flags(flags, cond)
-        } else if let Some((c, cond)) = fc {
-            let Some(flags) = fcmp_flags(&mut e, &c, false) else { return false };
-            Test::Flags(flags, cond)
-        } else {
-            let Some(c) = e.get(r.condition) else { return false };
-            Test::Nonzero(c)
-        };
-        let dead = if matches!(test, Test::Flags(..)) { cmp } else { None };
-        let (Some(ta), Some(fa)) = (pass_args(&mut e, &r.true_dest_operands), pass_args(&mut e, &r.false_dest_operands)) else { return false };
-        branch(e.rw, op, from, test, (r.true_dest, ta), (r.false_dest, fa));
-        if let Some(d) = dead {
-            rw.erase(d);
-        }
-        true
-    }
-}
-
-/// llvm.switch：逐个比较
-struct Switch;
-
-impl<'a> Rule<'a> for Switch {
-    type Root = llvm::SwitchOp;
-
-    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().value(r.value).ty();
-        let wide = is_wide(ty);
-        let Some(w) = (if wide { Some(128) } else { Class::of(ty).and_then(Class::width) }) else { return false };
-        let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
-            return false;
-        };
-        let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
-        if ks.len() != r.case_destinations.len() {
-            return false;
-        }
-        let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
-        let mut e = Emit::new(rw, op);
-        // `i128`：各分支在原块里先算出 (lo ^ klo) | (hi ^ khi)，比较块里只与 0 比
-        let (v, halves) = if wide {
-            let Some(p) = e.pair(r.value) else { return false };
-            (p.0, Some(p))
-        } else {
-            let Some(v) = e.get(r.value) else { return false };
-            (v, None)
-        };
-        // 先在原块里备好各分支的比较值（放不进立即数的）与块参数
-        let mut cases = Vec::with_capacity(ks.len());
-        let mut at = 0usize;
-        for (i, (&k, &d)) in ks.iter().zip(&r.case_destinations).enumerate() {
-            let n = sizes.get(i).copied().unwrap_or(0) as usize;
-            let Some(args) = r.case_operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
-            at += n;
-            let (rn, rhs) = match halves {
-                Some((lo, hi)) => {
-                    let half = |e: &mut Emit<'_, '_, '_>, v, k: i64| {
-                        if k == 0 {
-                            v
-                        } else {
-                            let c = e.li(k);
-                            e.xor(v, c)
-                        }
-                    };
-                    let x = half(&mut e, lo, k as i64);
-                    let y = half(&mut e, hi, (k >> 64) as i64);
-                    (e.or(x, y), Err(0))
-                }
-                None => {
-                    let k = normalize(k as i64, w);
-                    (v, if k.unsigned_abs() < 4096 { Err(k) } else { Ok(e.li(k)) })
-                }
-            };
-            cases.push((rn, rhs, d, args));
-        }
-        let Some(default_args) = pass_args(&mut e, &r.default_operands) else { return false };
-        let rd = Gpr::x(R31);
-        for (rn, rhs, d, args) in cases {
-            let cont = e.rw.split_block(op);
-            let end = At::End(from);
-            let cmp = match rhs {
-                Ok(k) => e.rw.create_at(&aarch64::SubsShift { rn, rm: k, rd, shift: 0, amount: 0 }, end),
-                Err(k) if k >= 0 => e.rw.create_at(&aarch64::SubsImm { rn, rd, imm12: k as u16, lsl12: false }, end),
-                Err(k) => e.rw.create_at(&aarch64::AddsImm { rn, rd, imm12: (-k) as u16, lsl12: false }, end),
-            };
-            let flags = e.rw.ssa().op(cmp).result(1);
-            cond_jump(e.rw, Test::Flags(flags, 0), false, (d, args), (cont, Vec::new()), end);
-            from = cont;
-        }
-        jump(e.rw, from, r.default_destination, default_args, At::Before(op));
-        e.rw.erase(op);
-        true
-    }
-}
-
-/// `i128` 的分支值（`dense<[...]>` 里的十进制）
-fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
-    let Some(Attribute::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
-    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter(|s| !s.is_empty() && *s != "dense")
-        .map(|s| s.parse::<i128>().ok())
-        .collect()
 }
 
 /// 结构体类型的各字段占的寄存器（见 [`Class::parts`]；只认字段都是标量或 `i128` 的结构体）；不是结构体或放不下为 `None`
@@ -652,5 +440,6 @@ impl<'a> Rule<'a> for Trap {
 
 /// 登记本文件的规则；`darwin`：按 Apple arm64 的调用约定（见 [`Conv`]）
 pub(super) fn register(t: &mut RuleTable, darwin: bool) {
-    t.add(Br).add(CondBr).add(Switch).add(Return { darwin }).add(Call { darwin }).add(Unreachable).add(Trap);
+    super::super::isel::register_ctrl::<super::isel::Aarch64>(t);
+    t.add(Return { darwin }).add(Call { darwin }).add(Unreachable).add(Trap);
 }
