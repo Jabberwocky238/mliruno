@@ -913,16 +913,63 @@ impl Inline {
             ssa.block_mut(post).splice(At::End(head));
             ssa.erase_blocks(&[new_entry, post]);
         } else {
-            // 多个块：后一半带上结果作参数，各个返回改成跳到后一半
+            // 多个块：后一半带上结果作参数，各个返回改成跳到后一半。llvm 的字面结构体结果（Rust 的标量对返回）按字段拆成
+            // 几个块参数：结构体块参数选指令放不进寄存器（async-std 的 futures_lite Unfold::poll_next）；后一半开头再拼回
+            // 结构体（undef + insertvalue），之后 instcombine 把 extractvalue(insertvalue) 折掉
             let tys: Vec<Type<'a>> = results.iter().map(|r| ssa.value(*r).ty().clone()).collect();
-            for (k, (r, ty)) in results.iter().zip(tys).enumerate() {
+            let split: Vec<Option<Vec<Type<'static>>>> = tys
+                .iter()
+                .map(|t| match crate::alias::agg(t) {
+                    Some(crate::alias::Agg::Struct { fields, .. }) if is_llvm && !fields.is_empty() && fields.iter().all(|f| crate::alias::agg(f).is_none()) => Some(fields),
+                    _ => None,
+                })
+                .collect();
+            let mut k = 0;
+            for ((r, ty), fields) in results.iter().zip(tys).zip(&split) {
                 let loc = ssa.value(*r).loc().cloned();
-                let a = ssa.block_mut(post).insert_arg(k, ty, loc);
-                ssa.value_mut(*r).replace_all_uses(a);
+                match fields {
+                    None => {
+                        let a = ssa.block_mut(post).insert_arg(k, ty, loc);
+                        ssa.value_mut(*r).replace_all_uses(a);
+                        k += 1;
+                    }
+                    Some(fields) => {
+                        let args: Vec<ValueId> = fields
+                            .iter()
+                            .map(|f| {
+                                let a = ssa.block_mut(post).insert_arg(k, f.clone(), loc.clone());
+                                k += 1;
+                                a
+                            })
+                            .collect();
+                        let at = ssa.block(post).first_op().map_or(At::End(post), At::Before);
+                        let sty = mlircontext::IntoStatic::into_static(ty);
+                        let mut b = Build::new(ssa, cx.dialects());
+                        let mut acc = b.value(&llvm::UndefOp { res: sty.clone(), ..Default::default() }, at);
+                        for (i, &a) in args.iter().enumerate() {
+                            let position = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from(alloc::format!("{i}"))].into_boxed_slice() };
+                            acc = b.value(&llvm::InsertValueOp { container: acc, value: a, position, res: sty.clone(), ..Default::default() }, at);
+                        }
+                        ssa.value_mut(*r).replace_all_uses(acc);
+                    }
+                }
             }
             for &b in &blocks {
                 let Some(term) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
-                let vals: Vec<ValueId> = ssa.op(term).operands().to_vec();
+                let raw: Vec<ValueId> = ssa.op(term).operands().to_vec();
+                let mut vals: Vec<ValueId> = Vec::with_capacity(raw.len());
+                for (v, fields) in raw.into_iter().zip(&split) {
+                    match fields {
+                        None => vals.push(v),
+                        Some(fields) => {
+                            let mut bb = Build::new(ssa, cx.dialects());
+                            for (i, f) in fields.iter().enumerate() {
+                                let position = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from(alloc::format!("{i}"))].into_boxed_slice() };
+                                vals.push(bb.value(&llvm::ExtractValueOp { container: v, position, res: f.clone(), ..Default::default() }, At::Before(term)));
+                            }
+                        }
+                    }
+                }
                 let (name, mut state) = if is_llvm {
                     let br = llvm::BrOp { dest: post, dest_operands: vals, ..Default::default() };
                     (alloc::format!("{}.{}", <llvm::BrOp as mlircontext::Op<'a>>::DIALECT, <llvm::BrOp as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
@@ -1424,6 +1471,32 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(Inline::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 多块的被调者返回字面结构体（Rust 的标量对）：后一半按字段拆成两个块参数，开头拼回结构体；不留结构体块参数
+    #[test]
+    fn struct_result_split_into_fields() {
+        let src = r#"module {
+  llvm.func internal @g(%c: i1, %a: i64, %p: !llvm.ptr) -> !llvm.struct<(i64, !llvm.ptr)> {
+    %u = llvm.mlir.undef : !llvm.struct<(i64, !llvm.ptr)>
+    llvm.cond_br %c, ^bb1, ^bb2
+  ^bb1:
+    %s0 = llvm.insertvalue %a, %u[0] : !llvm.struct<(i64, !llvm.ptr)>
+    %s1 = llvm.insertvalue %p, %s0[1] : !llvm.struct<(i64, !llvm.ptr)>
+    llvm.return %s1 : !llvm.struct<(i64, !llvm.ptr)>
+  ^bb2:
+    llvm.return %u : !llvm.struct<(i64, !llvm.ptr)>
+  }
+  llvm.func @f(%c: i1, %a: i64, %p: !llvm.ptr) -> i64 {
+    %r = llvm.call @g(%c, %a, %p) : (i1, i64, !llvm.ptr) -> !llvm.struct<(i64, !llvm.ptr)>
+    %x = llvm.extractvalue %r[0] : !llvm.struct<(i64, !llvm.ptr)>
+    llvm.return %x : i64
+  }
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.call @g"), "{got}");
+        assert!(!got.lines().any(|l| l.trim_start().starts_with('^') && l.contains("!llvm.struct")), "不留结构体块参数：{got}");
     }
 
     /// 6 个函数成环、每个调下一个 4 次（互递归 / 去虚化后成环的样子）：逐层内联是 4^k 增长；有调用者增长预算
