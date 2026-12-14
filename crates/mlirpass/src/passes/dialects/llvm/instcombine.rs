@@ -392,6 +392,20 @@ impl<'a> Rule<'a> for And {
                 if ones & c == 0 {
                     return to_const(rw, op, w, 0);
                 }
+                // and(or(y, z), C)，z 可能为 1 的位都在 C 里：and 推到 y 上——or(and(y, C), z)（同 LLVM SimplifyDemandedBits 对 or 的处理）。
+                // 循环里逐字节写满的 [u8; N]（from_be_bytes / from_le_bytes）：上一圈的字被一层层掩码清光，推到底变成 and(上一圈, 0) = 0
+                let Some(o) = ssa.value(x).defining::<llvm::OrOp>() else { continue };
+                if ssa.value(x).uses().len() != 1 {
+                    continue;
+                }
+                for (y, z) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
+                    if maybe_one(ssa, z, w, MAYBE_ONE_DEPTH) & !c & mask(u64::MAX, w) == 0 && cint(ssa, y).is_none() {
+                        let ty = r.res.clone();
+                        let cv = if x == r.lhs { r.rhs } else { r.lhs };
+                        let na = rw.create_value(&llvm::AndOp { lhs: y, rhs: cv, res: ty.clone(), ..Default::default() }, op);
+                        return rw.replace_with(op, &llvm::OrOp { lhs: na, rhs: z, res: ty, ..Default::default() });
+                    }
+                }
             }
         }
         binary(rw, op, Bin::And, r.lhs, r.rhs, &r.res)
@@ -907,6 +921,40 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 循环里逐字节写满的 [u8; 4]（op_bswap 的 from_be_bytes）：sroa 把上一圈的字 %p 一层层用掩码清掉再 or 进新字节，
+    /// and 推过 or 后 %p 的位全被清光——结果与 %p 无关，剩下读合并认得的 or 树
+    #[test]
+    fn carried_word_masked_out() {
+        let src = r#"llvm.func @f(%p: i32, %b0: i8, %b1: i8, %b2: i8, %b3: i8) -> i32 {
+  %m0 = llvm.mlir.constant(-256 : i32) : i32
+  %m1 = llvm.mlir.constant(-65281 : i32) : i32
+  %m2 = llvm.mlir.constant(-16711681 : i32) : i32
+  %m3 = llvm.mlir.constant(16777215 : i32) : i32
+  %c8 = llvm.mlir.constant(8 : i32) : i32
+  %c16 = llvm.mlir.constant(16 : i32) : i32
+  %c24 = llvm.mlir.constant(24 : i32) : i32
+  %a0 = llvm.and %p, %m0 : i32
+  %z0 = llvm.zext %b0 : i8 to i32
+  %o0 = llvm.or %a0, %z0 : i32
+  %a1 = llvm.and %o0, %m1 : i32
+  %z1 = llvm.zext %b1 : i8 to i32
+  %s1 = llvm.shl %z1, %c8 : i32
+  %o1 = llvm.or %a1, %s1 : i32
+  %a2 = llvm.and %o1, %m2 : i32
+  %z2 = llvm.zext %b2 : i8 to i32
+  %s2 = llvm.shl %z2, %c16 : i32
+  %o2 = llvm.or %a2, %s2 : i32
+  %a3 = llvm.and %o2, %m3 : i32
+  %z3 = llvm.zext %b3 : i8 to i32
+  %s3 = llvm.shl %z3, %c24 : i32
+  %o3 = llvm.or %a3, %s3 : i32
+  llvm.return %o3 : i32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.and"), "{got}");
     }
 
     /// u64::from_le_bytes 的 8 字节 or 树里夹着 sroa 插入的 and 掩码（清的位本来就是 0）：要看到 or 树底才知道多余（op_add64）
