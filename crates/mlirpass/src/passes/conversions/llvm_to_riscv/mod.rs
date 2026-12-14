@@ -44,7 +44,7 @@ use mlirformat::{At, Cursor, Exec, SsaCfg};
 
 pub use self::abi::FloatAbi;
 pub(super) use self::abi::Conv;
-pub(super) use self::emit::{Class, RV64};
+pub(super) use self::emit::{Class};
 pub(super) use self::emit::wide;
 use self::float::F64_POOL;
 
@@ -55,7 +55,7 @@ pub(super) use self::wide::{
     Bit, Shift, add as wide_add, bitwise as wide_bitwise, constant as wide_constant, divide as wide_divide, extend as wide_extend, fp_to_int as wide_fp_to_int, icmp as wide_icmp,
     int_to_fp as wide_int_to_fp, mul as wide_mul, select as wide_select, shift as wide_shift, sub as wide_sub, truncate as wide_truncate,
 };
-pub(super) use self::emit::{Emit, RV32, fits12};
+pub(super) use self::emit::{Emit, fits12};
 pub(super) use self::mem::frame_object;
 pub(super) use self::float::{FBin, MinMax, bitcast, fbinary, fcmp, fconstant, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
 pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
@@ -206,7 +206,7 @@ impl<X: RvXlen> LlvmToRiscv<X> {
         let xlen = X::BITS;
         soft::retype(ssa, f, self.fpu);
         let hidden = block_args(pass, cx, ssa, f, self.cc)?;
-        let sig = llvm_sig_of(ssa, f, xlen);
+        let sig = llvm_sig_of::<X>(ssa, f);
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`
         // 要知道函数的签名，不走规则
         {
@@ -258,7 +258,7 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg
     let region = ssa.op(f).region(0);
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
-    let sig = llvm_sig_of(ssa, f, xlen);
+    let sig = llvm_sig_of::<X>(ssa, f);
     let mut b = Build::new(ssa, cx.dialects());
     if agg::flatten_entry::<X>(&mut b, entry).is_none() {
         return Err(PassError::new(pass, "聚合参数拆不开"));
@@ -370,10 +370,10 @@ pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
 type Sig = (Option<Ty>, Vec<Ty>, bool);
 
 /// 函数 `f` 是 `llvm.func` 时它的签名
-pub(super) fn llvm_sig_of(ssa: &SsaCfg<'_>, f: OpId, xlen: u32) -> Option<Sig> {
+pub(super) fn llvm_sig_of<X: RvXlen>(ssa: &SsaCfg<'_>, f: OpId) -> Option<Sig> {
     let fo = ssa.op(f).get::<llvm::LLVMFuncOp>()?;
     let mlircontext::Attribute::Type(Type::Extended(t)) = &fo.function_type else { return None };
-    abi::llvm_sig(t.body.as_deref()?, xlen)
+    abi::llvm_sig::<X>(t.body.as_deref()?)
 }
 
 /// 聚合类型（结构体、数组）
@@ -433,11 +433,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
             for j in k..abi::ARG_REGS {
                 let r = b.ssa.block_mut(entry).add_arg(Gpr::x(10 + j).into(), None);
                 let offset = Lo12::Imm(i64::from(j - k) * step);
-                if xlen == RV32 {
-                    b.op(&riscv::Sw { data: r, rs1: base, offset }, at());
-                } else {
-                    b.op(&riscv::Sd { data: r, rs1: base, offset }, at());
-                }
+                b.op(&X::store_word(r, base, offset), at());
             }
         }
     }
@@ -474,13 +470,8 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
                     let bits = b.value(&riscv::FmvXW { rs1: x, ..Default::default() }, at());
                     reads = b.ssa.value(bits).defining_op();
                     let sh = (xlen - 16) as u8;
-                    if xlen == RV32 {
-                        let t = b.value(&riscv::SlliRv32 { rs1: bits, shamt: sh, ..Default::default() }, at());
-                        b.value(&riscv::SraiRv32 { rs1: t, shamt: sh, ..Default::default() }, at())
-                    } else {
-                        let t = b.value(&riscv::Slli { rs1: bits, shamt: sh, ..Default::default() }, at());
-                        b.value(&riscv::Srai { rs1: t, shamt: sh, ..Default::default() }, at())
-                    }
+                    let t = b.value(&X::slli(bits, Gpr::default(), sh), at());
+                    b.value(&X::srai(t, Gpr::default(), sh), at())
                 }
                 abi::ArgLoc::F(r) => {
                     let x = reg_arg(b, Fpr::f(r).into());

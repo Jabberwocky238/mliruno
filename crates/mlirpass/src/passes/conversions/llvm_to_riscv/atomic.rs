@@ -20,7 +20,7 @@ use mlirformat::dialects::riscv::{self, Gpr};
 
 use super::super::Cast;
 use super::agg;
-use super::emit::{Class, Emit, RV32};
+use super::emit::{Class, Emit};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 单线程作用域
@@ -74,7 +74,7 @@ impl Width {
         match w {
             8 | 16 => Some(Self::Narrow(w)),
             32 => Some(Self::Word),
-            64 if xlen != RV32 => Some(Self::Double),
+            64 if 64 <= xlen => Some(Self::Double),
             _ => None,
         }
     }

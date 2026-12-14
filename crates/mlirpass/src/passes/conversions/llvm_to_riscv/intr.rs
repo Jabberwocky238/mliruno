@@ -25,7 +25,7 @@ use mlircontext::Attribute;
 use super::super::Cast;
 use super::abi::Conv;
 use super::ctrl::call;
-use super::emit::{Class, Emit, RV32, wide};
+use super::emit::{Class, Emit, wide};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 窄整数（不超过 XLEN）的位宽
@@ -679,7 +679,7 @@ fn saturate<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, add: bool, signed: bool, a: 
             let sb = if add { e.slt(b, z) } else { e.slt(z, b) };
             let over = e.xor(lt, sb);
             let sign = e.srai(a, (xlen - 1) as u8);
-            let max = e.li(if xlen == RV32 { i32::MAX as i64 } else { i64::MAX });
+            let max = e.li(i64::MAX >> (64 - X::BITS));
             let sat = e.xor(sign, max);
             pick(e, over, sat, s)
         }

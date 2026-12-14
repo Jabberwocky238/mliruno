@@ -20,7 +20,7 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::riscv::{self, Lo12};
 
 use super::super::llvm_lower::Ty;
-use super::emit::{Class, Emit, RV32, fits12};
+use super::emit::{Class, Emit, fits12};
 
 /// 浮点调用约定：浮点实参 / 返回值放浮点寄存器的最大宽度（FLEN）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,8 +110,8 @@ fn assign_used<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usi
                 fi += 1;
                 alloc::vec![ArgLoc::F(9 + fi)]
             }
-            // 按整数传的浮点：RV64，或 RV32 的 f32
-            [c @ (Class::F32 | Class::F64)] if X::BITS != RV32 || c == Class::F32 => {
+            // 按整数传的浮点：放得进一个通用寄存器的（RV64 的 f32 / f64，RV32 的 f32）
+            [c @ (Class::F32 | Class::F64)] if c == Class::F32 || 64 <= X::BITS => {
                 if xi < regs {
                     xi += 1;
                     alloc::vec![ArgLoc::FInX(9 + xi)]
@@ -202,7 +202,7 @@ pub(in super::super) fn ret_fits<X: RvXlen>(cc: Conv<X>, t: &Ty) -> bool {
 }
 
 /// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
-pub(in super::super) fn llvm_sig(body: &str, xlen: u32) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
+pub(in super::super) fn llvm_sig<X: RvXlen>(body: &str) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
     let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
     // 结果与参数表之间：顶层的第一个 `(`
     let mut depth = 0i32;
@@ -220,7 +220,7 @@ pub(in super::super) fn llvm_sig(body: &str, xlen: u32) -> Option<(Option<Ty>, V
     }
     let open = open?;
     let ret = inner[..open].trim();
-    let ret = if ret == "void" { None } else { Some(of_text(ret, xlen)?) };
+    let ret = if ret == "void" { None } else { Some(of_text::<X>(ret)?) };
     let params = inner[open + 1..].trim().strip_suffix(')')?;
     let mut out = Vec::new();
     let mut variadic = false;
@@ -235,7 +235,7 @@ pub(in super::super) fn llvm_sig(body: &str, xlen: u32) -> Option<(Option<Ty>, V
                 if p == "..." {
                     variadic = true;
                 } else if !p.is_empty() {
-                    out.push(of_text(p, xlen)?);
+                    out.push(of_text::<X>(p)?);
                 }
                 cur.clear();
                 continue;
@@ -248,9 +248,9 @@ pub(in super::super) fn llvm_sig(body: &str, xlen: u32) -> Option<(Option<Ty>, V
 }
 
 /// 类型文字（`i32`、`ptr`、`struct<(..)>`、`!llvm.array<..>`）按寄存器宽 `xlen` 的布局
-fn of_text(t: &str, xlen: u32) -> Option<Ty> {
+fn of_text<X: RvXlen>(t: &str) -> Option<Ty> {
     let ty = Ty::parse(t.trim())?;
-    Some(if xlen == RV32 { ty.ptr32() } else { ty })
+    Some(ty.with_ptr_bits(X::BITS))
 }
 
 /// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数

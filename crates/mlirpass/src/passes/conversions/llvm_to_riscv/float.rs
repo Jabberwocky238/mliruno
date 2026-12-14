@@ -16,7 +16,7 @@ use mlirformat::dialects::riscv;
 
 use super::super::Cast;
 use super::abi::{f64_to_pair, pair_to_f64};
-use super::emit::{Class, Emit, RV32, wide};
+use super::emit::{Class, Emit, wide};
 use super::int::select_value;
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -397,8 +397,8 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
 pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let xlen = X::BITS;
-    // RV32 的 `i64` ↔ `f64`：经栈上的临时槽
-    if xlen == RV32 {
+    // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
+    if !X::FMV_D {
         let from = rw.ssa().value(arg).ty().clone();
         if wide(&from, xlen) == Some(64) && Class::of_xlen(res, xlen) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
@@ -551,7 +551,7 @@ pub(in super::super) fn fconstant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
 
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
 pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, bits: i64) -> ValueId {
-    if double && e.xlen() == RV32 {
+    if double && !X::FMV_D {
         let x = f64::from_bits(bits as u64);
         if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
             let i = if x == 0.0 { e.zero() } else { e.li(i64::from(x as i32)) };

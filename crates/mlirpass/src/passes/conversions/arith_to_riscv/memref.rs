@@ -22,7 +22,7 @@ use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
 use super::super::Cast;
-use super::super::llvm_to_riscv::{Class, Emit, RV64, fits12, frame_object, wide};
+use super::super::llvm_to_riscv::{Class, Emit, fits12, frame_object, wide};
 use crate::behaviors::strides_and_offset;
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -158,7 +158,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
             (_, 1) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
             (_, 2) => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
             (_, 4) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
-            (_, 8) if X::BITS == RV64 => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
+            (_, 8) if 64 <= X::BITS => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
             _ => return false,
         };
         Cast::replace(e.rw, op, &[v]);

@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use super::super::{Cast, Split};
 use super::abi::{Conv, FloatAbi};
 use super::ctrl::call;
-use super::emit::{Class, Emit, RV32, wide};
+use super::emit::{Class, Emit, wide};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 硬件的浮点（`-march` 的 F / D）：`Soft` 没有、`Single` 只有 F、`Double` 有 F 与 D。用 [`FloatAbi`] 的三档表示
@@ -170,7 +170,7 @@ fn sign_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn F
     let Some(w) = soft_width(rw, x) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     // 符号位的掩码（RV64 的 `i32` 按约定符号扩展：掩码也符号扩展）
-    let sign = if w == 32 || xlen == RV32 { i64::from(i32::MIN) } else { i64::MIN };
+    let sign = if w.min(X::BITS) == 32 { i64::from(i32::MIN) } else { i64::MIN };
     if wide(e.rw.ssa().value(x).ty(), xlen).is_some() {
         let Some((lo, hi)) = e.pair(x) else { return false };
         let hi = f(&mut e, hi, sign);
@@ -464,7 +464,7 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
         };
         let Some(bits) = super::float::const_bits(lit, w == 64) else { return false };
         let mut e = Emit::<X>::new(rw, op);
-        if w == 64 && X::BITS == RV32 {
+        if w > X::BITS {
             let lo = e.li(i64::from(bits as i32));
             let hi = e.li(bits >> 32);
             e.replace_pair(op, lo, hi);

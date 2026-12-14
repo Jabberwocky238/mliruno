@@ -63,6 +63,11 @@ impl Ty {
     }
 
     /// 指针都换成 [`Ty::Ptr32`]
+    /// 指针 `bits` 位时的布局（32 位见 [`Ty::ptr32`]）
+    pub(in crate::passes) fn with_ptr_bits(self, bits: u32) -> Self {
+        if bits == 32 { self.ptr32() } else { self }
+    }
+
     pub(in crate::passes) fn ptr32(self) -> Self {
         match self {
             Self::Ptr => Self::Ptr32,

@@ -204,7 +204,8 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
             let mut off = 0;
             frame_object(&mut e, &mut off, 4, 4)
         };
-        let name = format!("__mulo{}i4", if xlen == super::emit::RV32 { "d" } else { "t" });
+        // `__mulodi4`（RV32 的 i64）/ `__muloti4`（RV64 的 i128）：后缀首字母
+        let name = format!("__mulo{}i4", &X::PAIR_SUFFIX[..1]);
         let Some(v) = call(rw, op, self.cc, Ok(name), &[r.operand0, r.operand1, slot], usize::MAX, &[vec![Class::X(xlen), Class::X(xlen)]]) else { return false };
         let flag = {
             let mut e = Emit::<X>::new(rw, op);

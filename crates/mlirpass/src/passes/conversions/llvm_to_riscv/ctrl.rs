@@ -24,7 +24,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
-use super::emit::{Class, Emit, RV32, fits12, symbol_name, wide};
+use super::emit::{Class, Emit, fits12, symbol_name, wide};
 use super::super::llvm_lower::{Ty, case_values, case_values_wide, leaf_value, normalize, var_fixed};
 use super::agg;
 use super::is_aggregate;
@@ -305,8 +305,7 @@ fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: ArgLoc
             });
             let offset = Lo12::Imm(off);
             match c {
-                Class::X(_) | Class::H if e.xlen() == RV32 => e.op(&riscv::Sw { data: x, rs1: s, offset }),
-                Class::X(_) | Class::H => e.op(&riscv::Sd { data: x, rs1: s, offset }),
+                Class::X(_) | Class::H => e.op(&X::store_word(x, s, offset)),
                 Class::F32 => e.op(&riscv::Fsw { data: x, rs1: s, offset }),
                 Class::F64 => e.op(&riscv::Fsd { data: x, rs1: s, offset }),
             };
@@ -322,8 +321,8 @@ fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[V
         let xs = e.parts(v)?;
         if cs.len() == 1 && ls.len() == 2 {
             let (lo, hi) = f64_to_pair(e, xs[0]);
-            out.push((lo, Class::X(RV32), ls[0]));
-            out.push((hi, Class::X(RV32), ls[1]));
+            out.push((lo, Class::X(32), ls[0]));
+            out.push((hi, Class::X(32), ls[1]));
         } else {
             for ((&x, &c), &l) in xs.iter().zip(cs).zip(ls) {
                 out.push((x, c, l));
@@ -548,12 +547,7 @@ pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv<
 
 /// 把指针 `data` 存到 `0(rs1)`
 fn store_ptr<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, data: ValueId, rs1: ValueId) {
-    let offset = Lo12::Imm(0);
-    if e.xlen() == RV32 {
-        e.op(&riscv::Sw { data, rs1, offset });
-    } else {
-        e.op(&riscv::Sd { data, rs1, offset });
-    }
+    e.op(&X::store_word(data, rs1, Lo12::Imm(0)));
 }
 
 /// llvm.intr.vaend：什么也不做
@@ -581,7 +575,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaCopy<X> {
         let (Some(src), Some(dst)) = (e.get(r.src_list), e.get(r.dest_list)) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
-        let p = if X::BITS == RV32 { e.v(&riscv::Lw { rs1: src, offset, rd }) } else { e.v(&riscv::Ld { rs1: src, offset, rd }) };
+        let p = e.v(&X::load_word(src, rd, offset));
         store_ptr(&mut e, p, dst);
         e.rw.erase(op);
         true
@@ -611,7 +605,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
         let Some(ap) = e.get(r.arg) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
-        let mut p = if X::BITS == RV32 { e.v(&riscv::Lw { rs1: ap, offset, rd }) } else { e.v(&riscv::Ld { rs1: ap, offset, rd }) };
+        let mut p = e.v(&X::load_word(ap, rd, offset));
         if size == 2 * step {
             let t = e.addi(p, size - 1);
             p = e.andi(t, -size);

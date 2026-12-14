@@ -264,7 +264,7 @@ impl<'s, 'a, X: RvXlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
 impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     const XLEN: u32 = X::BITS;
     const LOOSE: bool = false;
-    const W32_SEXT: bool = X::BITS == 64;
+    const W32_SEXT: bool = X::BITS > 32;
     /// `fcvt.{s,d}.wu` 读源的低 32 位
     const CVTF_W32: bool = true;
     const EQ: u8 = 0;
@@ -539,7 +539,8 @@ impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
         }
     }
 
-    /// 整数用短的前向分支（`b<cond>` 直接比两边，见 `int.rs` 的 `select_branch`）；浮点比较先算出 0 / 1
+    /// 整数用短的前向分支（`b<cond>` 直接比两边，见 `int.rs` 的 `select_branch`）；浮点比较先算出 0 / 1。
+    /// 选出的值是汇合块的参数，`t` / `f` 是物理寄存器时先拷进虚拟寄存器
     fn select(&mut self, flags: Cmp, cc: u8, t: ValueId, f: ValueId) -> ValueId {
         let (rs1, rs2, cond) = match flags {
             Cmp::Int(a, rhs) => {
@@ -552,6 +553,8 @@ impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
                 (v, self.e.zero(), 1)
             }
         };
+        // 两个值经块参数传：物理寄存器（零寄存器 x0 等）先拷进虚拟寄存器
+        let (t, f) = (self.to_virt(t), self.to_virt(f));
         select_branch(&mut self.e, (rs1, rs2, cond), t, f)
     }
 
@@ -562,21 +565,11 @@ impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
 
     /// 取 / 存一个寄存器宽（RV64 `ld` / `sd`，RV32 `lw` / `sw`）
     fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
-        let offset = Lo12::Imm(i64::from(off));
-        if X::BITS == 32 {
-            self.e.v(&riscv::Lw { rs1: addr, offset, ..Default::default() })
-        } else {
-            self.e.v(&riscv::Ld { rs1: addr, offset, ..Default::default() })
-        }
+        self.e.v(&X::load_word(addr, Gpr::default(), Lo12::Imm(i64::from(off))))
     }
 
     fn store64(&mut self, addr: ValueId, off: i32, data: ValueId) {
-        let offset = Lo12::Imm(i64::from(off));
-        if X::BITS == 32 {
-            self.e.op(&riscv::Sw { data, rs1: addr, offset, ..Default::default() });
-        } else {
-            self.e.op(&riscv::Sd { data, rs1: addr, offset, ..Default::default() });
-        }
+        self.e.op(&X::store_word(data, addr, Lo12::Imm(i64::from(off))));
     }
 
     /// 实参是 llvm 值（按调用约定放进参数寄存器，见 `ctrl.rs` 的 `call`）

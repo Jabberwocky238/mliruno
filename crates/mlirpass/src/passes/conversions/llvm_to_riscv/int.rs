@@ -13,7 +13,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
 
 use super::super::Cast;
-use super::emit::{Class, Emit, RV32, RV64, fits12};
+use super::emit::{Class, Emit, fits12};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 二元整数运算
@@ -62,7 +62,7 @@ fn bool_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, a: ValueId, b: ValueI
 pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
     // 比 XLEN 窄（要补扩展）；RV64 上的 32 位（用 `*w` 指令）
     let small = w < 32;
-    let w32 = w == 32 && e.xlen() == RV64;
+    let w32 = w == 32 && w < X::BITS;
     // 立即数形式
     if let Some(c) = imm {
         let shift = u8::try_from(c).ok().filter(|&s| u32::from(s) < w);
@@ -254,7 +254,7 @@ pub(in super::super) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, c
 pub(in super::super) fn select_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
     // 整数：同 LLVM 的 riscv 后端（没有 Zicond 时 `Select_GPR_Using_CC` 展开成短的前向分支），分支比
     // 无分支的 `b ^ ((a ^ b) & -c)` 少三条，同条件的几个 select 也不必各算一遍掩码
-    if (e.xlen() == RV32 && class == Class::F64) || matches!(class, Class::X(_)) {
+    if (class == Class::F64 && !X::FMV_D) || matches!(class, Class::X(_)) {
         let z = e.zero();
         return select_branch(e, (c, z, 1), a, b);
     }

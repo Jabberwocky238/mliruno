@@ -14,7 +14,7 @@ use alloc::string::String;
 
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::dialects::riscv::{self, Lo12};
+use mlirformat::dialects::riscv::{self, Lo12, Gpr};
 
 use super::super::Cast;
 use super::abi::Conv;
@@ -270,10 +270,6 @@ pub(in super::super) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, l
     true
 }
 
-/// 运行库函数名的类型后缀：RV32 的 `i64` 为 `di`，RV64 的 `i128` 为 `ti`
-fn suffix(xlen: u32) -> &'static str {
-    if xlen == RV32 { "di" } else { "ti" }
-}
 
 /// 调运行库函数 `name`（实参 `args`，结果各部分 `rets`）替换 `op`：结果一个的直接替换，两个的合成一对
 fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
@@ -292,7 +288,7 @@ pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, c
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let name = alloc::format!("__{base}{}3", suffix(xlen));
+    let name = alloc::format!("__{base}{}3", X::PAIR_SUFFIX);
     libcall(rw, op, cc, name, &[a, b], alloc::vec![Class::X(xlen), Class::X(xlen)])
 }
 
@@ -424,11 +420,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
         let mut e = Emit::<X>::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         let (rs1, o0, o1) = address(&e, addr);
-        let (lo, hi) = if X::BITS == RV32 {
-            (e.v(&riscv::Lw { rs1, offset: Lo12::Imm(o0), ..Default::default() }), e.v(&riscv::Lw { rs1, offset: Lo12::Imm(o1), ..Default::default() }))
-        } else {
-            (e.v(&riscv::Ld { rs1, offset: Lo12::Imm(o0), ..Default::default() }), e.v(&riscv::Ld { rs1, offset: Lo12::Imm(o1), ..Default::default() }))
-        };
+        let (lo, hi) = (e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(o0))), e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(o1))));
         e.replace_pair(op, lo, hi);
         true
     }
@@ -450,13 +442,8 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
         let Some((d0, d1)) = e.pair(r.value) else { return false };
         let Some(addr) = e.get(r.addr) else { return false };
         let (rs1, o0, o1) = address(&e, addr);
-        if X::BITS == RV32 {
-            e.op(&riscv::Sw { data: d0, rs1, offset: Lo12::Imm(o0) });
-            e.op(&riscv::Sw { data: d1, rs1, offset: Lo12::Imm(o1) });
-        } else {
-            e.op(&riscv::Sd { data: d0, rs1, offset: Lo12::Imm(o0) });
-            e.op(&riscv::Sd { data: d1, rs1, offset: Lo12::Imm(o1) });
-        }
+        e.op(&X::store_word(d0, rs1, Lo12::Imm(o0)));
+        e.op(&X::store_word(d1, rs1, Lo12::Imm(o1)));
         e.rw.erase(op);
         true
     }
@@ -478,7 +465,7 @@ pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
         return false;
     }
     let (Some(f), Some(c)) = (float_suffix(res), Class::of_xlen(res, xlen)) else { return false };
-    let name = alloc::format!("__float{}{}{f}", if signed { "" } else { "un" }, suffix(xlen));
+    let name = alloc::format!("__float{}{}{f}", if signed { "" } else { "un" }, X::PAIR_SUFFIX);
     libcall(rw, op, cc, name, &[arg], alloc::vec![c])
 }
 
@@ -515,7 +502,7 @@ pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
         return false;
     }
     let Some(f) = float_suffix(rw.ssa().value(arg).ty()) else { return false };
-    let name = alloc::format!("__fix{}{f}{}", if signed { "" } else { "uns" }, suffix(xlen));
+    let name = alloc::format!("__fix{}{f}{}", if signed { "" } else { "uns" }, X::PAIR_SUFFIX);
     libcall(rw, op, cc, name, &[arg], alloc::vec![Class::X(xlen), Class::X(xlen)])
 }
 
