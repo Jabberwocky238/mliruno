@@ -343,7 +343,19 @@ type Slots = Vec<((ValueId, i64, u64), ValueId)>;
 /// 前向必然数据流：读 `[sp, #k]` 之后槽 k 装着结果，写之后装着写的值、与它重叠的作废；调用、访存不明的 op 全部作废
 /// （被调函数可以改写栈上传给它的实参区）；块入口取各前驱的交。只看以 `is_sp` 为真的值为基址的定长读写：
 /// 溢出槽的地址从不外泄，别的指针写不到它
-pub(super) fn redundant_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, dialects: &Dialects, ctx: &Context, is_sp: impl Fn(&Type<'_>) -> bool) {
+///
+/// `narrow`：浮点 / SIMD 寄存器类型只写低几个字节、其余位清零时的字节数（aarch64 的 `b` / `h` / `s` / `d`；`q` 与通用寄存器为
+/// `None`）。一个槽的写全是 16 字节写窄值（溢出一律写满 16 字节，见 `Isa::spill`）时，槽的高位一定是 0：窄着读出来的值
+/// 按 16 字节存回也是原样（循环里读回 `ldr d`、回边上存回 `str q`）
+pub(super) fn redundant_slot_stores(
+    ssa: &mut SsaCfg<'_>,
+    region: RegionId,
+    roles: &Roles,
+    dialects: &Dialects,
+    ctx: &Context,
+    is_sp: impl Fn(&Type<'_>) -> bool,
+    narrow: impl Fn(&Type<'_>) -> Option<u64>,
+) {
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
@@ -362,6 +374,24 @@ pub(super) fn redundant_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, role
         }
     };
     let overlaps = |x: &(ValueId, i64, u64), y: &(ValueId, i64, u64)| x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64;
+    // 高位一定是 0 的 16 字节槽（基址，偏移）：所有与它重叠的写都正好是这个槽的 16 字节写窄值
+    let mut wide: Vec<(ValueId, i64)> = Vec::new();
+    let mut other: Vec<(ValueId, i64, u64)> = Vec::new();
+    for &b in &blocks {
+        for o in ssa.block(b).ops() {
+            match slot_of(ssa, o) {
+                Some((k, false)) if k.2 == 16 && roles.stored_value(ssa, o).is_some_and(|v| narrow(ssa.value(v).ty()).is_some_and(|n| n < 16)) => {
+                    if !wide.contains(&(k.0, k.1)) {
+                        wide.push((k.0, k.1));
+                    }
+                }
+                Some((k, false)) => other.push(k),
+                _ => {}
+            }
+        }
+    }
+    wide.retain(|&(b, off)| !other.iter().any(|k| overlaps(k, &(b, off, 16))));
+    let zero_upper = |k: &(ValueId, i64, u64)| wide.contains(&(k.0, k.1));
     // 一个块从入口状态走到出口；`dead` 收集多余的写
     let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>| -> Slots {
         for o in ssa.block(b).ops() {
@@ -372,7 +402,12 @@ pub(super) fn redundant_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, role
             match slot_of(ssa, o) {
                 Some((k, true)) => {
                     st.retain(|(x, _)| !overlaps(x, &k));
-                    st.push((k, ssa.op(o).result(0)));
+                    let r = ssa.op(o).result(0);
+                    st.push((k, r));
+                    // 高位为 0 的槽窄着读：读出的寄存器（其余位清零）也就是整个槽
+                    if k.2 < 16 && zero_upper(&k) && narrow(ssa.value(r).ty()) == Some(k.2) {
+                        st.push(((k.0, k.1, 16), r));
+                    }
                 }
                 Some((k, false)) => {
                     let Some(v) = roles.stored_value(ssa, o) else {

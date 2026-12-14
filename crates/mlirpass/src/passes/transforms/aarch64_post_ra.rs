@@ -46,7 +46,7 @@ impl Pass for Aarch64PostRa {
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))));
+            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp);
         }
         pair_ldst(ssa, cx.dialects(), op);
         Ok(())
@@ -120,4 +120,16 @@ fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::
     let op = ssa.create(name, st);
     ssa.op_mut(op).insert(mlirformat::At::Before(before));
     op
+}
+
+/// 只写低几个字节、其余位清零的浮点 / SIMD 寄存器类型的字节数（`b` / `h` / `s` / `d`；`q` 与通用寄存器为 `None`）
+fn narrow_fp(t: &mlircontext::Type<'_>) -> Option<u64> {
+    use mlirformat::dialects::aarch64::{FpSize, Fpr};
+    match Fpr::try_from(t).ok()?.size {
+        FpSize::B => Some(1),
+        FpSize::H => Some(2),
+        FpSize::S => Some(4),
+        FpSize::D => Some(8),
+        FpSize::Q => None,
+    }
 }
