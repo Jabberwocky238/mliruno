@@ -2311,8 +2311,25 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 out(self, vals)
             }
             "simd_splat" => {
-                let (n, _) = dl.ty.simd_size_and_type(tcx);
+                let (n, et) = dl.ty.simd_size_and_type(tcx);
                 let x = self.imm(&args[0].node)?;
+                // aarch64 上 NEON 认得的向量：insertelement + shufflevector 铺满后整个写回（同 cg_llvm 的 splat；
+                // 逐道写的话 SROA 回读时拼成 N 次 insertelement，常量铺满也看不出是常量——memchr 的 vdupq_n_u16(4) 移位量）
+                if let Repr::Scalar(s) = self.repr(self.layout(et))
+                    && let Ok(t) = self.mem_ty(s)
+                    && self.neon_vector(n, s, &t)
+                    && let Some(d) = daddr.as_deref()
+                {
+                    let w = self.neon_lanes(s);
+                    let p = self.emit(format!("llvm.mlir.poison : vector<{w}x{t}>"));
+                    let c = self.int_const("i64", 0);
+                    let v = self.emit(format!("llvm.insertelement {x}, {p}[{c} : i64] : vector<{w}x{t}>"));
+                    let mask: Vec<&str> = (0..w).map(|_| "0").collect();
+                    let sp = self.emit(format!("llvm.shufflevector {v}, {v} [{}] : vector<{w}x{t}>", mask.join(", ")));
+                    let d = d.to_string();
+                    self.vstore(&sp, &d, n, s, &t);
+                    return Ok(true);
+                }
                 out(self, vec![x; n as usize])
             }
             "simd_add" | "simd_sub" | "simd_mul" | "simd_div" | "simd_rem" | "simd_and" | "simd_or" | "simd_xor" | "simd_shl" | "simd_shr" | "simd_eq" | "simd_ne"
