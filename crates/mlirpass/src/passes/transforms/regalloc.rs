@@ -197,6 +197,10 @@ pub(super) trait Isa {
     fn tail_call(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _call: OpId, _ra: Option<ValueId>) -> bool {
         false
     }
+    /// 调用 `call` 能被 [`Isa::tail_call`] 改成尾调用
+    fn can_tail_call(&self, _ssa: &SsaCfg<'_>, _call: OpId) -> bool {
+        false
+    }
 
     fn entry_pushed(&self) -> i64 {
         0
@@ -289,13 +293,15 @@ struct Func<'s, 'a, 'i, I: Isa> {
     ra_slot: Option<i64>,
     /// 能做尾调用：没有栈上的实参、没有帧对象（没有指向本帧的地址会传给被调函数）
     tail_ok: bool,
+    /// 入口存返回地址的 op（[`Func::save_return_address`]）
+    ra_store: Option<OpId>,
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -350,6 +356,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 先挑"丢弃"：跳转实参也算使用，删实参之后就看不出来了
         self.sink(&prog, &regs);
         self.drop_args(&prog)?;
+        self.drop_self_copies();
+        self.drop_ra_save(&regs, entry);
 
         // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的帧指针 + 帧对象
         let mut saves: Vec<(RegClass, u8, i64)> = Vec::new();
@@ -452,6 +460,34 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !kept {
                 self.cx.ssa.block_mut(b).erase();
             }
+        }
+    }
+
+    /// 分配之后：调用全都紧挨着返回、都能改成尾调用（同 LLVM 的 sibling call）时，返回地址寄存器从没被改写，入口存、返回前读回
+    /// 返回地址都删掉，返回直接读入口的返回地址寄存器；它的槽在槽区最末（之后没有溢出槽）时一并收回，常常整个栈帧都不用建。
+    /// 分配前照常存（返回地址不跨调用活着），分配后看准了才删，有一处做不成尾调用就保留
+    fn drop_ra_save(&mut self, regs: &RegFile, entry: BlockId) {
+        let (Some(lr), Some(slot), Some(store)) = (regs.lr, self.ra_slot, self.ra_store) else { return };
+        let roles = self.isa.roles();
+        let ops = self.ops();
+        let rets: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
+        let calls: Vec<OpId> = ops.iter().copied().filter(|&o| roles.is_call(self.ssa(), o)).collect();
+        let tails: Vec<Option<OpId>> = rets.iter().map(|&r| self.tail_call_of(r).filter(|&c| self.isa.can_tail_call(self.ssa(), c))).collect();
+        if rets.is_empty() || tails.iter().any(Option::is_none) || !calls.iter().all(|c| tails.contains(&Some(*c))) {
+            return;
+        }
+        let ra = self.live_in(regs, entry, RegClass::Int, lr);
+        for &r in &rets {
+            self.cx.ssa.op_mut(r).set_operand(0, ra);
+        }
+        for l in core::mem::take(&mut self.ra_loads) {
+            self.cx.ssa.op_mut(l).erase();
+        }
+        self.cx.ssa.op_mut(store).erase();
+        self.ra_slot = None;
+        self.ra_store = None;
+        if slot + 8 == self.used {
+            self.used -= 8;
         }
     }
 
@@ -669,6 +705,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let sp1 = self.sp1;
         let mut c = Cursor { at: At::Start(entry) };
         self.isa.store(&mut self.cx, &mut c, ra, sp1, slot);
+        if let At::After(o) = c.at {
+            self.ra_store = Some(o);
+        }
         let ty = self.ssa().value(ra).ty().clone();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };

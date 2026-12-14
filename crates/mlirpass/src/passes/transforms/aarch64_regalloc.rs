@@ -1002,6 +1002,10 @@ impl Isa for Aarch64 {
     }
 
     /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），隐式读参数寄存器与读回的 x30；间接调用暂不做
+    fn can_tail_call(&self, ssa: &SsaCfg<'_>, call: OpId) -> bool {
+        ssa.op(call).get::<aarch64::Bl>().is_some()
+    }
+
     fn tail_call(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, call: OpId, ra: Option<ValueId>) -> bool {
         let Some(bl) = cx.ssa.op(call).get::<aarch64::Bl>() else { return false };
         let mut implicit_uses = bl.implicit_uses.clone();
