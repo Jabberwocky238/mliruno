@@ -77,7 +77,10 @@ struct Run<'v, 's, 'a> {
 
 impl Run<'_, '_, '_> {
     fn op(&mut self, op: OpId) -> Result<(), String> {
-        let operands = self.ssa.op(op).operands();
+        // 同 MLIR：不可达的块里的 op 不查操作数的支配（可以引用自己，如 `%a = arith.addi %a, %c`）
+        let ssa = self.ssa;
+        let unreachable = ssa.op(op).parent_block().and_then(|b| Some((ssa.block(b).parent()?, b))).is_some_and(|(r, b)| !self.reachable(r, b));
+        let operands = if unreachable { &[][..] } else { ssa.op(op).operands() };
         for (i, &v) in operands.iter().enumerate() {
             if !self.dominates(v, op) {
                 return Err(format!("operand #{i} does not dominate this use"));
@@ -127,16 +130,27 @@ impl Run<'_, '_, '_> {
         self.position.get(&op).copied().unwrap_or(0)
     }
 
-    /// region `r` 里块 `a` 支配块 `b`；`b` 不可达时算支配
-    fn block_dominates(&mut self, r: RegionId, a: BlockId, b: BlockId) -> bool {
+    /// region `r` 里块 `b` 从入口可达
+    fn reachable(&mut self, r: RegionId, b: BlockId) -> bool {
+        let (blocks, dom) = self.tree(r);
+        blocks.iter().position(|&x| x == b).is_none_or(|i| dom.idom[i].is_some())
+    }
+
+    /// region `r` 的块与支配树（第一次用到时建）
+    fn tree(&mut self, r: RegionId) -> &(Vec<BlockId>, Dominators) {
         let ssa = self.ssa;
-        let (blocks, dom) = self.trees.entry(r).or_insert_with(|| {
+        self.trees.entry(r).or_insert_with(|| {
             let blocks = ssa.region(r).blocks().to_vec();
             let idx = |x: BlockId| blocks.iter().position(|&y| y == x);
             let succs: Vec<Vec<usize>> = blocks.iter().map(|&x| ssa.block(x).last_op().map(|t| ssa.op(t).successors().iter().filter_map(|&s| idx(s)).collect()).unwrap_or_default()).collect();
             let dom = Dominators::new(&succs);
             (blocks, dom)
-        });
+        })
+    }
+
+    /// region `r` 里块 `a` 支配块 `b`；`b` 不可达时算支配
+    fn block_dominates(&mut self, r: RegionId, a: BlockId, b: BlockId) -> bool {
+        let (blocks, dom) = self.tree(r);
         let (Some(ia), Some(mut ib)) = (blocks.iter().position(|&x| x == a), blocks.iter().position(|&x| x == b)) else { return false };
         if dom.idom[ib].is_none() {
             return true;
@@ -214,5 +228,55 @@ impl Run<'_, '_, '_> {
 
     fn quoted(t: &Type<'_>) -> String {
         format!("'{t}'")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::dialects::{arith, builtin, cf, func};
+    use mlirformat::Dialects;
+
+    use super::*;
+
+    fn verify(src: &str) -> Result<(), String> {
+        let mut ds = Dialects::new();
+        ds.add(builtin::BuiltinDialect::all());
+        ds.add(func::FuncDialect::all());
+        ds.add(arith::ArithDialect::all());
+        ds.add(cf::CfDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
+        Verifier::new().verify(&ctx, &ssa, top).map_err(|e| String::from(e.message()))
+    }
+
+    /// 同 MLIR：不可达的块里可以引用自己（上游 Dialect/Arith/canonicalize.mlir @unreachable）
+    #[test]
+    fn unreachable_block_not_checked() {
+        let src = "func.func @unreachable() {
+  return
+^bb1:
+  %c1_i64 = arith.constant 1 : i64
+  %0 = arith.addi %0, %c1_i64 : i64
+  cf.br ^bb1
+}
+";
+        assert_eq!(verify(src), Ok(()));
+    }
+
+    /// 可达的块里仍报
+    #[test]
+    fn reachable_self_use() {
+        let src = "func.func @f() {
+  cf.br ^bb1
+^bb1:
+  %c1_i64 = arith.constant 1 : i64
+  %0 = arith.addi %0, %c1_i64 : i64
+  cf.br ^bb1
+}
+";
+        assert_eq!(verify(src), Err(String::from("'arith.addi' op operand #0 does not dominate this use")));
     }
 }

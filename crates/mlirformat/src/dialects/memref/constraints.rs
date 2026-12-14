@@ -25,7 +25,12 @@ pub struct AllocSymbols;
 impl Constraint<(&Vec<ValueId>, &Type<'static>)> for AllocSymbols {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (symbols, ty): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
         let Some(m) = memref(ty) else { return Err(String::from("result must be a memref")) };
-        let want = m.layout().filter(|l| !l.is_identity_map()).and_then(|l| mlircontext::AffineMap::try_from(l).ok()).map_or(0, |map| map.syms as usize);
+        // 布局的符号数（上游 `getLayout().getAffineMap().getNumSymbols()`）：affine_map 取其符号数，strided 是动态的步长与偏移的个数
+        let want = match m.layout() {
+            Some(Attribute::Builtin { name, .. }) if name == "strided" => m.strided().map_or(0, |l| l.strides.iter().chain([&l.offset]).filter(|x| **x == Dim::DYNAMIC).count()),
+            Some(l) if !l.is_identity_map() => mlircontext::AffineMap::try_from(l).map_or(0, |map| map.syms as usize),
+            _ => 0,
+        };
         if symbols.len() != want {
             return Err(format!("symbol operand count does not equal memref symbol count: expected {want}, got {}", symbols.len()));
         }
@@ -290,8 +295,15 @@ fn sat_add(a: i64, b: i64) -> i64 {
     if a == Dim::DYNAMIC || b == Dim::DYNAMIC { Dim::DYNAMIC } else { a.saturating_add(b) }
 }
 
+/// 同上游 `SaturatedInteger::operator*`：乘 0 总得 0（动态也一样），否则有动态就是动态
 fn sat_mul(a: i64, b: i64) -> i64 {
-    if a == Dim::DYNAMIC || b == Dim::DYNAMIC { Dim::DYNAMIC } else { a.saturating_mul(b) }
+    if a == 0 || b == 0 {
+        0
+    } else if a == Dim::DYNAMIC || b == Dim::DYNAMIC {
+        Dim::DYNAMIC
+    } else {
+        a.saturating_mul(b)
+    }
 }
 
 fn dim(n: i64) -> Dim {

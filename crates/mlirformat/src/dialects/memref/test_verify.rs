@@ -36,6 +36,8 @@ fn access_and_alloc() {
     err::<memref::AllocOp>("func.func @f(%i: index) { %0 = memref.alloc(%i) : memref<4xf32>  return }", "incorrect number of dynamic sizes, has 1, expected 0");
     err::<memref::AllocOp>("func.func @f(%i: index) { %0 = memref.alloc()[%i] : memref<4xf32>  return }", "symbol operand count does not equal memref symbol count: expected 0, got 1");
     assert_eq!(verify::<memref::AllocaOp>("func.func @f(%i: index) { %0 = memref.alloca(%i) : memref<?xf32>  return }"), Ok(()));
+    // strided 布局的符号数 = 动态的步长与偏移个数（上游 Affine/memref-stride-calculation.mlir）
+    assert_eq!(verify::<memref::AllocOp>("func.func @f(%i: index) { %0 = memref.alloc(%i)[%i, %i] : memref<3x4x?xf32, strided<[?, ?, 1], offset: 0>>  return }"), Ok(()));
     err::<memref::AtomicRMWOp>("func.func @f(%m: memref<4xi32>, %v: i32, %i: index) { %0 = memref.atomic_rmw addf %v, %m[%i] : (i32, memref<4xi32>) -> i32  return }", "with kind 'addf' expects a floating-point type");
 }
 
@@ -63,6 +65,9 @@ fn subview_and_reinterpret() {
     err::<memref::SubViewOp>("func.func @f(%m: memref<10xf32>) { %0 = memref.subview %m[10][1][1] : memref<10xf32> to memref<1xf32, strided<[1], offset: 10>>  return }", "offset 0 is out-of-bounds: 10 >= 10");
     err::<memref::SubViewOp>("func.func @f(%m: memref<10xf32>) { %0 = memref.subview %m[-1][1][1] : memref<10xf32> to memref<1xf32, strided<[1], offset: ?>>  return }", "expected offsets to be non-negative, but got -1");
     assert_eq!(verify::<memref::SubViewOp>("func.func @f(%m: memref<8x16x4xf32>) { %0 = memref.subview %m[0, 2, 0][8, 1, 4][1, 1, 1] : memref<8x16x4xf32> to memref<8x4xf32, strided<[64, 1], offset: 8>>  return }"), Ok(()));
+    // 静态偏移 0 乘动态步长得 0（上游 SaturatedInteger；Transforms/compose-subview.mlir、Vector/vector-transferop-opt.mlir）
+    assert_eq!(verify::<memref::SubViewOp>("func.func @f(%m: memref<256x?xf32>, %s: index) { %0 = memref.subview %m[0, 0][8, %s][1, 1] : memref<256x?xf32> to memref<8x?xf32>  return }"), Ok(()));
+    assert_eq!(verify::<memref::SubViewOp>("func.func @f(%m: memref<?x?xf32>, %s: index) { %0 = memref.subview %m[0, 0][%s, %s][1, 1] : memref<?x?xf32> to memref<?x?xf32, strided<[?, 1]>>  return }"), Ok(()));
     err::<memref::ReinterpretCastOp>("func.func @f(%m: memref<?xf32>) { %0 = memref.reinterpret_cast %m to offset: [2], sizes: [10], strides: [1] : memref<?xf32> to memref<10xf32, strided<[1], offset: 1>>  return }", "expected result type with offset = 2 instead of 1");
     err::<memref::ReinterpretCastOp>("func.func @f(%m: memref<?xf32>) { %0 = memref.reinterpret_cast %m to offset: [0], sizes: [10], strides: [1] : memref<?xf32> to memref<10xi32>  return }", "source element type ('f32') does not match result element type ('i32')");
 }
