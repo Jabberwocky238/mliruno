@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.warpgroup.mma.store",
     format = "$matrixD `,` $dstMemref attr-dict `:` type($matrixD) `to` type($dstMemref)",
-    traits(WarpgroupMmaStore(matrix_d, dst_memref))
+    traits(WarpgroupMmaStore(matrix_d, dst_memref), Writes(dst_memref))
 )]
 pub struct WarpgroupMmaStoreOp {
     #[name = "matrixD"]

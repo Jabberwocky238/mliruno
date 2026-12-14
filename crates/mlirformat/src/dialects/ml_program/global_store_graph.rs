@@ -1,7 +1,10 @@
 use super::*;
 
 /// `ml_program.global_store_graph @g = %v ordering(%t -> !ml_program.token) : type`：按令牌排序的写
-#[mlir::op("ml_program.global_store_graph")]
+#[mlir::op(
+    "ml_program.global_store_graph",
+    traits(ReadsAny)
+)]
 pub struct GlobalStoreGraphOp {
     pub global: Attribute<'static>,
     pub value: ValueId,

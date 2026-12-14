@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.store",
     format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` type(operands)",
-    traits(StoreScatter(value, dest, offsets, mask, chunk_size, l1_hint, l2_hint, l3_hint, layout, contiguity))
+    traits(StoreScatter(value, dest, offsets, mask, chunk_size, l1_hint, l2_hint, l3_hint, layout, contiguity), WritesAny)
 )]
 pub struct StoreScatterOp {
     pub value: ValueId,

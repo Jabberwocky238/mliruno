@@ -1,7 +1,10 @@
 use super::*;
 
 /// Equivalent to `MPI_Isend(ptr, size, dtype, dest, tag, comm)`
-#[mlir::op("mpi.isend")]
+#[mlir::op(
+    "mpi.isend",
+    traits(Reads(ref_), ReadsAny, WritesAny)
+)]
 pub struct ISendOp {
     #[name = "ref"]
     pub ref_: ValueId,

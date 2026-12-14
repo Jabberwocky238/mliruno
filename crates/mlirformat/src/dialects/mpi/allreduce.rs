@@ -3,7 +3,8 @@ use super::*;
 /// Equivalent to `MPI_Allreduce(sendbuf, recvbuf, op, comm)`
 #[mlir::op(
     "mpi.allreduce",
-    format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?"
+    format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?",
+    traits(Reads(sendbuf), Writes(recvbuf))
 )]
 pub struct AllReduceOp {
     pub sendbuf: ValueId,

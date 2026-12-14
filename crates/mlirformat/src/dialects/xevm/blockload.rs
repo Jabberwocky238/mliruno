@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xevm.blockload",
     format = "operands prop-dict attr-dict `:` functional-type(operands, results)",
-    traits(LLVM_AnyPointer(ptr), AnyTypeOf<XeVM_1DBlockOperand>(res), BlockLoad(res))
+    traits(LLVM_AnyPointer(ptr), AnyTypeOf<XeVM_1DBlockOperand>(res), BlockLoad(res), Reads(ptr))
 )]
 pub struct BlockLoadOp {
     pub ptr: ValueId,

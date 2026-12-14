@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "gpu.subgroup_mma_store_matrix",
-    format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)"
+    format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)",
+    traits(Writes(dst_memref), WritesAny)
 )]
 pub struct SubgroupMmaStoreMatrixOp {
     pub src: ValueId,

@@ -1,7 +1,10 @@
 use super::*;
 
 /// Partition the group associated with the given communicator into disjoint subgroups
-#[mlir::op("mpi.comm_split")]
+#[mlir::op(
+    "mpi.comm_split",
+    traits(ReadsAny, WritesAny)
+)]
 pub struct CommSplitOp {
     pub comm: ValueId,
     pub color: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.warpgroup.generate.descriptor",
     format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)",
-    traits(WarpgroupGenerateDescriptor(tensor_map))
+    traits(WarpgroupGenerateDescriptor(tensor_map), ReadsAny)
 )]
 pub struct WarpgroupGenerateDescriptorOp {
     pub tensor: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xevm.blockload2d",
     format = "operands prop-dict attr-dict `:` functional-type(operands, results)",
-    traits(LLVM_AnyPointer(ptr), I32(base_width), I32(base_height), I32(base_pitch), I32(x), I32(y), BlockLoad2d(base_width, base_pitch, elem_size_in_bits, tile_width, tile_height, v_blocks, transpose, pack_register, res))
+    traits(LLVM_AnyPointer(ptr), I32(base_width), I32(base_height), I32(base_pitch), I32(x), I32(y), BlockLoad2d(base_width, base_pitch, elem_size_in_bits, tile_width, tile_height, v_blocks, transpose, pack_register, res), Reads(ptr))
 )]
 pub struct BlockLoad2dOp {
     pub ptr: ValueId,

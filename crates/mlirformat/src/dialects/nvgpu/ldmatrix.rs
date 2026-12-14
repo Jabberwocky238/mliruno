@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.ldmatrix",
     format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)",
-    traits(LdMatrix(src_memref, transpose, num_tiles, res))
+    traits(LdMatrix(src_memref, transpose, num_tiles, res), Reads(src_memref), ReadsAny)
 )]
 pub struct LdMatrixOp {
     #[name = "srcMemref"]

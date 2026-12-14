@@ -1,7 +1,10 @@
 use super::*;
 
 /// Equivalent to `MPI_Irecv(ptr, size, dtype, source, tag, comm, &req)`
-#[mlir::op("mpi.irecv")]
+#[mlir::op(
+    "mpi.irecv",
+    traits(Writes(ref_), ReadsAny, WritesAny)
+)]
 pub struct IRecvOp {
     #[name = "ref"]
     pub ref_: ValueId,

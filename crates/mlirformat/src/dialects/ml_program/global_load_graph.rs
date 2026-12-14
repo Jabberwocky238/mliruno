@@ -1,7 +1,10 @@
 use super::*;
 
 /// `ml_program.global_load_graph @g ordering(%t -> !ml_program.token) : type`：按令牌排序的读
-#[mlir::op("ml_program.global_load_graph")]
+#[mlir::op(
+    "ml_program.global_load_graph",
+    traits(ReadsAny)
+)]
 pub struct GlobalLoadGraphOp {
     pub global: Attribute<'static>,
     #[name = "consumeTokens"]

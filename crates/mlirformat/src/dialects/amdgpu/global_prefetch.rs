@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.global_prefetch",
     format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))",
-    traits(I64(indices), GlobalPrefetch(src, indices, temporal_hint, cache_scope, speculative))
+    traits(I64(indices), GlobalPrefetch(src, indices, temporal_hint, cache_scope, speculative), WritesAny, ReadsAny)
 )]
 pub struct GlobalPrefetchOp {
     pub src: ValueId,

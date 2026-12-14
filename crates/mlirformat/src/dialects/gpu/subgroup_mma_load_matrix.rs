@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "gpu.subgroup_mma_load_matrix",
     format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)",
+    traits(Reads(src_memref), ReadsAny)
 )]
 pub struct SubgroupMmaLoadMatrixOp {
     #[name = "srcMemref"]

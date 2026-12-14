@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.ds_barrier_poll_state",
     format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)",
-    traits(Index(indices), AnyTypeOf<AMDGPU_DsBarrierStateType>(out), DsBarrier(base, indices))
+    traits(Index(indices), AnyTypeOf<AMDGPU_DsBarrierStateType>(out), DsBarrier(base, indices), Reads(base), Writes(base))
 )]
 pub struct DsBarrierPollStateOp {
     pub base: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.ds_barrier_arrive",
     format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)",
-    traits(Index(indices), I64(count), AnyTypeOf<AMDGPU_DsBarrierStateType>(out), DsBarrier(base, indices))
+    traits(Index(indices), I64(count), AnyTypeOf<AMDGPU_DsBarrierStateType>(out), DsBarrier(base, indices), Reads(base), Writes(base))
 )]
 pub struct DsBarrierArriveOp {
     pub base: ValueId,

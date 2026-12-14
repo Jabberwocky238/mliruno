@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "gpu.set_default_device",
-    format = "attr-dict $devIndex"
+    format = "attr-dict $devIndex",
+    traits(WritesAny)
 )]
 pub struct SetDefaultDeviceOp {
     #[name = "devIndex"]

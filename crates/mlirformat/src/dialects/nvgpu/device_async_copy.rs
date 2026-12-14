@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.device_async_copy",
     format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` `,` $dstElements (`,` $srcElements^)? attr-dict `:` type($src) `to` type($dst)",
-    traits(AttrSizedOperandSegments, DeviceAsyncCopy(dst, dst_indices, src, src_indices, dst_elements, bypass_l1))
+    traits(AttrSizedOperandSegments, DeviceAsyncCopy(dst, dst_indices, src, src_indices, dst_elements, bypass_l1), Writes(dst), Reads(src))
 )]
 pub struct DeviceAsyncCopyOp {
     pub dst: ValueId,

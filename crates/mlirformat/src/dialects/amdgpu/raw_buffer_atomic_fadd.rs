@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.raw_buffer_atomic_fadd",
     format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)",
-    traits(AnyTypeOf<(F32, VectorOfLengthAndType<2, (F16, BF16)>)>(value), I32(indices, sgpr_offset), AnyTypeOf<(F32, VectorOfLengthAndType<2, (F16, BF16)>)>(old_value), AttrSizedOperandSegments, AllTypesMatch(old_value, value), RawBuffer(memref, indices))
+    traits(AnyTypeOf<(F32, VectorOfLengthAndType<2, (F16, BF16)>)>(value), I32(indices, sgpr_offset), AnyTypeOf<(F32, VectorOfLengthAndType<2, (F16, BF16)>)>(old_value), AttrSizedOperandSegments, AllTypesMatch(old_value, value), RawBuffer(memref, indices), Reads(memref), Writes(memref))
 )]
 pub struct RawBufferAtomicFaddOp {
     pub value: ValueId,
