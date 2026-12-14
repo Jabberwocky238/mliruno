@@ -237,6 +237,19 @@ impl<T: TypeConstraint> TypeConstraint for MemRefOf<T> {
 /// `AnyMemRef`
 pub type AnyMemRef = MemRefOf<AnyType>;
 
+/// `AnyShaped`：任意带形状的类型（tensor / memref / vector，有秩无秩都算）
+pub struct AnyShaped;
+
+impl TypeConstraint for AnyShaped {
+    fn holds(ty: &Type<'_>) -> bool {
+        ty.shaped().is_some()
+    }
+
+    fn summary() -> String {
+        String::from("shaped of any non-token type values")
+    }
+}
+
 /// `AnyUnrankedMemRef`
 pub struct AnyUnrankedMemRef;
 

@@ -5,6 +5,8 @@
 use mlircontext::{Attribute, Type, ValueId};
 
 use crate::mlir;
+#[allow(unused_imports)]
+use constraints::MaterializeInDestination;
 
 #[mlir::dialect("bufferization")]
 pub struct BufferizationDialect;
@@ -25,6 +27,7 @@ impl BufferizationDialect {
     }
 }
 
+mod constraints;
 mod alloc_tensor;
 mod clone;
 mod dealloc;
@@ -40,3 +43,6 @@ pub use dealloc_tensor::DeallocTensorOp;
 pub use materialize_in_destination::MaterializeInDestinationOp;
 pub use to_buffer::ToBufferOp;
 pub use to_tensor::ToTensorOp;
+
+#[cfg(test)]
+mod test_verify;

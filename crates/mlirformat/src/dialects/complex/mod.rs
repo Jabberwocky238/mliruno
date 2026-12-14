@@ -4,6 +4,8 @@
 use mlircontext::{Attribute, IntoStatic, Type, ValueId};
 
 use crate::mlir;
+#[allow(unused_imports)]
+use constraints::{ComplexBitcast, ComplexConstant};
 
 #[mlir::dialect("complex")]
 pub struct ComplexDialect;
@@ -54,6 +56,7 @@ fn part_type(t: &Type<'_>) -> Type<'static> {
     }
 }
 
+mod constraints;
 mod abs;
 mod add;
 mod angle;
@@ -113,3 +116,6 @@ pub use sqrt::SqrtOp;
 pub use sub::SubOp;
 pub use tan::TanOp;
 pub use tanh::TanhOp;
+
+#[cfg(test)]
+mod test_verify;
