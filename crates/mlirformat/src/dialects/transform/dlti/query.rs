@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.dlti.query",
     format = "$keys `at` $target attr-dict `:` functional-type(operands, results)",
-    traits(TransformEachOpTrait)
+    traits(TransformEachOpTrait, TransformHandleTypeInterface(target), TransformParamTypeInterface(associated_attr))
 )]
 pub struct QueryOp {
     pub target: ValueId,

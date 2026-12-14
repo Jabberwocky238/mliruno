@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))`
 #[mlir::op(
     "transform.structured.continuous_tile_sizes",
-    traits(ReportTrackingListenerFailuresOpTrait)
+    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target))
 )]
 pub struct ContinuousTileSizesOp {
     pub target: ValueId,

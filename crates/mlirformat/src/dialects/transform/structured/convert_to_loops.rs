@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.convert_to_loops",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
 )]
 pub struct ConvertToLoopsOp {
     pub target: ValueId,

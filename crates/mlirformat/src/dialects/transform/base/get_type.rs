@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.get_type",
     format = "(`elemental` $elemental^)? $value attr-dict `:`functional-type(operands, results)",
+    traits(TransformValueHandleTypeInterface(value), TransformParamTypeInterface(type_param))
 )]
 pub struct GetTypeOp {
     pub value: ValueId,

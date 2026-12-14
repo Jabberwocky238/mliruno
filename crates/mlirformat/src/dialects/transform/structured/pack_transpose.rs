@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.pack_transpose",
     format = "$target_pack_or_un_pack_op `with_compute_op` `(` $target_linalg_op `)` (`outer_perm` `=` $outer_perm^ )? (`inner_perm` `=` $inner_perm^ )? attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target_pack_or_un_pack_op), TransformHandleTypeInterface(target_linalg_op), TransformHandleTypeInterface(packed_op), TransformHandleTypeInterface(pack_op), TransformHandleTypeInterface(un_pack_op))
 )]
 pub struct PackTransposeOp {
     pub target_pack_or_un_pack_op: ValueId,

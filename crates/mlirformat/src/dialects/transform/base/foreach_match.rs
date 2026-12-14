@@ -5,7 +5,8 @@ use super::super::syntax;
 /// MLIR 的格式：`oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.foreach_match",
-    asm_names = foreach_names
+    asm_names = foreach_names,
+    traits(TransformHandleTypeInterface(root), TransformHandleTypeInterface(updated))
 )]
 pub struct ForeachMatchOp {
     pub root: ValueId,

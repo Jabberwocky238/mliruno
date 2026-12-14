@@ -4,7 +4,8 @@ use super::super::syntax;
 
 /// MLIR 的格式：`$target `threads` `=` custom<DynamicIndexList>($threads, $static_threads) attr-dict `:` qualified(type(operands))`
 #[mlir::op(
-    "transform.xegpu.set_gpu_launch_threads"
+    "transform.xegpu.set_gpu_launch_threads",
+    traits(TransformHandleTypeInterface(target))
 )]
 pub struct SetGPULaunchThreadsOp {
     pub target: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.get_consumers_of_result",
     format = "$target `[` $result_number `]` attr-dict `:` functional-type(operands, results)",
-    traits(NavigationTransformOpTrait)
+    traits(NavigationTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(consumers))
 )]
 pub struct GetConsumersOfResult {
     pub target: ValueId,

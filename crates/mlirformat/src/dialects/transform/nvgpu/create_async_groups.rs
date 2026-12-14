@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.nvgpu.create_async_groups",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
+    traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
 )]
 pub struct CreateAsyncGroupsOp {
     pub target: ValueId,

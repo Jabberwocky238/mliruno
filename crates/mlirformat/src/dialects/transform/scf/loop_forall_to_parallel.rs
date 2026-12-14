@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.loop.forall_to_parallel",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait)
+    traits(FunctionalStyleTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct ForallToParallelOp {
     pub target: ValueId,

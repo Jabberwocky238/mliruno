@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pad_tiling_interface",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(padded), TransformHandleTypeInterface(pad))
 )]
 pub struct PadTilingInterfaceOp {
     pub target: ValueId,

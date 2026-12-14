@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.replicate",
     format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)",
+    traits(TransformHandleTypeInterface(pattern))
 )]
 pub struct ReplicateOp {
     pub pattern: ValueId,

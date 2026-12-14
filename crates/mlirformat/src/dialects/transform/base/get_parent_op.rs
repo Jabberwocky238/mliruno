@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.get_parent_op",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(NavigationTransformOpTrait)
+    traits(NavigationTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(parent))
 )]
 pub struct GetParentOp {
     pub target: ValueId,

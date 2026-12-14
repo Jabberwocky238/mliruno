@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.split_reduction",
     format = "$target attr-dict `:`functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(init_or_alloc_op), TransformHandleTypeInterface(fill_op), TransformHandleTypeInterface(split_linalg_op), TransformHandleTypeInterface(combining_linalg_op))
 )]
 pub struct SplitReductionOp {
     pub target: ValueId,

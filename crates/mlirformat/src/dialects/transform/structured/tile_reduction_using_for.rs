@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.tile_reduction_using_for",
     format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` `tile_sizes` `=` $tile_sizes attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(fill_op), TransformHandleTypeInterface(split_op), TransformHandleTypeInterface(combining_op), TransformHandleTypeInterface(for_op))
 )]
 pub struct TileReductionUsingForOp {
     pub target: ValueId,

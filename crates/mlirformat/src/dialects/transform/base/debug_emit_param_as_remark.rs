@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.debug.emit_param_as_remark",
     format = "$param (`,` $message^)? (`at` $anchor^)?attr-dict `:` type($param) (`,` type($anchor)^)?",
-    traits(NavigationTransformOpTrait)
+    traits(NavigationTransformOpTrait, TransformParamTypeInterface(param), TransformHandleTypeInterface(anchor))
 )]
 pub struct EmitParamAsRemarkOp {
     pub param: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.hoist_pad.build_packing_loop_nest",
     format = "$target `above` $loop (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type(operands, results)",
-    traits(ReportTrackingListenerFailuresOpTrait)
+    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(loop_), TransformHandleTypeInterface(packing_loop))
 )]
 pub struct HoistPadBuildPackingLoopNestOp {
     pub target: ValueId,

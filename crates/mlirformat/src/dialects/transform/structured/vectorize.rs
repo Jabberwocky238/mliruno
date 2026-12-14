@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target oilist( `vector_sizes` custom<DynamicIndexList>( $vector_sizes, $static_vector_sizes, $scalable_sizes)) attr-dict `:` type($target)(`,`type($vector_sizes)^)?`
 #[mlir::op(
     "transform.structured.vectorize",
-    traits(ReportTrackingListenerFailuresOpTrait)
+    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target))
 )]
 pub struct VectorizeOp {
     pub target: ValueId,

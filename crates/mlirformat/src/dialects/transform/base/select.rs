@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.select",
     format = "$op_name `in` $target attr-dict `:` functional-type(operands, results)",
-    traits(NavigationTransformOpTrait)
+    traits(NavigationTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
 )]
 pub struct SelectOp {
     pub target: ValueId,

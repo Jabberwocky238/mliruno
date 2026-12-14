@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.match.structured.classify_contraction_dims",
     format = "$operand_handle attr-dict `:` functional-type(operands, results)",
-    traits(SingleOpMatcherOpTrait)
+    traits(SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle), TransformParamTypeInterface(batch), TransformParamTypeInterface(m), TransformParamTypeInterface(n), TransformParamTypeInterface(k))
 )]
 pub struct MatchStructuredClassifyContractionDimsOp {
     pub operand_handle: ValueId,

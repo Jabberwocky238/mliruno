@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.gpu.map_nested_forall_to_threads",
     format = "$target `block_dims` `=` $block_dims (`sync_after_distribute` `=` $sync_after_distribute^)? (`warp_size` `=` $warp_size^)? attr-dict `:` functional-type($target, $result)",
-    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(result))
 )]
 pub struct MapNestedForallToThreads {
     pub target: ValueId,

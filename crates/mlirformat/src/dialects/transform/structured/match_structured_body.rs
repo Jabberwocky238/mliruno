@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.match.structured.body",
     format = "$operand_handle attr-dict `:` type($operand_handle)",
-    traits(SingleOpMatcherOpTrait)
+    traits(SingleOpMatcherOpTrait, TransformHandleTypeInterface(operand_handle))
 )]
 pub struct MatchStructuredBodyOp {
     pub operand_handle: ValueId,

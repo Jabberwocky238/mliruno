@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.cast",
     format = "$input attr-dict `:` type($input) `to` type($output)",
-    traits(TransformEachOpTrait)
+    traits(TransformEachOpTrait, TransformHandleTypeInterface(input), TransformHandleTypeInterface(output))
 )]
 pub struct CastOp {
     pub input: ValueId,

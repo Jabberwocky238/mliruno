@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.linalg_copy_to_memref",
     format = "$target attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct LinalgCopyToMemrefOp {
     pub target: ValueId,

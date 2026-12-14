@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.nvgpu.pipeline_shared_memory_copies",
     format = "`failures` `(` $failure_propagation_mode `)` $for_op attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(for_op), TransformHandleTypeInterface(result))
 )]
 pub struct PipelineSharedMemoryCopiesOp {
     pub for_op: ValueId,

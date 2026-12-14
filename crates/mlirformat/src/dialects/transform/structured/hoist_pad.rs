@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.hoist_pad",
     format = "$target `by` $num_loops `loops` (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct HoistPadOp {
     pub target: ValueId,

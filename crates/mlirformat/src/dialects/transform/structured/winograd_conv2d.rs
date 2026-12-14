@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.winograd_conv2d",
     format = "$target attr-dict `:` functional-type($target, results)",
-    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
 )]
 pub struct WinogradConv2DOp {
     pub target: ValueId,

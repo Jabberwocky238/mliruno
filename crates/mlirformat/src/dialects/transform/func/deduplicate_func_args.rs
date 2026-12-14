@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.func.deduplicate_func_args",
     format = "$function_name `at` $module attr-dict `:` functional-type(operands, results)",
+    traits(TransformHandleTypeInterface(module), TransformHandleTypeInterface(transformed_module), TransformHandleTypeInterface(transformed_function))
 )]
 pub struct DeduplicateFuncArgsOp {
     pub module: ValueId,
