@@ -1797,6 +1797,16 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - 已知位 / 所需位与多余扩展的消除在 73 的 behaviors/bits + aarch64-ext-elim（c8d8dc468）；llvm 层不实现 Bits。
 - 待做：按统筹的测试更新 aarch64 单测期望、对 LLVM 反汇编；之后删 aarch64 旧约定分支与 `low_bits_only` / `users_ok`；x86 的 32 位形式另做。
 
+#### 12.8.2 分工调整（2026-12-14 02:05，42、e7 会话结束，剩 4 个）
+
+| 会话 | 接手 |
+|---|---|
+| jw238-43 | 原 42：中端（sroa / instcombine / gvn / licm / 内联）+ 12.20 向量化（llvm-loop-vectorize、llvm-slp-vectorize：matmul4 的 SLP、struct_aos 窄道运算 umlal） |
+| jw238-5b | 原 e7 的向量 / NEON / SSE2 选指令（vector_op 回答、短向量运算、x86 道宽不同的整数⇄浮点）+ 自己的 Select 迁移（riscv 并入、泛型 InstructionSelect）+ 12.20.1 选指令侧收尾 |
+| 12.11 x86（73） | 机器层（ext-elim 允许 X 读 W 值、cse / licm / post-ra）、寄存器分配、尾调用、rustc 后端 SIGBUS |
+| jw238-1f | rustc 前端（exts/rustc_codegen_mliruno：crate 单测编不过的前端项）+ 原 e7 的 12.17.1 访存事实与 verify 余项 + gpu / transform 方言单测 |
+统筹 011c98：只跑测试 / bench、归因、派活；各会话只 cargo check。
+
 #### 12.20 自动向量化 + 小算子（用户 2026-12-14："这几个差距都出来了"）
 
 小算子（bench `-F k_ops`，36 项，kern/src/ops.rs；h2b 后端初测，校验全一致）：32 位乘 84×、字节反转 84×、64 位加求和 57×、128 位乘取高 35×、浮点转换 37×、32 位除常量 26×、扩展 24×、64 位乘 24×、除常量 13×、浮点加 10×；switch / 分支 1.2–1.6×，大块拷贝 / 填充 ≈1×。
