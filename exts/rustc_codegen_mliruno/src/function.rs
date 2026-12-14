@@ -681,7 +681,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         let zero = self.int_const(&isz, 0);
                         let neg = self.emit(format!("llvm.sub {zero}, {align} : {isz}"));
                         let aligned = self.emit(format!("llvm.and {up}, {neg} : {isz}"));
-                        Some(self.emit(gep_dyn(&a, &aligned, &isz, 1)))
+                        Some(self.emit(gep_dyn(&a, &aligned, &isz, 1, GEP_INBOUNDS)))
                     }
                     (a, _) => a.map(|a| self.gep(&a, off)),
                 };
@@ -777,7 +777,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let c = self.emit(cmp("icmp", icmp_pred("ult"), &i, &end, &isz));
         self.emit_void(format!("llvm.cond_br {c}, {body}, {done}"));
         let _ = writeln!(self.body, "{body}:");
-        let a = self.emit(gep_dyn(addr, &i, &isz, esz));
+        let a = self.emit(gep_dyn(addr, &i, &isz, esz, GEP_INBOUNDS_NUW));
         self.store(v, Some(&a), el)?;
         let i1 = self.emit(format!("llvm.add {i}, {one} : {isz}"));
         self.emit_void(format!("llvm.br {head}({i1} : {isz})"));
@@ -796,7 +796,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             return Ok(PlaceVal { addr: Some(addr), meta: None });
         }
         let isz = self.cx.isize_ty();
-        let a = self.emit(gep_dyn(&addr, idx, &isz, esz));
+        let a = self.emit(gep_dyn(&addr, idx, &isz, esz, GEP_INBOUNDS_NUW));
         Ok(PlaceVal { addr: Some(a), meta: None })
     }
 
@@ -1207,7 +1207,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 };
                 let isz = self.cx.isize_ty();
                 let esz = pointee.size.bytes();
-                self.emit(gep_dyn(&x, &y, &isz, esz))
+                let flags = if self.operand_ty(b).is_signed() { GEP_INBOUNDS } else { GEP_INBOUNDS_NUW };
+                self.emit(gep_dyn(&x, &y, &isz, esz, flags))
             }
         }))
     }
@@ -1988,7 +1989,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let isz = self.cx.isize_ty();
                 let p = self.imm(&args[0].node)?;
                 let n = self.imm(&args[1].node)?;
-                self.emit(gep_dyn(&p, &n, &isz, size))
+                self.emit(gep_dyn(&p, &n, &isz, size, GEP_NONE))
             }
             "size_of_val" | "align_of_val" => {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
@@ -2256,7 +2257,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (a, _, s, _) = any_vector(self, &args[0].node)?;
                 let k = index(self, &args[1].node)?;
                 let isz = self.cx.isize_ty();
-                let at = self.emit(gep_dyn(&a, &k, &isz, s.size(&self.cx).bytes()));
+                let at = self.emit(gep_dyn(&a, &k, &isz, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW));
                 let v = self.load_scalar(&at, s)?;
                 self.store(Val::Imm(v), daddr.as_deref(), dl)?;
                 Ok(true)
@@ -2273,7 +2274,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let Some(d) = daddr.as_deref() else { return Ok(true) };
                 let k = index(self, &args[1].node)?;
                 let isz = self.cx.isize_ty();
-                let at = self.emit(gep_dyn(d, &k, &isz, s.size(&self.cx).bytes()));
+                let at = self.emit(gep_dyn(d, &k, &isz, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW));
                 self.store_scalar(&x, &at, s)?;
                 Ok(true)
             }
@@ -2605,7 +2606,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let base = self.emit(format!("llvm.select {c}, {a}, {b} : i1, !llvm.ptr"));
                     let k2 = self.emit(format!("llvm.sub {k}, {nn} : {isz}"));
                     let off = self.emit(format!("llvm.select {c}, {k}, {k2} : i1, {isz}"));
-                    let at = self.emit(gep_dyn(&base, &off, &isz, sz));
+                    let at = self.emit(gep_dyn(&base, &off, &isz, sz, GEP_INBOUNDS_NUW));
                     vals.push(self.load_scalar(&at, s)?);
                 }
                 out(self, vals)
@@ -2889,6 +2890,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         Ok(())
     }
 }
+/// gep 的 noWrapFlags：没有标志（`arith_offset`，同 cg_ssa 的 `gep`）
+const GEP_NONE: u32 = 0;
+/// `inbounds`（inbounds_flag | nusw；cg_ssa 的 `inbounds_gep`：有符号下标的 `Offset`、动态大小字段的对齐偏移）
+const GEP_INBOUNDS: u32 = 3;
+/// `inbounds nuw`（cg_ssa 的 `inbounds_nuw_gep`：数组 / 切片下标、无符号下标的 `Offset`）。
+/// 常量偏移的字段投影在 cg_ssa 是 `inbounds_ptradd`，偏移非负，inbounds 加非负偏移即 nuw（LLVM instcombine 同样推出），直接带上
+const GEP_INBOUNDS_NUW: u32 = 7;
+
+/// 常量字节偏移（字段投影、虚表项、全局分配里的偏移）：都在分配内、偏移非负
 
 /// 落地块得到的异常：（异常对象指针, 选择子）
 const EH_TY: &str = "!llvm.struct<(!llvm.ptr, i32)>";
@@ -2909,13 +2919,13 @@ fn to_invoke(text: &str, cont: &str, lp: &str) -> String {
 // 下面这些 op 在 mliruno 里只有通用形式
 
 fn gep_const(addr: &str, off: u64) -> String {
-    format!("\"llvm.getelementptr\"({addr}) <{{elem_type = i8, rawConstantIndices = array<i32: {off}>}}> : (!llvm.ptr) -> !llvm.ptr")
+    format!("\"llvm.getelementptr\"({addr}) <{{elem_type = i8, noWrapFlags = {GEP_INBOUNDS_NUW} : i32, rawConstantIndices = array<i32: {off}>}}> : (!llvm.ptr) -> !llvm.ptr")
 }
 
-/// 动态下标：`rawConstantIndices` 里用 i32::MIN 占位
-fn gep_dyn(addr: &str, idx: &str, isz: &str, esz: u64) -> String {
+/// 动态下标：`rawConstantIndices` 里用 i32::MIN 占位；`flags` 见 [`GEP_INBOUNDS_NUW`] 等
+fn gep_dyn(addr: &str, idx: &str, isz: &str, esz: u64, flags: u32) -> String {
     format!(
-        "\"llvm.getelementptr\"({addr}, {idx}) <{{elem_type = !llvm.array<{esz} x i8>, rawConstantIndices = array<i32: {}>}}> : (!llvm.ptr, {isz}) -> !llvm.ptr",
+        "\"llvm.getelementptr\"({addr}, {idx}) <{{elem_type = !llvm.array<{esz} x i8>, noWrapFlags = {flags} : i32, rawConstantIndices = array<i32: {}>}}> : (!llvm.ptr, {isz}) -> !llvm.ptr",
         i32::MIN
     )
 }

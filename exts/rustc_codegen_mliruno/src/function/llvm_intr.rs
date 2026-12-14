@@ -8,7 +8,7 @@
 
 use rustc_middle::mir::{Operand, Place};
 
-use super::{FnCx, R, Repr, Val, gep_dyn};
+use super::{FnCx, GEP_INBOUNDS_NUW, R, Repr, Val, gep_dyn};
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
     pub(super) fn llvm_intrinsic(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<()> {
@@ -43,7 +43,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let k = self.int_const(&isz, i as i128);
-                    let a = self.emit(gep_dyn(&src, &k, &isz, ssz));
+                    let a = self.emit(gep_dyn(&src, &k, &isz, ssz, GEP_INBOUNDS_NUW));
                     let x = self.load_scalar(&a, s)?;
                     vals.push(self.float_to_int(&x, &ft, &tt, signed));
                 }
@@ -181,7 +181,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let ok = self.emit(format!("\"llvm.icmp\"({j}, {k16}) <{{predicate = 6 : i64}}> : (i8, i8) -> i1"));
                     let jm = self.emit(format!("llvm.and {j}, {k15} : i8"));
                     let jz = self.emit(format!("llvm.zext {jm} : i8 to {isz}"));
-                    let pt = self.emit(gep_dyn(&tab, &jz, &isz, 1));
+                    let pt = self.emit(gep_dyn(&tab, &jz, &isz, 1, GEP_INBOUNDS_NUW));
                     let x = self.load_scalar(&pt, s)?;
                     vals.push(self.emit(format!("llvm.select {ok}, {x}, {zero} : i1, i8")));
                 }
