@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.coro.suspend",
-    format = "$save `,` $final attr-dict `:` type($res)"
+    format = "$save `,` $final attr-dict `:` type($res)",
+    traits(AnyTypeOf<Token>(save), I1(final_), LLVM_Type(res))
 )]
 pub struct CoroSuspendOp {
     #[dtype(is = token)]

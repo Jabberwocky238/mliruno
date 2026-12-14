@@ -5,7 +5,7 @@ use super::common::{parse_successor, position_attr, position_of, print_successor
 /// `llvm.indirectbr %addr : t, [ ^bb(..), .. ] attr-dict`（各后继一行）。手写：上游格式里有 `custom<IndirectBrOpSucessors>`。
 #[mlir::op(
     "llvm.indirectbr",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, LLVM_AnyPointer(addr), AnyType(succ_operands))
 )]
 pub struct IndirectBrOp {
     pub addr: ValueId,

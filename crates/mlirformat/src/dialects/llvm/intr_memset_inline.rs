@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.memset.inline",
     generic_only,
-    traits(WritesBytes(dst, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes))
+    traits(WritesBytes(dst, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(dst), I8(val))
 )]
 pub struct MemsetInlineOp {
     pub dst: ValueId,

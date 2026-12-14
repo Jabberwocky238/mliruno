@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.masked.compressstore",
-    generic_only
+    generic_only,
+    traits(LLVM_AnyVector(value), LLVM_AnyPointer(ptr), LLVM_VectorOf<I1>(mask))
 )]
 pub struct MaskedCompressStoreOp {
     pub value: ValueId,

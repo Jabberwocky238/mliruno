@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.matrix.transpose",
-    format = "$matrix attr-dict `:` type($matrix) `into` type($res)"
+    format = "$matrix attr-dict `:` type($matrix) `into` type($res)",
+    traits(LLVM_AnyVector(matrix), LLVM_AnyVector(res))
 )]
 pub struct MatrixTransposeOp {
     pub matrix: ValueId,

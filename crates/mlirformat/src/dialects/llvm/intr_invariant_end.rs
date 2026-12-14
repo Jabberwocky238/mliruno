@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.invariant.end",
-    format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))"
+    format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))",
+    traits(LLVM_PointerInAddressSpace<0>(start), LLVM_AnyPointer(ptr))
 )]
 pub struct InvariantEndOp {
     #[dtype(is = "!llvm.ptr")]

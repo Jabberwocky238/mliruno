@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.experimental.constrained.uitofp",
     format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_Type(arg_0), LLVM_Type(res))
 )]
 pub struct ConstrainedUIToFP {
     pub arg_0: ValueId,

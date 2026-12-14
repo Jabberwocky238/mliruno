@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.masked.expandload",
-    generic_only
+    generic_only,
+    traits(LLVM_AnyPointer(ptr), LLVM_VectorOf<I1>(mask), LLVM_AnyVector(passthru), LLVM_Type(res))
 )]
 pub struct MaskedExpandLoadOp {
     pub ptr: ValueId,

@@ -6,7 +6,7 @@ use super::common::{position_attr, position_of};
 /// 手写：上游格式里有 `custom<GEPIndices>`。常量下标写数，动态下标写值（`rawConstantIndices` 里记 `i32::MIN`）。
 #[mlir::op(
     "llvm.getelementptr",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_ScalarOrVectorOf<LLVM_AnyPointer>(base), LLVM_ScalarOrVectorOf<AnySignlessInteger>(dynamic_indices), LLVM_ScalarOrVectorOf<LLVM_AnyPointer>(res))
 )]
 pub struct GEPOp {
     pub base: ValueId,

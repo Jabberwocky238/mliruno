@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vp.store",
-    generic_only
+    generic_only,
+    traits(LLVM_AnyVector(val), LLVM_AnyPointer(ptr), LLVM_VectorOf<I1>(mask), I32(evl))
 )]
 pub struct VPStoreOp {
     pub val: ValueId,

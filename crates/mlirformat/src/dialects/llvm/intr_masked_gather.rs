@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.masked.gather",
-    format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)"
+    format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)",
+    traits(LLVM_VectorOf<LLVM_AnyPointer>(ptrs), LLVM_VectorOf<I1>(mask), LLVM_AnyVector(pass_thru), LLVM_AnyVector(res))
 )]
 pub struct MaskedGatherOp {
     pub ptrs: ValueId,

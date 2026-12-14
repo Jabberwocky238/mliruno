@@ -363,6 +363,8 @@ impl LlvmDialect {
 }
 
 mod common;
+mod constraints;
+use constraints::{LLVM_AnyNonAggregate, LLVM_LoadableType, LLVM_MetadataType, Token};
 mod enums;
 pub use enums::*;
 mod add;

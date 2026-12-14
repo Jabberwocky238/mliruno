@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.mlir.zero",
     format = "attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, LLVM_Type(res))
 )]
 pub struct ZeroOp {
     pub res: Type<'static>,

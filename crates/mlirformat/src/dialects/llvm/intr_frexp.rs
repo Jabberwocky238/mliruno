@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.frexp",
     format = "`(` $val `)` attr-dict `:` functional-type($val, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_ScalarOrVectorOf<LLVM_AnyFloat>(val), LLVM_Type(res))
 )]
 pub struct FractionExpOp {
     pub val: ValueId,

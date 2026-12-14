@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.abs",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, LLVM_ScalarOrVectorOf<AnySignlessInteger>(in_), LLVM_Type(res))
 )]
 pub struct AbsOp {
     #[name = "in"]

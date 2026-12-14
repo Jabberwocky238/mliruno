@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.memmove",
     generic_only,
-    traits(WritesBytes(dst, len), ReadsBytes(src, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes))
+    traits(WritesBytes(dst, len), ReadsBytes(src, len), Ordered(is_volatile), AliasScopes(alias_scopes, noalias_scopes), LLVM_AnyPointer(dst), LLVM_AnyPointer(src), AnySignlessInteger(len))
 )]
 pub struct MemmoveOp {
     pub dst: ValueId,

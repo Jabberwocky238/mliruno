@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.invariant.start",
-    format = "$size `,` $ptr attr-dict `:` qualified(type($ptr))"
+    format = "$size `,` $ptr attr-dict `:` qualified(type($ptr))",
+    traits(LLVM_AnyPointer(ptr), LLVM_PointerInAddressSpace<0>(res))
 )]
 pub struct InvariantStartOp {
     pub ptr: ValueId,

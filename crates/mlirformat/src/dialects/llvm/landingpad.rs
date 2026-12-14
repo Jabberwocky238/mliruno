@@ -3,7 +3,8 @@ use super::*;
 /// `llvm.landingpad cleanup? (catch %v : t)* (filter %v : !llvm.array<..>)* attr-dict : type`。
 /// 手写，照 MLIR `LandingpadOp::parse` / `print`：数组类型的子句打印成 `filter`，其余为 `catch`。
 #[mlir::op(
-    "llvm.landingpad"
+    "llvm.landingpad",
+    traits(LLVM_Type(res))
 )]
 pub struct LandingpadOp {
     pub operand: Vec<ValueId>,
