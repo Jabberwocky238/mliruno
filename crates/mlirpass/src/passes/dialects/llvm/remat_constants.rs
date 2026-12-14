@@ -5,6 +5,7 @@
 //! 活跃区间跨过整个函数，寄存器不够时溢出到栈上、在循环里反复读回。按块复制后每份只活在本块里。
 //! 作为分支实参传给后继块参数的，算在分支所在的块。使用在不含常量所在块的循环里时，副本退到循环外（循环头的直接支配者），
 //! 不在循环里每圈重算（相当于 LLVM 的 MachineLICM 把物化提出循环）。只用在本块的不动；复制后原来的没人用了就删掉。
+//! 浮点常量池的读（[`pool_load`]）同样按块复制。
 
 use alloc::vec::Vec;
 
@@ -29,7 +30,20 @@ impl RematerializeConstants {
 /// 可以随处复制的常量 op
 fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(c.value, mlircontext::Attribute::Int { .. } | mlircontext::Attribute::Float { .. } | mlircontext::Attribute::Bool(_)))
+    op.is::<llvm::ZeroOp>() || op.is::<llvm::AddressOfOp>() || op.get::<llvm::ConstantOp>().is_some_and(|c| matches!(c.value, mlircontext::Attribute::Int { .. } | mlircontext::Attribute::Float { .. } | mlircontext::Attribute::Bool(_))) || pool_load(ssa, o)
+}
+
+/// 读浮点常量池（`llvm-float-const-pool` 的 `load (gep @__fp_pool.*[常量])`）：池是只读常量，读可以随处复制
+/// （同 LLVM 把常量池的读当可重新物化）。池在中端开头建，GVN / LICM 把各块的读合并、提到入口，
+/// libm 的 rem_pio2 一进函数就读出全部 15 个常量；这里按块复制回用到它的块（基址的 adrp 仍留在原处）
+fn pool_load(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else { return false };
+    if l.volatile_ || l.ordering.is_some() {
+        return false;
+    }
+    let Some(g) = ssa.value(l.addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
+    let Some(a) = ssa.value(g.base).defining::<llvm::AddressOfOp>() else { return false };
+    matches!(&a.global_name, mlircontext::Attribute::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
 }
 
 impl Pass for RematerializeConstants {
@@ -144,5 +158,32 @@ mod tests {
         let body = out.split("^bb2:").nth(1).unwrap().split("^bb3:").next().unwrap();
         assert!(!body.contains("constant"), "{out}");
         assert_eq!(out.matches("constant(1 ").count(), 1, "{out}");
+    }
+
+    /// 浮点常量池的读在入口（GVN / LICM 提上来的），两个分支各用一个：读复制进各自的分支，入口不再读
+    #[test]
+    fn pool_loads_per_block() {
+        let src = r#"module {
+  llvm.mlir.global private constant @__fp_pool.f(dense<[4614253070214989087, 4613303441197561744]> : tensor<2xi64>) : !llvm.array<2 x i64>
+  llvm.func @f(%c: i1, %x: f64) -> f64 {
+    %p = llvm.mlir.addressof @__fp_pool.f : !llvm.ptr
+    %g0 = llvm.getelementptr %p[0] : (!llvm.ptr) -> !llvm.ptr, i8
+    %a = llvm.load %g0 : !llvm.ptr -> f64
+    %g1 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+    %b = llvm.load %g1 : !llvm.ptr -> f64
+    llvm.cond_br %c, ^bb1, ^bb2
+  ^bb1:
+    %r1 = llvm.fmul %x, %a : f64
+    llvm.return %r1 : f64
+  ^bb2:
+    %r2 = llvm.fadd %x, %b : f64
+    llvm.return %r2 : f64
+  }
+}
+"#;
+        let got = run(src);
+        let entry = &got[got.find("llvm.func @f").expect("函数")..got.find("^bb1:").expect("分支")];
+        assert!(!entry.contains("llvm.load"), "入口不再读：{got}");
+        assert_eq!(got.matches("llvm.load").count(), 2, "{got}");
     }
 }
