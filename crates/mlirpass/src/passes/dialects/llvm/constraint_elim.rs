@@ -1,0 +1,398 @@
+//! `ConstraintElimination`（`llvm-constraint-elim`，仿 LLVM 的 ConstraintElimination）：用支配着它的条件推出无符号
+//! 比较的结果，换成常量（之后 instcombine 与分支化简删掉死分支，例如切片下标的越界检查）。
+//!
+//! - 事实：块 `B` 只有一个前驱、前驱以 `llvm.cond_br` 分出两个不同的去向时，条件（或它的否定）在 `B` 及它支配的块里
+//!   成立。只用无符号比较与 `eq`。
+//! - 值分解成整数线性式（所有变量 ≥ 0，即无符号值）：常量；`zext x` = x；`lshr x, k` 引入变量 h 并记
+//!   `2^k·h ≤ x ≤ 2^k·h + 2^k - 1`；`add x, -c` = x - c、`sub x, y` = x - y——这两种只在不回绕时成立，不回绕的条件
+//!   （x ≥ c、x ≥ y）同样要证出来才用；其余的值本身是一个变量。
+//! - 证明：把要证的不等式取反加进事实，用 Fourier–Motzkin 消元找矛盾（整数上收紧：`a < b` 写成 `a - b + 1 ≤ 0`，
+//!   消元后按系数的最大公约数取整）。比较能证真或证假时换成 `i1` 常量。
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, OpId, Traits, ValueId};
+use mlirformat::dialects::llvm::{self, ICmpPredicate};
+use mlirformat::{At, Exec, SsaCfg};
+
+use super::super::super::conversions::Build;
+use super::instcombine::cint;
+use super::loops::Cfg;
+use crate::passes::manager::{isolated_children, run_each};
+use crate::{Pass, PassCx, PassError};
+
+/// 值分解的深度上限
+const DEPTH: usize = 4;
+/// 消元时不等式条数上限（超过就放弃这次证明）
+const MAX_ROWS: usize = 400;
+
+/// 用支配条件折无符号比较
+#[derive(Default)]
+pub struct ConstraintElimination;
+
+impl ConstraintElimination {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Pass for ConstraintElimination {
+    fn name(&self) -> &str {
+        "llvm-constraint-elim"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let ctx = cx.ctx();
+        if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
+            let children = isolated_children(ctx, ssa, op);
+            return run_each(self, cx, ssa, children, exec);
+        }
+        for r in ssa.op(op).regions().to_vec() {
+            let Some(cfg) = Cfg::new(ssa, r) else { continue };
+            let decided = decide(ssa, &cfg);
+            for (o, k) in decided {
+                let res = ssa.op(o).results()[0];
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: mlircontext::Type::I1, ..Default::default() }, At::Before(o));
+                ssa.value_mut(res).replace_all_uses(c);
+                ssa.op_mut(o).erase();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 变量：SSA 值
+type Var = ValueId;
+
+/// 线性式 `Σ coef·var + k`
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Lin {
+    coef: BTreeMap<Var, i128>,
+    k: i128,
+}
+
+impl Lin {
+    fn konst(k: i128) -> Self {
+        Self { coef: BTreeMap::new(), k }
+    }
+
+    fn var(v: Var) -> Self {
+        let mut coef = BTreeMap::new();
+        coef.insert(v, 1);
+        Self { coef, k: 0 }
+    }
+
+    fn add(&self, o: &Lin, s: i128) -> Lin {
+        let mut r = self.clone();
+        for (&v, &c) in &o.coef {
+            let e = r.coef.entry(v).or_insert(0);
+            *e += s * c;
+            if *e == 0 {
+                r.coef.remove(&v);
+            }
+        }
+        r.k += s * o.k;
+        r
+    }
+
+    fn scale(&self, s: i128) -> Lin {
+        Lin { coef: self.coef.iter().map(|(&v, &c)| (v, c * s)).collect(), k: self.k * s }
+    }
+}
+
+/// 不等式 `lin ≤ 0`
+type Row = Lin;
+
+/// 一个值的分解：线性式、成立的前提（每条都要 `≥ 0`）、附带的事实（`≤ 0`）
+struct Decomp {
+    lin: Lin,
+    needs: Vec<Lin>,
+    facts: Vec<Row>,
+}
+
+fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
+    let plain = || Decomp { lin: Lin::var(v), needs: Vec::new(), facts: Vec::new() };
+    if let Some(c) = cint(ssa, v) {
+        return Decomp { lin: Lin::konst(i128::from(c)), needs: Vec::new(), facts: Vec::new() };
+    }
+    if depth == 0 {
+        return plain();
+    }
+    let Some(d) = ssa.value(v).defining_op() else { return plain() };
+    let op = ssa.op(d);
+    if let Some(z) = op.get::<llvm::ZExtOp>() {
+        return decompose(ssa, z.arg, depth - 1);
+    }
+    if let Some(s) = op.get::<llvm::LShrOp>() {
+        if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 62) {
+            let x = decompose(ssa, s.lhs, depth - 1);
+            let p = 1i128 << k;
+            let h = Lin::var(v);
+            // 2^k·h - x ≤ 0，x - 2^k·h - (2^k - 1) ≤ 0
+            let mut facts = x.facts;
+            facts.push(h.scale(p).add(&x.lin, -1));
+            facts.push(x.lin.add(&h.scale(p), -1).add(&Lin::konst(p - 1), -1));
+            return Decomp { lin: h, needs: x.needs, facts };
+        }
+        return plain();
+    }
+    if let Some(a) = op.get::<llvm::AddOp>() {
+        // add x, c（c 是负数，按位宽解释成有符号）
+        let neg = |w: ValueId| -> Option<i128> {
+            let d = ssa.value(w).defining_op()?;
+            let c = ssa.op(d).get::<llvm::ConstantOp>()?;
+            let n = c.value.int().ok()?;
+            (n < 0).then_some(n)
+        };
+        for (x, c) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
+            if let Some(n) = neg(c) {
+                let dx = decompose(ssa, x, depth - 1);
+                let lin = dx.lin.add(&Lin::konst(n), 1);
+                let mut needs = dx.needs;
+                needs.push(lin.clone());
+                return Decomp { lin, needs, facts: dx.facts };
+            }
+        }
+        return plain();
+    }
+    if let Some(s) = op.get::<llvm::SubOp>() {
+        let (dx, dy) = (decompose(ssa, s.lhs, depth - 1), decompose(ssa, s.rhs, depth - 1));
+        let lin = dx.lin.add(&dy.lin, -1);
+        let mut needs = dx.needs;
+        needs.extend(dy.needs);
+        needs.push(lin.clone());
+        let mut facts = dx.facts;
+        facts.extend(dy.facts);
+        return Decomp { lin, needs, facts };
+    }
+    plain()
+}
+
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// 整数收紧：系数除以最大公约数，常数向上取整
+fn tighten(mut r: Row) -> Row {
+    let g = r.coef.values().fold(0i128, |g, &c| gcd(g, c));
+    if g > 1 {
+        for c in r.coef.values_mut() {
+            *c /= g;
+        }
+        r.k = r.k.div_euclid(g) + i128::from(r.k.rem_euclid(g) != 0);
+    }
+    r
+}
+
+/// `rows`（每条 `≤ 0`，变量都 ≥ 0）无解
+fn infeasible(mut rows: Vec<Row>) -> bool {
+    // 变量非负
+    let vars: Vec<Var> = rows.iter().flat_map(|r| r.coef.keys().copied()).collect::<alloc::collections::BTreeSet<_>>().into_iter().collect();
+    for &v in &vars {
+        rows.push(Lin::var(v).scale(-1));
+    }
+    rows = rows.into_iter().map(tighten).collect();
+    for v in vars {
+        let (mut pos, mut neg, mut rest): (Vec<Row>, Vec<Row>, Vec<Row>) = (Vec::new(), Vec::new(), Vec::new());
+        for r in rows {
+            match r.coef.get(&v).copied().unwrap_or(0) {
+                c if c > 0 => pos.push(r),
+                c if c < 0 => neg.push(r),
+                _ => rest.push(r),
+            }
+        }
+        for p in &pos {
+            for q in &neg {
+                let (a, b) = (p.coef[&v], -q.coef[&v]);
+                let r = tighten(p.scale(b).add(&q.scale(a), 1));
+                if r.coef.is_empty() {
+                    if r.k > 0 {
+                        return true;
+                    }
+                    continue;
+                }
+                rest.push(r);
+            }
+        }
+        if rest.len() > MAX_ROWS {
+            return false;
+        }
+        rows = rest;
+    }
+    rows.iter().any(|r| r.coef.is_empty() && r.k > 0)
+}
+
+/// 已知事实下能证出 `lin ≤ 0`
+fn proves(facts: &[Row], lin: &Lin) -> bool {
+    let mut rows = facts.to_vec();
+    // 取反：lin ≥ 1，即 -lin + 1 ≤ 0
+    rows.push(lin.scale(-1).add(&Lin::konst(1), 1));
+    infeasible(rows)
+}
+
+/// 比较 `pred a b` 写成要同时成立的不等式（`≤ 0`）；只认无符号比较与 eq
+fn as_rows(pred: ICmpPredicate, a: &Lin, b: &Lin) -> Option<Vec<Row>> {
+    let lt = |x: &Lin, y: &Lin| x.add(y, -1).add(&Lin::konst(1), 1);
+    let le = |x: &Lin, y: &Lin| x.add(y, -1);
+    Some(match pred {
+        ICmpPredicate::Ult => alloc::vec![lt(a, b)],
+        ICmpPredicate::Ule => alloc::vec![le(a, b)],
+        ICmpPredicate::Ugt => alloc::vec![lt(b, a)],
+        ICmpPredicate::Uge => alloc::vec![le(b, a)],
+        ICmpPredicate::Eq => alloc::vec![le(a, b), le(b, a)],
+        _ => return None,
+    })
+}
+
+fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
+    Some(match p {
+        ICmpPredicate::Ult => ICmpPredicate::Uge,
+        ICmpPredicate::Ule => ICmpPredicate::Ugt,
+        ICmpPredicate::Ugt => ICmpPredicate::Ule,
+        ICmpPredicate::Uge => ICmpPredicate::Ult,
+        ICmpPredicate::Eq => ICmpPredicate::Ne,
+        ICmpPredicate::Ne => ICmpPredicate::Eq,
+        _ => return None,
+    })
+}
+
+/// 一个比较成立时得到的事实；分解要的前提另外交回
+fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>)> {
+    let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
+    let (a, b) = (decompose(ssa, cmp.lhs, DEPTH), decompose(ssa, cmp.rhs, DEPTH));
+    let mut rows = as_rows(pred, &a.lin, &b.lin)?;
+    rows.extend(a.facts);
+    rows.extend(b.facts);
+    let mut needs = a.needs;
+    needs.extend(b.needs);
+    Some((rows, needs))
+}
+
+/// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件
+fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize) -> Vec<Row> {
+    let mut base: Vec<Row> = Vec::new();
+    let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
+    let mut cur = Some(b);
+    while let Some(x) = cur {
+        if let [p] = cfg.preds[x][..] {
+            if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
+                if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
+                    if br.true_dest != br.false_dest {
+                        if let Some(cmp) = ssa.value(br.condition).defining_op().and_then(|d| ssa.op(d).get::<llvm::ICmpOp>()) {
+                            let holds = br.true_dest == cfg.blocks[x];
+                            if let Some((rows, needs)) = fact_rows(ssa, &cmp, holds) {
+                                if needs.is_empty() {
+                                    base.extend(rows);
+                                } else {
+                                    guarded.push((rows, needs));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cur = cfg.idom(x);
+    }
+    // 带前提的事实：前提能从无前提的事实证出才用
+    let mut facts = base.clone();
+    for (rows, needs) in guarded {
+        if needs.iter().all(|n| proves(&base, &n.scale(-1))) {
+            facts.extend(rows);
+        }
+    }
+    facts
+}
+
+/// 能证出结果的比较
+fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg) -> Vec<(OpId, bool)> {
+    let mut out = Vec::new();
+    for b in 0..cfg.blocks.len() {
+        if !cfg.reachable(b) {
+            continue;
+        }
+        let cmps: Vec<(OpId, llvm::ICmpOp)> = ssa.block(cfg.blocks[b]).ops().filter_map(|o| ssa.op(o).get::<llvm::ICmpOp>().map(|c| (o, c))).collect();
+        if cmps.is_empty() {
+            continue;
+        }
+        let facts = facts_at(ssa, cfg, b);
+        if facts.is_empty() {
+            continue;
+        }
+        for (o, cmp) in cmps {
+            for holds in [true, false] {
+                let Some((rows, needs)) = fact_rows(ssa, &cmp, holds) else { break };
+                // 分解的前提与附带事实
+                let side: Vec<Row> = rows.iter().skip(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
+                let mut known = facts.clone();
+                known.extend(side);
+                if !needs.iter().all(|n| proves(&known, &n.scale(-1))) {
+                    continue;
+                }
+                let main: Vec<Row> = rows.iter().take(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
+                if !main.is_empty() && main.iter().all(|g| proves(&known, g)) {
+                    out.push((o, holds));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::PassManager;
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(ConstraintElimination::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// `for i in 0..n/2 { xs.swap(i, n-1-i) }`：从 `i < n/2` 推出 `i < n` 与 `n-1-i < n`，两个越界检查都折成真；
+    /// 与 `n/2` 无关的 `i < m` 留下
+    #[test]
+    fn reverse_bounds() {
+        let src = r#"llvm.func @f(%n: i64, %m: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %cm1 = llvm.mlir.constant(-1 : i64) : i64
+  %h = llvm.lshr %n, %c1 : i64
+  %n1 = llvm.add %n, %cm1 : i64
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  %go = llvm.icmp "ugt" %h, %i : i64
+  llvm.cond_br %go, ^bb2, ^bb3
+^bb2:
+  %j = llvm.sub %n1, %i : i64
+  %a = llvm.icmp "ugt" %n, %i : i64
+  %b = llvm.icmp "ugt" %n, %j : i64
+  %c = llvm.icmp "ult" %i, %m : i64
+  %ab = llvm.and %a, %b : i1
+  %abc = llvm.and %ab, %c : i1
+  %next = llvm.add %i, %c1 : i64
+  llvm.cond_br %abc, ^bb1(%next : i64), ^bb3
+^bb3:
+  llvm.return %c0 : i64
+}
+"#;
+        let out = run(src);
+        assert!(!out.contains("icmp \"ugt\" %arg0, %"), "{out}");
+        assert!(out.contains("icmp \"ult\""), "{out}");
+    }
+}
