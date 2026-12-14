@@ -395,6 +395,13 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
 
+    /// 两倍寄存器宽的加（`sub` 为减）：`a`、`b` 是（低半，高半；高半已知为 0 时 `None`），给出（低半，高半）。目标有
+    /// 带进位的加减时用它（aarch64 `adds` + `adc`、`subs` + `sbc`，同 LLVM 的 `UADDO` / `ADDCARRY`）；缺省 `None`，
+    /// 调用方用比较求进位
+    fn add_carry(&mut self, _a: (ValueId, Option<ValueId>), _b: (ValueId, Option<ValueId>), _sub: bool) -> Option<(ValueId, ValueId)> {
+        None
+    }
+
     /// 比较 `a`、`b`，结果是标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> Self::Flags;
     fn cmp_imm(&mut self, a: ValueId, k: i64) -> Self::Flags;

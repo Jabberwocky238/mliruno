@@ -44,7 +44,13 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     if !wide_result(e.rw(), op, E::XLEN) {
         return false;
     }
+    // 高半已知为 0 的一边不加（ryu mul_shift_64 的 `(b0 >> 64) + b2`：原来多一条 `add hi, hi, xzr`）
+    let (za, zb) = (hi_zero(e.rw(), a, E::XLEN), hi_zero(e.rw(), b, E::XLEN));
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
+    // 带进位的加减（目标有时）；高半已知为 0 的一边交 `None`
+    if let Some((lo, hi)) = e.add_carry((a0, (!za).then_some(a1)), (b0, (!zb).then_some(b1)), sub) {
+        return done(e, op, lo, hi);
+    }
     let lo_cc = cc(e).2;
     let (lo, hi) = if sub {
         // 借位：a0 < b0（无符号）
@@ -58,7 +64,12 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
         let lo = e.add(a0, b0);
         let f = e.cmp(lo, a0);
         let carry = e.setcc(f, lo_cc);
-        let hi = e.add(a1, b1);
+        let hi = match (za, zb) {
+            (true, true) => return done(e, op, lo, carry),
+            (true, false) => b1,
+            (false, true) => a1,
+            (false, false) => e.add(a1, b1),
+        };
         (lo, e.add(hi, carry))
     };
     done(e, op, lo, hi)
@@ -85,6 +96,13 @@ fn hi_zero_at(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32, depth: u32) -> bool 
     }
     if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
         return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen);
+    }
+    // 逻辑右移至少 xlen 位：高半是 0（u128 的 `x >> 64`）
+    if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
+        return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
+            mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u128>().is_ok_and(|k| k >= u128::from(xlen) && k < 2 * u128::from(xlen)),
+            _ => false,
+        });
     }
     ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
         mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u128>().is_ok_and(|k| k >> xlen == 0),

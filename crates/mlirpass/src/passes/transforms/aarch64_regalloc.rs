@@ -145,6 +145,7 @@ impl Aarch64 {
         roles.add::<aarch64::AndImm>().add::<aarch64::OrrImm>().add::<aarch64::EorImm>().add::<aarch64::AndsImm>().add::<aarch64::AndShift>().add::<aarch64::OrrShift>().add::<aarch64::EorShift>().add::<aarch64::AndsShift>();
         roles.add::<aarch64::BicShift>().add::<aarch64::OrnShift>().add::<aarch64::EonShift>().add::<aarch64::Ubfm>().add::<aarch64::Sbfm>().add::<aarch64::Extr>().add::<aarch64::Madd>().add::<aarch64::Msub>();
         roles.add::<aarch64::Smaddl>().add::<aarch64::Umaddl>().add::<aarch64::Smulh>().add::<aarch64::Umulh>().add::<aarch64::Sdiv>().add::<aarch64::Udiv>().add::<aarch64::Lslv>().add::<aarch64::Lsrv>();
+        roles.add::<aarch64::Adc>().add::<aarch64::Sbc>();
         roles.add::<aarch64::Asrv>().add::<aarch64::Rorv>().add::<aarch64::Csel>().add::<aarch64::Csinc>().add::<aarch64::Csinv>().add::<aarch64::Csneg>().add::<aarch64::Clz>().add::<aarch64::Rbit>();
         roles.add::<aarch64::Rev>().add::<aarch64::Rev16>().add::<aarch64::Rev32>().add::<aarch64::LdrReg>().add::<aarch64::LdrbReg>().add::<aarch64::LdrhReg>().add::<aarch64::LdrsbReg>().add::<aarch64::LdrshReg>();
         roles.add::<aarch64::LdrswReg>().add::<aarch64::StrReg>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::CcmpImm>().add::<aarch64::CcmpReg>().add::<aarch64::CcmnImm>().add::<aarch64::CcmnReg>();
@@ -386,6 +387,18 @@ impl<'a> MachineOp<'a> for aarch64::Csel {
 }
 
 impl<'a> MachineOp<'a> for aarch64::Csinc {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Adc {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Sbc {
     fn plain_operands(&self) -> bool {
         true
     }

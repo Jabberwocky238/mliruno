@@ -1100,6 +1100,25 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         })
     }
 
+    /// `adds lo, a0, b0` + `adc hi, a1, b1`（减：`subs` + `sbc`）；高半已知为 0 的用零寄存器（`adc hi, a1, xzr` 即
+    /// LLVM 的 `cinc hi, a1, hs`）
+    fn add_carry(&mut self, (a0, a1): (ValueId, Option<ValueId>), (b0, b1): (ValueId, Option<ValueId>), sub: bool) -> Option<(ValueId, ValueId)> {
+        let a1 = a1.unwrap_or_else(|| self.zero());
+        let b1 = b1.unwrap_or_else(|| self.zero());
+        let n = if sub {
+            self.rw.create(&aarch64::SubsShift { rn: a0, rm: b0, rd: self.xv(), shift: 0, amount: 0 }, self.at)
+        } else {
+            self.rw.create(&aarch64::AddsShift { rn: a0, rm: b0, rd: self.xv(), shift: 0, amount: 0 }, self.at)
+        };
+        let (lo, carry) = (self.rw.ssa().op(n).result(0), self.rw.ssa().op(n).result(1));
+        let hi = if sub {
+            self.v(&aarch64::Sbc { rn: a1, rm: b1, carry, rd: self.xv(), ..Default::default() })
+        } else {
+            self.v(&aarch64::Adc { rn: a1, rm: b1, carry, rd: self.xv(), ..Default::default() })
+        };
+        Some((lo, hi))
+    }
+
     /// `cmp a, b`，返回标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: self.zr(), shift: 0, amount: 0 })

@@ -174,6 +174,8 @@ fn model() -> Model {
     m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1).pure::<aarch64::Csinv>(1);
     m.pure::<aarch64::AddExt>(2).pure::<aarch64::Lslv>(2).pure::<aarch64::Lsrv>(2).pure::<aarch64::Asrv>(2).pure::<aarch64::Rorv>(2).pure::<aarch64::Extr>(1);
     m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
+    // 带进位加减（i128 的高半，选指令 `add_carry`）：1 拍（A510 的 ADCXr / SBCXr）
+    m.pure::<aarch64::Adc>(1).pure::<aarch64::Sbc>(1);
     m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>().typed::<aarch64::AddsShift>();
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
     m.typed::<aarch64::BicShift>().typed::<aarch64::OrnShift>().typed::<aarch64::EonShift>();
