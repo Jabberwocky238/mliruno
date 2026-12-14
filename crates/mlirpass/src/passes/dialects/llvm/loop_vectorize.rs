@@ -497,11 +497,6 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 if (wi.min(wo), wi.max(wo)) != (32, 64) || !T::vector_op(k, 32, true) {
                     return None;
                 }
-                // f64 → f32 要把两个 <2xf32> 拼成 <4xf32>：选指令的 shufflevector 还只认两个源与结果同为 128 位的，
-                // 拼不了（73 编 op_fconv 报 shufflevector 没能转换）；等选指令认得半宽拼接再打开
-                if k == VecOp::FPTrunc {
-                    return None;
-                }
                 continue;
             }
             let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>() || op.is::<llvm::UIToFPOp>() || op.is::<llvm::SIToFPOp>();
@@ -2151,9 +2146,8 @@ mod tests {
     }
 
     /// `*y = *x as f32`（f64 → f32）：两个 <2xf64> 各 fptrunc 成 <2xf32>，再拼成 <4xf32> 写。
-    /// 选指令还拼不了两个 64 位向量，暂不向量化（见 analyze 里 FPTrunc 那条）
+    /// 两个 64 位向量拼 128 位由选指令选成 zip1 v.2d（5b f9cde83ab）
     #[test]
-    #[ignore = "等选指令认得 <2xf32> 拼 <4xf32> 的 shufflevector"]
     fn fptrunc_narrowed() {
         let src = r#"llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}) {
   llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
