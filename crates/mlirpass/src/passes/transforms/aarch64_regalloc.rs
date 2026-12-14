@@ -116,6 +116,13 @@ impl Aarch64 {
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
         roles.add::<aarch64::OrrV>();
+        roles.add::<aarch64::AddsImm>().add::<aarch64::SubsImm>().add::<aarch64::AddShift>().add::<aarch64::SubShift>().add::<aarch64::AddsShift>().add::<aarch64::SubsShift>().add::<aarch64::AddExt>().add::<aarch64::SubExt>();
+        roles.add::<aarch64::AndImm>().add::<aarch64::OrrImm>().add::<aarch64::EorImm>().add::<aarch64::AndsImm>().add::<aarch64::AndShift>().add::<aarch64::OrrShift>().add::<aarch64::EorShift>().add::<aarch64::AndsShift>();
+        roles.add::<aarch64::BicShift>().add::<aarch64::OrnShift>().add::<aarch64::EonShift>().add::<aarch64::Ubfm>().add::<aarch64::Sbfm>().add::<aarch64::Extr>().add::<aarch64::Madd>().add::<aarch64::Msub>();
+        roles.add::<aarch64::Smaddl>().add::<aarch64::Umaddl>().add::<aarch64::Smulh>().add::<aarch64::Umulh>().add::<aarch64::Sdiv>().add::<aarch64::Udiv>().add::<aarch64::Lslv>().add::<aarch64::Lsrv>();
+        roles.add::<aarch64::Asrv>().add::<aarch64::Rorv>().add::<aarch64::Csel>().add::<aarch64::Csinc>().add::<aarch64::Csinv>().add::<aarch64::Csneg>().add::<aarch64::Clz>().add::<aarch64::Rbit>();
+        roles.add::<aarch64::Rev>().add::<aarch64::Rev16>().add::<aarch64::Rev32>().add::<aarch64::LdrReg>().add::<aarch64::LdrbReg>().add::<aarch64::LdrhReg>().add::<aarch64::LdrsbReg>().add::<aarch64::LdrshReg>();
+        roles.add::<aarch64::LdrswReg>().add::<aarch64::StrReg>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::CcmpImm>().add::<aarch64::CcmpReg>().add::<aarch64::CcmnImm>().add::<aarch64::CcmnReg>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
         Self { roles }
     }
@@ -130,7 +137,348 @@ impl Aarch64 {
 }
 
 /// `add rd, rn, #0` 是拷贝；立即数是相对 sp 的偏移
+/// 普通整数运算、比较、位域、条件选择与单个寄存器的读写：operand 寄存器可任意换（分配后的复制传播只改这类 op）
+impl<'a> MachineOp<'a> for aarch64::AddsImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::SubsImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AddShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::SubShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AddsShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::SubsShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AddExt {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::SubExt {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AndImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::OrrImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::EorImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AndsImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AndShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::OrrShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::EorShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::AndsShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::BicShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::OrnShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::EonShift {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Ubfm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Sbfm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Extr {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Madd {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Msub {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Smaddl {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Umaddl {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Smulh {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Umulh {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Sdiv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Udiv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Lslv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Lsrv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Asrv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Rorv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Csel {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Csinc {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Csinv {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Csneg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Clz {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Rbit {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Rev {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Rev16 {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Rev32 {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrbReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrhReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrsbReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrshReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::LdrswReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StrReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StrbReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::StrhReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::CcmpImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::CcmpReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::CcmnImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::CcmnReg {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+}
+
 impl<'a> MachineOp<'a> for aarch64::AddImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn copy_src(&self) -> Option<ValueId> {
         (self.imm == Lo12::Imm(0) && !self.lsl12).then_some(self.rn)
     }
@@ -146,6 +494,10 @@ impl<'a> MachineOp<'a> for aarch64::AddImm {
 }
 
 impl<'a> MachineOp<'a> for aarch64::SubImm {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         let k = i64::from(self.imm12);
         (self.rn == sp).then_some(-(if self.lsl12 { k << 12 } else { k }))
@@ -254,54 +606,90 @@ impl<'a> MachineOp<'a> for aarch64::Fallthrough {
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldr {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldrb {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldrh {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldrsb {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldrsh {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Ldrsw {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Str {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Strb {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Strh {
+    fn plain_operands(&self) -> bool {
+        true
+    }
+
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         imm_at(self.rn, &self.offset, sp)
     }

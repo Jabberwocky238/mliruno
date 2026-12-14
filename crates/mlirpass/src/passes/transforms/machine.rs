@@ -51,6 +51,10 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn adds_const(&self) -> bool {
         false
     }
+    /// 各 operand 的寄存器可任意换（编码里随便填：没有固定寄存器、寄存器对之类的要求），分配后的复制传播只改这类 op
+    fn plain_operands(&self) -> bool {
+        false
+    }
 }
 
 /// [`Roles`] 的表项：知道具体类型
@@ -64,6 +68,7 @@ pub(super) trait Role {
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
@@ -102,6 +107,10 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
         op.get::<T>().is_some_and(|t| t.adds_const())
+    }
+
+    fn plain_operands(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+        op.get::<T>().is_some_and(|t| t.plain_operands())
     }
 }
 
@@ -154,6 +163,11 @@ impl Roles {
 
     pub(super) fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         self.table.handler(ssa, op)?.sp_offset(ssa, op, sp)
+    }
+
+    /// `op` 的 operand 寄存器可任意换（见 [`MachineOp::plain_operands`]）
+    pub(super) fn plain_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.table.handler(ssa, op).is_some_and(|h| h.plain_operands(ssa.op(op)))
     }
 
     pub(super) fn adds_const(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {

@@ -5,6 +5,7 @@
 //! - 上游方言的实现按方言分文件，各有一个登记函数；表的 `upstream()` 把它们都登记进去。
 //! - trait 位（`traits(..)`）只回答"有没有"，例如 `NoMemoryEffect`：带这个位的 op 不必再写实现。
 
+mod bits;
 mod branch;
 mod bufferize;
 mod fold;
@@ -17,6 +18,7 @@ mod speculation;
 mod widen;
 
 pub use branch::{Branch, BranchTable};
+pub(crate) use bits::{Bits, BitsTable, Ext, Known, KnownMap};
 pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};

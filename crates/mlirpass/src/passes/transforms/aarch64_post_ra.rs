@@ -1,5 +1,6 @@
 //! `Aarch64PostRa`（`aarch64-post-ra`）：aarch64 寄存器分配之后的机器层 pass（物理寄存器上）：
-//! 1. 块内复制传播（[`machine::copy_prop`]，同 LLVM `MachineCopyPropagation`）：只改 operand 寄存器可任意换的 op；
+//! 1. 块内复制传播（[`machine::copy_prop`]，同 LLVM `MachineCopyPropagation`）：只改 operand 寄存器可任意换的 op
+//!    （事实表里的 `MachineOp::plain_operands`）；
 //! 2. 相邻的同基址 64 位 `ldr` / `str` 合成 `ldp` / `stp`。
 //!
 //! 先传播再配对：传播删掉的拷贝可能让两条读写变得相邻。
@@ -40,26 +41,11 @@ impl Pass for Aarch64PostRa {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), plain_operands, 31);
+            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31);
         }
         pair_ldst(ssa, cx.dialects(), op);
         Ok(())
     }
-}
-
-/// 普通整数运算、比较、位域、条件选择与单个寄存器的读写：operand 寄存器可任意换
-fn plain_operands(ssa: &SsaCfg<'_>, op: OpId) -> bool {
-    matches!(
-        ssa.op(op).name().strip_prefix("aarch64."),
-        Some(
-            "add_imm" | "sub_imm" | "adds_imm" | "subs_imm" | "add_shift" | "sub_shift" | "adds_shift" | "subs_shift" | "add_ext" | "sub_ext"
-                | "and_imm" | "orr_imm" | "eor_imm" | "ands_imm" | "and_shift" | "orr_shift" | "eor_shift" | "ands_shift" | "bic_shift" | "orn_shift"
-                | "eon_shift" | "ubfm" | "sbfm" | "extr" | "madd" | "msub" | "smaddl" | "umaddl" | "smulh" | "umulh" | "sdiv" | "udiv" | "lslv"
-                | "lsrv" | "asrv" | "rorv" | "csel" | "csinc" | "csinv" | "csneg" | "clz" | "rbit" | "rev" | "rev16" | "rev32" | "ldr" | "ldrb"
-                | "ldrh" | "ldrsb" | "ldrsh" | "ldrsw" | "ldr_reg" | "ldrb_reg" | "ldrh_reg" | "ldrsb_reg" | "ldrsh_reg" | "ldrsw_reg" | "str"
-                | "strb" | "strh" | "str_reg" | "strb_reg" | "strh_reg" | "ccmp_imm" | "ccmp_reg" | "ccmn_imm" | "ccmn_reg"
-        )
-    )
 }
 
 /// 分配之后的窥孔：紧挨着的两条同基址、偏移差 8 的 64 位 `ldr` / `str`（不缩放的立即数偏移）合成 `ldp` / `stp`。
