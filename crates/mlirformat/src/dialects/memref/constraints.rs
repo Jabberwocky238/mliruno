@@ -621,3 +621,59 @@ impl Constraint<(&ValueId, &Attribute<'static>)> for TransposePermutation {
         Ok(())
     }
 }
+
+/// `memref.dma_start`：操作数按 源、源下标、目标、目标下标、元素数、标记、标记下标、[步长、每段元素数] 排（`DmaStartOp::verify`）
+pub struct DmaStartLayout;
+
+impl Constraint<(&Vec<ValueId>,)> for DmaStartLayout {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ops,): (&Vec<ValueId>,)) -> Result<(), String> {
+        let n = ops.len();
+        if n < 4 {
+            return Err(String::from("expected at least 4 operands"));
+        }
+        let ty = |i: usize| ssa.value(ops[i]).ty();
+        let rank_of = |i: usize| memref(ty(i)).and_then(|m| m.rank());
+        let all_index = |from: usize, len: usize| (from..from + len).all(|i| *ty(i) == Type::Index);
+        // 1. 源
+        let Some(src_rank) = rank_of(0) else { return Err(String::from("expected source to be of memref type")) };
+        if n < src_rank + 4 {
+            return Err(format!("expected at least {} operands", src_rank + 4));
+        }
+        if !all_index(1, src_rank) {
+            return Err(String::from("expected source indices to be of index type"));
+        }
+        // 2. 目标
+        let dst = 1 + src_rank;
+        let Some(dst_rank) = rank_of(dst) else { return Err(String::from("expected destination to be of memref type")) };
+        let mut expected = src_rank + dst_rank + 4;
+        if n < expected {
+            return Err(format!("expected at least {expected} operands"));
+        }
+        if !all_index(dst + 1, dst_rank) {
+            return Err(String::from("expected destination indices to be of index type"));
+        }
+        // 3. 元素数
+        let num = dst + 1 + dst_rank;
+        if *ty(num) != Type::Index {
+            return Err(String::from("expected num elements to be of index type"));
+        }
+        // 4. 标记
+        let tag = num + 1;
+        let Some(tag_rank) = rank_of(tag) else { return Err(String::from("expected tag to be of memref type")) };
+        expected += tag_rank;
+        if n < expected {
+            return Err(format!("expected at least {expected} operands"));
+        }
+        if !all_index(tag + 1, tag_rank) {
+            return Err(String::from("expected tag indices to be of index type"));
+        }
+        if n != expected && n != expected + 2 {
+            return Err(String::from("incorrect number of operands"));
+        }
+        // 5. 步长
+        if n == expected + 2 && (*ty(n - 2) != Type::Index || *ty(n - 1) != Type::Index) {
+            return Err(String::from("expected stride and num elements per stride to be of type index"));
+        }
+        Ok(())
+    }
+}

@@ -109,7 +109,7 @@ mod transpose;
 mod view;
 
 use crate::{DynamicSizes, IndexedAccess, OffsetSizeStride, SingleOffsetSizeStride};
-use constraints::{AllocSymbols, AllocaScope, AtomicKind, AtomicYieldType, CastCompatible, CollapseShape, ExpandShape, DistinctObjects, DmaWaitIndices, GenericAtomicBody, Global, PowerOfTwoAlignment, Realloc, ReinterpretCast, Reshape, SubView, TransposePermutation, View};
+use constraints::{DmaStartLayout, AllocSymbols, AllocaScope, AtomicKind, AtomicYieldType, CastCompatible, CollapseShape, ExpandShape, DistinctObjects, DmaWaitIndices, GenericAtomicBody, Global, PowerOfTwoAlignment, Realloc, ReinterpretCast, Reshape, SubView, TransposePermutation, View};
 pub use alloca::AllocaOp;
 pub use alloca_scope::AllocaScopeOp;
 pub use alloca_scope_return::AllocaScopeReturnOp;

@@ -4,7 +4,8 @@ use super::*;
 ///
 /// 操作数平铺成一组；各段的长度由三个 memref 的秩定出。
 #[mlir::op(
-    "memref.dma_start"
+    "memref.dma_start",
+    traits(DmaStartLayout(operands))
 )]
 pub struct DmaStartOp {
     pub operands: Vec<ValueId>,

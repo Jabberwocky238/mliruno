@@ -26,6 +26,7 @@ pub use branch::{BranchWeights, SuccessorOperands};
 pub use llvm_types::{LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_AnyPointer, LLVM_AnyStruct, LLVM_AnyVector, LLVM_PointerInAddressSpace, LLVM_ScalarOrVectorOf, LLVM_Type, LLVM_VectorOf};
 pub use segments::{AttrSizedOperandSegments, AttrSizedResultSegments};
 pub use shaped_types::{
+    AnyUnrankedMemRef, AnyRankedOrUnrankedMemRef, AnyNon0RankedMemRef, AnyNon0RankedOrUnrankedMemRef, StaticShapeMemRefOf, AnyStaticShapeMemRef, AnyStridedMemRef, AnyStridedMemRefOfRank,
     AnyNon0RankedOrUnrankedTensor, AnyNon0RankedTensor, AnyStaticShapeTensor, AnyUnrankedTensor, StaticShapeTensorOf,
     AnyMemRef, AnyRankedTensor, AnySparseTensor, AnyTensor, AnyVectorOfAnyRank, AnyVectorOfNonZeroRank, FixedVectorOfAnyRank, FixedVectorOfLengthAndType, MemRefOf, RankedTensorOf, TensorOf,
     VectorOfAnyRankOf, VectorOfLengthAndType, VectorOfNonZeroRankOf, VectorOfRankAndType,

@@ -81,3 +81,30 @@ fn expand_and_collapse() {
     assert_eq!(verify::<memref::ExpandShapeOp>("func.func @f(%m: memref<6xf32>) { %0 = memref.expand_shape %m [[0, 1]] output_shape [2, 3] : memref<6xf32> into memref<2x3xf32>  return }"), Ok(()));
     assert_eq!(verify::<memref::CollapseShapeOp>("func.func @f(%m: memref<2x3xf32>) { %0 = memref.collapse_shape %m [[0, 1]] : memref<2x3xf32> into memref<6xf32>  return }"), Ok(()));
 }
+
+/// dma_start 的操作数布局与几个 op 的类型约束（上游 Dialect/MemRef/invalid.mlir）
+#[test]
+fn dma_start_and_types() {
+    err::<memref::DmaStartOp>("func.func @f() { \"memref.dma_start\"() : () -> ()  return }", "expected at least 4 operands");
+    err::<memref::DmaStartOp>(
+        "func.func @f(%src: memref<2x2x2xf32>, %idx: index) { \"memref.dma_start\"(%src, %idx, %idx, %idx) : (memref<2x2x2xf32>, index, index, index) -> ()  return }",
+        "expected at least 7 operands",
+    );
+    err::<memref::DmaStartOp>(
+        "func.func @f(%src: memref<2x2xf32>, %idx: index, %dst: memref<2xf32, 1>, %tag: memref<i32, 2>, %flt: f32) { \"memref.dma_start\"(%src, %idx, %flt, %dst, %idx, %tag, %idx) : (memref<2x2xf32>, index, f32, memref<2xf32, 1>, index, memref<i32, 2>, index) -> ()  return }",
+        "expected source indices to be of index type",
+    );
+    err::<memref::DmaStartOp>(
+        "func.func @f(%src: memref<2x2xf32>, %idx: index, %dst: memref<2xf32, 1>, %tag: memref<i32, 2>) { \"memref.dma_start\"(%src, %idx, %idx, %dst, %idx, %idx, %tag, %idx, %idx, %idx) : (memref<2x2xf32>, index, index, memref<2xf32, 1>, index, index, memref<i32, 2>, index, index, index) -> ()  return }",
+        "incorrect number of operands",
+    );
+    err::<memref::DmaStartOp>(
+        "func.func @f(%src: memref<2x2xf32>, %idx: index, %dst: memref<2xf32, 1>, %tag: memref<i32, 2>, %flt: f32) { \"memref.dma_start\"(%src, %idx, %idx, %dst, %idx, %idx, %tag, %idx, %flt) : (memref<2x2xf32>, index, index, memref<2xf32, 1>, index, index, memref<i32, 2>, index, f32) -> ()  return }",
+        "expected stride and num elements per stride to be of type index",
+    );
+    err::<memref::RankOp>("func.func @f(%a: f32) { %0 = \"memref.rank\"(%a) : (f32) -> index  return }", "operand #0 must be ranked or unranked memref of any non-token type values");
+    err::<memref::DimOp>(
+        "func.func @f(%a: memref<f32>, %i: index) { %0 = memref.dim %a, %i : memref<f32>  return }",
+        "operand #0 must be unranked.memref of any non-token type values or non-0-ranked.memref of any non-token type values, but got 'memref<f32>'",
+    );
+}
