@@ -411,7 +411,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let roles = self.isa.roles();
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         for r in rets {
-            let tail = self.tail_call_of(r);
+            // 尾调用只在有返回地址寄存器的目标上认（x86 的返回没有返回地址 operand，void 函数的 ret 一个 operand 都没有）
+            let tail = regs.lr.and_then(|_| self.tail_call_of(r));
             let mut c = Cursor { at: At::Before(r) };
             if let Some(lr_reg) = regs.lr {
                 let target = self.ssa().op(r).operand(0);
