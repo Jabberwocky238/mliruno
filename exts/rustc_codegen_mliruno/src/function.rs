@@ -81,8 +81,9 @@ pub(crate) struct FnCx<'a, 'tcx> {
     /// 要生成的落地块（每个调用点一个：落地块只有那一个 invoke 作前驱，SPEC 12.22 与后端的约定）：
     /// （标签, 去的 MIR 清理块编号；`None` 为"展开到这里就中止"，`Some(true)` 表示清理中又展开）
     pads: Vec<(String, Result<usize, bool>)>,
-    /// 落地块拿到的异常（`!llvm.struct<(ptr, i32)>`）存放处，`UnwindResume` 取回
-    eh_slot: Option<String>,
+    /// 落地块拿到的异常的存放处：（异常对象指针, 选择子）分两个标量槽存，`UnwindResume` 取回再拼成
+    /// `!llvm.struct<(ptr, i32)>`（整个结构体一个槽时 mem2reg 会提升出结构体的块参数，后端放不进寄存器）
+    eh_slot: Option<(String, String)>,
     /// 用到了展开（落地块或 catch_unwind）：函数带 personality
     personality: bool,
 }
@@ -296,12 +297,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         r
     }
 
-    /// 落地块拿到的异常的存放处（入口块里分配，用到时才分配）
-    fn eh_slot(&mut self) -> String {
+    /// 落地块拿到的异常的存放处：（指针槽, 选择子槽），入口块里分配，用到时才分配
+    fn eh_slot(&mut self) -> (String, String) {
         if let Some(s) = &self.eh_slot {
             return s.clone();
         }
-        let s = self.alloca_of(EH_TY, 1, 8);
+        let s = (self.alloca_of("!llvm.ptr", 1, 8), self.alloca_of("i32", 1, 4));
         self.eh_slot = Some(s.clone());
         s
     }
@@ -328,8 +329,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             let e = self.emit(format!("llvm.landingpad cleanup : {EH_TY}"));
             match to {
                 Ok(bb) => {
-                    let slot = self.eh_slot();
-                    self.emit_void(format!("llvm.store {e}, {slot} : {EH_TY}, !llvm.ptr"));
+                    let (ps, ss) = self.eh_slot();
+                    let p = self.emit(extract(&e, 0, EH_TY));
+                    let sel = self.emit(extract(&e, 1, EH_TY));
+                    self.emit_void(format!("llvm.store {p}, {ps} : !llvm.ptr, !llvm.ptr"));
+                    self.emit_void(format!("llvm.store {sel}, {ss} : i32, !llvm.ptr"));
                     self.emit_void(format!("llvm.br ^bb{bb}"));
                 }
                 Err(in_cleanup) => self.terminate(in_cleanup),
@@ -1594,8 +1598,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             TerminatorKind::Return => self.ret()?,
             // 清理块走完，继续展开：取回落地块存下的异常
             TerminatorKind::UnwindResume if self.unwind => {
-                let slot = self.eh_slot();
-                let e = self.emit(format!("llvm.load {slot} : !llvm.ptr -> {EH_TY}"));
+                let (ps, ss) = self.eh_slot();
+                let p = self.emit(format!("llvm.load {ps} : !llvm.ptr -> !llvm.ptr"));
+                let sel = self.emit(format!("llvm.load {ss} : !llvm.ptr -> i32"));
+                let u = self.emit(format!("llvm.mlir.poison : {EH_TY}"));
+                let e = self.emit(insert(&u, &p, 0, EH_TY));
+                let e = self.emit(insert(&e, &sel, 1, EH_TY));
                 self.emit_void(format!("llvm.resume {e} : {EH_TY}"));
             }
             TerminatorKind::UnwindTerminate(reason) if self.unwind => self.terminate(matches!(reason, mir::UnwindTerminateReason::InCleanup)),
