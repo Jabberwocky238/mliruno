@@ -200,7 +200,14 @@ impl Machine {
             Machine::X86_64 => pm.add(mliruno::pass::LoopVectorize::x86()),
             _ => pm,
         };
-        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new()).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
+        let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
+        // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
+        let pm = match self {
+            Machine::Aarch64 => pm.add(mliruno::pass::SlpVectorize::aarch64()),
+            Machine::X86_64 => pm.add(mliruno::pass::SlpVectorize::x86()),
+            _ => pm,
+        };
+        let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(X86RegAlloc::new()),

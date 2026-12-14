@@ -1335,7 +1335,7 @@ fn identity(kind: ReduceKind, w: u32) -> u64 {
 }
 
 /// `vector<vf x t>`
-fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
+pub(super) fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
     if vf == 1 {
         return mlircontext::IntoStatic::into_static(t.clone());
     }
@@ -1348,7 +1348,7 @@ fn int_const(b: &mut Build<'_, '_>, ty: &Type<'static>, v: i64, at: At) -> Value
 }
 
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）
-fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: At) -> ValueId {
+pub(super) fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: At) -> ValueId {
     if crate::alias::fixed_vector(vt).is_none() {
         return s;
     }

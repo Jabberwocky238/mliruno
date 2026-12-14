@@ -21,6 +21,7 @@ mod simplify_cfg;
 mod sroa;
 mod switch_table;
 mod loop_vectorize;
+mod slp_vectorize;
 mod tail_call_elim;
 
 pub use add_comdats::AddComdats;
@@ -41,4 +42,5 @@ pub use stack_coloring::StackColoring;
 pub use sroa::ScalarReplacementOfAggregates;
 pub use switch_table::SwitchToTable;
 pub use loop_vectorize::LoopVectorize;
+pub use slp_vectorize::SlpVectorize;
 pub use tail_call_elim::TailCallElim;
