@@ -207,10 +207,12 @@ impl FuncAlias {
 
     /// 两个位置的关系
     pub(crate) fn alias_loc(&self, a: &MemLoc, b: &MemLoc) -> AliasResult {
+        // 区间末尾；溢出时算不知道
+        let end = |off: i64, size: u64| i64::try_from(size).ok().and_then(|s| off.checked_add(s));
         if a.base == b.base {
             return match (a.off, a.size, b.off, b.size) {
                 (Some(x), Some(m), Some(y), Some(n)) if x == y && m == n => AliasResult::Must,
-                (Some(x), Some(m), Some(y), Some(n)) if x >= y + n as i64 || y >= x + m as i64 => AliasResult::No,
+                (Some(x), Some(m), Some(y), Some(n)) if end(y, n).is_some_and(|e| x >= e) || end(x, m).is_some_and(|e| y >= e) => AliasResult::No,
                 _ => AliasResult::May,
             };
         }
@@ -304,4 +306,66 @@ fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
         Attribute::Int { lit, .. } => crate::passes::parse_int(lit.trim()),
         _ => None,
     }
+}
+
+/// 分支 `br` 经第 `succ` 个后继传过去的值（`llvm.br` / `llvm.cond_br`）
+fn branch_operands(ssa: &SsaCfg<'_>, br: OpId, succ: usize) -> Option<Vec<ValueId>> {
+    if let Some(b) = ssa.op(br).get::<llvm::BrOp>() {
+        return Some(b.dest_operands);
+    }
+    let c = ssa.op(br).get::<llvm::CondBrOp>()?;
+    Some(if succ == 0 { c.true_dest_operands } else { c.false_dest_operands })
+}
+
+/// 指针背后的对象（上游 `getUnderlyingObjectSet`）：穿过 gep、select、块参数（取各前驱传来的值）；op 的结果是对象；
+/// 没有前驱的块参数（函数参数）走不下去，返回 `None`
+pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<ValueId>> {
+    let mut out = Vec::new();
+    let mut seen: IdSet<ValueId> = IdSet::default();
+    let mut work = vec![p];
+    while let Some(v) = work.pop() {
+        if !seen.insert(v) {
+            continue;
+        }
+        match ssa.value(v).def() {
+            Def::Result(d, _) => {
+                if let Some(g) = ssa.op(d).get::<llvm::GEPOp>() {
+                    work.push(g.base);
+                } else if let Some(sel) = ssa.op(d).get::<llvm::SelectOp>() {
+                    work.push(sel.true_value);
+                    work.push(sel.false_value);
+                } else {
+                    out.push(v);
+                }
+            }
+            Def::Arg(b, i) => {
+                let preds = ssa.block(b).preds();
+                if preds.is_empty() {
+                    return None;
+                }
+                for u in preds {
+                    work.push(*branch_operands(ssa, u.op, u.index as usize)?.get(i as usize)?);
+                }
+            }
+            Def::Forward => return None,
+        }
+    }
+    Some(out)
+}
+
+/// 常量下标的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）或溢出时为 `None`
+pub(crate) fn const_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
+    let a = gep_offset(ssa, g, 32)?;
+    (gep_offset(ssa, g, 64)? == a).then_some(a)
+}
+
+/// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下
+pub(crate) fn decompose(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
+    let mut off = 0i64;
+    while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
+        let Some(sum) = const_offset(ssa, &g).and_then(|d| off.checked_add(d)) else { break };
+        off = sum;
+        p = g.base;
+    }
+    (p, off)
 }

@@ -1050,51 +1050,6 @@ fn remap_distinct(text: &str, map: &mut BTreeMap<i64, i64>, next: &mut i64) -> S
     out
 }
 
-/// 分支 `br` 经第 `succ` 个后继传过去的值（`llvm.br` / `llvm.cond_br`）
-fn branch_operands(ssa: &SsaCfg<'_>, br: OpId, succ: usize) -> Option<Vec<ValueId>> {
-    if let Some(b) = ssa.op(br).get::<llvm::BrOp>() {
-        return Some(b.dest_operands);
-    }
-    let c = ssa.op(br).get::<llvm::CondBrOp>()?;
-    Some(if succ == 0 { c.true_dest_operands } else { c.false_dest_operands })
-}
-
-/// 指针背后的对象（上游 `getUnderlyingObjectSet`）：穿过 gep、select、块参数（取各前驱传来的值）；op 的结果是对象；
-/// 没有前驱的块参数（函数参数）走不下去，返回 `None`
-fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<ValueId>> {
-    let mut out = Vec::new();
-    let mut seen: IdSet<ValueId> = IdSet::default();
-    let mut work = alloc::vec![p];
-    while let Some(v) = work.pop() {
-        if !seen.insert(v) {
-            continue;
-        }
-        match ssa.value(v).def() {
-            Def::Result(d, _) => {
-                if let Some(g) = ssa.op(d).get::<llvm::GEPOp>() {
-                    work.push(g.base);
-                } else if let Some(sel) = ssa.op(d).get::<llvm::SelectOp>() {
-                    work.push(sel.true_value);
-                    work.push(sel.false_value);
-                } else {
-                    out.push(v);
-                }
-            }
-            Def::Arg(b, i) => {
-                let preds = ssa.block(b).preds();
-                if preds.is_empty() {
-                    return None;
-                }
-                for u in preds {
-                    work.push(*branch_operands(ssa, u.op, u.index as usize)?.get(i as usize)?);
-                }
-            }
-            Def::Forward => return None,
-        }
-    }
-    Some(out)
-}
-
 /// 上游 `handleAliasScopes`：深拷贝内联进来的别名域与范围；按 noalias 参数新建别名域；接上调用自己的范围
 fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, blocks: &[mlircontext::BlockId], copies: &[(OpId, bool)], distinct_next: &mut Option<i64>) {
     let inlined: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
@@ -1160,7 +1115,7 @@ fn alias_scopes(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, target: OpId, 
             let mut based: Vec<ValueId> = Vec::new();
             let mut ok = true;
             for p in ptrs {
-                match underlying_objects(ssa, p) {
+                match crate::alias::underlying_objects(ssa, p) {
                     Some(objs) => based.extend(objs),
                     None => ok = false,
                 }

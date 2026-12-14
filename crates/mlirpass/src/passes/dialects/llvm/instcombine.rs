@@ -292,8 +292,8 @@ impl<'a> Rule<'a> for Sub {
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // ptrtoint (p + a) - ptrtoint (p + b) → a - b
         if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), width(&r.res)) {
-            let (ba, oa) = ptr_base_off(rw.ssa(), x.arg);
-            let (bb, ob) = ptr_base_off(rw.ssa(), y.arg);
+            let (ba, oa) = crate::alias::decompose(rw.ssa(), x.arg);
+            let (bb, ob) = crate::alias::decompose(rw.ssa(), y.arg);
             if ba == bb {
                 return to_const(rw, op, w, mask(oa.wrapping_sub(ob) as u64, w));
             }
@@ -493,8 +493,8 @@ impl<'a> Rule<'a> for ICmp {
         }
         // 同一基址、常量偏移的两个指针判等
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && width(rw.ssa().value(r.lhs).ty()).is_none() {
-            let (ba, oa) = ptr_base_off(rw.ssa(), r.lhs);
-            let (bb, ob) = ptr_base_off(rw.ssa(), r.rhs);
+            let (ba, oa) = crate::alias::decompose(rw.ssa(), r.lhs);
+            let (bb, ob) = crate::alias::decompose(rw.ssa(), r.rhs);
             if ba == bb && (ba != r.lhs || bb != r.rhs) {
                 return to_const(rw, op, 1, u64::from((oa == ob) == (r.predicate == ICmpPredicate::Eq)));
             }
@@ -656,95 +656,41 @@ impl<'a> Rule<'a> for Trunc {
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值
 const DYNAMIC: i64 = i32::MIN as i64;
 
-/// `getelementptr` 的全部下标都是常量时的下标
-fn gep_indices(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<Vec<i64>> {
-    let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
-    let mut dynamic = g.dynamic_indices.iter();
-    values
-        .iter()
-        .map(|v| {
-            let k = super::super::super::conversions::parse_int(v)?;
-            if k == DYNAMIC { cint(ssa, *dynamic.next()?).map(|c| signed(c, width(ssa.value(g.dynamic_indices[0]).ty()).unwrap_or(64))) } else { Some(k) }
-        })
-        .collect()
-}
-
-/// 下标全是常量的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）时为 `None`
-fn const_gep_bytes(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
-    let a = super::sroa::gep_offset(ssa, g, 32)?;
-    (super::sroa::gep_offset(ssa, g, 64)? == a).then_some(a)
-}
-
-/// 指针 `p` 拆成基址 + 常量字节偏移（越过按字节、常量下标的 `getelementptr`）
-fn ptr_base_off(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
-    let mut off: i64 = 0;
-    while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-        let byte = matches!(&g.elem_type, Attribute::Type(t) if width(t) == Some(8));
-        if !byte || !g.dynamic_indices.is_empty() {
-            break;
-        }
-        let Some(idx) = gep_indices(ssa, &g) else { break };
-        let [k] = idx[..] else { break };
-        let Some(sum) = off.checked_add(k) else { break };
-        off = sum;
-        p = g.base;
-    }
-    (p, off)
-}
-
-/// llvm.getelementptr
+/// llvm.getelementptr：常量偏移的一串 `getelementptr` 换成基址（偏移 0）或一个按字节的 `getelementptr i8 base[off]`
+/// （偏移与指针宽度无关时；地址分解见别名层 `decompose`）
 struct Gep;
 
 impl<'a> Rule<'a> for Gep {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let (base, off) = crate::alias::decompose(ssa, ssa.op(op).result(0));
+        if base == ssa.op(op).result(0) {
+            return false;
+        }
+        if off == 0 {
+            return to_value(rw, op, base);
+        }
+        // 已经是 `i8 base[off]`
         let byte = matches!(&r.elem_type, Attribute::Type(t) if width(t) == Some(8));
-        // 下标全是常量（动态下标是常量也算）：换成按字节的 `getelementptr i8 p[off]`（布局与指针宽度无关时）
-        let byte_const = byte && r.dynamic_indices.is_empty() && gep_indices(rw.ssa(), r).is_some_and(|i| i.len() == 1);
-        if !byte_const {
-            if let Some(off) = const_gep_bytes(rw.ssa(), r) {
-                if off == 0 {
-                    return to_value(rw, op, r.base);
-                }
-                if i32::try_from(off).is_ok_and(|o| i64::from(o) != DYNAMIC) {
-                    let new = llvm::GEPOp {
-                        base: r.base,
-                        dynamic_indices: Vec::new(),
-                        raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
-                        elem_type: Attribute::Type(Type::int(8)),
-                        ..r.clone()
-                    };
-                    return rw.replace_with(op, &new);
-                }
-            }
-        }
-        if !r.dynamic_indices.is_empty() {
+        let one = matches!(&r.raw_constant_indices, Attribute::DenseArray { values, .. } if values.len() == 1);
+        if byte && one && r.dynamic_indices.is_empty() && r.base == base {
             return false;
         }
-        let Some(idx) = gep_indices(rw.ssa(), r) else { return false };
-        if idx.iter().all(|&k| k == 0) {
-            return to_value(rw, op, r.base);
-        }
-        if !byte || idx.len() != 1 {
+        if !i32::try_from(off).is_ok_and(|o| i64::from(o) != DYNAMIC) {
             return false;
         }
-        let Some(def) = rw.ssa().value(r.base).defining_op() else { return false };
-        let Some(g) = rw.ssa().op(def).get::<llvm::GEPOp>() else { return false };
-        let inner_byte = matches!(&g.elem_type, Attribute::Type(t) if width(t) == Some(8));
-        if !inner_byte || !g.dynamic_indices.is_empty() {
-            return false;
-        }
-        let Some(inner) = gep_indices(rw.ssa(), &g) else { return false };
-        let [k] = inner[..] else { return false };
-        let Some(sum) = k.checked_add(idx[0]).filter(|s| i32::try_from(*s).is_ok_and(|s| i64::from(s) != DYNAMIC)) else { return false };
         let new = llvm::GEPOp {
-            base: g.base,
-            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{sum}"))].into_boxed_slice() },
-            no_wrap_flags: None,
+            base,
+            dynamic_indices: Vec::new(),
+            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+            elem_type: Attribute::Type(Type::int(8)),
+            // 合并了几层时不保留不回绕标志
+            no_wrap_flags: if r.base == base { r.no_wrap_flags.clone() } else { None },
             ..r.clone()
         };
-        rw.update(op, &new)
+        rw.replace_with(op, &new)
     }
 }
 
