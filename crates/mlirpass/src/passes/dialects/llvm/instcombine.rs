@@ -211,13 +211,35 @@ fn eval128(k: Bin, a: u128, b: u128) -> Option<u128> {
 /// 二元运算 `k`（`op` 为 `lhs k rhs`，结果类型 `res`）的化简
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     if matches!(res, Type::Integer { width: 128, .. }) {
-        let (Some(a), Some(b)) = (cint128(rw.ssa(), lhs), cint128(rw.ssa(), rhs)) else { return false };
-        let Some(v) = eval128(k, a, b) else { return false };
         let ty = res.clone().into_static();
-        let value = Attribute::Int { lit: Str::from(alloc::format!("{}", v.cast_signed())), ty: Some(ty.clone()) };
-        let c = rw.create_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, op);
-        rw.replace(op, &[c]);
-        return true;
+        let k128 = |rw: &mut Rewriter<'_, '_>, v: u128| {
+            let value = Attribute::Int { lit: Str::from(alloc::format!("{}", v.cast_signed())), ty: Some(ty.clone()) };
+            let c = rw.create_value(&llvm::ConstantOp { value, res: ty.clone(), ..Default::default() }, op);
+            rw.replace(op, &[c]);
+            true
+        };
+        let (ca, cb) = (cint128(rw.ssa(), lhs), cint128(rw.ssa(), rhs));
+        if let (Some(a), Some(b)) = (ca, cb) {
+            return eval128(k, a, b).is_some_and(|v| k128(rw, v));
+        }
+        // 常量放右边、恒等式（foldhash 把 u64 扩到 u128 时的 `shl 0`、`or 0`）
+        if k.commutative() && ca.is_some() {
+            rw.set_operand(op, 0, rhs);
+            rw.set_operand(op, 1, lhs);
+            return true;
+        }
+        let Some(c) = cb else { return false };
+        return match (k, c) {
+            (Bin::Add | Bin::Sub | Bin::Or | Bin::Xor | Bin::Shl | Bin::LShr | Bin::AShr, 0) => to_value(rw, op, lhs),
+            (Bin::Mul | Bin::UDiv, 1) => to_value(rw, op, lhs),
+            (Bin::Mul | Bin::And, 0) => k128(rw, 0),
+            // (zext x) >> c，c 不小于 x 的位宽：0（u64 扩到 u128 后取高半）
+            (Bin::LShr, c) => match rw.ssa().value(lhs).defining::<llvm::ZExtOp>().and_then(|z| cast_width(rw.ssa().value(z.arg).ty())) {
+                Some(n) if c >= u128::from(n) => k128(rw, 0),
+                _ => false,
+            },
+            _ => false,
+        };
     }
     let Some(w) = width(res) else { return false };
     let (ca, cb) = (cint(rw.ssa(), lhs), cint(rw.ssa(), rhs));
@@ -798,9 +820,17 @@ fn cast_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(Cast, ValueId)> {
     ssa.op(def).get::<llvm::TruncOp>().map(|t| (Cast::Trunc, t.arg))
 }
 
+/// 标量整数类型的位宽（扩展 / 截断的化简认到 128 位：foldhash 的 u128 乘法取高低半）
+fn cast_width(t: &Type<'_>) -> Option<u32> {
+    match t {
+        Type::Integer { width, .. } if (1..=128).contains(width) => Some(*width),
+        _ => None,
+    }
+}
+
 /// 从 `x` 按种类 `k` 变到类型 `res`（宽度相同就是 `x`）
 fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: &Type<'static>) -> bool {
-    let (Some(from), Some(to)) = (width(rw.ssa().value(x).ty()), width(res)) else { return false };
+    let (Some(from), Some(to)) = (cast_width(rw.ssa().value(x).ty()), cast_width(res)) else { return false };
     if from == to {
         return to_value(rw, op, x);
     }
@@ -815,7 +845,16 @@ fn cast_to(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, x: ValueId, res: &Type<
 
 /// 扩展 / 截断 `k`（`arg` → `res`）的化简
 fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'static>) -> bool {
-    let (Some(from), Some(to)) = (width(rw.ssa().value(arg).ty()), width(res)) else { return false };
+    let (Some(from), Some(to)) = (cast_width(rw.ssa().value(arg).ty()), cast_width(res)) else { return false };
+    // i128 常量截到 ≤ 64 位
+    if from == 128 && to <= 64 && k == Cast::Trunc
+        && let Some(c) = cint128(rw.ssa(), arg)
+    {
+        return to_const(rw, op, to, mask(c as u64, to));
+    }
+    if from > 64 || to > 64 {
+        return cast_wide(rw, op, k, arg, res, to);
+    }
     if let Some(c) = cint(rw.ssa(), arg) {
         let v = match k {
             Cast::ZExt | Cast::Trunc => c,
@@ -830,6 +869,21 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'
         (Cast::Trunc, Cast::Trunc) => cast_to(rw, op, Cast::Trunc, x, res),
         (Cast::Trunc, Cast::ZExt | Cast::SExt) => {
             let Some(xw) = width(rw.ssa().value(x).ty()) else { return false };
+            if xw > to { cast_to(rw, op, Cast::Trunc, x, res) } else { cast_to(rw, op, inner, x, res) }
+        }
+        _ => false,
+    }
+}
+
+/// 涉及 64 位以上的扩展 / 截断：只做 `trunc (zext/sext x)` 与同种合并（常量由 [`binary`] 的 i128 分支折）
+fn cast_wide(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'static>, to: u32) -> bool {
+    let Some((inner, x)) = cast_of(rw.ssa(), arg) else { return false };
+    match (k, inner) {
+        (Cast::ZExt, Cast::ZExt) => cast_to(rw, op, Cast::ZExt, x, res),
+        (Cast::SExt, Cast::SExt) => cast_to(rw, op, Cast::SExt, x, res),
+        (Cast::Trunc, Cast::Trunc) => cast_to(rw, op, Cast::Trunc, x, res),
+        (Cast::Trunc, Cast::ZExt | Cast::SExt) => {
+            let Some(xw) = cast_width(rw.ssa().value(x).ty()) else { return false };
             if xw > to { cast_to(rw, op, Cast::Trunc, x, res) } else { cast_to(rw, op, inner, x, res) }
         }
         _ => false,
@@ -1250,5 +1304,28 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
         let f = &got[..got.find("llvm.func @g").expect("两个函数")];
         assert!(!f.contains("getelementptr") && f.contains("llvm.ptrtoint %arg0"), "{got}");
         assert!(got[got.find("llvm.func @g").unwrap()..].contains("getelementptr"), "{got}");
+    }
+
+    /// foldhash 把 u64 拼成 u128（`(x as u128) << 0 | 0`）再取低半 / 高半：低半就是 x，高半是 0
+    #[test]
+    fn u128_halves_of_zext() {
+        let src = r#"llvm.func @f(%x: i64, %s: i64) -> i64 {
+  %z0 = llvm.mlir.constant(0 : i128) : i128
+  %c64 = llvm.mlir.constant(64 : i128) : i128
+  %e = llvm.zext %x : i64 to i128
+  %sh = llvm.shl %e, %z0 : i128
+  %o = llvm.or %z0, %sh : i128
+  %lo = llvm.trunc %o : i128 to i64
+  %h = llvm.lshr %o, %c64 : i128
+  %hi = llvm.trunc %h : i128 to i64
+  %a = llvm.xor %lo, %s : i64
+  %b = llvm.xor %hi, %s : i64
+  %r = llvm.add %a, %b : i64
+  llvm.return %r : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("i128"), "{got}");
+        assert_eq!(got.matches("llvm.xor").count(), 1, "高半是 0，只剩 x ^ s：{got}");
     }
 }
