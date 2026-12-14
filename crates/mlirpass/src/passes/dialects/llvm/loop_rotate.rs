@@ -224,7 +224,8 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
-    /// 头里判断的循环：入口的判断折掉，回边上判断；头里的值在循环体、出口里改由块参数接
+    /// 头里判断的循环：入口的判断折掉，回边上判断；头里的值在循环体里改由块参数接（出口只有回边块一个前驱，
+    /// 随后的 instcombine 把出口的块参数换成传来的值，见 simplify_cfg 的 single_pred_args）
     #[test]
     fn rotate() {
         let src = r#"llvm.func @f(%m: i64) -> i64 {
@@ -254,9 +255,9 @@ mod tests {
   %6 = llvm.add %4, %5 : i64
   %7 = llvm.add %3, %1 : i64
   %8 = llvm.icmp "ult" %7, %2 : i64
-  llvm.cond_br %8, ^bb1(%7, %6 : i64, i64), ^bb2(%6 : i64)
-^bb2(%9: i64):  // pred: ^bb1
-  llvm.return %9 : i64
+  llvm.cond_br %8, ^bb1(%7, %6 : i64, i64), ^bb2
+^bb2:  // pred: ^bb1
+  llvm.return %6 : i64
 }
 "#;
         let got = run(src);

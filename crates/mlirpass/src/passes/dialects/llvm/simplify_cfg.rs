@@ -974,11 +974,18 @@ mod tests {
     /// 下标改由边传入去向，命中那条边直接改到去向（不再经过汇合块判标志）
     #[test]
     fn forward_then_thread_flag() {
+        // 两个前驱都以 cond_br 结尾（探测循环里的命中 / 落空判断），另一边去 ^bb6
         let src = r#"llvm.func @g(i64)
-llvm.func @f(%a: i1, %i: i64, %n: i64) {
+llvm.func @f(%a: i1, %b: i1, %i: i64, %n: i64) {
   %c0 = llvm.mlir.constant(0 : i64) : i64
   %c1 = llvm.mlir.constant(1 : i64) : i64
-  llvm.cond_br %a, ^bb1(%c1, %i : i64, i64), ^bb1(%c0, %n : i64, i64)
+  llvm.cond_br %a, ^bb4, ^bb5
+^bb4:
+  llvm.cond_br %b, ^bb1(%c1, %i : i64, i64), ^bb6
+^bb5:
+  llvm.cond_br %b, ^bb1(%c0, %n : i64, i64), ^bb6
+^bb6:
+  llvm.return
 ^bb1(%flag: i64, %idx: i64):
   %z = llvm.icmp "eq" %flag, %c0 : i64
   llvm.cond_br %z, ^bb3, ^bb2
@@ -992,7 +999,7 @@ llvm.func @f(%a: i1, %i: i64, %n: i64) {
         let got = run(src);
         // 不再有按标志判断的 icmp
         assert!(!got.contains("llvm.icmp"), "{got}");
-        assert!(got.contains("llvm.call @g(%arg1)"), "{got}");
+        assert!(got.contains("llvm.call @g(%arg2)"), "{got}");
     }
 
     /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→
@@ -1167,10 +1174,10 @@ llvm.func @f(%a: i1, %i: i64, %n: i64) {
 }
 "#;
         let got = run(src);
-        // 传 -1 的边直接接到出口 ^bb5；传 0 的边去向（^bb4）用到块参数 %v，按规则不改道，switch 留给它一个前驱
-        assert!(got.contains("// pred: ^bb0\n") && got.matches("llvm.switch").count() == 1, "{got}");
-        let sw = got.split("llvm.switch").next().unwrap_or("");
-        assert!(sw.contains("(%3: i32, %4: i64):  // pred: ^bb0"), "合流块只剩传 0 的那个前驱：{got}");
+        // 传 -1 的边直接接到出口 ^bb5；传 0 的边去向（^bb4）用到块参数 %v：先把 %v 改由边传入 ^bb4 再改道
+        // （forward_then_thread），合流块与 switch 都没了，按 %c 直接分到两个 return
+        assert!(!got.contains("llvm.switch") && !got.contains("llvm.icmp"), "{got}");
+        assert!(got.contains("llvm.cond_br %arg0, ^bb1, ^bb2") && got.contains("llvm.return %arg1 : i64") && got.contains("llvm.return %arg2 : i64"), "{got}");
     }
 
     /// sha1 取数据循环的样子：空指针传进 Option 的 niche 块参数，块里 switch(select(ptrtoint p ≤ 0, …))；
