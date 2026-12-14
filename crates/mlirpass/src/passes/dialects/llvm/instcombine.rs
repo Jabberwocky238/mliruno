@@ -792,6 +792,21 @@ impl<'a> Rule<'a> for ICmp {
             let t = matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Sle | ICmpPredicate::Sge | ICmpPredicate::Ule | ICmpPredicate::Uge);
             return to_const(rw, op, 1, u64::from(t));
         }
+        // usub.sat(a, C) 与 0 比（ne / ugt 0 → a >u C；eq / ule 0 → a ≤u C，同 LLVM）：base64 的 `while i <= len.saturating_sub(26)` 的入口
+        // 守卫直接给出 len > 26，constraint-elim 才证得出循环里 i + 26 ≤ len
+        if cb == Some(0)
+            && let Some(u) = rw.ssa().value(r.lhs).defining::<llvm::USubSat>()
+            && cint(rw.ssa(), u.b).is_some()
+        {
+            let p = match r.predicate {
+                ICmpPredicate::Ne | ICmpPredicate::Ugt => Some(ICmpPredicate::Ugt),
+                ICmpPredicate::Eq | ICmpPredicate::Ule => Some(ICmpPredicate::Ule),
+                _ => None,
+            };
+            if let Some(p) = p {
+                return rw.replace_with(op, &llvm::ICmpOp { lhs: u.a, rhs: u.b, predicate: p, ..r.clone() });
+            }
+        }
         if ca.is_some() {
             let new = llvm::ICmpOp { lhs: r.rhs, rhs: r.lhs, predicate: swapped(r.predicate), ..r.clone() };
             return rw.update(op, &new);

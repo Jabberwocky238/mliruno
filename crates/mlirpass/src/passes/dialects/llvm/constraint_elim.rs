@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::cint;
+use super::instcombine::{cint, width};
 use super::loops::Cfg;
 use crate::behaviors::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
@@ -113,16 +113,19 @@ impl Lin {
 type Row = Lin;
 
 /// 一个值的分解：线性式、成立的前提（每条都要 `≥ 0`）、附带的事实（`≤ 0`）
+#[derive(Default)]
 struct Decomp {
     lin: Lin,
     needs: Vec<Lin>,
     facts: Vec<Row>,
+    /// 带前提的事实：（事实 `≤ 0`，前提 `≥ 0`）——前提在用处证得出才加（不回绕时 add x, c 的下界、a ≥ C 时 usub.sat 的上界）
+    cond: Vec<(Row, Lin)>,
 }
 
 fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
-    let plain = || Decomp { lin: Lin::var(v), needs: Vec::new(), facts: Vec::new() };
+    let plain = || Decomp { lin: Lin::var(v), ..Default::default() };
     if let Some(c) = cint(ssa, v) {
-        return Decomp { lin: Lin::konst(i128::from(c)), needs: Vec::new(), facts: Vec::new() };
+        return Decomp { lin: Lin::konst(i128::from(c)), ..Default::default() };
     }
     if depth == 0 {
         return plain();
@@ -141,7 +144,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
             let mut facts = x.facts;
             facts.push(h.scale(p).add(&x.lin, -1));
             facts.push(x.lin.add(&h.scale(p), -1).add(&Lin::konst(p - 1), -1));
-            return Decomp { lin: h, needs: x.needs, facts };
+            return Decomp { lin: h, needs: x.needs, facts, cond: x.cond };
         }
         return plain();
     }
@@ -159,19 +162,28 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
                 let lin = dx.lin.add(&Lin::konst(n), 1);
                 let mut needs = dx.needs;
                 needs.push(lin.clone());
-                return Decomp { lin, needs, facts: dx.facts };
+                return Decomp { lin, needs, facts: dx.facts, cond: dx.cond };
             }
         }
-        // add x, y（含正常数）：v ≤ x + y
+        // add x, y（含正常数）：v ≤ x + y；不回绕（x + y ≤ 2^w - 1 证得出）时还有 v ≥ x + y
         let (dx, dy) = (decompose(ssa, a.lhs, depth - 1), decompose(ssa, a.rhs, depth - 1));
-        return no_wrap(ssa, v, dx.lin.add(&dy.lin, 1), [dx, dy]);
+        let sum = dx.lin.add(&dy.lin, 1);
+        let mut d = no_wrap(ssa, v, sum.clone(), [dx, dy]);
+        if let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
+            && d.needs.is_empty()
+            && d.facts.last().is_some_and(|f| *f == Lin::var(v).add(&sum, -1))
+        {
+            let max = Lin::konst((1i128 << w) - 1);
+            d.cond.push((sum.add(&Lin::var(v), -1), max.add(&sum, -1)));
+        }
+        return d;
     }
     // shl x, k：v ≤ 2^k·x；mul x, c（c ≥ 0 常量）：v ≤ c·x
     if let Some(s) = op.get::<llvm::ShlOp>() {
         if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 40) {
             let dx = decompose(ssa, s.lhs, depth - 1);
             let lin = dx.lin.scale(1i128 << k);
-            return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), needs: Vec::new(), facts: Vec::new() }]);
+            return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
         }
         return plain();
     }
@@ -180,7 +192,7 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
             if let Some(k) = cint(ssa, c).filter(|&k| k < 1 << 40) {
                 let dx = decompose(ssa, x, depth - 1);
                 let lin = dx.lin.scale(i128::from(k));
-                return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), needs: Vec::new(), facts: Vec::new() }]);
+                return no_wrap(ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
             }
         }
         return plain();
@@ -193,7 +205,30 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         needs.push(lin.clone());
         let mut facts = dx.facts;
         facts.extend(dy.facts);
-        return Decomp { lin, needs, facts };
+        let mut cond = dx.cond;
+        cond.extend(dy.cond);
+        return Decomp { lin, needs, facts, cond };
+    }
+    // usub.sat a, C（C 常量）：s 是变量，总有 s ≤ a、s ≥ a - C、s ≤ 2^w - 1 - C；a ≥ C 时 s ≤ a - C（base64 的
+    // `while i <= len.saturating_sub(26)`：由此证出 i + 26 不回绕、i + 26 ≤ len，两处切片检查折掉）
+    if let Some(u) = op.get::<llvm::USubSat>()
+        && let Some(c) = cint(ssa, u.b)
+        && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
+    {
+        let da = decompose(ssa, u.a, depth - 1);
+        if !da.needs.is_empty() {
+            return plain();
+        }
+        let me = Lin::var(v);
+        let c = i128::from(c);
+        let ac = da.lin.add(&Lin::konst(c), -1);
+        let mut facts = da.facts;
+        facts.push(me.add(&da.lin, -1));
+        facts.push(ac.add(&me, -1));
+        facts.push(me.add(&Lin::konst((1i128 << w) - 1 - c), -1));
+        let mut cond = da.cond;
+        cond.push((me.add(&ac, -1), ac.clone()));
+        return Decomp { lin: me, needs: Vec::new(), facts, cond };
     }
     plain()
 }
@@ -205,12 +240,14 @@ fn no_wrap(_: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
     let me = Lin::var(v);
     // 子式自己带前提（如 add x, -c 要 x ≥ c）时这条事实不一定成立：不加（与原来一样只当变量，不引入新前提）
     if !a.needs.is_empty() || !b.needs.is_empty() {
-        return Decomp { lin: me, needs: Vec::new(), facts: Vec::new() };
+        return Decomp { lin: me, ..Default::default() };
     }
     let mut facts = a.facts;
     facts.extend(b.facts);
     facts.push(me.add(&lin, -1));
-    Decomp { lin: me, needs: Vec::new(), facts }
+    let mut cond = a.cond;
+    cond.extend(b.cond);
+    Decomp { lin: me, needs: Vec::new(), facts, cond }
 }
 
 fn gcd(a: i128, b: i128) -> i128 {
@@ -310,7 +347,7 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
 }
 
 /// 一个比较成立时得到的事实；分解要的前提另外交回
-fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>)> {
+fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>)> {
     let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
     let (a, b) = (decompose(ssa, cmp.lhs, DEPTH), decompose(ssa, cmp.rhs, DEPTH));
     let mut rows = as_rows(pred, &a.lin, &b.lin)?;
@@ -318,7 +355,29 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
     rows.extend(b.facts);
     let mut needs = a.needs;
     needs.extend(b.needs);
-    Some((rows, needs))
+    let mut cond = a.cond;
+    cond.extend(b.cond);
+    Some((rows, needs, cond))
+}
+
+/// 带前提的事实：前提从 `facts` 证得出的加进去（加了一条可能让别的前提证得出，至多两轮）
+fn add_cond(facts: &mut Vec<Row>, cond: &[(Row, Lin)], rng: &IntRanges) {
+    let mut left: Vec<&(Row, Lin)> = cond.iter().collect();
+    for _ in 0..2 {
+        let before = left.len();
+        let mut rest = Vec::new();
+        for c in left {
+            if proves(facts, &c.1.scale(-1), rng) {
+                facts.push(c.0.clone());
+            } else {
+                rest.push(c);
+            }
+        }
+        left = rest;
+        if left.is_empty() || left.len() == before {
+            break;
+        }
+    }
 }
 
 /// 从块 `from` 跳到 `to` 时传的块参数（`llvm.br` / `llvm.cond_br`，只有一条边到 `to`）
@@ -362,7 +421,7 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
         if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
             if br.true_dest != br.false_dest {
                 if let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() {
-                    if let Some((rows, needs)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
+                    if let Some((rows, needs, _)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
                         if needs.is_empty() {
                             out.extend(rows);
                         }
@@ -444,6 +503,7 @@ fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec
 fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction: bool) -> Vec<Row> {
     let mut base: Vec<Row> = Vec::new();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
+    let mut conds: Vec<(Row, Lin)> = Vec::new();
     let mut cur = Some(b);
     while let Some(x) = cur {
         if induction && cfg.preds[x].len() > 1 {
@@ -455,7 +515,8 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction:
                     if br.true_dest != br.false_dest {
                         if let Some(cmp) = ssa.value(br.condition).defining_op().and_then(|d| ssa.op(d).get::<llvm::ICmpOp>()) {
                             let holds = br.true_dest == cfg.blocks[x];
-                            if let Some((rows, needs)) = fact_rows(ssa, &cmp, holds) {
+                            if let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) {
+                                conds.extend(cond);
                                 if needs.is_empty() {
                                     base.extend(rows);
                                 } else {
@@ -470,12 +531,14 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction:
         cur = cfg.idom(x);
     }
     // 带前提的事实：前提能从无前提的事实证出才用
+    add_cond(&mut base, &conds, rng);
     let mut facts = base.clone();
     for (rows, needs) in guarded {
         if needs.iter().all(|n| proves(&base, &n.scale(-1), rng)) {
             facts.extend(rows);
         }
     }
+    add_cond(&mut facts, &conds, rng);
     facts
 }
 
@@ -493,11 +556,12 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
         let facts = facts_at(ssa, cfg, b, rng);
         for (o, cmp) in cmps {
             for holds in [true, false] {
-                let Some((rows, needs)) = fact_rows(ssa, &cmp, holds) else { break };
+                let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) else { break };
                 // 分解的前提与附带事实
                 let side: Vec<Row> = rows.iter().skip(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
                 let mut known = facts.clone();
                 known.extend(side);
+                add_cond(&mut known, &cond, rng);
                 if !needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) {
                     continue;
                 }
@@ -519,6 +583,42 @@ mod tests {
 
     use super::*;
     use crate::PassManager;
+
+    /// base64 编码：入口 len > 26（instcombine 把 usub.sat(len, 26) > 0 改成这样），循环 i ≤ usub.sat(len, 26)：切片 [i..i+26]
+    /// 的两处检查（i > i + 26 回绕、len ≥ i + 26）都证得出
+    #[test]
+    fn saturating_sub_bound() {
+        let got = run(r#"llvm.func @g(i64)
+llvm.func @f(%len: i64) {
+  %c26 = llvm.mlir.constant(26 : i64) : i64
+  %c24 = llvm.mlir.constant(24 : i64) : i64
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %s = llvm.intr.usub.sat(%len, %c26) : (i64, i64) -> i64
+  %ok = llvm.icmp "ugt" %len, %c26 : i64
+  llvm.cond_br %ok, ^bb1(%z : i64), ^bb5
+^bb1(%i: i64):
+  %in = llvm.icmp "uge" %s, %i : i64
+  llvm.cond_br %in, ^bb2, ^bb5
+^bb2:
+  %e = llvm.add %i, %c26 : i64
+  %wrap = llvm.icmp "ugt" %i, %e : i64
+  llvm.cond_br %wrap, ^bb4, ^bb3
+^bb3:
+  %fits = llvm.icmp "uge" %len, %e : i64
+  llvm.cond_br %fits, ^bb6, ^bb4
+^bb6:
+  llvm.call @g(%i) : (i64) -> ()
+  %n = llvm.add %i, %c24 : i64
+  llvm.br ^bb1(%n : i64)
+^bb4:
+  llvm.call @g(%z) : (i64) -> ()
+  llvm.unreachable
+^bb5:
+  llvm.return
+}
+"#);
+        assert_eq!(got.matches("llvm.icmp").count(), 2, "入口与循环条件留着，两处切片检查折成常量：{got}");
+    }
 
     fn run(src: &str) -> String {
         let mut ds = Dialects::new();
