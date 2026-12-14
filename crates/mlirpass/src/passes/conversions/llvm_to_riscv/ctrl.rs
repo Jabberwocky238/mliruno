@@ -13,6 +13,7 @@
 //!   （要拆进一对整数寄存器）不做。
 //! - 与源方言无关的部分（[`cond_branch`]、[`switch`]、[`ret`]、[`call`] …）也给 `arith_to_riscv` 用。
 
+use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -42,7 +43,7 @@ fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 
 /// 传给后继块的值换成寄存器里的值：各值（两倍 XLEN 宽的取低半）依次，之后是两倍 XLEN 宽的值的高半（同块参数的
 /// 排法，见 `block_args`）
-fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+fn pass_args<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
@@ -87,22 +88,22 @@ fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, rs1: ValueId, rs2:
 }
 
 /// llvm.br
-struct Br {
-    xlen: u32,
+struct Br<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Br {
+impl<'a, X: RvXlen> Rule<'a> for Br<X> {
     type Root = llvm::BrOp;
 
     fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        br(rw, op, self.xlen, r.dest, &r.dest_operands)
+        br::<X>(rw, op, r.dest, &r.dest_operands)
     }
 }
 
 /// 无条件跳转（见 [`jump`]）：转换并替换 `op`
-pub(in super::super) fn br(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, dest: BlockId, operands: &[ValueId]) -> bool {
+pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
     let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(args) = pass_args(&mut e, operands) else { return false };
     jump(e.rw, from, dest, args, At::Before(op));
     e.rw.erase(op);
@@ -110,11 +111,11 @@ pub(in super::super) fn br(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, dest:
 }
 
 /// llvm.cond_br
-struct CondBr {
-    xlen: u32,
+struct CondBr<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CondBr {
+impl<'a, X: RvXlen> Rule<'a> for CondBr<X> {
     type Root = llvm::CondBrOp;
 
     fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -124,7 +125,7 @@ impl<'a> Rule<'a> for CondBr {
             .defining_op()
             .filter(|&d| fused_into_branch(rw, d) == Some(op))
             .and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>().map(|c| Fused { cmp: d, predicate: c.predicate, lhs: c.lhs, rhs: c.rhs }));
-        cond_branch(rw, op, self.xlen, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
+        cond_branch::<X>(rw, op, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
     }
 }
 
@@ -138,9 +139,9 @@ pub(in super::super) struct Fused {
 }
 
 /// 条件跳转：`fused` 有时合成一条比较跳转，否则 `bnez condition`；转换并替换 `op`
-pub(in super::super) fn cond_branch(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, condition: ValueId, fused: Option<Fused>, t: (BlockId, &[ValueId]), f: (BlockId, &[ValueId])) -> bool {
+pub(in super::super) fn cond_branch<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, condition: ValueId, fused: Option<Fused>, t: (BlockId, &[ValueId]), f: (BlockId, &[ValueId])) -> bool {
     let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (rs1, rs2, cond, dead) = match fused {
         Some(c) => {
             let Some(w) = e.class(e.rw.ssa().value(c.lhs).ty()).and_then(Class::width) else { return false };
@@ -169,51 +170,50 @@ pub(in super::super) fn cond_branch(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u
 }
 
 /// llvm.switch：逐个比较
-struct Switch {
-    xlen: u32,
+struct Switch<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Switch {
+impl<'a, X: RvXlen> Rule<'a> for Switch<X> {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
-        if super::emit::wide(rw.ssa().value(r.value).ty(), self.xlen).is_some() {
+        if super::emit::wide(rw.ssa().value(r.value).ty(), X::BITS).is_some() {
             let Some(ks) = case_values_wide(&r.case_values) else { return false };
             let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-            return switch_wide(rw, op, self.xlen, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands));
+            return switch_wide::<X>(rw, op, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands));
         }
         let Some(ks) = case_values(&r.case_values) else { return false };
         let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-        switch(rw, op, self.xlen, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
+        switch::<X>(rw, op, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
     }
 }
 
 /// 两倍 XLEN 宽的多路跳转：各分支在原块里先算出 (lo ^ klo) | (hi ^ khi)，比较块里与零寄存器比
 #[allow(clippy::too_many_arguments)]
-fn switch_wide(
+fn switch_wide<X: RvXlen>(
     rw: &mut Rewriter<'_, '_>,
     op: OpId,
-    xlen: u32,
     value: ValueId,
     ks: &[i128],
     dests: &[BlockId],
     sizes: &[usize],
     operands: &[ValueId],
-    default: (BlockId, &[ValueId]),
-) -> bool {
+    default: (BlockId, &[ValueId])) -> bool {
+    let xlen = X::BITS;
     if ks.len() != dests.len() || ks.len() != sizes.len() {
         return false;
     }
     let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some((lo, hi)) = e.pair(value) else { return false };
     let mut cases = Vec::with_capacity(ks.len());
     let mut at = 0usize;
     for ((&k, &d), &n) in ks.iter().zip(dests).zip(sizes) {
         let Some(args) = operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
         at += n;
-        let half = |e: &mut Emit<'_, '_, '_>, v, k: i64| {
+        let half = |e: &mut Emit<'_, '_, '_, X>, v, k: i64| {
             if k == 0 {
                 v
             } else {
@@ -240,23 +240,22 @@ fn switch_wide(
 /// 多路跳转：逐个分支值 `beq` 比较，每次比较后拆出一块接着比，最后跳到缺省目标。`sizes[i]` 是第 i 个分支在
 /// `operands` 里的块参数个数；转换并替换 `op`
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn switch(
+pub(in super::super) fn switch<X: RvXlen>(
     rw: &mut Rewriter<'_, '_>,
     op: OpId,
-    xlen: u32,
     value: ValueId,
     ks: &[i64],
     dests: &[BlockId],
     sizes: &[usize],
     operands: &[ValueId],
-    default: (BlockId, &[ValueId]),
-) -> bool {
+    default: (BlockId, &[ValueId])) -> bool {
+    let xlen = X::BITS;
     let Some(w) = Class::of_xlen(rw.ssa().value(value).ty(), xlen).and_then(Class::width) else { return false };
     if ks.len() != dests.len() || ks.len() != sizes.len() {
         return false;
     }
     let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(v) = e.get(value) else { return false };
     // 先在原块里备好各分支的比较值与块参数
     let mut cases = Vec::with_capacity(ks.len());
@@ -280,14 +279,14 @@ pub(in super::super) fn switch(
 }
 
 /// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
-fn box_half(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
+fn box_half<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
     let ones = e.li(-0x1_0000);
     e.or(x, ones)
 }
 
 /// 把值 `x`（`c` 类）放到 `l`：寄存器里的拷过去（返回拷贝，作调用 / 返回的隐式读）；栈上的存到 `sp` 起的偏移处
 /// （`sp` 为"调用时的 sp"，第一次用时建）
-fn place(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
+fn place<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
     let double = c == Class::F64;
     match l {
         ArgLoc::X(n) => Some(e.mv_to(x, Gpr::x(n))),
@@ -317,7 +316,7 @@ fn place(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Opt
 }
 
 /// 各值的寄存器里的部分，按调用约定的位置 `locs` 摊开成（值，类，位置）：RV32 按整数传的 `f64` 先拆成一对
-fn spread(e: &mut Emit<'_, '_, '_>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<ArgLoc>]) -> Option<Vec<(ValueId, Class, ArgLoc)>> {
+fn spread<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<ArgLoc>]) -> Option<Vec<(ValueId, Class, ArgLoc)>> {
     let mut out = Vec::new();
     for ((&v, cs), ls) in vals.iter().zip(classes).zip(locs) {
         let xs = e.parts(v)?;
@@ -335,16 +334,16 @@ fn spread(e: &mut Emit<'_, '_, '_>, vals: &[ValueId], classes: &[Vec<Class>], lo
 }
 
 /// llvm.return：返回值拷到 `a0` / `fa0`（聚合按叶子拷到 `a0`/`a1`、`fa0`/`fa1`），见 [`ret`]
-struct Return {
-    cc: Conv,
+struct Return<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Return {
+impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match r.arg[..] {
-            [v] if let Some(leaves) = agg::leaves_of(rw.ssa().value(v).ty(), self.cc.xlen) => {
+            [v] if let Some(leaves) = agg::leaves_of(rw.ssa().value(v).ty(), X::BITS) => {
                 let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
                 ret(rw, op, self.cc, &xs)
             }
@@ -355,14 +354,14 @@ impl<'a> Rule<'a> for Return {
 
 /// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`assign`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
 /// `ret`（`jr ra`，隐式读返回值）；转换并替换 `op`
-pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, vals: &[ValueId]) -> bool {
+pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, vals: &[ValueId]) -> bool {
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
-        let Some(c) = Class::parts(rw.ssa().value(v).ty(), cc.xlen) else { return false };
+        let Some(c) = Class::parts(rw.ssa().value(v).ty(), X::BITS) else { return false };
         classes.push(c);
     }
     let Some(locs) = assign(cc, &classes, RET_REGS, usize::MAX, false) else { return false };
-    let mut e = Emit::with_xlen(rw, op, cc.xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(parts) = spread(&mut e, vals, &classes, &locs) else { return false };
     let mut sp = None;
     let mut implicit_uses = Vec::with_capacity(parts.len());
@@ -378,18 +377,18 @@ pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, vals:
 
 /// llvm.call：见 [`call`]。聚合的实参按叶子逐个传（见 `agg.rs`）；聚合的结果按叶子从返回值寄存器取（放不下的
 /// 降级，见 [`demoted_call`]），拼回聚合值
-struct Call {
-    cc: Conv,
+struct Call<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Call {
+impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let xlen = self.cc.xlen;
+        let xlen = X::BITS;
         let res_leaves = r.result.first().and_then(|t| agg::leaves_of(t, xlen));
         let demoted = r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
@@ -467,9 +466,9 @@ impl<'a> Rule<'a> for Call {
 }
 
 /// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；调用后从槽里取各叶子拼回聚合值
-fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
+fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
     let slot = {
-        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let mut off = 0;
         frame_object(&mut e, &mut off, ty.size(), ty.align())
     };
@@ -482,7 +481,7 @@ fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: 
     let leaves = abi::leaves(ty);
     let mut parts = Vec::with_capacity(leaves.len());
     {
-        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         for (_, lt, off) in &leaves {
             let Some(xs) = load_scalar(&mut e, lt, slot, *off) else { return false };
             parts.push(xs);
@@ -496,8 +495,8 @@ fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: 
 
 /// 结果降级成隐藏指针（`hidden`，见 `abi.rs`）的函数 `f` 里的各 `llvm.return`：返回的聚合的各叶子存到 `hidden`，
 /// 不带值返回。聚合不是 `insertvalue` 拼出来的为 `false`
-pub(super) fn demoted_returns(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, hidden: ValueId) -> bool {
-    let xlen = cc.xlen;
+pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hidden: ValueId) -> bool {
+    let xlen = X::BITS;
     let rets: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::ReturnOp>()).collect();
     for op in rets {
         let Some(r) = rw.ssa().op(op).get::<llvm::ReturnOp>() else { continue };
@@ -512,7 +511,7 @@ pub(super) fn demoted_returns(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, hidd
                 None => return false,
             }
         }
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let mut e = Emit::<X>::new(rw, op);
         for (x, lt, off) in stores {
             let Some(xs) = e.parts(x) else { return false };
             if store_scalar(&mut e, &lt, &xs, hidden, off).is_none() {
@@ -528,12 +527,12 @@ pub(super) fn demoted_returns(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, hidd
 
 /// 变参函数 `f`（各固定参数的部分 `fixed`，含隐藏的结果指针）里的各 `llvm.intr.vastart`：`va_list` 是指针，
 /// 指向第一个变参（寄存器里来的已存到帧顶，紧挨着栈上来的，见 `entry_args`）
-pub(super) fn va_starts(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, fixed: &[Vec<Class>]) {
+pub(super) fn va_starts<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv<X>, fixed: &[Vec<Class>]) {
     let Some(off) = abi::va_start_offset(cc, fixed) else { return };
     let ops: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::VaStartOp>()).collect();
     for op in ops {
         let Some(r) = rw.ssa().op(op).get::<llvm::VaStartOp>() else { continue };
-        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let sp = e.live_in(Gpr::x(2));
         let data = if fits12(off) {
             e.addi(sp, off)
@@ -548,7 +547,7 @@ pub(super) fn va_starts(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, fixed: &[V
 }
 
 /// 把指针 `data` 存到 `0(rs1)`
-fn store_ptr(e: &mut Emit<'_, '_, '_>, data: ValueId, rs1: ValueId) {
+fn store_ptr<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, data: ValueId, rs1: ValueId) {
     let offset = Lo12::Imm(0);
     if e.xlen() == RV32 {
         e.op(&riscv::Sw { data, rs1, offset });
@@ -570,19 +569,19 @@ impl<'a> Rule<'a> for VaEnd {
 }
 
 /// llvm.intr.vacopy：`va_list` 是指针，取出来存过去
-struct VaCopy {
-    xlen: u32,
+struct VaCopy<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for VaCopy {
+impl<'a, X: RvXlen> Rule<'a> for VaCopy<X> {
     type Root = llvm::VaCopyOp;
 
     fn rewrite(&self, r: &llvm::VaCopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(src), Some(dst)) = (e.get(r.src_list), e.get(r.dest_list)) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
-        let p = if self.xlen == RV32 { e.v(&riscv::Lw { rs1: src, offset, rd }) } else { e.v(&riscv::Ld { rs1: src, offset, rd }) };
+        let p = if X::BITS == RV32 { e.v(&riscv::Lw { rs1: src, offset, rd }) } else { e.v(&riscv::Ld { rs1: src, offset, rd }) };
         store_ptr(&mut e, p, dst);
         e.rw.erase(op);
         true
@@ -591,28 +590,28 @@ impl<'a> Rule<'a> for VaCopy {
 
 /// llvm.va_arg（标量）：`va_list` 指向下一个变参的槽；每个变参占 XLEN 的整数倍，两倍 XLEN 的按两倍 XLEN 对齐。
 /// 取出槽里的值，指针移到下一个槽
-struct VaArg {
-    xlen: u32,
+struct VaArg<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for VaArg {
+impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
     fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = Ty::of_xlen(&r.res, self.xlen) else { return false };
+        let Some(ty) = Ty::of_xlen(&r.res, X::BITS) else { return false };
         if is_aggregate(&ty) {
             return false;
         }
-        let step = i64::from(self.xlen / 8);
+        let step = i64::from(X::BITS / 8);
         let size = (ty.size() as i64).max(step);
         if size > 2 * step {
             return false;
         }
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(ap) = e.get(r.arg) else { return false };
         let offset = Lo12::Imm(0);
         let rd = Gpr::default();
-        let mut p = if self.xlen == RV32 { e.v(&riscv::Lw { rs1: ap, offset, rd }) } else { e.v(&riscv::Ld { rs1: ap, offset, rd }) };
+        let mut p = if X::BITS == RV32 { e.v(&riscv::Lw { rs1: ap, offset, rd }) } else { e.v(&riscv::Ld { rs1: ap, offset, rd }) };
         if size == 2 * step {
             let t = e.addi(p, size - 1);
             p = e.andi(t, -size);
@@ -633,15 +632,15 @@ impl<'a> Rule<'a> for VaArg {
 /// 栈上，`call sym`（`target` 为 `Ok`）/ `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各值的部分 `rets`）从返回值
 /// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。实参或结果放不下时为 `None`（还没改动）
 #[allow(clippy::too_many_arguments)]
-pub(in super::super) fn call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
-    let xlen = cc.xlen;
+pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+    let xlen = X::BITS;
     let ret_locs = assign(cc, rets, RET_REGS, usize::MAX, false)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
         classes.push(Class::parts(rw.ssa().value(v).ty(), xlen)?);
     }
     let locs = assign(cc, &classes, ARG_REGS, fixed, true)?;
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let parts = spread(&mut e, args, &classes, &locs)?;
     // 栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
     let mut sp = None;
@@ -731,7 +730,6 @@ impl<'a> Rule<'a> for Trap {
 }
 
 /// 登记本文件的规则（调用约定 `cc`）
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
-    t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy { xlen }).add(VaArg { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+    t.add(Br::<X> { _x: core::marker::PhantomData }).add(CondBr::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
 }

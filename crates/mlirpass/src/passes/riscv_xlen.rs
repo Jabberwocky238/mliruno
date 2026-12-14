@@ -6,7 +6,8 @@ use mlircontext::{Op, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12, Rv32, Rv64, Xlen};
 
 /// riscv 的 XLEN：寄存器宽（[`Xlen::BITS`]）以外的差异
-pub(crate) trait RvXlen: Xlen + 'static {
+/// （`pub`、但模块私有：`LlvmToRiscv<X>` 等公开 pass 的约束要它，外面拿不到，同 sealed trait）
+pub trait RvXlen: Xlen + 'static {
     /// 读一个寄存器宽：`lw` / `ld`
     type LoadWord: for<'a> Op<'a>;
     /// 写一个寄存器宽：`sw` / `sd`
@@ -30,11 +31,38 @@ pub(crate) trait RvXlen: Xlen + 'static {
     type MvToGp: for<'a> Op<'a>;
 
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> Self::AddImmWord;
+
+    /// 选指令用：立即数移位（RV32 的移位量 5 位，是单独的 op `*_rv32`）
+    type Slli: for<'a> Op<'a>;
+    type Srli: for<'a> Op<'a>;
+    type Srai: for<'a> Op<'a>;
+    fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Slli;
+    fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Srli;
+    fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> Self::Srai;
+    /// 选指令用：两倍寄存器宽的整数的库函数后缀（RV32 的 `i64` 是 `__*di3`，RV64 的 `i128` 是 `__*ti3`）
+    const PAIR_SUFFIX: &str;
     fn mv_to_fp(rs1: ValueId, rd: Fpr) -> Self::MvToFp;
     fn mv_to_gp(rs1: ValueId, rd: Gpr) -> Self::MvToGp;
 }
 
 impl RvXlen for Rv32 {
+    type Slli = riscv::SlliRv32;
+    type Srli = riscv::SrliRv32;
+    type Srai = riscv::SraiRv32;
+    const PAIR_SUFFIX: &str = "di";
+
+    fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SlliRv32 {
+        riscv::SlliRv32 { rs1, rd, shamt }
+    }
+
+    fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SrliRv32 {
+        riscv::SrliRv32 { rs1, rd, shamt }
+    }
+
+    fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::SraiRv32 {
+        riscv::SraiRv32 { rs1, rd, shamt }
+    }
+
     type LoadWord = riscv::Lw;
     type StoreWord = riscv::Sw;
     const FMV_D: bool = false;
@@ -69,6 +97,23 @@ impl RvXlen for Rv32 {
 }
 
 impl RvXlen for Rv64 {
+    type Slli = riscv::Slli;
+    type Srli = riscv::Srli;
+    type Srai = riscv::Srai;
+    const PAIR_SUFFIX: &str = "ti";
+
+    fn slli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Slli {
+        riscv::Slli { rs1, rd, shamt }
+    }
+
+    fn srli(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srli {
+        riscv::Srli { rs1, rd, shamt }
+    }
+
+    fn srai(rs1: ValueId, rd: Gpr, shamt: u8) -> riscv::Srai {
+        riscv::Srai { rs1, rd, shamt }
+    }
+
     type LoadWord = riscv::Ld;
     type StoreWord = riscv::Sd;
     const FMV_D: bool = true;

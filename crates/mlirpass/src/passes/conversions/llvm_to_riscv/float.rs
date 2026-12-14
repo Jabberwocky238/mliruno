@@ -9,6 +9,7 @@
 //! - 与源方言无关的部分（[`fbinary`]、[`fcmp`]、[`int_to_fp`] …）也给 `arith_to_riscv` 用；RV32（ilp32d）上
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
+use crate::passes::RvXlen;
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
@@ -34,7 +35,7 @@ pub(in super::super) enum FBin {
 /// 浮点二元运算：转换并替换 `op`
 pub(in super::super) fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(c) = Class::of(res) else { return false };
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
     let (Some(rs1), Some(rs2)) = (e.get(lhs), e.get(rhs)) else { return false };
     let v = match (c, k) {
         (Class::F32, FBin::Add) => e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }),
@@ -109,7 +110,7 @@ impl<'a> Rule<'a> for FNeg {
 /// 取负：`fneg`（`fsgnjn a, a`）
 pub(in super::super) fn fneg(rw: &mut Rewriter<'_, '_>, op: OpId, operand: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(c) = Class::of(res) else { return false };
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
     let Some(a) = e.get(operand) else { return false };
     let v = match c {
         Class::F32 => e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
@@ -133,7 +134,7 @@ enum Ord3 {
     Le,
 }
 
-fn fcmp3(e: &mut Emit<'_, '_, '_>, double: bool, k: Ord3, a: ValueId, b: ValueId) -> ValueId {
+fn fcmp3<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, k: Ord3, a: ValueId, b: ValueId) -> ValueId {
     match (double, k) {
         (false, Ord3::Eq) => e.v(&riscv::FeqS { rs1: a, rs2: b, ..Default::default() }),
         (false, Ord3::Lt) => e.v(&riscv::FltS { rs1: a, rs2: b, ..Default::default() }),
@@ -145,7 +146,7 @@ fn fcmp3(e: &mut Emit<'_, '_, '_>, double: bool, k: Ord3, a: ValueId, b: ValueId
 }
 
 /// 有序谓词的值（0 / 1）；`p` 必须是有序谓词
-fn ordered(e: &mut Emit<'_, '_, '_>, double: bool, p: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
+fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, p: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     match p {
         FCmpPredicate::Oeq => fcmp3(e, double, Ord3::Eq, a, b),
         FCmpPredicate::Olt => fcmp3(e, double, Ord3::Lt, a, b),
@@ -166,26 +167,26 @@ fn ordered(e: &mut Emit<'_, '_, '_>, double: bool, p: FCmpPredicate, a: ValueId,
 }
 
 /// llvm.fcmp
-struct FCmp {
-    xlen: u32,
+struct FCmp<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for FCmp {
+impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
     type Root = llvm::FCmpOp;
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fcmp(rw, op, self.xlen, r.predicate, r.lhs, r.rhs)
+        fcmp::<X>(rw, op, r.predicate, r.lhs, r.rhs)
     }
 }
 
 /// 浮点比较（结果 0 / 1）：转换并替换 `op`
-pub(in super::super) fn fcmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+pub(in super::super) fn fcmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
     let double = match Class::of(rw.ssa().value(lhs).ty()) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
     };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let v = fcmp_value(&mut e, double, predicate, a, b);
     Cast::replace(e.rw, op, &[v]);
@@ -193,7 +194,7 @@ pub(in super::super) fn fcmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, pre
 }
 
 /// 浮点比较 `a predicate b` 的值（0 / 1）
-pub(super) fn fcmp_value(e: &mut Emit<'_, '_, '_>, double: bool, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
+pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     // 无序谓词：对应有序谓词取反
     let (p, negate) = match predicate {
         FCmpPredicate::Ueq => (FCmpPredicate::One, true),
@@ -216,14 +217,15 @@ pub(super) fn fcmp_value(e: &mut Emit<'_, '_, '_>, double: bool, predicate: FCmp
 }
 
 /// 整数转浮点：`signed` 为 `sitofp`
-pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let xlen = X::BITS;
     let Some(w) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
     let double = match Class::of(res) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
     };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(arg) else { return false };
     // 归到 32 位有符号（w 形式）、32 位无符号（wu）或 64 位（l / lu）
     let (rs1, wide, unsigned) = match (w, signed) {
@@ -241,7 +243,7 @@ pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
 }
 
 /// `fcvt.{s,d}.{w,wu,l,lu}`：`wide` 读 64 位（否则 32 位），`unsigned` 按无符号读
-pub(super) fn cvt_to_fp(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
     match (double, wide, unsigned) {
         (false, false, false) => e.v(&riscv::FcvtSW { rs1, ..Default::default() }),
         (false, false, true) => e.v(&riscv::FcvtSWu { rs1, ..Default::default() }),
@@ -255,40 +257,41 @@ pub(super) fn cvt_to_fp(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, unsi
 }
 
 /// llvm.sitofp
-struct SIToFP {
-    xlen: u32,
+struct SIToFP<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SIToFP {
+impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.xlen, true, r.arg, &r.res)
+        int_to_fp::<X>(rw, op, true, r.arg, &r.res)
     }
 }
 
 /// llvm.uitofp
-struct UIToFP {
-    xlen: u32,
+struct UIToFP<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for UIToFP {
+impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.xlen, false, r.arg, &r.res)
+        int_to_fp::<X>(rw, op, false, r.arg, &r.res)
     }
 }
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
-pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let xlen = X::BITS;
     let Some(w) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
     let double = match Class::of(rw.ssa().value(arg).ty()) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
     };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
     // 窄于 32 位的结果（范围内的值）用有符号的 w 形式算，再按约定截取
     let v = cvt_to_int(&mut e, double, w == 64, !signed && w >= 32, rs1);
@@ -302,7 +305,7 @@ pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
 }
 
 /// `fcvt.{w,wu,l,lu}.{s,d}`（向零舍入）：`wide` 出 64 位（否则 32 位，结果符号扩展），`unsigned` 按无符号
-pub(super) fn cvt_to_int(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
     let rm = riscv::Rm(RTZ);
     match (double, wide, unsigned) {
         (false, false, false) => e.v(&riscv::FcvtWS { rs1, rm, ..Default::default() }),
@@ -317,28 +320,28 @@ pub(super) fn cvt_to_int(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, uns
 }
 
 /// llvm.fptosi
-struct FPToSI {
-    xlen: u32,
+struct FPToSI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for FPToSI {
+impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.xlen, true, r.arg, &r.res)
+        fp_to_int::<X>(rw, op, true, r.arg, &r.res)
     }
 }
 
 /// llvm.fptoui
-struct FPToUI {
-    xlen: u32,
+struct FPToUI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for FPToUI {
+impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.xlen, false, r.arg, &r.res)
+        fp_to_int::<X>(rw, op, false, r.arg, &r.res)
     }
 }
 
@@ -356,7 +359,7 @@ impl<'a> Rule<'a> for FPExt {
 /// 精度转换：`fcvt.d.s` / `fcvt.s.d`
 pub(in super::super) fn fp_resize(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let classes = (Class::of(rw.ssa().value(arg).ty()), Class::of(res));
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
     let Some(rs1) = e.get(arg) else { return false };
     let v = match classes {
         (Some(Class::F32), Some(Class::F64)) => e.v(&riscv::FcvtDS { rs1, ..Default::default() }),
@@ -379,32 +382,33 @@ impl<'a> Rule<'a> for FPTrunc {
 }
 
 /// llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-struct Bitcast {
-    xlen: u32,
+struct Bitcast<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Bitcast {
+impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitcast(rw, op, self.xlen, r.arg, &r.res)
+        bitcast::<X>(rw, op, r.arg, &r.res)
     }
 }
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let xlen = X::BITS;
     // RV32 的 `i64` ↔ `f64`：经栈上的临时槽
     if xlen == RV32 {
         let from = rw.ssa().value(arg).ty().clone();
         if wide(&from, xlen) == Some(64) && Class::of_xlen(res, xlen) == Some(Class::F64) {
-            let mut e = Emit::with_xlen(rw, op, xlen);
+            let mut e = Emit::<X>::new(rw, op);
             let Some((lo, hi)) = e.pair(arg) else { return false };
             let v = pair_to_f64(&mut e, lo, hi);
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
         if wide(res, xlen) == Some(64) && Class::of_xlen(&from, xlen) == Some(Class::F64) {
-            let mut e = Emit::with_xlen(rw, op, xlen);
+            let mut e = Emit::<X>::new(rw, op);
             let Some(x) = e.get(arg) else { return false };
             let (lo, hi) = f64_to_pair(&mut e, x);
             e.replace_pair(op, lo, hi);
@@ -412,7 +416,7 @@ pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, 
         }
     }
     let (Some(from), Some(to)) = (Class::of_xlen(rw.ssa().value(arg).ty(), xlen), Class::of_xlen(res, xlen)) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
     let v = match (from, to) {
         (Class::X(a), Class::X(b)) if a == b => rs1,
@@ -444,10 +448,11 @@ pub(in super::super) enum MinMax {
 }
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
-pub(in super::super) fn fmin_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+pub(in super::super) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let xlen = X::BITS;
     let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen(res, xlen) else { return false };
     let double = c == Class::F64;
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let (rs1, rs2) = (a, b);
     let m = match (double, max) {
@@ -473,54 +478,54 @@ pub(in super::super) fn fmin_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
 }
 
 /// llvm.intr.maxnum
-struct MaxNum {
-    xlen: u32,
+struct MaxNum<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for MaxNum {
+impl<'a, X: RvXlen> Rule<'a> for MaxNum<X> {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, MinMax::Num, true, r.a, r.b, &r.res)
+        fmin_max::<X>(rw, op, MinMax::Num, true, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.minnum
-struct MinNum {
-    xlen: u32,
+struct MinNum<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for MinNum {
+impl<'a, X: RvXlen> Rule<'a> for MinNum<X> {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, MinMax::Num, false, r.a, r.b, &r.res)
+        fmin_max::<X>(rw, op, MinMax::Num, false, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.maximum
-struct Maximum {
-    xlen: u32,
+struct Maximum<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Maximum {
+impl<'a, X: RvXlen> Rule<'a> for Maximum<X> {
     type Root = llvm::MaximumOp;
 
     fn rewrite(&self, r: &llvm::MaximumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, MinMax::Imum, true, r.a, r.b, &r.res)
+        fmin_max::<X>(rw, op, MinMax::Imum, true, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.minimum
-struct Minimum {
-    xlen: u32,
+struct Minimum<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Minimum {
+impl<'a, X: RvXlen> Rule<'a> for Minimum<X> {
     type Root = llvm::MinimumOp;
 
     fn rewrite(&self, r: &llvm::MinimumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, MinMax::Imum, false, r.a, r.b, &r.res)
+        fmin_max::<X>(rw, op, MinMax::Imum, false, r.a, r.b, &r.res)
     }
 }
 
@@ -529,7 +534,7 @@ pub(in super::super) const F64_POOL: &str = "__mliruno_f64_";
 
 /// 浮点常量：位放进通用寄存器再 `fmv`（0 直接用 `x0`）。RV32 的 `f64` 不能 `fmv.d.x`：`f32` 能精确表示的
 /// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余从常量池读（[`F64_POOL`]）
-pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
+pub(in super::super) fn fconstant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
     let double = match Class::of(res) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
@@ -538,14 +543,14 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
     // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
     let Some(bits) = const_bits(lit, double) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let v = fbits_value(&mut e, double, bits);
     Cast::replace(e.rw, op, &[v]);
     true
 }
 
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
-pub(super) fn fbits_value(e: &mut Emit<'_, '_, '_>, double: bool, bits: i64) -> ValueId {
+pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, double: bool, bits: i64) -> ValueId {
     if double && e.xlen() == RV32 {
         let x = f64::from_bits(bits as u64);
         if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
@@ -568,8 +573,8 @@ pub(super) fn fbits_value(e: &mut Emit<'_, '_, '_>, double: bool, bits: i64) -> 
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp { xlen });
-    t.add(SIToFP { xlen }).add(UIToFP { xlen }).add(FPToSI { xlen }).add(FPToUI { xlen }).add(FPExt).add(FPTrunc).add(Bitcast { xlen });
-    t.add(MaxNum { xlen }).add(MinNum { xlen }).add(Maximum { xlen }).add(Minimum { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
+    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp::<X> { _x: core::marker::PhantomData });
+    t.add(SIToFP::<X> { _x: core::marker::PhantomData }).add(UIToFP::<X> { _x: core::marker::PhantomData }).add(FPToSI::<X> { _x: core::marker::PhantomData }).add(FPToUI::<X> { _x: core::marker::PhantomData }).add(FPExt).add(FPTrunc).add(Bitcast::<X> { _x: core::marker::PhantomData });
+    t.add(MaxNum::<X> { _x: core::marker::PhantomData }).add(MinNum::<X> { _x: core::marker::PhantomData }).add(Maximum::<X> { _x: core::marker::PhantomData }).add(Minimum::<X> { _x: core::marker::PhantomData });
 }

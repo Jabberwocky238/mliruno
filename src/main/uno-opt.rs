@@ -706,8 +706,12 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
-        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, fpu)| Box::new(if rv32 { LlvmToRiscv::rv32_with(abi) } else { LlvmToRiscv::rv64_with(abi) }.fpu(fpu)) as Box<dyn Pass>),
-        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, _)| Box::new(if rv32 { ArithToRiscv::rv32_with(abi) } else { ArithToRiscv::rv64_with(abi) }) as Box<dyn Pass>),
+        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, fpu)| {
+            if rv32 { Box::new(LlvmToRiscv::rv32_with(abi).fpu(fpu)) as Box<dyn Pass> } else { Box::new(LlvmToRiscv::rv64_with(abi).fpu(fpu)) as Box<dyn Pass> }
+        }),
+        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, _)| {
+            if rv32 { Box::new(ArithToRiscv::rv32_with(abi)) as Box<dyn Pass> } else { Box::new(ArithToRiscv::rv64_with(abi)) as Box<dyn Pass> }
+        }),
         "convert-llvm-to-aarch64" => {
             let mut darwin = false;
             for (k, v) in kv {

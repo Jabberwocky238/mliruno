@@ -11,6 +11,7 @@
 //! 转换后的值是 `builtin.unrealized_conversion_cast (低, 高) -> iN`；块参数、实参、返回值都按两个寄存器排
 //! （[`Class::parts`]）。
 
+use crate::passes::RvXlen;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol};
 use mlirformat::dialects::{arith, index, llvm};
@@ -113,26 +114,21 @@ const fn normalize128(v: i128, w: u32) -> i64 {
 }
 
 /// 往被转换的 op 前插指令
-pub(in super::super) struct Emit<'r, 's, 'a> {
+pub(in super::super) struct Emit<'r, 's, 'a, X> {
     pub(in super::super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
-    xlen: u32,
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    /// RV64
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self::with_xlen(rw, at, RV64)
-    }
-
-    /// 寄存器宽 `xlen`（[`RV32`] / [`RV64`]）
-    pub(in super::super) fn with_xlen(rw: &'r mut Rewriter<'s, 'a>, at: OpId, xlen: u32) -> Self {
-        Self { rw, at, xlen }
+impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
+    /// 插在 `at` 之前（XLEN 是类型参数 `X`）
+    pub(in super::super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
+        Self { rw, at, _x: core::marker::PhantomData }
     }
 
     /// 寄存器宽
     pub(in super::super) const fn xlen(&self) -> u32 {
-        self.xlen
+        X::BITS
     }
 
     /// 插入位置：指令插在这个 op 之前
@@ -142,7 +138,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 类型 `t` 放在哪类寄存器（按本处的寄存器宽）
     pub(in super::super) fn class(&self, t: &Type<'_>) -> Option<Class> {
-        Class::of_xlen(t, self.xlen)
+        Class::of_xlen(t, X::BITS)
     }
 
     /// 插一条指令，返回它
@@ -183,9 +179,9 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 两倍 XLEN 宽的整数 `v`（见 [`wide`]）的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；
     /// 否则插一个一转二的转换（定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
     pub(in super::super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        wide(self.rw.ssa().value(v).ty(), self.xlen)?;
+        wide(self.rw.ssa().value(v).ty(), X::BITS)?;
         if let Some(k) = self.const_wide(v) {
-            let x = self.xlen;
+            let x = X::BITS;
             let (lo, hi) = (normalize128(k, x), normalize128(k >> x, x));
             let lo = if lo == 0 { self.zero() } else { self.li(lo) };
             let hi = if hi == 0 { self.zero() } else { self.li(hi) };
@@ -207,7 +203,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         } else {
             return None;
         };
-        let w = wide(ssa.value(v).ty(), self.xlen)?;
+        let w = wide(ssa.value(v).ty(), X::BITS)?;
         let mlircontext::Attribute::Int { lit, .. } = &value else { return None };
         let lit = lit.trim();
         let k = match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
@@ -299,24 +295,15 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     pub(in super::super) fn slli(&mut self, a: ValueId, sh: u8) -> ValueId {
-        if self.xlen == RV32 {
-            return self.v(&riscv::SlliRv32 { rs1: a, shamt: sh, ..Default::default() });
-        }
-        self.v(&riscv::Slli { rs1: a, shamt: sh, ..Default::default() })
+        self.v(&X::slli(a, Gpr::default(), sh))
     }
 
     pub(in super::super) fn srli(&mut self, a: ValueId, sh: u8) -> ValueId {
-        if self.xlen == RV32 {
-            return self.v(&riscv::SrliRv32 { rs1: a, shamt: sh, ..Default::default() });
-        }
-        self.v(&riscv::Srli { rs1: a, shamt: sh, ..Default::default() })
+        self.v(&X::srli(a, Gpr::default(), sh))
     }
 
     pub(in super::super) fn srai(&mut self, a: ValueId, sh: u8) -> ValueId {
-        if self.xlen == RV32 {
-            return self.v(&riscv::SraiRv32 { rs1: a, shamt: sh, ..Default::default() });
-        }
-        self.v(&riscv::Srai { rs1: a, shamt: sh, ..Default::default() })
+        self.v(&X::srai(a, Gpr::default(), sh))
     }
 
     pub(in super::super) fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -395,9 +382,9 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     /// 常量放进寄存器（同 LLVM `RISCVMatInt` 的基本序列：`addi` / `lui`+`addiw` / 递归 + `slli` + `addi`）
-    /// RV32 时 `v` 取低 32 位（`lui` + `addi`）
+    /// RV32 时 `v` 取低 32 位（`lui` + `addi`，见 [`RvXlen::li_value`]、[`RvXlen::add_imm_word`]）
     pub(in super::super) fn li(&mut self, v: i64) -> ValueId {
-        let v = if self.xlen == RV32 { normalize(v, 32) } else { v };
+        let v = X::li_value(v);
         if fits12(v) {
             let z = self.zero();
             return self.addi(z, v);
@@ -406,11 +393,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         if v == i64::from(v as i32) {
             let hi = ((v - lo) >> 12) & 0xF_FFFF;
             let r = self.v(&riscv::Lui { imm: Hi20::Imm(hi), ..Default::default() });
-            return match lo {
-                0 => r,
-                _ if self.xlen == RV32 => self.addi(r, lo),
-                _ => self.addiw(r, lo),
-            };
+            return if lo == 0 { r } else { self.v(&X::add_imm_word(r, Gpr::default(), Lo12::Imm(lo))) };
         }
         let hi52 = (v as u64).wrapping_add(0x800) >> 12;
         let tz = hi52.trailing_zeros();
@@ -423,9 +406,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 低 `w` 位符号扩展到 XLEN
     pub(in super::super) fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
-        let x = self.xlen;
+        let x = X::BITS;
         match w {
-            32 if x == RV64 => self.addiw(a, 0),
+            // RV64 的 `sext.w`
+            32 if w < x => self.addiw(a, 0),
             w if w < x => {
                 let t = self.slli(a, (x - w) as u8);
                 self.srai(t, (x - w) as u8)
@@ -436,7 +420,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 低 `w` 位零扩展到 XLEN
     pub(in super::super) fn zext(&mut self, a: ValueId, w: u32) -> ValueId {
-        let x = self.xlen;
+        let x = X::BITS;
         match w {
             1 => self.andi(a, 1),
             8 => self.andi(a, 255),

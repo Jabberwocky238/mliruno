@@ -13,6 +13,7 @@
 //! - `get_global`：`lla` 符号（`memref.global` 本身留着）。
 //! - `alloc` / `dealloc`（堆）、`copy`、原子等不在这里（规则不匹配）。
 
+use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -48,7 +49,7 @@ const fn is_pair(c: Class, xlen: u32) -> bool {
 }
 
 /// 一对寄存器的两半在 `rs1 + off` 与其后一个字：返回（基址，低半偏移，高半偏移），偏移放不进 12 位时先加到基址上
-fn pair_offsets(e: &mut Emit<'_, '_, '_>, rs1: ValueId, off: i64) -> (ValueId, Lo12, Lo12) {
+fn pair_offsets<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, rs1: ValueId, off: i64) -> (ValueId, Lo12, Lo12) {
     let step = i64::from(e.xlen() / 8);
     if fits12(off + step) {
         return (rs1, Lo12::Imm(off), Lo12::Imm(off + step));
@@ -78,7 +79,7 @@ fn mixed(statics: &Attribute<'_>, dynamics: &[ValueId]) -> Option<Vec<Ix>> {
 
 /// `base`（元素 0 的地址）+ `Σ ix_i × strides_i × bytes`：返回 (地址寄存器, 访存偏移)。常量部分放得下 12 位时留作偏移，
 /// 否则加进地址
-fn address(e: &mut Emit<'_, '_, '_>, base: ValueId, ix: &[Ix], strides: &[i64], bytes: u64) -> Option<(ValueId, i64)> {
+fn address<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, base: ValueId, ix: &[Ix], strides: &[i64], bytes: u64) -> Option<(ValueId, i64)> {
     let bytes = i64::try_from(bytes).ok()?;
     let mut konst = 0i64;
     let mut addr = base;
@@ -116,7 +117,7 @@ fn address(e: &mut Emit<'_, '_, '_>, base: ValueId, ix: &[Ix], strides: &[i64], 
 }
 
 /// 地址加上常量 `delta`（0 时不出指令）
-fn offset_by(e: &mut Emit<'_, '_, '_>, a: ValueId, delta: i64) -> ValueId {
+fn offset_by<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, a: ValueId, delta: i64) -> ValueId {
     match delta {
         0 => a,
         d if fits12(d) => e.addi(a, d),
@@ -128,21 +129,21 @@ fn offset_by(e: &mut Emit<'_, '_, '_>, a: ValueId, delta: i64) -> ValueId {
 }
 
 /// memref.load
-struct Load {
-    xlen: u32,
+struct Load<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Load {
+impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = memref::LoadOp;
 
     fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, self.xlen)) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
+        let mut e = Emit::<X>::new(rw, op);
         let Some(base) = e.get(r.memref) else { return false };
         let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
         let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
-        if is_pair(c, self.xlen) {
+        if is_pair(c, X::BITS) {
             let (rs1, lo, hi) = pair_offsets(&mut e, rs1, off);
             let a = e.v(&riscv::Lw { rs1, offset: lo, ..Default::default() });
             let b = e.v(&riscv::Lw { rs1, offset: hi, ..Default::default() });
@@ -157,7 +158,7 @@ impl<'a> Rule<'a> for Load {
             (_, 1) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
             (_, 2) => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
             (_, 4) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
-            (_, 8) if self.xlen == RV64 => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
+            (_, 8) if X::BITS == RV64 => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
             _ => return false,
         };
         Cast::replace(e.rw, op, &[v]);
@@ -166,18 +167,18 @@ impl<'a> Rule<'a> for Load {
 }
 
 /// memref.store
-struct Store {
-    xlen: u32,
+struct Store<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Store {
+impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = memref::StoreOp;
 
     fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, self.xlen)) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
-        if is_pair(c, self.xlen) {
+        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
+        let mut e = Emit::<X>::new(rw, op);
+        if is_pair(c, X::BITS) {
             let (Some(base), Some((a, b))) = (e.get(r.memref), e.pair(r.value)) else { return false };
             let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
             let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
@@ -205,7 +206,8 @@ impl<'a> Rule<'a> for Store {
 }
 
 /// 入口块里静态大小的 `memref.alloca` 依次放进帧里（见 [`frame_object`]）；在规则之前做
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
+pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let xlen = X::BITS;
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<memref::AllocaOp>()).collect();
@@ -222,28 +224,28 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
             Some(Attribute::Int { lit, .. }) => lit.parse::<u64>().unwrap_or(1).max(bytes),
             _ => bytes,
         };
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let v = frame_object(&mut e, &mut off, bytes * count, align);
         Cast::replace(e.rw, op, &[v]);
     }
 }
 
 /// memref.subview：地址加上 `Σ offset_i × 源步长_i × 元素字节数`
-struct SubView {
-    xlen: u32,
+struct SubView<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SubView {
+impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
     type Root = memref::SubViewOp;
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.source).ty().clone();
-        let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element(&ty, self.xlen)) else { return false };
+        let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
         if layout(&r.result).is_none() {
             return false;
         }
         let Some(ix) = mixed(&r.static_offsets, &r.offsets) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(base) = e.get(r.source) else { return false };
         let Some((a, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
         let v = offset_by(&mut e, a, off);
@@ -253,14 +255,15 @@ impl<'a> Rule<'a> for SubView {
 }
 
 /// 源与结果的偏移都是静态时，结果地址 = 源地址 + (结果偏移 - 源偏移) × 元素字节数
-fn reoffset(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, source: ValueId, to_offset: i64) -> bool {
+fn reoffset<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, to_offset: i64) -> bool {
+    let xlen = X::BITS;
     let ty = rw.ssa().value(source).ty().clone();
     let (Some((_, from)), Some((bytes, _))) = (layout(&ty), element(&ty, xlen)) else { return false };
     if from == Dim::DYNAMIC || to_offset == Dim::DYNAMIC {
         return false;
     }
     let Some(delta) = to_offset.checked_sub(from).and_then(|d| d.checked_mul(i64::try_from(bytes).ok()?)) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(source) else { return false };
     let v = offset_by(&mut e, a, delta);
     Cast::replace(e.rw, op, &[v]);
@@ -268,11 +271,11 @@ fn reoffset(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, source: ValueId, to_
 }
 
 /// memref.reinterpret_cast（静态偏移）
-struct ReinterpretCast {
-    xlen: u32,
+struct ReinterpretCast<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ReinterpretCast {
+impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
     type Root = memref::ReinterpretCastOp;
 
     fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -283,90 +286,91 @@ impl<'a> Rule<'a> for ReinterpretCast {
         if to == Dim::DYNAMIC {
             return false;
         }
-        reoffset(rw, op, self.xlen, r.source, to)
+        reoffset::<X>(rw, op, r.source, to)
     }
 }
 
 /// memref.extract_aligned_pointer_as_index：元素 0 的地址减去源偏移
-struct ExtractAlignedPointer {
-    xlen: u32,
+struct ExtractAlignedPointer<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ExtractAlignedPointer {
+impl<'a, X: RvXlen> Rule<'a> for ExtractAlignedPointer<X> {
     type Root = memref::ExtractAlignedPointerAsIndexOp;
 
     fn rewrite(&self, r: &memref::ExtractAlignedPointerAsIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        reoffset(rw, op, self.xlen, r.source, 0)
+        reoffset::<X>(rw, op, r.source, 0)
     }
 }
 
 /// 同一个地址：`cast`、`memory_space_cast`、`assume_alignment`
-fn same(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, source: ValueId, res: &Type<'_>) -> bool {
+fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if Class::of_xlen(res, xlen).is_none() {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(source) else { return false };
     Cast::replace(e.rw, op, &[a]);
     true
 }
 
 /// memref.cast
-struct CastOp {
-    xlen: u32,
+struct CastOp<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CastOp {
+impl<'a, X: RvXlen> Rule<'a> for CastOp<X> {
     type Root = memref::CastOp;
 
     fn rewrite(&self, r: &memref::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same(rw, op, self.xlen, r.source, &r.dest)
+        same::<X>(rw, op, r.source, &r.dest)
     }
 }
 
 /// memref.memory_space_cast
-struct MemorySpaceCast {
-    xlen: u32,
+struct MemorySpaceCast<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for MemorySpaceCast {
+impl<'a, X: RvXlen> Rule<'a> for MemorySpaceCast<X> {
     type Root = memref::MemorySpaceCastOp;
 
     fn rewrite(&self, r: &memref::MemorySpaceCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same(rw, op, self.xlen, r.source, &r.dest)
+        same::<X>(rw, op, r.source, &r.dest)
     }
 }
 
 /// memref.assume_alignment
-struct AssumeAlignment {
-    xlen: u32,
+struct AssumeAlignment<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for AssumeAlignment {
+impl<'a, X: RvXlen> Rule<'a> for AssumeAlignment<X> {
     type Root = memref::AssumeAlignmentOp;
 
     fn rewrite(&self, r: &memref::AssumeAlignmentOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same(rw, op, self.xlen, r.memref, &r.result)
+        same::<X>(rw, op, r.memref, &r.result)
     }
 }
 
 /// memref.get_global：`lla` 符号，再按全局量类型的偏移挪
-struct GetGlobal {
-    xlen: u32,
+struct GetGlobal<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for GetGlobal {
+impl<'a, X: RvXlen> Rule<'a> for GetGlobal<X> {
     type Root = memref::GetGlobalOp;
 
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.name else { return false };
         let Some(name) = path.last() else { return false };
-        let (Some((_, off)), Some((bytes, _))) = (layout(&r.result), element(&r.result, self.xlen)) else { return false };
+        let (Some((_, off)), Some((bytes, _))) = (layout(&r.result), element(&r.result, X::BITS)) else { return false };
         if off == Dim::DYNAMIC {
             return false;
         }
         let name = String::from(&**name);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let a = e.lla(&name);
         let v = offset_by(&mut e, a, off * bytes as i64);
         Cast::replace(e.rw, op, &[v]);
@@ -375,15 +379,15 @@ impl<'a> Rule<'a> for GetGlobal {
 }
 
 /// memref.dim（静态大小）
-struct DimOp {
-    xlen: u32,
+struct DimOp<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for DimOp {
+impl<'a, X: RvXlen> Rule<'a> for DimOp<X> {
     type Root = memref::DimOp;
 
     fn rewrite(&self, r: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(i) = e.const_int(r.index) else { return false };
         let Some(dims) = e.rw.ssa().value(r.source).ty().dims() else { return false };
         let Some(&n) = usize::try_from(i).ok().and_then(|i| dims.get(i)) else { return false };
@@ -397,7 +401,7 @@ impl<'a> Rule<'a> for DimOp {
 }
 
 /// 登记本文件的规则（寄存器宽 `xlen`）
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(Load { xlen }).add(Store { xlen }).add(SubView { xlen }).add(ReinterpretCast { xlen }).add(ExtractAlignedPointer { xlen });
-    t.add(CastOp { xlen }).add(MemorySpaceCast { xlen }).add(AssumeAlignment { xlen }).add(GetGlobal { xlen }).add(DimOp { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(SubView::<X> { _x: core::marker::PhantomData }).add(ReinterpretCast::<X> { _x: core::marker::PhantomData }).add(ExtractAlignedPointer::<X> { _x: core::marker::PhantomData });
+    t.add(CastOp::<X> { _x: core::marker::PhantomData }).add(MemorySpaceCast::<X> { _x: core::marker::PhantomData }).add(AssumeAlignment::<X> { _x: core::marker::PhantomData }).add(GetGlobal::<X> { _x: core::marker::PhantomData }).add(DimOp::<X> { _x: core::marker::PhantomData });
 }

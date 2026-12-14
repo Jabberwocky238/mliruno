@@ -6,6 +6,7 @@
 //! - `func.call` / `func.call_indirect` 的结果可以有多个（整数依次 `a0`、`a1`，浮点依次 `fa0`、`fa1`）；
 //!   `func.return` 同。
 
+use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -20,24 +21,24 @@ use super::int::{cmpi_predicate, index_predicate};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.br
-struct Br {
-    xlen: u32,
+struct Br<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Br {
+impl<'a, X: RvXlen> Rule<'a> for Br<X> {
     type Root = cf::Br;
 
     fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        br(rw, op, self.xlen, r.dest, &r.dest_operands)
+        br::<X>(rw, op, r.dest, &r.dest_operands)
     }
 }
 
 /// cf.cond_br
-struct CondBr {
-    xlen: u32,
+struct CondBr<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CondBr {
+impl<'a, X: RvXlen> Rule<'a> for CondBr<X> {
     type Root = cf::CondBr;
 
     fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -49,37 +50,37 @@ impl<'a> Rule<'a> for CondBr {
                 ssa.op(d).get::<index::CmpOp>().map(|c| Fused { cmp: d, predicate: index_predicate(c.pred), lhs: c.lhs, rhs: c.rhs })
             }
         });
-        cond_branch(rw, op, self.xlen, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
+        cond_branch::<X>(rw, op, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
     }
 }
 
 /// cf.switch
-struct Switch {
-    xlen: u32,
+struct Switch<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Switch {
+impl<'a, X: RvXlen> Rule<'a> for Switch<X> {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ks = case_values(&r.case_values).unwrap_or_default();
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
         let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-        switch(rw, op, self.xlen, r.flag, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
+        switch::<X>(rw, op, r.flag, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
     }
 }
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
-struct Assert {
-    xlen: u32,
+struct Assert<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Assert {
+impl<'a, X: RvXlen> Rule<'a> for Assert<X> {
     type Root = cf::Assert;
 
     fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(c) = e.get(r.arg) else { return false };
         let z = e.zero();
         let fail = rw.split_block(op);
@@ -92,11 +93,11 @@ impl<'a> Rule<'a> for Assert {
 }
 
 /// func.return
-struct Return {
-    cc: Conv,
+struct Return<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Return {
+impl<'a, X: RvXlen> Rule<'a> for Return<X> {
     type Root = func::Return;
 
     fn rewrite(&self, r: &func::Return, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -105,10 +106,10 @@ impl<'a> Rule<'a> for Return {
 }
 
 /// 调用：`target` 为符号名（`Ok`）或被调地址（`Err`），结果类型 `results`；转换并替换 `op`
-fn lower_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
+fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
-        let Some(c) = Class::parts(t, cc.xlen) else { return false };
+        let Some(c) = Class::parts(t, X::BITS) else { return false };
         rets.push(c);
     }
     // 两倍 XLEN 宽的结果只在唯一的结果上做（合成一对）
@@ -127,11 +128,11 @@ fn lower_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, target: Result<Stri
 }
 
 /// func.call
-struct Call {
-    cc: Conv,
+struct Call<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Call {
+impl<'a, X: RvXlen> Rule<'a> for Call<X> {
     type Root = func::Call;
 
     fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -142,11 +143,11 @@ impl<'a> Rule<'a> for Call {
 }
 
 /// func.call_indirect
-struct CallIndirect {
-    cc: Conv,
+struct CallIndirect<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for CallIndirect {
+impl<'a, X: RvXlen> Rule<'a> for CallIndirect<X> {
     type Root = func::CallIndirect;
 
     fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -155,18 +156,18 @@ impl<'a> Rule<'a> for CallIndirect {
 }
 
 /// func.constant：函数的地址（`lla`）
-struct Constant {
-    xlen: u32,
+struct Constant<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Constant {
+impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = func::Constant;
 
     fn rewrite(&self, r: &func::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.value else { return false };
         let Some(name) = path.last() else { return false };
         let name = String::from(&**name);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let v = e.lla(&name);
         Cast::replace(e.rw, op, &[v]);
         true
@@ -174,8 +175,7 @@ impl<'a> Rule<'a> for Constant {
 }
 
 /// 登记本文件的规则（调用约定 `cc`）
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
-    t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Assert { xlen });
-    t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+    t.add(Br::<X> { _x: core::marker::PhantomData }).add(CondBr::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Assert::<X> { _x: core::marker::PhantomData });
+    t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
 }

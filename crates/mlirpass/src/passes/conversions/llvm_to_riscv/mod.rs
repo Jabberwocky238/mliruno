@@ -31,6 +31,7 @@ mod isel;
 mod overflow;
 mod wide;
 
+use crate::passes::RvXlen;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -62,21 +63,21 @@ use super::llvm_lower::{Ty, header};
 use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
-/// llvm → riscv 选指令
-pub struct LlvmToRiscv {
+/// llvm → riscv 选指令（XLEN 是类型参数 `X`：[`riscv::Rv64`] / [`riscv::Rv32`]）
+pub struct LlvmToRiscv<X = riscv::Rv64> {
     rules: RuleTable,
     behaviors: Behaviors,
-    cc: Conv,
+    cc: Conv<X>,
     fpu: soft::Fpu,
 }
 
-impl Default for LlvmToRiscv {
+impl Default for LlvmToRiscv<riscv::Rv64> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl LlvmToRiscv {
+impl LlvmToRiscv<riscv::Rv64> {
     /// RV64GC，LP64D
     pub fn new() -> Self {
         Self::rv64()
@@ -89,9 +90,11 @@ impl LlvmToRiscv {
 
     /// RV64GC，浮点调用约定 `float`（lp64 / lp64f / lp64d）
     pub fn rv64_with(float: FloatAbi) -> Self {
-        Self::with_conv(Conv::new(RV64, float))
+        Self::with_conv(Conv::new(float))
     }
+}
 
+impl LlvmToRiscv<riscv::Rv32> {
     /// RV32IMAFDC，ilp32d（指针 32 位，`i64` 放在一对寄存器里）
     pub fn rv32() -> Self {
         Self::rv32_with(FloatAbi::Double)
@@ -99,27 +102,24 @@ impl LlvmToRiscv {
 
     /// RV32IMAFDC，浮点调用约定 `float`（ilp32 / ilp32f / ilp32d）
     pub fn rv32_with(float: FloatAbi) -> Self {
-        Self::with_conv(Conv::new(RV32, float))
+        Self::with_conv(Conv::new(float))
     }
+}
 
-    fn with_conv(cc: Conv) -> Self {
-        let xlen = cc.xlen;
+impl<X: RvXlen> LlvmToRiscv<X> {
+    fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
         // llvm 的整数运算、比较、扩展截断、常量：公共的 Select（`isel.rs`）
-        if xlen == RV32 {
-            crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<riscv::Rv32>::new(cc.float));
-        } else {
-            crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<riscv::Rv64>::new(cc.float));
-        }
-        int::register(&mut rules, xlen);
+        crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
+        int::register::<X>(&mut rules);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);
-        atomic::register(&mut rules, xlen);
+        atomic::register::<X>(&mut rules);
         wide::register(&mut rules, cc);
-        mem::register(&mut rules, xlen);
+        mem::register::<X>(&mut rules);
         ctrl::register(&mut rules, cc);
-        agg::register(&mut rules, xlen);
-        float::register(&mut rules, xlen);
+        agg::register::<X>(&mut rules);
+        float::register::<X>(&mut rules);
         soft::register(&mut rules, cc);
         Self { rules, behaviors: Behaviors::upstream(), cc, fpu: FloatAbi::Double }
     }
@@ -137,7 +137,7 @@ impl LlvmToRiscv {
     }
 }
 
-impl Pass for LlvmToRiscv {
+impl<X: RvXlen> Pass for LlvmToRiscv<X> {
     fn name(&self) -> &str {
         "convert-llvm-to-riscv"
     }
@@ -160,7 +160,7 @@ impl Pass for LlvmToRiscv {
     }
 }
 
-impl LlvmToRiscv {
+impl<X: RvXlen> LlvmToRiscv<X> {
     /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
     fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
@@ -203,7 +203,7 @@ impl LlvmToRiscv {
             return Ok(());
         }
         super::llvm_lower::prepare(ssa, ssa.op(f).region(0));
-        let xlen = self.cc.xlen;
+        let xlen = X::BITS;
         soft::retype(ssa, f, self.fpu);
         let hidden = block_args(pass, cx, ssa, f, self.cc)?;
         let sig = llvm_sig_of(ssa, f, xlen);
@@ -211,9 +211,9 @@ impl LlvmToRiscv {
         // 要知道函数的签名，不走规则
         {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            mem::frame_objects(&mut rw, f, xlen);
+            mem::frame_objects::<X>(&mut rw, f);
             if let Some(h) = hidden
-                && !ctrl::demoted_returns(&mut rw, f, self.cc, h)
+                && !ctrl::demoted_returns::<X>(&mut rw, f, h)
             {
                 return Err(PassError::new(pass, "返回的聚合不是 `insertvalue` 拼出来的"));
             }
@@ -253,14 +253,14 @@ impl LlvmToRiscv {
 /// 寄存器类型（还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回原类型）。两倍 XLEN 宽的整数参数换成
 /// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型。
 /// 结果降级成隐藏指针（见 `abi.rs`）时返回那个指针（虚拟寄存器里的拷贝）
-pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv) -> Result<Option<ValueId>, PassError> {
-    let xlen = cc.xlen;
+pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv<X>) -> Result<Option<ValueId>, PassError> {
+    let xlen = X::BITS;
     let region = ssa.op(f).region(0);
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
     let sig = llvm_sig_of(ssa, f, xlen);
     let mut b = Build::new(ssa, cx.dialects());
-    if agg::flatten_entry(&mut b, entry, xlen).is_none() {
+    if agg::flatten_entry::<X>(&mut b, entry).is_none() {
         return Err(PassError::new(pass, "聚合参数拆不开"));
     }
     let hidden = entry_args(pass, cx, &mut b, entry, cc, sig.as_ref())?;
@@ -384,8 +384,8 @@ pub(super) const fn is_aggregate(t: &Ty) -> bool {
 /// 入口块参数按调用约定（[`abi::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回原类型给还没转换的
 /// 使用者）；放在栈上的从进入时的 `sp` 起读出。两倍 XLEN 宽的整数占两个位置（低半、高半）、RV32 按整数传的
 /// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉
-fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: Conv, sig: Option<&Sig>) -> Result<Option<ValueId>, PassError> {
-    let xlen = cc.xlen;
+fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: Conv<X>, sig: Option<&Sig>) -> Result<Option<ValueId>, PassError> {
+    let xlen = X::BITS;
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len() + 1);
     // 结果放不进返回寄存器：调用方给的地址是隐藏的第一个参数（见 `abi.rs`）
@@ -536,7 +536,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
         let Some(anchor) = first else { break };
         let f = {
             let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), &behaviors);
-            let mut e = Emit::with_xlen(&mut rw, anchor, xlen);
+            let mut e = Emit::<X>::new(&mut rw, anchor);
             abi::pair_to_f64(&mut e, vals[0], vals[1])
         };
         let fop = b.ssa.value(f).defining_op().expect("刚建的取数");

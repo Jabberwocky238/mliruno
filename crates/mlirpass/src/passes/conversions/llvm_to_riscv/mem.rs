@@ -6,6 +6,7 @@
 //! - 地址是"基址 + 12 位常量"（`getelementptr` 常量偏移得到的 `addi`）或 `lla` 的 `%pcrel_lo` 时，折进访存指令的偏移。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
+use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
@@ -20,7 +21,7 @@ use super::super::llvm_lower::{Ty, parse_int};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
-fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Lo12) {
+fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, Lo12) {
     match e.rw.ssa().value(v).defining::<riscv::Addi>() {
         Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() => (a.rs1, a.imm),
         _ => (v, Lo12::Imm(0)),
@@ -44,27 +45,27 @@ pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, l
 }
 
 /// 一条 `fence pred, succ`
-pub(super) fn fence(e: &mut Emit<'_, '_, '_>, f: Option<(u8, u8)>) {
+pub(super) fn fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, f: Option<(u8, u8)>) {
     if let Some((pred, succ)) = f {
         e.op(&riscv::Fence { pred, succ });
     }
 }
 
 /// llvm.load
-struct Load {
-    xlen: u32,
+struct Load<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Load {
+impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = llvm::LoadOp;
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of(&r.res, self.xlen) {
+        if let Some(leaves) = agg::leaves_of(&r.res, X::BITS) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }
-            let mut e = Emit::with_xlen(rw, op, self.xlen);
+            let mut e = Emit::<X>::new(rw, op);
             let Some(addr) = e.get(r.addr) else { return false };
             let mut parts = Vec::with_capacity(leaves.len());
             for (_, lt, off) in &leaves {
@@ -75,9 +76,9 @@ impl<'a> Rule<'a> for Load {
             rw.replace(op, &[v]);
             return true;
         }
-        let Some(c) = Class::of_xlen(&r.res, self.xlen) else { return false };
+        let Some(c) = Class::of_xlen(&r.res, X::BITS) else { return false };
         let (before, after) = fences(r.ordering, r.syncscope.as_ref(), true);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         fence(&mut e, before);
         let (rs1, offset) = address(&e, addr);
@@ -98,21 +99,21 @@ impl<'a> Rule<'a> for Load {
 }
 
 /// llvm.store
-struct Store {
-    xlen: u32,
+struct Store<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Store {
+impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = llvm::StoreOp;
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子存（没填过的不存，见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of(rw.ssa().value(r.value).ty(), self.xlen) {
+        if let Some(leaves) = agg::leaves_of(rw.ssa().value(r.value).ty(), X::BITS) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }
             let Some(xs) = agg::split(rw.ssa(), r.value, &leaves) else { return false };
-            let mut e = Emit::with_xlen(rw, op, self.xlen);
+            let mut e = Emit::<X>::new(rw, op);
             let Some(addr) = e.get(r.addr) else { return false };
             for ((_, lt, off), x) in leaves.iter().zip(xs) {
                 let Some(x) = x else { continue };
@@ -124,12 +125,12 @@ impl<'a> Rule<'a> for Store {
             e.rw.erase(op);
             return true;
         }
-        let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), self.xlen) else { return false };
+        let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), X::BITS) else { return false };
         if matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;
         }
         let (before, _) = fences(r.ordering, r.syncscope.as_ref(), false);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         let (rs1, offset) = address(&e, addr);
         fence(&mut e, before);
@@ -150,20 +151,20 @@ impl<'a> Rule<'a> for Store {
 const DYNAMIC: i64 = i32::MIN as i64;
 
 /// llvm.getelementptr
-struct Gep {
-    xlen: u32,
+struct Gep<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Gep {
+impl<'a, X: RvXlen> Rule<'a> for Gep<X> {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = Ty::of_xlen(t, self.xlen) else { return false };
+        let Some(elem) = Ty::of_xlen(t, X::BITS) else { return false };
         let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
         let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
 
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         // 常量偏移，以及（动态下标，元素大小）
         let mut off: i64 = 0;
         let mut terms: Vec<(ValueId, i64)> = Vec::new();
@@ -199,7 +200,7 @@ impl<'a> Rule<'a> for Gep {
         let Some(mut acc) = e.get(r.base) else { return false };
         for (v, scale) in terms {
             // 两倍 XLEN 宽的下标（RV32 上的 `i64`）：地址只有 XLEN 位，取低半
-            let x = if super::emit::wide(e.rw.ssa().value(v).ty(), self.xlen).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
+            let x = if super::emit::wide(e.rw.ssa().value(v).ty(), X::BITS).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
             let Some(x) = x else { return false };
             let scaled = match scale {
                 0 => continue,
@@ -226,7 +227,7 @@ impl<'a> Rule<'a> for Gep {
 }
 
 /// 基址 `base` + 偏移 `off`：放得进 12 位的留作访存偏移，否则先加到基址上
-fn based(e: &mut Emit<'_, '_, '_>, base: ValueId, off: u64) -> (ValueId, Lo12) {
+fn based<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, base: ValueId, off: u64) -> (ValueId, Lo12) {
     let off = off as i64;
     if fits12(off) {
         return (base, Lo12::Imm(off));
@@ -236,7 +237,7 @@ fn based(e: &mut Emit<'_, '_, '_>, base: ValueId, off: u64) -> (ValueId, Lo12) {
 }
 
 /// 把标量 `t`（各部分 `xs`，见 [`Class::parts`]）存到 `base + off`
-pub(super) fn store_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, xs: &[ValueId], base: ValueId, off: u64) -> Option<()> {
+pub(super) fn store_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, xs: &[ValueId], base: ValueId, off: u64) -> Option<()> {
     let step = u64::from(e.xlen() / 8);
     for (i, &data) in xs.iter().enumerate() {
         let (rs1, offset) = based(e, base, off + i as u64 * step);
@@ -256,7 +257,7 @@ pub(super) fn store_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, xs: &[ValueId], bas
 }
 
 /// 从 `base + off` 取标量 `t`，返回各部分（见 [`Class::parts`]）
-pub(super) fn load_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, base: ValueId, off: u64) -> Option<Vec<ValueId>> {
+pub(super) fn load_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, base: ValueId, off: u64) -> Option<Vec<ValueId>> {
     let step = u64::from(e.xlen() / 8);
     let n = if matches!(t, Ty::Int(w) if *w > e.xlen()) { 2 } else { 1 };
     let mut out = Vec::with_capacity(n);
@@ -280,18 +281,18 @@ pub(super) fn load_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, base: ValueId, off: 
 }
 
 /// llvm.mlir.addressof：`lla`
-struct AddressOf {
-    xlen: u32,
+struct AddressOf<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for AddressOf {
+impl<'a, X: RvXlen> Rule<'a> for AddressOf<X> {
     type Root = llvm::AddressOfOp;
 
     fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let name = symbol_name(name);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let v = e.lla(&name);
         Cast::replace(e.rw, op, &[v]);
         true
@@ -299,15 +300,16 @@ impl<'a> Rule<'a> for AddressOf {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(Load { xlen }).add(Store { xlen }).add(Gep { xlen }).add(AddressOf { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(Gep::<X> { _x: core::marker::PhantomData }).add(AddressOf::<X> { _x: core::marker::PhantomData });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
 /// 按对齐向下排），结果是 `addi rd, sp_in, -偏移`。sp_in 是入口块的物理寄存器参数 `x2`（live-in）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成新 sp 加帧大小。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
+pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let xlen = X::BITS;
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -316,7 +318,7 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
         let Some(t) = Ty::of_xlen(elem, xlen) else { continue };
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
@@ -331,7 +333,7 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
 
 /// 在帧里再放一个 `size` 字节、按 `align` 对齐的对象（`off`：已占的字节数，更新），返回它的地址
 /// `sp_in - 偏移`（寄存器分配按 `sp_in` 使用者里最深的负偏移算帧对象的大小）
-pub(in super::super) fn frame_object(e: &mut Emit<'_, '_, '_>, off: &mut u64, size: u64, align: u64) -> ValueId {
+pub(in super::super) fn frame_object<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, off: &mut u64, size: u64, align: u64) -> ValueId {
     let sp = e.live_in(riscv::Gpr::x(2));
     // 已有的帧对象（入口参数拼 `f64` 用的临时槽等）之下
     *off = (*off).max(frame_depth(e.rw.ssa(), sp));

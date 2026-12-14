@@ -12,6 +12,7 @@
 //! - 变参函数：进入时把没被固定参数用掉的 `a<k>`–`a7` 存到紧挨着传进来的栈上实参的下面（帧的最顶上），
 //!   `va_start` 得到第一个变参的地址（[`va_start_offset`]）。
 
+use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
 use mlircontext::ValueId;
@@ -33,17 +34,24 @@ pub enum FloatAbi {
     Double,
 }
 
-/// 调用约定：寄存器宽 + 浮点约定
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) struct Conv {
-    pub(in super::super) xlen: u32,
+/// 调用约定：寄存器宽（`X`）+ 浮点约定
+pub(in super::super) struct Conv<X> {
+    pub(in super::super) _x: core::marker::PhantomData<fn() -> X>,
     pub(in super::super) float: FloatAbi,
 }
 
-impl Conv {
-    /// 寄存器宽 `xlen`，浮点约定 `float`
-    pub(in super::super) const fn new(xlen: u32, float: FloatAbi) -> Self {
-        Self { xlen, float }
+impl<X> Clone for Conv<X> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<X> Copy for Conv<X> {}
+
+impl<X: RvXlen> Conv<X> {
+    /// 浮点约定 `float`（寄存器宽是 `X`）
+    pub(in super::super) const fn new(float: FloatAbi) -> Self {
+        Self { _x: core::marker::PhantomData, float }
     }
 
     /// 浮点类 `c` 能不能放浮点寄存器
@@ -78,13 +86,13 @@ pub(in super::super) const RET_REGS: u8 = 2;
 /// 各值（`vals[i]` 是第 i 个值的各部分，见 [`Class::parts`]）的位置：每个值一组，同它的部分一一对应；RV32 按整数
 /// 传的 `f64` 一个部分占两个位置。`regs` 是整数、浮点寄存器各有几个；下标 ≥ `fixed` 的是变参。要上栈而
 /// `stack` 为假（返回值）时为 `None`
-pub(in super::super) fn assign(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<Vec<Vec<ArgLoc>>> {
+pub(in super::super) fn assign<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<Vec<Vec<ArgLoc>>> {
     assign_used(cc, vals, regs, fixed, stack).map(|(locs, _, _)| locs)
 }
 
 /// 同 [`assign`]，另返回用掉的整数寄存器个数与栈上的字节数
-fn assign_used(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<(Vec<Vec<ArgLoc>>, u8, i64)> {
-    let slot = i64::from(cc.xlen / 8);
+fn assign_used<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<(Vec<Vec<ArgLoc>>, u8, i64)> {
+    let slot = i64::from(X::BITS / 8);
     let (mut xi, mut fi, mut sp) = (0u8, 0u8, 0i64);
     let mut on_stack = |size: i64, align: i64| -> Option<i64> {
         if !stack {
@@ -103,7 +111,7 @@ fn assign_used(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: boo
                 alloc::vec![ArgLoc::F(9 + fi)]
             }
             // 按整数传的浮点：RV64，或 RV32 的 f32
-            [c @ (Class::F32 | Class::F64)] if cc.xlen != RV32 || c == Class::F32 => {
+            [c @ (Class::F32 | Class::F64)] if X::BITS != RV32 || c == Class::F32 => {
                 if xi < regs {
                     xi += 1;
                     alloc::vec![ArgLoc::FInX(9 + xi)]
@@ -188,8 +196,8 @@ pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
 }
 
 /// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`assign`] 分）
-pub(in super::super) fn ret_fits(cc: Conv, t: &Ty) -> bool {
-    let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts(l, cc.xlen)).collect();
+pub(in super::super) fn ret_fits<X: RvXlen>(cc: Conv<X>, t: &Ty) -> bool {
+    let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts(l, X::BITS)).collect();
     parts.is_some_and(|p| assign(cc, &p, RET_REGS, usize::MAX, false).is_some())
 }
 
@@ -247,13 +255,13 @@ fn of_text(t: &str, xlen: u32) -> Option<Ty> {
 
 /// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数
 /// 寄存器时是存剩下的 `a<k>`–`a7` 的区域的起点（负），否则是固定参数之后的栈上实参
-pub(in super::super) fn va_start_offset(cc: Conv, fixed: &[Vec<Class>]) -> Option<i64> {
+pub(in super::super) fn va_start_offset<X: RvXlen>(cc: Conv<X>, fixed: &[Vec<Class>]) -> Option<i64> {
     let (_, xi, sp) = assign_used(cc, fixed, ARG_REGS, usize::MAX, true)?;
-    Some(if xi < ARG_REGS { -i64::from(ARG_REGS - xi) * i64::from(cc.xlen / 8) } else { sp })
+    Some(if xi < ARG_REGS { -i64::from(ARG_REGS - xi) * i64::from(X::BITS / 8) } else { sp })
 }
 
 /// 变参函数的入口：没被固定参数用掉的整数参数寄存器从几号起（`a<k>` 的 k）
-pub(in super::super) fn va_first_reg(cc: Conv, fixed: &[Vec<Class>]) -> Option<u8> {
+pub(in super::super) fn va_first_reg<X: RvXlen>(cc: Conv<X>, fixed: &[Vec<Class>]) -> Option<u8> {
     assign_used(cc, fixed, ARG_REGS, usize::MAX, true).map(|(_, xi, _)| xi)
 }
 
@@ -299,7 +307,7 @@ fn li_value(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
 }
 
 /// 帧里新放一个 8 字节、8 字节对齐的临时槽（在已有帧对象之下），返回它的地址
-fn scratch(e: &mut Emit<'_, '_, '_>) -> ValueId {
+fn scratch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>) -> ValueId {
     let sp = e.live_in(riscv::Gpr::x(2));
     let off = (frame_depth(e.rw.ssa(), sp) + 8).div_ceil(8) * 8;
     let neg = -(off as i64);
@@ -312,7 +320,7 @@ fn scratch(e: &mut Emit<'_, '_, '_>) -> ValueId {
 }
 
 /// RV32：`f64` 的位搬进一对整数寄存器（低半，高半）：经栈上的临时槽
-pub(in super::super) fn f64_to_pair(e: &mut Emit<'_, '_, '_>, v: ValueId) -> (ValueId, ValueId) {
+pub(in super::super) fn f64_to_pair<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, ValueId) {
     let a = scratch(e);
     e.op(&riscv::Fsd { data: v, rs1: a, offset: Lo12::Imm(0) });
     let lo = e.v(&riscv::Lw { rs1: a, offset: Lo12::Imm(0), ..Default::default() });
@@ -321,7 +329,7 @@ pub(in super::super) fn f64_to_pair(e: &mut Emit<'_, '_, '_>, v: ValueId) -> (Va
 }
 
 /// RV32：一对整数寄存器（低半，高半）的位拼成 `f64`：经栈上的临时槽
-pub(in super::super) fn pair_to_f64(e: &mut Emit<'_, '_, '_>, lo: ValueId, hi: ValueId) -> ValueId {
+pub(in super::super) fn pair_to_f64<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, lo: ValueId, hi: ValueId) -> ValueId {
     let a = scratch(e);
     e.op(&riscv::Sw { data: lo, rs1: a, offset: Lo12::Imm(0) });
     e.op(&riscv::Sw { data: hi, rs1: a, offset: Lo12::Imm(4) });

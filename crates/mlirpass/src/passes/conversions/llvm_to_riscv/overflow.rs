@@ -10,6 +10,7 @@
 //! 两倍 XLEN 宽的有符号乘同 llc 调 compiler-rt 的 `__mulodi4` / `__muloti4`（溢出标志经帧里的一个 `int` 槽传回）；
 //! 两倍 XLEN 宽的加减按一对寄存器的进位链算；无符号乘不做。
 
+use crate::passes::RvXlen;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv;
@@ -36,9 +37,10 @@ enum Ovf {
 }
 
 /// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
-fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let xlen = X::BITS;
     if wide(rw.ssa().value(lhs).ty(), xlen).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
-        return with_overflow_wide(rw, op, xlen, k, lhs, rhs);
+        return with_overflow_wide::<X>(rw, op, k, lhs, rhs);
     }
     let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
     if w == 1 {
@@ -49,7 +51,7 @@ fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: Va
     if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let narrow = w < xlen;
     let (v, flag) = match k {
@@ -129,13 +131,14 @@ fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: Va
 
 /// 两倍 XLEN 宽的加减：一对寄存器上的进位 / 借位链；无符号的标志是最高半的进位 / 借位，有符号的看结果高半的符号位
 /// （加：`(a ^ r) & (b ^ r)`；减：`(a ^ b) & (a ^ r)`）
-fn with_overflow_wide(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+fn with_overflow_wide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let xlen = X::BITS;
     let res = rw.ssa().op(op).result(0);
     let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
     if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some((a0, a1)), Some((b0, b1))) = (e.pair(lhs), e.pair(rhs)) else { return false };
     let add = matches!(k, Ovf::SAdd | Ovf::UAdd);
     let (lo, hi, carry) = if add {
@@ -178,15 +181,15 @@ fn with_overflow_wide(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lh
 }
 
 /// 两倍 XLEN 宽的有符号乘：`__mulo{di,ti}4(a, b, &flag)`
-struct SMulWide {
-    cc: Conv,
+struct SMulWide<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for SMulWide {
+impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
     type Root = llvm::SMulWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.cc.xlen;
+        let xlen = X::BITS;
         let ty = rw.ssa().value(r.operand0).ty().clone();
         if wide(&ty, xlen).is_none() {
             return false;
@@ -197,14 +200,14 @@ impl<'a> Rule<'a> for SMulWide {
             return false;
         }
         let slot = {
-            let mut e = Emit::with_xlen(rw, op, xlen);
+            let mut e = Emit::<X>::new(rw, op);
             let mut off = 0;
             frame_object(&mut e, &mut off, 4, 4)
         };
         let name = format!("__mulo{}i4", if xlen == super::emit::RV32 { "d" } else { "t" });
         let Some(v) = call(rw, op, self.cc, Ok(name), &[r.operand0, r.operand1, slot], usize::MAX, &[vec![Class::X(xlen), Class::X(xlen)]]) else { return false };
         let flag = {
-            let mut e = Emit::with_xlen(rw, op, xlen);
+            let mut e = Emit::<X>::new(rw, op);
             e.v(&riscv::Lw { rs1: slot, offset: riscv::Lo12::Imm(0), rd: riscv::Gpr::default() })
         };
         for u in users {
@@ -223,86 +226,85 @@ impl<'a> Rule<'a> for SMulWide {
 }
 
 /// llvm.intr.sadd.with.overflow
-struct SAdd {
-    xlen: u32,
+struct SAdd<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SAdd {
+impl<'a, X: RvXlen> Rule<'a> for SAdd<X> {
     type Root = llvm::SAddWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::SAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::SAdd, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::SAdd, r.operand0, r.operand1)
     }
 }
 
 /// llvm.intr.uadd.with.overflow
-struct UAdd {
-    xlen: u32,
+struct UAdd<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for UAdd {
+impl<'a, X: RvXlen> Rule<'a> for UAdd<X> {
     type Root = llvm::UAddWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::UAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::UAdd, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::UAdd, r.operand0, r.operand1)
     }
 }
 
 /// llvm.intr.ssub.with.overflow
-struct SSub {
-    xlen: u32,
+struct SSub<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SSub {
+impl<'a, X: RvXlen> Rule<'a> for SSub<X> {
     type Root = llvm::SSubWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::SSubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::SSub, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::SSub, r.operand0, r.operand1)
     }
 }
 
 /// llvm.intr.usub.with.overflow
-struct USub {
-    xlen: u32,
+struct USub<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for USub {
+impl<'a, X: RvXlen> Rule<'a> for USub<X> {
     type Root = llvm::USubWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::USubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::USub, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::USub, r.operand0, r.operand1)
     }
 }
 
 /// llvm.intr.smul.with.overflow
-struct SMul {
-    xlen: u32,
+struct SMul<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SMul {
+impl<'a, X: RvXlen> Rule<'a> for SMul<X> {
     type Root = llvm::SMulWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::SMul, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::SMul, r.operand0, r.operand1)
     }
 }
 
 /// llvm.intr.umul.with.overflow
-struct UMul {
-    xlen: u32,
+struct UMul<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for UMul {
+impl<'a, X: RvXlen> Rule<'a> for UMul<X> {
     type Root = llvm::UMulWithOverflowOp;
 
     fn rewrite(&self, r: &llvm::UMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        with_overflow(rw, op, self.xlen, Ovf::UMul, r.operand0, r.operand1)
+        with_overflow::<X>(rw, op, Ovf::UMul, r.operand0, r.operand1)
     }
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
     t.add(SMulWide { cc });
-    t.add(SAdd { xlen }).add(UAdd { xlen }).add(SSub { xlen }).add(USub { xlen }).add(SMul { xlen }).add(UMul { xlen });
+    t.add(SAdd::<X> { _x: core::marker::PhantomData }).add(UAdd::<X> { _x: core::marker::PhantomData }).add(SSub::<X> { _x: core::marker::PhantomData }).add(USub::<X> { _x: core::marker::PhantomData }).add(SMul::<X> { _x: core::marker::PhantomData }).add(UMul::<X> { _x: core::marker::PhantomData });
 }

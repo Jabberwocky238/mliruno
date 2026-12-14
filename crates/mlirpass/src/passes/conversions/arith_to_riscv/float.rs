@@ -5,6 +5,7 @@
 //! `fmin` / `fmax`，否则取 `a + b`。`remf` 要调库函数，不在这里（规则不匹配）。浮点常量见 `int.rs` 的
 //! `arith.constant`。
 
+use crate::passes::RvXlen;
 use core::marker::PhantomData;
 
 use mlircontext::OpId;
@@ -92,106 +93,106 @@ const fn cmpf_predicate(p: arith::CmpFPredicate) -> FCmpPredicate {
 }
 
 /// arith.cmpf
-struct CmpF {
-    xlen: u32,
+struct CmpF<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CmpF {
+impl<'a, X: RvXlen> Rule<'a> for CmpF<X> {
     type Root = arith::CmpF;
 
     fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fcmp(rw, op, self.xlen, cmpf_predicate(r.predicate), r.lhs, r.rhs)
+        fcmp::<X>(rw, op, cmpf_predicate(r.predicate), r.lhs, r.rhs)
     }
 }
 
 /// 浮点最小 / 最大的规则：根是 `T`
-struct FMinMax<T> {
+struct FMinMax<T, X> {
     k: MinMax,
     max: bool,
-    xlen: u32,
+    _x: core::marker::PhantomData<fn() -> X>,
     _t: PhantomData<fn() -> T>,
 }
 
-impl<T> FMinMax<T> {
-    const fn new(k: MinMax, max: bool, xlen: u32) -> Self {
-        Self { k, max, xlen, _t: PhantomData }
+impl<T, X: RvXlen> FMinMax<T, X> {
+    const fn new(k: MinMax, max: bool) -> Self {
+        Self { k, max, _x: core::marker::PhantomData, _t: PhantomData }
     }
 }
 
-impl<'a> Rule<'a> for FMinMax<arith::MinNumF> {
+impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinNumF, X> {
     type Root = arith::MinNumF;
 
     fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
-impl<'a> Rule<'a> for FMinMax<arith::MaxNumF> {
+impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaxNumF, X> {
     type Root = arith::MaxNumF;
 
     fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
-impl<'a> Rule<'a> for FMinMax<arith::MinimumF> {
+impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MinimumF, X> {
     type Root = arith::MinimumF;
 
     fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
-impl<'a> Rule<'a> for FMinMax<arith::MaximumF> {
+impl<'a, X: RvXlen> Rule<'a> for FMinMax<arith::MaximumF, X> {
     type Root = arith::MaximumF;
 
     fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max::<X>(rw, op, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
 /// 浮点与整数的转换的规则：根是 `T`，`signed` 为有符号
-struct Convert<T> {
+struct Convert<T, X> {
     signed: bool,
-    xlen: u32,
+    _x: core::marker::PhantomData<fn() -> X>,
     _t: PhantomData<fn() -> T>,
 }
 
-impl<T> Convert<T> {
-    const fn new(signed: bool, xlen: u32) -> Self {
-        Self { signed, xlen, _t: PhantomData }
+impl<T, X: RvXlen> Convert<T, X> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _x: core::marker::PhantomData, _t: PhantomData }
     }
 }
 
-impl<'a> Rule<'a> for Convert<arith::SIToFP> {
+impl<'a, X: RvXlen> Rule<'a> for Convert<arith::SIToFP, X> {
     type Root = arith::SIToFP;
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.xlen, self.signed, r.input, &r.out)
+        int_to_fp::<X>(rw, op, self.signed, r.input, &r.out)
     }
 }
 
-impl<'a> Rule<'a> for Convert<arith::UIToFP> {
+impl<'a, X: RvXlen> Rule<'a> for Convert<arith::UIToFP, X> {
     type Root = arith::UIToFP;
 
     fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.xlen, self.signed, r.input, &r.out)
+        int_to_fp::<X>(rw, op, self.signed, r.input, &r.out)
     }
 }
 
-impl<'a> Rule<'a> for Convert<arith::FPToSI> {
+impl<'a, X: RvXlen> Rule<'a> for Convert<arith::FPToSI, X> {
     type Root = arith::FPToSI;
 
     fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.xlen, self.signed, r.input, &r.out)
+        fp_to_int::<X>(rw, op, self.signed, r.input, &r.out)
     }
 }
 
-impl<'a> Rule<'a> for Convert<arith::FPToUI> {
+impl<'a, X: RvXlen> Rule<'a> for Convert<arith::FPToUI, X> {
     type Root = arith::FPToUI;
 
     fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.xlen, self.signed, r.input, &r.out)
+        fp_to_int::<X>(rw, op, self.signed, r.input, &r.out)
     }
 }
 
@@ -218,29 +219,29 @@ impl<'a> Rule<'a> for TruncF {
 }
 
 /// arith.bitcast
-struct Bitcast {
-    xlen: u32,
+struct Bitcast<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Bitcast {
+impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
     type Root = arith::Bitcast;
 
     fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitcast(rw, op, self.xlen, r.input, &r.out)
+        bitcast::<X>(rw, op, r.input, &r.out)
     }
 }
 
 /// 登记本文件的规则（寄存器宽 `xlen`）
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     t.add(FBinary::<arith::AddF>::new(FBin::Add));
     t.add(FBinary::<arith::SubF>::new(FBin::Sub));
     t.add(FBinary::<arith::MulF>::new(FBin::Mul));
     t.add(FBinary::<arith::DivF>::new(FBin::Div));
-    t.add(FMinMax::<arith::MinNumF>::new(MinMax::Num, false, xlen));
-    t.add(FMinMax::<arith::MaxNumF>::new(MinMax::Num, true, xlen));
-    t.add(FMinMax::<arith::MinimumF>::new(MinMax::Imum, false, xlen));
-    t.add(FMinMax::<arith::MaximumF>::new(MinMax::Imum, true, xlen));
-    t.add(Convert::<arith::SIToFP>::new(true, xlen)).add(Convert::<arith::UIToFP>::new(false, xlen));
-    t.add(Convert::<arith::FPToSI>::new(true, xlen)).add(Convert::<arith::FPToUI>::new(false, xlen));
-    t.add(NegF).add(CmpF { xlen }).add(ExtF).add(TruncF).add(Bitcast { xlen });
+    t.add(FMinMax::<arith::MinNumF, X>::new(MinMax::Num, false));
+    t.add(FMinMax::<arith::MaxNumF, X>::new(MinMax::Num, true));
+    t.add(FMinMax::<arith::MinimumF, X>::new(MinMax::Imum, false));
+    t.add(FMinMax::<arith::MaximumF, X>::new(MinMax::Imum, true));
+    t.add(Convert::<arith::SIToFP, X>::new(true)).add(Convert::<arith::UIToFP, X>::new(false));
+    t.add(Convert::<arith::FPToSI, X>::new(true)).add(Convert::<arith::FPToUI, X>::new(false));
+    t.add(NegF).add(CmpF::<X> { _x: core::marker::PhantomData }).add(ExtF).add(TruncF).add(Bitcast::<X> { _x: core::marker::PhantomData });
 }

@@ -14,7 +14,7 @@ use core::marker::PhantomData;
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
-use mlirformat::dialects::riscv::{self, Gpr, Lo12, Xlen};
+use mlirformat::dialects::riscv::{self, Gpr, Lo12};
 
 use super::super::Cast;
 use super::abi::{Conv, FloatAbi};
@@ -24,6 +24,7 @@ use super::float::{cvt_to_fp, cvt_to_int, fbits_value, fcmp_value};
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
+use crate::passes::RvXlen;
 use crate::behaviors::{Dest, FBin, FCond, FIsel, FpWidth, Isel, IselTarget, Ret, Test, VecOp};
 
 /// riscv（XLEN 为 `X`），带浮点调用约定
@@ -46,7 +47,7 @@ impl<X> Clone for RiscvTarget<X> {
 
 impl<X> Copy for RiscvTarget<X> {}
 
-impl<X: Xlen + 'static> IselTarget for RiscvTarget<X> {
+impl<X: RvXlen> IselTarget for RiscvTarget<X> {
     /// 不做向量（没有 V 扩展的选指令）
     const VECTOR_BITS: u32 = 0;
 
@@ -65,14 +66,14 @@ impl<X: Xlen + 'static> IselTarget for RiscvTarget<X> {
         's: 'r,
         'a: 's,
     {
-        RvIsel { e: Emit::with_xlen(rw, at, X::BITS), conv: Conv::new(X::BITS, self.float), w32: false, _x: PhantomData }
+        RvIsel { e: Emit::<X>::new(rw, at), conv: Conv::new(self.float), w32: false, _x: PhantomData }
     }
 }
 
 /// 发射器：在被转换的 op 之前生成 riscv 指令
 pub(crate) struct RvIsel<'r, 's, 'a, X> {
-    e: Emit<'r, 's, 'a>,
-    conv: Conv,
+    e: Emit<'r, 's, 'a, X>,
+    conv: Conv<X>,
     /// 整数原语出 `*w` 形式（见 [`Isel::set_w32`]）
     w32: bool,
     _x: PhantomData<fn() -> X>,
@@ -111,7 +112,7 @@ const FPREDS: [FCmpPredicate; 16] = [
     FCmpPredicate::True,
 ];
 
-impl<X: Xlen> RvIsel<'_, '_, '_, X> {
+impl<X: RvXlen> RvIsel<'_, '_, '_, X> {
     /// 比较的右边放进寄存器（在 `at` 处；0 是 x0）
     fn rhs_at(&mut self, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         match rhs {
@@ -174,7 +175,7 @@ impl<X: Xlen> RvIsel<'_, '_, '_, X> {
     }
 }
 
-impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
+impl<'s, 'a, X: RvXlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     type Flags = Cmp;
 
     /// 条件码就是谓词本身（[`FLOAT`] + 序号），`setcc` 时展开
@@ -260,7 +261,7 @@ impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     }
 }
 
-impl<'s, 'a, X: Xlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
+impl<'s, 'a, X: RvXlen> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     const XLEN: u32 = X::BITS;
     const LOOSE: bool = false;
     const W32_SEXT: bool = X::BITS == 64;

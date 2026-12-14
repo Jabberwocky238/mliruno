@@ -21,32 +21,34 @@ mod int;
 mod memref;
 mod wide;
 
+use crate::passes::RvXlen;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use mlircontext::{FunctionType, IntoStatic, OpId, Type};
 use mlirformat::dialects::{arith, func, index};
+use mlirformat::dialects::riscv;
 use mlirformat::{Exec, SsaCfg};
 
-use super::llvm_to_riscv::{Conv, Float, RV32, RV64, apply_rules, block_args, const_pool, dead_code};
+use super::llvm_to_riscv::{Conv, Float, apply_rules, block_args, const_pool, dead_code};
 use super::{ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
-/// arith / index / cf / func → riscv 选指令
-pub struct ArithToRiscv {
+/// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`）
+pub struct ArithToRiscv<X = riscv::Rv64> {
     rules: RuleTable,
     behaviors: Behaviors,
-    cc: Conv,
+    cc: Conv<X>,
 }
 
-impl Default for ArithToRiscv {
+impl Default for ArithToRiscv<riscv::Rv64> {
     /// RV64
     fn default() -> Self {
         Self::rv64()
     }
 }
 
-impl ArithToRiscv {
+impl ArithToRiscv<riscv::Rv64> {
     /// RV64GC，LP64D
     pub fn rv64() -> Self {
         Self::rv64_with(Float::Double)
@@ -54,9 +56,11 @@ impl ArithToRiscv {
 
     /// RV64GC，浮点调用约定 `float`（lp64 / lp64f / lp64d）
     pub fn rv64_with(float: Float) -> Self {
-        Self::with_conv(Conv::new(RV64, float))
+        Self::with_conv(Conv::new(float))
     }
+}
 
+impl ArithToRiscv<riscv::Rv32> {
     /// RV32IMAFDC，ilp32d（`index` 为 32 位，`i64` 放在一对寄存器里）
     pub fn rv32() -> Self {
         Self::rv32_with(Float::Double)
@@ -64,15 +68,16 @@ impl ArithToRiscv {
 
     /// RV32IMAFDC，浮点调用约定 `float`（ilp32 / ilp32f / ilp32d）
     pub fn rv32_with(float: Float) -> Self {
-        Self::with_conv(Conv::new(RV32, float))
+        Self::with_conv(Conv::new(float))
     }
+}
 
-    fn with_conv(cc: Conv) -> Self {
-        let xlen = cc.xlen;
+impl<X: RvXlen> ArithToRiscv<X> {
+    fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
-        int::register(&mut rules, xlen);
-        float::register(&mut rules, xlen);
-        memref::register(&mut rules, xlen);
+        int::register::<X>(&mut rules);
+        float::register::<X>(&mut rules);
+        memref::register::<X>(&mut rules);
         wide::register(&mut rules, cc);
         ctrl::register(&mut rules, cc);
         Self { rules, behaviors: Behaviors::upstream(), cc }
@@ -84,7 +89,7 @@ impl ArithToRiscv {
     }
 }
 
-impl Pass for ArithToRiscv {
+impl<X: RvXlen> Pass for ArithToRiscv<X> {
     fn name(&self) -> &str {
         "convert-arith-to-riscv"
     }
@@ -98,7 +103,7 @@ impl Pass for ArithToRiscv {
     }
 }
 
-impl ArithToRiscv {
+impl<X: RvXlen> ArithToRiscv<X> {
     /// 一个任务：`root` 是函数时做它的函数体，`outer`（就是 pass 的锚点）时连函数头一起做；否则做其中各函数
     /// （`skip` 里的函数体已做过）的函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], outer: bool) -> Result<(), PassError> {
@@ -135,7 +140,7 @@ impl ArithToRiscv {
         // 帧对象（入口块里静态大小的 memref.alloca）先放好，见 [`memref::frame_objects`]
         {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            memref::frame_objects(&mut rw, f, self.cc.xlen);
+            memref::frame_objects::<X>(&mut rw, f);
         }
         apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| {
             let o = ssa.op(o);

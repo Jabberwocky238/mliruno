@@ -1,6 +1,7 @@
 //! 两倍 XLEN 宽的整数（RV32 的 `i64`）的 arith 规则：都用 `llvm_to_riscv` 的同名部件（`wide.rs`），值放在一对
 //! 寄存器里。对应的整数规则（`int.rs`、`float.rs`）遇到这些类型不匹配，同一个根接着试这里的。不是 pass。
 
+use crate::passes::RvXlen;
 use mlircontext::OpId;
 use mlirformat::dialects::arith;
 
@@ -12,128 +13,128 @@ use super::int::cmpi_predicate;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// arith.addi
-struct AddI {
-    xlen: u32,
+struct AddI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for AddI {
+impl<'a, X: RvXlen> Rule<'a> for AddI<X> {
     type Root = arith::AddI;
 
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_add(rw, op, self.xlen, r.lhs, r.rhs)
+        wide_add::<X>(rw, op, r.lhs, r.rhs)
     }
 }
 
 /// arith.subi
-struct SubI {
-    xlen: u32,
+struct SubI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SubI {
+impl<'a, X: RvXlen> Rule<'a> for SubI<X> {
     type Root = arith::SubI;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_sub(rw, op, self.xlen, r.lhs, r.rhs)
+        wide_sub::<X>(rw, op, r.lhs, r.rhs)
     }
 }
 
 /// arith.muli
-struct MulI {
-    xlen: u32,
+struct MulI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for MulI {
+impl<'a, X: RvXlen> Rule<'a> for MulI<X> {
     type Root = arith::MulI;
 
     fn rewrite(&self, r: &arith::MulI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_mul(rw, op, self.xlen, r.lhs, r.rhs)
+        wide_mul::<X>(rw, op, r.lhs, r.rhs)
     }
 }
 
 /// arith.andi
-struct AndI {
-    xlen: u32,
+struct AndI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for AndI {
+impl<'a, X: RvXlen> Rule<'a> for AndI<X> {
     type Root = arith::AndI;
 
     fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_bitwise(rw, op, self.xlen, Bit::And, r.lhs, r.rhs)
+        wide_bitwise::<X>(rw, op, Bit::And, r.lhs, r.rhs)
     }
 }
 
 /// arith.ori
-struct OrI {
-    xlen: u32,
+struct OrI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for OrI {
+impl<'a, X: RvXlen> Rule<'a> for OrI<X> {
     type Root = arith::OrI;
 
     fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_bitwise(rw, op, self.xlen, Bit::Or, r.lhs, r.rhs)
+        wide_bitwise::<X>(rw, op, Bit::Or, r.lhs, r.rhs)
     }
 }
 
 /// arith.xori
-struct XOrI {
-    xlen: u32,
+struct XOrI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for XOrI {
+impl<'a, X: RvXlen> Rule<'a> for XOrI<X> {
     type Root = arith::XOrI;
 
     fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_bitwise(rw, op, self.xlen, Bit::Xor, r.lhs, r.rhs)
+        wide_bitwise::<X>(rw, op, Bit::Xor, r.lhs, r.rhs)
     }
 }
 
 /// arith.shli
-struct ShLI {
-    xlen: u32,
+struct ShLI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ShLI {
+impl<'a, X: RvXlen> Rule<'a> for ShLI<X> {
     type Root = arith::ShLI;
 
     fn rewrite(&self, r: &arith::ShLI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_shift(rw, op, self.xlen, Shift::Shl, r.lhs, r.rhs)
+        wide_shift::<X>(rw, op, Shift::Shl, r.lhs, r.rhs)
     }
 }
 
 /// arith.shrui
-struct ShRUI {
-    xlen: u32,
+struct ShRUI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ShRUI {
+impl<'a, X: RvXlen> Rule<'a> for ShRUI<X> {
     type Root = arith::ShRUI;
 
     fn rewrite(&self, r: &arith::ShRUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_shift(rw, op, self.xlen, Shift::LShr, r.lhs, r.rhs)
+        wide_shift::<X>(rw, op, Shift::LShr, r.lhs, r.rhs)
     }
 }
 
 /// arith.shrsi
-struct ShRSI {
-    xlen: u32,
+struct ShRSI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ShRSI {
+impl<'a, X: RvXlen> Rule<'a> for ShRSI<X> {
     type Root = arith::ShRSI;
 
     fn rewrite(&self, r: &arith::ShRSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_shift(rw, op, self.xlen, Shift::AShr, r.lhs, r.rhs)
+        wide_shift::<X>(rw, op, Shift::AShr, r.lhs, r.rhs)
     }
 }
 
 /// arith.divsi
-struct DivSI {
-    cc: Conv,
+struct DivSI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for DivSI {
+impl<'a, X: RvXlen> Rule<'a> for DivSI<X> {
     type Root = arith::DivSI;
 
     fn rewrite(&self, r: &arith::DivSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -142,11 +143,11 @@ impl<'a> Rule<'a> for DivSI {
 }
 
 /// arith.divui
-struct DivUI {
-    cc: Conv,
+struct DivUI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for DivUI {
+impl<'a, X: RvXlen> Rule<'a> for DivUI<X> {
     type Root = arith::DivUI;
 
     fn rewrite(&self, r: &arith::DivUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -155,11 +156,11 @@ impl<'a> Rule<'a> for DivUI {
 }
 
 /// arith.remsi
-struct RemSI {
-    cc: Conv,
+struct RemSI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for RemSI {
+impl<'a, X: RvXlen> Rule<'a> for RemSI<X> {
     type Root = arith::RemSI;
 
     fn rewrite(&self, r: &arith::RemSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -168,11 +169,11 @@ impl<'a> Rule<'a> for RemSI {
 }
 
 /// arith.remui
-struct RemUI {
-    cc: Conv,
+struct RemUI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for RemUI {
+impl<'a, X: RvXlen> Rule<'a> for RemUI<X> {
     type Root = arith::RemUI;
 
     fn rewrite(&self, r: &arith::RemUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -181,115 +182,115 @@ impl<'a> Rule<'a> for RemUI {
 }
 
 /// arith.cmpi
-struct CmpI {
-    xlen: u32,
+struct CmpI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CmpI {
+impl<'a, X: RvXlen> Rule<'a> for CmpI<X> {
     type Root = arith::CmpI;
 
     fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_icmp(rw, op, self.xlen, cmpi_predicate(r.predicate), r.lhs, r.rhs)
+        wide_icmp::<X>(rw, op, cmpi_predicate(r.predicate), r.lhs, r.rhs)
     }
 }
 
 /// arith.select
-struct Select {
-    xlen: u32,
+struct Select<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Select {
+impl<'a, X: RvXlen> Rule<'a> for Select<X> {
     type Root = arith::Select;
 
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_select(rw, op, self.xlen, r.condition, r.true_value, r.false_value, &r.result)
+        wide_select::<X>(rw, op, r.condition, r.true_value, r.false_value, &r.result)
     }
 }
 
 /// arith.extsi
-struct ExtSI {
-    xlen: u32,
+struct ExtSI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ExtSI {
+impl<'a, X: RvXlen> Rule<'a> for ExtSI<X> {
     type Root = arith::ExtSI;
 
     fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_extend(rw, op, self.xlen, true, r.input, &r.out)
+        wide_extend::<X>(rw, op, true, r.input, &r.out)
     }
 }
 
 /// arith.extui
-struct ExtUI {
-    xlen: u32,
+struct ExtUI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ExtUI {
+impl<'a, X: RvXlen> Rule<'a> for ExtUI<X> {
     type Root = arith::ExtUI;
 
     fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_extend(rw, op, self.xlen, false, r.input, &r.out)
+        wide_extend::<X>(rw, op, false, r.input, &r.out)
     }
 }
 
 /// arith.trunci
-struct TruncI {
-    xlen: u32,
+struct TruncI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for TruncI {
+impl<'a, X: RvXlen> Rule<'a> for TruncI<X> {
     type Root = arith::TruncI;
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_truncate(rw, op, self.xlen, r.input, &r.out)
+        wide_truncate::<X>(rw, op, r.input, &r.out)
     }
 }
 
 /// arith.index_cast
-struct IndexCast {
-    xlen: u32,
+struct IndexCast<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for IndexCast {
+impl<'a, X: RvXlen> Rule<'a> for IndexCast<X> {
     type Root = arith::IndexCast;
 
     fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_extend(rw, op, self.xlen, true, r.input, &r.out) || wide_truncate(rw, op, self.xlen, r.input, &r.out)
+        wide_extend::<X>(rw, op, true, r.input, &r.out) || wide_truncate::<X>(rw, op, r.input, &r.out)
     }
 }
 
 /// arith.index_castui
-struct IndexCastUI {
-    xlen: u32,
+struct IndexCastUI<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for IndexCastUI {
+impl<'a, X: RvXlen> Rule<'a> for IndexCastUI<X> {
     type Root = arith::IndexCastUI;
 
     fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_extend(rw, op, self.xlen, false, r.input, &r.out) || wide_truncate(rw, op, self.xlen, r.input, &r.out)
+        wide_extend::<X>(rw, op, false, r.input, &r.out) || wide_truncate::<X>(rw, op, r.input, &r.out)
     }
 }
 
 /// arith.constant
-struct Constant {
-    xlen: u32,
+struct Constant<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Constant {
+impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
     type Root = arith::Constant;
 
     fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        wide_constant(rw, op, self.xlen, &r.result)
+        wide_constant::<X>(rw, op, &r.result)
     }
 }
 
 /// arith.sitofp
-struct SIToFP {
-    cc: Conv,
+struct SIToFP<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for SIToFP {
+impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
     type Root = arith::SIToFP;
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -298,11 +299,11 @@ impl<'a> Rule<'a> for SIToFP {
 }
 
 /// arith.uitofp
-struct UIToFP {
-    cc: Conv,
+struct UIToFP<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for UIToFP {
+impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
     type Root = arith::UIToFP;
 
     fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -311,11 +312,11 @@ impl<'a> Rule<'a> for UIToFP {
 }
 
 /// arith.fptosi
-struct FPToSI {
-    cc: Conv,
+struct FPToSI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for FPToSI {
+impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
     type Root = arith::FPToSI;
 
     fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -324,11 +325,11 @@ impl<'a> Rule<'a> for FPToSI {
 }
 
 /// arith.fptoui
-struct FPToUI {
-    cc: Conv,
+struct FPToUI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for FPToUI {
+impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
     type Root = arith::FPToUI;
 
     fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -337,11 +338,10 @@ impl<'a> Rule<'a> for FPToUI {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
-    t.add(AddI { xlen }).add(SubI { xlen }).add(MulI { xlen }).add(AndI { xlen }).add(OrI { xlen }).add(XOrI { xlen });
-    t.add(ShLI { xlen }).add(ShRUI { xlen }).add(ShRSI { xlen }).add(DivSI { cc }).add(DivUI { cc }).add(RemSI { cc });
-    t.add(RemUI { cc }).add(CmpI { xlen }).add(Select { xlen }).add(ExtSI { xlen }).add(ExtUI { xlen }).add(TruncI { xlen });
-    t.add(IndexCast { xlen }).add(IndexCastUI { xlen }).add(Constant { xlen }).add(SIToFP { cc }).add(UIToFP { cc }).add(FPToSI { cc });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+    t.add(AddI::<X> { _x: core::marker::PhantomData }).add(SubI::<X> { _x: core::marker::PhantomData }).add(MulI::<X> { _x: core::marker::PhantomData }).add(AndI::<X> { _x: core::marker::PhantomData }).add(OrI::<X> { _x: core::marker::PhantomData }).add(XOrI::<X> { _x: core::marker::PhantomData });
+    t.add(ShLI::<X> { _x: core::marker::PhantomData }).add(ShRUI::<X> { _x: core::marker::PhantomData }).add(ShRSI::<X> { _x: core::marker::PhantomData }).add(DivSI { cc }).add(DivUI { cc }).add(RemSI { cc });
+    t.add(RemUI { cc }).add(CmpI::<X> { _x: core::marker::PhantomData }).add(Select::<X> { _x: core::marker::PhantomData }).add(ExtSI::<X> { _x: core::marker::PhantomData }).add(ExtUI::<X> { _x: core::marker::PhantomData }).add(TruncI::<X> { _x: core::marker::PhantomData });
+    t.add(IndexCast::<X> { _x: core::marker::PhantomData }).add(IndexCastUI::<X> { _x: core::marker::PhantomData }).add(Constant::<X> { _x: core::marker::PhantomData }).add(SIToFP { cc }).add(UIToFP { cc }).add(FPToSI { cc });
     t.add(FPToUI { cc });
 }

@@ -9,6 +9,7 @@
 //!   （RV32 `__divdi3` / `__floatdidf` …，RV64 `__divti3` / `__floattidf` …）。
 //! - 整数规则（`int.rs`）遇到这些类型不匹配，同一个根接着试这里的。
 
+use crate::passes::RvXlen;
 use alloc::string::String;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -22,12 +23,12 @@ use super::emit::{Class, Emit, RV32, fits12, wide};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 两个操作数（都是两倍 XLEN 宽）的（低半，高半）
-fn operands(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
+fn operands<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
     Some((e.pair(a)?, e.pair(b)?))
 }
 
 /// 掩码选择 `m ? a : b`（`m` 全 1 或全 0）：`b ^ ((a ^ b) & m)`
-fn pick(e: &mut Emit<'_, '_, '_>, m: ValueId, a: ValueId, b: ValueId) -> ValueId {
+fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, m: ValueId, a: ValueId, b: ValueId) -> ValueId {
     let d = e.xor(a, b);
     let d = e.and(d, m);
     e.xor(b, d)
@@ -39,11 +40,12 @@ fn is_wide(rw: &Rewriter<'_, '_>, op: OpId, xlen: u32) -> bool {
 }
 
 /// 加：低半相加，`sltu` 求进位加进高半
-pub(in super::super) fn add(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: ValueId, b: ValueId) -> bool {
+pub(in super::super) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, a, b) else { return false };
     let lo = e.add(a0, b0);
     let c = e.sltu(lo, a0);
@@ -54,11 +56,12 @@ pub(in super::super) fn add(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: V
 }
 
 /// 减：低半相减，`sltu` 求借位从高半减掉
-pub(in super::super) fn sub(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: ValueId, b: ValueId) -> bool {
+pub(in super::super) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, a, b) else { return false };
     let lo = e.sub(a0, b0);
     let br = e.sltu(a0, b0);
@@ -69,11 +72,12 @@ pub(in super::super) fn sub(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: V
 }
 
 /// 乘：低半 `mul`；高半 `mulhu(a0, b0) + a0 * b1 + a1 * b0`
-pub(in super::super) fn mul(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: ValueId, b: ValueId) -> bool {
+pub(in super::super) fn mul<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, a, b) else { return false };
     let lo = e.mul(a0, b0);
     let h = e.mulhu(a0, b0);
@@ -94,11 +98,12 @@ pub(in super::super) enum Bit {
 }
 
 /// 按位运算：两半各做
-pub(in super::super) fn bitwise(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Bit, a: ValueId, b: ValueId) -> bool {
+pub(in super::super) fn bitwise<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bit, a: ValueId, b: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, a, b) else { return false };
     let (lo, hi) = match k {
         Bit::And => (e.and(a0, b0), e.and(a1, b1)),
@@ -118,11 +123,12 @@ pub(in super::super) enum Shift {
 }
 
 /// 移位：移位量是常量时直接拼两半，否则见 [`shift_var`]
-pub(in super::super) fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Shift, a: ValueId, amount: ValueId) -> bool {
+pub(in super::super) fn shift<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some((a0, a1)) = e.pair(a) else { return false };
     let x = xlen;
     let (lo, hi) = match e.const_wide(amount) {
@@ -145,7 +151,7 @@ pub(in super::super) fn shift(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k:
 }
 
 /// 常量移位量 `n`（`0 ≤ n < 2·XLEN`）
-fn shift_const(e: &mut Emit<'_, '_, '_>, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
+fn shift_const<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Shift, a0: ValueId, a1: ValueId, n: u32) -> (ValueId, ValueId) {
     let x = e.xlen();
     if n == 0 {
         return (a0, a1);
@@ -185,7 +191,7 @@ fn shift_const(e: &mut Emit<'_, '_, '_>, k: Shift, a0: ValueId, a1: ValueId, n: 
 /// 变量移位量 `s`（低半；只看低 log2(2·XLEN) 位）。寄存器移位指令只看移位量的低 log2(XLEN) 位，于是
 /// "移位量 ≥ XLEN"时搬过去的那一半正好是 `sll(a0, s)` / `srl(a1, s)` / `sra(a1, s)`。掩码
 /// `m = (s - XLEN) >> (XLEN-1)`（算术移位）在移位量 < XLEN 时全 1
-fn shift_var(e: &mut Emit<'_, '_, '_>, k: Shift, a0: ValueId, a1: ValueId, s: ValueId) -> (ValueId, ValueId) {
+fn shift_var<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Shift, a0: ValueId, a1: ValueId, s: ValueId) -> (ValueId, ValueId) {
     let x = e.xlen();
     let t = e.addi(s, -i64::from(x));
     let m = e.srai(t, (x - 1) as u8);
@@ -221,11 +227,12 @@ fn shift_var(e: &mut Emit<'_, '_, '_>, k: Shift, a0: ValueId, a1: ValueId, s: Va
 }
 
 /// 两倍 XLEN 宽的漏斗移位（`left` 为 fshl）：移位量取模 2·XLEN，另一边多移一位再移余下的，免得移 2·XLEN 位
-pub(in super::super) fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
+pub(in super::super) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some((a0, a1)), Some((b0, b1))) = (e.pair(a), e.pair(b)) else { return false };
     let w = 2 * xlen;
     let (x, y) = match e.const_wide(c) {
@@ -269,7 +276,7 @@ fn suffix(xlen: u32) -> &'static str {
 }
 
 /// 调运行库函数 `name`（实参 `args`，结果各部分 `rets`）替换 `op`：结果一个的直接替换，两个的合成一对
-fn libcall(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
+fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: String, args: &[ValueId], rets: Vec<Class>) -> bool {
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -280,8 +287,8 @@ fn libcall(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, name: String, args: &[
 }
 
 /// 除法、取余：调 `__{div,udiv,mod,umod}{di,ti}3`
-pub(in super::super) fn divide(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, base: &str, a: ValueId, b: ValueId) -> bool {
-    let xlen = cc.xlen;
+pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, base: &str, a: ValueId, b: ValueId) -> bool {
+    let xlen = X::BITS;
     if !is_wide(rw, op, xlen) {
         return false;
     }
@@ -290,11 +297,12 @@ pub(in super::super) fn divide(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ba
 }
 
 /// 比较（操作数两倍 XLEN 宽）：结果 0 / 1，不合进条件跳转
-pub(in super::super) fn icmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+pub(in super::super) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+    let xlen = X::BITS;
     if wide(rw.ssa().value(lhs).ty(), xlen).is_none() {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, lhs, rhs) else { return false };
     use ICmpPredicate as P;
     let v = match predicate {
@@ -324,11 +332,12 @@ pub(in super::super) fn icmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, pre
 }
 
 /// 选择（值两倍 XLEN 宽）：两半各按 `-c` 掩码选
-pub(in super::super) fn select(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, cond: ValueId, t: ValueId, f: ValueId, res: &Type<'_>) -> bool {
+pub(in super::super) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(res, xlen).is_none() {
         return false;
     }
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(c) = e.get(cond) else { return false };
     let Some(((a0, a1), (b0, b1))) = operands(&mut e, t, f) else { return false };
     let m = e.neg(c);
@@ -339,12 +348,13 @@ pub(in super::super) fn select(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, c
 }
 
 /// 扩展到两倍 XLEN 宽：低半是零扩展 / 符号扩展到 XLEN 的值，高半是 0 / 符号位
-pub(in super::super) fn extend(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(res, xlen).is_none() {
         return false;
     }
     let Some(from) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(arg) else { return false };
     let (lo, hi) = match (from, signed) {
         (1, true) => {
@@ -359,12 +369,13 @@ pub(in super::super) fn extend(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, s
 }
 
 /// 截断（从两倍 XLEN 宽）：取低半，更窄的再截
-pub(in super::super) fn truncate(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, arg: ValueId, res: &Type<'_>) -> bool {
+pub(in super::super) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(rw.ssa().value(arg).ty(), xlen).is_none() {
         return false;
     }
     let Some(to) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some((lo, _)) = e.pair(arg) else { return false };
     let v = if to == 1 { e.andi(lo, 1) } else { e.sext(lo, to) };
     Cast::replace(e.rw, op, &[v]);
@@ -372,12 +383,13 @@ pub(in super::super) fn truncate(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
 }
 
 /// 常量（两倍 XLEN 宽）：两半各放进寄存器
-pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, res: &Type<'_>) -> bool {
+pub(in super::super) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(res, xlen).is_none() {
         return false;
     }
     let v = rw.ssa().op(op).result(0);
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let Some((lo, hi)) = e.pair(v) else { return false };
     e.replace_pair(op, lo, hi);
     true
@@ -385,7 +397,7 @@ pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
 
 
 /// 访存地址（基址，两半的偏移）：基址是 `addi rs, imm` 且两半的偏移都放得进 12 位时折进去
-fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, i64, i64) {
+fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, i64, i64) {
     let step = i64::from(e.xlen() / 8);
     match e.rw.ssa().value(v).defining::<riscv::Addi>() {
         Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) => (rs1, k, k + step),
@@ -398,21 +410,21 @@ fn atomic(o: Option<llvm::AtomicOrdering>) -> bool {
 }
 
 /// llvm.load（两倍 XLEN 宽）：两次取（小端：低半在前）
-struct Load {
-    xlen: u32,
+struct Load<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Load {
+impl<'a, X: RvXlen> Rule<'a> for Load<X> {
     type Root = llvm::LoadOp;
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if wide(&r.res, self.xlen).is_none() || atomic(r.ordering) {
+        if wide(&r.res, X::BITS).is_none() || atomic(r.ordering) {
             return false;
         }
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         let (rs1, o0, o1) = address(&e, addr);
-        let (lo, hi) = if self.xlen == RV32 {
+        let (lo, hi) = if X::BITS == RV32 {
             (e.v(&riscv::Lw { rs1, offset: Lo12::Imm(o0), ..Default::default() }), e.v(&riscv::Lw { rs1, offset: Lo12::Imm(o1), ..Default::default() }))
         } else {
             (e.v(&riscv::Ld { rs1, offset: Lo12::Imm(o0), ..Default::default() }), e.v(&riscv::Ld { rs1, offset: Lo12::Imm(o1), ..Default::default() }))
@@ -423,22 +435,22 @@ impl<'a> Rule<'a> for Load {
 }
 
 /// llvm.store（两倍 XLEN 宽）：两次存
-struct Store {
-    xlen: u32,
+struct Store<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Store {
+impl<'a, X: RvXlen> Rule<'a> for Store<X> {
     type Root = llvm::StoreOp;
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if wide(rw.ssa().value(r.value).ty(), self.xlen).is_none() || atomic(r.ordering) {
+        if wide(rw.ssa().value(r.value).ty(), X::BITS).is_none() || atomic(r.ordering) {
             return false;
         }
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some((d0, d1)) = e.pair(r.value) else { return false };
         let Some(addr) = e.get(r.addr) else { return false };
         let (rs1, o0, o1) = address(&e, addr);
-        if self.xlen == RV32 {
+        if X::BITS == RV32 {
             e.op(&riscv::Sw { data: d0, rs1, offset: Lo12::Imm(o0) });
             e.op(&riscv::Sw { data: d1, rs1, offset: Lo12::Imm(o1) });
         } else {
@@ -460,8 +472,8 @@ fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
 }
 
 /// 整数（两倍 XLEN 宽）转浮点：`__float{,un}{di,ti}{sf,df}`
-pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let xlen = cc.xlen;
+pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(rw.ssa().value(arg).ty(), xlen).is_none() {
         return false;
     }
@@ -471,11 +483,11 @@ pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv,
 }
 
 /// llvm.sitofp
-struct SIToFP {
-    cc: Conv,
+struct SIToFP<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for SIToFP {
+impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -484,11 +496,11 @@ impl<'a> Rule<'a> for SIToFP {
 }
 
 /// llvm.uitofp
-struct UIToFP {
-    cc: Conv,
+struct UIToFP<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for UIToFP {
+impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -497,8 +509,8 @@ impl<'a> Rule<'a> for UIToFP {
 }
 
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
-pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let xlen = cc.xlen;
+pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(res, xlen).is_none() {
         return false;
     }
@@ -508,11 +520,11 @@ pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv,
 }
 
 /// llvm.fptosi
-struct FPToSI {
-    cc: Conv,
+struct FPToSI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for FPToSI {
+impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -521,11 +533,11 @@ impl<'a> Rule<'a> for FPToSI {
 }
 
 /// llvm.fptoui
-struct FPToUI {
-    cc: Conv,
+struct FPToUI<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for FPToUI {
+impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -534,8 +546,7 @@ impl<'a> Rule<'a> for FPToUI {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
-    t.add(Load { xlen }).add(Store { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData });
     t.add(SIToFP { cc }).add(UIToFP { cc }).add(FPToSI { cc }).add(FPToUI { cc });
 }

@@ -12,6 +12,7 @@
 //!   与 XLEN 等宽的：有符号的按溢出位在结果与 `a` 的符号决定的极值间选，无符号的按进位 / 借位铺满后或 / 与。
 //! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
 
+use crate::passes::RvXlen;
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv;
@@ -33,7 +34,7 @@ fn narrow(t: &Type<'_>, xlen: u32) -> Option<u32> {
 }
 
 /// 全 XLEN 宽的值 `x` 里 1 的个数
-fn popcount(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
+fn popcount<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
     let xlen = e.xlen();
     let rep = |b: u64| -> i64 {
         let mut v = 0u64;
@@ -61,7 +62,7 @@ fn popcount(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
 }
 
 /// 全 XLEN 宽的值 `x` 的前导 0 个数
-pub(super) fn clz(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
+pub(super) fn clz<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, mut x: ValueId) -> ValueId {
     let mut s = 1;
     while s < e.xlen() {
         let t = e.srli(x, s as u8);
@@ -73,7 +74,7 @@ pub(super) fn clz(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
 }
 
 /// 全 XLEN 宽的值 `x` 的末尾 0 个数（0 时为 XLEN）
-pub(super) fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
+pub(super) fn ctz<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
     let n = e.neg(x);
     let low = e.and(x, n);
     let m = e.addi(low, -1);
@@ -81,7 +82,7 @@ pub(super) fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
 }
 
 /// `a`（窄，宽 `w`，`w` < XLEN 时已符号扩展）的字节逆序，符号扩展回 XLEN
-fn bswap(e: &mut Emit<'_, '_, '_>, a: ValueId, w: u32) -> ValueId {
+fn bswap<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, a: ValueId, w: u32) -> ValueId {
     let mask = e.li(0xff);
     let mut out = None;
     for i in 0..w / 8 {
@@ -99,7 +100,7 @@ fn bswap(e: &mut Emit<'_, '_, '_>, a: ValueId, w: u32) -> ValueId {
 }
 
 /// 全 XLEN 宽的值 `x` 的位逆序：一位、两位、四位一组对调，再逆序字节
-fn bitrev(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
+fn bitrev<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, mut x: ValueId) -> ValueId {
     let xlen = e.xlen();
     let rep = |b: u64| -> i64 {
         let mut v = 0u64;
@@ -120,7 +121,7 @@ fn bitrev(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
 }
 
 /// 把 `op` 换成单个值 `v`
-fn done(e: &mut Emit<'_, '_, '_>, op: OpId, v: ValueId) -> bool {
+fn done<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, op: OpId, v: ValueId) -> bool {
     Cast::replace(e.rw, op, &[v]);
     true
 }
@@ -150,16 +151,16 @@ impl<'a> Rule<'a> for LifetimeEnd {
 }
 
 /// llvm.freeze：原值（两倍 XLEN 宽的一对）
-struct Freeze {
-    xlen: u32,
+struct Freeze<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Freeze {
+impl<'a, X: RvXlen> Rule<'a> for Freeze<X> {
     type Root = llvm::FreezeOp;
 
     fn rewrite(&self, r: &llvm::FreezeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
-        if wide(&r.res, self.xlen).is_some() {
+        let mut e = Emit::<X>::new(rw, op);
+        if wide(&r.res, X::BITS).is_some() {
             let Some((lo, hi)) = e.pair(r.val) else { return false };
             e.replace_pair(op, lo, hi);
             return true;
@@ -170,16 +171,16 @@ impl<'a> Rule<'a> for Freeze {
 }
 
 /// llvm.intr.abs
-struct Abs {
-    xlen: u32,
+struct Abs<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Abs {
+impl<'a, X: RvXlen> Rule<'a> for Abs<X> {
     type Root = llvm::AbsOp;
 
     fn rewrite(&self, r: &llvm::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let xlen = X::BITS;
+        let mut e = Emit::<X>::new(rw, op);
         if wide(&r.res, xlen).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let s = e.srai(hi, (xlen - 1) as u8);
@@ -203,16 +204,16 @@ impl<'a> Rule<'a> for Abs {
 }
 
 /// llvm.intr.ctpop
-struct CtPop {
-    xlen: u32,
+struct CtPop<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CtPop {
+impl<'a, X: RvXlen> Rule<'a> for CtPop<X> {
     type Root = llvm::CtPopOp;
 
     fn rewrite(&self, r: &llvm::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
-        if wide(&r.res, self.xlen).is_some() {
+        let mut e = Emit::<X>::new(rw, op);
+        if wide(&r.res, X::BITS).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (popcount(&mut e, lo), popcount(&mut e, hi));
             let v = e.add(a, b);
@@ -220,25 +221,25 @@ impl<'a> Rule<'a> for CtPop {
             e.replace_pair(op, v, z);
             return true;
         }
-        let Some(w) = narrow(&r.res, self.xlen) else { return false };
+        let Some(w) = narrow(&r.res, X::BITS) else { return false };
         let Some(a) = e.get(r.in_) else { return false };
-        let x = if w < self.xlen { e.zext(a, w) } else { a };
+        let x = if w < X::BITS { e.zext(a, w) } else { a };
         let v = popcount(&mut e, x);
         done(&mut e, op, v)
     }
 }
 
 /// llvm.intr.ctlz
-struct Ctlz {
-    xlen: u32,
+struct Ctlz<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Ctlz {
+impl<'a, X: RvXlen> Rule<'a> for Ctlz<X> {
     type Root = llvm::CountLeadingZerosOp;
 
     fn rewrite(&self, r: &llvm::CountLeadingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let xlen = X::BITS;
+        let mut e = Emit::<X>::new(rw, op);
         if wide(&r.res, xlen).is_some() {
             // 高半不是 0：高半的；否则 XLEN + 低半的
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
@@ -261,16 +262,16 @@ impl<'a> Rule<'a> for Ctlz {
 }
 
 /// llvm.intr.cttz
-struct Cttz {
-    xlen: u32,
+struct Cttz<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Cttz {
+impl<'a, X: RvXlen> Rule<'a> for Cttz<X> {
     type Root = llvm::CountTrailingZerosOp;
 
     fn rewrite(&self, r: &llvm::CountTrailingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let xlen = X::BITS;
+        let mut e = Emit::<X>::new(rw, op);
         if wide(&r.res, xlen).is_some() {
             // 低半不是 0：低半的；否则 XLEN + 高半的
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
@@ -299,16 +300,16 @@ impl<'a> Rule<'a> for Cttz {
 }
 
 /// llvm.intr.bswap
-struct Bswap {
-    xlen: u32,
+struct Bswap<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Bswap {
+impl<'a, X: RvXlen> Rule<'a> for Bswap<X> {
     type Root = llvm::ByteSwapOp;
 
     fn rewrite(&self, r: &llvm::ByteSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let xlen = X::BITS;
+        let mut e = Emit::<X>::new(rw, op);
         if wide(&r.res, xlen).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (bswap(&mut e, hi, xlen), bswap(&mut e, lo, xlen));
@@ -323,16 +324,16 @@ impl<'a> Rule<'a> for Bswap {
 }
 
 /// llvm.intr.bitreverse：整个 XLEN 逆序后右移掉多出来的位；两倍 XLEN 宽的两半各逆序再对调
-struct BitReverse {
-    xlen: u32,
+struct BitReverse<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for BitReverse {
+impl<'a, X: RvXlen> Rule<'a> for BitReverse<X> {
     type Root = llvm::BitReverseOp;
 
     fn rewrite(&self, r: &llvm::BitReverseOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let xlen = X::BITS;
+        let mut e = Emit::<X>::new(rw, op);
         if wide(&r.res, xlen).is_some() {
             let Some((lo, hi)) = e.pair(r.in_) else { return false };
             let (a, b) = (bitrev(&mut e, hi), bitrev(&mut e, lo));
@@ -353,15 +354,15 @@ impl<'a> Rule<'a> for BitReverse {
 }
 
 /// llvm.intr.ptrmask：`and`
-struct PtrMask {
-    xlen: u32,
+struct PtrMask<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for PtrMask {
+impl<'a, X: RvXlen> Rule<'a> for PtrMask<X> {
     type Root = llvm::PtrMaskOp;
 
     fn rewrite(&self, r: &llvm::PtrMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(p), Some(m)) = (e.get(r.ptr), e.get(r.mask)) else { return false };
         let v = e.and(p, m);
         done(&mut e, op, v)
@@ -369,12 +370,13 @@ impl<'a> Rule<'a> for PtrMask {
 }
 
 /// 漏斗移位：`left` 为 fshl
-fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, left: bool, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
+fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, left: bool, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     if wide(res, xlen).is_some() {
-        return super::wide::funnel(rw, op, xlen, left, a, b, c);
+        return super::wide::funnel::<X>(rw, op, left, a, b, c);
     }
     let Some(w) = narrow(res, xlen) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b), Some(c)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let wm = i64::from(w - 1);
     let s = e.andi(c, wm);
@@ -400,28 +402,28 @@ fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, left: bool, a: ValueId
 }
 
 /// llvm.intr.fshl
-struct Fshl {
-    xlen: u32,
+struct Fshl<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Fshl {
+impl<'a, X: RvXlen> Rule<'a> for Fshl<X> {
     type Root = llvm::FshlOp;
 
     fn rewrite(&self, r: &llvm::FshlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        funnel(rw, op, self.xlen, true, r.a, r.b, r.c, &r.res)
+        funnel::<X>(rw, op, true, r.a, r.b, r.c, &r.res)
     }
 }
 
 /// llvm.intr.fshr
-struct Fshr {
-    xlen: u32,
+struct Fshr<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Fshr {
+impl<'a, X: RvXlen> Rule<'a> for Fshr<X> {
     type Root = llvm::FshrOp;
 
     fn rewrite(&self, r: &llvm::FshrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        funnel(rw, op, self.xlen, false, r.a, r.b, r.c, &r.res)
+        funnel::<X>(rw, op, false, r.a, r.b, r.c, &r.res)
     }
 }
 
@@ -435,16 +437,16 @@ fn double(t: &Type<'_>, xlen: u32) -> Option<bool> {
 }
 
 /// llvm.intr.fabs：`fsgnjx x, x`
-struct FAbs {
-    xlen: u32,
+struct FAbs<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for FAbs {
+impl<'a, X: RvXlen> Rule<'a> for FAbs<X> {
     type Root = llvm::FAbsOp;
 
     fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double(&r.res, self.xlen) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let Some(d) = double(&r.res, X::BITS) else { return false };
+        let mut e = Emit::<X>::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = if d { e.v(&riscv::FsgnjxD { rs1: x, rs2: x, ..Default::default() }) } else { e.v(&riscv::FsgnjxS { rs1: x, rs2: x, ..Default::default() }) };
         done(&mut e, op, v)
@@ -452,16 +454,16 @@ impl<'a> Rule<'a> for FAbs {
 }
 
 /// llvm.intr.copysign：`fsgnj`
-struct CopySign {
-    xlen: u32,
+struct CopySign<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CopySign {
+impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
     type Root = llvm::CopySignOp;
 
     fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double(&r.res, self.xlen) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let Some(d) = double(&r.res, X::BITS) else { return false };
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = if d { e.v(&riscv::FsgnjD { rs1: a, rs2: b, ..Default::default() }) } else { e.v(&riscv::FsgnjS { rs1: a, rs2: b, ..Default::default() }) };
         done(&mut e, op, v)
@@ -469,22 +471,22 @@ impl<'a> Rule<'a> for CopySign {
 }
 
 /// llvm.intr.is.fpclass：`fclass` 得一位一类的掩码，与按 LLVM 的类别位（`FPClassTest`）换算的掩码相与、看是不是 0
-struct IsFpClass {
-    xlen: u32,
+struct IsFpClass<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for IsFpClass {
+impl<'a, X: RvXlen> Rule<'a> for IsFpClass<X> {
     type Root = llvm::IsFPClass;
 
     fn rewrite(&self, r: &llvm::IsFPClass, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double(rw.ssa().value(r.in_).ty(), self.xlen) else { return false };
+        let Some(d) = double(rw.ssa().value(r.in_).ty(), X::BITS) else { return false };
         let Attribute::Int { lit, .. } = &r.bit else { return false };
         let Some(test) = super::super::llvm_lower::parse_int(lit) else { return false };
         // LLVM 的位：0 sNaN、1 qNaN、2 −∞、3 −正规、4 −次正规、5 −0、6 +0、7 +次正规、8 +正规、9 +∞
         // fclass 的位：0 −∞、1 −正规、2 −次正规、3 −0、4 +0、5 +次正规、6 +正规、7 +∞、8 sNaN、9 qNaN
         const TO_FCLASS: [u32; 10] = [8, 9, 0, 1, 2, 3, 4, 5, 6, 7];
         let mask = TO_FCLASS.iter().enumerate().filter(|&(i, _)| test >> i & 1 == 1).fold(0i64, |m, (_, &b)| m | 1 << b);
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let c = if d { e.v(&riscv::FclassD { rs1: x, ..Default::default() }) } else { e.v(&riscv::FclassS { rs1: x, ..Default::default() }) };
         let v = if mask == 0 {
@@ -499,46 +501,47 @@ impl<'a> Rule<'a> for IsFpClass {
 }
 
 /// `a * b + c` 融合成一条 `fmadd`
-fn fmadd(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
+fn fmadd<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     let Some(d) = double(res, xlen) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b), Some(c)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let v = if d { e.v(&riscv::FmaddD { rs1: a, rs2: b, rs3: c, ..Default::default() }) } else { e.v(&riscv::FmaddS { rs1: a, rs2: b, rs3: c, ..Default::default() }) };
     done(&mut e, op, v)
 }
 
 /// llvm.intr.fmuladd
-struct FMulAdd {
-    xlen: u32,
+struct FMulAdd<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for FMulAdd {
+impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
     type Root = llvm::FMulAddOp;
 
     fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmadd(rw, op, self.xlen, r.a, r.b, r.c, &r.res)
+        fmadd::<X>(rw, op, r.a, r.b, r.c, &r.res)
     }
 }
 
 /// llvm.intr.fma
-struct Fma {
-    xlen: u32,
+struct Fma<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Fma {
+impl<'a, X: RvXlen> Rule<'a> for Fma<X> {
     type Root = llvm::FMAOp;
 
     fn rewrite(&self, r: &llvm::FMAOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fmadd(rw, op, self.xlen, r.a, r.b, r.c, &r.res)
+        fmadd::<X>(rw, op, r.a, r.b, r.c, &r.res)
     }
 }
 
 /// 调 C 库的 `name(dst, x, len)`（`len` 为 `None` 时用常量 `fixed`）；结果不要
-fn libc(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, name: &str, dst: ValueId, x: ValueId, len: Result<ValueId, &Attribute<'_>>) -> bool {
+fn libc<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: &str, dst: ValueId, x: ValueId, len: Result<ValueId, &Attribute<'_>>) -> bool {
     let len = {
-        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let mut e = Emit::<X>::new(rw, op);
         match len {
-            Ok(v) if wide(rw_ty(e.rw, v), cc.xlen).is_some() => match e.pair(v) {
+            Ok(v) if wide(rw_ty(e.rw, v), X::BITS).is_some() => match e.pair(v) {
                 Some((lo, _)) => lo,
                 None => return false,
             },
@@ -564,11 +567,11 @@ fn rw_ty<'r>(rw: &'r Rewriter<'_, '_>, v: ValueId) -> &'r Type<'r> {
 }
 
 /// llvm.intr.memset
-struct Memset {
-    cc: Conv,
+struct Memset<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Memset {
+impl<'a, X: RvXlen> Rule<'a> for Memset<X> {
     type Root = llvm::MemsetOp;
 
     fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -577,11 +580,11 @@ impl<'a> Rule<'a> for Memset {
 }
 
 /// llvm.intr.memset.inline
-struct MemsetInline {
-    cc: Conv,
+struct MemsetInline<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for MemsetInline {
+impl<'a, X: RvXlen> Rule<'a> for MemsetInline<X> {
     type Root = llvm::MemsetInlineOp;
 
     fn rewrite(&self, r: &llvm::MemsetInlineOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -590,11 +593,11 @@ impl<'a> Rule<'a> for MemsetInline {
 }
 
 /// llvm.intr.memcpy
-struct Memcpy {
-    cc: Conv,
+struct Memcpy<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Memcpy {
+impl<'a, X: RvXlen> Rule<'a> for Memcpy<X> {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -603,11 +606,11 @@ impl<'a> Rule<'a> for Memcpy {
 }
 
 /// llvm.intr.memcpy.inline
-struct MemcpyInline {
-    cc: Conv,
+struct MemcpyInline<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for MemcpyInline {
+impl<'a, X: RvXlen> Rule<'a> for MemcpyInline<X> {
     type Root = llvm::MemcpyInlineOp;
 
     fn rewrite(&self, r: &llvm::MemcpyInlineOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -616,11 +619,11 @@ impl<'a> Rule<'a> for MemcpyInline {
 }
 
 /// llvm.intr.memmove
-struct Memmove {
-    cc: Conv,
+struct Memmove<X> {
+    cc: Conv<X>,
 }
 
-impl<'a> Rule<'a> for Memmove {
+impl<'a, X: RvXlen> Rule<'a> for Memmove<X> {
     type Root = llvm::MemmoveOp;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -629,7 +632,7 @@ impl<'a> Rule<'a> for Memmove {
 }
 
 /// `s ^ ((s ^ t) & -m)`：`m`（0 / 1）为 1 时取 `t`，否则取 `s`
-fn pick(e: &mut Emit<'_, '_, '_>, m: ValueId, t: ValueId, s: ValueId) -> ValueId {
+fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, m: ValueId, t: ValueId, s: ValueId) -> ValueId {
     let mask = e.neg(m);
     let d = e.xor(s, t);
     let d = e.and(d, mask);
@@ -637,16 +640,16 @@ fn pick(e: &mut Emit<'_, '_, '_>, m: ValueId, t: ValueId, s: ValueId) -> ValueId
 }
 
 /// llvm.intr.sqrt：`fsqrt`
-struct Sqrt {
-    xlen: u32,
+struct Sqrt<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for Sqrt {
+impl<'a, X: RvXlen> Rule<'a> for Sqrt<X> {
     type Root = llvm::SqrtOp;
 
     fn rewrite(&self, r: &llvm::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(d) = double(&r.res, self.xlen) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let Some(d) = double(&r.res, X::BITS) else { return false };
+        let mut e = Emit::<X>::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
         let v = if d { e.v(&riscv::FsqrtD { rs1: x, ..Default::default() }) } else { e.v(&riscv::FsqrtS { rs1: x, ..Default::default() }) };
         done(&mut e, op, v)
@@ -654,9 +657,9 @@ impl<'a> Rule<'a> for Sqrt {
 }
 
 /// 饱和加减（`add` 为加，`signed` 为有符号）；`a`、`b` 按值的约定（窄的符号扩展）
-fn saturate(e: &mut Emit<'_, '_, '_>, add: bool, signed: bool, a: ValueId, b: ValueId, w: u32) -> ValueId {
+fn saturate<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, add: bool, signed: bool, a: ValueId, b: ValueId, w: u32) -> ValueId {
     let xlen = e.xlen();
-    let arith = |e: &mut Emit<'_, '_, '_>, x, y| if add { e.add(x, y) } else { e.sub(x, y) };
+    let arith = |e: &mut Emit<'_, '_, '_, X>, x, y| if add { e.add(x, y) } else { e.sub(x, y) };
     match (signed, w < xlen) {
         // 算准后夹到 [-2^(w-1), 2^(w-1) - 1]
         (true, true) => {
@@ -704,72 +707,72 @@ fn saturate(e: &mut Emit<'_, '_, '_>, add: bool, signed: bool, a: ValueId, b: Va
 }
 
 /// 饱和加减四条规则共用：不超过 XLEN 的才做
-fn sat_rule(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, add: bool, signed: bool, a: ValueId, b: ValueId, res: &Type<'_>) -> bool {
+fn sat_rule<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, add: bool, signed: bool, a: ValueId, b: ValueId, res: &Type<'_>) -> bool {
+    let xlen = X::BITS;
     let Some(w) = narrow(res, xlen) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
+    let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(a), e.get(b)) else { return false };
     let v = saturate(&mut e, add, signed, a, b, w);
     done(&mut e, op, v)
 }
 
 /// llvm.intr.sadd.sat
-struct SAddSat {
-    xlen: u32,
+struct SAddSat<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SAddSat {
+impl<'a, X: RvXlen> Rule<'a> for SAddSat<X> {
     type Root = llvm::SAddSat;
 
     fn rewrite(&self, r: &llvm::SAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule(rw, op, self.xlen, true, true, r.a, r.b, &r.res)
+        sat_rule::<X>(rw, op, true, true, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.ssub.sat
-struct SSubSat {
-    xlen: u32,
+struct SSubSat<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for SSubSat {
+impl<'a, X: RvXlen> Rule<'a> for SSubSat<X> {
     type Root = llvm::SSubSat;
 
     fn rewrite(&self, r: &llvm::SSubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule(rw, op, self.xlen, false, true, r.a, r.b, &r.res)
+        sat_rule::<X>(rw, op, false, true, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.uadd.sat
-struct UAddSat {
-    xlen: u32,
+struct UAddSat<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for UAddSat {
+impl<'a, X: RvXlen> Rule<'a> for UAddSat<X> {
     type Root = llvm::UAddSat;
 
     fn rewrite(&self, r: &llvm::UAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule(rw, op, self.xlen, true, false, r.a, r.b, &r.res)
+        sat_rule::<X>(rw, op, true, false, r.a, r.b, &r.res)
     }
 }
 
 /// llvm.intr.usub.sat
-struct USubSat {
-    xlen: u32,
+struct USubSat<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for USubSat {
+impl<'a, X: RvXlen> Rule<'a> for USubSat<X> {
     type Root = llvm::USubSat;
 
     fn rewrite(&self, r: &llvm::USubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        sat_rule(rw, op, self.xlen, false, false, r.a, r.b, &r.res)
+        sat_rule::<X>(rw, op, false, false, r.a, r.b, &r.res)
     }
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, cc: Conv) {
-    let xlen = cc.xlen;
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
-    t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen }).add(BitReverse { xlen }).add(PtrMask { xlen });
-    t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen }).add(IsFpClass { xlen });
-    t.add(Sqrt { xlen });
-    t.add(SAddSat { xlen }).add(SSubSat { xlen }).add(UAddSat { xlen }).add(USubSat { xlen });
+    t.add(LifetimeStart).add(LifetimeEnd).add(Freeze::<X> { _x: core::marker::PhantomData }).add(Abs::<X> { _x: core::marker::PhantomData }).add(CtPop::<X> { _x: core::marker::PhantomData }).add(Ctlz::<X> { _x: core::marker::PhantomData }).add(Cttz::<X> { _x: core::marker::PhantomData }).add(Bswap::<X> { _x: core::marker::PhantomData }).add(BitReverse::<X> { _x: core::marker::PhantomData }).add(PtrMask::<X> { _x: core::marker::PhantomData });
+    t.add(Fshl::<X> { _x: core::marker::PhantomData }).add(Fshr::<X> { _x: core::marker::PhantomData }).add(FAbs::<X> { _x: core::marker::PhantomData }).add(CopySign::<X> { _x: core::marker::PhantomData }).add(FMulAdd::<X> { _x: core::marker::PhantomData }).add(Fma::<X> { _x: core::marker::PhantomData }).add(IsFpClass::<X> { _x: core::marker::PhantomData });
+    t.add(Sqrt::<X> { _x: core::marker::PhantomData });
+    t.add(SAddSat::<X> { _x: core::marker::PhantomData }).add(SSubSat::<X> { _x: core::marker::PhantomData }).add(UAddSat::<X> { _x: core::marker::PhantomData }).add(USubSat::<X> { _x: core::marker::PhantomData });
 }

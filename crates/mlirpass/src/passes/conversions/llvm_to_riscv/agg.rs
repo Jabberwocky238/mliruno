@@ -5,6 +5,7 @@
 //! - 拆（[`split`]）：沿 `insertvalue` 链找各叶子（[`leaf_value`]）。`store`、调用的实参、返回值、`extractvalue` 这样拆。
 //! - 入口块的聚合参数换成各叶子的参数（[`flatten_entry`]），再拼回聚合值：同 LLVM 把一等聚合实参按叶子逐个传。
 
+use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
@@ -61,7 +62,8 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'stati
 }
 
 /// 入口块 `entry` 里聚合类型的参数换成各叶子的参数（插在原位置），块开头拼回聚合值顶替原参数
-pub(super) fn flatten_entry(b: &mut Build<'_, '_>, entry: mlircontext::BlockId, xlen: u32) -> Option<()> {
+pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Option<()> {
+    let xlen = X::BITS;
     let first = b.ssa.block(entry).first_op()?;
     let mut i = 0;
     while i < b.ssa.block(entry).args().len() {
@@ -84,16 +86,16 @@ pub(super) fn flatten_entry(b: &mut Build<'_, '_>, entry: mlircontext::BlockId, 
 }
 
 /// llvm.extractvalue：取到叶子时换成叶子（聚合是 `insertvalue` 链拼出来的）
-struct ExtractValue {
-    xlen: u32,
+struct ExtractValue<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for ExtractValue {
+impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
     type Root = llvm::ExtractValueOp;
 
     fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 取出的得是叶子：取子聚合时链上更深处的 `insertvalue` 不算数
-        if Ty::of_xlen(&r.res, self.xlen).is_none_or(|t| is_aggregate(&t)) {
+        if Ty::of_xlen(&r.res, X::BITS).is_none_or(|t| is_aggregate(&t)) {
             return false;
         }
         let Some(pos) = r.position.dense_values() else { return false };
@@ -104,6 +106,6 @@ impl<'a> Rule<'a> for ExtractValue {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut crate::RuleTable, xlen: u32) {
-    t.add(ExtractValue { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut crate::RuleTable) {
+    t.add(ExtractValue::<X> { _x: core::marker::PhantomData });
 }

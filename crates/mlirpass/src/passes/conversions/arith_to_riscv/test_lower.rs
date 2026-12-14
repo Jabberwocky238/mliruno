@@ -29,8 +29,8 @@ fn lower(src: &str, rv32: bool) -> String {
     let (ctx, ds) = setup(rv32);
     let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let top = ssa.block(ssa.top()).first_op().unwrap();
-    let pass = if rv32 { ArithToRiscv::rv32() } else { ArithToRiscv::rv64() };
-    pass.run(PassCx::new(&ctx, &ds), &mut ssa, top, &crate::test_exec()).unwrap();
+    let cx = PassCx::new(&ctx, &ds);
+    if rv32 { ArithToRiscv::rv32().run(cx, &mut ssa, top, &crate::test_exec()) } else { ArithToRiscv::rv64().run(cx, &mut ssa, top, &crate::test_exec()) }.unwrap();
     let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
     // 选出的 op 都在该 XLEN 的 riscv 方言里注册了：读得回来
     ds.parse(&ctx, &text, &crate::test_exec()).unwrap();

@@ -10,6 +10,7 @@
 //! - LR/SC 循环的排序同 LLVM：`lr` 带 aq（seq_cst 再带 rl），`sc` 带 rl。浮点的 `atomicrmw` 不做。
 //! - 原子读写见 `mem.rs`（普通读写前后加屏障）。
 
+use crate::passes::RvXlen;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, IntoStatic, OpId, ValueId};
@@ -80,7 +81,7 @@ impl Width {
 }
 
 /// 比字窄的值所在的字：（对齐的地址，位移，掩码）
-fn locate(e: &mut Emit<'_, '_, '_>, ptr: ValueId, w: u32) -> (ValueId, ValueId, ValueId) {
+fn locate<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, ptr: ValueId, w: u32) -> (ValueId, ValueId, ValueId) {
     let aligned = e.andi(ptr, -4);
     let byte = e.andi(ptr, 3);
     let shift = e.slli(byte, 3);
@@ -90,29 +91,28 @@ fn locate(e: &mut Emit<'_, '_, '_>, ptr: ValueId, w: u32) -> (ValueId, ValueId, 
 }
 
 /// `word` 的掩码内换成 `field`（已移到位）：`word ^ ((word ^ field) & mask)`
-fn insert(e: &mut Emit<'_, '_, '_>, word: ValueId, field: ValueId, mask: ValueId) -> ValueId {
+fn insert<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, word: ValueId, field: ValueId, mask: ValueId) -> ValueId {
     let d = e.xor(word, field);
     let d = e.and(d, mask);
     e.xor(word, d)
 }
 
 /// 掩码选择 `c`（0 / 1）`? a : b`
-fn pick(e: &mut Emit<'_, '_, '_>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
     let m = e.neg(c);
     insert(e, b, a, m)
 }
 
 /// LR/SC 循环，插在 `e` 的位置之前（所在块从那里拆开）：循环头 `lr` 取旧字；给了 `check` 时它给出的两个值不等就跳出
 /// 循环（`cmpxchg`）；`merge` 由旧字算要写回的字，`sc` 失败回循环头。返回旧字（循环头里定义，支配之后的代码）
-fn llsc(
-    e: &mut Emit<'_, '_, '_>,
+fn llsc<X: RvXlen>(
+    e: &mut Emit<'_, '_, '_, X>,
     addr: ValueId,
     double: bool,
     (aq, rl): (bool, bool),
-    check: Option<&dyn Fn(&mut Emit<'_, '_, '_>, ValueId) -> (ValueId, ValueId)>,
-    merge: &dyn Fn(&mut Emit<'_, '_, '_>, ValueId) -> ValueId,
+    check: Option<&dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId) -> (ValueId, ValueId)>,
+    merge: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId) -> ValueId,
 ) -> Option<ValueId> {
-    let xlen = e.xlen();
     let z = e.zero();
     let at = e.at();
     let from = e.rw.ssa().op(at).parent_block()?;
@@ -121,10 +121,10 @@ fn llsc(
     let cont = e.rw.split_block(at);
     e.rw.create_at(&riscv::Fallthrough { dest: head, dest_args: Vec::new() }, At::End(from));
     // 各块先放一个占位的终结，指令插在它前面，最后换成条件跳转
-    let hold = |e: &mut Emit<'_, '_, '_>, b| e.rw.create_at(&riscv::Fallthrough { dest: cont, dest_args: Vec::new() }, At::End(b));
+    let hold = |e: &mut Emit<'_, '_, '_, X>, b| e.rw.create_at(&riscv::Fallthrough { dest: cont, dest_args: Vec::new() }, At::End(b));
     let rd = Gpr::default();
     let h = hold(e, head);
-    let mut l = Emit::with_xlen(e.rw, h, xlen);
+    let mut l = Emit::<X>::new(e.rw, h);
     // seq_cst 同 LLVM：lr.aqrl、sc.rl
     let old = if double { l.v(&riscv::LrD { rs1: addr, rd, aq, rl: aq && rl }) } else { l.v(&riscv::LrW { rs1: addr, rd, aq, rl: aq && rl }) };
     if let Some(check) = check {
@@ -133,7 +133,7 @@ fn llsc(
         l.rw.erase(h);
     }
     let s = if check.is_some() { hold(e, body) } else { h };
-    let mut l = Emit::with_xlen(e.rw, s, xlen);
+    let mut l = Emit::<X>::new(e.rw, s);
     let new = merge(&mut l, old);
     let fail = if double { l.v(&riscv::ScD { rs2: new, rs1: addr, rd, aq: false, rl }) } else { l.v(&riscv::ScW { rs2: new, rs1: addr, rd, aq: false, rl }) };
     l.rw.create(&riscv::Bcond { rs1: fail, rs2: z, cond: 1, dest: head, dest_args: Vec::new(), fall: cont, fall_args: Vec::new() }, s);
@@ -142,22 +142,22 @@ fn llsc(
 }
 
 /// 字段里的值（已右移到低位、比字窄时按 `signed` 扩展）与 `v` 比，`max` 为真时取大的：返回选中的
-fn extreme(e: &mut Emit<'_, '_, '_>, field: ValueId, v: ValueId, signed: bool, max: bool) -> ValueId {
+fn extreme<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, field: ValueId, v: ValueId, signed: bool, max: bool) -> ValueId {
     let (a, b) = if max { (field, v) } else { (v, field) };
     let take_v = if signed { e.slt(a, b) } else { e.sltu(a, b) };
     pick(e, take_v, v, field)
 }
 
 /// llvm.atomicrmw
-struct AtomicRmw {
-    xlen: u32,
+struct AtomicRmw<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for AtomicRmw {
+impl<'a, X: RvXlen> Rule<'a> for AtomicRmw<X> {
     type Root = llvm::AtomicRMWOp;
 
     fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
+        let xlen = X::BITS;
         let Some(Class::X(w)) = Class::of_xlen(rw.ssa().value(r.val).ty(), xlen) else { return false };
         let Some(width) = Width::of(w, xlen) else { return false };
         let bin = r.bin_op;
@@ -168,7 +168,7 @@ impl<'a> Rule<'a> for AtomicRmw {
             return false;
         }
         let ord = bits(r.ordering);
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(ptr), Some(val)) = (e.get(r.ptr), e.get(r.val)) else { return false };
         let v = match width {
             Width::Narrow(w) => narrow(&mut e, bin, ord, ptr, val, w),
@@ -181,7 +181,7 @@ impl<'a> Rule<'a> for AtomicRmw {
 }
 
 /// 字 / 双字的 `atomicrmw`：有 AMO 的一条，`nand` 用 LR/SC 循环
-fn word(e: &mut Emit<'_, '_, '_>, bin: AtomicBinOp, (aq, rl): (bool, bool), rs1: ValueId, val: ValueId, double: bool) -> Option<ValueId> {
+fn word<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), rs1: ValueId, val: ValueId, double: bool) -> Option<ValueId> {
     let rd = Gpr::default();
     if bin == AtomicBinOp::Nand {
         return llsc(e, rs1, double, (aq, rl), None, &|l, old| {
@@ -214,7 +214,7 @@ fn word(e: &mut Emit<'_, '_, '_>, bin: AtomicBinOp, (aq, rl): (bool, bool), rs1:
 }
 
 /// 比字窄（`w` 位）的 `atomicrmw`：在 `ptr` 所在的对齐字里操作，返回旧值（按约定符号扩展）
-fn narrow(e: &mut Emit<'_, '_, '_>, bin: AtomicBinOp, (aq, rl): (bool, bool), ptr: ValueId, val: ValueId, w: u32) -> Option<ValueId> {
+fn narrow<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, bin: AtomicBinOp, (aq, rl): (bool, bool), ptr: ValueId, val: ValueId, w: u32) -> Option<ValueId> {
     let rd = Gpr::default();
     let (aligned, shift, mask) = locate(e, ptr, w);
     let x = e.zext(val, w);
@@ -260,22 +260,22 @@ fn narrow(e: &mut Emit<'_, '_, '_>, bin: AtomicBinOp, (aq, rl): (bool, bool), pt
 }
 
 /// llvm.cmpxchg：结果 {旧值, 是否相等}
-struct CmpXchg {
-    xlen: u32,
+struct CmpXchg<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
 }
 
-impl<'a> Rule<'a> for CmpXchg {
+impl<'a, X: RvXlen> Rule<'a> for CmpXchg<X> {
     type Root = llvm::AtomicCmpXchgOp;
 
     fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = self.xlen;
+        let xlen = X::BITS;
         let Some(Class::X(w)) = Class::of_xlen(rw.ssa().value(r.val).ty(), xlen) else { return false };
         let Some(width) = Width::of(w, xlen) else { return false };
         let Some(leaves) = agg::leaves_of(&r.res, xlen) else { return false };
         let (s_aq, s_rl) = bits(r.success_ordering);
         let (f_aq, _) = bits(r.failure_ordering);
         let ord = (s_aq || f_aq, s_rl);
-        let mut e = Emit::with_xlen(rw, op, xlen);
+        let mut e = Emit::<X>::new(rw, op);
         let (Some(ptr), Some(cmp), Some(new)) = (e.get(r.ptr), e.get(r.cmp), e.get(r.val)) else { return false };
         let (old, ok) = match width {
             Width::Word | Width::Double => {
@@ -315,6 +315,6 @@ impl<'a> Rule<'a> for CmpXchg {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(Fence).add(AtomicRmw { xlen }).add(CmpXchg { xlen });
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
+    t.add(Fence).add(AtomicRmw::<X> { _x: core::marker::PhantomData }).add(CmpXchg::<X> { _x: core::marker::PhantomData });
 }
