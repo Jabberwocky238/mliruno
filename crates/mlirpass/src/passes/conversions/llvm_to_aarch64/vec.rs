@@ -1156,9 +1156,25 @@ impl<'a> Rule<'a> for VShuffleSpecial {
             Cast::replace(e.rw, op, &[a]);
             return true;
         }
+        // 偶数道 / 奇数道（交错访问 G = 2 的拆分）：`uzp1` / `uzp2`；两个源低半交错：`zip1`（各道宽，同 LLVM）
+        let n = count(lane);
+        let at = |f: &dyn Fn(u32) -> u32| m.len() == n as usize && m.iter().enumerate().all(|(i, &k)| k == f(i as u32));
+        if at(&|i| 2 * i) {
+            let v = e.v(&aarch64::Uzp1V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+        if at(&|i| 2 * i + 1) {
+            let v = e.v(&aarch64::Uzp2V { rn: a, rm: b, rd: vq(lane), ..Default::default() });
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+        if at(&|i| if i % 2 == 0 { i / 2 } else { n + i / 2 }) {
+            let v = zip1(&mut e, lane, a, b);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
         let v = match (lane, m.as_slice()) {
-            (32, [0, 2, 4, 6]) => e.v(&aarch64::Uzp1V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
-            (32, [1, 3, 5, 7]) => e.v(&aarch64::Uzp2V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
             (64, [1, 2]) => e.v(&aarch64::ExtV { rn: a, rm: b, imm: UImm::<4>(8), rd: VB, ..Default::default() }),
             (64, [1, 0]) if same => e.v(&aarch64::ExtV { rn: a, rm: a, imm: UImm::<4>(8), rd: VB, ..Default::default() }),
             // 高半挪到低半（其余道不用）
