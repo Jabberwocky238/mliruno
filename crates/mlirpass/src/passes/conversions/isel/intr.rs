@@ -56,6 +56,8 @@ fn copy_inline<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId,
         return false;
     }
     let mut e = T::emit(rw, op);
+    // 地址取选指令后的值（直接用 llvm 的指针值会留下 unrealized_conversion_cast）
+    let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
     let words: alloc::vec::Vec<ValueId> = (0..n / 8).map(|i| e.load64(src, i32::try_from(i * 8).unwrap_or(0))).collect();
     for (i, w) in words.into_iter().enumerate() {
         e.store64(dst, i32::try_from(i * 8).unwrap_or(0), w);
