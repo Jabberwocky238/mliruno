@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.match.sync",
     format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)",
-    traits(I32(thread_mask), AnyTypeOf<(I32, I64)>(val), MatchSync(kind, res))
+    traits(AnyAttrOf<(NVVM_MatchSyncKindAttr,)>(kind), AnyTypeOf<(I32, LLVMStructType)>(res), I32(thread_mask), AnyTypeOf<(I32, I64)>(val), MatchSync(kind, res))
 )]
 pub struct MatchSyncOp {
     #[dtype(is = i32)]

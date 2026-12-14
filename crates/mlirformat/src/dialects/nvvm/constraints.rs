@@ -1730,3 +1730,147 @@ impl Constraint<WmmaMmaArgs<'_>> for WmmaMma {
         Ok(())
     }
 }
+
+// 方言自己的类型约束与属性约束（td 里匿名或自定的约束，`gen_types` / `gen_attrs` 译不出的几处）。
+
+/// `LLVMStructType`：字面或具名的 `!llvm.struct`
+#[allow(non_camel_case_types)]
+pub struct LLVMStructType;
+
+impl TypeConstraint for LLVMStructType {
+    fn holds(ty: &Type<'_>) -> bool {
+        ty.extended().is_some_and(|e| &*e.name == "llvm.struct")
+    }
+
+    fn summary() -> String {
+        String::from("LLVM struct type")
+    }
+}
+
+/// 一维 vector，元素满足 `elem`，元素个数在 `lens` 里
+fn vec_of(ty: &Type<'_>, elem: impl Fn(&Type<'_>) -> bool, lens: &[i64]) -> bool {
+    ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| !d.is_empty()) && elem(&s.elem)) && lens.contains(&vec_len(ty))
+}
+
+/// tcgen05.ld 的结果 / st 的值：`VectorOfLengthAndType<[1, 2, 4, .., 128], [I32]>`
+#[allow(non_camel_case_types)]
+pub struct Tcgen05LdStVector;
+
+impl TypeConstraint for Tcgen05LdStVector {
+    fn holds(ty: &Type<'_>) -> bool {
+        vec_of(ty, |e| int_w(e, 32), &[1, 2, 4, 8, 16, 32, 64, 128])
+    }
+
+    fn summary() -> String {
+        String::from("vector of 32-bit signless integer values of length 1/2/4/8/16/32/64/128")
+    }
+}
+
+/// tcgen05.ld.red 的数据：`VectorOfLengthAndType<[2, 4, .., 128], [I32, F32]>`
+#[allow(non_camel_case_types)]
+pub struct Tcgen05LdRedVector;
+
+impl TypeConstraint for Tcgen05LdRedVector {
+    fn holds(ty: &Type<'_>) -> bool {
+        vec_of(ty, |e| int_w(e, 32) || is_kind(e, FloatKind::F32), &[2, 4, 8, 16, 32, 64, 128])
+    }
+
+    fn summary() -> String {
+        String::from("vector of 32-bit signless integer or 32-bit float values of length 2/4/8/16/32/64/128")
+    }
+}
+
+/// 名为 `#nvvm.<mnemonic><..>` 或 `#nvvm<mnemonic ..>` 的枚举属性
+fn nvvm_enum(a: &Attribute<'_>, mnemonic: &str) -> bool {
+    let Attribute::Extended { ext, .. } = a else { return false };
+    if ext.name.strip_prefix("nvvm.") == Some(mnemonic) {
+        return true;
+    }
+    &*ext.name == "nvvm" && ext.inner().and_then(|s| s.strip_prefix(mnemonic)).is_some_and(|r| r.starts_with(' '))
+}
+
+// 一族 nvvm 枚举属性约束（名字同 ODS）
+#[allow(non_camel_case_types)]
+pub struct NVVM_GridDepActionAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_MemScopeKindAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_Tcgen05FenceKindAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_Tcgen05WaitKindAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_MatchSyncKindAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_ShflKindAttr;
+#[allow(non_camel_case_types)]
+pub struct NVVM_ReductionKindAttr;
+
+impl crate::AttrConstraint for NVVM_GridDepActionAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "grid_dep_action")
+    }
+
+    fn summary() -> String {
+        String::from("Action kind for grid dependency control")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_MemScopeKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "mem_scope")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM Memory Scope kind")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_Tcgen05FenceKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "tcgen05_fence")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM Tcgen05 fence kind")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_Tcgen05WaitKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "tcgen05_wait")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM Tcgen05 wait kind")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_MatchSyncKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "match_sync_kind")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM match sync kind")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_ShflKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "shfl_kind")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM shuffle kind")
+    }
+}
+
+impl crate::AttrConstraint for NVVM_ReductionKindAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        nvvm_enum(a, "reduction_kind")
+    }
+
+    fn summary() -> String {
+        String::from("NVVM Reduction Kind attribute")
+    }
+}

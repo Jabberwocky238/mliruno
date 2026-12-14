@@ -938,3 +938,19 @@ impl<const MIN: i64, const MAX: i64, T: crate::TypeConstraint> crate::TypeConstr
         format!("vector of {} values of at least length {MIN} of at most length {MAX}", T::summary())
     }
 }
+
+/// `ROCDL_SchedGroupMaskAttr`（`amdgpu.sched_barrier` 的 `opts`）：`#rocdl<sched_group_mask ..>` / `#amdgpu<sched_barrier_opt ..>`
+#[allow(non_camel_case_types)]
+pub struct ROCDL_SchedGroupMaskAttr;
+
+impl crate::AttrConstraint for ROCDL_SchedGroupMaskAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        let Attribute::Extended { ext, .. } = a else { return false };
+        let inner = ext.inner().unwrap_or("");
+        ext.name.ends_with("sched_group_mask") || ext.name.ends_with("sched_barrier_opt") || inner.starts_with("sched_group_mask") || inner.starts_with("sched_barrier_opt")
+    }
+
+    fn summary() -> String {
+        String::from("instruction type mask for scheduling barriers")
+    }
+}

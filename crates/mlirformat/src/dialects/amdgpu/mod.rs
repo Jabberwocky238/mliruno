@@ -173,3 +173,5 @@ use constraints::{
 
 #[cfg(test)]
 mod test_verify;
+#[allow(unused_imports)]
+use constraints::ROCDL_SchedGroupMaskAttr;

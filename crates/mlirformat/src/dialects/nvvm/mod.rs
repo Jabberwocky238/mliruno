@@ -659,3 +659,8 @@ use constraints::Mapa;
 #[cfg(test)]
 mod test_verify;
 use constraints::{MmaBlockScale, MmaSpBlockScale, MmaSpSync, MmaSync, WmmaLoad, WmmaMma, WmmaStore};
+#[allow(unused_imports)]
+use constraints::{
+    LLVMStructType, NVVM_GridDepActionAttr, NVVM_MatchSyncKindAttr, NVVM_MemScopeKindAttr, NVVM_ReductionKindAttr, NVVM_ShflKindAttr, NVVM_Tcgen05FenceKindAttr, NVVM_Tcgen05WaitKindAttr,
+    Tcgen05LdRedVector, Tcgen05LdStVector,
+};
