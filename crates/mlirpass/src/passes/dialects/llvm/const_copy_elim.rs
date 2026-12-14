@@ -12,6 +12,9 @@
 //!
 //! `&mut dyn FnMut` 的闭包（hashbrown 探测循环里的键比较）内联进来后 vtable 地址就是常量，这样换成直接调用后
 //! 下一轮内联再把闭包展开。
+//!
+//! 还有查表比较（LLVM InstCombine 的 `foldCmpLoadFromIndexedGlobal`）：`icmp p (zext / sext? (load @表[i])), C`，表是整数数组的
+//! `constant` 全局量，表里每一项比出来都一样时换成那个常量（inflate 用 `HUFFLEN_ORDER[i]` 当下标的越界检查：表里都 < 19）。
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -143,6 +146,98 @@ fn devirtualize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     }
 }
 
+/// 整数数组常量全局量的各项（`dense<[..]> : tensor<N x iK>` 或 `dense<v>`）：（位宽 K, 各项的低 K 位）
+fn int_table(g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
+    let Some(Attribute::Builtin { name, body, ty: Some(Type::Shaped(sh)) }) = &g.value else { return None };
+    if &**name != "dense" || sh.kind != mlircontext::ShapedKind::Tensor {
+        return None;
+    }
+    let [mlircontext::Dim::Static(n)] = sh.shape.as_deref()? else { return None };
+    let n = *n;
+    let Type::Integer { width: k, .. } = *sh.elem else { return None };
+    if !(1..=64).contains(&k) {
+        return None;
+    }
+    let m = if k == 64 { u64::MAX } else { (1u64 << k) - 1 };
+    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    let parse = |t: &str| -> Option<u64> { t.trim().parse::<i64>().ok().map(|v| v as u64 & m).or_else(|| t.trim().parse::<u64>().ok().map(|v| v & m)) };
+    let vals: Vec<u64> = match inner.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+        Some(list) => list.split(',').map(parse).collect::<Option<Vec<_>>>()?,
+        None => alloc::vec![parse(inner)?; usize::try_from(n).ok()?],
+    };
+    (vals.len() as i64 == n).then_some((k, vals))
+}
+
+/// 查表比较折成常量（见模块说明）
+fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
+    use llvm::ICmpPredicate as P;
+    let tables: BTreeMap<String, (u32, Vec<u64>)> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).filter_map(|g| Some((g.sym_name.clone(), int_table(&g)?))).collect();
+    if tables.is_empty() {
+        return;
+    }
+    for &o in all {
+        let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
+        let Some(rc) = cint(ssa, c.rhs) else { continue };
+        let Type::Integer { width: w, .. } = *ssa.value(c.lhs).ty() else { continue };
+        // 左边：可选的 zext / sext，再是从表里按一个动态下标读的
+        let (x, ext) = match (ssa.value(c.lhs).defining::<llvm::ZExtOp>(), ssa.value(c.lhs).defining::<llvm::SExtOp>()) {
+            (Some(z), _) => (z.arg, Some(false)),
+            (_, Some(z)) => (z.arg, Some(true)),
+            _ => (c.lhs, None),
+        };
+        let Some(ld) = ssa.value(x).defining::<llvm::LoadOp>().filter(|l| !l.volatile_) else { continue };
+        let Some(g) = ssa.value(ld.addr).defining::<llvm::GEPOp>() else { continue };
+        let Some(t) = ssa.value(g.base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
+        let Some((k, vals)) = tables.get(&t) else { continue };
+        let Type::Integer { width: lw, .. } = *ssa.value(x).ty() else { continue };
+        let esize = match &g.elem_type {
+            Attribute::Type(et) => crate::alias::size_of(&LlvmLayout::<P64>::new(), et),
+            _ => None,
+        };
+        if lw != *k || g.dynamic_indices.len() != 1 || esize != Some(u64::from(k / 8).max(1)) || k % 8 != 0 {
+            continue;
+        }
+        let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { continue };
+        if values.len() != 1 {
+            continue;
+        }
+        // 每一项扩展到比较的位宽再比
+        let wm = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
+        let sx = |v: u64, from: u32| -> i64 { if from >= 64 { v as i64 } else { ((v << (64 - from)) as i64) >> (64 - from) } };
+        let widen = |v: u64| -> u64 {
+            match ext {
+                Some(true) => sx(v, *k) as u64 & wm,
+                _ => v & wm,
+            }
+        };
+        let eval = |a: u64| -> bool {
+            let (sa, sb) = (sx(a, w), sx(rc & wm, w));
+            let (ua, ub) = (a, rc & wm);
+            match c.predicate {
+                P::Eq => ua == ub,
+                P::Ne => ua != ub,
+                P::Ult => ua < ub,
+                P::Ule => ua <= ub,
+                P::Ugt => ua > ub,
+                P::Uge => ua >= ub,
+                P::Slt => sa < sb,
+                P::Sle => sa <= sb,
+                P::Sgt => sa > sb,
+                P::Sge => sa >= sb,
+            }
+        };
+        let mut res = vals.iter().map(|&v| eval(widen(v)));
+        let Some(first) = res.next() else { continue };
+        if !res.all(|r| r == first) {
+            continue;
+        }
+        let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(first), res: Type::int(1), ..Default::default() }, At::Before(o));
+        let r = ssa.op(o).result(0);
+        ssa.value_mut(r).replace_all_uses(k1);
+        ssa.op_mut(o).erase();
+    }
+}
+
 impl Pass for ConstantCopyElim {
     fn name(&self) -> &str {
         "llvm-const-copy-elim"
@@ -155,6 +250,8 @@ impl Pass for ConstantCopyElim {
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
         devirtualize(cx, ssa, &all);
+        let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        fold_table_compares(cx, ssa, &all);
         // 去虚化删过读与调用：重新收集
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         if consts.is_empty() {
@@ -293,5 +390,36 @@ mod tests {
         let got = run(src);
         assert!(got.contains("llvm.call @call(") && !got.contains("llvm.call %"), "{got}");
         assert!(!got.contains("llvm.load"), "{got}");
+    }
+
+    /// inflate 的 `code_size[HUFFLEN_ORDER[i] as usize]`：表里每一项都 < 19，越界检查折成真；表里有一项不满足的不折
+    #[test]
+    fn table_compare_folded() {
+        let src = r#"module {
+  llvm.mlir.global internal constant @order(dense<[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]> : tensor<19xi8>) : !llvm.array<19 x i8>
+  llvm.func @f(%i: i64) -> i1 {
+    %c19 = llvm.mlir.constant(19 : i64) : i64
+    %t = llvm.mlir.addressof @order : !llvm.ptr
+    %p = llvm.getelementptr inbounds %t[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+    %x = llvm.load %p : !llvm.ptr -> i8
+    %z = llvm.zext %x : i8 to i64
+    %ok = llvm.icmp "ult" %z, %c19 : i64
+    llvm.return %ok : i1
+  }
+  llvm.func @g(%i: i64) -> i1 {
+    %c18 = llvm.mlir.constant(18 : i64) : i64
+    %t = llvm.mlir.addressof @order : !llvm.ptr
+    %p = llvm.getelementptr inbounds %t[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+    %x = llvm.load %p : !llvm.ptr -> i8
+    %z = llvm.zext %x : i8 to i64
+    %ok = llvm.icmp "ult" %z, %c18 : i64
+    llvm.return %ok : i1
+  }
+}
+"#;
+        let got = run(src);
+        let (f, g) = got.split_at(got.find("llvm.func @g").expect("两个函数"));
+        assert!(!f.contains("llvm.icmp") && f.contains("llvm.mlir.constant(true)"), "{got}");
+        assert!(g.contains("llvm.icmp"), "表里有 18，不折：{got}");
     }
 }
