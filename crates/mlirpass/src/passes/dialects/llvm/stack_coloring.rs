@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, IdMap, OpId, Str, Type, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{ConstQuery, Exec, SsaCfg};
+use mlirformat::{At, ConstQuery, Exec, SsaCfg};
 
 use crate::alias::{is_llvm_ptr, LlvmLayout};
 use crate::{Pass, PassCx, PassError};
@@ -210,12 +210,32 @@ fn color(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout) {
             None => groups.push(vec![i]),
         }
     }
+    // 入口块里各 op 的次序（挪组长用）
+    let entry_pos: IdMap<OpId, usize> = ssa.block(entry).ops().enumerate().map(|(i, o)| (o, i)).collect();
     for g in groups.iter().filter(|g| g.len() > 1) {
         let leader = g[0];
         let align = g.iter().map(|&i| slots[i].align).max().unwrap_or(1);
         if let Some(mut a) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>() {
             a.alignment = Some(Attribute::Int { lit: Str::from(alloc::format!("{align}")), ty: Some(Type::int(64)) });
             let _ = ssa.op_mut(slots[leader].alloca).update(&a);
+        }
+        // 组长（最大的）挪到组里最早的那个 alloca 处：成员可能在入口块里、组长定义之前就被用到，替换后不能先用后定义
+        let first = g.iter().map(|&i| slots[i].alloca).min_by_key(|&o| entry_pos.get(&o).copied().unwrap_or(usize::MAX));
+        if let Some(first) = first
+            && first != slots[leader].alloca
+        {
+            // 组长的个数操作数也要在那之前定义：入口块里排在后面的常量一起挪；不是常量就不合这一组
+            let Some(n) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>().map(|a| a.array_size) else { continue };
+            match ssa.value(n).defining_op() {
+                Some(d) if entry_pos.get(&d).is_some_and(|&p| p > entry_pos.get(&first).copied().unwrap_or(0)) => {
+                    if !ssa.op(d).is::<llvm::ConstantOp>() {
+                        continue;
+                    }
+                    ssa.op_mut(d).move_to(At::Before(first));
+                }
+                _ => {}
+            }
+            ssa.op_mut(slots[leader].alloca).move_to(At::Before(first));
         }
         let to = slots[leader].ptr;
         for &i in &g[1..] {
