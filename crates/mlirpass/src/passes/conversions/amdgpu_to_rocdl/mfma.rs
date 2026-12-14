@@ -1,5 +1,7 @@
 //! 矩阵乘：`amdgpu.mfma`、`scaled_mfma`、`sparse_mfma` → `rocdl.mfma.*` / `mfma.scale.*` / `smfmac.*`
 
+use crate::consts::IrBuild;
+use mlirformat::At;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -8,7 +10,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Extended, FloatKind, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, attr_int, bitcast, i32_attr, i32_const, int, make, ty};
+use super::{I32, bitcast, i32_attr, int, make};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -177,7 +179,7 @@ fn scaled_name(c: Chipset, m: i64, n: i64, k: i64, b: i64, a: &Type<'_>, bt: &Ty
 /// 小浮点向量操作数打包（MLIR `packSmallFloatVectorOperand`）：bf16 不允许时转 i16，
 /// ≤ 8 个 i8 转成整数，更窄 / 更多的转成 i32 向量
 fn pack_small(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     if t.shaped().is_none() {
         return v;
     }
@@ -311,7 +313,7 @@ impl<'a> Rule<'a> for Mfma {
         if c.major != 9 || c < GFX908 {
             return false;
         }
-        let (at, bt) = (elem(&ty(rw, r.source_a)), elem(&ty(rw, r.source_b)));
+        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
         let dt = elem(&r.dest_d);
         let out = t.convert(&r.dest_d);
         let out_i = if out.shaped().is_some() && is(out.element_type(), FloatKind::BF16) {
@@ -326,10 +328,10 @@ impl<'a> Rule<'a> for Mfma {
             }
             blgp_bits |= i64::from(r.negate_a) | (i64::from(r.negate_b) << 1) | (i64::from(r.negate_c) << 2);
         }
-        let (m, n, k) = (attr_int(&r.m), attr_int(&r.n), attr_int(&r.k));
-        let b = r.blocks.as_ref().map_or(1, attr_int);
-        let cbsz = r.cbsz.as_ref().map_or(0, attr_int);
-        let abid = r.abid.as_ref().map_or(0, attr_int);
+        let (m, n, k) = (r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0));
+        let b = r.blocks.as_ref().map_or(1, |a| a.as_i64().unwrap_or(0));
+        let cbsz = r.cbsz.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
+        let abid = r.abid.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
         let plain = mfma_name(c, m, n, k, b, &at, &bt, &dt, r.reduce_precision);
         let scaled = scaled_name(c, m, n, k, b, &at, &bt, &dt);
         let name = match (plain, scaled) {
@@ -350,7 +352,7 @@ impl<'a> Rule<'a> for Mfma {
         let bv = pack_small(rw, op, bv, allow_bf16);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let v = if let (true, Some((_, fa, fb))) = (is_scaled, scaled) {
-            let zero = i32_const(rw, op, 0);
+            let zero = rw.llvm_int_const(32, 0, At::Before(op));
             build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i.clone())
         } else {
             let blgp = if is(&dt, FloatKind::F64) {
@@ -375,7 +377,7 @@ impl<'a> Rule<'a> for Mfma {
 
 /// 缩放操作数（MLIR `castScaleOperand`）：i8 零扩展成 i32，4 / 8 个 i8 的向量转成 i32 / i64
 fn cast_scale(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     if t.shaped().is_none() {
         return make(rw, op, &llvm::ZExtOp { arg: v, res: I32, ..Default::default() });
     }
@@ -394,9 +396,9 @@ impl<'a> Rule<'a> for ScaledMfma {
         if c.major != 9 || c < GFX950 {
             return false;
         }
-        let (at, bt) = (elem(&ty(rw, r.source_a)), elem(&ty(rw, r.source_b)));
+        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
         let dt = elem(&r.dest_d);
-        let Some((name, fa, fb)) = scaled_name(c, attr_int(&r.m), attr_int(&r.n), attr_int(&r.k), 1, &at, &bt, &dt) else { return false };
+        let Some((name, fa, fb)) = scaled_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), 1, &at, &bt, &dt) else { return false };
         let out = t.convert(&r.dest_d);
         let a = Cast::operand(rw, t, r.source_a, op);
         let a = pack_small(rw, op, a, true);
@@ -407,7 +409,7 @@ impl<'a> Rule<'a> for ScaledMfma {
         let sa = cast_scale(rw, op, sa);
         let sb = Cast::operand(rw, t, r.scales_b, op);
         let sb = cast_scale(rw, op, sb);
-        let v = build_scaled(rw, op, name, a, b, cv, fa, fb, [(sa, attr_int(&r.scales_idx_a)), (sb, attr_int(&r.scales_idx_b))], out);
+        let v = build_scaled(rw, op, name, a, b, cv, fa, fb, [(sa, r.scales_idx_a.as_i64().unwrap_or(0)), (sb, r.scales_idx_b.as_i64().unwrap_or(0))], out);
         Cast::replace(rw, op, &[v]);
         true
     }
@@ -455,7 +457,7 @@ fn smfmac_name(c: Chipset, m: i64, n: i64, k: i64, a: &Type<'_>, b: &Type<'_>, d
 
 /// 打包向量操作数（MLIR `convertPackedVectorOperand`）：bf16 不允许时转 i16，≤ 8 位整数转成 i32（多个字时 i32 向量）
 fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, allow_bf16: bool) -> ValueId {
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     let n = t.element_count().unwrap_or(0) as i64;
     let e = t.element_type().clone();
     if is(&e, FloatKind::BF16) && !allow_bf16 {
@@ -482,9 +484,9 @@ impl<'a> Rule<'a> for SparseMfma {
         if c.major != 9 || c < GFX942 {
             return false;
         }
-        let (at, bt) = (elem(&ty(rw, r.source_a)), elem(&ty(rw, r.source_b)));
-        let dc = ty(rw, r.dest_c);
-        let Some(name) = smfmac_name(c, attr_int(&r.m), attr_int(&r.n), attr_int(&r.k), &at, &bt, &elem(&dc)) else { return false };
+        let (at, bt) = (elem(&rw.ty_of(r.source_a)), elem(&rw.ty_of(r.source_b)));
+        let dc = rw.ty_of(r.dest_c);
+        let Some(name) = smfmac_name(c, r.m.as_i64().unwrap_or(0), r.n.as_i64().unwrap_or(0), r.k.as_i64().unwrap_or(0), &at, &bt, &elem(&dc)) else { return false };
         let out = t.convert(&dc);
         let bf16_942 = name == "rocdl.smfmac.f32.16x16x32.bf16" || name == "rocdl.smfmac.f32.32x32x16.bf16";
         let g950 = c >= GFX950 && !bf16_942;
@@ -494,11 +496,11 @@ impl<'a> Rule<'a> for SparseMfma {
         let b = pack_vector(rw, op, b, g950);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let mut idx = Cast::operand(rw, t, r.sparse_idx, op);
-        if ty(rw, idx) != I32 {
+        if rw.ty_of(idx) != I32 {
             idx = bitcast(rw, op, idx, I32);
         }
-        let cbsz = i32_attr(r.cbsz.as_ref().map_or(0, attr_int));
-        let abid = i32_attr(r.abid.as_ref().map_or(0, attr_int));
+        let cbsz = i32_attr(r.cbsz.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0)));
+        let abid = i32_attr(r.abid.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0)));
         let Some(v) = build_smfmac(rw, op, name, a, b, cv, idx, cbsz, abid, out) else { return false };
         Cast::replace(rw, op, &[v]);
         true

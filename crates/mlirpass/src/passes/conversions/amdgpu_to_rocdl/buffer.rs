@@ -1,12 +1,13 @@
 //! 缓冲区访存：`amdgpu.fat_raw_buffer_cast` 与 `raw_buffer_{load,store,atomic_*}`
 
+use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 use mlirformat::OverflowFlags;
 
-use super::{I32, bitcast, int, make, ty};
+use super::{I32, bitcast, int, make};
 use crate::passes::conversions::llvm_const::LlvmConst;
 use crate::passes::conversions::memref_to_llvm::Layout;
 use crate::passes::conversions::vector_to_llvm::gep;
@@ -103,7 +104,7 @@ fn num_records(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, d: ValueI
 
 /// 无符号整数截断 / 零扩展到 `w` 位（MLIR `convertUnsignedToI32` / `I64`）
 fn unsigned_to(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, w: u32) -> ValueId {
-    let vw = ty(rw, v).bit_width().unwrap_or(w);
+    let vw = rw.ty_of(v).bit_width().unwrap_or(w);
     if vw == w {
         v
     } else if vw > w {
@@ -146,7 +147,7 @@ impl<'a> Rule<'a> for FatRawBufferCast {
 
     fn rewrite(&self, r: &amdgpu::FatRawBufferCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = ty(rw, r.source);
+        let mty = rw.ty_of(r.source);
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let Some(res_ty) = t.memref_descriptor(&r.result) else { return false };
         let d = Cast::operand(rw, t, r.source, op);
@@ -215,7 +216,7 @@ trait RawBufferOp {
 }
 
 fn index_offset(a: &Option<Attribute<'_>>) -> i64 {
-    a.as_ref().map_or(0, super::attr_int)
+    a.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0))
 }
 
 impl RawBufferOp for amdgpu::RawBufferLoadOp {
@@ -292,12 +293,12 @@ where
         }
         let p = r.parts();
         let wanted = match (p.store, &p.result) {
-            (Some(s), _) => ty(rw, s),
+            (Some(s), _) => rw.ty_of(s),
             (None, Some(r)) => r.clone(),
             (None, None) => return false,
         };
         let llvm_wanted = t.convert(&wanted);
-        let mty = ty(rw, p.memref);
+        let mty = rw.ty_of(p.memref);
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let bytes = elem_bytes(t, &lay);
         let byte_width = LlvmConst::new(rw, op).int(&I32, bytes);

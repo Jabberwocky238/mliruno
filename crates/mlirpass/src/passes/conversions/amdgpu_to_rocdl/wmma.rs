@@ -1,9 +1,10 @@
 //! 点积与 WMMA：`amdgpu.dot` → `rocdl.*dot*`，`amdgpu.wmma` → `rocdl.wmma.*`（RDNA3 / RDNA4）
 
+use crate::consts::IrBuild;
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, bitcast, int, make, ty};
+use super::{I32, bitcast, int, make};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -59,7 +60,7 @@ fn dot12(c: Chipset) -> bool {
 
 /// 打包向量操作数（MLIR `convertPackedVectorOperand`）：≤ 8 位整数转成 i32（多个字时 i32 向量）
 fn pack_vector(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> ValueId {
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     let n = t.element_count().unwrap_or(0) as i64;
     if let Type::Integer { width, .. } = *t.element_type()
         && width <= 8
@@ -79,9 +80,9 @@ impl<'a> Rule<'a> for Dot {
 
     fn rewrite(&self, r: &amdgpu::DotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (t, c) = (&self.0, self.1);
-        let ae = ty(rw, r.source_a).element_type().clone();
-        let be = ty(rw, r.source_b).element_type().clone();
-        let dest = ty(rw, r.dest_c);
+        let ae = rw.ty_of(r.source_a).element_type().clone();
+        let be = rw.ty_of(r.source_b).element_type().clone();
+        let dest = rw.ty_of(r.dest_c);
         let (ua, ub) = (r.unsigned_a, r.unsigned_b);
         let a = Cast::operand(rw, t, r.source_a, op);
         let a = pack_vector(rw, op, a);
@@ -158,7 +159,7 @@ impl<'a> Rule<'a> for Dot {
 /// WMMA 输入操作数（MLIR `wmmaPushInputOperand`）：≤ 8 位的元素打包成整数 / i32 向量，
 /// 原类型是整数时另给出 sign 标志
 fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: &Type<'_>, unsigned: bool) -> (ValueId, Option<bool>) {
-    let t = ty(rw, v);
+    let t = rw.ty_of(v);
     let e = t.element_type().clone();
     let Some(w) = e.bit_width().filter(|&w| w <= 8) else { return (v, None) };
     let sign = match orig.element_type() {
@@ -171,7 +172,7 @@ fn wmma_input(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, orig: &Type<'_>, 
     };
     let bits = t.element_count().unwrap_or(0) as u32 * w;
     let to = if bits <= 32 { int(bits) } else { Type::vector(&[i64::from(bits / 32)], &[], I32) };
-    let mut x = if ty(rw, v) == to { v } else { bitcast(rw, op, v, to) };
+    let mut x = if rw.ty_of(v) == to { v } else { bitcast(rw, op, v, to) };
     if bits < 32 {
         x = make(rw, op, &llvm::ZExtOp { arg: x, res: I32, ..Default::default() });
     }
@@ -195,10 +196,10 @@ impl<'a> Rule<'a> for Wmma {
         if !rdna3 && !rdna4(c) {
             return false;
         }
-        let (ao, bo, co) = (ty(rw, r.source_a), ty(rw, r.source_b), ty(rw, r.dest_c));
+        let (ao, bo, co) = (rw.ty_of(r.source_a), rw.ty_of(r.source_b), rw.ty_of(r.dest_c));
         let (ae, be, de) = (ao.element_type().clone(), bo.element_type().clone(), co.element_type().clone());
-        let k = super::attr_int(&r.k);
-        let subword = r.subword_offset.as_ref().map_or(0, super::attr_int);
+        let k = r.k.as_i64().unwrap_or(0);
+        let subword = r.subword_offset.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
         if c.major >= 12 && subword != 0 {
             return false;
         }
@@ -241,15 +242,15 @@ impl<'a> Rule<'a> for Wmma {
         let out = t.convert(&r.dest_d);
         let raw_out = bf16_to_i16(&out).unwrap_or_else(|| out.clone());
         let mut a = Cast::operand(rw, t, r.source_a, op);
-        if let Some(i) = bf16_to_i16(&ty(rw, a)) {
+        if let Some(i) = bf16_to_i16(&rw.ty_of(a)) {
             a = bitcast(rw, op, a, i);
         }
         let mut b = Cast::operand(rw, t, r.source_b, op);
-        if let Some(i) = bf16_to_i16(&ty(rw, b)) {
+        if let Some(i) = bf16_to_i16(&rw.ty_of(b)) {
             b = bitcast(rw, op, b, i);
         }
         let mut cv = Cast::operand(rw, t, r.dest_c, op);
-        if let Some(i) = bf16_to_i16(&ty(rw, cv)) {
+        if let Some(i) = bf16_to_i16(&rw.ty_of(cv)) {
             cv = bitcast(rw, op, cv, i);
         }
         let (a, sa) = wmma_input(rw, op, a, &ao, r.unsigned_a);

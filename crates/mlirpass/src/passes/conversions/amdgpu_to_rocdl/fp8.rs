@@ -1,10 +1,12 @@
 //! 窄浮点打包转换：`amdgpu.ext_packed_fp8`、`packed_trunc_2xfp8`、`packed_stoch_round_fp8`、
 //! `scaled_ext_packed`、`packed_scaled_trunc`、`scaled_ext_packed_matrix`
 
+use crate::consts::IrBuild;
+use mlirformat::At;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, attr_int, bitcast, i1, i32_attr, i32_const, int, make, ty};
+use super::{I32, bitcast, i1, i32_attr, int, make};
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -57,12 +59,12 @@ fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: &Type<'_>, w
         make(rw, op, &llvm::UndefOp { res: wide.clone(), ..Default::default() })
     };
     if src_ty.shaped().is_none() {
-        let c0 = i32_const(rw, op, 0);
+        let c0 = rw.llvm_int_const(32, 0, At::Before(op));
         return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: wide.clone(), ..Default::default() });
     }
     let elem = wide.element_type().clone();
     for i in 0..src_ty.element_count().unwrap_or(0) {
-        let idx = i32_const(rw, op, i as i64);
+        let idx = rw.llvm_int_const(32, i as i64, At::Before(op));
         let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: elem.clone(), ..Default::default() });
         v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: wide.clone(), ..Default::default() });
     }
@@ -99,7 +101,7 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         if !has_fp8(self.1) {
             return false;
         }
-        let st = ty(rw, r.source);
+        let st = rw.ty_of(r.source);
         let Some(k) = float_kind(&st) else { return false };
         let (bf8, fp8) = (is_bf8(self.1, k), is_fp8(self.1, k));
         if !bf8 && !fp8 {
@@ -112,7 +114,7 @@ impl<'a> Rule<'a> for ExtPackedFp8 {
         }
         let src = bitcast(rw, op, src, I32);
         let res = self.0.convert(&r.res);
-        let idx = attr_int(&r.index);
+        let idx = r.index.as_i64().unwrap_or(0);
         let v = match (r.res.shaped().is_some(), bf8) {
             (true, true) => make(rw, op, &rocdl::CvtPkF32Bf8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
             (true, false) => make(rw, op, &rocdl::CvtPkF32Fp8Op { src, word_sel: i1(idx != 0), res, ..Default::default() }),
@@ -143,12 +145,12 @@ impl<'a> Rule<'a> for PackedTrunc2xFp8 {
         let b = match r.source_b {
             Some(b) => Cast::operand(rw, &self.0, b, op),
             None => {
-                let at = ty(rw, a);
+                let at = rw.ty_of(a);
                 make(rw, op, &llvm::UndefOp { res: at, ..Default::default() })
             }
         };
         let old = existing(rw, &self.0, op, r.existing, &I32, false);
-        let sel = i1(attr_int(&r.word_index) != 0);
+        let sel = i1(r.word_index.as_i64().unwrap_or(0) != 0);
         let v = if bf8 {
             make(rw, op, &rocdl::CvtPkBf8F32Op { src_a: a, src_b: b, old, word_sel: sel, res: I32, ..Default::default() })
         } else {
@@ -176,7 +178,7 @@ impl<'a> Rule<'a> for PackedStochRoundFp8 {
         let a = Cast::operand(rw, &self.0, r.source, op);
         let stoch = Cast::operand(rw, &self.0, r.stochiastic_param, op);
         let old = existing(rw, &self.0, op, r.existing, &I32, false);
-        let sel = i32_attr(attr_int(&r.store_index));
+        let sel = i32_attr(r.store_index.as_i64().unwrap_or(0));
         let v = if bf8 {
             make(rw, op, &rocdl::CvtSrBf8F32Op { src_a: a, src_b: stoch, old, byte_sel: sel, res: I32, ..Default::default() })
         } else {
@@ -213,7 +215,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         if self.1 != GFX950 {
             return false;
         }
-        let st = ty(rw, r.source);
+        let st = rw.ty_of(r.source);
         let (Some(k), Some(w)) = (float_kind(&st), wide(&r.res)) else { return false };
         let packed = match k {
             FloatKind::F8E5M2 | FloatKind::F8E4M3FN => Type::vector(&[4], &[], int(8)),
@@ -227,7 +229,7 @@ impl<'a> Rule<'a> for ScaledExtPacked {
         let src = bitcast(rw, op, src, I32);
         let scale = Cast::operand(rw, &self.0, r.scale, op);
         let res = self.0.convert(&r.res);
-        let idx = attr_int(&r.index);
+        let idx = r.index.as_i64().unwrap_or(0);
         let (b, i) = (i1(idx != 0), i32_attr(idx));
         let v = match (k, w) {
             (FloatKind::F8E5M2, Wide::F32) => make(rw, op, &rocdl::CvtScaleF32PkF32Bf8Op { src, scale, src_lo_hi_sel: b, res, ..Default::default() }),
@@ -255,7 +257,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         if self.1 != GFX950 {
             return false;
         }
-        let st = ty(rw, r.source);
+        let st = rw.ty_of(r.source);
         let (Some(k), Some(w)) = (float_kind(&r.res), wide(&st)) else { return false };
         if !matches!(k, FloatKind::F8E5M2 | FloatKind::F8E4M3FN | FloatKind::F4E2M1FN) {
             return false;
@@ -265,7 +267,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         let scale = Cast::operand(rw, &self.0, r.scale, op);
         if st.element_count().unwrap_or(0) < 2 {
-            let c0 = i32_const(rw, op, 0);
+            let c0 = rw.llvm_int_const(32, 0, At::Before(op));
             let elem = st.element_type().clone();
             let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: elem.clone(), ..Default::default() });
             let v2 = Type::vector(&[2], &[], elem);
@@ -273,15 +275,15 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: v2, ..Default::default() });
         }
         let (a, b) = if w == Wide::F32 {
-            let c0 = i32_const(rw, op, 0);
-            let c1 = i32_const(rw, op, 1);
+            let c0 = rw.llvm_int_const(32, 0, At::Before(op));
+            let c1 = rw.llvm_int_const(32, 1, At::Before(op));
             let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: F32, ..Default::default() });
             let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: F32, ..Default::default() });
             (a, b)
         } else {
             (src, src)
         };
-        let idx = attr_int(&r.index);
+        let idx = r.index.as_i64().unwrap_or(0);
         let (bs, is) = (i1(idx != 0), i32_attr(idx));
         let res = int_res;
         let v = match (k, w) {
@@ -318,7 +320,7 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
         if self.1 != GFX1250 {
             return false;
         }
-        let st = ty(rw, r.source);
+        let st = rw.ty_of(r.source);
         let (Some(k), Some(w)) = (float_kind(&st), wide(&r.res)) else { return false };
         let (packed, bits) = match k {
             FloatKind::F4E2M1FN => (I32, 4),
@@ -326,7 +328,7 @@ impl<'a> Rule<'a> for ScaledExtPackedMatrix {
             FloatKind::F6E2M3FN | FloatKind::F6E3M2FN => (Type::vector(&[3], &[], I32), 6),
             _ => return false,
         };
-        let sel = scale_sel(attr_int(&r.block_size), bits, attr_int(&r.first_scale_lane) / 16, attr_int(&r.first_scale_byte));
+        let sel = scale_sel(r.block_size.as_i64().unwrap_or(0), bits, r.first_scale_lane.as_i64().unwrap_or(0) / 16, r.first_scale_byte.as_i64().unwrap_or(0));
         let scale = Cast::operand(rw, &self.0, r.scale, op);
         let scale = bitcast(rw, op, scale, I32);
         let src = Cast::operand(rw, &self.0, r.source, op);

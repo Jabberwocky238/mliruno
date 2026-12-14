@@ -18,13 +18,14 @@ mod mfma;
 mod sync;
 mod wmma;
 
+use crate::consts::IrBuild;
+use mlirformat::At;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, OpId, Signedness, Type, ValueId};
+use mlircontext::{Attribute, OpId, Signedness, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Exec, SsaCfg};
 
-use super::llvm_const::LlvmConst;
 use super::{Cast, Lowering, LlvmTypes};
 use crate::{Chipset, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -69,11 +70,6 @@ const fn int(width: u32) -> Type<'static> {
     Type::Integer { signedness: Signedness::Signless, width }
 }
 
-/// 整数属性的值（标量或 splat）
-fn attr_int(a: &Attribute<'_>) -> i64 {
-    Const::try_from(a).ok().and_then(|k| k.values.first().copied()).and_then(|v| v.int()).map_or(0, |v| v.signed() as i64)
-}
-
 /// 布尔属性（缺省 `false`）
 fn attr_bool(a: &Option<Attribute<'_>>) -> bool {
     matches!(a, Some(Attribute::Bool(true)))
@@ -97,15 +93,6 @@ where
     Cast::make(rw, op, t)
 }
 
-fn ty(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
-    use mlircontext::IntoStatic;
-    rw.ssa().value(v).ty().clone().into_static()
-}
-
-fn i32_const(rw: &mut Rewriter<'_, '_>, op: OpId, v: i64) -> ValueId {
-    LlvmConst::new(rw, op).int(&I32, v)
-}
-
 fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -> ValueId {
     make(rw, op, &llvm::BitcastOp { arg: v, res: to, ..Default::default() })
 }
@@ -120,7 +107,7 @@ fn bits(t: &Type<'_>) -> Option<u32> {
 
 /// 值拆成若干个 `dst` 类型的值（MLIR `LLVM::decomposeValue`；只支持整数、浮点、向量）
 fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'static>) -> Option<Vec<ValueId>> {
-    let st = ty(rw, src);
+    let st = rw.ty_of(src);
     if st == *dst {
         return Some(alloc::vec![src]);
     }
@@ -145,7 +132,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     let vt = Type::vector(&[i64::from(n)], &[], dst.clone());
     let v = bitcast(rw, op, src, vt);
     Some((0..n).map(|i| {
-        let idx = i32_const(rw, op, i64::from(i));
+        let idx = rw.llvm_int_const(32, i64::from(i), At::Before(op));
         make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() })
     }).collect())
 }
@@ -153,7 +140,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
 /// 若干值合成一个 `dst` 类型的值（MLIR `LLVM::composeValue`，[`decompose`] 的反操作）
 fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'static>) -> ValueId {
     let front = src[0];
-    let ft = ty(rw, front);
+    let ft = rw.ty_of(front);
     if ft == *dst {
         return front;
     }
@@ -167,7 +154,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
             }
             res = make(rw, op, &llvm::TruncOp { arg: res, res: int(db), ..Default::default() });
         }
-        if ty(rw, res) != *dst {
+        if rw.ty_of(res) != *dst {
             res = bitcast(rw, op, res, dst.clone());
         }
         return res;
@@ -176,7 +163,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
     let vt = Type::vector(&[i64::from(n)], &[], ft);
     let mut res = make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
-        let idx = i32_const(rw, op, i as i64);
+        let idx = rw.llvm_int_const(32, i as i64, At::Before(op));
         res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt.clone(), ..Default::default() });
     }
     if n * fb != db {
@@ -185,7 +172,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
         if *dst != int(db) {
             res = bitcast(rw, op, res, dst.clone());
         }
-    } else if ty(rw, res) != *dst {
+    } else if rw.ty_of(res) != *dst {
         res = bitcast(rw, op, res, dst.clone());
     }
     res

@@ -8,7 +8,7 @@ use mlircontext::{Attribute, Extended, NamedAttr, Op, OpId, Str, Type};
 use mlirformat::At;
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{attr_int, i32_attr};
+use super::{i32_attr};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, chipset: Chipset) {
@@ -43,19 +43,19 @@ impl<'a> Rule<'a> for MemoryCounterWait {
     fn rewrite(&self, r: &amdgpu::MemoryCounterWaitOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if self.0.major >= 12 {
             if let Some(a) = &r.ds {
-                rw.create(&rocdl::WaitDscntOp { count: i16_attr(attr_int(a)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitDscntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.load {
-                rw.create(&rocdl::WaitLoadcntOp { count: i16_attr(attr_int(a)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitLoadcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.store {
-                rw.create(&rocdl::WaitStorecntOp { count: i16_attr(attr_int(a)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitStorecntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.exp {
-                rw.create(&rocdl::WaitExpcntOp { count: i16_attr(attr_int(a)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitExpcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             if let Some(a) = &r.tensor {
-                rw.create(&rocdl::WaitTensorcntOp { count: i16_attr(attr_int(a)), ..Default::default() }, op);
+                rw.create(&rocdl::WaitTensorcntOp { count: i16_attr(a.as_i64().unwrap_or(0)), ..Default::default() }, op);
             }
             rw.erase(op);
             return true;
@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
             return false;
         }
         // 没给的计数器按 1024：编码时截到该代的上限
-        let get = |a: &Option<Attribute<'_>>| a.as_ref().map_or(1024, |a| attr_int(a) as u32);
+        let get = |a: &Option<Attribute<'_>>| a.as_ref().map_or(1024, |a| a.as_i64().unwrap_or(0) as u32);
         let vm = match (&r.load, &r.store) {
             (Some(_), Some(_)) => get(&r.load) + get(&r.store),
             (Some(_), None) => get(&r.load),

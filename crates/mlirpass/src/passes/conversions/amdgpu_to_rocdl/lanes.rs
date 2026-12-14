@@ -1,11 +1,13 @@
 //! 跨 lane 数据交换：`amdgpu.swizzle_bitmode`、`permlane_swap`、`permlane_var`、`dpp`
 
+use crate::consts::IrBuild;
+use mlirformat::At;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Type};
 use mlirformat::dialects::{amdgpu, llvm, rocdl};
 
-use super::{I32, attr_bool, attr_int, bitcast, compose, decompose, i1, i32_attr, i32_const, int, make, ty};
+use super::{I32, attr_bool, bitcast, compose, decompose, i1, i32_attr, int, make};
 use crate::passes::conversions::arith_to_llvm::llvm_struct;
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
@@ -24,10 +26,10 @@ impl<'a> Rule<'a> for Swizzle {
         let src = Cast::operand(rw, &self.0, r.src, op);
         let Some(parts) = decompose(rw, op, src, &I32) else { return false };
         // 第 15 位为 0：位模式 swizzle
-        let mask = attr_int(&r.and_mask) | (attr_int(&r.or_mask) << 5) | (attr_int(&r.xor_mask) << 10);
-        let m = i32_const(rw, op, mask);
+        let mask = r.and_mask.as_i64().unwrap_or(0) | (r.or_mask.as_i64().unwrap_or(0) << 5) | (r.xor_mask.as_i64().unwrap_or(0) << 10);
+        let m = rw.llvm_int_const(32, mask, At::Before(op));
         let out: Vec<_> = parts.into_iter().map(|v| make(rw, op, &rocdl::DsSwizzleOp { src: v, offset: m, res: I32, ..Default::default() })).collect();
-        let st = ty(rw, src);
+        let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
         Cast::replace(rw, op, &[v]);
         true
@@ -47,10 +49,10 @@ impl<'a> Rule<'a> for Permlane {
         let src = Cast::operand(rw, &self.0, r.src, op);
         let Some(parts) = decompose(rw, op, src, &I32) else { return false };
         let (fi, bc) = (attr_bool(&r.fetch_inactive), attr_bool(&r.bound_ctrl));
-        let row = attr_int(&r.row_length);
+        let row = r.row_length.as_i64().unwrap_or(0);
         let mut out = Vec::with_capacity(parts.len());
         for v in parts {
-            let vt = ty(rw, v);
+            let vt = rw.ty_of(v);
             let pair = llvm_struct(&[vt.clone(), vt.clone()]);
             let res = if row == 16 {
                 make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
@@ -62,7 +64,7 @@ impl<'a> Rule<'a> for Permlane {
             let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: int(1), ..Default::default() });
             out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
         }
-        let st = ty(rw, src);
+        let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
         Cast::replace(rw, op, &[v]);
         true
@@ -94,7 +96,7 @@ impl<'a> Rule<'a> for PermlaneVar {
                 }
             })
             .collect();
-        let st = ty(rw, src);
+        let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
         Cast::replace(rw, op, &[v]);
         true
@@ -115,7 +117,7 @@ impl<'a> Rule<'a> for Dpp {
     fn rewrite(&self, r: &amdgpu::DPPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = Cast::operand(rw, &self.0, r.src, op);
         let old = Cast::operand(rw, &self.0, r.old, op);
-        let st = ty(rw, src);
+        let st = rw.ty_of(src);
         let Some(w) = st.bit_width() else { return false };
         let float = matches!(st, Type::Float(_));
         let llvm_ty = if w < 32 {
@@ -127,7 +129,7 @@ impl<'a> Rule<'a> for Dpp {
         };
         let src_int = int(w);
         let widen = |rw: &mut Rewriter<'_, 'a>, v| {
-            let vt = ty(rw, v);
+            let vt = rw.ty_of(v);
             let Some(vw) = vt.bit_width() else { return v };
             if vw > 16 {
                 return v;
@@ -138,7 +140,7 @@ impl<'a> Rule<'a> for Dpp {
             }
             let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
             let undef = make(rw, op, &llvm::UndefOp { res: vec.clone(), ..Default::default() });
-            let zero = i32_const(rw, op, 0);
+            let zero = rw.llvm_int_const(32, 0, At::Before(op));
             let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: vec, ..Default::default() });
             bitcast(rw, op, v, llvm_ty.clone())
         };
@@ -146,10 +148,10 @@ impl<'a> Rule<'a> for Dpp {
         let old = widen(rw, old);
         let kind = alloc::format!("{}", r.kind);
         let kind = kind.trim_end_matches('>').rsplit([' ', '<']).next().unwrap_or("");
-        let arg = || r.perm_argument.as_ref().map_or(0, attr_int);
+        let arg = || r.perm_argument.as_ref().map_or(0, |a| a.as_i64().unwrap_or(0));
         let ctrl = match kind {
             "quad_perm" => match &r.perm_argument {
-                Some(Attribute::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (attr_int(x) << (2 * i))),
+                Some(Attribute::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (x.as_i64().unwrap_or(0) << (2 * i))),
                 _ => 0,
             },
             "row_shl" => arg() + ROW_SHL0,
@@ -165,8 +167,8 @@ impl<'a> Rule<'a> for Dpp {
             "row_bcast_31" => 0x143,
             _ => return false,
         };
-        let row_mask = r.row_mask.as_ref().map_or(0xf, attr_int);
-        let bank_mask = r.bank_mask.as_ref().map_or(0xf, attr_int);
+        let row_mask = r.row_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
+        let bank_mask = r.bank_mask.as_ref().map_or(0xf, |a| a.as_i64().unwrap_or(0));
         let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: llvm_ty, ..Default::default() };
         let mut res = make(rw, op, &upd);
         if w < 32 {

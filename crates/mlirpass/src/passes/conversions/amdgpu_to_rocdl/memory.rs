@@ -1,10 +1,11 @@
 //! 访存：`amdgpu.transpose_load`、`global_transpose_load`、`gather_to_lds`
 
 
+use crate::consts::IrBuild;
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, rocdl};
 
-use super::{I32, bitcast, i32_attr, make, ty};
+use super::{I32, bitcast, i32_attr, make};
 use crate::passes::conversions::vector_to_llvm::element_ptr;
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
@@ -29,7 +30,7 @@ fn tr_result(types: &LlvmTypes, res: &Type<'_>, n: usize, w: u32) -> Type<'stati
 /// 结果不同型时 bitcast 回转换后的结果类型，再替换
 fn finish(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, op: OpId, v: ValueId, res: &Type<'_>) -> bool {
     let rt = types.convert(res);
-    let v = if ty(rw, v) == rt { v } else { bitcast(rw, op, v, rt) };
+    let v = if rw.ty_of(v) == rt { v } else { bitcast(rw, op, v, rt) };
     Cast::replace(rw, op, &[v]);
     true
 }
@@ -45,7 +46,7 @@ impl<'a> Rule<'a> for TransposeLoad {
         if c != GFX950 && c < GFX1250 {
             return false;
         }
-        let mty = ty(rw, r.src);
+        let mty = rw.ty_of(r.src);
         if mty.element_type().bit_width().is_none_or(|w| w < 8) {
             return false;
         }
