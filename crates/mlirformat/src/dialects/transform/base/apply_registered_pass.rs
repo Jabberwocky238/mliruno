@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.apply_registered_pass",
-    traits(TransformHandleTypeInterface(target), TransformParamTypeInterface(dynamic_options), TransformHandleTypeInterface(result))
+    traits(TransformHandleTypeInterface(target), TransformParamTypeInterface(dynamic_options), TransformHandleTypeInterface(result), ApplyRegisteredPass(options, dynamic_options))
 )]
 pub struct ApplyRegisteredPassOp {
     pub target: ValueId,

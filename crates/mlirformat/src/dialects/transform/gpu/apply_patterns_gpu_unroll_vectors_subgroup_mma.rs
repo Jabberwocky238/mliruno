@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "transform.apply_patterns.gpu.unroll_vectors_subgroup_mma",
-    format = "`[` $m `,` $n `,` $k `]` attr-dict"
+    format = "`[` $m `,` $n `,` $k `]` attr-dict",
+    traits(UnrollSubgroupMmaAttrs(m, n, k))
 )]
 pub struct ApplyUnrollVectorsSubgroupMmaOp {
     #[attr(int = "i64")]

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.structured.bufferize_to_allocation",
     format = "$target attr-dict `:` type($target)",
-    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target))
+    traits(ReportTrackingListenerFailuresOpTrait, TransformHandleTypeInterface(target), BufferizeToAllocation(memcpy_op, alloc_op))
 )]
 pub struct BufferizeToAllocationOp {
     pub target: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.tune.knob",
     format = "`<` $name `>` (`=` $selected^ `from`)? `options` `=` $options attr-dict `->` type(results)",
-    traits(TransformParamTypeInterface(result))
+    traits(TransformParamTypeInterface(result), Knob(options, selected))
 )]
 pub struct KnobOp {
     pub name: Attribute<'static>,

@@ -5,7 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.get_operand",
-    traits(NavigationTransformOpTrait, TransformHandleTypeInterface(target), TransformValueHandleTypeInterface(result))
+    traits(NavigationTransformOpTrait, TransformHandleTypeInterface(target), TransformValueHandleTypeInterface(result), MatchDims(raw_position_list, is_inverted, is_all))
 )]
 pub struct GetOperandOp {
     pub target: ValueId,

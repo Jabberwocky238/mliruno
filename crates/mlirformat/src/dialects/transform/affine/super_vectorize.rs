@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.affine.super_vectorize",
     format = "$target $vector_sizes (`fastest_varying_pattern` `=` $fastest_varying_pattern^)? (`vectorize_reductions` `=` $vectorize_reductions^)? attr-dict `:` type($target)",
-    traits(TransformHandleTypeInterface(target))
+    traits(TransformHandleTypeInterface(target), SuperVectorize(vector_sizes, fastest_varying_pattern))
 )]
 pub struct SuperVectorizeOp {
     pub target: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.split_handle",
     format = "$handle attr-dict `:` functional-type(operands, results)",
-    traits(FunctionalStyleTransformOpTrait)
+    traits(FunctionalStyleTransformOpTrait, SplitHandle(handle, overflow_result, results))
 )]
 pub struct SplitHandleOp {
     pub handle: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "transform.bufferization.one_shot_bufferize",
     format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, results)",
-    traits(FunctionalStyleTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed))
+    traits(FunctionalStyleTransformOpTrait, TransformHandleTypeInterface(target), TransformHandleTypeInterface(transformed), OneShotBufferize(memcpy_op, print_conflicts, dump_alias_sets, test_analysis_only))
 )]
 pub struct OneShotBufferizeOp {
     pub target: ValueId,
