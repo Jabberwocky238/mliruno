@@ -413,6 +413,71 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
         }
         return true;
     }
+    vectorize_branch_args::<T>(cx, ssa, blk, widen)
+}
+
+/// 第二种种子：块尾 `llvm.br` 传给后继的连续 VF 个同类标量实参（循环携带的值，如 matmul4 展开后每圈的 m[i][0..4]——
+/// 种子写没有，m 已在寄存器里；同 LLVM SLP 从 phi 出发）。树照常建，向量值建在跳转前，实参换成逐道 extractelement。
+fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlircontext::BlockId, widen: &WidenTable) -> bool {
+    let Some(term) = ssa.block(blk).last_op() else { return false };
+    let Some(br) = ssa.op(term).get::<llvm::BrOp>() else { return false };
+    let args = br.dest_operands.clone();
+    let mut i = 0;
+    while i < args.len() {
+        let Some((w, f)) = lane_of(ssa, args[i]) else {
+            i += 1;
+            continue;
+        };
+        let vf = (T::VECTOR_BITS / w) as usize;
+        if vf < 2 || i + vf > args.len() || !T::vector_op(VecOp::Extract, w, f) {
+            i += 1;
+            continue;
+        }
+        let vals = &args[i..i + vf];
+        let same = vals.iter().all(|&v| lane_of(ssa, v) == Some((w, f)));
+        let local = vals.iter().all(|&v| ssa.value(v).defining_op().is_some_and(|o| ssa.op(o).parent_block() == Some(blk)));
+        let mut uniq = vals.to_vec();
+        uniq.sort();
+        uniq.dedup();
+        if !same || !local || uniq.len() != vf {
+            i += 1;
+            continue;
+        }
+        let mut tree = Tree::<T> { widen, vf: vf as u64, nodes: Vec::new(), members: Vec::new(), _t: core::marker::PhantomData };
+        let root = tree.build(ssa, blk, vals, 0);
+        if !matches!(tree.nodes[root], Node::Op { .. }) {
+            i += 1;
+            continue;
+        }
+        let (vector, scalar) = tree.cost(ssa, &[term]);
+        // 实参：vf 个标量 → 1 个向量 + vf 次取道
+        if vector + vf as u64 >= scalar {
+            i += 1;
+            continue;
+        }
+        let at = At::Before(term);
+        let mut b = Build::new(ssa, cx.dialects());
+        let mut done = vec![None; tree.nodes.len()];
+        let v = tree.emit(&mut b, root, at, &mut done);
+        let ety = b.ty(vals[0]);
+        for (j, _) in vals.iter().enumerate() {
+            let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+            let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety.clone(), ..Default::default() }, at);
+            b.ssa.op_mut(term).set_operand(i + j, x);
+        }
+        let mut members = tree.members;
+        loop {
+            let dead: Vec<OpId> = members.iter().copied().filter(|&o| ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses()).collect();
+            if dead.is_empty() {
+                break;
+            }
+            for o in dead {
+                ssa.op_mut(o).erase();
+            }
+            members.retain(|&o| ssa.op(o).exists());
+        }
+        return true;
+    }
     false
 }
 
@@ -481,6 +546,36 @@ mod tests {
     }
 
     /// 读与种子写的区间重叠（同一基址）时不做
+    /// 循环携带的 4 个 f32（m[i][0..4]，没有种子写）：m·a 的一行按道做，跳转实参换成 extractelement
+    #[test]
+    fn branch_args_row() {
+        let src = r#"llvm.func @f(%a: !llvm.ptr, %s: f32) {
+  %z = llvm.mlir.constant(0.0 : f32) : f32
+  llvm.br ^bb1(%z, %z, %z, %z : f32, f32, f32, f32)
+^bb1(%m0: f32, %m1: f32, %m2: f32, %m3: f32):
+  %a1 = llvm.getelementptr %a[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a2 = llvm.getelementptr %a[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a3 = llvm.getelementptr %a[12] : (!llvm.ptr) -> !llvm.ptr, i8
+  %x0 = llvm.load %a : !llvm.ptr -> f32
+  %x1 = llvm.load %a1 : !llvm.ptr -> f32
+  %x2 = llvm.load %a2 : !llvm.ptr -> f32
+  %x3 = llvm.load %a3 : !llvm.ptr -> f32
+  %p0 = llvm.fmul %s, %x0 : f32
+  %p1 = llvm.fmul %s, %x1 : f32
+  %p2 = llvm.fmul %s, %x2 : f32
+  %p3 = llvm.fmul %s, %x3 : f32
+  %n0 = llvm.fadd %m0, %p0 : f32
+  %n1 = llvm.fadd %m1, %p1 : f32
+  %n2 = llvm.fadd %m2, %p2 : f32
+  %n3 = llvm.fadd %m3, %p3 : f32
+  llvm.br ^bb1(%n0, %n1, %n2, %n3 : f32, f32, f32, f32)
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("vector<4xf32>") && got.contains("llvm.extractelement") && !got.contains(": f32 -> f32"), "{got}");
+        assert_eq!(got.matches("llvm.fmul").count(), 1, "{got}");
+    }
+
     #[test]
     fn overlapping_not_moved() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %x: i32) {
