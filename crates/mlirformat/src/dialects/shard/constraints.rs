@@ -1,0 +1,74 @@
+//! shard 方言自己的结构约束（`ShardOps.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4）。报错同上游。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Context, Dim, OpId};
+
+use crate::{Constraint, SsaCfg};
+
+/// `Grid(shape)`：秩为正，各维非负或动态（`GridOp::verify`）
+pub struct Grid;
+
+impl Constraint<(&Attribute<'static>,)> for Grid {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape,): (&Attribute<'static>,)) -> Result<(), String> {
+        let dims = shape.dense_values().unwrap_or_default();
+        if dims.is_empty() {
+            return Err(String::from("rank of grid is expected to be a positive integer"));
+        }
+        if dims.iter().any(|&d| d < 0 && d != Dim::DYNAMIC) {
+            return Err(String::from("dimension size of a grid is expected to be non-negative or dynamic"));
+        }
+        Ok(())
+    }
+}
+
+/// `split_axes`（`[[0], [1, 2], []]`）的各组轴号；读不出时为 `None`
+fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
+    let s = alloc::format!("{a}").replace(' ', "");
+    let inner = s.strip_prefix('[')?.strip_suffix(']')?;
+    let mut groups = Vec::new();
+    let mut rest = inner;
+    while !rest.is_empty() {
+        let body = rest.strip_prefix('[')?;
+        let end = body.find(']')?;
+        let g = &body[..end];
+        groups.push(if g.is_empty() { Vec::new() } else { g.split(',').map(|x| x.parse().ok()).collect::<Option<Vec<i64>>>()? });
+        rest = body[end + 1..].strip_prefix(',').unwrap_or(&body[end + 1..]);
+    }
+    Some(groups)
+}
+
+/// `Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets)`（`ShardingOp::verify`）：轴号非负且不重复；
+/// halo 与分片偏移互斥；给了 halo 时个数是非空切分组数的两倍
+pub struct Sharding;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>)> for Sharding {
+    fn check(
+        _: &Context,
+        _: &SsaCfg<'_>,
+        _: OpId,
+        (axes, halo, offsets): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>),
+    ) -> Result<(), String> {
+        let Some(groups) = split_axes(axes) else { return Ok(()) };
+        let mut seen = Vec::new();
+        for &a in groups.iter().flatten() {
+            if a < 0 {
+                return Err(String::from("grid axis is expected to be non-negative"));
+            }
+            if seen.contains(&a) {
+                return Err(String::from("grid axis duplicated"));
+            }
+            seen.push(a);
+        }
+        let len = |x: &Option<Attribute<'static>>| x.as_ref().and_then(Attribute::dense_values).map_or(0, |v| v.len());
+        let (halo, offsets) = (len(halo), len(offsets));
+        if halo != 0 && offsets != 0 {
+            return Err(String::from("halo sizes and shard offsets are mutually exclusive"));
+        }
+        if halo != 0 && halo != 2 * groups.iter().filter(|g| !g.is_empty()).count() {
+            return Err(String::from("halo sizes must be specified for all split axes."));
+        }
+        Ok(())
+    }
+}

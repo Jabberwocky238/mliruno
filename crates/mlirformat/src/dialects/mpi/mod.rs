@@ -12,6 +12,9 @@ use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
+mod constraints;
+use constraints::{SameBufferElementType};
+
 #[mlir::dialect("mpi")]
 pub struct MpiDialect;
 

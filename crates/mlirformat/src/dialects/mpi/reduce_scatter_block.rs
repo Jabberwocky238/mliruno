@@ -3,7 +3,8 @@ use super::*;
 /// Equivalent to `MPI_Reduce_scatter_block(sendbuf, recvbuf, recvcount, dtype, op, comm)`
 #[mlir::op(
     "mpi.reduce_scatter_block",
-    format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?"
+    format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?",
+    traits(SameBufferElementType(sendbuf, recvbuf))
 )]
 pub struct ReduceScatterBlockOp {
     pub sendbuf: ValueId,

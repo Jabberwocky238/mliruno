@@ -5,7 +5,7 @@ use super::*;
 /// `shard.grid @name(shape = 2x?x4) {attrs}`（上游 `custom<DimensionList>`：各维用 `x` 连，动态维写 `?`）
 #[mlir::op(
     "shard.grid",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Grid(shape))
 )]
 pub struct GridOp {
     pub sym_name: String,
@@ -20,7 +20,10 @@ impl<'a> IRParse<'a> for GridOp {
         p.expect("shape")?;
         p.expect("=")?;
         let mut dims = Vec::new();
-        if !p.at(b')') {
+        // 秩 0 写作 `[]`（上游 `DimensionList`），由校验报错
+        if p.eat("[") {
+            p.expect("]")?;
+        } else if !p.at(b')') {
             loop {
                 if p.eat("?") {
                     dims.push(mlircontext::Dim::DYNAMIC);
