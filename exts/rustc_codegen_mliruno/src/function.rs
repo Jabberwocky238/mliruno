@@ -235,13 +235,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             rustc_attr_ir::InlineAttr::Hint => "inline_hint, ",
             rustc_attr_ir::InlineAttr::None => "",
         };
-        let personality = match self.personality.then(|| self.cx.tcx.lang_items().eh_personality()).flatten() {
-            Some(def_id) => {
-                let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
-                self.declare(&sym, &[], Some("i32"));
-                format!("personality = {}, ", symbol_ref(&sym))
-            }
-            None => String::new(),
+        // 同 cg_ssa 的 `eh_personality`：有 eh_personality 语言项用它的符号，没有（std 不在本 crate 里标它）时 gnu 目标用
+        // 外部的 `rust_eh_personality`
+        let personality = if self.personality {
+            let sym = match self.cx.tcx.lang_items().eh_personality() {
+                Some(def_id) => self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string(),
+                None => String::from("rust_eh_personality"),
+            };
+            self.declare(&sym, &[], Some("i32"));
+            format!("personality = {}, ", symbol_ref(&sym))
+        } else {
+            String::new()
         };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
