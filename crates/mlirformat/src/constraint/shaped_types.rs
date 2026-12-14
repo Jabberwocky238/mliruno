@@ -153,6 +153,61 @@ pub type AnyTensor = TensorOf<AnyType>;
 /// `AnyRankedTensor`
 pub type AnyRankedTensor = RankedTensorOf<AnyType>;
 
+/// `AnyUnrankedTensor`
+pub struct AnyUnrankedTensor;
+
+impl TypeConstraint for AnyUnrankedTensor {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<AnyType>(ty, ShapedKind::Tensor, |s| s.shape.is_none())
+    }
+
+    fn summary() -> String {
+        String::from("unranked tensor of any type values")
+    }
+}
+
+/// `AnyNon0RankedTensor`：秩至少为 1 的 tensor（名字同上游，带点）
+pub struct AnyNon0RankedTensor;
+
+impl TypeConstraint for AnyNon0RankedTensor {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<AnyType>(ty, ShapedKind::Tensor, |s| rank(s).is_some_and(|r| r >= 1))
+    }
+
+    fn summary() -> String {
+        String::from("non-0-ranked.tensor of any type values")
+    }
+}
+
+/// `AnyNon0RankedOrUnrankedTensor`
+pub struct AnyNon0RankedOrUnrankedTensor;
+
+impl TypeConstraint for AnyNon0RankedOrUnrankedTensor {
+    fn holds(ty: &Type<'_>) -> bool {
+        AnyUnrankedTensor::holds(ty) || AnyNon0RankedTensor::holds(ty)
+    }
+
+    fn summary() -> String {
+        String::from("non-0-ranked or unranked tensor")
+    }
+}
+
+/// `StaticShapeTensorOf<[T]>`：各维都是静态的有秩 tensor
+pub struct StaticShapeTensorOf<T>(PhantomData<T>);
+
+impl<T: TypeConstraint> TypeConstraint for StaticShapeTensorOf<T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        container::<T>(ty, ShapedKind::Tensor, |s| s.shape.as_ref().is_some_and(|d| d.iter().all(|x| matches!(x, Dim::Static(_)))))
+    }
+
+    fn summary() -> String {
+        format!("statically shaped tensor of {} values", T::summary())
+    }
+}
+
+/// `AnyStaticShapeTensor`
+pub type AnyStaticShapeTensor = StaticShapeTensorOf<AnyType>;
+
 /// `AnySparseTensor`：带 `#sparse_tensor.encoding` 的有秩 tensor
 pub struct AnySparseTensor;
 

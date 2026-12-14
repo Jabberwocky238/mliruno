@@ -62,3 +62,21 @@ fn gather_scatter() {
     err::<tensor::GatherOp>("func.func @f(%s: tensor<4x5xf32>, %i: tensor<1x2x1xindex>) { %0 = tensor.gather %s[%i] gather_dims([]) : (tensor<4x5xf32>, tensor<1x2x1xindex>) -> tensor<1x2x5xf32>  return }", "gather_dims must be non-empty");
     assert_eq!(verify::<tensor::GatherOp>("func.func @f(%s: tensor<4x5xf32>, %i: tensor<1x2x1xindex>) { %0 = tensor.gather %s[%i] gather_dims([0]) : (tensor<4x5xf32>, tensor<1x2x1xindex>) -> tensor<1x2x5xf32>  return }"), Ok(()));
 }
+
+/// 类型约束与 from_elements / bitcast / yield 的检查（上游 Dialect/Tensor/invalid.mlir）
+#[test]
+fn type_constraints() {
+    err::<tensor::DimOp>("func.func @f(%a: tensor<f32>, %i: index) { %0 = tensor.dim %a, %i : tensor<f32>  return }", "operand #0 must be non-0-ranked or unranked tensor, but got 'tensor<f32>'");
+    err::<tensor::RankOp>("func.func @f(%a: f32) { %0 = \"tensor.rank\"(%a) : (f32) -> index  return }", "operand #0 must be tensor of any non-token type values");
+    err::<tensor::BitcastOp>(
+        "func.func @f(%a: tensor<?xi64>) { %0 = tensor.bitcast %a : tensor<?xi64> to tensor<?xindex>  return }",
+        "result #0 must be tensor of signless integer or unsigned integer or signed integer or floating-point values, but got 'tensor<?xindex>'",
+    );
+    err::<tensor::BitcastOp>("func.func @f(%a: tensor<4xi32>) { %0 = tensor.bitcast %a : tensor<4xi32> to tensor<4xi64>  return }", "operand type 'tensor<4xi32>' and result type 'tensor<4xi64>' are cast incompatible");
+    err::<tensor::FromElementsOp>(
+        "func.func @f(%a: i32) { %0 = \"tensor.from_elements\"(%a) : (i32) -> tensor<2xi32>  return }",
+        "failed to verify that operand types match result element type",
+    );
+    assert_eq!(verify::<tensor::FromElementsOp>("func.func @f(%a: i32) { %0 = tensor.from_elements %a, %a : tensor<2xi32>  return }"), Ok(()));
+    assert_eq!(verify::<tensor::BitcastOp>("func.func @f(%a: tensor<4xi32>) { %0 = tensor.bitcast %a : tensor<4xi32> to tensor<4xf32>  return }"), Ok(()));
+}

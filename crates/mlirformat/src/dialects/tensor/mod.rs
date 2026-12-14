@@ -64,7 +64,7 @@ mod splat;
 mod yield_;
 
 use crate::{DynamicSizes, OffsetSizeStride};
-use constraints::{CastCompatible, CollapseShape, Concat, ExpandShape, ExtractIndices, ExtractSlice, Gather, GenerateBody, InsertIndices, InsertSlice, Pad, PadBody, ParallelInsertSlice, Reshape, Scatter};
+use constraints::{BitcastCompatible, CastCompatible, FromElementsTypes, CollapseShape, Concat, ExpandShape, ExtractIndices, ExtractSlice, Gather, GenerateBody, InsertIndices, InsertSlice, Pad, PadBody, ParallelInsertSlice, Reshape, Scatter};
 pub use bitcast::BitcastOp;
 pub use cast::CastOp;
 pub use collapse_shape::CollapseShapeOp;

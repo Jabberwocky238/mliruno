@@ -72,6 +72,38 @@ impl Constraint<(&ValueId, &Type<'static>)> for CastCompatible {
     }
 }
 
+/// `tensor.bitcast`：元素位宽相同、形状相容（`BitcastOp::areCastCompatible`，经 `CastOpInterface` 校验）
+pub struct BitcastCompatible;
+
+impl Constraint<(&ValueId, &Type<'static>)> for BitcastCompatible {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let src = ssa.value(*source).ty();
+        let same_width = src.element_type().bit_width().is_some() && src.element_type().bit_width() == dest.element_type().bit_width();
+        let compatible = match (dims(src), dims(dest)) {
+            (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| p == q || *p == Dim::DYNAMIC || *q == Dim::DYNAMIC),
+            _ => true,
+        };
+        if same_width && compatible {
+            return Ok(());
+        }
+        Err(format!("operand type '{src}' and result type '{dest}' are cast incompatible"))
+    }
+}
+
+/// `tensor.from_elements`：操作数个数是结果的元素个数、类型都是结果的元素类型（ODS 的 `TypesMatchWith`）
+pub struct FromElementsTypes;
+
+impl Constraint<(&Vec<ValueId>, &Type<'static>)> for FromElementsTypes {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (elements, result): (&Vec<ValueId>, &Type<'static>)) -> Result<(), String> {
+        let Some(n) = dims(result).filter(|d| d.iter().all(|x| *x >= 0)).map(|d| d.iter().product::<i64>()) else { return Ok(()) };
+        let elem = result.element_type();
+        if usize::try_from(n).ok() == Some(elements.len()) && elements.iter().all(|v| ssa.value(*v).ty() == elem) {
+            return Ok(());
+        }
+        Err(String::from("failed to verify that operand types match result element type"))
+    }
+}
+
 /// `tensor.concat`：`ConcatOp::verify`
 pub struct Concat;
 
