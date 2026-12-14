@@ -438,8 +438,23 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         self.v(&aarch64::AddExt { rn: a, rm: k, rd, option: 3, amount: 0 })
     }
 
-    /// `a + (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `add x, x, w, sxtw #sh`（同 LLVM）
+    /// `v` 是只被一处用的取负（`sub zr, x` 或 `sub (movz #0), x`，宽 `wide`）时的 `x`：`a + v` 改成 `sub a, x`
+    fn negated(&self, v: ValueId, wide: bool) -> Option<ValueId> {
+        let ssa = self.rw.ssa();
+        let val = ssa.value(v);
+        let s = val.defining::<aarch64::SubShift>()?;
+        // 常量最后一轮才转：这时 `0` 还是 llvm 常量接的类型转换
+        let cast_zero = ssa.value(s.rn).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(x) == Some(0)));
+        let zero = self.is_zero_reg(s.rn) || cast_zero || ssa.value(s.rn).defining::<aarch64::Movz>().is_some_and(|m| m.imm16 == 0);
+        (val.uses().len() == 1 && zero && s.amount == 0 && s.rd.num.is_none() && s.rd.wide == wide).then_some(s.rm)
+    }
+
+    /// `a + (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `add x, x, w, sxtw #sh`（同 LLVM）；`b` 是取负的
+    /// `-x` 时 `sub a, x, lsl #sh`（同 LLVM）
     pub(super) fn add_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
+        if let Some(x) = self.negated(b, true) {
+            return self.v(&aarch64::SubShift { rn: a, rm: x, rd: XV, shift: 0, amount: sh });
+        }
         if sh <= 4
             && !self.is_zero_reg(a)
             && let Some((src, option)) = self.ext_src(b)
@@ -664,6 +679,13 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             && let Some((src, option)) = W::ext_src(self, a)
         {
             return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
+        }
+        // `a + (-x)`：`sub a, x`（取负没人用了，收尾删掉）
+        if let Some(x) = self.negated(b, W::BITS == 64) {
+            return self.v(&aarch64::SubShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+        }
+        if let Some(x) = self.negated(a, W::BITS == 64) {
+            return self.v(&aarch64::SubShift { rn: b, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
         if let Some((rm, shift, amount)) = self.shifted(b) {
             return self.v(&aarch64::AddShift { rn: a, rm, rd: self.xv(), shift, amount });
