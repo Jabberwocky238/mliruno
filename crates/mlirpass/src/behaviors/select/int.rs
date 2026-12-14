@@ -339,7 +339,9 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
             let here = !same_block || o.parent_block() == op.parent_block();
             let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
             let br = o.name() == "llvm.cond_br" && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
-            here && (sel || br)
+            // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`
+            let zx = o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == v);
+            here && (sel || br || zx)
         })
 }
 
@@ -590,6 +592,16 @@ impl<'a> Select<'a> for llvm::ZExtOp {
             return true;
         }
         let r = self;
+        // 源是只当条件用的比较（[`flag_users`]）：跟前重发比较、按条件码取 0 / 1，不先物化再用
+        if let Some(d) = e.rw().ssa().value(r.arg).defining_op()
+            && flag_users::<E>(e.rw(), d, false)
+        {
+            let Some((flags, cond)) = cond_flags(e, d) else { return false };
+            let v = e.setcc(flags, cond);
+            e.replace(op, &[v]);
+            erase_if_dead(e, d);
+            return true;
+        }
         // 只被一次能用 `umull` 的乘法用到：留给乘法直接读源
         let res = e.rw().ssa().op(op).result(0);
         if let [u] = e.rw().ssa().value(res).uses()
