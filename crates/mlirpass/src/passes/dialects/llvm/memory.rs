@@ -397,8 +397,129 @@ impl<'a> Rule<'a> for StoreForward {
 }
 
 /// 登记到 instcombine
+/// 地址拆成（基址, 动态下标的 x, 字节偏移）：先剥常量偏移的 gep，再认一个动态下标的 gep（下标是 `x + c` 时 c 折进偏移）
+fn split_addr(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
+    let (b, off) = alias::decompose(ssa, p);
+    let Some(g) = ssa.value(b).defining::<llvm::GEPOp>() else { return (b, None, off) };
+    let (Some(&d), 1) = (g.dynamic_indices.first(), g.dynamic_indices.len()) else { return (b, None, off) };
+    let size = match &g.elem_type {
+        Attribute::Type(t) => alias::size_of(&LlvmLayout::<P64>::new(), t),
+        _ => None,
+    };
+    let (Some(size), Attribute::DenseArray { values, .. }) = (size, &g.raw_constant_indices) else { return (b, None, off) };
+    if values.len() != 1 {
+        return (b, None, off);
+    }
+    let (gb, go) = alias::decompose(ssa, g.base);
+    let (x, c) = match ssa.value(d).defining::<llvm::AddOp>().and_then(|a| super::instcombine::cint(ssa, a.rhs).map(|c| (a.lhs, c as i64))) {
+        Some((x, c)) => (x, c),
+        None => (d, 0),
+    };
+    match c.checked_mul(size as i64).and_then(|c| c.checked_add(off)).and_then(|c| c.checked_add(go)) {
+        Some(o) => (gb, Some(x), o),
+        None => (b, None, off),
+    }
+}
+
+/// 可识别的对象（同 LLVM isIdentifiedObject）：`alloca`、全局量的地址、带 `llvm.noalias` 的函数参数；两个不同的互不重叠
+fn identified(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
+    match ssa.value(v).def() {
+        mlirformat::Def::Result(o, _) => ssa.op(o).is::<llvm::AllocaOp>() || ssa.op(o).is::<llvm::AddressOfOp>(),
+        mlirformat::Def::Arg(b, i) => {
+            let Some(f) = ssa.block(b).parent_op().and_then(|f| ssa.op(f).get::<llvm::LLVMFuncOp>()) else { return false };
+            let entry = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied());
+            let Some(Attribute::Array(all)) = &f.arg_attrs else { return false };
+            entry == Some(b) && matches!(all.get(i as usize), Some(Attribute::Dict(d)) if d.iter().any(|n| &*n.name == "llvm.noalias"))
+        }
+        _ => false,
+    }
+}
+
+/// 会写内存（或有别的副作用）的 op：不能跨过它挪读写
+fn writes_memory(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let x = ssa.op(o);
+    let name = x.name();
+    x.is::<llvm::StoreOp>() || name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem")
+}
+
+/// 相邻读写合并（同 LLVM DAGCombiner 的 MergeConsecutiveStores 对"读了就写"的那种）：同一块里
+/// `store (load p), q` 之后 `store (load p+n), q+n`（n 字节，1 / 2 / 4），两个读各只给自己的写用 → 一次 2n 字节的读与写。
+/// itoa 的两位数字 `buf[i] = PAIRS[d]; buf[i+1] = PAIRS[d+1]`：两对 ldrb / strb 换成一对 ldrh / strh。
+/// 条件：第一个读到第二个写之间，除了这两对读写，只有不碰内存的 op（第二个读之外不再有读）；第一个写不能改到第二个读的
+/// 地方（同一基址时看偏移，不同基址时两边都要是可识别对象）
+struct StoreMerge;
+
+impl<'a> Rule<'a> for StoreMerge {
+    type Root = llvm::StoreOp;
+
+    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let simple_store = |st: &llvm::StoreOp| !st.volatile_ && st.ordering.is_none_or(|o| o == llvm::AtomicOrdering::NotAtomic);
+        let simple_load = |l: &llvm::LoadOp| !l.volatile_ && l.ordering.is_none_or(|o| o == llvm::AtomicOrdering::NotAtomic);
+        if !simple_store(r) {
+            return false;
+        }
+        let Some(w) = ssa.value(r.value).ty().int_width().map(|(w, _)| w).filter(|w| matches!(w, 8 | 16 | 32)) else { return false };
+        let n = i64::from(w / 8);
+        let Some(b) = ssa.op(op).parent_block() else { return false };
+        let Some(l2op) = ssa.value(r.value).defining_op().filter(|&o| ssa.op(o).parent_block() == Some(b) && ssa.value(r.value).uses().len() == 1) else { return false };
+        let Some(l2) = ssa.op(l2op).get::<llvm::LoadOp>().filter(|l| simple_load(l)) else { return false };
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let Some(at) = ops.iter().position(|&o| o == op) else { return false };
+        // 往前找第一个写
+        let mut s1 = None;
+        for (k, &o) in ops[..at].iter().enumerate().rev() {
+            if ssa.op(o).is::<llvm::StoreOp>() {
+                s1 = Some(k);
+                break;
+            }
+            if writes_memory(ssa, o) || (o != l2op && ssa.op(o).is::<llvm::LoadOp>()) {
+                return false;
+            }
+        }
+        let Some(k1) = s1 else { return false };
+        let s1op = ops[k1];
+        let Some(st1) = ssa.op(s1op).get::<llvm::StoreOp>().filter(|s| simple_store(s)) else { return false };
+        if ssa.value(st1.value).ty().int_width().map(|(x, _)| x) != Some(w) || ssa.value(st1.value).uses().len() != 1 {
+            return false;
+        }
+        let Some(l1op) = ssa.value(st1.value).defining_op().filter(|&o| ssa.op(o).parent_block() == Some(b)) else { return false };
+        let Some(l1) = ssa.op(l1op).get::<llvm::LoadOp>().filter(|l| simple_load(l)) else { return false };
+        let Some(k0) = ops.iter().position(|&o| o == l1op) else { return false };
+        // 第一个读到第一个写之间不写内存；第二个读在两个写之间或第一个写之前
+        if ops[k0 + 1..k1].iter().any(|&o| writes_memory(ssa, o)) {
+            return false;
+        }
+        let Some(k2) = ops.iter().position(|&o| o == l2op) else { return false };
+        if k2 < k0 {
+            return false;
+        }
+        let (qb, qi, qo) = split_addr(ssa, st1.addr);
+        let (qb2, qi2, qo2) = split_addr(ssa, r.addr);
+        let (pb, pi, po) = split_addr(ssa, l1.addr);
+        let (pb2, pi2, po2) = split_addr(ssa, l2.addr);
+        if (qb, qi) != (qb2, qi2) || qo2 != qo + n || (pb, pi) != (pb2, pi2) || po2 != po + n {
+            return false;
+        }
+        // 合并后的读提前到第一个读处、合并后的写推后到第二个写处：第一个写与源（p .. p+2n）不能重叠
+        let apart = if (qb, qi) == (pb, pi) { qo + n <= po || po + 2 * n <= qo } else { qb != pb && identified(ssa, qb) && identified(ssa, pb) };
+        if !apart {
+            return false;
+        }
+        let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        let (src, dst) = (l1.addr, st1.addr);
+        let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: Type::int(2 * w), ..Default::default() }, l1op);
+        rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
+        rw.erase(op);
+        rw.erase(s1op);
+        rw.erase(l2op);
+        rw.erase(l1op);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine);
+    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
@@ -519,5 +640,33 @@ mod tests {
 "#;
         let out = run(src);
         assert!(!out.contains("llvm.store") && !out.contains("-> i8") && out.contains("-> i32"), "{out}");
+    }
+
+    /// itoa 的两位数字：从表里逐字节读、逐字节写到 noalias 的缓冲区 → 一次 i16 读写；目标不是可识别对象（可能指进表里）时不合并
+    #[test]
+    fn store_merge_digit_pair() {
+        let body = |attr: &str| alloc::format!(r#"module {{
+  llvm.mlir.global internal constant @T("0001020304") : !llvm.array<10 x i8>
+  llvm.func @f(%buf: !llvm.ptr {attr}, %i: i64, %d: i64) {{
+    %c1 = llvm.mlir.constant(1 : i64) : i64
+    %t = llvm.mlir.addressof @T : !llvm.ptr
+    %q0 = llvm.getelementptr inbounds %buf[%i] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+    %p0 = llvm.getelementptr inbounds %t[%d] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+    %a = llvm.load %p0 : !llvm.ptr -> i8
+    llvm.store %a, %q0 : i8, !llvm.ptr
+    %i1 = llvm.add %i, %c1 : i64
+    %q1 = llvm.getelementptr inbounds %buf[%i1] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+    %d1 = llvm.add %d, %c1 : i64
+    %p1 = llvm.getelementptr inbounds %t[%d1] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+    %b = llvm.load %p1 : !llvm.ptr -> i8
+    llvm.store %b, %q1 : i8, !llvm.ptr
+    llvm.return
+  }}
+}}
+"#);
+        let got = run(&body("{llvm.noalias}"));
+        assert!(got.contains("-> i16") && !got.contains("-> i8"), "{got}");
+        let got = run(&body(""));
+        assert!(!got.contains("-> i16"), "目标可能指进表里，不合并：{got}");
     }
 }
