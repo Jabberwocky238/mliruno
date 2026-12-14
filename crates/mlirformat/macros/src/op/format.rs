@@ -1261,11 +1261,6 @@ impl Gen<'_> {
                     });
                 }
                 let body = self.print_var(f)?;
-                // 变长的 region 列表为空时什么都不写，连前面的空格也不写（同 MLIR 生成的打印代码）
-                if let (Role::Region, Arity::Variadic) = (&f.role, f.arity) {
-                    let id = &f.ident;
-                    return Ok(quote!(if !self.#id.is_empty() { #lead #body }));
-                }
                 quote!(#lead #body)
             }
             Elem::Operands(ns) => {
