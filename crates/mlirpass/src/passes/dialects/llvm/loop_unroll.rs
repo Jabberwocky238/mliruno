@@ -264,21 +264,21 @@ impl LoopUnroll {
                 defs.extend_from_slice(ssa.op(o).results());
             }
             for v in defs {
-                let mut outside = Vec::new();
-                let mut exit: Option<usize> = None;
+                // 循环外的用处按所在的出口分组（同 LLVM 的 LCSSA：每个出口各一个 phi）——如边界检查的 panic 块
+                // 各自是一个出口，同一个下标传给好几个
+                let mut by_exit: Vec<(usize, Vec<Use>)> = Vec::new();
                 for u in ssa.value(v).uses() {
                     let Some(ub) = block_in(ssa, u.op, r).and_then(|x| cfg.index(x)) else { return false };
                     if l.contains(ub) {
                         continue;
                     }
                     let Some(&x) = exits.iter().find(|&&x| cfg.dominates(x, ub)) else { return false };
-                    if exit.is_some_and(|e| e != x) {
-                        return false;
+                    match by_exit.iter_mut().find(|(e, _)| *e == x) {
+                        Some((_, us)) => us.push(*u),
+                        None => by_exit.push((x, alloc::vec![*u])),
                     }
-                    exit = Some(x);
-                    outside.push(*u);
                 }
-                if let Some(x) = exit {
+                for (x, outside) in by_exit {
                     // 出口的前驱：在循环里的（定义要支配它），或被出口支配的（如出口自己是另一个循环的头，传新参数自己）
                     if cfg.preds[x].iter().any(|&p| if l.contains(p) { !cfg.dominates(b, p) } else { !cfg.dominates(x, p) }) {
                         return false;
@@ -389,6 +389,44 @@ mod tests {
     }
 
     /// 0..4 求平方和：展开后折成常量；出口块直接用循环里的值（改由块参数传出）
+    /// 归纳变量传给两个出口（rustc 边界检查各一个 panic 块，matmul4 的 i / j / k 循环）：每个出口各加一个块参数
+    /// （LCSSA），照样展开；以前同一个值从两个出口用到就不展开
+    #[test]
+    fn iv_used_by_two_exits() {
+        let src = r#"llvm.func @g(i64)
+llvm.func @f(%p: !llvm.ptr, %a: i1, %b: i1) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c4 = llvm.mlir.constant(4 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %more = llvm.icmp "ult" %i, %c4 : i64
+  llvm.cond_br %more, ^bb2, ^bb6
+^bb2:
+  llvm.cond_br %a, ^bb3, ^bb4
+^bb3:
+  llvm.cond_br %b, ^bb5, ^bb7
+^bb4:
+  llvm.call @g(%i) : (i64) -> ()
+  llvm.unreachable
+^bb7:
+  llvm.call @g(%i) : (i64) -> ()
+  llvm.unreachable
+^bb5:
+  %x = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i64
+  %v = llvm.load %x : !llvm.ptr -> i64
+  %t = llvm.add %s, %v : i64
+  %n = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%n, %t : i64, i64)
+^bb6:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("icmp"), "四轮全展开、计数比较折掉：{got}");
+        assert_eq!(got.matches("llvm.load").count(), 4, "{got}");
+    }
+
     #[test]
     fn constant_trip() {
         let src = r#"llvm.func @f() -> i64 {
