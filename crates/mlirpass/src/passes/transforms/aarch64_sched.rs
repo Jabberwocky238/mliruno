@@ -153,6 +153,9 @@ fn model() -> Model {
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
     m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
     m.pure::<aarch64::Umulh>(5);
+    // 32 × 32 → 64 位乘加（`umull` 即 `umaddl` 加零寄存器）：同 32 位乘加 3 拍（A510 的 `[SU]MADDLrrr`）
+    m.pure::<aarch64::Umaddl>(3).pure::<aarch64::Smaddl>(3).pure::<aarch64::Umsubl>(3).pure::<aarch64::Smsubl>(3).pure::<aarch64::Smulh>(5);
+    m.pure::<aarch64::SubExt>(2);
     // CRC32：2 拍（`CortexA510MCWrite<2, 0, CortexA510UnitMAC>`）
     m.pure::<aarch64::Crc32b>(2).pure::<aarch64::Crc32h>(2).pure::<aarch64::Crc32w>(2).pure::<aarch64::Crc32x>(2);
     // PMULL（.1q ← .1d）：4 拍（`CortexA510MCWrite<4, 0, CortexA510UnitVMC>`，PMULLv1i64）
@@ -179,8 +182,14 @@ fn model() -> Model {
     m.pure::<aarch64::FcmeqV>(4).pure::<aarch64::FcmgeV>(4).pure::<aarch64::FcmgtV>(4).pure::<aarch64::FmaxV>(4).pure::<aarch64::FminV>(4);
     m.pure::<aarch64::ScvtfV>(4).pure::<aarch64::UcvtfV>(4).pure::<aarch64::FcvtzsV>(4).pure::<aarch64::FcvtzuV>(4);
     m.typed::<aarch64::FdivV>().typed::<aarch64::FsqrtV>();
+    // 加宽 / 截断（`[su]shll{2}`、`xtn`）3 / 4 拍，`uzp` 4 拍；加宽乘、乘加 4 拍（同 `mul`），加宽加 3 拍
+    m.pure::<aarch64::UshllV8b>(3).pure::<aarch64::Ushll2V16b>(3).pure::<aarch64::UshllV4h>(3).pure::<aarch64::Ushll2V8h>(3).pure::<aarch64::UshllV2s>(3).pure::<aarch64::Ushll2V4s>(3).pure::<aarch64::SshllV8b>(3).pure::<aarch64::Sshll2V16b>(3).pure::<aarch64::SshllV4h>(3).pure::<aarch64::Sshll2V8h>(3).pure::<aarch64::SshllV2s>(3).pure::<aarch64::Sshll2V4s>(3);
+    m.pure::<aarch64::XtnV8b>(4).pure::<aarch64::XtnV4h>(4).pure::<aarch64::XtnV2s>(4).pure::<aarch64::Uzp1V>(4).pure::<aarch64::Uzp2V>(4);
+    m.pure::<aarch64::UmullV8b>(4).pure::<aarch64::Umull2V16b>(4).pure::<aarch64::UmullV4h>(4).pure::<aarch64::Umull2V8h>(4).pure::<aarch64::UmullV2s>(4).pure::<aarch64::Umull2V4s>(4).pure::<aarch64::SmullV8b>(4).pure::<aarch64::Smull2V16b>(4).pure::<aarch64::SmullV4h>(4).pure::<aarch64::Smull2V8h>(4).pure::<aarch64::SmullV2s>(4).pure::<aarch64::Smull2V4s>(4);
+    m.pure::<aarch64::UmlalV8b>(4).pure::<aarch64::Umlal2V16b>(4).pure::<aarch64::UmlalV4h>(4).pure::<aarch64::Umlal2V8h>(4).pure::<aarch64::UmlalV2s>(4).pure::<aarch64::Umlal2V4s>(4).pure::<aarch64::SmlalV8b>(4).pure::<aarch64::Smlal2V16b>(4).pure::<aarch64::SmlalV4h>(4).pure::<aarch64::Smlal2V8h>(4).pure::<aarch64::SmlalV2s>(4).pure::<aarch64::Smlal2V4s>(4);
+    m.pure::<aarch64::UaddwV8b>(3).pure::<aarch64::Uaddw2V16b>(3).pure::<aarch64::UaddwV4h>(3).pure::<aarch64::Uaddw2V8h>(3).pure::<aarch64::UaddwV2s>(3).pure::<aarch64::Uaddw2V4s>(3).pure::<aarch64::SaddwV8b>(3).pure::<aarch64::Saddw2V16b>(3).pure::<aarch64::SaddwV4h>(3).pure::<aarch64::Saddw2V8h>(3).pure::<aarch64::SaddwV2s>(3).pure::<aarch64::Saddw2V4s>(3);
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1);
-    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1);
+    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1);
     m
 }
