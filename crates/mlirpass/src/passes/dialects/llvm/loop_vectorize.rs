@@ -200,6 +200,8 @@ struct Plan<'w, T> {
     advance: IdMap<OpId, i64>,
     /// 要在运行时查不重叠的（写，另一个读写）
     checks: Vec<(OpId, OpId)>,
+    /// 步长读：逐道读标量拼成整向量
+    gathers: Vec<OpId>,
     vf: u64,
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
@@ -348,6 +350,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             terms,
             advance: IdMap::default(),
             checks: Vec::new(),
+            gathers: Vec::new(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
@@ -422,6 +425,10 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         let vf = u64::from(T::VECTOR_BITS / widest);
         if vf < 2 {
+            return None;
+        }
+        // 逐道拼的只做整向量（选指令的放道规则只认 128 位）
+        if plan.gathers.iter().any(|&o| lane_of(ssa, ssa.op(o).result(0)).map(|(w, _)| w) != Some(widest)) {
             return None;
         }
         // 比最宽的道窄的值只能是读出来、只给扩展用的短向量（v1：目标要答得出短向量的扩展）
@@ -500,9 +507,16 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     if !self.scalar && !T::vector_op(VecOp::Load, w, float) {
                         return None;
                     }
-                    // 向量化要连续：每圈读的字节数正好是地址前进的字节数；只交错时每份按前进的字节数各读各的（步长读）
-                    if w % 8 != 0 || advance == 0 || (!self.scalar && (advance < 0 || u64::from(w) != 8 * advance as u64)) {
+                    // 向量化：连续读整向量；步长读（每圈前进多于读宽，结构体数组的字段）逐道读标量、按道放进整向量
+                    // （LLVM 的 ld1 {v.s}[k]；要整向量道宽，见分析末尾的检查）。只交错时每份按前进的字节数各读各的
+                    if w % 8 != 0 || advance == 0 || (!self.scalar && advance < 0) {
                         return None;
+                    }
+                    if !self.scalar && u64::from(w) != 8 * advance as u64 {
+                        if !T::vector_op(VecOp::Insert, w, float) {
+                            return None;
+                        }
+                        self.gathers.push(o);
                     }
                     self.advance.insert(o, advance);
                     lanes.push(w);
@@ -896,6 +910,24 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
             let size = lane_of(b.ssa, res).map_or(1, |(w, _)| i64::from(w / 8));
             let mut out = Vec::with_capacity(self.ic as usize);
+            if self.gathers.contains(&o) {
+                // 第 q 套第 j 道是第 q·VF + j 圈：逐道读标量、按道放进去
+                let step = self.advance.get(&o).copied().unwrap_or(size);
+                let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
+                for q in 0..self.ic as i64 {
+                    let Some(a0) = self.part_addr(b, o, ld.addr, size, q, vargs, uni, at) else { return };
+                    let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
+                    for j in 0..self.vf as i64 {
+                        let addr = byte_gep(b, a0, j * step, at);
+                        let x = b.value(&llvm::LoadOp { addr, res: ty.clone(), alignment: alignment.clone(), ..Default::default() }, at);
+                        let pos = int_const(b, &Type::int(64), j, at);
+                        v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
+                    }
+                    out.push(v);
+                }
+                parts.insert(res, out);
+                return;
+            }
             for q in 0..self.ic as i64 {
                 let Some(addr) = self.part_addr(b, o, ld.addr, size, q, vargs, uni, at) else { return };
                 // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
@@ -1408,6 +1440,29 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains(": vector<4xi32>, !llvm.ptr") && got.contains("llvm.udiv"), "{got}");
+    }
+
+    /// 结构体数组的 u64 字段（每圈前进 16 字节、读 8 字节）：逐道读标量拼成 vector<2xi64> 再累加
+    #[test]
+    fn strided_gather() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %f = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %x = llvm.load %f {alignment = 8 : i64} : !llvm.ptr -> i64
+  %s2 = llvm.add %s, %x : i64
+  %q2 = llvm.getelementptr %q[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.insertelement") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
