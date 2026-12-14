@@ -864,8 +864,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     fn const_u32s(&self, op: &Operand<'tcx>) -> Option<Vec<u32>> {
         let Operand::Constant(c) = op else { return None };
         let cv = self.mono(c.const_);
+        let tcx = self.cx.tcx;
+        // 裸数组，或包着它的单字段结构体（stdarch 的 `simd_shuffle!` 传 `SimdShuffleIdx([u32; N])`，数组在偏移 0）
         let n = match cv.ty().kind() {
-            ty::Array(_, len) => len.try_to_target_usize(self.cx.tcx)?,
+            ty::Array(_, len) => len.try_to_target_usize(tcx)?,
+            ty::Adt(def, args) if def.is_struct() && def.non_enum_variant().fields.len() == 1 => {
+                let f = def.non_enum_variant().fields.iter().next()?;
+                match f.ty(tcx, *args).skip_norm_wip().kind() {
+                    ty::Array(_, len) => len.try_to_target_usize(tcx)?,
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         let Ok(ConstValue::Indirect { alloc_id, offset }) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return None };
