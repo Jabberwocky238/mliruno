@@ -866,6 +866,8 @@ fn cast(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &Type<'
     match (k, inner) {
         (Cast::ZExt, Cast::ZExt) => cast_to(rw, op, Cast::ZExt, x, res),
         (Cast::SExt, Cast::SExt) => cast_to(rw, op, Cast::SExt, x, res),
+        // sext (zext x)：零扩展过的最高位是 0，符号扩展同零扩展（同 LLVM）
+        (Cast::SExt, Cast::ZExt) => cast_to(rw, op, Cast::ZExt, x, res),
         (Cast::Trunc, Cast::Trunc) => cast_to(rw, op, Cast::Trunc, x, res),
         (Cast::Trunc, Cast::ZExt | Cast::SExt) => {
             let Some(xw) = width(rw.ssa().value(x).ty()) else { return false };
