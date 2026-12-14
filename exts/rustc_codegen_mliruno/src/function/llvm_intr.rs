@@ -2,7 +2,8 @@
 //! 向量实参与结果在内存里（同 `simd()`），逐元素算。
 //!
 //! 已做：`fptosi.sat` / `fptoui.sat`（向量或标量，饱和转换，同 `as`）；`aarch64.crc32{,c}{b,h,w,x}`（写成内联汇编）；
-//! `aarch64.{isb,dmb,dsb}`（按 `sy`）；`aarch64.neon.pmull64`（按位展开的无进位乘）；`aarch64.neon.{u,s}{max,min}p.*`（逐对取最值，逐元素）。
+//! `aarch64.{isb,dmb,dsb}`（按 `sy`）；`aarch64.neon.pmull64`（按位展开的无进位乘）；`aarch64.neon.{u,s}{max,min}p.*`（逐对取最值，逐元素）；
+//! `aarch64.neon.sqdmulh.*`（两倍宽度里算再饱和）；`aarch64.neon.tbl1.*`（逐字节查表，越界取 0）。
 //! 其余报"还不支持"。
 
 use rustc_middle::mir::{Operand, Place};
@@ -130,6 +131,77 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 for (i, v) in vals.into_iter().enumerate() {
                     let p = self.gep(&daddr, i as u64 * sz);
+                    self.store_scalar(&v, &p, s)?;
+                }
+                Ok(())
+            }
+            // SQDMULH：(2·a·b) >> 宽度，饱和（只有 MIN·MIN 会溢出，取 MAX）；在两倍宽度里算
+            "aarch64.neon" if name.starts_with("aarch64.neon.sqdmulh.") => {
+                let tcx = self.cx.tcx;
+                let (dpv, dl) = self.place(dest)?;
+                if !dl.ty.is_simd() {
+                    return self.unsupported(format!("LLVM 内建函数 `llvm.{name}` 的结果"));
+                }
+                let (n, et) = dl.ty.simd_size_and_type(tcx);
+                let Repr::Scalar(s) = self.repr(self.layout(et)) else { return self.unsupported("SIMD 元素不是标量") };
+                let (Val::Mem(a), Val::Mem(b)) = (self.operand(&args[0].node)?, self.operand(&args[1].node)?) else {
+                    return self.unsupported("SIMD 向量不在内存里");
+                };
+                let Some(daddr) = dpv.addr.clone() else { return Ok(()) };
+                let t = self.mem_ty(s)?;
+                let sz = s.size(&self.cx).bytes();
+                let w = sz * 8;
+                let t2 = format!("i{}", w * 2);
+                let sh = self.int_const(&t2, i128::from(w as u32) - 1);
+                let max = self.int_const(&t2, (1i128 << (w - 1)) - 1);
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let (pa, pb) = (self.gep(&a, i * sz), self.gep(&b, i * sz));
+                    let (x, y) = (self.load_scalar(&pa, s)?, self.load_scalar(&pb, s)?);
+                    let x = self.emit(format!("llvm.sext {x} : {t} to {t2}"));
+                    let y = self.emit(format!("llvm.sext {y} : {t} to {t2}"));
+                    let p = self.emit(format!("llvm.mul {x}, {y} : {t2}"));
+                    let p = self.emit(format!("llvm.ashr {p}, {sh} : {t2}"));
+                    // icmp sgt = 4
+                    let over = self.emit(format!("\"llvm.icmp\"({p}, {max}) <{{predicate = 4 : i64}}> : ({t2}, {t2}) -> i1"));
+                    let p = self.emit(format!("llvm.select {over}, {max}, {p} : i1, {t2}"));
+                    vals.push(self.emit(format!("llvm.trunc {p} : {t2} to {t}")));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep(&daddr, i as u64 * sz);
+                    self.store_scalar(&v, &p, s)?;
+                }
+                Ok(())
+            }
+            // TBL（一张 16 字节的表）：r[i] = idx[i] < 16 ? 表[idx[i]] : 0
+            "aarch64.neon" if name.starts_with("aarch64.neon.tbl1.") => {
+                let tcx = self.cx.tcx;
+                let (dpv, dl) = self.place(dest)?;
+                if !dl.ty.is_simd() {
+                    return self.unsupported(format!("LLVM 内建函数 `llvm.{name}` 的结果"));
+                }
+                let (n, et) = dl.ty.simd_size_and_type(tcx);
+                let Repr::Scalar(s) = self.repr(self.layout(et)) else { return self.unsupported("SIMD 元素不是标量") };
+                let (Val::Mem(tab), Val::Mem(idx)) = (self.operand(&args[0].node)?, self.operand(&args[1].node)?) else {
+                    return self.unsupported("SIMD 向量不在内存里");
+                };
+                let Some(daddr) = dpv.addr.clone() else { return Ok(()) };
+                let isz = self.cx.isize_ty();
+                let (k15, k16, zero) = (self.int_const("i8", 15), self.int_const("i8", 16), self.int_const("i8", 0));
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let pi = self.gep(&idx, i);
+                    let j = self.load_scalar(&pi, s)?;
+                    // icmp ult = 6
+                    let ok = self.emit(format!("\"llvm.icmp\"({j}, {k16}) <{{predicate = 6 : i64}}> : (i8, i8) -> i1"));
+                    let jm = self.emit(format!("llvm.and {j}, {k15} : i8"));
+                    let jz = self.emit(format!("llvm.zext {jm} : i8 to {isz}"));
+                    let pt = self.emit(gep_dyn(&tab, &jz, &isz, 1));
+                    let x = self.load_scalar(&pt, s)?;
+                    vals.push(self.emit(format!("llvm.select {ok}, {x}, {zero} : i1, i8")));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep(&daddr, i as u64);
                     self.store_scalar(&v, &p, s)?;
                 }
                 Ok(())
