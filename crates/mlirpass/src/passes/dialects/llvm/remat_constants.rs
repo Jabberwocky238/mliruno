@@ -35,6 +35,13 @@ fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     hi == 0 || hi == 0xffff_ffff
 }
 
+/// 绝对值小于 4096 的整数常量
+fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
+    let mlircontext::Attribute::Int { lit, .. } = &c.value else { return false };
+    lit.trim().parse::<i128>().is_ok_and(|v| v.unsigned_abs() < 4096)
+}
+
 /// 便宜常量按块复制
 #[derive(Default)]
 pub struct RematerializeConstants;
@@ -62,6 +69,21 @@ fn pool_load(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(g) = ssa.value(l.addr).defining::<llvm::GEPOp>().filter(|g| g.dynamic_indices.is_empty()) else { return false };
     let Some(a) = ssa.value(g.base).defining::<llvm::AddressOfOp>() else { return false };
     matches!(&a.global_name, mlircontext::Attribute::SymbolRef(p) if p.len() == 1 && p[0].starts_with("__fp_pool."))
+}
+
+/// `users` 里在块 `blk` 中（直接在块里，不看嵌套 region）的、最靠前的那个
+fn first_use_in(ssa: &SsaCfg<'_>, blk: mlircontext::BlockId, users: impl Iterator<Item = OpId>) -> Option<OpId> {
+    let mut best: Option<OpId> = None;
+    for o in users {
+        if ssa.op(o).parent_block() != Some(blk) {
+            continue;
+        }
+        best = match best {
+            Some(b) if ssa.op(b).is_before(o) => Some(b),
+            _ => Some(o),
+        };
+    }
+    best
 }
 
 impl Pass for RematerializeConstants {
@@ -98,6 +120,11 @@ impl Pass for RematerializeConstants {
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
             for &c in &consts {
+                // 小整数（|c| < 4096）多半直接编进用处的立即数（移位量、add / sub / cmp 的 12 位立即数），不占寄存器，不算：
+                // itoa 的 u64 循环里 1、2、4、11、19、999 等十来个小常量把 10000 / 5243 / 100 也挤进了循环每圈重做
+                if small_int(ssa, c) {
+                    continue;
+                }
                 let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
                 let mut seen: Vec<usize> = Vec::new();
                 for u in ssa.value(ssa.op(c).result(0)).uses() {
@@ -134,7 +161,9 @@ impl Pass for RematerializeConstants {
                 for (b, uses) in by_block {
                     let blk = cfg.blocks[b];
                     let copy = ssa.op_mut(c).clone_op(&mut Mapping::new());
-                    let at = ssa.block(blk).first_op().map_or(At::End(blk), At::Before);
+                    // 放在本块里第一个用处前（用处都在更里层的循环里时放块首）：活跃区间从用处才开始
+                    let first = first_use_in(ssa, blk, uses.iter().map(|&(o, _)| o));
+                    let at = first.or_else(|| ssa.block(blk).first_op()).map_or(At::End(blk), At::Before);
                     ssa.op_mut(copy).insert(at);
                     let nr = ssa.op(copy).result(0);
                     for (o, i) in uses {
@@ -143,6 +172,17 @@ impl Pass for RematerializeConstants {
                 }
                 if !ssa.value(res).has_uses() {
                     ssa.op_mut(c).erase();
+                } else {
+                    // 留在本块的：挪到本块里第一个用处前（同 LLVM 在用处旁物化）。sha256 的 64 个轮常量全在函数开头物化、
+                    // 活到各自那一轮，展开后一个块里同时活着 89 个值（60 个是常量），寄存器分配大量溢出
+                    let blk = cfg.blocks[home];
+                    let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
+                    if let Some(f) = first_use_in(ssa, blk, users.into_iter()) {
+                        if ssa.op(c).is_before(f) && ssa.op(c).next() != Some(f) {
+                            ssa.op_mut(c).detach();
+                            ssa.op_mut(c).insert(At::Before(f));
+                        }
+                    }
                 }
             }
         }
@@ -229,16 +269,16 @@ mod tests {
         let src = r#"llvm.func @f(%n: i32, %x: i32) -> i32 {
   %c0 = llvm.mlir.constant(0 : i32) : i32
   %c1 = llvm.mlir.constant(1 : i32) : i32
-  %k0 = llvm.mlir.constant(1000 : i32) : i32
-  %k1 = llvm.mlir.constant(1001 : i32) : i32
-  %k2 = llvm.mlir.constant(1002 : i32) : i32
-  %k3 = llvm.mlir.constant(1003 : i32) : i32
-  %k4 = llvm.mlir.constant(1004 : i32) : i32
-  %k5 = llvm.mlir.constant(1005 : i32) : i32
-  %k6 = llvm.mlir.constant(1006 : i32) : i32
-  %k7 = llvm.mlir.constant(1007 : i32) : i32
-  %k8 = llvm.mlir.constant(1008 : i32) : i32
-  %k9 = llvm.mlir.constant(1009 : i32) : i32
+  %k0 = llvm.mlir.constant(5000 : i32) : i32
+  %k1 = llvm.mlir.constant(5001 : i32) : i32
+  %k2 = llvm.mlir.constant(5002 : i32) : i32
+  %k3 = llvm.mlir.constant(5003 : i32) : i32
+  %k4 = llvm.mlir.constant(5004 : i32) : i32
+  %k5 = llvm.mlir.constant(5005 : i32) : i32
+  %k6 = llvm.mlir.constant(5006 : i32) : i32
+  %k7 = llvm.mlir.constant(5007 : i32) : i32
+  %k8 = llvm.mlir.constant(5008 : i32) : i32
+  %k9 = llvm.mlir.constant(5009 : i32) : i32
   llvm.br ^bb1(%c0, %x : i32, i32)
 ^bb1(%i: i32, %s: i32):
   %go = llvm.icmp "ult" %i, %n : i32
@@ -262,6 +302,6 @@ mod tests {
 "#;
         let got = run(src);
         let body = &got[got.find("^bb2:").expect("循环体")..got.find("^bb3:").expect("出口")];
-        assert!(body.matches("llvm.mlir.constant(100").count() == 10, "{got}");
+        assert!(body.matches("llvm.mlir.constant(500").count() == 10, "{got}");
     }
 }
