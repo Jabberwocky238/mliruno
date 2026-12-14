@@ -229,7 +229,8 @@ impl Machine {
     }
 
     /// 一个 CGU 的 llvm 方言文本（`module { .. }`）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
-    pub(crate) fn object(&self, text: &str, path: &Path, exec: &ThreadMulti) -> Result<(), String> {
+    /// `own_sections`：每个函数、每个全局量各自成节（rustc 的 `function_sections`），链接时 `--gc-sections` 才删得掉没用到的
+    pub(crate) fn object(&self, text: &str, path: &Path, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
         let dialects = self.dialects();
         let mut ctx = Context::new();
         dialects.declare_traits(&mut ctx);
@@ -255,7 +256,7 @@ impl Machine {
         let top = ssa.top();
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
-        let builder = ObjectBuilder::new();
+        let builder = ObjectBuilder::new().function_sections(own_sections);
         let target = ElfObject::new(self.writer(), &builder, Module { dialects: &dialects, ctx: &ctx, ssa: &ssa, body });
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())

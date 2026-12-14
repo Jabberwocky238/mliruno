@@ -21,12 +21,15 @@ use crate::{Module, TargetError};
 /// 模块 → [`Object`] 的构建器；保存"全局数据"的注册表，外部可再登记自己方言的 op
 pub struct ObjectBuilder {
     data: DataTable,
+    /// 每个函数、每个全局量各自成节（`.text.<名字>`、`.rodata.<名字>` ……，同 `-ffunction-sections -fdata-sections`），
+    /// 链接时 `--gc-sections` 才能按符号删掉没用到的
+    own_sections: bool,
 }
 
 impl Default for ObjectBuilder {
     /// 登记了上游方言全部实现
     fn default() -> Self {
-        Self { data: DataTable::upstream() }
+        Self { data: DataTable::upstream(), own_sections: false }
     }
 }
 
@@ -51,6 +54,12 @@ impl ObjectBuilder {
         Self::default()
     }
 
+    /// 每个函数、每个全局量各自成节（见字段说明）；缺省不分
+    pub fn function_sections(mut self, on: bool) -> Self {
+        self.own_sections = on;
+        self
+    }
+
     /// "全局数据"的注册表
     pub fn data_mut(&mut self) -> &mut DataTable {
         &mut self.data
@@ -60,12 +69,17 @@ impl ObjectBuilder {
     pub fn build(&self, exec: &dyn Exec, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
-        self.fill(exec, input, layout, &mut obj, text, |obj, bytes| Ok(obj.append(text, bytes, layout.code_align, layout.code_fill)))?;
+        let own = self.own_sections;
+        self.fill(exec, input, layout, &mut obj, |obj, name, bytes| {
+            let s = if own { obj.add_section(format!(".text.{name}"), SectionKind::Text, layout.code_align) } else { text };
+            Ok((s, obj.append(s, bytes, layout.code_align, layout.code_fill)))
+        })?;
         Ok(obj)
     }
 
-    /// 同 [`ObjectBuilder::build`]，但 `.text` 是流式写出的节：内容不进内存，每个函数编码好就交给 `place`
-    /// （参数：对齐填充的字节数、函数的字节），由它写进文件里 `text_offset` 起的位置
+    /// 同 [`ObjectBuilder::build`]，但代码节是流式写出的：内容不进内存，每个函数编码好就交给 `place`
+    /// （参数：对齐填充的字节数、函数的字节），由它依次写进文件里 `text_offset` 起的位置。
+    /// 各自成节时每个函数的 `.text.<名字>` 在文件里一个接一个
     pub(crate) fn stream(
         &self,
         exec: &dyn Exec,
@@ -76,24 +90,34 @@ impl ObjectBuilder {
     ) -> Result<Object, TargetError> {
         let mut obj = Object::new();
         let text = obj.add_streamed_section(".text", SectionKind::Text, layout.code_align, text_offset);
-        self.fill(exec, input, layout, &mut obj, text, |obj, bytes| {
+        let own = self.own_sections;
+        // 文件里写到哪了（各自成节时用）
+        let mut pos = text_offset;
+        self.fill(exec, input, layout, &mut obj, |obj, name, bytes| {
+            if own {
+                let start = pos.next_multiple_of(layout.code_align.max(1));
+                let s = obj.add_streamed_section(format!(".text.{name}"), SectionKind::Text, layout.code_align, start);
+                let at = obj.advance(s, bytes.len() as u64, layout.code_align);
+                place(start - pos, bytes)?;
+                pos = start + bytes.len() as u64;
+                return Ok((s, at));
+            }
             let before = obj.section_len(text);
             let at = obj.advance(text, bytes.len() as u64, layout.code_align);
             place(at - before, bytes)?;
-            Ok(at)
+            Ok((text, at))
         })?;
         Ok(obj)
     }
 
-    /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（返回函数在 `.text` 里的偏移）放进 `text`
+    /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（参数：函数名、字节；返回放进的节与偏移）放好
     fn fill(
         &self,
         exec: &dyn Exec,
         input: Module<'_, '_>,
         layout: &Layout,
         obj: &mut Object,
-        text: SectionId,
-        mut place: impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>,
+        mut place: impl FnMut(&mut Object, &str, &[u8]) -> Result<(SectionId, u64), TargetError>,
     ) -> Result<(), TargetError> {
         let ssa = input.ssa;
         let mut funcs = Vec::new();
@@ -114,7 +138,7 @@ impl ObjectBuilder {
                     funcs.push(f);
                 }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
-                global(g?, obj, layout);
+                global(g?, obj, layout, self.own_sections);
             } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
                 aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
             } else {
@@ -127,7 +151,7 @@ impl ObjectBuilder {
             if first_err.is_some() {
                 return;
             }
-            if let Err(e) = r.and_then(|e| put(obj, text, e, layout, &mut place)) {
+            if let Err(e) = r.and_then(|e| put(obj, e, layout, &mut place)) {
                 first_err = Some(e);
             }
         });
@@ -176,15 +200,15 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs })
 }
 
-/// 把编码好的函数放进 `text`：定义函数符号、登记重定位。可合并的（linkonce / weak）单独放进 `.text.<名字>`，
+/// 把编码好的函数放好（经 `place`）：定义函数符号、登记重定位。可合并的（linkonce / weak）单独放进 `.text.<名字>`，
 /// 以函数名为签名成一个 COMDAT 节组
-fn put(obj: &mut Object, text: SectionId, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>) -> Result<(), TargetError> {
+fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mut Object, &str, &[u8]) -> Result<(SectionId, u64), TargetError>) -> Result<(), TargetError> {
     let (text, base) = if e.linkage.is_mergeable() {
         let s = obj.add_section(format!(".text.{}", e.name), SectionKind::Text, layout.code_align);
         obj.add_comdat(&e.name, alloc::vec![s]);
         (s, obj.append(s, &e.bytes, layout.code_align, layout.code_fill))
     } else {
-        (text, place(obj, &e.bytes)?)
+        place(obj, &e.name, &e.bytes)?
     };
     obj.define(&e.name, text, base, e.bytes.len() as u64, Binding::of(e.linkage), SymbolKind::Func);
     for (insn, len, at, fixup, target, addend) in e.relocs {
@@ -197,7 +221,7 @@ fn put(obj: &mut Object, text: SectionId, e: Encoded, layout: &Layout, place: &m
     Ok(())
 }
 
-fn global(g: Global, obj: &mut Object, layout: &Layout) {
+fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
     let (kind, default_name) = match (&g.init, g.read_only) {
         (Init::External, _) => {
             let id = obj.symbol(&g.name);
@@ -218,6 +242,9 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
         let s = obj.add_section(format!("{name}.{}", g.name), kind, 1);
         obj.add_comdat(&g.name, alloc::vec![s]);
         s
+    } else if own && g.section.is_none() {
+        // 各自成节：`.rodata.<名字>`、`.data.<名字>`、`.bss.<名字>` ……（指定了节名的仍放进那一节）
+        obj.add_section(format!("{name}.{}", g.name), kind, 1)
     } else {
         obj.section(name).unwrap_or_else(|| obj.add_section(name, kind, 1))
     };

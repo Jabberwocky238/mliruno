@@ -73,13 +73,13 @@ struct Job {
 
 impl Job {
     /// 读入 → pass → 发射；`--emit=llvm-ir` 时另按 custom 形式打印
-    fn run(&self, machine: Option<&target::Machine>, exec: &ThreadMulti) -> Result<(), String> {
+    fn run(&self, machine: Option<&target::Machine>, exec: &ThreadMulti, own_sections: bool) -> Result<(), String> {
         if let Some(path) = &self.ir {
             let printed = module::validate(&self.text, exec)?;
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
         if let (Some(m), Some(path)) = (machine, &self.obj) {
-            m.object(&self.text, path, exec)?;
+            m.object(&self.text, path, exec, own_sections)?;
         }
         Ok(())
     }
@@ -145,6 +145,8 @@ impl CodegenBackend for MlirunoBackend {
         } else {
             None
         };
+        // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
+        let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // 整个后端共用的线程池
         let exec = ThreadMulti::default();
         let job = |idx: usize, name: String, kind: ModuleKind, text: String| Job {
@@ -167,7 +169,7 @@ impl CodegenBackend for MlirunoBackend {
                 s.spawn(move || {
                     loop {
                         let Ok(job) = rx.lock().map_err(drop).and_then(|r| r.recv().map_err(drop)) else { break };
-                        let result = job.run(machine, exec);
+                        let result = job.run(machine, exec, own_sections);
                         if let Ok(mut d) = done.lock() {
                             d.push((job, result));
                         }
