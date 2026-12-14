@@ -187,13 +187,52 @@ fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> 
     Some((lop, base, off, s))
 }
 
-/// 块里 `from` 到 `to`（都含）之间有没有可能写内存的 op
-fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId) -> bool {
+/// `a` 是只经 `getelementptr` 当读写地址用、地址本身没被存出去也没传给别处的 `llvm.alloca`（别的指针不可能指进它）
+fn private_alloca(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+    if ssa.value(a).defining::<llvm::AllocaOp>().is_none() {
+        return false;
+    }
+    let mut work = alloc::vec![a];
+    let mut seen = 0usize;
+    while let Some(v) = work.pop() {
+        seen += 1;
+        if seen > 64 {
+            return false;
+        }
+        for u in ssa.value(v).uses() {
+            let x = ssa.op(u.op);
+            if let Some(g) = x.get::<llvm::GEPOp>() {
+                if g.base == v {
+                    work.extend(x.results().iter().copied());
+                    continue;
+                }
+                return false;
+            }
+            if x.get::<llvm::LoadOp>().is_some_and(|l| l.addr == v) || x.get::<llvm::StoreOp>().is_some_and(|st| st.addr == v && st.value != v) {
+                continue;
+            }
+            return false;
+        }
+    }
+    true
+}
+
+/// 块里 `from` 到 `to`（都含）之间有没有可能写到基址 `base` 所指对象的 op（写进别的私有 `alloca` 的不算）
+fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId, base: ValueId) -> bool {
     let Some(b) = ssa.op(to).parent_block() else { return true };
     let mut on = false;
     for o in ssa.block(b).ops() {
         on |= o == from;
         if on {
+            if let Some(st) = ssa.op(o).get::<llvm::StoreOp>() {
+                let (sb, _) = alias::decompose(ssa, st.addr);
+                if sb != base && private_alloca(ssa, sb) && !st.volatile_ {
+                    if o == to {
+                        return false;
+                    }
+                    continue;
+                }
+            }
             let n = ssa.op(o).name();
             if n == "llvm.store" || n == "llvm.call" || n == "llvm.invoke" || n == "llvm.inline_asm" || n == "llvm.atomicrmw" || n == "llvm.cmpxchg" || n == "llvm.fence" || n.starts_with("llvm.intr.mem") {
                 return true;
@@ -252,7 +291,7 @@ impl<'a> Rule<'a> for LoadCombine {
         let Some(b) = block else { return false };
         let first = ssa.block(b).ops().find(|o| bytes.iter().any(|x| x.0 == *o));
         let Some(first) = first else { return false };
-        if writes_between(ssa, first, op) {
+        if writes_between(ssa, first, op, base) {
             return false;
         }
         // 最低字节的地址
