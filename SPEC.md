@@ -1691,3 +1691,23 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
    各 pass 自己的局部化简走同一个 Rewriter 驱动，组尾统一跑一次 InstCombine；GVN 之后的 CSE 去掉（GVN 已覆盖）；RematerializeConstants 并进选指令前的那一组。
    每合并一处，量产物速度，变慢就不合。
 分工：jw238-1f（与 unlend / absorb 热点同属编译速度，一起做）。
+
+#### 12.17.4-1′ 选指令改为"基于行为的机器方言 transform"（用户 2026-12-13 定，取代 12.17.4-1 的做法）
+
+用户原话："isel 本质上也是个 pass，相当于机器方言上的 transform，还是要基于 behavior 才能复用和通用"。
+
+现状（12-13 统筹统计）：`conversions/isel` 2464 行（`IselTarget` / `Isel` / `FIsel` + `Rule<T: IselTarget>`）、`llvm_to_x86` 2950、`llvm_to_aarch64` 3359、`llvm_to_riscv` 6790、
+`arith_to_riscv` 2432（与 `llvm_to_riscv` 的 int / float / wide / ctrl 又各写一份）。每个"源方言 × 目标"一套规则，源 op 的语义散在各目标里，换源方言（arith 直降）就再抄一遍。
+
+做法（按 [`behaviors`] 的规矩："行为是 Rust trait、按具体 op 结构体实现、注册表由用它的 pass 保存"）：
+1. **行为 `Select`**（`behaviors/select/{mod.rs, llvm.rs, arith.rs, ..}`）：源 op 的"这个 op 用哪些机器原语表达"，按具体 op 结构体实现一次，对目标泛型：
+   `fn select<T: Isel>(&self, op: OpId, cx: &mut SelectCx<'_, '_, T>) -> bool`。`llvm.add` 与 `arith.addi` 都实现成 `cx.t.add(..)`，i128 拆分、饱和、漏斗移位、
+   位计数、浮点 zero/poison 等与目标无关的展开都写在这里，一次。
+2. **目标只实现机器原语**（现 `Isel` / `FIsel` 的那组方法：取值、常量物化、整数 / 浮点运算、移位、比较 + 条件码、条件选择、取存、调库函数、专门指令钩子），
+   放在各目标目录（`x86`、`aarch64`、`riscv`）里，不再写按源 op 的规则。目标独有的专门指令（x86 lock、aarch64 outline atomics、riscv 软浮点）也是原语或原语的钩子。
+3. **一个泛型 pass**：`InstructionSelect<T: Isel>`（位置：机器层 transform），遍历函数体，查 `SelectTable`（pass 保存，外部可登记）调行为；
+   `LlvmToX86` / `LlvmToAarch64` / `LlvmToRiscv` / `ArithToRiscv` 退化为它的实例化（名字可保留为别名），不再各有规则表。
+4. 选指令只做逐个翻译；窥孔、合并、调度、寄存器分配等优化是机器方言上的其它 transform（同 12-13 已定）。
+迁移：先 int（llvm + arith 一起）→ float → mem / ctrl / call → intr / wide / atomic；每步旧规则删掉（顶替，不并存），**产物不许变慢、指令序列不变或更好**（统筹量）。
+预计：五个目录合计 ~18000 行 → 明显下降（以 `arith_to_riscv` 整体消失、三目标的按 op 规则收进 `behaviors/select` 为主）。
+分工：jw238-5b（原 isel 公共层负责人）；12.19 的产物速度内核照做，二者交替，产物速度优先。
