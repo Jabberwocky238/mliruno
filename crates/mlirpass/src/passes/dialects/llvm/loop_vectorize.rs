@@ -146,6 +146,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
             }
             done.push(hb);
             mixed_mul_to_signed::<T>(cx, ssa, &cfg, l);
+            narrow_mul::<T>(cx, ssa, &cfg, l);
             if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
@@ -1467,6 +1468,34 @@ fn mixed_mul_to_signed<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg:
     }
 }
 
+/// 循环里 `zext(a: m 位) * zext(b: m' 位)`（结果 w 位）、乘积装得进 n = 2·max(m, m') 位且 n < w：乘法改在 n 位上做再零扩展
+/// （同 LLVM 循环向量化的最小位宽分析）——两边从不超过 n/2 位零扩展来，按道宽 n/2 的加宽乘向量化（umull .8h），乘积再加宽加进
+/// 累加器（uaddw）。op_bounds 的 `d[i] as u64 * d[i + 3] as u64`：原来两边各扩成 u32 再 umlal 到 u64，每 16 字节 20 条
+fn narrow_mul<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) {
+    let ops: Vec<OpId> = l.body.iter().flat_map(|&b| ssa.block(cfg.blocks[b]).ops().collect::<Vec<_>>()).collect();
+    for o in ops {
+        let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { continue };
+        let Some(w) = wv(ssa, ssa.op(o).result(0)) else { continue };
+        let zext_of = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().and_then(|x| Some((x.arg, wv(ssa, x.arg)?)));
+        let (Some((a, wa)), Some((b, wb))) = (zext_of(m.lhs), zext_of(m.rhs)) else { continue };
+        let n = (2 * wa.max(wb)).next_power_of_two().max(16);
+        if n >= w || !T::vector_op(VecOp::MulWide { signed: false }, n / 2, false) {
+            continue;
+        }
+        let nt = Type::int(n);
+        let mut bld = Build::new(ssa, cx.dialects());
+        let at = At::Before(o);
+        let za = bld.value(&llvm::ZExtOp { arg: a, res: nt.clone(), ..Default::default() }, at);
+        let zb = bld.value(&llvm::ZExtOp { arg: b, res: nt.clone(), ..Default::default() }, at);
+        let p = bld.value(&llvm::MulOp { lhs: za, rhs: zb, res: nt, ..Default::default() }, at);
+        let res = ssa.op(o).result(0);
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
+        let wide = Build::new(ssa, cx.dialects()).value(&llvm::ZExtOp { arg: p, res: ty, ..Default::default() }, at);
+        ssa.value_mut(res).replace_all_uses(wide);
+        ssa.op_mut(o).erase();
+    }
+}
+
 /// `op` 在循环 `blocks` 里
 fn in_loop_op(ssa: &SsaCfg<'_>, r: RegionId, blocks: &[BlockId], op: OpId) -> bool {
     block_in(ssa, op, r).is_some_and(|b| blocks.contains(&b))
@@ -2211,6 +2240,35 @@ mod tests {
     }
 
     /// op_sext_zext 的 `c[0] as i8 as i64 + i16::from_le_bytes(c) as i64 * c[1] as i64`：一边符号扩展、一边零扩展，zext 改写成 sext(zext → i32) 后按有符号加宽乘向量化
+    /// op_bounds：`d[i] as u64 * d[i + 3] as u64` 的乘积装得进 16 位：乘法在 i16 道上做（umull .8h），乘积再零扩展加进 i64 累加器
+    #[test]
+    fn narrow_byte_product() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %a = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i8
+  %q3 = llvm.getelementptr %q[3] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b = llvm.load %q3 {alignment = 1 : i64} : !llvm.ptr -> i8
+  %za = llvm.zext %a : i8 to i64
+  %zb = llvm.zext %b : i8 to i64
+  %m = llvm.mul %za, %zb : i64
+  %s2 = llvm.add %s, %m : i64
+  %q1 = llvm.getelementptr %q[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q1, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
+        assert!(got.lines().any(|l| l.contains("llvm.mul") && l.contains("xi16>")), "乘法在 i16 道上：{got}");
+        assert!(!got.lines().any(|l| l.contains("llvm.mul") && l.contains("xi64>")), "{got}");
+    }
+
     #[test]
     fn mixed_ext_mul_widened() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
