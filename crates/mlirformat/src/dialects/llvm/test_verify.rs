@@ -349,3 +349,242 @@ fn module_level_04() {
     err::<llvm::IFuncOp>(r#"llvm.func external @resolve_foo() -> !llvm.ptr
 llvm.mlir.ifunc common @foo : !llvm.func<void (ptr, i32)>, !llvm.ptr @resolve_foo {dso_local}"#, r#"'common' linkage not supported in ifuncs"#);
 }
+
+#[test]
+fn handwritten_00() {
+    err::<llvm::ConstantOp>(r#"func.func @constant_wrong_type_string() {
+  llvm.mlir.constant("foo") : !llvm.ptr
+}"#, r#"expected array type of 3 i8 elements for the string constant"#);
+}
+
+#[test]
+fn handwritten_01() {
+    err::<llvm::ConstantOp>(r#"llvm.func @array_attribute_one_element() -> !llvm.struct<(f64, f64)> {
+  %0 = llvm.mlir.constant([1.0 : f64]) : !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}"#, r#"expected array attribute of size 2"#);
+}
+
+#[test]
+fn handwritten_02() {
+    err::<llvm::ConstantOp>(r#"llvm.func @array_attribute_two_different_types() -> !llvm.struct<(f64, f64)> {
+  %0 = llvm.mlir.constant([1.0 : f64, 1.0 : f32]) : !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}"#, r#"struct element at index 1 is of wrong type"#);
+}
+
+#[test]
+fn handwritten_03() {
+    err::<llvm::ConstantOp>(r#"llvm.func @struct_wrong_attribute_type() -> !llvm.struct<(f64, f64)> {
+  %0 = llvm.mlir.constant(1.0 : f64) : !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}"#, r#"expected array attribute for struct type"#);
+}
+
+#[test]
+fn handwritten_04() {
+    err::<llvm::ConstantOp>(r#"llvm.func @struct_one_element() -> !llvm.struct<(f64)> {
+  %0 = llvm.mlir.constant([1.0 : f64, 1.0 : f64]) : !llvm.struct<(f64)>
+  llvm.return %0 : !llvm.struct<(f64)>
+}"#, r#"expected array attribute of size 1"#);
+}
+
+#[test]
+fn handwritten_05() {
+    err::<llvm::ConstantOp>(r#"llvm.func @struct_two_different_elements() -> !llvm.struct<(f64, f32)> {
+  %0 = llvm.mlir.constant([1.0 : f64, 1.0 : f64]) : !llvm.struct<(f64, f32)>
+  llvm.return %0 : !llvm.struct<(f64, f32)>
+}"#, r#"struct element at index 1 is of wrong type"#);
+}
+
+#[test]
+fn handwritten_06() {
+    err::<llvm::ConstantOp>(r#"llvm.func @struct_wrong_element_types() -> !llvm.struct<(!llvm.array<2 x f64>, !llvm.array<2 x f64>)> {
+  %0 = llvm.mlir.constant([dense<[1.0, 1.0]> : tensor<2xf64>, dense<[1.0, 1.0]> : tensor<2xf64>]) : !llvm.struct<(!llvm.array<2 x f64>, !llvm.array<2 x f64>)>
+  llvm.return %0 : !llvm.struct<(!llvm.array<2 x f64>, !llvm.array<2 x f64>)>
+}"#, r#"expected struct element types to be floating point type or integer type"#);
+}
+
+#[test]
+fn handwritten_07() {
+    err::<llvm::ConstantOp>(r#"llvm.func @int_attr_requires_int_type() -> f32 {
+  %0 = llvm.mlir.constant(1 : index) : f32
+  llvm.return %0 : f32
+}"#, r#"expected integer type"#);
+}
+
+#[test]
+fn handwritten_08() {
+    err::<llvm::ConstantOp>(r#"llvm.func @incompatible_integer_type_for_float_attr() -> i32 {
+  %cst = llvm.mlir.constant(1.0 : f16) : i32
+  llvm.return %cst : i32
+}"#, r#"expected integer type of width 16"#);
+}
+
+#[test]
+fn handwritten_09() {
+    err::<llvm::ConstantOp>(r#"llvm.func @vector_incompatible_integer_type_for_float_attr() -> vector<2xi8> {
+  %cst = llvm.mlir.constant(dense<[1.0, 2.0]> : vector<2xf16>) : vector<2xi8>
+  llvm.return %cst : vector<2xi8>
+}"#, r#"expected integer type of width 16"#);
+}
+
+#[test]
+fn handwritten_10() {
+    err::<llvm::ConstantOp>(r#"llvm.func @array_attr_with_invalid_type() -> i32 {
+  %0 = llvm.mlir.constant([1 : i32]) : i32
+  llvm.return %0 : i32
+}"#, r#"expected array or struct type for array attribute"#);
+}
+
+#[test]
+fn handwritten_11() {
+    err::<llvm::ConstantOp>(r#"llvm.func @invalid_struct_element_type() -> !llvm.struct<(f64, array<2 x i32>)> {
+  %0 = llvm.mlir.constant([1.0 : f64, dense<[1, 2]> : tensor<2xi32>]) : !llvm.struct<(f64, array<2 x i32>)>
+  llvm.return %0 : !llvm.struct<(f64, array<2 x i32>)>
+}"#, r#"expected struct element types to be floating point type or integer type"#);
+}
+
+#[test]
+fn handwritten_12() {
+    err::<llvm::ConstantOp>(r#"llvm.func @wrong_struct_element_attr_type() -> !llvm.struct<(f64, f64)> {
+  %0 = llvm.mlir.constant([dense<[1, 2]> : tensor<2xi32>, 2.0 : f64]) : !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}"#, r#"expected element of array attribute to be floating point or integer"#);
+}
+
+#[test]
+fn handwritten_13() {
+    err::<llvm::ConstantOp>(r#"llvm.func @struct_wrong_attribute_element_type() -> !llvm.struct<(f64, f64)> {
+  %0 = llvm.mlir.constant([1.0 : f32, 1.0 : f32]) : !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}"#, r#"struct element at index 0 is of wrong type"#);
+}
+
+#[test]
+fn handwritten_14() {
+    err::<llvm::LandingpadOp>(r#"llvm.func @foo(i32) -> i32
+llvm.func @__gxx_personality_v0(...) -> i32
+
+llvm.func @bad_landingpad(%arg0: !llvm.ptr) -> i32 attributes { personality = @__gxx_personality_v0} {
+  %0 = llvm.mlir.constant(3 : i32) : i32
+  %1 = llvm.mlir.constant(2 : i32) : i32
+  %2 = llvm.invoke @foo(%1) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1:  // pred: ^bb0
+  llvm.return %1 : i32
+^bb2:  // pred: ^bb0
+  %3 = llvm.landingpad cleanup (catch %1 : i32) (catch %arg0 : !llvm.ptr) : !llvm.struct<(ptr, i32)>
+  llvm.return %0 : i32
+}"#, r#"clause #0 is not a known constant - null, addressof, bitcast"#);
+}
+
+#[test]
+fn handwritten_15() {
+    err::<llvm::LandingpadOp>(r#"llvm.func @foo(i32) -> i32
+llvm.func @__gxx_personality_v0(...) -> i32
+
+llvm.func @caller(%arg0: i32) -> i32 attributes { personality = @__gxx_personality_v0} {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.alloca %0 x !llvm.ptr : (i32) -> !llvm.ptr
+  %2 = llvm.bitcast %1 : !llvm.ptr to !llvm.ptr
+  %3 = llvm.invoke @foo(%0) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1: // pred: ^bb0
+  llvm.return %0 : i32
+^bb2: // pred: ^bb0
+  %5 = llvm.landingpad (catch %2 : !llvm.ptr) : !llvm.struct<(ptr, i32)>
+  llvm.return %0 : i32
+}"#, r#"constant clauses expected"#);
+}
+
+#[test]
+fn handwritten_16() {
+    err::<llvm::LandingpadOp>(r#"llvm.func @foo(i32) -> i32
+llvm.func @__gxx_personality_v0(...) -> i32
+
+llvm.func @caller(%arg0: i32) -> i32 attributes { personality = @__gxx_personality_v0} {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.invoke @foo(%0) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1: // pred: ^bb0
+  llvm.return %0 : i32
+^bb2: // pred: ^bb0
+  %2 = llvm.landingpad : !llvm.struct<(ptr, i32)>
+  llvm.return %0 : i32
+}"#, r#"landingpad instruction expects at least one clause or cleanup attribute"#);
+}
+
+#[test]
+fn handwritten_17() {
+    err::<llvm::LLVMFuncOp>(r#"llvm.func @foo(i32) -> i32
+llvm.func @__gxx_personality_v0(...) -> i32
+
+llvm.func @caller(%arg0: i32) -> i32 attributes { personality = @__gxx_personality_v0 } {
+  %0 = llvm.invoke @foo(%arg0) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1:
+  %1 = llvm.invoke @foo(%0) to ^bb3 unwind ^bb4 : (i32) -> i32
+^bb2:
+  %2 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+  llvm.resume %0 : i32
+^bb3:
+  llvm.return %1 : i32
+^bb4:
+  %3 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+  llvm.resume %3 : !llvm.struct<(ptr, i32)>
+}"#, r#"'llvm.resume' should have a consistent input type inside a function"#);
+}
+
+#[test]
+fn handwritten_18() {
+    err::<llvm::LLVMFuncOp>(r#"llvm.func @foo(i32) -> i32
+llvm.func @__gxx_personality_v0(...) -> i32
+
+llvm.func @caller(%arg0: i32) -> i32 attributes { personality = @__gxx_personality_v0 } {
+  %0 = llvm.invoke @foo(%arg0) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1:
+  %1 = llvm.invoke @foo(%0) to ^bb3 unwind ^bb4 : (i32) -> i32
+^bb2:
+  %2 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+  llvm.resume %2 : !llvm.struct<(ptr, i32)>
+^bb3:
+  llvm.return %1 : i32
+^bb4:
+  %3 = llvm.landingpad cleanup : i32
+  llvm.resume %3 : i32
+}"#, r#"'llvm.landingpad' should have a consistent result type inside a function"#);
+}
+
+#[test]
+fn handwritten_19() {
+    err::<llvm::LandingpadOp>(r#"llvm.func @foo(i32) -> i32
+
+llvm.func @caller(%arg0: i32) -> i32 {
+  %0 = llvm.mlir.constant(1 : i32) : i32
+  %1 = llvm.invoke @foo(%0) to ^bb1 unwind ^bb2 : (i32) -> i32
+^bb1: // pred: ^bb0
+  llvm.return %0 : i32
+^bb2: // pred: ^bb0
+  %2 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
+  llvm.resume %2 : !llvm.struct<(ptr, i32)>
+}"#, r#"llvm.landingpad needs to be in a function with a personality"#);
+}
+
+#[test]
+fn handwritten_20() {
+    err::<llvm::ConstantOp>(r#"func.func @invalid_target_ext_constant() {
+  %0 = llvm.mlir.constant(0 : index) : !llvm.target<"spirv.Event">
+  llvm.return
+}"#, r#"does not support target extension type."#);
+}
+
+#[test]
+fn handwritten_21() {
+    err::<llvm::LLVMFuncOp>(r#"llvm.func @alwaysinline_noinline() attributes { always_inline, no_inline } {
+  llvm.return
+}"#, r#"no_inline and always_inline attributes are incompatible"#);
+}
+
+#[test]
+fn handwritten_22() {
+    err::<llvm::LLVMFuncOp>(r#"llvm.func @optnone_requires_noinline() attributes { optimize_none } {
+  llvm.return
+}"#, r#"with optimize_none must also be no_inline"#);
+}

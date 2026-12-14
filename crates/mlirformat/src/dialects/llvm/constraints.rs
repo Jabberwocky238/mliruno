@@ -616,6 +616,11 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
             }
             Some("llvm.target") => Err(String::from("does not support target extension type.")),
             _ => match value {
+                Attribute::Float { ty: Some(Type::Float(k)), .. } | Attribute::Int { ty: Some(Type::Float(k)), .. } => match ty {
+                    Type::Float(t) if t != k => Err(String::from("attribute and type have different float semantics")),
+                    Type::Integer { width, .. } if *width != k.bits() => Err(format!("expected integer type of width {}", k.bits())),
+                    _ => Ok(()),
+                },
                 Attribute::Int { .. } | Attribute::Bool(_) if !matches!(ty, Type::Integer { .. }) && !matches!(value, Attribute::Int { ty: Some(Type::Float(_)), .. }) => Err(String::from("expected integer type")),
                 Attribute::Array(_) if name.as_deref() != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute")),
                 _ => Ok(()),
