@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, FloatKind, OpId, Type, ValueId};
 
-use crate::{Constraint, LLVM_PointerInAddressSpace, SsaCfg, TypeConstraint};
+use crate::{Constraint, LLVM_PointerInAddressSpace, SsaCfg, TypeConstraint, VerifyMsg};
 
 /// 枚举属性的取值名（小写；`#nvvm.tma_store_mode<im2col>`、`#nvvm<load_cache_modifier cg>` 都取最后一个词），没写时取 `default`
 fn case(a: &Option<Attribute<'static>>, default: &str) -> String {
@@ -43,14 +43,14 @@ fn is_kind(t: &Type<'_>, k: FloatKind) -> bool {
 /// 上游 `cpAsyncBulkTensorCommonVerifier`
 fn tensor_common(dims: usize, im2col: bool, offsets: usize) -> Result<(), String> {
     if !(1..=5).contains(&dims) {
-        return Err(String::from("expects coordinates between 1 to 5 dimension"));
+        return Err(VerifyMsg::plain(String::from("expects coordinates between 1 to 5 dimension")));
     }
     if im2col {
         if dims < 3 {
-            return Err(String::from("to use im2col mode, the tensor has to be at least 3-dimensional"));
+            return Err(VerifyMsg::plain(String::from("to use im2col mode, the tensor has to be at least 3-dimensional")));
         }
         if offsets != 0 && dims != offsets + 2 {
-            return Err(String::from("im2col offsets must be 2 less than number of coordinates"));
+            return Err(VerifyMsg::plain(String::from("im2col offsets must be 2 less than number of coordinates")));
         }
     }
     Ok(())
@@ -69,16 +69,16 @@ impl Constraint<(&Vec<ValueId>, &Option<ValueId>, &Option<Attribute<'static>>, &
         let mode = case(mode, "tile");
         if pred.is_some() {
             if mode != "tile" {
-                return Err(String::from("Inline-ptx lowering supported only for Tile mode."));
+                return Err(VerifyMsg::plain(String::from("Inline-ptx lowering supported only for Tile mode.")));
             }
             if hint.is_some() {
-                return Err(String::from("Inline-ptx lowering unsupported with L2 cache-hint."));
+                return Err(VerifyMsg::plain(String::from("Inline-ptx lowering unsupported with L2 cache-hint.")));
             }
         }
         match mode.as_str() {
             "tile" => tensor_common(coords.len(), false, 0),
             "im2col" => tensor_common(coords.len(), true, 0),
-            _ if coords.len() != 5 => Err(String::from("Scatter4 mode expects 5 coordinates")),
+            _ if coords.len() != 5 => Err(VerifyMsg::plain(String::from("Scatter4 mode expects 5 coordinates"))),
             _ => Ok(()),
         }
     }
@@ -92,13 +92,13 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for CpAsync {
         let m = case_of(modifier);
         let size = int(size).unwrap_or(0);
         if m != "cg" && m != "ca" {
-            return Err(String::from("Only CG and CA cache modifiers are supported."));
+            return Err(VerifyMsg::plain(String::from("Only CG and CA cache modifiers are supported.")));
         }
         if ![4, 8, 16].contains(&size) {
-            return Err(String::from("expected byte size to be either 4, 8 or 16."));
+            return Err(VerifyMsg::plain(String::from("expected byte size to be either 4, 8 or 16.")));
         }
         if m == "cg" && size != 16 {
-            return Err(String::from("CG cache modifier is only support for 16 bytes copy."));
+            return Err(VerifyMsg::plain(String::from("CG cache modifier is only support for 16 bytes copy.")));
         }
         Ok(())
     }
@@ -107,14 +107,14 @@ impl Constraint<(&Attribute<'static>, &Attribute<'static>)> for CpAsync {
 /// 上游 `verifyTMALoadParams`
 fn tma_load(dims: usize, offsets: usize, mode: &str) -> Result<(), String> {
     if !(1..=5).contains(&dims) {
-        return Err(String::from("expects coordinates between 1 to 5 dimension"));
+        return Err(VerifyMsg::plain(String::from("expects coordinates between 1 to 5 dimension")));
     }
     let check = |im2col: bool, want: usize| -> Result<(), String> {
         if im2col && dims < 3 {
-            return Err(format!("to use {mode} mode, the tensor has to be at least 3-dimensional"));
+            return Err(VerifyMsg::plain(format!("to use {mode} mode, the tensor has to be at least 3-dimensional")));
         }
         if offsets != want {
-            return Err(format!(" im2col offsets expected {want} (provided {offsets})"));
+            return Err(VerifyMsg::plain(format!(" im2col offsets expected {want} (provided {offsets})")));
         }
         Ok(())
     };
@@ -123,7 +123,7 @@ fn tma_load(dims: usize, offsets: usize, mode: &str) -> Result<(), String> {
         "im2col" => check(true, dims - 2),
         "im2col_w" | "im2col_w_128" => check(true, 2),
         _ if dims == 5 => check(false, 0),
-        _ => Err(String::from("Gather4 mode expects 5 coordinates")),
+        _ => Err(VerifyMsg::plain(String::from("Gather4 mode expects 5 coordinates"))),
     }
 }
 
@@ -156,26 +156,26 @@ impl Constraint<TensorLoadArgs<'_>> for TensorLoad {
         let cta_only = flag(cta_only);
         if pred.is_some() {
             if cta_only {
-                return Err(String::from("Predicate is supported only for shared::cluster mode."));
+                return Err(VerifyMsg::plain(String::from("Predicate is supported only for shared::cluster mode.")));
             }
             if mode != "tile" && mode != "im2col" {
-                return Err(String::from("Predicate is supported only for Tile and Im2col modes."));
+                return Err(VerifyMsg::plain(String::from("Predicate is supported only for Tile and Im2col modes.")));
             }
         } else {
             let ok = if cta_only { in_space::<3>(ssa, *dst) } else { in_space::<7>(ssa, *dst) };
             if !ok {
-                return Err(String::from(if cta_only {
+                return Err(VerifyMsg::plain(String::from(if cta_only {
                     "Shared::cta destination requires address-space 3."
                 } else {
                     "Shared::cluster destination requires address-space 7."
-                }));
+                })));
             }
             if cta_only {
                 if multicast.is_some() {
-                    return Err(String::from("Multicast is not supported with shared::cta mode."));
+                    return Err(VerifyMsg::plain(String::from("Multicast is not supported with shared::cta mode.")));
                 }
                 if group.is_some() {
-                    return Err(String::from("CTAGroup is not supported with shared::cta mode."));
+                    return Err(VerifyMsg::plain(String::from("CTAGroup is not supported with shared::cta mode.")));
                 }
             }
         }
@@ -191,7 +191,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Vec<ValueId>)> for TensorReduce {
         match case(mode, "tile").as_str() {
             "tile" => tensor_common(coords.len(), false, 0),
             "im2col" => tensor_common(coords.len(), true, 0),
-            _ => Err(String::from("Scatter mode unsupported for CpAsyncBulkTensorReduceOp")),
+            _ => Err(VerifyMsg::plain(String::from("Scatter mode unsupported for CpAsyncBulkTensorReduceOp"))),
         }
     }
 }
@@ -202,7 +202,7 @@ pub struct BulkLoad;
 impl Constraint<(&ValueId, &Option<ValueId>)> for BulkLoad {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (dst, multicast): (&ValueId, &Option<ValueId>)) -> Result<(), String> {
         if in_space::<3>(ssa, *dst) && multicast.is_some() {
-            return Err(String::from("Multicast is not supported with shared::cta mode."));
+            return Err(VerifyMsg::plain(String::from("Multicast is not supported with shared::cta mode.")));
         }
         Ok(())
     }
@@ -212,10 +212,10 @@ impl Constraint<(&ValueId, &Option<ValueId>)> for BulkLoad {
 fn arrive_like(ssa: &SsaCfg<'_>, addr: ValueId, scope: &Option<Attribute<'static>>, has_ret: bool) -> Result<(), String> {
     let scope = case(scope, "cta");
     if scope != "cta" && scope != "cluster" {
-        return Err(String::from("mbarrier scope must be either CTA or Cluster"));
+        return Err(VerifyMsg::plain(String::from("mbarrier scope must be either CTA or Cluster")));
     }
     if in_space::<7>(ssa, addr) && has_ret {
-        return Err(String::from("mbarrier in shared_cluster space cannot return any value"));
+        return Err(VerifyMsg::plain(String::from("mbarrier in shared_cluster space cannot return any value")));
     }
     Ok(())
 }
@@ -247,16 +247,16 @@ impl Constraint<ExpectTxArgs<'_>> for MBarrierArriveExpectTx {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (addr, scope, relaxed, pred, res): ExpectTxArgs<'_>) -> Result<(), String> {
         if pred.is_some() {
             if case(scope, "cta") != "cta" {
-                return Err(String::from("mbarrier scope must be CTA when using predicate"));
+                return Err(VerifyMsg::plain(String::from("mbarrier scope must be CTA when using predicate")));
             }
             if in_space::<7>(ssa, *addr) {
-                return Err(String::from("mbarrier in shared_cluster space is not supported when using predicate"));
+                return Err(VerifyMsg::plain(String::from("mbarrier in shared_cluster space is not supported when using predicate")));
             }
             if res.is_some() {
-                return Err(String::from("return-value is not supported when using predicate"));
+                return Err(VerifyMsg::plain(String::from("return-value is not supported when using predicate")));
             }
             if flag(relaxed) {
-                return Err(String::from("mbarrier with relaxed semantics is not supported when using predicate"));
+                return Err(VerifyMsg::plain(String::from("mbarrier with relaxed semantics is not supported when using predicate")));
             }
         }
         arrive_like(ssa, *addr, scope, res.is_some())
@@ -269,9 +269,9 @@ pub struct ConvertToTf32;
 impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for ConvertToTf32 {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rnd, relu): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
         match case(rnd, "none").as_str() {
-            "rna" if flag(relu) => Err(String::from("Relu not supported with rna rounding mode.")),
+            "rna" if flag(relu) => Err(VerifyMsg::plain(String::from("Relu not supported with rna rounding mode."))),
             "rna" | "rn" | "rz" => Ok(()),
-            _ => Err(String::from("Only {rn,rz,rna} rounding modes supported for ConvertFloatToTF32Op.")),
+            _ => Err(VerifyMsg::plain(String::from("Only {rn,rz,rna} rounding modes supported for ConvertFloatToTF32Op."))),
         }
     }
 }
@@ -428,10 +428,10 @@ impl Constraint<(&Option<ValueId>, &Attribute<'static>)> for Permute {
         let m = case_of(mode);
         let needs = matches!(m.as_str(), "default" | "f4e" | "b4e");
         if needs && hi.is_none() {
-            return Err(format!("mode '{m}' requires 'hi' operand."));
+            return Err(VerifyMsg::plain(format!("mode '{m}' requires 'hi' operand.")));
         }
         if !needs && hi.is_some() {
-            return Err(format!("mode '{m}' does not accept 'hi' operand."));
+            return Err(VerifyMsg::plain(format!("mode '{m}' does not accept 'hi' operand.")));
         }
         Ok(())
     }
@@ -744,11 +744,11 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05C
         let mc = mc.as_ref().map_or_else(|| String::from("none"), enum_text);
         match enum_text(shape).as_str() {
             "shape_64x128b" | "64x128b" if mc != "warpx2_01_23" && mc != "warpx2_02_13" => {
-                Err(String::from("Shape 64x128b requires multicast warpx2_01_23 or warpx2_02_13 for tcgen05.cp Op"))
+                Err(VerifyMsg::plain(String::from("Shape 64x128b requires multicast warpx2_01_23 or warpx2_02_13 for tcgen05.cp Op")))
             }
-            "shape_32x128b" | "32x128b" if mc != "warpx4" => Err(String::from("Shape 32x128b requires multicast warpx4 for tcgen05.cp Op")),
+            "shape_32x128b" | "32x128b" if mc != "warpx4" => Err(VerifyMsg::plain(String::from("Shape 32x128b requires multicast warpx4 for tcgen05.cp Op"))),
             "shape_128x256b" | "128x256b" | "shape_128x128b" | "128x128b" | "shape_4x256b" | "4x256b" if mc != "none" => {
-                Err(String::from("Invalid multicast type for tcgen05.cp Op"))
+                Err(VerifyMsg::plain(String::from("Invalid multicast type for tcgen05.cp Op")))
             }
             _ => Ok(()),
         }
@@ -1081,14 +1081,14 @@ impl Constraint<(&Attribute<'static>, &Option<ValueId>, &Type<'static>)> for Tcg
         let shape = enum_text(shape);
         let mut out = Ok(());
         if shape == "shape_16x32bx2" && offset.is_none() {
-            out = Err(String::from("shape 16x32bx2 requires offset argument"));
+            out = Err(VerifyMsg::plain(String::from("shape 16x32bx2 requires offset argument")));
         }
         if shape != "shape_16x32bx2" && offset.is_some() {
-            out = Err(String::from("offset argument is only supported for shape 16x32bx2"));
+            out = Err(VerifyMsg::plain(String::from("offset argument is only supported for shape 16x32bx2")));
         }
         let n = vec_len(res);
         if !ldst_len_ok(&shape, n) {
-            out = Err(format!("invalid result type length {n} for shape {shape} in tcgen05.ld Op"));
+            out = Err(VerifyMsg::plain(format!("invalid result type length {n} for shape {shape} in tcgen05.ld Op")));
         }
         out
     }
@@ -1102,11 +1102,11 @@ impl Constraint<(&Attribute<'static>, &ValueId, &Option<ValueId>)> for Tcgen05St
         let shape = enum_text(shape);
         let mut out = Ok(());
         if shape == "shape_16x32bx2" && offset.is_none() {
-            out = Err(String::from("shape 16x32bx2 requires offset argument"));
+            out = Err(VerifyMsg::plain(String::from("shape 16x32bx2 requires offset argument")));
         }
         let n = vec_len(ssa.value(*val).ty());
         if !ldst_len_ok(&shape, n) {
-            out = Err(format!("invalid input length {n} for shape {shape} in tcgen05.st Op"));
+            out = Err(VerifyMsg::plain(format!("invalid input length {n} for shape {shape} in tcgen05.st Op")));
         }
         out
     }
@@ -1123,16 +1123,16 @@ impl Constraint<Tcgen05MmaArgs<'_>> for Tcgen05Mma {
         if let Some(l) = lane {
             let n = vec_len(ssa.value(*l).ty());
             if (group == "cta_1" && n != 4) || (group == "cta_2" && n != 8) {
-                return Err(format!("Disable Output Lane of length {n} is incompatible with CtaGroupAttr"));
+                return Err(VerifyMsg::plain(format!("Disable Output Lane of length {n} is incompatible with CtaGroupAttr")));
             }
         }
         let a_tensor = crate::LLVM_AnyPointer::holds(ssa.value(*a).ty());
         if *a_shift && !a_tensor {
-            return Err(String::from("A-shift can be applied only when matrix A is in tensor memory"));
+            return Err(VerifyMsg::plain(String::from("A-shift can be applied only when matrix A is in tensor memory")));
         }
         let collector = collector.as_ref().map_or_else(|| String::from("discard"), enum_text);
         if *a_shift && (collector == "fill" || collector == "use") {
-            return Err(String::from("Cannot use collector buffer operation fill or use with ashift"));
+            return Err(VerifyMsg::plain(String::from("Cannot use collector buffer operation fill or use with ashift")));
         }
         Ok(())
     }
@@ -1146,10 +1146,10 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05M
         let kind = enum_text(kind);
         let block = block.as_ref().map_or_else(|| String::from("default"), enum_text);
         if block == "default" && kind == "mxf4nvf4" {
-            return Err(String::from("mxf4nvf4 requires block scale attribute"));
+            return Err(VerifyMsg::plain(String::from("mxf4nvf4 requires block scale attribute")));
         }
         if block == "block16" && kind != "mxf4nvf4" {
-            return Err(format!("{kind} kind does not support block16 attribute"));
+            return Err(VerifyMsg::plain(format!("{kind} kind does not support block16 attribute")));
         }
         Ok(())
     }
@@ -1163,14 +1163,14 @@ type LdRedArgs<'f> = (&'f Attribute<'static>, &'f bool, &'f bool, &'f Type<'stat
 impl Constraint<LdRedArgs<'_>> for Tcgen05LdRed {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (op, abs, nan, data, red): LdRedArgs<'_>) -> Result<(), String> {
         if base(data) != red {
-            return Err(String::from("type of reduction value and element type of vector data should match"));
+            return Err(VerifyMsg::plain(String::from("type of reduction value and element type of vector data should match")));
         }
         let op = enum_text(op);
         if op != "min" && op != "max" {
-            return Err(String::from("only min and max reduction kinds are supported"));
+            return Err(VerifyMsg::plain(String::from("only min and max reduction kinds are supported")));
         }
         if matches!(red, Type::Integer { .. }) && (*abs || *nan) {
-            return Err(String::from("abs or nan is only applicable for f32 type"));
+            return Err(VerifyMsg::plain(String::from("abs or nan is only applicable for f32 type")));
         }
         Ok(())
     }
@@ -1388,7 +1388,7 @@ fn mma_common(
                 }
                 (16, None)
             }
-            t => return Err(format!("invalid shape or multiplicand type: {t}")),
+            t => return Err(VerifyMsg::plain(format!("invalid shape or multiplicand type: {t}"))),
         };
         if is_int_ptx(a_type) {
             er.push(struct_of(4, "i32"));

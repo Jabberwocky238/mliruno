@@ -9,7 +9,7 @@ use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, D
 
 use super::{CrdTransDirection, LevelFormat, LevelType, SparseEncoding, StorageSpecifierKind, YieldOp};
 use crate::dialects::arith;
-use crate::{Constraint, SsaCfg};
+use crate::{Constraint, SsaCfg, VerifyMsg};
 
 /// 属性里的 `#sparse_tensor.encoding<..>`
 fn encoding_attr(a: &Attribute<'_>) -> Option<SparseEncoding> {
@@ -145,19 +145,19 @@ fn matching_width(t: &Type<'_>, width: u32) -> bool {
 /// `verifyPackUnPack`
 fn pack_unpack(require_static: bool, stt: &Stt, values: &Type<'_>, levels: &[&Type<'_>]) -> Result<(), String> {
     if require_static && !stt.static_shape() {
-        return Err(String::from("the sparse-tensor must have static shape"));
+        return Err(VerifyMsg::plain(String::from("the sparse-tensor must have static shape")));
     }
-    let Some(enc) = &stt.enc else { return Err(String::from("the sparse-tensor must have an encoding attribute")) };
+    let Some(enc) = &stt.enc else { return Err(VerifyMsg::plain(String::from("the sparse-tensor must have an encoding attribute"))) };
     let coo = stt.aos_coo_start();
     if coo < stt.lvl_rank() {
         let dims = levels.last().and_then(|t| t.dims()).unwrap_or_default();
         if dims.len() != 2 || dims[1] != (stt.lvl_rank() - coo) as i64 {
-            return Err(String::from("input/output trailing COO level-ranks don't match"));
+            return Err(VerifyMsg::plain(String::from("input/output trailing COO level-ranks don't match")));
         }
     }
     let fields = enc.fields();
     if fields.len() - 1 != levels.len() + 1 {
-        return Err(String::from("inconsistent number of fields between input/output"));
+        return Err(VerifyMsg::plain(String::from("inconsistent number of fields between input/output")));
     }
     let mut lv = levels.iter();
     for (kind, _) in fields {
@@ -168,7 +168,7 @@ fn pack_unpack(require_static: bool, stt: &Stt, values: &Type<'_>, levels: &[&Ty
             super::FieldKind::Coordinates => (lv.next().and_then(|t| tensor_elem(t)), stt.crd_type()),
         };
         if got != Some(&want) {
-            return Err(String::from("input/output element-types don't match"));
+            return Err(VerifyMsg::plain(String::from("input/output element-types don't match")));
         }
     }
     Ok(())
@@ -193,10 +193,10 @@ type DisassembleArgs<'f> = (&'f ValueId, &'f Vec<ValueId>, &'f ValueId, &'f Vec<
 impl Constraint<DisassembleArgs<'_>> for Disassemble {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, out_levels, out_values, ret_levels, ret_values): DisassembleArgs<'_>) -> Result<(), String> {
         if ssa.value(*out_values).ty() != ret_values {
-            return Err(String::from("output values and return value type mismatch"));
+            return Err(VerifyMsg::plain(String::from("output values and return value type mismatch")));
         }
         if out_levels.iter().zip(ret_levels).any(|(o, r)| ssa.value(*o).ty() != r) {
-            return Err(String::from("output levels and return levels type mismatch"));
+            return Err(VerifyMsg::plain(String::from("output levels and return levels type mismatch")));
         }
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         let lv: Vec<&Type<'_>> = ret_levels.iter().collect();
@@ -211,13 +211,13 @@ impl Constraint<(&ValueId, &Type<'static>)> for Convert {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let (Some(a), Some(b)) = (Stt::value(ssa, *source), Stt::of(dest)) else { return Ok(()) };
         if a.dim_rank() != b.dim_rank() {
-            return Err(String::from("unexpected conversion mismatch in rank"));
+            return Err(VerifyMsg::plain(String::from("unexpected conversion mismatch in rank")));
         }
         if b.enc.as_ref().is_some_and(|e| !e.dim_slices.is_empty()) {
-            return Err(String::from("cannot convert to a sparse tensor slice"));
+            return Err(VerifyMsg::plain(String::from("cannot convert to a sparse tensor slice")));
         }
         if let Some(d) = (0..a.dim_rank()).find(|&d| a.shape[d] != b.shape[d] && b.shape[d] != Dim::DYNAMIC) {
-            return Err(format!("unexpected conversion mismatch in dimension {d}"));
+            return Err(VerifyMsg::plain(format!("unexpected conversion mismatch in dimension {d}")));
         }
         Ok(())
     }
@@ -234,7 +234,7 @@ impl Constraint<(&Vec<ValueId>, &CrdTransDirection, &Attribute<'static>, &Vec<Ty
             core::mem::swap(&mut i, &mut o);
         }
         if i != ins.len() || o != outs.len() {
-            return Err(String::from("Coordinate rank mismatch with encoding"));
+            return Err(VerifyMsg::plain(String::from("Coordinate rank mismatch with encoding")));
         }
         Ok(())
     }
@@ -247,7 +247,7 @@ impl Constraint<(&ValueId, &ValueId)> for Lvl {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, index): (&ValueId, &ValueId)) -> Result<(), String> {
         let (Some(l), Some(stt)) = (const_int(ssa, *index), Stt::value(ssa, *source)) else { return Ok(()) };
         if l as u64 >= stt.lvl_rank() as u64 {
-            return Err(String::from("Level index exceeds the rank of the input sparse tensor"));
+            return Err(VerifyMsg::plain(String::from("Level index exceeds the rank of the input sparse tensor")));
         }
         Ok(())
     }
@@ -261,19 +261,19 @@ impl Constraint<(&ValueId, &Type<'static>)> for ReinterpretMap {
         let (Some(s), Some(d)) = (Stt::value(ssa, *source), Stt::of(dest)) else { return Ok(()) };
         let (sl, dl) = (s.lvl_types(), d.lvl_types());
         if sl.len() != dl.len() {
-            return Err(String::from("Level rank mismatch between source/dest tensors"));
+            return Err(VerifyMsg::plain(String::from("Level rank mismatch between source/dest tensors")));
         }
         if sl != dl {
-            return Err(String::from("Level type mismatch between source/dest tensors"));
+            return Err(VerifyMsg::plain(String::from("Level type mismatch between source/dest tensors")));
         }
         if s.pos_width() != d.pos_width() || s.crd_width() != d.crd_width() {
-            return Err(String::from("Crd/Pos width mismatch between source/dest tensors"));
+            return Err(VerifyMsg::plain(String::from("Crd/Pos width mismatch between source/dest tensors")));
         }
         if s.elem != d.elem {
-            return Err(String::from("Element type mismatch between source/dest tensors"));
+            return Err(VerifyMsg::plain(String::from("Element type mismatch between source/dest tensors")));
         }
         if s.lvl_shape().iter().zip(d.lvl_shape()).any(|(a, b)| *a != b) {
-            return Err(String::from("Level size mismatch between source/dest tensors"));
+            return Err(VerifyMsg::plain(String::from("Level size mismatch between source/dest tensors")));
         }
         Ok(())
     }
@@ -286,10 +286,10 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToPositions
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
-            return Err(String::from("requested level is out of bounds"));
+            return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(result, stt.pos_width()) {
-            return Err(String::from("unexpected type for positions"));
+            return Err(VerifyMsg::plain(String::from("unexpected type for positions")));
         }
         Ok(())
     }
@@ -302,10 +302,10 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToCoordinat
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
-            return Err(String::from("requested level is out of bounds"));
+            return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(result, stt.crd_width()) {
-            return Err(String::from("unexpected type for coordinates"));
+            return Err(VerifyMsg::plain(String::from("unexpected type for coordinates")));
         }
         Ok(())
     }
@@ -318,7 +318,7 @@ impl Constraint<(&ValueId,)> for ToCoordinatesBuffer {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor,): (&ValueId,)) -> Result<(), String> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if stt.aos_coo_start() >= stt.lvl_rank() {
-            return Err(String::from("expected sparse tensor with a COO region"));
+            return Err(VerifyMsg::plain(String::from("expected sparse tensor with a COO region")));
         }
         Ok(())
     }
@@ -331,7 +331,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ToValues {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
         if memref_elem(result) != Some(&stt.elem) {
-            return Err(String::from("unexpected mismatch in element types"));
+            return Err(VerifyMsg::plain(String::from("unexpected mismatch in element types")));
         }
         Ok(())
     }
@@ -344,7 +344,7 @@ impl Constraint<(&ValueId, &Attribute<'static>)> for SliceDim {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (slice, dim): (&ValueId, &Attribute<'static>)) -> Result<(), String> {
         let rank = ssa.value(*slice).ty().dims().map_or(0, |d| d.len()) as i64;
         if attr_int(dim).is_none_or(|d| d < 0 || rank <= d) {
-            return Err(String::from("requested dimension out of bound"));
+            return Err(VerifyMsg::plain(String::from("requested dimension out of bound")));
         }
         Ok(())
     }
@@ -370,19 +370,19 @@ impl Constraint<(&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)> 
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (spec, kind, level): (&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)) -> Result<(), String> {
         use StorageSpecifierKind as K;
         if *kind == K::val_mem_sz && level.is_some() {
-            return Err(String::from("redundant level argument for querying value memory size"));
+            return Err(VerifyMsg::plain(String::from("redundant level argument for querying value memory size")));
         }
         let Some(enc) = specifier_encoding(ssa.value(*spec).ty()) else { return Ok(()) };
         if matches!(kind, K::dim_offset | K::dim_stride) && enc.dim_slices.is_empty() {
-            return Err(String::from("requested slice data on non-slice tensor"));
+            return Err(VerifyMsg::plain(String::from("requested slice data on non-slice tensor")));
         }
         if *kind != K::val_mem_sz {
-            let Some(l) = level.as_ref().and_then(attr_int) else { return Err(String::from("missing level argument")) };
+            let Some(l) = level.as_ref().and_then(attr_int) else { return Err(VerifyMsg::plain(String::from("missing level argument"))) };
             if l as u64 >= enc.lvl_rank() as u64 {
-                return Err(String::from("requested level is out of bounds"));
+                return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
             }
             if *kind == K::pos_mem_sz && enc.lvl_types[l as usize].format == LevelFormat::Singleton {
-                return Err(String::from("requested position memory size on a singleton level"));
+                return Err(VerifyMsg::plain(String::from("requested position memory size on a singleton level")));
             }
         }
         Ok(())
@@ -394,17 +394,17 @@ fn block_args(ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, name: &str, inputs: 
     let Some(&b) = ssa.region(r).blocks().first() else { return Ok(()) };
     let args = ssa.block(b).args();
     if args.len() != inputs.len() {
-        return Err(format!("{name} region must have exactly {} arguments", inputs.len()));
+        return Err(VerifyMsg::plain(format!("{name} region must have exactly {} arguments", inputs.len())));
     }
     if let Some(i) = args.iter().zip(inputs).position(|(a, t)| ssa.value(*a).ty() != *t) {
-        return Err(format!("{name} region argument {} type mismatch", i + 1));
+        return Err(VerifyMsg::plain(format!("{name} region argument {} type mismatch", i + 1)));
     }
     let Some(last) = ssa.block(b).last_op().filter(|o| ctx.has_trait(ssa.op(*o).data(), Traits::IS_TERMINATOR)) else {
-        return Err(format!("{name} region must end with a terminator"));
+        return Err(VerifyMsg::plain(format!("{name} region must end with a terminator")));
     };
-    let Some(y) = ssa.op(last).get::<YieldOp>() else { return Err(format!("{name} region must end with sparse_tensor.yield")) };
+    let Some(y) = ssa.op(last).get::<YieldOp>() else { return Err(VerifyMsg::plain(format!("{name} region must end with sparse_tensor.yield"))) };
     if !matches!(&y.results[..], [v] if ssa.value(*v).ty() == output) {
-        return Err(format!("{name} region yield type mismatch"));
+        return Err(VerifyMsg::plain(format!("{name} region yield type mismatch")));
     }
     Ok(())
 }
@@ -425,12 +425,12 @@ impl Constraint<BinaryArgs<'_>> for Binary {
         if !region_empty(ssa, *left) {
             block_args(ctx, ssa, *left, "left", &[lt], out)?;
         } else if *left_id && lt != out {
-            return Err(String::from("left=identity requires first argument to have the same type as the output"));
+            return Err(VerifyMsg::plain(String::from("left=identity requires first argument to have the same type as the output")));
         }
         if !region_empty(ssa, *right) {
             block_args(ctx, ssa, *right, "right", &[rt], out)?;
         } else if *right_id && rt != out {
-            return Err(String::from("right=identity requires second argument to have the same type as the output"));
+            return Err(VerifyMsg::plain(String::from("right=identity requires second argument to have the same type as the output")));
         }
         Ok(())
     }
@@ -448,11 +448,11 @@ impl Constraint<(&ValueId, &RegionId, &RegionId, &Type<'static>)> for Unary {
         let Some(y) = ssa.block(ab).last_op().and_then(|o| ssa.op(o).get::<YieldOp>()) else { return Ok(()) };
         let v = y.results[0];
         match ssa.value(v).def() {
-            crate::Def::Arg(b, _) if Some(b) == parent => Err(String::from("absent region cannot yield linalg argument")),
+            crate::Def::Arg(b, _) if Some(b) == parent => Err(VerifyMsg::plain(String::from("absent region cannot yield linalg argument"))),
             crate::Def::Result(d, _) => {
                 let blk = ssa.op(d).parent_block();
                 if !ssa.op(d).is::<arith::Constant>() && (blk == Some(ab) || blk == parent) {
-                    return Err(String::from("absent region cannot yield locally computed value"));
+                    return Err(VerifyMsg::plain(String::from("absent region cannot yield locally computed value")));
                 }
                 Ok(())
             }
@@ -489,19 +489,19 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
         let dim = attr_int(dimension).unwrap_or(0) as usize;
         let rank = dst.dim_rank();
         if inputs.len() <= 1 {
-            return Err(String::from("Need at least two tensors to concatenate."));
+            return Err(VerifyMsg::plain(String::from("Need at least two tensors to concatenate.")));
         }
         if dim >= rank {
-            return Err(format!("Concat-dimension is out of bounds for dimension-rank ({dim} >= {rank})"));
+            return Err(VerifyMsg::plain(format!("Concat-dimension is out of bounds for dimension-rank ({dim} >= {rank})")));
         }
         let mut srcs = Vec::new();
         for (i, v) in inputs.iter().enumerate() {
             let Some(s) = Stt::value(ssa, *v) else { return Ok(()) };
             if !s.static_shape() {
-                return Err(format!("Input tensor ${i} has dynamic shape"));
+                return Err(VerifyMsg::plain(format!("Input tensor ${i} has dynamic shape")));
             }
             if s.dim_rank() != rank {
-                return Err(format!("Input tensor ${i} has a different rank (rank={}) from the output tensor (rank={rank}).", s.dim_rank()));
+                return Err(VerifyMsg::plain(format!("Input tensor ${i} has a different rank (rank={}) from the output tensor (rank={rank}).", s.dim_rank())));
             }
             srcs.push(s);
         }
@@ -509,15 +509,15 @@ impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concat
             let dst_sh = dst.shape[d];
             if d == dim {
                 if dst_sh != Dim::DYNAMIC && srcs.iter().map(|s| s.shape[d]).sum::<i64>() != dst_sh {
-                    return Err(String::from(
+                    return Err(VerifyMsg::plain(String::from(
                         "The concatenation dimension of the output tensor should be the sum of all the concatenation dimensions of the input tensors.",
-                    ));
+                    )));
                 }
             } else {
                 let mut prev = dst_sh;
                 for s in &srcs {
                     if prev != Dim::DYNAMIC && s.shape[d] != prev {
-                        return Err(String::from("All dimensions (expect for the concatenating one) should be equal."));
+                        return Err(VerifyMsg::plain(String::from("All dimensions (expect for the concatenating one) should be equal.")));
                     }
                     prev = s.shape[d];
                 }
@@ -571,29 +571,29 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &Option<Attribute<'static>>, &RegionId
         let rank = t.dim_rank();
         if let Some(m) = order.as_ref().and_then(|a| AffineMap::try_from(a).ok()) {
             if m.dims as usize != t.lvl_rank() {
-                return Err(String::from("Level traverse order does not match tensor's level rank"));
+                return Err(VerifyMsg::plain(String::from("Level traverse order does not match tensor's level rank")));
             }
         }
         if rank + 1 + init.len() != args.len() {
-            return Err(String::from("Unmatched number of arguments in the block"));
+            return Err(VerifyMsg::plain(String::from("Unmatched number of arguments in the block")));
         }
         if results.len() != init.len() {
-            return Err(String::from("Mismatch in number of init arguments and results"));
+            return Err(VerifyMsg::plain(String::from("Mismatch in number of init arguments and results")));
         }
         if init.iter().zip(results).any(|(v, t)| ssa.value(*v).ty() != t) {
-            return Err(String::from("Mismatch in types of init arguments and results"));
+            return Err(VerifyMsg::plain(String::from("Mismatch in types of init arguments and results")));
         }
         if let Some(y) = ssa.block(b).last_op().and_then(|o| ssa.op(o).get::<YieldOp>()) {
             if y.results.len() != results.len() || y.results.iter().zip(results).any(|(v, t)| ssa.value(*v).ty() != t) {
-                return Err(String::from("Mismatch in types of yield values and results"));
+                return Err(VerifyMsg::plain(String::from("Mismatch in types of yield values and results")));
             }
         }
         if let Some(d) = (0..rank).find(|&d| *ssa.value(args[d]).ty() != Type::Index) {
-            return Err(format!("Expecting Index type for argument at index {d}"));
+            return Err(VerifyMsg::plain(format!("Expecting Index type for argument at index {d}")));
         }
         let value_ty = ssa.value(args[rank]).ty();
         if *value_ty != t.elem {
-            return Err(format!("Unmatched element type between input tensor and block argument, expected:{}, got: {value_ty}", t.elem));
+            return Err(VerifyMsg::plain(format!("Unmatched element type between input tensor and block argument, expected:{}, got: {value_ty}", t.elem)));
         }
         Ok(())
     }
@@ -606,13 +606,13 @@ impl Constraint<(&ValueId, &Type<'static>)> for ReorderCoo {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let (Some(s), Some(d)) = (Stt::value(ssa, *input), Stt::of(result)) else { return Ok(()) };
         if !s.is_coo() || !d.is_coo() {
-            return Err(String::from("Expected COO sparse tensors only"));
+            return Err(VerifyMsg::plain(String::from("Expected COO sparse tensors only")));
         }
         if s.dim_to_lvl() != d.dim_to_lvl() {
-            return Err(String::from("Unmatched dim2lvl map between input and result COO"));
+            return Err(VerifyMsg::plain(String::from("Unmatched dim2lvl map between input and result COO")));
         }
         if s.pos_type() != d.pos_type() || s.crd_type() != d.crd_type() || s.elem != d.elem {
-            return Err(String::from("Unmatched storage format between input and result COO"));
+            return Err(VerifyMsg::plain(String::from("Unmatched storage format between input and result COO")));
         }
         Ok(())
     }
@@ -631,7 +631,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
         let Ok(m) = AffineMap::try_from(perm) else { return Ok(()) };
         let nx = m.dims as i64;
         if nx < 1 {
-            return Err(format!("Expected rank(perm_map) > 1, got {nx}"));
+            return Err(VerifyMsg::plain(format!("Expected rank(perm_map) > 1, got {nx}")));
         }
         let mut seen = alloc::vec![false; m.dims as usize];
         let perm_ok = m.results.len() == m.dims as usize
@@ -640,13 +640,13 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
                 _ => false,
             });
         if !perm_ok {
-            return Err(format!("Expected a permutation map, got {m}"));
+            return Err(VerifyMsg::plain(format!("Expected a permutation map, got {m}")));
         }
         let Some(n) = const_int(ssa, *n) else { return Ok(()) };
         let check = |v: ValueId, min: i64, msg: &str| -> Result<(), String> {
             let sh = ssa.value(v).ty().dims().and_then(|d| d.first().copied()).unwrap_or(Dim::DYNAMIC);
             if sh != Dim::DYNAMIC && sh < min {
-                return Err(format!("{msg} got {sh} < {min}"));
+                return Err(VerifyMsg::plain(format!("{msg} got {sh} < {min}")));
             }
             Ok(())
         };
