@@ -868,8 +868,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let Some(addr) = addr else { return Ok(()) };
         let (vl, variant, active) = match kind {
             AggregateKind::Adt(_, v, _, _, active) => (l.for_variant(&self.cx, *v), Some(*v), *active),
-            AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Closure(..) => (l, None, None),
-            _ => return self.unsupported("协程聚合"),
+            AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Closure(..) | AggregateKind::CoroutineClosure(..) => (l, None, None),
+            // 同 cg_ssa：不 downcast，upvar 是协程外层布局的前缀字段；之后写初始状态（Unresumed = 变体 0）的判别值
+            AggregateKind::Coroutine(..) => (l, Some(rustc_abi::FIRST_VARIANT), None),
+            AggregateKind::RawPtr(..) => unreachable!("上面处理过"),
         };
         for (i, op) in ops.iter_enumerated() {
             let f = active.unwrap_or(i);
