@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.ds.load.tr6.b96",
     format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)",
-    traits(LLVM_PointerInAddressSpace<3>(ptr), LLVM_Type(res))
+    traits(LLVM_PointerInAddressSpace<3>(ptr), LLVM_Type(res), Reads(ptr))
 )]
 pub struct DsLoadTr6B96Op {
     pub ptr: ValueId,

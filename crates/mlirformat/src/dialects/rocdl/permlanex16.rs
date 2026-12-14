@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.permlanex16",
     format = "attr-dict $old `,` $src0 `,` $src1 `,` $src2 `,` $fi `,` $boundControl `:` type($src0) `,` type($src1)",
-    traits(AllTypesMatch(res, old, src0), AllTypesMatch(src1, src2))
+    traits(AllTypesMatch(res, old, src0), AllTypesMatch(src1, src2), I1Attr(fi), I1Attr(bound_control))
 )]
 pub struct PermlaneX16Op {
     pub old: ValueId,

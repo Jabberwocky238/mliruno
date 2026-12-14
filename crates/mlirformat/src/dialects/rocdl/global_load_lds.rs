@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.global.load.lds",
     format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` $aux attr-dict",
-    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), PreGfx12Aux(aux))
+    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), AnyAttrOf<(ROCDL_PreGfx12CachePolicyCompatAttr,)>(aux), I32Attr(size), I32Attr(offset), Reads(global_ptr), Writes(lds_ptr))
 )]
 pub struct GlobalLoadLDSOp {
     #[name = "globalPtr"]

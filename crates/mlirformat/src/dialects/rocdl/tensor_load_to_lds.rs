@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.tensor.load.to.lds",
     format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` $cachePolicy attr-dict `:` type($dgroup0) `,` type($dgroup1)",
-    traits(FixedVectorOfLengthAndType<4, I32>(dgroup0), FixedVectorOfLengthAndType<8, I32>(dgroup1), FixedVectorOfLengthAndType<4, I32>(dgroup2), FixedVectorOfLengthAndType<4, I32>(dgroup3), FixedVectorOfLengthAndType<8, I32>(dgroup4), Gfx12CachePolicy(cache_policy))
+    traits(FixedVectorOfLengthAndType<4, I32>(dgroup0), FixedVectorOfLengthAndType<8, I32>(dgroup1), FixedVectorOfLengthAndType<4, I32>(dgroup2), FixedVectorOfLengthAndType<4, I32>(dgroup3), FixedVectorOfLengthAndType<8, I32>(dgroup4), AnyAttrOf<(ROCDL_Gfx12NonAtomicCachePolicyCompatAttr,)>(cache_policy))
 )]
 pub struct TensorLoadToLDSOp {
     pub dgroup0: ValueId,

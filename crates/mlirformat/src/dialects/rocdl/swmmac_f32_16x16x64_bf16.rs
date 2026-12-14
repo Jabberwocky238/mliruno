@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.swmmac.f32.16x16x64.bf16",
     format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type(operands, $res)",
-    traits(LLVM_ScalarOrVectorOf<BF16>(a), LLVM_ScalarOrVectorOf<BF16>(b), LLVM_ScalarOrVectorOf<F32>(c), I32(index), LLVM_ScalarOrVectorOf<F32>(res))
+    traits(LLVM_ScalarOrVectorOf<BF16>(a), LLVM_ScalarOrVectorOf<BF16>(b), LLVM_ScalarOrVectorOf<F32>(c), I32(index), LLVM_ScalarOrVectorOf<F32>(res), I1Attr(sign_a), I1Attr(sign_b), I1Attr(reuse_a), I1Attr(reuse_b))
 )]
 pub struct SwmmacF3216x16x64Bf16Op {
     #[name = "signA"]

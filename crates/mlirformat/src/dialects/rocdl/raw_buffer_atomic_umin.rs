@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.buffer.atomic.umin",
     format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)",
-    traits(AllTypesMatch(res, vdata), AtomicBufferAux(aux))
+    traits(AllTypesMatch(res, vdata), AnyAttrOf<(ROCDL_AtomicBufferCachePolicyCompatAttr,)>(aux))
 )]
 pub struct RawBufferAtomicUMinOp {
     pub vdata: ValueId,

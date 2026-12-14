@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.ptr.buffer.atomic.fmax",
     format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)",
-    traits(AllTypesMatch(res, vdata), AtomicBufferAux(aux))
+    traits(AllTypesMatch(res, vdata), AnyAttrOf<(ROCDL_AtomicBufferCachePolicyCompatAttr,)>(aux), Reads(rsrc), Writes(rsrc))
 )]
 pub struct RawPtrBufferAtomicFmaxOp {
     pub vdata: ValueId,

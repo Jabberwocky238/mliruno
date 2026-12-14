@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.s.setprio",
     format = "$priority attr-dict",
-    traits(Setprio(priority))
+    traits(I16Attr(priority))
 )]
 pub struct SetPrioOp {
     #[attr(int = "i16")]

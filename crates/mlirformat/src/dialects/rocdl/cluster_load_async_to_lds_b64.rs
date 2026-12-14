@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.cluster.load.async.to.lds.b64",
     format = "$globalPtr `,` $ldsPtr `,` $offset `,` $cpol `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))",
-    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), I32(mask), Gfx12Cpol(cpol))
+    traits(LLVM_PointerInAddressSpace<1>(global_ptr), LLVM_PointerInAddressSpace<3>(lds_ptr), I32(mask), AnyAttrOf<(ROCDL_Gfx12NonAtomicCachePolicyCompatAttr,)>(cpol), I32Attr(offset), Reads(global_ptr), Writes(lds_ptr))
 )]
 pub struct ClusterLoadAsyncToLDSB64Op {
     #[name = "globalPtr"]

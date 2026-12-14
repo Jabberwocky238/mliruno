@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.update.dpp",
     format = "attr-dict $old `,` $src `with` $dppCtrl `,` $rowMask `,` $bankMask `,` $boundCtrl `:` type($src)",
-    traits(AllTypesMatch(res, src, old))
+    traits(AllTypesMatch(res, src, old), I32Attr(dpp_ctrl), I32Attr(row_mask), I32Attr(bank_mask), I1Attr(bound_ctrl))
 )]
 pub struct DPPUpdateOp {
     pub old: ValueId,

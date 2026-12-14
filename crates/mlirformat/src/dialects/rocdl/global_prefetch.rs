@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.global.prefetch",
     format = "$ptr `,` $cachePolicy attr-dict `:` qualified(type($ptr))",
-    traits(Gfx12CachePolicy(cache_policy))
+    traits(AnyAttrOf<(ROCDL_Gfx12NonAtomicCachePolicyCompatAttr,)>(cache_policy), Writes(ptr), Reads(ptr))
 )]
 pub struct GlobalPrefetchOp {
     pub ptr: ValueId,

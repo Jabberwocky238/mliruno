@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "rocdl.ds.atomic.async.barrier.arrive.b64",
-    format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))"
+    format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))",
+    traits(Writes(barrier_ptr))
 )]
 pub struct DsAtomicAsyncBarrierArriveOp {
     #[name = "barrierPtr"]

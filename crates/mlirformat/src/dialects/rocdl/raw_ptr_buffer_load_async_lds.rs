@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.ptr.buffer.load.async.lds",
     format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` $aux attr-dict",
-    traits(LLVM_PointerInAddressSpace<8>(rsrc), LLVM_PointerInAddressSpace<3>(lds_ptr), I32(size), I32(voffset), I32(soffset), I32(offset), PreGfx12Aux(aux))
+    traits(LLVM_PointerInAddressSpace<8>(rsrc), LLVM_PointerInAddressSpace<3>(lds_ptr), I32(size), I32(voffset), I32(soffset), I32(offset), AnyAttrOf<(ROCDL_PreGfx12CachePolicyCompatAttr,)>(aux), Reads(rsrc), Writes(lds_ptr))
 )]
 pub struct RawPtrBufferLoadAsyncLdsOp {
     pub rsrc: ValueId,

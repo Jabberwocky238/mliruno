@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.ds.read.tr8.b64",
     format = "$ptr attr-dict `:` type($ptr) `->` type($res)",
-    traits(LLVM_PointerInAddressSpace<3>(ptr), LLVM_Type(res))
+    traits(LLVM_PointerInAddressSpace<3>(ptr), LLVM_Type(res), Reads(ptr))
 )]
 pub struct DsReadTr8B64Op {
     #[dtype(stripped = "!llvm.ptr")]

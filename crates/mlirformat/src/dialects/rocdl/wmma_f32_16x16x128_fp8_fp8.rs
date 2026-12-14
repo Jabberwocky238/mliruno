@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.wmma.f32.16x16x128.fp8_fp8",
     format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)",
-    traits(LLVM_ScalarOrVectorOf<AnyInteger>(a), LLVM_ScalarOrVectorOf<AnyInteger>(b), LLVM_ScalarOrVectorOf<F32>(c), LLVM_ScalarOrVectorOf<F32>(res))
+    traits(LLVM_ScalarOrVectorOf<AnyInteger>(a), LLVM_ScalarOrVectorOf<AnyInteger>(b), LLVM_ScalarOrVectorOf<F32>(c), LLVM_ScalarOrVectorOf<F32>(res), I1Attr(reuse_a), I1Attr(reuse_b))
 )]
 pub struct WmmaF3216x16x128Fp8Fp8Op {
     pub a: ValueId,

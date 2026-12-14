@@ -5,7 +5,7 @@ use mlircontext::{Attribute, BlockId, Context, Extended, IntoStatic, RegionId, S
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, PropValue, SsaCfg};
-use constraints::{AtomicBufferAux, CountI16, CountI32, Gfx12Aux, Gfx12CachePolicy, Gfx12Cpol, IdI16, IdI32, IglpOpt, NonAtomicBufferAux, PreGfx12Aux, ROCDL_I32PairStruct, SchedBarrier, SchedGroupBarrier, Setprio, Waitcnt};
+use constraints::{ROCDL_AtomicBufferCachePolicyCompatAttr, ROCDL_Gfx12NonAtomicCachePolicyCompatAttr, ROCDL_I32PairStruct, ROCDL_NonAtomicBufferCachePolicyCompatAttr, ROCDL_PreGfx12CachePolicyCompatAttr, ROCDL_SchedGroupMaskAttr};
 
 #[mlir::dialect("rocdl")]
 pub struct RocdlDialect;

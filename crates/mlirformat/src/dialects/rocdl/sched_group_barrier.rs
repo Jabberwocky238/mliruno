@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.sched.group.barrier",
     format = "$mask `,` $size `,` $groupId attr-dict",
-    traits(SchedGroupBarrier(mask, size, group_id))
+    traits(AnyAttrOf<(ROCDL_SchedGroupMaskAttr,)>(mask), I32Attr(size), I32Attr(group_id))
 )]
 pub struct SchedGroupBarrierOp {
     #[attr(dialect = "rocdl<sched_group_mask")]

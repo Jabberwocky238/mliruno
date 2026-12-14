@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.wait.asyncmark",
     format = "$count attr-dict",
-    traits(CountI16(count))
+    traits(I16Attr(count))
 )]
 pub struct WaitAsyncmarkOp {
     #[attr(int = "i16")]

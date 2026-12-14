@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.mfma.f64.16x16x4f64",
     format = "$a `,` $b `,` $c `,` $cbsz `,` $abid `,` $blgp attr-dict `:` functional-type(operands, $res)",
-    traits(F64(a), F64(b), FixedVectorOfLengthAndType<4, F64>(c), FixedVectorOfLengthAndType<4, F64>(res))
+    traits(F64(a), F64(b), FixedVectorOfLengthAndType<4, F64>(c), FixedVectorOfLengthAndType<4, F64>(res), I32Attr(cbsz), I32Attr(abid))
 )]
 pub struct MfmaF6416x16x4f64Op {
     pub a: ValueId,

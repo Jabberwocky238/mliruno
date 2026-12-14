@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.s.wait.loadcnt",
     format = "$count attr-dict",
-    traits(CountI16(count))
+    traits(I16Attr(count))
 )]
 pub struct WaitLoadcntOp {
     #[attr(int = "i16")]

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.s.wait.tensorcnt",
     format = "$count attr-dict",
-    traits(CountI16(count))
+    traits(I16Attr(count))
 )]
 pub struct WaitTensorcntOp {
     #[attr(int = "i16")]

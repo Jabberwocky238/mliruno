@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.raw.ptr.buffer.load",
     format = "$rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($res)",
-    traits(LLVM_PointerInAddressSpace<8>(rsrc), I32(offset), I32(soffset), LLVM_Type(res), NonAtomicBufferAux(aux))
+    traits(LLVM_PointerInAddressSpace<8>(rsrc), I32(offset), I32(soffset), LLVM_Type(res), AnyAttrOf<(ROCDL_NonAtomicBufferCachePolicyCompatAttr,)>(aux), Reads(rsrc))
 )]
 pub struct RawPtrBufferLoadOp {
     pub rsrc: ValueId,

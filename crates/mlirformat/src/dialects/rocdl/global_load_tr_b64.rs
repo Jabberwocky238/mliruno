@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "rocdl.global.load.tr.b64",
     format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)",
-    traits(LLVM_PointerInAddressSpace<1>(ptr), LLVM_Type(res))
+    traits(LLVM_PointerInAddressSpace<1>(ptr), LLVM_Type(res), Reads(ptr))
 )]
 pub struct GlobalLoadTr8B64Op {
     pub ptr: ValueId,

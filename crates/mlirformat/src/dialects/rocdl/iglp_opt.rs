@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "rocdl.iglp.opt",
     format = "$variant attr-dict",
-    traits(IglpOpt(variant))
+    traits(I32Attr(variant))
 )]
 pub struct IglpOptOp {
     #[attr(int = "i32")]
