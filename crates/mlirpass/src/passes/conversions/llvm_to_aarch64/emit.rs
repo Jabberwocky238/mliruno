@@ -950,6 +950,46 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// `rev` / `rbit`
+    /// `a` 是本块里同宽的 `and #imm`、到比较处之间没有写标志的 op：就地换成 `ands`，`a` 的使用改读它的值，给出它的
+    /// 标志（`and; cmp #0; b.eq` → `ands; b.eq`，同 LLVM；原来的 `and` 没人用了，收尾删掉）
+    fn ands_zero(&mut self, a: ValueId, w: u32) -> Option<ValueId> {
+        let ssa = self.rw.ssa();
+        let x = ssa.value(a).defining::<aarch64::AndImm>()?;
+        let blk = ssa.op(ssa.value(a).defining_op()?).parent_block()?;
+        if ssa.op(self.at).parent_block() != Some(blk) || x.rd.num.is_some() || x.rd.wide != (w == 64) {
+            return None;
+        }
+        // 就地把 `and` 换成 `ands`（值照旧给所有使用者）；标志要活到比较处：两者之间的 op 都已转好、没有写标志的
+        // （结果里没有 NZCV、不是调用），还没转的 llvm op 只许是常量（之后转也不出写标志的指令）
+        let d = ssa.value(a).defining_op()?;
+        let at = self.at;
+        let between: Vec<OpId> = ssa.block(blk).ops().skip_while(|&o| o != d).skip(1).take_while(|&o| o != at).collect();
+        let quiet = |o: OpId| {
+            let op = ssa.op(o);
+            let name = op.name();
+            // 类型转换不出指令；合进来的那次比较（只给正在转换的 op 用的 icmp）转完就删
+            if name == "builtin.unrealized_conversion_cast" {
+                return true;
+            }
+            if op.get::<mlirformat::dialects::llvm::ICmpOp>().is_some() {
+                return op.results().iter().all(|&r| ssa.value(r).uses().iter().all(|u| u.op == at));
+            }
+            if name.starts_with("llvm.") {
+                return op.get::<mlirformat::dialects::llvm::ConstantOp>().is_some();
+            }
+            !matches!(name, "aarch64.bl" | "aarch64.blr" | "aarch64.invoke" | "aarch64.svc")
+                && op.regions().is_empty()
+                && !op.results().iter().any(|&r| aarch64::Nzcv::try_from(ssa.value(r).ty()).is_ok())
+        };
+        if !between.iter().all(|&o| quiet(o)) {
+            return None;
+        }
+        let n = self.rw.create(&aarch64::AndsImm { rn: x.rn, rd: x.rd, imm: x.imm }, d);
+        let (v, f) = (self.rw.ssa().op(n).result(0), self.rw.ssa().op(n).result(1));
+        self.rw.replace_all_uses(a, v);
+        Some(f)
+    }
+
     /// `adds` / `subs`（移位寄存器形式，单用户的常量移位并进来）：结果与 NZCV；`hs` 即加的进位、`lo` 即减的借位
     fn add_flags(&mut self, a: ValueId, b: ValueId, sub: bool) -> Option<(ValueId, ValueId)> {
         let (rn, (rm, shift, amount)) = match (self.shifted(b), sub) {

@@ -358,6 +358,11 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
         None
     }
+    /// `a == 0` 这类只看 N / Z 的比较（V 为 0）：`a` 是本块里同宽的 `and #imm` 时出 `ands`、给出它的标志（aarch64）；
+    /// 没有时为 `None`。`ands` 的 C 是 0、`cmp #0` 的是 1，无符号比较不能用（调用方只给 eq / ne / 有符号的）
+    fn ands_zero(&mut self, _a: ValueId, _w: u32) -> Option<Self::Flags> {
+        None
+    }
     /// `a + b`（`sub` 时 `a - b`）同时给出标志（aarch64 `adds` / `subs`）：进位 / 借位用 `Uge` / `Ult` 读（无符号的
     /// 加溢出为 `Uge`，减借位为 `Ult`）；目标没有时为 `None`（调用方另算比较）
     fn add_flags(&mut self, _a: ValueId, _b: ValueId, _sub: bool) -> Option<(ValueId, Self::Flags)> {
