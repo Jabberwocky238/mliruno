@@ -649,7 +649,10 @@ impl Inline {
                 return false;
             }
         }
-        if self.callee_limit.is_some_and(|limit| count_ops_at(ssa, call, target) > limit) && st.uses(ssa, target) != Some(1) {
+        // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
+        let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
+        let limit = self.callee_limit.map(|l| if hint { l * 2 } else { l });
+        if !always && limit.is_some_and(|limit| count_ops_at(ssa, call, target) > limit) && st.uses(ssa, target) != Some(1) {
             return false;
         }
         if let Some(limit) = self.threshold {

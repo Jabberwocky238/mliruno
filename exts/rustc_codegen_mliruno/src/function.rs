@@ -208,11 +208,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             format!("arg_attrs = [{}], ", ds.join(", "))
         };
         let tys: Vec<String> = params.into_iter().map(|(_, t)| t).collect();
-        // `#[inline(never)]` / `#[inline(always)]`：给内联 pass 看（同 rustc_codegen_llvm 的 noinline / alwaysinline）
+        // `#[inline(never)]` / `#[inline(always)]` / `#[inline]`：给内联 pass 看（同 rustc_codegen_llvm 的 noinline / alwaysinline / inlinehint）
         let inline = match self.cx.tcx.codegen_instance_attrs(self.instance.def).inline {
             rustc_attr_ir::InlineAttr::Never => "no_inline, ",
             rustc_attr_ir::InlineAttr::Always | rustc_attr_ir::InlineAttr::Force { .. } => "always_inline, ",
-            _ => "",
+            rustc_attr_ir::InlineAttr::Hint => "inline_hint, ",
+            rustc_attr_ir::InlineAttr::None => "",
         };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
