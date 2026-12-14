@@ -648,7 +648,9 @@ impl<'a> Rule<'a> for Br {
                 }
             }
             Some((Known::Val(x), Some((true_dest, true_dest_operands)), Some((false_dest, false_dest_operands)))) if width(ssa, x) == Some(1) => {
-                let n = llvm::CondBrOp { condition: x, true_dest, true_dest_operands, false_dest, false_dest_operands, ..Default::default() };
+                // 条件就是后继 cond_br 的条件（同一个值、同样的真假去向）：权重照搬
+                let branch_weights = ssa.block(succ).last_op().and_then(|t| ssa.op(t).get::<llvm::CondBrOp>()).and_then(|c| c.branch_weights);
+                let n = llvm::CondBrOp { condition: x, branch_weights, true_dest, true_dest_operands, false_dest, false_dest_operands, ..Default::default() };
                 rw.create(&n, op);
                 rw.replace(op, &[]);
                 return true;
@@ -926,6 +928,20 @@ struct Case {
     value: i64,
     dest: BlockId,
     operands: Vec<ValueId>,
+    /// 这个分支的 branch_weights（没有为 `None`）
+    weight: Option<i64>,
+}
+
+/// `branch_weights` 的各项
+fn weights_of(a: &Option<Attribute<'static>>) -> Option<Vec<i64>> {
+    a.as_ref()?.dense_values()
+}
+
+/// 各项都知道时建 `branch_weights`（同 LLVM MD_prof；有一项不知道就不带，宁缺勿错）
+fn make_weights(ws: &[Option<i64>]) -> Option<Attribute<'static>> {
+    let ws: Option<Vec<i64>> = ws.iter().copied().collect();
+    let ws = ws?;
+    mlircontext::NamedAttr::of("branch_weights", Attribute::dense_i32(&ws)).value
 }
 
 fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
@@ -936,16 +952,19 @@ fn cases(s: &llvm::SwitchOp) -> Option<Vec<Case>> {
     }
     let mut at = 0;
     let mut out = Vec::with_capacity(values.len());
+    // branch_weights：缺省在前，各分支依次（同 LLVM）
+    let ws = weights_of(&s.branch_weights).filter(|w| w.len() == values.len() + 1);
     for (i, (&dest, value)) in s.case_destinations.iter().zip(values).enumerate() {
         let n = sizes.get(i).copied().unwrap_or(0) as usize;
-        out.push(Case { value, dest, operands: s.case_operands.get(at..at + n)?.to_vec() });
+        let weight = ws.as_ref().map(|w| w[i + 1]);
+        out.push(Case { value, dest, operands: s.case_operands.get(at..at + n)?.to_vec(), weight });
         at += n;
     }
     Some(out)
 }
 
 /// 按分支新建 `llvm.switch`（只保留 `keep` 里的分支，各分支可换去向）
-fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (BlockId, Vec<ValueId>), cs: Vec<Case>) -> bool {
+fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (BlockId, Vec<ValueId>), dw: Option<i64>, cs: Vec<Case>) -> bool {
     if cs.is_empty() {
         return replace_with_br(rw, root, default.0, default.1);
     }
@@ -957,7 +976,10 @@ fn rebuild(rw: &mut Rewriter<'_, '_>, root: OpId, s: &llvm::SwitchOp, default: (
         ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), ty))),
     });
     let sizes: Vec<usize> = cs.iter().map(|c| c.operands.len()).collect();
+    let mut ws = alloc::vec![dw];
+    ws.extend(cs.iter().map(|c| c.weight));
     let mut n = llvm::SwitchOp {
+        branch_weights: make_weights(&ws),
         value: s.value,
         default_destination: default.0,
         default_operands: default.1,
@@ -983,6 +1005,8 @@ impl<'a> Rule<'a> for Switch {
         let ssa = rw.ssa();
         let Some(all) = cases(r) else { return false };
         let own = ssa.op(op).parent_block();
+        // 缺省去向的 branch_weights（与默认分支相同而去掉的分支并进来：权重相加，同 LLVM）
+        let mut dw: Option<i64> = weights_of(&r.branch_weights).filter(|w| w.len() == all.len() + 1).map(|w| w[0]);
         // 值是常量：跳到对应分支
         if let Some(k) = ssa.const_int(r.value) {
             let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
@@ -1003,7 +1027,13 @@ impl<'a> Rule<'a> for Switch {
                 None => (r.default_destination, r.default_operands.clone()),
             };
             let ((td, tops), (fd, fops)) = (pick(&t), pick(&f));
-            let n = llvm::CondBrOp { condition: sel.condition, true_dest: td, true_dest_operands: tops, false_dest: fd, false_dest_operands: fops, ..Default::default() };
+            // 两个去向各自的权重：对应分支的（没对上分支的是缺省的）；两个常量落到同一分支时那一项各算一次（拿不准，按 LLVM 不细分）
+            let weight = |k: &ApInt| match all.iter().find(|c| Some(m(c.value)) == k.as_u64()) {
+                Some(c) => c.weight,
+                None => dw,
+            };
+            let branch_weights = if t == f { None } else { make_weights(&[weight(&t), weight(&f)]) };
+            let n = llvm::CondBrOp { condition: sel.condition, branch_weights, true_dest: td, true_dest_operands: tops, false_dest: fd, false_dest_operands: fops, ..Default::default() };
             rw.create(&n, op);
             rw.erase(op);
             return true;
@@ -1015,6 +1045,7 @@ impl<'a> Rule<'a> for Switch {
         for mut c in all {
             if c.dest == r.default_destination && c.operands == r.default_operands {
                 changed = true;
+                dw = dw.zip(c.weight).map(|(a, b)| a + b);
                 continue;
             }
             if let Some((d, ops)) = collapse(ssa, c.dest, &c.operands) {
@@ -1047,6 +1078,7 @@ impl<'a> Rule<'a> for Switch {
             }
             if let Some(last) = kept.pop() {
                 default = (last.dest, last.operands);
+                dw = last.weight;
                 changed = true;
             }
         }
@@ -1058,26 +1090,26 @@ impl<'a> Rule<'a> for Switch {
             let ty = ssa.value(r.value).ty().clone().into_static();
             let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", c.value)), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, op);
             let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Type::I1, ..Default::default() }, op);
-            let n = llvm::CondBrOp { condition: cmp, true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
+            let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(&[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };
             rw.create(&n, op);
             rw.erase(op);
             return true;
         }
         if changed || kept.is_empty() {
-            return rebuild(rw, op, r, default, kept);
+            return rebuild(rw, op, r, default, dw, kept);
         }
         // 去向的实参是后继里算的：给一条边复制一份后继
         if Some(default.0) != own
             && let Some(e) = thread_dup(rw, default.0, &default.1)
         {
-            return rebuild(rw, op, r, e, kept);
+            return rebuild(rw, op, r, e, dw, kept);
         }
         for i in 0..kept.len() {
             if Some(kept[i].dest) != own
                 && let Some((d, ops)) = thread_dup(rw, kept[i].dest, &kept[i].operands)
             {
                 (kept[i].dest, kept[i].operands) = (d, ops);
-                return rebuild(rw, op, r, default, kept);
+                return rebuild(rw, op, r, default, dw, kept);
             }
         }
         if forward_tag_args(rw, op, r) {
@@ -1358,6 +1390,26 @@ llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.mlir.zero"), "空指针那条边应直接到出口：{got}");
+    }
+
+    /// branch_weights 跟着改写走（同 LLVM MD_prof）：去向与缺省相同的分支并进缺省（权重相加），只剩一个分支换成
+    /// icmp eq + cond_br 时权重是 [分支, 缺省]
+    #[test]
+    fn switch_weights_follow() {
+        let src = r#"llvm.func @f(%x: i32, %a: i64, %b: i64) -> i64 {
+  llvm.switch %x : i32, ^d [
+    1: ^one,
+    2: ^d
+  ] {branch_weights = array<i32: 10, 70, 20>}
+^one:
+  llvm.return %a : i64
+^d:
+  llvm.return %b : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.switch"), "{got}");
+        assert!(got.contains("weights([70, 30])"), "分支 70、缺省 10 + 20：{got}");
     }
 
     /// 默认分支走不到：只是把分支值传下去的 switch 直接跳；别的 switch 最后一个分支当默认分支
