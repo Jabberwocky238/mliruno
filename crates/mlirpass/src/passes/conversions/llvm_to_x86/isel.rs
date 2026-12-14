@@ -4,7 +4,7 @@
 
 use mlircontext::OpId;
 
-use crate::behaviors::{IselTarget, VecOp};
+use crate::behaviors::{IselTarget, ReduceKind, VecOp};
 use super::emit::Emit;
 use crate::Rewriter;
 
@@ -16,7 +16,7 @@ impl IselTarget for X86 {
     const VECTOR_BITS: u32 = 128;
 
     /// 与 `vec.rs` 的规则对应：`i8` 乘与移位、变量移位、`i64` 的比较 / 最值 / 算术右移没有；
-    /// 16 / 8 位道的洗牌逐道做（不值得）；归约、整数 ⇄ 浮点（道宽不同）还没做
+    /// 16 / 8 位道的洗牌逐道做（不值得）；整数 ⇄ 浮点（道宽不同）还没做
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
         if float {
             return matches!(lane, 32 | 64)
@@ -31,6 +31,10 @@ impl IselTarget for X86 {
             (VecOp::Shuffle, l) => l >= 32,
             // 短向量（窄的一边）逐级 punpckl / pack
             (VecOp::ZExt | VecOp::SExt | VecOp::Trunc, l) => l < 64,
+            // 两两折半：i8 乘、i64 最值没有指令
+            (VecOp::Reduce(ReduceKind::Mul), l) => l > 8,
+            (VecOp::Reduce(ReduceKind::SMax | ReduceKind::SMin | ReduceKind::UMax | ReduceKind::UMin), l) => l < 64,
+            (VecOp::Reduce(_), _) => true,
             _ => false,
         }
     }
