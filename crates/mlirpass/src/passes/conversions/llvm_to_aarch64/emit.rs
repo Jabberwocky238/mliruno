@@ -780,6 +780,15 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// `rev` / `rbit`
+    /// 同 LLVM：`fmov d, x`；`cnt v.8b`；`addv b, v.8b`；`fmov w, s`（`addv` 清了其余位，32 位读出即零扩展）
+    fn popcount(&mut self, a: ValueId) -> Option<ValueId> {
+        let d = self.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true });
+        let b8 = VBytes { q: false, num: None };
+        let c = self.v(&aarch64::CntV { rn: d, rd: b8, ..Default::default() });
+        let s = self.v(&aarch64::AddvB { rn: c, rd: Fpr { size: FpSize::B, num: None }, ..Default::default() });
+        Some(self.v(&aarch64::FmovToGp { rn: s, rd: Gpr { wide: false, num: None }, from: FpSize::S }))
+    }
+
     /// 物理寄存器（零寄存器等）拷进虚拟寄存器
     fn to_virt(&mut self, x: ValueId) -> ValueId {
         match Gpr::try_from(self.rw.ssa().value(x).ty()) {

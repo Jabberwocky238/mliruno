@@ -1829,43 +1829,24 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let q = self.emit(format!("llvm.{far} {q}, {rest} : {t}"));
                 self.emit(format!("llvm.or {p}, {q} : {t}"))
             }
-            // SWAR 计数，在 64 位里算
+            // `llvm.intr.ctpop`（选指令按目标选：aarch64 `cnt` + `addv`，其余 SWAR）；128 位：高低两半各数再相加
             "ctpop" => {
                 let (x, t, w) = int(self, &args[0].node)?;
-                // 64 位一段的 SWAR 计数
-                let pop64 = |me: &mut Self, v: String| -> String {
-                    let k = |me: &mut Self, c: u64| me.int_const("i64", i128::from(c as i64));
-                    let (c1, c2, c4, c8) = (k(me, 1), k(me, 2), k(me, 4), k(me, 56));
-                    let (m1, m2, m4, h) = (k(me, 0x5555_5555_5555_5555), k(me, 0x3333_3333_3333_3333), k(me, 0x0f0f_0f0f_0f0f_0f0f), k(me, 0x0101_0101_0101_0101));
-                    let a = me.emit(format!("llvm.lshr {v}, {c1} : i64"));
-                    let a = me.emit(format!("llvm.and {a}, {m1} : i64"));
-                    let v = me.emit(format!("llvm.sub {v}, {a} : i64"));
-                    let a = me.emit(format!("llvm.and {v}, {m2} : i64"));
-                    let b = me.emit(format!("llvm.lshr {v}, {c2} : i64"));
-                    let b = me.emit(format!("llvm.and {b}, {m2} : i64"));
-                    let v = me.emit(format!("llvm.add {a}, {b} : i64"));
-                    let b = me.emit(format!("llvm.lshr {v}, {c4} : i64"));
-                    let v = me.emit(format!("llvm.add {v}, {b} : i64"));
-                    let v = me.emit(format!("llvm.and {v}, {m4} : i64"));
-                    let v = me.emit(format!("llvm.mul {v}, {h} : i64"));
-                    me.emit(format!("llvm.lshr {v}, {c8} : i64"))
-                };
-                let v = if w > 64 {
-                    // 128 位：高低两半各数再相加
+                let (v, vt) = if w > 64 {
                     let lo = self.emit(format!("llvm.trunc {x} : {t} to i64"));
                     let sh = self.int_const(&t, 64);
                     let hi = self.emit(format!("llvm.lshr {x}, {sh} : {t}"));
                     let hi = self.emit(format!("llvm.trunc {hi} : {t} to i64"));
-                    let (a, b) = (pop64(self, lo), pop64(self, hi));
-                    self.emit(format!("llvm.add {a}, {b} : i64"))
+                    let a = self.emit(format!("llvm.intr.ctpop({lo}) : (i64) -> i64"));
+                    let b = self.emit(format!("llvm.intr.ctpop({hi}) : (i64) -> i64"));
+                    (self.emit(format!("llvm.add {a}, {b} : i64")), String::from("i64"))
                 } else {
-                    let v = self.int_resize(&x, &t, "i64", false);
-                    pop64(self, v)
+                    (self.emit(format!("llvm.intr.ctpop({x}) : ({t}) -> {t}")), t)
                 };
                 let (_, dl) = self.place(dest)?;
                 let Repr::Scalar(ds) = self.repr(dl) else { return self.unsupported("ctpop 的结果不是标量") };
                 let dt = self.imm_ty(ds)?;
-                self.int_resize(&v, "i64", &dt, false)
+                self.int_resize(&v, &vt, &dt, false)
             }
             "disjoint_bitor" => {
                 let (a, t, _) = int(self, &args[0].node)?;

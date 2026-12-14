@@ -356,6 +356,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
         None
     }
+    /// 零扩展到 64 位的 `a` 里 1 的个数；目标没有对应指令时为 `None`（公共层用 SWAR 展开）
+    fn popcount(&mut self, _a: ValueId) -> Option<ValueId> {
+        None
+    }
     /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
 

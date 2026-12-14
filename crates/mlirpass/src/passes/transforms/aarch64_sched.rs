@@ -175,6 +175,8 @@ fn model() -> Model {
     // NEON（128 位）：整数运算 / 比较 / 逻辑 / 最值 / 移位 3 拍；乘、重排（WriteVq 缺省）4 拍；浮点 4 拍
     m.pure::<aarch64::AddV>(3).pure::<aarch64::SubV>(3).pure::<aarch64::NegV>(3).pure::<aarch64::AndV>(3).pure::<aarch64::BicV>(3);
     m.pure::<aarch64::OrrV>(3).pure::<aarch64::OrnV>(3).pure::<aarch64::EorV>(3).pure::<aarch64::NotV>(3);
+    // CNT / ADDV（字节）：A510 同为 3 / 4
+    m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
     m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);
     m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3);
     m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4);
