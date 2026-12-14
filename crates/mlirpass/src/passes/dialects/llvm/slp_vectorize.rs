@@ -147,6 +147,8 @@ enum Node {
 
 struct Tree<'w, T> {
     widen: &'w WidenTable,
+    /// 道数（种子写的个数；树里各节点都一样）
+    vf: u64,
     nodes: Vec<Node>,
     /// 树里的标量 op（Op / Load 节点的各道）
     members: Vec<OpId>,
@@ -242,7 +244,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
         let v = match &self.nodes[i] {
             Node::Splat(s) => {
                 let ty = mlircontext::IntoStatic::into_static(b.ssa.value(*s).ty().clone());
-                let vt = vector_ty(&ty, self.vf(b.ssa, i));
+                let vt = vector_ty(&ty, self.vf);
                 splat(b, *s, &vt, at)
             }
             Node::Gather(vs) => {
@@ -273,20 +275,6 @@ impl<'w, T: IselTarget> Tree<'w, T> {
         };
         done[i] = Some(v);
         v
-    }
-
-    /// 节点 `i` 的道数
-    fn vf(&self, _ssa: &SsaCfg<'_>, i: usize) -> u64 {
-        match &self.nodes[i] {
-            Node::Op { lanes, .. } | Node::Load { lanes } => lanes.len() as u64,
-            Node::Gather(vs) => vs.len() as u64,
-            // 铺满的道数随父节点；树的道数都一样，取根的
-            Node::Splat(_) => self.nodes.iter().find_map(|n| match n {
-                Node::Op { lanes, .. } | Node::Load { lanes } => Some(lanes.len() as u64),
-                Node::Gather(vs) => Some(vs.len() as u64),
-                Node::Splat(_) => None,
-            }).unwrap_or(1),
-        }
     }
 }
 
@@ -388,7 +376,7 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
             continue;
         }
         let vals: Vec<ValueId> = seeds.iter().map(|&o| ssa.op(o).get::<llvm::StoreOp>().expect("写").value).collect();
-        let mut tree = Tree::<T> { widen, nodes: Vec::new(), members: Vec::new(), _t: core::marker::PhantomData };
+        let mut tree = Tree::<T> { widen, vf, nodes: Vec::new(), members: Vec::new(), _t: core::marker::PhantomData };
         let root = tree.build(ssa, blk, &vals, 0);
         // 根就是逐道拼的不值得
         if matches!(tree.nodes[root], Node::Gather(_)) {
@@ -468,6 +456,28 @@ mod tests {
         let got = run(&src);
         assert_eq!(got.matches("llvm.store").count(), 1, "{got}");
         assert!(got.contains("-> vector<4xf32>") && got.matches("llvm.fmul").count() == 2 && !got.contains("-> f32\n"), "{got}");
+    }
+
+    /// 四道写同一个值（vdupq_n_f32(0.5) 的样子）：根是铺满，要写整个 vector<4xf32>（以前铺满按"树里别的节点"的道数，
+    /// 只有根时退成 1 道，只写了一个 f32，另外三道丢了）
+    #[test]
+    fn splat_root_writes_all_lanes() {
+        let src = r#"llvm.func @f(%x: f32) -> !llvm.ptr {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %p = llvm.alloca %n x i8 : (i64) -> !llvm.ptr
+  %p4 = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %p8 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %p12 = llvm.getelementptr %p[12] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %x, %p : f32, !llvm.ptr
+  llvm.store %x, %p4 : f32, !llvm.ptr
+  llvm.store %x, %p8 : f32, !llvm.ptr
+  llvm.store %x, %p12 : f32, !llvm.ptr
+  llvm.return %p : !llvm.ptr
+}
+"#;
+        let got = run(src);
+        assert_eq!(got.matches("llvm.store").count(), 1, "{got}");
+        assert!(got.contains(": vector<4xf32>, !llvm.ptr"), "写的是整个向量：{got}");
     }
 
     /// 读与种子写的区间重叠（同一基址）时不做
