@@ -177,7 +177,8 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
         // i1 为 0 / 1：有符号时 1 即 -1
         (1, true) => e.neg(a),
         (2..32, true) if E::ANYEXT => e.sext(a, w),
-        (1, false) | (64, _) | (_, true) => a,
+        (1, false) | (_, true) => a,
+        (w, _) if w >= E::XLEN => a,
         (32, false) if E::CVTF_W32 => a,
         (_, false) => e.zext(a, w),
     };
@@ -231,7 +232,7 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let v = match w {
         1 => e.and_imm(v, 1),
         2..=32 if E::ANYEXT => v,
-        2..64 => e.sext(v, w),
+        w if w < E::XLEN => e.sext(v, w),
         _ => v,
     };
     e.replace(op, &[v]);

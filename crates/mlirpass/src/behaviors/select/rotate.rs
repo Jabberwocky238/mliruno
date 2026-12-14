@@ -13,15 +13,15 @@ use crate::RuleTable;
 /// `fshl(a, b, c)`：`left` 为假时是 `fshr`
 fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
     let Some(w) = e.rw().ssa().value(a).ty().int_width().map(|(w, _)| w).filter(|w| matches!(w, 8 | 16 | 32 | 64)) else { return false };
-    let loose = (E::ANYEXT && w <= 32) || (E::LOOSE && w < 64 && low_bits_only(e.rw(), op));
+    let loose = (E::ANYEXT && w <= 32) || (E::LOOSE && w < E::XLEN && low_bits_only(e.rw(), op));
     let (Some(x), Some(y), Some(n)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let k = e.const_int(c).map(|k| u32::try_from(k.rem_euclid(i64::from(w))).unwrap_or(0));
-    let ext = |e: &mut E, r: ValueId| if w < 64 && !loose { e.sext(r, w) } else { r };
+    let ext = |e: &mut E, r: ValueId| if w < E::XLEN && !loose { e.sext(r, w) } else { r };
     let fast = if k == Some(0) { Some(if left { x } else { y }) } else { e.funnel(&Funnel { w, left, same: a == b, loose, x, y, k, n }) };
     let r = match (fast, k) {
         (Some(r), _) => r,
         (None, Some(k)) => {
-            let ub = if w < 64 { e.zext(y, w) } else { y };
+            let ub = if w < E::XLEN { e.zext(y, w) } else { y };
             // fshl = (a << k) | (b >> (w - k))；fshr = (a << (w - k)) | (b >> k)
             let (l, rr) = if left { (k, w - k) } else { (w - k, k) };
             let p = e.shl(x, l as u8);
@@ -34,7 +34,7 @@ fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Value
             let m = e.and_imm(n, u64::from(w - 1));
             let mask = e.li(i64::from(w - 1));
             let rest = e.sub(mask, m);
-            let ub = if w < 64 { e.zext(y, w) } else { y };
+            let ub = if w < E::XLEN { e.zext(y, w) } else { y };
             let (p, q) = if left {
                 let p = e.shl_var(x, m);
                 let b1 = e.lshr(ub, 1);

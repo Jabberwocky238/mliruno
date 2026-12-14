@@ -144,7 +144,7 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
         } else {
             let z = e.zext(x, w);
             let n = e.clz(z);
-            if w < 64 { e.add_imm(n, -i64::from(64 - w)) } else { n }
+            if w < E::XLEN { e.add_imm(n, -i64::from(E::XLEN - w)) } else { n }
         };
         e.replace(op, &[n]);
         true
@@ -167,7 +167,7 @@ impl<'a> Select<'a> for llvm::CountTrailingZerosOp {
         let r = self;
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
-        let n = if w < 64 {
+        let n = if w < E::XLEN {
             let bit = e.li(1i64 << w);
             let x = e.or(x, bit);
             e.ctz_nonzero(x)
@@ -200,7 +200,7 @@ impl<'a> Select<'a> for llvm::CtPopOp {
         let v = and_const(e, v, 0x0f0f_0f0f_0f0f_0f0f);
         let h = e.li(0x0101_0101_0101_0101);
         let v = e.mul(v, h);
-        let n = e.lshr(v, 56);
+        let n = e.lshr(v, (E::XLEN - 8) as u8);
         e.replace(op, &[n]);
         true
     }
@@ -225,7 +225,7 @@ fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: 
     let r = e.reverse(a, bytes);
     e.set_w32(false);
     let Some(r) = r else { return false };
-    let r = if w < 64 && !w32 { e.ashr(r, (64 - w) as u8) } else { r };
+    let r = if w < E::XLEN && !w32 { e.ashr(r, (E::XLEN - w) as u8) } else { r };
     e.replace(op, &[r]);
     true
 }
@@ -332,7 +332,7 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
     let Some(w) = width::<E>(e.rw(), a) else { return false };
     let cc = E::cc;
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
-    let r = if w < 64 {
+    let r = if w < E::XLEN {
         // 在 64 位里算准，再夹到 N 位的范围
         let (x, y) = match (signed, E::ANYEXT && w <= 32) {
             (false, _) => (e.zext(x, w), e.zext(y, w)),
@@ -378,7 +378,7 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
         let q = if add { e.xor(y, s) } else { e.xor(x, y) };
         let m = e.and(p, q);
         // 极值先算好，比较紧挨着选择
-        let sign = e.ashr(x, 63);
+        let sign = e.ashr(x, (E::XLEN - 1) as u8);
         let max = e.li(i64::MAX);
         let ext = e.xor(sign, max);
         let f = e.test(m);

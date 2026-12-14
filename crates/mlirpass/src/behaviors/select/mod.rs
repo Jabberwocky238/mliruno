@@ -163,6 +163,8 @@ pub(crate) trait IselTarget: 'static {
 /// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
 pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
+    /// 通用寄存器的位宽（riscv 的 RV32 为 32）：比它窄的整数按约定扩展，两倍宽的拆成一对（见 `wide.rs`）
+    const XLEN: u32 = 64;
     const LOOSE: bool;
     /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::set_w32`]），
     /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；关着时是"按符号扩展存放"的约定

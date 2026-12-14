@@ -190,7 +190,7 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
         }
         let rw = &*e.rw();
         let Some(w) = E::width_of(rw.ssa().value(lhs).ty()) else { return false };
-        let loose = anyext::<E>(w) || (E::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op));
+        let loose = anyext::<E>(w) || (E::LOOSE && w > 1 && w < E::XLEN && low_bits_only(rw, op));
         if w > 1
             && let Some(done) = self.fuse(e, op, w, loose)
         {
@@ -206,7 +206,7 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
 
 /// `w` 位（2..=64）整数的运算：立即数形式，否则按约定零扩展操作数、寄存器形式、补符号扩展
 fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
-    let small = w < 64;
+    let small = w < E::XLEN;
     let ax = anyext::<E>(w);
     let extend = small && !loose && !ax;
     // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式
@@ -253,7 +253,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     e.set_w32(anyext::<E>(w));
     let r = acc(e, x, y, c);
     e.set_w32(false);
-    let r = ext(e, r, w, w < 64 && !loose);
+    let r = ext(e, r, w, w < E::XLEN && !loose);
     e.replace(op, &[r]);
     e.rw().erase(d);
     Some(true)
@@ -516,7 +516,7 @@ impl<'a> Select<'a> for llvm::SExtOp {
 fn narrow<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, arg: ValueId, to: u32) -> Option<ValueId> {
     let a = e.get(arg)?;
     Some(match to {
-        64.. => a,
+        w if w >= E::XLEN => a,
         1 => e.and_imm(a, 1),
         w if anyext::<E>(w) => a,
         w => e.sext(a, w),
@@ -536,7 +536,7 @@ fn wide_trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncO
     let Some((lo, _)) = e.pair(r.arg) else { return false };
     let v = match w {
         1 => e.and_imm(lo, 1),
-        64 => lo,
+        w if w >= E::XLEN => lo,
         w if anyext::<E>(w) => lo,
         _ => e.sext(lo, w),
     };
@@ -557,9 +557,9 @@ impl<'a> Select<'a> for llvm::TruncOp {
         let rw = &*e.rw();
         // 结果只被只看低位的使用者用到（如紧跟的 zext）：不补符号扩展，直接用源的寄存器
         let to = E::width_of(&r.res);
-        let loose = E::LOOSE && to.is_some_and(|w| w > 1 && w < 64) && low_bits_only(rw, op);
+        let loose = E::LOOSE && to.is_some_and(|w| w > 1 && w < E::XLEN) && low_bits_only(rw, op);
         // 源是零扩展的取数时不透传：下游 zext 会以为已零扩展（零扩展的是取数的宽度，不是截断后的宽度）
-        let pass = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)).filter(|&a| !e.zero_extended(a, 64)) } else { None };
+        let pass = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)).filter(|&a| !e.zero_extended(a, E::XLEN)) } else { None };
         let v = if pass.is_some() { pass } else { trunc(e, r) };
         let Some(v) = v else { return false };
         e.replace(op, &[v]);
@@ -897,7 +897,7 @@ impl<'a> IntBinary<'a> for llvm::LShrOp {
             0 => Some(a),
             s => {
                 // 高位不定义的约定下左边已零扩展（见 int_op），32 位形式直接右移
-                let z = if w < 64 && !anyext::<E>(w) { e.zext(a, w) } else { a };
+                let z = if w < E::XLEN && !anyext::<E>(w) { e.zext(a, w) } else { a };
                 Some(e.lshr(z, s))
             }
         }

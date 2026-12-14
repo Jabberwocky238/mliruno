@@ -122,7 +122,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         let r = self;
         let ty = e.rw().ssa().value(r.value).ty();
         let wide = is_wide(ty);
-        let Some(w) = (if wide { Some(128) } else { E::width_of(ty) }) else { return false };
+        let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return false };
         let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
             return false;
         };
@@ -137,7 +137,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         } else {
             let Some(v) = e.get(r.value) else { return false };
             // 二分用有符号比较：窄值显式按位宽符号扩展一次（取数、zext 等来的可能是零扩展的，不依赖约定）
-            let v = if (ks.len() > BISECT_MIN || E::ANYEXT) && w < 64 { e.sext(v, w) } else { v };
+            let v = if (ks.len() > BISECT_MIN || E::ANYEXT) && w < E::XLEN { e.sext(v, w) } else { v };
             (v, None)
         };
         // 先在原块里备好各分支的比较值（放不进立即数的）与块参数
@@ -159,7 +159,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
                         }
                     };
                     let x = half(lo, k as i64);
-                    let y = half(hi, (k >> 64) as i64);
+                    let y = half(hi, (k >> E::XLEN) as i64);
                     (e.or(x, y), Err(0))
                 }
                 None => {
