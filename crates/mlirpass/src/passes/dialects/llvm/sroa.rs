@@ -161,12 +161,11 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
             continue;
         }
         let both = src.is_some() && dst.is_some();
-        // 复制放在读的位置（读出来的值就是那一刻的内容；放在写处会越过中间源槽的 lifetime.end——b64 的 sret 槽读 i128、
-        // lifetime.end、再写进别的槽）。于是读与写之间：不能写内存；不能读目的槽（复制提前写了它）；不能有目的槽的 lifetime 标记；
-        // 目的地址要在读之前就有
-        let dst_root = dst;
-        let in_dst = |v: ValueId| dst_root.is_none() || crate::alias::root_alloca(ssa, v) == dst_root;
-        let mut clean = !ssa.value(st.addr).defining_op().is_some_and(|d| ssa.op(d).parent_block() == ssa.op(lo).parent_block() && ssa.op(lo).is_before(d));
+        // 复制放在哪：读与写之间不能写内存。放在写处（原来的做法）要中间没有源槽的 lifetime.end（否则读到已结束生命期的槽，
+        // b64 的 sret 槽）；放在读处要中间不读目的槽、没有目的槽的 lifetime 标记（rustc 常在写之前 lifetime.start 目的槽）、
+        // 目的地址在读之前已算好。两处都不行就不做
+        let in_root = |v: ValueId, root: Option<OpId>| root.is_none() || crate::alias::root_alloca(ssa, v) == root;
+        let (mut writes, mut src_end, mut dst_touch) = (false, false, false);
         let mut at = ssa.op(lo).next();
         while let Some(o) = at {
             if o == so {
@@ -174,26 +173,41 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
             }
             let x = ssa.op(o);
             let name = x.name();
-            let blocks = name == "llvm.store"
-                || name == "llvm.call"
-                || name.starts_with("llvm.intr.mem")
-                || x.get::<llvm::LoadOp>().is_some_and(|l| in_dst(l.addr))
-                || (name.starts_with("llvm.intr.lifetime") && x.operands().first().is_some_and(|&p| in_dst(p)));
-            if blocks {
-                clean = false;
+            if name == "llvm.store" || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
+                writes = true;
                 break;
+            }
+            if name.starts_with("llvm.intr.lifetime") {
+                let p = x.operands().first().copied();
+                if name.ends_with(".end") && p.is_some_and(|p| in_root(p, src)) {
+                    src_end = true;
+                }
+                if p.is_some_and(|p| in_root(p, dst)) {
+                    dst_touch = true;
+                }
+            }
+            if x.get::<llvm::LoadOp>().is_some_and(|l| in_root(l.addr, dst)) {
+                dst_touch = true;
             }
             at = x.next();
         }
-        if !clean || at != Some(so) {
+        if writes || at != Some(so) {
             continue;
         }
-        let mut b = Build::new(ssa, cx.dialects());
-        let n = int64(&mut b, i64::from(width / 8), At::Before(lo));
-        if both {
-            b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(lo));
+        let addr_early = !ssa.value(st.addr).defining_op().is_some_and(|d| ssa.op(d).parent_block() == ssa.op(lo).parent_block() && ssa.op(lo).is_before(d));
+        let place = if !src_end {
+            At::Before(so)
+        } else if !dst_touch && addr_early {
+            At::Before(lo)
         } else {
-            b.op(&llvm::MemmoveOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(lo));
+            continue;
+        };
+        let mut b = Build::new(ssa, cx.dialects());
+        let n = int64(&mut b, i64::from(width / 8), place);
+        if both {
+            b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
+        } else {
+            b.op(&llvm::MemmoveOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, place);
         }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
@@ -778,6 +792,29 @@ llvm.func @f(%x: i64) -> i64 {
 "#;
         let got = run(src);
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
+    }
+
+    /// hex 的 try_fold：Result 临时量整块读出、lifetime.start 目的槽、写进目的槽（两边都有按字段的读写）——复制放在写处，预拆分照做，
+    /// 两个槽都能按字段拆开（8895a58b2 一律放读处时被目的槽的 lifetime.start 挡住）
+    #[test]
+    fn presplit_after_dst_lifetime_start() {
+        let src = r#"llvm.func @f(%t: i32, %v: i8) -> i8 {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  %b = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  %a4 = llvm.getelementptr %a[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %t, %a : i32, !llvm.ptr
+  llvm.store %v, %a4 : i8, !llvm.ptr
+  %x = llvm.load %a : !llvm.ptr -> i128
+  llvm.intr.lifetime.start %b : !llvm.ptr
+  llvm.store %x, %b : i128, !llvm.ptr
+  %b4 = llvm.getelementptr %b[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %y = llvm.load %b4 : !llvm.ptr -> i8
+  llvm.return %y : i8
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("i128"), "{got}");
     }
 
     /// b64：整块读与写之间夹着源槽的 lifetime.end——预拆分的复制放在读处，拆出的读仍在 lifetime.end 之前
