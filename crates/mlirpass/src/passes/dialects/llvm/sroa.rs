@@ -389,9 +389,12 @@ impl ScalarReplacementOfAggregates {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| Type::int(len as u32 * 8))
             } else if tys.iter().all(|t| *t == tys[0]) {
                 Some(tys[0].clone())
-            } else if let Some(v) = tys.iter().find(|t| crate::alias::fixed_vector(t).is_some()) {
-                // 有按整个向量的读写：分区就取这个向量类型（提升成 SSA 向量，别的读写经 bitcast）
-                Some((*v).clone())
+            } else if tys.iter().all(|t| crate::alias::fixed_vector(t).is_some()) {
+                // 都是同宽的整向量读写（道数 / 道宽不同）：分区取第一个向量类型，别的经向量间 bitcast
+                Some(tys[0].clone())
+            } else if tys.iter().any(|t| crate::alias::fixed_vector(t).is_some()) {
+                // 向量与标量（如 i128）混着读写：选指令没有 i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
+                None
             } else {
                 Some(Type::int(len as u32 * 8))
             };
