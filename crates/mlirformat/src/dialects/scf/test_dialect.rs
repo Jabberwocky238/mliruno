@@ -308,7 +308,7 @@ fn parallel_reduce() {
   func.func @parallel_cases(%arg0: index, %arg1: index, %arg2: index, %arg3: f32, %arg4: i32) -> (f32, i32) {
     scf.parallel (%arg5, %arg6) = (%arg0, %arg0) to (%arg1, %arg1) step (%arg2, %arg2) {
       %1 = arith.addi %arg5, %arg6 : index
-      scf.reduce 
+      scf.reduce
     }
     %0:2 = scf.parallel (%arg5) = (%arg0) to (%arg1) step (%arg2) init (%arg3, %arg4) -> (f32, i32) {
       scf.reduce(%arg3, %arg4 : f32, i32) {
@@ -419,7 +419,7 @@ fn nested_and_empty() {
         r#"module {
   func.func @scf2(%arg0: index, %arg1: index, %arg2: i1, %arg3: f32) -> f32 {
     scf.parallel (%arg4) = (%arg0) to (%arg1) step (%arg0) {
-      scf.reduce 
+      scf.reduce
     }
     %0 = scf.while (%arg4 = %arg3) : (f32) -> f32 {
       scf.condition(%arg2) %arg4 : f32
