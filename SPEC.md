@@ -1553,6 +1553,9 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 - 访存事实 / 别名层 / 地址模型：每条行为变化（能越过的读写、能删的 alloca、能提的读、调度能交换的访存）一对 `test/pass/<pass>/<名字>.before.uno` + `.after.uno`；
   不该变的也要一个（证明保守处不出错）。
 - 选指令公共层、小工具 trait：纯重构，行为不变，不新增用例；如果合并时统一了原来不一致的行为（常量、偏移、布局），给统一后的行为补用例。
+- pass 用例的 `.after.uno`：与上游同名的 pass 用 `~/unotest/tools/expect.py` 生成（取上游 mlir-opt 23.1.5 的输出，不跑 mliruno，允许）；mliruno 专有的 pass
+  （`llvm-sroa`、`instcombine`、`gvn`、`convert-llvm-to-*`、`*-sched`、`*-regalloc` 等）照意图手写完整输出，**不许用自己编的 uno-opt 生成**。`.before.uno` 不带 CHECK 行
+  （run.py 对成对用例报元数据错误）；新目录同时登记 `features.txt` 与 `tools/passes.py`。
 - 回归时统筹先跑这些新用例，再跑全量。
 
 | 会话 | 结构性任务 | verify 份额（12.17.3） | 先后 |
