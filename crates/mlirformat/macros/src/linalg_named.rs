@@ -311,11 +311,13 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             }
         }
     });
+    // 结构化 op 的公共校验（verifyStructuredOpInterface）；写了 / 缺省填上 indexing_maps 的再查 maps
+    let maps_check = if has_maps { quote!(, StructuredMaps(inputs, outputs, indexing_maps)) } else { quote!() };
     // 生成的 `#[mlir::op(..)]` 参数都用本属性的位置（排版检查据此认出是生成的）
     let op_name = LitStr::new(&name.value(), proc_macro2::Span::call_site());
     Ok(quote! {
         #(#attrs_outer)*
-        #[::mliruno::format::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs)))]
+        #[::mliruno::format::mlir::op(#op_name, traits(HasRecursiveMemoryEffects, Reads(inputs), Writes(inputs), Reads(outputs), Writes(outputs), StructuredOp(inputs, outputs, region) #maps_check))]
         #vis struct #ident {
             pub inputs: ::std::vec::Vec<::mliruno::context::ValueId>,
             pub outputs: ::std::vec::Vec<::mliruno::context::ValueId>,
