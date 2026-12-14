@@ -24,7 +24,7 @@ fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text()))
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {

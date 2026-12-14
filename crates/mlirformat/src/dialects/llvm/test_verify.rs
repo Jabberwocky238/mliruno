@@ -13,14 +13,15 @@ fn dialects() -> Dialects {
     d
 }
 
-/// 读入 `src`，对第一个 `T` 跑校验
+/// 读入 `src`，对其中全部 `T`（按顶层 op 次序先序）跑校验，返回第一个错
 fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare_traits(&mut ctx);
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
-    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
-    let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text()))
+    // 顶层可能有多个 op（声明在前、被测 op 在后）：同 mlir-opt 校验全部 `T`，报第一个错
+    let ids: Vec<_> = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
+    assert!(!ids.is_empty(), "找到 op");
+    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME)))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {

@@ -57,6 +57,12 @@ impl TypeConstraint for LLVM_AnyNonAggregate {
     }
 }
 
+/// `!llvm.target<"name", ..>` 的名字
+fn target_ext_name<'t>(ty: &'t Type<'_>) -> Option<&'t str> {
+    let b = ty.extended().filter(|e| &*e.name == "llvm.target")?.body.as_deref()?;
+    b.trim_start().trim_start_matches('<').trim_start().strip_prefix('"')?.split('"').next()
+}
+
 /// `LLVM_LoadableType`（上游 `isLoadableType`）：有大小的 LLVM 类型——不是 void、函数、不透明结构体
 pub struct LLVM_LoadableType;
 
@@ -66,7 +72,9 @@ impl TypeConstraint for LLVM_LoadableType {
             return false;
         }
         let opaque = llvm_name(ty) == Some("struct") && ty.extended().and_then(|e| e.body.as_deref()).is_some_and(|b| b.contains("opaque"));
-        !opaque
+        // target 扩展类型只有支持访存的（`supportsMemOps`：spirv.*、aarch64.svcount）才可读写
+        let target_no_mem = llvm_name(ty) == Some("target") && !target_ext_name(ty).is_some_and(|n| n.starts_with("spirv.") || n == "aarch64.svcount");
+        !opaque && !target_no_mem
     }
 
     fn summary() -> String {
@@ -401,9 +409,17 @@ impl Constraint<(&Attribute<'static>,)> for ModuleFlags {
         let Attribute::Array(xs) = flags else { return Ok(()) };
         let mut seen: Vec<String> = Vec::new();
         for f in xs {
-            let Some(inner) = f.case_of("llvm.mlir.module_flag") else { return Err(String::from("expected a module flag attribute").into()) };
-            let mut parts = inner.splitn(3, ',').map(str::trim);
-            let (behavior, key) = (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'));
+            // 实现 ModuleFlagAttrInterface 的属性：#llvm.mlir.module_flag，以及 rocdl 的两种 OOB 模式（行为固定为 max）
+            let (behavior, key) = if let Some(inner) = f.case_of("llvm.mlir.module_flag") {
+                let mut parts = inner.splitn(3, ',').map(str::trim);
+                (parts.next().unwrap_or(""), parts.next().unwrap_or("").trim_matches('"'))
+            } else if f.case_of("rocdl.buffer_oob_mode_flag").is_some() {
+                ("max", "amdgpu.buffer.oob.mode")
+            } else if f.case_of("rocdl.tbuffer_oob_mode_flag").is_some() {
+                ("max", "amdgpu.tbuffer.oob.mode")
+            } else {
+                return Err(String::from("expected a module flag attribute").into());
+            };
             if behavior == "require" {
                 continue;
             }
@@ -616,11 +632,8 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
             }
             Some("llvm.target") => Err(String::from("does not support target extension type.").into()),
             _ => match value {
-                Attribute::Float { ty: Some(Type::Float(k)), .. } | Attribute::Int { ty: Some(Type::Float(k)), .. } => match ty {
-                    Type::Float(t) if t != k => Err(String::from("attribute and type have different float semantics").into()),
-                    Type::Integer { width, .. } if *width != k.bits() => Err(format!("expected integer type of width {}", k.bits()).into()),
-                    _ => Ok(()),
-                },
+                Attribute::Builtin { name: n, body, ty: Some(at) } if matches!(&**n, "dense" | "sparse" | "dense_resource") => elements_constant(n, body, at, ty, name.as_deref()),
+                Attribute::Float { ty: Some(Type::Float(k)), .. } | Attribute::Int { ty: Some(Type::Float(k)), .. } => float_semantics(k, ty),
                 Attribute::Int { .. } | Attribute::Bool(_) if !matches!(ty, Type::Integer { .. }) && !matches!(value, Attribute::Int { ty: Some(Type::Float(_)), .. }) => Err(String::from("expected integer type").into()),
                 Attribute::Array(_) if name.as_deref() != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute").into()),
                 _ => Ok(()),
@@ -629,24 +642,72 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
     }
 }
 
+/// 上游 `verifyFloatSemantics`：浮点属性配浮点类型须同语义，配整数类型须同位宽
+fn float_semantics(k: &mlircontext::FloatKind, ty: &Type<'_>) -> Result<(), crate::VerifyMsg> {
+    match ty {
+        Type::Float(t) if t != k => Err(String::from("attribute and type have different float semantics").into()),
+        Type::Integer { width, .. } if *width != k.bits() => Err(format!("expected integer type of width {}", k.bits()).into()),
+        _ => Ok(()),
+    }
+}
+
+/// `llvm.mlir.constant` 的 ElementsAttr（dense / sparse / dense_resource）分支：可伸缩 vector 只收 splat；
+/// 其余须是 vector 或 `!llvm.array`，元素个数相同，元素类型搭配同标量
+fn elements_constant(kind: &str, body: &str, at: &Type<'_>, ty: &Type<'_>, ext: Option<&str>) -> Result<(), crate::VerifyMsg> {
+    if ty.shape().is_some_and(|d| d.iter().any(|x| matches!(x, mlircontext::Dim::Scalable(_)))) {
+        let splat = kind == "dense" && !body.trim_start().starts_with('[');
+        return if splat { Ok(()) } else { Err(String::from("scalable vector type requires a splat attribute").into()) };
+    }
+    let is_vector = ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::Vector);
+    if !is_vector && ext != Some("llvm.array") {
+        return Err(String::from("expected vector or array type").into());
+    }
+    // 结果的元素个数与元素类型：vector 直接取；!llvm.array 逐层取第 0 个元素（嵌套数组个数相乘）
+    let (count, elem) = if is_vector {
+        (ty.element_count(), ty.element_type().clone().into_static())
+    } else {
+        let (mut n, mut t) = (Some(1usize), ty.clone().into_static());
+        while t.extended().is_some_and(|e| &*e.name == "llvm.array") {
+            let mut k = 0usize;
+            while element_type(&t, &[i64::try_from(k).unwrap_or(i64::MAX)]).is_some() {
+                k += 1;
+            }
+            n = n.and_then(|n| n.checked_mul(k));
+            t = element_type(&t, &[0]).unwrap_or(Type::NoneType);
+        }
+        (n, t)
+    };
+    if let (Some(c), Some(a)) = (count, at.element_count()) {
+        if c != a {
+            return Err(format!("type and attribute have a different number of elements: {c} vs. {a}").into());
+        }
+    }
+    match at.element_type() {
+        Type::Float(k) => float_semantics(k, &elem),
+        Type::Integer { .. } if !matches!(elem, Type::Integer { .. }) => Err(String::from("expected integer element type for integer elements attribute").into()),
+        _ => Ok(()),
+    }
+}
+
 /// `llvm.mlir.zero`：target 扩展类型只有 `spirv.*` 能零初始化
 pub struct Zero;
 
 impl Constraint<(&Type<'static>,)> for Zero {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res,): (&Type<'static>,)) -> Result<(), crate::VerifyMsg> {
-        let Some(e) = res.extended().filter(|e| &*e.name == "llvm.target") else { return Ok(()) };
-        let name = e.body.as_deref().unwrap_or("").trim_start_matches('<').trim_start().trim_start_matches('"');
+        let Some(name) = target_ext_name(res) else { return Ok(()) };
         if name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer").into()) }
     }
 }
 
-/// 所在模块的数据布局里地址空间 0 指针的下标位宽（`#dlti.dl_entry<!llvm.ptr, dense<[大小, abi, pref(, 下标)]>>`）；缺省 64
+/// 所在模块的数据布局里地址空间 0 指针的下标位宽（`!llvm.ptr` 的 `dense<[大小, abi, pref(, 下标)]>`）；缺省 64
 fn ptr_index_bits(ssa: &SsaCfg<'_>, op: OpId) -> u32 {
     let Some(m) = ssa.op(op).ancestors().find(|&o| ssa.op(o).name() == "builtin.module") else { return 64 };
     let Some(spec) = ssa.op(m).data().attr("dlti.dl_spec").and_then(|a| a.value.as_ref()) else { return 64 };
     let text = spec.to_string();
-    let Some(i) = text.find("<!llvm.ptr, dense<[") else { return 64 };
-    let rest = &text[i + "<!llvm.ptr, dense<[".len()..];
+    // 两种写法：`#dlti.dl_entry<!llvm.ptr, dense<[..]>>` 与 `#dlti.dl_spec<!llvm.ptr = dense<[..]>>`（地址空间 0，即后面不跟 `<`）
+    let Some(i) = text.match_indices("!llvm.ptr").map(|(i, _)| i + "!llvm.ptr".len()).find(|&i| text[i..].trim_start().starts_with([',', '='])) else { return 64 };
+    let Some(j) = text[i..].find("dense<[") else { return 64 };
+    let rest = &text[i + j + "dense<[".len()..];
     let nums: Vec<u32> = rest.split(']').next().unwrap_or("").split(',').filter_map(|x| x.trim().parse().ok()).collect();
     nums.get(3).or(nums.first()).copied().unwrap_or(64)
 }
