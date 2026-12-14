@@ -44,8 +44,79 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new(), self.fast).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new(), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        pair_ldst(ssa, cx.dialects(), op);
+        Ok(())
     }
+}
+
+/// 分配之后的窥孔：紧挨着的两条同基址、偏移差 8 的 64 位 `ldr` / `str`（不缩放的立即数偏移）合成 `ldp` / `stp`。
+/// 基址是同一个值，所以两条之间它没被改写（分配保证第一条的结果不占基址的寄存器）；`ldp` 的两个结果寄存器须不同
+fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+    let mut blocks = Vec::new();
+    let mut stack = vec![root];
+    while let Some(o) = stack.pop() {
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                blocks.push(b);
+                stack.extend(ssa.block(b).ops());
+            }
+        }
+    }
+    let x = |d: &DataReg| matches!(d, DataReg::Gpr(g) if g.wide);
+    let fits = |k: i64| k % 8 == 0 && (-512..=504).contains(&k);
+    for b in blocks {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let mut i = 0;
+        while i + 1 < ops.len() {
+            let (o1, o2) = (ops[i], ops[i + 1]);
+            if let (Some(l1), Some(l2)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(o2).get::<aarch64::Ldr>())
+                && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&l1.offset, &l2.offset)
+                && let (DataReg::Gpr(g1), DataReg::Gpr(g2)) = (l1.rt, l2.rt)
+                && x(&l1.rt) && x(&l2.rt) && !l1.unscaled && !l2.unscaled && l1.rn == l2.rn && g1.num != g2.num
+                && (*k2 == k1 + 8 || *k1 == k2 + 8)
+            {
+                // 低地址的在前
+                let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 8 { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
+                if fits(k) {
+                    let p = put(ssa, dialects, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k }, o1);
+                    let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
+                    let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
+                    ssa.value_mut(a).replace_all_uses(r0);
+                    ssa.value_mut(c).replace_all_uses(r1);
+                    ssa.op_mut(o1).erase();
+                    ssa.op_mut(o2).erase();
+                    i += 2;
+                    continue;
+                }
+            }
+            if let (Some(s1), Some(s2)) = (ssa.op(o1).get::<aarch64::Str>(), ssa.op(o2).get::<aarch64::Str>())
+                && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&s1.offset, &s2.offset)
+                && s1.kind == DataKind::X && s2.kind == DataKind::X && !s1.unscaled && !s2.unscaled && s1.rn == s2.rn
+                && (*k2 == k1 + 8 || *k1 == k2 + 8)
+            {
+                let (lo, hi, k) = if *k2 == k1 + 8 { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
+                if fits(k) {
+                    put(ssa, dialects, &aarch64::Stp { rt: lo, rt2: hi, wide: true, rn: s1.rn, offset: k }, o1);
+                    ssa.op_mut(o1).erase();
+                    ssa.op_mut(o2).erase();
+                    i += 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+/// 在 `before` 前插 op `t`
+fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::Dialects, t: &T, before: OpId) -> OpId {
+    let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
+    let mut st = t.state();
+    st.kind = dialects.kind_of(&name);
+    let op = ssa.create(name, st);
+    ssa.op_mut(op).insert(mlirformat::At::Before(before));
+    op
 }
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
