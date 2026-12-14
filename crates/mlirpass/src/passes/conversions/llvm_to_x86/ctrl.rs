@@ -24,7 +24,7 @@ use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, case_values_wide, normalize, struct_fields, var_fixed};
 use super::emit::{CC_E, CC_NE, Class, Emit, RSP, VV, XV, at, imm32, phys, xmm};
 use super::float::fcmp_cond;
-use super::int::{fused_into_branch, icmp};
+use super::super::isel::{fused_into_branch, icmp};
 use super::super::Build;
 use crate::{PassError, Rewriter, Rule, RuleTable};
 

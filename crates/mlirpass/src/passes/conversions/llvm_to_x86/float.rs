@@ -151,7 +151,7 @@ impl<'a> Rule<'a> for FCmp {
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let cond = fcmp_cond(r.predicate);
-        if matches!(cond, Some((_, None, _))) && super::int::fused_into_branch(rw, op).is_some() {
+        if matches!(cond, Some((_, None, _))) && super::super::isel::fused_into_branch(rw, op).is_some() {
             return false;
         }
         let mut e = Emit::new(rw, op);

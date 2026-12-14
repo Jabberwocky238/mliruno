@@ -19,7 +19,6 @@ mod atomic;
 mod ctrl;
 mod emit;
 mod float;
-mod int;
 mod intr;
 mod rotate;
 mod mem;
@@ -54,7 +53,7 @@ impl LlvmToX86 {
     /// 按 SysV x86-64（Linux 等）
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
-        int::register(&mut rules);
+        super::isel::register_int::<isel::X86>(&mut rules);
         mem::register(&mut rules);
         ctrl::register(&mut rules);
         float::register(&mut rules);

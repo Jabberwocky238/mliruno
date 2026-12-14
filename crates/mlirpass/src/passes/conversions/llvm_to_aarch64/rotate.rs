@@ -24,7 +24,7 @@ fn width(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<u32> {
 fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
     let Some(w) = width(rw, a) else { return false };
     // 结果只被只看低位的使用者用到时不补符号扩展（见 `int.rs` 的 `low_bits_only`）
-    let loose = w < 64 && super::int::low_bits_only(rw, op);
+    let loose = w < 64 && super::super::isel::low_bits_only(rw, op);
     let mut e = Emit::new(rw, op);
     let (Some(x), Some(y), Some(n)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let same = a == b;

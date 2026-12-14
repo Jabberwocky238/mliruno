@@ -21,7 +21,6 @@ mod atomic;
 mod ctrl;
 mod emit;
 mod float;
-mod int;
 mod intr;
 mod rotate;
 mod mem;
@@ -68,7 +67,7 @@ impl LlvmToAarch64 {
 
     fn with_abi(darwin: bool) -> Self {
         let mut rules = RuleTable::new();
-        int::register(&mut rules);
+        super::isel::register_int::<isel::Aarch64>(&mut rules);
         mem::register(&mut rules);
         ctrl::register(&mut rules, darwin);
         float::register(&mut rules);

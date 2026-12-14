@@ -2,17 +2,18 @@
 //!
 //! 标志不进寄存器分配：读标志的 `cmov` / `setcc` 与产生它的 `cmp` / `test` 之间只放 `mov`（不改标志）。
 
-use mlircontext::{OpId, Type};
+use mlircontext::OpId;
 
 use super::super::isel::IselTarget;
-use super::emit::{Class, Emit};
+use super::emit::Emit;
 use crate::Rewriter;
-
 
 /// x86-64
 pub(super) struct X86;
 
 impl IselTarget for X86 {
+    const LOOSE: bool = false;
+
     type E<'r, 's, 'a>
         = Emit<'r, 's, 'a>
     where
@@ -25,9 +26,5 @@ impl IselTarget for X86 {
         'a: 's,
     {
         Emit::new(rw, at)
-    }
-
-    fn width_of(t: &Type<'_>) -> Option<u32> {
-        Class::of(t).and_then(Class::width)
     }
 }

@@ -27,7 +27,7 @@ use super::super::Cast;
 use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields, var_fixed};
 use super::emit::{Class, Emit, R31, XV, is_wide};
 use super::float::fcmp_cond;
-use super::int::{fused_into_branch, icmp};
+use super::super::isel::{fused_into_branch, icmp};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 参数 / 返回值寄存器的个数（`x0`–`x7`、`v0`–`v7`）

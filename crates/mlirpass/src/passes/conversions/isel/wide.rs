@@ -9,23 +9,13 @@
 //! - 整数规则（各目标的 `int.rs`）遇到 `i128` 不匹配，同一个根接着试这里的。
 
 use alloc::string::String;
-use core::marker::PhantomData;
 
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::Cast;
-use super::{Isel, IselTarget, Ret, is_wide};
+use super::{Isel, IselTarget, R, Ret, is_wide};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// 目标 `T` 的一条规则
-struct R<T, K>(PhantomData<fn() -> (T, K)>);
-
-impl<T, K> R<T, K> {
-    const fn new() -> Self {
-        Self(PhantomData)
-    }
-}
 
 /// 结果是不是 `i128`
 fn wide_result(rw: &Rewriter<'_, '_>, op: OpId) -> bool {

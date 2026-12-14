@@ -135,7 +135,7 @@ impl<'a> Rule<'a> for FCmp {
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let cond = fcmp_cond(r.predicate);
-        if matches!(cond, Some((_, None))) && super::int::fused_into_branch(rw, op).is_some() {
+        if matches!(cond, Some((_, None))) && super::super::isel::fused_into_branch(rw, op).is_some() {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -327,7 +327,64 @@ impl<'a> Rule<'a> for FConstant {
 }
 
 /// 登记本文件的规则
+/// llvm.select（浮点）：`cmp c, #0` + `fcsel`；整数见 `conversions/isel/int.rs`
+struct FSelect;
+
+impl<'a> Rule<'a> for FSelect {
+    type Root = llvm::SelectOp;
+
+    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(size) = Class::of(&r.res).and_then(Class::fp) else { return false };
+        let mut e = Emit::new(rw, op);
+        let (Some(c), Some(a), Some(b)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
+        let flags = e.cmp_imm(c, 0);
+        let v = e.v(&aarch64::Fcsel { rn: a, rm: b, flags, rd: fv(size), cond: aarch64::Cond(1), ..Default::default() });
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// llvm.mlir.zero / poison / undef（浮点）：零寄存器 `fmov` 过去
+fn fzero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
+    let Some(size) = Class::of(ty).and_then(Class::fp) else { return false };
+    let mut e = Emit::new(rw, op);
+    let x = e.zero();
+    let v = e.v(&aarch64::FmovToFp { rn: x, rd: Fpr { size, num: None }, wide: size == FpSize::D });
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+struct FZero;
+
+impl<'a> Rule<'a> for FZero {
+    type Root = llvm::ZeroOp;
+
+    fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fzero(rw, op, &r.res)
+    }
+}
+
+struct FPoison;
+
+impl<'a> Rule<'a> for FPoison {
+    type Root = llvm::PoisonOp;
+
+    fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fzero(rw, op, &r.res)
+    }
+}
+
+struct FUndef;
+
+impl<'a> Rule<'a> for FUndef {
+    type Root = llvm::UndefOp;
+
+    fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fzero(rw, op, &r.res)
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp);
+    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp).add(FSelect).add(FZero).add(FPoison).add(FUndef);
     t.add(SIToFP).add(UIToFP).add(FPToSI).add(FPToUI).add(FPExt).add(FPTrunc).add(Bitcast).add(FConstant);
 }

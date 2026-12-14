@@ -17,7 +17,6 @@ use mlirformat::Reg;
 
 use super::super::isel::{Isel, Ret};
 use super::ctrl::emit_call;
-use super::int::int_cond;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
 use super::super::llvm_lower::{normalize, parse_int};
@@ -195,18 +194,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         Some(Cast::to_many(self.rw, v, &[g.clone(), g], at))
     }
 
-    /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
-    pub(super) fn const_int(&self, v: ValueId) -> Option<i64> {
-        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Class::of(&c.res)?.width()?;
-        let raw = match &c.value {
-            mlircontext::Attribute::Int { lit, .. } => parse_int(lit)?,
-            mlircontext::Attribute::Bool(b) => i64::from(*b),
-            _ => return None,
-        };
-        Some(normalize(raw, w))
-    }
-
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
@@ -230,11 +217,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     // ---- 整数 ----
 
-    /// `mov rd, imm`
-    pub(super) fn li(&mut self, v: i64) -> ValueId {
-        self.v(&x86::MovRi { imm: v, rd: XV, ..Default::default() })
-    }
-
     /// `mov r<n>, imm`（物理寄存器 `n`）
     pub(super) fn li_to(&mut self, v: i64, n: u8) -> ValueId {
         self.v(&x86::MovRi { imm: v, rd: phys(n), ..Default::default() })
@@ -255,14 +237,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         self.v(&x86::Lea { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, rd: XV, ..Default::default() })
     }
 
-    pub(super) fn or_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::OrRi { dst: a, imm: c, rd: XV, ..Default::default() })
-    }
-
-    pub(super) fn xor_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::XorRi { dst: a, imm: c, rd: XV, ..Default::default() })
-    }
-
     /// 移位量在寄存器里：拷进 `rcx`，按 `cl` 移（`k`：0 左移、1 逻辑右移、2 算术右移）
     pub(super) fn shift_var(&mut self, k: u8, a: ValueId, b: ValueId) -> ValueId {
         let cl = self.mv_to(b, phys(1));
@@ -271,11 +245,6 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
             1 => self.v(&x86::ShrRf { src1: a, cl, dst: XV, ..Default::default() }),
             _ => self.v(&x86::SarRf { src1: a, cl, dst: XV, ..Default::default() }),
         }
-    }
-
-    /// `cmp a, c`（`c` 放得进 32 位）
-    pub(super) fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::CmpRi { dst: a, imm: c, size: Size::Q, ..Default::default() })
     }
 
     /// 符号 `name` 的地址：`lea rd, [rip + name]`
@@ -532,8 +501,19 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         }
     }
 
-    fn int_cond(p: ICmpPredicate, w: u32) -> u8 {
-        int_cond(p, w)
+    fn cc(p: ICmpPredicate) -> u8 {
+        match p {
+            ICmpPredicate::Eq => CC_E,
+            ICmpPredicate::Ne => CC_NE,
+            ICmpPredicate::Uge => CC_AE,
+            ICmpPredicate::Ult => CC_B,
+            ICmpPredicate::Ugt => CC_A,
+            ICmpPredicate::Ule => CC_BE,
+            ICmpPredicate::Sge => CC_GE,
+            ICmpPredicate::Slt => CC_L,
+            ICmpPredicate::Sgt => CC_G,
+            ICmpPredicate::Sle => CC_LE,
+        }
     }
 
     fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
@@ -551,5 +531,70 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
             Ret::F64 => Class::F64,
         }).collect();
         emit_call(self, Ok(name), args, None, &rets)
+    }
+
+    /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
+    fn const_int(&self, v: ValueId) -> Option<i64> {
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        let w = Class::of(&c.res)?.width()?;
+        let raw = match &c.value {
+            mlircontext::Attribute::Int { lit, .. } => parse_int(lit)?,
+            mlircontext::Attribute::Bool(b) => i64::from(*b),
+            _ => return None,
+        };
+        Some(normalize(raw, w))
+    }
+
+    /// `mov rd, imm`
+    fn li(&mut self, v: i64) -> ValueId {
+        self.v(&x86::MovRi { imm: v, rd: XV, ..Default::default() })
+    }
+
+    fn or_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        self.v(&x86::OrRi { dst: a, imm: c, rd: XV, ..Default::default() })
+    }
+
+    fn xor_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        self.v(&x86::XorRi { dst: a, imm: c, rd: XV, ..Default::default() })
+    }
+
+    /// `cmp a, c`（`c` 放得进 32 位）
+    fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
+        self.v(&x86::CmpRi { dst: a, imm: c, size: Size::Q, ..Default::default() })
+    }
+
+
+    fn width_of(t: &Type<'_>) -> Option<u32> {
+        Class::of(t).and_then(Class::width)
+    }
+
+    fn value_width(&self, v: ValueId) -> Option<u32> {
+        Class::of(self.rw.ssa().value(v).ty()).and_then(Class::width)
+    }
+
+    fn imm_arith(k: i64) -> bool {
+        imm32(k)
+    }
+
+    fn imm_logic(k: i64) -> bool {
+        imm32(k)
+    }
+
+    /// 被除数拷进 `rax`，有符号的 `cqo` 扩展进 `rdx`、无符号的 `rdx` 清零，`idiv` / `div` 后商在 `rax`、余数在 `rdx`
+    fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId {
+        let rax = self.mv_to(a, phys(0));
+        let (rax, rdx) = if signed {
+            let c = self.op(&x86::Cqo { rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+            (self.rw.ssa().op(c).result(0), self.rw.ssa().op(c).result(1))
+        } else {
+            (rax, self.li_to(0, 2))
+        };
+        let d = if signed {
+            self.op(&x86::IdivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
+        } else {
+            self.op(&x86::DivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
+        };
+        let v = self.rw.ssa().op(d).result(usize::from(rem));
+        self.mv_to(v, XV)
     }
 }

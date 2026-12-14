@@ -9,7 +9,10 @@
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
 
+mod int;
 mod wide;
+
+use core::marker::PhantomData;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,7 +22,17 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 
 use crate::Rewriter;
 
+pub(super) use int::{fused_into_branch, icmp, low_bits_only, low_bits_or_zext, register as register_int};
 pub(super) use wide::register as register_wide;
+
+/// 目标 `T` 的一条规则（`K` 区分规则种类）
+struct R<T, K>(PhantomData<fn() -> (T, K)>);
+
+impl<T, K> R<T, K> {
+    const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
 
 /// 调库函数时结果放在哪类寄存器
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +57,13 @@ pub(super) trait IselTarget: 'static {
         's: 'r,
         'a: 's;
 
-    /// 寄存器能放下的标量（整数 / 指针 / 浮点）的位宽；放不下为 `None`
-    fn width_of(t: &Type<'_>) -> Option<u32>;
+    /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
+    const LOOSE: bool;
+
+    /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
+    fn width_of(t: &Type<'_>) -> Option<u32> {
+        <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::width_of(t)
+    }
 }
 
 /// 发射器：目标的基本指令
@@ -57,12 +75,29 @@ pub(super) trait Isel<'s, 'a> {
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
 
+    /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
+    fn width_of(t: &Type<'_>) -> Option<u32>;
+    /// 值 `v` 的 [`Isel::width_of`]
+    fn value_width(&self, v: ValueId) -> Option<u32>;
+    /// 放得进加减 / 比较的立即数
+    fn imm_arith(k: i64) -> bool;
+    /// 放得进与 / 或 / 异或的立即数
+    fn imm_logic(k: i64) -> bool;
+
     /// 值 `v` 在寄存器里的样子（还没转换的值经类型转换取回）
     fn get(&mut self, v: ValueId) -> Option<ValueId>;
     /// `i128` 值的（低半，高半）
     fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)>;
     /// `v` 是整数常量时的值
     fn const_wide(&self, v: ValueId) -> Option<i128>;
+    /// `v` 是整数常量时按其位宽规范化后的值
+    fn const_int(&self, v: ValueId) -> Option<i64>;
+    /// `v` 已经是零扩展的（如零扩展的取数），`zext` 不用再扩展
+    fn zero_extended(&mut self, _: ValueId) -> bool {
+        false
+    }
+
+    fn li(&mut self, k: i64) -> ValueId;
 
     /// 0（aarch64 是零寄存器，x86 是 `xor`，会改标志）
     fn zero(&mut self) -> ValueId;
@@ -71,6 +106,8 @@ pub(super) trait Isel<'s, 'a> {
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId;
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId;
     fn and_imm(&mut self, a: ValueId, k: u64) -> ValueId;
+    fn or_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn xor_imm(&mut self, a: ValueId, k: i64) -> ValueId;
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId;
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// 按位取反
@@ -82,6 +119,8 @@ pub(super) trait Isel<'s, 'a> {
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// 64 位除法（`signed` 有符号），`rem` 取余数否则取商
+    fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId;
     /// 常量移位（0..64）
     fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
     fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;
@@ -101,14 +140,19 @@ pub(super) trait Isel<'s, 'a> {
 
     /// 比较 `a`、`b`，结果是标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn cmp_imm(&mut self, a: ValueId, k: i64) -> ValueId;
     /// 与 0 比较
     fn test(&mut self, a: ValueId) -> ValueId;
     /// 条件成立为 1，否则 0
     fn setcc(&mut self, flags: ValueId, cc: u8) -> ValueId;
     /// 条件成立取 `t`，否则 `f`
     fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId;
+    /// 64 位整数比较谓词的条件码
+    fn cc(p: ICmpPredicate) -> u8;
     /// 整数比较谓词（操作数 `w` 位）的条件码
-    fn int_cond(p: ICmpPredicate, w: u32) -> u8;
+    fn int_cond(p: ICmpPredicate, w: u32) -> u8 {
+        Self::cc(if w == 1 { int::bool_signed(p) } else { p })
+    }
 
     /// 取 / 存 `addr + off` 处的 64 位
     fn load64(&mut self, addr: ValueId, off: i32) -> ValueId;
