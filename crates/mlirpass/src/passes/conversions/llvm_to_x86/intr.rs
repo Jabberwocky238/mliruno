@@ -41,8 +41,8 @@ impl<'a> Rule<'a> for FAbs {
         let Some(c) = Class::of(rw.ssa().value(r.in_).ty()).filter(|c| c.is_float()) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(x) = e.get(r.in_) else { return false };
-        let mask = if c == Class::F32 { 0x7fff_ffff } else { i64::MAX };
-        let m = crate::behaviors::FIsel::fbits(&mut e, c == Class::F64, mask);
+        let (fw, mask) = if c == Class::F32 { (crate::behaviors::FpWidth::F32, 0x7fff_ffff) } else { (crate::behaviors::FpWidth::F64, i64::MAX) };
+        let m = crate::behaviors::FIsel::fbits(&mut e, fw, mask);
         let v = e.v(&x86::AndpsRr { src1: x, src2: m, dst: VV, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
         true

@@ -9,7 +9,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::wide;
-use super::float::{fconst, fkind, fselect, fzero};
+use super::float::{fconst, fselect, fzero, FpWidth};
 use super::{Isel, IselTarget, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
@@ -423,7 +423,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
                 return true;
             }
         }
-        if fkind(&r.res).is_some() {
+        if FpWidth::of(&r.res).is_some() {
             return fselect(e, op, r);
         }
         let rw = &*e.rw();

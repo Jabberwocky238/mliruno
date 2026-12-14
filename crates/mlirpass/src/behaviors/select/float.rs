@@ -6,7 +6,7 @@
 //!   结果按约定补符号扩展（`i1` 取最低位）；
 //! - `fcmp` 的两个条件（如 x86 的 `oeq` = e 且 np、aarch64 的 `one` = mi 或 gt）各取一次再相与 / 相或；只要一个条件、
 //!   且只被同块的 `cond_br` 用一次的留给 `cond_br`（[`fcmp_single`]）；
-//! - 浮点常量的原文换成位（[`float_bits`]），位经通用寄存器搬进浮点寄存器。
+//! - 浮点常量的原文换成位（[`FpWidth::literal_bits`]），位经通用寄存器搬进浮点寄存器。
 
 use alloc::string::String;
 
@@ -17,23 +17,48 @@ use super::wide;
 use super::{FBin, Isel, IselTarget, Ret, Select, SelectRule, fused_into_branch};
 use crate::RuleTable;
 
-/// `t` 是 `f64`（`Some(true)`）/ `f32`（`Some(false)`）；其余浮点、非浮点为 `None`
-pub(crate) fn fkind(t: &Type<'_>) -> Option<bool> {
-    match t {
-        Type::Float(FloatKind::F32) => Some(false),
-        Type::Float(FloatKind::F64) => Some(true),
-        _ => None,
-    }
+/// 浮点道宽：`f32` / `f64`（IR 里的数据类型，不是目标变体）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FpWidth {
+    F32,
+    F64,
 }
 
-/// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
-pub(crate) fn float_bits(lit: &str, double: bool) -> Option<i64> {
-    let lit = lit.trim();
-    if let Some(h) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
-        return Some(u64::from_str_radix(h, 16).ok()?.cast_signed());
+impl FpWidth {
+    /// `t` 是 `f32` / `f64` 时的宽度；其余浮点、非浮点为 `None`
+    pub(crate) fn of(t: &Type<'_>) -> Option<Self> {
+        match t {
+            Type::Float(FloatKind::F32) => Some(Self::F32),
+            Type::Float(FloatKind::F64) => Some(Self::F64),
+            _ => None,
+        }
     }
-    let x: f64 = lit.parse().ok()?;
-    Some(if double { x.to_bits().cast_signed() } else { i64::from((x as f32).to_bits()) })
+
+    /// 过渡用：还在用 `double: bool` 的目标代码（llvm_to_riscv 的浮点，12.20.2 由 5b 改）；那边改完后删掉
+    pub(crate) fn of_double(double: bool) -> Self {
+        if double { Self::F64 } else { Self::F32 }
+    }
+
+    /// 另一种宽度（精度转换的源）
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::F32 => Self::F64,
+            Self::F64 => Self::F32,
+        }
+    }
+
+    /// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
+    pub(crate) fn literal_bits(self, lit: &str) -> Option<i64> {
+        let lit = lit.trim();
+        if let Some(h) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
+            return Some(u64::from_str_radix(h, 16).ok()?.cast_signed());
+        }
+        let x: f64 = lit.parse().ok()?;
+        Some(match self {
+            Self::F64 => x.to_bits().cast_signed(),
+            Self::F32 => i64::from((x as f32).to_bits()),
+        })
+    }
 }
 
 /// 只要一个条件的 `fcmp` 谓词：（条件码, 是否对调）；要两个条件或恒真 / 恒假的为 `None`
@@ -43,17 +68,17 @@ pub(crate) fn fcmp_single<'s, 'a, E: Isel<'s, 'a>>(p: FCmpPredicate) -> Option<(
 
 /// `fcmp` 的两个操作数比较（`swap` 时对调），返回标志
 pub(crate) fn fcmp_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::FCmpOp, swap: bool) -> Option<E::Flags> {
-    let double = fkind(e.rw().ssa().value(c.lhs).ty())?;
+    let fw = FpWidth::of(e.rw().ssa().value(c.lhs).ty())?;
     let (a, b) = (e.get(c.lhs)?, e.get(c.rhs)?);
     let (a, b) = if swap { (b, a) } else { (a, b) };
-    Some(e.fcmp(double, a, b))
+    Some(e.fcmp(fw, a, b))
 }
 
 /// 四则运算
 fn fbinary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
-    let Some(double) = fkind(res) else { return false };
+    let Some(fw) = FpWidth::of(res) else { return false };
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = e.fbin(k, double, a, b);
+    let v = e.fbin(k, fw, a, b);
     e.replace(op, &[v]);
     true
 }
@@ -105,9 +130,9 @@ impl<'a> Select<'a> for llvm::FNegOp {
         'a: 's,
     {
         let r = self;
-        let Some(double) = fkind(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(&r.res) else { return false };
         let Some(a) = e.get(r.operand) else { return false };
-        let v = e.fneg(double, a);
+        let v = e.fneg(fw, a);
         e.replace(op, &[v]);
         true
     }
@@ -146,9 +171,9 @@ impl<'a> Select<'a> for llvm::FCmpOp {
 /// llvm.select（浮点结果）：由 `llvm.select` 的 [`Select`] 转来
 pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     {
-        let Some(double) = fkind(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(&r.res) else { return false };
         let (Some(c), Some(t), Some(f)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
-        let v = e.fselect(double, c, t, f);
+        let v = e.fselect(fw, c, t, f);
         e.replace(op, &[v]);
         true
     }
@@ -160,8 +185,11 @@ impl<'a> Select<'a> for llvm::FRemOp {
     where
         'a: 's,
     {
-        let Some(double) = fkind(&self.res) else { return false };
-        let (name, ret) = if double { ("fmod", Ret::F64) } else { ("fmodf", Ret::F32) };
+        let Some(fw) = FpWidth::of(&self.res) else { return false };
+        let (name, ret) = match fw {
+            FpWidth::F64 => ("fmod", Ret::F64),
+            FpWidth::F32 => ("fmodf", Ret::F32),
+        };
         let Some(v) = e.libcall(String::from(name), &[self.lhs, self.rhs], &[ret]) else { return false };
         e.replace(op, &v);
         true
@@ -171,7 +199,7 @@ impl<'a> Select<'a> for llvm::FRemOp {
 /// 整数转浮点：`signed` 为 `sitofp`
 fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
-    let Some(double) = fkind(res) else { return false };
+    let Some(fw) = FpWidth::of(res) else { return false };
     let Some(a) = e.get(arg) else { return false };
     let src = match (w, signed) {
         // i1 为 0 / 1：有符号时 1 即 -1
@@ -182,7 +210,7 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
         (32, false) if E::CVTF_W32 => a,
         (_, false) => e.zext(a, w),
     };
-    let v = e.int_to_fp(double, signed, w, src);
+    let v = e.int_to_fp(fw, signed, w, src);
     e.replace(op, &[v]);
     true
 }
@@ -226,9 +254,9 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let Some(w) = E::width_of(res) else { return false };
-    let Some(double) = fkind(e.rw().ssa().value(arg).ty()) else { return false };
+    let Some(fw) = FpWidth::of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(a) = e.get(arg) else { return false };
-    let v = e.fp_to_int(double, signed, w, a);
+    let v = e.fp_to_int(fw, signed, w, a);
     let v = match w {
         1 => e.and_imm(v, 1),
         2..=32 if E::ANYEXT => v,
@@ -277,7 +305,7 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
 
 /// 精度转换（`fpext` / `fptrunc`）
 fn fp_convert<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
-    let (Some(from), Some(to)) = (fkind(e.rw().ssa().value(arg).ty()), fkind(res)) else { return false };
+    let (Some(from), Some(to)) = (FpWidth::of(e.rw().ssa().value(arg).ty()), FpWidth::of(res)) else { return false };
     if from == to {
         return false;
     }
@@ -307,15 +335,15 @@ impl<'a> Select<'a> for llvm::FPTruncOp {
     }
 }
 
-/// 标量的寄存器类：通用寄存器（位宽）或浮点（是否 `f64`）
+/// 标量的寄存器类：通用寄存器（位宽）或浮点（宽度）
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scalar {
     Gp(u32),
-    Fp(bool),
+    Fp(FpWidth),
 }
 
 fn scalar<'s, 'a: 's, E: Isel<'s, 'a>>(t: &Type<'_>) -> Option<Scalar> {
-    fkind(t).map(Scalar::Fp).or_else(|| E::width_of(t).map(Scalar::Gp))
+    FpWidth::of(t).map(Scalar::Fp).or_else(|| E::width_of(t).map(Scalar::Gp))
 }
 
 /// llvm.bitcast（标量）：同类寄存器不用指令；整数 ⇄ 浮点搬位（32 位整数取出后补符号扩展）
@@ -329,13 +357,13 @@ impl<'a> Select<'a> for llvm::BitcastOp {
         let Some(a) = e.get(r.arg) else { return false };
         let v = match (from, to) {
             (x, y) if x == y => a,
-            (Scalar::Gp(32), Scalar::Fp(false)) => e.gp_to_fp(false, a),
-            (Scalar::Gp(64), Scalar::Fp(true)) => e.gp_to_fp(true, a),
-            (Scalar::Fp(false), Scalar::Gp(32)) => {
-                let w = e.fp_to_gp(false, a);
+            (Scalar::Gp(32), Scalar::Fp(FpWidth::F32)) => e.gp_to_fp(FpWidth::F32, a),
+            (Scalar::Gp(64), Scalar::Fp(FpWidth::F64)) => e.gp_to_fp(FpWidth::F64, a),
+            (Scalar::Fp(FpWidth::F32), Scalar::Gp(32)) => {
+                let w = e.fp_to_gp(FpWidth::F32, a);
                 if E::ANYEXT { w } else { e.sext(w, 32) }
             }
-            (Scalar::Fp(true), Scalar::Gp(64)) => e.fp_to_gp(true, a),
+            (Scalar::Fp(FpWidth::F64), Scalar::Gp(64)) => e.fp_to_gp(FpWidth::F64, a),
             _ => return false,
         };
         e.replace(op, &[v]);
@@ -346,10 +374,10 @@ impl<'a> Select<'a> for llvm::BitcastOp {
 /// llvm.mlir.constant（浮点）：浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
 pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ConstantOp) -> bool {
     {
-        let Some(double) = fkind(&r.res) else { return false };
+        let Some(fw) = FpWidth::of(&r.res) else { return false };
         let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &r.value else { return false };
-        let Some(bits) = float_bits(lit, double) else { return false };
-        let v = e.fbits(double, bits);
+        let Some(bits) = fw.literal_bits(lit) else { return false };
+        let v = e.fbits(fw, bits);
         e.replace(op, &[v]);
         true
     }
@@ -357,8 +385,8 @@ pub(crate) fn fconst<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm:
 
 /// llvm.mlir.zero / poison / undef（浮点）：取 0
 pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<'_>) -> bool {
-    let Some(double) = fkind(ty) else { return false };
-    let v = e.fbits(double, 0);
+    let Some(fw) = FpWidth::of(ty) else { return false };
+    let v = e.fbits(fw, 0);
     e.replace(op, &[v]);
     true
 }

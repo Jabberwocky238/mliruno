@@ -28,7 +28,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use ctrl::register as register_ctrl;
-pub(crate) use float::{fcmp_flags, fcmp_single, float_bits, register as register_float};
+pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
@@ -353,31 +353,31 @@ pub(crate) struct FCond {
     pub and: bool,
 }
 
-/// 发射器的浮点基本指令；`double` 为 `f64`，否则 `f32`
+/// 发射器的浮点基本指令；`fw` 是浮点道宽（[`FpWidth`]）
 pub(crate) trait FIsel<'s, 'a> {
     /// 比较的结果：有标志寄存器的目标（x86、aarch64）是标志值；没有的（riscv）是还没定成指令的比较，
     /// 等 [`Isel::setcc`] / [`Isel::select`] / [`Isel::cond_jump`] 用时再按条件选指令
     type Flags: Copy;
     /// `fcmp` 谓词的条件；`false` / `true` 为 `None`
     fn fcond(p: FCmpPredicate) -> Option<FCond>;
-    fn fbin(&mut self, k: FBin, double: bool, a: ValueId, b: ValueId) -> ValueId;
-    fn fneg(&mut self, double: bool, a: ValueId) -> ValueId;
+    fn fbin(&mut self, k: FBin, fw: FpWidth, a: ValueId, b: ValueId) -> ValueId;
+    fn fneg(&mut self, fw: FpWidth, a: ValueId) -> ValueId;
     /// 位 `bits` 放进浮点寄存器（`f32` 用低 32 位）
-    fn fbits(&mut self, double: bool, bits: i64) -> ValueId;
+    fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId;
     /// 比较 `a`、`b`，结果是标志
-    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> Self::Flags;
+    fn fcmp(&mut self, fw: FpWidth, a: ValueId, b: ValueId) -> Self::Flags;
     /// 条件 `c`（0 / 1）成立取 `t`，否则 `f`
-    fn fselect(&mut self, double: bool, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
+    fn fselect(&mut self, fw: FpWidth, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
     /// 整数转浮点；`a` 是已按约定扩展到 64 位的 `w` 位整数
-    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
+    fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId;
     /// 浮点转 `w` 位整数（向零舍入），结果 64 位，低 `w` 位有效
-    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId;
-    /// 精度转换到 `double`（`f32` → `f64` 或反之）
-    fn fp_convert(&mut self, to_double: bool, a: ValueId) -> ValueId;
+    fn fp_to_int(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId;
+    /// 精度转换到 `to`（`f32` → `f64` 或反之）
+    fn fp_convert(&mut self, to: FpWidth, a: ValueId) -> ValueId;
     /// 浮点寄存器的位搬到通用寄存器（`f32` 为低 32 位）
-    fn fp_to_gp(&mut self, double: bool, a: ValueId) -> ValueId;
+    fn fp_to_gp(&mut self, fw: FpWidth, a: ValueId) -> ValueId;
     /// 通用寄存器的位搬到浮点寄存器
-    fn gp_to_fp(&mut self, double: bool, a: ValueId) -> ValueId;
+    fn gp_to_fp(&mut self, fw: FpWidth, a: ValueId) -> ValueId;
 }
 
 /// 条件跳转的条件：标志 + 条件码，或寄存器非零

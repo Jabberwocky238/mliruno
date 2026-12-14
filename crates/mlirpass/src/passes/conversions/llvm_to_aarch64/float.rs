@@ -10,11 +10,14 @@ use mlircontext::ValueId;
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::FCmpPredicate;
 
-use crate::behaviors::{FBin, FCond, FIsel, Isel as _};
+use crate::behaviors::{FBin, FCond, FIsel, FpWidth, Isel as _};
 use super::emit::{Emit, XV, fv};
 
-fn size(double: bool) -> FpSize {
-    if double { FpSize::D } else { FpSize::S }
+fn size(fw: FpWidth) -> FpSize {
+    match fw {
+        FpWidth::F32 => FpSize::S,
+        FpWidth::F64 => FpSize::D,
+    }
 }
 
 impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
@@ -41,8 +44,8 @@ impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
         Some(FCond { cc, second, swap: false, and: false })
     }
 
-    fn fbin(&mut self, k: FBin, double: bool, rn: ValueId, rm: ValueId) -> ValueId {
-        let rd = fv(size(double));
+    fn fbin(&mut self, k: FBin, fw: FpWidth, rn: ValueId, rm: ValueId) -> ValueId {
+        let rd = fv(size(fw));
         match k {
             FBin::Add => self.v(&aarch64::Fadd { rn, rm, rd, ..Default::default() }),
             FBin::Sub => self.v(&aarch64::Fsub { rn, rm, rd, ..Default::default() }),
@@ -51,46 +54,49 @@ impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
         }
     }
 
-    fn fneg(&mut self, double: bool, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Fneg { rn, rd: fv(size(double)), ..Default::default() })
+    fn fneg(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
+        self.v(&aarch64::Fneg { rn, rd: fv(size(fw)), ..Default::default() })
     }
 
     /// 0 直接用零寄存器
-    fn fbits(&mut self, double: bool, bits: i64) -> ValueId {
+    fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
         let x = if bits == 0 { self.zero() } else { self.li(bits) };
-        self.gp_to_fp(double, x)
+        self.gp_to_fp(fw, x)
     }
 
-    fn fcmp(&mut self, double: bool, rn: ValueId, rm: ValueId) -> ValueId {
-        self.v(&aarch64::Fcmp { rn, rm, size: size(double), ..Default::default() })
+    fn fcmp(&mut self, fw: FpWidth, rn: ValueId, rm: ValueId) -> ValueId {
+        self.v(&aarch64::Fcmp { rn, rm, size: size(fw), ..Default::default() })
     }
 
-    fn fselect(&mut self, double: bool, c: ValueId, rn: ValueId, rm: ValueId) -> ValueId {
+    fn fselect(&mut self, fw: FpWidth, c: ValueId, rn: ValueId, rm: ValueId) -> ValueId {
         let flags = self.cmp_imm(c, 0);
-        self.v(&aarch64::Fcsel { rn, rm, flags, rd: fv(size(double)), cond: aarch64::Cond(1), ..Default::default() })
+        self.v(&aarch64::Fcsel { rn, rm, flags, rd: fv(size(fw)), cond: aarch64::Cond(1), ..Default::default() })
     }
 
     /// 不超过 32 位的源读 W（窄的已按约定扩展过，低 32 位就是原值；`uitofp i32` 不再先零扩展，见 `CVTF_W32`）
-    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(double), num: None }, wide: w > 32, signed })
+    fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, rn: ValueId) -> ValueId {
+        self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(fw), num: None }, wide: w > 32, signed })
     }
 
     /// 不超过 32 位的结果用 W 形式（越界饱和到 32 位极值，`as i32` / `as u32` 的语义，见 `SATURATING_FCVT`）
-    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, rn: ValueId) -> ValueId {
+    fn fp_to_int(&mut self, fw: FpWidth, signed: bool, w: u32, rn: ValueId) -> ValueId {
         let rd = if w <= 32 { Gpr { wide: false, num: None } } else { XV };
-        self.v(&aarch64::FcvtInt { rn, rd, from: size(double), round: Round::Z, signed })
+        self.v(&aarch64::FcvtInt { rn, rd, from: size(fw), round: Round::Z, signed })
     }
 
-    fn fp_convert(&mut self, to_double: bool, rn: ValueId) -> ValueId {
-        self.v(&aarch64::Fcvt { rn, rd: Fpr { size: size(to_double), num: None }, from: size(!to_double) })
+    fn fp_convert(&mut self, to: FpWidth, rn: ValueId) -> ValueId {
+        self.v(&aarch64::Fcvt { rn, rd: Fpr { size: size(to), num: None }, from: size(to.other()) })
     }
 
-    fn fp_to_gp(&mut self, double: bool, rn: ValueId) -> ValueId {
-        let rd = if double { XV } else { Gpr { wide: false, num: None } };
-        self.v(&aarch64::FmovToGp { rn, rd, from: size(double) })
+    fn fp_to_gp(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
+        let rd = match fw {
+            FpWidth::F64 => XV,
+            FpWidth::F32 => Gpr { wide: false, num: None },
+        };
+        self.v(&aarch64::FmovToGp { rn, rd, from: size(fw) })
     }
 
-    fn gp_to_fp(&mut self, double: bool, rn: ValueId) -> ValueId {
-        self.v(&aarch64::FmovToFp { rn, rd: Fpr { size: size(double), num: None }, wide: double })
+    fn gp_to_fp(&mut self, fw: FpWidth, rn: ValueId) -> ValueId {
+        self.v(&aarch64::FmovToFp { rn, rd: Fpr { size: size(fw), num: None }, wide: fw == FpWidth::F64 })
     }
 }

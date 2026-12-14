@@ -20,7 +20,7 @@ use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use crate::behaviors::float_bits;
+use crate::behaviors::FpWidth;
 use crate::{Pass, PassCx, PassError};
 
 /// 选指令的目标：决定哪些浮点常量便宜
@@ -65,7 +65,7 @@ fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, bool)> {
         _ => return None,
     };
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &c.value else { return None };
-    let bits = float_bits(lit, double)?.cast_unsigned();
+    let bits = FpWidth::of_double(double).literal_bits(lit)?.cast_unsigned();
     Some((if double { bits } else { bits & 0xffff_ffff }, double))
 }
 

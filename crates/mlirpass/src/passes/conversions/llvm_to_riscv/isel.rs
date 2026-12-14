@@ -24,7 +24,7 @@ use super::float::{cvt_to_fp, cvt_to_int, fbits_value, fcmp_value};
 use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
-use crate::behaviors::{Dest, FBin, FCond, FIsel, Isel, IselTarget, Ret, Test, VecOp};
+use crate::behaviors::{Dest, FBin, FCond, FIsel, FpWidth, Isel, IselTarget, Ret, Test, VecOp};
 
 /// riscv（XLEN 为 `X`），带浮点调用约定
 pub(crate) struct RiscvTarget<X> {
@@ -186,7 +186,8 @@ impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
         Some(FCond { cc: FLOAT + k, second: None, swap: false, and: false })
     }
 
-    fn fbin(&mut self, k: FBin, double: bool, rs1: ValueId, rs2: ValueId) -> ValueId {
+    fn fbin(&mut self, k: FBin, fw: FpWidth, rs1: ValueId, rs2: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         let e = &mut self.e;
         match (k, double) {
             (FBin::Add, false) => e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }),
@@ -201,7 +202,8 @@ impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     }
 
     /// `fneg` 即 `fsgnjn a, a`
-    fn fneg(&mut self, double: bool, a: ValueId) -> ValueId {
+    fn fneg(&mut self, fw: FpWidth, a: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         if double {
             self.e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() })
         } else {
@@ -210,29 +212,35 @@ impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     }
 
     /// 同 `float.rs` 的常量（`fmv`；RV32 的 `f64` 经 `fcvt` 或常量池）
-    fn fbits(&mut self, double: bool, bits: i64) -> ValueId {
+    fn fbits(&mut self, fw: FpWidth, bits: i64) -> ValueId {
+        let double = fw == FpWidth::F64;
         // `f32` 的位按 32 位有符号数放（`lui` + `addiw` 一类，同 `float.rs` 的 `const_bits`）
         fbits_value(&mut self.e, double, if double { bits } else { i64::from(bits as i32) })
     }
 
-    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> Cmp {
+    fn fcmp(&mut self, fw: FpWidth, a: ValueId, b: ValueId) -> Cmp {
+        let double = fw == FpWidth::F64;
         Cmp::Float(double, a, b)
     }
 
-    fn fselect(&mut self, double: bool, c: ValueId, t: ValueId, f: ValueId) -> ValueId {
+    fn fselect(&mut self, fw: FpWidth, c: ValueId, t: ValueId, f: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         select_value(&mut self.e, if double { Class::F64 } else { Class::F32 }, c, t, f)
     }
 
     /// `w` 不到 32 位的已扩展（无符号的已零扩展，在 32 位有符号的范围里）
-    fn int_to_fp(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId {
+    fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         cvt_to_fp(&mut self.e, double, w > 32, !signed && w >= 32, a)
     }
 
-    fn fp_to_int(&mut self, double: bool, signed: bool, w: u32, a: ValueId) -> ValueId {
+    fn fp_to_int(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         cvt_to_int(&mut self.e, double, w == 64, !signed && w >= 32, a)
     }
 
-    fn fp_convert(&mut self, to_double: bool, rs1: ValueId) -> ValueId {
+    fn fp_convert(&mut self, to: FpWidth, rs1: ValueId) -> ValueId {
+        let to_double = to == FpWidth::F64;
         if to_double {
             self.e.v(&riscv::FcvtDS { rs1, ..Default::default() })
         } else {
@@ -241,11 +249,13 @@ impl<'s, 'a, X: Xlen> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X> {
     }
 
     /// `fmv.x.d` / `fmv.x.w`（后者结果符号扩展）
-    fn fp_to_gp(&mut self, double: bool, rs1: ValueId) -> ValueId {
+    fn fp_to_gp(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         if double { self.e.v(&riscv::FmvXD { rs1, ..Default::default() }) } else { self.e.v(&riscv::FmvXW { rs1, ..Default::default() }) }
     }
 
-    fn gp_to_fp(&mut self, double: bool, rs1: ValueId) -> ValueId {
+    fn gp_to_fp(&mut self, fw: FpWidth, rs1: ValueId) -> ValueId {
+        let double = fw == FpWidth::F64;
         if double { self.e.v(&riscv::FmvDX { rs1, ..Default::default() }) } else { self.e.v(&riscv::FmvWX { rs1, ..Default::default() }) }
     }
 }
