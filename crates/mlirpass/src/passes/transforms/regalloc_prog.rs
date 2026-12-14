@@ -96,10 +96,6 @@ pub(super) struct Prog {
     vregs: BTreeMap<ValueId, VReg>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
-    /// 合进源的拷贝的结果 → 源（见 [`Prog::coalesce`]）：与源共用一个 vreg，各自在用处 / 定义处带上自己的固定寄存器约束
-    alias: BTreeMap<ValueId, ValueId>,
-    /// 合掉的拷贝（不交给 regalloc2，改写之后删掉）
-    elided: BTreeSet<OpId>,
     /// 各寄存器类的溢出槽单元数（见 [`Isa::slot_units`]）
     units: [usize; 3],
 }
@@ -110,8 +106,7 @@ impl Prog {
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let units = CLASSES.map(|c| isa.slot_units(c));
-        let (alias, elided) = Self::coalesce(ssa, region, isa, regs);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), alias, elided, units };
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), units };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -145,9 +140,6 @@ impl Prog {
             let mut succs = Vec::new();
             let mut args = Vec::new();
             for o in ops {
-                if p.elided.contains(&o) {
-                    continue;
-                }
                 let r = ssa.op(o);
                 // 传给后继的实参走块参数，不当 operand
                 let mut passed: Vec<ValueId> = Vec::new();
@@ -245,56 +237,11 @@ impl Prog {
         {
             return None;
         }
-        // 合进源的拷贝结果用源的 vreg（固定寄存器照自己的类型）
-        let mut key = v;
-        while let Some(&s) = self.alias.get(&key) {
-            key = s;
-        }
-        let vr = *self.vregs.entry(key).or_insert_with(|| {
-            self.values.push(key);
+        let vr = *self.vregs.entry(v).or_insert_with(|| {
+            self.values.push(v);
             VReg::new(self.values.len() - 1, class)
         });
         Some((vr, num.map(|n| PReg::new(usize::from(n), class))))
-    }
-
-    /// 拷贝合并（同 LLVM 的寄存器合并 + 调用约定提示）：`r = copy s`（同类、同种寄存器）里
-    /// - `r` 在可分配的物理寄存器、`s` 是虚拟寄存器、`r` 只在本块里用（调用实参、返回值拷进约定寄存器）；或
-    /// - `s` 是 op 的结果、在可分配的物理寄存器、只被这次拷贝用，`r` 是虚拟寄存器（调用 / 指令的固定结果拷出来）：
-    /// 拷贝不交给 regalloc2，`r` 与 `s` 共用一个 vreg，固定寄存器的约束留在各自的用处 / 定义处，只在真要搬时由
-    /// regalloc2 插搬运（原来是一条拷贝 op 加上 regalloc2 为满足约束另插的搬运）
-    fn coalesce<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> (BTreeMap<ValueId, ValueId>, BTreeSet<OpId>) {
-        let roles = isa.roles();
-        let mut alias = BTreeMap::new();
-        let mut elided = BTreeSet::new();
-        for &b in ssa.region(region).blocks() {
-            for o in ssa.block(b).ops() {
-                let Some(s) = roles.copy_src(ssa, o) else { continue };
-                let [r] = ssa.op(o).results() else { continue };
-                let r = *r;
-                let (st, rt) = (ssa.value(s).ty(), ssa.value(r).ty());
-                let (Some((cs, fs)), Some((cr, fr))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
-                if cs != cr || !super::machine::same_kind(st, rt) {
-                    continue;
-                }
-                let ok = match (fs, fr) {
-                    (None, Some(n)) => regs.allocatable(cr, n) && ssa.value(r).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(b)),
-                    (Some(n), None) => {
-                        regs.allocatable(cs, n) && ssa.value(s).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(b)) && ssa.value(s).uses().iter().all(|u| u.op == o)
-                    }
-                    _ => false,
-                };
-                if ok {
-                    alias.insert(r, s);
-                    elided.insert(o);
-                }
-            }
-        }
-        (alias, elided)
-    }
-
-    /// 合掉的拷贝（改写之后删掉）
-    pub(super) fn elided(&self) -> impl Iterator<Item = OpId> + '_ {
-        self.elided.iter().copied()
     }
 
     pub(super) fn num_blocks(&self) -> usize {
