@@ -74,6 +74,8 @@ impl InlineTable {
         t.allow_ops("quant", OpRule::Anywhere);
         // AMDGPUInlinerInterface：op 都能内联
         t.allow_ops("amdgpu", OpRule::Anywhere);
+        // ShardInlinerinterface：op 都能内联
+        t.allow_ops("shard", OpRule::Anywhere);
         t
     }
 

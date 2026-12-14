@@ -7,6 +7,7 @@
 
 mod affine;
 mod amdgpu;
+mod shard;
 mod arith;
 mod bounds;
 mod bufferization;
@@ -474,6 +475,7 @@ impl RuleTable {
         let mut t = Self::new();
         affine::register(&mut t);
         amdgpu::register(&mut t);
+        shard::register(&mut t);
         arith::register(&mut t);
         bufferization::register(&mut t);
         cf::register(&mut t);
