@@ -143,7 +143,8 @@ pub struct IntAttr<const W: u32>;
 
 impl<const W: u32> AttrConstraint for IntAttr<W> {
     fn holds(a: &Attribute<'_>) -> bool {
-        int_of(a, Signedness::Signless, W)
+        // `true` / `false` 就是 `i1` 的整数属性（上游 BoolAttr 是 IntegerAttr<i1>）
+        (W == 1 && matches!(a, Attribute::Bool(_))) || int_of(a, Signedness::Signless, W)
     }
 
     fn summary() -> String {
