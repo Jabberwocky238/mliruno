@@ -212,11 +212,8 @@ impl Machine {
             // 先只完全展开（同 LLVM 函数化简管线里 LoopFullUnrollPass 在循环向量化之前）：外层次数是常量的循环展开后，
             // 内层的步长 / 次数才成常量，接着 SROA 把只剩常量下标的栈数组拆掉（stride_load 的 for st in [1, 3, 7, 64]：
             // 原来向量化时步长还是变量，步长 1 的内层没向量化）
-            .add(LoopUnroll::new().full_only())
-            .add(InstCombine::new())
-            .add(ScalarReplacementOfAggregates::<P>::new())
-            .add(Mem2Reg::new())
-            .add(InstCombine::new());
+            // 拆数组的清理只对真展开过循环的函数跑（没展开的跳过，省编译时间；展开时每展开一个循环已跑过 instcombine）
+            .add(LoopUnroll::new().full_only().then(Box::new(ScalarReplacementOfAggregates::<P>::new())).then(Box::new(Mem2Reg::new())).then(Box::new(InstCombine::new())));
         // 循环向量化（边界检查先消掉，再展开之前；同 LLVM）：按目标选向量宽度，riscv 不加
         let pm = match self {
             Machine::Aarch64 => pm.add(mliruno::pass::LoopVectorize::aarch64()),

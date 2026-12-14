@@ -38,11 +38,13 @@ pub struct LoopUnroll {
     combine: InstCombine,
     /// 完全展开不了的内层循环按运行时次数展开（[`LoopUnroll::full_only`] 关掉）
     runtime: bool,
+    /// 真展开过循环的函数接着跑的 pass（[`LoopUnroll::then`]；没展开的函数不跑，省编译时间）
+    then: Vec<alloc::boxed::Box<dyn Pass>>,
 }
 
 impl Default for LoopUnroll {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true }
+        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new() }
     }
 }
 
@@ -70,6 +72,12 @@ impl LoopUnroll {
         self
     }
 
+    /// 真展开过循环的函数接着跑 `p`（按加的次序；没展开的函数跳过）：展开后才有用的清理（SROA 拆只剩常量下标的数组等）
+    pub fn then(mut self, p: alloc::boxed::Box<dyn Pass>) -> Self {
+        self.then.push(p);
+        self
+    }
+
     /// 只完全展开，不按运行时次数展开（循环向量化之前用，同 LLVM 函数化简管线里的 LoopFullUnrollPass）
     pub fn full_only(mut self) -> Self {
         self.runtime = false;
@@ -92,6 +100,7 @@ impl Pass for LoopUnroll {
             let children = isolated_children(ctx, ssa, op);
             return run_each(self, cx, ssa, children, exec);
         }
+        let mut unrolled = false;
         for r in ssa.op(op).regions().to_vec() {
             // 每次展开一个循环后重算控制流图；外层循环可能因此成为可展开的。试过不划算的循环（按头块）不再试
             let mut rejected = IdSet::default();
@@ -99,6 +108,7 @@ impl Pass for LoopUnroll {
                 if !self.unroll_one(cx, ssa, op, r, &mut rejected, exec) {
                     break;
                 }
+                unrolled = true;
                 // 展开出的各份里出口判断都是常量（同 LLVM simplifyLoopAfterUnroll）：先折掉，外层循环才只剩一条回边
                 // （matmul4 的 k 展开后每份的 k < 4 判断都连回 j 的头，j 有 5 条回边、展开不了）
                 if self.combine.run(cx, ssa, op, exec).is_err() {
@@ -111,6 +121,12 @@ impl Pass for LoopUnroll {
                 if !self.runtime_one(cx, ssa, r, &mut done) {
                     break;
                 }
+                unrolled = true;
+            }
+        }
+        if unrolled {
+            for p in &self.then {
+                p.run(cx, ssa, op, exec)?;
             }
         }
         Ok(())
