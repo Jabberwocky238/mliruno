@@ -228,6 +228,10 @@ struct Plan<'w, T> {
     /// 步长读里成对的交错访问（同一基址、步长两个元素、组内偏移 0 与 1 两个读都在）：成员 → 组内偏移 k。
     /// 按整向量读两次、shufflevector 取偶 / 奇道（同 LLVM 的交错访问组；选指令成 uzp1 / uzp2）
     pairs: IdMap<OpId, u64>,
+    /// 步长读里同一个结构体的几个字段（同一基址、同一步长 S 字节、同一个元素；字段宽度可不同、中间可有空隙，同 LLVM 带间隙的交错访问组）：
+    /// 成员 →（字段相对组起点的字节偏移，组跨的字节数：组起点到最后一个字段的末尾）。VF 道按字节整块读（16 字节一个，最后一个
+    /// 与前一个重叠、恰好止于最后一道最后一个字段的末尾，不多读界外），每个字段按字节 shufflevector 挑到各道再 bitcast
+    bytes: IdMap<OpId, (i64, i64)>,
     /// 当数据用的整数归纳变量（加常量）：向量循环里按道建 <i, i+s, …>（[`Plan::iv_parts`]）
     iv_data: Vec<ValueId>,
     vf: u64,
@@ -385,6 +389,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             checks: Vec::new(),
             gathers: Vec::new(),
             pairs: IdMap::default(),
+            bytes: IdMap::default(),
             iv_data: Vec::new(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
@@ -592,6 +597,63 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 }
             }
         }
+        self.find_byte_groups(ssa);
+    }
+
+    /// 找按字节整块读的结构体字段组（见 [`Plan::bytes`]）：成对交错之外的步长读，按（gep, 归纳变量, 步长, 元素号）分组，
+    /// 组里至少两个字段；字段是 1 / 2 / 4 / 8 字节的整数
+    fn find_byte_groups(&mut self, ssa: &SsaCfg<'_>) {
+        if !T::vector_op(VecOp::Shuffle, 8, false) || !T::vector_op(VecOp::Load, 8, false) {
+            return;
+        }
+        // （gep, 归纳变量, 步长, 元素号）→ 各成员（op, 字段在元素里的偏移, 字节数）
+        let mut groups: alloc::collections::BTreeMap<(Option<OpId>, usize, i64, i64), Vec<(OpId, i64, i64)>> = alloc::collections::BTreeMap::new();
+        for &o in &self.gathers {
+            if self.pairs.contains_key(&o) {
+                continue;
+            }
+            let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
+            let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&ld.addr).copied() else { continue };
+            let Some(&step) = self.advance.get(&o) else { continue };
+            let Some((w, false)) = lane_of(ssa, ssa.op(o).result(0)) else { continue };
+            let size = i64::from(w / 8);
+            if !matches!(size, 1 | 2 | 4 | 8) || step <= size || step > 64 {
+                continue;
+            }
+            groups.entry((gep, iv, step, off.div_euclid(step))).or_default().push((o, off.rem_euclid(step), size));
+        }
+        for ((_, _, step, _), members) in groups {
+            if members.len() < 2 {
+                continue;
+            }
+            let lo = members.iter().map(|&(_, f, _)| f).min().unwrap_or(0);
+            let hi = members.iter().map(|&(_, f, n)| f + n).max().unwrap_or(0);
+            // 组整个在一个元素里（不跨到下一个元素）
+            if hi - lo > step {
+                continue;
+            }
+            for (o, f, n) in members {
+                // 最后一道之后不多读：整块读的总字节数要够 16（最后一个 16 字节的读与前一个重叠）
+                let w = u32::try_from(n * 8).unwrap_or(0);
+                let l = self.sub_lanes(w) as i64;
+                if (l - 1) * step + (hi - lo) < 16 || l * n > 16 {
+                    continue;
+                }
+                self.bytes.insert(o, (f - lo, hi - lo));
+            }
+        }
+    }
+
+    /// 字节整块读的一组：VF 道要读的 16 字节块数与一个字段要的 shufflevector 次数（[`Plan::bytes`]）
+    fn byte_cost(&self, o: OpId, w: u32) -> (u64, u64) {
+        let Some(&(rel, span)) = self.bytes.get(&o) else { return (0, 0) };
+        let step = self.advance.get(&o).copied().unwrap_or(0);
+        let l = self.sub_lanes(w) as i64;
+        let total = (l - 1) * step + span;
+        let chunks = ((total + 15) / 16) as u64;
+        let n = i64::from(w / 8);
+        let touched: alloc::collections::BTreeSet<usize> = (0..l).flat_map(|j| (0..n).map(move |i| j * step + rel + i)).map(|src| chunk_of(src, total)).collect();
+        (chunks, touched.len().max(2) as u64)
     }
 
     fn gather_pays(&self, ssa: &SsaCfg<'_>) -> bool {
@@ -603,7 +665,17 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             if op.is::<llvm::LoadOp>() {
                 scalar += 1;
                 // 成对的交错访问：每个成员按整向量读一次（两个成员各读一半的量，之后 CSE 合并）+ 一次 shufflevector
-                vector += if self.pairs.contains_key(&o) { 2 * self.sub(w) } else if self.gathers.contains(&o) { self.vf } else { self.sub(w) };
+                vector += if self.pairs.contains_key(&o) {
+                    2 * self.sub(w)
+                } else if self.bytes.contains_key(&o) {
+                    // 块的读由组里的字段平摊（之后 CSE 合并），这里按一个字段算一半；shufflevector 按块数，加最后取到 L·b 字节的一次
+                    let (chunks, shuffles) = self.byte_cost(o, w);
+                    (chunks.div_ceil(2) + shuffles) * self.sub(w)
+                } else if self.gathers.contains(&o) {
+                    self.vf
+                } else {
+                    self.sub(w)
+                };
                 continue;
             }
             let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>();
@@ -1311,6 +1383,69 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 parts.insert(res, out);
                 return;
             }
+            if let Some(&(rel, span)) = self.bytes.get(&o) {
+                // 结构体字段组：第 q 套第 t 个子向量的 L 道从组起点（本道地址退 rel 字节）起整块读 total 字节（16 字节一块，最后一块
+                // 与前一块重叠、止于末尾），本字段第 j 道第 i 个字节在第 j·S + rel + i 字节；逐块 shufflevector 挑出，取前 L·b 字节再 bitcast
+                let step = self.advance.get(&o).copied().unwrap_or(size);
+                let li = l as i64;
+                let total = (li - 1) * step + span;
+                let nch = (total + 15) / 16;
+                let byte_t = Type::int(8);
+                let b16 = vector_ty(&byte_t, 16);
+                let nb = (li * size) as u64;
+                for q in 0..ic as i64 {
+                    let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
+                    for t in 0..sub as i64 {
+                        let gs = byte_gep(b, a0, t * li * step - rel, at);
+                        let chunks: Vec<ValueId> = (0..nch)
+                            .map(|c| {
+                                let off = if c == nch - 1 { total - 16 } else { c * 16 };
+                                let addr = byte_gep(b, gs, off, at);
+                                b.value(&llvm::LoadOp { addr, res: b16.clone(), alignment: align(&ld.alignment, 1), ..Default::default() }, at)
+                            })
+                            .collect();
+                        // 本字段各字节的来源（块号, 块内下标）
+                        let src: Vec<(usize, i64)> = (0..li)
+                            .flat_map(|j| (0..size).map(move |i| j * step + rel + i))
+                            .map(|x| {
+                                let c = chunk_of(x, total);
+                                let base = if c as i64 == nch - 1 { total - 16 } else { c as i64 * 16 };
+                                (c, x - base)
+                            })
+                            .collect();
+                        let mut used: Vec<usize> = src.iter().map(|&(c, _)| c).collect();
+                        used.sort_unstable();
+                        used.dedup();
+                        let mk = |vals: Vec<i64>| Attribute::DenseArray { ty: Type::int(32), values: vals.into_iter().map(|v| Str::from(alloc::format!("{v}"))).collect::<Vec<_>>().into_boxed_slice() };
+                        // 第一次：前两块（只有一块时两边同一块）
+                        let (c0, c1) = (used[0], *used.get(1).unwrap_or(&used[0]));
+                        let first: Vec<i64> = (0..16usize).map(|p| match src.get(p) {
+                            Some(&(c, x)) if c == c0 => x,
+                            Some(&(c, x)) if c == c1 => 16 + x,
+                            // 不关心的道写 -1（不定）：写死成 0 时选指令把它当真要求，认不出整道搬运 / 插入，只能走 tbl
+                            _ => -1,
+                        }).collect();
+                        let mut cur = b.value(&llvm::ShuffleVectorOp { v1: chunks[c0], v2: chunks[c1], mask: mk(first), res: b16.clone(), ..Default::default() }, at);
+                        for &c in used.iter().skip(2) {
+                            let m: Vec<i64> = (0..16usize).map(|p| match src.get(p) {
+                                Some(&(cc, x)) if cc == c => 16 + x,
+                                _ if p < src.len() => p as i64,
+                                _ => -1,
+                            }).collect();
+                            cur = b.value(&llvm::ShuffleVectorOp { v1: cur, v2: chunks[c], mask: mk(m), res: b16.clone(), ..Default::default() }, at);
+                        }
+                        let bytes = if nb == 16 {
+                            cur
+                        } else {
+                            let bt = vector_ty(&byte_t, nb);
+                            b.value(&llvm::ShuffleVectorOp { v1: cur, v2: cur, mask: mk((0..nb as i64).collect()), res: bt, ..Default::default() }, at)
+                        };
+                        out.push(b.value(&llvm::BitcastOp { arg: bytes, res: vt.clone(), ..Default::default() }, at));
+                    }
+                }
+                parts.insert(res, out);
+                return;
+            }
             if self.gathers.contains(&o) {
                 // 第 q 套第 t 个子向量的第 j 道是第 q·VF + t·L + j 圈：逐道读标量、按道放进去
                 let step = self.advance.get(&o).copied().unwrap_or(size);
@@ -1685,6 +1820,13 @@ fn lanes_of(vt: &Type<'_>) -> u64 {
 }
 
 /// 指针 `p` 加 `d` 字节
+/// 整块读 `total` 字节（16 字节一块、最后一块止于末尾与前一块重叠）时第 `x` 个字节在哪一块
+fn chunk_of(x: i64, total: i64) -> usize {
+    let n = (total + 15) / 16;
+    // 前 n - 1 块是 [c·16, c·16 + 16)；其余的归最后一块 [total - 16, total)（total ≤ n·16，所以 (n - 1)·16 ≥ total - 16）
+    if x < (n - 1) * 16 { (x / 16) as usize } else { (n - 1) as usize }
+}
+
 fn byte_gep(b: &mut Build<'_, '_>, p: ValueId, d: i64, at: At) -> ValueId {
     if d == 0 {
         return p;
