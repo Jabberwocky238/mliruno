@@ -56,6 +56,21 @@ impl FloatConstantPool {
     }
 }
 
+/// 常量只当 Rust `as`（浮点转整数）夹紧链的界限用：每个使用都是 `fcmp oge x, c` / `fcmp olt x, c`，且 `x` 直接被
+/// `fptosi` / `fptoui` 转换。
+/// aarch64 选指令把整条链折成一条饱和的 `fcvtz*`（`saturating_cast`），界限要是常量才认得出，不进池
+fn cast_bound(ssa: &SsaCfg<'_>, c: ValueId) -> bool {
+    let users = ssa.value(c).uses();
+    !users.is_empty()
+        && users.iter().all(|u| {
+            ssa.op(u.op).get::<llvm::FCmpOp>().is_some_and(|f| {
+                matches!(f.predicate, llvm::FCmpPredicate::Oge | llvm::FCmpPredicate::Olt)
+                    && f.rhs == c
+                    && ssa.value(f.lhs).uses().iter().any(|x| ssa.op(x.op).is::<llvm::FPToSIOp>() || ssa.op(x.op).is::<llvm::FPToUIOp>())
+            })
+        })
+}
+
 /// 常量 op 的（位型, 宽度）；不是 `f32` / `f64` 常量为 `None`
 fn float_const(ssa: &SsaCfg<'_>, op: OpId) -> Option<(u64, FpWidth)> {
     let c = ssa.op(op).get::<llvm::ConstantOp>()?;
@@ -88,6 +103,7 @@ impl Pass for FloatConstantPool {
                 .preorder()
                 .filter_map(|o| float_const(ssa, o).filter(|&(b, d)| !self.target.cheap(b, d)).map(|(b, d)| (o, b, d)))
                 .filter(|&(o, _, _)| ssa.value(ssa.op(o).result(0)).has_uses())
+                .filter(|&(o, _, _)| !(self.target == PoolTarget::Aarch64 && cast_bound(ssa, ssa.op(o).result(0))))
                 .collect();
             if consts.is_empty() {
                 continue;

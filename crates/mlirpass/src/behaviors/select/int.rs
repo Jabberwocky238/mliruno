@@ -343,6 +343,38 @@ fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
     Some(v)
 }
 
+/// `o` 是某条夹紧链（见 [`saturating_cast`]）里外层 select 以外的部分：内两层 select、三个 fcmp、转换，且都只被链里用。
+/// 这些要等外层 select 认过链之后再转（选指令的第 1 轮倒着做、没人用就删），不然先转掉的比较 / select 让外层认不出链
+pub(crate) fn saturating_inner(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+    let single_user = |v: ValueId| match ssa.value(v).uses() {
+        [u] => Some(u.op),
+        _ => None,
+    };
+    let res = |x: OpId| ssa.op(x).results().first().copied();
+    // 从 `o` 往上最多三层单用户的 select，逐个当外层试
+    // 比较、转换从它唯一的使用者（select）开始
+    let mut s = if ssa.op(o).is::<llvm::SelectOp>() { Some(o) } else { res(o).and_then(single_user) };
+    for _ in 0..3 {
+        let Some(t) = s else { return false };
+        let Some(outer) = ssa.op(t).get::<llvm::SelectOp>() else { return false };
+        if t != o
+            && saturating_cast(ssa, &outer).is_some()
+            && let Some(s2) = ssa.value(outer.false_value).defining_op()
+            && let Some(m) = ssa.op(s2).get::<llvm::SelectOp>()
+            && let Some(s1) = ssa.value(m.false_value).defining_op()
+            && let Some(n) = ssa.op(s1).get::<llvm::SelectOp>()
+        {
+            // 转换本身也等：先转掉的话内层 select 读到的已是机器指令，外层认不出链（外层用 `get` 接上它，第 1 轮再转）
+            let conv = ssa.value(n.false_value).defining_op();
+            let parts = [Some(s2), Some(s1), ssa.value(outer.condition).defining_op(), ssa.value(m.condition).defining_op(), ssa.value(n.condition).defining_op(), conv];
+            let only_chain = parts.iter().flatten().all(|&p| res(p).and_then(single_user).is_some());
+            return only_chain && parts.contains(&Some(o));
+        }
+        s = res(t).and_then(single_user);
+    }
+    false
+}
+
 /// llvm.select：整数、指针为 `c` 与 0 比较 + 条件选择；浮点转 [`fselect`]
 /// 后端为 Rust `as`（浮点转整数）生成的夹紧链的最外一层：
 /// `select(uno x x, 0, select(oge x hi, MAX, select(olt x lo, MIN, fptosi/fptoui x)))`，结果 32 / 64 位，
@@ -356,7 +388,11 @@ fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Opti
     };
     let fcmp = |v: ValueId, p: F| ssa.value(v).defining::<llvm::FCmpOp>().filter(|c| c.predicate == p);
     let int = |v: ValueId| ssa.const_int(v);
-    let flt = |v: ValueId| mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlircontext::ApFloat::to_f64);
+    // f32 常量的十进制字面量（`4.2949673E+9`）按 f64 读出来要舍入回 f32 才是它的值（2^32）
+    let flt = |v: ValueId| {
+        let x = mlircontext::Const::try_from(&ssa.const_attr(v)?).ok()?.as_float().map(mlircontext::ApFloat::to_f64)?;
+        Some(if FpWidth::of(ssa.value(v).ty()) == Some(FpWidth::F32) { f64::from(x as f32) } else { x })
+    };
     // NaN → 0
     let nan = fcmp(outer.condition, F::Uno)?;
     let x = nan.lhs;

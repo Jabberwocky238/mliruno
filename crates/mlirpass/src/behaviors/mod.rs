@@ -34,7 +34,7 @@ pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use rewrite::INLINE_ASM;
 pub(crate) use speculation::Speculation;
 pub(crate) use widen::{Lanes, Reduction, WidenTable};
-pub(crate) use select::{AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, ReduceKind, Ret, VecOp, Test, FpWidth, register_ctrl, register_float, register_int, register_arith, register_intr, register_rotate, register_wide, swap_bits};
+pub(crate) use select::{AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, ReduceKind, Ret, VecOp, Test, FpWidth, register_ctrl, register_float, register_int, register_arith, register_intr, register_rotate, register_wide, saturating_inner, swap_bits};
 pub(crate) use int_range::{ConstantIntRanges, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 

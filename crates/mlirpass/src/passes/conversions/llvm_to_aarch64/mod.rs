@@ -121,9 +121,16 @@ impl SelectTarget for Aarch64Select {
         Ok(true)
     }
 
-    /// 常量最后；`llvm.resume` 也最后（要落地块已转换，取它的异常指针）
+    /// 常量最后；`llvm.resume` 也最后（要落地块已转换，取它的异常指针）；Rust `as` 夹紧链的内层（比较与内两层 select）
+    /// 放第 1 轮：外层 select 先把整条链认成一条饱和的 `fcvtz*`，它们就没人用了
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
-        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() { 2 } else { 0 }
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
+            2
+        } else if crate::behaviors::saturating_inner(ssa, o) {
+            1
+        } else {
+            0
+        }
     }
 
     /// 加宽乘里只作中间值的 64 位洗牌规则做完后也没人用了
