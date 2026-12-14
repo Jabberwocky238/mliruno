@@ -191,7 +191,8 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
                 if name.ends_with(".end") && p.is_some_and(|p| in_root(p, src)) {
                     src_end = true;
                 }
-                if p.is_some_and(|p| in_root(p, dst)) {
+                // lifetime 标记只对 alloca：目的不是栈槽（sret 参数等）时碰不到它
+                if dst.is_some() && p.is_some_and(|p| in_root(p, dst)) {
                     dst_touch = true;
                 }
             }
@@ -203,10 +204,18 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
         if writes || at != Some(so) {
             continue;
         }
-        let addr_early = !ssa.value(st.addr).defining_op().is_some_and(|d| ssa.op(d).parent_block() == ssa.op(lo).parent_block() && ssa.op(lo).is_before(d));
+        let late = |v: ValueId| ssa.value(v).defining_op().filter(|&d| ssa.op(d).parent_block() == ssa.op(lo).parent_block() && ssa.op(lo).is_before(d));
+        let addr_def = late(st.addr);
+        // 目的地址在读之后才算、但它是操作数都在读之前就有的 `getelementptr`（b64 decode 的 `gep %arg0[8]`：sret 槽里
+        // Err 的位置）：挪到读之前再把复制放在读处
+        let movable_gep = addr_def.filter(|&d| ssa.op(d).is::<llvm::GEPOp>() && ssa.op(d).operands().iter().all(|&v| late(v).is_none()));
         let place = if !src_end {
             At::Before(so)
-        } else if !dst_touch && addr_early {
+        } else if !dst_touch && (addr_def.is_none() || movable_gep.is_some()) {
+            if let Some(g) = movable_gep {
+                ssa.op_mut(g).detach();
+                ssa.op_mut(g).insert(At::Before(lo));
+            }
             At::Before(lo)
         } else {
             continue;
@@ -982,6 +991,47 @@ llvm.func @f(%x: i64) -> i64 {
     }
 
     /// b64：整块读与写之间夹着源槽的 lifetime.end——预拆分的复制放在读处，拆出的读仍在 lifetime.end 之前
+    /// 槽里的 Result（标签 i8、错误字节 i8、偏移 i64）整个读成 i128 复制到 sret 的 `%out[8]`，中间隔着槽的
+    /// lifetime.end、目的地址在读之后才算（b64 decode）：gep 挪到读前、复制放在读处，槽按切片拆开，标签提升成 SSA
+    #[test]
+    fn presplit_moves_late_dest_gep() {
+        let src = r#"llvm.func @f(%out: !llvm.ptr, %c: i1, %v: i8, %o: i64) {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %t0 = llvm.mlir.constant(0 : i8) : i8
+  %t1 = llvm.mlir.constant(1 : i8) : i8
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.intr.lifetime.start %a : !llvm.ptr
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.store %t1, %a : i8, !llvm.ptr
+  %p1 = llvm.getelementptr %a[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %v, %p1 : i8, !llvm.ptr
+  %p8 = llvm.getelementptr %a[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %o, %p8 : i64, !llvm.ptr
+  llvm.br ^bb3
+^bb2:
+  llvm.store %t0, %a : i8, !llvm.ptr
+  llvm.br ^bb3
+^bb3:
+  %tag = llvm.load %a : !llvm.ptr -> i8
+  %e = llvm.icmp "eq" %tag, %t0 : i8
+  llvm.cond_br %e, ^bb4, ^bb5
+^bb4:
+  llvm.intr.lifetime.end %a : !llvm.ptr
+  llvm.return
+^bb5:
+  %x = llvm.load %a : !llvm.ptr -> i128
+  llvm.intr.lifetime.end %a : !llvm.ptr
+  %d = llvm.getelementptr %out[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %x, %d : i128, !llvm.ptr
+  llvm.return
+}
+"#;
+        let got = run(src);
+        // 标签、错误字节、偏移都成了 SSA 值（只剩没人写过的 [2, 8) 空隙可能留一段复制）
+        assert!(!got.contains("-> i128") && !got.contains("llvm.load"), "{got}");
+    }
+
     #[test]
     fn presplit_not_across_lifetime_end() {
         let src = r#"llvm.func @g(!llvm.ptr)
