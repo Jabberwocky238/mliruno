@@ -10,12 +10,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use mlirformat::dialects::aarch64;
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
 use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
+use crate::unwind::{self, Frame, Row, Rule};
 use crate::{Module, TargetError};
 
 /// 模块 → [`Object`] 的构建器；保存"全局数据"的注册表，外部可再登记自己方言的 op
@@ -40,6 +42,8 @@ struct Encoded {
     bytes: Vec<u8>,
     /// （指令偏移，指令长度，字段偏移，fixup 名字，目标，addend）
     relocs: Vec<(u64, u32, u32, &'static str, Dest, i64)>,
+    /// 调用帧信息（寄存器分配放上的 `aarch64.cfi` 等）；没有时不出 FDE
+    cfi: Vec<Row>,
 }
 
 /// 重定位目标（放进节之前）：符号名，或本函数内的字节偏移（如 RISC-V `%pcrel_lo` 指向配对的 `auipc`）
@@ -147,16 +151,21 @@ impl ObjectBuilder {
         }
         let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f)).collect();
         let mut first_err = None;
+        let mut frames = Vec::new();
         exec.execute_ordered(tasks, |r| {
             if first_err.is_some() {
                 return;
             }
-            if let Err(e) = r.and_then(|e| put(obj, e, layout, &mut place)) {
-                first_err = Some(e);
+            match r.and_then(|e| put(obj, e, layout, &mut place)) {
+                Ok(f) => frames.extend(f),
+                Err(e) => first_err = Some(e),
             }
         });
         if let Some(e) = first_err {
             return Err(e);
+        }
+        if let Some(cf) = &layout.unwind {
+            unwind::eh_frame(obj, layout, cf, &frames);
         }
         for (name, target, binding) in aliases {
             if !obj.alias(&name, &target, binding) {
@@ -181,7 +190,9 @@ fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
 /// 编码一个函数（在任务里跑）
 fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     let Module { dialects, ctx, ssa, .. } = input;
-    let (bytes, fixups) = dialects.print_mc(ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
+    let out = dialects.print_mc(ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?;
+    let cfi = cfi_rows(ssa, out.op_offsets());
+    let (bytes, fixups) = out.into_parts();
     let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
         let dest = match &x.target {
@@ -197,12 +208,28 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
         relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
     }
-    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs })
+    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi })
+}
+
+/// 函数里的调用帧信息伪 op（按编码次序，`starts` 为各 op 的偏移）换成 FDE 的行
+fn cfi_rows(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)]) -> Vec<Row> {
+    starts
+        .iter()
+        .filter_map(|&(op, at)| {
+            let c = ssa.op(op).get::<aarch64::Cfi>()?;
+            let rule = match c.kind {
+                aarch64::Cfi::DEF_CFA_OFFSET => Rule::CfaOffset(c.offset),
+                aarch64::Cfi::DEF_CFA => Rule::Cfa(c.reg, c.offset),
+                _ => Rule::Offset(c.reg, c.offset),
+            };
+            Some(Row { pc: at as u64, rule })
+        })
+        .collect()
 }
 
 /// 把编码好的函数放好（经 `place`）：定义函数符号、登记重定位。可合并的（linkonce / weak）单独放进 `.text.<名字>`，
-/// 以函数名为签名成一个 COMDAT 节组
-fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mut Object, &str, &[u8]) -> Result<(SectionId, u64), TargetError>) -> Result<(), TargetError> {
+/// 以函数名为签名成一个 COMDAT 节组。有调用帧信息时返回它的 FDE 来源
+fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mut Object, &str, &[u8]) -> Result<(SectionId, u64), TargetError>) -> Result<Option<Frame>, TargetError> {
     let (text, base) = if e.linkage.is_mergeable() {
         let s = obj.add_section(format!(".text.{}", e.name), SectionKind::Text, layout.code_align);
         obj.add_comdat(&e.name, alloc::vec![s]);
@@ -210,7 +237,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
     } else {
         place(obj, &e.name, &e.bytes)?
     };
-    obj.define(&e.name, text, base, e.bytes.len() as u64, Binding::of(e.linkage), SymbolKind::Func);
+    let symbol = obj.define(&e.name, text, base, e.bytes.len() as u64, Binding::of(e.linkage), SymbolKind::Func);
     for (insn, len, at, fixup, target, addend) in e.relocs {
         let target = match target {
             Dest::Symbol(name) => RelocTarget::Symbol(obj.symbol(&name)),
@@ -218,7 +245,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
         };
         obj.add_reloc(text, Reloc { insn: base + insn, len, at, fixup, target, addend });
     }
-    Ok(())
+    Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi }))
 }
 
 fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {

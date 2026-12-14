@@ -18,6 +18,7 @@ mod link;
 mod module;
 mod object;
 mod target;
+mod unwind;
 
 pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
 pub use elf::{Aarch64, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
@@ -26,7 +27,7 @@ pub use error::TargetError;
 pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitEngine, JitFn};
 pub use link::{LinkArch, Linker, RelocValue, TlsBlock, TlsGot};
 pub use module::ObjectBuilder;
-pub use object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
+pub use object::{Binding, CallFrame, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
 pub use target::{AsmText, Module, Target};
 
 /// 测试统一用多线程执行器（4 个工作线程）

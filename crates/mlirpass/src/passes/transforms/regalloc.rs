@@ -192,6 +192,10 @@ pub(super) trait Isa {
     fn entry_pushed(&self) -> i64 {
         0
     }
+
+    /// 在 `c` 处（序言之后）放上调用帧信息：CFA = sp + `cfa`，`saves` 为（类，寄存器，相对 CFA 的存放偏移）。
+    /// 不出展开信息的目标 / 设置不出
+    fn frame_info(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _cfa: i64, _saves: &[(RegClass, u8, i64)]) {}
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -267,6 +271,8 @@ struct Func<'s, 'a, 'i, I: Isa> {
     used: i64,
     /// 返回之前读回返回地址的 op（[`Func::save_return_address`]）
     ra_loads: Vec<OpId>,
+    /// 返回地址存放的槽（[`Func::save_return_address`]；调用帧信息用）
+    ra_slot: Option<i64>,
     /// 能做尾调用：没有栈上的实参、没有帧对象（没有指向本帧的地址会传给被调函数）
     tail_ok: bool,
 }
@@ -275,7 +281,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), tail_ok: false }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -361,6 +367,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let new = self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.fp);
                 self.cx.ssa.value_mut(fp).define(new);
             }
+            // 调用帧信息（序言之后）：CFA = 序言之后的 sp + 帧大小 + 进入时已压的字节；各寄存器存放处相对 CFA
+            let cfa = n + pushed;
+            let mut at: Vec<(RegClass, u8, i64)> = saves.iter().map(|&(class, r, slot)| (class, r, slot - cfa)).collect();
+            at.extend(fp_slot.map(|slot| (RegClass::Int, regs.fp, slot - cfa)));
+            at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
+            self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
         }
         self.ret_fixups(&regs, n, &saves, fp_slot);
         self.drop_self_copies();
@@ -571,6 +583,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             return;
         }
         let slot = self.new_slot();
+        self.ra_slot = Some(slot);
         let sp1 = self.sp1;
         let mut c = Cursor { at: At::Start(entry) };
         self.isa.store(&mut self.cx, &mut c, ra, sp1, slot);

@@ -2,7 +2,7 @@
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
-use crate::{Reloc, SectionKind, TargetError};
+use crate::{CallFrame, Reloc, SectionKind, TargetError};
 
 /// AArch64（小端；`big_endian` 为 aarch64_be）
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +26,7 @@ impl Aarch64 {
 pub(super) const RELOCS: &[(&str, u32)] = &[
     ("abs64", 257),        // R_AARCH64_ABS64（数据）
     ("abs32", 258),        // R_AARCH64_ABS32（数据）
+    ("prel32", 261),       // R_AARCH64_PREL32（数据，`.eh_frame` 的 PC 相对地址）
     ("ld_lo19", 273),      // R_AARCH64_LD_PREL_LO19
     ("adr_lo21", 274),     // R_AARCH64_ADR_PREL_LO21
     ("adrp_page21", 275),  // R_AARCH64_ADR_PREL_PG_HI21
@@ -58,6 +59,11 @@ impl ElfArch for Aarch64 {
 
     fn function_align(&self) -> u64 {
         4
+    }
+
+    /// AAPCS64 DWARF：返回地址在 x30，进入时 CFA = sp
+    fn call_frame(&self) -> Option<CallFrame> {
+        Some(CallFrame { code_align: 4, data_align: -8, ra_column: 30, cfa_reg: 31, cfa_offset: 0, ra_saved: None })
     }
 
     /// 代码节 `$x`、数据节 `$d`（AAELF64 的映射符号）

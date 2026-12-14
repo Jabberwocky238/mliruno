@@ -25,6 +25,7 @@ use crate::{Pass, PassCx, PassError};
 #[derive(Default)]
 pub struct Aarch64RegAlloc {
     fast: bool,
+    unwind: bool,
 }
 
 impl Aarch64RegAlloc {
@@ -35,6 +36,12 @@ impl Aarch64RegAlloc {
     /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// 出展开信息：序言之后放上调用帧信息（`aarch64.cfi`，目标文件写进 `.eh_frame`）；缺省不出
+    pub fn unwind_tables(mut self, on: bool) -> Self {
+        self.unwind = on;
         self
     }
 }
@@ -50,7 +57,7 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new(), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         Ok(())
     }
 }
@@ -102,6 +109,8 @@ fn kind_of(t: &Type<'_>) -> DataKind {
 /// aarch64 的发射与 op 角色表
 struct Aarch64 {
     roles: Roles,
+    /// 出调用帧信息（[`Aarch64RegAlloc::unwind_tables`]）
+    unwind: bool,
 }
 
 /// aarch64 机器 op 的事实表（分配后的机器层 pass 用）
@@ -126,7 +135,13 @@ impl Aarch64 {
         roles.add::<aarch64::Rev>().add::<aarch64::Rev16>().add::<aarch64::Rev32>().add::<aarch64::LdrReg>().add::<aarch64::LdrbReg>().add::<aarch64::LdrhReg>().add::<aarch64::LdrsbReg>().add::<aarch64::LdrshReg>();
         roles.add::<aarch64::LdrswReg>().add::<aarch64::StrReg>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::CcmpImm>().add::<aarch64::CcmpReg>().add::<aarch64::CcmnImm>().add::<aarch64::CcmnReg>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
-        Self { roles }
+        Self { roles, unwind: false }
+    }
+
+    /// 出调用帧信息
+    const fn unwind(mut self, on: bool) -> Self {
+        self.unwind = on;
+        self
     }
 
     /// 访问 `size` 字节、偏移 `off` 的（基址, 偏移）：放不进缩放的 12 位时用 `x14` 现算
@@ -786,6 +801,21 @@ impl<'a> MachineOp<'a> for aarch64::Strh {
 }
 
 impl Isa for Aarch64 {
+    /// `aarch64.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–30，v / d 为 64–95）
+    fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
+        if !self.unwind {
+            return;
+        }
+        cx.put(c, &aarch64::Cfi { kind: aarch64::Cfi::DEF_CFA_OFFSET, reg: 31, offset: cfa, ..Default::default() });
+        for &(class, r, offset) in saves {
+            let reg = match class {
+                RegClass::Int => u16::from(r),
+                _ => 64 + u16::from(r),
+            };
+            cx.put(c, &aarch64::Cfi { kind: aarch64::Cfi::OFFSET, reg, offset, ..Default::default() });
+        }
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee: Vec<u8> = (19..=28).collect();
         if with_fp {

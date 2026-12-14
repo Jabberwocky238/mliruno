@@ -1,6 +1,6 @@
 //! 架构在 ELF 里的差异
 
-use crate::{Layout, Reloc, SectionKind, TargetError};
+use crate::{CallFrame, Layout, Reloc, SectionKind, TargetError};
 
 /// 一条 ELF 重定位（由一处 fixup 映射而来；一处 fixup 可以映射成多条，如 RISC-V 附带 `R_RISCV_RELAX`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,12 @@ pub trait ElfArch: Send + Sync {
             big_endian: self.big_endian(),
             code_align: self.function_align(),
             code_fill: self.code_fill(),
+            unwind: self.call_frame(),
         }
+    }
+    /// DWARF 调用帧约定（`.eh_frame` 的 CIE）；`None` 为不出展开信息
+    fn call_frame(&self) -> Option<CallFrame> {
+        None
     }
     /// 一处 fixup 映射成的 ELF 重定位；不认识的 fixup 报错
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError>;

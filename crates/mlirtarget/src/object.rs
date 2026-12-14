@@ -32,6 +32,24 @@ pub struct Layout {
     pub code_align: u64,
     /// 代码对齐时的填充字节
     pub code_fill: u8,
+    /// 调用帧信息（`.eh_frame` 的 CIE）；`None` 为这个目标不出展开信息
+    pub unwind: Option<CallFrame>,
+}
+
+/// 目标的 DWARF 调用帧约定：`.eh_frame` 里 CIE 的参数与初始规则（进入函数时的 CFA）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallFrame {
+    /// 代码对齐因子（指令长度的公约数：aarch64 为 4）
+    pub code_align: u8,
+    /// 数据对齐因子（保存寄存器的偏移按它缩放：64 位为 -8）
+    pub data_align: i8,
+    /// 返回地址所在的 DWARF 寄存器列
+    pub ra_column: u8,
+    /// 进入时 CFA = 寄存器 `cfa_reg` + `cfa_offset`
+    pub cfa_reg: u8,
+    pub cfa_offset: u8,
+    /// 进入时返回地址存在 CFA + 这个偏移处（x86 的 `call` 压在栈上）；`None` 为在 `ra_column` 寄存器里
+    pub ra_saved: Option<i8>,
 }
 
 /// 节在 [`Object`] 里的编号

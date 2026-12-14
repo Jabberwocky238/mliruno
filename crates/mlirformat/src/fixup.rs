@@ -124,6 +124,11 @@ impl<'d> McOut<'d> {
         &self.fixups
     }
 
+    /// 各 op 的开头偏移（整段编码时登记，按编码次序；0 字节的伪 op 也在内）
+    pub fn op_offsets(&self) -> &[(OpId, usize)] {
+        &self.starts
+    }
+
     pub fn into_parts(self) -> (Vec<u8>, Vec<Fixup>) {
         (self.bytes, self.fixups)
     }
