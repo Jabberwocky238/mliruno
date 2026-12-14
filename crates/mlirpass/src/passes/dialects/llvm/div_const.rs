@@ -3,8 +3,10 @@
 //!
 //! - 位宽 ≤ 32：被除数零扩展到 64 位，乘以魔数后右移（Hacker's Delight `magicu2`）；魔数要 w+1 位时用
 //!   `t = (x·M) >> w; q = (((x - t) >> 1) + t) >> (s - 1)`。
-//! - `urem x, d` = `x - (x / d)·d`。
-//! - 除数是 0、1、2 的幂（instcombine 已改成移位 / 与）或位宽 > 32 的不动。
+//! - 位宽 33..=64：要乘法的高半（`umulh`）：`hi = trunc((zext₁₂₈ x · M) >> 64)`，选指令时 `zext` 的高半已知为 0，
+//!   i128 乘法只剩 `mul` + `umulh`，低半没人用删掉；其余同上（修正式里的移位都在原位宽上做）。
+//! - `urem x, d` = `x - (x / d)·d`；同一 `x / d` 的商由随后的 CSE 合并（同 LLVM `DivRemPairs` 把取余拆成乘减）。
+//! - 除数是 0、1、2 的幂（instcombine 已改成移位 / 与）或位宽 > 64 的不动。
 
 use alloc::vec::Vec;
 
@@ -80,6 +82,36 @@ fn eval(x: u64, d: u64, w: u32) -> u64 {
     }
 }
 
+impl DivByConstant {
+    /// 位宽 `w`（33..=64）的 `x / d`：魔数乘法的高半经 i128 乘法取（选指令时成 `umulh`）
+    #[allow(clippy::too_many_arguments)]
+    fn wide_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, m: u64, add: bool, s: u32, w: u32, ty: &Type<'static>, at: At) -> mlircontext::ValueId {
+        let i128 = Type::int(128);
+        let k = |b: &mut Build<'_, '_>, v: u128, t: &Type<'static>| {
+            b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(t.clone()) }, res: t.clone(), ..Default::default() }, at)
+        };
+        let x128 = b.value(&llvm::ZExtOp { arg: x, res: i128.clone(), ..Default::default() }, at);
+        let mc = k(b, u128::from(m), &i128);
+        let prod = b.value(&llvm::MulOp { lhs: x128, rhs: mc, res: i128.clone(), ..Default::default() }, at);
+        let c = k(b, u128::from(w), &i128);
+        let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: c, res: i128.clone(), ..Default::default() }, at);
+        let t = b.value(&llvm::TruncOp { arg: hi, res: ty.clone(), ..Default::default() }, at);
+        if add {
+            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: ty.clone(), ..Default::default() }, at);
+            let c1 = k(b, 1, ty);
+            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: ty.clone(), ..Default::default() }, at);
+            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: ty.clone(), ..Default::default() }, at);
+            let cs = k(b, u128::from(s - 1), ty);
+            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: ty.clone(), ..Default::default() }, at)
+        } else if s == 0 {
+            t
+        } else {
+            let cs = k(b, u128::from(s), ty);
+            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: ty.clone(), ..Default::default() }, at)
+        }
+    }
+}
+
 impl Pass for DivByConstant {
     fn name(&self) -> &str {
         "llvm-div-by-constant"
@@ -104,14 +136,27 @@ impl Pass for DivByConstant {
             } else {
                 continue;
             };
-            let Some(w) = width(&res).filter(|&w| (2..=32).contains(&w)) else { continue };
+            let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
             let Some(dv) = cint(ssa, d) else { continue };
-            if dv < 2 || dv >= 1 << w || dv.is_power_of_two() {
+            if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
             }
             let (m, add, s) = magic(dv, w);
             let mut b = Build::new(ssa, cx.dialects());
             let at = At::Before(o);
+            if w > 32 {
+                let q = Self::wide_quotient(&mut b, x, m, add, s, w, &res, at);
+                let out = if rem {
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                } else {
+                    q
+                };
+                let r = ssa.op(o).result(0);
+                ssa.value_mut(r).replace_all_uses(out);
+                ssa.op_mut(o).erase();
+                continue;
+            }
             let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
             let x64 = b.value(&llvm::ZExtOp { arg: x, res: Type::int(64), ..Default::default() }, at);
             let mc = k64(&mut b, m);
