@@ -39,12 +39,13 @@ impl Pass for Aarch64ExtElim {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
         let (table, branches) = (BitsTable::aarch64(), BranchTable::machine());
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, &table);
+            sink_sub_into_cmp(ssa, region, cx.dialects());
             merge_flags(ssa, region);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
@@ -165,6 +166,77 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
         v = a.rn;
     }
     v
+}
+
+/// `sub r, a, #k`（或 `add`）…… `cmp r, #0`，标志只给看 Z / N 的条件码（eq / ne / mi / pl）用，`r` 在两者之间没人用：
+/// 把减法挪到比较跟前合成 `subs r, a, #k`（Z、N 与 `cmp r, #0` 相同，C、V 不同所以只认这几种条件码；中间隔着调用
+/// 也行，调用不读写 `r`），同 LLVM 循环计数 `adds; b.ne`
+fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{AddsImm, BCond, Csel, Csinc, SubImm, SubsImm};
+    for b in ssa.region(region).blocks().to_vec() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (j, &c) in ops.iter().enumerate() {
+            if !ssa.op(c).exists() {
+                continue;
+            }
+            let Some(cmp) = ssa.op(c).get::<SubsImm>() else { continue };
+            if cmp.imm12 != 0 || cmp.lsl12 || cmp.rd.num.is_none() || ssa.value(ssa.op(c).result(0)).has_uses() {
+                continue;
+            }
+            let flags = ssa.op(c).result(1);
+            let zn = |k: u8| matches!(k, 0 | 1 | 4 | 5);
+            let ok = ssa.value(flags).has_uses()
+                && ssa.value(flags).uses().iter().all(|u| {
+                    let o = ssa.op(u.op);
+                    o.get::<BCond>().is_some_and(|x| zn(x.cond.0)) || o.get::<Csel>().is_some_and(|x| zn(x.cond.0)) || o.get::<Csinc>().is_some_and(|x| zn(x.cond.0))
+                });
+            if !ok {
+                continue;
+            }
+            let r = cmp.rn;
+            let Some(d) = ssa.value(r).defining_op() else { continue };
+            let Some(i) = ops[..j].iter().position(|&x| x == d) else { continue };
+            let (sub, a, k, rd) = if let Some(s) = ssa.op(d).get::<SubImm>() {
+                (true, s.rn, s.imm12, s.rd)
+            } else if let Some(s) = ssa.op(d).get::<AddImm>() {
+                let Lo12::Imm(k) = s.imm else { continue };
+                let Ok(k) = u16::try_from(k) else { continue };
+                (false, s.rn, k, s.rd)
+            } else {
+                continue;
+            };
+            let lsl = ssa.op(d).get::<SubImm>().map(|s| s.lsl12).or(ssa.op(d).get::<AddImm>().map(|s| s.lsl12)).unwrap_or(true);
+            if lsl || rd.num.is_some() || k >= 4096 {
+                continue;
+            }
+            // 宽度相同；`r` 在减法和比较之间没人用
+            if Gpr::try_from(ssa.value(r).ty()).ok().map(|g| g.wide) != Some(cmp.rd.wide) {
+                continue;
+            }
+            if ops[i + 1..j].iter().any(|&x| ssa.op(x).exists() && ssa.op(x).operands().contains(&r)) {
+                continue;
+            }
+            let n = if sub {
+                put(ssa, dialects, &SubsImm { rn: a, rd, imm12: k, lsl12: false }, c)
+            } else {
+                put(ssa, dialects, &AddsImm { rn: a, rd, imm12: k, lsl12: false }, c)
+            };
+            let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
+            ssa.value_mut(r).replace_all_uses(v);
+            ssa.value_mut(flags).replace_all_uses(f);
+            ssa.op_mut(c).erase();
+            ssa.op_mut(d).erase();
+        }
+    }
+}
+
+fn put<'a, T: mlircontext::Op<'a>>(ssa: &mut SsaCfg<'a>, dialects: &mlirformat::Dialects, t: &T, before: OpId) -> OpId {
+    let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
+    let mut st = t.state();
+    st.kind = dialects.kind_of(&name);
+    let op = ssa.create(name, st);
+    ssa.op_mut(op).insert(mlirformat::At::Before(before));
+    op
 }
 
 /// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
