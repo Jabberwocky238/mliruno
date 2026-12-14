@@ -935,6 +935,26 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
         }
         b.op(&llvm::BrOp { dest: self.header, dest_operands: cont, ..Default::default() }, tt);
+        // 原循环成了余数循环：回边标上不再按运行时次数展开（同 LLVM 给余数循环的 llvm.loop.unroll.runtime.disable），免得二次展开膨胀
+        let ssa = b.ssa;
+        let anno = mlircontext::Attribute::Extended {
+            ext: alloc::boxed::Box::new(mlircontext::Extended {
+                name: mlircontext::Str::from("llvm.loop_annotation"),
+                body: Some(mlircontext::Str::from("<unroll = #llvm.loop_unroll<runtimeDisable = true>>")),
+                params: Vec::new(),
+            }),
+            ty: None,
+        };
+        let latches: Vec<OpId> = ssa.block(self.header).preds().iter().map(|u| u.op).filter(|&o| ssa.op(o).parent_block().is_some_and(|p| p != check && p != body && p != tail && p != self.pre)).collect();
+        for o in latches {
+            if let Some(mut br) = ssa.op(o).get::<llvm::BrOp>() {
+                br.loop_annotation = Some(anno.clone());
+                let _ = ssa.op_mut(o).update(&br);
+            } else if let Some(mut br) = ssa.op(o).get::<llvm::CondBrOp>() {
+                br.loop_annotation = Some(anno.clone());
+                let _ = ssa.op_mut(o).update(&br);
+            }
+        }
     }
 
     /// 运行时检查（在次数检查块里，用进入时的归纳变量）：各对读写在剩下最多 n 圈里碰到的字节区间不重叠。
