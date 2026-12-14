@@ -255,10 +255,12 @@ impl Machine {
         }
         let dump = |ssa: &SsaCfg<'_>, n: usize, name: &str| {
             let Some(d) = &dir else { return };
-            let text = dialects.print(ctx, ssa, false, exec);
-            if filter.as_deref().is_none_or(|f| text.contains(f)) {
-                let _ = std::fs::write(d.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
+            // 先按符号过滤再打印（大模块整个打印很慢，过滤不中时不必打）
+            if filter.as_deref().is_some_and(|f| !mentions(ssa, f)) {
+                return;
             }
+            let text = dialects.print(ctx, ssa, false, exec);
+            let _ = std::fs::write(d.join(format!("{cgu}.{n:02}-{name}.mlir")), text);
         };
         dump(ssa, 0, "input");
         for (i, (name, pm)) in self.passes().split().into_iter().enumerate() {
@@ -306,4 +308,24 @@ impl Machine {
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())
     }
+}
+
+/// 模块里有符号（函数名、符号引用、字符串属性）含子串 `f`：`MLIRUNO_DUMP_FILTER` 用，打印前判断
+fn mentions(ssa: &SsaCfg<'_>, f: &str) -> bool {
+    use mliruno::context::Attribute;
+    fn hit(a: &Attribute<'_>, f: &str) -> bool {
+        match a {
+            Attribute::SymbolRef(p) => p.iter().any(|s| s.contains(f)),
+            Attribute::Str { lit, .. } => lit.contains(f),
+            Attribute::Array(xs) => xs.iter().any(|x| hit(x, f)),
+            Attribute::Dict(ds) => ds.iter().any(|d| d.value.as_ref().is_some_and(|v| hit(v, f))),
+            _ => false,
+        }
+    }
+    ssa.block(ssa.top()).ops().any(|top| {
+        ssa.op(top).preorder().any(|o| {
+            let d = ssa.op(o).data();
+            d.props().iter().chain(d.attrs()).any(|a| a.value.as_ref().is_some_and(|v| hit(v, f)))
+        })
+    })
 }

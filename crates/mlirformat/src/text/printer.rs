@@ -273,9 +273,10 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
     let body = owned.as_str();
     // 去重：每段文字的首次（计入统计的）出现
     let mut order: Vec<(&str, &'static str, usize)> = Vec::new();
+    let mut seen: IdSet<&str> = IdSet::default();
     for &(s, e, base, visited) in &spans {
         let t = &body[s..e];
-        if visited && !order.iter().any(|(x, ..)| *x == t) {
+        if visited && seen.insert(t) {
             order.push((t, base, s));
         }
     }
@@ -308,7 +309,16 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
         tops.push(locs.intern(rules, &Location::parse(&body[start..end]), first, &depth_of));
         from = end;
     }
-    let deferred = |t: &str| -> bool { !ranges.is_empty() && spans.iter().filter(|(s, e, ..)| &body[*s..*e] == t).all(|(s, ..)| ranges.iter().any(|(a, b)| a < s && s < b)) };
+    // 每段文字是否每次出现都在位置区间里（位置区间按出现先后、互不重叠：二分查）
+    let mut all_in_locs: IdMap<&str, bool> = IdMap::default();
+    if !ranges.is_empty() {
+        for &(s, e, ..) in &spans {
+            let k = ranges.partition_point(|(a, _)| *a < s);
+            let inside = k > 0 && s < ranges[k - 1].1;
+            *all_in_locs.entry(&body[s..e]).or_insert(true) &= inside;
+        }
+    }
+    let deferred = |t: &str| -> bool { !ranges.is_empty() && all_in_locs.get(t).copied().unwrap_or(true) };
     // 排序：属性片段与位置一起
     let mut ranked: Vec<(usize, &'static str, usize, Item<'_>)> = order.iter().map(|&(t, base, at)| (depth_of(rules, t), base, at, Item::Attr(t))).collect();
     ranked.extend(locs.entries.iter().enumerate().map(|(k, e)| (e.depth, "loc", e.first, Item::Loc(k))));
@@ -325,6 +335,18 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
             Item::Loc(k) => loc_names[*k] = name,
         }
     }
+    // 片段文字 → 在 `names` 中的下标
+    let index: IdMap<&str, usize> = names.iter().enumerate().map(|(k, (t, _))| (*t, k)).collect();
+    // 片段 `x` 的别名：同按 `names` 的先后找第一个"原文或去掉标记后等于它"的（两种各查一次，取先的）
+    let lookup = |x: &str| -> Option<&String> {
+        let raw = index.get(x).copied();
+        let cleaned = if x.as_bytes().iter().any(|&c| (1..=4).contains(&c) || c == STRIPPED) { index.get(clean(x).as_str()).copied() } else { None };
+        let k = match (raw, cleaned) {
+            (Some(a), Some(b)) => a.min(b),
+            (a, b) => a.or(b)?,
+        };
+        Some(&names[k].1)
+    };
     // 替换：最外层先匹配；整段 `skip` 处不换（定义自身）
     let replace = |text: &str, skip: bool| -> String {
         let mut out = String::new();
@@ -342,8 +364,8 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
             }
             if b[i] == STRIPPED {
                 // 去前缀的属性：有别名就换成别名，否则只留 `<..>`（里面的片段照常替换）
-                match aliased_at(rules, text, i + 1).and_then(|(end, _)| Some((end, names.iter().find(|(t, _)| clean(&text[i + 1..end]) == *t || &text[i + 1..end] == *t)?))) {
-                    Some((end, (_, name))) => {
+                match aliased_at(rules, text, i + 1).and_then(|(end, _)| Some((end, lookup(&text[i + 1..end])?))) {
+                    Some((end, name)) => {
                         out.push_str(name);
                         i = end;
                     }
@@ -353,7 +375,7 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
             }
             if !(skip && i == 0)
                 && let Some((end, _)) = aliased_at(rules, text, i)
-                && let Some((_, name)) = names.iter().find(|(t, _)| clean(&text[i..end]) == *t || &text[i..end] == *t)
+                && let Some(name) = lookup(&text[i..end])
             {
                 out.push_str(name);
                 i = end;
@@ -385,7 +407,7 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
     for (_, _, _, item) in &ranked {
         match item {
             Item::Attr(t) => {
-                let name = names.iter().find(|(x, _)| x == t).map_or("", |(_, n)| n.as_str());
+                let name = index.get(t).map_or("", |&k| names[k].1.as_str());
                 let target = if deferred(t) { &mut tail } else { &mut out };
                 let _ = writeln!(target, "{name} = {}", clean(&replace(t, true)));
             }
@@ -415,11 +437,12 @@ enum Item<'t> {
 #[derive(Default)]
 struct LocTable {
     entries: Vec<LocEntry>,
+    /// 文字 → 下标
+    keys: IdMap<String, usize>,
 }
 
 struct LocEntry {
     loc: Location,
-    key: String,
     /// 别名的嵌套深度（同属性片段：里面有取别名的东西时比它们深一层）
     depth: usize,
     /// 首次出现的位置（正文中的偏移），排序用
@@ -430,7 +453,7 @@ impl LocTable {
     /// 登记 `loc` 与其中嵌套的位置（先登记里面的），返回下标
     fn intern(&mut self, rules: &[(&'static str, &'static str)], loc: &Location, first: usize, depth_of: &dyn Fn(&[(&'static str, &'static str)], &str) -> usize) -> usize {
         let key = loc.to_string();
-        if let Some(k) = self.entries.iter().position(|e| e.key == key) {
+        if let Some(&k) = self.keys.get(&key) {
             return k;
         }
         let mut depth = 0;
@@ -447,14 +470,14 @@ impl LocTable {
             let whole = aliased_at(rules, t, 0).is_some_and(|(e, _)| e == t.len());
             depth = depth.max(depth_of(rules, t) + usize::from(whole));
         }
-        self.entries.push(LocEntry { loc: loc.clone(), key, depth, first });
+        self.keys.insert(key, self.entries.len());
+        self.entries.push(LocEntry { loc: loc.clone(), depth, first });
         self.entries.len() - 1
     }
 
     /// 已登记的 `loc` 的下标
     fn find(&self, loc: &Location) -> usize {
-        let key = loc.to_string();
-        self.entries.iter().position(|e| e.key == key).unwrap_or(0)
+        self.keys.get(&loc.to_string()).copied().unwrap_or(0)
     }
 }
 
