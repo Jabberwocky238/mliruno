@@ -67,3 +67,18 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
         self.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", Attribute::dense_i32(&sizes)).value.expect("a dense array");
     }
 }
+
+/// 后继 0 是正常出口、1 是落地块（展开，SPEC 12.22）；调用的结果只在正常出口可用。不会只走一边（`taken_successor` 用缺省）
+impl<'a> Branch<'a> for llvm::InvokeOp {
+    fn successor_operands(&self, i: usize) -> &[ValueId] {
+        if i == 0 { &self.normal_dest_operands } else { &self.unwind_dest_operands }
+    }
+
+    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+        if i == 0 {
+            self.normal_dest_operands = vs;
+        } else {
+            self.unwind_dest_operands = vs;
+        }
+    }
+}

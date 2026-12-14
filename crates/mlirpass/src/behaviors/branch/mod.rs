@@ -85,7 +85,7 @@ impl BranchTable {
     pub fn upstream() -> Self {
         let mut t = Self::default();
         t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>().add::<dialects::cf::Switch>();
-        t.add::<dialects::llvm::BrOp>().add::<dialects::llvm::CondBrOp>().add::<dialects::llvm::SwitchOp>();
+        t.add::<dialects::llvm::BrOp>().add::<dialects::llvm::CondBrOp>().add::<dialects::llvm::SwitchOp>().add::<dialects::llvm::InvokeOp>();
         t
     }
 
