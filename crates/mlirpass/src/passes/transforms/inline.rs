@@ -129,7 +129,7 @@ pub struct Inline {
     max_iterations: u32,
     /// 被调者 / 调用者 op 数的百分比上限；`None` 为不限
     threshold: Option<u32>,
-    /// 被调者 op 数上限（mliruno 扩展，同 LLVM 的内联代价门限）；可丢弃的被调者只剩这一处调用时不受限；`None` 为不限
+    /// 被调者 op 数上限（mliruno 扩展，同 LLVM 的内联代价门限）；可丢弃的被调者只剩这一处调用时放宽到 `SINGLE_USE_LIMIT`；`None` 为不限
     callee_limit: Option<usize>,
     table: InlineTable,
 }
@@ -189,10 +189,14 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default() };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
-        for scc in sccs(&mut st, ctx, ssa, &nodes) {
+        let all = sccs(&mut st, ctx, ssa, &nodes);
+        for scc in all.iter().filter(|c| c.len() > 1) {
+            st.cyclic.extend(scc.iter().copied());
+        }
+        for scc in all {
             for _ in 0..self.max_iterations.max(1) {
                 self.optimize(cx, ssa, &scc, &st, exec)?;
                 if self.canonicalize {
@@ -249,11 +253,16 @@ struct State {
     refs: Option<BTreeMap<String, usize>>,
     /// 各调用者（内联进它的节点）的（本次 pass 开始时的 op 数，现在的估计）：增长预算见 [`caller_budget`]
     growth: IdMap<OpId, (usize, usize)>,
+    /// 在多个函数成环的调用图分量里的函数（互递归）
+    cyclic: IdSet<OpId>,
 }
 
 /// 调用者的增长预算（同 LLVM 内联器对调用者的增长上限）：一次 inline pass 里内联进同一个调用者的总量不超过
 /// 原来的 16 倍再加 8000 个 op，且整体不超过 60000。正常函数远到不了；互递归 / 去虚化后成环的函数逐层内联会指数增长
 /// （regex_lite 编译卡死、吃满 35G），到预算就不再往里内联
+/// 只此一处调用的被调者内联的大小上限（op 数；同 LLVM LastCallToStaticBonus 15000 代价单位的量级）
+const SINGLE_USE_LIMIT: usize = 3000;
+
 fn caller_budget(initial: usize) -> usize {
     initial.saturating_mul(16).saturating_add(8000).min(60_000)
 }
@@ -702,6 +711,12 @@ impl Inline {
         if calls_in(st, ctx, ssa, target).iter().any(|&(_, t)| t == target || t == source) {
             return false;
         }
+        // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，
+        // 一直展到调用者增长预算为止（同 LLVM 的内联历史防的情形）。regex_lite 的 Hir：drop_glue<Hir> → Hir::drop →
+        // drop_glue<Vec<Hir>> → drop_glue<Hir>，凡是丢一个 Hir 的函数都长到 8–9 万条指令（LLVM 两三千）
+        if self.callee_limit.is_some() && st.cyclic.contains(&target) {
+            return false;
+        }
         // 被调者是调用的祖先
         if ssa.op(call).ancestors().any(|a| a == target) {
             return false;
@@ -717,13 +732,13 @@ impl Inline {
         // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
         let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
         let limit = self.callee_limit.map(|l| if hint { l * 2 } else { l });
-        if !always
-            && let Some(limit) = limit
-            && st.uses(ssa, target) != Some(1)
-        {
-            // 只有一个块的被调者上限放宽一半（LLVM 的 SingleBBBonus）
+        if !always && let Some(limit) = limit {
+            // 只有一个块的被调者上限放宽一半（LLVM 的 SingleBBBonus）；只此一处调用的放宽到 SINGLE_USE_LIMIT
+            // （LLVM 的 LastCallToStaticBonus 也有上限：原来不限，regex_lite 的 Parser::parse_inner 两轮内联后 11 万条指令，
+            // LLVM 2500 条——单处调用的大函数层层并进来，里面的 Vec::push / drop 再各复制几百份）
             let (n, single) = count_ops_at(ssa, call, target);
-            if n > if single { limit + limit / 2 } else { limit } {
+            let cap = if st.uses(ssa, target) == Some(1) { SINGLE_USE_LIMIT.max(limit) } else if single { limit + limit / 2 } else { limit };
+            if n > cap {
                 return false;
             }
         }
