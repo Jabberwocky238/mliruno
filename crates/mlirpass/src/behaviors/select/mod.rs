@@ -11,6 +11,8 @@
 
 mod float;
 mod int;
+mod intr;
+mod rotate;
 
 use core::marker::PhantomData;
 
@@ -24,6 +26,8 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 use crate::{Rewriter, Rule};
 
 pub(crate) use float::{fcmp_flags, fcmp_single, float_bits, register as register_float};
+pub(crate) use intr::{register as register_intr, swap_bits};
+pub(crate) use rotate::register as register_rotate;
 pub(crate) use int::{bool_signed, fused_into_branch, icmp, low_bits_only, register as register_int};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
@@ -74,8 +78,6 @@ pub(crate) trait IselTarget: 'static {
         's: 'r,
         'a: 's;
 
-    /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）；同发射器的 [`Isel::LOOSE`]
-    const LOOSE: bool = <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::LOOSE;
 
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
     fn width_of(t: &Type<'_>) -> Option<u32> {
