@@ -374,8 +374,66 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if let Some(w) = width(&r.res).filter(|&w| w <= 64) {
+            let ssa = rw.ssa();
+            let undef = |v: ValueId| ssa.value(v).defining::<llvm::UndefOp>().is_some() || ssa.value(v).defining::<llvm::PoisonOp>().is_some();
+            // and undef, x → 0（同 LLVM：undef 取 0）
+            if undef(r.lhs) || undef(r.rhs) {
+                return to_const(rw, op, w, 0);
+            }
+            // 已知位（同 LLVM SimplifyDemandedBits 的这一小块）：x 可能为 1 的位都在掩码里，and 多余；都在掩码外，结果是 0。
+            // sroa 整数加宽写出的逐字节插入 and(上一步, ~字节) | (zext 字节 << 8j) 由此化成 or 树，读合并再合成一次宽读
+            for (x, c) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+                let Some(c) = cint(ssa, c) else { continue };
+                let ones = maybe_one(ssa, x, w, 6);
+                if ones & !c & mask(u64::MAX, w) == 0 {
+                    return to_value(rw, op, x);
+                }
+                if ones & c == 0 {
+                    return to_const(rw, op, w, 0);
+                }
+            }
+        }
         binary(rw, op, Bin::And, r.lhs, r.rhs, &r.res)
     }
+}
+
+/// `w` 位的值 `v` 可能为 1 的位（看 `depth` 层：常量、zext、常量移位、and、or；其余都可能为 1）
+fn maybe_one(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
+    let all = mask(u64::MAX, w);
+    if let Some(c) = cint(ssa, v) {
+        return mask(c, w);
+    }
+    if depth == 0 {
+        return all;
+    }
+    let Some(o) = ssa.value(v).defining_op() else { return all };
+    let op = ssa.op(o);
+    if let Some(z) = op.get::<llvm::ZExtOp>() {
+        return match width(ssa.value(z.arg).ty()) {
+            Some(n) if n < w => maybe_one(ssa, z.arg, n, depth - 1) & mask(u64::MAX, n),
+            _ => all,
+        };
+    }
+    if let Some(x) = op.get::<llvm::ShlOp>() {
+        return match cint(ssa, x.rhs) {
+            Some(k) if k < u64::from(w) => (maybe_one(ssa, x.lhs, w, depth - 1) << k) & all,
+            _ => all,
+        };
+    }
+    if let Some(x) = op.get::<llvm::LShrOp>() {
+        return match cint(ssa, x.rhs) {
+            Some(k) if k < u64::from(w) => maybe_one(ssa, x.lhs, w, depth - 1) >> k,
+            _ => all,
+        };
+    }
+    if let Some(x) = op.get::<llvm::AndOp>() {
+        return maybe_one(ssa, x.lhs, w, depth - 1) & maybe_one(ssa, x.rhs, w, depth - 1);
+    }
+    if let Some(x) = op.get::<llvm::OrOp>() {
+        return maybe_one(ssa, x.lhs, w, depth - 1) | maybe_one(ssa, x.rhs, w, depth - 1);
+    }
+    all
 }
 
 /// llvm.or
@@ -835,6 +893,29 @@ mod tests {
     }
 
     /// 常量下标的 getelementptr 换成按字节的；同一基址的指针判等、ptrtoint 相减算出常量；类型里有指针的不动
+    /// sroa 整数加宽写出的逐字节插入：and(undef, -256) | zext b0，再 and(上一步, -65281) | (zext b1 << 8)。
+    /// undef & C → 0，后面的 and 按已知位是多余的，剩下 or 树（读合并认得的形状）
+    #[test]
+    fn byte_inserts_to_or_tree() {
+        let src = r#"llvm.func @f(%b0: i8, %b1: i8) -> i64 {
+  %u = llvm.mlir.undef : i64
+  %m0 = llvm.mlir.constant(-256 : i64) : i64
+  %m1 = llvm.mlir.constant(-65281 : i64) : i64
+  %c8 = llvm.mlir.constant(8 : i64) : i64
+  %a = llvm.and %u, %m0 : i64
+  %z0 = llvm.zext %b0 : i8 to i64
+  %o0 = llvm.or %a, %z0 : i64
+  %a1 = llvm.and %o0, %m1 : i64
+  %z1 = llvm.zext %b1 : i8 to i64
+  %s1 = llvm.shl %z1, %c8 : i64
+  %o1 = llvm.or %a1, %s1 : i64
+  llvm.return %o1 : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.and") && !got.contains("undef") && got.contains("llvm.or"), "{got}");
+    }
+
     #[test]
     fn pointer_folds() {
         let src = r#"llvm.func @f(%p: !llvm.ptr) -> i64 {
