@@ -113,37 +113,6 @@ fn smagic(d: i64, w: u32) -> (i64, u32) {
     (if d < 0 { m.wrapping_neg() } else { m }, p - w)
 }
 
-/// 余数 `x - q·d`（`d` 是常量）：|d| 是 2^k ± 1 时 `q·|d|` 拆成一次移位加 / 减（`add x, q, q, lsl #k`，同 LLVM 按常数分解乘法），
-/// d 为负时改成 `x + q·|d|`。乘法单元上只剩商的那次 smulh / umulh（op_sdiv_const 的 x % 3：原来 msub 与两次 smulh 抢乘法单元）
-fn remainder(b: &mut Build<'_, '_>, x: ValueId, q: ValueId, d: ValueId, res: &Type<'static>, at: At) -> ValueId {
-    let mul = |b: &mut Build<'_, '_>| {
-        let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
-        b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
-    };
-    let (Some(w), Some(dv)) = (width(res), cint(b.ssa, d)) else { return mul(b) };
-    let sv = sign_w(dv, w);
-    let (neg, a) = if sv < 0 { (true, sv.unsigned_abs()) } else { (false, dv & (u64::MAX >> (64 - w))) };
-    // a = 2^k + 1（k ≥ 1）：q + (q << k)；a = 2^k - 1（k ≥ 2）：(q << k) - q
-    let plus = a > 2 && (a - 1).is_power_of_two();
-    let minus = a > 3 && (a + 1).is_power_of_two();
-    if !plus && !minus {
-        return mul(b);
-    }
-    let k = if plus { (a - 1).trailing_zeros() } else { (a + 1).trailing_zeros() };
-    let kc = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{k}")), ty: Some(res.clone()) }, res: res.clone(), ..Default::default() }, at);
-    let sh = b.value(&llvm::ShlOp { lhs: q, rhs: kc, res: res.clone(), ..Default::default() }, at);
-    let qd = if plus {
-        b.value(&llvm::AddOp { lhs: q, rhs: sh, res: res.clone(), ..Default::default() }, at)
-    } else {
-        b.value(&llvm::SubOp { lhs: sh, rhs: q, res: res.clone(), ..Default::default() }, at)
-    };
-    if neg {
-        b.value(&llvm::AddOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
-    } else {
-        b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
-    }
-}
-
 /// `v` 的低 `w` 位当作有符号数
 fn sign_w(v: u64, w: u32) -> i64 {
     let sh = 64 - w;
@@ -269,7 +238,8 @@ impl DivByConstant {
         if !rem {
             return Some(q);
         }
-        Some(remainder(&mut b, x, q, d, res, at))
+        let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+        Some(b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at))
     }
 
     /// 位宽 `w`（33..=64）的 `x / d`：魔数乘法的高半经 i128 乘法取（选指令时成 `umulh`）
@@ -399,7 +369,8 @@ impl Pass for DivByConstant {
                 let at = At::Before(o);
                 let q = Self::signed_quotient(&mut b, x, dv, w, &res, at, cat);
                 let out = if rem {
-                    remainder(&mut b, x, q, d, &res, at)
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
                 } else {
                     q
                 };
@@ -441,7 +412,8 @@ impl Pass for DivByConstant {
             if w > 32 {
                 let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at, cat);
                 let out = if rem {
-                    remainder(&mut b, x, q, d, &res, at)
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
                 } else {
                     q
                 };
@@ -469,7 +441,8 @@ impl Pass for DivByConstant {
             };
             let q = b.value(&llvm::TruncOp { arg: q64, res: res.clone(), ..Default::default() }, at);
             let out = if rem {
-                remainder(&mut b, x, q, d, &res, at)
+                let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
             } else {
                 q
             };
