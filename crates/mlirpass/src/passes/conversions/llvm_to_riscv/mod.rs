@@ -111,11 +111,12 @@ impl<X: RvXlen> LlvmToRiscv<X> {
         let mut rules = RuleTable::new();
         // llvm 的整数运算、比较、扩展截断、常量：公共的 Select（`isel.rs`）
         crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
+        crate::behaviors::register_float(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         int::register::<X>(&mut rules);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);
         atomic::register::<X>(&mut rules);
-        wide::register(&mut rules, cc);
+        wide::register::<X>(&mut rules);
         mem::register::<X>(&mut rules);
         ctrl::register(&mut rules, cc);
         agg::register::<X>(&mut rules);

@@ -363,24 +363,26 @@ pub(super) fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
     }
 }
 
-/// `i128` 转浮点：`__float{un,}ti{sf,df}`
+/// 两倍寄存器宽的整数转浮点：`__float{un,}{ti,di}{sf,df}`（RV32 的 `i64` 是 `di`）
 pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     if !wide_of(e.rw().ssa().value(arg).ty(), E::XLEN) {
         return false;
     }
     let Some((sfx, c)) = float(res) else { return false };
     let un = if signed { "" } else { "un" };
-    libcall(e, op, alloc::format!("__float{un}ti{sfx}"), &[arg], &[c])
+    let p = if E::XLEN == 32 { "di" } else { "ti" };
+    libcall(e, op, alloc::format!("__float{un}{p}{sfx}"), &[arg], &[c])
 }
 
-/// 浮点转 `i128`：`__fix{uns,}{sf,df}ti`
+/// 浮点转两倍寄存器宽的整数：`__fix{uns,}{sf,df}{ti,di}`
 pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
     if !wide_result(e.rw(), op, E::XLEN) {
         return false;
     }
     let Some((sfx, _)) = float(e.rw().ssa().value(arg).ty()) else { return false };
     let uns = if signed { "" } else { "uns" };
-    libcall(e, op, alloc::format!("__fix{uns}{sfx}ti"), &[arg], &[Ret::X64, Ret::X64])
+    let p = if E::XLEN == 32 { "di" } else { "ti" };
+    libcall(e, op, alloc::format!("__fix{uns}{sfx}{p}"), &[arg], &[Ret::X64, Ret::X64])
 }
 
 /// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）

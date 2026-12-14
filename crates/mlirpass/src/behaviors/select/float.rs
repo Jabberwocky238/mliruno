@@ -255,6 +255,8 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let v = match w {
         1 => e.and_imm(v, 1),
         2..=32 if E::HighBits::ANYEXT => v,
+        // 32 位形式的转换结果自带符号扩展（RV64 的 `fcvt.w`）
+        w if E::HighBits::w32_sext(w) => v,
         w if w < E::XLEN => e.sext(v, w),
         _ => v,
     };

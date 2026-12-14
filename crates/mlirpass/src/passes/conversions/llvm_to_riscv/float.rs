@@ -53,61 +53,6 @@ pub(in super::super) fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lh
     true
 }
 
-/// llvm.fadd
-struct FAdd;
-
-impl<'a> Rule<'a> for FAdd {
-    type Root = llvm::FAddOp;
-
-    fn rewrite(&self, r: &llvm::FAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, FBin::Add, r.lhs, r.rhs, &r.res)
-    }
-}
-
-/// llvm.fsub
-struct FSub;
-
-impl<'a> Rule<'a> for FSub {
-    type Root = llvm::FSubOp;
-
-    fn rewrite(&self, r: &llvm::FSubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, FBin::Sub, r.lhs, r.rhs, &r.res)
-    }
-}
-
-/// llvm.fmul
-struct FMul;
-
-impl<'a> Rule<'a> for FMul {
-    type Root = llvm::FMulOp;
-
-    fn rewrite(&self, r: &llvm::FMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, FBin::Mul, r.lhs, r.rhs, &r.res)
-    }
-}
-
-/// llvm.fdiv
-struct FDiv;
-
-impl<'a> Rule<'a> for FDiv {
-    type Root = llvm::FDivOp;
-
-    fn rewrite(&self, r: &llvm::FDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fbinary(rw, op, FBin::Div, r.lhs, r.rhs, &r.res)
-    }
-}
-
-/// llvm.fneg：`fneg`（`fsgnjn a, a`）
-struct FNeg;
-
-impl<'a> Rule<'a> for FNeg {
-    type Root = llvm::FNegOp;
-
-    fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fneg(rw, op, r.operand, &r.res)
-    }
-}
-
 /// 取负：`fneg`（`fsgnjn a, a`）
 pub(in super::super) fn fneg(rw: &mut Rewriter<'_, '_>, op: OpId, operand: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(c) = Class::of(res) else { return false };
@@ -164,19 +109,6 @@ fn ordered<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, p: FCmpPredicate
             let y = fcmp3(e, fw, Ord3::Eq, b, b);
             e.and(x, y)
         }
-    }
-}
-
-/// llvm.fcmp
-struct FCmp<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FCmp<X> {
-    type Root = llvm::FCmpOp;
-
-    fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fcmp::<X>(rw, op, r.predicate, r.lhs, r.rhs)
     }
 }
 
@@ -257,32 +189,6 @@ pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wid
     }
 }
 
-/// llvm.sitofp
-struct SIToFP<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
-    type Root = llvm::SIToFPOp;
-
-    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp::<X>(rw, op, true, r.arg, &r.res)
-    }
-}
-
-/// llvm.uitofp
-struct UIToFP<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
-    type Root = llvm::UIToFPOp;
-
-    fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp::<X>(rw, op, false, r.arg, &r.res)
-    }
-}
-
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let xlen = X::BITS;
@@ -320,43 +226,6 @@ pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wi
     }
 }
 
-/// llvm.fptosi
-struct FPToSI<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
-    type Root = llvm::FPToSIOp;
-
-    fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int::<X>(rw, op, true, r.arg, &r.res)
-    }
-}
-
-/// llvm.fptoui
-struct FPToUI<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
-    type Root = llvm::FPToUIOp;
-
-    fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int::<X>(rw, op, false, r.arg, &r.res)
-    }
-}
-
-/// llvm.fpext：`fcvt.d.s`
-struct FPExt;
-
-impl<'a> Rule<'a> for FPExt {
-    type Root = llvm::FPExtOp;
-
-    fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_resize(rw, op, r.arg, &r.res)
-    }
-}
-
 /// 精度转换：`fcvt.d.s` / `fcvt.s.d`
 pub(in super::super) fn fp_resize(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let classes = (Class::of(rw.ssa().value(arg).ty()), Class::of(res));
@@ -369,17 +238,6 @@ pub(in super::super) fn fp_resize(rw: &mut Rewriter<'_, '_>, op: OpId, arg: Valu
     };
     Cast::replace(e.rw, op, &[v]);
     true
-}
-
-/// llvm.fptrunc：`fcvt.s.d`
-struct FPTrunc;
-
-impl<'a> Rule<'a> for FPTrunc {
-    type Root = llvm::FPTruncOp;
-
-    fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_resize(rw, op, r.arg, &r.res)
-    }
 }
 
 /// llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
@@ -419,14 +277,9 @@ pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, 
     let (Some(from), Some(to)) = (Class::of_xlen(rw.ssa().value(arg).ty(), xlen), Class::of_xlen(res, xlen)) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
+    // 整数 ⇄ 浮点、同类的位转换走公共的 Select；这里只剩放在通用寄存器里的半精度（同 `i16` 的位样式）
     let v = match (from, to) {
-        (Class::X(a), Class::X(b)) if a == b => rs1,
         (Class::X(16), Class::H) | (Class::H, Class::X(16)) | (Class::H, Class::H) => rs1,
-        (Class::F32, Class::F32) | (Class::F64, Class::F64) => rs1,
-        (Class::X(32), Class::F32) => e.v(&riscv::FmvWX { rs1, ..Default::default() }),
-        (Class::X(64), Class::F64) => e.v(&riscv::FmvDX { rs1, ..Default::default() }),
-        (Class::F32, Class::X(32)) => e.v(&riscv::FmvXW { rs1, ..Default::default() }),
-        (Class::F64, Class::X(64)) => e.v(&riscv::FmvXD { rs1, ..Default::default() }),
         _ => return false,
     };
     Cast::replace(e.rw, op, &[v]);
@@ -581,7 +434,7 @@ pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, b
 
 /// 登记本文件的规则
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp::<X> { _x: core::marker::PhantomData });
-    t.add(SIToFP::<X> { _x: core::marker::PhantomData }).add(UIToFP::<X> { _x: core::marker::PhantomData }).add(FPToSI::<X> { _x: core::marker::PhantomData }).add(FPToUI::<X> { _x: core::marker::PhantomData }).add(FPExt).add(FPTrunc).add(Bitcast::<X> { _x: core::marker::PhantomData });
+    // 浮点的加减乘除、取负、比较、与整数互转、精度转换：公共的 Select（`isel.rs`）；这里只剩公共层没有的
+    t.add(Bitcast::<X> { _x: core::marker::PhantomData });
     t.add(MaxNum::<X> { _x: core::marker::PhantomData }).add(MinNum::<X> { _x: core::marker::PhantomData }).add(Maximum::<X> { _x: core::marker::PhantomData }).add(Minimum::<X> { _x: core::marker::PhantomData });
 }

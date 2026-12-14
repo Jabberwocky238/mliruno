@@ -469,32 +469,6 @@ pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
     libcall(rw, op, cc, name, &[arg], alloc::vec![c])
 }
 
-/// llvm.sitofp
-struct SIToFP<X> {
-    cc: Conv<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for SIToFP<X> {
-    type Root = llvm::SIToFPOp;
-
-    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.cc, true, r.arg, &r.res)
-    }
-}
-
-/// llvm.uitofp
-struct UIToFP<X> {
-    cc: Conv<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for UIToFP<X> {
-    type Root = llvm::UIToFPOp;
-
-    fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, self.cc, false, r.arg, &r.res)
-    }
-}
-
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
 pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let xlen = X::BITS;
@@ -506,34 +480,7 @@ pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
     libcall(rw, op, cc, name, &[arg], alloc::vec![Class::X(xlen), Class::X(xlen)])
 }
 
-/// llvm.fptosi
-struct FPToSI<X> {
-    cc: Conv<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToSI<X> {
-    type Root = llvm::FPToSIOp;
-
-    fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.cc, true, r.arg, &r.res)
-    }
-}
-
-/// llvm.fptoui
-struct FPToUI<X> {
-    cc: Conv<X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for FPToUI<X> {
-    type Root = llvm::FPToUIOp;
-
-    fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, self.cc, false, r.arg, &r.res)
-    }
-}
-
 /// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
+pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData });
-    t.add(SIToFP { cc }).add(UIToFP { cc }).add(FPToSI { cc }).add(FPToUI { cc });
 }
