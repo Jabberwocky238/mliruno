@@ -27,6 +27,7 @@ mod mem;
 mod soft;
 mod atomic;
 mod intr;
+mod isel;
 mod overflow;
 mod wide;
 
@@ -104,6 +105,12 @@ impl LlvmToRiscv {
     fn with_conv(cc: Conv) -> Self {
         let xlen = cc.xlen;
         let mut rules = RuleTable::new();
+        // llvm 的整数运算、比较、扩展截断、常量：公共的 Select（`isel.rs`）
+        if xlen == RV32 {
+            crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<riscv::Rv32>::new(cc.float));
+        } else {
+            crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<riscv::Rv64>::new(cc.float));
+        }
         int::register(&mut rules, xlen);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);

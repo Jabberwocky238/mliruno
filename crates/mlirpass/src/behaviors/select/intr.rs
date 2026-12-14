@@ -391,7 +391,7 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
 
 /// `uadd.sat`（`i128`）：带进位加，进位出（高半相加溢出或加低半进位后溢出）时两半都取全 1
 fn wide_uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAddSat) -> bool {
-    if !wide::wide_result(e.rw(), op) {
+    if !wide::wide_result(e.rw(), op, E::XLEN) {
         return false;
     }
     let Some(((a0, a1), (b0, b1))) = wide::operands(e, r.a, r.b) else { return false };

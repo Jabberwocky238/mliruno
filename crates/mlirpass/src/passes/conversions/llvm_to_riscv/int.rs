@@ -208,19 +208,6 @@ fn compare(e: &mut Emit<'_, '_, '_>, p: ICmpPredicate, w: u32, a: ValueId, b: Va
     }
 }
 
-/// llvm.icmp（见 [`icmp`]）
-struct ICmp {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for ICmp {
-    type Root = llvm::ICmpOp;
-
-    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        icmp(rw, op, self.xlen, r.predicate, r.lhs, r.rhs)
-    }
-}
-
 /// 整数比较（结果 0 / 1）：转换并替换 `op`；只给同一块里的 `cond_br` 用一次时不转（返回 `false`），留给
 /// `cond_br` 合成一条比较跳转
 pub(in super::super) fn icmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, p: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
@@ -247,19 +234,6 @@ pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> 
     (matches!(ssa.op(user).name(), "llvm.cond_br" | "cf.cond_br") && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
-/// llvm.select：整数用短的前向分支；浮点 `b ^ ((a ^ b) & -c)`（先把位搬到通用寄存器 `fmv.x.*`，选完再搬回）
-struct Select {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for Select {
-    type Root = llvm::SelectOp;
-
-    fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        select(rw, op, self.xlen, r.condition, r.true_value, r.false_value, &r.res)
-    }
-}
-
 /// 选择 `c ? t : f`（结果类型 `res`，寄存器宽 `xlen`）：`f ^ ((t ^ f) & -c)`；浮点先把位搬到通用寄存器
 /// （`fmv.x.*`），选完再搬回。RV32 上 `f64` 搬不进通用寄存器，拆块用分支选（`bnez c` 跳到汇合块带 `t`，否则
 /// 落到中间块带 `f`）
@@ -277,7 +251,8 @@ pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: 
     // 整数：同 LLVM 的 riscv 后端（没有 Zicond 时 `Select_GPR_Using_CC` 展开成短的前向分支），分支比
     // 无分支的 `b ^ ((a ^ b) & -c)` 少三条，同条件的几个 select 也不必各算一遍掩码
     if (e.xlen() == RV32 && class == Class::F64) || matches!(class, Class::X(_)) {
-        return select_branch(e, c, a, b);
+        let z = e.zero();
+        return select_branch(e, (c, z, 1), a, b);
     }
     let (a, b) = match class {
         Class::X(_) | Class::H => (a, b),
@@ -295,35 +270,21 @@ pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: 
     }
 }
 
-/// 用分支选：所在块从插入位置拆成 本块 → 中间块 → 汇合块，`bnez c` 带 `a` 跳到汇合块，否则落到中间块带 `b`
-/// 再落到汇合块；结果是汇合块的参数
-fn select_branch(e: &mut Emit<'_, '_, '_>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
-    let z = e.zero();
+/// 用分支选：所在块从插入位置拆成 本块 → 中间块 → 汇合块，`b<cond> rs1, rs2` 成立时带 `a` 跳到汇合块，否则落到
+/// 中间块带 `b` 再落到汇合块；结果是汇合块的参数
+pub(super) fn select_branch(e: &mut Emit<'_, '_, '_>, (rs1, rs2, cond): (ValueId, ValueId, u8), a: ValueId, b: ValueId) -> ValueId {
     let at = e.at();
     let from = e.rw.ssa().op(at).parent_block().expect("插入位置在块里");
     let ty = e.rw.ssa().value(a).ty().clone().into_static();
     let mid = e.rw.split_block(at);
     let join = e.rw.split_block(at);
     let v = e.rw.add_arg(join, ty);
-    e.rw.create_at(&riscv::Bcond { rs1: c, rs2: z, cond: 1, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new() }, At::End(from));
+    e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new() }, At::End(from));
     e.rw.create_at(&riscv::Fallthrough { dest: join, dest_args: alloc::vec![b] }, At::End(mid));
     v
 }
 
 // ---- 扩展、截断、常量 ----
-
-/// llvm.zext
-struct ZExt {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for ZExt {
-    type Root = llvm::ZExtOp;
-
-    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        extend(rw, op, self.xlen, false, r.arg, &r.res)
-    }
-}
 
 /// 整数扩展（`signed` 为符号扩展）：转换并替换 `op`。符号扩展：源已符号扩展，不用指令，`i1` 取负（0 / 1 →
 /// 0 / -1）；零扩展：`i1` 本来就是 0 / 1，更宽的零扩展后仍在目标位宽的正数范围里，符号扩展的约定不破
@@ -356,85 +317,6 @@ pub(in super::super) fn truncate(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
     true
 }
 
-/// llvm.sext（见 [`extend`]）
-struct SExt {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for SExt {
-    type Root = llvm::SExtOp;
-
-    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        extend(rw, op, self.xlen, true, r.arg, &r.res)
-    }
-}
-
-/// llvm.trunc（见 [`truncate`]）
-struct Trunc {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for Trunc {
-    type Root = llvm::TruncOp;
-
-    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        truncate(rw, op, self.xlen, r.arg, &r.res)
-    }
-}
-
-/// llvm.ptrtoint：同 trunc（指针与 XLEN 等宽）
-struct PtrToInt {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for PtrToInt {
-    type Root = llvm::PtrToIntOp;
-
-    fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(to) = Class::of_xlen(&r.res, self.xlen).and_then(Class::width) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = match to {
-            w if w >= self.xlen => a,
-            1 => e.andi(a, 1),
-            w => e.sext(a, w),
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.inttoptr：零扩展到 XLEN（同 LLVM）
-struct IntToPtr {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for IntToPtr {
-    type Root = llvm::IntToPtrOp;
-
-    fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of_xlen(rw.ssa().value(r.arg).ty(), self.xlen).and_then(Class::width) else { return false };
-        let mut e = Emit::with_xlen(rw, op, self.xlen);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = if from == 1 { a } else { e.zext(a, from) };
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
-/// llvm.mlir.constant（整数 / 布尔；浮点见 `float.rs`）
-struct Constant {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for Constant {
-    type Root = llvm::ConstantOp;
-
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        constant(rw, op, self.xlen, &r.res)
-    }
-}
-
 /// 整数常量（[`Emit::const_int`] 认得的）：`li`
 pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, res: &mlircontext::Type<'_>) -> bool {
     let mut e = Emit::with_xlen(rw, op, xlen);
@@ -447,168 +329,6 @@ pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
     true
 }
 
-/// llvm.mlir.zero / poison / undef（整数、指针）：0
-struct Zero<T> {
-    xlen: u32,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> Zero<T> {
-    const fn new(xlen: u32) -> Self {
-        Self { xlen, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for Zero<llvm::ZeroOp> {
-    type Root = llvm::ZeroOp;
-
-    fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, self.xlen, &r.res)
-    }
-}
-
-impl<'a> Rule<'a> for Zero<llvm::PoisonOp> {
-    type Root = llvm::PoisonOp;
-
-    fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, self.xlen, &r.res)
-    }
-}
-
-impl<'a> Rule<'a> for Zero<llvm::UndefOp> {
-    type Root = llvm::UndefOp;
-
-    fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, self.xlen, &r.res)
-    }
-}
-
-fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, ty: &mlircontext::Type<'_>) -> bool {
-    if Class::of_xlen(ty, xlen).and_then(Class::width).is_none() {
-        return false;
-    }
-    let mut e = Emit::with_xlen(rw, op, xlen);
-    let v = e.li(0);
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 二元运算的规则：根是 llvm op `T`，运算为 `k`
-struct Binary<T> {
-    k: Bin,
-    xlen: u32,
-    _t: core::marker::PhantomData<fn() -> T>,
-}
-
-impl<T> Binary<T> {
-    const fn new(k: Bin, xlen: u32) -> Self {
-        Self { k, xlen, _t: core::marker::PhantomData }
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::AddOp> {
-    type Root = llvm::AddOp;
-
-    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::SubOp> {
-    type Root = llvm::SubOp;
-
-    fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::MulOp> {
-    type Root = llvm::MulOp;
-
-    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::AndOp> {
-    type Root = llvm::AndOp;
-
-    fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::OrOp> {
-    type Root = llvm::OrOp;
-
-    fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::XOrOp> {
-    type Root = llvm::XOrOp;
-
-    fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::ShlOp> {
-    type Root = llvm::ShlOp;
-
-    fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::LShrOp> {
-    type Root = llvm::LShrOp;
-
-    fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::AShrOp> {
-    type Root = llvm::AShrOp;
-
-    fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::SDivOp> {
-    type Root = llvm::SDivOp;
-
-    fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::UDivOp> {
-    type Root = llvm::UDivOp;
-
-    fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::SRemOp> {
-    type Root = llvm::SRemOp;
-
-    fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
-
-impl<'a> Rule<'a> for Binary<llvm::URemOp> {
-    type Root = llvm::URemOp;
-
-    fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
-    }
-}
 
 /// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
 pub(in super::super) fn min_max_value(e: &mut Emit<'_, '_, '_>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
@@ -679,21 +399,7 @@ impl<'a> Rule<'a> for UMin {
 }
 
 /// 登记本文件的规则
+/// 登记本文件的规则（llvm 的整数运算、比较、扩展截断、常量走公共的 Select，见 `isel.rs`）
 pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(Binary::<llvm::AddOp>::new(Bin::Add, xlen));
-    t.add(Binary::<llvm::SubOp>::new(Bin::Sub, xlen));
-    t.add(Binary::<llvm::MulOp>::new(Bin::Mul, xlen));
-    t.add(Binary::<llvm::AndOp>::new(Bin::And, xlen));
-    t.add(Binary::<llvm::OrOp>::new(Bin::Or, xlen));
-    t.add(Binary::<llvm::XOrOp>::new(Bin::Xor, xlen));
-    t.add(Binary::<llvm::ShlOp>::new(Bin::Shl, xlen));
-    t.add(Binary::<llvm::LShrOp>::new(Bin::LShr, xlen));
-    t.add(Binary::<llvm::AShrOp>::new(Bin::AShr, xlen));
-    t.add(Binary::<llvm::SDivOp>::new(Bin::SDiv, xlen));
-    t.add(Binary::<llvm::UDivOp>::new(Bin::UDiv, xlen));
-    t.add(Binary::<llvm::SRemOp>::new(Bin::SRem, xlen));
-    t.add(Binary::<llvm::URemOp>::new(Bin::URem, xlen));
     t.add(SMax { xlen }).add(SMin { xlen }).add(UMax { xlen }).add(UMin { xlen });
-    t.add(ICmp { xlen }).add(Select { xlen }).add(ZExt { xlen }).add(SExt { xlen }).add(Trunc { xlen }).add(PtrToInt { xlen }).add(IntToPtr { xlen }).add(Constant { xlen });
-    t.add(Zero::<llvm::ZeroOp>::new(xlen)).add(Zero::<llvm::PoisonOp>::new(xlen)).add(Zero::<llvm::UndefOp>::new(xlen));
 }

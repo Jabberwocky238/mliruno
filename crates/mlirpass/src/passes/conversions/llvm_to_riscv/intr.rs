@@ -61,7 +61,7 @@ fn popcount(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
 }
 
 /// 全 XLEN 宽的值 `x` 的前导 0 个数
-fn clz(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
+pub(super) fn clz(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
     let mut s = 1;
     while s < e.xlen() {
         let t = e.srli(x, s as u8);
@@ -73,7 +73,7 @@ fn clz(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
 }
 
 /// 全 XLEN 宽的值 `x` 的末尾 0 个数（0 时为 XLEN）
-fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
+pub(super) fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
     let n = e.neg(x);
     let low = e.and(x, n);
     let m = e.addi(low, -1);

@@ -187,6 +187,13 @@ pub(in super::super) fn fcmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, pre
     };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let v = fcmp_value(&mut e, double, predicate, a, b);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 浮点比较 `a predicate b` 的值（0 / 1）
+pub(super) fn fcmp_value(e: &mut Emit<'_, '_, '_>, double: bool, predicate: FCmpPredicate, a: ValueId, b: ValueId) -> ValueId {
     // 无序谓词：对应有序谓词取反
     let (p, negate) = match predicate {
         FCmpPredicate::Ueq => (FCmpPredicate::One, true),
@@ -198,16 +205,14 @@ pub(in super::super) fn fcmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, pre
         FCmpPredicate::Uno => (FCmpPredicate::Ord, true),
         p => (p, false),
     };
-    let v = match p {
+    match p {
         FCmpPredicate::False => e.li(0),
         FCmpPredicate::True => e.li(1),
         p => {
-            let v = ordered(&mut e, double, p, a, b);
+            let v = ordered(e, double, p, a, b);
             if negate { e.xori(v, 1) } else { v }
         }
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// 整数转浮点：`signed` 为 `sitofp`
@@ -230,7 +235,14 @@ pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
         (32, s) => (a, false, !s),
         (_, s) => (a, true, !s),
     };
-    let v = match (double, wide, unsigned) {
+    let v = cvt_to_fp(&mut e, double, wide, unsigned, rs1);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// `fcvt.{s,d}.{w,wu,l,lu}`：`wide` 读 64 位（否则 32 位），`unsigned` 按无符号读
+pub(super) fn cvt_to_fp(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+    match (double, wide, unsigned) {
         (false, false, false) => e.v(&riscv::FcvtSW { rs1, ..Default::default() }),
         (false, false, true) => e.v(&riscv::FcvtSWu { rs1, ..Default::default() }),
         (false, true, false) => e.v(&riscv::FcvtSL { rs1, ..Default::default() }),
@@ -239,9 +251,7 @@ pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
         (true, false, true) => e.v(&riscv::FcvtDWu { rs1, ..Default::default() }),
         (true, true, false) => e.v(&riscv::FcvtDL { rs1, ..Default::default() }),
         (true, true, true) => e.v(&riscv::FcvtDLu { rs1, ..Default::default() }),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// llvm.sitofp
@@ -280,10 +290,21 @@ pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
     };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let Some(rs1) = e.get(arg) else { return false };
-    let rm = riscv::Rm(RTZ);
     // 窄于 32 位的结果（范围内的值）用有符号的 w 形式算，再按约定截取
-    let (wide, unsigned) = (w == 64, !signed && w >= 32);
-    let v = match (double, wide, unsigned) {
+    let v = cvt_to_int(&mut e, double, w == 64, !signed && w >= 32, rs1);
+    let v = match w {
+        1 => e.andi(v, 1),
+        2..32 => e.sext(v, w),
+        _ => v,
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// `fcvt.{w,wu,l,lu}.{s,d}`（向零舍入）：`wide` 出 64 位（否则 32 位，结果符号扩展），`unsigned` 按无符号
+pub(super) fn cvt_to_int(e: &mut Emit<'_, '_, '_>, double: bool, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
+    let rm = riscv::Rm(RTZ);
+    match (double, wide, unsigned) {
         (false, false, false) => e.v(&riscv::FcvtWS { rs1, rm, ..Default::default() }),
         (false, false, true) => e.v(&riscv::FcvtWuS { rs1, rm, ..Default::default() }),
         (false, true, false) => e.v(&riscv::FcvtLS { rs1, rm, ..Default::default() }),
@@ -292,14 +313,7 @@ pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
         (true, false, true) => e.v(&riscv::FcvtWuD { rs1, rm, ..Default::default() }),
         (true, true, false) => e.v(&riscv::FcvtLD { rs1, rm, ..Default::default() }),
         (true, true, true) => e.v(&riscv::FcvtLuD { rs1, rm, ..Default::default() }),
-    };
-    let v = match w {
-        1 => e.andi(v, 1),
-        2..32 => e.sext(v, w),
-        _ => v,
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// llvm.fptosi
@@ -420,19 +434,6 @@ pub(super) fn const_bits(lit: &str, double: bool) -> Option<i64> {
     Some(if double { b } else { i64::from(b as i32) })
 }
 
-/// llvm.mlir.constant（浮点）：位放进通用寄存器再 `fmv`（0 直接用 `x0`）
-struct FConstant {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for FConstant {
-    type Root = llvm::ConstantOp;
-
-    fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fconstant(rw, op, self.xlen, &r.value, &r.res)
-    }
-}
-
 /// 最小 / 最大的种类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum MinMax {
@@ -538,7 +539,14 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
     let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
     let Some(bits) = const_bits(lit, double) else { return false };
     let mut e = Emit::with_xlen(rw, op, xlen);
-    let v = if double && xlen == RV32 {
+    let v = fbits_value(&mut e, double, bits);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
+pub(super) fn fbits_value(e: &mut Emit<'_, '_, '_>, double: bool, bits: i64) -> ValueId {
+    if double && e.xlen() == RV32 {
         let x = f64::from_bits(bits as u64);
         if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
             let i = if x == 0.0 { e.zero() } else { e.li(i64::from(x as i32)) };
@@ -556,14 +564,12 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
     } else {
         let x = if bits == 0 { e.zero() } else { e.li(bits) };
         if double { e.v(&riscv::FmvDX { rs1: x, ..Default::default() }) } else { e.v(&riscv::FmvWX { rs1: x, ..Default::default() }) }
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable, xlen: u32) {
     t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp { xlen });
-    t.add(SIToFP { xlen }).add(UIToFP { xlen }).add(FPToSI { xlen }).add(FPToUI { xlen }).add(FPExt).add(FPTrunc).add(Bitcast { xlen }).add(FConstant { xlen });
+    t.add(SIToFP { xlen }).add(UIToFP { xlen }).add(FPToSI { xlen }).add(FPToUI { xlen }).add(FPExt).add(FPTrunc).add(Bitcast { xlen });
     t.add(MaxNum { xlen }).add(MinNum { xlen }).add(Maximum { xlen }).add(Minimum { xlen });
 }

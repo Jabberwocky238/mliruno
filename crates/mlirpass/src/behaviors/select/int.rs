@@ -10,7 +10,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::wide;
 use super::float::{fconst, fkind, fselect, fzero};
-use super::{Isel, IselTarget, Select, SelectRule, is_wide};
+use super::{Isel, IselTarget, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
 /// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`、`llvm.zext`（自己补零扩展）、
@@ -286,17 +286,18 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
     Some((flags, E::int_cond(c.predicate, w)))
 }
 
-/// `icmp` / `fcmp` 的结果只给同一块里的 `cond_br` 当条件时，返回那个 `cond_br`
-pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
+/// `icmp` / `fcmp` 的结果只给一个 `cond_br` 当条件时，返回那个 `cond_br`。不要求同块：比较只有这一个使用者，
+/// 操作数支配比较、比较支配跳转，在跳转处直接比是对的（同 LLVM CodeGenPrepare 把比较下沉到使用它的块）
+pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId, xlen: u32) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
-    // `i128` 的比较在 `wide.rs` 里单独做
-    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| is_wide(ssa.value(c.lhs).ty())) {
+    // 两倍寄存器宽的比较在 `wide.rs` 里单独做
+    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| wide_of(ssa.value(c.lhs).ty(), xlen)) {
         return None;
     }
     let user = u.op;
-    (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).parent_block() == ssa.op(cmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
+    (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
@@ -304,7 +305,7 @@ pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId
 fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
-    if is_wide(ssa.value(c.lhs).ty()) {
+    if wide_of(ssa.value(c.lhs).ty(), E::XLEN) {
         return None;
     }
     let v = ssa.op(cmp).result(0);
@@ -315,7 +316,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
 
 /// `llvm::ICmpOp`（`i128`）
 fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
-    if !is_wide(e.rw().ssa().value(r.lhs).ty()) {
+    if !wide_of(e.rw().ssa().value(r.lhs).ty(), E::XLEN) {
         return false;
     }
     let Some(v) = wide::compare(e, r.predicate, r.lhs, r.rhs) else { return false };
@@ -334,7 +335,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch(rw, op).is_some() || fused_into_select::<E>(rw, op).is_some() {
+        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op).is_some() {
             return false;
         }
         let Some((flags, cond)) = icmp(e, r) else { return false };
@@ -399,7 +400,7 @@ fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Opti
 
 /// `llvm::SelectOp`（`i128`）
 fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
-    if !is_wide(&r.res) {
+    if !wide_of(&r.res, E::XLEN) {
         return false;
     }
     let Some((lo, hi)) = wide::halves(e, r) else { return false };
@@ -607,7 +608,7 @@ impl<'a> Select<'a> for llvm::IntToPtrOp {
 /// 常量：拆成两半放进寄存器
 /// `llvm::ConstantOp`（`i128`）
 fn wide_constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
-    if !wide::wide_result(e.rw(), op) {
+    if !wide::wide_result(e.rw(), op, E::XLEN) {
         return false;
     }
     let v = e.rw().ssa().op(op).result(0);
@@ -639,7 +640,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
 
 /// `poison` / `undef` / `zero`：两半都是 0
 fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
-    if !wide::wide_result(e.rw(), op) {
+    if !wide::wide_result(e.rw(), op, E::XLEN) {
         return false;
     }
     let z = e.zero();
