@@ -10,6 +10,8 @@
 //!     已知、不回绕的计数变量定出循环头最多执行 `T` 次，且 `进入值上界 + T · G` 不回绕时，范围是
 //!     `[进入值下界, 进入值上界 + (T - 1) · G]`；
 //!   - 支配条件：块的支配链上，某块只有一个前驱、由 `cond_br (icmp ..)` 的一边进来时，这条 `icmp` 在它支配的块里成立。
+//! - 线性函数测试替换：指针归纳变量的 `icmp eq / ne p, p0 + N` 出口换成同步的整数计数器比较（见 `lftr`），
+//!   切片迭代器 + `enumerate` 的下标因此有上界。
 //! - 每个整数 `icmp`：两边在它所在的块里的范围能定出结果就换成常量（数组边界检查、溢出检查），之后由 instcombine 删分支；
 //!   `x + y` 与 `x` 比（无符号加法溢出检查）时，两边范围说明加法不回绕就按 `x + y ≥ x` 定。
 
@@ -22,7 +24,7 @@ use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, mask, width};
-use super::loops::{block_in, edge_operands, loops, Cfg};
+use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
@@ -59,6 +61,12 @@ impl Pass for IndVarSimplify {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
+            // 出口改成比整数计数器（LFTR）：改一处就重算 CFG，次数有上限
+            for _ in 0..16 {
+                if !self.lftr(cx, ssa, r) {
+                    break;
+                }
+            }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
             let decided = Ranges::new(ssa, &cfg, r, &self.branches).decide();
             for (o, k) in decided {
@@ -70,6 +78,64 @@ impl Pass for IndVarSimplify {
             }
         }
         Ok(())
+    }
+}
+
+impl IndVarSimplify {
+    /// 线性函数测试替换（LLVM `linearFunctionTestReplace` 的一种）：循环头里指针归纳变量 p（每圈 `+ s` 字节）以
+    /// `icmp eq / ne p, p0 + N`（N 是 s 的正整数倍）出循环，同一循环头另有从常量 c0 起每圈加 1 的整数计数器 i 时，
+    /// 出口条件换成 `icmp uge / ult i, c0 + N / s`。两者同步，i 不超过 `c0 + N / s`，所以等价；之后约束消除与本 pass 的
+    /// 范围分析能从出口分支的另一侧得到 `i < c0 + N / s`（切片迭代器 `chunks_exact` + `enumerate` 里的下标越界检查）。
+    /// 改了返回真（CFG 要重算）
+    fn lftr(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        for l in loops(&cfg) {
+            let [latch] = l.latches[..] else { continue };
+            let Some(entering) = l.entering(&cfg) else { continue };
+            let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
+            let Some((_, _, init)) = edge_operands(ssa, &self.branches, pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb) else { continue };
+            let args = ssa.block(hb).args().to_vec();
+            if init.len() != args.len() || next.len() != args.len() {
+                continue;
+            }
+            for &e in &l.body {
+                if !cfg.dominates(e, latch) {
+                    continue;
+                }
+                let Some(term) = ssa.block(cfg.blocks[e]).last_op() else { continue };
+                let Some(br) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
+                let in_t = cfg.index(br.true_dest).is_some_and(|t| l.contains(t));
+                let in_f = cfg.index(br.false_dest).is_some_and(|f| l.contains(f));
+                if in_t == in_f {
+                    continue;
+                }
+                let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
+                let Some((j, step, n)) = pointer_exit(ssa, &cmp, &args, &init, &next) else { continue };
+                let trip = n / step;
+                // 整数计数器：常量初值、每圈加 1、终值放得下
+                let counter = args.iter().enumerate().find_map(|(k, &a)| {
+                    if k == j {
+                        return None;
+                    }
+                    let w = width(ssa.value(a).ty())?;
+                    let c0 = cint(ssa, init[k])?;
+                    (offset_from(ssa, next[k], a) == Some(1)).then_some(())?;
+                    let end = c0.checked_add(trip)?;
+                    (end <= mask(u64::MAX, w)).then_some((a, end))
+                });
+                let Some((i, end)) = counter else { continue };
+                let ty = mlircontext::IntoStatic::into_static(ssa.value(i).ty().clone());
+                let pred = if cmp.predicate == ICmpPredicate::Eq { ICmpPredicate::Uge } else { ICmpPredicate::Ult };
+                let mut b = Build::new(ssa, cx.dialects());
+                let k = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: alloc::format!("{end}").into(), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, At::Before(term));
+                let new = b.value(&llvm::ICmpOp { lhs: i, rhs: k, predicate: pred, res: mlircontext::Type::I1, ..Default::default() }, At::Before(term));
+                let old = br.condition;
+                ssa.value_mut(old).replace_uses_if(new, |u| u.op == term);
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -789,5 +855,28 @@ mod tests {
 "#;
         let got = run(src);
         assert_eq!(got.matches("llvm.icmp").count(), 2, "{got}");
+    }
+
+    /// LFTR：指针归纳变量 `p == p0 + 64`（每圈 + 4）出口换成计数器 `i >= 16`；循环体里 `4i + 3 < 64` 之后可由约束消除证出
+    #[test]
+    fn pointer_exit_to_counter() {
+        let src = r#"llvm.func @f(%p0: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %end = llvm.getelementptr %p0[64] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%p0, %c0 : !llvm.ptr, i64)
+^bb1(%p: !llvm.ptr, %i: i64):
+  %e = llvm.icmp "eq" %p, %end : !llvm.ptr
+  llvm.cond_br %e, ^bb3, ^bb2
+^bb2:
+  %pn = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %in = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%pn, %in : !llvm.ptr, i64)
+^bb3:
+  llvm.return %i : i64
+}
+"#;
+        let out = run(src);
+        assert!(out.contains("icmp \"uge\"") && out.contains("16 : i64"), "{out}");
     }
 }

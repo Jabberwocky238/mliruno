@@ -19,8 +19,7 @@ use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, compare, mask, width};
-use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
-use crate::alias::{gep_offset, LlvmLayout};
+use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
 
@@ -136,48 +135,10 @@ fn reaches_loop(cfg: &Cfg, x: usize, l: &Loop) -> bool {
     false
 }
 
-/// `v` 是 `base + C`（`llvm.add`，常量在哪边都行）时的 `C`；`v == base` 时为 0
-fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option<u64> {
-    if v == base {
-        return Some(0);
-    }
-    let a = ssa.value(v).defining::<llvm::AddOp>()?;
-    if a.lhs == base {
-        cint(ssa, a.rhs)
-    } else if a.rhs == base {
-        cint(ssa, a.lhs)
-    } else {
-        None
-    }
-}
-
-/// `v` 是 `base` 加常量字节偏移（常量下标的 `getelementptr`，可多层）时的偏移；`v == base` 时为 0
-fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
-    let mut off = 0i64;
-    for _ in 0..8 {
-        if v == base {
-            return Some(off);
-        }
-        let g = ssa.value(v).defining::<llvm::GEPOp>()?;
-        off = off.checked_add(gep_offset(ssa, &g, &LlvmLayout { ptr_bits: 64 })?)?;
-        v = g.base;
-    }
-    None
-}
-
-/// 指针归纳变量的计数出口（切片迭代器）：块参数 `p` 初值 `q`、回边传 `p + c`，出口比较 `icmp eq/ne p, q + n`（`n`、`c`
-/// 是常量字节偏移、`n` 是 `c` 的正整数倍）；当作从 0 起、步长 `c`、比到 `n` 的整数计数
+/// 指针归纳变量的计数出口（切片迭代器）：见 [`pointer_exit`]；当作从 0 起、步长 `c`、比到 `n` 的整数计数
 fn pointer_counted(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId], exit_on_true: bool) -> Option<Counted> {
-    if !matches!(cmp.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) {
-        return None;
-    }
-    for (x, end) in [(cmp.lhs, cmp.rhs), (cmp.rhs, cmp.lhs)] {
-        let Some(j) = args.iter().position(|&a| a == x) else { continue };
-        let Some(step) = ptr_offset(ssa, next[j], x).filter(|&c| c > 0) else { continue };
-        let Some(n) = ptr_offset(ssa, end, init[j]).filter(|&n| n > 0 && n % step == 0) else { continue };
-        return Some(Counted { c0: 0, step: step as u64, w: 64, pred: cmp.predicate, off: 0, k: n as u64, exit_on_true });
-    }
-    None
+    let (_, step, n) = pointer_exit(ssa, cmp, args, init, next)?;
+    Some(Counted { c0: 0, step, w: 64, pred: cmp.predicate, off: 0, k: n, exit_on_true })
 }
 
 impl LoopUnroll {
