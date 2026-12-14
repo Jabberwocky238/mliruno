@@ -123,14 +123,9 @@ impl<'a> Rule<'a> for Load {
         if is_mask(&r.res) {
             return false;
         }
-        // 高位不定义的约定（`ANYEXT`）：窄整数零扩展取数，只被 `sext` 用到时取符号扩展的（同 LLVM 把 sext 折进 ldrs*）；
-        // 旧约定下只被 zext 或只看低位的使用者用到时零扩展取数（省掉 `ldrsb` 之后 zext 的 `ubfx`）
+        // 高位不定义（SPEC 12.20.1）：窄整数零扩展取数，只被 `sext` 用到时取符号扩展的（同 LLVM 把 sext 折进 ldrs*）
         let narrow = matches!(c, Class::X(1 | 8 | 16 | 32));
-        let zero = if super::emit::ANYEXT {
-            narrow && !only_sext(rw, op)
-        } else {
-            narrow && !matches!(c, Class::X(1)) && crate::behaviors::low_bits_only(rw, op)
-        };
+        let zero = narrow && !only_sext(rw, op);
         let mut e = Emit::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {

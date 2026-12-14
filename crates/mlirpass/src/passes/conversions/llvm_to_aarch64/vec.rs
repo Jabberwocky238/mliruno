@@ -155,7 +155,7 @@ fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: b
         e.v(&aarch64::FmovToGp { rn: t, rd: XV, from: FpSize::D })
     } else {
         let w = e.v(&aarch64::FmovToGp { rn: t, rd: WV, from: FpSize::S });
-        if super::emit::ANYEXT { w } else { e.sext(w, lane) }
+        w
     };
     if mask { e.and_imm(x, 1) } else { x }
 }

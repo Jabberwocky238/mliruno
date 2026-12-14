@@ -154,7 +154,6 @@ impl<'a> Rule<'a> for InlineAsm {
             let Some(&(_, phys)) = last.iter().rev().find(|(g, _)| g == k) else { return false };
             vals.push(match c {
                 Class::X(1) => e.and_imm(phys, 1),
-                Class::X(w) if w < 64 && !super::emit::ANYEXT => e.sext(phys, w),
                 Class::X(_) => e.mv_to(phys, XV),
                 Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, Fpr { size: c.fp_reg().expect("浮点"), num: None }),
             });

@@ -24,8 +24,6 @@ use crate::Rewriter;
 /// 64 位虚拟通用寄存器
 pub(super) const XV: Gpr = Gpr { wide: true, num: None };
 
-/// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）；关着时为"按符号扩展存放"的旧约定。见 [`Isel::ANYEXT`]
-pub(super) const ANYEXT: bool = true;
 /// 零寄存器 / sp 的编号
 pub(super) const R31: u8 = 31;
 
@@ -576,7 +574,8 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     const MUL_U32: bool = true;
-    const ANYEXT: bool = ANYEXT;
+    /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
+    const ANYEXT: bool = true;
 
     fn set_w32(&mut self, on: bool) {
         self.w32 = on;

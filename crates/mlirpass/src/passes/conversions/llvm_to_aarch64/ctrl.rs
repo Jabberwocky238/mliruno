@@ -24,7 +24,7 @@ use mlirformat::dialects::llvm;
 use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
-use super::emit::{ANYEXT, Class, Emit, R31, XV};
+use super::emit::{Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 参数 / 返回值寄存器的个数（`x0`–`x7`、`v0`–`v7`）
@@ -324,7 +324,6 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
         // AAPCS64 不保证窄整数返回值的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
         vals.push(match c {
             Class::X(1) => e.and_imm(phys, 1),
-            Class::X(w) if w < 64 && !ANYEXT => e.sext(phys, w),
             Class::X(_) => e.mv_to(phys, XV),
             Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, Fpr { size: c.fp_reg().expect("浮点"), num: None }),
         });
@@ -332,12 +331,11 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
     Some(vals)
 }
 
-/// Apple arm64 的窄整数实参 / 返回值（类 `cs` 只有一个 2..32 位的整数时）按 `zeroext` / `signext` 扩展到 32 位；
-/// 旧约定下值本来就是符号扩展的，`signext` 不用指令
+/// Apple arm64 的窄整数实参 / 返回值（类 `cs` 只有一个 2..32 位的整数时）按 `zeroext` / `signext` 扩展到 32 位
 fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: bool) -> ValueId {
     match (cs, zext, sext) {
         ([Class::X(w @ 2..32)], true, _) => e.and_imm(x, (1u64 << w) - 1),
-        ([Class::X(w @ 2..32)], _, true) if ANYEXT => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8 }),
+        ([Class::X(w @ 2..32)], _, true) => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8 }),
         _ => x,
     }
 }
