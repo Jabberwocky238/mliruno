@@ -34,15 +34,17 @@ mod module;
 mod target;
 
 use std::any::Any;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
 
 use rustc_codegen_ssa::back::write::produce_final_output_artifacts;
 use rustc_codegen_ssa::traits::CodegenBackend;
 use rustc_codegen_ssa::{CompiledModule, CompiledModules, CrateInfo, ModuleKind, TargetConfig};
-use rustc_data_structures::sync::par_map;
+use rustc_data_structures::marker::IntoDynSyncSend;
+use rustc_data_structures::sync::par_for_each_in;
 use rustc_data_structures::unord::UnordSet;
 use rustc_middle::dep_graph::IncrCompSession;
-use rustc_middle::mono::MonoItemPartitions;
+use rustc_middle::mono::{CodegenUnit, MonoItemPartitions};
 use rustc_middle::ty::TyCtxt;
 use rustc_session::{CodegenBackendInit, EarlySession, Session};
 use rustc_span::Symbol;
@@ -56,6 +58,31 @@ use mliruno::moremath::{Executor, ThreadMulti};
 struct Ongoing {
     modules: CompiledModules,
     outputs: Arc<OutputFilenames>,
+}
+
+/// 一个要出目标文件 / `.ll` 的模块：CGU 或分配器垫片的文本与输出路径（不含 `TyCtxt` 的东西，可交给别的线程）
+struct Job {
+    /// CGU 的序号（分配器垫片排最后）：结果按它排序
+    idx: usize,
+    name: String,
+    kind: ModuleKind,
+    text: String,
+    ir: Option<PathBuf>,
+    obj: Option<PathBuf>,
+}
+
+impl Job {
+    /// 读入 → pass → 发射；`--emit=llvm-ir` 时另按 custom 形式打印
+    fn run(&self, machine: Option<&target::Machine>, exec: &ThreadMulti) -> Result<(), String> {
+        if let Some(path) = &self.ir {
+            let printed = module::validate(&self.text, exec)?;
+            std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
+        }
+        if let (Some(m), Some(path)) = (machine, &self.obj) {
+            m.object(&self.text, path, exec)?;
+        }
+        Ok(())
+    }
 }
 
 /// 后端本体：无状态，一次编译一个实例
@@ -120,51 +147,56 @@ impl CodegenBackend for MlirunoBackend {
         };
         // 整个后端共用的线程池
         let exec = ThreadMulti::default();
-        // 一、生成各 CGU 的文本（要 `TyCtxt`：rustc 以多线程模式运行时并行，否则在本线程依次做）；分配器垫片同列最后
-        let texts: Vec<Option<String>> = par_map(codegen_units, |cgu| module::codegen_cgu(tcx, cgu.name()));
-        let mut jobs: Vec<(String, ModuleKind, String)> = codegen_units
-            .iter()
-            .zip(texts)
-            .filter_map(|(cgu, text)| Some((cgu.name().to_string(), ModuleKind::Regular, text?)))
-            .collect();
-        if let Some(kind) = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx)
-            && machine.is_some()
-        {
-            // 同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`
-            let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
-            let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
-            jobs.push((name, ModuleKind::Allocator, allocator::module_text(tcx, &methods)));
-        }
-        // 二、读入 → pass → 发射（不碰 `TyCtxt`）：全部 CGU 一起交给线程池，各自内部再用同一个池；结果按原顺序收集
-        let paths: Vec<_> = jobs
-            .iter()
-            .map(|(name, kind, _)| {
-                let ir = (want_ir && *kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name));
-                let obj = machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, name));
-                (ir, obj)
-            })
-            .collect();
-        let tasks: Vec<_> = jobs
-            .iter()
-            .zip(&paths)
-            .map(|((_, _, text), (ir, obj))| {
-                let (exec, machine) = (&exec, machine.as_ref());
-                move || -> Result<(), String> {
-                    if let Some(path) = ir {
-                        let printed = module::validate(text, exec)?;
-                        std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
+        let job = |idx: usize, name: String, kind: ModuleKind, text: String| Job {
+            idx,
+            ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),
+            obj: machine.is_some().then(|| outputs.temp_path_for_cgu(OutputType::Object, &name)),
+            name,
+            kind,
+            text,
+        };
+        // 两段重叠：本线程（rustc 多线程模式下是 rustc 的线程池）用 `TyCtxt` 逐个生成 CGU 文本，生成一个就交出一个；
+        // 同时 `exec.threads()` 个消费线程取走文本，做读入 → pass → 发射（不碰 `TyCtxt`，内部用同一个池）。
+        // 同时在做的 CGU 至多这么多个；结果带着 CGU 的序号，最后按序号排好再报错、收集
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Mutex::new(rx);
+        let done = Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..exec.threads() {
+                let (rx, done, exec, machine) = (&rx, &done, &exec, machine.as_ref());
+                s.spawn(move || {
+                    loop {
+                        let Ok(job) = rx.lock().map_err(drop).and_then(|r| r.recv().map_err(drop)) else { break };
+                        let result = job.run(machine, exec);
+                        if let Ok(mut d) = done.lock() {
+                            d.push((job, result));
+                        }
                     }
-                    if let (Some(m), Some(path)) = (machine, obj) {
-                        m.object(text, path, exec)?;
-                    }
-                    Ok(())
+                });
+            }
+            let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
+            // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
+            let sender = IntoDynSyncSend(&tx);
+            par_for_each_in(&units[..], |&(idx, cgu)| {
+                if let Some(text) = module::codegen_cgu(tcx, cgu.name()) {
+                    let _ = sender.send(job(idx, cgu.name().to_string(), ModuleKind::Regular, text));
                 }
-            })
-            .collect();
-        let results = exec.execute(tasks);
+            });
+            if let Some(kind) = rustc_codegen_ssa::base::allocator_kind_for_codegen(tcx)
+                && machine.is_some()
+            {
+                // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
+                let methods = rustc_codegen_ssa::base::allocator_shim_contents(tcx, kind);
+                let name = format!("{}.allocator", tcx.crate_name(rustc_span::def_id::LOCAL_CRATE));
+                let _ = tx.send(job(units.len(), name, ModuleKind::Allocator, allocator::module_text(tcx, &methods)));
+            }
+            drop(tx);
+        });
+        let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+        done.sort_by_key(|(job, _)| job.idx);
         let mut modules = Vec::new();
         let mut allocator_module = None;
-        for (((name, kind, text), (ir, obj)), result) in jobs.into_iter().zip(paths).zip(results) {
+        for (Job { name, kind, text, ir, obj, .. }, result) in done {
             if let Err(e) = result {
                 let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
                 let _ = std::fs::write(&dump, &text);
