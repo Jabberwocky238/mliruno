@@ -163,11 +163,50 @@ pub(super) fn logical_imm(v: u64) -> bool {
 pub(crate) struct Emit<'r, 's, 'a> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
+    /// 整数原语出 W 形式（32 位运算，写 W 清高 32 位；见 [`Isel::set_w32`]）
+    w32: bool,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self { rw, at }
+        Self { rw, at, w32: false }
+    }
+
+    /// 整数原语的结果寄存器：W 形式时为 W
+    const fn xv(&self) -> Gpr {
+        Gpr { wide: !self.w32, num: None }
+    }
+
+    /// 整数原语的位宽（W 形式 32，否则 64）
+    const fn bits(&self) -> u8 {
+        if self.w32 { 32 } else { 64 }
+    }
+
+    /// 32 位常量放进 W：`orr wzr, #imm`，或 `movz` / `movn` + `movk`
+    fn li32(&mut self, u: u32) -> ValueId {
+        let w = Gpr { wide: false, num: None };
+        let (h0, h1) = ((u & 0xFFFF) as u16, (u >> 16) as u16);
+        let rep = u64::from(u) | (u64::from(u) << 32);
+        if h0 != 0 && h1 != 0 && h0 != 0xFFFF && h1 != 0xFFFF && logical_imm(rep) {
+            let z = self.zero();
+            return self.v(&aarch64::OrrImm { rn: z, rd: w, imm: u64::from(u) });
+        }
+        if h1 == 0xFFFF {
+            return self.v(&aarch64::Movn { rd: w, imm16: !h0, hw: 0 });
+        }
+        if h0 == 0xFFFF && h1 != 0 {
+            return self.v(&aarch64::Movn { rd: w, imm16: !h1, hw: 1 });
+        }
+        if h0 == 0 && h1 != 0 {
+            return self.v(&aarch64::Movz { rd: w, imm16: h1, hw: 1 });
+        }
+        let r = self.v(&aarch64::Movz { rd: w, imm16: h0, hw: 0 });
+        if h1 == 0 { r } else { self.v(&aarch64::Movk { rd_in: r, rd: w, imm16: h1, hw: 1 }) }
+    }
+
+    /// 比较用的零寄存器（同 [`Emit::xv`] 的位宽）
+    const fn zr(&self) -> Gpr {
+        Gpr { wide: !self.w32, num: Some(R31) }
     }
 
     /// 插一条指令，返回它
@@ -253,6 +292,9 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
             return if back == 0 { t } else { self.v(&aarch64::AddImm { rn: t, rd, imm: Lo12::Imm(back as i64), lsl12: false }) };
         }
         let k = self.li(c);
+        if !rd.wide {
+            return self.v(&aarch64::AddShift { rn: a, rm: k, rd, shift: 0, amount: 0 });
+        }
         self.v(&aarch64::AddExt { rn: a, rm: k, rd, option: 3, amount: 0 })
     }
 
@@ -431,33 +473,33 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+        self.v(&aarch64::AddShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     /// `a + c`（`c` 任意）
     fn add_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.add_imm_to(a, c, XV)
+        self.add_imm_to(a, c, self.xv())
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::SubShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+        self.v(&aarch64::SubShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::AndShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+        self.v(&aarch64::AndShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）
     fn and_imm(&mut self, a: ValueId, imm: u64) -> ValueId {
-        self.v(&aarch64::AndImm { rn: a, rd: XV, imm })
+        self.v(&aarch64::AndImm { rn: a, rd: self.xv(), imm })
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::EorShift { rn: a, rm: b, rd: XV, shift: 0, amount: 0 })
+        self.v(&aarch64::EorShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     fn not(&mut self, a: ValueId) -> ValueId {
@@ -473,7 +515,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
         let z = self.zero();
-        self.v(&aarch64::Madd { rn: a, rm: b, ra: z, rd: XV, ..Default::default() })
+        self.v(&aarch64::Madd { rn: a, rm: b, ra: z, rd: self.xv(), ..Default::default() })
     }
 
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -481,10 +523,14 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
-        self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
+        self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: self.xv(), ..Default::default() })
     }
 
     const MUL_U32: bool = true;
+
+    fn set_w32(&mut self, on: bool) {
+        self.w32 = on;
+    }
 
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
     fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -494,7 +540,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     /// `msub`
     fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
-        self.v(&aarch64::Msub { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
+        self.v(&aarch64::Msub { rn: a, rm: b, ra: c, rd: self.xv(), ..Default::default() })
     }
 
     /// 逻辑左移常量位
@@ -502,7 +548,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         if s == 0 {
             return a;
         }
-        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: (64 - s) % 64, imms: 63 - s })
+        self.v(&aarch64::Ubfm { rn: a, rd: self.xv(), immr: (self.bits() - s) % self.bits(), imms: self.bits() - 1 - s })
     }
 
     /// 逻辑右移常量位
@@ -510,7 +556,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         if s == 0 {
             return a;
         }
-        self.v(&aarch64::Ubfm { rn: a, rd: XV, immr: s, imms: 63 })
+        self.v(&aarch64::Ubfm { rn: a, rd: self.xv(), immr: s, imms: self.bits() - 1 })
     }
 
     /// 算术右移常量位
@@ -518,19 +564,19 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         if s == 0 {
             return a;
         }
-        self.v(&aarch64::Sbfm { rn: a, rd: XV, immr: s, imms: 63 })
+        self.v(&aarch64::Sbfm { rn: a, rd: self.xv(), immr: s, imms: self.bits() - 1 })
     }
 
     fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
-        self.v(&aarch64::Lslv { rn: a, rm: s, rd: XV, ..Default::default() })
+        self.v(&aarch64::Lslv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
     fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
-        self.v(&aarch64::Lsrv { rn: a, rm: s, rd: XV, ..Default::default() })
+        self.v(&aarch64::Lsrv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
     fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
-        self.v(&aarch64::Asrv { rn: a, rm: s, rd: XV, ..Default::default() })
+        self.v(&aarch64::Asrv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
     /// 低 `w` 位符号扩展到 64 位
@@ -550,13 +596,13 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn clz(&mut self, a: ValueId) -> ValueId {
-        self.v(&aarch64::Clz { rn: a, rd: XV, ..Default::default() })
+        self.v(&aarch64::Clz { rn: a, rd: self.xv(), ..Default::default() })
     }
 
     /// `rbit` + `clz`
     fn ctz(&mut self, a: ValueId) -> ValueId {
-        let r = self.v(&aarch64::Rbit { rn: a, rd: XV, ..Default::default() });
-        self.v(&aarch64::Clz { rn: r, rd: XV, ..Default::default() })
+        let r = self.v(&aarch64::Rbit { rn: a, rd: self.xv(), ..Default::default() });
+        self.v(&aarch64::Clz { rn: r, rd: self.xv(), ..Default::default() })
     }
 
     /// `rev` / `rbit`
@@ -575,15 +621,15 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
         Some(if bytes {
-            self.v(&aarch64::Rev { rn: a, rd: XV, ..Default::default() })
+            self.v(&aarch64::Rev { rn: a, rd: self.xv(), ..Default::default() })
         } else {
-            self.v(&aarch64::Rbit { rn: a, rd: XV, ..Default::default() })
+            self.v(&aarch64::Rbit { rn: a, rd: self.xv(), ..Default::default() })
         })
     }
 
     /// `cmp a, b`，返回标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: Gpr::x(R31), shift: 0, amount: 0 })
+        self.flags(&aarch64::SubsShift { rn: a, rm: b, rd: self.zr(), shift: 0, amount: 0 })
     }
 
     fn test(&mut self, a: ValueId) -> ValueId {
@@ -594,11 +640,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     /// 条件成立为 1，否则 0（`cset`）
     fn setcc(&mut self, flags: ValueId, cond: u8) -> ValueId {
         let z = self.zero();
-        self.v(&aarch64::Csinc { rn: z, rm: z, flags, rd: XV, cond: Cond(cond ^ 1), ..Default::default() })
+        self.v(&aarch64::Csinc { rn: z, rm: z, flags, rd: self.xv(), cond: Cond(cond ^ 1), ..Default::default() })
     }
 
     fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId {
-        self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: XV, cond: Cond(cc), ..Default::default() })
+        self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() })
     }
 
     fn cc(p: ICmpPredicate) -> u8 {
@@ -653,6 +699,9 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     /// 常量放进寄存器：`movz` / `movn` + `movk`，或 `orr xzr, #imm`
     fn li(&mut self, v: i64) -> ValueId {
+        if self.w32 {
+            return self.li32(v as u32);
+        }
         let u = v as u64;
         let half = |x: u64, hw: u8| ((x >> (16 * hw)) & 0xFFFF) as u16;
         let zeros = (0..4).filter(|&hw| half(u, hw) == 0).count();
@@ -680,10 +729,10 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     /// `cmp a, #c`（`c` 放不进立即数时先放进寄存器），返回标志
     fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
         if (0..4096).contains(&c) {
-            return self.flags(&aarch64::SubsImm { rn: a, rd: Gpr::x(R31), imm12: c as u16, lsl12: false });
+            return self.flags(&aarch64::SubsImm { rn: a, rd: self.zr(), imm12: c as u16, lsl12: false });
         }
         if (-4095..0).contains(&c) {
-            return self.flags(&aarch64::AddsImm { rn: a, rd: Gpr::x(R31), imm12: (-c) as u16, lsl12: false });
+            return self.flags(&aarch64::AddsImm { rn: a, rd: self.zr(), imm12: (-c) as u16, lsl12: false });
         }
         let k = self.li(c);
         self.cmp(a, k)
@@ -707,31 +756,31 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn or_imm(&mut self, a: ValueId, k: i64) -> ValueId {
-        self.v(&aarch64::OrrImm { rn: a, rd: XV, imm: k as u64 })
+        self.v(&aarch64::OrrImm { rn: a, rd: self.xv(), imm: k as u64 })
     }
 
     fn xor_imm(&mut self, a: ValueId, k: i64) -> ValueId {
-        self.v(&aarch64::EorImm { rn: a, rd: XV, imm: k as u64 })
+        self.v(&aarch64::EorImm { rn: a, rd: self.xv(), imm: k as u64 })
     }
 
     /// `sdiv` / `udiv`；余数 a - (a / b) * b（`msub`）
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId {
         let q = if signed {
-            self.v(&aarch64::Sdiv { rn: a, rm: b, rd: XV, ..Default::default() })
+            self.v(&aarch64::Sdiv { rn: a, rm: b, rd: self.xv(), ..Default::default() })
         } else {
-            self.v(&aarch64::Udiv { rn: a, rm: b, rd: XV, ..Default::default() })
+            self.v(&aarch64::Udiv { rn: a, rm: b, rd: self.xv(), ..Default::default() })
         };
         if !rem {
             return q;
         }
-        self.v(&aarch64::Msub { rn: q, rm: b, ra: a, rd: XV, ..Default::default() })
+        self.v(&aarch64::Msub { rn: q, rm: b, ra: a, rd: self.xv(), ..Default::default() })
     }
 
     /// 零扩展的取数（`ldrb` / `ldrh` / `ldr w`，见 `mem.rs` 的 Load）
-    fn zero_extended(&mut self, v: ValueId) -> bool {
+    fn zero_extended(&mut self, v: ValueId, w: u32) -> bool {
         let v = self.rw.ssa().value(v);
-        v.defining::<aarch64::Ldrb>().is_some()
-            || v.defining::<aarch64::Ldrh>().is_some()
-            || v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
+        (w >= 8 && v.defining::<aarch64::Ldrb>().is_some())
+            || (w >= 16 && v.defining::<aarch64::Ldrh>().is_some())
+            || (w >= 32 && v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide)))
     }
 }

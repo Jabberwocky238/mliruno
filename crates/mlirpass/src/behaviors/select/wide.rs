@@ -269,7 +269,11 @@ pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: b
     let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
     let Some(x) = e.get(arg) else { return false };
     let (lo, hi) = if signed {
-        let lo = if w == 1 { e.neg(x) } else { x };
+        let lo = match w {
+            1 => e.neg(x),
+            w if E::ANYEXT && w <= 32 => e.sext(x, w),
+            _ => x,
+        };
         let hi = e.ashr(lo, 63);
         (lo, hi)
     } else {

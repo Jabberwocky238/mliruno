@@ -13,7 +13,7 @@ use crate::RuleTable;
 /// `fshl(a, b, c)`：`left` 为假时是 `fshr`
 fn funnel<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, c: ValueId, left: bool) -> bool {
     let Some(w) = e.rw().ssa().value(a).ty().int_width().map(|(w, _)| w).filter(|w| matches!(w, 8 | 16 | 32 | 64)) else { return false };
-    let loose = E::LOOSE && w < 64 && low_bits_only(e.rw(), op);
+    let loose = (E::ANYEXT && w <= 32) || (E::LOOSE && w < 64 && low_bits_only(e.rw(), op));
     let (Some(x), Some(y), Some(n)) = (e.get(a), e.get(b), e.get(c)) else { return false };
     let k = e.const_int(c).map(|k| u32::try_from(k.rem_euclid(i64::from(w))).unwrap_or(0));
     let ext = |e: &mut E, r: ValueId| if w < 64 && !loose { e.sext(r, w) } else { r };

@@ -164,6 +164,9 @@ pub(crate) trait IselTarget: 'static {
 pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 结果只被只看低位的使用者用到时不补符号扩展（见 [`low_bits_only`]）
     const LOOSE: bool;
+    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::set_w32`]），
+    /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；关着时是"按符号扩展存放"的约定
+    const ANYEXT: bool = false;
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
     /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
     const SATURATING_FCVT: bool = false;
@@ -210,8 +213,8 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn const_wide(&self, v: ValueId) -> Option<i128>;
     /// `v` 是整数常量时按其位宽规范化后的值
     fn const_int(&self, v: ValueId) -> Option<i64>;
-    /// `v` 已经是零扩展的（如零扩展的取数），`zext` 不用再扩展
-    fn zero_extended(&mut self, _: ValueId) -> bool {
+    /// `v` 已经是从不多于 `w` 位零扩展来的（如零扩展的取数），`zext` 不用再扩展
+    fn zero_extended(&mut self, _: ValueId, _: u32) -> bool {
         false
     }
 
@@ -237,6 +240,9 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// 之后的整数原语（加减乘、按位、移位、除余、比较、条件选择、常量）出 32 位形式（aarch64 的 W 寄存器，写入清高 32 位）；
+    /// 用完关掉。没有 32 位形式的目标忽略（见 [`Isel::ANYEXT`]）
+    fn set_w32(&mut self, _on: bool) {}
     /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
     const MUL_U32: bool = false;
     /// `a`、`b` 各取低 32 位的无符号 64 位积

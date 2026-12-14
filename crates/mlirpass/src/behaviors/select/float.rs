@@ -176,6 +176,7 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let src = match (w, signed) {
         // i1 为 0 / 1：有符号时 1 即 -1
         (1, true) => e.neg(a),
+        (2..32, true) if E::ANYEXT => e.sext(a, w),
         (1, false) | (64, _) | (_, true) => a,
         (32, false) if E::CVTF_W32 => a,
         (_, false) => e.zext(a, w),
@@ -229,6 +230,7 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     let v = e.fp_to_int(double, signed, w, a);
     let v = match w {
         1 => e.and_imm(v, 1),
+        2..=32 if E::ANYEXT => v,
         2..64 => e.sext(v, w),
         _ => v,
     };
@@ -330,7 +332,7 @@ impl<'a> Select<'a> for llvm::BitcastOp {
             (Scalar::Gp(64), Scalar::Fp(true)) => e.gp_to_fp(true, a),
             (Scalar::Fp(false), Scalar::Gp(32)) => {
                 let w = e.fp_to_gp(false, a);
-                e.sext(w, 32)
+                if E::ANYEXT { w } else { e.sext(w, 32) }
             }
             (Scalar::Fp(true), Scalar::Gp(64)) => e.fp_to_gp(true, a),
             _ => return false,

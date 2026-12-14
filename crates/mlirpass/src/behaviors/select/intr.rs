@@ -255,12 +255,20 @@ impl<'a> Select<'a> for llvm::BitReverseOp {
 
 /// 比较 `a`、`b` 后按 `p` 成立选 `a`，否则 `b`
 fn min_max<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, p: ICmpPredicate) -> bool {
-    if width::<E>(e.rw(), a).is_none() {
-        return false;
-    }
+    let Some(w) = width::<E>(e.rw(), a) else { return false };
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
-    let f = e.cmp(x, y);
+    let f = if E::ANYEXT && w < 32 {
+        let (sx, sy) = (e.sext(x, w), e.sext(y, w));
+        e.cmp(sx, sy)
+    } else {
+        e.set_w32(E::ANYEXT && w == 32);
+        let f = e.cmp(x, y);
+        e.set_w32(false);
+        f
+    };
+    e.set_w32(E::ANYEXT && w <= 32);
     let r = e.select(f, E::cc(p), x, y);
+    e.set_w32(false);
     e.replace(op, &[r]);
     true
 }
@@ -313,7 +321,11 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
     let r = if w < 64 {
         // 在 64 位里算准，再夹到 N 位的范围
-        let (x, y) = if signed { (x, y) } else { (e.zext(x, w), e.zext(y, w)) };
+        let (x, y) = match (signed, E::ANYEXT && w <= 32) {
+            (false, _) => (e.zext(x, w), e.zext(y, w)),
+            (true, true) => (e.sext(x, w), e.sext(y, w)),
+            (true, false) => (x, y),
+        };
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         let (lo, hi) = if signed { (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1) } else { (0, ((1u64 << w) - 1).cast_signed()) };
         // 无符号加只会超上界、无符号减只会低于 0：只夹一边
@@ -331,8 +343,8 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
         } else {
             s
         };
-        // 回到约定：N 位符号扩展
-        e.sext(s, w)
+        // 回到约定：N 位符号扩展（高位不定义的约定下不用）
+        if E::ANYEXT && w <= 32 { s } else { e.sext(s, w) }
     } else if !signed {
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         if add {
