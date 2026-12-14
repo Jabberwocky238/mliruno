@@ -169,8 +169,11 @@ struct Exit {
 enum Cls {
     /// 循环外的值（或常量）：各道相同
     Uniform,
-    /// 地址：指针归纳变量（循环头第几个块参数）加常量字节偏移
-    Addr(usize, i64),
+    /// 地址：`gep` 为 `None` 时是指针归纳变量（循环头第几个块参数）加常量字节偏移；否则是那条 `base[整数归纳变量]`
+    /// 的 `getelementptr`（base 在循环外）再加常量字节偏移
+    Addr { gep: Option<OpId>, iv: usize, off: i64 },
+    /// 整数归纳变量（第几个块参数）加常量：只能当 `getelementptr` 的下标
+    Idx(usize, i64),
     /// 各道不同
     Varying,
 }
@@ -402,8 +405,9 @@ impl<T: IselTarget> Plan<T> {
         }
         let c = match ssa.value(v).def() {
             Def::Arg(b, i) if b == self.header => match self.roles[i as usize] {
-                Role::Iv(Step::Ptr(_)) => Cls::Addr(i as usize, 0),
-                // 整数归纳变量当数据用、别的归约的累加器：v1 不做
+                Role::Iv(Step::Ptr(_)) => Cls::Addr { gep: None, iv: i as usize, off: 0 },
+                Role::Iv(Step::Int(_)) => Cls::Idx(i as usize, 0),
+                // 别的归约的累加器：不做
                 _ => return None,
             },
             Def::Arg(b, _) if self.blocks.contains(&b) => return None,
@@ -412,68 +416,109 @@ impl<T: IselTarget> Plan<T> {
                 if op.is::<llvm::ConstantOp>() {
                     self.order.push(o);
                     Cls::Uniform
+                } else if let Some(x) = op.get::<llvm::AddOp>().filter(|x| cint(ssa, x.lhs).is_some() || cint(ssa, x.rhs).is_some()) {
+                    // 整数归纳变量 + 常量（下标 i + 3）；不是的话按普通运算
+                    let (iv, k) = if cint(ssa, x.rhs).is_some() { (x.lhs, x.rhs) } else { (x.rhs, x.lhs) };
+                    match self.classify(ssa, r, iv, lanes)? {
+                        Cls::Idx(i, c) => {
+                            let w = wv(ssa, v)?;
+                            let k = cint(ssa, k)?;
+                            let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
+                            Cls::Idx(i, c.checked_add(k)?)
+                        }
+                        _ => return self.generic(ssa, r, v, o, lanes),
+                    }
                 } else if let Some(g) = op.get::<llvm::GEPOp>() {
-                    let Cls::Addr(i, off) = self.classify(ssa, r, g.base, lanes)? else { return None };
-                    let d = gep_offset(ssa, &g, &LlvmLayout { ptr_bits: 64 })?;
-                    Cls::Addr(i, off.checked_add(d)?)
+                    let layout = LlvmLayout { ptr_bits: 64 };
+                    match self.classify(ssa, r, g.base, lanes)? {
+                        Cls::Addr { gep, iv, off } => Cls::Addr { gep, iv, off: off.checked_add(gep_offset(ssa, &g, &layout)?)? },
+                        // base[i + c]：循环外的 base、唯一的下标是整数归纳变量加常量
+                        Cls::Uniform => {
+                            let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
+                            let ([k], [ix]) = (&values[..], &g.dynamic_indices[..]) else { return None };
+                            if k.trim().parse::<i64>().ok()? != i64::from(i32::MIN) {
+                                return None;
+                            }
+                            let Cls::Idx(i, c) = self.classify(ssa, r, *ix, lanes)? else { return None };
+                            let Attribute::Type(et) = &g.elem_type else { return None };
+                            let scale = i64::try_from(crate::alias::size_of(&layout, et)?).ok()?;
+                            Cls::Addr { gep: Some(o), iv: i, off: c.checked_mul(scale)? }
+                        }
+                        _ => return None,
+                    }
                 } else if let Some(ld) = op.get::<llvm::LoadOp>() {
-                    let Cls::Addr(i, _) = self.classify(ssa, r, ld.addr, lanes)? else { return None };
-                    let Role::Iv(Step::Ptr(s)) = self.roles[i] else { return None };
+                    let Cls::Addr { gep, iv, .. } = self.classify(ssa, r, ld.addr, lanes)? else { return None };
+                    // 每圈地址前进的字节数
+                    let advance = match (self.roles[iv], gep) {
+                        (Role::Iv(Step::Ptr(s)), None) => s,
+                        (Role::Iv(Step::Int(s)), Some(g)) => {
+                            let Attribute::Type(et) = &ssa.op(g).get::<llvm::GEPOp>()?.elem_type else { return None };
+                            s.checked_mul(i64::try_from(crate::alias::size_of(&LlvmLayout { ptr_bits: 64 }, et)?).ok()?)?
+                        }
+                        _ => return None,
+                    };
                     let (w, _) = lane_of(ssa, v)?;
-                    // 连续：每圈读的字节数正好是指针的步长
-                    if s <= 0 || u64::from(w) != 8 * s as u64 || w % 8 != 0 {
+                    // 连续：每圈读的字节数正好是地址前进的字节数
+                    if advance <= 0 || u64::from(w) != 8 * advance as u64 || w % 8 != 0 {
                         return None;
                     }
                     lanes.push(w);
                     self.order.push(o);
                     Cls::Varying
                 } else {
-                    let vop = vec_op(ssa, o)?;
-                    let operands = op.operands().to_vec();
-                    let mut any = false;
-                    for &x in &operands {
-                        match self.classify(ssa, r, x, lanes)? {
-                            Cls::Varying => any = true,
-                            Cls::Uniform => {}
-                            Cls::Addr(..) => return None,
-                        }
-                    }
-                    if !any {
-                        // 只用到循环外的值：licm 本该提出去，v1 不管
-                        return None;
-                    }
-                    let res = op.result(0);
-                    let (w, rfloat) = lane_of(ssa, res)?;
-                    // 问目标时的道宽 / 是否浮点：比较看操作数；扩展、截断、浮点宽窄看窄的一边；浮点转整数看源
-                    let (lane, float) = match vop {
-                        VecOp::ICmp => (wv(ssa, operands[0])?, false),
-                        VecOp::ZExt | VecOp::SExt => (wv(ssa, operands[0])?, false),
-                        VecOp::Trunc => (w, false),
-                        VecOp::FToI { .. } | VecOp::FPExt => lane_of(ssa, operands[0])?,
-                        _ => (w, rfloat),
-                    };
-                    let vop = match vop {
-                        VecOp::Shl | VecOp::LShr | VecOp::AShr if cint(ssa, operands[1]).is_none() => match vop {
-                            VecOp::Shl => VecOp::ShlVar,
-                            VecOp::LShr => VecOp::LShrVar,
-                            _ => VecOp::AShrVar,
-                        },
-                        x => x,
-                    };
-                    if !self.scalar && !T::vector_op(vop, lane, float) {
-                        return None;
-                    }
-                    if w > 1 {
-                        lanes.push(w);
-                    }
-                    self.order.push(o);
-                    Cls::Varying
+                    return self.generic(ssa, r, v, o, lanes);
                 }
             }
             _ => Cls::Uniform,
         };
         self.cls.insert(v, c);
         Some(c)
+    }
+
+    /// 循环里的普通运算：操作数都分类过、至少一个各道不同、目标答得出（只交错时不问）
+    fn generic(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, o: OpId, lanes: &mut Vec<u32>) -> Option<Cls> {
+        let op = ssa.op(o);
+        let vop = vec_op(ssa, o)?;
+        let operands = op.operands().to_vec();
+        let mut any = false;
+        for &x in &operands {
+            match self.classify(ssa, r, x, lanes)? {
+                Cls::Varying => any = true,
+                Cls::Uniform => {}
+                Cls::Addr { .. } | Cls::Idx(..) => return None,
+            }
+        }
+        if !any {
+            // 只用到循环外的值：licm 本该提出去，v1 不管
+            return None;
+        }
+        let res = op.result(0);
+        let (w, rfloat) = lane_of(ssa, res)?;
+        // 问目标时的道宽 / 是否浮点：比较看操作数；扩展、截断、浮点宽窄看窄的一边；浮点转整数看源
+        let (lane, float) = match vop {
+            VecOp::ICmp => (wv(ssa, operands[0])?, false),
+            VecOp::ZExt | VecOp::SExt => (wv(ssa, operands[0])?, false),
+            VecOp::Trunc => (w, false),
+            VecOp::FToI { .. } | VecOp::FPExt => lane_of(ssa, operands[0])?,
+            _ => (w, rfloat),
+        };
+        let vop = match vop {
+            VecOp::Shl | VecOp::LShr | VecOp::AShr if cint(ssa, operands[1]).is_none() => match vop {
+                VecOp::Shl => VecOp::ShlVar,
+                VecOp::LShr => VecOp::LShrVar,
+                _ => VecOp::AShrVar,
+            },
+            x => x,
+        };
+        if !self.scalar && !T::vector_op(vop, lane, float) {
+            return None;
+        }
+        if w > 1 {
+            lanes.push(w);
+        }
+        self.order.push(o);
+        self.cls.insert(v, Cls::Varying);
+        Some(Cls::Varying)
     }
 
     fn build(self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>) {
@@ -668,12 +713,20 @@ impl<T: IselTarget> Plan<T> {
         let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
         let vt = vector_ty(&ty, self.vf);
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
-            let Some(Cls::Addr(i, off)) = self.cls.get(&ld.addr).copied() else { return };
-            let Role::Iv(Step::Ptr(s)) = self.roles[i] else { return };
-            let base = vargs[i][0];
+            let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&ld.addr).copied() else { return };
+            let size = lane_of(b.ssa, res).map_or(1, |(w, _)| i64::from(w / 8));
+            // 本圈第 0 道的地址：指针归纳变量本身，或用向量循环里的整数归纳变量重算 base[i]
+            let base = match gep {
+                None => vargs[iv][0],
+                Some(g) => {
+                    let g = b.ssa.op(g).get::<llvm::GEPOp>().expect("分类时是 gep");
+                    let gb = uni.get(&g.base).copied().unwrap_or(g.base);
+                    b.value(&llvm::GEPOp { base: gb, dynamic_indices: vec![vargs[iv][0]], ..g }, at)
+                }
+            };
             let mut out = Vec::with_capacity(self.ic as usize);
             for q in 0..self.ic as i64 {
-                let addr = byte_gep(b, base, off + q * self.vf as i64 * s, at);
+                let addr = byte_gep(b, base, off + q * self.vf as i64 * size, at);
                 out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment: ld.alignment.clone(), ..Default::default() }, at));
             }
             parts.insert(res, out);
@@ -1080,6 +1133,36 @@ mod tests {
         let got = run(src);
         assert!(got.contains("-> vector<2xi64>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert_eq!(got.matches("llvm.load").count(), 3, "两个整向量读 + 余数循环的标量读：{got}");
+    }
+
+    /// 整数下标：`for i in 0..n { s += a[i] * a[i + 3] }`（i32）：VF = 4，按 base[i] 重算地址读整向量
+    #[test]
+    fn int_index() {
+        let src = r#"llvm.func @f(%a: !llvm.ptr, %n: i64) -> i32 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.br ^bb1(%c0, %z : i64, i32)
+^bb1(%i: i64, %s: i32):
+  %go = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %go, ^bb2, ^bb3
+^bb2:
+  %p = llvm.getelementptr %a[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %x = llvm.load %p {alignment = 4 : i64} : !llvm.ptr -> i32
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %i3 = llvm.add %i, %c3 : i64
+  %p3 = llvm.getelementptr %a[%i3] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %y = llvm.load %p3 {alignment = 4 : i64} : !llvm.ptr -> i32
+  %m = llvm.mul %x, %y : i32
+  %s2 = llvm.add %s, %m : i32
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %i1 = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%i1, %s2 : i64, i32)
+^bb3:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("-> vector<4xi32>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
     }
 
     /// 进入块以 cond_br 结尾（先判 p == e 再进循环）、没有专门的前置块：先补前置块再向量化
