@@ -98,6 +98,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     pub(crate) fn translate(mut self, symbol: &str, internal: bool) -> R<String> {
         let ret = self.layout(self.local_ty(mir::RETURN_PLACE));
         let mut params: Vec<(String, String)> = Vec::new();
+        // 形参名 → 它的 `arg_attrs` 字典（引用类型的形参，见 `ref_attrs`）
+        let mut attrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let ret_ty = match self.repr(ret) {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
@@ -131,6 +133,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
                     let p = format!("%arg{i}");
+                    if let Some(d) = self.ref_attrs(self.local_ty(local), true) {
+                        attrs.insert(p.clone(), d);
+                    }
                     params.push((p.clone(), self.imm_ty(s)?));
                     let addr = self.alloca_local(local, l);
                     let mut entry = std::mem::take(&mut self.entry);
@@ -139,6 +144,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 Repr::Pair(a, b, off) => {
                     let (p0, p1) = (format!("%arg{i}a"), format!("%arg{i}b"));
+                    // 宽引用（`&[T]` / `&str` / `&dyn Tr`）：数据指针同细引用，只是没有 dereferenceable
+                    if let Some(d) = self.ref_attrs(self.local_ty(local), false) {
+                        attrs.insert(p0.clone(), d);
+                    }
                     params.push((p0.clone(), self.imm_ty(a)?));
                     params.push((p1.clone(), self.imm_ty(b)?));
                     let addr = self.alloca_local(local, l);
@@ -185,6 +194,19 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
 
         let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+        let sret = matches!(self.repr(ret), Repr::Mem).then(|| ret.size.bytes());
+        let arg_attrs = if attrs.is_empty() {
+            String::new()
+        } else {
+            let ds: Vec<String> = params
+                .iter()
+                .map(|(n, _)| match (n.as_str(), sret) {
+                    ("%sret", Some(size)) => format!("{{llvm.sret = !llvm.array<{size} x i8>}}"),
+                    _ => attrs.get(n).cloned().unwrap_or_else(|| "{}".to_string()),
+                })
+                .collect();
+            format!("arg_attrs = [{}], ", ds.join(", "))
+        };
         let tys: Vec<String> = params.into_iter().map(|(_, t)| t).collect();
         // `#[inline(never)]` / `#[inline(always)]`：给内联 pass 看（同 rustc_codegen_llvm 的 noinline / alwaysinline）
         let inline = match self.cx.tcx.codegen_instance_attrs(self.instance.def).inline {
@@ -194,7 +216,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
-            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, (matches!(self.repr(ret), Repr::Mem)).then(|| ret.size.bytes()), inline),
+            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, if arg_attrs.is_empty() { sret } else { None }, &format!("{arg_attrs}{inline}")),
             args.join(", "),
             self.entry,
             self.body
@@ -202,6 +224,32 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     // ---------- 基础设施 ----------
+
+    /// 引用类型形参的 `arg_attrs` 字典（同 rustc 给 LLVM 的：`&T` 且 `T: Freeze` 为 readonly；都有 nonnull、noundef、
+    /// align，`sized` 时另有 dereferenceable）。
+    /// 不是引用（含 `Box`、裸指针）返回 `None`。按内存传的形参不标：调用方可能直接传自己变量的地址
+    fn ref_attrs(&self, ty: Ty<'tcx>, sized: bool) -> Option<String> {
+        let ty::Ref(_, inner, m) = *ty.kind() else { return None };
+        let tcx = self.cx.tcx;
+        let env = self.cx.typing_env();
+        let mut d: Vec<String> = Vec::new();
+        // noalias（`&T` 且 `T: Freeze`、`&mut T` 且 `T: Unpin`）暂不标：内联遇到 noalias 形参会插
+        // `llvm.intr.experimental.noalias.scope.decl`，GVN 现在把它当成会改内存，反而挡住了提升（iters 动态指令 +24%）。
+        // 等别名层认得它再标
+        if m == ty::Mutability::Not && inner.is_freeze(tcx, env) {
+            d.push("llvm.readonly".into());
+        }
+        d.extend(["llvm.nonnull".into(), "llvm.noundef".into()]);
+        // `dyn Tr` 的对齐在虚表里，布局给的 1 不算数，不标
+        if !matches!(inner.kind(), ty::Dynamic(..)) {
+            let l = self.layout(inner);
+            d.push(format!("llvm.align = {} : i64", l.align.bytes()));
+            if sized && l.is_sized() && l.size.bytes() > 0 {
+                d.push(format!("llvm.dereferenceable = {} : i64", l.size.bytes()));
+            }
+        }
+        Some(format!("{{{}}}", d.join(", ")))
+    }
 
     /// 按调用约定为布局 `l` 的一个值添形参（名字以 `name` 开头），返回形参组成的值
     fn param(&mut self, params: &mut Vec<(String, String)>, name: String, l: TyAndLayout<'tcx>) -> R<Val> {
@@ -1831,9 +1879,42 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// aarch64 上 `n` 个 `t` 元素正好 128 位、NEON 选指令接得住（元素 i8 / i16 / i32 / f32）的向量
     fn neon_vector(&self, n: u64, s: Scalar, t: &str) -> bool {
         self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
-            // 只做 4 道及以上的（元素不宽于 32 位）：两道的 64 位元素经内存拼进 / 拆出 q 寄存器，比逐元素两次标量运算还贵
+            // 只做元素不宽于 32 位的：两道的 64 位元素经内存拼进 / 拆出 q 寄存器，比逐元素两次标量运算还贵
             && matches!(t, "i8" | "i16" | "i32" | "f32")
-            && n * s.size(&self.cx).bits() == 128
+            // 128 位整个做；64 位（`uint8x8_t` 等）放在 q 寄存器的低半做，见 [`Self::vload`]
+            && matches!(n * s.size(&self.cx).bits(), 64 | 128)
+    }
+
+    /// NEON 路径上向量的道数：总按 128 位算（64 位的向量放在低半，高半的道跟着算、结果不用）
+    fn neon_lanes(&self, s: Scalar) -> u64 {
+        128 / s.size(&self.cx).bits()
+    }
+
+    /// 从 `addr` 读 `n` 道 `t` 的向量，得 128 位的 `vector<道数 x t>`（[`Self::neon_lanes`]）；
+    /// 64 位的读成 `i64` 放进全 0 向量的第 0 道（选成一条 `fmov d, x`）
+    fn vload(&mut self, addr: &str, n: u64, s: Scalar, t: &str) -> String {
+        let w = self.neon_lanes(s);
+        if n == w {
+            return self.emit(format!("llvm.load {addr} : !llvm.ptr -> vector<{w}x{t}>"));
+        }
+        let x = self.emit(format!("llvm.load {addr} : !llvm.ptr -> i64"));
+        let z = self.emit("llvm.mlir.zero : vector<2xi64>".to_string());
+        let c = self.int_const("i64", 0);
+        let v = self.emit(format!("llvm.insertelement {x}, {z}[{c} : i64] : vector<2xi64>"));
+        self.emit(format!("llvm.bitcast {v} : vector<2xi64> to vector<{w}x{t}>"))
+    }
+
+    /// 把 [`Self::vload`] 形式的向量 `v`（`vector<道数 x t>`）写回 `addr` 的 `n` 道：64 位的只写低半
+    fn vstore(&mut self, v: &str, addr: &str, n: u64, s: Scalar, t: &str) {
+        let w = self.neon_lanes(s);
+        if n == w {
+            let _ = writeln!(self.body, "  llvm.store {v}, {addr} : vector<{w}x{t}>, !llvm.ptr");
+            return;
+        }
+        let b = self.emit(format!("llvm.bitcast {v} : vector<{w}x{t}> to vector<2xi64>"));
+        let c = self.int_const("i64", 0);
+        let x = self.emit(format!("llvm.extractelement {b}[{c} : i64] : vector<2xi64>"));
+        let _ = writeln!(self.body, "  llvm.store {x}, {addr} : i64, !llvm.ptr");
     }
 
     fn simd(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<bool> {
@@ -2004,29 +2085,28 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 // aarch64 上正好 128 位、NEON 选指令接得住的：整个向量读进来做一次（`vector<NxT>` 的 llvm op），不逐元素展开
                 // NEON 没有整数除 / 取余
                 let neon_op = !matches!(op, "sdiv" | "udiv" | "srem" | "urem" | "frem");
-                if neon_op && self.neon_vector(n, s, &t) {
-                    let vt = format!("vector<{n}x{t}>");
-                    let va = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
-                    let vb = self.emit(format!("llvm.load {b} : !llvm.ptr -> {vt}"));
-                    let r = match cmp_of {
-                        Some((kind, p)) => {
-                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
-                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
+                // 比较的结果元素与操作数同宽时才整个做（结果也是同样的 128 / 64 位向量）
+                let dscalar = match self.repr(self.layout(dl.ty.simd_size_and_type(tcx).1)) {
+                    Repr::Scalar(ds) => Some(ds),
+                    _ => None,
+                };
+                let same_width = cmp_of.is_none() || dscalar.is_some_and(|ds| ds.size(&self.cx) == s.size(&self.cx));
+                if neon_op && same_width && self.neon_vector(n, s, &t) {
+                    let w = self.neon_lanes(s);
+                    let vt = format!("vector<{w}x{t}>");
+                    let va = self.vload(&a, n, s, &t);
+                    let vb = self.vload(&b, n, s, &t);
+                    let (r, rs) = match (cmp_of, dscalar) {
+                        (Some((kind, p)), Some(ds)) => {
                             let dt = self.mem_ty(ds)?;
-                            let c = self.emit(format!("\"llvm.{kind}\"({va}, {vb}) <{{predicate = {p} : i64}}> : ({vt}, {vt}) -> vector<{n}xi1>"));
-                            self.emit(format!("llvm.sext {c} : vector<{n}xi1> to vector<{n}x{dt}>"))
+                            let c = self.emit(format!("\"llvm.{kind}\"({va}, {vb}) <{{predicate = {p} : i64}}> : ({vt}, {vt}) -> vector<{w}xi1>"));
+                            (self.emit(format!("llvm.sext {c} : vector<{w}xi1> to vector<{w}x{dt}>")), ds)
                         }
-                        None => self.emit(format!("llvm.{op} {va}, {vb} : {vt}")),
+                        _ => (self.emit(format!("llvm.{op} {va}, {vb} : {vt}")), s),
                     };
                     if let Some(d) = daddr.as_deref() {
-                        let rt = if cmp_of.is_some() {
-                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
-                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return self.unsupported("SIMD 元素不是标量") };
-                            format!("vector<{n}x{}>", self.mem_ty(ds)?)
-                        } else {
-                            vt
-                        };
-                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {rt}, !llvm.ptr");
+                        let rt = self.mem_ty(rs)?;
+                        self.vstore(&r, d, n, rs, &rt);
                     }
                     return Ok(true);
                 }
@@ -2056,8 +2136,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let float = et.is_floating_point();
                 // aarch64 上 128 位的取负：整个向量做（整数 0 - x，浮点 fneg），选成 NEON
                 if name == "simd_neg" && self.neon_vector(n, s, &t) {
-                    let vt = format!("vector<{n}x{t}>");
-                    let x = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
+                    let vt = format!("vector<{}x{t}>", self.neon_lanes(s));
+                    let x = self.vload(&a, n, s, &t);
                     let r = if float {
                         self.emit(format!("llvm.fneg {x} : {vt}"))
                     } else {
@@ -2065,7 +2145,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         self.emit(format!("llvm.sub {z}, {x} : {vt}"))
                     };
                     if let Some(d) = daddr.as_deref() {
-                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {vt}, !llvm.ptr");
+                        self.vstore(&r, d, n, s, &t);
                     }
                     return Ok(true);
                 }
@@ -2093,16 +2173,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let mt = self.mem_ty(ms)?;
                 let t = self.mem_ty(s)?;
                 // aarch64 上掩码与数据都是 128 位：icmp ne 0 出 i1 向量再整个 select，选成 NEON 的位选择
-                if self.neon_vector(n, ms, &mt) && self.neon_vector(n, s, &t) {
-                    let (mvt, vt) = (format!("vector<{n}x{mt}>"), format!("vector<{n}x{t}>"));
-                    let k = self.emit(format!("llvm.load {m} : !llvm.ptr -> {mvt}"));
-                    let x = self.emit(format!("llvm.load {a} : !llvm.ptr -> {vt}"));
-                    let y = self.emit(format!("llvm.load {b} : !llvm.ptr -> {vt}"));
+                // 掩码与数据同宽（同为 128 位或同为 64 位）时整个做
+                if self.neon_vector(n, ms, &mt) && self.neon_vector(n, s, &t) && ms.size(&self.cx) == s.size(&self.cx) {
+                    let w = self.neon_lanes(s);
+                    let (mvt, vt) = (format!("vector<{w}x{mt}>"), format!("vector<{w}x{t}>"));
+                    let k = self.vload(&m, n, ms, &mt);
+                    let x = self.vload(&a, n, s, &t);
+                    let y = self.vload(&b, n, s, &t);
                     let z = self.emit(format!("llvm.mlir.zero : {mvt}"));
-                    let c = self.emit(format!("\"llvm.icmp\"({k}, {z}) <{{predicate = {} : i64}}> : ({mvt}, {mvt}) -> vector<{n}xi1>", icmp_pred("ne")));
-                    let r = self.emit(format!("llvm.select {c}, {x}, {y} : vector<{n}xi1>, {vt}"));
+                    let c = self.emit(format!("\"llvm.icmp\"({k}, {z}) <{{predicate = {} : i64}}> : ({mvt}, {mvt}) -> vector<{w}xi1>", icmp_pred("ne")));
+                    let r = self.emit(format!("llvm.select {c}, {x}, {y} : vector<{w}xi1>, {vt}"));
                     if let Some(d) = daddr.as_deref() {
-                        let _ = writeln!(self.body, "  llvm.store {r}, {d} : {vt}, !llvm.ptr");
+                        self.vstore(&r, d, n, s, &t);
                     }
                     return Ok(true);
                 }
