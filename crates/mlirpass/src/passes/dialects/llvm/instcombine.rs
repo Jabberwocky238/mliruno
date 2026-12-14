@@ -693,6 +693,21 @@ impl<'a> Rule<'a> for ICmp {
         // 栈上槽的地址不是 0（同 LLVM isKnownNonZero 对 alloca）：切片判空 `ptrtoint(alloca) <= 0` 折掉，
         // 否则 ptrtoint 让 SROA 把槽当逃逸（matmul4 末尾 m.iter().flatten() 的 m）
         let alloca_addr = rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>().is_some_and(|p| rw.ssa().value(p.arg).defining::<llvm::AllocaOp>().is_some());
+        // (a - b) 与 0：ugt / ne → a != b，ule / eq → a == b（减法回绕，差为 0 当且仅当相等；同 LLVM instcombine）。
+        // 数组 IntoIter 的 `end - start > 0`（stride_load 外层）由此成计数出口，可以完全展开
+        if cb == Some(0)
+            && let Some(d) = rw.ssa().value(r.lhs).defining::<llvm::SubOp>()
+        {
+            let pred = match r.predicate {
+                ICmpPredicate::Ugt | ICmpPredicate::Ne => Some(ICmpPredicate::Ne),
+                ICmpPredicate::Ule | ICmpPredicate::Eq => Some(ICmpPredicate::Eq),
+                _ => None,
+            };
+            if let Some(predicate) = pred {
+                let new = llvm::ICmpOp { lhs: d.rhs, rhs: d.lhs, predicate, ..r.clone() };
+                return rw.update(op, &new);
+            }
+        }
         if alloca_addr && cb == Some(0) {
             match r.predicate {
                 ICmpPredicate::Eq | ICmpPredicate::Ule => return to_const(rw, op, 1, 0),
@@ -1019,6 +1034,21 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 数组 IntoIter 的 `end - start > 0` 化成 `start != end`
+    #[test]
+    fn sub_gt_zero_is_ne() {
+        let src = r#"llvm.func @f(%i: i64) -> i1 {
+  %c4 = llvm.mlir.constant(4 : i64) : i64
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %d = llvm.sub %c4, %i : i64
+  %c = llvm.icmp "ugt" %d, %z : i64
+  llvm.return %c : i1
+}
+"#;
+        let got = run(src);
+        assert!(got.contains(r#"llvm.icmp "ne""#) && !got.contains("llvm.sub"), "{got}");
     }
 
     /// 栈上槽的地址判空（切片迭代器的 `ptrtoint <= 0`）折成假
