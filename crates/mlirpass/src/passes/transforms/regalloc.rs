@@ -344,16 +344,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs)?;
         let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs)?;
+        // 合进源的拷贝（[`Prog::coalesce`]）：寄存器 operand 已改读源所在位置里的值；剩下的使用者只有跳转实参（之后删掉），
+        // 先换成源，再删拷贝（它读的源可能是块参数，删掉才不算还有使用者）
+        for o in prog.elided() {
+            let r = self.ssa().op(o).result(0);
+            let src = self.isa.roles().copy_src(self.ssa(), o).expect("合掉的是拷贝");
+            self.cx.ssa.value_mut(r).replace_all_uses(src);
+            self.cx.ssa.op_mut(o).erase();
+        }
         if let Some(class) = self.isa.spill_class() {
             saved.extend(in_regs.values().filter(|&&n| regs.is_callee(class, n)).map(|&n| (class, n)));
         }
         // 先挑"丢弃"：跳转实参也算使用，删实参之后就看不出来了
         self.sink(&prog, &regs);
         self.drop_args(&prog)?;
-        // 合进源的拷贝（[`Prog::coalesce`]）：使用者已改读源所在寄存器里的值，跳转实参也已删掉
-        for o in prog.elided() {
-            self.cx.ssa.op_mut(o).erase();
-        }
 
         // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的帧指针 + 帧对象
         let mut saves: Vec<(RegClass, u8, i64)> = Vec::new();
