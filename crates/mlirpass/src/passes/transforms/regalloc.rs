@@ -170,6 +170,11 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn remat(&self) -> bool {
         false
     }
+    /// 结果 = 唯一的寄存器 operand 加一个常量（`add` / `sub` 立即数），没有别的作用：以帧指针为 operand 时
+    /// 是栈上地址，可以在用处重做（见 [`Alloc::remat_frame_addrs`]）
+    fn adds_const(&self) -> bool {
+        false
+    }
 }
 
 /// [`Roles`] 的表项：知道具体类型
@@ -182,6 +187,7 @@ pub(super) trait Role {
     fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool;
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
+    fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
@@ -216,6 +222,10 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
         op.get::<T>().is_some_and(|t| t.remat())
+    }
+
+    fn adds_const(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+        op.get::<T>().is_some_and(|t| t.adds_const())
     }
 }
 
@@ -268,6 +278,10 @@ impl Roles {
 
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         self.table.handler(ssa, op)?.sp_offset(ssa, op, sp)
+    }
+
+    fn adds_const(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.table.handler(ssa, op).is_some_and(|h| h.adds_const(ssa.op(op)))
     }
 
     /// `op` 只装常量：它自己可重做，operand 都由可重做、只给它用的 op 定义
@@ -434,6 +448,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
             fp
         });
+        if let Some(fp) = fp {
+            self.remat_frame_addrs(fp);
+        }
         self.remat();
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
@@ -651,6 +668,46 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             if !self.ssa().value(v).has_uses() {
                 self.erase_chain(d);
+            }
+        }
+    }
+
+    /// 栈上地址重做：`fp + 常量`（[`MachineOp::adds_const`]）在每个用到它的块里、第一个用处前面重算一次，
+    /// 不从入口一直活到各处（否则占寄存器、压力大时进溢出槽，每次调用都要先存后取）。帧指针跨调用不变
+    fn remat_frame_addrs(&mut self, fp: ValueId) {
+        let roles = self.isa.roles();
+        let defs: Vec<OpId> = self
+            .ssa()
+            .value(fp)
+            .uses()
+            .iter()
+            .map(|u| u.op)
+            .filter(|&o| roles.adds_const(self.ssa(), o) && self.ssa().op(o).results().len() == 1 && self.ssa().op(o).operands() == [fp])
+            .collect();
+        for d in defs {
+            let v = self.ssa().op(d).result(0);
+            let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+            if users.len() <= 1 && users.iter().all(|&u| self.ssa().op(u).parent_block() == self.ssa().op(d).parent_block()) {
+                continue;
+            }
+            let blocks = self.ssa().region(self.region).blocks().to_vec();
+            for b in blocks {
+                let Some(first) = self.ssa().block(b).ops().find(|o| users.contains(o)) else { continue };
+                let mut map = Mapping::new();
+                let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
+                self.cx.ssa.op_mut(c).insert(At::Before(first));
+                let nv = self.ssa().op(c).result(0);
+                for o in self.ssa().block(b).ops().filter(|o| users.contains(o)).collect::<Vec<_>>() {
+                    let operands = self.ssa().op(o).operands().to_vec();
+                    for (i, x) in operands.into_iter().enumerate() {
+                        if x == v {
+                            self.cx.ssa.op_mut(o).set_operand(i, nv);
+                        }
+                    }
+                }
+            }
+            if !self.ssa().value(v).has_uses() {
+                self.cx.ssa.op_mut(d).erase();
             }
         }
     }

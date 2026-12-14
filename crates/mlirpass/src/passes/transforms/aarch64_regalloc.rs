@@ -198,12 +198,20 @@ impl<'a> MachineOp<'a> for aarch64::AddImm {
         let Lo12::Imm(k) = self.imm else { return None };
         (self.rn == sp).then_some(if self.lsl12 { k << 12 } else { k })
     }
+
+    fn adds_const(&self) -> bool {
+        matches!(self.imm, Lo12::Imm(_))
+    }
 }
 
 impl<'a> MachineOp<'a> for aarch64::SubImm {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         let k = i64::from(self.imm12);
         (self.rn == sp).then_some(-(if self.lsl12 { k << 12 } else { k }))
+    }
+
+    fn adds_const(&self) -> bool {
+        true
     }
 }
 
