@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Str, Traits, Type};
+use mlircontext::{Attribute, IntoStatic, OpId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -153,6 +153,69 @@ fn eval(x: u64, d: u64, w: u32) -> u64 {
 }
 
 impl DivByConstant {
+    /// `vector<4xi32>` 的 `x / d`、`x % d`（`d` 是各道相同的常量，循环向量化铺出来的 insertelement + shufflevector）：
+    /// 同标量的魔数乘法：两半各自零扩展相乘（选指令成 umull / umull2），取乘积高 32 位（uzp2），再按修正式右移；取余再乘减。
+    /// 不是这个形状为 `None`
+    #[allow(clippy::too_many_arguments)]
+    fn vector_quotient(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, o: OpId, x: ValueId, d: ValueId, res: &Type<'static>, rem: bool) -> Option<ValueId> {
+        let (n, elem) = crate::alias::fixed_vector(res)?;
+        // 只做 vector<4xi32>（128 位，uzp2 取高半）
+        let w = width(elem).filter(|&w| w == 32 && n == 4)?;
+        let elem = elem.clone().into_static();
+        let sh = ssa.value(d).defining::<llvm::ShuffleVectorOp>()?;
+        let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
+        let Attribute::DenseArray { values, .. } = &sh.mask else { return None };
+        if !values.iter().all(|v| v.trim() == "0") || cint(ssa, ins.position) != Some(0) {
+            return None;
+        }
+        let dv = cint(ssa, ins.value)?;
+        if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
+            return None;
+        }
+        let (m, add, s) = magic(dv, w);
+        let mut b = Build::new(ssa, cx.dialects());
+        let at = At::Before(o);
+        let half_t = Type::vector(&[2], &[], elem.clone());
+        let wide = Type::vector(&[2], &[], Type::int(64));
+        let k = |b: &mut Build<'_, '_>, vt: &Type<'static>, v: u64| {
+            let c = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(elem.clone()) }, res: elem.clone(), ..Default::default() }, at);
+            super::loop_vectorize::splat(b, c, vt, at)
+        };
+        let shuffle = |b: &mut Build<'_, '_>, v1: ValueId, v2: ValueId, lanes: &[u32], res: &Type<'static>| {
+            let mask = Attribute::DenseArray { ty: Type::int(32), values: lanes.iter().map(|l| Str::from(alloc::format!("{l}"))).collect::<Vec<_>>().into_boxed_slice() };
+            b.value(&llvm::ShuffleVectorOp { v1, v2, mask, res: res.clone(), ..Default::default() }, at)
+        };
+        // (x · M) 的高 32 位：两半各自零扩展相乘（umull / umull2），按 32 位道看取奇数道（uzp2），同 LLVM
+        let mn = k(&mut b, &half_t, m);
+        let mw = b.value(&llvm::ZExtOp { arg: mn, res: wide.clone(), ..Default::default() }, at);
+        let mut prods = Vec::new();
+        for lanes in [[0, 1], [2, 3]] {
+            let h = shuffle(&mut b, x, x, &lanes, &half_t);
+            let hw = b.value(&llvm::ZExtOp { arg: h, res: wide.clone(), ..Default::default() }, at);
+            let p = b.value(&llvm::MulOp { lhs: hw, rhs: mw, res: wide.clone(), ..Default::default() }, at);
+            prods.push(b.value(&llvm::BitcastOp { arg: p, res: res.clone(), ..Default::default() }, at));
+        }
+        let t = shuffle(&mut b, prods[0], prods[1], &[1, 3, 5, 7], res);
+        let q = if add {
+            let diff = b.value(&llvm::SubOp { lhs: x, rhs: t, res: res.clone(), ..Default::default() }, at);
+            let c1 = k(&mut b, res, 1);
+            let half = b.value(&llvm::LShrOp { lhs: diff, rhs: c1, res: res.clone(), ..Default::default() }, at);
+            let sum = b.value(&llvm::AddOp { lhs: half, rhs: t, res: res.clone(), ..Default::default() }, at);
+            let cs = k(&mut b, res, u64::from(s - 1));
+            b.value(&llvm::LShrOp { lhs: sum, rhs: cs, res: res.clone(), ..Default::default() }, at)
+        } else if s == 0 {
+            t
+        } else {
+            let cs = k(&mut b, res, u64::from(s));
+            b.value(&llvm::LShrOp { lhs: t, rhs: cs, res: res.clone(), ..Default::default() }, at)
+        };
+        if !rem {
+            return Some(q);
+        }
+        let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+        Some(b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at))
+    }
+
     /// 位宽 `w`（33..=64）的 `x / d`：魔数乘法的高半经 i128 乘法取（选指令时成 `umulh`）
     #[allow(clippy::too_many_arguments)]
     fn wide_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, m: u64, add: bool, s: u32, w: u32, ty: &Type<'static>, at: At) -> mlircontext::ValueId {
@@ -291,6 +354,14 @@ impl Pass for DivByConstant {
             } else {
                 continue;
             };
+            if crate::alias::fixed_vector(&res).is_some() {
+                if let Some(out) = Self::vector_quotient(ssa, cx, o, x, d, &res, rem) {
+                    let r = ssa.op(o).result(0);
+                    ssa.value_mut(r).replace_all_uses(out);
+                    ssa.op_mut(o).erase();
+                }
+                continue;
+            }
             let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
             let Some(dv) = cint(ssa, d) else { continue };
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
@@ -407,6 +478,34 @@ mod tests {
     }
 
     /// 魔数：8 位全部除数、16 位一批除数逐个核对全部被除数；32 位核对边界与一批伪随机值
+    /// vector<4xi32> 的降法按 32 位道算：t = (x·M) 的高 32 位（uzp2 取的），修正式全在 32 位里做，与 x / d 一致
+    #[test]
+    fn vector_lane_formula() {
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut ds = alloc::vec![3u64, 7, 10, 100, 641, 10000, 0x7fff_ffff, 0xffff_fffe];
+        ds.extend((0..200).map(|_| (next() >> 32).max(3)));
+        for d in ds {
+            if d.is_power_of_two() {
+                continue;
+            }
+            let (m, add, s) = magic(d, 32);
+            let mut xs = alloc::vec![0u64, 1, d - 1, d, d + 1, 0xffff_ffff];
+            xs.extend((0..200).map(|_| next() >> 32));
+            for x in xs {
+                let t = ((x * m) >> 32) as u32;
+                let x = x as u32;
+                let q = if add { ((x - t) / 2 + t) >> (s - 1) } else { t >> s };
+                assert_eq!(u64::from(q), u64::from(x) / d, "x = {x}, d = {d}");
+            }
+        }
+    }
+
     #[test]
     fn magic_numbers() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;

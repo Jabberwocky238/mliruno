@@ -53,6 +53,8 @@ pub(super) fn register(t: &mut WidenTable) {
     t.add::<llvm::AddOp>();
     t.add::<llvm::SubOp>();
     t.add::<llvm::MulOp>();
+    t.add::<llvm::UDivOp>();
+    t.add::<llvm::URemOp>();
     t.add::<llvm::AndOp>();
     t.add::<llvm::OrOp>();
     t.add::<llvm::XOrOp>();
@@ -116,6 +118,37 @@ impl<'a> Widen<'a> for llvm::MulOp {
 
     fn reduction(&self) -> Option<(Reduction, ValueId, ValueId)> {
         Some((Reduction::Int(ReduceKind::Mul), self.lhs, self.rhs))
+    }
+}
+
+/// 除以常量 `d` 的无符号除法 / 取余能按道做：道宽 32（`llvm-div-by-constant` 只降 vector<4xi32>）、`d` 不是 0 / 1 / 2 的幂（instcombine 已改移位）时，
+/// `llvm-div-by-constant` 把向量版改成魔数的加宽乘（umull）加移位，问目标的是加宽乘
+fn udiv_const_lanes(ssa: &SsaCfg<'_>, op: OpId, d: ValueId) -> Option<Lanes> {
+    let w = int_lane(ssa, ssa.op(op).result(0)).filter(|&w| w == 32)?;
+    let dv = ssa.const_int(d).and_then(|c| c.as_u64())?;
+    if dv < 2 || dv >= 1u64 << w || dv.is_power_of_two() {
+        return None;
+    }
+    Some(Lanes { op: VecOp::MulWide { signed: false }, lane: w, float: false })
+}
+
+impl<'a> Widen<'a> for llvm::UDivOp {
+    fn lanes(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<Lanes> {
+        udiv_const_lanes(ssa, op, self.rhs)
+    }
+
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        put(ssa, &llvm::UDivOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
+    }
+}
+
+impl<'a> Widen<'a> for llvm::URemOp {
+    fn lanes(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<Lanes> {
+        udiv_const_lanes(ssa, op, self.rhs)
+    }
+
+    fn widen(&self, ssa: &mut SsaCfg<'a>, xs: &[ValueId], res: Type<'static>, at: At) -> ValueId {
+        put(ssa, &llvm::URemOp { lhs: xs[0], rhs: xs[1], res, ..self.clone() }, at)
     }
 }
 
