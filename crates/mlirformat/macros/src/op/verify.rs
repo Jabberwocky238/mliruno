@@ -32,7 +32,8 @@ const TYPE_CONSTRAINTS: [&str; 71] = [
 ];
 
 /// 公共属性约束词汇（`mlirformat` 导出的、实现 `AttrConstraint` 的类型，名字同 ODS）；用法同上，项的字段是属性时生成属性约束的检查
-const ATTR_CONSTRAINTS: [&str; 52] = [
+const ATTR_CONSTRAINTS: [&str; 66] = [
+    "AnyAttr", "SymbolRefAttr", "FlatSymbolRefAttr", "DictionaryAttr", "AffineMapAttr", "TypedArrayAttr", "StrArrayAttr", "TypeArrayAttr", "SymbolRefArrayAttr", "FlatSymbolRefArrayAttr", "BoolArrayAttr", "AffineMapArrayAttr", "DictArrayAttr", "IndexListArrayAttr",
     "AnyAttrOf", "ArrayAttr", "ArrayCount", "ArrayMaxCount", "ArrayMinCount", "BoolAttr", "ConfinedAttr", "DenseArrayCount", "DenseArrayMaxCt", "DenseArrayMinCt",
     "DenseArrayNonNegative", "DenseArraySorted", "DenseArrayStrictlyPositive", "DenseArrayStrictlySorted", "DenseBoolArrayAttr", "DenseI8ArrayAttr", "DenseI16ArrayAttr",
     "DenseI32ArrayAttr", "DenseI64ArrayAttr", "DenseIntArrayAttr", "F16Attr", "F32Attr", "F64Attr", "FloatAttr", "I1Attr", "I8Attr", "I16Attr", "I32ArrayAttr", "I32Attr",

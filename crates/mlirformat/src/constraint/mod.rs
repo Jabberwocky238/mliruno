@@ -15,6 +15,7 @@ mod type_matches;
 mod types;
 
 pub use attrs::{
+    AnyAttr, SymbolRefAttr, FlatSymbolRefAttr, DictionaryAttr, AffineMapAttr, TypedArrayAttr, StrArrayAttr, TypeArrayAttr, SymbolRefArrayAttr, FlatSymbolRefArrayAttr, BoolArrayAttr, AffineMapArrayAttr, DictArrayAttr, IndexListArrayAttr,
     AnyAttrOf, AnyOfAttrs, ArrayAttr, ArrayCount, ArrayMaxCount, ArrayMinCount, AttrConstraint, AttrField, BoolAttr, ConfinedAttr, DenseArrayCount, DenseArrayMaxCt, DenseArrayMinCt, DenseArrayNonNegative,
     DenseArraySorted, DenseArrayStrictlyPositive, DenseArrayStrictlySorted, DenseBoolArrayAttr, DenseI8ArrayAttr, DenseI16ArrayAttr, DenseI32ArrayAttr, DenseI64ArrayAttr, DenseIntArrayAttr, F16Attr,
     F32Attr, F64Attr, FloatAttr, I1Attr, I8Attr, I16Attr, I32ArrayAttr, I32Attr, I64ArrayAttr, I64Attr, IndexAttr, IntArrayAttr, IntAttr, IntIsOneOf, IntMaxValue, IntMinValue, IntNEQValue, IntNonNegative,

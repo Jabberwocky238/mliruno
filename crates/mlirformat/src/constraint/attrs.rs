@@ -338,6 +338,102 @@ pub type DenseI16ArrayAttr = DenseIntArrayAttr<16>;
 pub type DenseI32ArrayAttr = DenseIntArrayAttr<32>;
 pub type DenseI64ArrayAttr = DenseIntArrayAttr<64>;
 
+/// `AnyAttr`
+pub struct AnyAttr;
+
+impl AttrConstraint for AnyAttr {
+    fn holds(_: &Attribute<'_>) -> bool {
+        true
+    }
+
+    fn summary() -> String {
+        String::from("any attribute")
+    }
+}
+
+/// `SymbolRefAttr`：`@a` 或 `@a::@b`
+pub struct SymbolRefAttr;
+
+impl AttrConstraint for SymbolRefAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::SymbolRef(_))
+    }
+
+    fn summary() -> String {
+        String::from("symbol reference attribute")
+    }
+}
+
+/// `FlatSymbolRefAttr`：只有一段的 `@a`
+pub struct FlatSymbolRefAttr;
+
+impl AttrConstraint for FlatSymbolRefAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::SymbolRef(p) if p.len() == 1)
+    }
+
+    fn summary() -> String {
+        String::from("flat symbol reference attribute")
+    }
+}
+
+/// `DictionaryAttr`
+pub struct DictionaryAttr;
+
+impl AttrConstraint for DictionaryAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Dict(_))
+    }
+
+    fn summary() -> String {
+        String::from("dictionary of named attribute values")
+    }
+}
+
+/// `AffineMapAttr`
+pub struct AffineMapAttr;
+
+impl AttrConstraint for AffineMapAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Builtin { name, .. } if name == "affine_map")
+    }
+
+    fn summary() -> String {
+        String::from("AffineMap attribute")
+    }
+}
+
+/// `TypedArrayAttrBase<元素, "名字">` 一族：元素都满足 `E` 的数组；`N` 选名字（见各别名）
+pub struct TypedArrayAttr<E, const N: u8>(PhantomData<E>);
+
+impl<E: AttrConstraint, const N: u8> AttrConstraint for TypedArrayAttr<E, N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Array(xs) if xs.iter().all(E::holds))
+    }
+
+    fn summary() -> String {
+        String::from(match N {
+            0 => "string array attribute",
+            1 => "type array attribute",
+            2 => "symbol ref array attribute",
+            3 => "flat symbol ref array attribute",
+            4 => "1-bit boolean array attribute",
+            5 => "AffineMap array attribute",
+            6 => "Array of dictionary attributes",
+            _ => "Array of 64-bit integer array attributes",
+        })
+    }
+}
+
+pub type StrArrayAttr = TypedArrayAttr<StrAttr, 0>;
+pub type TypeArrayAttr = TypedArrayAttr<TypeAttr, 1>;
+pub type SymbolRefArrayAttr = TypedArrayAttr<SymbolRefAttr, 2>;
+pub type FlatSymbolRefArrayAttr = TypedArrayAttr<FlatSymbolRefAttr, 3>;
+pub type BoolArrayAttr = TypedArrayAttr<BoolAttr, 4>;
+pub type AffineMapArrayAttr = TypedArrayAttr<AffineMapAttr, 5>;
+pub type DictArrayAttr = TypedArrayAttr<DictionaryAttr, 6>;
+pub type IndexListArrayAttr = TypedArrayAttr<I64ArrayAttr, 7>;
+
 // ---- ConfinedAttr 的谓词 ----
 
 fn int_value(a: &Attribute<'_>) -> Option<i128> {
