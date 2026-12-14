@@ -1567,3 +1567,8 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 
 - 共享文件（`mlirformat/src/constraint/`、`macros/src/op/*.rs`、`alias/mod.rs`、`mlirformat/src/mem_access.rs`）按 hunk 提交，冲突时等 3 秒重读重试，三次不成找对方协商（CLAUDE.md）。
 - 进度：每人完成一个方言 / 一步就在本表后面追加"完成：…（提交号，行数变化）"，并 SendMessage 给 011c98；回归结果由 011c98 追加。统筹答不了的问用户。
+- 完成：12.17.3 公共词汇（1f，83f58a742，constraint + 宏 1690 → 2590 行）。`TypeConstraint` 改成 trait，约束是同 ODS 名字的标记类型（`mlirformat/src/constraint/`），
+  带参数的用泛型（`I<32>`、`VectorOfLengthAndType<3, I32>`、`LLVM_PointerInAddressSpace<3>`），ODS 类型列表写成元组；方言专有的在方言 `constraints.rs` 实现 `TypeConstraint`，
+  `traits(..)` 里单独用时写 `AnyTypeOf<X>(字段)`（带 `<..>` 的项宏才认作类型约束）。新 trait：`AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch`（`TypeMatch`）、
+  `TypesMatchWith<X>(from, to)`（X 实现 `mlirformat::TypesMatchWith`）、`AttrSizedOperandSegments` / `AttrSizedResultSegments`、`ParentOneOf`。
+  类型约束的下标改成同 ODS 按平铺位置数、可变组报 "variadic of"。
