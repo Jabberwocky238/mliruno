@@ -482,53 +482,7 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
 
 /// 归约的单位元（同 MLIR `arith::getIdentityValueAttr`，不限有限值）；`kind` 是 `AtomicRMWKind` 的编号
 fn identity(kind: i64, ty: &Type<'static>) -> Option<Attribute<'static>> {
-    use memref::AtomicRMWKind as K;
-    use mlirformat::Cases;
-    let int = |lit: alloc::string::String| Some(Attribute::Int { lit: Str::from(lit), ty: Some(ty.clone()) });
-    let float = |lit: &str| Some(Attribute::Float { lit: Str::from(alloc::string::String::from(lit)), ty: Some(ty.clone()) });
-    let width = match ty {
-        Type::Index => 64,
-        Type::Integer { width, .. } => *width,
-        _ => 0,
-    };
-    // 浮点的 ±inf、±NaN 按位写（同 MLIR 的打印）
-    let bits = |neg_inf: bool, inf: bool, nan_neg: bool| -> Option<&'static str> {
-        let Type::Float(k) = ty else { return None };
-        use mlircontext::FloatKind as F;
-        Some(match (k, neg_inf, inf, nan_neg) {
-            (F::F32, true, _, _) => "0xFF800000",
-            (F::F32, _, true, _) => "0x7F800000",
-            (F::F32, _, _, true) => "0xFFC00000",
-            (F::F32, _, _, false) => "0x7FC00000",
-            (F::F64, true, _, _) => "0xFFF0000000000000",
-            (F::F64, _, true, _) => "0x7FF0000000000000",
-            (F::F64, _, _, true) => "0xFFF8000000000000",
-            (F::F64, _, _, false) => "0x7FF8000000000000",
-            (F::F16, true, _, _) => "0xFC00",
-            (F::F16, _, true, _) => "0x7C00",
-            (F::F16, _, _, true) => "0xFE00",
-            (F::F16, _, _, false) => "0x7E00",
-            (F::BF16, true, _, _) => "0xFF80",
-            (F::BF16, _, true, _) => "0x7F80",
-            (F::BF16, _, _, true) => "0xFFC0",
-            (F::BF16, _, _, false) => "0x7FC0",
-            _ => return None,
-        })
-    };
-    match K::from_index(kind)? {
-        K::addf => float("0.000000e+00"),
-        K::addi | K::maxu | K::ori | K::xori => int(alloc::string::String::from("0")),
-        K::andi | K::minu => int(alloc::string::String::from("-1")),
-        K::maxs if width > 0 => int(alloc::format!("{}", if width >= 64 { i64::MIN as i128 } else { -(1i128 << (width - 1)) })),
-        K::mins if width > 0 => int(alloc::format!("{}", if width >= 64 { i64::MAX as i128 } else { (1i128 << (width - 1)) - 1 })),
-        K::muli => int(alloc::string::String::from("1")),
-        K::mulf => float("1.000000e+00"),
-        K::maximumf => float(bits(true, false, false)?),
-        K::minimumf => float(bits(false, true, false)?),
-        K::maxnumf => float(bits(false, false, true)?),
-        K::minnumf => float(bits(false, false, false)?),
-        _ => None,
-    }
+    crate::behaviors::Combiner::of_atomic_rmw(kind)?.identity_attr(ty)
 }
 
 /// 归约运算（同 MLIR `arith::getReductionOp`）

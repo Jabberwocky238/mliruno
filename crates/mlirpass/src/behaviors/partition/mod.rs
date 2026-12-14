@@ -2,13 +2,14 @@
 //!
 //! - [`Sharding`]：一个张量怎么切到网格上（由 `shard.sharding` 读出），[`Sharding::shard_type`] 算出切后每个设备上的类型；
 //! - [`Partition`]：按具体 op 实现；改写只经 [`Partitioner`]（建 op、按映射克隆、查网格、重分片）；
-//! - 一类 op 共有的两种做法：[`trivially_shardable`]（上游 `partitionTriviallyShardableOperation`，结果换成切后的类型）、
-//!   [`parallel_iterators`] / [`identity_maps`]（上游 `IndependentParallelIteratorDomainShardingInterface` / `ElementwiseShardingInterface`）；
+//! - 一类 op 共用的做法 [`Shared`]（上游的通用 ExternalModel：克隆后结果换成切后的类型 [`trivially_shardable`]；或全复制），按 op 名登记；
 //! - 没登记的 op 由 pass 全复制（上游 `partitionFullyReplicatedOperation`），不是本 trait 的缺省。
 
 mod arith;
-mod bufferization;
-mod func;
+mod linalg;
+mod reshard;
+mod tensor;
+mod tosa;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -33,6 +34,8 @@ pub enum IteratorType {
 pub struct Sharding {
     /// 网格的符号名
     grid: Option<String>,
+    /// 读出它的 `shard.sharding` 的结果（要在分区后的 IR 里重建这个分片时克隆它；不参与比较）
+    source: Option<ValueId>,
     /// 张量第 i 维切在哪些网格轴上
     split_axes: Vec<Vec<i64>>,
     halo_sizes: Vec<i64>,
@@ -51,6 +54,7 @@ impl Sharding {
         };
         Some(Self {
             grid,
+            source: Some(v),
             split_axes: s.axes()?,
             halo_sizes: s.halo_sizes(),
             dynamic_halo_sizes: s.dynamic_halo_sizes.clone(),
@@ -62,6 +66,11 @@ impl Sharding {
     /// 只有网格、各维不切（上游 `Sharding(gridAttr)`）
     pub(crate) fn with_grid(grid: String) -> Self {
         Self { grid: Some(grid), ..Self::default() }
+    }
+
+    /// 读出它的 `shard.sharding` 的结果（原 IR 里的值）
+    pub fn source(&self) -> Option<ValueId> {
+        self.source
     }
 
     /// 网格的符号名
@@ -210,12 +219,7 @@ impl<'p, 'a> Partitioner<'p, 'a> {
 
     /// 在分区后的块末尾新建 op `t`
     pub fn create<T: Op<'a>>(&mut self, t: &T) -> OpId {
-        let name = [T::DIALECT, ".", T::NAME].concat();
-        let mut st = t.state();
-        st.kind = self.dialects.kind_of(&name);
-        let op = self.ssa.create(name, st);
-        self.ssa.op_mut(op).insert(At::End(self.block));
-        op
+        self.create_in(self.block, t)
     }
 
     /// 把原 IR 的 `op` 按映射克隆到分区后的块末尾（操作数换成分区后的值，结果记进映射）
@@ -257,13 +261,19 @@ impl<'p, 'a> Partitioner<'p, 'a> {
         s.shard_type(ty, &self.grid_of(s))
     }
 
-    /// 把已按 `from` 切好的 `sharded`（原值类型为 `unsharded`）重分片成 `to`（上游 `reshard`）。
-    /// 现在只有源与目标相同、或都全复制时的直通；其余报错（上游的四种模式见 SPEC 12.21 第二期）
-    pub fn reshard(&mut self, sharded: ValueId, _unsharded: &Type<'_>, from: &Sharding, to: &Sharding) -> Result<ValueId, String> {
-        if from == to || (from.is_full_replication() && to.is_full_replication()) {
-            return Ok(sharded);
-        }
-        Err(format!("Failed to reshard from {from} to {to}"))
+    /// 在块 `b` 末尾新建 op `t`（给本模块建 region 里的 op 用）
+    fn create_in<T: Op<'a>>(&mut self, b: BlockId, t: &T) -> OpId {
+        let name = [T::DIALECT, ".", T::NAME].concat();
+        let mut st = t.state();
+        st.kind = self.dialects.kind_of(&name);
+        let op = self.ssa.create(name, st);
+        self.ssa.op_mut(op).insert(At::End(b));
+        op
+    }
+
+    /// 在 region `r` 末尾新建一个没有参数的块
+    fn new_block(&mut self, r: mlircontext::RegionId) -> BlockId {
+        self.ssa.region_mut(r).add_block()
     }
 
     /// 把 `op` 的第 `i` 个结果的类型改成 `ty`（只给本模块的通用做法用）
@@ -297,32 +307,24 @@ pub fn trivially_shardable(p: &mut Partitioner<'_, '_>, op: OpId, result_shardin
     p.ssa().op(c).results().to_vec()
 }
 
-/// 有秩张量的操作数与结果，每一维一个并行轴（上游 `IndependentParallelIteratorDomainShardingInterface::getLoopIteratorTypes`）
-pub fn parallel_iterators(ssa: &SsaCfg<'_>, op: OpId) -> Vec<IteratorType> {
-    let o = ssa.op(op);
-    let tys = o.operands().iter().chain(o.results()).map(|&v| ssa.value(v).ty());
-    let rank = |t: &Type<'_>| match t {
-        Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor => s.dims().map_or(0, |d| d.len()),
-        _ => 0,
-    };
-    tys.flat_map(|t| core::iter::repeat_n(IteratorType::Parallel, rank(t))).collect()
+/// 一类 op 共用的分区做法，按 op 名逐个登记进表（上游的两个通用 ExternalModel 与 partition 的缺省）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// 上游 `IndependentParallelIteratorDomainShardingInterface` / `ElementwiseShardingInterface`：克隆后结果换成切后的类型
+    Trivial,
+    /// 上游 `ShardingInterface::partition` 的缺省：全复制（按映射克隆）
+    Replicated,
 }
 
-/// 逐元素的 op：每个操作数、结果都是恒等映射（上游 `ElementwiseShardingInterface::getIndexingMaps`）
-pub fn identity_maps(ssa: &SsaCfg<'_>, op: OpId) -> Vec<AffineMap> {
-    let o = ssa.op(op);
-    let Some(&first) = o.operands().first() else { return Vec::new() };
-    let Some(rank) = ssa.value(first).ty().dims().map(|d| d.len()) else { return Vec::new() };
-    let n = o.operands().len() + o.results().len();
-    (0..n).map(|_| AffineMap::identity(u32::try_from(rank).unwrap_or(0))).collect()
-}
-
-/// 逐元素 op 的循环轴：第一个操作数的每一维一个并行轴（上游 `ElementwiseShardingInterface::getLoopIteratorTypes`）
-pub fn elementwise_iterators(ssa: &SsaCfg<'_>, op: OpId) -> Vec<IteratorType> {
-    let Some(&first) = ssa.op(op).operands().first() else { return Vec::new() };
-    match ssa.value(first).ty() {
-        Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor => alloc::vec![IteratorType::Parallel; s.dims().map_or(0, |d| d.len())],
-        _ => Vec::new(),
+impl Handler for Shared {
+    fn partition(&self, p: &mut Partitioner<'_, '_>, op: OpId, _: &[ValueId], _: &[Sharding], result_shardings: &[Sharding]) -> Option<Result<Vec<ValueId>, String>> {
+        Some(Ok(match self {
+            Shared::Trivial => trivially_shardable(p, op, result_shardings),
+            Shared::Replicated => {
+                let c = p.clone_mapped(op);
+                p.ssa().op(c).results().to_vec()
+            }
+        }))
     }
 }
 
@@ -369,9 +371,20 @@ impl PartitionTable {
     pub fn upstream() -> Self {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>();
-        t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::DeallocTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
-        t.add::<dialects::func::Return>();
+        // 上游 Bufferization / Func 的 ShardingExtensions
+        t.shared::<dialects::bufferization::AllocTensorOp>(Shared::Trivial).shared::<dialects::bufferization::DeallocTensorOp>(Shared::Trivial);
+        t.shared::<dialects::bufferization::MaterializeInDestinationOp>(Shared::Trivial);
+        t.shared::<dialects::func::Return>(Shared::Trivial);
+        tensor::register(&mut t);
+        tosa::register(&mut t);
+        linalg::register(&mut t);
         t
+    }
+
+    /// 登记 op `T` 用共用做法 `how`
+    pub fn shared<T: Op<'static>>(&mut self, how: Shared) -> &mut Self {
+        self.table.push(Typed::<T>::name(), Box::new(how));
+        self
     }
 
     /// 按 `op` 的实现分区；没登记为 `None`

@@ -210,6 +210,11 @@ impl Pass for ShardPartition {
         Some("func.func")
     }
 
+    /// 要往上查模块顶层的 `shard.grid`
+    fn reads_outer_symbols(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let Some(mut f) = ssa.op(op).get::<func::FuncOp>() else { return Ok(()) };
         let module = ssa.op(op).ancestors().find(|&a| ssa.op(a).name() == "builtin.module");

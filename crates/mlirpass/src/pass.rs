@@ -52,6 +52,12 @@ pub trait Pass: Send + Sync {
         false
     }
 
+    /// 跑在子 op（如 `func.func`）上时还要只读地查外层（所在模块顶层）的符号，如 shard-partition 查 `shard.grid`：
+    /// 嵌套管线对这类 pass 不把子 op 借出成独立的 IR 并行跑，在原处依次运行（借出的 IR 看不到外层）
+    fn reads_outer_symbols(&self) -> bool {
+        false
+    }
+
     /// 成组按函数跑完模块里各个隔离的子 op 之后，在模块 `op` 上只处理顶层（不进入那些子 op）；缺省什么都不做。
     /// 也会处理模块顶层 op 的按函数 pass（如 cse 删顶层没人用的常量）实现它
     fn run_top<'a>(&self, _cx: PassCx<'_>, _ssa: &mut SsaCfg<'a>, _op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {

@@ -13,7 +13,6 @@
 mod analysis;
 mod cursor;
 mod deps;
-mod kind;
 mod matched;
 mod pattern;
 mod reduction;
@@ -22,7 +21,7 @@ mod vectorizer;
 use analysis::Analysis;
 use cursor::Cursor;
 use deps::Deps;
-use kind::Kind;
+use crate::behaviors::Combiner as Kind;
 use matched::Match;
 use pattern::Pattern;
 use reduction::Reduction;
