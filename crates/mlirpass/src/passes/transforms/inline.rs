@@ -458,6 +458,27 @@ fn sccs(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<
 }
 
 /// `op` 内部 op 的个数（不含它自己）
+/// 不出指令（或并进别的指令）的 op：内联代价里不计
+fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let op = ssa.op(o);
+    if let Some(g) = op.get::<llvm::GEPOp>() {
+        return g.dynamic_indices.is_empty();
+    }
+    op.is::<llvm::BitcastOp>()
+        || op.is::<llvm::TruncOp>()
+        || op.is::<llvm::PtrToIntOp>()
+        || op.is::<llvm::IntToPtrOp>()
+        || op.is::<llvm::ExtractValueOp>()
+        || op.is::<llvm::InsertValueOp>()
+        || op.is::<llvm::UndefOp>()
+        || op.is::<llvm::PoisonOp>()
+        || op.is::<llvm::ZeroOp>()
+        || op.is::<llvm::AssumeOp>()
+        || op.is::<llvm::ExpectOp>()
+        || op.is::<llvm::NoAliasScopeDeclOp>()
+        || op.is::<llvm::ReturnOp>()
+}
+
 fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
     ssa.op(op).preorder().count() - 1
 }
@@ -468,15 +489,21 @@ fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
 /// - 常量（`llvm.mlir.constant`）与 lifetime 标记不计；
 /// - SROA 能消掉的访存（LLVM 的 `SROACostSavings`）：实参是调用者的 `llvm.alloca` 时，被调者里以它（或它上面的
 ///   常量偏移 gep）为地址的 load / store、以及这些 gep 不计。
+/// - 不出指令的 op 不计（同 LLVM `TargetTransformInfo` 里免费的）：`bitcast`、`trunc`、`ptrtoint` / `inttoptr`、
+///   下标全是常量的 `gep`（并进寻址）、`extractvalue` / `insertvalue`、`undef` / `poison` / `zero`、`assume` / `expect`、
+///   `noalias.scope.decl`、`return`；
+/// - 内联后省掉调用本身：减去实参个数 + 1（LLVM 内联代价里调用点的节省）。
+///
+/// 第二个返回值：走得到的块只有一个（LLVM 的 `SingleBBBonus`，上限放宽一半）。
 /// 不是 `llvm.call` 调 `llvm.func` 时同 [`count_ops`]
-fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> usize {
+fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> (usize, bool) {
     let int_const = |v: ValueId| -> Option<i128> {
         let d = ssa.value(v).defining_op()?;
         let c = ssa.op(d).get::<llvm::ConstantOp>()?;
         c.value.int().ok()
     };
-    let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return count_ops(ssa, target) };
-    let Some(&entry) = ssa.region(body).blocks().first() else { return count_ops(ssa, target) };
+    let (Some(c), Some(body)) = (ssa.op(call).get::<llvm::CallOp>(), callable_body(ssa, target)) else { return (count_ops(ssa, target), false) };
+    let Some(&entry) = ssa.region(body).blocks().first() else { return (count_ops(ssa, target), false) };
     let mut known: IdMap<ValueId, i128> = IdMap::default();
     // 指向调用者 alloca 的指针（含其上的 gep）
     let mut local: IdSet<ValueId> = IdSet::default();
@@ -509,7 +536,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> usize {
         }
         for o in ssa.block(b).ops() {
             // 常量与 lifetime 标记不计（同 LLVM 内联代价：lifetime 这类内建是免费的）
-            if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() {
+            if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>() || free_op(ssa, o) {
                 continue;
             }
             if let Some(g) = ssa.op(o).get::<llvm::GEPOp>() {
@@ -539,7 +566,7 @@ fn count_ops_at(ssa: &SsaCfg<'_>, call: OpId, target: OpId) -> usize {
         }
         work.extend(ssa.op(t).successors().iter().copied());
     }
-    n
+    (n.saturating_sub(c.callee_operands.len() + 1), seen.len() == 1)
 }
 
 impl Inline {
@@ -652,8 +679,15 @@ impl Inline {
         // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
         let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
         let limit = self.callee_limit.map(|l| if hint { l * 2 } else { l });
-        if !always && limit.is_some_and(|limit| count_ops_at(ssa, call, target) > limit) && st.uses(ssa, target) != Some(1) {
-            return false;
+        if !always
+            && let Some(limit) = limit
+            && st.uses(ssa, target) != Some(1)
+        {
+            // 只有一个块的被调者上限放宽一半（LLVM 的 SingleBBBonus）
+            let (n, single) = count_ops_at(ssa, call, target);
+            if n > if single { limit + limit / 2 } else { limit } {
+                return false;
+            }
         }
         if let Some(limit) = self.threshold {
             if limit == 0 {
