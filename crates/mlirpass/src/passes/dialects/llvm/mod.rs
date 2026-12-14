@@ -17,6 +17,7 @@ mod memory;
 mod remat_constants;
 mod simplify_cfg;
 mod sroa;
+mod switch_table;
 mod tail_call_elim;
 
 pub use add_comdats::AddComdats;
@@ -33,4 +34,5 @@ pub use loop_rotate::LoopRotate;
 pub use loop_unroll::LoopUnroll;
 pub use remat_constants::RematerializeConstants;
 pub use sroa::ScalarReplacementOfAggregates;
+pub use switch_table::SwitchToTable;
 pub use tail_call_elim::TailCallElim;
