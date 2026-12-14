@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Context, OpId, RegionId, ShapedKind, Type, ValueId};
+use mlircontext::{AffineBin as Bin, AffineExpr, AffineMap, Attribute, Context, Dim, OpId, RegionId, ShapedKind, Type, ValueId};
 
 use super::NamedParts;
 use crate::{Constraint, SsaCfg};
@@ -89,5 +89,101 @@ pub fn check_maps(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap]) ->
             return Err(format!("expected indexing_map #{k} to have {loops} dim(s) to match the number of loops"));
         }
     }
+    loop_ranges(ssa, operands, maps, loops)
+}
+
+/// 操作数的静态形状（非 shaped 为空；动态维为 `Dim::DYNAMIC`）
+fn shape(ty: &Type<'_>) -> Vec<i64> {
+    ty.dims().unwrap_or_default()
+}
+
+/// 循环维取值 `vals` 下表达式的值
+fn eval(e: &AffineExpr, vals: &[i64]) -> Option<i64> {
+    Some(match e {
+        AffineExpr::Dim(d) => *vals.get(usize::try_from(*d).ok()?)?,
+        AffineExpr::Const(c) => *c,
+        AffineExpr::Sym(_) => return None,
+        AffineExpr::Bin(op, a, b) => {
+            let (a, b) = (eval(a, vals)?, eval(b, vals)?);
+            match op {
+                Bin::Add => a.checked_add(b)?,
+                Bin::Mul => a.checked_mul(b)?,
+                Bin::Mod => a.checked_rem_euclid(b)?,
+                Bin::FloorDiv => a.checked_div_euclid(b)?,
+                Bin::CeilDiv => -((-a).checked_div_euclid(b)?),
+            }
+        }
+    })
+}
+
+/// 上游 `IndexingMapOpInterface::verifyImpl` 的形状一致：各循环维的范围取第一个恰为该维的结果所在的形状大小
+/// （`getShapesToLoopsMap`，取不全即不可逆，此时不查），再按 maps 推出每个操作数各维的范围与它的形状比对
+fn loop_ranges(ssa: &SsaCfg<'_>, operands: &[ValueId], maps: &[AffineMap], loops: u32) -> Result<(), String> {
+    let shapes: Vec<Vec<i64>> = operands.iter().map(|&v| shape(ssa.value(v).ty())).collect();
+    let mut end: Vec<Option<i64>> = (0..loops).map(|_| None).collect();
+    for (m, sh) in maps.iter().zip(&shapes) {
+        for (r, &size) in m.results.iter().zip(sh) {
+            if let AffineExpr::Dim(d) = r {
+                if let Some(slot) = end.get_mut(usize::try_from(*d).unwrap_or(usize::MAX)) {
+                    slot.get_or_insert(size);
+                }
+            }
+        }
+    }
+    let Some(end) = end.into_iter().collect::<Option<Vec<i64>>>() else { return Ok(()) };
+    if end.contains(&Dim::DYNAMIC) {
+        return Ok(());
+    }
+    let last: Vec<i64> = end.iter().map(|n| n - 1).collect();
+    let first = alloc::vec![0i64; last.len()];
+    for (k, (m, sh)) in maps.iter().zip(&shapes).enumerate() {
+        for (dim, (r, &size)) in m.results.iter().zip(sh).enumerate() {
+            if size == Dim::DYNAMIC || size == 0 {
+                continue;
+            }
+            let (Some(a), Some(b)) = (eval(r, &first), eval(r, &last)) else { continue };
+            if a.min(b) < 0 {
+                return Err(format!("unexpected result less than 0 at expression #{dim} in {m}"));
+            }
+            let inferred = a.max(b) + 1;
+            if matches!(r, AffineExpr::Dim(_)) {
+                if inferred != size {
+                    return Err(format!("inferred input/output operand #{k} has shape's dimension #{dim} to be {inferred}, but found {size}"));
+                }
+            } else if inferred > size {
+                return Err(format!("inferred input/output operand #{k} has shape's dimension #{dim} to be greater than or equal to {inferred}, but found {size}"));
+            }
+        }
+    }
     Ok(())
+}
+
+/// 卷积 / 池化一类：maps 由步长、膨胀代入后记在 `linalg.memoized_indexing_maps` 属性里（读入时填上）
+pub struct MemoMaps;
+
+impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
+        let Some(maps) = ssa.op(op).data().attr("linalg.memoized_indexing_maps").and_then(|a| a.value.as_ref()).and_then(NamedParts::maps_of) else { return Ok(()) };
+        let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
+        check_maps(ssa, &operands, &maps)
+    }
+}
+
+/// 逐元素命名 op（秩多态）：标量操作数的 map 没有结果，其余是输出秩的恒等 map
+pub struct ElementwiseMaps;
+
+impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for ElementwiseMaps {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
+        let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
+        let Some(&out) = outs.first() else { return Ok(()) };
+        let r = u32::try_from(rank(ssa.value(out).ty())).unwrap_or(0);
+        let maps: Vec<AffineMap> = operands
+            .iter()
+            .map(|&v| {
+                let results = if ssa.value(v).ty().shaped().is_some() { (0..r).map(AffineExpr::Dim).collect() } else { Vec::new() };
+                AffineMap { dims: r, syms: 0, results }
+            })
+            .collect();
+        check_maps(ssa, &operands, &maps)
+    }
 }

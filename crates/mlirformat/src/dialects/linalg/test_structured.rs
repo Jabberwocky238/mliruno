@@ -60,3 +60,27 @@ fn mixed_pooling_nhwc_max() {
   return
 }"#, "expected to have pure tensor or buffer semantics");
 }
+
+#[test]
+fn shape_add() {
+    err::<linalg::Add>(r#"func.func @f(%a0: tensor<128x128xf32>, %a1: tensor<128x128xf32>, %a2: tensor<129x128xf32>) {
+  %r = linalg.add ins(%a0, %a1 : tensor<128x128xf32>, tensor<128x128xf32>) outs(%a2 : tensor<129x128xf32>) -> tensor<129x128xf32>
+  return
+}"#, r#"inferred input/output operand #2 has shape's dimension #0 to be 128, but found 129"#);
+}
+
+#[test]
+fn shape_exp() {
+    err::<linalg::Exp>(r#"func.func @f(%a0: memref<7x14x21xf32>, %a1: memref<8x14x21xf32>) {
+  linalg.exp ins(%a0 : memref<7x14x21xf32>) outs(%a1 : memref<8x14x21xf32>)
+  return
+}"#, r#"inferred input/output operand #1 has shape's dimension #0 to be 7, but found 8"#);
+}
+
+#[test]
+fn shape_pooling_nhwc_max() {
+    err::<linalg::PoolingNhwcMax>(r#"func.func @f(%a0: tensor<1x4x16x1xf32>, %a1: tensor<2x2xf32>, %a2: tensor<2x2x4x1xf32>) {
+  %r = linalg.pooling_nhwc_max {dilations = dense<[1, 2]> : tensor<2xi64>, strides = dense<[2, 4]> : tensor<2xi64>} ins(%a0, %a1 : tensor<1x4x16x1xf32>, tensor<2x2xf32>) outs(%a2 : tensor<2x2x4x1xf32>) -> tensor<2x2x4x1xf32>
+  return
+}"#, r#"inferred input/output operand #2 has shape's dimension #0 to be 1, but found 2"#);
+}

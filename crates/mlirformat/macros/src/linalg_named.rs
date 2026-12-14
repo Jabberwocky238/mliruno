@@ -312,7 +312,13 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
     });
     // 结构化 op 的公共校验（verifyStructuredOpInterface）；写了 / 缺省填上 indexing_maps 的再查 maps
-    let maps_check = if has_maps { quote!(, StructuredMaps(inputs, outputs, indexing_maps)) } else { quote!() };
+    let maps_check = if has_maps {
+        quote!(, StructuredMaps(inputs, outputs, indexing_maps))
+    } else if !memo.is_empty() {
+        quote!(, MemoMaps(inputs, outputs))
+    } else {
+        quote!(, ElementwiseMaps(inputs, outputs))
+    };
     // 生成的 `#[mlir::op(..)]` 参数都用本属性的位置（排版检查据此认出是生成的）
     let op_name = LitStr::new(&name.value(), proc_macro2::Span::call_site());
     Ok(quote! {
