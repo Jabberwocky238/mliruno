@@ -123,6 +123,138 @@ fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     }
 }
 
+// ---- 前驱里已知条件的跳转（LLVM SimplifyCFG 的 `FoldCondBranchOnValueKnownInPredecessor`，JumpThreading 的最小子集）----
+
+/// 后继里一个值代入前驱传来的操作数后的结果
+#[derive(Clone, Copy)]
+enum Known {
+    /// 常量（按位宽截断）
+    Const(u64),
+    /// 等于块外的值
+    Val(ValueId),
+}
+
+/// 一条去向：后继与操作数
+type Edge = (BlockId, Vec<ValueId>);
+
+/// 整数宽度 `w` 的掩码
+fn mask(w: u32, x: u64) -> u64 {
+    if w >= 64 { x } else { x & ((1u64 << w) - 1) }
+}
+
+/// 宽度 `w` 的值按有符号数读
+fn signed(w: u32, x: u64) -> i64 {
+    if w >= 64 || w == 0 { x as i64 } else { ((x << (64 - w)) as i64) >> (64 - w) }
+}
+
+/// 值的整数宽度
+fn width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
+    ssa.value(v).ty().int_width().map(|(w, _)| w)
+}
+
+/// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
+fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
+    let outside = |x: ValueId| match const_int(ssa, x) {
+        Some(c) => Some(Known::Const(mask(width(ssa, x)?, c as u64))),
+        None => Some(Known::Val(x)),
+    };
+    let o = match ssa.value(v).def() {
+        Def::Arg(b, i) if b == succ => return outside(*operands.get(i as usize)?),
+        Def::Arg(..) => return outside(v),
+        Def::Result(o, _) if ssa.op(o).parent_block() == Some(succ) => o,
+        _ => return outside(v),
+    };
+    let w = width(ssa, v)?;
+    let op = ssa.op(o);
+    if let Some(t) = op.get::<llvm::TruncOp>() {
+        return match eval(ssa, succ, operands, t.arg)? {
+            Known::Const(c) => Some(Known::Const(mask(w, c))),
+            // trunc (zext x) 截回 x 的宽度就是 x
+            Known::Val(x) => {
+                let z = ssa.value(x).defining::<llvm::ZExtOp>()?;
+                (width(ssa, z.arg)? == w).then_some(Known::Val(z.arg))
+            }
+        };
+    }
+    if let Some(z) = op.get::<llvm::ZExtOp>() {
+        return match eval(ssa, succ, operands, z.arg)? {
+            Known::Const(c) => Some(Known::Const(c)),
+            Known::Val(_) => None,
+        };
+    }
+    if let Some(x) = op.get::<llvm::XOrOp>() {
+        return match (eval(ssa, succ, operands, x.lhs)?, eval(ssa, succ, operands, x.rhs)?) {
+            (Known::Const(a), Known::Const(b)) => Some(Known::Const(mask(w, a ^ b))),
+            _ => None,
+        };
+    }
+    if let Some(c) = op.get::<llvm::ICmpOp>() {
+        let (Known::Const(a), Known::Const(b)) = (eval(ssa, succ, operands, c.lhs)?, eval(ssa, succ, operands, c.rhs)?) else {
+            return None;
+        };
+        let n = width(ssa, c.lhs)?;
+        let (sa, sb) = (signed(n, a), signed(n, b));
+        use llvm::ICmpPredicate as P;
+        let r = match c.predicate {
+            P::Eq => a == b,
+            P::Ne => a != b,
+            P::Ult => a < b,
+            P::Ule => a <= b,
+            P::Ugt => a > b,
+            P::Uge => a >= b,
+            P::Slt => sa < sb,
+            P::Sle => sa <= sb,
+            P::Sgt => sa > sb,
+            P::Sge => sa >= sb,
+        };
+        return Some(Known::Const(u64::from(r)));
+    }
+    None
+}
+
+/// 后继 `succ` 只由"从块参数算条件"的纯运算（`trunc` / `zext` / `xor` / `icmp`）加 `llvm.cond_br` 组成、块里定义的值
+/// 只在块里用时，代入前驱传来的 `operands` 算条件：条件，以及为真 / 为假的去向（后继的块参数换成传入的值；
+/// 去向的操作数用到块里算的值时为 `None`）
+fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
+    let t = ssa.block(succ).last_op()?;
+    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let local_only = |v: ValueId| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(succ));
+    if !ssa.block(succ).args().iter().all(|&a| local_only(a)) {
+        return None;
+    }
+    for o in ssa.block(succ).ops() {
+        if o == t {
+            break;
+        }
+        let op = ssa.op(o);
+        let pure = op.is::<llvm::TruncOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::XOrOp>() || op.is::<llvm::ICmpOp>();
+        if !pure || !op.results().iter().all(|&r| local_only(r)) {
+            return None;
+        }
+    }
+    let cond = eval(ssa, succ, operands, cb.condition)?;
+    let edge = |dest: BlockId, ops: &[ValueId]| -> Option<Edge> {
+        let mapped = ops
+            .iter()
+            .map(|&v| match ssa.value(v).def() {
+                Def::Arg(b, i) if b == succ => Some(operands[i as usize]),
+                Def::Result(o, _) if ssa.op(o).parent_block() == Some(succ) => None,
+                _ => Some(v),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((dest, mapped))
+    };
+    Some((cond, edge(cb.true_dest, &cb.true_dest_operands), edge(cb.false_dest, &cb.false_dest_operands)))
+}
+
+/// 传常量给 `succ` 时条件确定：确定的去向
+fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    match thread(ssa, succ, operands)? {
+        (Known::Const(c), t, f) => if c & 1 == 1 { t } else { f },
+        _ => None,
+    }
+}
+
 // ---- llvm.br ----
 
 struct Br;
@@ -145,6 +277,21 @@ impl<'a> Rule<'a> for Br {
         }
         if let Some((dest, ops)) = collapse(ssa, succ, &r.dest_operands) {
             return replace_with_br(rw, op, dest, ops);
+        }
+        // 后继的条件由传来的值决定：常量直接跳到去向；等于块外的 i1 值时在这里分支
+        match thread(ssa, succ, &r.dest_operands) {
+            Some((Known::Const(c), t, f)) => {
+                if let Some((dest, ops)) = if c & 1 == 1 { t } else { f } {
+                    return replace_with_br(rw, op, dest, ops);
+                }
+            }
+            Some((Known::Val(x), Some((true_dest, true_dest_operands)), Some((false_dest, false_dest_operands)))) if width(ssa, x) == Some(1) => {
+                let n = llvm::CondBrOp { condition: x, true_dest, true_dest_operands, false_dest, false_dest_operands, ..Default::default() };
+                rw.create(&n, op);
+                rw.replace(op, &[]);
+                return true;
+            }
+            _ => {}
         }
         uniform_block_args(rw, succ)
     }
@@ -197,6 +344,10 @@ impl<'a> Rule<'a> for CondBr {
         // 越过空转后继
         let t = collapse(ssa, r.true_dest, &r.true_dest_operands);
         let f = collapse(ssa, r.false_dest, &r.false_dest_operands);
+        // 某条去向传常量、后继的条件因此确定：直接跳到后继的去向
+        let parent = ssa.op(op).parent_block();
+        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(ssa, r.true_dest, &r.true_dest_operands)).flatten());
+        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, r.false_dest, &r.false_dest_operands)).flatten());
         if t.is_some() || f.is_some() {
             let (true_dest, true_dest_operands) = t.unwrap_or((r.true_dest, r.true_dest_operands.clone()));
             let (false_dest, false_dest_operands) = f.unwrap_or((r.false_dest, r.false_dest_operands.clone()));
@@ -370,6 +521,38 @@ mod tests {
   llvm.return %arg1 : i64
 ^bb2:  // pred: ^bb0
   llvm.return %arg0 : i64
+}
+"#;
+        let got = run(src);
+        assert_eq!(got, want, "{got}");
+    }
+
+    /// 条件由前驱传来的值决定（regex 的 epsilon_closure）：传常量的直接跳到去向，传 `zext x` 的在前驱里按 `x` 分支
+    #[test]
+    fn thread_known_condition() {
+        let src = r#"llvm.func @f(%c: i1, %d: i1, %x: i64, %y: i64) -> i64 {
+  %t = llvm.mlir.constant(1 : i8) : i8
+  llvm.cond_br %c, ^bb1, ^bb2(%t : i8)
+^bb1:
+  %z = llvm.zext %d : i1 to i8
+  llvm.br ^bb2(%z : i8)
+^bb2(%a: i8):
+  %b = llvm.trunc %a : i8 to i1
+  llvm.cond_br %b, ^bb3, ^bb4
+^bb3:
+  llvm.return %x : i64
+^bb4:
+  llvm.return %y : i64
+}
+"#;
+        let want = r#"llvm.func @f(%arg0: i1, %arg1: i1, %arg2: i64, %arg3: i64) -> i64 {
+  llvm.cond_br %arg0, ^bb1, ^bb2
+^bb1:  // pred: ^bb0
+  llvm.cond_br %arg1, ^bb2, ^bb3
+^bb2:  // 2 preds: ^bb0, ^bb1
+  llvm.return %arg2 : i64
+^bb3:  // pred: ^bb1
+  llvm.return %arg3 : i64
 }
 "#;
         let got = run(src);
