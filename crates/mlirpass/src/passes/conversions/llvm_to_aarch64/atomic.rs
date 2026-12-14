@@ -5,8 +5,8 @@
 //!   序：monotonic → `relax`，acquire → `acq`，release → `rel`，acq_rel / seq_cst → `acq_rel`。
 //! - `atomicrmw`：`xchg` → `swp`，`add` → `ldadd`，`sub` → `ldadd` 加相反数，`_and` → `ldclr` 清掉取反的位，`_or` → `ldset`，
 //!   `_xor` → `ldeor`；其余（`nand`、最值、浮点）不转。
-//! - `cmpxchg` 的结果 {旧值, 相等} 只给 `extractvalue` 用：旧值是调用结果（按约定符号扩展），相等是旧值与期望值比较
-//!   （两边都已符号扩展，比 64 位就是比低 N 位）。
+//! - `cmpxchg` 的结果 {旧值, 相等} 只给 `extractvalue` 用：旧值是调用结果，相等是旧值与期望值比较（高位不定义的约定下
+//!   32 位用 W 比较、更窄的先零扩展；旧约定下两边都已符号扩展，比 64 位就是比低 N 位）。
 //! - `fence`：`dmb ish`；单线程作用域（`atomic_signal_fence`）不出指令。
 
 use alloc::format;
@@ -72,7 +72,21 @@ impl<'a> Rule<'a> for CmpXchg {
             return false;
         };
         let Some(want) = e.get(r.cmp) else { return false };
-        let f = e.cmp(old, want);
+        // 高位不定义的约定：32 位用 W 比较，更窄的两边先零扩展
+        let w = n * 8;
+        let f = match w {
+            8 | 16 if super::emit::ANYEXT => {
+                let (a, b) = (e.zext(old, w), e.zext(want, w));
+                e.cmp(a, b)
+            }
+            32 if super::emit::ANYEXT => {
+                e.set_w32(true);
+                let f = e.cmp(old, want);
+                e.set_w32(false);
+                f
+            }
+            _ => e.cmp(old, want),
+        };
         let eq = e.setcc(f, EQ);
         for u in users {
             let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };

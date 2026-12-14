@@ -24,7 +24,7 @@ use mlirformat::dialects::llvm;
 use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, struct_fields, var_fixed};
-use super::emit::{Class, Emit, R31, XV};
+use super::emit::{ANYEXT, Class, Emit, R31, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 参数 / 返回值寄存器的个数（`x0`–`x7`、`v0`–`v7`）
@@ -51,12 +51,20 @@ pub(super) struct Conv {
     pub(super) fixed: Option<usize>,
     /// 各实参是否带 `llvm.zeroext`（Apple arm64 下由调用方零扩展；缺的当没有）
     pub(super) zext: Vec<bool>,
+    /// 各实参是否带 `llvm.signext`（Apple arm64 下由调用方符号扩展到 32 位；高位不定义的约定下才要指令）
+    pub(super) sext: Vec<bool>,
 }
 
 impl Conv {
     /// 按参数属性 `attrs`（`arg_attrs`，`n` 个实参）定 `sret` / `zext`
     pub(super) fn of_attrs(darwin: bool, attrs: Option<&Attribute<'_>>, n: usize) -> Self {
-        Self { darwin, sret: has_attr(attrs, 0, "llvm.sret"), fixed: None, zext: (0..n).map(|i| has_attr(attrs, i, "llvm.zeroext")).collect() }
+        Self {
+            darwin,
+            sret: has_attr(attrs, 0, "llvm.sret"),
+            fixed: None,
+            zext: (0..n).map(|i| has_attr(attrs, i, "llvm.zeroext")).collect(),
+            sext: (0..n).map(|i| has_attr(attrs, i, "llvm.signext")).collect(),
+        }
     }
 
     /// 第 `i` 个实参是变参（Apple arm64 才区别对待）
@@ -196,11 +204,13 @@ impl<'a> Rule<'a> for Return {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        // Apple arm64：带 `llvm.zeroext` 的窄整数返回值由被调方零扩展
-        let zext = self.darwin && {
+        // Apple arm64：带 `llvm.zeroext` / `llvm.signext` 的窄整数返回值由被调方扩展到 32 位
+        let (zext, sext) = if self.darwin {
             let f = rw.ssa().op(op).parent_op();
             let attrs = f.and_then(|f| rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
-            has_attr(attrs.as_ref(), 0, "llvm.zeroext")
+            (has_attr(attrs.as_ref(), 0, "llvm.zeroext"), has_attr(attrs.as_ref(), 0, "llvm.signext"))
+        } else {
+            (false, false)
         };
         let mut e = Emit::new(rw, op);
         let mut implicit = Vec::new();
@@ -222,9 +232,7 @@ impl<'a> Rule<'a> for Return {
                     let Some(p) = e.parts(f) else { return false };
                     xs.extend(p);
                 }
-                if let (true, [Class::X(w @ 2..32)]) = (zext, &cs[..]) {
-                    xs[0] = e.and_imm(xs[0], (1u64 << w) - 1);
-                }
+                xs[0] = ext32(&mut e, xs[0], &cs, zext, sext);
                 if xs.len() != regs.len() {
                     return false;
                 }
@@ -264,11 +272,10 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
     let locs = assign_args(classes, conv);
     let mut xs: Vec<Vec<ValueId>> = xs.to_vec();
     if conv.darwin {
-        // 带 `llvm.zeroext` 的窄整数零扩展到 32 位（值按约定是符号扩展的）
+        // 带 `llvm.zeroext` / `llvm.signext` 的窄整数扩展到 32 位
         for (i, (x, cs)) in xs.iter_mut().zip(classes).enumerate() {
-            if let (true, [Class::X(w @ 2..32)]) = (conv.zext.get(i).copied().unwrap_or(false), &cs[..]) {
-                x[0] = e.and_imm(x[0], (1u64 << w) - 1);
-            }
+            let at = |v: &[bool]| v.get(i).copied().unwrap_or(false);
+            x[0] = ext32(e, x[0], &cs[..], at(&conv.zext), at(&conv.sext));
         }
     }
     let xs: Vec<ValueId> = xs.concat();
@@ -317,12 +324,22 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
         // AAPCS64 不保证窄整数返回值的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
         vals.push(match c {
             Class::X(1) => e.and_imm(phys, 1),
-            Class::X(w) if w < 64 => e.sext(phys, w),
+            Class::X(w) if w < 64 && !ANYEXT => e.sext(phys, w),
             Class::X(_) => e.mv_to(phys, XV),
             Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, Fpr { size: c.fp_reg().expect("浮点"), num: None }),
         });
     }
     Some(vals)
+}
+
+/// Apple arm64 的窄整数实参 / 返回值（类 `cs` 只有一个 2..32 位的整数时）按 `zeroext` / `signext` 扩展到 32 位；
+/// 旧约定下值本来就是符号扩展的，`signext` 不用指令
+fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], zext: bool, sext: bool) -> ValueId {
+    match (cs, zext, sext) {
+        ([Class::X(w @ 2..32)], true, _) => e.and_imm(x, (1u64 << w) - 1),
+        ([Class::X(w @ 2..32)], _, true) if ANYEXT => e.v(&aarch64::Sbfm { rn: x, rd: Gpr { wide: false, num: None }, immr: 0, imms: (*w - 1) as u8 }),
+        _ => x,
+    }
 }
 
 struct Call {

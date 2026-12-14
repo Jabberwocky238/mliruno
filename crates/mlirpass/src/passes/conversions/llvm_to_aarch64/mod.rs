@@ -310,7 +310,7 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, at
                     // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
                     let v = match (phys, c) {
                         (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1 }, at()),
-                        (DataReg::Gpr(_), Class::X(w)) if w < 64 => b.value(&aarch64::Sbfm { rn: x, rd: XV, immr: 0, imms: (w - 1) as u8 }, at()),
+                        (DataReg::Gpr(_), Class::X(w)) if w < 64 && !emit::ANYEXT => b.value(&aarch64::Sbfm { rn: x, rd: XV, immr: 0, imms: (w - 1) as u8 }, at()),
                         (DataReg::Gpr(_), _) => b.value(&aarch64::AddImm { rn: x, rd: XV, imm: Lo12::Imm(0), lsl12: false }, at()),
                         (DataReg::Fpr(f), _) if f.size == FpSize::Q => b.value(&aarch64::OrrV { rn: x, rm: x, rd: aarch64::VBytes::Q, ..Default::default() }, at()),
                         (DataReg::Fpr(f), _) => b.value(&aarch64::Fmov { rn: x, rd: emit::fv(f.size), ..Default::default() }, at()),
@@ -329,7 +329,12 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, at
                     let offset = Lo12::Imm(off);
                     let rt = DataReg::Gpr(XV);
                     let unscaled = false;
+                    let w32 = DataReg::Gpr(Gpr { wide: false, num: None });
                     match c {
+                        // 高位不定义的约定：零扩展取数（同 LLVM）
+                        Class::X(w) if emit::ANYEXT && w <= 8 => b.value(&aarch64::Ldrb { rt: w32, rn: sp, offset, unscaled }, at()),
+                        Class::X(w) if emit::ANYEXT && w <= 16 => b.value(&aarch64::Ldrh { rt: w32, rn: sp, offset, unscaled }, at()),
+                        Class::X(w) if emit::ANYEXT && w <= 32 => b.value(&aarch64::Ldr { rt: w32, rn: sp, offset, unscaled }, at()),
                         Class::X(w) if w > 32 => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled }, at()),
                         Class::X(w) if w > 16 => b.value(&aarch64::Ldrsw { rt, rn: sp, offset, unscaled }, at()),
                         Class::X(w) if w > 8 => b.value(&aarch64::Ldrsh { rt, rn: sp, offset, unscaled }, at()),

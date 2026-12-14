@@ -106,7 +106,7 @@ impl<'a> Rule<'a> for Crc32 {
             return false;
         }
         let insn = alloc::string::String::from(insn);
-        let loose = crate::behaviors::low_bits_only(rw, op);
+        let loose = super::emit::ANYEXT || crate::behaviors::low_bits_only(rw, op);
         let rd = aarch64::Gpr { wide: false, num: None };
         let mut e = Emit::new(rw, op);
         let (Some(rn), Some(rm)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };

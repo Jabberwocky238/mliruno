@@ -135,9 +135,17 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
         let r = self;
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
-        let z = e.zext(x, w);
-        let n = e.clz(z);
-        let n = if w < 64 { e.add_imm(n, -i64::from(64 - w)) } else { n };
+        // 高位不定义的约定下 32 位直接 `clz w`
+        let n = if E::ANYEXT && w == 32 {
+            e.set_w32(true);
+            let n = e.clz(x);
+            e.set_w32(false);
+            n
+        } else {
+            let z = e.zext(x, w);
+            let n = e.clz(z);
+            if w < 64 { e.add_imm(n, -i64::from(64 - w)) } else { n }
+        };
         e.replace(op, &[n]);
         true
     }
@@ -211,8 +219,13 @@ pub(crate) fn swap_bits<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, s: u8, m
 fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
     let Some(w) = width::<E>(e.rw(), x) else { return false };
     let Some(a) = e.get(x) else { return false };
-    let Some(r) = e.reverse(a, bytes) else { return false };
-    let r = if w < 64 { e.ashr(r, (64 - w) as u8) } else { r };
+    // 高位不定义的约定下 32 位直接 `rev w` / `rbit w`
+    let w32 = E::ANYEXT && w == 32;
+    e.set_w32(w32);
+    let r = e.reverse(a, bytes);
+    e.set_w32(false);
+    let Some(r) = r else { return false };
+    let r = if w < 64 && !w32 { e.ashr(r, (64 - w) as u8) } else { r };
     e.replace(op, &[r]);
     true
 }

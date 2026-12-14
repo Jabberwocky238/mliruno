@@ -338,10 +338,13 @@ impl<'a> Select<'a> for llvm::ICmpOp {
 }
 
 fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<ValueId> {
-    E::width_of(&r.res)?;
+    let w = E::width_of(&r.res)?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
-    Some(e.select(flags, E::NE, a, b))
+    e.set_w32(anyext::<E>(w));
+    let v = e.select(flags, E::NE, a, b);
+    e.set_w32(false);
+    Some(v)
 }
 
 /// llvm.select：整数、指针为 `c` 与 0 比较 + 条件选择；浮点转 [`fselect`]
@@ -422,7 +425,9 @@ impl<'a> Select<'a> for llvm::SelectOp {
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = icmp(e, &c) else { return false };
+            e.set_w32(E::width_of(&r.res).is_some_and(anyext::<E>));
             let v = e.select(flags, cond, a, b);
+            e.set_w32(false);
             e.replace(op, &[v]);
             e.rw().erase(d);
             return true;
