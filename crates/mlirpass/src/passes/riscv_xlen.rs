@@ -3,7 +3,7 @@
 //! `impl<X: RvXlen>` 写，不再按运行时的 `xlen == 32` 分支。
 
 use mlircontext::{Op, ValueId};
-use mlirformat::dialects::riscv::{self, Gpr, Lo12, Rv32, Rv64, Xlen};
+use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12, Rv32, Rv64, Xlen};
 
 /// riscv 的 XLEN：寄存器宽（[`Xlen::BITS`]）以外的差异
 pub(crate) trait RvXlen: Xlen + 'static {
@@ -21,6 +21,17 @@ pub(crate) trait RvXlen: Xlen + 'static {
     fn store_word(data: ValueId, rs1: ValueId, offset: Lo12) -> Self::StoreWord;
     /// 常量 `k` 在寄存器里的值：RV32 取低 32 位按有符号数读
     fn li_value(k: i64) -> i64;
+
+    /// 寄存器分配用：`lui` 之后加低 12 位、结果按 32 位符号扩展：`addi`（RV32）/ `addiw`（RV64）
+    type AddImmWord: for<'a> Op<'a>;
+    /// 寄存器分配用：整数 → 浮点寄存器按寄存器宽的位拷贝：`fmv.w.x` / `fmv.d.x`
+    type MvToFp: for<'a> Op<'a>;
+    /// 寄存器分配用：浮点 → 整数寄存器按寄存器宽的位拷贝：`fmv.x.w` / `fmv.x.d`
+    type MvToGp: for<'a> Op<'a>;
+
+    fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> Self::AddImmWord;
+    fn mv_to_fp(rs1: ValueId, rd: Fpr) -> Self::MvToFp;
+    fn mv_to_gp(rs1: ValueId, rd: Gpr) -> Self::MvToGp;
 }
 
 impl RvXlen for Rv32 {
@@ -39,6 +50,22 @@ impl RvXlen for Rv32 {
     fn li_value(k: i64) -> i64 {
         i64::from(k as i32)
     }
+
+    type AddImmWord = riscv::Addi;
+    type MvToFp = riscv::FmvWX;
+    type MvToGp = riscv::FmvXW;
+
+    fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> riscv::Addi {
+        riscv::Addi { rs1, rd, imm }
+    }
+
+    fn mv_to_fp(rs1: ValueId, rd: Fpr) -> riscv::FmvWX {
+        riscv::FmvWX { rs1, rd, ..Default::default() }
+    }
+
+    fn mv_to_gp(rs1: ValueId, rd: Gpr) -> riscv::FmvXW {
+        riscv::FmvXW { rs1, rd, ..Default::default() }
+    }
 }
 
 impl RvXlen for Rv64 {
@@ -56,5 +83,21 @@ impl RvXlen for Rv64 {
 
     fn li_value(k: i64) -> i64 {
         k
+    }
+
+    type AddImmWord = riscv::Addiw;
+    type MvToFp = riscv::FmvDX;
+    type MvToGp = riscv::FmvXD;
+
+    fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> riscv::Addiw {
+        riscv::Addiw { rs1, rd, imm }
+    }
+
+    fn mv_to_fp(rs1: ValueId, rd: Fpr) -> riscv::FmvDX {
+        riscv::FmvDX { rs1, rd, ..Default::default() }
+    }
+
+    fn mv_to_gp(rs1: ValueId, rd: Gpr) -> riscv::FmvXD {
+        riscv::FmvXD { rs1, rd, ..Default::default() }
     }
 }

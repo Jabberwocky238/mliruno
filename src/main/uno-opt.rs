@@ -22,6 +22,7 @@ mod machine;
 
 use machine::Machine;
 
+use mliruno::format::dialects::riscv::{Rv32, Rv64};
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
@@ -562,7 +563,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     _ => rest.push((k, v)),
                 }
             }
-            riscv_target(name, &rest).map(|(rv32, _, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass>)
+            riscv_target(name, &rest).map(|(rv32, _, _)| if rv32 { Box::new(RiscvRegAlloc::<Rv32>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> } else { Box::new(RiscvRegAlloc::<Rv64>::new().const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass> })
         }
         "aarch64-regalloc" => {
             let mut fast = false;

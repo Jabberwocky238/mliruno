@@ -17,6 +17,8 @@ use mlirformat::dialects::riscv::{self, Gpr, Hi20, Lo12, Symbol};
 use mlirformat::{At, Cursor as TypeCursor, Dialects, SsaCfg};
 
 use super::regalloc::{Cursor, Cx};
+
+use crate::passes::RvXlen;
 use super::riscv_regalloc::const_of;
 
 /// 池的符号名
@@ -25,7 +27,7 @@ const POOL: &str = "__uno_const_pool";
 const AUIPC: u8 = 28;
 
 /// 在 `op` 里的各 `func.func` 上做常量池（基址寄存器 `bases`）
-pub(super) fn run(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8], rv32: bool) -> Result<(), String> {
+pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[u8]) -> Result<(), String> {
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let Some(&first) = funcs.first() else { return Ok(()) };
     // 本模块定义的函数（调用它们不用重算基址）
@@ -50,7 +52,7 @@ pub(super) fn run(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[
     if cands.is_empty() {
         return Ok(());
     }
-    let w: usize = if rv32 { 4 } else { 8 };
+    let w: usize = (X::BITS / 8) as usize;
     let per_base = 4096 / w;
     let mut ranked: Vec<(i64, usize)> = count.into_iter().collect();
     ranked.sort_by_key(|&(v, n)| (core::cmp::Reverse(n), v));
@@ -73,7 +75,7 @@ pub(super) fn run(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[
         let offset = Lo12::Imm((i % per_base * w) as i64 - 2048);
         let mut c = Cursor { at: At::Before(o) };
         let rd = Gpr::default();
-        let x = if rv32 { cx.val(&mut c, &riscv::Lw { rs1: base, rd, offset }) } else { cx.val(&mut c, &riscv::Ld { rs1: base, rd, offset }) };
+        let x = cx.val(&mut c, &X::load_word(base, rd, offset));
         cx.ssa.value_mut(r).replace_all_uses(x);
         erase_chain(cx.ssa, o);
     }
@@ -94,7 +96,7 @@ pub(super) fn run(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, bases: &[
     }
     // 池
     let words: Vec<String> = ranked.iter().map(|&(v, _)| alloc::format!("{v}")).collect();
-    let elem = if rv32 { "i32" } else { "i64" };
+    let elem = alloc::format!("i{}", X::BITS);
     let mut c = Cursor { at: At::Before(first) };
     cx.put(
         &mut c,

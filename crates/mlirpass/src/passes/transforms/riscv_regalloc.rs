@@ -1,5 +1,5 @@
 //! `RiscvRegAlloc`：riscv 方言的寄存器分配与栈帧，跑在选指令（[`LlvmToRiscv`](crate::LlvmToRiscv)、
-//! [`ArithToRiscv`](crate::ArithToRiscv)）之后。RV64（LP64D，[`RiscvRegAlloc::rv64`]）与 RV32（ilp32d，[`RiscvRegAlloc::rv32`]）
+//! [`ArithToRiscv`](crate::ArithToRiscv)）之后。RV64（LP64D，`RiscvRegAlloc::<Rv64>`）与 RV32（ilp32d，`RiscvRegAlloc::<Rv32>`）
 //! 只差在整数的存取（`ld` / `sd` 与 `lw` / `sw`）和常量的拼法（`addiw` 与 `addi`）；溢出槽一律 8 字节（RV32 上 `f64` 也要 8 字节）。
 //! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 riscv 的寄存器表、op 角色与发射：
 //!
@@ -22,20 +22,22 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
-use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12};
+use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlirformat::{At, Exec, SsaCfg};
 use regalloc2::RegClass;
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
 use super::riscv_pool;
+use crate::passes::RvXlen;
 use crate::{Pass, PassCx, PassError};
 
-/// riscv 的寄存器分配与栈帧
-pub struct RiscvRegAlloc {
-    rv32: bool,
+/// riscv 的寄存器分配与栈帧；XLEN 是类型参数（[`Rv64`] / [`Rv32`]，SPEC 12.20.2）
+pub struct RiscvRegAlloc<X = Rv64> {
+    xlen: PhantomData<fn() -> X>,
     fpr_spill: bool,
     pool: Vec<u8>,
     fast: bool,
@@ -43,27 +45,16 @@ pub struct RiscvRegAlloc {
     caller_only: bool,
 }
 
-impl Default for RiscvRegAlloc {
-    /// RV64
+impl<X> Default for RiscvRegAlloc<X> {
     fn default() -> Self {
-        Self::rv64()
+        Self::new()
     }
 }
 
-impl RiscvRegAlloc {
-    /// RV64（同 [`RiscvRegAlloc::rv64`]）
+impl<X> RiscvRegAlloc<X> {
+    /// `RiscvRegAlloc::<Rv64>::new()`（LP64D）/ `RiscvRegAlloc::<Rv32>::new()`（ilp32d）
     pub fn new() -> Self {
-        Self::rv64()
-    }
-
-    /// RV64，LP64D
-    pub fn rv64() -> Self {
-        Self { rv32: false, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
-    }
-
-    /// RV32，ilp32d
-    pub fn rv32() -> Self {
-        Self { rv32: true, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
+        Self { xlen: PhantomData, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
     }
 
     /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
@@ -97,7 +88,7 @@ impl RiscvRegAlloc {
     }
 }
 
-impl Pass for RiscvRegAlloc {
+impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
     fn name(&self) -> &str {
         "riscv-regalloc"
     }
@@ -110,9 +101,9 @@ impl Pass for RiscvRegAlloc {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         if !self.pool.is_empty() {
-            riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
+            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }
@@ -181,35 +172,33 @@ const ADDR: u8 = 31;
 /// `auipc` 重算用的寄存器（t3）
 const AUIPC: u8 = 28;
 
-/// `t6 = v`（|v| < 2^31）：`lui` + `addiw`（RV32 为 `addi`）
-fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rv32: bool) -> ValueId {
+/// `t6 = v`（|v| < 2^31）：`lui` + `addiw`（RV32 为 `addi`，见 [`RvXlen::add_imm_word`]）
+fn li<X: RvXlen>(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
     let lo = (v << 52) >> 52;
     let hi = ((v - lo) >> 12) & 0xF_FFFF;
     let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi) });
-    if lo != 0 && rv32 {
-        r = cx.val(c, &riscv::Addi { rs1: r, rd: Gpr::x(ADDR), imm: Lo12::Imm(lo) });
-    } else if lo != 0 {
-        r = cx.val(c, &riscv::Addiw { rs1: r, rd: Gpr::x(ADDR), imm: Lo12::Imm(lo) });
+    if lo != 0 {
+        r = cx.val(c, &X::add_imm_word(r, Gpr::x(ADDR), Lo12::Imm(lo)));
     }
     r
 }
 
 /// riscv 的发射与 op 角色表
-struct Riscv {
+struct Riscv<X> {
+    xlen: PhantomData<fn() -> X>,
     roles: Roles,
-    rv32: bool,
     fpr_spill: bool,
     single: bool,
     caller_only: bool,
 }
 
-impl Riscv {
-    fn new(o: &RiscvRegAlloc) -> Self {
+impl<X: RvXlen> Riscv<X> {
+    fn new(o: &RiscvRegAlloc<X>) -> Self {
         let mut roles = Roles::default();
         roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>().add::<riscv::Add>();
         roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { roles, rv32: o.rv32, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
+        Self { xlen: PhantomData, roles, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -382,7 +371,7 @@ impl<'a> MachineOp<'a> for riscv::Fsd {
     }
 }
 
-impl Isa for Riscv {
+impl<X: RvXlen> Isa for Riscv<X> {
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee = vec![9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
         if with_fp {
@@ -452,8 +441,7 @@ impl Isa for Riscv {
         match reg_of(ty) {
             Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
-            _ if self.rv32 => cx.val(c, &riscv::Lw { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
-            _ => cx.val(c, &riscv::Ld { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
+            _ => cx.val(c, &X::load_word(base, Gpr::x(rd), Lo12::Imm(off))),
         }
     }
 
@@ -462,8 +450,7 @@ impl Isa for Riscv {
         match reg_of(cx.ssa.value(v).ty()) {
             Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off) }),
             Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off) }),
-            _ if self.rv32 => cx.put(c, &riscv::Sw { data: v, rs1: base, offset: Lo12::Imm(off) }),
-            _ => cx.put(c, &riscv::Sd { data: v, rs1: base, offset: Lo12::Imm(off) }),
+            _ => cx.put(c, &X::store_word(v, base, Lo12::Imm(off))),
         };
     }
 
@@ -471,7 +458,7 @@ impl Isa for Riscv {
         if fits12(v) {
             cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v) })
         } else {
-            let k = li(cx, c, v, self.rv32);
+            let k = li::<X>(cx, c, v);
             cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd) })
         }
     }
@@ -491,10 +478,8 @@ impl Isa for Riscv {
     /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
     fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: &Type<'_>, dst: u8) -> ValueId {
         match reg_of(ty) {
-            Some((RegClass::Float, _)) if self.rv32 => cx.val(c, &riscv::FmvWX { rs1: src, rd: Fpr::f(dst), ..Default::default() }),
-            Some((RegClass::Float, _)) => cx.val(c, &riscv::FmvDX { rs1: src, rd: Fpr::f(dst), ..Default::default() }),
-            _ if self.rv32 => cx.val(c, &riscv::FmvXW { rs1: src, rd: Gpr::x(dst), ..Default::default() }),
-            _ => cx.val(c, &riscv::FmvXD { rs1: src, rd: Gpr::x(dst), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &X::mv_to_fp(src, Fpr::f(dst))),
+            _ => cx.val(c, &X::mv_to_gp(src, Gpr::x(dst))),
         }
     }
 }
