@@ -9,7 +9,7 @@
 //! 不可达块与死块参数由规范化驱动每轮的区域化简删掉。
 
 use alloc::vec::Vec;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, OpId, ValueId};
@@ -141,6 +141,27 @@ fn width(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
 
 /// `v`（在后继 `succ` 里）代入 `operands` 后的值；算不出返回 `None`
 fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Option<Known> {
+    let mut memo = HashMap::new();
+    eval_at(ssa, succ, operands, v, 0, &mut memo)
+}
+
+/// 沿定义链求值的深度上限：超过就当算不出（长链递归会栈溢出）
+const MAX_EVAL_DEPTH: u32 = 64;
+
+/// [`eval`] 的递归：`memo` 记下块里每个值算过的结果，共用子表达式（x = a + a; y = x + x …）只算一次
+fn eval_at(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
+    if depth > MAX_EVAL_DEPTH {
+        return None;
+    }
+    if let Some(&k) = memo.get(&v) {
+        return k;
+    }
+    let k = eval_op(ssa, succ, operands, v, depth, memo);
+    memo.insert(v, k);
+    k
+}
+
+fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, depth: u32, memo: &mut HashMap<ValueId, Option<Known>>) -> Option<Known> {
     // `llvm.mlir.zero`（空指针 / 全 0）当常量 0
     let outside = |x: ValueId| match ssa.const_int(x).and_then(ApInt::as_u64) {
         Some(c) => Some(Known::Const(c)),
@@ -156,7 +177,7 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
     let w = width(ssa, v)?;
     let op = ssa.op(o);
     if let Some(t) = op.get::<llvm::TruncOp>() {
-        return match eval(ssa, succ, operands, t.arg)? {
+        return match eval_at(ssa, succ, operands, t.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             // trunc (zext x) 截回 x 的宽度就是 x
             Known::Val(x) => {
@@ -166,27 +187,31 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
         };
     }
     if let Some(z) = op.get::<llvm::ZExtOp>() {
-        return match eval(ssa, succ, operands, z.arg)? {
+        return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(c)),
             Known::Val(_) => None,
         };
     }
     if let Some(p) = op.get::<llvm::PtrToIntOp>() {
-        return match eval(ssa, succ, operands, p.arg)? {
+        return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, c))),
             Known::Val(_) => None,
         };
     }
     if let Some(z) = op.get::<llvm::SExtOp>() {
         let n = width(ssa, z.arg)?;
-        return match eval(ssa, succ, operands, z.arg)? {
+        return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
             Known::Const(c) => Some(Known::Const(mask(w, signed(n, c) as u64))),
             Known::Val(_) => None,
         };
     }
-    let bin = |l: ValueId, r: ValueId, f: fn(u64, u64) -> u64| match (eval(ssa, succ, operands, l)?, eval(ssa, succ, operands, r)?) {
-        (Known::Const(a), Known::Const(b)) => Some(Known::Const(mask(w, f(a, b)))),
-        _ => None,
+    let mut bin = |l: ValueId, r: ValueId, f: fn(u64, u64) -> u64| {
+        let a = eval_at(ssa, succ, operands, l, depth + 1, memo)?;
+        let b = eval_at(ssa, succ, operands, r, depth + 1, memo)?;
+        match (a, b) {
+            (Known::Const(a), Known::Const(b)) => Some(Known::Const(mask(w, f(a, b)))),
+            _ => None,
+        }
     };
     if let Some(x) = op.get::<llvm::XOrOp>() {
         return bin(x.lhs, x.rhs, |a, b| a ^ b);
@@ -204,13 +229,13 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
         return bin(x.lhs, x.rhs, |a, b| a | b);
     }
     if let Some(x) = op.get::<llvm::SelectOp>() {
-        return match eval(ssa, succ, operands, x.condition)? {
-            Known::Const(c) => eval(ssa, succ, operands, if c & 1 == 1 { x.true_value } else { x.false_value }),
+        return match eval_at(ssa, succ, operands, x.condition, depth + 1, memo)? {
+            Known::Const(c) => eval_at(ssa, succ, operands, if c & 1 == 1 { x.true_value } else { x.false_value }, depth + 1, memo),
             Known::Val(_) => None,
         };
     }
     if let Some(c) = op.get::<llvm::ICmpOp>() {
-        let (Known::Const(a), Known::Const(b)) = (eval(ssa, succ, operands, c.lhs)?, eval(ssa, succ, operands, c.rhs)?) else {
+        let (Known::Const(a), Known::Const(b)) = (eval_at(ssa, succ, operands, c.lhs, depth + 1, memo)?, eval_at(ssa, succ, operands, c.rhs, depth + 1, memo)?) else {
             return None;
         };
         let n = width(ssa, c.lhs)?;
