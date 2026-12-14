@@ -200,6 +200,12 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
             Known::Val(_) => None,
         };
     }
+    if let Some(p) = op.get::<llvm::IntToPtrOp>() {
+        return match eval_at(ssa, succ, operands, p.arg, depth + 1, memo)? {
+            Known::Const(c) => Some(Known::Const(c)),
+            Known::Val(_) => None,
+        };
+    }
     if let Some(z) = op.get::<llvm::SExtOp>() {
         let n = width(ssa, z.arg)?;
         return match eval_at(ssa, succ, operands, z.arg, depth + 1, memo)? {
@@ -309,6 +315,7 @@ fn pure_defs(ssa: &SsaCfg<'_>, succ: BlockId, t: OpId) -> Option<Vec<ValueId>> {
             || op.is::<llvm::ZExtOp>()
             || op.is::<llvm::SExtOp>()
             || op.is::<llvm::PtrToIntOp>()
+            || op.is::<llvm::IntToPtrOp>()
             || op.is::<llvm::XOrOp>()
             || op.is::<llvm::AddOp>()
             || op.is::<llvm::SubOp>()
@@ -439,6 +446,48 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
         return None;
     }
     thread_const_wide(rw.ssa(), succ, operands)
+}
+
+/// [`thread_dup`] 复制的后继里至多这么多个纯运算
+const DUP_LIMIT: usize = 12;
+
+/// 复制线程化（同 LLVM JumpThreading 的块复制）：后继 `succ` 以 cond_br 结束、其余是至多 [`DUP_LIMIT`] 个纯运算、
+/// 里面定义的值只在本块里用（含终结符），代入这条边传来的 `operands` 后条件是常量，但去向的实参是在块里算的（不能直接改道）：
+/// 给这条边复制一份后继——块参数换成传来的值、末尾直接跳到定下的去向；边改到复制品。后继或去向是循环头时不做。
+/// hex 解码（GenericShunt::next）里 Option<Result> 判别的汇合块：一条入边传常量判别式，块里按它 select 出要传的值
+fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    let ssa = rw.ssa();
+    if loop_header(ssa, succ) {
+        return None;
+    }
+    let t = ssa.block(succ).last_op()?;
+    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let defined = pure_defs(ssa, succ, t)?;
+    let args = ssa.block(succ).args().to_vec();
+    if defined.len() - args.len() > DUP_LIMIT || operands.len() != args.len() {
+        return None;
+    }
+    if defined.iter().any(|&v| ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block() != Some(succ))) {
+        return None;
+    }
+    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let (dest, dops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
+    if dest == succ || loop_header(ssa, dest) {
+        return None;
+    }
+    let r = ssa.block(succ).parent()?;
+    let ops: Vec<OpId> = ssa.block(succ).ops().filter(|&o| o != t).collect();
+    let nb = rw.add_block(r);
+    let mut map = mlirformat::Mapping::new();
+    for (&a, &v) in args.iter().zip(operands) {
+        map.map_value(a, v);
+    }
+    for o in ops {
+        rw.clone(o, &mut map, mlirformat::At::End(nb));
+    }
+    let mapped: Vec<ValueId> = dops.iter().map(|&v| map.value(v)).collect();
+    rw.create_at(&llvm::BrOp { dest, dest_operands: mapped, ..Default::default() }, mlirformat::At::End(nb));
+    Some((nb, Vec::new()))
 }
 
 /// `b` 是循环头：有回边进来，即某个前驱被 `b` 支配（从入口块出发、不经过 `b` 走不到它）；走太远判不了时当作是
@@ -606,6 +655,15 @@ impl<'a> Rule<'a> for CondBr {
             match (Some(r.true_dest) != parent).then(|| forward_then_thread(rw, r.true_dest, &r.true_dest_operands)).flatten() {
                 Some(e) => (Some(e), None),
                 None => (None, (Some(r.false_dest) != parent).then(|| forward_then_thread(rw, r.false_dest, &r.false_dest_operands)).flatten()),
+            }
+        } else {
+            (t, f)
+        };
+        // 去向的实参是后继里算的：给这条边复制一份后继（一次只做一边）
+        let (t, f) = if t.is_none() && f.is_none() {
+            match (Some(r.true_dest) != parent).then(|| thread_dup(rw, r.true_dest, &r.true_dest_operands)).flatten() {
+                Some(e) => (Some(e), None),
+                None => (None, (Some(r.false_dest) != parent).then(|| thread_dup(rw, r.false_dest, &r.false_dest_operands)).flatten()),
             }
         } else {
             (t, f)
@@ -832,6 +890,7 @@ impl<'a> Rule<'a> for Switch {
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(all) = cases(r) else { return false };
+        let own = ssa.op(op).parent_block();
         // 值是常量：跳到对应分支
         if let Some(k) = ssa.const_int(r.value) {
             let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
@@ -870,6 +929,11 @@ impl<'a> Rule<'a> for Switch {
                 (c.dest, c.operands) = (d, ops);
                 changed = true;
             }
+            // 这条边传的常量定下了去向末尾 cond_br 的条件：直接接到 cond_br 的去向（同 cond_br 的线程化）
+            if let Some((d, ops)) = (Some(c.dest) != own).then(|| thread_const(ssa, c.dest, &c.operands)).flatten() {
+                (c.dest, c.operands) = (d, ops);
+                changed = true;
+            }
             kept.push(c);
         }
         let mut default = match collapse(ssa, r.default_destination, &r.default_operands) {
@@ -879,6 +943,10 @@ impl<'a> Rule<'a> for Switch {
             }
             None => (r.default_destination, r.default_operands.clone()),
         };
+        if let Some(x) = (Some(default.0) != own).then(|| thread_const(ssa, default.0, &default.1)).flatten() {
+            default = x;
+            changed = true;
+        }
         // 默认分支走不到（只有 `llvm.unreachable`）：各分支跳同一块、参数要么相同要么就是分支值时直接跳过去，
         // 否则最后一个分支当默认分支
         if is_unreachable(ssa, default.0) && !kept.is_empty() {
@@ -905,6 +973,20 @@ impl<'a> Rule<'a> for Switch {
         }
         if changed || kept.is_empty() {
             return rebuild(rw, op, r, default, kept);
+        }
+        // 去向的实参是后继里算的：给一条边复制一份后继
+        if Some(default.0) != own
+            && let Some(e) = thread_dup(rw, default.0, &default.1)
+        {
+            return rebuild(rw, op, r, e, kept);
+        }
+        for i in 0..kept.len() {
+            if Some(kept[i].dest) != own
+                && let Some((d, ops)) = thread_dup(rw, kept[i].dest, &kept[i].operands)
+            {
+                (kept[i].dest, kept[i].operands) = (d, ops);
+                return rebuild(rw, op, r, default, kept);
+            }
         }
         if forward_tag_args(rw, op, r) {
             return true;
@@ -1000,6 +1082,36 @@ llvm.func @f(%a: i1, %b: i1, %i: i64, %n: i64) {
         // 不再有按标志判断的 icmp
         assert!(!got.contains("llvm.icmp"), "{got}");
         assert!(got.contains("llvm.call @g(%arg2)"), "{got}");
+    }
+
+    /// 汇合块按入边传的常量判别式 select 出要传的值再分支（GenericShunt::next 的 Option<Result>）：传常量那条边
+    /// 复制一份汇合块，复制品直接跳到去向、传的就是参数本身（汇合块只剩另一条入边）
+    #[test]
+    fn thread_by_duplication() {
+        let src = r#"llvm.func @g(i64)
+llvm.func @f(%a: i1, %x: i64, %y: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  llvm.cond_br %a, ^bb1(%c1, %x : i64, i64), ^bb2
+^bb2:
+  %t = llvm.add %y, %c1 : i64
+  llvm.br ^bb1(%t, %y : i64, i64)
+^bb1(%f: i64, %v: i64):
+  %z = llvm.icmp "eq" %f, %c0 : i64
+  %s = llvm.select %z, %c7, %v : i1, i64
+  llvm.cond_br %z, ^bb3, ^bb4(%s : i64)
+^bb3:
+  llvm.return
+^bb4(%q: i64):
+  llvm.call @g(%q) : (i64) -> ()
+  llvm.return
+}
+"#;
+        let got = run(src);
+        // 传 1 的那条边：复制品里条件定为假，直接带着 %x 跳到 ^bb4
+        assert!(got.contains("(%arg1 : i64)"), "{got}");
+        assert_eq!(got.matches("llvm.icmp \"eq\"").count(), 1, "原来的汇合块还在、复制品里的比较折掉了：{got}");
     }
 
     /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→
