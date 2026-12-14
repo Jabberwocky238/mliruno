@@ -376,7 +376,10 @@ impl<T: IselTarget> Plan<T> {
             let only_ext = ssa.op(o).is::<llvm::LoadOp>()
                 && ssa.value(res).uses().iter().all(|u| {
                     let user = ssa.op(u.op);
-                    (user.is::<llvm::ZExtOp>() && T::vector_op(VecOp::ZExt, w, false)) || (user.is::<llvm::SExtOp>() && T::vector_op(VecOp::SExt, w, false))
+                    (user.is::<llvm::ZExtOp>() && T::vector_op(VecOp::ZExt, w, false))
+                        || (user.is::<llvm::SExtOp>() && T::vector_op(VecOp::SExt, w, false))
+                        // 窄整数直接转成宽浮点（u32 → f64：ushll + ucvtf）
+                        || matches!(vec_op(ssa, u.op), Some(op @ VecOp::IToF { .. }) if lane_of(ssa, user.result(0)).is_some_and(|(fw, _)| T::vector_op(op, fw, true)))
                 });
             if !only_ext {
                 return None;
@@ -434,11 +437,14 @@ impl<T: IselTarget> Plan<T> {
                         return None;
                     }
                     let res = op.result(0);
-                    let (w, float) = lane_of(ssa, res)?;
-                    let lane = match vop {
-                        VecOp::ICmp => wv(ssa, operands[0])?,
-                        VecOp::ZExt | VecOp::SExt | VecOp::Trunc => wv(ssa, if vop == VecOp::Trunc { res } else { operands[0] })?,
-                        _ => w,
+                    let (w, rfloat) = lane_of(ssa, res)?;
+                    // 问目标时的道宽 / 是否浮点：比较看操作数；扩展、截断、浮点宽窄看窄的一边；浮点转整数看源
+                    let (lane, float) = match vop {
+                        VecOp::ICmp => (wv(ssa, operands[0])?, false),
+                        VecOp::ZExt | VecOp::SExt => (wv(ssa, operands[0])?, false),
+                        VecOp::Trunc => (w, false),
+                        VecOp::FToI { .. } | VecOp::FPExt => lane_of(ssa, operands[0])?,
+                        _ => (w, rfloat),
                     };
                     let vop = match vop {
                         VecOp::Shl | VecOp::LShr | VecOp::AShr if cint(ssa, operands[1]).is_none() => match vop {
@@ -747,6 +753,18 @@ fn vec_op(ssa: &SsaCfg<'_>, o: OpId) -> Option<VecOp> {
         VecOp::FDiv
     } else if op.is::<llvm::FNegOp>() {
         VecOp::FNeg
+    } else if let Some(c) = op.get::<llvm::UIToFPOp>() {
+        VecOp::IToF { signed: false, from: wv(ssa, c.arg)? }
+    } else if let Some(c) = op.get::<llvm::SIToFPOp>() {
+        VecOp::IToF { signed: true, from: wv(ssa, c.arg)? }
+    } else if op.is::<llvm::FPToUIOp>() {
+        VecOp::FToI { signed: false, to: wv(ssa, op.result(0))? }
+    } else if op.is::<llvm::FPToSIOp>() {
+        VecOp::FToI { signed: true, to: wv(ssa, op.result(0))? }
+    } else if op.is::<llvm::FPExtOp>() {
+        VecOp::FPExt
+    } else if op.is::<llvm::FPTruncOp>() {
+        VecOp::FPTrunc
     } else {
         return None;
     })
@@ -826,6 +844,24 @@ fn widened(b: &mut Build<'_, '_>, o: OpId, xs: &[ValueId], vf: u64, at: At) -> V
     }
     if let Some(x) = op.get::<llvm::FNegOp>() {
         return b.value(&llvm::FNegOp { operand: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::UIToFPOp>() {
+        return b.value(&llvm::UIToFPOp { arg: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::SIToFPOp>() {
+        return b.value(&llvm::SIToFPOp { arg: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::FPToUIOp>() {
+        return b.value(&llvm::FPToUIOp { arg: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::FPToSIOp>() {
+        return b.value(&llvm::FPToSIOp { arg: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::FPExtOp>() {
+        return b.value(&llvm::FPExtOp { arg: xs[0], res: vt, ..x }, at);
+    }
+    if let Some(x) = op.get::<llvm::FPTruncOp>() {
+        return b.value(&llvm::FPTruncOp { arg: xs[0], res: vt, ..x }, at);
     }
     unreachable!("分类时只放进了能向量化的 op")
 }
