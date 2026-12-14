@@ -628,3 +628,62 @@ impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
         }
     }
 }
+
+/// `llvm.mlir.zero`：target 扩展类型只有 `spirv.*` 能零初始化
+pub struct Zero;
+
+impl Constraint<(&Type<'static>,)> for Zero {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (res,): (&Type<'static>,)) -> Result<(), String> {
+        let Some(e) = res.extended().filter(|e| &*e.name == "llvm.target") else { return Ok(()) };
+        let name = e.body.as_deref().unwrap_or("").trim_start_matches('<').trim_start().trim_start_matches('"');
+        if name.starts_with("spirv.") { Ok(()) } else { Err(String::from("target extension type does not support zero-initializer")) }
+    }
+}
+
+/// 所在模块的数据布局里地址空间 0 指针的下标位宽（`#dlti.dl_entry<!llvm.ptr, dense<[大小, abi, pref(, 下标)]>>`）；缺省 64
+fn ptr_index_bits(ssa: &SsaCfg<'_>, op: OpId) -> u32 {
+    let Some(m) = ssa.op(op).ancestors().find(|&o| ssa.op(o).name() == "builtin.module") else { return 64 };
+    let Some(spec) = ssa.op(m).data().attr("dlti.dl_spec").and_then(|a| a.value.as_ref()) else { return 64 };
+    let text = spec.to_string();
+    let Some(i) = text.find("<!llvm.ptr, dense<[") else { return 64 };
+    let rest = &text[i + "<!llvm.ptr, dense<[".len()..];
+    let nums: Vec<u32> = rest.split(']').next().unwrap_or("").split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    nums.get(3).or(nums.first()).copied().unwrap_or(64)
+}
+
+/// `llvm.ptrtoaddr`：结果整数位宽等于数据布局里指针的下标位宽
+pub struct PtrToAddr;
+
+impl Constraint<(&Type<'static>,)> for PtrToAddr {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (res,): (&Type<'static>,)) -> Result<(), String> {
+        let Some(w) = int_width(elem_of(res)) else { return Ok(()) };
+        let bits = ptr_index_bits(ssa, op);
+        if w == bits { Ok(()) } else { Err(format!("bit-width of integer result type '{}' must match the pointer bitwidth ({bits}) specified in the datalayout", elem_of(res))) }
+    }
+}
+
+/// `#llvm.blockaddress<function = @f, tag = <id = n>>` 里的函数名与标签号
+fn block_addr(a: &Attribute<'_>) -> Option<(String, String)> {
+    let s = a.to_string();
+    let f = s.split("function = @").nth(1)?.split([',', '>']).next()?.trim().trim_matches('"');
+    let id = s.split("id = ").nth(1)?.split(['>', ',']).next()?.trim();
+    Some((String::from(f), String::from(id)))
+}
+
+/// `llvm.blockaddress`：引用的函数里有同号的 `llvm.blocktag`
+pub struct BlockAddress;
+
+impl Constraint<(&Attribute<'static>,)> for BlockAddress {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a,): (&Attribute<'static>,)) -> Result<(), String> {
+        let missing = || String::from("expects an existing block label target in the referenced function");
+        let Some((f, id)) = block_addr(a) else { return Err(missing()) };
+        let func = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).find(|&o| {
+            ssa.op(o).get::<super::LLVMFuncOp>().is_some_and(|g| matches!(&g.sym_name, Attribute::Str { lit, .. } if &**lit == f))
+        });
+        let Some(func) = func else { return Err(missing()) };
+        let found = ssa.op(func).preorder().any(|o| {
+            ssa.op(o).get::<super::BlockTagOp>().is_some_and(|t| t.tag.to_string().split("id = ").nth(1).and_then(|x| x.split('>').next()).map(str::trim) == Some(id.as_str()))
+        });
+        if found { Ok(()) } else { Err(missing()) }
+    }
+}

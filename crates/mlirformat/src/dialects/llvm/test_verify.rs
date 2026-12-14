@@ -588,3 +588,46 @@ fn handwritten_22() {
   llvm.return
 }"#, r#"with optimize_none must also be no_inline"#);
 }
+
+#[test]
+fn handwritten_late_00() {
+    err::<llvm::ZeroOp>(r#"func.func @invalid_target_ext_constant_unsupported() {
+  %0 = llvm.mlir.zero : !llvm.target<"invalid_constant">
+  llvm.return
+}"#, r#"target extension type does not support zero-initializer"#);
+}
+
+#[test]
+fn handwritten_late_01() {
+    err::<llvm::BlockAddressOp>(r#"llvm.func @t1() -> !llvm.ptr {
+  %0 = llvm.blockaddress <function = @t1, tag = <id = 1>> : !llvm.ptr
+  llvm.br ^bb1
+^bb1:
+  llvm.return %0 : !llvm.ptr
+}"#, r#"expects an existing block label target in the referenced function"#);
+}
+
+#[test]
+fn handwritten_late_02() {
+    err::<llvm::BlockAddressOp>(r#"module {
+  %0 = llvm.blockaddress <function = @missing_func, tag = <id = 1>> : !llvm.ptr
+}"#, r#"expects an existing block label target in the referenced function"#);
+}
+
+#[test]
+fn handwritten_late_03() {
+    err::<llvm::PtrToAddrOp>(r#"llvm.func @too_narrow_ptr_to_addr(%arg0 : !llvm.ptr) -> () {
+  %0 = llvm.ptrtoaddr %arg0 : !llvm.ptr to i32
+}"#, r#"bit-width of integer result type 'i32' must match the pointer bitwidth (64) specified in the datalayout"#);
+}
+
+#[test]
+fn handwritten_late_04() {
+    err::<llvm::PtrToAddrOp>(r#"module attributes { dlti.dl_spec = #dlti.dl_spec<
+  #dlti.dl_entry<!llvm.ptr, dense<[32, 32, 64]> : vector<3xi64>>
+>} {
+  llvm.func @too_narrow_ptr_to_addr(%arg0 : !llvm.ptr) -> () {
+    %0 = llvm.ptrtoaddr %arg0 : !llvm.ptr to i64
+  }
+}"#, r#"bit-width of integer result type 'i64' must match the pointer bitwidth (32) specified in the datalayout"#);
+}
