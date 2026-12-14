@@ -45,7 +45,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 }
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
-use crate::alias::{gep_offset, LlvmLayout};
+use crate::alias::{gep_offset, AliasResult, FuncAlias, LlvmLayout};
 use crate::behaviors::{IselTarget, ReduceKind, Reduction, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -96,8 +96,8 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
-                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, r, &self.widen),
-                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, r, &self.widen),
+                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen),
+                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen),
             }
         }
         Ok(())
@@ -105,7 +105,7 @@ impl Pass for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, widen: &WidenTable) {
+fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -129,7 +129,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: Regi
                 break;
             }
             done.push(hb);
-            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, &cfg, r, l, true)) {
+            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true)) {
                 plan.build(cx, ssa);
                 changed = true;
                 break;
@@ -206,7 +206,8 @@ struct Plan<'w, T> {
 }
 
 impl<'w, T: IselTarget> Plan<'w, T> {
-    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
+    #[allow(clippy::too_many_arguments)]
+    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
@@ -375,7 +376,37 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 plan.classify(ssa, r, other, &mut lanes)?;
             }
         }
-        if !plan.roles.iter().any(|x| matches!(x, Role::Red(..) | Role::Ord(..))) {
+        // 写：逐个排进去；每个写与循环里其余的读写要么别名层证明不重叠，要么就是同一个地址（同一圈先读后写）
+        let mut mem: Vec<OpId> = Vec::new();
+        let mut stores: Vec<OpId> = Vec::new();
+        for &b in &plan.blocks {
+            for o in ssa.block(b).ops() {
+                if ssa.op(o).is::<llvm::StoreOp>() {
+                    stores.push(o);
+                    mem.push(o);
+                } else if ssa.op(o).is::<llvm::LoadOp>() {
+                    mem.push(o);
+                }
+            }
+        }
+        if !stores.is_empty() {
+            let fa = FuncAlias::new(ssa, func, r, 64);
+            let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
+            for &s in &stores {
+                let sa = cx.dialects().mem_access(cx.ctx(), ssa, s)?;
+                for &m in &mem {
+                    if m == s || (addr(m) == addr(s) && ssa.op(m).is::<llvm::LoadOp>()) {
+                        continue;
+                    }
+                    let ma = cx.dialects().mem_access(cx.ctx(), ssa, m)?;
+                    if !sa.iter().all(|x| ma.iter().all(|y| fa.alias(ssa, x, y) == AliasResult::No)) {
+                        return None;
+                    }
+                }
+                plan.store(ssa, r, s, &mut lanes)?;
+            }
+        }
+        if stores.is_empty() && !plan.roles.iter().any(|x| matches!(x, Role::Red(..) | Role::Ord(..))) {
             return None;
         }
         let widest = lanes.iter().copied().max()?;
@@ -457,15 +488,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     }
                 } else if let Some(ld) = op.get::<llvm::LoadOp>() {
                     let Cls::Addr { gep, iv, .. } = self.classify(ssa, r, ld.addr, lanes)? else { return None };
-                    // 每圈地址前进的字节数
-                    let advance = match (self.roles[iv], gep) {
-                        (Role::Iv(Step::Ptr(s)), None) => s,
-                        (Role::Iv(Step::Int(s)), Some(g)) => {
-                            let Attribute::Type(et) = &ssa.op(g).get::<llvm::GEPOp>()?.elem_type else { return None };
-                            s.checked_mul(i64::try_from(crate::alias::size_of(&LlvmLayout { ptr_bits: 64 }, et)?).ok()?)?
-                        }
-                        _ => return None,
-                    };
+                    let advance = self.advance_of(ssa, gep, iv)?;
                     let (w, float) = lane_of(ssa, v)?;
                     // 整向量读（短向量读由扩展那条问）
                     if !self.scalar && !T::vector_op(VecOp::Load, w, float) {
@@ -487,6 +510,45 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         };
         self.cls.insert(v, c);
         Some(c)
+    }
+
+    /// 地址每圈前进的字节数：指针归纳变量的步长，或整数归纳变量的步长 × 元素字节
+    fn advance_of(&self, ssa: &SsaCfg<'_>, gep: Option<OpId>, iv: usize) -> Option<i64> {
+        match (self.roles[iv], gep) {
+            (Role::Iv(Step::Ptr(s)), None) => Some(s),
+            (Role::Iv(Step::Int(s)), Some(g)) => {
+                let Attribute::Type(et) = &ssa.op(g).get::<llvm::GEPOp>()?.elem_type else { return None };
+                s.checked_mul(i64::try_from(crate::alias::size_of(&LlvmLayout { ptr_bits: 64 }, et)?).ok()?)
+            }
+            _ => None,
+        }
+    }
+
+    /// 循环里的写 `o`：地址同读（向量化要连续，只交错可以步长写），写的值按道算或各道相同；排进 `order`
+    fn store(&mut self, ssa: &SsaCfg<'_>, r: RegionId, o: OpId, lanes: &mut Vec<u32>) -> Option<()> {
+        let st = ssa.op(o).get::<llvm::StoreOp>()?;
+        let Cls::Addr { gep, iv, .. } = self.classify(ssa, r, st.addr, lanes)? else { return None };
+        let advance = self.advance_of(ssa, gep, iv)?;
+        let (w, float) = lane_of(ssa, st.value)?;
+        if !self.scalar && !T::vector_op(VecOp::Store, w, float) {
+            return None;
+        }
+        if w % 8 != 0 || advance == 0 || (!self.scalar && (advance < 0 || u64::from(w) != 8 * advance as u64)) {
+            return None;
+        }
+        match self.classify(ssa, r, st.value, lanes)? {
+            Cls::Varying => {}
+            Cls::Uniform => {
+                if !self.scalar && !T::vector_op(VecOp::Splat, w, float) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        self.advance.insert(o, advance);
+        lanes.push(w);
+        self.order.push(o);
+        Some(())
     }
 
     /// 循环里的普通运算：操作数都分类过、至少一个各道不同、目标答得出（只交错时不问）
@@ -721,7 +783,34 @@ impl<'w, T: IselTarget> Plan<'w, T> {
     }
 
     /// 在向量循环里算 op `o`：常量照抄，读换成整向量读，其余换成按道的同名 op（IC 套）
+    /// 读写 `o`（地址 `addr`、读写宽 `size` 字节）第 q 套的地址：本圈第 0 道的地址加 q·VF 圈前进的字节
+    #[allow(clippy::too_many_arguments)]
+    fn part_addr(&self, b: &mut Build<'_, '_>, o: OpId, addr: ValueId, size: i64, q: i64, vargs: &[Vec<ValueId>], uni: &IdMap<ValueId, ValueId>, at: At) -> Option<ValueId> {
+        let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&addr).copied() else { return None };
+        let step = self.advance.get(&o).copied().unwrap_or(size);
+        // 指针归纳变量本身，或用向量循环里的整数归纳变量重算 base[i]
+        let base = match gep {
+            None => vargs[iv][0],
+            Some(g) => {
+                let g = b.ssa.op(g).get::<llvm::GEPOp>()?;
+                let gb = uni.get(&g.base).copied().unwrap_or(g.base);
+                b.value(&llvm::GEPOp { base: gb, dynamic_indices: vec![vargs[iv][0]], ..g }, at)
+            }
+        };
+        Some(byte_gep(b, base, off + q * self.vf as i64 * step, at))
+    }
+
     fn widen(&self, b: &mut Build<'_, '_>, o: OpId, vargs: &[Vec<ValueId>], parts: &mut IdMap<ValueId, Vec<ValueId>>, uni: &mut IdMap<ValueId, ValueId>, at: At) {
+        if let Some(st) = b.ssa.op(o).get::<llvm::StoreOp>() {
+            let size = lane_of(b.ssa, st.value).map_or(1, |(w, _)| i64::from(w / 8));
+            for q in 0..self.ic as i64 {
+                let v = self.operand(b, st.value, q as usize, parts, uni, at);
+                let Some(addr) = self.part_addr(b, o, st.addr, size, q, vargs, uni, at) else { return };
+                let alignment = st.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
+                b.op(&llvm::StoreOp { value: v, addr, alignment, ..Default::default() }, at);
+            }
+            return;
+        }
         let res = b.ssa.op(o).result(0);
         if let Some(c) = b.ssa.op(o).get::<llvm::ConstantOp>() {
             let n = b.value(&c, at);
@@ -731,22 +820,10 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
         let vt = vector_ty(&ty, self.vf);
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
-            let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&ld.addr).copied() else { return };
             let size = lane_of(b.ssa, res).map_or(1, |(w, _)| i64::from(w / 8));
-            // 第 q 套从第 q·VF 圈起：地址前进 q·VF 圈的字节（连续时就是 q·VF·读宽）
-            let step = self.advance.get(&o).copied().unwrap_or(size);
-            // 本圈第 0 道的地址：指针归纳变量本身，或用向量循环里的整数归纳变量重算 base[i]
-            let base = match gep {
-                None => vargs[iv][0],
-                Some(g) => {
-                    let g = b.ssa.op(g).get::<llvm::GEPOp>().expect("分类时是 gep");
-                    let gb = uni.get(&g.base).copied().unwrap_or(g.base);
-                    b.value(&llvm::GEPOp { base: gb, dynamic_indices: vec![vargs[iv][0]], ..g }, at)
-                }
-            };
             let mut out = Vec::with_capacity(self.ic as usize);
             for q in 0..self.ic as i64 {
-                let addr = byte_gep(b, base, off + q * self.vf as i64 * step, at);
+                let Some(addr) = self.part_addr(b, o, ld.addr, size, q, vargs, uni, at) else { return };
                 // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
                 let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
                 out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment, ..Default::default() }, at));
@@ -786,6 +863,9 @@ fn allowed(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if let Some(ld) = op.get::<llvm::LoadOp>() {
         return !ld.volatile_ && ld.ordering.is_none();
+    }
+    if let Some(st) = op.get::<llvm::StoreOp>() {
+        return !st.volatile_ && st.ordering.is_none();
     }
     op.is::<llvm::BrOp>() || op.is::<llvm::CondBrOp>()
 }
@@ -1206,6 +1286,30 @@ mod tests {
         let got = run(src);
         assert!(!got.contains("vector"), "{got}");
         assert_eq!(got.matches("llvm.load").count(), 5, "{got}");
+    }
+
+    /// 逐元素映射（没有归约、只有写）：两个 noalias 参数，别名层证明读写不重叠，整向量读写
+    #[test]
+    fn map_noalias() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr {llvm.noalias}, %e: !llvm.ptr, %o: !llvm.ptr {llvm.noalias}) {
+  %c3 = llvm.mlir.constant(3 : i32) : i32
+  llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
+^bb1(%q: !llvm.ptr, %w: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> i32
+  %y = llvm.mul %x, %c3 : i32
+  llvm.store %y, %w {alignment = 4 : i64} : i32, !llvm.ptr
+  %q2 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w2 = llvm.getelementptr %w[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %w2 : !llvm.ptr, !llvm.ptr)
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(got.contains(": vector<4xi32>, !llvm.ptr"), "整向量写：{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
