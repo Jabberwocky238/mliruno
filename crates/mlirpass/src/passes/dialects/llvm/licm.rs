@@ -1,10 +1,13 @@
 //! `LoopHoist`：把循环里不变的纯运算提到循环前（LLVM `LICM` 的提升部分；mliruno 专有，`llvm-licm`；上游的
-//! `loop-invariant-code-motion` 只管带 region 的循环 op）。
+//! `loop-invariant-code-motion` 只管带 region 的循环 op）。不限方言：llvm 方言上跑，选指令之后在机器方言上也跑一次
+//! （同 LLVM 的 `MachineLICM`）。
 //!
-//! - 循环见 `loops.rs`；从循环外进头的唯一前驱只跳头时就是前置块，否则在它和头之间插一个前置块（参数同头，原样转交）。
-//! - 能提的：操作数都在循环外定义（或已提出去）、不读写内存、不会出错的 op——整数 / 浮点运算、比较、`select`、类型转换、
-//!   `getelementptr`、`extractvalue` / `insertvalue`、常量类；整数除法 / 取余只在除数是非零常量（`sdiv` / `srem` 还不能是 -1）时提。
-//!   提出去的 op 多算一次也没有副作用（结果至多是 poison，不用就无妨），所以不要求循环一定执行。
+//! - 循环见 `loops.rs`；从循环外进头的唯一前驱只跳头（终结符只有这一个后继）时就是前置块；llvm 方言的循环缺前置块时
+//!   在它和头之间插一个（参数同头，原样转交），机器方言的不插、不提。
+//! - 能提的：操作数都在循环外定义（或已提出去）、单个结果、没有 region、声明了不碰内存（访存事实为空，如
+//!   `NoMemoryEffect`）、不会出错的 op；会出错的只有 llvm 的整数除法 / 取余，只在除数是非零常量（`sdiv` / `srem`
+//!   还不能是 -1）时提（机器的除法不陷入）。提出去的 op 多算一次也没有副作用（结果至多是 poison，不用就无妨），
+//!   所以不要求循环一定执行。
 //! - 读内存（`llvm.load` 等声明了访存事实的读）由别名分析（`crate::alias`）判断：不是 volatile / 原子、地址循环不变、
 //!   循环里没有可能改到它的写（访存不明的 op 只改不到没逃逸的 `alloca`），且提前读不会出错（地址一定能访问：
 //!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移）。
@@ -82,16 +85,20 @@ impl Pass for LoopHoist {
     }
 }
 
-/// 循环的前置块：从循环外进头的唯一前驱，且只跳头
+/// 循环的前置块：从循环外进头的唯一前驱，且只跳头（终结符只有这一个后继）
 fn preheader(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Option<usize> {
     let p = l.entering(cfg)?;
     let t = ssa.block(cfg.blocks[p]).last_op()?;
-    ssa.op(t).get::<llvm::BrOp>().filter(|b| b.dest == cfg.blocks[l.header]).map(|_| p)
+    (ssa.op(t).successors() == [cfg.blocks[l.header]]).then_some(p)
 }
 
 /// 缺前置块（唯一外前驱还跳别处）时插一个；插了返回真
 pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> bool {
     if preheader(ssa, cfg, l).is_some() {
+        return false;
+    }
+    // 只给 llvm 方言插（新块的跳转是 `llvm.br`）
+    if !ssa.block(cfg.blocks[l.header]).ops().all(|o| ssa.op(o).data().dialect() == "llvm") {
         return false;
     }
     let Some(p) = l.entering(cfg) else { return false };
@@ -111,50 +118,27 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
     true
 }
 
-/// `o` 能提：纯、不会出错
-fn hoistable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+/// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
+fn hoistable(ssa: &SsaCfg<'_>, mem: &Mem<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if !op.regions().is_empty() || op.results().len() != 1 {
         return false;
     }
-    let pure = op.is::<llvm::AddOp>()
-        || op.is::<llvm::SubOp>()
-        || op.is::<llvm::MulOp>()
-        || op.is::<llvm::AndOp>()
-        || op.is::<llvm::OrOp>()
-        || op.is::<llvm::XOrOp>()
-        || op.is::<llvm::ShlOp>()
-        || op.is::<llvm::LShrOp>()
-        || op.is::<llvm::AShrOp>()
-        || op.is::<llvm::ICmpOp>()
-        || op.is::<llvm::FCmpOp>()
-        || op.is::<llvm::SelectOp>()
-        || op.is::<llvm::ZExtOp>()
-        || op.is::<llvm::SExtOp>()
-        || op.is::<llvm::TruncOp>()
-        || op.is::<llvm::GEPOp>()
-        || op.is::<llvm::PtrToIntOp>()
-        || op.is::<llvm::IntToPtrOp>()
-        || op.is::<llvm::BitcastOp>()
-        || op.is::<llvm::ExtractValueOp>()
-        || op.is::<llvm::InsertValueOp>()
-        || op.is::<llvm::FAddOp>()
-        || op.is::<llvm::FSubOp>()
-        || op.is::<llvm::FMulOp>()
-        || op.is::<llvm::FDivOp>()
-        || op.is::<llvm::FNegOp>()
-        || op.is::<llvm::FPExtOp>()
-        || op.is::<llvm::FPTruncOp>()
-        || op.is::<llvm::SIToFPOp>()
-        || op.is::<llvm::UIToFPOp>()
-        || op.is::<llvm::ConstantOp>()
-        || op.is::<llvm::AddressOfOp>()
-        || op.is::<llvm::ZeroOp>()
-        || op.is::<llvm::UndefOp>()
-        || op.is::<llvm::PoisonOp>();
-    if pure {
+    let pure = mem.dialects.mem_access(mem.ctx, ssa, o).is_some_and(|a| a.is_empty());
+    if !pure {
+        return false;
+    }
+    // 机器方言的常量物化（没有 operand 的 `movz` / `adrp` 等）不提：它们是有意放在用处旁边的（`llvm-remat-constants`、
+    // 寄存器分配的重算），提出去只会占着寄存器跨过整个循环
+    if op.operands().is_empty() && op.data().dialect() != "llvm" {
+        return false;
+    }
+    // 会陷入的只有 llvm 的整数除法 / 取余
+    let traps = op.is::<llvm::UDivOp>() || op.is::<llvm::URemOp>() || op.is::<llvm::SDivOp>() || op.is::<llvm::SRemOp>();
+    if !traps {
         return true;
     }
+
     // 除法 / 取余：除数是非零常量（有符号的还不能是 -1）
     let divisor = |rhs, signed: bool| {
         let Some(w) = width(ssa.value(rhs).ty()) else { return false };
@@ -236,7 +220,7 @@ fn is_cmp(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 比较留在循环里：有用处留在循环里（条件分支、操作数随循环变的 select 等）。提出去只会把 0 / 1 物化在前置块、
 /// 整个循环占一个寄存器（多半溢出），用处还得重新比较一次（同 LLVM CodeGenPrepare 把比较沉回分支旁边）；
 /// 用处自己也是能提的循环不变量（其余操作数都在循环外）时照常提
-fn cmp_stays(ssa: &SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
+fn cmp_stays(ssa: &SsaCfg<'_>, mem: &Mem<'_>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> bool {
     let outside = |v: ValueId| {
         let def = match ssa.value(v).defining_op() {
             Some(d) => block_in(ssa, d, r),
@@ -250,7 +234,7 @@ fn cmp_stays(ssa: &SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, o: OpId) -> boo
     let res = ssa.op(o).result(0);
     ssa.value(res).uses().iter().map(|u| u.op).any(|u| {
         let in_loop = block_in(ssa, u, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
-        in_loop && !(hoistable(ssa, u) && ssa.op(u).operands().iter().all(|&v| v == res || outside(v)))
+        in_loop && !(hoistable(ssa, mem, u) && ssa.op(u).operands().iter().all(|&v| v == res || outside(v)))
     })
 }
 
@@ -264,7 +248,7 @@ fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) 
     for b in cfg.dom_order(&l.body) {
         let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
         for o in ops {
-            if !hoistable(ssa, o) && !mem.load_hoistable(ssa, o, &writes) {
+            if !hoistable(ssa, mem, o) && !mem.load_hoistable(ssa, o, &writes) {
                 continue;
             }
             let invariant = ssa.op(o).operands().iter().all(|&v| {
@@ -277,7 +261,7 @@ fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) 
                 };
                 def.and_then(|d| cfg.index(d)).is_some_and(|d| !l.contains(d))
             });
-            if invariant && !(is_cmp(ssa, o) && cmp_stays(ssa, r, cfg, l, o)) {
+            if invariant && !(is_cmp(ssa, o) && cmp_stays(ssa, mem, r, cfg, l, o)) {
                 ssa.op_mut(o).move_to(At::Before(term));
                 moved = true;
             }
