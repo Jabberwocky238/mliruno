@@ -154,7 +154,7 @@ pub(super) fn logical_imm(v: u64) -> bool {
 }
 
 /// 往被转换的 op 前插指令
-pub(super) struct Emit<'r, 's, 'a> {
+pub(crate) struct Emit<'r, 's, 'a> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
 }

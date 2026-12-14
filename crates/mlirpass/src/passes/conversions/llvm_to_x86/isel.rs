@@ -9,7 +9,7 @@ use super::emit::Emit;
 use crate::Rewriter;
 
 /// x86-64
-pub(super) struct X86;
+pub(crate) struct X86;
 
 impl IselTarget for X86 {
     /// SSE2 的 xmm（x86-64 的基线）

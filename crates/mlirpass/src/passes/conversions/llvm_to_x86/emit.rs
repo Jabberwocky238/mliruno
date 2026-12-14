@@ -148,7 +148,7 @@ pub(super) const fn xmm(n: u8) -> Vreg {
 }
 
 /// 往被转换的 op 前插指令
-pub(super) struct Emit<'r, 's, 'a> {
+pub(crate) struct Emit<'r, 's, 'a> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
 }

@@ -24,6 +24,7 @@ mod rotate;
 mod mem;
 mod vec;
 mod isel;
+pub(crate) use isel::X86;
 
 use alloc::vec::Vec;
 

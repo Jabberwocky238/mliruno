@@ -7,7 +7,7 @@ use super::emit::Emit;
 use crate::Rewriter;
 
 /// AArch64
-pub(super) struct Aarch64;
+pub(crate) struct Aarch64;
 
 impl IselTarget for Aarch64 {
     /// NEON 的 q 寄存器
