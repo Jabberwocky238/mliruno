@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字，`nan_mode = PROPAGATE` 省略）、`:` 函数类型
 #[mlir::op(
     "tosa.argmax",
-    traits(NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_TensorAtLeast1D>(input), I32Attr(axis), AnyTypeOf<Tosa_Tensor>(output))
+    traits(NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_TensorAtLeast1D>(input), I32Attr(axis), AnyTypeOf<Tosa_Tensor>(output), ArgMaxAxis(input, axis, output))
 )]
 pub struct ArgmaxOp {
     pub input: ValueId,
