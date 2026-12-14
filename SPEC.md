@@ -1573,3 +1573,4 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
   `TypesMatchWith<X>(from, to)`（X 实现 `mlirformat::TypesMatchWith`）、`AttrSizedOperandSegments` / `AttrSizedResultSegments`、`ParentOneOf`。
   类型约束的下标改成同 ODS 按平铺位置数、可变组报 "variadic of"。
 - 完成：12.17.4-1 第一步（b506ae，3fbd4d7cd，1430 → 1231 行）：`conversions/isel/` 立 `IselTarget`（目标标记 + 发射器 GAT）与 `Isel`（基本指令），x86 / aarch64 的 `i128` 拆分并成 `isel/wide.rs`，两家只留 `isel.rs` 实现 `Isel`。下一步：Emit 固有方法挪进 `Isel`，合并 int / ctrl / intr / float。
+- 完成：12.17.3 nvgpu（73，dee3303cd 手写校验 14 个 op + fccdce385 类型约束，gap.py nvgpu 缺口 25 → 0）；`test_verify.rs` 75 条与 unotest `verify/nvgpu/` 75 条（6619de10），取自上游 NVGPU invalid / truncf / extf。
