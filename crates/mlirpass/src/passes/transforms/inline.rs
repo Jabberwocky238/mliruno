@@ -1611,12 +1611,15 @@ mod tests {
   llvm.func @caller(%arg0: i1, %arg1: i32) -> i32 {
     %0 = llvm.mlir.constant(1 : i64) : i64
     %1 = llvm.alloca %0 x i32 : (i64) -> !llvm.ptr
+    llvm.intr.lifetime.start %1 : !llvm.ptr
     llvm.store %arg1, %1 : i32, !llvm.ptr
     llvm.cond_br %arg0, ^bb1, ^bb2
   ^bb1:  // pred: ^bb0
     %2 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.intr.lifetime.end %1 : !llvm.ptr
     llvm.br ^bb3(%2 : i32)
   ^bb2:  // pred: ^bb0
+    llvm.intr.lifetime.end %1 : !llvm.ptr
     llvm.br ^bb3(%arg1 : i32)
   ^bb3(%3: i32):  // 2 preds: ^bb1, ^bb2
     %4 = llvm.call @va(%3) vararg(!llvm.func<i32 (i32, ...)>) : (i32) -> i32
