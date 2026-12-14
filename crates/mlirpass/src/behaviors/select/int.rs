@@ -467,8 +467,8 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
         return Some((f, E::int_cond(pred, w)));
     }
     // 窄整数（高位不定义的约定下）的 eq / ne：两边都已经零扩展（`ldrb` / `ldrh` 一类）时不用先符号扩展，常量按 w 位
-    // 截断直接比（同 LLVM 的 `cmp w8, #0xff`，不是 `sxtb` + `cmn #1`）；试验开关（验证中，默认关）
-    if matches!(pred, P::Eq | P::Ne) && w < 32 && E::HighBits::anyext(w) && std::env::var_os("MLIRUNO_EXP_EQZX").is_some() {
+    // 截断直接比（同 LLVM 的 `cmp w8, #0xff`，不是 `sxtb` + `cmn #1`）
+    if matches!(pred, P::Eq | P::Ne) && w < 32 && E::HighBits::anyext(w) {
         let mask = (1i64 << w) - 1;
         let a = e.get(c.lhs)?;
         if e.zero_extended(a, w) {
