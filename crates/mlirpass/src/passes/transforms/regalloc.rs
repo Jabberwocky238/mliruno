@@ -513,6 +513,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     /// 常量重做：只装常量的值（[`MachineOp::remat`]）在调用之后的用处重新装一次，不跨调用活着（否则要占被调用者
     /// 保存的寄存器，序言 / 尾声里存取）。调用之后：块里调用后面，或块的入口能从某个调用走到。
+    /// 要两条以上才装得出的常量（`mov` + `movk` 链，如除以常数的魔数）有用处在含调用的循环里时不重做：每圈重做的代价
+    /// 比序言 / 尾声里存取一个被调用者保存寄存器大（同 LLVM 按重算代价取舍，留在 x19–x28）
     fn remat(&mut self) {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
@@ -536,6 +538,37 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
             }
         }
+        // 含调用的循环里的块：与某个调用块互相可达
+        let succs = |ssa: &SsaCfg<'_>, b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
+        let mut preds: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
+        for &b in &blocks {
+            for s in succs(self.ssa(), b) {
+                preds.entry(s).or_default().push(b);
+            }
+        }
+        let mut hot: BTreeSet<BlockId> = BTreeSet::new();
+        for &c in &blocks {
+            if hot.contains(&c) || !self.ssa().block(c).ops().any(|o| roles.is_call(self.ssa(), o)) {
+                continue;
+            }
+            // 从 `c` 出发往后 / 往前能走到的块（起点本身只有绕回来才算）
+            let walk = |next: &dyn Fn(BlockId) -> Vec<BlockId>| -> BTreeSet<BlockId> {
+                let mut seen = BTreeSet::new();
+                let mut work = next(c);
+                while let Some(b) = work.pop() {
+                    if seen.insert(b) {
+                        work.extend(next(b));
+                    }
+                }
+                seen
+            };
+            let fwd = walk(&|b| succs(self.ssa(), b));
+            if !fwd.contains(&c) {
+                continue;
+            }
+            let bwd = walk(&|b| preds.get(&b).cloned().unwrap_or_default());
+            hot.extend(fwd.intersection(&bwd).copied());
+        }
         // 只装常量、被别的 op 用到的值（链上中间那些只给下一个用，跟着链头走）
         let roots: Vec<OpId> = blocks
             .iter()
@@ -550,6 +583,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for d in roots {
             let v = self.ssa().op(d).result(0);
             let home = self.ssa().op(d).parent_block();
+            // 链（至少两条）且有用处在含调用的循环里：不重做
+            if self.ssa().op(d).operands().iter().any(|&x| self.ssa().value(x).defining_op().is_some_and(|p| roles.remat(self.ssa(), p)))
+                && self.ssa().value(v).uses().iter().any(|u| self.ssa().op(u.op).parent_block().is_some_and(|b| hot.contains(&b)))
+            {
+                continue;
+            }
             for &b in &blocks {
                 let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
                 if !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
