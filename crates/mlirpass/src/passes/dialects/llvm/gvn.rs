@@ -13,6 +13,10 @@
 //!    `icmp eq x, C` 的真边（`icmp ne` 的假边）上 `x` 换成 `C`；`switch` 某个值专属的目标里，被比较的值换成该常量。
 //!    同一对操作数的别的 `icmp` 被这次比较蕴含时（如 `ult a, b` 为真则 `ule a, b` 为真、`ugt a, b` 为假）也换成常量。
 //!    换出来的常量交给之后的 `instcombine` 折叠掉分支与运算。
+//! 3. **沿块参数的读（load PRE）**：块 H 开头（之前没有可能写内存的 op）读 H 的块参数 `p` 时，看每个前驱传给 `p` 的值 v：
+//!    前驱末尾已经读过 v（之后没有写）就用读到的值；v 是 `select c, x, y` 而 x、y 都在前驱末尾读过时用 `select c, 读x, 读y`
+//!    （LLVM GVN 把 load(select) 拆成 select(load, load)）；前驱以无条件 `br` 进 H 时在它末尾补一次读。每个前驱都有着落、
+//!    且至少一个不用补读时，给 H 加一个块参数传读到的值，删掉 H 里的读。典型是循环里"读当前最优元素"的那次读，改成沿回边带过来。
 //!
 //! 指针宽度同 `llvm-sroa`，由选项 `ptr-bits` 给（缺省 64）。
 
@@ -27,17 +31,19 @@ use super::super::super::conversions::{Build, LlvmTy, case_values, parse_int};
 use super::super::super::transforms::Dominators;
 use super::sroa::gep_offset;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
+use super::loops::edge_operands;
+use crate::{BranchTable, EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
 
 /// 全局值编号：冗余读与分支条件传播
 pub struct GlobalValueNumbering {
     ptr_bits: u32,
     effects: EffectsTable,
+    branches: BranchTable,
 }
 
 impl Default for GlobalValueNumbering {
     fn default() -> Self {
-        Self { ptr_bits: 64, effects: EffectsTable::upstream() }
+        Self { ptr_bits: 64, effects: EffectsTable::upstream(), branches: BranchTable::upstream() }
     }
 }
 
@@ -186,6 +192,106 @@ impl Func<'_, '_> {
                 work.push((c, k));
             }
         }
+
+        // 3. 沿块参数的读
+        let mut budget = 4 * n;
+        while budget > 0 && self.phi_load(ssa, &mem, &blocks, &preds) {
+            budget -= 1;
+        }
+    }
+
+    /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，先碰到可能写内存的 op 就算没有
+    fn available(&self, ssa: &SsaCfg<'_>, mem: &Mem<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
+        let ops: Vec<OpId> = ssa.block(p).ops().collect();
+        for &o in ops.iter().rev() {
+            if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
+                && !l.volatile_
+                && l.ordering.is_none()
+                && l.addr == addr
+                && &l.res == ty
+            {
+                return Some(ssa.op(o).result(0));
+            }
+            if !self.clobber(ssa, mem, o).is_empty() {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// 做一处沿块参数的读；做了返回 `true`
+    fn phi_load(&self, ssa: &mut SsaCfg<'_>, mem: &Mem<'_>, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
+        /// 前驱的着落
+        enum Src {
+            Have(ValueId),
+            Select(ValueId, ValueId, ValueId),
+            Load(ValueId),
+        }
+        let branches = &self.gvn.branches;
+        for (h, &hb) in blocks.iter().enumerate().skip(1) {
+            let args: Vec<ValueId> = ssa.block(hb).args().to_vec();
+            if args.is_empty() || preds[h].is_empty() {
+                continue;
+            }
+            let ops: Vec<OpId> = ssa.block(hb).ops().collect();
+            for &o in &ops {
+                let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else {
+                    if self.clobber(ssa, mem, o).is_empty() {
+                        continue;
+                    }
+                    break;
+                };
+                if l.volatile_ || l.ordering.is_some() {
+                    break;
+                }
+                let Some(k) = args.iter().position(|&a| a == l.addr) else { continue };
+                let mut plan = Vec::new();
+                let mut fresh = false;
+                for &p in &preds[h] {
+                    let pb = blocks[p];
+                    let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
+                    let Some(&v) = ins.get(k) else { break };
+                    let src = if let Some(x) = self.available(ssa, mem, pb, v, &l.res) {
+                        Src::Have(x)
+                    } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
+                        && let (Some(a), Some(b)) = (self.available(ssa, mem, pb, s.true_value, &l.res), self.available(ssa, mem, pb, s.false_value, &l.res))
+                    {
+                        Src::Select(s.condition, a, b)
+                    } else if ssa.op(term).is::<llvm::BrOp>() {
+                        Src::Load(v)
+                    } else {
+                        break;
+                    };
+                    fresh |= !matches!(src, Src::Load(_));
+                    plan.push((pb, term, src));
+                }
+                if plan.len() != preds[h].len() || !fresh {
+                    continue;
+                }
+                let ty = l.res.clone();
+                let arg = ssa.block_mut(hb).add_arg(ty.clone(), None);
+                for (pb, term, src) in plan {
+                    let val = match src {
+                        Src::Have(x) => x,
+                        Src::Select(c, a, b) => Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: c, true_value: a, false_value: b, res: ty.clone(), ..Default::default() }, At::Before(term)),
+                        Src::Load(v) => {
+                            let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+                            ssa.op_mut(copy).insert(At::Before(term));
+                            ssa.op_mut(copy).set_operand(0, v);
+                            ssa.op(copy).result(0)
+                        }
+                    };
+                    let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
+                    ins.push(val);
+                    branches.get(ssa.op(term).data().name()).expect("checked").set_operands(ssa, term, i, ins);
+                }
+                let res = ssa.op(o).result(0);
+                ssa.value_mut(res).replace_all_uses(arg);
+                ssa.op_mut(o).erase();
+                return true;
+            }
+        }
+        false
     }
 
     /// 由 `from` 的终结符进入 `to`（`to` 只有这一个前驱）：把能确定的值换成常量
@@ -625,5 +731,32 @@ llvm.func @f(%p: !llvm.ptr, %x: i32) -> i32 {
         let out = run(src);
         assert!(out.contains("llvm.mul %arg1, %"), "{out}");
         assert!(!out.contains("\"ule\""), "{out}");
+    }
+
+    /// 求最大元素：`load p`（p 是循环头的块参数，回边传 `select c, p, q`）沿块参数带过来，每圈只读一次；入口补读
+    #[test]
+    fn load_through_select_phi() {
+        let src = r#"llvm.func @f(%base: !llvm.ptr, %n: i64) -> i32 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%base, %c0 : !llvm.ptr, i64)
+^bb1(%best: !llvm.ptr, %i: i64):
+  %q = llvm.getelementptr %base[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i32
+  %x = llvm.load %q : !llvm.ptr -> i32
+  %m = llvm.load %best : !llvm.ptr -> i32
+  %lt = llvm.icmp "ult" %x, %m : i32
+  %nb = llvm.select %lt, %best, %q : i1, !llvm.ptr
+  %ni = llvm.add %i, %c1 : i64
+  %go = llvm.icmp "ult" %ni, %n : i64
+  llvm.cond_br %go, ^bb1(%nb, %ni : !llvm.ptr, i64), ^bb2
+^bb2:
+  %r = llvm.load %nb : !llvm.ptr -> i32
+  llvm.return %r : i32
+}
+"#;
+        let out = run(src);
+        let body = out.split("\n^bb1(").nth(1).unwrap().split("^bb2:").next().unwrap();
+        assert_eq!(body.matches("llvm.load").count(), 1, "{out}");
+        assert_eq!(out.split("\n^bb1(").next().unwrap().matches("llvm.load").count(), 1, "{out}");
     }
 }
