@@ -626,7 +626,7 @@ impl<'a> Rule<'a> for VFMulAdd {
     }
 }
 
-/// 整数 ⇄ 浮点的同宽转换
+/// 整数 ⇄ 浮点的转换（整数道可比浮点道窄，见 [`convert`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cvt {
     SToF,
@@ -648,19 +648,38 @@ impl<T> VCvt<T> {
 }
 
 fn convert(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cvt, arg: ValueId, res: &Type<'_>) -> bool {
-    let (Some((from, ff)), Some((to, tf))) = (lanes(rw.ssa().value(arg).ty()), lanes(res)) else { return false };
+    let src = rw.ssa().value(arg).ty().clone();
     let to_float = matches!(k, Cvt::SToF | Cvt::UToF);
-    if from != to || from < 32 || ff == to_float || tf != to_float || is_mask(rw.ssa().value(arg).ty()) {
+    // 浮点一边是整向量（道宽 `w`）；整数一边可以是道更窄的短向量（同道数），先逐级加宽 / 转换后逐级截断（同 LLVM：u32 → f64 是 ushll + ucvtf）
+    let (w, int_lane) = if to_float {
+        let (Some((l, n)), Some((w, true))) = (int_lanes(&src), lanes(res)) else { return false };
+        (w, (l <= w && n == count(w)).then_some(l))
+    } else {
+        let (Some((w, true)), Some((l, n))) = (lanes(&src), int_lanes(res)) else { return false };
+        (w, (l <= w && n == count(w)).then_some(l))
+    };
+    let Some(l) = int_lane else { return false };
+    if w < 32 {
         return false;
     }
     let mut e = Emit::new(rw, op);
-    let Some(rn) = e.get(arg) else { return false };
-    let rd = VRegF::q(to == 64);
+    let Some(mut rn) = e.get(arg) else { return false };
+    if to_float && l < w {
+        let Some(x) = widen(&mut e, rn, l, w, k == Cvt::SToF) else { return false };
+        rn = x;
+    }
+    let rd = VRegF::q(w == 64);
     let v = match k {
         Cvt::SToF => e.v(&aarch64::ScvtfV { rn, rd, ..Default::default() }),
         Cvt::UToF => e.v(&aarch64::UcvtfV { rn, rd, ..Default::default() }),
         Cvt::FToS => e.v(&aarch64::FcvtzsV { rn, rd, ..Default::default() }),
         Cvt::FToU => e.v(&aarch64::FcvtzuV { rn, rd, ..Default::default() }),
+    };
+    let v = if !to_float && l < w {
+        let Some(x) = narrow(&mut e, v, w, l) else { return false };
+        x
+    } else {
+        v
     };
     Cast::replace(e.rw, op, &[v]);
     true

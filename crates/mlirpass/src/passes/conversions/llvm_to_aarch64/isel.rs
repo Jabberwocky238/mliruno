@@ -13,8 +13,12 @@ impl IselTarget for Aarch64 {
     /// NEON 的 q 寄存器
     const VECTOR_BITS: u32 = 128;
 
-    /// 与 `vec.rs` 的规则对应：`i64` 乘拆成标量（不值得）；整数 ⇄ 浮点、f32 ⇄ f64 的转换还没做
+    /// 与 `vec.rs` 的规则对应：`i64` 乘拆成标量（不值得）；f32 ⇄ f64 的转换还没做
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
+        // 整数 ⇄ 浮点：浮点一边是整向量（32 / 64 位道），整数道不比它宽（窄的先 ushll / sshll 加宽、或转换后 xtn 截断）
+        if let VecOp::IToF { from: n, .. } | VecOp::FToI { to: n, .. } = op {
+            return float && matches!(lane, 32 | 64) && matches!(n, 8 | 16 | 32 | 64) && n <= lane;
+        }
         if float {
             return matches!(lane, 32 | 64)
                 && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
@@ -24,7 +28,7 @@ impl IselTarget for Aarch64 {
         }
         match op {
             VecOp::Mul => lane < 64,
-            VecOp::IToF { .. } | VecOp::FToI { .. } | VecOp::FPExt | VecOp::FPTrunc => false,
+            VecOp::FPExt | VecOp::FPTrunc => false,
             // 短向量（窄的一边）逐级 ushll / sshll / xtn
             VecOp::ZExt | VecOp::SExt | VecOp::Trunc => lane < 64,
             VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
