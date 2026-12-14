@@ -36,11 +36,13 @@ pub struct LoopUnroll {
     trial_threshold: usize,
     branches: BranchTable,
     combine: InstCombine,
+    /// 完全展开不了的内层循环按运行时次数展开（[`LoopUnroll::full_only`] 关掉）
+    runtime: bool,
 }
 
 impl Default for LoopUnroll {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new() }
+        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true }
     }
 }
 
@@ -65,6 +67,12 @@ impl LoopUnroll {
     /// 直接展开的上限（轮数 × 循环里的 op 数）
     pub fn threshold(mut self, ops: usize) -> Self {
         self.threshold = ops;
+        self
+    }
+
+    /// 只完全展开，不按运行时次数展开（循环向量化之前用，同 LLVM 函数化简管线里的 LoopFullUnrollPass）
+    pub fn full_only(mut self) -> Self {
+        self.runtime = false;
         self
     }
 }
@@ -99,7 +107,7 @@ impl Pass for LoopUnroll {
             }
             // 完全展开不了的内层循环按运行时次数展开；做过的（按原循环的头，它成了余数循环）不再做
             let mut done = IdSet::default();
-            for _ in 0..64 {
+            for _ in 0..if self.runtime { 64 } else { 0 } {
                 if !self.runtime_one(cx, ssa, r, &mut done) {
                     break;
                 }
