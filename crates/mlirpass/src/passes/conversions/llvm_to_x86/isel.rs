@@ -4,7 +4,7 @@
 
 use mlircontext::OpId;
 
-use crate::behaviors::IselTarget;
+use crate::behaviors::{IselTarget, VecOp};
 use super::emit::Emit;
 use crate::Rewriter;
 
@@ -12,6 +12,27 @@ use crate::Rewriter;
 pub(super) struct X86;
 
 impl IselTarget for X86 {
+    /// SSE2 的 xmm（x86-64 的基线）
+    const VECTOR_BITS: u32 = 128;
+
+    /// 与 `vec.rs` 的规则对应：`i8` 乘与移位、变量移位、`i64` 的比较 / 最值 / 算术右移没有；
+    /// 16 / 8 位道的洗牌逐道做（不值得）；短向量的扩展 / 截断、归约还没做
+    fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
+        if float {
+            return matches!(lane, 32 | 64)
+                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
+        }
+        match (op, lane) {
+            (_, l) if !matches!(l, 8 | 16 | 32 | 64) => false,
+            (VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Add | VecOp::Sub | VecOp::And | VecOp::Or | VecOp::Xor | VecOp::Select, _) => true,
+            (VecOp::Mul | VecOp::Shl | VecOp::LShr, l) => l > 8,
+            (VecOp::AShr, l) => l == 16 || l == 32,
+            (VecOp::ICmp | VecOp::SMax | VecOp::SMin | VecOp::UMax | VecOp::UMin, l) => l < 64,
+            (VecOp::Shuffle, l) => l >= 32,
+            _ => false,
+        }
+    }
+
     type E<'r, 's, 'a>
         = Emit<'r, 's, 'a>
     where

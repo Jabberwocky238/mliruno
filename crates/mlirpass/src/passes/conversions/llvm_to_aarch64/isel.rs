@@ -2,7 +2,7 @@
 
 use mlircontext::OpId;
 
-use crate::behaviors::IselTarget;
+use crate::behaviors::{IselTarget, VecOp};
 use super::emit::Emit;
 use crate::Rewriter;
 
@@ -10,6 +10,25 @@ use crate::Rewriter;
 pub(super) struct Aarch64;
 
 impl IselTarget for Aarch64 {
+    /// NEON 的 q 寄存器
+    const VECTOR_BITS: u32 = 128;
+
+    /// 与 `vec.rs` 的规则对应：`i64` 乘拆成标量（不值得）；短向量的扩展 / 截断还没做
+    fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
+        if float {
+            return matches!(lane, 32 | 64)
+                && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);
+        }
+        if !matches!(lane, 8 | 16 | 32 | 64) {
+            return false;
+        }
+        match op {
+            VecOp::Mul => lane < 64,
+            VecOp::ZExt | VecOp::SExt | VecOp::Trunc | VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
+            _ => true,
+        }
+    }
+
     type E<'r, 's, 'a>
         = Emit<'r, 's, 'a>
     where

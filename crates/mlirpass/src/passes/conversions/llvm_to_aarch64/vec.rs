@@ -17,6 +17,8 @@
 //! - 加宽乘：`zext(shufflevector 取半)` → `ushll{2}`；两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
 //!   `<4 x i32>` 取偶 / 奇道 → `uzp1` / `uzp2`，`<2 x i64>` 交换 / 拼接、取高半 → `ext #8`。
 //!
+//! - 归约 `llvm.intr.vector.reduce.{add,mul,and,or,xor,smax,smin,umax,umin}`：`ext` 两两折半后取第 0 道。
+//!
 //! 动态下标、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
 
 use alloc::vec::Vec;
@@ -197,24 +199,31 @@ fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: Valu
     let Some((lane, false)) = lanes(res) else { return false };
     let mut e = Emit::new(rw, op);
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let v = ivec(&mut e, k, lane, rn, rm);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 道宽 `lane` 的整数二元运算（两个源已在向量寄存器里）
+fn ivec(e: &mut Emit<'_, '_, '_>, k: IBin, lane: u32, rn: ValueId, rm: ValueId) -> ValueId {
     let rd = vq(lane);
-    let v = match k {
+    match k {
         // NEON 没有 64 位道的乘：两道各取出来用 `mul`，再拼回（同 LLVM 的标量化）
         IBin::Mul if lane == 64 => {
             let mut halves = [rn; 2];
             for (i, h) in halves.iter_mut().enumerate() {
-                let a = extract(&mut e, rn, 64, false, false, i as u32);
-                let b = extract(&mut e, rm, 64, false, false, i as u32);
+                let a = extract(e, rn, 64, false, false, i as u32);
+                let b = extract(e, rm, 64, false, false, i as u32);
                 let p = e.mul(a, b);
-                *h = to_vec(&mut e, p, true);
+                *h = to_vec(e, p, true);
             }
-            zip1(&mut e, 64, halves[0], halves[1])
+            zip1(e, 64, halves[0], halves[1])
         }
         IBin::Add => e.v(&aarch64::AddV { rn, rm, rd, ..Default::default() }),
         IBin::Sub => e.v(&aarch64::SubV { rn, rm, rd, ..Default::default() }),
         IBin::Mul => e.v(&aarch64::MulV { rn, rm, rd, ..Default::default() }),
-        IBin::And => and(&mut e, rn, rm),
-        IBin::Or => or(&mut e, rn, rm),
+        IBin::And => and(e, rn, rm),
+        IBin::Or => or(e, rn, rm),
         IBin::Xor => e.v(&aarch64::EorV { rn, rm, rd: VB, ..Default::default() }),
         IBin::Shl => e.v(&aarch64::UshlV { rn, rm, rd, ..Default::default() }),
         IBin::LShr | IBin::AShr => {
@@ -225,9 +234,7 @@ fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: Valu
                 e.v(&aarch64::SshlV { rn, rm: n, rd, ..Default::default() })
             }
         }
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 /// 整数二元运算的规则：根是 llvm op `T`
@@ -540,19 +547,24 @@ fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool, max: bool, a: Va
     }
     let mut e = Emit::new(rw, op);
     let (Some(rn), Some(rm)) = (e.get(a), e.get(b)) else { return false };
+    let v = minmax_vec(&mut e, unsigned, max, lane, rn, rm);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 道宽 `lane` 的最大 / 最小（两个源已在向量寄存器里）
+fn minmax_vec(e: &mut Emit<'_, '_, '_>, unsigned: bool, max: bool, lane: u32, rn: ValueId, rm: ValueId) -> ValueId {
     let rd = vq(lane);
-    let v = match (lane, unsigned, max) {
+    match (lane, unsigned, max) {
         (64, _, _) => {
             let m = if unsigned { e.v(&aarch64::CmhiV { rn, rm, rd, ..Default::default() }) } else { e.v(&aarch64::CmgtV { rn, rm, rd, ..Default::default() }) };
-            if max { blend(&mut e, m, rn, rm) } else { blend(&mut e, m, rm, rn) }
+            if max { blend(e, m, rn, rm) } else { blend(e, m, rm, rn) }
         }
         (_, false, true) => e.v(&aarch64::SmaxV { rn, rm, rd, ..Default::default() }),
         (_, false, false) => e.v(&aarch64::SminV { rn, rm, rd, ..Default::default() }),
         (_, true, true) => e.v(&aarch64::UmaxV { rn, rm, rd, ..Default::default() }),
         (_, true, false) => e.v(&aarch64::UminV { rn, rm, rd, ..Default::default() }),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
+    }
 }
 
 impl<'a> Rule<'a> for VMinMax<llvm::SMaxOp> {
@@ -1048,7 +1060,133 @@ impl<'a> Rule<'a> for VMulAddWiden {
     }
 }
 
+/// `llvm.intr.vector.reduce.*` 的种类
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Red {
+    Int(IBin),
+    MinMax { unsigned: bool, max: bool },
+}
+
+/// 向量归约（循环向量化的收尾，只在出循环时做一次）：两两折半——`ext #k` 把高 k 字节挪到低处与自身合并，
+/// k 从 8 字节减半到一道宽，最后取第 0 道（同 LLVM 对没有 `addv` 一类指令的道宽的展开）。
+/// `i1` 向量只做与 / 或 / 异或（各道全 0 / 全 1，结果取最低位）
+fn reduce(rw: &mut Rewriter<'_, '_>, op: OpId, k: Red, v: ValueId) -> bool {
+    let ty = rw.ssa().value(v).ty().clone();
+    let Some((lane, false)) = lanes(&ty) else { return false };
+    let mask = is_mask(&ty);
+    if mask && !matches!(k, Red::Int(IBin::And | IBin::Or | IBin::Xor)) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(mut x) = e.get(v) else { return false };
+    let mut bytes = 8;
+    while bytes * 8 >= lane {
+        let t = e.v(&aarch64::ExtV { rn: x, rm: x, imm: UImm::<4>(bytes), rd: VB, ..Default::default() });
+        x = match k {
+            Red::Int(b) => ivec(&mut e, b, lane, x, t),
+            Red::MinMax { unsigned, max } => minmax_vec(&mut e, unsigned, max, lane, x, t),
+        };
+        bytes /= 2;
+    }
+    let r = extract(&mut e, x, lane, false, mask, 0);
+    Cast::replace(e.rw, op, &[r]);
+    true
+}
+
+/// 向量归约的规则：根是 llvm op `T`
+struct VReduce<T> {
+    k: Red,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> VReduce<T> {
+    const fn new(k: Red) -> Self {
+        Self { k, _t: core::marker::PhantomData }
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceAddOp> {
+    type Root = llvm::VectorReduceAddOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceMulOp> {
+    type Root = llvm::VectorReduceMulOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceMulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceAndOp> {
+    type Root = llvm::VectorReduceAndOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceAndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceOrOp> {
+    type Root = llvm::VectorReduceOrOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceXorOp> {
+    type Root = llvm::VectorReduceXorOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceXorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceSMaxOp> {
+    type Root = llvm::VectorReduceSMaxOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceSMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceSMinOp> {
+    type Root = llvm::VectorReduceSMinOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceSMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceUMaxOp> {
+    type Root = llvm::VectorReduceUMaxOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceUMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
+impl<'a> Rule<'a> for VReduce<llvm::VectorReduceUMinOp> {
+    type Root = llvm::VectorReduceUMinOp;
+
+    fn rewrite(&self, r: &llvm::VectorReduceUMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        reduce(rw, op, self.k, r.in_)
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
+    t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
+        .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
+        .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))
+        .add(VReduce::<llvm::VectorReduceOrOp>::new(Red::Int(IBin::Or)))
+        .add(VReduce::<llvm::VectorReduceXorOp>::new(Red::Int(IBin::Xor)))
+        .add(VReduce::<llvm::VectorReduceSMaxOp>::new(Red::MinMax { unsigned: false, max: true }))
+        .add(VReduce::<llvm::VectorReduceSMinOp>::new(Red::MinMax { unsigned: false, max: false }))
+        .add(VReduce::<llvm::VectorReduceUMaxOp>::new(Red::MinMax { unsigned: true, max: true }))
+        .add(VReduce::<llvm::VectorReduceUMinOp>::new(Red::MinMax { unsigned: true, max: false }));
     t.add(VShuffleSpecial).add(VWidenU32).add(VMulWiden).add(VMulAddWiden);
     t.add(VInt::<llvm::AddOp>::new(IBin::Add));
     t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
