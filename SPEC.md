@@ -1667,7 +1667,7 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
 .text：mliruno 1.58 MB / LLVM 0.86 MB。编译（release，多线程）：25.1 s / 5.7 s；最慢 regex_lite 24 s、serde_json 20.5 s、kern 18 s（LLVM 各 1–2 s）。
 
 **目标**（用户 12-14 上调，取代原"每项 ≤ 1.5×、几何平均 ≤ 1.2×"）：release 产物要求**快于 LLVM**，至少**每项 ≤ 1.1×**（mliruno ÷ LLVM）。
-现状 h16（统筹 12-14 06:12）：21 项几何平均 1.17×；超 1.1× 的有 xxh3 2.80×、map 1.77×、regex 1.49×、sha1 1.41×、hex 1.28×、libm 1.25×、ryu 1.18×、sip 1.16×、b64 1.15×、sha256 1.15×、sort 1.11×；deflate release 运行 abort（rc=134）。
+现状 h17（统筹 12-14 07:06，HEAD 861fb343c，aarch64 release，交替 5 轮取最小；57 项校验和全同 LLVM）：几何平均 **1.36×**。超 1.1×：op_bounds 5.77、op_bsearch 3.88、op_stride_load 3.81、op_mul128 3.61、op_struct_aos 3.49、op_fcmp 3.00、op_bswap 2.73、op_mulhi64 2.49、op_matmul4 2.23、xxh3 2.23、op_div32_const 1.96、regex 1.82、json 1.76、op_sext_zext 1.70、op_saturate 1.68、sha1 1.63、map 1.50、op_calls 1.46、libm 1.45、hex 1.43、op_udiv_const 1.42、op_sdiv_const 1.41、sha256 1.38、op_fconv 1.35、itoa 1.32、b64 1.31、deflate 1.31、ryu 1.27、sip 1.24、op_switch_dense 1.23、sha512 1.21、fnv 1.19、op_sum_u8 1.17、sort 1.15、rand 1.14、op_dyn_calls 1.13、crc32 1.13、adler32 1.13、op_switch_table 1.12、xxh64 1.11。≤1.1×：sea 1.10 及 16 个 op_*（minmax 0.51、udiv_var 0.36、memcpy_small 0.35）。h16 的单轮 JSON 口径作废；倍数一律以统筹交替 5 轮为准。
 
 **方法**（每个内核）：`objdump -d` 对比 mliruno 与 LLVM 产物里该内核的热循环（bench 入口按 `k_*` feature 选），数指令、看缺了什么
 （没内联、没展开 / 向量化、i128 乘法没用 umulh、溢出检查没消掉、多余的栈往返 / 复制、边界检查没消、调用约定差、选指令差）；
@@ -1676,14 +1676,12 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
 
 **分工**（按内核；做完自己的找统筹要下一个）：
 
-| 会话 | 内核 |
+| 会话 | 内核（12-14 07:10 统筹重派；e7、42 已不在） |
 |---|---|
-| indvars 续做 [a00e77]（42，中端） | libm、deflate；两处卡死已修（0f733dd02）。xxh3 已查清（见下行）转 e7 |
-| 12.11 x86 [3fe3bb]（73，后端 / 寄存器分配） | map（10.3×，下午 7.5×，先二分退步）、sort、sip |
-| jw238-5b [c05196]（选指令） | rand、hex、crc32、adler32（选指令质量为主），isel 公共层合并照做但排后 |
-| jw238-43 [1d8e41] | sha1、sha256、sha512、b64（暂停 vector / affine verify） |
-| 四个同事广播协作 [0461d9]（e7） | **xxh3 第一**（42 查明：core::arch NEON 内建被展开成 64 位标量 + 栈临时区，accumulate_512_neon 319 条 / 帧 0x1e0，LLVM 1289 条 NEON 我们 4 条；修 rustc 后端 SIMD 值表示与 NEON 选指令，function.rs 与 73 协调），然后 regex、json、itoa、ryu |
-| jw238-1f [f201c8] | 编译速度：`SsaCfg::unlend` / `Slab::absorb` 整行扩容热点（编译时间九成）；之后回 verify |
+| jw238-43 [1d8e41]（中端） | xxh3（accumulate_512 最内层 2 圈没完全展开）→ regex → hex → json → sort；已交 matmul4、stride_load、div32_const、bswap/mulhi64/mul128/sext_zext 读合并 |
+| jw238-1f [f201c8]（中端 / 前端） | map（中端部分）→ ryu → sip → libm → itoa；已交 sdiv 除常数、bsearch 选择化、运行时展开、mul32、switch_table、gep 标志、协程聚合 |
+| jw238-5b [c05196]（选指令） | saturate → map 的 dup / 移位操作数 → 标志复用（ryu）→ adler32 → op_bounds → sha1；已交 bitcount、fconv |
+| 12.11 x86 [3fe3bb]（73，后端 / 寄存器分配 / 展开） | 12.22 展开收尾 → map 循环内向量溢出 → 拷贝合并（ryu 91 条 add #0）→ 编译速度（regex_lite 177×） |
 - 43（sha1 / sha256 / sha512 / b64）静态对比 objdump（基线 22:37 产物）：
   - sha1 `Sha1State::process` 1401 条 vs LLVM 1016；sha256 `compress256` 2824 行 vs LLVM 约 2000。
   - 原因 1：i32 旋转选成 `lsl x,#32` + `extr x` 两条（sha1 224、sha256 385 条多余 lsl）→ 修法：32 位 `extr w` / `rorv w` 一条（cc4c9e151）。
