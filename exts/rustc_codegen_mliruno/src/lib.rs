@@ -183,8 +183,10 @@ impl CodegenBackend for MlirunoBackend {
             let units: Vec<(usize, &CodegenUnit<'_>)> = codegen_units.iter().enumerate().collect();
             // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
             let sender = IntoDynSyncSend(&tx);
+            // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
+            let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
             par_for_each_in(&units[..], |&(idx, cgu)| {
-                if let Some(text) = module::codegen_cgu(tcx, cgu.name()) {
+                if let Some(text) = module::codegen_cgu(tcx, cgu.name(), unwind) {
                     let _ = sender.send(job(idx, cgu.name().to_string(), ModuleKind::Regular, text));
                 }
             });

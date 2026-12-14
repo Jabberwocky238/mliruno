@@ -21,7 +21,8 @@ use crate::globals::Unit;
 ///
 /// 各函数先各自翻译（rustc 以多线程模式运行时并行，见 `par_map`），每个函数用自己的局部 [`Unit`]；
 /// 再按 `items_in_deterministic_order` 的顺序并入 CGU 的 `Unit`、报错，输出与逐个串行翻译逐字节相同
-pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
+/// `unwind`：生成展开用的 invoke / landingpad（见 [`FnCx::new`]）
+pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Option<String> {
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
@@ -32,7 +33,7 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
         }
         let sym = tcx.symbol_name(instance).name.to_string();
         let mut local = Unit::local(cx);
-        let text = FnCx::new(cx, instance, &mut local).translate(&sym, data.linkage == Linkage::Internal);
+        let text = FnCx::new(cx, instance, &mut local, unwind).translate(&sym, data.linkage == Linkage::Internal);
         Some((sym, text.map(|t| (t, local))))
     });
     let mut funcs = String::new();

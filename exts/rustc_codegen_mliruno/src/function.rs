@@ -74,10 +74,23 @@ pub(crate) struct FnCx<'a, 'tcx> {
     si: mir::SourceInfo,
     /// `#[track_caller]` 函数的隐式最后一个形参：调用位置 `&'static Location`
     caller_location: Option<String>,
+    /// 生成展开：可能展开且要清理的调用发成 `llvm.invoke`，落地块里 `llvm.landingpad`（SPEC 12.22）
+    unwind: bool,
+    /// 当前终结符的调用展开到的落地块标签（[`Self::emit_call`] 取走）
+    pad: Option<String>,
+    /// 要生成的落地块：MIR 清理块的编号
+    pads: std::collections::BTreeSet<usize>,
+    /// 要生成的"展开到这里就中止"的落地块：`true` 为清理中又展开（`panic_in_cleanup`），否则 `panic_cannot_unwind`
+    term_pads: std::collections::BTreeSet<bool>,
+    /// 落地块拿到的异常（`!llvm.struct<(ptr, i32)>`）存放处，`UnwindResume` 取回
+    eh_slot: Option<String>,
+    /// 用到了展开（落地块或 catch_unwind）：函数带 personality
+    personality: bool,
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
-    pub(crate) fn new(cx: Cx<'tcx>, instance: Instance<'tcx>, unit: &'a mut Unit<'tcx>) -> Self {
+    /// `unwind`：生成展开（后端认得、panic 策略是展开）；不生成时调用都是 `llvm.call`、catch_unwind 恒返回 0
+    pub(crate) fn new(cx: Cx<'tcx>, instance: Instance<'tcx>, unit: &'a mut Unit<'tcx>, unwind: bool) -> Self {
         let mir = cx.tcx.instance_mir(instance.def);
         FnCx {
             cx,
@@ -91,6 +104,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             span: mir.span,
             si: mir::SourceInfo::outermost(mir.span),
             caller_location: None,
+            unwind,
+            pad: None,
+            pads: std::collections::BTreeSet::new(),
+            term_pads: std::collections::BTreeSet::new(),
+            eh_slot: None,
+            personality: false,
         }
     }
 
@@ -192,6 +211,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             self.si = term.source_info;
             self.terminator(&term.kind)?;
         }
+        self.landing_pads()?;
 
         let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
         let sret = matches!(self.repr(ret), Repr::Mem).then(|| ret.size.bytes());
@@ -215,13 +235,109 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             rustc_attr_ir::InlineAttr::Hint => "inline_hint, ",
             rustc_attr_ir::InlineAttr::None => "",
         };
+        let personality = match self.personality.then(|| self.cx.tcx.lang_items().eh_personality()).flatten() {
+            Some(def_id) => {
+                let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
+                self.declare(&sym, &[], Some("i32"));
+                format!("personality = {}, ", symbol_ref(&sym))
+            }
+            None => String::new(),
+        };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
-            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, if arg_attrs.is_empty() { sret } else { None }, &format!("{arg_attrs}{inline}")),
+            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, if arg_attrs.is_empty() { sret } else { None }, &format!("{arg_attrs}{inline}{personality}")),
             args.join(", "),
             self.entry,
             self.body
         ))
+    }
+
+    // ---------- 展开（SPEC 12.22，同 rustc_codegen_ssa） ----------
+
+    /// 调用展开时去的落地块：要清理的是 MIR 清理块的落地块，要中止的是中止落地块；
+    /// 不生成展开、或展开直接穿过本帧（`Continue`）、不会展开（`Unreachable`）时为 `None`
+    fn landing(&mut self, a: &mir::UnwindAction) -> Option<String> {
+        if !self.unwind {
+            return None;
+        }
+        match a {
+            mir::UnwindAction::Cleanup(bb) => {
+                self.pads.insert(bb.as_usize());
+                Some(format!("^lp{}", bb.as_usize()))
+            }
+            mir::UnwindAction::Terminate(reason) => {
+                let in_cleanup = matches!(reason, mir::UnwindTerminateReason::InCleanup);
+                self.term_pads.insert(in_cleanup);
+                Some(format!("^lpterm{}", u8::from(in_cleanup)))
+            }
+            mir::UnwindAction::Continue | mir::UnwindAction::Unreachable => None,
+        }
+    }
+
+    /// 发出调用 `text`（[`call`] 给出的 `llvm.call` 通用形式）：当前终结符有落地块时改成 `llvm.invoke`，
+    /// 正常出口是紧接着的新块。`ret`：有结果，返回它
+    fn emit_call(&mut self, text: String, ret: bool) -> Option<String> {
+        let Some(lp) = self.pad.take() else {
+            return if ret {
+                Some(self.emit(text))
+            } else {
+                self.emit_void(text);
+                None
+            };
+        };
+        let cont = format!("^cont{}", self.next);
+        self.next += 1;
+        let inv = to_invoke(&text, &cont, &lp);
+        let r = if ret {
+            Some(self.emit(inv))
+        } else {
+            self.emit_void(inv);
+            None
+        };
+        let _ = writeln!(self.body, "{cont}:");
+        r
+    }
+
+    /// 落地块拿到的异常的存放处（入口块里分配，用到时才分配）
+    fn eh_slot(&mut self) -> String {
+        if let Some(s) = &self.eh_slot {
+            return s.clone();
+        }
+        let s = self.alloca_of(EH_TY, 1, 8);
+        self.eh_slot = Some(s.clone());
+        s
+    }
+
+    /// 调展开中止的语言项函数（不会再展开），后面不可达
+    fn terminate(&mut self, in_cleanup: bool) {
+        use rustc_attr_ir::LangItem;
+        let item = if in_cleanup { LangItem::PanicInCleanup } else { LangItem::PanicCannotUnwind };
+        let def_id = self.cx.tcx.require_lang_item(item, self.span);
+        let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
+        self.declare(&sym, &[], None);
+        self.emit_void(call(&Callee::Symbol(sym), &[], &[], None));
+        self.emit_void("llvm.unreachable".into());
+    }
+
+    /// 生成用到的落地块：清理的存下异常再进 MIR 清理块，中止的调语言项函数
+    fn landing_pads(&mut self) -> R<()> {
+        if self.pads.is_empty() && self.term_pads.is_empty() {
+            return Ok(());
+        }
+        self.personality = true;
+        for bb in core::mem::take(&mut self.pads) {
+            let slot = self.eh_slot();
+            let _ = writeln!(self.body, "^lp{bb}:");
+            let e = self.emit(format!("llvm.landingpad cleanup : {EH_TY}"));
+            self.emit_void(format!("llvm.store {e}, {slot} : {EH_TY}, !llvm.ptr"));
+            self.emit_void(format!("llvm.br ^bb{bb}"));
+        }
+        for in_cleanup in core::mem::take(&mut self.term_pads) {
+            let _ = writeln!(self.body, "^lpterm{}:", u8::from(in_cleanup));
+            self.emit(format!("llvm.landingpad cleanup : {EH_TY}"));
+            self.terminate(in_cleanup);
+        }
+        Ok(())
     }
 
     // ---------- 基础设施 ----------
@@ -1445,6 +1561,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.br(*real_target)
             }
             TerminatorKind::Return => self.ret()?,
+            // 清理块走完，继续展开：取回落地块存下的异常
+            TerminatorKind::UnwindResume if self.unwind => {
+                let slot = self.eh_slot();
+                let e = self.emit(format!("llvm.load {slot} : !llvm.ptr -> {EH_TY}"));
+                self.emit_void(format!("llvm.resume {e} : {EH_TY}"));
+            }
+            TerminatorKind::UnwindTerminate(reason) if self.unwind => self.terminate(matches!(reason, mir::UnwindTerminateReason::InCleanup)),
             TerminatorKind::Unreachable
             | TerminatorKind::UnwindResume
             | TerminatorKind::UnwindTerminate(_)
@@ -1480,16 +1603,19 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     ));
                 }
             }
-            TerminatorKind::Assert { cond, expected, target, msg, .. } => {
+            TerminatorKind::Assert { cond, expected, target, msg, unwind } => {
                 let c = self.imm(cond)?;
                 let fail = format!("^assert{}", self.next);
                 let t = format!("^bb{}", target.as_usize());
                 let (yes, no) = if *expected { (t, fail.clone()) } else { (fail.clone(), t) };
                 self.emit_void(format!("llvm.cond_br {c}, {yes}, {no}"));
                 let _ = writeln!(self.body, "{fail}:");
+                self.pad = self.landing(unwind);
                 self.assert_failed(msg)?;
+                self.pad = None;
             }
-            TerminatorKind::Drop { place, target, .. } => {
+            TerminatorKind::Drop { place, target, unwind, .. } => {
+                self.pad = self.landing(unwind);
                 let ty = self.mono(place.ty(self.mir, self.cx.tcx).ty);
                 let inst = Instance::resolve_drop_glue(self.cx.tcx, ty);
                 if !ty.needs_drop(self.cx.tcx, self.cx.typing_env()) {
@@ -1507,7 +1633,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let call_bb = format!("^dropcall{}", self.next);
                     self.emit_void(format!("llvm.cond_br {none}, ^bb{}, {call_bb}", target.as_usize()));
                     let _ = writeln!(self.body, "{call_bb}:");
-                    self.emit_void(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None));
+                    self.emit_call(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None), false);
                 } else if !matches!(inst.def, InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
                     let (pv, _) = self.place(*place)?;
                     let (args, tys) = match (pv.addr, pv.meta) {
@@ -1520,12 +1646,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     };
                     let sym = self.cx.tcx.symbol_name(inst).name.to_string();
                     self.declare(&sym, &tys, None);
-                    self.emit_void(call(&Callee::Symbol(sym), &args, &tys, None));
+                    self.emit_call(call(&Callee::Symbol(sym), &args, &tys, None), false);
                 }
+                self.pad = None;
                 self.br(*target);
             }
-            TerminatorKind::Call { func, args, destination, target, .. } => {
+            TerminatorKind::Call { func, args, destination, target, unwind, .. } => {
+                self.pad = self.landing(unwind);
                 self.call(func, args, *destination)?;
+                self.pad = None;
                 match target {
                     Some(t) => self.br(*t),
                     None => self.emit_void("llvm.unreachable".into()),
@@ -1701,13 +1830,37 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (b, _, _) = int(self, &args[1].node)?;
                 self.emit(format!("llvm.or {a}, {b} : {t}"))
             }
-            // catch_unwind(try_fn, data, catch_fn)：本后端不做展开（同 panic=abort 时的 rustc_codegen_ssa）：
-            // 直接调 try_fn(data)，结果 0（没有捕获到 panic）
+            // catch_unwind(try_fn, data, catch_fn)：不生成展开时（同 panic=abort 时的 rustc_codegen_ssa）直接调 try_fn(data)，
+            // 结果 0（没有捕获到 panic）；生成展开时同 cg_ssa 的 `codegen_gnu_try`：invoke try_fn(data)，
+            // 落地块里捕获一切（catch null），把异常对象指针交给 catch_fn(data, ptr)，结果 1
             "catch_unwind" => {
                 let f = self.imm(&args[0].node)?;
                 let data = self.imm(&args[1].node)?;
-                self.emit_void(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None));
-                self.int_const("i32", 0)
+                let ptr = "!llvm.ptr".to_string();
+                if !self.unwind {
+                    self.emit_void(call(&Callee::Ptr(f), &[data], &[ptr], None));
+                    self.int_const("i32", 0)
+                } else {
+                    let catch = self.imm(&args[2].node)?;
+                    self.personality = true;
+                    let null = self.emit("llvm.mlir.zero : !llvm.ptr".to_string());
+                    let n = self.next;
+                    self.next += 1;
+                    let (ok, caught, join) = (format!("^tryok{n}"), format!("^trycatch{n}"), format!("^tryjoin{n}"));
+                    self.emit_void(to_invoke(&call(&Callee::Ptr(f), &[data.clone()], &[ptr.clone()], None), &ok, &caught));
+                    let _ = writeln!(self.body, "{caught}:");
+                    let e = self.emit(format!("llvm.landingpad (catch {null} : !llvm.ptr) : {EH_TY}"));
+                    let exn = self.emit(extract(&e, 0, EH_TY));
+                    self.emit_void(call(&Callee::Ptr(catch), &[data, exn], &[ptr.clone(), ptr], None));
+                    let one = self.int_const("i32", 1);
+                    self.emit_void(format!("llvm.br {join}({one} : i32)"));
+                    let _ = writeln!(self.body, "{ok}:");
+                    let zero = self.int_const("i32", 0);
+                    self.emit_void(format!("llvm.br {join}({zero} : i32)"));
+                    let r = self.fresh();
+                    let _ = writeln!(self.body, "{join}({r}: i32):");
+                    r
+                }
             }
             // 只是提示：原样返回 / 什么也不做
             "likely" | "unlikely" => self.imm(&args[0].node)?,
@@ -2545,7 +2698,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let def_id = self.cx.tcx.require_lang_item(item, self.span);
         let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
         self.declare(&sym, &tys, None);
-        self.emit_void(call(&Callee::Symbol(sym), &vals, &tys, None));
+        self.emit_call(call(&Callee::Symbol(sym), &vals, &tys, None), false);
         self.emit_void("llvm.unreachable".into());
         Ok(())
     }
@@ -2677,9 +2830,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             call = call.replacen("<{", &format!("<{{{}, ", sret_attrs(vals.len(), dl.size.bytes())), 1);
         }
         match ret_ty {
-            None => self.emit_void(call),
+            None => {
+                self.emit_call(call, false);
+            }
             Some(rt) => {
-                let r = self.emit(call);
+                let r = self.emit_call(call, true).expect("有结果的调用");
                 let v = if rt.starts_with("!llvm.struct") {
                     let x = self.emit(extract(&r, 0, &rt));
                     let y = self.emit(extract(&r, 1, &rt));
@@ -2692,6 +2847,22 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
         Ok(())
     }
+}
+
+/// 落地块得到的异常：（异常对象指针, 选择子）
+const EH_TY: &str = "!llvm.struct<(ptr, i32)>";
+
+/// [`call`] 给出的 `llvm.call` 通用形式改成 `llvm.invoke`：正常出口 `cont`、展开出口 `lp`（两个后继都不带参数）
+fn to_invoke(text: &str, cont: &str, lp: &str) -> String {
+    let t = text.replacen("\"llvm.call\"(", "\"llvm.invoke\"(", 1);
+    let at = t.find(") <{").expect("llvm.call 的通用形式") + 1;
+    let t = format!("{} [{cont}, {lp}]{}", &t[..at], &t[at..]);
+    // 操作数分段：callee 实参、正常出口实参、展开出口实参、op bundle
+    let key = "operandSegmentSizes = array<i32: ";
+    let s = t.find(key).expect("operandSegmentSizes") + key.len();
+    let n_end = s + t[s..].find(',').expect("分段");
+    let close = s + t[s..].find('>').expect("分段");
+    format!("{}{}, 0, 0, 0{}", &t[..s], &t[s..n_end], &t[close..])
 }
 
 // 下面这些 op 在 mliruno 里只有通用形式

@@ -140,6 +140,12 @@ impl RiscvExt {
 
 impl Machine {
     /// rustc 会话里的目标；没有选指令的架构报错
+    /// 后端能否处理展开（`llvm.invoke` / `llvm.landingpad` / `llvm.resume` 的选指令，`.eh_frame` / `.gcc_except_table`）。
+    /// 不能时前端不生成这些 op（同 `-Cpanic=abort`），catch_unwind 恒返回 0（SPEC 12.22）
+    pub(crate) fn unwinds(&self) -> bool {
+        false
+    }
+
     pub(crate) fn new(sess: &Session) -> Result<Self, String> {
         let abi = || match sess.target.llvm_abiname.desc() {
             "lp64d" | "ilp32d" => Ok(RiscvFloatAbi::Double),
