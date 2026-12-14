@@ -2873,15 +2873,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         Ok(())
     }
 }
-/// gep 的 noWrapFlags：没有标志（`arith_offset`，同 cg_ssa 的 `gep`）
-const GEP_NONE: u32 = 0;
-/// `inbounds`（inbounds_flag | nusw；cg_ssa 的 `inbounds_gep`：有符号下标的 `Offset`、动态大小字段的对齐偏移）
-const GEP_INBOUNDS: u32 = 3;
-/// `inbounds nuw`（cg_ssa 的 `inbounds_nuw_gep`：数组 / 切片下标、无符号下标的 `Offset`）。
-/// 常量偏移的字段投影在 cg_ssa 是 `inbounds_ptradd`，偏移非负，inbounds 加非负偏移即 nuw（LLVM instcombine 同样推出），直接带上
-const GEP_INBOUNDS_NUW: u32 = 7;
-
-/// 常量字节偏移（字段投影、虚表项、全局分配里的偏移）：都在分配内、偏移非负
 
 /// 落地块得到的异常：（异常对象指针, 选择子）
 const EH_TY: &str = "!llvm.struct<(!llvm.ptr, i32)>";
@@ -2901,6 +2892,15 @@ fn to_invoke(text: &str, cont: &str, lp: &str) -> String {
 
 // 下面这些 op 在 mliruno 里只有通用形式
 
+/// gep 的 noWrapFlags：没有标志（`arith_offset`，同 cg_ssa 的 `gep`）
+const GEP_NONE: u32 = 0;
+/// `inbounds`（inbounds_flag | nusw；cg_ssa 的 `inbounds_gep`：有符号下标的 `Offset`、动态大小字段的对齐偏移）
+const GEP_INBOUNDS: u32 = 3;
+/// `inbounds nuw`（cg_ssa 的 `inbounds_nuw_gep`：数组 / 切片下标、无符号下标的 `Offset`）。
+/// 常量偏移的字段投影在 cg_ssa 是 `inbounds_ptradd`，偏移非负，inbounds 加非负偏移即 nuw（LLVM instcombine 同样推出），直接带上
+const GEP_INBOUNDS_NUW: u32 = 7;
+
+/// 常量字节偏移（字段投影、虚表项、全局分配里的偏移）：都在分配内、偏移非负
 fn gep_const(addr: &str, off: u64) -> String {
     format!("\"llvm.getelementptr\"({addr}) <{{elem_type = i8, noWrapFlags = {GEP_INBOUNDS_NUW} : i32, rawConstantIndices = array<i32: {off}>}}> : (!llvm.ptr) -> !llvm.ptr")
 }
