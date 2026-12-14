@@ -32,6 +32,7 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, MachineEnv, Output, PReg, PRegSet, RegClass, RegallocOptions, VReg};
 
+use super::block_freq::BlockFreq;
 use super::dominance::Dominators;
 use super::machine::Roles;
 use super::regalloc_prog::{Prog, Slot};
@@ -281,6 +282,8 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
+/// 调用所在块相对循环头的频率不超过这么多才算冷
+const COLD_REL: f64 = 1.0 / 16.0;
 /// 一个值跨的候选调用不超过这么多个才拆
 const SPLIT_MAX_CALLS: usize = 2;
 
@@ -1117,6 +1120,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if loops.is_empty() {
             return;
         }
+        // 块频率（分支权重以后由选指令带到机器分支上，现在只有启发式）
+        let freq = BlockFreq::new(self.ssa(), roles, &blocks, &succs, &dom, |_, _| None);
         // 候选：会返回的调用（块以返回或跳转结束，不以 trap 结束），在循环里且不是每圈都走
         let mut calls: Vec<OpId> = Vec::new();
         for (k, &b) in blocks.iter().enumerate() {
@@ -1124,8 +1129,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if self.ssa().op(t).successors().is_empty() && !roles.is_ret(self.ssa(), t) {
                 continue;
             }
-            let Some(l) = loops.iter().filter(|l| l.1.contains(&k)).min_by_key(|l| l.1.len()) else { continue };
-            if l.2.iter().all(|&latch| dominates(k, latch)) {
+            // 在循环里、相对循环头的频率低（冷调用）才拆：块频率见 [`BlockFreq`]
+            if !loops.iter().any(|l| l.1.contains(&k)) || freq.relative(k) > COLD_REL {
                 continue;
             }
             // 兼作终结符的调用（invoke）之后放不了拷贝，不拆

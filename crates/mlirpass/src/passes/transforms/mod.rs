@@ -59,6 +59,7 @@ mod mem2reg;
 mod sroa;
 mod machine;
 pub(crate) use machine::fixed_register;
+mod block_freq;
 mod regalloc;
 mod regalloc_prog;
 mod riscv_pool;
