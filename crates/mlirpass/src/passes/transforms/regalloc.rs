@@ -304,6 +304,16 @@ pub(super) trait Isa {
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId;
     /// 把 `v` 存到 `base + off`（槽的大小见 [`Isa::slot_units`]）
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
+    /// 把 `a`、`b` 存到相邻的两个 8 字节槽 `base + off`、`base + off + 8`（序言保存被调用者保存寄存器用；aarch64 用 `stp`）
+    fn store_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, a: ValueId, b: ValueId, base: ValueId, off: i64) {
+        self.store(cx, c, a, base, off);
+        self.store(cx, c, b, base, off + 8);
+    }
+    /// 从相邻的两个 8 字节槽读回通用寄存器 `ra`、`rb`（类型 `ty`；尾声恢复用；aarch64 用 `ldp`）
+    fn load_pair(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, ra: u8, rb: u8) {
+        self.load(cx, c, ty, base, off, ra);
+        self.load(cx, c, ty, base, off + 8, rb);
+    }
     /// 通用寄存器 `rd = base + v`（`base` 是 sp 或帧指针等；`v` 可为负，可放不进立即数）
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
@@ -459,9 +469,22 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let sp1 = self.isa.add_const(&mut self.cx, &mut c, sp_in, -n, regs.sp);
             self.cx.ssa.value_mut(self.sp1).define(sp1);
             self.sp1 = sp1;
-            for &(class, r, slot) in &saves {
+            // 相邻两个槽的通用寄存器成对存（aarch64 的 `stp`）
+            let mut i = 0;
+            while i < saves.len() {
+                let (class, r, slot) = saves[i];
                 let v = self.live_in(&regs, entry, class, r);
-                self.isa.store(&mut self.cx, &mut c, v, sp1, slot);
+                match saves.get(i + 1) {
+                    Some(&(RegClass::Int, r2, slot2)) if class == RegClass::Int && slot2 == slot + 8 => {
+                        let v2 = self.live_in(&regs, entry, RegClass::Int, r2);
+                        self.isa.store_pair(&mut self.cx, &mut c, v, v2, sp1, slot);
+                        i += 2;
+                    }
+                    _ => {
+                        self.isa.store(&mut self.cx, &mut c, v, sp1, slot);
+                        i += 1;
+                    }
+                }
             }
             if let (Some(fp), Some(slot)) = (fp, fp_slot) {
                 let fp_in = self.live_in(&regs, entry, RegClass::Int, regs.fp);
@@ -527,9 +550,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     self.cx.ssa.op_mut(r).set_operand(0, lr);
                 }
             }
-            for &(class, reg, slot) in saves {
+            let mut i = 0;
+            while i < saves.len() {
+                let (class, reg, slot) = saves[i];
                 let ty = phys(self.isa, regs, class, reg);
-                self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, reg);
+                match saves.get(i + 1) {
+                    Some(&(RegClass::Int, r2, slot2)) if class == RegClass::Int && slot2 == slot + 8 => {
+                        self.isa.load_pair(&mut self.cx, &mut c, &ty, sp1, slot, reg, r2);
+                        i += 2;
+                    }
+                    _ => {
+                        self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, reg);
+                        i += 1;
+                    }
+                }
             }
             if let Some(slot) = fp_slot {
                 let ty = phys(self.isa, regs, RegClass::Int, regs.fp);
