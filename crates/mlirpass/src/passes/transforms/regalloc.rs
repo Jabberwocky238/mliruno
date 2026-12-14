@@ -184,6 +184,11 @@ pub(super) trait Isa {
         unreachable!("spill_class 为 None 时不跨类拷贝")
     }
     /// 进入函数时已经压在 `sp_in` 处的字节数（x86 `call` 压的返回地址为 8）：帧大小按 `sp_in - 帧大小` 16 字节对齐取
+    /// 在 `c` 处把调用 `call` 改成尾调用（跳转，隐式读参数寄存器与读回的返回地址 `ra`）；不支持时返回 `false`
+    fn tail_call(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _call: OpId, _ra: Option<ValueId>) -> bool {
+        false
+    }
+
     fn entry_pushed(&self) -> i64 {
         0
     }
@@ -260,13 +265,17 @@ struct Func<'s, 'a, 'i, I: Isa> {
     sp1: ValueId,
     /// 槽区已用的字节数
     used: i64,
+    /// 返回之前读回返回地址的 op（[`Func::save_return_address`]）
+    ra_loads: Vec<OpId>,
+    /// 能做尾调用：没有栈上的实参、没有帧对象（没有指向本帧的地址会传给被调函数）
+    tail_ok: bool,
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0 }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), tail_ok: false }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -280,7 +289,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let sp_in = self.live_in(&regs, entry, RegClass::Int, regs.sp);
         self.outgoing_args(sp_in)?;
         self.isa.prepare(&mut self.cx, self.region);
+        let no_stack_args = self.used == 0;
         let frame = self.frame_extent(sp_in)?;
+        self.tail_ok = no_stack_args && frame == 0;
         // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
         let fp = self.ssa().value(sp_in).has_uses().then(|| {
             let fp = self.cx.ssa.forward(phys(self.isa, &regs, RegClass::Int, regs.fp));
@@ -400,6 +411,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let roles = self.isa.roles();
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         for r in rets {
+            let tail = self.tail_call_of(r);
             let mut c = Cursor { at: At::Before(r) };
             if let Some(lr_reg) = regs.lr {
                 let target = self.ssa().op(r).operand(0);
@@ -430,7 +442,35 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if n != 0 {
                 self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.sp);
             }
+            // 尾调用：栈帧拆完之后跳到被调函数，删掉调用与返回
+            // 返回地址取 `r` 此刻的第 0 个 operand（读回的或拷回的），跳转隐式读它，免得被当作没人用的拷贝删掉
+            if let Some(call) = tail
+                && let ra = self.ssa().op(r).operand(0)
+                && self.isa.tail_call(&mut self.cx, &mut c, call, Some(ra))
+            {
+                self.cx.ssa.op_mut(r).erase();
+                self.cx.ssa.op_mut(call).erase();
+            }
         }
+    }
+
+    /// 返回 `r` 能改成尾调用（同 LLVM 的 sibling call）：本函数没有栈上实参与帧对象，`r` 前面紧挨着一个调用（中间至多是
+    /// 读回返回地址的那条），返回的值都是这个调用的结果。给出这个调用
+    fn tail_call_of(&self, r: OpId) -> Option<OpId> {
+        if !self.tail_ok {
+            return None;
+        }
+        let ssa = self.ssa();
+        let mut prev = ssa.op(r).prev()?;
+        if self.ra_loads.contains(&prev) {
+            prev = ssa.op(prev).prev()?;
+        }
+        if !self.isa.roles().is_call(ssa, prev) {
+            return None;
+        }
+        // 第 0 个 operand 是返回地址，其余是返回值
+        let rets = ssa.op(r).operands().get(1..).unwrap_or(&[]);
+        rets.iter().all(|&v| ssa.value(v).defining_op() == Some(prev)).then_some(prev)
     }
 
     /// 常量重做：只装常量的值（[`MachineOp::remat`]）在调用之后的用处重新装一次，不跨调用活着（否则要占被调用者
@@ -538,6 +578,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let mut c = Cursor { at: At::Before(r) };
             let v = self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, lr);
             self.cx.ssa.op_mut(r).set_operand(0, v);
+            if let Some(d) = self.ssa().value(v).defining_op() {
+                self.ra_loads.push(d);
+            }
         }
     }
 
