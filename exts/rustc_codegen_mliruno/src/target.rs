@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
@@ -226,6 +226,8 @@ impl Machine {
         };
         // 循环不变的分支提到循环前（同 LLVM SimpleLoopUnswitch 在 LICM 之前）：hashbrown get 的空表判断拆出去后，读种子成了必经、LICM 才提得出
         let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
+        // 循环优化之后重排结合运算（同 LLVM Reassociate；sha1 每轮 rotl(a) 靠后加，a 的依赖链短一次加）
+        let pm = pm.add(Reassociate::new()).add(InstCombine::new());
         let pm = pm.add(LoopUnswitch::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
         // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
         let pm = match self {
@@ -241,6 +243,8 @@ impl Machine {
         // 转完再提一次：回边上判断的循环里，判断所在的块每次进循环都一定执行，那里的读地址证不出一定能访问也能提
         // （sort 分区循环每圈重读的 pivot、bidirectional_merge 每圈重读的上界；同 LLVM 在 LoopRotate 之后跑 LICM）
         let pm = pm.add(LoopRotate::new()).add(InstCombine::new()).add(LoopHoist::<P>::new());
+        // 旋转给头里算出、体里用到的值添块参数，同一个计数又成了几个参数（i、i + 1、i + d）：再合并一次
+        let pm = pm.add(IndVarSimplify::new().merge_only());
         // 循环外对归纳变量旧值的用处改用新值（LSR 的一小块，放在最后一次 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
         let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(LoopRotate::new().exit_uses_only()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {

@@ -31,6 +31,8 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 /// 归纳变量范围折比较
 pub struct IndVarSimplify {
     branches: BranchTable,
+    /// 只合并归纳变量（[`IndVarSimplify::merge_only`]）
+    merge_only: bool,
 }
 
 impl Default for IndVarSimplify {
@@ -41,7 +43,14 @@ impl Default for IndVarSimplify {
 
 impl IndVarSimplify {
     pub fn new() -> Self {
-        Self { branches: BranchTable::upstream() }
+        Self { branches: BranchTable::upstream(), merge_only: false }
+    }
+
+    /// 只合并同步步进的归纳变量（不做 LFTR、不按范围折比较）：放在 loop-rotate 之后——旋转给头里算出、体里用到的值
+    /// 添块参数，同一个计数又成了几个参数（i、i + 1、i + d）
+    pub fn merge_only(mut self) -> Self {
+        self.merge_only = true;
+        self
     }
 }
 
@@ -66,6 +75,9 @@ impl Pass for IndVarSimplify {
                 if !self.merge_ivs(cx, ssa, r) {
                     break;
                 }
+            }
+            if self.merge_only {
+                continue;
             }
             // 出口改成比整数计数器（LFTR）：改一处就重算 CFG，次数有上限
             for _ in 0..16 {
@@ -102,6 +114,55 @@ impl IndVarSimplify {
             let args = ssa.block(hb).args().to_vec();
             if init.len() != args.len() || next.len() != args.len() {
                 continue;
+            }
+            // 滞后的形状（旋转之后）：b 回边上传 a + K（a 是另一个每圈加 C 的参数的旧值）、进入值 init_b = init_a + (K - C)：
+            // b 恒等于 a + (K - C)。进入值按"同一个基值加常数"比
+            let split = |v: ValueId| -> (Option<ValueId>, u64) {
+                if let Some(c) = cint(ssa, v) {
+                    return (None, c);
+                }
+                if let Some(a) = ssa.value(v).defining::<llvm::AddOp>() {
+                    if let Some(c) = cint(ssa, a.rhs) {
+                        return (Some(a.lhs), c);
+                    }
+                    if let Some(c) = cint(ssa, a.lhs) {
+                        return (Some(a.rhs), c);
+                    }
+                }
+                (Some(v), 0)
+            };
+            let affine: Vec<Option<u64>> = (0..args.len()).map(|j| offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)).collect();
+            for i in 0..args.len() {
+                let Some(c) = affine[i] else { continue };
+                let Some(w) = width(ssa.value(args[i]).ty()).filter(|&w| w <= 64) else { continue };
+                for j in 0..args.len() {
+                    if j == i || affine[j].is_some() || width(ssa.value(args[j]).ty()) != Some(w) {
+                        continue;
+                    }
+                    let Some(k) = offset_from(ssa, next[j], args[i]) else { continue };
+                    let d = mask(k.wrapping_sub(c), w);
+                    let (bi, oi) = split(init[i]);
+                    let (bj, oj) = split(init[j]);
+                    if bi != bj || mask(oj.wrapping_sub(oi), w) != d {
+                        continue;
+                    }
+                    let b = args[j];
+                    if !ssa.value(b).has_uses() {
+                        continue;
+                    }
+                    let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
+                    let repl = if d == 0 {
+                        args[i]
+                    } else {
+                        let mut bld = Build::new(ssa, cx.dialects());
+                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", d as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+                        bld.value(&llvm::AddOp { lhs: args[i], rhs: dc, res: ty, ..Default::default() }, at)
+                    };
+                    // repl 只用到 a，不用 b：b 的用处全部换掉
+                    ssa.value_mut(b).replace_all_uses(repl);
+                    return true;
+                }
             }
             // （下标，宽度，步长）
             let ivs: Vec<(usize, u32, u64)> = (0..args.len())
@@ -783,6 +844,27 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 旋转之后的滞后形状：j 回边上传 i 的旧值（初值 0），i 从 1 起每圈加 1：j 恒等于 i - 1
+    #[test]
+    fn merge_lagging_iv() {
+        let got = run(r#"llvm.func @g(i64)
+llvm.func @f(%n: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c1 : i64, i64)
+^bb1(%j: i64, %i: i64):
+  llvm.call @g(%j) : (i64) -> ()
+  %i1 = llvm.add %i, %c1 : i64
+  %lt = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %lt, ^bb1(%i, %i1 : i64, i64), ^bb2
+^bb2:
+  llvm.return
+}
+"#);
+        assert!(got.contains("llvm.call @g(%") && !got.contains("llvm.call @g(%arg"), "{got}");
+        assert!(got.contains("constant(-1 : i64)"), "j 换成 i - 1：{got}");
     }
 
     /// 写入位置 k 从运行时的 len 起、下标 i 从 1 起，每圈都加 1：k = i + (len - 1)，入口算一次差

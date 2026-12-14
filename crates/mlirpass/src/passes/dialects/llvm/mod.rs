@@ -40,6 +40,8 @@ pub use loop_rotate::LoopRotate;
 pub use range_split::RangeCheckSplit;
 mod loop_unswitch;
 pub use loop_unswitch::LoopUnswitch;
+mod reassociate;
+pub use reassociate::Reassociate;
 pub use loop_unroll::LoopUnroll;
 pub use remat_constants::RematerializeConstants;
 pub use stack_coloring::StackColoring;

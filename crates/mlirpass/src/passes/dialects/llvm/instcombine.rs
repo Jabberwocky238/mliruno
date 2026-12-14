@@ -398,6 +398,17 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 区间判断：(x ≥u C1) && (x ≤u C2) → (x - C1) <u (C2 - C1 + 1)（同 LLVM foldAndOfICmps 的区间合并；serde_json 判数字
+        // `b'0' <= c && c <= b'9'` 成一次比较）
+        if width(&r.res) == Some(1)
+            && let Some((x, lo, hi, w)) = range_of_and(rw.ssa(), r.lhs, r.rhs)
+        {
+            let ty = rw.ssa().value(x).ty().clone().into_static();
+            let lo_c = konst(rw, op, w, lo);
+            let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: ty, ..Default::default() }, op);
+            let n = konst(rw, op, w, mask(hi.wrapping_sub(lo).wrapping_add(1), w));
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: d, rhs: n, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() });
+        }
         if let Some(w) = width(&r.res).filter(|&w| w <= 64) {
             let ssa = rw.ssa();
             let undef = |v: ValueId| ssa.value(v).defining::<llvm::UndefOp>().is_some() || ssa.value(v).defining::<llvm::PoisonOp>().is_some();
@@ -621,6 +632,38 @@ fn low_zeros(ssa: &SsaCfg<'_>, v: ValueId, w: u32, assume: &mut Vec<(ValueId, u3
         return (lz(a.lhs) + lz(a.rhs)).min(w);
     }
     0
+}
+
+/// `a && b` 是同一个 x 的闭区间 [lo, hi]（无符号，`x ≥u lo` / `x >u lo-1` 与 `x ≤u hi` / `x <u hi+1`，两边次序任意）：
+/// 给出（x, lo, hi, 宽度）；lo ≤ hi、且 [lo, hi] 不是整个值域
+fn range_of_and(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> Option<(ValueId, u64, u64, u32)> {
+    let bound = |v: ValueId| -> Option<(ValueId, Option<u64>, Option<u64>, u32)> {
+        let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+        if ssa.value(v).uses().len() != 1 {
+            return None;
+        }
+        let w = width(ssa.value(c.lhs).ty()).filter(|&w| w <= 64)?;
+        let k = mask(cint(ssa, c.rhs)?, w);
+        let max = mask(u64::MAX, w);
+        match c.predicate {
+            ICmpPredicate::Uge => Some((c.lhs, Some(k), None, w)),
+            ICmpPredicate::Ugt if k < max => Some((c.lhs, Some(k + 1), None, w)),
+            ICmpPredicate::Ule => Some((c.lhs, None, Some(k), w)),
+            ICmpPredicate::Ult if k > 0 => Some((c.lhs, None, Some(k - 1), w)),
+            _ => None,
+        }
+    };
+    let (xa, la, ha, wa) = bound(a)?;
+    let (xb, lb, hb, wb) = bound(b)?;
+    if xa != xb || wa != wb {
+        return None;
+    }
+    let lo = la.or(lb)?;
+    let hi = ha.or(hb)?;
+    if la.is_some() == lb.is_some() || lo > hi || (lo == 0 && hi == mask(u64::MAX, wa)) {
+        return None;
+    }
+    Some((xa, lo, hi, wa))
 }
 
 /// `v` 是 `~x`（`xor x, -1`）时的 `x`
@@ -2047,6 +2090,22 @@ llvm.func @f(%n: i64) {
 }
 "#);
         assert!(got.contains(r#"icmp "ne""#) && !got.contains(r#"icmp "uge""#), "{got}");
+    }
+
+    /// 区间：(x >=u 48) && (x <=u 57) → (x - 48) <u 10
+    #[test]
+    fn range_and_to_sub_ult() {
+        let got = run(r#"llvm.func @f(%c: i8) -> i1 {
+  %lo = llvm.mlir.constant(48 : i8) : i8
+  %hi = llvm.mlir.constant(57 : i8) : i8
+  %a = llvm.icmp "uge" %c, %lo : i8
+  %b = llvm.icmp "ule" %c, %hi : i8
+  %r = llvm.and %a, %b : i1
+  llvm.return %r : i1
+}
+"#);
+        assert_eq!(got.matches("llvm.icmp").count(), 1, "{got}");
+        assert!(got.contains("constant(10 : i8)") && got.contains(r#"icmp "ult""#), "{got}");
     }
 
     #[test]

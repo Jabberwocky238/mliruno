@@ -532,6 +532,79 @@ impl<'a> Rule<'a> for EdgeSelect {
     }
 }
 
+/// [`fold_to_common_dest`] 挪进来的后继里至多这么多个纯运算
+const COMMON_DEST_OPS: usize = 4;
+
+/// 两个条件跳转共用一个去向（同 LLVM SimplifyCFG 的 FoldBranchToCommonDest）：本块 `cond_br c1, T, F`，T 只有本块一个前驱、没有
+/// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
+/// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
+/// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
+fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+    let ssa = rw.ssa();
+    let Some(home) = ssa.op(op).parent_block() else { return false };
+    let cheap = |o: OpId| {
+        let x = ssa.op(o);
+        x.is::<llvm::ICmpOp>()
+            || x.is::<llvm::AddOp>()
+            || x.is::<llvm::SubOp>()
+            || x.is::<llvm::AndOp>()
+            || x.is::<llvm::OrOp>()
+            || x.is::<llvm::XOrOp>()
+            || x.is::<llvm::ZExtOp>()
+            || x.is::<llvm::TruncOp>()
+            || x.is::<llvm::ConstantOp>()
+            || x.get::<llvm::ShlOp>().is_some_and(|s| super::instcombine::cint(ssa, s.rhs).is_some())
+            || x.get::<llvm::LShrOp>().is_some_and(|s| super::instcombine::cint(ssa, s.rhs).is_some())
+    };
+    // side：true 时 T 是本块的真去向（成 and），false 时是假去向（成 or）
+    for side in [true, false] {
+        let (t, t_ops, f, f_ops) = if side {
+            (r.true_dest, &r.true_dest_operands, r.false_dest, &r.false_dest_operands)
+        } else {
+            (r.false_dest, &r.false_dest_operands, r.true_dest, &r.true_dest_operands)
+        };
+        if t == home || t == f || !t_ops.is_empty() || !ssa.block(t).args().is_empty() || ssa.block(t).preds().len() != 1 {
+            continue;
+        }
+        let Some(tt) = ssa.block(t).last_op() else { continue };
+        let Some(cb) = ssa.op(tt).get::<llvm::CondBrOp>() else { continue };
+        let ops: Vec<OpId> = ssa.block(t).ops().filter(|&o| o != tt).collect();
+        if ops.len() > COMMON_DEST_OPS || !ops.iter().all(|&o| cheap(o)) {
+            continue;
+        }
+        // T 的 cond_br 有一边是 F（实参相同），另一边是 Y
+        let (y, y_ops, f_is_true) = if cb.false_dest == f && cb.false_dest_operands == *f_ops && cb.true_dest != f {
+            (cb.true_dest, cb.true_dest_operands.clone(), false)
+        } else if cb.true_dest == f && cb.true_dest_operands == *f_ops && cb.false_dest != f {
+            (cb.false_dest, cb.false_dest_operands.clone(), true)
+        } else {
+            continue;
+        };
+        if y == t {
+            continue;
+        }
+        let (c1, c2) = (r.condition, cb.condition);
+        for o in ops {
+            rw.move_before(o, op);
+        }
+        // 走到 Y 的条件：side 真时 c1 && (f_is_true ? !c2 : c2)；side 假时 !c1 && (…)，即 F 一侧
+        let t1 = konst_i1(rw, op, true);
+        let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: mlircontext::Type::int(1), ..Default::default() }, op) } else { c2 };
+        let c1y = if side { c1 } else { rw.create_value(&llvm::XOrOp { lhs: c1, rhs: t1, res: mlircontext::Type::int(1), ..Default::default() }, op) };
+        let cy = rw.create_value(&llvm::AndOp { lhs: c1y, rhs: c2y, res: mlircontext::Type::int(1), ..Default::default() }, op);
+        let n = llvm::CondBrOp { condition: cy, true_dest: y, true_dest_operands: y_ops, false_dest: f, false_dest_operands: f_ops.clone(), ..Default::default() };
+        rw.create(&n, op);
+        rw.replace(op, &[]);
+        return true;
+    }
+    false
+}
+
+/// i1 常量
+fn konst_i1(rw: &mut Rewriter<'_, '_>, before: OpId, v: bool) -> ValueId {
+    rw.create_value(&llvm::ConstantOp { value: mlircontext::Attribute::Bool(v), res: mlircontext::Type::int(1), ..Default::default() }, before)
+}
+
 /// [`thread_dup`] 复制的后继里至多这么多个纯运算
 const DUP_LIMIT: usize = 12;
 
@@ -865,6 +938,9 @@ impl<'a> Rule<'a> for CondBr {
         }
         // 线程化都试过之后：短臂折成 select
         if fold_arms(rw, op, r) {
+            return true;
+        }
+        if fold_to_common_dest(rw, op, r) {
             return true;
         }
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
@@ -1372,6 +1448,31 @@ llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.select"), "{got}");
+    }
+
+    /// 判数字 `b'0' <= c && c <= b'9'`：两个 cond_br 共用"不是数字"那个去向，合成一个 cond_br (c >= 48 && c <= 57)
+    #[test]
+    fn fold_to_common_dest_and() {
+        let src = r#"llvm.func @g()
+llvm.func @h()
+llvm.func @f(%c: i8) {
+  %lo = llvm.mlir.constant(48 : i8) : i8
+  %hi = llvm.mlir.constant(57 : i8) : i8
+  %a = llvm.icmp "uge" %c, %lo : i8
+  llvm.cond_br %a, ^bb1, ^bb3
+^bb1:
+  %b = llvm.icmp "ule" %c, %hi : i8
+  llvm.cond_br %b, ^bb2, ^bb3
+^bb2:
+  llvm.call @g() : () -> ()
+  llvm.return
+^bb3:
+  llvm.call @h() : () -> ()
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert_eq!(got.matches("llvm.cond_br").count(), 1, "{got}");
     }
 
     /// Range::next 的 select 在 if 两支汇合后的回边块里：回边块两个前驱都来自头的真边，next 就是 i + 1
