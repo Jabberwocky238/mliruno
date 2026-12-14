@@ -133,6 +133,8 @@ pub enum WinogradConv2DFmr {
 mod builder;
 mod named;
 mod structured;
+#[cfg(test)]
+mod test_structured;
 use structured::{StructuredMaps, StructuredOp};
 
 mod contract;
