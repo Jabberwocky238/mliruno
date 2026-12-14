@@ -1500,6 +1500,24 @@ x86 / riscv / aarch64 / ks 等机器方言上游 MLIR 没有，不在此项（�
   名字一律同 ODS；带参数的类型（`ROCDL_V3I32Type`、`I32`）用通用变体 `Int(32)`、`VectorOf(Int(32), 3)` 之类表达，不要一族一个变体。
   公共词汇加在 `mlirformat/src/constraint/`，只一个方言用的放方言目录的 `constraints.rs`（同 6.4）。
 - hasVerifier 的逻辑照上游 `*.cpp` 的 `verify()` 逐条写成 `Constraint`，报错文字同上游（`-verify-diagnostics` 要逐字对上）；每个方言一个 `test_verify.rs`，用上游 `*invalid*.mlir` 的用例。
+- **公共词汇已完成（1f，83f58a742）——写法**：
+  - 类型约束：`mlirformat::TypeConstraint` 是 trait，每个约束一个标记类型，名字同 ODS，定义在 `crates/mlirformat/src/constraint/`。
+    写法 `traits(I32(x), Index(y), AnyMemRef(m), LLVM_AnyPointer(p), TransformHandleTypeInterface(h))`；带参数的用泛型，ODS 的类型列表 `[A, B]` 写成元组 `(A, B)`：
+    `I<32>`、`F<16>`、`VectorOfLengthAndType<3, I32>`、`FixedVectorOfLengthAndType<2, F16>`、`VectorOfRankAndType<1, (I32, F32)>`、`LLVM_PointerInAddressSpace<3>`、
+    `LLVM_VectorOf<I1>`、`LLVM_ScalarOrVectorOf<F32>`、`TensorOf<(I32, I64)>`、`MemRefOf<F32>`、`Complex<F64>`、`AnyTypeOf<(I32, Index)>`。
+  - 现有词汇：标量 `I1/I8/I16/I32/I64/I128`、`SI`、`UI`、`AnyI`、`F16/F32/F64/F80/F128`、`BF16`、`TF32`、`Index`、`AnyType`、`AnyInteger`、`AnySignlessInteger`、
+    `AnySignedInteger`、`AnyUnsignedInteger`、`AnySignlessIntegerOrIndex`、`AnyFloat`、`AnyComplex`、`Complex` 与原有 `*Like`；容器 `VectorOfNonZeroRankOf`、`VectorOfAnyRankOf`、
+    `FixedVectorOfAnyRank`、`VectorOfLengthAndType`、`FixedVectorOfLengthAndType`、`VectorOfRankAndType`、`AnyVectorOfNonZeroRank`、`AnyVectorOfAnyRank`、`TensorOf`、
+    `RankedTensorOf`、`AnyTensor`、`AnyRankedTensor`、`AnySparseTensor`、`MemRefOf`、`AnyMemRef`；LLVM `LLVM_Type`、`LLVM_AnyPointer`、`LLVM_PointerInAddressSpace`、
+    `LLVM_AnyVector`、`LLVM_VectorOf`、`LLVM_ScalarOrVectorOf`、`LLVM_AnyFloat`、`LLVM_AnyStruct`、`LLVM_AnyAggregate`；transform `TransformHandleTypeInterface`、
+    `TransformParamTypeInterface`、`TransformValueHandleTypeInterface`。summary 逐字照上游，报错 `operand #k must be [variadic of ]<summary>, but got '<type>'`，
+    k 同 ODS（全部 operand / 全部结果平铺后的位置，不是字段序号）。
+  - 方言专有类型（`!async.token`、`Tosa_*`、`Shape_SizeOrIndexType` 等）：在方言 `constraints.rs` 写标记类型并 `impl mlirformat::TypeConstraint`（`holds` + `summary`），
+    名字同 ODS，加 `#[allow(non_camel_case_types)]`；别名如 nvvm 的 `LLVM_PointerShared` 直接 `pub type X = LLVM_PointerInAddressSpace<3>;`。单独用在 traits 里写
+    `AnyTypeOf<Async_TokenType>(x)`（带 `<..>` 的项宏才认作类型约束；不认识的名字按 op 所在模块解析，要 `use super::constraints::X`）。
+  - trait 检查：`AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b)`；`TypesMatchWith<X>(from, to)`（X 实现 `mlirformat::TypesMatchWith`：`const SUMMARY` + `fn transform`）；
+    `AttrSizedOperandSegments` / `AttrSizedResultSegments` 无参写进 traits；`ParentOneOf(A, B)` 同 `HasParent`。
+  - 改名：`SignlessIntegerOrIndex` → `AnySignlessIntegerOrIndex`。
 - 每做完一个方言，`gap.py` 该方言的"缺"归零（个别做不了的写进本节"遗留"并说明原因）；`--verify` 在上游 660 个 fixture 上不得新增误报。
 
 #### 12.17.4 冗余压缩（D）

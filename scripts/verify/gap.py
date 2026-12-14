@@ -19,7 +19,8 @@ CACHE = os.path.join(os.environ.get("TMPDIR", "/tmp"), "mliruno-td")
 TYPE = {"I1", "BoolLike", "SignlessIntegerOrIndex", "FloatLike", "SignlessIntegerOrIndexLike", "NonZeroSignlessIntegerOrIndexLike",
         "SignlessFixedWidthIntegerLike", "IndexCastLike", "BitcastLike"}
 TRAIT = {"SameTypeOperands", "SameOperandsShape", "SameOperandsAndResultShape", "SameOperandsElementType",
-         "SameOperandsAndResultElementType", "SameOperandsAndResultType", "Elementwise", "SingleBlock", "NoRegionArguments"}
+         "SameOperandsAndResultElementType", "SameOperandsAndResultType", "Elementwise", "SingleBlock", "NoRegionArguments",
+         "AttrSizedOperandSegments", "AttrSizedResultSegments"}
 MEM = {"Reads", "Writes", "ReadsBytes", "WritesBytes", "Ordered", "AliasScopes"}
 # 上游会做检查的 trait
 UP_TRAITS = TRAIT | {"HasParent", "ParentOneOf", "AttrSizedOperandSegments", "AttrSizedResultSegments", "AllTypesMatch", "TypesMatchWith",
