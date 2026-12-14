@@ -475,7 +475,47 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 return None;
             }
         }
+        // 有逐道拼的读时估一下划不划算（逐道拼每道一条，窄读、少运算的循环拼完反而更慢，如每圈 3 字节读 1 字节求和）
+        if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
+            return None;
+        }
         Some(plan)
+    }
+
+    /// 向量循环一圈（VF 个原圈）的指令数粗估是否少于 VF 个原圈：逐道拼的读每道 1 条，整向量读 / 逐元素运算每个子向量 1 条，
+    /// 扩展每级按输出子向量数计（最后一级只被 add / sub / mul 用时算 0：选指令并进 uaddw / umlal / umull）；
+    /// 原圈每个读、每个非扩展运算 1 条（扩展并进读或运算）
+    fn gather_pays(&self, ssa: &SsaCfg<'_>) -> bool {
+        let (mut scalar, mut vector) = (0u64, 0u64);
+        for &o in &self.order {
+            let op = ssa.op(o);
+            let Some(&res) = op.results().first() else { continue };
+            let Some((w, _)) = lane_of(ssa, res) else { continue };
+            if op.is::<llvm::LoadOp>() {
+                scalar += 1;
+                vector += if self.gathers.contains(&o) { self.vf } else { self.sub(w) };
+                continue;
+            }
+            let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>();
+            let wi = op.operands().first().and_then(|&x| lane_of(ssa, x)).map_or(w, |x| x.0);
+            if ext && wi < w {
+                let fused = ssa.value(res).uses().iter().all(|u| {
+                    let n = ssa.op(u.op).name();
+                    n == "llvm.add" || n == "llvm.sub" || n == "llvm.mul"
+                });
+                let mut cw = wi;
+                while cw < w {
+                    if !(fused && cw * 2 == w) {
+                        vector += self.sub(cw * 2);
+                    }
+                    cw *= 2;
+                }
+                continue;
+            }
+            scalar += 1;
+            vector += self.sub(w);
+        }
+        vector < scalar * self.vf
     }
 
     /// 给值 `v` 分类，要在向量循环里算的 op 按定义先于使用记进 `order`；做不了返回 `None`
@@ -1512,7 +1552,8 @@ mod tests {
         assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
     }
 
-    /// 步长读（每圈前进 3 字节、读 1 字节，stride_load 的样子）：不能向量化，只交错，每份地址各加 3 字节
+    /// 步长读（每圈前进 3 字节、读 1 字节，stride_load 的样子）：逐道拼 16 道再逐级扩展比原循环还慢（估算见
+    /// `gather_pays`），不向量化，只交错，每份地址各加 3 字节
     #[test]
     fn strided_interleave() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -1634,7 +1675,7 @@ mod tests {
         let got = run(src);
         assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert!(got.contains("vector<16xi8>"), "{got}");
-        assert_eq!(got.matches("llvm.insertelement").count(), 32, "u8 16 道 + u32 4 × 4 道：{got}");
+        assert_eq!(got.matches("llvm.insertelement").count(), 33, "u8 16 道 + u32 4 × 4 道 + 累加器初值 1：{got}");
     }
 
     /// struct_aos：`s += p.x as u64 * p.w as u64`（x: u32、w: u8，每圈 12 字节）——i64 向量乘 NEON 没有，两边都扩展自

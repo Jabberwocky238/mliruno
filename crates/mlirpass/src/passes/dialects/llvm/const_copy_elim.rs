@@ -155,6 +155,8 @@ impl Pass for ConstantCopyElim {
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
         devirtualize(cx, ssa, &all);
+        // 去虚化删过读与调用：重新收集
+        let all: Vec<OpId> = ssa.op(op).preorder().collect();
         if consts.is_empty() {
             return Ok(());
         }
