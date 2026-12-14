@@ -942,6 +942,24 @@ impl<'a> Rule<'a> for Select {
         if r.true_value == r.false_value {
             return to_value(rw, op, r.true_value);
         }
+        // select(!c, a, b) → select(c, b, a)（!c 是 xor c, true；同 LLVM）：slice 小排序的双向归并按 !is_less 选指针，原来先 eor 1 再与 0 比、
+        // csel，现在直接按比较的标志 csel
+        if let Some(x) = rw.ssa().value(r.condition).defining::<llvm::XOrOp>()
+            && width(rw.ssa().value(r.condition).ty()) == Some(1)
+        {
+            let ssa = rw.ssa();
+            let c = if cint(ssa, x.rhs) == Some(1) {
+                Some(x.lhs)
+            } else if cint(ssa, x.lhs) == Some(1) {
+                Some(x.rhs)
+            } else {
+                None
+            };
+            if let Some(c) = c {
+                let n = llvm::SelectOp { condition: c, true_value: r.false_value, false_value: r.true_value, ..r.clone() };
+                return rw.update(op, &n);
+            }
+        }
         // 条件成立时真值已知：select(icmp eq x, K), x, y → K；select(icmp ule x, 0), x, y → 0
         // （hashbrown 的 BitMask::lowest_set_bit 判非零出的 `x <= 0 ? x : 1`，之后 switch 在两个常量上直接变 cond_br）
         if let Some(cmp) = rw.ssa().value(r.condition).defining::<llvm::ICmpOp>()
@@ -1727,6 +1745,21 @@ llvm.func @f(%p0: !llvm.ptr, %n0: i64) {
 }
 "#);
         assert_eq!(got.matches("llvm.icmp").count(), 3, "块为空的判断折掉，剩入口、min 与最后一块：{got}");
+    }
+
+    /// select(!c, a, b) → select(c, b, a)：xor 没人用了
+    #[test]
+    fn select_on_not() {
+        let got = run(r#"llvm.func @f(%x: i64, %y: i64, %a: !llvm.ptr, %b: !llvm.ptr) -> !llvm.ptr {
+  %t = llvm.mlir.constant(true) : i1
+  %c = llvm.icmp "ult" %x, %y : i64
+  %n = llvm.xor %c, %t : i1
+  %r = llvm.select %n, %a, %b : i1, !llvm.ptr
+  llvm.return %r : !llvm.ptr
+}
+"#);
+        assert!(!got.contains("llvm.xor"), "{got}");
+        assert!(got.contains("llvm.select %0, %arg3, %arg2") || got.contains("%arg3, %arg2"), "两臂对调：{got}");
     }
 
     #[test]
