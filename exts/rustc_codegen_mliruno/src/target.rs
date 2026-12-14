@@ -142,9 +142,9 @@ impl Machine {
     /// rustc 会话里的目标；没有选指令的架构报错
     /// 后端能否处理展开（`llvm.invoke` / `llvm.landingpad` / `llvm.resume` 的选指令，`.eh_frame` / `.gcc_except_table`）。
     /// 不能时前端不生成这些 op（同 `-Cpanic=abort`），catch_unwind 恒返回 0（SPEC 12.22）。
-    /// aarch64 已实现，验收前先由环境变量 `MLIRUNO_UNWIND=1` 打开（缺省关，产物逐字节不变）
+    /// aarch64 / x86-64 已实现，验收前先由环境变量 `MLIRUNO_UNWIND=1` 打开（缺省关，产物逐字节不变）
     pub(crate) fn unwinds(&self) -> bool {
-        matches!(self, Machine::Aarch64) && std::env::var_os("MLIRUNO_UNWIND").is_some_and(|v| v == "1")
+        matches!(self, Machine::Aarch64 | Machine::X86_64) && std::env::var_os("MLIRUNO_UNWIND").is_some_and(|v| v == "1")
     }
 
     pub(crate) fn new(sess: &Session) -> Result<Self, String> {

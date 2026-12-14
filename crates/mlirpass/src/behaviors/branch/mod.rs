@@ -95,7 +95,7 @@ impl BranchTable {
         t.add::<dialects::riscv::J>().add::<dialects::riscv::Fallthrough>().add::<dialects::riscv::Bcond>();
         t.add::<dialects::aarch64::B>().add::<dialects::aarch64::Fallthrough>().add::<dialects::aarch64::BCond>();
         t.add::<dialects::aarch64::Cbz>().add::<dialects::aarch64::Cbnz>().add::<dialects::aarch64::Invoke>();
-        t.add::<dialects::x86::JmpRel32>().add::<dialects::x86::Fallthrough>().add::<dialects::x86::JccRel32>();
+        t.add::<dialects::x86::JmpRel32>().add::<dialects::x86::Fallthrough>().add::<dialects::x86::JccRel32>().add::<dialects::x86::Invoke>();
         t
     }
 

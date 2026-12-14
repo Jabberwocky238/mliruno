@@ -191,13 +191,25 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
 
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
 fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>, rets: &[Class], ret_regs: Vec<Type<'static>>) -> Option<Vec<ValueId>> {
+    let (implicit_uses, cur_sp) = call_args(e, callee.is_err(), xs, classes, fixed);
+    let implicit_defs = ret_regs;
+    let call = match callee {
+        Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
+        Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
+    };
+    Some(call_results(e, call, rets))
+}
+
+/// 实参就位（栈上的先存，再拷进参数寄存器，拷贝紧挨着调用；变参调用另给 `al` = 向量寄存器个数）：返回隐式读与调用时的 rsp
+/// （经寄存器调用、或有栈上实参时有）
+fn call_args(e: &mut Emit<'_, '_, '_>, indirect: bool, xs: &[Vec<ValueId>], classes: &[Vec<Class>], fixed: Option<usize>) -> (Vec<ValueId>, Option<ValueId>) {
     let locs = assign_args(classes);
     let vector_regs = locs.iter().flatten().filter(|l| matches!(l, ArgLoc::F(_))).count() as i64;
     let xs: Vec<ValueId> = xs.concat();
     let classes: Vec<Class> = classes.concat();
     let locs: Vec<ArgLoc> = locs.concat();
     // 调用时的 rsp：`mov rsp, rsp_in` 标出（寄存器分配时换成序言之后的 rsp）；栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
-    let need_sp = callee.is_err() || locs.iter().any(|l| matches!(l, ArgLoc::Stack(_)));
+    let need_sp = indirect || locs.iter().any(|l| matches!(l, ArgLoc::Stack(_)));
     let cur_sp = need_sp.then(|| {
         let sp_in = e.sp();
         e.mv_to(sp_in, phys(RSP))
@@ -222,12 +234,11 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
     if fixed.is_some() {
         implicit_uses.push(e.li_to(vector_regs, 0));
     }
-    let implicit_defs = ret_regs;
-    let call = match callee {
-        Ok(name) => e.op(&x86::Call { target: PcRel::Symbol(Symbol { name, addend: 0 }), implicit_uses, implicit_defs, ..Default::default() }),
-        Err(f) => e.op(&x86::CallR64 { src1: f, rsp: cur_sp.expect("间接调用备了 rsp"), implicit_uses, implicit_defs, ..Default::default() }),
-    };
-    // 结果：依次是返回值寄存器；拷回虚拟寄存器，窄整数按约定扩展（SysV 不保证高位）
+    (implicit_uses, cur_sp)
+}
+
+/// 调用 `call` 的结果（依次是返回值寄存器，类 `rets`）拷回虚拟寄存器，窄整数按约定扩展（SysV 不保证高位）
+fn call_results(e: &mut Emit<'_, '_, '_>, call: OpId, rets: &[Class]) -> Vec<ValueId> {
     let mut vals = Vec::with_capacity(rets.len());
     for (i, &c) in rets.iter().enumerate() {
         let phys = e.rw.ssa().op(call).result(i);
@@ -238,62 +249,66 @@ fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs:
             Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, VV),
         });
     }
-    Some(vals)
+    vals
 }
 
-/// llvm.call
-struct Call;
+/// 一次调用的样子（`llvm.call` / `llvm.invoke` 共用）
+struct CallShape {
+    target: Result<String, ValueId>,
+    args: Vec<ValueId>,
+    /// 变参调用的固定参数个数
+    fixed: Option<usize>,
+    /// 各结果值占的寄存器分组
+    groups: Vec<Vec<Class>>,
+    /// 结果是结构体（只被 `extractvalue` 用）
+    is_struct: bool,
+}
 
-impl<'a> Rule<'a> for Call {
-    type Root = llvm::CallOp;
-
-    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
-            return false;
+impl CallShape {
+    /// 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
+    fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Type<'_>], callee: &Option<Attribute<'_>>, callee_operands: &[ValueId], var_callee_type: &Option<Attribute<'_>>) -> Option<Self> {
+        if result.len() > 1 {
+            return None;
         }
-        let fixed = match &r.var_callee_type {
+        let fixed = match var_callee_type {
             None => None,
-            Some(Attribute::Type(Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
-                Some(n) => Some(n),
-                None => return false,
-            },
-            Some(_) => return false,
+            Some(Attribute::Type(Type::Extended(t))) => Some(var_fixed(t.body.as_deref().unwrap_or(""))?),
+            Some(_) => return None,
         };
-        // 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；各值占的寄存器分组
-        let groups: Vec<Vec<Class>> = match r.result.first() {
+        let groups: Vec<Vec<Class>> = match result.first() {
             None => Vec::new(),
             Some(t) => match Class::parts(t) {
                 Some(cs) => alloc::vec![cs],
-                None => match struct_parts(t) {
-                    Some(gs) => gs,
-                    None => return false,
-                },
+                None => struct_parts(t)?,
             },
         };
-        let rets: Vec<Class> = groups.concat();
-        let is_struct = r.result.first().is_some_and(|t| Class::parts(t).is_none());
+        let is_struct = result.first().is_some_and(|t| Class::parts(t).is_none());
         if is_struct {
             let res = rw.ssa().op(op).result(0);
             if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
-                return false;
+                return None;
             }
         }
-        let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
-            Some(Attribute::SymbolRef(path)) => match path.last() {
-                Some(name) => (Ok(String::from(&**name)), &r.callee_operands),
-                None => return false,
-            },
-            Some(_) => return false,
-            None => match r.callee_operands.split_first() {
-                Some((&f, rest)) => (Err(f), rest),
-                None => return false,
-            },
+        let (target, args) = match callee {
+            Some(Attribute::SymbolRef(path)) => (Ok(String::from(&**path.last()?)), callee_operands.to_vec()),
+            Some(_) => return None,
+            None => {
+                let (&f, rest) = callee_operands.split_first()?;
+                (Err(f), rest.to_vec())
+            }
         };
-        let mut e = Emit::new(rw, op);
-        let Some(vals) = emit_call(&mut e, target, args, fixed, &rets) else { return false };
-        let mut parts = Vec::with_capacity(groups.len());
+        Some(Self { target, args, fixed, groups, is_struct })
+    }
+
+    fn rets(&self) -> Vec<Class> {
+        self.groups.concat()
+    }
+
+    /// 用拷回虚拟寄存器的结果 `vals` 替换 `op` 的结果（结构体时替换各 `extractvalue`），删掉 `op`
+    fn replace(&self, rw: &mut Rewriter<'_, '_>, op: OpId, vals: &[ValueId]) {
+        let mut parts = Vec::with_capacity(self.groups.len());
         let mut pos = 0;
-        for g in &groups {
+        for g in &self.groups {
             parts.push(vals[pos..pos + g.len()].to_vec());
             pos += g.len();
         }
@@ -304,21 +319,163 @@ impl<'a> Rule<'a> for Call {
                 Cast::replace_many(rw, o, p);
             }
         };
-        if rets.is_empty() {
-            e.rw.erase(op);
-        } else if !is_struct {
-            put(e.rw, op, &parts[0]);
+        if vals.is_empty() {
+            rw.erase(op);
+        } else if !self.is_struct {
+            put(rw, op, &parts[0]);
         } else {
-            let res = e.rw.ssa().op(op).result(0);
-            let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+            let res = rw.ssa().op(op).result(0);
+            let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
-                let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+                let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
                 let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
                 let Some(p) = parts.get(i as usize) else { continue };
-                put(e.rw, u, p);
+                put(rw, u, p);
             }
-            e.rw.erase(op);
+            rw.erase(op);
         }
+    }
+}
+
+/// llvm.call
+struct Call;
+
+impl<'a> Rule<'a> for Call {
+    type Root = llvm::CallOp;
+
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !r.op_bundle_operands.is_empty() {
+            return false;
+        }
+        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type) else { return false };
+        let mut e = Emit::new(rw, op);
+        let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, shape.fixed, &shape.rets()) else { return false };
+        shape.replace(e.rw, op, &vals);
+        true
+    }
+}
+
+/// llvm.invoke：`x86.invoke`（调用并终结本块：正常返回落到 `normal_dest`，须是下一块，见 `layout_blocks`；展开到
+/// `unwind_dest`）；结果在正常去向的开头拷回。隐式写总含 rax / rdx：展开到落地块时那里是异常指针 / 选择子，落地块里的
+/// `llvm.landingpad` 也在这里转换（见 [`landing_pad`]）
+struct Invoke;
+
+impl<'a> Rule<'a> for Invoke {
+    type Root = llvm::InvokeOp;
+
+    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !r.op_bundle_operands.is_empty() {
+            return false;
+        }
+        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type) else { return false };
+        let rets = shape.rets();
+        let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
+        // rax / rdx 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
+        for n in [0, 2] {
+            let t: Type<'static> = phys(n).into();
+            if !implicit_defs.contains(&t) {
+                implicit_defs.push(t);
+            }
+        }
+        let eh = |defs: &[Type<'static>], n: u8| {
+            let t: Type<'static> = phys(n).into();
+            defs.iter().position(|d| *d == t).expect("刚加上")
+        };
+        let (ptr_at, sel_at) = (eh(&implicit_defs, 0), eh(&implicit_defs, 2));
+        let Some(first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
+        // 落地块里的 `llvm.landingpad`（前面可能有重算的常量）；标记要的信息先取好，之后就改 IR 了
+        let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
+        let Some(pad) = pad_marker(rw, lp) else { return false };
+        let mut e = Emit::new(rw, op);
+        let mut classes = Vec::with_capacity(shape.args.len());
+        for &v in &shape.args {
+            let Some(c) = Class::parts(e.rw.ssa().value(v).ty()) else { return false };
+            classes.push(c);
+        }
+        let Some(xs) = shape.args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
+        let rn = match &shape.target {
+            Ok(_) => None,
+            Err(f) => match e.get(*f) {
+                Some(x) => Some(x),
+                None => return false,
+            },
+        };
+        let (Some(dest_args), Some(unwind_args)) = (
+            r.normal_dest_operands.iter().map(|&v| e.get(v)).collect::<Option<Vec<_>>>(),
+            r.unwind_dest_operands.iter().map(|&v| e.get(v)).collect::<Option<Vec<_>>>(),
+        ) else {
+            return false;
+        };
+        let (implicit_uses, rsp) = call_args(&mut e, rn.is_some(), &xs, &classes, shape.fixed);
+        let callee = shape.target.clone().unwrap_or_default();
+        let call = e.op(&x86::Invoke { callee, rn, rsp: rn.and(rsp), implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
+        let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
+        let mut e = Emit::new(e.rw, first);
+        let vals = call_results(&mut e, call, &rets);
+        shape.replace(e.rw, op, &vals);
+        landing_pad(e.rw, lp, &pad, ptr, sel);
+        true
+    }
+}
+
+/// llvm.landingpad（`lp`）：`x86.landing_pad` 标记落地点；异常指针 / 选择子是 invoke 的隐式写 rax / rdx（`ptr` / `sel`），
+/// 拷回虚拟寄存器。结果的 `extractvalue` 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
+fn landing_pad(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &x86::LandingPad, ptr: ValueId, sel: ValueId) {
+    let mut e = Emit::new(rw, lp);
+    e.op(pad);
+    let parts = [e.mv_to(ptr, XV), e.mv_to(sel, XV)];
+    let res = e.rw.ssa().op(lp).result(0);
+    let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+    for u in users {
+        let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+        let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+        let Some(&p) = parts.get(i as usize) else { continue };
+        Cast::replace(e.rw, u, &[p]);
+    }
+    Cast::replace_many(e.rw, lp, &parts);
+}
+
+/// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
+fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<x86::LandingPad> {
+    let ssa = rw.ssa();
+    let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
+    let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
+    let Some(Attribute::SymbolRef(path)) = &f.personality else { return None };
+    Some(x86::LandingPad { personality: String::from(&**path.last()?), catch_all: !r.operand.is_empty() })
+}
+
+/// llvm.resume：`call _Unwind_Resume(异常指针)`，不返回（`ud2` 结束本块）。异常指针是落地块的第 0 个字段
+struct Resume;
+
+/// 结构体 `v` 的第 0 个字段（转换后的值）
+fn field0(e: &mut Emit<'_, '_, '_>, mut v: ValueId) -> Option<ValueId> {
+    for _ in 0..8 {
+        if let Some(c) = e.rw.ssa().value(v).defining::<UnrealizedConversionCast>()
+            && let [p, _] = c.inputs[..]
+        {
+            return Some(p);
+        }
+        let iv = e.rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
+        if iv.position.dense_values().and_then(|p| p.first().copied()) == Some(0) {
+            return e.get(iv.value);
+        }
+        v = iv.container;
+    }
+    None
+}
+
+impl<'a> Rule<'a> for Resume {
+    type Root = llvm::ResumeOp;
+
+    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut e = Emit::new(rw, op);
+        let Some(ptr) = field0(&mut e, r.value) else { return false };
+        let Some(defs) = ret_regs(&[]) else { return false };
+        if emit_call_regs(&mut e, Ok(String::from("_Unwind_Resume")), &[alloc::vec![ptr]], &[alloc::vec![Class::X(64)]], None, &[], defs).is_none() {
+            return false;
+        }
+        e.rw.create(&x86::Ud2::default(), op);
+        e.rw.erase(op);
         true
     }
 }
@@ -352,7 +509,7 @@ impl<'a> Rule<'a> for Trap {
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
     crate::behaviors::register_ctrl(t, super::isel::X86);
-    t.add(Return).add(Call).add(Unreachable).add(Trap);
+    t.add(Return).add(Call).add(Invoke).add(Resume).add(Unreachable).add(Trap);
 }
 
 /// 入口块参数按调用约定换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的使用者）；`i128` 的高半添一个参数；

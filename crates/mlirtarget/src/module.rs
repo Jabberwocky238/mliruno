@@ -214,7 +214,7 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi, lsda })
 }
 
-/// 函数的异常处理表（有 `aarch64.invoke` 时）：每个调用（`bl` / `blr` / `invoke`）一个调用点，invoke 的落地点是
+/// 函数的异常处理表（有 `aarch64.invoke` / `x86.invoke` 时）：每个调用（`bl` / `blr` / `call` / `invoke`）一个调用点，invoke 的落地点是
 /// 它的 `unwind` 块的开头（`starts` 为各 op 的偏移，`len` 为函数的字节数）
 fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Option<Lsda> {
     let at: alloc::collections::BTreeMap<mlircontext::OpId, u64> = starts.iter().map(|&(o, k)| (o, k as u64)).collect();
@@ -224,15 +224,20 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
     for (k, &(op, start)) in starts.iter().enumerate() {
         let o = ssa.op(op);
         let end = starts[k + 1..].iter().map(|&(_, e)| e as u64).find(|&e| e > start as u64).unwrap_or(len);
-        let landing = if let Some(i) = o.get::<aarch64::Invoke>() {
+        // 各目标的 invoke：落地块，与那里的落地标记（personality、是否捕获一切）
+        let unwind = o.get::<aarch64::Invoke>().map(|i| i.unwind).or_else(|| o.get::<x86::Invoke>().map(|i| i.unwind));
+        let landing = if let Some(u) = unwind {
             any = true;
-            let pad = ssa.block(i.unwind).ops().find_map(|x| ssa.op(x).get::<aarch64::LandingPad>());
-            let first = ssa.block(i.unwind).first_op().and_then(|x| at.get(&x).copied());
-            if let Some(p) = &pad {
-                personality.get_or_insert_with(|| p.personality.clone());
+            let pad = ssa.block(u).ops().find_map(|x| {
+                let x = ssa.op(x);
+                x.get::<aarch64::LandingPad>().map(|p| (p.personality, p.catch_all)).or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
+            });
+            let first = ssa.block(u).first_op().and_then(|x| at.get(&x).copied());
+            if let Some((p, _)) = &pad {
+                personality.get_or_insert_with(|| p.clone());
             }
-            Some((first?, pad.is_some_and(|p| p.catch_all)))
-        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() {
+            Some((first?, pad.is_some_and(|p| p.1)))
+        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() || o.is::<x86::Call>() || o.is::<x86::CallR64>() {
             None
         } else {
             continue;

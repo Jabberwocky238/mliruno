@@ -107,7 +107,8 @@ impl SelectTarget for X86Select {
     /// 使用者能按立即数选（向量移位的 `psrlq $3`），之后没人用了就删掉。
     /// 铺满倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时下标、元素常量都还在
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
-        if ssa.op(o).get::<llvm::ConstantOp>().is_some() {
+        // `llvm.resume` 也最后：要落地块已转换（取它的异常指针）
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
             2
         } else if const_like(ssa, o) {
             1
@@ -145,5 +146,5 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 有副作用的 x86 op（结果没人用也不能删）：调用、原子读改写、系统指令
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("x86.");
-    n.starts_with("call") || n.starts_with("cmpxchg") || n.starts_with("xadd") || n.starts_with("xchg") || matches!(n, "syscall" | "int3" | "ud2" | "mfence" | "lfence" | "sfence" | "hlt")
+    n.starts_with("call") || n == "invoke" || n == "landing_pad" || n.starts_with("cmpxchg") || n.starts_with("xadd") || n.starts_with("xchg") || matches!(n, "syscall" | "int3" | "ud2" | "mfence" | "lfence" | "sfence" | "hlt")
 }
