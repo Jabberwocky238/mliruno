@@ -12,7 +12,7 @@
 //! 做法（同 LLVM 的 skeleton，不原地改原循环）：前置块后接"次数检查"块，够 `K = VF · IC` 圈就进向量循环，否则直接进
 //! 原循环；向量循环每圈做原循环 K 圈：读整向量、按道算、累加进 IC 个向量累加器；剩不够 K 圈时到"收尾"块，累加器
 //! 两两合并后 `llvm.intr.vector.reduce.*` 归约成标量，带着归纳变量的当前值进原循环把剩下的圈做完（原循环即余数循环）。
-//! VF = 向量位宽 / 算式里最宽的道宽，IC 让累加器凑满 4 个 128 位子向量（[`IC_VECTOR`]）。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
+//! VF = 向量位宽 / 算式里最宽的道宽，IC 至多 4、累加器（128 位子向量）至多 [`MAX_ACCUMULATORS`] 个。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
 //! 只交错不向量化：VF = 1、IC = 4 个标量累加器（打断乘法 / 加法的依赖链），收尾逐个合并。
 
 use alloc::vec;
@@ -54,9 +54,11 @@ use crate::{Pass, PassCx, PassError};
 const UNROLL_MAX_TRIP: u64 = 32;
 const UNROLL_MAX_OPS: u64 = 600;
 
-/// 交错数：向量化时累加器（128 位子向量）凑满这么多个——每套一个子向量时交错 4 套、两个时 2 套、更多时不交错
-/// （4 条独立依赖链盖住乘法 4 拍的延迟，同 LLVM AArch64 的最大交错数 4）；只交错（VF = 1）时 4 个标量累加器
+/// 向量化时的最大交错数（4 条独立依赖链盖住乘法 4 拍的延迟，同 LLVM AArch64 的最大交错数 4）；只交错（VF = 1）时 4 个标量累加器
 const IC_VECTOR: u64 = 4;
+/// 向量化时累加器（128 位子向量）的上限：每套子向量多时少交错（u8 读、u64 累加每套 8 个子向量 → 2 套 16 个累加器，
+/// 同 LLVM 在 sum_u8 上的选择；AArch64 有 32 个向量寄存器）
+const MAX_ACCUMULATORS: u64 = 16;
 const IC_SCALAR: u64 = 4;
 
 /// 循环向量化；目标由类型参数 `T` 定（静态派发），见 [`LoopVectorize::aarch64`] / [`LoopVectorize::x86`]
@@ -456,7 +458,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         let max_sub = u64::from(widest / narrowest);
         plan.vf = vf;
-        plan.ic = (IC_VECTOR / max_sub).max(1);
+        plan.ic = IC_VECTOR.min(MAX_ACCUMULATORS / max_sub).max(1);
         // 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
         // 变宽的只做整数扩展（逐级取半再扩展一倍）与窄整数转宽浮点（先扩展再同宽转换）；变窄的、浮点宽窄转换不做
         for &o in &plan.order {
@@ -1846,7 +1848,8 @@ mod tests {
         let got = run(src);
         assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert!(got.contains("vector<16xi8>"), "{got}");
-        assert_eq!(got.matches("llvm.insertelement").count(), 33, "u8 16 道 + u32 4 × 4 道 + 累加器初值 1：{got}");
+        // 每套 8 个子向量 → 交错 2 套：两套各 u8 16 道 + u32 4 × 4 道，加累加器初值 1
+        assert_eq!(got.matches("llvm.insertelement").count(), 65, "{got}");
     }
 
     /// struct_aos：`s += p.x as u64 * p.w as u64`（x: u32、w: u8，每圈 12 字节）——i64 向量乘 NEON 没有，两边都扩展自
@@ -1948,8 +1951,8 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("-> vector<16xi8>") && got.contains("vector<8xi8> to vector<8xi16>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
-        // 16 道 → 8 个 <2xi64>：三级共 2 + 4 + 8 = 14 次扩展
-        assert_eq!(got.matches("llvm.zext").count(), 14 + 1, "{got}");
+        // 16 道 → 8 个 <2xi64>：三级共 2 + 4 + 8 = 14 次扩展，交错 2 套
+        assert_eq!(got.matches("llvm.zext").count(), 2 * 14 + 1, "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
