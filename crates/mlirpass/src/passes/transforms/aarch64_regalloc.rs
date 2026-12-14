@@ -419,6 +419,21 @@ impl Isa for Aarch64 {
         reg_of(t)
     }
 
+    /// 普通整数运算、比较、位域、条件选择与单个寄存器的读写：operand 寄存器可任意换
+    fn plain_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        matches!(
+            ssa.op(op).name().strip_prefix("aarch64."),
+            Some(
+                "add_imm" | "sub_imm" | "adds_imm" | "subs_imm" | "add_shift" | "sub_shift" | "adds_shift" | "subs_shift" | "add_ext" | "sub_ext"
+                    | "and_imm" | "orr_imm" | "eor_imm" | "ands_imm" | "and_shift" | "orr_shift" | "eor_shift" | "ands_shift" | "bic_shift" | "orn_shift"
+                    | "eon_shift" | "ubfm" | "sbfm" | "extr" | "madd" | "msub" | "smaddl" | "umaddl" | "smulh" | "umulh" | "sdiv" | "udiv" | "lslv"
+                    | "lsrv" | "asrv" | "rorv" | "csel" | "csinc" | "csinv" | "csneg" | "clz" | "rbit" | "rev" | "rev16" | "rev32" | "ldr" | "ldrb"
+                    | "ldrh" | "ldrsb" | "ldrsh" | "ldrsw" | "ldr_reg" | "ldrb_reg" | "ldrh_reg" | "ldrsb_reg" | "ldrsh_reg" | "ldrsw_reg" | "str"
+                    | "strb" | "strh" | "str_reg" | "strb_reg" | "strh_reg" | "ccmp_imm" | "ccmp_reg" | "ccmn_imm" | "ccmn_reg"
+            )
+        )
+    }
+
     fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
         if let Ok(g) = Gpr::try_from(t) {
             return Gpr { num: Some(n), ..g }.into();

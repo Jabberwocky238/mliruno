@@ -345,6 +345,12 @@ pub(super) trait Isa {
         unreachable!("spill_class 为 None 时不跨类拷贝")
     }
     /// 进入函数时已经压在 `sp_in` 处的字节数（x86 `call` 压的返回地址为 8）：帧大小按 `sp_in - 帧大小` 16 字节对齐取
+    /// `op` 的各 operand 寄存器可任意换（编码里随便填，没有固定寄存器、寄存器对之类的要求）：分配后的复制传播只改这类
+    /// op（见 [`Alloc::copy_prop`]）。缺省都不是，不做复制传播
+    fn plain_operands(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> bool {
+        false
+    }
+
     fn entry_pushed(&self) -> i64 {
         0
     }
@@ -513,6 +519,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         self.ret_fixups(&regs, n, &saves, fp_slot);
         self.drop_self_copies();
+        self.copy_prop();
         self.thread_jumps();
         Ok(())
     }
@@ -867,6 +874,59 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let (Some(a), Some(b)) = (self.isa.reg_of(self.ssa().value(src).ty()), self.isa.reg_of(self.ssa().value(dst).ty())) else { continue };
             if a == b && a.1.is_some() && (a.0, a.1) != (RegClass::Int, Some(self.isa.regs(false).sp)) {
                 self.cx.ssa.value_mut(dst).replace_all_uses(src);
+                self.cx.ssa.op_mut(o).erase();
+            }
+        }
+    }
+
+    /// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
+    /// 普通指令读 `b` 的改读 `a`；拷贝没人用了就删。调用、返回、跳转（寄存器由约定定死）与读改写绑定的 operand 不改；
+    /// 调用之后全部作废（调用者保存的寄存器被破坏）。编号与 sp 相同的寄存器（sp / 零寄存器）不碰
+    fn copy_prop(&mut self) {
+        let roles = self.isa.roles();
+        let sp = self.isa.regs(false).sp;
+        let reg = |ssa: &SsaCfg<'_>, v: ValueId| self.isa.reg_of(ssa.value(v).ty()).and_then(|(c, n)| Some((c, n?)));
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let mut copies: Vec<OpId> = Vec::new();
+        for b in blocks {
+            // 生效中的拷贝：（目标寄存器的值，源值）
+            let mut live: Vec<(ValueId, ValueId)> = Vec::new();
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            for o in ops {
+                if self.isa.plain_operands(self.ssa(), o) {
+                    let tied = roles.tied(self.ssa(), o);
+                    let operands = self.ssa().op(o).operands().to_vec();
+                    for (i, x) in operands.into_iter().enumerate() {
+                        if Some(i) == tied {
+                            continue;
+                        }
+                        if let Some(&(_, src)) = live.iter().find(|(dst, _)| *dst == x) {
+                            self.cx.ssa.op_mut(o).set_operand(i, src);
+                        }
+                    }
+                }
+                if roles.is_call(self.ssa(), o) {
+                    live.clear();
+                    continue;
+                }
+                // 本 op 写的寄存器：以它为源或目标的拷贝作废
+                let defs: Vec<(RegClass, u8)> = self.ssa().op(o).results().iter().filter_map(|&r| reg(self.ssa(), r)).collect();
+                live.retain(|&(dst, src)| {
+                    let (d, s) = (reg(self.ssa(), dst), reg(self.ssa(), src));
+                    !defs.iter().any(|r| Some(*r) == d || Some(*r) == s)
+                });
+                if let Some(src) = roles.copy_src(self.ssa(), o) {
+                    let dst = self.ssa().op(o).result(0);
+                    let (Some(d), Some(s)) = (reg(self.ssa(), dst), reg(self.ssa(), src)) else { continue };
+                    if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s {
+                        live.push((dst, src));
+                        copies.push(o);
+                    }
+                }
+            }
+        }
+        for o in copies {
+            if self.ssa().op(o).exists() && !self.ssa().value(self.ssa().op(o).result(0)).has_uses() {
                 self.cx.ssa.op_mut(o).erase();
             }
         }
