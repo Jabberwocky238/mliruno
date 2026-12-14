@@ -163,6 +163,97 @@ impl Counted {
     }
 }
 
+/// [`simulate`] 里表达式求值的深度上限
+const SIM_DEPTH: u32 = 12;
+
+/// `v` 在块参数取 `env` 时的值（w 位，按位宽截断）：常量、块参数、纯整数运算；别的为 `None`
+fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>], depth: u32) -> Option<u64> {
+    let w = width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
+    if let Some(i) = args.iter().position(|&a| a == v) {
+        return env[i].map(|x| mask(x, w));
+    }
+    if let Some(c) = cint(ssa, v) {
+        return Some(mask(c, w));
+    }
+    if depth == 0 {
+        return None;
+    }
+    let d = ssa.value(v).defining_op()?;
+    let op = ssa.op(d);
+    let ev = |x: ValueId| sim_eval(ssa, x, args, env, depth - 1);
+    let r = if let Some(o) = op.get::<llvm::AddOp>() {
+        ev(o.lhs)?.wrapping_add(ev(o.rhs)?)
+    } else if let Some(o) = op.get::<llvm::SubOp>() {
+        ev(o.lhs)?.wrapping_sub(ev(o.rhs)?)
+    } else if let Some(o) = op.get::<llvm::MulOp>() {
+        ev(o.lhs)?.wrapping_mul(ev(o.rhs)?)
+    } else if let Some(o) = op.get::<llvm::AndOp>() {
+        ev(o.lhs)? & ev(o.rhs)?
+    } else if let Some(o) = op.get::<llvm::OrOp>() {
+        ev(o.lhs)? | ev(o.rhs)?
+    } else if let Some(o) = op.get::<llvm::XOrOp>() {
+        ev(o.lhs)? ^ ev(o.rhs)?
+    } else if let Some(o) = op.get::<llvm::ShlOp>() {
+        let k = ev(o.rhs)?;
+        if k >= u64::from(w) {
+            return None;
+        }
+        ev(o.lhs)? << k
+    } else if let Some(o) = op.get::<llvm::LShrOp>() {
+        let k = ev(o.rhs)?;
+        if k >= u64::from(w) {
+            return None;
+        }
+        ev(o.lhs)? >> k
+    } else {
+        return None;
+    };
+    Some(mask(r, w))
+}
+
+/// 归纳变量不是仿射的计数循环：计数出口的比较两边、及它们用到的头参数在回边上的新值，都能由常量初值经纯整数运算算出时，
+/// 逐圈算出第几圈走出口（同 LLVM 的 computeExitCountExhaustively）；`max` 圈内不出去或算不出为 `None`
+#[allow(clippy::too_many_arguments)]
+fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId], init: &[ValueId], next: &[ValueId], max: u64) -> Option<u64> {
+    for &e in &l.body {
+        if !cfg.dominates(e, latch) {
+            continue;
+        }
+        let Some(term) = ssa.block(cfg.blocks[e]).last_op() else { continue };
+        let Some(br) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
+        let in_t = cfg.index(br.true_dest).is_some_and(|t| l.contains(t));
+        let in_f = cfg.index(br.false_dest).is_some_and(|f| l.contains(f));
+        if in_t == in_f {
+            continue;
+        }
+        let out = if in_t { br.false_dest } else { br.true_dest };
+        if ssa.block(out).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>()) {
+            continue;
+        }
+        let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
+        let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64) else { continue };
+        // 初值：常量的参数有值，其余 None（用到就算不出）
+        let mut env: Vec<Option<u64>> = init.iter().map(|&v| cint(ssa, v)).collect();
+        let mut ok = true;
+        for t in 0..max {
+            let (Some(a), Some(b)) = (sim_eval(ssa, cmp.lhs, args, &env, SIM_DEPTH), sim_eval(ssa, cmp.rhs, args, &env, SIM_DEPTH)) else {
+                ok = false;
+                break;
+            };
+            if compare(cmp.predicate, a, b, w) == !in_t {
+                return Some(t + 1);
+            }
+            // 有值的参数按回边算下一圈（算不出的变 None：之后用到就停）
+            let nenv: Vec<Option<u64>> = next.iter().enumerate().map(|(j, &n)| env[j].and_then(|_| sim_eval(ssa, n, args, &env, SIM_DEPTH))).collect();
+            env = nenv;
+        }
+        if ok {
+            return None;
+        }
+    }
+    None
+}
+
 /// 整数归纳变量 `iv` 在循环 `l` 里只用作 `getelementptr` 的动态下标（基址一路经 gep 追到 `llvm.alloca`）、
 /// 自身的比较与加常量（计数），且至少当过一次下标
 fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
@@ -250,8 +341,13 @@ impl LoopUnroll {
         if init.len() != args.len() || next.len() != args.len() {
             return false;
         }
-        let Some(c) = self.counted(ssa, cfg, l, latch, &args, &init, &next) else { return false };
-        let Some(iters) = c.iterations(self.max_trip) else { return false };
+        let c = self.counted(ssa, cfg, l, latch, &args, &init, &next);
+        // 不是仿射归纳变量时逐圈求值（同 LLVM computeExitCountExhaustively）：bsearch 的 size = size - size / 2
+        let iters = match &c {
+            Some(c) => c.iterations(self.max_trip),
+            None => simulate(ssa, cfg, l, latch, &args, &init, &next, self.max_trip),
+        };
+        let Some(iters) = iters else { return false };
         // 大小、能否复制
         let mut size = 0usize;
         for &b in &l.body {
@@ -267,11 +363,15 @@ impl LoopUnroll {
             }
         }
         let total = usize::try_from(iters).map_or(usize::MAX, |n| n.saturating_mul(size));
+        // 逐圈求值数出的圈数只在展开后不超过直接展开的门限时用（不试算、不按栈访问放宽）：放宽后 serde_json 的代码量涨了 10 倍
+        if c.is_none() && total > self.threshold {
+            return false;
+        }
         // 归纳变量在循环里只当栈上数组（alloca）的下标：展开后下标成常量，之后的 SROA 把数组拆进寄存器（matmul4 的 4×4 数组）；
         // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽（展开后能提升的栈访问算作省掉的代价）：
         // 上限放到试展开上限的 STACK_FACTOR 倍，直接展开。matmul4 的 i 循环（里面 j、k 已展开）约 900 个 op，原来被 600 挡住
         // 或者有一个指针归纳变量从栈上数组出发、每圈按常量偏移走（sha1 / sha256 填消息字 W[16] 的 iter_mut()）：展开后地址都是常量
-        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i])) || (0..args.len()).any(|j| ptr_walks_stack(ssa, args[j], init[j], next[j]));
+        let stack = c.as_ref().and_then(|c| c.iv).is_some_and(|i| indexes_stack(ssa, cfg, l, args[i])) || (0..args.len()).any(|j| ptr_walks_stack(ssa, args[j], init[j], next[j]));
         if total > if stack { self.trial_threshold.saturating_mul(STACK_FACTOR) } else { self.trial_threshold } {
             return false;
         }
@@ -749,6 +849,29 @@ llvm.func @f(%p: !llvm.ptr, %a: i1, %b: i1) -> i64 {
         let got = run(src);
         assert!(!got.contains("icmp"), "{got}");
         assert_eq!(got.matches("llvm.fmul").count(), 96, "{got}");
+    }
+
+    /// 二分查找的 size = size - size / 2（不是仿射的归纳变量）：初值 1024 常量，逐圈算出 10 圈后 size ≤ 1，整个展开
+    #[test]
+    fn halving_trip_simulated() {
+        let src = r#"llvm.func @g(i64) -> i64
+llvm.func @f(%b0: i64) -> i64 {
+  %c1024 = llvm.mlir.constant(1024 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%b0, %c1024 : i64, i64)
+^bb1(%b: i64, %n: i64):
+  %h = llvm.lshr %n, %c1 : i64
+  %m = llvm.add %b, %h : i64
+  %b2 = llvm.call @g(%m) : (i64) -> i64
+  %n2 = llvm.sub %n, %h : i64
+  %more = llvm.icmp "ugt" %n2, %c1 : i64
+  llvm.cond_br %more, ^bb1(%b2, %n2 : i64, i64), ^bb2
+^bb2:
+  llvm.return %b2 : i64
+}
+"#;
+        let got = run(src);
+        assert_eq!(got.matches("llvm.call @g").count(), 10, "整个展开成 10 份：{got}");
     }
 
     #[test]
