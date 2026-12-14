@@ -280,12 +280,12 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 fn dst_rule(which: u8) -> (&'static [FloatKind], &'static str) {
     use FloatKind as K;
     match which {
-        0 => (&[K::F6E2M3FN, K::F6E3M2FN], "Only f6E2M3FN and f6E3M2FN types are supported for conversions from f32x2 to f6x2."),
-        1 => (&[K::F8E4M3FN, K::F8E5M2], "Only f8E4M3FN and f8E5M2 types are supported for conversions from f16x2 to f8x2."),
-        2 => (&[K::F4E2M1FN], "Only f4E2M1FN type is supported for conversions from f32x2 to f4x2."),
-        3 => (&[K::F8E4M3FN, K::F8E5M2], "Only f8E4M3FN and f8E5M2 types are supported for conversions from f32x4 to f8x4."),
-        4 => (&[K::F6E2M3FN, K::F6E3M2FN], "Only f6E2M3FN and f6E3M2FN types are supported for conversions from f32x4 to f6x4."),
-        _ => (&[K::F4E2M1FN], "Only f4E2M1FN type is supported for conversions from f32x4 to f4x4."),
+        0 => (&[K::F6E2M3FN, K::F6E3M2FN], "Only 'f6E2M3FN' and 'f6E3M2FN' types are supported for conversions from f32x2 to f6x2."),
+        1 => (&[K::F8E4M3FN, K::F8E5M2], "Only 'f8E4M3FN' and 'f8E5M2' types are supported for conversions from f16x2 to f8x2."),
+        2 => (&[K::F4E2M1FN], "Only 'f4E2M1FN' type is supported for conversions from f32x2 to f4x2."),
+        3 => (&[K::F8E4M3FN, K::F8E5M2], "Only 'f8E4M3FN' and 'f8E5M2' types are supported for conversions from f32x4 to f8x4."),
+        4 => (&[K::F6E2M3FN, K::F6E3M2FN], "Only 'f6E2M3FN' and 'f6E3M2FN' types are supported for conversions from f32x4 to f6x4."),
+        _ => (&[K::F4E2M1FN], "Only 'f4E2M1FN' type is supported for conversions from f32x4 to f4x4."),
     }
 }
 
@@ -356,23 +356,23 @@ fn to_f8x2(from: &str, dst: &Type<'_>, rnd: &Option<Attribute<'static>>, sat: &O
     let (rnd, sat) = (case(rnd, "none"), case(sat, "none"));
     if is_kind(dst, FloatKind::F8E4M3FN) || is_kind(dst, FloatKind::F8E5M2) {
         if rnd != "rn" {
-            return Err(format!("Only RN rounding mode is supported for conversions from {from} to f8E4M3FN and f8E5M2 types"));
+            return Err(format!("Only RN rounding mode is supported for conversions from {from} to 'f8E4M3FN' and 'f8E5M2' types"));
         }
         if sat != "satfinite" {
-            return Err(format!("Only SATFINITE saturation mode is supported for conversions from {from} to f8E4M3FN and f8E5M2 types"));
+            return Err(format!("Only SATFINITE saturation mode is supported for conversions from {from} to 'f8E4M3FN' and 'f8E5M2' types"));
         }
         return Ok(());
     }
     if is_kind(dst, FloatKind::F8E8M0FNU) {
         if rnd != "rz" && rnd != "rp" {
-            return Err(format!("Only RZ and RP rounding modes are supported for conversions from {from} to f8E8M0FNU type"));
+            return Err(format!("Only RZ and RP rounding modes are supported for conversions from {from} to 'f8E8M0FNU' type"));
         }
         if relu {
-            return Err(String::from("relu not supported for conversions to f8E8M0FNU type"));
+            return Err(String::from("relu not supported for conversions to 'f8E8M0FNU' type"));
         }
         return Ok(());
     }
-    Err(String::from("Only f8E4M3FN, f8E5M2, and f8E8M0FNU types are supported for conversions from f32x2 to f8x2"))
+    Err(String::from("Only 'f8E4M3FN', 'f8E5M2', and 'f8E8M0FNU' types are supported for conversions from f32x2 to f8x2"))
 }
 
 /// `convert.f32x2.to.f8x2`
@@ -407,13 +407,13 @@ impl Constraint<(&Option<ValueId>, &Type<'static>, &Option<Attribute<'static>>, 
     ) -> Result<(), String> {
         if is_kind(src_ty, FloatKind::F8E8M0FNU) {
             if case(sat, "none") != "none" {
-                return Err(String::from("Only NONE saturation mode is supported for conversions from f8E8M0FNU type"));
+                return Err(String::from("Only NONE saturation mode is supported for conversions from 'f8E8M0FNU' type"));
             }
             if scale.is_some() {
-                return Err(String::from("scaleFactor not supported for conversions from f8E8M0FNU type"));
+                return Err(String::from("scaleFactor not supported for conversions from 'f8E8M0FNU' type"));
             }
             if flag(relu) {
-                return Err(String::from("relu not supported for conversions from f8E8M0FNU type"));
+                return Err(String::from("relu not supported for conversions from 'f8E8M0FNU' type"));
             }
         }
         Ok(())
@@ -556,7 +556,7 @@ pub struct Shfl;
 impl Constraint<(&ValueId, &bool, &Type<'static>)> for Shfl {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val, rvi, res): (&ValueId, &bool, &Type<'static>)) -> Result<(), String> {
         let vt = ssa.value(*val).ty();
-        let err = |desc: &str, want: &Type<'_>, got: &Type<'_>| Err(format!("expected {desc} to be of type {want} but got {got} instead"));
+        let err = |desc: &str, want: &Type<'_>, got: &Type<'_>| Err(format!("expected {desc} to be of type '{want}' but got '{got}' instead"));
         if let Some(fs) = struct_fields(res) {
             if !*rvi {
                 return Err(String::from("\"return_value_and_is_valid\" attribute must be specified when the return type is a struct type"));
@@ -895,10 +895,10 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         let k = enum_text(kind);
         if k == "fmin" || k == "fmax" {
             if !f32_ {
-                return Err(format!("'{k}' reduction kind unsupported with {res} type. Only supported type is 'f32'."));
+                return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'f32'."));
             }
         } else if !int_w(res, 32) {
-            return Err(format!("'{k}' reduction kind unsupported with {res} type. Only supported type is 'i32'."));
+            return Err(format!("'{k}' reduction kind unsupported with '{res}' type. Only supported type is 'i32'."));
         }
         Ok(())
     }
@@ -1203,7 +1203,7 @@ impl Constraint<WgmmaArgs<'_>> for WgmmaMmaAsync {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, ta, tb, td, sa, sb, la, lb, satfinite, results): WgmmaArgs<'_>) -> Result<(), String> {
         let Some(fields) = struct_fields(results) else { return Err(String::from("expected results to be struct")) };
         if let Some(t) = fields.iter().find(|t| **t != fields[0]) {
-            return Err(format!("all elements in struct must be same type but there is {t}"));
+            return Err(format!("all elements in struct must be same type but there is '{t}'"));
         }
         let (ta, tb, td) = (enum_text(ta), enum_text(tb), enum_text(td));
         if !["f32", "f16", "s32"].contains(&td.as_str()) {
@@ -1258,6 +1258,19 @@ impl Constraint<WgmmaArgs<'_>> for WgmmaMmaAsync {
         }
         if td != "s32" && satfinite.as_ref().is_some_and(|s| enum_text(s) == "satfinite") {
             return Err(format!(" `satfinite` can be only used with s32 accumulator, however the current accumulator is {td}"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.mapa`：(a, res) 的地址空间是 (shared, shared_cluster) 或 (generic, generic)（ODS `InputAddressIsCombinationOf`）
+pub struct Mapa;
+
+impl Constraint<(&ValueId, &Type<'static>)> for Mapa {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (a, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
+        let (sa, sr) = (space(ssa.value(*a).ty()), space(res));
+        if !matches!((sa, sr), (Some(3), Some(7)) | (Some(0), Some(0))) {
+            return Err(String::from("failed to verify that Valid address-space check(or mapping) for mapa Op"));
         }
         Ok(())
     }

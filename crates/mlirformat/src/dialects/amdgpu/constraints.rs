@@ -294,7 +294,7 @@ impl Constraint<ScaledWmmaArgs<'_>> for ScaledWmma {
             || (is_f4(ae) && e4m3(sae) && (is_f8(be) || is_f6(be)) && e8m0(sbe))
             || (is_f4(ae) && is_f4(be) && e4m3(sae) && e4m3(sbe));
         if !ok {
-            return Err(format!("invalid combination of matrix and scale types: sourceA={ae}, scaleA={sae}, sourceB={be}, scaleB={sbe}"));
+            return Err(format!("invalid combination of matrix and scale types: sourceA='{ae}', scaleA='{sae}', sourceB='{be}', scaleB='{sbe}'"));
         }
         Ok(())
     }

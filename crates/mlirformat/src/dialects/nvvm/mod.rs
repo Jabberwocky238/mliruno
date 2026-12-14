@@ -653,3 +653,7 @@ use constraints::{
 };
 use constraints::{Tcgen05Ld, Tcgen05LdRed, Tcgen05Mma, Tcgen05MmaBlockScale, Tcgen05St};
 use constraints::WgmmaMmaAsync;
+use constraints::Mapa;
+
+#[cfg(test)]
+mod test_verify;
