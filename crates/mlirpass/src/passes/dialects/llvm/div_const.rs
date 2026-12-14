@@ -381,7 +381,7 @@ mod tests {
             let hi = if w == 64 { i64::MAX } else { (1i64 << 31) - 1 };
             let ds = [3i64, -3, 5, 7, -7, 10, 25, 641, 1000, -1000, 1_000_000_007, hi, lo, lo + 1, 1 << 20, -(1 << 20), 2, -2];
             for &d in &ds {
-                for x in [0i64, 1, -1, d, -d.wrapping_neg(), hi, lo, lo + 1, hi - 1] {
+                for x in [0i64, 1, -1, d, d.wrapping_neg(), hi, lo, lo + 1, hi - 1] {
                     let x = sign_w(x as u64, w);
                     if x == lo && d == -1 {
                         continue;

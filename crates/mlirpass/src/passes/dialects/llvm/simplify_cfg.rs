@@ -563,6 +563,20 @@ impl<'a> Rule<'a> for CondBr {
     }
 }
 
+/// `v` 是 `op` 所在块的块参数，或在本块里（几步之内）由块参数算出来
+fn on_own_args(ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> bool {
+    let Some(here) = ssa.op(op).parent_block() else { return false };
+    let mut work = alloc::vec![(v, 0u32)];
+    while let Some((x, depth)) = work.pop() {
+        match ssa.value(x).def() {
+            Def::Arg(b, _) if b == here => return true,
+            Def::Result(d, _) if depth < 8 && ssa.op(d).parent_block() == Some(here) => work.extend(ssa.op(d).operands().iter().map(|&y| (y, depth + 1))),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// 分支一臂上提上来的纯运算至多这么多条（同 LLVM 的 two-entry-phi-node-folding-threshold = 4）
 const SPECULATE_BUDGET: usize = 4;
 
@@ -789,8 +803,11 @@ impl<'a> Rule<'a> for Switch {
                 changed = true;
             }
         }
-        // 只剩一个分支：换成 icmp eq + cond_br（同 LLVM SimplifyCFG），之后 cond_br 的线程化 / 折成 select 都能用上
-        if let [c] = &kept[..] {
+        // 只剩一个分支：换成 icmp eq + cond_br（同 LLVM SimplifyCFG），之后 cond_br 的线程化 / 折成 select 都能用上。
+        // 值取决于本块的块参数时不换：留给前驱的 switch 线程化（[`thread_switch`] 认的是 switch）
+        if let [c] = &kept[..]
+            && !on_own_args(ssa, op, r.value)
+        {
             let ty = ssa.value(r.value).ty().clone().into_static();
             let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", c.value)), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, op);
             let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Type::I1, ..Default::default() }, op);
