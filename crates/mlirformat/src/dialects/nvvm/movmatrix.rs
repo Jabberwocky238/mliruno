@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.movmatrix",
     format = "$src attr-dict `:` type($src)",
-    traits(I32(src, dst))
+    traits(I32(src, dst), MovMatrix(shape, layout, elt_type))
 )]
 pub struct MovMatrixOp {
     pub src: ValueId,

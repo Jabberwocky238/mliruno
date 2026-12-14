@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "nvvm.fence.proxy",
-    format = "attr-dict"
+    format = "attr-dict",
+    traits(FenceProxy(kind, space))
 )]
 pub struct FenceProxyOp {
     #[attr(dialect = "nvvm.proxy_kind")]

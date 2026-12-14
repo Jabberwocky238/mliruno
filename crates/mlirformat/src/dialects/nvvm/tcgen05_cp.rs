@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.tcgen05.cp",
     format = "$taddr`,` $smem_desc attr-dict",
-    traits(LLVM_PointerInAddressSpace<6>(taddr), I64(smem_desc))
+    traits(LLVM_PointerInAddressSpace<6>(taddr), I64(smem_desc), Tcgen05Cp(shape, multicast))
 )]
 pub struct Tcgen05CpOp {
     #[attr(dialect = "nvvm.tcgen05_cp_shape")]

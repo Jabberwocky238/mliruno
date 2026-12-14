@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.divf",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AnyTypeOf<(F32, F64)>(lhs, rhs, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(AnyTypeOf<(F32, F64)>(lhs, rhs, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, DivF(rnd, ftz, approx, full, res))
 )]
 pub struct DivFOp {
     pub lhs: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.fence.proxy.acquire",
     format = "$scope $addr `,` $size (`from_proxy` `=` $fromProxy^)? (`to_proxy` `=` $toProxy^)? attr-dict",
-    traits(LLVM_PointerInAddressSpace<0>(addr), I32(size))
+    traits(LLVM_PointerInAddressSpace<0>(addr), I32(size), FenceProxyUni(from_proxy, to_proxy))
 )]
 pub struct FenceProxyAcquireOp {
     #[attr(dialect = "nvvm.mem_scope")]

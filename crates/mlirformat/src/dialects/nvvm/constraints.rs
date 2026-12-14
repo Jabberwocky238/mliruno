@@ -496,3 +496,562 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
         }
     }
 }
+
+/// 枚举属性的取值原文（小写，`<..>` 里最后一个词，可含 `.`：`b8x16.b4x16_p64`）
+fn enum_text(a: &Attribute<'_>) -> String {
+    let s = a.to_string();
+    let inner = match (s.find('<'), s.rfind('>')) {
+        (Some(i), Some(j)) if i < j => &s[i + 1..j],
+        _ => &s[..],
+    };
+    inner.split_whitespace().last().unwrap_or("").to_ascii_lowercase()
+}
+
+/// `#nvvm.ld_st_matrix_shape<m = 8, n = 16>` 的 (m, n)
+fn mn(a: &Attribute<'_>) -> (i64, i64) {
+    let s = a.to_string();
+    let get = |k: &str| -> i64 {
+        let Some(i) = s.find(&format!("{k} = ")) else { return 0 };
+        s[i + k.len() + 3..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
+    };
+    (get("m"), get("n"))
+}
+
+/// `!llvm.struct<(a, b)>` 的元素类型；不是字面 struct 时为 `None`
+fn struct_fields(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
+    let e = t.extended().filter(|e| &*e.name == "llvm.struct")?;
+    let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    let body = body.strip_prefix("packed").unwrap_or(body).trim();
+    let fields = body.strip_prefix('(')?.strip_suffix(')')?;
+    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0usize);
+    for (i, c) in fields.char_indices() {
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(fields[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !fields.trim().is_empty() {
+        out.push(fields[start..].trim());
+    }
+    Some(out.into_iter().map(|s| crate::Cursor::fixed_type(s)).collect())
+}
+
+fn int_w(t: &Type<'_>, w: u32) -> bool {
+    matches!(t, Type::Integer { width, .. } if *width == w)
+}
+
+/// 标量或 vector 的元素
+fn base<'t, 'a>(t: &'t Type<'a>) -> &'t Type<'a> {
+    t.element_type()
+}
+
+/// `nvvm.shfl.sync`（`ShflOp::verify`）
+pub struct Shfl;
+
+impl Constraint<(&ValueId, &bool, &Type<'static>)> for Shfl {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (val, rvi, res): (&ValueId, &bool, &Type<'static>)) -> Result<(), String> {
+        let vt = ssa.value(*val).ty();
+        let err = |desc: &str, want: &Type<'_>, got: &Type<'_>| Err(format!("expected {desc} to be of type {want} but got {got} instead"));
+        if let Some(fs) = struct_fields(res) {
+            if !*rvi {
+                return Err(String::from("\"return_value_and_is_valid\" attribute must be specified when the return type is a struct type"));
+            }
+            if fs.len() != 2 {
+                return Err(String::from("expected return type to be a two-element struct"));
+            }
+            if fs[0] != *vt {
+                return err("first element in the returned struct", vt, &fs[0]);
+            }
+            if !int_w(&fs[1], 1) {
+                return err("second element in the returned struct", &Type::I1, &fs[1]);
+            }
+        } else {
+            if *rvi {
+                return Err(String::from("expected return type to be a two-element struct"));
+            }
+            if res != vt {
+                return err("return type", vt, res);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.ldmatrix`（`LdMatrixOp::verify`）
+pub struct LdMatrix;
+
+type LdMatrixArgs<'f> = (&'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Attribute<'static>, &'f Type<'static>);
+
+impl Constraint<LdMatrixArgs<'_>> for LdMatrix {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (num, layout, shape, elt, res): LdMatrixArgs<'_>) -> Result<(), String> {
+        let num = int(num).unwrap_or(0);
+        let (m, n) = mn(shape);
+        let (layout, elt) = (enum_text(layout), enum_text(elt));
+        match (m, n) {
+            (8, 8) => {
+                if ![1, 2, 4].contains(&num) {
+                    return Err(String::from("expected num attribute to be 1, 2 or 4 for 8x8 matrix"));
+                }
+                if elt != "b16" {
+                    return Err(String::from("expected element type to be b16 for 8x8 matrix"));
+                }
+            }
+            (8, 16) => {
+                if ![1, 2, 4].contains(&num) {
+                    return Err(String::from("expected num attribute to be 1, 2 or 4 for 8x16 matrix"));
+                }
+                if layout != "row" {
+                    return Err(String::from("expected layout to be row for 8x16 matrix"));
+                }
+                if elt != "b8x16.b4x16_p64" && elt != "b8x16.b6x16_p32" {
+                    return Err(String::from("expected element type to be b8x16.b4x16_p64 or b8x16.b6x16_p32 for 8x16 matrix"));
+                }
+            }
+            (16, 16) => {
+                if ![1, 2].contains(&num) {
+                    return Err(String::from("expected num attribute to be 1 or 2 for 16x16 matrix"));
+                }
+                if layout != "col" {
+                    return Err(String::from("expected layout to be col for 16x16 matrix"));
+                }
+                if !["b8", "b8x16.b4x16_p64", "b8x16.b6x16_p32"].contains(&elt.as_str()) {
+                    return Err(String::from("expected element type to be b8, b8x16.b4x16_p64 or b8x16.b6x16_p32 for 16x16 matrix"));
+                }
+            }
+            _ => return Err(String::from("expected shape to be 8x8, 8x16 or 16x16")),
+        }
+        let count = if m == 16 && n == 16 { num * 2 } else { num };
+        if count == 1 && !int_w(res, 32) {
+            return Err(String::from("expected destination type is i32"));
+        }
+        if (count == 2 || count == 4) && struct_fields(res).is_none_or(|fs| fs.len() as i64 != count || !fs.iter().all(|f| int_w(f, 32))) {
+            return Err(format!("expected destination type is a structure of {count} elements of type i32"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.stmatrix`（`StMatrixOp::verify`）
+pub struct StMatrix;
+
+impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for StMatrix {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (sources, layout, shape, elt): (&Vec<ValueId>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
+        if ![1, 2, 4].contains(&sources.len()) {
+            return Err(String::from("expected num attribute to be 1, 2 or 4"));
+        }
+        let (layout, elt) = (enum_text(layout), enum_text(elt));
+        match mn(shape) {
+            (8, 8) if elt != "b16" => Err(String::from("expected element type to be B16 for 8x8 matrix")),
+            (8, 8) => Ok(()),
+            (16, 8) if elt != "b8" => Err(String::from("expected element type to be B8 for 16x8 matrix")),
+            (16, 8) if layout != "col" => Err(String::from("expected layout to be col for 16x8 matrix")),
+            (16, 8) => Ok(()),
+            _ => Err(String::from("expected shape to be 8x8 or 16x8")),
+        }
+    }
+}
+
+/// `nvvm.movmatrix`（`MovMatrixOp::verify`）
+pub struct MovMatrix;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'static>)> for MovMatrix {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, layout, elt): (&Attribute<'static>, &Option<Attribute<'static>>, &Attribute<'static>)) -> Result<(), String> {
+        if mn(shape) != (8, 8) {
+            return Err(String::from("expected shape to be 8x8"));
+        }
+        if layout.as_ref().map_or_else(|| String::from("col"), enum_text) != "col" {
+            return Err(String::from("expected layout to be col"));
+        }
+        if enum_text(elt) != "b16" {
+            return Err(String::from("expected element type to be b16"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.fence.proxy`（`FenceProxyOp::verify`）
+pub struct FenceProxy;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for FenceProxy {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, space): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let shared = enum_text(kind) == "async.shared" || enum_text(kind) == "async_shared";
+        if shared && space.is_none() {
+            return Err(String::from("async_shared fence requires space attribute"));
+        }
+        if !shared && space.is_some() {
+            return Err(String::from("only async_shared fence can have space attribute"));
+        }
+        Ok(())
+    }
+}
+
+/// `fence.proxy.acquire` / `release`：generic → tensormap
+pub struct FenceProxyUni;
+
+impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for FenceProxyUni {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        if from.as_ref().is_some_and(|a| enum_text(a) != "generic") {
+            return Err(String::from("uni-directional proxies only support generic for from_proxy attribute"));
+        }
+        if to.as_ref().is_some_and(|a| enum_text(a) != "tensormap") {
+            return Err(String::from("uni-directional proxies only support tensormap for to_proxy attribute"));
+        }
+        Ok(())
+    }
+}
+
+/// `fence.proxy.sync_restrict`：generic → async
+pub struct FenceProxySyncRestrict;
+
+impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for FenceProxySyncRestrict {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (from, to): (&Option<Attribute<'static>>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        if from.as_ref().is_some_and(|a| enum_text(a) != "generic") {
+            return Err(String::from("only generic is support for from_proxy attribute"));
+        }
+        if to.as_ref().is_some_and(|a| enum_text(a) != "async") {
+            return Err(String::from("only async is supported for to_proxy attribute"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.setmaxregister`（`SetMaxRegisterOp::verify`）
+pub struct SetMaxRegister;
+
+impl Constraint<(&Attribute<'static>,)> for SetMaxRegister {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (count,): (&Attribute<'static>,)) -> Result<(), String> {
+        let c = int(count).unwrap_or(0);
+        if c % 8 != 0 {
+            return Err(String::from("new register size must be multiple of 8"));
+        }
+        if !(24..=256).contains(&c) {
+            return Err(String::from("new register size must be in between 24 to 256"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.tcgen05.cp`（`Tcgen05CpOp::verify`）
+pub struct Tcgen05Cp;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for Tcgen05Cp {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, mc): (&Attribute<'static>, &Option<Attribute<'static>>)) -> Result<(), String> {
+        let mc = mc.as_ref().map_or_else(|| String::from("none"), enum_text);
+        match enum_text(shape).as_str() {
+            "shape_64x128b" | "64x128b" if mc != "warpx2_01_23" && mc != "warpx2_02_13" => {
+                Err(String::from("Shape 64x128b requires multicast warpx2_01_23 or warpx2_02_13 for tcgen05.cp Op"))
+            }
+            "shape_32x128b" | "32x128b" if mc != "warpx4" => Err(String::from("Shape 32x128b requires multicast warpx4 for tcgen05.cp Op")),
+            "shape_128x256b" | "128x256b" | "shape_128x128b" | "128x128b" | "shape_4x256b" | "4x256b" if mc != "none" => {
+                Err(String::from("Invalid multicast type for tcgen05.cp Op"))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `nvvm.match.sync`（`MatchSyncOp::verify`）
+pub struct MatchSync;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for MatchSync {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if enum_text(kind) == "all" {
+            if struct_fields(res).is_none_or(|fs| fs.len() != 2 || !int_w(&fs[0], 32) || !int_w(&fs[1], 1)) {
+                return Err(String::from("match.sync 'all' returns a two element struct with first element as i32 and second element as i1"));
+            }
+        } else if !int_w(res, 32) {
+            return Err(String::from("match.sync 'any' returns an i32"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.vote.sync`（`VoteSyncOp::verify`）
+pub struct VoteSync;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for VoteSync {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (kind, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if enum_text(kind) == "ballot" {
+            if !int_w(res, 32) {
+                return Err(String::from("vote.sync 'ballot' returns an i32"));
+            }
+        } else if !int_w(res, 1) {
+            return Err(String::from("vote.sync 'any', 'all' and 'uni' returns an i1"));
+        }
+        Ok(())
+    }
+}
+
+/// `!llvm.ptr<N>` 的地址空间（没写为 0）
+fn space(t: &Type<'_>) -> Option<u32> {
+    (0..=7).find(|n| match n {
+        0 => LLVM_PointerInAddressSpace::<0>::holds(t),
+        1 => LLVM_PointerInAddressSpace::<1>::holds(t),
+        2 => LLVM_PointerInAddressSpace::<2>::holds(t),
+        3 => LLVM_PointerInAddressSpace::<3>::holds(t),
+        4 => LLVM_PointerInAddressSpace::<4>::holds(t),
+        5 => LLVM_PointerInAddressSpace::<5>::holds(t),
+        6 => LLVM_PointerInAddressSpace::<6>::holds(t),
+        _ => LLVM_PointerInAddressSpace::<7>::holds(t),
+    })
+}
+
+/// `nvvm.prefetch`（`PrefetchOp::verify`）
+pub struct Prefetch;
+
+type PrefetchArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f ValueId, &'f Option<ValueId>, &'f bool, &'f bool, &'f bool);
+
+impl Constraint<PrefetchArgs<'_>> for Prefetch {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (level, evict, addr, pred, tensormap, uniform, in_param): PrefetchArgs<'_>) -> Result<(), String> {
+        let sp = space(ssa.value(*addr).ty()).unwrap_or(99);
+        if *tensormap && level.is_some() {
+            return Err(String::from("cannot specify both tensormap and cache level"));
+        }
+        if *tensormap {
+            if sp != 0 && sp != 4 {
+                return Err(String::from("prefetch tensormap requires a generic or constant pointer"));
+            }
+            if evict.is_some() {
+                return Err(String::from("prefetch tensormap does not support eviction priority"));
+            }
+            if *in_param && sp != 0 {
+                return Err(String::from("in_param_space can only be specified for a generic pointer"));
+            }
+        } else if let Some(level) = level {
+            let level = enum_text(level);
+            if sp != 0 && sp != 1 && sp != 5 {
+                return Err(String::from("prefetch to cache level requires a generic, global, or local pointer"));
+            }
+            if *uniform {
+                if level != "l1" {
+                    return Err(String::from("unsupported cache level, the only supported uniform cache level is L1"));
+                }
+                if sp != 0 {
+                    return Err(String::from("prefetch to uniform cache requires a generic pointer"));
+                }
+            }
+            if let Some(e) = evict {
+                if level != "l2" {
+                    return Err(String::from("cache eviction priority supported only for cache level L2"));
+                }
+                if sp != 1 {
+                    return Err(String::from("cache eviction priority requires a global pointer"));
+                }
+                let e = enum_text(e);
+                if e != "evict_normal" && e != "evict_last" {
+                    return Err(String::from("unsupported cache eviction priority, only evict_last and evict_normal are supported"));
+                }
+            }
+            if pred.is_some() {
+                return Err(String::from("predicate supported only on prefetch tensormap"));
+            }
+        } else {
+            return Err(String::from("requires specification of either cache level or tensormap"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.clusterlaunchcontrol.query.cancel`（`ClusterLaunchControlQueryCancelOp::verify`）
+pub struct QueryCancel;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for QueryCancel {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (q, res): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        if enum_text(q) == "is_canceled" {
+            if !int_w(res, 1) {
+                return Err(String::from("is_canceled query type returns an i1"));
+            }
+        } else if !int_w(res, 32) {
+            return Err(String::from("get_first_cta_id_x, get_first_cta_id_y, get_first_cta_id_z query types return an i32"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.redux.sync`（`ReduxOp::verify`）
+pub struct Redux;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>)> for Redux {
+    fn check(
+        _: &Context,
+        _: &SsaCfg<'_>,
+        _: OpId,
+        (kind, abs, nan, res): (&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Type<'static>),
+    ) -> Result<(), String> {
+        let f32_ = is_kind(res, FloatKind::F32);
+        if !f32_ {
+            if flag(abs) {
+                return Err(String::from("abs attribute is supported only for f32 type"));
+            }
+            if flag(nan) {
+                return Err(String::from("nan attribute is supported only for f32 type"));
+            }
+        }
+        let k = enum_text(kind);
+        if k == "fmin" || k == "fmax" {
+            if !f32_ {
+                return Err(format!("'{k}' reduction kind unsupported with {res} type. Only supported type is 'f32'."));
+            }
+        } else if !int_w(res, 32) {
+            return Err(format!("'{k}' reduction kind unsupported with {res} type. Only supported type is 'i32'."));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.tensormap.replace`（`TensormapReplaceOp::verify`）
+pub struct TensormapReplace;
+
+type TensormapArgs<'f> = (&'f Attribute<'static>, &'f Option<ValueId>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>);
+
+impl Constraint<TensormapArgs<'_>> for TensormapReplace {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (field, new_value, ord, new_attr): TensormapArgs<'_>) -> Result<(), String> {
+        let f = enum_text(field);
+        let ordinal = ["box_dim", "global_dim", "global_stride", "element_stride"].contains(&f.as_str());
+        if ord.is_some() && !ordinal {
+            return Err(format!("ordinal is not supported for {f} field"));
+        }
+        let val_is = |w: u32| new_value.is_some_and(|v| int_w(ssa.value(v).ty(), w));
+        let bad_val = |ty: &str| Err(format!("new_value must be specified and must be an {ty} for {f} field"));
+        match f.as_str() {
+            "global_address" if !val_is(64) => bad_val("i64"),
+            "rank" if !val_is(32) => bad_val("i32"),
+            "global_stride" if ord.is_none() => Err(String::from("ordinal is required for global_stride field")),
+            "global_stride" if !val_is(64) => bad_val("i64"),
+            "box_dim" | "global_dim" | "element_stride" if ord.is_none() => Err(format!("ordinal is required for {f} field")),
+            "box_dim" | "global_dim" | "element_stride" if !val_is(32) => bad_val("i32"),
+            "elemtype" | "interleave_layout" | "swizzle_mode" | "swizzle_atomicity" | "fill_mode" => {
+                let attr = format!("tensormap_{}", f.replace('_', ""));
+                let ok = new_attr.as_ref().is_some_and(|a| {
+                    let s = a.to_string().to_ascii_lowercase().replace('_', "");
+                    s.contains(&attr)
+                });
+                if !ok {
+                    return Err(format!("new_value_attr must be specified and must be a valid {f} attribute for {f} field"));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `nvvm.addf` / `subf`（`verifyAddSubFOp`）
+pub struct AddSubF;
+
+type AddSubArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+
+impl Constraint<AddSubArgs<'_>> for AddSubF {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rnd, sat, ftz, res): AddSubArgs<'_>) -> Result<(), String> {
+        let (rnd, sat, ftz) = (case(rnd, "none"), case(sat, "none"), flag(ftz));
+        let b = base(res);
+        if is_kind(b, FloatKind::F64) && (sat != "none" || ftz) {
+            return Err(String::from("FTZ and saturation are not supported for additions/subtractions involving f64 type"));
+        }
+        if is_kind(b, FloatKind::F16) && rnd != "rn" && rnd != "none" {
+            return Err(String::from("only RN rounding mode is supported for f16 and vector<2xf16> additions/subtractions"));
+        }
+        if is_kind(b, FloatKind::BF16) {
+            if rnd != "rn" && rnd != "none" {
+                return Err(String::from("only RN rounding mode is supported for bf16 and vector<2xbf16> additions/subtractions"));
+            }
+            if sat != "none" || ftz {
+                return Err(String::from("FTZ and saturation are not supported for bf16 and vector<2xbf16> additions/subtractions"));
+            }
+        }
+        if is_kind(b, FloatKind::F16) && ftz && sat == "none" {
+            return Err(String::from("FTZ with no saturation is not supported for f16 and vector<2xf16> additions/subtractions"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.fma`（`FmaOp::verify`）
+pub struct Fma;
+
+type FmaArgs<'f> = (&'f Attribute<'static>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+
+impl Constraint<FmaArgs<'_>> for Fma {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rnd, sat, ftz, relu, oob, res): FmaArgs<'_>) -> Result<(), String> {
+        let (rnd, sat, ftz, relu, oob) = (case_of(rnd), case(sat, "none"), flag(ftz), flag(relu), flag(oob));
+        let b = base(res);
+        let half = is_kind(b, FloatKind::F16) || is_kind(b, FloatKind::BF16);
+        if rnd == "none" {
+            return Err(String::from("rounding mode must be specified"));
+        }
+        if relu && sat == "sat" {
+            return Err(String::from("relu and saturation are not supported together"));
+        }
+        if oob && (sat == "sat" || ftz) {
+            return Err(String::from("oob is not supported with saturation or FTZ"));
+        }
+        if !half && (relu || oob) {
+            return Err(String::from("relu and oob are only supported for f16 and bf16"));
+        }
+        if is_kind(b, FloatKind::F64) && (sat != "none" || ftz) {
+            return Err(String::from("FTZ and saturation are not supported for f64 type"));
+        }
+        if is_kind(b, FloatKind::F16) && rnd != "rn" {
+            return Err(String::from("only RN rounding mode is supported for f16 and vector<2xf16>"));
+        }
+        if is_kind(b, FloatKind::BF16) {
+            if rnd != "rn" {
+                return Err(String::from("only RN rounding mode is supported for bf16 and vector<2xbf16>"));
+            }
+            if sat != "none" || ftz {
+                return Err(String::from("FTZ and saturation are not supported for bf16 and vector<2xbf16>"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.sqrt`（`SqrtOp::verify`）
+pub struct Sqrt;
+
+impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Type<'static>)> for Sqrt {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rnd, ftz, res): (&Attribute<'static>, &Option<Attribute<'static>>, &Type<'static>)) -> Result<(), String> {
+        if case_of(rnd) == "none" {
+            return Err(String::from("rounding mode cannot be None"));
+        }
+        if is_kind(res, FloatKind::F64) && flag(ftz) {
+            return Err(String::from("FTZ is not supported for f64"));
+        }
+        Ok(())
+    }
+}
+
+/// `nvvm.divf`（`DivFOp::verify`）
+pub struct DivF;
+
+type DivArgs<'f> = (&'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Option<Attribute<'static>>, &'f Type<'static>);
+
+impl Constraint<DivArgs<'_>> for DivF {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (rnd, ftz, approx, full, res): DivArgs<'_>) -> Result<(), String> {
+        let (approx, full, f64_, ftz, rnd) = (flag(approx), flag(full), is_kind(res, FloatKind::F64), flag(ftz), case(rnd, "none"));
+        if approx && full {
+            return Err(String::from("'approx' and 'full' are mutually exclusive"));
+        }
+        if approx || full {
+            if f64_ {
+                return Err(String::from("'approx' and 'full' forms are f32-only"));
+            }
+            if rnd != "none" {
+                return Err(String::from("'approx' and 'full' forms do not accept a rounding mode"));
+            }
+            return Ok(());
+        }
+        if rnd == "none" {
+            return Err(String::from("rounding mode cannot be None for the rounded divide"));
+        }
+        if f64_ && ftz {
+            return Err(String::from("FTZ is not supported for f64"));
+        }
+        Ok(())
+    }
+}

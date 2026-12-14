@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.redux.sync",
     format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)",
-    traits(AnyTypeOf<(I32, F32)>(val), I32(mask_and_clamp), AnyTypeOf<(I32, F32)>(res), AllTypesMatch(res, val))
+    traits(AnyTypeOf<(I32, F32)>(val), I32(mask_and_clamp), AnyTypeOf<(I32, F32)>(res), AllTypesMatch(res, val), Redux(kind, abs, nan, res))
 )]
 pub struct ReduxOp {
     pub val: ValueId,

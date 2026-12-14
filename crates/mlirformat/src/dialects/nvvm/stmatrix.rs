@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.stmatrix",
     format = "$ptr `,` $sources attr-dict `:` type(operands)",
-    traits(LLVM_PointerInAddressSpace<3>(ptr), I32(sources))
+    traits(LLVM_PointerInAddressSpace<3>(ptr), I32(sources), StMatrix(sources, layout, shape, elt_type))
 )]
 pub struct StMatrixOp {
     pub ptr: ValueId,

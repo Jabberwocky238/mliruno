@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.subf",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AnyTypeOf<(F16, BF16, F32, F64, VectorOfLengthAndType<2, (F16, BF16, F32, F64)>)>(lhs, rhs, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(AnyTypeOf<(F16, BF16, F32, F64, VectorOfLengthAndType<2, (F16, BF16, F32, F64)>)>(lhs, rhs, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, AddSubF(rnd, sat, ftz, res))
 )]
 pub struct SubFOp {
     pub lhs: ValueId,

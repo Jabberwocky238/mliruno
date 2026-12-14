@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.sqrt",
     format = "$src attr-dict `:` type($src)",
-    traits(AnyTypeOf<(F32, F64)>(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(AnyTypeOf<(F32, F64)>(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Sqrt(rnd, ftz, res))
 )]
 pub struct SqrtOp {
     pub src: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.ldmatrix",
     format = "$ptr attr-dict `:` functional-type($ptr, $res)",
-    traits(LLVM_PointerInAddressSpace<3>(ptr))
+    traits(LLVM_PointerInAddressSpace<3>(ptr), LdMatrix(num, layout, shape, elt_type, res))
 )]
 pub struct LdMatrixOp {
     pub ptr: ValueId,

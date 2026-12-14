@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "nvvm.setmaxregister",
-    format = "$action $regCount attr-dict"
+    format = "$action $regCount attr-dict",
+    traits(SetMaxRegister(reg_count))
 )]
 pub struct SetMaxRegisterOp {
     #[name = "regCount"]

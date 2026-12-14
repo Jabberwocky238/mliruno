@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.clusterlaunchcontrol.query.cancel",
     format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)",
-    traits(I128(try_cancel_response), AnyTypeOf<(I1, I32)>(res))
+    traits(I128(try_cancel_response), AnyTypeOf<(I1, I32)>(res), QueryCancel(query_type, res))
 )]
 pub struct ClusterLaunchControlQueryCancelOp {
     #[attr(dialect = "nvvm<cluster_launch_control_query_type")]

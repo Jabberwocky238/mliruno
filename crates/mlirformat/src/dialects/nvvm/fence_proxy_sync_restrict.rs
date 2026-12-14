@@ -3,7 +3,8 @@ use super::*;
 /// Uni-directional proxy fence operation with sync_restrict
 #[mlir::op(
     "nvvm.fence.proxy.sync_restrict",
-    format = "attr-dict"
+    format = "attr-dict",
+    traits(FenceProxySyncRestrict(from_proxy, to_proxy))
 )]
 pub struct FenceProxySyncRestrictOp {
     #[attr(dialect = "nvvm.mem_order")]
