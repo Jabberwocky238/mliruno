@@ -25,7 +25,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Const, OpId, Type, ValueId};
-use mlirformat::UImm;
+use mlirformat::{RShift, UImm};
 use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, VBytes, VReg, VRegF, VSize};
 use mlirformat::dialects::llvm::{self, FCmpPredicate, ICmpPredicate};
 
@@ -119,6 +119,39 @@ fn blend(e: &mut Emit<'_, '_, '_>, m: ValueId, t: ValueId, f: ValueId) -> ValueI
     or(e, a, b)
 }
 
+/// `v` 是铺满出来的（`dup`，各道相同）
+fn is_dup(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
+    let val = e.rw.ssa().value(v);
+    val.defining::<aarch64::DupLane16b>().is_some()
+        || val.defining::<aarch64::DupLane8h>().is_some()
+        || val.defining::<aarch64::DupLane4s>().is_some()
+        || val.defining::<aarch64::DupLane2d>().is_some()
+        || val.defining::<aarch64::DupGpr16b>().is_some()
+        || val.defining::<aarch64::DupGpr8h>().is_some()
+        || val.defining::<aarch64::DupGpr4s>().is_some()
+        || val.defining::<aarch64::DupGpr2d>().is_some()
+}
+
+/// `v`（已转换）是各道相同的常量 `k` 铺满的（`dup v.T, w` 的源是常量：还没转的 llvm 常量，或 `movz`）
+fn dup_const(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u64> {
+    let ssa = e.rw.ssa();
+    let val = ssa.value(v);
+    // 两个常量铺满的按位与（Rust 的向量移位先把移位量与上道宽 - 1）
+    if let Some(a) = val.defining::<aarch64::AndV>() {
+        return Some(dup_const(e, a.rn)? & dup_const(e, a.rm)?);
+    }
+    let rn = val.defining::<aarch64::DupGpr16b>().map(|d| d.rn)
+        .or_else(|| val.defining::<aarch64::DupGpr8h>().map(|d| d.rn))
+        .or_else(|| val.defining::<aarch64::DupGpr4s>().map(|d| d.rn))
+        .or_else(|| val.defining::<aarch64::DupGpr2d>().map(|d| d.rn))?;
+    if let Some(m) = ssa.value(rn).defining::<aarch64::Movz>() {
+        return Some(u64::from(m.imm16) << (16 * u32::from(m.hw)));
+    }
+    let c = ssa.value(rn).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
+    let [x] = c.inputs[..] else { return None };
+    e.const_int(x).map(i64::cast_unsigned)
+}
+
 /// 第 `i` 道（向量寄存器里，道宽 `lane`）铺满各道：`dup v.T, v.Ts[i]`（同 LLVM 的 DUP (element)）
 fn dup_lane(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, i: u32) -> ValueId {
     match lane {
@@ -206,10 +239,47 @@ enum IBin {
 fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
     let Some((lane, false)) = lanes(res) else { return false };
     let mut e = Emit::new(rw, op);
+    // 移位量是各道相同的常量：立即数形式 `shl` / `ushr` / `sshr #n`（同 LLVM，不 `neg` + `ushl`）
+    let splat_n = match const_lanes(&e, rhs, lane) {
+        Some(ls) if ls.first().is_some_and(|&n| ls.iter().all(|&x| x == n)) => Some(ls[0]),
+        Some(_) => None,
+        None => e.get(rhs).and_then(|v| dup_const(&e, v)).map(u128::from),
+    };
+    if matches!(k, IBin::Shl | IBin::LShr | IBin::AShr)
+        && let Some(n) = splat_n
+        && n < 128
+        && let Some(rn) = e.get(lhs)
+        && let Some(v) = shift_imm(&mut e, k, lane, rn, n as u32)
+    {
+        Cast::replace(e.rw, op, &[v]);
+        return true;
+    }
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
     let v = ivec(&mut e, k, lane, rn, rm);
     Cast::replace(e.rw, op, &[v]);
     true
+}
+
+/// 各道按常量 `n` 移位（道宽 `lane`）：左移 `0 ≤ n < lane`，右移 `1 ≤ n ≤ lane`；超出时为 `None`
+fn shift_imm(e: &mut Emit<'_, '_, '_>, k: IBin, lane: u32, rn: ValueId, n: u32) -> Option<ValueId> {
+    use aarch64::{V16b, V2d, V4s, V8h};
+    Some(match (k, lane) {
+        (IBin::Shl, _) if n >= lane => return None,
+        (IBin::Shl, 8) => e.v(&aarch64::ShlV16b { rn, sh: UImm::<3>(n), rd: V16b::default(), ..Default::default() }),
+        (IBin::Shl, 16) => e.v(&aarch64::ShlV8h { rn, sh: UImm::<4>(n), rd: V8h::default(), ..Default::default() }),
+        (IBin::Shl, 32) => e.v(&aarch64::ShlV4s { rn, sh: UImm::<5>(n), rd: V4s::default(), ..Default::default() }),
+        (IBin::Shl, 64) => e.v(&aarch64::ShlV2d { rn, sh: UImm::<6>(n), rd: V2d::default(), ..Default::default() }),
+        (_, _) if n == 0 || n > lane => return None,
+        (IBin::LShr, 8) => e.v(&aarch64::UshrV16b { rn, sh: RShift::<8>(n), rd: V16b::default(), ..Default::default() }),
+        (IBin::LShr, 16) => e.v(&aarch64::UshrV8h { rn, sh: RShift::<16>(n), rd: V8h::default(), ..Default::default() }),
+        (IBin::LShr, 32) => e.v(&aarch64::UshrV4s { rn, sh: RShift::<32>(n), rd: V4s::default(), ..Default::default() }),
+        (IBin::LShr, 64) => e.v(&aarch64::UshrV2d { rn, sh: RShift::<64>(n), rd: V2d::default(), ..Default::default() }),
+        (IBin::AShr, 8) => e.v(&aarch64::SshrV16b { rn, sh: RShift::<8>(n), rd: V16b::default(), ..Default::default() }),
+        (IBin::AShr, 16) => e.v(&aarch64::SshrV8h { rn, sh: RShift::<16>(n), rd: V8h::default(), ..Default::default() }),
+        (IBin::AShr, 32) => e.v(&aarch64::SshrV4s { rn, sh: RShift::<32>(n), rd: V4s::default(), ..Default::default() }),
+        (IBin::AShr, 64) => e.v(&aarch64::SshrV2d { rn, sh: RShift::<64>(n), rd: V2d::default(), ..Default::default() }),
+        _ => return None,
+    })
 }
 
 /// 道宽 `lane` 的整数二元运算（两个源已在向量寄存器里）
@@ -912,6 +982,22 @@ impl<'a> Rule<'a> for VInsert {
         let mask = is_mask(&r.res);
         let mut e = Emit::new(rw, op);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
+        // 结果只给一个把第 `i` 道铺满的 shufflevector 用（前端的铺满：insertelement + 全 `i` 掩码）：直接铺满，那次广播读铺满的
+        // 值不再出指令（见 VShuffle）
+        let res = e.rw.ssa().op(op).result(0);
+        // （`shufflevector %v, %v`：两个源是同一个值，同一个使用者用两次）
+        if !mask
+            && let [u, rest @ ..] = e.rw.ssa().value(res).uses()
+            && rest.iter().all(|x| x.op == u.op)
+            && let Some(sh) = e.rw.ssa().op(u.op).get::<llvm::ShuffleVectorOp>()
+            && sh.v1 == res
+            && shuffle_mask(&sh.mask).is_some_and(|m| m.len() == count(lane) as usize && m.iter().all(|k| k.is_none_or(|k| k == i)) && m.iter().any(Option::is_some))
+        {
+            let Some(s) = e.get(r.value) else { return false };
+            let x = splat(&mut e, s, lane, float);
+            Cast::replace(e.rw, op, &[x]);
+            return true;
+        }
         // 放进全 0 向量的第 0 道（rustc 后端读 64 位 NEON 向量就是这样）：`fmov d, x` / `fmov s, w` 写低位、清零其余（同 LLVM）
         if i == 0 && !float && !mask && matches!(lane, 32 | 64) && zero_vector(&e, r.vector) {
             let Some(s) = e.get(r.value) else { return false };
@@ -974,12 +1060,13 @@ impl<'a> Rule<'a> for VShuffle {
         }
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
-        // 各道都取同一道（不定的道随它）：`dup v.T, v.Ts[k]`（同 LLVM）
+        // 各道都取同一道（不定的道随它）：`dup v.T, v.Ts[k]`（同 LLVM）；源已经是铺满的（`dup` 出来的）就是它本身
         if !is_mask(&r.res)
             && let Some(&Some(k)) = mask.iter().find(|m| m.is_some())
             && mask.iter().all(|m| m.is_none_or(|x| x == k))
         {
-            let v = dup_lane(&mut e, if k < n { a } else { b }, lane, k % n);
+            let src = if k < n { a } else { b };
+            let v = if is_dup(&e, src) { src } else { dup_lane(&mut e, src, lane, k % n) };
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
@@ -1544,6 +1631,24 @@ fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool)
 fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<ValueId> {
     let (mut x, mut l) = (v, from);
     while l > to {
+        // 源是只给这次截断用的常量逻辑右移、移位量不超过窄的道宽：合成 `shrn #n`（同 LLVM 的 `vshrn_n`）
+        let ssa = e.rw.ssa();
+        let single = ssa.value(x).uses().len() == 1;
+        let shrn = match l {
+            16 => ssa.value(x).defining::<aarch64::UshrV8h>().filter(|u| single && u.sh.0 <= 8).map(|u| (u.rn, u.sh.0)),
+            32 => ssa.value(x).defining::<aarch64::UshrV4s>().filter(|u| single && u.sh.0 <= 16).map(|u| (u.rn, u.sh.0)),
+            64 => ssa.value(x).defining::<aarch64::UshrV2d>().filter(|u| single && u.sh.0 <= 32).map(|u| (u.rn, u.sh.0)),
+            _ => None,
+        };
+        if let Some((rn, n)) = shrn {
+            x = match l {
+                16 => e.v(&aarch64::ShrnV8b { rn, sh: RShift::<8>(n), rd: aarch64::V8b::default(), ..Default::default() }),
+                32 => e.v(&aarch64::ShrnV4h { rn, sh: RShift::<16>(n), rd: aarch64::V4h::default(), ..Default::default() }),
+                _ => e.v(&aarch64::ShrnV2s { rn, sh: RShift::<32>(n), rd: aarch64::V2s::default(), ..Default::default() }),
+            };
+            l /= 2;
+            continue;
+        }
         x = match l {
             16 => e.v(&aarch64::XtnV8b { rn: x, rd: aarch64::V8b::default(), ..Default::default() }),
             32 => e.v(&aarch64::XtnV4h { rn: x, rd: aarch64::V4h::default(), ..Default::default() }),

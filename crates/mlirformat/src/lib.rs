@@ -48,7 +48,7 @@ pub use mem_access::{Access, AccessKind, AccessSize, MemAccess, OrderedFlag, Acc
 pub use location::Location;
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, OverflowFlags, PropValue};
-pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
+pub use machine::{AsmValue, ImpliesReg, McBits, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmFns, Dialect, Dialects, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
 pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};

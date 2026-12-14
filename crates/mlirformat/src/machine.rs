@@ -254,6 +254,72 @@ impl<const N: u32> PropValue for UImm<N> {
     }
 }
 
+/// 右移的移位量 `1..=L`（`L` 为道宽）：编码成 `L - n`（NEON 移位立即数 `immh:immb = 2L - n` 的低位，高位是道宽的前缀，在 op 上）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RShift<const L: u32>(pub u32);
+
+impl<const L: u32> RShift<L> {
+    fn fits(v: i128) -> bool {
+        (1..=i128::from(L)).contains(&v)
+    }
+}
+
+impl<const L: u32> AsmValue for RShift<L> {
+    fn asm_print(&self) -> Result<String, PrintError> {
+        Ok(format!("{}", self.0))
+    }
+
+    fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let v = p.int()?;
+        if Self::fits(v) { Ok(Self(v as u32)) } else { p.err(format!("{v} 不在 1..={L} 里")) }
+    }
+}
+
+impl<const L: u32> McBits for RShift<L> {
+    const SIGNED: bool = false;
+
+    fn to_bits(&self) -> Option<i64> {
+        Self::fits(i128::from(self.0)).then(|| i64::from(L - self.0))
+    }
+
+    fn from_bits(v: i64) -> Option<Self> {
+        let n = i64::from(L) - v;
+        Self::fits(i128::from(n)).then(|| Self(n as u32))
+    }
+}
+
+impl<const L: u32> PropValue for RShift<L> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let v = <u32 as PropValue>::from_attr(a, spec)?;
+        if Self::fits(i128::from(v)) { Ok(Self(v)) } else { Err(()) }
+    }
+
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(spec)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
+        let v = <u32 as PropValue>::parse(p, spec)?;
+        if Self::fits(i128::from(v)) { Ok(Self(v)) } else { p.err(format!("{v} 不在 1..={L} 里")) }
+    }
+
+    fn print(&self, spec: &Slot) -> String {
+        self.0.print(spec)
+    }
+
+    fn present(&self, spec: &Slot) -> bool {
+        self.0.present(spec)
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self(1)
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
+        <u32 as PropValue>::ahead(p, spec)
+    }
+}
+
 impl AsmCursor<'_> {
     /// 读一个整数（十进制或 `0x`，可带 `-`），不含前面的 `#`
     pub fn int(&mut self) -> Result<i128, ParseError> {
