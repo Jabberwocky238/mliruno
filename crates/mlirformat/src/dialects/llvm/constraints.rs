@@ -11,7 +11,7 @@ use mlircontext::{Attribute, Context, IntoStatic, OpId, ShapedKind, Type, ValueI
 
 use super::common::{element_type, llvm_nested_type};
 use super::AtomicOrdering;
-use crate::{Cases, Constraint, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, SsaCfg, TypeConstraint};
+use crate::{Cases, Constraint, VerifyMsg, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, SsaCfg, TypeConstraint};
 
 /// `!llvm.<名字>` 类型的名字
 fn llvm_name<'t>(ty: &'t Type<'_>) -> Option<&'t str> {
@@ -110,16 +110,16 @@ impl Constraint<(&ValueId, &Type<'static>)> for ExtOp {
         let (iw, ow) = match (vector_of(a), vector_of(res)) {
             (Some((n, ie)), Some((m, oe))) => {
                 if n != m {
-                    return Err(String::from("input and output vectors are of incompatible shape"));
+                    return Err(VerifyMsg::plain("input and output vectors are of incompatible shape"));
                 }
                 (int_width(ie), int_width(oe))
             }
-            (Some(_), None) => return Err(String::from("input type is a vector but output type is an integer")),
-            (None, Some(_)) => return Err(String::from("input type is an integer but output type is a vector")),
+            (Some(_), None) => return Err(VerifyMsg::plain("input type is a vector but output type is an integer")),
+            (None, Some(_)) => return Err(VerifyMsg::plain("input type is an integer but output type is a vector")),
             (None, None) => (int_width(a), int_width(res)),
         };
         match (iw, ow) {
-            (Some(i), Some(o)) if o <= i => Err(String::from("integer width of the output type is smaller or equal to the integer width of the input type")),
+            (Some(i), Some(o)) if o <= i => Err(VerifyMsg::plain("integer width of the output type is smaller or equal to the integer width of the input type")),
             _ => Ok(()),
         }
     }
@@ -366,10 +366,10 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>)> for OperandB
             _ => &[],
         };
         if tags.iter().any(|t| !matches!(t, Attribute::Str { .. })) {
-            return Err(String::from("operand bundle tag must be a StringAttr"));
+            return Err(VerifyMsg::plain("operand bundle tag must be a StringAttr"));
         }
         if n != tags.len() {
-            return Err(format!("expected {n} operand bundle tags, but actually got {}", tags.len()));
+            return Err(VerifyMsg::plain(format!("expected {n} operand bundle tags, but actually got {}", tags.len())));
         }
         Ok(())
     }
@@ -424,13 +424,13 @@ fn xtors(what: &str, fns: &Attribute<'_>, priorities: &Attribute<'_>, data: &Att
     };
     if let Attribute::Array(xs) = data {
         if !xs.iter().all(|v| matches!(v, Attribute::SymbolRef(p) if p.len() == 1) || v.case_of("llvm.zero").is_some() || v.to_string() == "#llvm.zero") {
-            return Err(String::from("data element must be symbol or #llvm.zero"));
+            return Err(VerifyMsg::plain("data element must be symbol or #llvm.zero"));
         }
     }
     if items(fns) == items(priorities) && items(fns) == items(data) {
         Ok(())
     } else {
-        Err(format!("{what}, priorities, and data must have the same number of elements"))
+        Err(VerifyMsg::plain(format!("{what}, priorities, and data must have the same number of elements")))
     }
 }
 
@@ -508,11 +508,11 @@ impl Constraint<(&Vec<ValueId>, &bool)> for Landingpad {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, cleanup): (&Vec<ValueId>, &bool)) -> Result<(), String> {
         if let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) {
             if f.personality.is_none() {
-                return Err(String::from("llvm.landingpad needs to be in a function with a personality"));
+                return Err(VerifyMsg::plain("llvm.landingpad needs to be in a function with a personality"));
             }
         }
         if !*cleanup && operands.is_empty() {
-            return Err(String::from("landingpad instruction expects at least one clause or cleanup attribute"));
+            return Err(VerifyMsg::plain("landingpad instruction expects at least one clause or cleanup attribute"));
         }
         for (i, &v) in operands.iter().enumerate() {
             if ssa.value(v).ty().extended().is_some_and(|e| &*e.name == "llvm.array") {
@@ -525,12 +525,12 @@ impl Constraint<(&Vec<ValueId>, &bool)> for Landingpad {
                 if arg.is_some_and(|a| is(ssa.value(a).defining_op(), "llvm.mlir.addressof")) {
                     continue;
                 }
-                return Err(String::from("constant clauses expected"));
+                return Err(VerifyMsg::plain("constant clauses expected"));
             }
             if is(def, "llvm.mlir.zero") || is(def, "llvm.mlir.addressof") {
                 continue;
             }
-            return Err(format!("clause #{i} is not a known constant - null, addressof, bitcast"));
+            return Err(VerifyMsg::plain(format!("clause #{i} is not a known constant - null, addressof, bitcast")));
         }
         Ok(())
     }
@@ -554,7 +554,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
             return Ok(());
         }
         if *no_inline && *always_inline {
-            return Err(String::from("no_inline and always_inline attributes are incompatible"));
+            return Err(VerifyMsg::plain("no_inline and always_inline attributes are incompatible"));
         }
         if *optimize_none && !*no_inline {
             return Err(String::from("with optimize_none must also be no_inline"));
@@ -568,7 +568,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
             };
             match &seen {
                 None => seen = Some(ty.clone()),
-                Some(t) if t != ty => return Err(String::from(msg)),
+                Some(t) if t != ty => return Err(VerifyMsg::plain(msg)),
                 _ => {}
             }
         }
