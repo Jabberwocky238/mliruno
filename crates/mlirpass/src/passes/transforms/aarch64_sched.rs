@@ -153,7 +153,7 @@ fn model() -> Model {
     m.pure::<aarch64::Crc32b>(2).pure::<aarch64::Crc32h>(2).pure::<aarch64::Crc32w>(2).pure::<aarch64::Crc32x>(2);
     m.pure::<aarch64::Crc32cb>(2).pure::<aarch64::Crc32ch>(2).pure::<aarch64::Crc32cw>(2).pure::<aarch64::Crc32cx>(2);
     // 访存
-    m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
+    m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
     // 浮点
     m.pure::<aarch64::Fadd>(4).pure::<aarch64::Fsub>(4).pure::<aarch64::Fmul>(4).pure::<aarch64::Fabs>(4).pure::<aarch64::Fneg>(4);

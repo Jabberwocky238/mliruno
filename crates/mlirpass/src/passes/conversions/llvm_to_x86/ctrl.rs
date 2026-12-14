@@ -31,9 +31,10 @@ use crate::{PassError, Rewriter, Rule, RuleTable};
 const ARG_X: [u8; 6] = [7, 6, 2, 1, 8, 9];
 /// 浮点参数寄存器个数（xmm0–xmm7）
 const ARG_F: u8 = 8;
-/// 整数 / 浮点返回值寄存器：rax rdx、xmm0 xmm1
-const RET_X: [u8; 2] = [0, 2];
-const RET_F: [u8; 2] = [0, 1];
+/// 整数 / 浮点返回值寄存器：rax rdx rcx r8、xmm0–xmm3（同 LLVM 的 `RetCC_X86Common`：超出 SysV 的两个，
+/// 只在直接返回多个值时用到，如 `{i128, i128}`）
+const RET_X: [u8; 4] = [0, 2, 1, 8];
+const RET_F: [u8; 4] = [0, 1, 2, 3];
 
 /// 一个实参放在哪
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,7 +90,7 @@ pub(super) fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<ArgLoc>> {
     out
 }
 
-/// 返回值 / 结果寄存器（类型）：整数依次 `rax` `rdx`，浮点依次 `xmm0` `xmm1`
+/// 返回值 / 结果寄存器（类型）：整数依次 `rax` `rdx` `rcx` `r8`，浮点依次 `xmm0`–`xmm3`
 fn ret_regs(cs: &[Class]) -> Option<Vec<Type<'static>>> {
     let (mut xi, mut fi) = (0usize, 0usize);
     cs.iter()
@@ -126,18 +127,21 @@ fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 
 /// 传给后继块的值换成寄存器里的值（`i128` 是两个，后继块的参数同样拆开）
 fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+    // 与块参数的展开次序一致（见 `mod.rs`）：各值的第一部分依次在前，`i128` 的高半依次添在最后
     let mut out = Vec::with_capacity(vs.len());
+    let mut his = Vec::new();
     for &v in vs {
-        for x in e.parts(v)? {
+        for (i, x) in e.parts(v)?.into_iter().enumerate() {
             // 块参数是虚拟寄存器：物理寄存器先拷出来
             let x = match (Gpr::try_from(e.rw.ssa().value(x).ty()), Vreg::from_type(e.rw.ssa().value(x).ty())) {
                 (Ok(g), _) if g.num.is_some() || g.size != Size::Q => e.mv_to(x, XV),
                 (_, Ok(r)) if r.num.is_some() => e.fmv_to(x, VV),
                 _ => x,
             };
-            out.push(x);
+            if i == 0 { out.push(x) } else { his.push(x) }
         }
     }
+    out.extend(his);
     Some(out)
 }
 

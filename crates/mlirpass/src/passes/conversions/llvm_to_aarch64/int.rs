@@ -29,13 +29,43 @@ pub(super) enum Bin {
     URem,
 }
 
+/// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`，
+/// 或自己回绕后会补符号扩展的 `add` / `sub` / `mul` / `shl`（左操作数）。这时结果不必补符号扩展
+/// （高位不定，使用者只读低 `w` 位）。使用者已转换过（不再是 llvm op）时保守地返回 `false`
+pub(super) fn low_bits_only(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    users_ok(rw, op, false)
+}
+
+/// 同 [`low_bits_only`]，另外 `llvm.zext` 也算（取数时用零扩展的 `ldrb` / `ldrh` / `ldr w`：`zext` 见到它就不再扩展）
+pub(super) fn low_bits_or_zext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    users_ok(rw, op, true)
+}
+
+fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool) -> bool {
+    let ssa = rw.ssa();
+    let res = ssa.op(op).result(0);
+    let uses = ssa.value(res).uses();
+    !uses.is_empty()
+        && uses.iter().all(|u| {
+            let o = ssa.op(u.op);
+            if let Some(s) = o.get::<llvm::StoreOp>() {
+                s.value == res && s.addr != res
+            } else if let Some(s) = o.get::<llvm::ShlOp>() {
+                s.lhs == res && s.rhs != res
+            } else {
+                o.is::<llvm::TruncOp>() || o.is::<llvm::AddOp>() || o.is::<llvm::SubOp>() || o.is::<llvm::MulOp>() || (zext && o.is::<llvm::ZExtOp>())
+            }
+        })
+}
+
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
     let Some(w) = Class::of(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
+    let loose = w > 1 && w < 64 && low_bits_only(rw, op);
     let mut e = Emit::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
-    let r = if w == 1 { bool_op(&mut e, k, a, b) } else { int_op(&mut e, k, w, a, b, imm) };
+    let r = if w == 1 { bool_op(&mut e, k, a, b) } else { int_op(&mut e, k, w, a, b, imm, loose) };
     Cast::replace(e.rw, op, &[r]);
     true
 }
@@ -52,10 +82,10 @@ fn bool_op(e: &mut Emit<'_, '_, '_>, k: Bin, a: ValueId, b: ValueId) -> ValueId 
     }
 }
 
-/// `w` 位（2..=64）整数的运算；`imm`：右边是常量时的值
-fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
+/// `w` 位（2..=64）整数的运算；`imm`：右边是常量时的值；`loose`：结果只有低 `w` 位被用到，不补符号扩展
+fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
     let small = w < 64;
-    let wrap = |e: &mut Emit<'_, '_, '_>, r: ValueId| if small { e.sext(r, w) } else { r };
+    let wrap = |e: &mut Emit<'_, '_, '_>, r: ValueId| if small && !loose { e.sext(r, w) } else { r };
     // 立即数形式
     if let Some(c) = imm {
         let shift = u8::try_from(c).ok().filter(|&s| u32::from(s) < w);
@@ -118,7 +148,7 @@ fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm:
     match k {
         Bin::Add | Bin::Sub | Bin::Mul | Bin::Shl => wrap(e, r),
         // 无符号的结果可能越出有符号的范围，补符号扩展
-        Bin::UDiv | Bin::URem | Bin::LShr if small => e.sext(r, w),
+        Bin::UDiv | Bin::URem | Bin::LShr if small && !loose => e.sext(r, w),
         _ => r,
     }
 }
@@ -233,8 +263,15 @@ impl<'a> Rule<'a> for ZExt {
         let Some(to) = Class::of(&r.res).and_then(Class::width) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(a) = e.get(r.arg) else { return false };
-        // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破
-        let v = if from == 1 || from >= to { a } else { e.zext(a, from) };
+        // i1 本来就是 0 / 1；更宽的零扩展后在目标位宽的正数范围里（目标总比源宽），符号扩展的约定不破；
+        // 零扩展的取数（`ldrb` / `ldrh` / `ldr w`，见 `mem.rs` 的 Load）已经是零扩展的
+        let zero_loaded = {
+            let v = e.rw.ssa().value(a);
+            v.defining::<aarch64::Ldrb>().is_some()
+                || v.defining::<aarch64::Ldrh>().is_some()
+                || v.defining::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
+        };
+        let v = if from == 1 || from >= to || zero_loaded { a } else { e.zext(a, from) };
         Cast::replace(e.rw, op, &[v]);
         true
     }

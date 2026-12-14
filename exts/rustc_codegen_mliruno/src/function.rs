@@ -26,7 +26,7 @@ mod asm;
 mod llvm_intr;
 
 use crate::cx::Cx;
-use crate::globals::{Target, Unit, func_decl, func_head, sret_attrs, symbol_ref};
+use crate::globals::{Target, Unit, func_decl, func_head_with, sret_attrs, symbol_ref};
 
 /// 遇到还没支持的 MIR 构造：报错位置与说明
 pub(crate) struct Unsupported(pub(crate) Span, pub(crate) String);
@@ -186,9 +186,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
         let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
         let tys: Vec<String> = params.into_iter().map(|(_, t)| t).collect();
+        // `#[inline(never)]` / `#[inline(always)]`：给内联 pass 看（同 rustc_codegen_llvm 的 noinline / alwaysinline）
+        let inline = match self.cx.tcx.codegen_instance_attrs(self.instance.def).inline {
+            rustc_attr_ir::InlineAttr::Never => "no_inline, ",
+            rustc_attr_ir::InlineAttr::Always | rustc_attr_ir::InlineAttr::Force { .. } => "always_inline, ",
+            _ => "",
+        };
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
-            func_head(symbol, &tys, ret_ty.as_deref(), internal, (matches!(self.repr(ret), Repr::Mem)).then(|| ret.size.bytes())),
+            func_head_with(symbol, &tys, ret_ty.as_deref(), internal, (matches!(self.repr(ret), Repr::Mem)).then(|| ret.size.bytes()), inline),
             args.join(", "),
             self.entry,
             self.body
@@ -1391,7 +1397,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else {
                         return self.unsupported("trait 对象的 drop");
                     };
+                    // 不需要析构的类型这一项是空指针（同 rustc_codegen_ssa：判空后才调）
                     let f = self.vtable_slot(&vtable, 0);
+                    let null = self.emit("llvm.mlir.zero : !llvm.ptr".to_string());
+                    let none = self.emit(cmp("icmp", icmp_pred("eq"), &f, &null, "!llvm.ptr"));
+                    let call_bb = format!("^dropcall{}", self.next);
+                    self.emit_void(format!("llvm.cond_br {none}, ^bb{}, {call_bb}", target.as_usize()));
+                    let _ = writeln!(self.body, "{call_bb}:");
                     self.emit_void(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None));
                 } else if !matches!(inst.def, InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
                     let (pv, _) = self.place(*place)?;

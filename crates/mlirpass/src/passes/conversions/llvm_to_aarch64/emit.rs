@@ -184,7 +184,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
             && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && (a.name == b.name || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q)))
+            && (a.name == b.name
+                || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q))
+                // 虚拟的 w 寄存器（零扩展的取数 `ldrb` / `ldrh` / `ldr w`）：写 w 清零高 32 位，当 x 读就是零扩展的值
+                || (matches!(c, Class::X(_)) && Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| !g.wide && g.num.is_none())))
         {
             // 零寄存器（一对寄存器里为 0 的半边）不能原样交出去：`add_imm` / `subs_imm` / 取数存数的基址里 31 号是 SP
             if Gpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|g| g.num == Some(R31)) {

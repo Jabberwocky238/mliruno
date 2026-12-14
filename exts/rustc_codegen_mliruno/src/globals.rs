@@ -287,10 +287,15 @@ pub(crate) fn symbol_ref(sym: &str) -> String {
 /// `llvm.func` 只有通用形式：`"llvm.func"() <{属性}> (区域) : () -> ()`，这里给出区域之前的部分
 /// `sret`：第一个参数是放结果的地址，带 `llvm.sret`（结果的字节数；AArch64 等按它放进专门的寄存器）
 pub(crate) fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool, sret: Option<u64>) -> String {
+    func_head_with(sym, params, ret, internal, sret, "")
+}
+
+/// 同 [`func_head`]，另带若干性质（如 `no_inline, `，各以 `, ` 结尾）
+pub(crate) fn func_head_with(sym: &str, params: &[String], ret: Option<&str>, internal: bool, sret: Option<u64>, extra: &str) -> String {
     let linkage = if internal { ", linkage = #llvm.linkage<internal>" } else { "" };
     let attrs = sret.map(|n| format!("{}, ", sret_attrs(params.len(), n))).unwrap_or_default();
     format!(
-        "\"llvm.func\"() <{{{attrs}function_type = !llvm.func<{} ({})>{linkage}, sym_name = {}}}>",
+        "\"llvm.func\"() <{{{attrs}{extra}function_type = !llvm.func<{} ({})>{linkage}, sym_name = {}}}>",
         ret.unwrap_or("void"),
         params.join(", "),
         quote(sym)

@@ -206,7 +206,7 @@ fn has_effects(name: &str) -> bool {
 /// 反复删掉 `root` 里结果都没人用、没有副作用的 aarch64 op，直到不再变化
 /// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；
 /// 标量浮点是第 0 道）：
-/// 都是同一个 128 位寄存器，直接接上，余下的交给 [`ReconcileUnrealizedCasts`]
+/// 都是同一个 128 位寄存器，直接接上；虚拟的 `w` → `x` 同样直接接上；余下的交给 [`ReconcileUnrealizedCasts`]
 fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
     let q = |t: &Type<'_>| aarch64::Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
     for o in Split::ops_within(ssa, root, &[]) {
@@ -218,7 +218,9 @@ fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
         // 向量 ⇄ 标量浮点也是同一个寄存器：取出的第 0 道按读它的 op 的宽度读；写 `s` / `d` 的指令把高位清零，就是只有第 0 道的向量
         let fp = |t: &Type<'_>| aarch64::Fpr::try_from(t).is_ok();
         let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
-        if fp(a) && fp(b) && (q(a) || q(b)) {
+        // 虚拟的 w → x（零扩展的取数 `ldrb` / `ldrh` / `ldr w` 的结果在定义转换前就被当 x 取用了）：写 w 清零高 32 位，同一个寄存器
+        let virt_gpr = |t: &Type<'_>, wide: bool| Gpr::try_from(t).is_ok_and(|g| g.wide == wide && g.num.is_none());
+        if (fp(a) && fp(b) && (q(a) || q(b))) || (virt_gpr(a, false) && virt_gpr(b, true)) {
             ssa.value_mut(out).replace_all_uses(src);
         }
     }

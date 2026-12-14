@@ -158,17 +158,20 @@ fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
 
 /// 传给后继块的值换成寄存器里的值（`i128` 是两个，后继块的参数同样拆开）
 fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+    // 与块参数的展开次序一致（见 `mod.rs`）：各值的第一部分依次在前，`i128` 的高半依次添在最后
     let mut out = Vec::with_capacity(vs.len());
+    let mut his = Vec::new();
     for &v in vs {
-        for x in e.parts(v)? {
+        for (i, x) in e.parts(v)?.into_iter().enumerate() {
             // 块参数是虚拟寄存器：物理寄存器（零寄存器等）先拷出来
             let x = match Gpr::try_from(e.rw.ssa().value(x).ty()) {
                 Ok(g) if g.num.is_some() => e.mv_to(x, XV),
                 _ => x,
             };
-            out.push(x);
+            if i == 0 { out.push(x) } else { his.push(x) }
         }
     }
+    out.extend(his);
     Some(out)
 }
 
