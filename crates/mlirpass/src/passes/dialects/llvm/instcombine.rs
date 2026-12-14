@@ -174,8 +174,49 @@ impl Bin {
     }
 }
 
+/// `i128` 常量（`llvm.mlir.constant`）的值
+fn cint128(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u128> {
+    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
+    let Attribute::Int { lit, .. } = &c.value else { return None };
+    let lit = lit.trim();
+    let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+    let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        Some(h) => u128::from_str_radix(h, 16).ok()?,
+        None => body.parse::<u128>().ok()?,
+    };
+    Some(if neg { k.wrapping_neg() } else { k })
+}
+
+/// 两个 `i128` 常量的运算（rustc 的移位量掩码 `and 64, 127` 等；LLVM 的 IRBuilder 当场折掉，这里补上）；
+/// 未定义或不折的为 `None`
+fn eval128(k: Bin, a: u128, b: u128) -> Option<u128> {
+    Some(match k {
+        Bin::Add => a.wrapping_add(b),
+        Bin::Sub => a.wrapping_sub(b),
+        Bin::Mul => a.wrapping_mul(b),
+        Bin::And => a & b,
+        Bin::Or => a | b,
+        Bin::Xor => a ^ b,
+        Bin::Shl if b < 128 => a << b,
+        Bin::LShr if b < 128 => a >> b,
+        Bin::AShr if b < 128 => (a.cast_signed() >> b).cast_unsigned(),
+        Bin::UDiv if b != 0 => a / b,
+        Bin::URem if b != 0 => a % b,
+        _ => return None,
+    })
+}
+
 /// 二元运算 `k`（`op` 为 `lhs k rhs`，结果类型 `res`）的化简
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId, res: &Type<'_>) -> bool {
+    if matches!(res, Type::Integer { width: 128, .. }) {
+        let (Some(a), Some(b)) = (cint128(rw.ssa(), lhs), cint128(rw.ssa(), rhs)) else { return false };
+        let Some(v) = eval128(k, a, b) else { return false };
+        let ty = res.clone().into_static();
+        let value = Attribute::Int { lit: Str::from(alloc::format!("{}", v.cast_signed())), ty: Some(ty.clone()) };
+        let c = rw.create_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, op);
+        rw.replace(op, &[c]);
+        return true;
+    }
     let Some(w) = width(res) else { return false };
     let (ca, cb) = (cint(rw.ssa(), lhs), cint(rw.ssa(), rhs));
     let ones = mask(u64::MAX, w);
@@ -302,6 +343,15 @@ impl<'a> Rule<'a> for Sub {
                 return to_const(rw, op, w, mask(oa.wrapping_sub(ob) as u64, w));
             }
         }
+        // (x + y) - x → y、(x + y) - y → x（切片 `s[i..i + N]` 的长度：省下后面逐字节的边界检查）
+        if let Some(a) = rw.ssa().value(r.lhs).defining::<llvm::AddOp>() {
+            if a.lhs == r.rhs {
+                return to_value(rw, op, a.rhs);
+            }
+            if a.rhs == r.rhs {
+                return to_value(rw, op, a.lhs);
+            }
+        }
         binary(rw, op, Bin::Sub, r.lhs, r.rhs, &r.res)
     }
 }
@@ -343,15 +393,6 @@ impl<'a> Rule<'a> for Or {
 struct Xor;
 
 impl<'a> Rule<'a> for Xor {
-        // (x + y) - x → y、(x + y) - y → x（切片 `s[i..i + N]` 的长度：省下后面逐字节的边界检查）
-        if let Some(a) = rw.ssa().value(r.lhs).defining::<llvm::AddOp>() {
-            if a.lhs == r.rhs {
-                return to_value(rw, op, a.rhs);
-            }
-            if a.rhs == r.rhs {
-                return to_value(rw, op, a.lhs);
-            }
-        }
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {

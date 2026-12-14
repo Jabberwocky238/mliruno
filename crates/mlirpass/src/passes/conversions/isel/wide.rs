@@ -117,6 +117,18 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Sub> {
     }
 }
 
+/// `i128` 值 `v` 的高 64 位已知为 0：自不宽于 64 位的整数 `zext` 来，或高半为 0 的常量
+fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    let ssa = rw.ssa();
+    if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
+        return ssa.value(z.arg).ty().int_width().is_some_and(|(w, _)| w <= 64);
+    }
+    ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
+        mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u64>().is_ok(),
+        _ => false,
+    })
+}
+
 impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Mul> {
     type Root = llvm::MulOp;
 
@@ -124,12 +136,18 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Mul> {
         if !wide_result(rw, op) {
             return false;
         }
+        // 高半已知为 0 的（`zext` 自不宽于 64 位、高半为 0 的常量）不用算交叉积：u64 × u64 → u128 只要 `mul` + `umulh`
+        let (za, zb) = (hi_zero(rw, r.lhs), hi_zero(rw, r.rhs));
         let mut e = T::emit(rw, op);
         let Some(((a0, a1), (b0, b1))) = operands(&mut e, r.lhs, r.rhs) else { return false };
         let lo = e.mul(a0, b0);
-        let h = e.mulhu(a0, b0);
-        let h = e.mul_add(a0, b1, h);
-        let hi = e.mul_add(a1, b0, h);
+        let mut hi = e.mulhu(a0, b0);
+        if !zb {
+            hi = e.mul_add(a0, b1, hi);
+        }
+        if !za {
+            hi = e.mul_add(a1, b0, hi);
+        }
         done(e.rw(), op, lo, hi)
     }
 }
