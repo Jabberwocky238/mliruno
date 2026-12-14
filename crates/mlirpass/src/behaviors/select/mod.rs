@@ -32,7 +32,7 @@ pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWi
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
-pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead};
+pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, emit_chain, erase_chain};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
@@ -326,6 +326,13 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn w32(&mut self) -> Self::W32<'_>;
     /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
     const MUL_U32: bool = false;
+    /// 目标有条件比较（aarch64 `ccmp`）：条件是比较的与 / 或时连成一串，见 [`Isel::ccmp`]
+    const CCMP: bool = false;
+    /// 条件比较：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）比较，否则标志取成
+    /// 让条件码 `cond` 为 `want` 的值
+    fn ccmp(&mut self, _a: ValueId, _b: Result<i64, ValueId>, _wide: bool, _flags: Self::Flags, _pcond: u8, _cond: u8, _want: bool) -> Option<Self::Flags> {
+        None
+    }
     /// 已转换的寄存器值 `x` 是 32 位零扩展来的（aarch64 `ubfm x, #0, #31`、`ldr w` 一类）时，`umull` 能直接读的源；
     /// 见 [`Isel::mul_u32`]
     fn u32_src(&self, _x: ValueId) -> Option<ValueId> {

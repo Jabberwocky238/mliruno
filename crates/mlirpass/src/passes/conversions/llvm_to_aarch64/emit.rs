@@ -872,6 +872,33 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     const MUL_U32: bool = true;
+    const CCMP: bool = true;
+
+    /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志
+    fn ccmp(&mut self, a: ValueId, b: Result<i64, ValueId>, wide: bool, flags: ValueId, pcond: u8, cond: u8, want: bool) -> Option<ValueId> {
+        // 各条件码成立的一组 NZCV（N 8、Z 4、C 2、V 1）；条件码 ^ 1 是它的反面
+        let sat = |c: u8| -> u32 {
+            match c {
+                0 | 13 => 4,
+                2 | 8 => 2,
+                4 | 11 => 8,
+                6 => 1,
+                _ => 0,
+            }
+        };
+        let nzcv = mlirformat::UImm::<4>(if want { sat(cond) } else { sat(cond ^ 1) });
+        let pc = Cond(pcond);
+        let n = match b {
+            Ok(k) if (0..32).contains(&k) => self.rw.create(&aarch64::CcmpImm { wide, rn: a, imm5: mlirformat::UImm::<5>(k as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
+            Ok(k) if (-31..0).contains(&k) => self.rw.create(&aarch64::CcmnImm { wide, rn: a, imm5: mlirformat::UImm::<5>((-k) as u32), flags, nzcv, cond: pc, ..Default::default() }, self.at),
+            Ok(k) => {
+                let rm = self.li(k);
+                self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at)
+            }
+            Err(rm) => self.rw.create(&aarch64::CcmpReg { wide, rn: a, rm, flags, nzcv, cond: pc, ..Default::default() }, self.at),
+        };
+        Some(self.rw.ssa().op(n).result(0))
+    }
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
     type HighBits = AnyExt;
 

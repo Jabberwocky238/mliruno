@@ -168,6 +168,7 @@ fn model() -> Model {
     let mut m = Model::new(3, [22, 26]);
     // 整数
     m.pure::<aarch64::AddImm>(1).pure::<aarch64::AddTprel>(1).pure::<aarch64::SubImm>(1).pure::<aarch64::AddsImm>(1).pure::<aarch64::SubsImm>(1).pure::<aarch64::AndsImm>(1);
+    m.pure::<aarch64::CcmpImm>(1).pure::<aarch64::CcmpReg>(1).pure::<aarch64::CcmnImm>(1);
     m.pure::<aarch64::AndImm>(1).pure::<aarch64::OrrImm>(1).pure::<aarch64::EorImm>(1);
     m.pure::<aarch64::Movz>(1).pure::<aarch64::Movn>(1).pure::<aarch64::Movk>(1).pure::<aarch64::Adrp>(1);
     m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1).pure::<aarch64::Csinv>(1);

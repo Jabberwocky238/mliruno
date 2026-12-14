@@ -13,7 +13,7 @@ use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, wide_of};
+use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, chain_root, emit_chain, erase_chain, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
 
@@ -95,7 +95,12 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let fc = cmp
             .and_then(|d| e.rw().ssa().op(d).get::<llvm::FCmpOp>())
             .and_then(|c| fcmp_single::<E>(c.predicate).map(|(cond, swap)| (c, cond, swap)));
-        let test = if let Some(c) = ic {
+        // 条件是比较的与 / 或（[`chain_root`]）：`cmp` + `ccmp` 链
+        let chain = chain_root::<E>(e.rw(), r.condition);
+        let test = if chain {
+            let Some((flags, cond)) = emit_chain(e, r.condition) else { return false };
+            Test::Flags(flags, cond)
+        } else if let Some(c) = ic {
             let Some((flags, cond)) = icmp(e, &c) else { return false };
             Test::Flags(flags, cond)
         } else if let Some((c, cond, swap)) = fc {
@@ -105,10 +110,14 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             let Some(c) = e.get(r.condition) else { return false };
             e.branch_test(c)
         };
-        let dead = if matches!(test, Test::Flags(..)) { cmp } else { None };
+        // 条件链的节点由 [`erase_chain`] 删
+        let dead = if matches!(test, Test::Flags(..)) && !chain { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
         branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa));
+        if chain {
+            erase_chain(e, r.condition);
+        }
         // 合成进跳转的比较没人用了才删（还有使用者时留给它自己的规则）
         if let Some(d) = dead
             && let ssa = e.rw().ssa()

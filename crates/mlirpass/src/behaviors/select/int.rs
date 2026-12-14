@@ -62,6 +62,132 @@ fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U
     }
 }
 
+/// `v` 是 `i1` 常量时的值
+fn bool_const(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<bool> {
+    let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
+    match &c.value {
+        mlircontext::Attribute::Bool(b) => Some(*b),
+        mlircontext::Attribute::Int { lit, .. } => Some(lit.as_ref() == "true" || lit.parse::<i64>().is_ok_and(|k| k != 0)),
+        _ => None,
+    }
+}
+
+/// 条件链的节点 `v`：`i1` 的 `and` / `or`，或者 Rust 短路的 `select x, y, false` / `select x, true, y`：（是与, 两边）
+fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(bool, ValueId, ValueId)> {
+    let ssa = rw.ssa();
+    let d = ssa.value(v).defining_op()?;
+    let o = ssa.op(d);
+    if let Some(x) = o.get::<llvm::AndOp>() {
+        return (E::width_of(&x.res) == Some(1)).then_some((true, x.lhs, x.rhs));
+    }
+    if let Some(x) = o.get::<llvm::OrOp>() {
+        return (E::width_of(&x.res) == Some(1)).then_some((false, x.lhs, x.rhs));
+    }
+    let s = o.get::<llvm::SelectOp>()?;
+    if E::width_of(&s.res) != Some(1) {
+        return None;
+    }
+    match (bool_const(ssa, s.true_value), bool_const(ssa, s.false_value)) {
+        (_, Some(false)) => Some((true, s.condition, s.true_value)),
+        (Some(true), _) => Some((false, s.condition, s.false_value)),
+        _ => None,
+    }
+}
+
+/// 条件链的叶子：只用一次的 32 / 64 位整数比较
+fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<llvm::ICmpOp> {
+    let ssa = rw.ssa();
+    if ssa.value(v).uses().len() != 1 {
+        return None;
+    }
+    let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+    matches!(E::width_of(ssa.value(c.lhs).ty()), Some(32 | 64)).then_some(c)
+}
+
+/// `v` 是条件链（节点只给上一层用，每层至少一边是叶子，最多 `depth` 层）：要几条条件比较
+fn chain_len<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> Option<u32> {
+    let (_, x, y) = logic_of::<E>(rw, v)?;
+    let leaf = |u: ValueId| chain_leaf::<E>(rw, u).is_some();
+    let t = if leaf(y) { x } else if leaf(x) { y } else { return None };
+    if leaf(t) {
+        return Some(1);
+    }
+    if depth <= 1 || rw.ssa().value(t).uses().len() != 1 {
+        return None;
+    }
+    Some(chain_len::<E>(rw, t, depth - 1)? + 1)
+}
+
+/// `v` 是只给 `cond_br` 当条件的条件链的根（同 LLVM AArch64 的 conjunction tree：`cmp` + `ccmp` 链直接给标志，中间的
+/// `i1` 不物化）
+pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    if !E::CCMP {
+        return false;
+    }
+    let ssa = rw.ssa();
+    let [u] = ssa.value(v).uses() else { return false };
+    let o = ssa.op(u.op);
+    o.name() == "llvm.cond_br" && o.operands().first() == Some(&v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
+}
+
+/// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
+fn in_chain<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    let ssa = rw.ssa();
+    let &[mut v] = ssa.op(op).results() else { return false };
+    for _ in 0..4 {
+        // 链根自己（它的使用者是 `cond_br`，没有结果，不能再往上走）
+        if logic_of::<E>(rw, v).is_some() && chain_root::<E>(rw, v) {
+            return true;
+        }
+        let [u] = ssa.value(v).uses() else { return false };
+        let &[r] = ssa.op(u.op).results() else { return false };
+        if logic_of::<E>(rw, r).is_none_or(|(_, x, y)| x != v && y != v) {
+            return false;
+        }
+        v = r;
+    }
+    false
+}
+
+/// 条件链出指令：第一个叶子 `cmp`，之后每个叶子一条 `ccmp`（与：前面成立才比，不成立时让它不成立；或：前面不成立才比，
+/// 成立时让它成立）；给（标志, 条件码）
+pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> Option<(E::Flags, u8)> {
+    if let Some(c) = chain_leaf::<E>(e.rw(), v) {
+        return icmp(e, &c);
+    }
+    let (and, x, y) = logic_of::<E>(e.rw(), v)?;
+    let (t, l) = if chain_leaf::<E>(e.rw(), y).is_some() { (x, y) } else { (y, x) };
+    let (flags, c) = emit_chain(e, t)?;
+    let lc = chain_leaf::<E>(e.rw(), l)?;
+    let w = E::width_of(e.rw().ssa().value(lc.lhs).ty())?;
+    let cond = E::int_cond(lc.predicate, w);
+    let a = e.get(lc.lhs)?;
+    let b = match e.const_int(lc.rhs) {
+        Some(k) => Ok(k),
+        None => Err(e.get(lc.rhs)?),
+    };
+    let f = e.ccmp(a, b, w == 64, flags, if and { c } else { c ^ 1 }, cond, !and)?;
+    Some((f, cond))
+}
+
+/// 条件链出完指令后删掉（节点、叶子都没人用了）
+pub(crate) fn erase_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) {
+    let Some(d) = e.rw().ssa().value(v).defining_op() else { return };
+    let ssa = e.rw().ssa();
+    if ssa.op(d).results().iter().any(|&r| ssa.value(r).has_uses()) {
+        return;
+    }
+    let kids = logic_of::<E>(e.rw(), v).map(|(_, x, y)| [x, y]);
+    let leaf = e.rw().ssa().op(d).get::<llvm::ICmpOp>().is_some();
+    if kids.is_none() && !leaf {
+        return;
+    }
+    e.rw().erase(d);
+    for k in kids.into_iter().flatten() {
+        erase_chain(e, k);
+    }
+}
+
 /// `x` 是 `i1` 取反 `xor c, true`：`c`
 fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
     let ssa = rw.ssa();
@@ -211,6 +337,10 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
         if w == 1 {
             let rw = &*e.rw();
             let res = rw.ssa().op(op).result(0);
+            // 条件链的节点：留给链根的 `cond_br`
+            if in_chain::<E>(rw, op) {
+                return false;
+            }
             if let Some(c) = not_of(rw, res)
                 && let Some(d) = rw.ssa().value(c).defining_op()
                 && flag_users::<E>(rw, d, false)
@@ -434,7 +564,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) {
+        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
             return false;
         }
         let Some((flags, cond)) = icmp(e, r) else { return false };
@@ -573,6 +703,10 @@ impl<'a> Select<'a> for llvm::SelectOp {
             return true;
         }
         let r = self;
+        // 条件链的节点（`select x, y, false` 一类）：留给链根的 `cond_br`
+        if in_chain::<E>(e.rw(), op) {
+            return false;
+        }
         if E::SATURATING_FCVT {
             if let Some(conv) = saturating_cast(e.rw().ssa(), r) {
                 let Some(v) = e.get(conv) else { return false };
