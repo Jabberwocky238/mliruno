@@ -732,6 +732,12 @@ impl Inline {
         // `alwaysinline` 不受上限；`inlinehint` 上限放宽一倍（同 LLVM 的 InlineHintThreshold）
         let (always, hint) = ssa.op(target).get::<llvm::LLVMFuncOp>().map_or((false, false), |f| (f.always_inline, f.inline_hint));
         let limit = self.callee_limit.map(|l| if hint { l * 2 } else { l });
+        // 被调者带 cold（#[cold]）：不内联（同 LLVM 对冷被调者的极低门限，结果是不内联）。原来按 COLD_LIMIT 的 op 数放行，
+        // 小的冷函数（RawVec 的 do_reserve_and_handle）内联后，它里面对 grow_amortized / finish_grow 的调用落在普通块里不再算冷，
+        // 一层层把扩容冷路径整个展开进调用者（hex 的 hexrt 945 条，LLVM 260 条、保留 3 次 do_reserve_and_handle 调用）
+        if !always && self.callee_limit.is_some() && ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold) {
+            return false;
+        }
         if !always && let Some(limit) = limit {
             // 只有一个块的被调者上限放宽一半（LLVM 的 SingleBBBonus）；只此一处调用的放宽到 SINGLE_USE_LIMIT
             // （LLVM 的 LastCallToStaticBonus 也有上限：原来不限，regex_lite 的 Parser::parse_inner 两轮内联后 11 万条指令，
@@ -739,7 +745,10 @@ impl Inline {
             let (n, single) = count_ops_at(ssa, call, target);
             // 冷调用（被调者带 cold——Rust 的 #[cold]，serde_json 的 error()、panic 格式化——或调用点之后只通向 unreachable）：
             // 上限降到 COLD_LIMIT（同 LLVM InlineCost 的 ColdThreshold）；冷路径上展开大函数只让代码变大
-            let cold = ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold) || cold_site(ssa, call);
+            let cold = ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold)
+                || ssa.op(call).get::<llvm::CallOp>().is_some_and(|c| c.cold)
+                || cold_site(ssa, call)
+                || cold_by_weights(ssa, call);
             let cap = if cold {
                 COLD_LIMIT
             } else if st.uses(ssa, target) == Some(1) {
@@ -1050,6 +1059,30 @@ fn cold_site(ssa: &SsaCfg<'_>, call: OpId) -> bool {
         work.extend(succs);
     }
     true
+}
+
+/// 调用 `call` 所在的块沿唯一前驱往上走（至多 [`COLD_WALK`] 个块），是从一条冷边进来的：前驱以带 `branch_weights` 的
+/// `llvm.cond_br` 结束、这条边的权重不超过总和的 1/16（前端按 #[cold] / cold_path / likely / unlikely 给 2000 : 1；同 73 的
+/// 冷调用判据）。Vec 的扩容（reserve / grow）、错误分支：hex 的 hexrt 原来把这些冷路径整个内联进来
+fn cold_by_weights(ssa: &SsaCfg<'_>, call: OpId) -> bool {
+    let Some(mut b) = ssa.op(call).parent_block() else { return false };
+    for _ in 0..COLD_WALK {
+        let [u] = ssa.block(b).preds() else { return false };
+        let t = u.op;
+        if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
+            let Some(mlircontext::Attribute::DenseArray { values, .. }) = &cb.branch_weights else { return false };
+            let ws: Vec<u64> = values.iter().filter_map(|v| v.trim().parse::<u64>().ok()).collect();
+            let [wt, wf] = ws[..] else { return false };
+            let mine = if u.index == 0 { wt } else { wf };
+            return (wt + wf) > 0 && mine * 16 <= wt + wf;
+        }
+        if !ssa.op(t).is::<llvm::BrOp>() {
+            return false;
+        }
+        let Some(p) = ssa.op(t).parent_block() else { return false };
+        b = p;
+    }
+    false
 }
 
 /// 一个 `byval` 参数：序号、元素类型、要求的对齐、元素字节数与 ABI 对齐、被调者是否只读参数内存
@@ -1817,6 +1850,32 @@ func.func @caller() -> i32 {
 }
 "#;
         assert_eq!(run(src), want);
+    }
+
+    /// 被调者带 cold：再小也不内联（扩容冷路径 do_reserve_and_handle 留成调用）
+    #[test]
+    fn cold_callee_not_inlined() {
+        let src = r#"module {
+  llvm.func internal @slow(%x: i64) -> i64 attributes {cold} {
+    %a = llvm.add %x, %x : i64
+    llvm.return %a : i64
+  }
+  llvm.func @f(%x: i64) -> i64 {
+    %b = llvm.call @slow(%x) : (i64) -> i64
+    llvm.return %b : i64
+  }
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Inline::new().callee_limit(Some(200))).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let f = &got[got.find("llvm.func @f").expect("f")..];
+        assert!(f.contains("llvm.call @slow"), "{got}");
     }
 
     /// 冷调用点（调用之后只通向 unreachable，panic 路径）：超过 COLD_LIMIT 的被调者不内联；同一个被调者在热路径上照常内联
