@@ -983,6 +983,13 @@ impl<'a> Rule<'a> for VShuffle {
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
+        // 两个源各取低半拼起来（64 位向量补成 128 位后的拼接 `[0, …, n/2-1, n, …, n+n/2-1]`）：`zip1 v.2d`
+        let h = n / 2;
+        if mask.iter().enumerate().all(|(i, m)| m.is_none_or(|k| k == if (i as u32) < h { i as u32 } else { n + i as u32 - h })) {
+            let v = zip1(&mut e, 64, a, b);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
         let bytes = lane / 8;
         // 第 `src` 个源的字节下标表：别的源的、不定的道取 0xff（越界取 0）
         let table = |src: u32| -> u128 {
@@ -1641,6 +1648,31 @@ impl<'a> Rule<'a> for VByteSwap {
     }
 }
 
+/// 两个 64 位短向量拼成一个 128 位向量（`shufflevector a, b, [0, 1, …, 2n-1]`，道宽、整数 / 浮点不限）：
+/// `zip1 v.2d, a, b`（两个源的低 64 位依次放进结果，同 LLVM 的 `mov v.d[1], b.d[0]`，一条）
+struct VConcat;
+
+impl<'a> Rule<'a> for VConcat {
+    type Root = llvm::ShuffleVectorOp;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = rw.ssa().value(r.v1).ty().clone();
+        let (Some(Class::V { lane, float, bits: 64 }), Some(Class::V { lane: rl, float: rf, bits: 128 })) = (Class::of(&src), Class::of(&r.res)) else { return false };
+        if lane != rl || float != rf || is_mask(&src) {
+            return false;
+        }
+        let Some(mask) = shuffle_mask(&r.mask) else { return false };
+        if mask.len() != count(lane) as usize || !mask.iter().enumerate().all(|(i, m)| m.is_none_or(|k| k as usize == i)) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        let v = zip1(&mut e, 64, a, b);
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// `fpext <2 x f32> → <2 x f64>`（源是短向量）：`fcvtl`
 struct VFpExt;
 
@@ -1683,7 +1715,7 @@ impl<'a> Rule<'a> for VFpTrunc {
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
-    t.add(VFpExt).add(VFpTrunc).add(VByteSwap);
+    t.add(VFpExt).add(VFpTrunc).add(VByteSwap).add(VConcat);
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
         .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
         .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))
