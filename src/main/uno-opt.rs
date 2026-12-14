@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToGpu, VectorToXeGPU, AttachTarget, TargetKind, GpuMapParallelLoops, MappingPolicy, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ArithExpand, ExpandOptions, ArithToEmitC, ConvertToEmitC, FuncToEmitC, MemRefToEmitC, LowerQuantOps, LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, WrapFuncInClass, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuResolveStridedMetadata, NvgpuOptimizeSharedMemory, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineLoopNormalize, AffineLoopUnroll, ControlFlowSink, AsyncFuncToAsyncRuntime, AsyncParallelFor, AsyncToAsyncRuntime, ConvertAsyncToLlvm, DuplicateFunctionElimination, ForLoopPeeling, ShapeToShapeLowering, SetLlvmModuleDataLayout, ForLoopRangeFolding, ForLoopSpecialization, ParallelLoopSpecialization, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, RiscvSched, Aarch64Sched, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions, BlockPackOptions, LinalgBlockPackMatmul, ScalarizeSingleElementTensorReturn, MemRefExpand, OptimizeAllocationLiveness, BufferHoisting, ArithEmulateUnsupportedFloats, MathExtendToSupportedTypes, MathSincosFusion, MathUpliftToFma, SimplifyDepthwiseConv, LinalgToLoops, LoopKind, LinalgToStandard, ReifyResultShapes, SparseAssembler, SparseBufferRewrite, GenerateRuntimeVerification,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -104,7 +104,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 152] = [
+const PASSES: [(&str, &str); 153] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -232,6 +232,7 @@ const PASSES: [(&str, &str); 152] = [
     ("reify-result-shapes", "tensor.pad / tensor.concat 的结果类型按推出的形状补成更静态的，再 cast 回去"),
     ("sparse-assembler", "公开函数的稀疏张量参数 / 结果换成各存储数组（选项 direct-out）"),
     ("sparse-buffer-rewrite", "稀疏缓冲区辅助 op（push_back 等）改写成 memref / scf（选项 enable-buffer-initialization）"),
+    ("generate-runtime-verification", "在可运行时检查的 op（memref 访存与视图、linalg 结构化 op）前插入 cf.assert 检查（选项 verbose-level）"),
     ("convert-arith-to-emitc", "arith → emitc（index → !emitc.size_t；整数按 C 语义调整有无符号）"),
     ("convert-func-to-emitc", "func.func / call / return → emitc（选项 lower-to-cpp，缺省真：多结果的不转；假时打包成结构体）"),
     ("convert-memref-to-emitc", "静态形状的 memref → emitc 数组 / 指针，alloc / copy 调 C 库函数（选项 lower-to-cpp：补 C++ 头文件）"),
@@ -952,6 +953,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 }
             }
             Ok(Box::new(SparseBufferRewrite::new(init)) as Box<dyn Pass>)
+        }
+        "generate-runtime-verification" => {
+            let mut verbose = 0;
+            for (k, v) in &kv {
+                match *k {
+                    "verbose-level" => verbose = v.parse().map_err(|_| format!("{name} 的 verbose-level 应是整数：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：verbose-level）")),
+                }
+            }
+            Ok(Box::new(GenerateRuntimeVerification::new(verbose)) as Box<dyn Pass>)
         }
         "convert-arith-to-emitc" => no_opts(&kv).map(|()| Box::new(ArithToEmitC::new()) as Box<dyn Pass>),
         "convert-func-to-emitc" => {

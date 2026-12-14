@@ -9,7 +9,7 @@ pub(crate) struct MemRefCast;
 
 impl MemRefCast {
     /// 有秩 memref 的步长与偏移（`MemRefType::strides_and_offset`）
-    pub(super) fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
+    pub(crate) fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
         MemRefType::try_from(ty).ok()?.strides_and_offset()
     }
 

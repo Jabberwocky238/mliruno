@@ -69,6 +69,7 @@ mod simplify_depthwise_conv;
 mod memref_expand;
 mod optimize_allocation_liveness;
 mod reify_result_shapes;
+mod runtime_verification;
 mod scalarize_single_element_return;
 mod symbol_dce;
 #[cfg(test)]
@@ -127,6 +128,7 @@ pub use math_fusion::{MathSincosFusion, MathUpliftToFma};
 pub use simplify_depthwise_conv::SimplifyDepthwiseConv;
 pub use linalg_to_loops::{LinalgToLoops, LoopKind};
 pub use reify_result_shapes::ReifyResultShapes;
+pub use runtime_verification::GenerateRuntimeVerification;
 pub use optimize_allocation_liveness::OptimizeAllocationLiveness;
 pub(crate) use linalg_generalize::{NamedOps, upstream_named};
 pub use linalg_inline_scalar::LinalgInlineScalarOperands;

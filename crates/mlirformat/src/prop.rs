@@ -284,7 +284,7 @@ impl PropValue for Option<Attribute<'static>> {
     }
 }
 
-/// 字符串属性：custom 形式写 `"text"`（内容保持转义原样）
+/// 字符串属性：custom 形式写 `"text"`（存的是源码写法；打印时同字符串属性规整转义，如换行写成 `\0A`）
 impl PropValue for String {
     fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
@@ -302,7 +302,7 @@ impl PropValue for String {
     }
 
     fn print(&self, _: &Slot) -> String {
-        format!("\"{self}\"")
+        format!("{}", Attribute::Str { lit: Str::from(self.as_str()), ty: None })
     }
 
     fn present(&self, _: &Slot) -> bool {

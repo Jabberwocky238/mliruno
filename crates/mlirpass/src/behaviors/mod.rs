@@ -15,7 +15,7 @@ mod rewrite;
 mod speculation;
 
 pub use branch::{Branch, BranchTable};
-pub(crate) use bufferize::{ArgAttrs, ViewTypes};
+pub(crate) use bufferize::{ArgAttrs, MemRefCast, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable, Resource};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
