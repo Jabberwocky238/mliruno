@@ -7,6 +7,10 @@
 //!   i128 乘法只剩 `mul` + `umulh`，低半没人用删掉；其余同上（修正式里的移位都在原位宽上做）。
 //! - `urem x, d` = `x - (x / d)·d`；同一 `x / d` 的商由随后的 CSE 合并（同 LLVM `DivRemPairs` 把取余拆成乘减）。
 //! - 除数是 0、1、2 的幂（instcombine 已改成移位 / 与）或位宽 > 64 的不动。
+//! - 有符号（`sdiv` / `srem`，同 LLVM `BuildSDIV`，Hacker's Delight 10-1）：`q = mulhs(x, M)`，除数为正而 M 为负时 `q += x`、
+//!   除数为负而 M 为正时 `q -= x`，再算术右移 s，最后加上符号位（`q += q >>> (w-1)`）。位宽 ≤ 32 在 64 位里算；
+//!   33..=64 位的乘法高半经 i128（两边都是 `sext` 来的，选指令时成 `smulh`）。|d| 是 2 的幂时（同 `BuildSDIVPow2`）：
+//!   `q = (x + ((x >>a (w-1)) >>l (w-k))) >>a k`，除数为负再取负。`srem x, d` = `x - (x / d)·d`。除数 0、±1 不动。
 
 use alloc::vec::Vec;
 
@@ -70,6 +74,72 @@ fn magic(d: u64, w: u32) -> (u64, bool, u32) {
     (((q2 + 1) & mask) as u64, add, p - w)
 }
 
+/// 有符号除以 `d` 的魔数（`w` 位，`|d| ≥ 2` 且不是 2 的幂，`d` 按 `w` 位有符号数给）：(乘数 M（`w` 位有符号）, 移位 s)
+fn smagic(d: i64, w: u32) -> (i64, u32) {
+    let two = 1u128 << (w - 1);
+    let ad = u128::from(d.unsigned_abs());
+    let t = two + u128::from(d < 0);
+    let anc = t - 1 - t % ad;
+    let mut p = w - 1;
+    let (mut q1, mut r1) = (two / anc, two - (two / anc) * anc);
+    let (mut q2, mut r2) = (two / ad, two - (two / ad) * ad);
+    loop {
+        p += 1;
+        q1 *= 2;
+        r1 *= 2;
+        if r1 >= anc {
+            q1 += 1;
+            r1 -= anc;
+        }
+        q2 *= 2;
+        r2 *= 2;
+        if r2 >= ad {
+            q2 += 1;
+            r2 -= ad;
+        }
+        let delta = ad - r2;
+        if !(q1 < delta || (q1 == delta && r1 == 0)) {
+            break;
+        }
+    }
+    // M = q2 + 1 当作 w 位有符号数；除数为负时取负
+    let m = sign_w((q2 + 1) as u64, w);
+    (if d < 0 { m.wrapping_neg() } else { m }, p - w)
+}
+
+/// `v` 的低 `w` 位当作有符号数
+fn sign_w(v: u64, w: u32) -> i64 {
+    let sh = 64 - w;
+    ((v << sh) as i64) >> sh
+}
+
+/// 按有符号魔数算 `x / d`（`x`、`d` 都是 `w` 位有符号数），用来核对（同生成的代码：在 i128 里算，各步截回 w 位）
+#[cfg(test)]
+fn seval(x: i64, d: i64, w: u32) -> i64 {
+    let wrap = |v: i128| sign_w(v as u64, w);
+    let k = d.unsigned_abs();
+    if k.is_power_of_two() {
+        let k = k.trailing_zeros();
+        let bias = ((wrap(i128::from(x) >> (w - 1)) as u64 & mask(w)) >> (w - k)) as i64;
+        let q = wrap(i128::from(wrap(i128::from(x) + i128::from(bias))) >> k);
+        return if d < 0 { wrap(-i128::from(q)) } else { q };
+    }
+    let (m, s) = smagic(d, w);
+    let mut q = wrap((i128::from(x) * i128::from(m)) >> w);
+    if d > 0 && m < 0 {
+        q = wrap(i128::from(q) + i128::from(x));
+    } else if d < 0 && m > 0 {
+        q = wrap(i128::from(q) - i128::from(x));
+    }
+    q = wrap(i128::from(q) >> s);
+    wrap(i128::from(q) + i128::from(((q as u64) & mask(w)) >> (w - 1)))
+}
+
+/// 低 `w` 位全 1
+fn mask(w: u32) -> u64 {
+    if w >= 64 { u64::MAX } else { (1u64 << w) - 1 }
+}
+
 /// 按魔数算 `x / d`（`x < 2^w`），用来核对
 #[cfg(test)]
 fn eval(x: u64, d: u64, w: u32) -> u64 {
@@ -112,6 +182,70 @@ impl DivByConstant {
     }
 }
 
+impl DivByConstant {
+    /// 位宽 `w` 的有符号 `x / d`（`d` 按 w 位有符号数给，|d| ≥ 2）
+    #[allow(clippy::too_many_arguments)]
+    fn signed_quotient(b: &mut Build<'_, '_>, x: mlircontext::ValueId, d: i64, w: u32, ty: &Type<'static>, at: At) -> mlircontext::ValueId {
+        let k = |b: &mut Build<'_, '_>, v: i128, t: &Type<'static>| {
+            b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(t.clone()) }, res: t.clone(), ..Default::default() }, at)
+        };
+        let ad = d.unsigned_abs();
+        if ad.is_power_of_two() {
+            // q = (x + ((x >>a (w-1)) >>l (w-k))) >>a k；除数为负再取负
+            let kk = ad.trailing_zeros();
+            let c1 = k(b, i128::from(w - 1), ty);
+            let sign = b.value(&llvm::AShrOp { lhs: x, rhs: c1, res: ty.clone(), ..Default::default() }, at);
+            let c2 = k(b, i128::from(w - kk), ty);
+            let bias = b.value(&llvm::LShrOp { lhs: sign, rhs: c2, res: ty.clone(), ..Default::default() }, at);
+            let sum = b.value(&llvm::AddOp { lhs: x, rhs: bias, res: ty.clone(), ..Default::default() }, at);
+            let ck = k(b, i128::from(kk), ty);
+            let q = b.value(&llvm::AShrOp { lhs: sum, rhs: ck, res: ty.clone(), ..Default::default() }, at);
+            if d > 0 {
+                return q;
+            }
+            let z = k(b, 0, ty);
+            return b.value(&llvm::SubOp { lhs: z, rhs: q, res: ty.clone(), ..Default::default() }, at);
+        }
+        let (m, s) = smagic(d, w);
+        // 乘法高半：位宽 ≤ 32 在 64 位里乘、算术右移 w；更宽的经 i128（魔数也写成 sext 来的，选指令认成 smulh）
+        let (t, wt, tty) = if w <= 32 {
+            let i64t = Type::int(64);
+            let x64 = b.value(&llvm::SExtOp { arg: x, res: i64t.clone(), ..Default::default() }, at);
+            let mc = k(b, i128::from(m), &i64t);
+            let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: i64t.clone(), ..Default::default() }, at);
+            let cw = k(b, i128::from(w), &i64t);
+            let hi = b.value(&llvm::AShrOp { lhs: prod, rhs: cw, res: i64t.clone(), ..Default::default() }, at);
+            (hi, 64u32, i64t)
+        } else {
+            let i128t = Type::int(128);
+            let x128 = b.value(&llvm::SExtOp { arg: x, res: i128t.clone(), ..Default::default() }, at);
+            let m64 = k(b, i128::from(sign_w(m as u64, w)), ty);
+            let m128 = b.value(&llvm::SExtOp { arg: m64, res: i128t.clone(), ..Default::default() }, at);
+            let prod = b.value(&llvm::MulOp { lhs: x128, rhs: m128, res: i128t.clone(), ..Default::default() }, at);
+            let cw = k(b, i128::from(w), &i128t);
+            let hi = b.value(&llvm::LShrOp { lhs: prod, rhs: cw, res: i128t.clone(), ..Default::default() }, at);
+            let t = b.value(&llvm::TruncOp { arg: hi, res: ty.clone(), ..Default::default() }, at);
+            (t, w, ty.clone())
+        };
+        // 修正在 `tty`（i64，或原位宽）上做：x 也换到那个宽度
+        let xx = if wt == w { x } else { b.value(&llvm::SExtOp { arg: x, res: tty.clone(), ..Default::default() }, at) };
+        let mut q = t;
+        if d > 0 && m < 0 {
+            q = b.value(&llvm::AddOp { lhs: q, rhs: xx, res: tty.clone(), ..Default::default() }, at);
+        } else if d < 0 && m > 0 {
+            q = b.value(&llvm::SubOp { lhs: q, rhs: xx, res: tty.clone(), ..Default::default() }, at);
+        }
+        if s > 0 {
+            let cs = k(b, i128::from(s), &tty);
+            q = b.value(&llvm::AShrOp { lhs: q, rhs: cs, res: tty.clone(), ..Default::default() }, at);
+        }
+        let cl = k(b, i128::from(wt - 1), &tty);
+        let sign = b.value(&llvm::LShrOp { lhs: q, rhs: cl, res: tty.clone(), ..Default::default() }, at);
+        q = b.value(&llvm::AddOp { lhs: q, rhs: sign, res: tty.clone(), ..Default::default() }, at);
+        if wt == w { q } else { b.value(&llvm::TruncOp { arg: q, res: ty.clone(), ..Default::default() }, at) }
+    }
+}
+
 impl Pass for DivByConstant {
     fn name(&self) -> &str {
         "llvm-div-by-constant"
@@ -129,6 +263,27 @@ impl Pass for DivByConstant {
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
         for o in ops {
+            if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), true))) {
+                let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
+                let Some(dv) = cint(ssa, d) else { continue };
+                let dv = sign_w(dv, w);
+                if dv.unsigned_abs() < 2 {
+                    continue;
+                }
+                let mut b = Build::new(ssa, cx.dialects());
+                let at = At::Before(o);
+                let q = Self::signed_quotient(&mut b, x, dv, w, &res, at);
+                let out = if rem {
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                } else {
+                    q
+                };
+                let r = ssa.op(o).result(0);
+                ssa.value_mut(r).replace_all_uses(out);
+                ssa.op_mut(o).erase();
+                continue;
+            }
             let (x, d, res, rem) = if let Some(u) = ssa.op(o).get::<llvm::UDivOp>() {
                 (u.lhs, u.rhs, u.res.clone(), false)
             } else if let Some(u) = ssa.op(o).get::<llvm::URemOp>() {
@@ -192,6 +347,64 @@ impl Pass for DivByConstant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 有符号：8 位全部除数与被除数；16 位一批除数逐个核对全部被除数；32 / 64 位核对边界与伪随机值（含负除数、2 的幂、最小值）
+    #[test]
+    fn signed_magic_numbers() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        // 同 Rust 的 wrapping_div（w 位）
+        let want = |x: i64, d: i64, w: u32| sign_w((i128::from(x) / i128::from(d)) as u64, w);
+        for d in -128i64..128 {
+            if d.unsigned_abs() < 2 {
+                continue;
+            }
+            for x in -128i64..128 {
+                assert_eq!(seval(x, d, 8), want(x, d, 8), "w=8 d={d} x={x}");
+            }
+        }
+        for d in (-300i64..300).chain([32767, -32768, 1000, -1000, 10007, -10007]) {
+            if d.unsigned_abs() < 2 {
+                continue;
+            }
+            for x in -32768i64..32768 {
+                assert_eq!(seval(x, d, 16), want(x, d, 16), "w=16 d={d} x={x}");
+            }
+        }
+        for w in [32u32, 64] {
+            let lo = if w == 64 { i64::MIN } else { -(1i64 << 31) };
+            let hi = if w == 64 { i64::MAX } else { (1i64 << 31) - 1 };
+            let ds = [3i64, -3, 5, 7, -7, 10, 25, 641, 1000, -1000, 1_000_000_007, hi, lo, lo + 1, 1 << 20, -(1 << 20), 2, -2];
+            for &d in &ds {
+                for x in [0i64, 1, -1, d, -d.wrapping_neg(), hi, lo, lo + 1, hi - 1] {
+                    let x = sign_w(x as u64, w);
+                    if x == lo && d == -1 {
+                        continue;
+                    }
+                    assert_eq!(seval(x, d, w), want(x, d, w), "w={w} d={d} x={x}");
+                }
+                for _ in 0..20000 {
+                    let x = sign_w(next(), w);
+                    assert_eq!(seval(x, d, w), want(x, d, w), "w={w} d={d} x={x}");
+                }
+            }
+            for _ in 0..2000 {
+                let d = sign_w(next(), w);
+                if d.unsigned_abs() < 2 {
+                    continue;
+                }
+                for _ in 0..50 {
+                    let x = sign_w(next(), w);
+                    assert_eq!(seval(x, d, w), want(x, d, w), "w={w} d={d} x={x}");
+                }
+            }
+        }
+    }
 
     /// 魔数：8 位全部除数、16 位一批除数逐个核对全部被除数；32 位核对边界与一批伪随机值
     #[test]
