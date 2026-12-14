@@ -1747,3 +1747,8 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 `Select::select` 直接拿目标的发射器（各目标现有的 `Emit`，已持有 `Rewriter` 与插入点，`Isel` 就实现在它上面）：`fn select<T: Isel>(&self, op: OpId, t: &mut T) -> bool`，不另造上下文结构。
 取值 / 发指令 / 替换删除用 `Isel` 已有的方法；"只看低位""比较与分支融合""switch 用比较还是跳转表"等公共决策写成 `Isel` / `IselTarget` 的默认方法或 `behaviors/select/mod.rs` 里的私有辅助函数。
 其余照草案：静态类型列表表、目标原语沿用 Isel / FIsel（Flags 关联类型、XLEN 常量）、泛型 InstructionSelect pass、迁移顺序 int → float → intr / rotate → ctrl → wide，每步删旧规则、产物不变。
+
+**12.19 测量 h2b（统筹，12-14 00:28；后端 HEAD ba2322b98；aarch64 release，交替 5 轮取最小）**：21 项校验和全与 LLVM 一致；几何平均 **1.86×**（c7c83e92d 为 2.12×）。
+xxh3 28.99、map 6.45、crc32 2.63、regex 2.57、hex 2.39、b64 1.92、json 1.79、rand 1.69、adler32 1.68、sha1 1.60、ryu 1.43、libm 1.38、itoa 1.38、deflate 1.36、sha512 1.25、sha256 1.23、sip 1.15、sort 1.15、sea 1.11、fnv 1.10、xxh64 1.04。
+编译（release，cargo 并行 + -Zthreads）：kern 15.5 s / LLVM 11.9 s；regex_lite 1.2 s（c7c83e92d 为 24.2）、serde_json 0.7（20.5）、kern crate 0.7（18.0）。exe 1,587,664 / 862,784（不分节，61ee1bd29 已修待量）。
+dev：regex_lite 卡死（RematerializeConstants → loops() 平方，转 42）；dev 档数字缺。
