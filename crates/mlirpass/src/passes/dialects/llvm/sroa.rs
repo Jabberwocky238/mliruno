@@ -371,6 +371,8 @@ impl ScalarReplacementOfAggregates {
             let len = p.end - p.start;
             let mut tys: Vec<&Type<'static>> = Vec::new();
             let mut exact = true;
+            // 整数加宽（同 LLVM SROA）：分区 ≤ 8 字节、读写都是落在分区里的整数时整个分区当一个整数，窄的读写移位 / 掩码
+            let mut widen = matches!(len, 2 | 4 | 8);
             for a in accs {
                 let (Access::Load { off, ty, .. } | Access::Store { off, ty, .. }) = a else { continue };
                 let n = type_size(ty, bits)?;
@@ -378,10 +380,11 @@ impl ScalarReplacementOfAggregates {
                     continue;
                 }
                 exact &= *off == p.start && off + n == p.end && fits(ty, len, bits);
+                widen &= *off >= p.start && off + n <= p.end && matches!(kind(ty, bits), Some(Kind::Int(w)) if u64::from(w) == n * 8);
                 tys.push(ty);
             }
             p.ty = if !exact {
-                None
+                widen.then(|| Type::int(len as u32 * 8))
             } else if tys.is_empty() {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| Type::int(len as u32 * 8))
             } else if tys.iter().all(|t| *t == tys[0]) {
@@ -443,7 +446,8 @@ impl ScalarReplacementOfAggregates {
                     let old = b.ssa.op(*op).get::<llvm::LoadOp>().expect("读");
                     if let Some(pt) = &p.ty {
                         let v = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: pt.clone(), ..Default::default() }, at);
-                        let v = convert(&mut b, v, pt, ty, bits, at);
+                        let n = type_size(ty, bits).expect("收集时算过");
+                        let v = if (*off, off + n) == (p.start, p.end) { convert(&mut b, v, pt, ty, bits, at) } else { extract(&mut b, v, p, *off - p.start, n, at) };
                         b.ssa.op_mut(*op).replace(&[v]);
                     } else {
                         let (addr, al) = inside(&mut b, p, *off, at);
@@ -457,8 +461,13 @@ impl ScalarReplacementOfAggregates {
                     let at = At::Before(*op);
                     let old = b.ssa.op(*op).get::<llvm::StoreOp>().expect("写");
                     if let Some(pt) = &p.ty {
-                        let v = convert(&mut b, old.value, ty, pt, bits, at);
-                        b.op(&llvm::StoreOp { value: v, addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), ..Default::default() }, at);
+                        let n = type_size(ty, bits).expect("收集时算过");
+                        if (*off, off + n) == (p.start, p.end) {
+                            let v = convert(&mut b, old.value, ty, pt, bits, at);
+                            b.op(&llvm::StoreOp { value: v, addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), ..Default::default() }, at);
+                        } else {
+                            insert(&mut b, old.value, p, *off - p.start, n, at);
+                        }
                         b.ssa.op_mut(*op).erase();
                     } else {
                         let (addr, al) = inside(&mut b, p, *off, at);
@@ -478,6 +487,23 @@ impl ScalarReplacementOfAggregates {
                                 let (from, to, fa, ta) = if *dst { (q, ptr, 1, p.align) } else { (ptr, q, p.align, 1) };
                                 let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: pt.clone(), ..Default::default() }, at);
                                 b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
+                            }
+                            // 加宽的整数分区只复制一部分：按 1 / 2 / 4 字节的块逐块读出移位、或写进去
+                            Some(pt) if matches!(kind(pt, bits), Some(Kind::Int(_))) => {
+                                let mut c = s;
+                                while c < e {
+                                    let k = [4u64, 2, 1].into_iter().find(|&k| c + k <= e && (c - p.start) % k == 0).unwrap_or(1);
+                                    let qc = offset(&mut b, *other, c - off, at);
+                                    if *dst {
+                                        let x = b.value(&llvm::LoadOp { addr: qc, alignment: align_attr(1), res: Type::int(k as u32 * 8), ..Default::default() }, at);
+                                        insert(&mut b, x, p, c - p.start, k, at);
+                                    } else {
+                                        let whole = b.value(&llvm::LoadOp { addr: p.ptr.expect("新槽"), alignment: align_attr(p.align), res: pt.clone(), ..Default::default() }, at);
+                                        let x = extract(&mut b, whole, p, c - p.start, k, at);
+                                        b.op(&llvm::StoreOp { value: x, addr: qc, alignment: align_attr(1), ..Default::default() }, at);
+                                    }
+                                    c += k;
+                                }
                             }
                             _ => {
                                 let (ours, _) = inside(&mut b, p, s, at);
@@ -524,6 +550,40 @@ impl ScalarReplacementOfAggregates {
         }
         true
     }
+}
+
+/// `w` 位整数常量（按无符号的位给）
+fn iconst(b: &mut Build<'_, '_>, w: u32, v: u64, at: At) -> ValueId {
+    let x = if w < 64 { (((v << (64 - w)) as i64) >> (64 - w)) as i64 } else { v as i64 };
+    b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{x}")), ty: Some(Type::int(w)) }, res: Type::int(w), ..Default::default() }, at)
+}
+
+/// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
+fn extract(b: &mut Build<'_, '_>, v: ValueId, p: &Part, at_byte: u64, n: u64, at: At) -> ValueId {
+    let w = ((p.end - p.start) * 8) as u32;
+    let v = if at_byte == 0 { v } else {
+        let sh = iconst(b, w, at_byte * 8, at);
+        b.value(&llvm::LShrOp { lhs: v, rhs: sh, res: Type::int(w), ..Default::default() }, at)
+    };
+    if n * 8 == u64::from(w) { v } else { b.value(&llvm::TruncOp { arg: v, res: Type::int(n as u32 * 8), ..Default::default() }, at) }
+}
+
+/// 把 `n` 字节的整数 `x` 写进加宽的整数分区第 `at_byte` 字节起：读整块、清掉这几个字节、或进移好位的 `x`、写回
+fn insert(b: &mut Build<'_, '_>, x: ValueId, p: &Part, at_byte: u64, n: u64, at: At) {
+    let w = ((p.end - p.start) * 8) as u32;
+    let wt = Type::int(w);
+    let ptr = p.ptr.expect("新槽");
+    let cur = b.value(&llvm::LoadOp { addr: ptr, alignment: align_attr(p.align), res: wt.clone(), ..Default::default() }, at);
+    let field = if n == 8 { u64::MAX } else { (1u64 << (n * 8)) - 1 } << (at_byte * 8);
+    let keep = iconst(b, w, !field & if w == 64 { u64::MAX } else { (1u64 << w) - 1 }, at);
+    let cur = b.value(&llvm::AndOp { lhs: cur, rhs: keep, res: wt.clone(), ..Default::default() }, at);
+    let x = b.value(&llvm::ZExtOp { arg: x, res: wt.clone(), ..Default::default() }, at);
+    let x = if at_byte == 0 { x } else {
+        let sh = iconst(b, w, at_byte * 8, at);
+        b.value(&llvm::ShlOp { lhs: x, rhs: sh, res: wt.clone(), ..Default::default() }, at)
+    };
+    let v = b.value(&llvm::OrOp { lhs: cur, rhs: x, res: wt, ..Default::default() }, at);
+    b.op(&llvm::StoreOp { value: v, addr: ptr, alignment: align_attr(p.align), ..Default::default() }, at);
 }
 
 /// `i64` 常量
@@ -604,5 +664,56 @@ fn splat(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, bits: u32, at: At) -> 
             let v = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(lit), ty: Some(int.clone()) }, res: int.clone(), ..Default::default() }, at);
             Some(if matches!(k, Kind::Int(_)) { v } else { b.value(&llvm::BitcastOp { arg: v, res: t.clone(), ..Default::default() }, at) })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::{Mem2Reg, PassManager};
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new()
+            .add(ScalarReplacementOfAggregates::new())
+            .add(Mem2Reg::new())
+            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
+            .unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// hex 解码里 Result 的样子：同一个 4 字节槽一条路写 i32、另一条路只写低字节，合流后读低字节、再把后 3 字节复制走。
+    /// 整数加宽后整个槽是一个 i32（窄读写移位 / 掩码，部分复制按 2 / 1 字节块），mem2reg 能提升
+    #[test]
+    fn widen_mixed_int_slot() {
+        let src = r#"llvm.func @f(%c: i1, %x: i32, %y: i8, %out: !llvm.ptr) -> i8 {
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %three = llvm.mlir.constant(3 : i64) : i64
+  %p = llvm.alloca %one x !llvm.array<4 x i8> {alignment = 4 : i64} : (i64) -> !llvm.ptr
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.store %x, %p : i32, !llvm.ptr
+  llvm.br ^bb3
+^bb2:
+  llvm.store %y, %p : i8, !llvm.ptr
+  llvm.br ^bb3
+^bb3:
+  %v = llvm.load %p : !llvm.ptr -> i8
+  %q = llvm.getelementptr %p[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  "llvm.intr.memcpy"(%out, %q, %three) <{isVolatile = false}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  llvm.return %v : i8
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.alloca") && !got.contains("memcpy"), "{got}");
+        assert!(got.contains("llvm.trunc") && got.contains("llvm.lshr"), "{got}");
     }
 }
