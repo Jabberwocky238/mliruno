@@ -5,10 +5,16 @@
 //! `WriteLD*` / `WriteFLD*` 都是 4）；单精度加减乘 / 符号注入 / 最值 4、乘加 5、除 / 开方 15；双精度加减乘 / 符号注入 5、
 //! 最值 4、乘加 6、除 / 开方 22；浮点比较 / 分类 / 转整数 / `fmv.x.w` 6，整数转浮点、浮点间转换与其余 `fmv` 4。
 //! 原子、`lr` / `sc`、`fence`、`csr` 读写、`ebreak`、调用与跳转是屏障。
+//!
+//! [`RiscvSched::rocket`]：单发射顺序核（如玄铁 C906，LLVM 没有它的模型），照 LLVM 的 Rocket（`RISCVSchedRocket.td`）：
+//! 整数 1 拍；乘 4；除 / 取余 34（`*w`）、33；读字 / 双字 / 浮点 2、字节 / 半字 3；单精度加减 / 符号注入 / 最值 4、
+//! 乘 / 乘加 5，双精度加减 / 符号注入 / 最值 6、乘 / 乘加 7；除 20、开方 20（双精度 25）；转换、比较、分类、`fmv` 2。
+//!
+//! 宿主的插件方言（扩展启用 = op 注册）把自己的 op 用 [`RiscvSched::pure`] 等登记进同一张表。
 
 use mlirformat::dialects::riscv;
 use mlirformat::{Exec, SsaCfg};
-use mlircontext::{OpId, Type};
+use mlircontext::{Op, OpId, Type};
 use regalloc2::RegClass;
 
 use super::sched::{self, Model, Target};
@@ -28,6 +34,36 @@ impl Default for RiscvSched {
 impl RiscvSched {
     pub fn new() -> Self {
         Self { model: model() }
+    }
+
+    /// 单发射顺序核的调度表（照 LLVM 的 Rocket，见文件头）
+    pub fn rocket() -> Self {
+        Self { model: rocket() }
+    }
+
+    /// 宿主插件 op 登记：只读写寄存器，结果延迟 `latency`
+    pub fn pure<T: Op<'static>>(mut self, latency: u32) -> Self {
+        self.model.pure::<T>(latency);
+        self
+    }
+
+    /// 宿主插件 op 登记：读内存，结果延迟 `latency`
+    pub fn load<T: Op<'static>>(mut self, latency: u32) -> Self {
+        self.model.load::<T>(latency);
+        self
+    }
+
+    /// 宿主插件 op 登记：写内存
+    pub fn store<T: Op<'static>>(mut self) -> Self {
+        self.model.store::<T>();
+        self
+    }
+
+    /// 宿主插件 op 登记（或改登记）为屏障：前后的 op 都不越过它，结果延迟 `latency`。
+    /// 例：访存是 MMIO 的核把写内存改成屏障（写的先后有副作用，地址不重叠也不能换）
+    pub fn barrier<T: Op<'static>>(mut self, latency: u32) -> Self {
+        self.model.barrier::<T>(latency);
+        self
     }
 }
 
@@ -95,6 +131,51 @@ fn model() -> Model {
     m.barrier::<riscv::AmomaxW>(12).barrier::<riscv::AmomaxD>(12).barrier::<riscv::AmomaxuW>(12).barrier::<riscv::AmomaxuD>(12);
     m.barrier::<riscv::AmominW>(12).barrier::<riscv::AmominD>(12).barrier::<riscv::AmominuW>(12).barrier::<riscv::AmominuD>(12);
     m.barrier::<riscv::LrW>(8).barrier::<riscv::LrD>(8).barrier::<riscv::ScW>(8).barrier::<riscv::ScD>(8);
+    m.barrier::<riscv::Fence>(1).barrier::<riscv::Ebreak>(1).barrier::<riscv::Csrrs>(1).barrier::<riscv::CsrrsRv32>(1);
+    m.barrier::<riscv::Call>(1).barrier::<riscv::Jalr>(1).barrier::<riscv::Jr>(1).barrier::<riscv::J>(1).barrier::<riscv::Bcond>(1).barrier::<riscv::Fallthrough>(1);
+    m
+}
+
+/// Rocket 的调度表（单发射）
+fn rocket() -> Model {
+    let mut m = Model::new(1, [16, 26]);
+    // 整数
+    m.pure::<riscv::Add>(1).pure::<riscv::Addi>(1).pure::<riscv::Addiw>(1).pure::<riscv::Addw>(1).pure::<riscv::Sub>(1).pure::<riscv::Subw>(1);
+    m.pure::<riscv::And>(1).pure::<riscv::Andi>(1).pure::<riscv::Or>(1).pure::<riscv::Ori>(1).pure::<riscv::Xor>(1).pure::<riscv::Xori>(1);
+    m.pure::<riscv::Lui>(1).pure::<riscv::Auipc>(1);
+    m.pure::<riscv::Sll>(1).pure::<riscv::Slli>(1).pure::<riscv::SlliRv32>(1).pure::<riscv::Slliw>(1).pure::<riscv::Sllw>(1);
+    m.pure::<riscv::Srl>(1).pure::<riscv::Srli>(1).pure::<riscv::SrliRv32>(1).pure::<riscv::Srliw>(1).pure::<riscv::Srlw>(1);
+    m.pure::<riscv::Sra>(1).pure::<riscv::Srai>(1).pure::<riscv::SraiRv32>(1).pure::<riscv::Sraiw>(1).pure::<riscv::Sraw>(1);
+    m.pure::<riscv::Slt>(1).pure::<riscv::Slti>(1).pure::<riscv::Sltiu>(1).pure::<riscv::Sltu>(1);
+    m.pure::<riscv::Mulw>(4).pure::<riscv::Mul>(4).pure::<riscv::Mulh>(4).pure::<riscv::Mulhu>(4);
+    m.pure::<riscv::Divw>(34).pure::<riscv::Divuw>(34).pure::<riscv::Remw>(34).pure::<riscv::Remuw>(34);
+    m.pure::<riscv::Div>(33).pure::<riscv::Divu>(33).pure::<riscv::Rem>(33).pure::<riscv::Remu>(33);
+    // 访存
+    m.load::<riscv::Lb>(3).load::<riscv::Lbu>(3).load::<riscv::Lh>(3).load::<riscv::Lhu>(3).load::<riscv::Lw>(2).load::<riscv::Lwu>(2).load::<riscv::Ld>(2);
+    m.load::<riscv::Flw>(2).load::<riscv::Fld>(2);
+    m.store::<riscv::Sb>().store::<riscv::Sh>().store::<riscv::Sw>().store::<riscv::Sd>().store::<riscv::Fsw>().store::<riscv::Fsd>();
+    // 单精度
+    m.pure::<riscv::FaddS>(4).pure::<riscv::FsubS>(4).pure::<riscv::FmulS>(5).pure::<riscv::FmaddS>(5).pure::<riscv::FdivS>(20).pure::<riscv::FsqrtS>(20);
+    m.pure::<riscv::FsgnjS>(4).pure::<riscv::FsgnjnS>(4).pure::<riscv::FsgnjxS>(4).pure::<riscv::FminS>(4).pure::<riscv::FmaxS>(4);
+    m.pure::<riscv::FeqS>(2).pure::<riscv::FltS>(2).pure::<riscv::FleS>(2).pure::<riscv::FclassS>(2);
+    // 双精度
+    m.pure::<riscv::FaddD>(6).pure::<riscv::FsubD>(6).pure::<riscv::FmulD>(7).pure::<riscv::FmaddD>(7).pure::<riscv::FdivD>(20).pure::<riscv::FsqrtD>(25);
+    m.pure::<riscv::FsgnjD>(6).pure::<riscv::FsgnjnD>(6).pure::<riscv::FsgnjxD>(6).pure::<riscv::FminD>(6).pure::<riscv::FmaxD>(6);
+    m.pure::<riscv::FeqD>(2).pure::<riscv::FltD>(2).pure::<riscv::FleD>(2).pure::<riscv::FclassD>(2);
+    // 转换与搬运
+    m.pure::<riscv::FcvtWS>(2).pure::<riscv::FcvtWuS>(2).pure::<riscv::FcvtLS>(2).pure::<riscv::FcvtLuS>(2);
+    m.pure::<riscv::FcvtWD>(2).pure::<riscv::FcvtWuD>(2).pure::<riscv::FcvtLD>(2).pure::<riscv::FcvtLuD>(2);
+    m.pure::<riscv::FcvtSW>(2).pure::<riscv::FcvtSWu>(2).pure::<riscv::FcvtSL>(2).pure::<riscv::FcvtSLu>(2);
+    m.pure::<riscv::FcvtDW>(2).pure::<riscv::FcvtDWu>(2).pure::<riscv::FcvtDL>(2).pure::<riscv::FcvtDLu>(2);
+    m.pure::<riscv::FcvtSD>(2).pure::<riscv::FcvtDS>(2);
+    m.pure::<riscv::FmvXW>(2).pure::<riscv::FmvWX>(2).pure::<riscv::FmvXD>(2).pure::<riscv::FmvDX>(2);
+    // 屏障（原子的结果同读，3 拍）
+    m.barrier::<riscv::AmoaddW>(3).barrier::<riscv::AmoaddD>(3).barrier::<riscv::AmoandW>(3).barrier::<riscv::AmoandD>(3);
+    m.barrier::<riscv::AmoorW>(3).barrier::<riscv::AmoorD>(3).barrier::<riscv::AmoxorW>(3).barrier::<riscv::AmoxorD>(3);
+    m.barrier::<riscv::AmoswapW>(3).barrier::<riscv::AmoswapD>(3);
+    m.barrier::<riscv::AmomaxW>(3).barrier::<riscv::AmomaxD>(3).barrier::<riscv::AmomaxuW>(3).barrier::<riscv::AmomaxuD>(3);
+    m.barrier::<riscv::AmominW>(3).barrier::<riscv::AmominD>(3).barrier::<riscv::AmominuW>(3).barrier::<riscv::AmominuD>(3);
+    m.barrier::<riscv::LrW>(3).barrier::<riscv::LrD>(3).barrier::<riscv::ScW>(3).barrier::<riscv::ScD>(3);
     m.barrier::<riscv::Fence>(1).barrier::<riscv::Ebreak>(1).barrier::<riscv::Csrrs>(1).barrier::<riscv::CsrrsRv32>(1);
     m.barrier::<riscv::Call>(1).barrier::<riscv::Jalr>(1).barrier::<riscv::Jr>(1).barrier::<riscv::J>(1).barrier::<riscv::Bcond>(1).barrier::<riscv::Fallthrough>(1);
     m

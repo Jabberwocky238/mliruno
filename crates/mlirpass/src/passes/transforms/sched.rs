@@ -97,8 +97,11 @@ impl Model {
         Self { table: Table::new(), width, pressure }
     }
 
+    /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
     fn fixed<T: Op<'static>>(&mut self, kind: Kind, latency: u32) -> &mut Self {
-        self.table.push(Typed::<T>::name(), Box::new(Fixed(Sched { kind, latency })));
+        let list = self.table.list_mut(Typed::<T>::name());
+        list.clear();
+        list.push(Box::new(Fixed(Sched { kind, latency })));
         self
     }
 
