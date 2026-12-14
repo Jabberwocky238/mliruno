@@ -127,7 +127,7 @@ fn access(ssa: &SsaCfg<'_>, o: OpId) -> Result<Option<(ValueId, i64, i64)>, ()> 
         return Ok(Some((b, off, n)));
     }
     let name = x.name();
-    if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") {
+    if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") || name.starts_with("llvm.intr.lifetime") {
         return Err(());
     }
     Ok(None)

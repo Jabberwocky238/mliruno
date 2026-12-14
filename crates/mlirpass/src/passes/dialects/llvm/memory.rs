@@ -234,7 +234,7 @@ fn writes_between(ssa: &SsaCfg<'_>, from: OpId, to: OpId, base: ValueId) -> bool
                 }
             }
             let n = ssa.op(o).name();
-            if n == "llvm.store" || n == "llvm.call" || n == "llvm.invoke" || n == "llvm.inline_asm" || n == "llvm.atomicrmw" || n == "llvm.cmpxchg" || n == "llvm.fence" || n.starts_with("llvm.intr.mem") {
+            if n == "llvm.store" || n == "llvm.call" || n == "llvm.invoke" || n == "llvm.inline_asm" || n == "llvm.atomicrmw" || n == "llvm.cmpxchg" || n == "llvm.fence" || n.starts_with("llvm.intr.mem") || n.starts_with("llvm.intr.lifetime") {
                 return true;
             }
         }
@@ -367,7 +367,7 @@ impl<'a> Rule<'a> for StoreForward {
                 continue;
             }
             let name = x.name();
-            if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") {
+            if name == "llvm.call" || name == "llvm.invoke" || name == "llvm.inline_asm" || name == "llvm.atomicrmw" || name == "llvm.cmpxchg" || name == "llvm.fence" || name.starts_with("llvm.intr.mem") || name.starts_with("llvm.intr.lifetime") {
                 return false;
             }
         }

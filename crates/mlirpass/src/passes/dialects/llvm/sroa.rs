@@ -169,7 +169,9 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
                 break;
             }
             let name = ssa.op(o).name();
-            if name == "llvm.store" || name == "llvm.call" || name.starts_with("llvm.intr.mem") {
+            // lifetime 标记也挡：复制放在写的位置，夹着 lifetime.end 时就成了读已结束生命期的槽（b64：sret 槽 %15 读 i128、
+            // lifetime.end %15、再写进别的槽——拆出的读落在 lifetime.end 之后，栈着色把那块栈给了别的对象，读到垃圾）
+            if name == "llvm.store" || name == "llvm.call" || name.starts_with("llvm.intr.mem") || name.starts_with("llvm.intr.lifetime") {
                 clean = false;
                 break;
             }
@@ -744,6 +746,33 @@ llvm.func @f(%x: i64) -> i64 {
         let got = run(src);
         assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
         assert_eq!(got.matches("llvm.intr.lifetime").count(), 2, "{got}");
+    }
+
+    /// b64：整块读与写之间夹着源槽的 lifetime.end 时不预拆分（复制放在写处会读到已结束生命期的槽）
+    #[test]
+    fn presplit_not_across_lifetime_end() {
+        let src = r#"llvm.func @g(!llvm.ptr)
+llvm.func @f() -> i64 {
+  %n = llvm.mlir.constant(24 : i64) : i64
+  %m = llvm.mlir.constant(16 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  %b = llvm.alloca %m x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.intr.lifetime.start %a : !llvm.ptr
+  llvm.call @g(%a) : (!llvm.ptr) -> ()
+  %p = llvm.getelementptr %a[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %x = llvm.load %p : !llvm.ptr -> i128
+  llvm.intr.lifetime.end %a : !llvm.ptr
+  llvm.store %x, %b : i128, !llvm.ptr
+  %q = llvm.getelementptr %b[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %y = llvm.load %q : !llvm.ptr -> i64
+  llvm.return %y : i64
+}
+"#;
+        let got = run(src);
+        // 读必须仍在 lifetime.end 之前
+        let rd = got.find("llvm.load").expect("还有读");
+        let end = got.find("llvm.intr.lifetime.end").unwrap_or(usize::MAX);
+        assert!(rd < end, "{got}");
     }
 
     /// xxh3 accumulate_512_neon：NEON 值在两个 16 字节槽之间按 i128 拷贝、两边别处都按 vector<2xi64> 读写——拷贝改成向量类型后
