@@ -950,9 +950,11 @@ impl Isa for Aarch64 {
         cx.put(c, &aarch64::Str { data: v, kind: DataKind::Fp(FpSize::Q), rn: base, offset: Lo12::Imm(off), unscaled: false });
     }
 
+    /// 浮点 / SIMD 按位宽（[`Isa::spill`] 写满 128 位，按最宽的读回安全）；通用寄存器都当 8
     fn reg_bytes(&self, t: &Type<'_>) -> u32 {
+        // 通用寄存器一律当 8：溢出按值本身的宽度写（str w 只写 4 字节），读回不能按别的值放宽（读回取头一个，同 0c44ad6cd 之前）
         match (Gpr::try_from(t), Fpr::try_from(t)) {
-            (Ok(g), _) => if g.wide { 8 } else { 4 },
+            (Ok(_), _) => 8,
             (_, Ok(f)) => match f.size {
                 FpSize::B => 1,
                 FpSize::H => 2,
