@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.convert_layout",
     format = "$source prop-dict attr-dict `:` type($source)",
-    traits(AllTypesMatch(source, result))
+    traits(AllTypesMatch(source, result), ConvertLayout(source, input_layout, target_layout))
 )]
 pub struct ConvertLayoutOp {
     pub source: ValueId,

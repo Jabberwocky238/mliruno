@@ -3,7 +3,8 @@ use super::*;
 /// prefetches a n-D block to cache
 #[mlir::op(
     "xegpu.prefetch_nd",
-    format = "$TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))"
+    format = "$TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))",
+    traits(PrefetchNd(tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout))
 )]
 pub struct PrefetchNdOp {
     #[name = "TensorDesc"]

@@ -3,7 +3,8 @@ use super::*;
 /// loads a n-D block from memory (represented by TensorDesc)to registers (represented by vector)
 #[mlir::op(
     "xegpu.load_nd",
-    format = "$TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)"
+    format = "$TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)",
+    traits(LoadNd(tensor_desc, offsets, const_offsets, packed, transpose, l1_hint, l2_hint, l3_hint, layout, value))
 )]
 pub struct LoadNdOp {
     #[name = "TensorDesc"]

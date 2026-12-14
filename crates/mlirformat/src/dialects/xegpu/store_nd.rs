@@ -3,7 +3,8 @@ use super::*;
 /// stores a n-D block register region back to memory
 #[mlir::op(
     "xegpu.store_nd",
-    format = "$value `,` $TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))"
+    format = "$value `,` $TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))",
+    traits(StoreNd(value, tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout))
 )]
 pub struct StoreNdOp {
     pub value: ValueId,

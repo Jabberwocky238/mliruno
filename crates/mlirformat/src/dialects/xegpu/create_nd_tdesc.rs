@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.create_nd_tdesc",
     format = "$source `` (`,` `shape` `:` index_list($shape, $const_shape)^ `,` `strides``:` index_list($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, CreateNdDesc(source, shape, strides, const_shape, const_strides, tensor_desc))
 )]
 pub struct CreateNdDescOp {
     pub source: ValueId,

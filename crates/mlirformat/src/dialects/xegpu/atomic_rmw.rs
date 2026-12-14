@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.atomic_rmw",
     format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AtomicRmw(tensor_desc, value, result))
 )]
 pub struct AtomicRMWOp {
     pub kind: Attribute<'static>,

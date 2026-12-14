@@ -3,7 +3,8 @@ use super::*;
 /// prefetches a set of scattered data points to cache
 #[mlir::op(
     "xegpu.prefetch",
-    format = "$source `[` $offsets `]` prop-dict attr-dict `:` type(operands)"
+    format = "$source `[` $offsets `]` prop-dict attr-dict `:` type(operands)",
+    traits(Prefetch(source, offsets, l1_hint, l2_hint, l3_hint, offset_align_byte, layout))
 )]
 pub struct PrefetchOp {
     pub source: ValueId,

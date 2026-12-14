@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.dpas",
     format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Dpas(lhs, rhs, acc, layout_a, layout_b, layout_cd, result))
 )]
 pub struct DpasOp {
     pub lhs: ValueId,

@@ -38,6 +38,7 @@ impl XegpuDialect {
     }
 }
 
+mod constraints;
 mod alloc_nbarrier;
 mod atomic_rmw;
 mod convert_layout;
@@ -59,6 +60,7 @@ mod store_nd;
 mod store;
 mod truncf;
 
+use constraints::{AllocNbarrier, Fence, AtomicRmw, ConvertLayout, CreateMemDesc, CreateNdDesc, Dpas, DpasMx, LoadGather, LoadMatrix, LoadNd, Prefetch, PrefetchNd, StoreMatrix, StoreNd, StoreScatter, Truncf, XeGPU_Nbarrier};
 pub use alloc_nbarrier::AllocNbarrierOp;
 pub use atomic_rmw::AtomicRMWOp;
 pub use convert_layout::ConvertLayoutOp;
@@ -79,3 +81,6 @@ pub use store_matrix::StoreMatrixOp;
 pub use store_nd::StoreNdOp;
 pub use store::StoreScatterOp;
 pub use truncf::TruncfOp;
+
+#[cfg(test)]
+mod test_verify;

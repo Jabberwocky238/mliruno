@@ -3,7 +3,8 @@ use super::*;
 /// It allocates a set of named barriers.
 #[mlir::op(
     "xegpu.alloc_nbarrier",
-    format = "$nbarrier_num attr-dict"
+    format = "$nbarrier_num attr-dict",
+    traits(AllocNbarrier(nbarrier_num))
 )]
 pub struct AllocNbarrierOp {
     #[attr(int = "i64")]

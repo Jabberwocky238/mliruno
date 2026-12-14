@@ -3,7 +3,8 @@ use super::*;
 /// load a set of scattered data points from memory.
 #[mlir::op(
     "xegpu.load",
-    format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` type(operands) `->` type($value)"
+    format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` type(operands) `->` type($value)",
+    traits(LoadGather(source, offsets, mask, chunk_size, l1_hint, l2_hint, l3_hint, layout, contiguity, value))
 )]
 pub struct LoadGatherOp {
     pub source: ValueId,
