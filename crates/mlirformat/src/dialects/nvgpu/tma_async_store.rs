@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.tma.async.store",
     format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, TmaAsync(src, tensor_map_descriptor, coordinates))
 )]
 pub struct TmaAsyncStoreOp {
     pub src: ValueId,

@@ -3,7 +3,8 @@ use super::*;
 /// Initializes the accumulator matrix
 #[mlir::op(
     "nvgpu.warpgroup.mma.init.accumulator",
-    format = "attr-dict `->` type($matrixC)"
+    format = "attr-dict `->` type($matrixC)",
+    traits(WarpgroupMmaInitAccumulator(matrix_c))
 )]
 pub struct WarpgroupMmaInitAccumulatorOp {
     #[name = "matrixC"]

@@ -3,7 +3,8 @@ use super::*;
 /// Generate a warpgroup matrix descriptor
 #[mlir::op(
     "nvgpu.warpgroup.generate.descriptor",
-    format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)"
+    format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)",
+    traits(WarpgroupGenerateDescriptor(tensor_map))
 )]
 pub struct WarpgroupGenerateDescriptorOp {
     pub tensor: ValueId,

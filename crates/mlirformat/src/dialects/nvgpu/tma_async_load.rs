@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.tma.async.load",
     format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^ )? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, TmaAsync(dst, tensor_map_descriptor, coordinates))
 )]
 pub struct TmaAsyncLoadOp {
     pub dst: ValueId,

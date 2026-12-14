@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvgpu.extf",
     format = "$in attr-dict `:` type($in) `to` type($out)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, Extf(in_, rnd, relu, out))
 )]
 pub struct ExtfOp {
     #[name = "in"]

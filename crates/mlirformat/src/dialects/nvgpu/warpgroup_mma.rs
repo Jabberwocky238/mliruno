@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "nvgpu.warpgroup.mma",
-    format = "$descriptorA`,` $descriptorB`,` $matrixC attr-dict `:` type($descriptorA) `,` type($descriptorB) `,` type($matrixC) `->` type($matrixD)"
+    format = "$descriptorA`,` $descriptorB`,` $matrixC attr-dict `:` type($descriptorA) `,` type($descriptorB) `,` type($matrixC) `->` type($matrixD)",
+    traits(WarpgroupMma(descriptor_a, descriptor_b, transpose_a, transpose_b, matrix_c, matrix_d))
 )]
 pub struct WarpgroupMmaOp {
     #[name = "descriptorA"]
