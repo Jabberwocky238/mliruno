@@ -3,6 +3,8 @@
 //! 生成的语句在 `&self`、`ctx`、`ssa: &SsaCfg`、`op: OpId`（自己的 id）之下求值，返回 `Result<(), String>`：
 //! 1. 先是全部类型约束项 `约束名(字段, ..)` / `约束名<参数>(字段, ..)`（同 ODS 依次查全部操作数、再查全部结果）：
 //!    约束是实现 `mlirformat::TypeConstraint` 的类型，报错 "operand #k must be [variadic of ].., but got '..'"（k 按平铺的位置数）；
+//!    在它之前先查属性约束项（字段是属性的 `约束(字段)`，约束实现 `mlirformat::AttrConstraint`，
+//!    报错 "attribute 'n' failed to satisfy constraint: .."）；
 //! 2. 其余的项按写的次序（MLIR 里 ODS 的谓词、trait、接口、手写的校验各有先后，写的次序就是检查的次序）：
 //!    - `AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b, ..)`：`mlirformat::TypeMatch`；
 //!    - `TypesMatchWith<X>(from, to)`：`<X as mlirformat::TypesMatchWith>::check`；`HasParent` / `ParentOneOf(A, ..)`：父 op；
@@ -27,6 +29,15 @@ const TYPE_CONSTRAINTS: [&str; 71] = [
     "AnyVectorOfNonZeroRank", "AnyVectorOfAnyRank", "TensorOf", "RankedTensorOf", "AnyTensor", "AnyRankedTensor", "AnySparseTensor", "MemRefOf", "AnyMemRef",
     "LLVM_Type", "LLVM_AnyFloat", "LLVM_AnyPointer", "LLVM_PointerInAddressSpace", "LLVM_AnyStruct", "LLVM_AnyAggregate", "LLVM_AnyVector", "LLVM_VectorOf",
     "LLVM_ScalarOrVectorOf", "TransformHandleTypeInterface", "TransformParamTypeInterface", "TransformValueHandleTypeInterface",
+];
+
+/// 公共属性约束词汇（`mlirformat` 导出的、实现 `AttrConstraint` 的类型，名字同 ODS）；用法同上，项的字段是属性时生成属性约束的检查
+const ATTR_CONSTRAINTS: [&str; 52] = [
+    "AnyAttrOf", "ArrayAttr", "ArrayCount", "ArrayMaxCount", "ArrayMinCount", "BoolAttr", "ConfinedAttr", "DenseArrayCount", "DenseArrayMaxCt", "DenseArrayMinCt",
+    "DenseArrayNonNegative", "DenseArraySorted", "DenseArrayStrictlyPositive", "DenseArrayStrictlySorted", "DenseBoolArrayAttr", "DenseI8ArrayAttr", "DenseI16ArrayAttr",
+    "DenseI32ArrayAttr", "DenseI64ArrayAttr", "DenseIntArrayAttr", "F16Attr", "F32Attr", "F64Attr", "FloatAttr", "I1Attr", "I8Attr", "I16Attr", "I32ArrayAttr", "I32Attr",
+    "I64ArrayAttr", "I64Attr", "IndexAttr", "IntArrayAttr", "IntAttr", "IntIsOneOf", "IntMaxValue", "IntMinValue", "IntNEQValue", "IntNonNegative", "IntPositive",
+    "IntPositivePowerOf2", "IntPowerOf2", "SI32Attr", "SI64Attr", "SIntAttr", "StrAttr", "TypeAttr", "TypeAttrOf", "UI32Attr", "UI64Attr", "UIntAttr", "UnitAttr",
 ];
 
 /// 多字段类型关系的项与 `mlirformat::TypeMatch` 的变体
@@ -54,7 +65,7 @@ fn is_type(c: &Ident, g: Option<&AngleBracketedGenericArguments>) -> bool {
     if c == "TypesMatchWith" {
         return false;
     }
-    g.is_some() || TYPE_CONSTRAINTS.iter().any(|t| c == t)
+    g.is_some() || TYPE_CONSTRAINTS.iter().any(|t| c == t) || ATTR_CONSTRAINTS.iter().any(|t| c == t)
 }
 
 /// 类型约束项写成的类型（`名字` 或 `名字<..>`）
@@ -66,7 +77,7 @@ fn constraint_ty(c: &Ident, g: Option<&AngleBracketedGenericArguments>) -> Token
 fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
     for t in ts {
         match t {
-            TokenTree::Ident(i) if TYPE_CONSTRAINTS.iter().any(|n| i == n) && !out.contains(&i) => out.push(i),
+            TokenTree::Ident(i) if TYPE_CONSTRAINTS.iter().chain(&ATTR_CONSTRAINTS).any(|n| i == n) && !out.contains(&i) => out.push(i),
             TokenTree::Group(g) => vocab_in(g.stream(), out),
             _ => {}
         }
@@ -77,8 +88,11 @@ fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
 pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     let operands: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).collect();
-    let type_items: Vec<(&Ident, Option<&AngleBracketedGenericArguments>, &Vec<Ident>)> =
+    let constraint_items: Vec<(&Ident, Option<&AngleBracketedGenericArguments>, &Vec<Ident>)> =
         items.iter().filter_map(|(c, g, f)| Some((c, g.as_ref(), f.as_ref()?))).filter(|(c, g, _)| is_type(c, *g)).collect();
+    // 字段都是属性的是属性约束，其余是类型约束
+    let is_prop = |id: &Ident| s.by_ident(id).is_some_and(|f| matches!(f.role, Role::Prop { .. }));
+    let (attr_items, type_items): (Vec<_>, Vec<_>) = constraint_items.into_iter().partition(|(_, _, fs)| !fs.is_empty() && fs.iter().all(is_prop));
     for (c, _, fields) in &type_items {
         for id in *fields {
             if !operands.iter().chain(&results).any(|f| f.ident == *id) {
@@ -98,7 +112,15 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
     if !vocab.is_empty() {
         stmts.push(quote!(#[allow(unused_imports)] use ::mliruno::format::{#(#vocab),*};));
     }
-    // 同 ODS：先按次序查全部操作数、再查全部结果的类型，下标按平铺的位置数
+    // 同 ODS：先查属性（按写的次序），报错用 ODS 里的名字
+    for (c, g, fields) in &attr_items {
+        let ty = constraint_ty(c, *g);
+        for id in *fields {
+            let name = s.by_ident(id).map_or_else(|| id.to_string(), |f| f.name.clone());
+            stmts.push(quote!(<#ty as ::mliruno::format::AttrConstraint>::check(#name, &self.#id)?;));
+        }
+    }
+    // 再按次序查全部操作数、再查全部结果的类型，下标按平铺的位置数
     for (what, fields) in [("operand", &operands), ("result", &results)] {
         let mut each = Vec::new();
         for f in fields.iter() {

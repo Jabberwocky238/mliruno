@@ -1,0 +1,615 @@
+//! 属性约束（上游 `CommonAttrConstraints.td`）：trait [`AttrConstraint`] 与常用的属性种类、`ConfinedAttr` 的谓词，名字同 ODS，summary 逐字照上游。
+//!
+//! `#[mlir::op(.., traits(..))]` 里的项的字段是属性 / property 时，宏生成 `<约束 as AttrConstraint>::check("ODS 名字", &self.字段)`，
+//! 报错 "attribute 'm' failed to satisfy constraint: <summary>"（同上游，在操作数类型之前查）。写法：
+//! - 种类：`I32Attr(m)`、`DenseI64ArrayAttr(offsets)`；
+//! - 受限：`ConfinedAttr<I32Attr, IntIsOneOf<16, 32>>(m)`，多个谓词写成元组 `ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`
+//!   （谓词元组是"全都满足"，名字以空格相连，同 `ConfinedAttr` 的 `!foldl`）；
+//! - 任一种类：`AnyAttrOf<(I32Attr, I64Attr)>(x)`（名字以 " or " 相连）。
+//!
+//! 字段是 `Option<Attribute>` 时没有就不查（`OptionalAttr` / `DefaultValuedAttr` 同上游）。
+
+#![allow(non_camel_case_types)]
+
+use alloc::{format, string::String, vec::Vec};
+use core::marker::PhantomData;
+
+use mlircontext::{Attribute, FloatKind, Signedness, Type};
+
+/// 属性字段：取出要查的属性（没有时为 `None`，不查）
+pub trait AttrField {
+    fn attr(&self) -> Option<&Attribute<'_>>;
+}
+
+impl AttrField for Attribute<'_> {
+    fn attr(&self) -> Option<&Attribute<'_>> {
+        Some(self)
+    }
+}
+
+impl AttrField for Option<Attribute<'_>> {
+    fn attr(&self) -> Option<&Attribute<'_>> {
+        self.as_ref()
+    }
+}
+
+/// 一种属性约束：判定与报错里的名字（上游约束的 `summary`）
+pub trait AttrConstraint {
+    fn holds(a: &Attribute<'_>) -> bool;
+
+    fn summary() -> String;
+
+    /// 名为 `name` 的属性须满足约束；字段里没有属性时不查。报错同上游
+    fn check(name: &str, field: &impl AttrField) -> Result<(), String> {
+        match field.attr() {
+            Some(a) if !Self::holds(a) => Err(format!("attribute '{name}' failed to satisfy constraint: {}", Self::summary())),
+            _ => Ok(()),
+        }
+    }
+}
+
+// 谓词元组：全都满足，名字以空格相连（只在 `ConfinedAttr` 里用）
+macro_rules! all_of_tuple {
+    ($($t:ident),+) => {
+        impl<$($t: AttrConstraint),+> AttrConstraint for ($($t,)+) {
+            fn holds(a: &Attribute<'_>) -> bool {
+                $($t::holds(a))&&+
+            }
+
+            fn summary() -> String {
+                let names = [$($t::summary()),+];
+                names.join(" ")
+            }
+        }
+    };
+}
+
+all_of_tuple!(A);
+all_of_tuple!(A, B);
+all_of_tuple!(A, B, C);
+all_of_tuple!(A, B, C, D);
+
+/// `ConfinedAttr<attr, [谓词, ..]>`：种类 `A` 且满足谓词 `P`；名字是 `A` 的名字后接各谓词的名字
+pub struct ConfinedAttr<A, P>(PhantomData<(A, P)>);
+
+impl<A: AttrConstraint, P: AttrConstraint> AttrConstraint for ConfinedAttr<A, P> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        A::holds(a) && P::holds(a)
+    }
+
+    fn summary() -> String {
+        format!("{} {}", A::summary(), P::summary())
+    }
+}
+
+/// `AnyAttrOf<[A, B, ..]>`：写成 `AnyAttrOf<(A, B, ..)>`，任一满足，名字以 " or " 相连
+pub struct AnyAttrOf<T>(PhantomData<T>);
+
+/// 任一满足的元组（只在 `AnyAttrOf` 里用；裸元组是"全都满足"）
+pub trait AnyOfAttrs {
+    fn holds_any(a: &Attribute<'_>) -> bool;
+    fn summaries() -> Vec<String>;
+}
+
+macro_rules! any_of_tuple {
+    ($($t:ident),+) => {
+        impl<$($t: AttrConstraint),+> AnyOfAttrs for ($($t,)+) {
+            fn holds_any(a: &Attribute<'_>) -> bool {
+                $($t::holds(a))||+
+            }
+
+            fn summaries() -> Vec<String> {
+                alloc::vec![$($t::summary()),+]
+            }
+        }
+    };
+}
+
+any_of_tuple!(A, B);
+any_of_tuple!(A, B, C);
+any_of_tuple!(A, B, C, D);
+any_of_tuple!(A, B, C, D, E);
+
+impl<T: AnyOfAttrs> AttrConstraint for AnyAttrOf<T> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        T::holds_any(a)
+    }
+
+    fn summary() -> String {
+        T::summaries().join(" or ")
+    }
+}
+
+// ---- 种类 ----
+
+/// 整数属性的值与类型（没写类型的整数是 `i64`）
+fn int_attr<'t>(a: &'t Attribute<'_>) -> Option<(i128, Option<&'t Type<'t>>)> {
+    let Attribute::Int { ty, .. } = a else { return None };
+    Some((a.int().ok()?, ty.as_ref()))
+}
+
+/// 整数属性的类型是 `signedness`、`width` 位的整数
+fn int_of(a: &Attribute<'_>, signedness: Signedness, w: u32) -> bool {
+    match int_attr(a) {
+        Some((_, None)) => signedness == Signedness::Signless && w == 64,
+        Some((_, Some(Type::Integer { signedness: s, width }))) => *s == signedness && *width == w,
+        _ => false,
+    }
+}
+
+/// `I<w>Attr`：`I1Attr` .. `I64Attr`（无符号性整数）
+pub struct IntAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for IntAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_of(a, Signedness::Signless, W)
+    }
+
+    fn summary() -> String {
+        format!("{W}-bit signless integer attribute")
+    }
+}
+
+pub type I1Attr = IntAttr<1>;
+pub type I8Attr = IntAttr<8>;
+pub type I16Attr = IntAttr<16>;
+pub type I32Attr = IntAttr<32>;
+pub type I64Attr = IntAttr<64>;
+
+/// `SI<w>Attr`（有符号整数）
+pub struct SIntAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for SIntAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_of(a, Signedness::Signed, W)
+    }
+
+    fn summary() -> String {
+        format!("{W}-bit signed integer attribute")
+    }
+}
+
+pub type SI32Attr = SIntAttr<32>;
+pub type SI64Attr = SIntAttr<64>;
+
+/// `UI<w>Attr`（无符号整数）
+pub struct UIntAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for UIntAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_of(a, Signedness::Unsigned, W)
+    }
+
+    fn summary() -> String {
+        format!("{W}-bit unsigned integer attribute")
+    }
+}
+
+pub type UI32Attr = UIntAttr<32>;
+pub type UI64Attr = UIntAttr<64>;
+
+/// `IndexAttr`
+pub struct IndexAttr;
+
+impl AttrConstraint for IndexAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(int_attr(a), Some((_, Some(Type::Index))))
+    }
+
+    fn summary() -> String {
+        String::from("index attribute")
+    }
+}
+
+/// `F16Attr` / `F32Attr` / `F64Attr`
+pub struct FloatAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for FloatAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        let want = match W {
+            16 => FloatKind::F16,
+            32 => FloatKind::F32,
+            _ => FloatKind::F64,
+        };
+        // 没写类型的浮点是 f64
+        matches!(a, Attribute::Float { ty: Some(Type::Float(k)), .. } if *k == want) || (W == 64 && matches!(a, Attribute::Float { ty: None, .. }))
+    }
+
+    fn summary() -> String {
+        format!("{W}-bit float attribute")
+    }
+}
+
+pub type F16Attr = FloatAttr<16>;
+pub type F32Attr = FloatAttr<32>;
+pub type F64Attr = FloatAttr<64>;
+
+/// `BoolAttr`
+pub struct BoolAttr;
+
+impl AttrConstraint for BoolAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Bool(_))
+    }
+
+    fn summary() -> String {
+        String::from("bool attribute")
+    }
+}
+
+/// `UnitAttr`
+pub struct UnitAttr;
+
+impl AttrConstraint for UnitAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Unit)
+    }
+
+    fn summary() -> String {
+        String::from("unit attribute")
+    }
+}
+
+/// `StrAttr`
+pub struct StrAttr;
+
+impl AttrConstraint for StrAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Str { .. })
+    }
+
+    fn summary() -> String {
+        String::from("string attribute")
+    }
+}
+
+/// `TypeAttr`
+pub struct TypeAttr;
+
+impl AttrConstraint for TypeAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Type(_))
+    }
+
+    fn summary() -> String {
+        String::from("any type attribute")
+    }
+}
+
+/// `TypeAttrOf<T>`：类型满足类型约束 `T`
+pub struct TypeAttrOf<T>(PhantomData<T>);
+
+impl<T: super::TypeConstraint> AttrConstraint for TypeAttrOf<T> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Type(t) if T::holds(t))
+    }
+
+    fn summary() -> String {
+        format!("type attribute of {}", T::summary())
+    }
+}
+
+/// `ArrayAttr`
+pub struct ArrayAttr;
+
+impl AttrConstraint for ArrayAttr {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Array(_))
+    }
+
+    fn summary() -> String {
+        String::from("array attribute")
+    }
+}
+
+/// `I32ArrayAttr` / `I64ArrayAttr`：元素都是该位宽整数属性的数组
+pub struct IntArrayAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for IntArrayAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::Array(xs) if xs.iter().all(|x| int_of(x, Signedness::Signless, W)))
+    }
+
+    fn summary() -> String {
+        format!("{W}-bit integer array attribute")
+    }
+}
+
+pub type I32ArrayAttr = IntArrayAttr<32>;
+pub type I64ArrayAttr = IntArrayAttr<64>;
+
+/// `DenseI<w>ArrayAttr`（`DenseBoolArrayAttr` 即 `DenseIntArrayAttr<1>`）
+pub struct DenseIntArrayAttr<const W: u32>;
+
+impl<const W: u32> AttrConstraint for DenseIntArrayAttr<W> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        matches!(a, Attribute::DenseArray { ty: Type::Integer { width, .. }, .. } if *width == W)
+    }
+
+    fn summary() -> String {
+        format!("i{W} dense array attribute")
+    }
+}
+
+pub type DenseBoolArrayAttr = DenseIntArrayAttr<1>;
+pub type DenseI8ArrayAttr = DenseIntArrayAttr<8>;
+pub type DenseI16ArrayAttr = DenseIntArrayAttr<16>;
+pub type DenseI32ArrayAttr = DenseIntArrayAttr<32>;
+pub type DenseI64ArrayAttr = DenseIntArrayAttr<64>;
+
+// ---- ConfinedAttr 的谓词 ----
+
+fn int_value(a: &Attribute<'_>) -> Option<i128> {
+    int_attr(a).map(|(v, _)| v)
+}
+
+/// `IntMinValue<n>`
+pub struct IntMinValue<const N: i64>;
+
+impl<const N: i64> AttrConstraint for IntMinValue<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v >= i128::from(N))
+    }
+
+    fn summary() -> String {
+        format!("whose minimum value is {N}")
+    }
+}
+
+/// `IntMaxValue<n>`
+pub struct IntMaxValue<const N: i64>;
+
+impl<const N: i64> AttrConstraint for IntMaxValue<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v <= i128::from(N))
+    }
+
+    fn summary() -> String {
+        format!("whose maximum value is {N}")
+    }
+}
+
+/// `IntNEQValue<n>`
+pub struct IntNEQValue<const N: i64>;
+
+impl<const N: i64> AttrConstraint for IntNEQValue<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v != i128::from(N))
+    }
+
+    fn summary() -> String {
+        format!("whose value is not {N}")
+    }
+}
+
+/// `IntNonNegative`
+pub struct IntNonNegative;
+
+impl AttrConstraint for IntNonNegative {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v >= 0)
+    }
+
+    fn summary() -> String {
+        String::from("whose value is non-negative")
+    }
+}
+
+/// `IntPositive`
+pub struct IntPositive;
+
+impl AttrConstraint for IntPositive {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v > 0)
+    }
+
+    fn summary() -> String {
+        String::from("whose value is positive")
+    }
+}
+
+/// `IntPowerOf2`
+pub struct IntPowerOf2;
+
+impl AttrConstraint for IntPowerOf2 {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| v > 0 && v & (v - 1) == 0)
+    }
+
+    fn summary() -> String {
+        String::from("whose value is a power of two > 0")
+    }
+}
+
+/// `IntPositivePowerOf2`（`AllAttrOf<[IntPositive, IntPowerOf2]>`，名字以 " and " 相连）
+pub struct IntPositivePowerOf2;
+
+impl AttrConstraint for IntPositivePowerOf2 {
+    fn holds(a: &Attribute<'_>) -> bool {
+        IntPositive::holds(a) && IntPowerOf2::holds(a)
+    }
+
+    fn summary() -> String {
+        format!("{} and {}", IntPositive::summary(), IntPowerOf2::summary())
+    }
+}
+
+/// 未用的 `IntIsOneOf` 参数位（`i64::MIN`）
+const NONE: i64 = i64::MIN;
+
+/// `IntIsOneOf<[a, b, ..]>`：写成 `IntIsOneOf<a, b, ..>`（至多 8 个）
+pub struct IntIsOneOf<
+    const A: i64,
+    const B: i64 = { i64::MIN },
+    const C: i64 = { i64::MIN },
+    const D: i64 = { i64::MIN },
+    const E: i64 = { i64::MIN },
+    const F: i64 = { i64::MIN },
+    const G: i64 = { i64::MIN },
+    const H: i64 = { i64::MIN },
+>;
+
+impl<const A: i64, const B: i64, const C: i64, const D: i64, const E: i64, const F: i64, const G: i64, const H: i64> AttrConstraint for IntIsOneOf<A, B, C, D, E, F, G, H> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        int_value(a).is_some_and(|v| [A, B, C, D, E, F, G, H].iter().any(|x| *x != NONE && i128::from(*x) == v))
+    }
+
+    fn summary() -> String {
+        let vals: Vec<String> = [A, B, C, D, E, F, G, H].iter().filter(|x| **x != NONE).map(|x| format!("{x}")).collect();
+        format!("whose value is one of {{{}}}", vals.join(", "))
+    }
+}
+
+/// 数组属性的项数（`Array` 或稠密数组）
+fn count(a: &Attribute<'_>) -> Option<usize> {
+    match a {
+        Attribute::Array(xs) => Some(xs.len()),
+        Attribute::DenseArray { values, .. } => Some(values.len()),
+        _ => None,
+    }
+}
+
+/// `ArrayCount<n>` / `DenseArrayCount<n>`
+pub struct ArrayCount<const N: usize>;
+
+impl<const N: usize> AttrConstraint for ArrayCount<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        count(a) == Some(N)
+    }
+
+    fn summary() -> String {
+        format!("with exactly {N} elements")
+    }
+}
+
+pub type DenseArrayCount<const N: usize> = ArrayCount<N>;
+
+/// `ArrayMinCount<n>` / `DenseArrayMinCt<n>`
+pub struct ArrayMinCount<const N: usize>;
+
+impl<const N: usize> AttrConstraint for ArrayMinCount<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        count(a).is_some_and(|c| c >= N)
+    }
+
+    fn summary() -> String {
+        format!("with at least {N} elements")
+    }
+}
+
+pub type DenseArrayMinCt<const N: usize> = ArrayMinCount<N>;
+
+/// `ArrayMaxCount<n>` / `DenseArrayMaxCt<n>`
+pub struct ArrayMaxCount<const N: usize>;
+
+impl<const N: usize> AttrConstraint for ArrayMaxCount<N> {
+    fn holds(a: &Attribute<'_>) -> bool {
+        count(a).is_some_and(|c| c <= N)
+    }
+
+    fn summary() -> String {
+        format!("with at most {N} elements")
+    }
+}
+
+pub type DenseArrayMaxCt<const N: usize> = ArrayMaxCount<N>;
+
+/// 稠密数组的值（不是稠密数组时为 `None`）
+fn dense(a: &Attribute<'_>) -> Option<Vec<i64>> {
+    matches!(a, Attribute::DenseArray { .. }).then(|| a.dense_values()).flatten()
+}
+
+/// `DenseArrayStrictlyPositive<..>`（不带参数：数组种类由字段的种类约束查）
+pub struct DenseArrayStrictlyPositive;
+
+impl AttrConstraint for DenseArrayStrictlyPositive {
+    fn holds(a: &Attribute<'_>) -> bool {
+        dense(a).is_some_and(|v| v.iter().all(|x| *x > 0))
+    }
+
+    fn summary() -> String {
+        String::from("whose value is positive")
+    }
+}
+
+/// `DenseArrayNonNegative<..>`
+pub struct DenseArrayNonNegative;
+
+impl AttrConstraint for DenseArrayNonNegative {
+    fn holds(a: &Attribute<'_>) -> bool {
+        dense(a).is_some_and(|v| v.iter().all(|x| *x >= 0))
+    }
+
+    fn summary() -> String {
+        String::from("whose value is non-negative")
+    }
+}
+
+/// `DenseArraySorted<..>`
+pub struct DenseArraySorted;
+
+impl AttrConstraint for DenseArraySorted {
+    fn holds(a: &Attribute<'_>) -> bool {
+        dense(a).is_some_and(|v| v.windows(2).all(|w| w[0] <= w[1]))
+    }
+
+    fn summary() -> String {
+        String::from("should be in non-decreasing order")
+    }
+}
+
+/// `DenseArrayStrictlySorted<..>`
+pub struct DenseArrayStrictlySorted;
+
+impl AttrConstraint for DenseArrayStrictlySorted {
+    fn holds(a: &Attribute<'_>) -> bool {
+        dense(a).is_some_and(|v| v.windows(2).all(|w| w[0] < w[1]))
+    }
+
+    fn summary() -> String {
+        String::from("should be in increasing order")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::string::String;
+
+    use mlircontext::{Attribute, Str, Type};
+
+    use super::*;
+
+    fn int(v: i64, w: u32) -> Attribute<'static> {
+        Attribute::Int { lit: Str::Owned(format!("{v}")), ty: Some(Type::int(w)) }
+    }
+
+    #[test]
+    fn confined_int() {
+        type M = ConfinedAttr<I32Attr, IntIsOneOf<4, 16, 32>>;
+        assert!(M::holds(&int(16, 32)));
+        assert!(!M::holds(&int(8, 32)));
+        assert!(!M::holds(&int(16, 64)));
+        assert_eq!(M::check("m", &int(8, 32)), Err(String::from("attribute 'm' failed to satisfy constraint: 32-bit signless integer attribute whose value is one of {4, 16, 32}")));
+        type R = ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>;
+        assert_eq!(R::summary(), "64-bit signless integer attribute whose minimum value is 0 whose maximum value is 15");
+        assert!(R::holds(&int(15, 64)) && !R::holds(&int(-1, 64)));
+        assert_eq!(<ConfinedAttr<I32Attr, IntMinValue<{ -1 }>>>::summary(), "32-bit signless integer attribute whose minimum value is -1");
+    }
+
+    #[test]
+    fn optional_and_any_of() {
+        let none: Option<Attribute<'static>> = None;
+        assert_eq!(I32Attr::check("x", &none), Ok(()));
+        type A = AnyAttrOf<(I32Attr, I64Attr)>;
+        assert_eq!(A::summary(), "32-bit signless integer attribute or 64-bit signless integer attribute");
+        assert!(A::holds(&int(1, 64)));
+    }
+
+    #[test]
+    fn dense_arrays() {
+        let a = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![Str::from("1"), Str::from("3")].into_boxed_slice() };
+        assert!(<ConfinedAttr<DenseI64ArrayAttr, (DenseArrayStrictlySorted, DenseArrayNonNegative)>>::holds(&a));
+        assert!(!DenseI32ArrayAttr::holds(&a));
+        assert_eq!(<ConfinedAttr<DenseI64ArrayAttr, DenseArrayCount<3>>>::summary(), "i64 dense array attribute with exactly 3 elements");
+    }
+}

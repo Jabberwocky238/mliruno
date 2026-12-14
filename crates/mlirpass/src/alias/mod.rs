@@ -2,7 +2,7 @@
 //! 的 pass 都经这里问，不各自判断。
 //!
 //! 输入只有两样：
-//! - 访存事实：op 定义里声明的 [`MemAccess`]（`traits(Reads(..), Writes(..), ..)`），经 [`AccessTable`] 按 op 名取；
+//! - 访存事实：op 定义里声明的 [`mlirformat::MemAccess`]（`traits(Reads(..), Writes(..), ..)`），经注册表 `Dialects::mem_access` 取；
 //!   没声明、也没有 `NoMemoryEffect` 的 op 访存不明，按"什么都可能读写"处理。
 //! - 函数本身：入口块参数与函数的参数属性（`llvm.noalias`）、`alloca` / 全局量、地址的派生关系。
 //!
@@ -18,61 +18,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, Context, IdSet, OpId, RegionId, Str, Traits, ValueId};
+use mlircontext::{ApInt, Attribute, IdSet, OpId, RegionId, Str, ValueId};
 use mlirformat::dialects::llvm;
-use mlirformat::{Access, AccessResource, AccessSize, Def, Entry, MemAccess, SsaCfg, Table, Typed};
+use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
+mod effects;
 mod layout;
-mod uses;
 
-pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
+pub(crate) use effects::MemEffects;
 
 pub(crate) use layout::{agg, ext, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
-
-/// 访存事实的登记表：op 名 → 声明了 [`MemAccess`] 的 op 类型
-#[derive(Default)]
-pub(crate) struct AccessTable {
-    table: Table<dyn Handler>,
-}
-
-/// 表里的一项：取出具体 op 结构体后调 [`MemAccess::mem_access`]
-trait Handler: Send + Sync {
-    fn accesses(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Access>) -> bool;
-}
-
-impl<T: for<'a> mlircontext::Op<'a> + MemAccess> Handler for Typed<T> {
-    fn accesses(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Access>) -> bool {
-        let Some(acc) = ssa.op(op).get::<T>().and_then(|t| t.mem_access(ssa, op)) else { return false };
-        out.extend(acc);
-        true
-    }
-}
-
-impl<T: for<'a> mlircontext::Op<'a> + MemAccess + 'static> Entry<T> for dyn Handler {
-    fn entry() -> alloc::boxed::Box<Self> {
-        alloc::boxed::Box::new(Typed::<T>::new())
-    }
-}
-
-impl AccessTable {
-    /// 登记了上游方言里声明了访存事实的 op
-    pub(crate) fn upstream() -> Self {
-        let mut table: Table<dyn Handler> = Table::new();
-        table.add::<llvm::LoadOp>().add::<llvm::StoreOp>().add::<llvm::MemcpyOp>().add::<llvm::MemmoveOp>().add::<llvm::MemsetOp>();
-        table.add::<llvm::MemcpyInlineOp>().add::<llvm::MemsetInlineOp>();
-        Self { table }
-    }
-
-    /// `op` 的访存；访存不明时为 `None`（`NoMemoryEffect` 的 op 为空）
-    pub(crate) fn of(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
-        let data = ssa.op(op).data();
-        if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
-            return Some(Vec::new());
-        }
-        let mut out = Vec::new();
-        self.table.get(data.name())?.accesses(ssa, op, &mut out).then_some(out)
-    }
-}
 
 /// 两处访存的关系
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,11 +170,6 @@ impl FuncAlias {
         l
     }
 
-    /// 地址 `p` 的基对象上不知道偏移、大小的位置（副作用里只给了地址的写）
-    pub(crate) fn base_of(&self, ssa: &SsaCfg<'_>, p: ValueId) -> MemLoc {
-        MemLoc { off: None, size: None, ..self.loc_at(ssa, p, None) }
-    }
-
     /// 两个位置的关系
     pub(crate) fn alias_loc(&self, a: &MemLoc, b: &MemLoc) -> AliasResult {
         // 区间末尾；溢出时算不知道
@@ -276,9 +226,29 @@ fn scoped_no_alias(a: &Access, b: &Access) -> bool {
     !sc.is_empty() && sc.iter().all(|s| na.contains(s))
 }
 
-/// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
+/// 指针 `a`（或由它常量偏移派生的地址）被读写、`getelementptr` 以外的 op 用到：地址逃逸了
 fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    uses_of(ssa, a, &LlvmLayout { ptr_bits: 64 }).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+    let mut work = vec![a];
+    while let Some(v) = work.pop() {
+        for u in ssa.value(v).uses() {
+            if let Some(g) = ssa.op(u.op).get::<llvm::GEPOp>() {
+                if g.base == v && !g.dynamic_indices.contains(&v) {
+                    work.push(ssa.op(u.op).result(0));
+                    continue;
+                }
+            } else if let Some(l) = ssa.op(u.op).get::<llvm::LoadOp>() {
+                if l.addr == v {
+                    continue;
+                }
+            } else if let Some(s) = ssa.op(u.op).get::<llvm::StoreOp>() {
+                if s.addr == v && s.value != v {
+                    continue;
+                }
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// 第 `i` 个参数有属性 `name`
