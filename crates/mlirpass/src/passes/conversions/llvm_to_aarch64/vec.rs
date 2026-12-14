@@ -1107,6 +1107,35 @@ impl Widened {
 
 /// 已选成 `ushll{2}` / `sshll{2}` 的值（见 `widen_half`）
 fn widened(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
+    let w = widened_raw(e, v)?;
+    Some(high_of(e, w))
+}
+
+/// 低半加宽的源其实是另一个向量的高半（`ext #8` 挪下来，可能再经 `fmov d, d`，rustc 后端的 `vget_high` 就是这样）：
+/// 改记成那个向量的高半，用 `*2` 形式直接读（同 LLVM 的 `umull2` / `umlal2`）；只是 `fmov d, d` 取的低半就直接读原向量
+fn high_of(e: &Emit<'_, '_, '_>, w: Widened) -> Widened {
+    if w.hi {
+        return w;
+    }
+    let ssa = e.rw.ssa();
+    // 先剥掉还没消掉的类型转换（`fmov d` 的结果是 d，这里要的是 q，`get` 接了一个转换，收尾时才对上）
+    let mut s = w.src;
+    while let Some(c) = ssa.value(s).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+        && let [x] = c.inputs[..]
+    {
+        s = x;
+    }
+    // `fmov d, d` 取的低 64 位
+    let Some(f) = ssa.value(s).defining::<aarch64::Fmov>().filter(|f| f.rd.size == FpSize::D) else { return w };
+    match ssa.value(f.rn).defining::<aarch64::ExtV>() {
+        // 再往前是 `ext #8` 挪下来的高半：那个向量的高半
+        Some(x) if x.rn == x.rm && x.imm == UImm::<4>(8) => Widened { src: x.rn, hi: true, ..w },
+        // 只是取低半：加宽指令本来只读源的低 64 位，直接读原向量
+        _ => Widened { src: f.rn, ..w },
+    }
+}
+
+fn widened_raw(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
     let x = e.get(v)?;
     let ssa = e.rw.ssa();
     if let Some(u) = ssa.value(x).defining::<aarch64::UshllV8b>() {
@@ -1150,6 +1179,16 @@ fn widened(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
 
 /// 已选成 `umull{2}` / `smull{2}` 的值：（Vn，Vm，两边的加宽方式）
 fn widened_product(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, ValueId, Widened)> {
+    let (a, b, w) = widened_product_raw(e, v)?;
+    // 两个乘数都是别的向量的高半：改用它们的 `*2` 形式
+    let (ha, hb) = (high_of(e, Widened { src: a, ..w }), high_of(e, Widened { src: b, ..w }));
+    if !w.hi && ha.hi == hb.hi {
+        return Some((ha.src, hb.src, ha));
+    }
+    Some((a, b, w))
+}
+
+fn widened_product_raw(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, ValueId, Widened)> {
     let ssa = e.rw.ssa();
     if let Some(m) = ssa.value(v).defining::<aarch64::UmullV8b>() {
         return Some((m.rn, m.rm, Widened { src: m.rn, hi: false, from: 8, signed: false }));
