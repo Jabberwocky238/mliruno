@@ -6,7 +6,8 @@
 //! - 比较：相等看两半异或的或；大小看高半，高半相等时看低半（无符号），条件选择。
 //! - 扩展、截断、常量、`select`、取数存数按半做；`ctlz` / `cttz` 两半各算再选；`bswap` / `bitreverse` 两半各翻再交换
 //!   （目标有翻转指令时）；除法、取余、与浮点互转调 compiler-rt / libgcc（`__divti3` / `__floattidf` …）。
-//! - 各 op 的 [`Select`] 先试这里的同名函数：不是 `i128` 时返回 `false`、不改 IR，接着走窄整数 / 浮点的展开。
+//! - 这里只放拆半的公共辅助；每个 op 的 `i128` 入口（`wide_<名>`）写在它自己的 [`Select`] 旁边（SPEC 12.17.4-1″），
+//!   不是 `i128` 时返回 `false`、不改 IR，接着走窄整数 / 浮点的展开。
 
 use alloc::string::String;
 
@@ -17,24 +18,24 @@ use super::{Isel, IselTarget, Ret, Select, SelectRule, is_wide};
 use crate::{Rewriter, RuleTable};
 
 /// 结果是不是 `i128`
-fn wide_result(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+pub(super) fn wide_result(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     is_wide(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
 }
 
 /// 用一对值替换 `op` 的结果
-fn done<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lo: ValueId, hi: ValueId) -> bool {
+pub(super) fn done<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lo: ValueId, hi: ValueId) -> bool {
     e.replace_many(op, &[lo, hi]);
     true
 }
 
 /// 发射器 `E` 的条件码（相等，不等，无符号小于）
-fn cc<'s, 'a, E: Isel<'s, 'a>>(_: &E) -> (u8, u8, u8) {
+pub(super) fn cc<'s, 'a, E: Isel<'s, 'a>>(_: &E) -> (u8, u8, u8) {
     (E::EQ, E::NE, E::LO)
 }
 
 /// 两个 `i128` 操作数的（低半，高半）
 #[allow(clippy::type_complexity)]
-fn operands<'s, 'a>(e: &mut impl Isel<'s, 'a>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
+pub(super) fn operands<'s, 'a>(e: &mut impl Isel<'s, 'a>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
     Some((e.pair(a)?, e.pair(b)?))
 }
 
@@ -107,9 +108,6 @@ pub(super) fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
     let hi = f(e, a1, b1);
     done(e, op, lo, hi)
 }
-
-
-
 
 /// 移位的种类
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,11 +203,8 @@ fn shift_var<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Shift, a0: ValueId, a1: Valu
     }
 }
 
-
-
-
 /// 调库函数 `name`，结果是 `rets` 类的值；结果是 `i128` 时为一对
-fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: String, args: &[ValueId], rets: &[Ret]) -> bool {
+pub(super) fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: String, args: &[ValueId], rets: &[Ret]) -> bool {
     let Some(vals) = e.libcall(name, args, rets) else { return false };
     if vals.len() == 2 {
         e.replace_many(op, &vals);
@@ -227,12 +222,8 @@ pub(super) fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &st
     libcall(e, op, alloc::format!("__{base}ti3"), &[a, b], &[Ret::X64, Ret::X64])
 }
 
-
-
-
-
 /// `i128` 比较的结果（0 / 1）
-fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: ValueId, b: ValueId) -> Option<ValueId> {
+pub(super) fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: ValueId, b: ValueId) -> Option<ValueId> {
     let ((a0, a1), (b0, b1)) = operands(e, a, b)?;
     let v = match p {
         ICmpPredicate::Eq | ICmpPredicate::Ne => {
@@ -261,17 +252,7 @@ fn compare<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, p: ICmpPredicate, a: ValueId, b: 
     Some(v)
 }
 
-/// `llvm::ICmpOp`（`i128`）
-pub(super) fn icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
-    if !is_wide(e.rw().ssa().value(r.lhs).ty()) {
-        return false;
-    }
-    let Some(v) = compare(e, r.predicate, r.lhs, r.rhs) else { return false };
-    e.replace(op, &[v]);
-    true
-}
-
-fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<(ValueId, ValueId)> {
+pub(super) fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<(ValueId, ValueId)> {
     let c = e.get(r.condition)?;
     let ((t0, t1), (f0, f1)) = operands(e, r.true_value, r.false_value)?;
     let f = e.test(c);
@@ -280,17 +261,8 @@ fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<(Val
     Some((lo, hi))
 }
 
-/// `llvm::SelectOp`（`i128`）
-pub(super) fn select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
-    if !is_wide(&r.res) {
-        return false;
-    }
-    let Some((lo, hi)) = halves(e, r) else { return false };
-    done(e, op, lo, hi)
-}
-
 /// 扩展到 `i128`（值已按约定符号扩展到 64 位）
-fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
+pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -306,52 +278,8 @@ fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: V
     done(e, op, lo, hi)
 }
 
-/// `llvm::ZExtOp`（`i128`）
-pub(super) fn zext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ZExtOp) -> bool {
-    extend(e, op, false, r.arg)
-}
-
-/// `llvm::SExtOp`（`i128`）
-pub(super) fn sext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SExtOp) -> bool {
-    extend(e, op, true, r.arg)
-}
-
-/// 从 `i128` 截断：取低半，按约定扩展
-/// `llvm::TruncOp`（`i128`）
-pub(super) fn trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
-    let Some(w) = E::width_of(&r.res) else { return false };
-    let Some((lo, _)) = e.pair(r.arg) else { return false };
-    let v = match w {
-        1 => e.and_imm(lo, 1),
-        64 => lo,
-        _ => e.sext(lo, w),
-    };
-    e.replace(op, &[v]);
-    true
-}
-
-/// 常量：拆成两半放进寄存器
-/// `llvm::ConstantOp`（`i128`）
-pub(super) fn constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
-    if !wide_result(e.rw(), op) {
-        return false;
-    }
-    let v = e.rw().ssa().op(op).result(0);
-    let Some((lo, hi)) = e.pair(v) else { return false };
-    done(e, op, lo, hi)
-}
-
-/// `poison` / `undef` / `zero`：两半都是 0
-pub(super) fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
-    if !wide_result(e.rw(), op) {
-        return false;
-    }
-    let z = e.zero();
-    done(e, op, z, z)
-}
-
 /// 非原子的
-fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
+pub(super) fn plain(o: Option<llvm::AtomicOrdering>) -> bool {
     matches!(o, None | Some(llvm::AtomicOrdering::NotAtomic))
 }
 
@@ -391,7 +319,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
 }
 
 /// `ctlz` / `cttz`：两半各算，按高半（`ctlz`）/ 低半（`cttz`）是否为零选
-fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, leading: bool) -> bool {
+pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, leading: bool) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -408,18 +336,8 @@ fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, lea
     done(e, op, lo, z)
 }
 
-/// `llvm::CountLeadingZerosOp`（`i128`）
-pub(super) fn ctlz<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountLeadingZerosOp) -> bool {
-    count_zeros(e, op, r.in_, true)
-}
-
-/// `llvm::CountTrailingZerosOp`（`i128`）
-pub(super) fn cttz<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountTrailingZerosOp) -> bool {
-    count_zeros(e, op, r.in_, false)
-}
-
 /// `bswap` / `bitreverse`：两半各自翻转后交换（目标没有翻转指令时不匹配）
-fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
+pub(super) fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -428,18 +346,8 @@ fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: 
     done(e, op, lo, hi)
 }
 
-/// `llvm::ByteSwapOp`（`i128`）
-pub(super) fn bswap<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ByteSwapOp) -> bool {
-    reverse(e, op, r.in_, true)
-}
-
-/// `llvm::BitReverseOp`（`i128`）
-pub(super) fn bitreverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::BitReverseOp) -> bool {
-    reverse(e, op, r.in_, false)
-}
-
 /// 浮点类型的库函数后缀与类
-fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
+pub(super) fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
     match t {
         Type::Float(FloatKind::F32) => Some(("sf", Ret::F32)),
         Type::Float(FloatKind::F64) => Some(("df", Ret::F64)),
@@ -448,7 +356,7 @@ fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
 }
 
 /// `i128` 转浮点：`__float{un,}ti{sf,df}`
-fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     if !is_wide(e.rw().ssa().value(arg).ty()) {
         return false;
     }
@@ -457,57 +365,14 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     libcall(e, op, alloc::format!("__float{un}ti{sfx}"), &[arg], &[c])
 }
 
-/// `llvm::SIToFPOp`（`i128`）
-pub(super) fn sitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
-    int_to_fp(e, op, true, r.arg, &r.res)
-}
-
-/// `llvm::UIToFPOp`（`i128`）
-pub(super) fn uitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
-    int_to_fp(e, op, false, r.arg, &r.res)
-}
-
 /// 浮点转 `i128`：`__fix{uns,}{sf,df}ti`
-fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
+pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
     let Some((sfx, _)) = float(e.rw().ssa().value(arg).ty()) else { return false };
     let uns = if signed { "" } else { "uns" };
     libcall(e, op, alloc::format!("__fix{uns}{sfx}ti"), &[arg], &[Ret::X64, Ret::X64])
-}
-
-/// `llvm::FPToSIOp`（`i128`）
-pub(super) fn fptosi<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToSIOp) -> bool {
-    fp_to_int(e, op, true, r.arg)
-}
-
-/// `llvm::FPToUIOp`（`i128`）
-pub(super) fn fptoui<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToUIOp) -> bool {
-    fp_to_int(e, op, false, r.arg)
-}
-
-/// `uadd.sat`（`i128`）：带进位加，进位出（高半相加溢出或加低半进位后溢出）时两半都取全 1
-pub(super) fn uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAddSat) -> bool {
-    if !wide_result(e.rw(), op) {
-        return false;
-    }
-    let Some(((a0, a1), (b0, b1))) = operands(e, r.a, r.b) else { return false };
-    let lo_cc = cc(e).2;
-    let lo = e.add(a0, b0);
-    let f = e.cmp(lo, a0);
-    let c0 = e.setcc(f, lo_cc);
-    let h = e.add(a1, b1);
-    let f = e.cmp(h, a1);
-    let c1 = e.setcc(f, lo_cc);
-    let hi = e.add(h, c0);
-    let f = e.cmp(hi, h);
-    let c2 = e.setcc(f, lo_cc);
-    let c = e.or(c1, c2);
-    let m = e.neg(c);
-    let lo = e.or(lo, m);
-    let hi = e.or(hi, m);
-    done(e, op, lo, hi)
 }
 
 /// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）

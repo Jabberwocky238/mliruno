@@ -185,12 +185,17 @@ fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     true
 }
 
+/// `llvm::SIToFPOp`（`i128`）
+fn wide_sitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SIToFPOp) -> bool {
+    wide::int_to_fp(e, op, true, r.arg, &r.res)
+}
+
 impl<'a> Select<'a> for llvm::SIToFPOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::sitofp(e, op, self) {
+        if wide_sitofp(e, op, self) {
             return true;
         }
         let r = self;
@@ -198,12 +203,17 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
     }
 }
 
+/// `llvm::UIToFPOp`（`i128`）
+fn wide_uitofp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UIToFPOp) -> bool {
+    wide::int_to_fp(e, op, false, r.arg, &r.res)
+}
+
 impl<'a> Select<'a> for llvm::UIToFPOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::uitofp(e, op, self) {
+        if wide_uitofp(e, op, self) {
             return true;
         }
         let r = self;
@@ -226,12 +236,17 @@ fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg
     true
 }
 
+/// `llvm::FPToSIOp`（`i128`）
+fn wide_fptosi<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToSIOp) -> bool {
+    wide::fp_to_int(e, op, true, r.arg)
+}
+
 impl<'a> Select<'a> for llvm::FPToSIOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::fptosi(e, op, self) {
+        if wide_fptosi(e, op, self) {
             return true;
         }
         let r = self;
@@ -239,12 +254,17 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
     }
 }
 
+/// `llvm::FPToUIOp`（`i128`）
+fn wide_fptoui<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::FPToUIOp) -> bool {
+    wide::fp_to_int(e, op, false, r.arg)
+}
+
 impl<'a> Select<'a> for llvm::FPToUIOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::fptoui(e, op, self) {
+        if wide_fptoui(e, op, self) {
             return true;
         }
         let r = self;

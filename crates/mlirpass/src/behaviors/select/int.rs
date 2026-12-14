@@ -268,13 +268,23 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block()).then_some(u.op)
 }
 
+/// `llvm::ICmpOp`（`i128`）
+fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
+    if !is_wide(e.rw().ssa().value(r.lhs).ty()) {
+        return false;
+    }
+    let Some(v) = wide::compare(e, r.predicate, r.lhs, r.rhs) else { return false };
+    e.replace(op, &[v]);
+    true
+}
+
 /// llvm.icmp：只被同一块里的 `cond_br` 用一次时不在这里转，留给 `cond_br` 合成比较 + 条件跳转
 impl<'a> Select<'a> for llvm::ICmpOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::icmp(e, op, self) {
+        if wide_icmp(e, op, self) {
             return true;
         }
         let r = self;
@@ -339,12 +349,21 @@ fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::SelectOp) -> Opti
     ok.then_some(conv)
 }
 
+/// `llvm::SelectOp`（`i128`）
+fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
+    if !is_wide(&r.res) {
+        return false;
+    }
+    let Some((lo, hi)) = wide::halves(e, r) else { return false };
+    wide::done(e, op, lo, hi)
+}
+
 impl<'a> Select<'a> for llvm::SelectOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::select(e, op, self) {
+        if wide_select(e, op, self) {
             return true;
         }
         let r = self;
@@ -387,13 +406,18 @@ fn zext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::ZExtOp) -> Option<ValueId>
     Some(if from == 1 || from >= to || e.zero_extended(a) { a } else { e.zext(a, from) })
 }
 
+/// `llvm::ZExtOp`（`i128`）
+fn wide_zext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ZExtOp) -> bool {
+    wide::extend(e, op, false, r.arg)
+}
+
 /// llvm.zext
 impl<'a> Select<'a> for llvm::ZExtOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::zext(e, op, self) {
+        if wide_zext(e, op, self) {
             return true;
         }
         let r = self;
@@ -419,13 +443,18 @@ fn sext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SExtOp) -> Option<ValueId>
     Some(if from == 1 { e.neg(a) } else { a })
 }
 
+/// `llvm::SExtOp`（`i128`）
+fn wide_sext<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SExtOp) -> bool {
+    wide::extend(e, op, true, r.arg)
+}
+
 /// llvm.sext：源已符号扩展，不用指令；`i1` 取负（0 / 1 → 0 / -1）
 impl<'a> Select<'a> for llvm::SExtOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::sext(e, op, self) {
+        if wide_sext(e, op, self) {
             return true;
         }
         let r = self;
@@ -451,13 +480,27 @@ fn trunc<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::TruncOp) -> Option<ValueI
     narrow(e, r.arg, to)
 }
 
+/// 从 `i128` 截断：取低半，按约定扩展
+/// `llvm::TruncOp`（`i128`）
+fn wide_trunc<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::TruncOp) -> bool {
+    let Some(w) = E::width_of(&r.res) else { return false };
+    let Some((lo, _)) = e.pair(r.arg) else { return false };
+    let v = match w {
+        1 => e.and_imm(lo, 1),
+        64 => lo,
+        _ => e.sext(lo, w),
+    };
+    e.replace(op, &[v]);
+    true
+}
+
 /// llvm.trunc
 impl<'a> Select<'a> for llvm::TruncOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::trunc(e, op, self) {
+        if wide_trunc(e, op, self) {
             return true;
         }
         let r = self;
@@ -504,13 +547,24 @@ impl<'a> Select<'a> for llvm::IntToPtrOp {
     }
 }
 
+/// 常量：拆成两半放进寄存器
+/// `llvm::ConstantOp`（`i128`）
+fn wide_constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
+    if !wide::wide_result(e.rw(), op) {
+        return false;
+    }
+    let v = e.rw().ssa().op(op).result(0);
+    let Some((lo, hi)) = e.pair(v) else { return false };
+    wide::done(e, op, lo, hi)
+}
+
 /// llvm.mlir.constant（整数 / 布尔；浮点见各目标的 `float.rs`）
 impl<'a> Select<'a> for llvm::ConstantOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::constant(e, op, self) {
+        if wide_constant(e, op, self) {
             return true;
         }
         let r = self;
@@ -526,9 +580,18 @@ impl<'a> Select<'a> for llvm::ConstantOp {
     }
 }
 
+/// `poison` / `undef` / `zero`：两半都是 0
+fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
+    if !wide::wide_result(e.rw(), op) {
+        return false;
+    }
+    let z = e.zero();
+    wide::done(e, op, z, z)
+}
+
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
 fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
-    if wide::zero(e, op) {
+    if wide_zero(e, op) {
         return true;
     }
     if E::width_of(ty).is_none() {

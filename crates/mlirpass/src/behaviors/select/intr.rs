@@ -119,12 +119,17 @@ impl<'a> Select<'a> for llvm::LifetimeEndOp {
     }
 }
 
+/// `llvm::CountLeadingZerosOp`（`i128`）
+fn wide_ctlz<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountLeadingZerosOp) -> bool {
+    wide::count_zeros(e, op, r.in_, true)
+}
+
 impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::ctlz(e, op, self) {
+        if wide_ctlz(e, op, self) {
             return true;
         }
         let r = self;
@@ -138,12 +143,17 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
     }
 }
 
+/// `llvm::CountTrailingZerosOp`（`i128`）
+fn wide_cttz<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::CountTrailingZerosOp) -> bool {
+    wide::count_zeros(e, op, r.in_, false)
+}
+
 impl<'a> Select<'a> for llvm::CountTrailingZerosOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::cttz(e, op, self) {
+        if wide_cttz(e, op, self) {
             return true;
         }
         let r = self;
@@ -207,12 +217,17 @@ fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: 
     true
 }
 
+/// `llvm::ByteSwapOp`（`i128`）
+fn wide_bswap<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ByteSwapOp) -> bool {
+    wide::reverse(e, op, r.in_, true)
+}
+
 impl<'a> Select<'a> for llvm::ByteSwapOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::bswap(e, op, self) {
+        if wide_bswap(e, op, self) {
             return true;
         }
         let r = self;
@@ -220,12 +235,17 @@ impl<'a> Select<'a> for llvm::ByteSwapOp {
     }
 }
 
+/// `llvm::BitReverseOp`（`i128`）
+fn wide_bitreverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::BitReverseOp) -> bool {
+    wide::reverse(e, op, r.in_, false)
+}
+
 impl<'a> Select<'a> for llvm::BitReverseOp {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
-        if wide::bitreverse(e, op, self) {
+        if wide_bitreverse(e, op, self) {
             return true;
         }
         let r = self;
@@ -344,13 +364,36 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
 }
 
 
+/// `uadd.sat`（`i128`）：带进位加，进位出（高半相加溢出或加低半进位后溢出）时两半都取全 1
+fn wide_uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAddSat) -> bool {
+    if !wide::wide_result(e.rw(), op) {
+        return false;
+    }
+    let Some(((a0, a1), (b0, b1))) = wide::operands(e, r.a, r.b) else { return false };
+    let lo_cc = wide::cc(e).2;
+    let lo = e.add(a0, b0);
+    let f = e.cmp(lo, a0);
+    let c0 = e.setcc(f, lo_cc);
+    let h = e.add(a1, b1);
+    let f = e.cmp(h, a1);
+    let c1 = e.setcc(f, lo_cc);
+    let hi = e.add(h, c0);
+    let f = e.cmp(hi, h);
+    let c2 = e.setcc(f, lo_cc);
+    let c = e.or(c1, c2);
+    let m = e.neg(c);
+    let lo = e.or(lo, m);
+    let hi = e.or(hi, m);
+    wide::done(e, op, lo, hi)
+}
+
 impl<'a> Select<'a> for llvm::UAddSat {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
         'a: 's,
     {
         let r = self;
-        if wide::uadd_sat(e, op, r) {
+        if wide_uadd_sat(e, op, r) {
             return true;
         }
         saturate(e, op, r.a, r.b, true, false)
