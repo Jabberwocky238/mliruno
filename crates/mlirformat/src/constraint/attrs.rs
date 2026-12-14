@@ -105,6 +105,7 @@ macro_rules! any_of_tuple {
     };
 }
 
+any_of_tuple!(A);
 any_of_tuple!(A, B);
 any_of_tuple!(A, B, C);
 any_of_tuple!(A, B, C, D);
@@ -128,10 +129,10 @@ fn int_attr<'t>(a: &'t Attribute<'_>) -> Option<(i128, Option<&'t Type<'t>>)> {
     Some((a.int().ok()?, ty.as_ref()))
 }
 
-/// 整数属性的类型是 `signedness`、`width` 位的整数
+/// 整数属性的类型是 `signedness`、`width` 位的整数；没写类型的算满足（按自定义格式读入的属性不带类型，上游此时按 ODS 的种类读成该类型）
 fn int_of(a: &Attribute<'_>, signedness: Signedness, w: u32) -> bool {
     match int_attr(a) {
-        Some((_, None)) => signedness == Signedness::Signless && w == 64,
+        Some((_, None)) => true,
         Some((_, Some(Type::Integer { signedness: s, width }))) => *s == signedness && *width == w,
         _ => false,
     }
@@ -211,8 +212,8 @@ impl<const W: u32> AttrConstraint for FloatAttr<W> {
             32 => FloatKind::F32,
             _ => FloatKind::F64,
         };
-        // 没写类型的浮点是 f64
-        matches!(a, Attribute::Float { ty: Some(Type::Float(k)), .. } if *k == want) || (W == 64 && matches!(a, Attribute::Float { ty: None, .. }))
+        // 没写类型的算满足（同整数）
+        matches!(a, Attribute::Float { ty: Some(Type::Float(k)), .. } if *k == want) || matches!(a, Attribute::Float { ty: None, .. })
     }
 
     fn summary() -> String {
