@@ -225,6 +225,10 @@ enum Access {
     Copy { op: OpId, off: u64, len: u64, dst: bool, other: ValueId },
     /// 填充：字节 `byte`（常量）或 `val`（`i8` 值）
     Set { op: OpId, off: u64, len: u64, val: Fill },
+    /// 下标不是常量的 `getelementptr`（`op`，`inbounds nuw`：只往高处走、不出槽）：从基址的偏移 `off` 到槽尾 `len` 字节
+    /// 整段不拆、留在内存（新槽是字节数组），gep 改到新槽上，经它的读写不动（stride_load 的数组 IntoIter：
+    /// start / end 照样拆出去提升，只 data 留内存，同 LLVM 凭 nuw 判它们不重叠）
+    Dyn { op: OpId, off: u64, len: u64 },
 }
 
 /// 填充的字节
@@ -237,7 +241,7 @@ enum Fill {
 impl Access {
     fn op(&self) -> OpId {
         match *self {
-            Self::Load { op, .. } | Self::Store { op, .. } | Self::Copy { op, .. } | Self::Set { op, .. } => op,
+            Self::Load { op, .. } | Self::Store { op, .. } | Self::Copy { op, .. } | Self::Set { op, .. } | Self::Dyn { op, .. } => op,
         }
     }
 
@@ -246,6 +250,7 @@ impl Access {
         match self {
             Self::Load { off, ty, .. } | Self::Store { off, ty, .. } => Some((*off, off + type_size::<P>(ty)?, false)),
             Self::Copy { off, len, .. } | Self::Set { off, len, .. } => Some((*off, off + len, true)),
+            Self::Dyn { off, len, .. } => Some((*off, off + len, false)),
         }
     }
 }
@@ -282,6 +287,17 @@ fn low_bit(x: u64) -> u64 {
 }
 
 
+
+/// `getelementptr` 带 `inbounds` 与 `nuw`：结果不出所在的分配、只比基址高（下标不是常量也到不了基址之前）
+fn gep_nuw_inbounds(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(g) = ssa.op(o).get::<llvm::GEPOp>() else { return false };
+    let bits = match &g.no_wrap_flags {
+        Some(Attribute::Int { lit, .. }) => parse_int(lit).unwrap_or(0),
+        _ => 0,
+    };
+    // 位：inbounds_flag = 1、nusw = 2、nuw = 4
+    bits & 1 != 0 && bits & 4 != 0
+}
 
 /// 分区类型的种类：整数（位宽）、浮点、指针、固定长度向量
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,8 +343,18 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let mut accs = Vec::new();
         let mut geps = Vec::new();
         let mut marks = Vec::new();
+        // 经过下标不是常量的 gep（[`Access::Dyn`]）派生的地址：只许作读写的地址、或接着经 `inbounds nuw` 的 gep
+        let mut dyn_ptrs: Vec<ValueId> = Vec::new();
         for u in uses_of(ssa, slot, &layout) {
             let o = u.op;
+            if dyn_ptrs.contains(&u.ptr) {
+                match u.kind {
+                    UseKind::Gep if gep_nuw_inbounds(ssa, o) => dyn_ptrs.push(ssa.op(o).result(0)),
+                    UseKind::Load { volatile: false, .. } | UseKind::Store { volatile: false, .. } => {}
+                    _ => return None,
+                }
+                continue;
+            }
             let at = |len: u64| -> Option<u64> {
                 let off = u64::try_from(u.off?).ok()?;
                 (off.checked_add(len)? <= size).then_some(off)
@@ -336,9 +362,20 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             match u.kind {
                 UseKind::Lifetime => marks.push(o),
                 UseKind::Gep => {
-                    // 下标要是常量（偏移算得出）
-                    crate::alias::gep_offset(ssa, &ssa.op(o).get::<llvm::GEPOp>()?, &layout)?;
-                    geps.push(o);
+                    // 下标要是常量（偏移算得出）；不是常量时要 `inbounds nuw`，从基址到槽尾整段留在内存
+                    if crate::alias::gep_offset(ssa, &ssa.op(o).get::<llvm::GEPOp>()?, &layout).is_some() {
+                        geps.push(o);
+                    } else {
+                        if !gep_nuw_inbounds(ssa, o) {
+                            return None;
+                        }
+                        let off = at(0)?;
+                        if off >= size {
+                            return None;
+                        }
+                        accs.push(Access::Dyn { op: o, off, len: size - off });
+                        dyn_ptrs.push(ssa.op(o).result(0));
+                    }
                 }
                 UseKind::Load { ty, volatile: false } => {
                     kind::<P>(&ty)?;
@@ -425,6 +462,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             let mut exact = true;
             // 整数加宽（同 LLVM SROA）：分区 ≤ 8 字节、读写都是落在分区里的整数时整个分区当一个整数，窄的读写移位 / 掩码
             let mut widen = matches!(len, 2 | 4 | 8);
+            if accs.iter().any(|a| matches!(a, Access::Dyn { off, len, .. } if *off < p.end && p.start < off + len)) {
+                p.ty = None;
+                continue;
+            }
             for a in accs {
                 let (Access::Load { off, ty, .. } | Access::Store { off, ty, .. }) = a else { continue };
                 let n = type_size::<P>(ty)?;
@@ -571,6 +612,14 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         }
                     }
                     b.ssa.op_mut(*op).erase();
+                }
+                Access::Dyn { op, off, .. } => {
+                    let p = parts.iter().find(|p| p.start <= *off && *off < p.end).expect("动态下标落在某个分区里");
+                    let at = At::Before(*op);
+                    let (addr, _) = inside(&mut b, p, *off, at);
+                    let old = b.ssa.op(*op).get::<llvm::GEPOp>().expect("gep");
+                    let new = llvm::GEPOp { base: addr, ..old };
+                    b.ssa.op_mut(*op).update(&new).expect("同一个 op");
                 }
                 Access::Set { op, off, len, val } => {
                     let at = At::Before(*op);
@@ -792,6 +841,35 @@ llvm.func @f(%x: i64) -> i64 {
 "#;
         let got = run(src);
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
+    }
+
+    /// stride_load 的数组 IntoIter：start@0、end@8 按常量偏移读写，data 经 `inbounds nuw` 的动态下标读——start / end 拆出去，
+    /// data 整段留在新的字节数组槽里；动态下标不是 nuw 时整个槽不拆
+    #[test]
+    fn dyn_index_tail_stays_in_memory() {
+        let src = |flags: &str| alloc::format!(r#"llvm.func @f(%i: i64) -> i64 {{
+  %n = llvm.mlir.constant(48 : i64) : i64
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c4 = llvm.mlir.constant(4 : i64) : i64
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  %a = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  llvm.store %c0, %a : i64, !llvm.ptr
+  %e = llvm.getelementptr %a[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %c4, %e : i64, !llvm.ptr
+  %d = llvm.getelementptr %a[16] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.store %c7, %d : i64, !llvm.ptr
+  %s = llvm.load %a : !llvm.ptr -> i64
+  %x = llvm.getelementptr {flags}%d[%s] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x i8>
+  %v = llvm.load %x : !llvm.ptr -> i64
+  %end = llvm.load %e : !llvm.ptr -> i64
+  %r = llvm.add %v, %end : i64
+  llvm.return %r : i64
+}}
+"#);
+        let got = run(&src("inbounds|nuw "));
+        assert!(got.contains("!llvm.array<32 x i8>"), "data 留成 32 字节的槽：{got}");
+        let got = run(&src(""));
+        assert!(got.contains("alloca %") && !got.contains("!llvm.array<32 x i8>"), "没有 nuw 不拆：{got}");
     }
 
     /// hex 的 try_fold：Result 临时量整块读出、lifetime.start 目的槽、写进目的槽（两边都有按字段的读写）——复制放在写处，预拆分照做，
