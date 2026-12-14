@@ -1689,6 +1689,15 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
     约束消除认 `add` / `shl` / `mul` 的上界事实 v ≤ 线性式，由 i < 16 推出 4i + 3 < 64（a9cecd5f6），边界检查消掉后读合并才生效。
     待续：16 次常量循环为何没展开（等统筹的逐 pass IR）。
   - 原因 4 进展：统筹同意 INLINE_LIMIT 150 + 认 `#[inline]`（×2）/ `#[inline(always)]`（不受限），补丁已备好，等 73 修内联放大后选指令留下 `unrealized_conversion_cast` 再提交。
+- 5b（rand、hex、crc32、adler32 + 42 转来的浮点常量池 / switch）静态对比 objdump（基线 22:37 产物）：
+  - rand `kern::rand` 540 字节 vs LLVM 252。原因 1：u64×u64→u128（fastrand wyrand）出 `mul` + `umulh` + 两条乘零寄存器的 `madd` 交叉积 →
+    修法：i128 乘法里高半已知为 0（zext 自 ≤64 位、高半为 0 的常量）的不出交叉积（04278c5a7）。原因 2：`u128 >> 64` 走了变量移位
+    （每轮 lsl / lsr / csel / and）：rustc 给移位量套的 `and 64, 127` LLVM 的 IRBuilder 当场折，我们 InstCombine 只折 ≤64 位 → 修法：补两个 i128 常量的折叠（04278c5a7）。
+    待做（次要）：常量 999 物化两遍、u32×u32 没用 `umull`、`sxtw` + `ubfx` 成对。
+  - 浮点常量池（42 查出 cos 92 条 movk）：新 pass `llvm-float-const-pool`，aarch64 上 0 与 `fmov #imm` 之外、x86 上 0 之外的 f32 / f64 常量进每函数一个 `private constant` 的 i64 池，
+    `addressof` + `gep` + `load`（同块共用 addressof，选指令后 adrp + add + ldr [基址, #偏移]）；后端在模块层一组里跑（a9cecd5f6，混在 43 的提交里）。
+  - switch（42 查出 inflate 312 cmp / 141 b.eq vs LLVM 156）：case 多于 3 个的非 i128 switch 按值二分（4fa9c6d67）。动态比较数 n/2 → log2 n + 3，静态条数不降；
+    跳转表（分支表 adr + add + br，br 带后继、adr 认块偏移）等用户确认设计后做。
 
 #### 12.18.1 pass 太多，折叠合并（用户 2026-12-13："pass有点多了，考虑折叠合并几个pass"）
 
