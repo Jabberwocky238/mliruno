@@ -1744,6 +1744,6 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 - 12-13 23:5x e7 额度用完暂停：xxh3 ①SROA 认向量（sroa.rs 197/282/287/369 of_xlen 对向量返回 None；加 type_size、Kind::Vec、分区取向量类型、bitcast、LlvmLayout::scalar 补向量）→ ②u64x2 走 NEON（须在①后，否则慢 3.6×）→ ③aarch64 umull/umlal、ext、uzp 转 42；e7 的 regex / json / ryu 暂空缺。
 
 **12.17.4-1′ 用户确认（2026-12-14）**：5b 的 Select 草案通过，唯一改动——**不要 `SelectCx` 之类的上下文类型**。
-`Select::select` 直接拿 `Rewriter` 与目标：`fn select<T: Isel>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>, t: &T) -> bool`（形参以实现为准，但不另造上下文结构）。
-取值 / 发指令 / 替换删除用 `Rewriter` 与 `Isel` 已有的方法；"只看低位""比较与分支融合""switch 用比较还是跳转表"等公共决策写成 `Isel` / `IselTarget` 的默认方法或 `behaviors/select/mod.rs` 里的私有辅助函数。
+`Select::select` 直接拿目标的发射器（各目标现有的 `Emit`，已持有 `Rewriter` 与插入点，`Isel` 就实现在它上面）：`fn select<T: Isel>(&self, op: OpId, t: &mut T) -> bool`，不另造上下文结构。
+取值 / 发指令 / 替换删除用 `Isel` 已有的方法；"只看低位""比较与分支融合""switch 用比较还是跳转表"等公共决策写成 `Isel` / `IselTarget` 的默认方法或 `behaviors/select/mod.rs` 里的私有辅助函数。
 其余照草案：静态类型列表表、目标原语沿用 Isel / FIsel（Flags 关联类型、XLEN 常量）、泛型 InstructionSelect pass、迁移顺序 int → float → intr / rotate → ctrl → wide，每步删旧规则、产物不变。
