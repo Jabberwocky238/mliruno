@@ -194,7 +194,7 @@ impl Access {
     /// 碰到的字节区间与可不可拆
     fn range(&self, bits: u32) -> Option<(u64, u64, bool)> {
         match self {
-            Self::Load { off, ty, .. } | Self::Store { off, ty, .. } => Some((*off, off + LlvmTy::of_xlen(ty, bits)?.size(), false)),
+            Self::Load { off, ty, .. } | Self::Store { off, ty, .. } => Some((*off, off + type_size(ty, bits)?, false)),
             Self::Copy { off, len, .. } | Self::Set { off, len, .. } => Some((*off, off + len, true)),
         }
     }
@@ -233,15 +233,24 @@ fn low_bit(x: u64) -> u64 {
 
 
 
-/// 标量类型的种类：整数（位宽）、浮点、指针
+/// 分区类型的种类：整数（位宽）、浮点、指针、固定长度向量
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Int(u32),
     Float,
     Ptr,
+    Vec,
+}
+
+/// 读写的字节数（含固定长度向量）
+fn type_size(t: &Type<'_>, bits: u32) -> Option<u64> {
+    crate::alias::size_of(&LlvmLayout { ptr_bits: bits }, t)
 }
 
 fn kind(t: &Type<'_>, bits: u32) -> Option<Kind> {
+    if crate::alias::fixed_vector(t).is_some() {
+        return type_size(t, bits).map(|_| Kind::Vec);
+    }
     match LlvmTy::of_xlen(t, bits)? {
         LlvmTy::Int(w) => Some(Kind::Int(w)),
         LlvmTy::Half | LlvmTy::F32 | LlvmTy::F64 => Some(Kind::Float),
@@ -254,7 +263,7 @@ fn kind(t: &Type<'_>, bits: u32) -> Option<Kind> {
 fn fits(t: &Type<'_>, len: u64, bits: u32) -> bool {
     match kind(t, bits) {
         Some(Kind::Int(w)) => u64::from(w) == len * 8,
-        Some(_) => LlvmTy::of_xlen(t, bits).is_some_and(|x| x.size() == len),
+        Some(_) => type_size(t, bits) == Some(len),
         None => false,
     }
 }
@@ -279,14 +288,12 @@ impl ScalarReplacementOfAggregates {
                     geps.push(o);
                 }
                 UseKind::Load { ty, volatile: false } => {
-                    let n = LlvmTy::of_xlen(&ty, bits)?;
-                    n.ir()?;
-                    accs.push(Access::Load { op: o, off: at(n.size())?, ty });
+                    kind(&ty, bits)?;
+                    accs.push(Access::Load { op: o, off: at(type_size(&ty, bits)?)?, ty });
                 }
                 UseKind::Store { ty, volatile: false } => {
-                    let n = LlvmTy::of_xlen(&ty, bits)?;
-                    n.ir()?;
-                    accs.push(Access::Store { op: o, off: at(n.size())?, ty });
+                    kind(&ty, bits)?;
+                    accs.push(Access::Store { op: o, off: at(type_size(&ty, bits)?)?, ty });
                 }
                 UseKind::Copy { dst, other, len, volatile: false, call: false, .. } => {
                     let len = ssa.const_int(len)?.as_u64()?;
@@ -366,11 +373,11 @@ impl ScalarReplacementOfAggregates {
             let mut exact = true;
             for a in accs {
                 let (Access::Load { off, ty, .. } | Access::Store { off, ty, .. }) = a else { continue };
-                let Some(n) = LlvmTy::of_xlen(ty, bits) else { return None };
-                if *off >= p.end || off + n.size() <= p.start {
+                let n = type_size(ty, bits)?;
+                if *off >= p.end || off + n <= p.start {
                     continue;
                 }
-                exact &= *off == p.start && off + n.size() == p.end && fits(ty, len, bits);
+                exact &= *off == p.start && off + n == p.end && fits(ty, len, bits);
                 tys.push(ty);
             }
             p.ty = if !exact {
@@ -379,6 +386,9 @@ impl ScalarReplacementOfAggregates {
                 matches!(len, 1 | 2 | 4 | 8 | 16).then(|| Type::int(len as u32 * 8))
             } else if tys.iter().all(|t| *t == tys[0]) {
                 Some(tys[0].clone())
+            } else if let Some(v) = tys.iter().find(|t| crate::alias::fixed_vector(t).is_some()) {
+                // 有按整个向量的读写：分区就取这个向量类型（提升成 SSA 向量，别的读写经 bitcast）
+                Some((*v).clone())
             } else {
                 Some(Type::int(len as u32 * 8))
             };
@@ -394,8 +404,8 @@ impl ScalarReplacementOfAggregates {
             return false;
         }
         let Attribute::Type(elem) = &a.elem_type else { return false };
-        let (Some(n), Some(et)) = (ssa.const_int(a.array_size), LlvmTy::of_xlen(elem, bits)) else { return false };
-        let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(et.size())) else { return false };
+        let (Some(n), Some((esize, ealign))) = (ssa.const_int(a.array_size), crate::alias::size_align(&LlvmLayout { ptr_bits: bits }, elem)) else { return false };
+        let Some(size) = n.as_i64().and_then(|n| u64::try_from(n).ok()).and_then(|n| n.checked_mul(esize)) else { return false };
         if size == 0 || size > MAX_BYTES {
             return false;
         }
@@ -413,7 +423,7 @@ impl ScalarReplacementOfAggregates {
             }
         }
 
-        let orig_align = align_of(&a.alignment).unwrap_or_else(|| et.align());
+        let orig_align = align_of(&a.alignment).unwrap_or(ealign);
         let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
@@ -551,16 +561,16 @@ fn convert(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>, to: &Type<'s
         return v;
     }
     let (Some(kf), Some(kt)) = (kind(from, bits), kind(to, bits)) else { return v };
-    let size = LlvmTy::of_xlen(from, bits).map_or(0, |t| t.size());
+    let size = type_size(from, bits).unwrap_or(0);
     let int = Type::int(size as u32 * 8);
     match (kf, kt) {
         (Kind::Ptr, Kind::Int(_)) => b.value(&llvm::PtrToIntOp { arg: v, res: to.clone(), ..Default::default() }, at),
         (Kind::Int(_), Kind::Ptr) => b.value(&llvm::IntToPtrOp { arg: v, res: to.clone(), ..Default::default() }, at),
-        (Kind::Ptr, Kind::Float) => {
+        (Kind::Ptr, Kind::Float | Kind::Vec) => {
             let i = b.value(&llvm::PtrToIntOp { arg: v, res: int.clone(), ..Default::default() }, at);
             b.value(&llvm::BitcastOp { arg: i, res: to.clone(), ..Default::default() }, at)
         }
-        (Kind::Float, Kind::Ptr) => {
+        (Kind::Float | Kind::Vec, Kind::Ptr) => {
             let i = b.value(&llvm::BitcastOp { arg: v, res: int, ..Default::default() }, at);
             b.value(&llvm::IntToPtrOp { arg: i, res: to.clone(), ..Default::default() }, at)
         }
@@ -570,9 +580,9 @@ fn convert(b: &mut Build<'_, '_>, v: ValueId, from: &Type<'static>, to: &Type<'s
 
 /// 全是字节 `c` 的 `t` 型常量；做不出（非零的指针等）为 `None`
 fn splat(b: &mut Build<'_, '_>, t: &Type<'static>, c: u8, bits: u32, at: At) -> Option<ValueId> {
-    let size = LlvmTy::of_xlen(t, bits)?.size();
+    let size = type_size(t, bits)?;
     match kind(t, bits)? {
-        Kind::Ptr => (c == 0).then(|| b.value(&llvm::ZeroOp { res: t.clone(), ..Default::default() }, at)),
+        Kind::Ptr | Kind::Vec => (c == 0).then(|| b.value(&llvm::ZeroOp { res: t.clone(), ..Default::default() }, at)),
         k => {
             if size > 8 && c != 0 && c != 0xff {
                 return None;

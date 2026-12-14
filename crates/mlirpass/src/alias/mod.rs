@@ -34,7 +34,7 @@ pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
 
 pub(crate) use effects::MemEffects;
 
-pub(crate) use layout::{agg, ext, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
+pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
 
 /// 两处访存的关系
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

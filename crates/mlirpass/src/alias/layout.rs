@@ -30,6 +30,12 @@ pub(crate) struct LlvmLayout {
 
 impl DataLayout for LlvmLayout {
     fn scalar(&self, t: &Type<'_>) -> Option<(u64, u64)> {
+        // 固定长度的一维向量：道数 × 元素字节，按大小向上取 2 的幂对齐（同 LLVM 的向量自然对齐）
+        if let Some((n, elem)) = fixed_vector(t) {
+            let (e, _) = self.scalar(elem)?;
+            let size = e.checked_mul(n)?;
+            return Some((size, size.next_power_of_two()));
+        }
         match LlvmTy::of_xlen(t, self.ptr_bits)? {
             LlvmTy::Array(..) | LlvmTy::Struct { .. } => None,
             ty => Some((ty.size(), ty.align())),
@@ -63,6 +69,16 @@ impl DataLayout for MlirDefaultLayout {
             _ => None,
         }
     }
+}
+
+/// 固定长度的一维向量 `vector<N x T>`：（道数，元素类型）
+pub(crate) fn fixed_vector<'t>(t: &'t Type<'_>) -> Option<(u64, &'t Type<'t>)> {
+    let Type::Shaped(s) = t else { return None };
+    if s.kind != ShapedKind::Vector {
+        return None;
+    }
+    let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+    Some((u64::try_from(*n).ok()?, &s.elem))
 }
 
 /// llvm 聚合类型
