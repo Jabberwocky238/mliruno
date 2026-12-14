@@ -453,6 +453,73 @@ impl<const Q: bool, const S: u8> Reg for VArr<Q, S> {
     }
 }
 
+/// 向量寄存器的一个元素 `v<n>.<b|h|s|d>`（`S` 为元素宽度：0 b、1 h、2 s、3 d；下标在 op 上）：`dup`（element）的源。
+/// 类型就是普通的 `q` / `d` / `s` …（读哪一道由 op 定）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VLane<const S: u8> {
+    pub num: Option<u8>,
+}
+
+impl<const S: u8> TypeTrait for VLane<S> {}
+
+impl<const S: u8> VLane<S> {
+    const LETTER: char = match S {
+        0 => 'b',
+        1 => 'h',
+        2 => 's',
+        _ => 'd',
+    };
+}
+
+impl<const S: u8> Reg for VLane<S> {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Fpr::try_from(t).map(|f| Self { num: f.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Fpr { size: FpSize::Q, num: self.num }.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Some(format!("v{}.{}", self.num?, Self::LETTER))
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        let rest = s.strip_prefix('v')?;
+        let (n, l) = rest.split_once('.')?;
+        if l.len() != 1 || !l.starts_with(Self::LETTER) || n.is_empty() || (n.len() > 1 && n.starts_with('0')) {
+            return None;
+        }
+        let n: u8 = n.parse().ok()?;
+        (n <= 31).then_some(Self { num: Some(n) })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        self.num.map_or(u32::MAX, |n| FP_UNIT + u32::from(n))
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(self.unit())
+    }
+}
+
+/// `v<n>.b`
+pub type VLaneB = VLane<0>;
+/// `v<n>.h`
+pub type VLaneH = VLane<1>;
+/// `v<n>.s`
+pub type VLaneS = VLane<2>;
+/// `v<n>.d`
+pub type VLaneD = VLane<3>;
+
 /// `v<n>.8b`
 pub type V8b = VArr<false, 0>;
 /// `v<n>.16b`

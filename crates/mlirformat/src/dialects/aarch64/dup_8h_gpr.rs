@@ -1,0 +1,37 @@
+//! `aarch64.dup_8h_gpr`：DUP（general），`dup <Vd>.8h, <wn>`：通用寄存器的低位铺满各道。
+
+use mlircontext::ValueId;
+
+use super::reg::GprW;
+use super::vreg::V8h;
+use crate::mlir;
+
+/// DUP（general）：通用寄存器（低 16 位）铺满 `8h`
+#[mlir::op(
+    "aarch64.dup_8h_gpr",
+    format = "$rn attr-dict `:` type($rn) `->` type($rd)",
+    asmfmt = "`dup` $rd `,` $rn",
+    mcfmt = "0 1 0 01110000 00010 0 0001 1 rn:5 rd:5",
+    traits(NoMemoryEffect)
+)]
+#[derive(PartialEq)]
+pub struct DupGpr8h {
+    /// 源 Rn
+    #[dtype(reg = GprW)]
+    pub rn: ValueId,
+    /// 结果 Vd
+    #[dtype]
+    pub rd: V8h,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::check_asm_mc;
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=aarch64 -mattr=+neon -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<DupGpr8h>(&[("dup v0.8h, w1", 0x4E02_0C20)]);
+    }
+}

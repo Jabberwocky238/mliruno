@@ -119,21 +119,28 @@ fn blend(e: &mut Emit<'_, '_, '_>, m: ValueId, t: ValueId, f: ValueId) -> ValueI
     or(e, a, b)
 }
 
-/// 第 0 道（向量寄存器里，道宽 `lane`）铺满各道
-fn spread(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32) -> ValueId {
-    let mut t = v;
-    let mut l = lane;
-    while l < 128 {
-        t = zip1(e, l, t, t);
-        l *= 2;
+/// 第 `i` 道（向量寄存器里，道宽 `lane`）铺满各道：`dup v.T, v.Ts[i]`（同 LLVM 的 DUP (element)）
+fn dup_lane(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, i: u32) -> ValueId {
+    match lane {
+        8 => e.v(&aarch64::DupLane16b { rn: v, index: UImm::<4>(i), rd: aarch64::V16b::default(), ..Default::default() }),
+        16 => e.v(&aarch64::DupLane8h { rn: v, index: UImm::<3>(i), rd: aarch64::V8h::default(), ..Default::default() }),
+        32 => e.v(&aarch64::DupLane4s { rn: v, index: UImm::<2>(i), rd: aarch64::V4s::default(), ..Default::default() }),
+        _ => e.v(&aarch64::DupLane2d { rn: v, index: UImm::<1>(i), rd: aarch64::V2d::default(), ..Default::default() }),
     }
-    t
 }
 
-/// 标量（按值的约定：整数在通用寄存器里，浮点在 `s` / `d` 里）铺满各道
+/// 标量（按值的约定：整数在通用寄存器里，浮点在 `s` / `d` 里）铺满各道：浮点 `dup v.T, v.Ts[0]`，整数 `dup v.T, w|x`
+/// （同 LLVM 的 DUP (element) / DUP (general)）
 fn splat(e: &mut Emit<'_, '_, '_>, x: ValueId, lane: u32, float: bool) -> ValueId {
-    let v = if float { x } else { to_vec(e, x, lane == 64) };
-    spread(e, v, lane)
+    if float {
+        return dup_lane(e, x, lane, 0);
+    }
+    match lane {
+        8 => e.v(&aarch64::DupGpr16b { rn: x, rd: aarch64::V16b::default(), ..Default::default() }),
+        16 => e.v(&aarch64::DupGpr8h { rn: x, rd: aarch64::V8h::default(), ..Default::default() }),
+        32 => e.v(&aarch64::DupGpr4s { rn: x, rd: aarch64::V4s::default(), ..Default::default() }),
+        _ => e.v(&aarch64::DupGpr2d { rn: x, rd: aarch64::V2d::default(), ..Default::default() }),
+    }
 }
 
 /// `ext`：第 `i` 道挪到第 0 道
@@ -967,6 +974,15 @@ impl<'a> Rule<'a> for VShuffle {
         }
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        // 各道都取同一道（不定的道随它）：`dup v.T, v.Ts[k]`（同 LLVM）
+        if !is_mask(&r.res)
+            && let Some(&Some(k)) = mask.iter().find(|m| m.is_some())
+            && mask.iter().all(|m| m.is_none_or(|x| x == k))
+        {
+            let v = dup_lane(&mut e, if k < n { a } else { b }, lane, k % n);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
         let bytes = lane / 8;
         // 第 `src` 个源的字节下标表：别的源的、不定的道取 0xff（越界取 0）
         let table = |src: u32| -> u128 {
