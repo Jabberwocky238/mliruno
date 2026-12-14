@@ -32,7 +32,7 @@ pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWi
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
-pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_inner};
+pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_inner, flag_users, cond_flags, erase_if_dead};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
@@ -438,6 +438,10 @@ pub(crate) trait FIsel<'s, 'a> {
     fn fcmp(&mut self, fw: FpWidth, a: ValueId, b: ValueId) -> Self::Flags;
     /// 条件 `c`（0 / 1）成立取 `t`，否则 `f`
     fn fselect(&mut self, fw: FpWidth, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
+    /// 标志按条件 `cc` 成立取 `t`，否则 `f`（aarch64 `fcsel`）；目标没有时为 `None`（调用方先把条件算成 0 / 1）
+    fn fselect_flags(&mut self, _fw: FpWidth, _flags: Self::Flags, _cc: u8, _t: ValueId, _f: ValueId) -> Option<ValueId> {
+        None
+    }
     /// 整数转浮点；`a` 是已按约定扩展到 64 位的 `w` 位整数
     fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, a: ValueId) -> ValueId;
     /// 浮点转 `w` 位整数（向零舍入），结果 64 位，低 `w` 位有效

@@ -14,7 +14,7 @@ use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::wide;
-use super::{HighBits, FBin, Isel, IselTarget, Ret, Select, SelectRule, fused_into_branch};
+use super::{HighBits, FBin, Isel, IselTarget, Ret, Select, SelectRule, cond_flags, erase_if_dead, flag_users, fused_into_branch};
 use crate::RuleTable;
 
 /// 浮点道宽：`f32` / `f64`（IR 里的数据类型，不是目标变体）
@@ -141,7 +141,7 @@ impl<'a> Select<'a> for llvm::FCmpOp {
     {
         let r = self;
         let cond = E::fcond(r.predicate);
-        if cond.is_some_and(|c| c.second.is_none()) && fused_into_branch(e.rw(), op, E::XLEN).is_some() {
+        if cond.is_some_and(|c| c.second.is_none()) && (fused_into_branch(e.rw(), op, E::XLEN).is_some() || flag_users::<E>(e.rw(), op, true)) {
             return false;
         }
         let v = match cond {
@@ -167,6 +167,23 @@ impl<'a> Select<'a> for llvm::FCmpOp {
 pub(crate) fn fselect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
     {
         let Some(fw) = FpWidth::of(&r.res) else { return false };
+        // 条件是只当条件用的比较（[`flag_users`]）：跟前重发比较，`fcsel` 直接读标志；目标没有时先算成 0 / 1
+        if let Some(d) = e.rw().ssa().value(r.condition).defining_op()
+            && flag_users::<E>(e.rw(), d, false)
+        {
+            let (Some(t), Some(f)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
+            let Some((flags, cond)) = cond_flags(e, d) else { return false };
+            let v = match e.fselect_flags(fw, flags, cond, t, f) {
+                Some(v) => v,
+                None => {
+                    let c = e.setcc(flags, cond);
+                    e.fselect(fw, c, t, f)
+                }
+            };
+            e.replace(op, &[v]);
+            erase_if_dead(e, d);
+            return true;
+        }
         let (Some(c), Some(t), Some(f)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
         let v = e.fselect(fw, c, t, f);
         e.replace(op, &[v]);

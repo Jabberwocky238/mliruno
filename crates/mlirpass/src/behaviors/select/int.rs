@@ -9,7 +9,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, index};
 
 use super::wide;
-use super::float::{fconst, fselect, fzero, FpWidth};
+use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
 use super::{HighBits, Isel, IselTarget, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
@@ -307,6 +307,52 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
+/// 比较 `cmp`（icmp，或只要一个条件码的 fcmp）只当条件用：每个使用者都是 select（整数 / 指针 / 浮点结果）或 `cond_br`
+/// 的条件，且（`same_block` 时，比较那边决定留不留）都在比较所在的块。这时比较不物化成 0 / 1，每个使用者在自己跟前
+/// 重发比较、直接读标志（同 LLVM 的 `fcmp; cinc; fcsel`，不 `cset` 再 `cmp`）。icmp 只有一个使用者时走
+/// [`fused_into_select`] / [`fused_into_branch`]
+pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
+    let ssa = rw.ssa();
+    let op = ssa.op(cmp);
+    let min = match (op.get::<llvm::ICmpOp>(), op.get::<llvm::FCmpOp>()) {
+        (Some(c), _) if !wide_of(ssa.value(c.lhs).ty(), E::XLEN) => 2,
+        (_, Some(c)) if E::fcond(c.predicate).is_some_and(|f| f.second.is_none()) => 1,
+        _ => return false,
+    };
+    let v = op.result(0);
+    let uses = ssa.value(v).uses();
+    uses.len() >= min
+        && uses.iter().all(|u| {
+            let o = ssa.op(u.op);
+            let here = !same_block || o.parent_block() == op.parent_block();
+            let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
+            let br = o.name() == "llvm.cond_br" && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
+            here && (sel || br)
+        })
+}
+
+/// [`flag_users`] 的比较在使用者跟前重发：（标志，条件码）
+pub(crate) fn cond_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) -> Option<(E::Flags, u8)> {
+    let (ic, fc) = {
+        let op = e.rw().ssa().op(cmp);
+        (op.get::<llvm::ICmpOp>(), op.get::<llvm::FCmpOp>())
+    };
+    if let Some(c) = ic {
+        return icmp(e, &c);
+    }
+    let c = fc?;
+    let (cond, swap) = fcmp_single::<E>(c.predicate)?;
+    Some((fcmp_flags(e, &c, swap)?, cond))
+}
+
+/// 比较没人用了才删（[`flag_users`] 的最后一个使用者做完时）
+pub(crate) fn erase_if_dead<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) {
+    let ssa = e.rw().ssa();
+    if !ssa.op(cmp).results().iter().any(|&v| ssa.value(v).has_uses()) {
+        e.rw().erase(cmp);
+    }
+}
+
 /// `llvm::ICmpOp`（`i128`）
 fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
     if !wide_of(e.rw().ssa().value(r.lhs).ty(), E::XLEN) {
@@ -328,7 +374,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() {
+        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) {
             return false;
         }
         let Some((flags, cond)) = icmp(e, r) else { return false };
@@ -463,6 +509,17 @@ impl<'a> Select<'a> for llvm::SelectOp {
             let v = if E::width_of(&r.res).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             e.rw().erase(d);
+            return true;
+        }
+        // 条件是只当条件用的比较（[`flag_users`]）：跟前重发比较
+        if let Some(d) = e.rw().ssa().value(r.condition).defining_op()
+            && flag_users::<E>(e.rw(), d, false)
+        {
+            let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
+            let Some((flags, cond)) = cond_flags(e, d) else { return false };
+            let v = if E::width_of(&r.res).is_some_and(E::HighBits::anyext) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
+            e.replace(op, &[v]);
+            erase_if_dead(e, d);
             return true;
         }
         let Some(v) = select(e, r) else { return false };

@@ -73,6 +73,11 @@ impl<'s, 'a, W: Width> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Fcsel { rn, rm, flags, rd: fv(size(fw)), cond: aarch64::Cond(1), ..Default::default() })
     }
 
+    /// `fcsel` 直接读比较的标志
+    fn fselect_flags(&mut self, fw: FpWidth, flags: ValueId, cc: u8, rn: ValueId, rm: ValueId) -> Option<ValueId> {
+        Some(self.v(&aarch64::Fcsel { rn, rm, flags, rd: fv(size(fw)), cond: aarch64::Cond(cc), ..Default::default() }))
+    }
+
     /// 不超过 32 位的源读 W（窄的已按约定扩展过，低 32 位就是原值；`uitofp i32` 不再先零扩展，见 `CVTF_W32`）
     fn int_to_fp(&mut self, fw: FpWidth, signed: bool, w: u32, rn: ValueId) -> ValueId {
         self.v(&aarch64::Cvtf { rn, rd: Fpr { size: size(fw), num: None }, wide: w > 32, signed })
