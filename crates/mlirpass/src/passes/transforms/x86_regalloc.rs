@@ -18,7 +18,8 @@ use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Exec, Reg, SsaCfg};
 use regalloc2::RegClass;
 
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, MachineOp, RegFile, Roles};
+use super::machine::{MachineOp, Roles};
+use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
 use crate::{Pass, PassCx, PassError};
 
 /// x86-64 的寄存器分配与栈帧

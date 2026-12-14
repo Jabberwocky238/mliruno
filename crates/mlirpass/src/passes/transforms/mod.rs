@@ -57,6 +57,7 @@ mod one_shot_bufferize;
 mod sccp;
 mod mem2reg;
 mod sroa;
+mod machine;
 mod regalloc;
 mod regalloc_prog;
 mod riscv_pool;

@@ -28,7 +28,8 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12};
 use mlirformat::{At, Exec, SsaCfg};
 use regalloc2::RegClass;
 
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, MachineOp, RegFile, Roles};
+use super::machine::{MachineOp, Roles};
+use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
 use super::riscv_pool;
 use crate::{Pass, PassCx, PassError};
 

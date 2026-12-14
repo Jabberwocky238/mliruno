@@ -17,7 +17,8 @@ use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, F
 use mlirformat::{Exec, SsaCfg};
 use regalloc2::RegClass;
 
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, MachineOp, RegFile, Roles};
+use super::machine::{MachineOp, Roles};
+use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的寄存器分配与栈帧
