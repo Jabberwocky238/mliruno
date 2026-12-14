@@ -65,6 +65,7 @@ impl AmdgpuDialect {
     }
 }
 
+mod constraints;
 mod dpp;
 mod dot;
 mod ds_async_barrier_arrive;
@@ -160,3 +161,15 @@ pub use tensor_load_to_lds::TensorLoadToLDSOp;
 pub use tensor_store_from_lds::TensorStoreFromLDSOp;
 pub use transpose_load::TransposeLoadOp;
 pub use wmma::WMMAOp;
+
+use constraints::{
+    DmaBase, DmaDescriptor, Dot, Dpp, DsBarrier, ExistingMatches, FatRawBufferCast, GatherDmaDescriptor, GatherToLds, GlobalLoadAsyncToLds, GlobalPrefetch, GlobalTransposeLoad, Mfma, PermlaneSwap, RawBuffer, ScaledExtPackedMatrix, ScaledWmma, SparseMfma, SparseWmma, TransposeLoad, Wmma,
+};
+
+#[allow(unused_imports)]
+use constraints::{
+    AMDGPU_DsBarrierStateType, AMDGPU_IntOrFloatOr1DVectorWidthLeq64, AMDGPU_TDMBaseType, AMDGPU_TDMDescriptorType, AMDGPU_TDMGatherBaseType, AnyIntegerOrFloatOr1DVector,
+};
+
+#[cfg(test)]
+mod test_verify;

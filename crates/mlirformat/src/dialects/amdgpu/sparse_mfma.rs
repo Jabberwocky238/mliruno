@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.sparse_mfma",
     format = "$m `` `x` `` $n `` `x` `` $k $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d))
+    traits(AnyTypeOf<(VectorOfLengthAndType<4, F16, 8>, VectorOfLengthAndType<4, BF16, 8>, VectorOfLengthAndType<8, I8, 16>, VectorOfLengthAndType<8, (F8E4M3FN, F8E5M2), 16>, VectorOfLengthAndType<8, (F8E4M3FNUZ, F8E5M2FNUZ), 16>)>(source_a), AnyTypeOf<(VectorOfLengthAndType<8, F16, 16>, VectorOfLengthAndType<8, BF16, 16>, VectorOfLengthAndType<16, I8, 32>, VectorOfLengthAndType<16, (F8E4M3FN, F8E5M2), 32>, VectorOfLengthAndType<16, (F8E4M3FNUZ, F8E5M2FNUZ), 32>)>(source_b), AnyTypeOf<(VectorOfLengthAndType<4, F32, 16>, VectorOfLengthAndType<4, I32, 16>)>(dest_c), AnyTypeOf<(FixedVectorOfLengthAndType<4, I8>, FixedVectorOfLengthAndType<2, I16>, I32)>(sparse_idx), AnyTypeOf<(VectorOfLengthAndType<4, F32, 16>, VectorOfLengthAndType<4, I32, 16>)>(dest_d), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d), SparseMfma(m, n, k, source_a, source_b, dest_c, sparse_idx, cbsz, abid))
 )]
 pub struct SparseMFMAOp {
     #[attr(int = "i32")]

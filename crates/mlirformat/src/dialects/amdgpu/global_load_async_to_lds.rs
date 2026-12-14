@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.global_load_async_to_lds",
     format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)",
-    traits(AttrSizedOperandSegments)
+    traits(Index(src_indices, dst_indices), I1(mask), AttrSizedOperandSegments, GlobalLoadAsyncToLds(src, src_indices, dst, dst_indices, transfer_type))
 )]
 pub struct GlobalLoadAsyncToLDSOp {
     pub src: ValueId,

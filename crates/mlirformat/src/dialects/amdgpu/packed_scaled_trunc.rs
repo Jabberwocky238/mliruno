@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.packed_scaled_trunc",
     format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(VectorOfLengthAndType<1, (F32, F16, BF16), 2>(source), F32(scale), AnyTypeOf<(FixedVectorOfLengthAndType<4, (F8E5M2, F8E4M3FN)>, FixedVectorOfLengthAndType<8, F4E2M1FN>)>(existing, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ExistingMatches(existing, res))
 )]
 pub struct PackedScaledTruncOp {
     pub source: ValueId,

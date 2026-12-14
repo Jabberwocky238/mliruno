@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.make_dma_base",
     format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` type(results)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect)
+    traits(Index(global_indices, lds_indices), AnyTypeOf<AMDGPU_TDMBaseType>(base), AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, DmaBase(global, global_indices, lds, lds_indices))
 )]
 pub struct MakeDmaBaseOp {
     pub global: ValueId,

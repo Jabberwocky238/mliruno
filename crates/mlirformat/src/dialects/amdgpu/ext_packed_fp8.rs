@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.ext_packed_fp8",
     format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AnyTypeOf<(F8E5M2FNUZ, F8E4M3FNUZ, F8E5M2, F8E4M3FN, VectorOfLengthAndType<1, (F8E5M2FNUZ, F8E4M3FNUZ, F8E5M2, F8E4M3FN), 2, 3, 4>)>(source), AnyTypeOf<(F32, FixedVectorOfLengthAndType<2, F32>)>(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtPackedFp8Op {
     pub source: ValueId,

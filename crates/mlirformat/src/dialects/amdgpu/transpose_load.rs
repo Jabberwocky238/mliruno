@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.transpose_load",
     format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)",
-    traits(SameVariadicOperandSize)
+    traits(Index(src_indices), AnyVectorOfAnyRank(result), SameVariadicOperandSize, TransposeLoad(src, src_indices, result))
 )]
 pub struct TransposeLoadOp {
     pub src: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.ds_barrier_state_phase_parity",
     format = "$state attr-dict `:` type($state) `->` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AnyTypeOf<AMDGPU_DsBarrierStateType>(state), I1(res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct DsBarrierStatePhaseParityOp {
     #[dtype(stripped = "!amdgpu.ds_barrier_state")]

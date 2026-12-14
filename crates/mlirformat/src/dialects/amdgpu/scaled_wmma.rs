@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.scaled_wmma",
     format = "$m `` `x` `` $n `` `x` `` $k ` ` `(` $scaleA `*` $sourceA `)` `*` `(` $scaleB `*` $sourceB `)` `+` $destC attr-dict `:` type($scaleA) `,` type($sourceA) `,` type($scaleB) `,` type($sourceB) `,` type($destC)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d))
+    traits(AnyTypeOf<(VectorOfLengthAndType<64, (F8E5M2, F8E4M3FN)>, VectorOfLengthAndType<64, (F6E2M3FN, F6E3M2FN)>, VectorOfLengthAndType<64, F4E2M1FN, 128>)>(source_a, source_b), VectorOfLengthAndType<8, F32, 16>(dest_c), VectorOfLengthAndType<4, (F8E8M0FNU, F8E4M3FN), 8>(scale_a, scale_b), VectorOfLengthAndType<8, F32, 16>(dest_d), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d), ScaledWmma(m, source_a, source_b, dest_c, scale_a, a_first_scale_lane, scale_b))
 )]
 pub struct ScaledWMMAOp {
     #[attr(int = "i32")]

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.make_dma_descriptor",
     format = "$base `globalSize` index_list($global_dynamic_sizes, $global_static_sizes) `globalStride` index_list($global_dynamic_strides, $global_static_strides) `sharedSize` index_list($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `->` type(results)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AnyTypeOf<AMDGPU_TDMBaseType>(base), Index(global_dynamic_sizes, global_dynamic_strides, shared_dynamic_sizes), FixedVectorOfLengthAndType<16, I1>(workgroup_mask), I1(early_timeout), I32(pad_amount, pad_interval), Index(atomic_barrier_indices, global_increment), I32(lds_increment), Index(iteration_count), AnyTypeOf<AMDGPU_TDMDescriptorType>(desc), AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, DmaDescriptor(base, global_static_sizes, global_static_strides, shared_static_sizes, workgroup_mask, early_timeout, atomic_barrier_address, atomic_barrier_indices))
 )]
 pub struct MakeDmaDescriptorOp {
     pub base: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.raw_buffer_load",
     format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)",
-    traits(AttrSizedOperandSegments)
+    traits(I32(indices, sgpr_offset), AttrSizedOperandSegments, RawBuffer(memref, indices))
 )]
 pub struct RawBufferLoadOp {
     pub memref: ValueId,

@@ -3,7 +3,8 @@ use super::*;
 /// Arrive at an in-LDS barrier and return old state.
 #[mlir::op(
     "amdgpu.ds_barrier_arrive",
-    format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)"
+    format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)",
+    traits(Index(indices), I64(count), AnyTypeOf<AMDGPU_DsBarrierStateType>(out), DsBarrier(base, indices))
 )]
 pub struct DsBarrierArriveOp {
     pub base: ValueId,

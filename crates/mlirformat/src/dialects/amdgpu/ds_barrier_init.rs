@@ -3,7 +3,8 @@ use super::*;
 /// Initialize an in-LDS barrier.
 #[mlir::op(
     "amdgpu.ds_barrier_init",
-    format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)"
+    format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)",
+    traits(Index(indices), I32(participants), DsBarrier(base, indices))
 )]
 pub struct DsBarrierInitOp {
     pub base: ValueId,

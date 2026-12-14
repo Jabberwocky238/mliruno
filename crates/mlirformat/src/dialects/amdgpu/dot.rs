@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.dot",
     format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d))
+    traits(AnyTypeOf<(VectorOfLengthAndType<2, (F16, BF16, I16)>, VectorOfLengthAndType<4, (I8, F8E4M3FN, F8E5M2)>, VectorOfLengthAndType<8, I<4>>)>(source_a, source_b), AnyTypeOf<(F32, F16, BF16, I32)>(dest_c, dest_d), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest_c, dest_d), Dot(source_a, source_b, dest_c, unsigned_a, unsigned_b, clamp))
 )]
 pub struct DotOp {
     #[name = "sourceA"]

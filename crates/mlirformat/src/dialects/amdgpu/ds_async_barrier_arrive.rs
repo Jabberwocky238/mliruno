@@ -3,7 +3,8 @@ use super::*;
 /// Asynchronously arrive at an in-LDS barrier.
 #[mlir::op(
     "amdgpu.ds_async_barrier_arrive",
-    format = "$base `[` $indices `]` attr-dict `:` type($base)"
+    format = "$base `[` $indices `]` attr-dict `:` type($base)",
+    traits(Index(indices), DsBarrier(base, indices))
 )]
 pub struct DsAsyncBarrierArriveOp {
     pub base: ValueId,
