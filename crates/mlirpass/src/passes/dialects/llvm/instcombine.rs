@@ -818,6 +818,14 @@ impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
+        if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
+            && *rw.ssa().value(t.arg).ty() == r.res
+            && let (Some(wx), Some(wn)) = (width(&r.res), width(rw.ssa().value(r.arg).ty()))
+            && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !mask(u64::MAX, wn) == 0
+        {
+            return to_value(rw, op, t.arg);
+        }
         cast(rw, op, Cast::ZExt, r.arg, &r.res)
     }
 }
@@ -828,14 +836,6 @@ struct SExt;
 impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
-        // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
-        if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
-            && *rw.ssa().value(t.arg).ty() == r.res
-            && let (Some(wx), Some(wn)) = (width(&r.res), width(rw.ssa().value(r.arg).ty()))
-            && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !mask(u64::MAX, wn) == 0
-        {
-            return to_value(rw, op, t.arg);
-        }
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         cast(rw, op, Cast::SExt, r.arg, &r.res)
     }
@@ -954,16 +954,6 @@ impl<'a> Rule<'a> for FunnelShift {
 }
 
 /// 登记全部规则
-fn register(t: &mut RuleTable) {
-    t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(GepNull).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
-    super::simplify_cfg::register(t);
-    super::memory::register(t);
-}
-
-#[cfg(test)]
-mod tests {
-    use mlircontext::Context;
 /// gep 带 inbounds 标志
 fn gep_inbounds(g: &llvm::GEPOp) -> bool {
     matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0))
@@ -996,6 +986,16 @@ impl<'a> Rule<'a> for GepNull {
     }
 }
 
+fn register(t: &mut RuleTable) {
+    t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
+    t.add(ICmp).add(GepNull).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    super::simplify_cfg::register(t);
+    super::memory::register(t);
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
 
     use crate::{InstCombine, PassCx, PassManager};
@@ -1141,7 +1141,6 @@ impl<'a> Rule<'a> for GepNull {
         let got = run(src);
         assert_eq!(got, want, "{got}");
     }
-}
 
     /// hashbrown 的 h2 铺满 8 字节：or 树换成一次乘法
     #[test]
@@ -1196,3 +1195,4 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
         assert!(!f.contains("getelementptr") && f.contains("llvm.ptrtoint %arg0"), "{got}");
         assert!(got[got.find("llvm.func @g").unwrap()..].contains("getelementptr"), "{got}");
     }
+}
