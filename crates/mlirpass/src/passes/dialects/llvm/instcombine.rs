@@ -1140,6 +1140,50 @@ impl<'a> Rule<'a> for GepNull {
     }
 }
 
+/// `m = select (icmp ult/ule/ugt/uge a, b), a, b` 是 umin / umax（也认 select 两臂对调）：无符号的 min 与 max 和两边比，
+/// 结果一定（`min(a, b) ≤u a`、`max(a, b) ≥u a` 等；chunks(16) 的 `min(len, 16) > len` 越界检查）
+struct MinMaxCmp;
+
+impl<'a> Rule<'a> for MinMaxCmp {
+    type Root = llvm::ICmpOp;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use ICmpPredicate as P;
+        let ssa = rw.ssa();
+        // （min 还是 max，两边）
+        let mm = |v: ValueId| -> Option<(bool, ValueId, ValueId)> {
+            let s = ssa.value(v).defining::<llvm::SelectOp>()?;
+            let c = ssa.value(s.condition).defining::<llvm::ICmpOp>()?;
+            let (a, b) = (c.lhs, c.rhs);
+            let lt = match c.predicate {
+                P::Ult | P::Ule => true,
+                P::Ugt | P::Uge => false,
+                _ => return None,
+            };
+            // select c, a, b：c 是 a < b 时为 min；select c, b, a 反过来
+            if (s.true_value, s.false_value) == (a, b) {
+                Some((lt, a, b))
+            } else if (s.true_value, s.false_value) == (b, a) {
+                Some((!lt, a, b))
+            } else {
+                None
+            }
+        };
+        let (m, x, pred) = if let Some(t) = mm(r.lhs) { (t, r.rhs, r.predicate) } else if let Some(t) = mm(r.rhs) { (t, r.lhs, swapped(r.predicate)) } else { return false };
+        let (is_min, a, b) = m;
+        if x != a && x != b {
+            return false;
+        }
+        // m pred x：min ≤ x、max ≥ x 恒真
+        let v = match (is_min, pred) {
+            (true, P::Ule) | (false, P::Uge) => 1,
+            (true, P::Ugt) | (false, P::Ult) => 0,
+            _ => return false,
+        };
+        to_const(rw, op, 1, v)
+    }
+}
+
 /// 三路比较（Rust `Ord::cmp` 的 `(a > b) as i8 - (a < b) as i8`）再与 -1 / 0 / 1 比：一次比较（同 LLVM InstCombine
 /// 对 `sub (zext (icmp ugt)), (zext (icmp ult))` 的折叠）。`== -1` → `a < b`、`== 0` → `a == b`、`== 1` → `a > b`，ne 取反；
 /// 有符号的同理。bsearch 的二分循环每圈少 5 条
@@ -1186,7 +1230,7 @@ impl<'a> Rule<'a> for ThreeWay {
 
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(GepNull).add(ThreeWay).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
@@ -1504,5 +1548,22 @@ llvm.func @g(%p: !llvm.ptr) -> i1 {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.ptrtoint"), "判空换成到头的比较：{got}");
+    }
+
+    /// chunks(16)：`n = min(len, 16)`（select ult）之后 `n > len` 的越界检查恒假、`n <= 16` 恒真
+    #[test]
+    fn min_max_compare() {
+        let src = r#"llvm.func @f(%len: i64) -> i1 {
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %lt = llvm.icmp "ult" %len, %c16 : i64
+  %n = llvm.select %lt, %len, %c16 : i1, i64
+  %bad = llvm.icmp "ugt" %n, %len : i64
+  %ok = llvm.icmp "ule" %n, %c16 : i64
+  %r = llvm.xor %bad, %ok : i1
+  llvm.return %r : i1
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.icmp \"ugt\"") && !got.contains("llvm.icmp \"ule\""), "{got}");
     }
 }
