@@ -303,3 +303,49 @@ fn invalid_37() {
   llvm.intr.sincos(%f) : (f32) -> !llvm.struct<(f32, f32, f32)>
 }"#, r#"expected result type to be an homogeneous struct with two elements matching the operand type"#);
 }
+
+#[test]
+fn module_level_00() {
+    err::<llvm::GlobalCtorsOp>(r#"llvm.func @ctor() {
+  llvm.return
+}
+
+llvm.mlir.global_ctors ctors = [@ctor], priorities = [], data = [#llvm.zero]"#, r#"ctors, priorities, and data must have the same number of elements"#);
+}
+
+#[test]
+fn module_level_01() {
+    err::<llvm::GlobalDtorsOp>(r#"llvm.func @dtor() {
+  llvm.return
+}
+
+llvm.mlir.global_dtors dtors = [@dtor], priorities = [0 : i32, 32767 : i32], data = [#llvm.zero]"#, r#"dtors, priorities, and data must have the same number of elements"#);
+}
+
+#[test]
+fn module_level_02() {
+    err::<llvm::GlobalDtorsOp>(r#"llvm.func @dtor() {
+  llvm.return
+}
+
+llvm.mlir.global_dtors dtors = [@dtor], priorities = [0 : i32], data = [0 : i32]
+
+////////////////////////////////////////////////////////////////////////////////
+
+// Check that parser errors are properly produced and do not crash the compiler."#, r#"data element must be symbol or #llvm.zero"#);
+}
+
+#[test]
+fn module_level_03() {
+    err::<llvm::ModuleFlagsOp>(r#"module {
+  llvm.module_flags [#rocdl.buffer_oob_mode_flag<any>,
+                     #llvm.mlir.module_flag<max, "amdgpu.buffer.oob.mode",
+                                            #rocdl.buffer_oob_mode<strict>>]
+}"#, r#"expected module flag key 'amdgpu.buffer.oob.mode' to be unique for non-require flags"#);
+}
+
+#[test]
+fn module_level_04() {
+    err::<llvm::IFuncOp>(r#"llvm.func external @resolve_foo() -> !llvm.ptr
+llvm.mlir.ifunc common @foo : !llvm.func<void (ptr, i32)>, !llvm.ptr @resolve_foo {dso_local}"#, r#"'common' linkage not supported in ifuncs"#);
+}
