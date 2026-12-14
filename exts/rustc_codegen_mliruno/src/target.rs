@@ -193,6 +193,9 @@ impl Machine {
             Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => None,
         };
         let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
+            // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
+            // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
+            .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new())
             // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
             .add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         let pm = match pool {
