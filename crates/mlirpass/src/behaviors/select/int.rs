@@ -62,6 +62,39 @@ fn mul_u32_parts<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, mul: OpId) -> Option<[U
     }
 }
 
+/// `x` 是 `i1` 取反 `xor c, true`：`c`
+fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
+    let ssa = rw.ssa();
+    // 用的地方都要求另一边是比较的结果，本来就是 `i1`
+    let n = ssa.value(x).defining::<llvm::XOrOp>()?;
+    let is_true = |v: ValueId| {
+        ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
+            mlircontext::Attribute::Bool(b) => *b,
+            mlircontext::Attribute::Int { lit, .. } => lit.as_ref() == "true" || lit.parse::<i64>().is_ok_and(|k| k != 0),
+            _ => false,
+        })
+    };
+    if is_true(n.rhs) {
+        Some(n.lhs)
+    } else if is_true(n.lhs) {
+        Some(n.rhs)
+    } else {
+        None
+    }
+}
+
+/// 取反 `n`（[`not_of`]）只给 `zext` 用（`same_block` 时都在 `blk` 块里）：取反不物化，每个 `zext` 跟前重发比较、按反过来的
+/// 条件码 `cset`（归并时另一个指针按 `!is_less` 前进，同 LLVM 的 `cinc`）
+fn not_to_zext(rw: &Rewriter<'_, '_>, n: ValueId, blk: Option<mlircontext::BlockId>, same_block: bool) -> bool {
+    let ssa = rw.ssa();
+    let uses = ssa.value(n).uses();
+    !uses.is_empty()
+        && uses.iter().all(|u| {
+            let o = ssa.op(u.op);
+            o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == n) && (!same_block || o.parent_block() == blk)
+        })
+}
+
 /// `v` 由与 `like` 同块、只用一次的 `llvm.mul` 定义
 fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
     let ssa = rw.ssa();
@@ -172,6 +205,18 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
             && let Some(done) = self.fuse(e, op, w, loose)
         {
             return done;
+        }
+        // 只当条件用的比较取反、只给 `zext` 用（[`not_to_zext`]）：留给 `zext`。不带使用者数的下限：比较那边已经决定推迟，
+        // 前面的 `zext` 做完后取反可能是它剩下的唯一使用者
+        if w == 1 {
+            let rw = &*e.rw();
+            let res = rw.ssa().op(op).result(0);
+            if let Some(c) = not_of(rw, res)
+                && let Some(d) = rw.ssa().value(c).defining_op()
+                && flag_users::<E>(rw, d, false)
+            {
+                return false;
+            }
         }
         let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
         let imm = e.const_int(rhs);
@@ -339,9 +384,10 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
             let here = !same_block || o.parent_block() == op.parent_block();
             let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
             let br = o.name() == "llvm.cond_br" && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
-            // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`
+            // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`；取反再 `zext` 同样（[`not_to_zext`]）
             let zx = o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == v);
-            here && (sel || br || zx)
+            let nz = op.get::<llvm::ICmpOp>().is_some() && o.results().len() == 1 && not_of(rw, o.result(0)) == Some(v) && not_to_zext(rw, o.result(0), op.parent_block(), same_block);
+            here && (sel || br || zx || nz)
         })
 }
 
@@ -599,6 +645,19 @@ impl<'a> Select<'a> for llvm::ZExtOp {
             let Some((flags, cond)) = cond_flags(e, d) else { return false };
             let v = e.setcc(flags, cond);
             e.replace(op, &[v]);
+            erase_if_dead(e, d);
+            return true;
+        }
+        // 源是上面那种比较的取反：条件码反过来；取反没人用了一起删
+        if let Some(c) = not_of(e.rw(), r.arg)
+            && let Some(n) = e.rw().ssa().value(r.arg).defining_op()
+            && let Some(d) = e.rw().ssa().value(c).defining_op()
+            && flag_users::<E>(e.rw(), d, false)
+        {
+            let Some((flags, cond)) = cond_flags(e, d) else { return false };
+            let v = e.setcc(flags, cond ^ 1);
+            e.replace(op, &[v]);
+            erase_if_dead(e, n);
             erase_if_dead(e, d);
             return true;
         }
