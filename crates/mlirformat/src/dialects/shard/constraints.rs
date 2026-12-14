@@ -24,7 +24,7 @@ impl Constraint<(&Attribute<'static>,)> for Grid {
 }
 
 /// `split_axes`（`[[0], [1, 2], []]`）的各组轴号；读不出时为 `None`
-fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
+pub(super) fn split_axes(a: &Attribute<'_>) -> Option<Vec<Vec<i64>>> {
     let s = alloc::format!("{a}").replace(' ', "");
     let inner = s.strip_prefix('[')?.strip_suffix(']')?;
     let mut groups = Vec::new();

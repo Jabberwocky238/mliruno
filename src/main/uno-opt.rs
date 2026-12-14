@@ -107,7 +107,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 180] = [
+const PASSES: [(&str, &str); 181] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -168,6 +168,7 @@ const PASSES: [(&str, &str); 180] = [
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令（选项 darwin=true：按 Apple arm64 调用约定）"),
     ("convert-llvm-to-x86", "llvm → x86-64 选指令（SysV 调用约定）"),
     ("ensure-debug-info-scope-on-llvm-func", "给 llvm.func 补调试信息作用域（#llvm.di_subprogram 融合进位置；选项 emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）"),
+    ("shard-partition", "按 shard.shard 标注把函数改写成单设备上的 SPMD 形式（上游 -shard-partition）"),
     ("tosa-layerwise-constant-fold", "常量输入的 tosa.transpose / reciprocal / reduce_* 算成 tosa.const（选项 aggressive-reduce-constant）"),
     ("tosa-to-linalg", "tosa.resize → linalg.generic"),
     ("gpu-map-parallel-loops", "给 scf.parallel 各维标上 block / thread / sequential 映射（选项 mapping-policy=outermost-first|innermost-first）"),
@@ -717,6 +718,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(if darwin { LlvmToAarch64::darwin() } else { LlvmToAarch64::new() }) as Box<dyn Pass>)
         }
         "convert-llvm-to-x86" => no_opts(&kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>),
+        "shard-partition" => no_opts(&kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass>),
         "tosa-layerwise-constant-fold" => {
             let mut aggressive = false;
             for &(k, v) in &kv {

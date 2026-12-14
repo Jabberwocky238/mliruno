@@ -22,6 +22,23 @@ pub struct ShardingOp {
     pub result: Type<'static>,
 }
 
+impl ShardingOp {
+    /// `split_axes` 的各组网格轴号（张量第 i 维切在哪些网格轴上）；读不出时为 `None`
+    pub fn axes(&self) -> Option<Vec<Vec<i64>>> {
+        super::constraints::split_axes(&self.split_axes)
+    }
+
+    /// `static_halo_sizes` 的值（没有为空）
+    pub fn halo_sizes(&self) -> Vec<i64> {
+        self.static_halo_sizes.as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+    }
+
+    /// `static_sharded_dims_offsets` 的值（没有为空）
+    pub fn sharded_dims_offsets(&self) -> Vec<i64> {
+        self.static_sharded_dims_offsets.as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+    }
+}
+
 /// MLIR 的 `ShardingOp::getAsmResultNames`
 fn names(_: &ShardingOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     alloc::vec![Some(String::from("sharding"))]

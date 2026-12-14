@@ -13,6 +13,13 @@ pub struct GridOp {
     pub shape: Attribute<'static>,
 }
 
+impl GridOp {
+    /// 网格各维的大小（动态为 `Dim::DYNAMIC`）
+    pub fn dims(&self) -> Vec<i64> {
+        self.shape.dense_values().unwrap_or_default()
+    }
+}
+
 impl<'a> IRParse<'a> for GridOp {
     fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let sym_name = String::from(p.symbol_name()?);

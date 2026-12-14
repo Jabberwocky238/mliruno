@@ -9,9 +9,11 @@ mod quant;
 mod sparse_tensor;
 mod gpu;
 mod llvm;
+mod shard;
 mod tosa;
 mod xegpu;
 
+pub use shard::ShardPartition;
 pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use gpu::{AttachTarget, GpuMapParallelLoops, MappingPolicy, TargetKind};
 pub use xegpu::{XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute};

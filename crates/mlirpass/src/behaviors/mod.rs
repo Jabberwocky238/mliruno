@@ -10,6 +10,7 @@ mod branch;
 mod bufferize;
 mod fold;
 mod int_range;
+mod partition;
 mod promote;
 mod region_branch;
 mod rewrite;
@@ -24,6 +25,7 @@ pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Buff
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use fold::strides_and_offset;
+pub(crate) use partition::{PartitionTable, Partitioner, Sharding};
 pub use promote::{Access, Allocation, PromotableRegion, PromoteTable, SlotAccess};
 pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub use rewrite::{Rewriter, Rule, RuleTable};
