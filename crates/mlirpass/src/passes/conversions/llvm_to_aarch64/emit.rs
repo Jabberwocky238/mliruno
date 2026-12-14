@@ -426,6 +426,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         self.v(&aarch64::Madd { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
     }
 
+    /// `msub`
+    fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
+        self.v(&aarch64::Msub { rn: a, rm: b, ra: c, rd: XV, ..Default::default() })
+    }
+
     /// 逻辑左移常量位
     fn shl(&mut self, a: ValueId, s: u8) -> ValueId {
         if s == 0 {

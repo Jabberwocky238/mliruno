@@ -144,6 +144,11 @@ pub(super) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// `c - a * b`（低 64 位）
+    fn mul_sub(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId {
+        let m = self.mul(a, b);
+        self.sub(c, m)
+    }
     /// 64 位除法（`signed` 有符号），`rem` 取余数否则取商
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId;
     /// 常量移位（0..64）

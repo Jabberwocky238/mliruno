@@ -76,9 +76,49 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
 }
 
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
+/// 乘法 `mul` 的结果只被同一块里的一个 `add`（任一边）或 `sub`（右边）用一次：返回那个使用者（乘加 / 乘减合成一条，
+/// 同 LLVM 的 `madd` / `msub`）
+fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
+    let ssa = rw.ssa();
+    let res = ssa.op(mul).result(0);
+    let [u] = ssa.value(res).uses() else { return None };
+    let user = ssa.op(u.op);
+    if user.parent_block() != ssa.op(mul).parent_block() {
+        return None;
+    }
+    let ok = match (user.get::<llvm::AddOp>(), user.get::<llvm::SubOp>()) {
+        (Some(a), _) => a.lhs != a.rhs,
+        (_, Some(s)) => s.rhs == res && s.lhs != res,
+        _ => false,
+    };
+    ok.then_some(u.op)
+}
+
 fn binary<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
     let Some(w) = T::width_of(rw.ssa().value(lhs).ty()) else { return false };
+    if w > 1 && k == Bin::Mul && fused_mul(rw, op).is_some() {
+        // 留给使用它的 add / sub 合成乘加 / 乘减
+        return false;
+    }
     let loose = T::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op);
+    if w > 1 && matches!(k, Bin::Add | Bin::Sub) {
+        let cand: &[ValueId] = if k == Bin::Add { &[rhs, lhs] } else { &[rhs] };
+        let found = cand.iter().find_map(|&v| {
+            let d = rw.ssa().value(v).defining_op()?;
+            let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
+            (fused_mul(rw, d) == Some(op)).then_some((v, d, m.lhs, m.rhs))
+        });
+        if let Some((v, d, x, y)) = found {
+            let other = if v == rhs { lhs } else { rhs };
+            let mut e = T::emit(rw, op);
+            let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return false };
+            let r = if k == Bin::Add { e.mul_add(x, y, c) } else { e.mul_sub(x, y, c) };
+            let r = if w < 64 && !loose { e.sext(r, w) } else { r };
+            Cast::replace(e.rw(), op, &[r]);
+            e.rw().erase(d);
+            return true;
+        }
+    }
     let mut e = T::emit(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
