@@ -41,7 +41,7 @@ mod index_to_llvm;
 mod llvm_const;
 mod llvm_lower;
 pub(crate) use self::llvm_lower::{Ty as LlvmTy, parse_int};
-pub(super) use self::llvm_lower::case_values;
+pub(crate) use self::llvm_lower::{case_values, case_values_wide, normalize};
 mod isel;
 pub(in crate::passes) use isel::float_bits;
 mod llvm_to_aarch64;

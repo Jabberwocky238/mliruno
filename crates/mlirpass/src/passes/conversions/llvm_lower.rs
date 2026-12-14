@@ -221,7 +221,7 @@ impl Reader<'_> {
 }
 
 /// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
-pub(super) const fn normalize(v: i64, w: u32) -> i64 {
+pub(crate) const fn normalize(v: i64, w: u32) -> i64 {
     if w >= 64 {
         v
     } else if w == 1 {
@@ -381,7 +381,7 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数
-pub(in crate::passes) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
+pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
     let body = match a {
         Attribute::Builtin { body, .. } => &**body,
@@ -395,7 +395,7 @@ pub(in crate::passes) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i6
 }
 
 /// `i128` 的 `case_values`（`dense<[...]>` 里的十进制，超出 64 位）
-pub(in crate::passes) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
+pub(crate) fn case_values_wide(a: &Option<Attribute<'_>>) -> Option<Vec<i128>> {
     let Some(Attribute::Builtin { body, .. }) = a else { return a.is_none().then(Vec::new) };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .filter(|s| !s.is_empty() && *s != "dense")

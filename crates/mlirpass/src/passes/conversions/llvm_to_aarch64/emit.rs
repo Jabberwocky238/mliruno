@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use super::super::isel::{Isel, Ret};
+use super::super::isel::{Dest, Isel, Ret, Test};
+use mlirformat::At;
 use super::ctrl::{Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::aarch64::GprX;
@@ -299,6 +300,45 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);
+    }
+
+    /// 落空为 `fallthrough`，否则 `b`
+    fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
+        let rw = &mut *self.rw;
+        if fall {
+            rw.create_at(&aarch64::Fallthrough { dest, dest_args }, at);
+        } else {
+            rw.create_at(&aarch64::B { dest, dest_args, ..Default::default() }, at);
+        }
+    }
+
+    /// `b.cond`（取反即条件码最低位取反）；寄存器非零为 `cbnz`，取反为 `cbz`
+    fn cond_jump(&mut self, test: Test, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+        let rw = &mut *self.rw;
+        match test {
+            Test::Flags(flags, cond) => {
+                let cond = Cond(if negate { cond ^ 1 } else { cond });
+                rw.create_at(&aarch64::BCond { flags, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            }
+            Test::Nonzero(rt) if negate => {
+                rw.create_at(&aarch64::Cbz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            }
+            Test::Nonzero(rt) => {
+                rw.create_at(&aarch64::Cbnz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            }
+        }
+    }
+
+    /// `subs xzr, v, k` / `subs xzr, v, #k` / `adds xzr, v, #-k`
+    fn cmp_at(&mut self, rn: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
+        let rw = &mut *self.rw;
+        let rd = Gpr::x(R31);
+        let cmp = match rhs {
+            Ok(k) => rw.create_at(&aarch64::SubsShift { rn, rm: k, rd, shift: 0, amount: 0 }, at),
+            Err(k) if k >= 0 => rw.create_at(&aarch64::SubsImm { rn, rd, imm12: k as u16, lsl12: false }, at),
+            Err(k) => rw.create_at(&aarch64::AddsImm { rn, rd, imm12: (-k) as u16, lsl12: false }, at),
+        };
+        rw.ssa().op(cmp).result(1)
     }
 
     const EQ: u8 = 0;

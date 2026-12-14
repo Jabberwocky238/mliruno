@@ -15,7 +15,8 @@ use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, Symbol, VecWidth, Vreg};
 use mlirformat::Reg;
 
-use super::super::isel::{Isel, Ret};
+use super::super::isel::{Dest, Isel, Ret, Test};
+use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
@@ -258,6 +259,39 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.rw, op, with);
+    }
+
+    /// 落空为 `fallthrough`，否则 `jmp`
+    fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
+        let rw = &mut *self.rw;
+        if fall {
+            rw.create_at(&x86::Fallthrough { dest, dest_args, ..Default::default() }, at);
+        } else {
+            rw.create_at(&x86::JmpRel32 { dest, dest_args, ..Default::default() }, at);
+        }
+    }
+
+    /// `jcc`（取反即条件码最低位取反）；寄存器非零先 `test`
+    fn cond_jump(&mut self, test: Test, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+        let rw = &mut *self.rw;
+        let (flags, cond) = match test {
+            Test::Flags(f, c) => (f, c),
+            Test::Nonzero(v) => {
+                let t = rw.create_at(&x86::TestRr { dst: v, src: v, size: Size::Q, ..Default::default() }, at);
+                (rw.ssa().op(t).result(0), CC_NE)
+            }
+        };
+        let cond = if negate { cond ^ 1 } else { cond };
+        rw.create_at(&x86::JccRel32 { flags, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+    }
+
+    fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
+        let rw = &mut *self.rw;
+        let cmp = match rhs {
+            Ok(k) => rw.create_at(&x86::CmpRr { dst: v, src: k, size: Size::Q, ..Default::default() }, at),
+            Err(k) => rw.create_at(&x86::CmpRi { dst: v, imm: k, size: Size::Q, ..Default::default() }, at),
+        };
+        rw.ssa().op(cmp).result(0)
     }
 
     const EQ: u8 = CC_E;

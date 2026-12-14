@@ -10,7 +10,6 @@
 //! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
 //! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
 
-mod ctrl;
 mod wide;
 
 use core::marker::PhantomData;
@@ -18,9 +17,8 @@ use core::marker::PhantomData;
 
 
 
-pub(super) use ctrl::register as register_ctrl;
 pub(in crate::passes) use crate::behaviors::float_bits;
-pub(super) use crate::behaviors::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, fcmp_flags, fcmp_single, fused_into_branch, register_float, icmp, is_wide, low_bits_only, register_int, register_intr, register_rotate, swap_bits};
+pub(super) use crate::behaviors::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, register_ctrl, register_float, is_wide, low_bits_only, register_int, register_intr, register_rotate, swap_bits};
 pub(super) use wide::register as register_wide;
 
 /// 目标 `T` 的一条规则（`K` 区分规则种类）
