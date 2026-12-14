@@ -214,6 +214,9 @@ struct Plan<'w, T> {
     checks: Vec<(OpId, OpId)>,
     /// 步长读：逐道读标量拼成整向量
     gathers: Vec<OpId>,
+    /// 步长读里成对的交错访问（同一基址、步长两个元素、组内偏移 0 与 1 两个读都在）：成员 → 组内偏移 k。
+    /// 按整向量读两次、shufflevector 取偶 / 奇道（同 LLVM 的交错访问组；选指令成 uzp1 / uzp2）
+    pairs: IdMap<OpId, u64>,
     /// 当数据用的整数归纳变量（加常量）：向量循环里按道建 <i, i+s, …>（[`Plan::iv_parts`]）
     iv_data: Vec<ValueId>,
     vf: u64,
@@ -368,6 +371,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             advance: IdMap::default(),
             checks: Vec::new(),
             gathers: Vec::new(),
+            pairs: IdMap::default(),
             iv_data: Vec::new(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
@@ -512,6 +516,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
         }
         // 有逐道拼的读时估一下划不划算（逐道拼每道一条，窄读、少运算的循环拼完反而更慢，如每圈 3 字节读 1 字节求和）
+        plan.find_pairs(ssa);
         if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
             return None;
         }
@@ -521,6 +526,37 @@ impl<'w, T: IselTarget> Plan<'w, T> {
     /// 向量循环一圈（VF 个原圈）的指令数粗估是否少于 VF 个原圈：逐道拼的读每道 1 条，整向量读 / 逐元素运算每个子向量 1 条，
     /// 扩展每级按输出子向量数计（最后一级只被 add / sub / mul 用时算 0：选指令并进 uaddw / umlal / umull）；
     /// 原圈每个读、每个非扩展运算 1 条（扩展并进读或运算）
+    /// 找成对的交错访问（见 [`Plan::pairs`]）：只认完整的组——两个成员都读，组里每个字节原循环本来就读，
+    /// 整向量读不会多读到界外（有空缺的组 LLVM 要留标量尾圈，这里不做）
+    fn find_pairs(&mut self, ssa: &SsaCfg<'_>) {
+        if self.scalar {
+            return;
+        }
+        // （地址的 gep, 归纳变量, 组号, 元素字节, 元素类型的文本）→ 各成员（op, 组内偏移）
+        let mut groups: alloc::collections::BTreeMap<(Option<OpId>, usize, i64, i64, alloc::string::String), Vec<(OpId, u64)>> = alloc::collections::BTreeMap::new();
+        for &o in &self.gathers {
+            let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
+            let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&ld.addr).copied() else { continue };
+            let Some(&step) = self.advance.get(&o) else { continue };
+            let Some((w, float)) = lane_of(ssa, ssa.op(o).result(0)) else { continue };
+            let size = i64::from(w / 8);
+            if size == 0 || step != 2 * size || off.rem_euclid(step) % size != 0 || !T::vector_op(VecOp::Shuffle, w, float) {
+                continue;
+            }
+            let k = (off.rem_euclid(step) / size) as u64;
+            let ty = alloc::format!("{}", ssa.value(ssa.op(o).result(0)).ty());
+            groups.entry((gep, iv, off.div_euclid(step), size, ty)).or_default().push((o, k));
+        }
+        for members in groups.values() {
+            let full = (0..2u64).all(|k| members.iter().any(|&(_, x)| x == k));
+            if full {
+                for &(o, k) in members {
+                    self.pairs.insert(o, k);
+                }
+            }
+        }
+    }
+
     fn gather_pays(&self, ssa: &SsaCfg<'_>) -> bool {
         let (mut scalar, mut vector) = (0u64, 0u64);
         for &o in &self.order {
@@ -529,7 +565,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let Some((w, _)) = lane_of(ssa, res) else { continue };
             if op.is::<llvm::LoadOp>() {
                 scalar += 1;
-                vector += if self.gathers.contains(&o) { self.vf } else { self.sub(w) };
+                // 成对的交错访问：每个成员按整向量读一次（两个成员各读一半的量，之后 CSE 合并）+ 一次 shufflevector
+                vector += if self.pairs.contains_key(&o) { 2 * self.sub(w) } else if self.gathers.contains(&o) { self.vf } else { self.sub(w) };
                 continue;
             }
             let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>();
@@ -1219,6 +1256,24 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let (sub, l) = (self.sub(w), self.sub_lanes(w));
             let vt = vector_ty(&ty, l);
             let mut out = Vec::with_capacity(ic * sub as usize);
+            if let Some(&k) = self.pairs.get(&o) {
+                // 成对的交错访问：第 q 套第 t 个子向量覆盖的 2L 个元素从组起点（本道地址退 k 个元素）连续读两个整向量，
+                // 取第 k、k + 2、…、k + 2(L-1) 个
+                let step = self.advance.get(&o).copied().unwrap_or(2 * size);
+                for q in 0..ic as i64 {
+                    let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
+                    for t in 0..sub as i64 {
+                        let start = byte_gep(b, a0, t * l as i64 * step - k as i64 * size, at);
+                        let hi = byte_gep(b, start, l as i64 * size, at);
+                        let v0 = b.value(&llvm::LoadOp { addr: start, res: vt.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                        let v1 = b.value(&llvm::LoadOp { addr: hi, res: vt.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                        let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..l).map(|j| Str::from(alloc::format!("{}", k + 2 * j))).collect::<Vec<_>>().into_boxed_slice() };
+                        out.push(b.value(&llvm::ShuffleVectorOp { v1: v0, v2: v1, mask, res: vt.clone(), ..Default::default() }, at));
+                    }
+                }
+                parts.insert(res, out);
+                return;
+            }
             if self.gathers.contains(&o) {
                 // 第 q 套第 t 个子向量的第 j 道是第 q·VF + t·L + j 圈：逐道读标量、按道放进去
                 let step = self.advance.get(&o).copied().unwrap_or(size);
@@ -2080,5 +2135,35 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("vector<2xf64> to vector<2xf32>") && got.contains(": vector<4xf32>, !llvm.ptr"), "{got}");
+    }
+
+    /// `for c in d.chunks_exact(2) { s += c[0] as i8 as i64 + c[1] as i64 }`：两个字节读步长 2、组内偏移 0 / 1，成对的交错访问——
+    /// 每个子向量连续读两个 <16xi8>，shufflevector 取偶道 / 奇道（不逐道拼）
+    #[test]
+    fn interleaved_pair() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %a = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i8
+  %q1 = llvm.getelementptr %q[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  %b = llvm.load %q1 {alignment = 1 : i64} : !llvm.ptr -> i8
+  %sa = llvm.sext %a : i8 to i64
+  %zb = llvm.zext %b : i8 to i64
+  %m = llvm.add %sa, %zb : i64
+  %s2 = llvm.add %s, %m : i64
+  %q2 = llvm.getelementptr %q[2] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
+        assert!(got.contains("[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30]") && got.contains("[1, 3, 5, 7"), "偶道 / 奇道：{got}");
+        assert!(got.matches("llvm.insertelement").count() < 4, "不逐道拼（至多累加器初值）：{got}");
     }
 }
