@@ -62,6 +62,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
+            retype_copies::<P>(ssa, op);
             presplit(cx, ssa, op);
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
             let mut changed = false;
@@ -90,6 +91,50 @@ fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
         UseKind::Load { ty, .. } | UseKind::Store { ty, .. } => width(ty).is_some_and(|w| w < bits),
         _ => false,
     })
+}
+
+/// 槽（经常量偏移的 gep 追到 alloca）在偏移 `off` 处按 `size` 字节的整向量读写过时，那个向量类型
+fn vector_at<P: PtrWidth>(ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
+    let (base, off) = crate::alias::decompose(ssa, p);
+    let root = crate::alias::root_alloca(ssa, base)?;
+    let l = LlvmLayout::<P>::new();
+    uses_of(ssa, ssa.op(root).result(0), &l).into_iter().find_map(|u| match u.kind {
+        UseKind::Load { ty, .. } | UseKind::Store { ty, .. }
+            if u.off == Some(off) && crate::alias::fixed_vector(&ty).is_some() && crate::alias::size_of(&l, &ty) == Some(size) =>
+        {
+            Some(ty)
+        }
+        _ => None,
+    })
+}
+
+/// 只当拷贝用的整数读（结果只作 store 写入的值）改成槽上同宽的向量类型：rustc 后端把 16 字节的 NEON 值
+/// （uint64x2_t 等）按 i128 读出写进别的槽，槽里别处按向量读写——同一个分区里向量与 i128 混着，分区定不了类型
+/// （选指令没有 i128 ⇄ 向量的 bitcast），槽就提升不了（xxh3 的 accumulate_512_neon 里 22 个 16 字节槽）。拷贝的值
+/// 用什么类型都一样，换成向量后两边的槽都只剩向量读写
+fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
+    for lo in loads {
+        let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
+        let Type::Integer { width, .. } = l.res else { continue };
+        if width % 8 != 0 || width < 64 || l.volatile_ || l.ordering.is_some() {
+            continue;
+        }
+        let r = ssa.op(lo).result(0);
+        let uses = ssa.value(r).uses();
+        if uses.is_empty() {
+            continue;
+        }
+        let stores: Option<Vec<ValueId>> = uses
+            .iter()
+            .map(|u| ssa.op(u.op).get::<llvm::StoreOp>().filter(|st| st.value == r && st.addr != r && !st.volatile_ && st.ordering.is_none()).map(|st| st.addr))
+            .collect();
+        let Some(dsts) = stores else { continue };
+        let size = u64::from(width / 8);
+        let Some(vt) = vector_at::<P>(ssa, l.addr, size).or_else(|| dsts.iter().find_map(|&d| vector_at::<P>(ssa, d, size))) else { continue };
+        let new = llvm::LoadOp { res: vt, ..l };
+        ssa.op_mut(lo).update(&new).expect("同一个 op");
+    }
 }
 
 /// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、中间没有写内存、
@@ -699,6 +744,25 @@ llvm.func @f(%x: i64) -> i64 {
         let got = run(src);
         assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
         assert_eq!(got.matches("llvm.intr.lifetime").count(), 2, "{got}");
+    }
+
+    /// xxh3 accumulate_512_neon：NEON 值在两个 16 字节槽之间按 i128 拷贝、两边别处都按 vector<2xi64> 读写——拷贝改成向量类型后
+    /// 两个槽都只剩向量读写，拆成有类型的槽（mem2reg 能提升），不出 i128 ⇄ 向量的 bitcast
+    #[test]
+    fn retype_i128_copy_to_vector() {
+        let src = r#"llvm.func @f(%v: vector<2xi64>) -> vector<2xi64> {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 16 : i64} : (i64) -> !llvm.ptr
+  %b = llvm.alloca %n x i8 {alignment = 16 : i64} : (i64) -> !llvm.ptr
+  llvm.store %v, %a : vector<2xi64>, !llvm.ptr
+  %x = llvm.load %a : !llvm.ptr -> i128
+  llvm.store %x, %b : i128, !llvm.ptr
+  %y = llvm.load %b : !llvm.ptr -> vector<2xi64>
+  llvm.return %y : vector<2xi64>
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("i128") && !got.contains("llvm.bitcast"), "{got}");
     }
 
     /// hex 的 GenericShunt::next：16 字节的 Option<Result<u8, FromHexError>> 临时量两条路按字段写（i32@0 / i8@4 / i64@8），
