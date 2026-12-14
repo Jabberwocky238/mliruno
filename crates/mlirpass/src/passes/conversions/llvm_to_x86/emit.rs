@@ -278,7 +278,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     /// `jcc`（取反即条件码最低位取反）；寄存器非零先 `test`
-    fn cond_jump(&mut self, test: Test, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+    fn cond_jump(&mut self, test: Test<ValueId>, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
         let rw = &mut *self.rw;
         let (flags, cond) = match test {
             Test::Flags(f, c) => (f, c),

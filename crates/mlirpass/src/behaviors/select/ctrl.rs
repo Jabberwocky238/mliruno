@@ -52,7 +52,7 @@ fn jump<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, from: BlockId, dest: Dest, at: A
 }
 
 /// 条件跳转：在块 `from` 末尾按 `test` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
-fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test, t: Dest, f: Dest) {
+fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test: Test<E::Flags>, t: Dest, f: Dest) {
     let next = next_block(e.rw(), from);
     if next == Some(f.0) {
         e.cond_jump(test, false, t, f, At::Before(op));

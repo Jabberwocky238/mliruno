@@ -402,7 +402,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     /// `b.cond`（取反即条件码最低位取反）；寄存器非零为 `cbnz`，取反为 `cbz`
-    fn cond_jump(&mut self, test: Test, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+    fn cond_jump(&mut self, test: Test<ValueId>, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
         let rw = &mut *self.rw;
         match test {
             Test::Flags(flags, cond) => {
@@ -665,7 +665,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     /// `cbnz`
-    fn branch_test(&mut self, c: ValueId) -> crate::behaviors::Test {
+    fn branch_test(&mut self, c: ValueId) -> crate::behaviors::Test<ValueId> {
         crate::behaviors::Test::Nonzero(c)
     }
 

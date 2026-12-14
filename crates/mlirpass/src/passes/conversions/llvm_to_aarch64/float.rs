@@ -18,6 +18,8 @@ fn size(double: bool) -> FpSize {
 }
 
 impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
+    type Flags = ValueId;
+
     fn fcond(p: FCmpPredicate) -> Option<FCond> {
         let (cc, second) = match p {
             FCmpPredicate::Oeq => (0, None),

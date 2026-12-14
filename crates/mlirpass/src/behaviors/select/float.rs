@@ -42,7 +42,7 @@ pub(crate) fn fcmp_single<'s, 'a, E: Isel<'s, 'a>>(p: FCmpPredicate) -> Option<(
 }
 
 /// `fcmp` 的两个操作数比较（`swap` 时对调），返回标志
-pub(crate) fn fcmp_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::FCmpOp, swap: bool) -> Option<ValueId> {
+pub(crate) fn fcmp_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::FCmpOp, swap: bool) -> Option<E::Flags> {
     let double = fkind(e.rw().ssa().value(c.lhs).ty())?;
     let (a, b) = (e.get(c.lhs)?, e.get(c.rhs)?);
     let (a, b) = if swap { (b, a) } else { (a, b) };

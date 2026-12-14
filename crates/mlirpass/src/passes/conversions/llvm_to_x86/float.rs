@@ -61,6 +61,8 @@ impl Emit<'_, '_, '_> {
 }
 
 impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
+    type Flags = ValueId;
+
     fn fcond(p: FCmpPredicate) -> Option<FCond> {
         let (cc, second, swap) = match p {
             FCmpPredicate::Oeq => (CC_E, Some(CC_NP), false),

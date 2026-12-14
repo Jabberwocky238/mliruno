@@ -148,7 +148,7 @@ const fn anyext<'s, 'a, E: Isel<'s, 'a>>(w: u32) -> bool {
 
 /// 比较 `w` 位的 `lhs`、`rhs`（转换前的值；右边是放得进立即数的常量时用立即数），返回标志。高位不定义的约定下
 /// 32 位用 32 位比较，更窄的先两边符号扩展（有符号、无符号的次序都保持）再比
-pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<ValueId> {
+pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
     let ax = anyext::<E>(w);
     let a = e.get(lhs)?;
     let a = if ax && w < 32 { e.sext(a, w) } else { a };
@@ -273,7 +273,7 @@ pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
 }
 
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
-pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(ValueId, u8)> {
+pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(E::Flags, u8)> {
     let w = e.value_width(c.lhs)?;
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
     Some((flags, E::int_cond(c.predicate, w)))

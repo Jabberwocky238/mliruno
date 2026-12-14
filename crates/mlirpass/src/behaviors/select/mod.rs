@@ -185,14 +185,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 在 `at` 处无条件跳到 `dest`；`fall` 时 `dest` 是布局上的下一块（落空）
     fn jump(&mut self, dest: Dest, fall: bool, at: At);
     /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`
-    fn cond_jump(&mut self, test: Test, negate: bool, dest: Dest, fall: Dest, at: At);
+    fn cond_jump(&mut self, test: Test<Self::Flags>, negate: bool, dest: Dest, fall: Dest, at: At);
     /// 在 `at` 处比较 `v` 与 `rhs`（寄存器或放得进立即数的常量），返回标志
-    fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId;
+    fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> Self::Flags;
 
     /// 物理寄存器里的值拷进虚拟寄存器（块参数要虚拟寄存器）；已是虚拟寄存器的原样
     fn to_virt(&mut self, x: ValueId) -> ValueId;
     /// `cond_br` 按寄存器 `c` 非零跳转的条件
-    fn branch_test(&mut self, c: ValueId) -> Test {
+    fn branch_test(&mut self, c: ValueId) -> Test<Self::Flags> {
         Test::Flags(self.test(c), Self::NE)
     }
 
@@ -289,14 +289,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
 
     /// 比较 `a`、`b`，结果是标志
-    fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId;
-    fn cmp_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn cmp(&mut self, a: ValueId, b: ValueId) -> Self::Flags;
+    fn cmp_imm(&mut self, a: ValueId, k: i64) -> Self::Flags;
     /// 与 0 比较
-    fn test(&mut self, a: ValueId) -> ValueId;
+    fn test(&mut self, a: ValueId) -> Self::Flags;
     /// 条件成立为 1，否则 0
-    fn setcc(&mut self, flags: ValueId, cc: u8) -> ValueId;
+    fn setcc(&mut self, flags: Self::Flags, cc: u8) -> ValueId;
     /// 条件成立取 `t`，否则 `f`
-    fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId;
+    fn select(&mut self, flags: Self::Flags, cc: u8, t: ValueId, f: ValueId) -> ValueId;
     /// 64 位整数比较谓词的条件码
     fn cc(p: ICmpPredicate) -> u8;
     /// 整数比较谓词（操作数 `w` 位）的条件码
@@ -338,6 +338,9 @@ pub(crate) struct FCond {
 
 /// 发射器的浮点基本指令；`double` 为 `f64`，否则 `f32`
 pub(crate) trait FIsel<'s, 'a> {
+    /// 比较的结果：有标志寄存器的目标（x86、aarch64）是标志值；没有的（riscv）是还没定成指令的比较，
+    /// 等 [`Isel::setcc`] / [`Isel::select`] / [`Isel::cond_jump`] 用时再按条件选指令
+    type Flags: Copy;
     /// `fcmp` 谓词的条件；`false` / `true` 为 `None`
     fn fcond(p: FCmpPredicate) -> Option<FCond>;
     fn fbin(&mut self, k: FBin, double: bool, a: ValueId, b: ValueId) -> ValueId;
@@ -345,7 +348,7 @@ pub(crate) trait FIsel<'s, 'a> {
     /// 位 `bits` 放进浮点寄存器（`f32` 用低 32 位）
     fn fbits(&mut self, double: bool, bits: i64) -> ValueId;
     /// 比较 `a`、`b`，结果是标志
-    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> ValueId;
+    fn fcmp(&mut self, double: bool, a: ValueId, b: ValueId) -> Self::Flags;
     /// 条件 `c`（0 / 1）成立取 `t`，否则 `f`
     fn fselect(&mut self, double: bool, c: ValueId, t: ValueId, f: ValueId) -> ValueId;
     /// 整数转浮点；`a` 是已按约定扩展到 64 位的 `w` 位整数
@@ -362,8 +365,8 @@ pub(crate) trait FIsel<'s, 'a> {
 
 /// 条件跳转的条件：标志 + 条件码，或寄存器非零
 #[derive(Clone, Copy)]
-pub(crate) enum Test {
-    Flags(ValueId, u8),
+pub(crate) enum Test<F> {
+    Flags(F, u8),
     Nonzero(ValueId),
 }
 
