@@ -16,7 +16,7 @@ impl IselTarget for X86 {
     const VECTOR_BITS: u32 = 128;
 
     /// 与 `vec.rs` 的规则对应：`i8` 乘与移位、变量移位、`i64` 的比较 / 最值 / 算术右移没有；
-    /// 16 / 8 位道的洗牌逐道做（不值得）；短向量的扩展 / 截断、归约还没做
+    /// 16 / 8 位道的洗牌逐道做（不值得）；归约、整数 ⇄ 浮点（道宽不同）还没做
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
         if float {
             return matches!(lane, 32 | 64)
@@ -29,6 +29,8 @@ impl IselTarget for X86 {
             (VecOp::AShr, l) => l == 16 || l == 32,
             (VecOp::ICmp | VecOp::SMax | VecOp::SMin | VecOp::UMax | VecOp::UMin, l) => l < 64,
             (VecOp::Shuffle, l) => l >= 32,
+            // 短向量（窄的一边）逐级 punpckl / pack
+            (VecOp::ZExt | VecOp::SExt | VecOp::Trunc, l) => l < 64,
             _ => false,
         }
     }

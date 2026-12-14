@@ -16,6 +16,9 @@
 //! - 放一道（常量下标）：`i16` / `i8` 用 `pinsrw`，其余铺满后按常量掩码合并。
 //! - `shufflevector`：32 / 64 位道两个源各 `pshufd` 一次再按掩码合并；16 / 8 位道逐道取出放入。
 //!
+//! - 短向量（不到 128 位，放 xmm 低位；SPEC 12.20）：读写 `movsd` / `movss`（16 位经通用寄存器）；`zext` / `sext` 逐级 `punpckl*`
+//!   （与 0 或符号掩码交错），`trunc` 逐级 `pand` + `packuswb` / 移位 + `packssdw` / `pshufd`。
+//!
 //! 动态下标的取 / 放、可伸缩向量、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
 
 use alloc::vec::Vec;
@@ -35,7 +38,7 @@ const XD: Gpr = Gpr { size: Size::D, num: None };
 /// 向量类型的（道宽, 浮点道）；不是 128 位向量为 `None`
 fn lanes(t: &Type<'_>) -> Option<(u32, bool)> {
     match Class::of(t)? {
-        Class::V { lane, float } => Some((lane, float)),
+        Class::V { lane, float, bits: 128 } => Some((lane, float)),
         _ => None,
     }
 }
@@ -807,11 +810,11 @@ impl<'a> Rule<'a> for FMulAdd {
                 let m = e.v(&x86::MulsdRr { src1: a, src2: b, dst, ..Default::default() });
                 e.v(&x86::AddsdRr { src1: m, src2: k, dst, ..Default::default() })
             }
-            Class::V { lane: 32, float: true } => {
+            Class::V { lane: 32, float: true, bits: 128 } => {
                 let m = e.v(&x86::MulpsRr { src1: a, src2: b, dst, ..Default::default() });
                 e.v(&x86::AddpsRr { src1: m, src2: k, dst, ..Default::default() })
             }
-            Class::V { lane: 64, float: true } => {
+            Class::V { lane: 64, float: true, bits: 128 } => {
                 let m = e.v(&x86::MulpdRr { src1: a, src2: b, dst, ..Default::default() });
                 e.v(&x86::AddpdRr { src1: m, src2: k, dst, ..Default::default() })
             }
@@ -984,7 +987,142 @@ impl<'a> Rule<'a> for VShuffle {
     }
 }
 
+/// 短向量的（道宽, 道数）：xmm 低位、不到 128 位的整数向量（SPEC 12.20）；其余为 `None`
+fn short_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
+    match Class::of(t)? {
+        Class::V { lane, float: false, bits } if bits < 128 && !is_mask(t) => Some((lane, bits / lane)),
+        _ => None,
+    }
+}
+
+/// 向量的（道宽, 道数）：整向量或短向量（整数、非掩码）
+fn int_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
+    match lanes(t) {
+        Some((lane, false)) if !is_mask(t) => Some((lane, count(lane))),
+        Some(_) => None,
+        None => short_lanes(t),
+    }
+}
+
+/// 低半各道与 `b` 的对应道交错（`punpckl*`，道宽 `lane`）：`b` 为 0 即零扩展、为符号掩码即符号扩展
+fn unpack_lo(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> Option<ValueId> {
+    Some(match lane {
+        8 => e.v(&x86::PunpcklbwRr { src1: a, src2: b, dst: VV, ..Default::default() }),
+        16 => e.v(&x86::PunpcklwdRr { src1: a, src2: b, dst: VV, ..Default::default() }),
+        32 => e.v(&x86::PunpckldqRr { src1: a, src2: b, dst: VV, ..Default::default() }),
+        _ => return None,
+    })
+}
+
+/// 各道从 `from` 位逐级加宽到 `to` 位（同 LLVM 的 SSE2 展开）：零扩展与 0 交错；符号扩展与 `pcmpgt(0, x)` 的符号掩码交错
+fn widen(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32, signed: bool) -> Option<ValueId> {
+    let zero = e.v(&x86::PxorRr { src1: v, src2: v, dst: VV, ..Default::default() });
+    let (mut x, mut l) = (v, from);
+    while l < to {
+        let hi = if signed {
+            match l {
+                8 => e.v(&x86::PcmpgtbRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                16 => e.v(&x86::PcmpgtwRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                32 => e.v(&x86::PcmpgtdRr { src1: zero, src2: x, dst: VV, ..Default::default() }),
+                _ => return None,
+            }
+        } else {
+            zero
+        };
+        x = unpack_lo(e, l, x, hi)?;
+        l *= 2;
+    }
+    Some(x)
+}
+
+/// 各道从 `from` 位逐级截到 `to` 位、放进低位（同 LLVM 的 SSE2 展开）：16 → 8 `pand` 0xff 后 `packuswb`；
+/// 32 → 16 `pslld` / `psrad` 16 符号扩展低半后 `packssdw`；64 → 32 `pshufd` 取偶数个 32 位
+fn narrow(e: &mut Emit<'_, '_, '_>, v: ValueId, from: u32, to: u32) -> Option<ValueId> {
+    let (mut x, mut l) = (v, from);
+    while l > to {
+        x = match l {
+            16 => {
+                let m = const128(e, splat_bits(16, 0xff));
+                let t = e.v(&x86::PandRr { src1: x, src2: m, dst: VV, ..Default::default() });
+                e.v(&x86::PackuswbRr { src1: t, src2: t, dst: VV, ..Default::default() })
+            }
+            32 => {
+                let t = e.v(&x86::PslldRi { src1: x, imm: 16, dst: VV, ..Default::default() });
+                let t = e.v(&x86::PsradRi { src1: t, imm: 16, dst: VV, ..Default::default() });
+                e.v(&x86::PackssdwRr { src1: t, src2: t, dst: VV, ..Default::default() })
+            }
+            64 => pshufd(e, x, [0, 2, 2, 3]),
+            _ => return None,
+        };
+        l /= 2;
+    }
+    Some(x)
+}
+
+/// `zext` / `sext`（道数不变、道加宽，源是短向量）
+fn ext_short(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let from = rw.ssa().value(arg).ty().clone();
+    let (Some((l, n)), Some((r, m))) = (short_lanes(&from), int_lanes(res)) else { return false };
+    if n != m || r <= l {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(x) = e.get(arg) else { return false };
+    let Some(v) = widen(&mut e, x, l, r, signed) else { return false };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 短向量的加宽：根是 `zext` / `sext`
+struct VExtShort<T> {
+    signed: bool,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> VExtShort<T> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _t: core::marker::PhantomData }
+    }
+}
+
+impl<'a> Rule<'a> for VExtShort<llvm::ZExtOp> {
+    type Root = llvm::ZExtOp;
+
+    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        ext_short(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+impl<'a> Rule<'a> for VExtShort<llvm::SExtOp> {
+    type Root = llvm::SExtOp;
+
+    fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        ext_short(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+/// `trunc`（道数不变、道变窄，结果是短向量）
+struct VTruncShort;
+
+impl<'a> Rule<'a> for VTruncShort {
+    type Root = llvm::TruncOp;
+
+    fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let from = rw.ssa().value(r.arg).ty().clone();
+        let (Some((l, n)), Some((t, m))) = (int_lanes(&from), short_lanes(&r.res)) else { return false };
+        if n != m || t >= l {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(x) = e.get(r.arg) else { return false };
+        let Some(v) = narrow(&mut e, x, l, t) else { return false };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
+    t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
     t.add(VInt::<llvm::AddOp>::new(IBin::Add));
     t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
     t.add(VInt::<llvm::MulOp>::new(IBin::Mul));

@@ -18,6 +18,9 @@ use super::super::llvm_lower::{Ty, parse_int};
 use super::emit::{Class, Emit, VV, XV, at, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 
+/// 32 位虚拟通用寄存器（`pextrw` 的结果）
+const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };
+
 /// 地址拆成（基址, 位移）：基址是 `lea` 基址 + 常量时折进去
 fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
     if let Some(l) = e.rw.ssa().value(v).defining::<x86::Lea>()
@@ -52,7 +55,14 @@ impl<'a> Rule<'a> for Load {
             Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
             Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
             Class::F64 => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
-            Class::V { .. } => e.v(&x86::MovdquRm { base, index: None, addr, dst: VV, ..Default::default() }),
+            Class::V { bits: 128, .. } => e.v(&x86::MovdquRm { base, index: None, addr, dst: VV, ..Default::default() }),
+            // 短向量：movsd / movss 读进低位、其余清零；16 位的经通用寄存器 movd
+            Class::V { bits: 64, .. } => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
+            Class::V { bits: 32, .. } => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
+            Class::V { .. } => {
+                let w = e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() });
+                e.v(&x86::MovdRg { src1: w, dst: VV, ..Default::default() })
+            }
         };
         Cast::replace(e.rw, op, &[v]);
         true
@@ -85,7 +95,13 @@ impl<'a> Rule<'a> for Store {
         match c {
             Class::F32 => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
             Class::F64 => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
-            Class::V { .. } => e.op(&x86::MovdquMr { src1: data, base, index: None, addr, ..Default::default() }),
+            Class::V { bits: 128, .. } => e.op(&x86::MovdquMr { src1: data, base, index: None, addr, ..Default::default() }),
+            Class::V { bits: 64, .. } => e.op(&x86::MovsdMr { src1: data, base, index: None, addr, ..Default::default() }),
+            Class::V { bits: 32, .. } => e.op(&x86::MovssMr { src1: data, base, index: None, addr, ..Default::default() }),
+            Class::V { .. } => {
+                let w = e.v(&x86::PextrwGri { src1: data, imm: 0, dst: XD, ..Default::default() });
+                e.op(&x86::MovMr { base, addr, src: w, size: Size::W, ..Default::default() })
+            }
             Class::X(_) => e.op(&x86::MovMr { base, addr, src: data, size, ..Default::default() }),
         };
         if r.ordering == Some(AtomicOrdering::SeqCst) {

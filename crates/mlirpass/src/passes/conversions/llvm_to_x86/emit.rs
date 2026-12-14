@@ -52,8 +52,9 @@ pub(super) enum Class {
     /// xmm：单精度 / 双精度
     F32,
     F64,
-    /// xmm 里的 128 位向量：每道 `lane` 位，`float` 为浮点道（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）
-    V { lane: u32, float: bool },
+    /// xmm 里的向量：每道 `lane` 位，`float` 为浮点道，共 `bits` 位（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）。
+    /// `bits` < 128 的是短向量（循环向量化里比最宽的道窄的值，SPEC 12.20）：放在 xmm 低位，只做读写与加宽 / 截断
+    V { lane: u32, float: bool, bits: u32 },
 }
 
 impl Class {
@@ -75,7 +76,8 @@ impl Class {
                     Type::Float(FloatKind::F64) => (64, true),
                     _ => return None,
                 };
-                (matches!(bits, 8 | 16 | 32 | 64) && bits * n == 128).then_some(Self::V { lane: bits, float })
+                let total = bits * n;
+                (matches!(bits, 8 | 16 | 32 | 64) && matches!(total, 16 | 32 | 64 | 128)).then_some(Self::V { lane: bits, float, bits: total })
             }
             _ => None,
         }
