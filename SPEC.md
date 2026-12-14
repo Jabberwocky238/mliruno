@@ -1789,6 +1789,14 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 真正需要 64 位值时才显式扩展（sxtw / uxtw / ubfx，或用带扩展的寻址 / 运算形式 `[x, w, sxtw]`、`add x, x, w, sxtw`）；32 位运算一律用 W 形式（aarch64 写 W 自动清高位，扩展可省时由已知位消掉）。
 影响：选指令（各 Isel 的 i32 规则、比较、寻址、调用约定里的参数 / 返回值）与寄存器分配 / ext-elim（已知位）。分工：5b = 选指令侧，73 = ext-elim / 寄存器分配侧，riscv 的 `*w` 指令一并照此（riscv64 LLVM 实际约定 i32 为符号扩展，riscv 保持 LLVM 的做法，不照搬 aarch64）。产物逐项对 LLVM 的反汇编。
 
+进展（5b，2026-12-14）：选指令侧 aarch64 已翻转（d1d610e34；准备 cb0a8ecbe、d467d1626、6dea2d913、b583314b4）。
+- 开关：`Isel::ANYEXT`（缺省 false，x86 / riscv 仍为旧约定）；aarch64 只在 `llvm_to_aarch64/emit.rs` 的常量 `ANYEXT` 一处。W 形式由 `Isel::set_w32` 打开，整数原语（加减乘、按位、移位、除余、比较、csel / cset、常量）随之出 32 位指令。
+- 显式扩展的地方：比 32 位窄的比较、sdiv / srem / ashr 先 sxt，lshr / udiv / urem 先 uxt；`sext` / `zext` 出 sbfm / ubfm（零扩展取数、`ldrs*` 来的不出）；`trunc` 不出指令。
+- 带扩展的形式：`add` / `sub` / gep 遇到扩展来的操作数用 `add x, x, w, sxtw{ #n}`；寄存器偏移访存用 `[x, w, sxtw|uxtw]`。
+- 取数：窄整数用 ldrb / ldrh / ldr w，只被 `sext` 用到时用 ldrs*。调用：入口参数、调用结果、asm 输出不补扩展（`i1` 仍 and #1）；Apple arm64 的 `zeroext` / `signext` 扩展到 32 位。
+- 已知位 / 所需位与多余扩展的消除在 73 的 behaviors/bits + aarch64-ext-elim（c8d8dc468）；llvm 层不实现 Bits。
+- 待做：按统筹的测试更新 aarch64 单测期望、对 LLVM 反汇编；之后删 aarch64 旧约定分支与 `low_bits_only` / `users_ok`；x86 的 32 位形式另做。
+
 #### 12.20 自动向量化 + 小算子（用户 2026-12-14："这几个差距都出来了"）
 
 小算子（bench `-F k_ops`，36 项，kern/src/ops.rs；h2b 后端初测，校验全一致）：32 位乘 84×、字节反转 84×、64 位加求和 57×、128 位乘取高 35×、浮点转换 37×、32 位除常量 26×、扩展 24×、64 位乘 24×、除常量 13×、浮点加 10×；switch / 分支 1.2–1.6×，大块拷贝 / 填充 ≈1×。
