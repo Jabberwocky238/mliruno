@@ -435,10 +435,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let max_sub = u64::from(widest / narrowest);
         plan.vf = vf;
         plan.ic = if max_sub >= 4 { 1 } else { IC_VECTOR };
-        // 逐道拼的只做一个子向量的（选指令的放道规则只认 128 位整向量）
-        if plan.gathers.iter().any(|&o| lane_of(ssa, ssa.op(o).result(0)).map(|(w, _)| w) != Some(narrowest)) {
-            return None;
-        }
+        // 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
         // 变宽的只做整数扩展（逐级取半再扩展一倍）与窄整数转宽浮点（先扩展再同宽转换）；变窄的、浮点宽窄转换不做
         for &o in &plan.order {
             let op = ssa.op(o);
@@ -635,7 +632,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             return Some(Cls::Varying);
         };
         let w = lane_of(ssa, res)?.0;
-        if !self.scalar && !T::vector_op(q.op, q.lane, q.float) {
+        if !self.scalar && !T::vector_op(q.op, q.lane, q.float) && !mul_wide::<T>(ssa, o) {
             return None;
         }
         if w > 1 {
@@ -999,18 +996,20 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let vt = vector_ty(&ty, l);
             let mut out = Vec::with_capacity(ic * sub as usize);
             if self.gathers.contains(&o) {
-                // 第 q 套第 j 道是第 q·VF + j 圈：逐道读标量、按道放进去（只有一个子向量）
+                // 第 q 套第 t 个子向量的第 j 道是第 q·VF + t·L + j 圈：逐道读标量、按道放进去
                 let step = self.advance.get(&o).copied().unwrap_or(size);
                 for q in 0..ic as i64 {
                     let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
-                    let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
-                    for j in 0..l as i64 {
-                        let addr = byte_gep(b, a0, j * step, at);
-                        let x = b.value(&llvm::LoadOp { addr, res: ty.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
-                        let pos = int_const(b, &Type::int(64), j, at);
-                        v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
+                    for t in 0..sub as i64 {
+                        let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
+                        for j in 0..l as i64 {
+                            let addr = byte_gep(b, a0, (t * l as i64 + j) * step, at);
+                            let x = b.value(&llvm::LoadOp { addr, res: ty.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                            let pos = int_const(b, &Type::int(64), j, at);
+                            v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
+                        }
+                        out.push(v);
                     }
-                    out.push(v);
                 }
                 parts.insert(res, out);
                 return;
@@ -1079,6 +1078,25 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         parts.insert(res, out);
     }
+}
+
+/// `o` 是两边都从不超过一半宽的整数同样零 / 符号扩展来的乘法，目标有对应的加宽乘（[`VecOp::MulWide`]）：
+/// 道宽两倍的向量乘法没有时也能做（`u32 as u64 * u8 as u64` 这类；扩展照常逐级取半，乘法由选指令合成 umull）
+fn mul_wide<T: IselTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { return false };
+    let Some(w) = wv(ssa, ssa.op(o).result(0)) else { return false };
+    let ext = |v: ValueId| -> Option<(bool, u32)> {
+        let d = ssa.value(v).defining_op()?;
+        let x = ssa.op(d);
+        let (signed, arg) = if let Some(z) = x.get::<llvm::ZExtOp>() {
+            (false, z.arg)
+        } else {
+            (true, x.get::<llvm::SExtOp>()?.arg)
+        };
+        Some((signed, wv(ssa, arg)?))
+    };
+    let (Some((sa, wa)), Some((sb, wb))) = (ext(m.lhs), ext(m.rhs)) else { return false };
+    sa == sb && wa.max(wb) * 2 <= w && T::vector_op(VecOp::MulWide { signed: sa }, w / 2, false)
 }
 
 /// `op` 在循环 `blocks` 里
@@ -1585,6 +1603,36 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("llvm.insertelement") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
+    }
+
+    /// 结构体数组的 u32 与 u8 字段（每圈前进 12 字节，struct_aos 去掉乘法的样子）：VF 按 u8 定为 16，u8 字段逐道拼成
+    /// 一个 vector<16xi8>，u32 字段逐道拼成 4 个 vector<4xi32>（每个子向量各拼各的），扩展后累加
+    #[test]
+    fn strided_gather_mixed_width() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> i32
+  %f = llvm.getelementptr %q[10] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w = llvm.load %f {alignment = 1 : i64} : !llvm.ptr -> i8
+  %xe = llvm.zext %x : i32 to i64
+  %we = llvm.zext %w : i8 to i64
+  %t = llvm.add %xe, %we : i64
+  %s2 = llvm.add %s, %t : i64
+  %q2 = llvm.getelementptr %q[12] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
+        assert!(got.contains("vector<16xi8>"), "{got}");
+        assert_eq!(got.matches("llvm.insertelement").count(), 32, "u8 16 道 + u32 4 × 4 道：{got}");
     }
 
     /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加

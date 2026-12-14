@@ -119,6 +119,9 @@ pub(crate) enum VecOp {
     Trunc,
     /// 常量掩码的 `shufflevector`
     Shuffle,
+    /// 两边都是从道宽 `lane` 零（`signed` 为假）/ 符号扩展到两倍宽的乘法（aarch64 umull / smull，加上累加的 add 即 umlal / smlal）：
+    /// 结果道宽是 `2 · lane`，目标没有那么宽的向量乘法时也能做
+    MulWide { signed: bool },
     FAdd,
     FSub,
     FMul,

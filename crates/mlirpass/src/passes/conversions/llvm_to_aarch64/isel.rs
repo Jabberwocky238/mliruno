@@ -28,6 +28,8 @@ impl IselTarget for Aarch64 {
         }
         match op {
             VecOp::Mul => lane < 64,
+            // umull / smull（umlal / smlal）的选指令规则还没有
+            VecOp::MulWide { .. } => false,
             VecOp::FPExt | VecOp::FPTrunc => false,
             // 短向量（窄的一边）逐级 ushll / sshll / xtn
             VecOp::ZExt | VecOp::SExt | VecOp::Trunc => lane < 64,
