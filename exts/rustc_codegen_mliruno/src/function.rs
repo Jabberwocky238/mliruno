@@ -86,6 +86,48 @@ pub(crate) struct FnCx<'a, 'tcx> {
     eh_slot: Option<(String, String)>,
     /// 用到了展开（落地块或 catch_unwind）：函数带 personality
     personality: bool,
+    /// 冷的 MIR 块（[`cold_blocks`]）：两个去向冷热不同的条件跳转带 branch_weights
+    cold: Vec<bool>,
+}
+
+/// 冷的 MIR 块（同 cg_ssa 的 `find_cold_blocks`）：以调用 `#[cold]` 函数（含 `core::hint::cold_path` / `intrinsics::cold_path`，
+/// likely / unlikely 由它写成）或 `unreachable` 结束的块，以及后继都冷（至少一个）的块；按后序从后往前推
+fn cold_blocks<'tcx>(tcx: ty::TyCtxt<'tcx>, mir: &'tcx Body<'tcx>) -> Vec<bool> {
+    let mut cold = vec![false; mir.basic_blocks.len()];
+    for (bb, data) in mir::traversal::postorder(mir) {
+        let t = &data.terminator;
+        match &t.kind {
+            TerminatorKind::Call { func, .. } | TerminatorKind::TailCall { func, .. }
+                if let ty::FnDef(def_id, _) = *func.ty(&mir.local_decls, tcx).kind()
+                    && tcx.codegen_fn_attrs(def_id).flags.contains(rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags::COLD) =>
+            {
+                cold[bb.as_usize()] = true;
+                continue;
+            }
+            TerminatorKind::Unreachable => {
+                cold[bb.as_usize()] = true;
+                continue;
+            }
+            _ => {}
+        }
+        let mut succ = t.successors();
+        if let Some(first) = succ.next()
+            && cold[first.as_usize()]
+            && succ.all(|s| cold[s.as_usize()])
+        {
+            cold[bb.as_usize()] = true;
+        }
+    }
+    cold
+}
+
+/// 两个去向冷热不同时的 `weights([真去向, 假去向])`（同 cg_llvm 的 llvm.expect，LLVM 降成 2000 : 1；
+/// 73 的选指令带到机器跳转、BlockFreq 读它）
+fn weights(true_cold: bool, false_cold: bool) -> &'static str {
+    if true_cold == false_cold {
+        return "";
+    }
+    if true_cold { " weights([1, 2000])" } else { " weights([2000, 1])" }
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -109,6 +151,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             pads: Vec::new(),
             eh_slot: None,
             personality: false,
+            cold: cold_blocks(cx.tcx, mir),
         }
     }
 
@@ -1619,7 +1662,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 if ty.is_bool() {
                     let t0 = targets.target_for_value(0).as_usize();
                     let t1 = targets.target_for_value(1).as_usize();
-                    self.emit_void(format!("llvm.cond_br {d}, ^bb{t1}, ^bb{t0}"));
+                    let w = weights(self.cold[t1], self.cold[t0]);
+                    self.emit_void(format!("llvm.cond_br {d}{w}, ^bb{t1}, ^bb{t0}"));
                 } else {
                     let s = self.dest_scalar(self.layout(ty))?;
                     let t = self.imm_ty(s)?;
@@ -1649,7 +1693,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let fail = format!("^assert{}", self.next);
                 let t = format!("^bb{}", target.as_usize());
                 let (yes, no) = if *expected { (t, fail.clone()) } else { (fail.clone(), t) };
-                self.emit_void(format!("llvm.cond_br {c}, {yes}, {no}"));
+                // 断言失败那边冷（同 cg_ssa codegen_assert_terminator 的 expect）
+                let w = weights(!*expected, *expected);
+                self.emit_void(format!("llvm.cond_br {c}{w}, {yes}, {no}"));
                 let _ = writeln!(self.body, "{fail}:");
                 self.pad = self.landing(unwind);
                 self.assert_failed(msg)?;
