@@ -13,7 +13,6 @@ use alloc::string::String;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::int::Bin;
 use super::{Isel, IselTarget, Ret, Select, SelectRule, is_wide};
 use crate::{Rewriter, RuleTable};
 
@@ -40,7 +39,7 @@ fn operands<'s, 'a>(e: &mut impl Isel<'s, 'a>, a: ValueId, b: ValueId) -> Option
 }
 
 /// 加（`sub` 为减）
-fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
+pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -64,28 +63,6 @@ fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Valu
     done(e, op, lo, hi)
 }
 
-/// 二元运算（`i128`）
-pub(super) fn binary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bin, a: ValueId, b: ValueId) -> bool {
-    match k {
-        Bin::Add => add_sub(e, op, a, b, false),
-        Bin::Sub => add_sub(e, op, a, b, true),
-        Bin::Mul => mul(e, op, a, b),
-        Bin::And => bitwise(e, op, Bit::And, a, b),
-        Bin::Or => bitwise(e, op, Bit::Or, a, b),
-        Bin::Xor => bitwise(e, op, Bit::Xor, a, b),
-        Bin::Shl => shift(e, op, Shift::Shl, a, b),
-        Bin::LShr => shift(e, op, Shift::LShr, a, b),
-        Bin::AShr => shift(e, op, Shift::AShr, a, b),
-        Bin::SDiv => divide(e, op, "div", a, b),
-        Bin::UDiv => divide(e, op, "udiv", a, b),
-        Bin::SRem => divide(e, op, "mod", a, b),
-        Bin::URem => divide(e, op, "umod", a, b),
-    }
-}
-
-
-
-
 /// `i128` 值 `v` 的高 64 位已知为 0：自不宽于 64 位的整数 `zext` 来，或高半为 0 的常量
 fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let ssa = rw.ssa();
@@ -99,7 +76,7 @@ fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
 }
 
 /// 乘：低半之积的高 64 位加上两个交叉积
-fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
+pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -120,26 +97,14 @@ fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: Valu
     done(e, op, lo, hi)
 }
 
-/// 按位运算
-#[derive(Clone, Copy)]
-enum Bit {
-    And,
-    Or,
-    Xor,
-}
-
-fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bit, a: ValueId, b: ValueId) -> bool {
+/// 按位运算（`f` 是两半各做的那条指令）
+pub(super) fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, f: impl Fn(&mut E, ValueId, ValueId) -> ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
-    let mut f = |x, y| match k {
-        Bit::And => e.and(x, y),
-        Bit::Or => e.or(x, y),
-        Bit::Xor => e.xor(x, y),
-    };
-    let lo = f(a0, b0);
-    let hi = f(a1, b1);
+    let lo = f(e, a0, b0);
+    let hi = f(e, a1, b1);
     done(e, op, lo, hi)
 }
 
@@ -148,13 +113,13 @@ fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bit, a: ValueId,
 
 /// 移位的种类
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Shift {
+pub(super) enum Shift {
     Shl,
     LShr,
     AShr,
 }
 
-fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
+pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }
@@ -255,7 +220,7 @@ fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: String, args:
 }
 
 /// 除法 / 取余：`__{u,}{div,mod}ti3`
-fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &str, a: ValueId, b: ValueId) -> bool {
+pub(super) fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &str, a: ValueId, b: ValueId) -> bool {
     if !wide_result(e.rw(), op) {
         return false;
     }

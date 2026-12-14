@@ -13,24 +13,6 @@ use super::float::{fconst, fkind, fselect, fzero};
 use super::{Isel, IselTarget, Select, SelectRule, is_wide};
 use crate::{Rewriter, RuleTable};
 
-/// 二元整数运算
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Bin {
-    Add,
-    Sub,
-    Mul,
-    And,
-    Or,
-    Xor,
-    Shl,
-    LShr,
-    AShr,
-    SDiv,
-    UDiv,
-    SRem,
-    URem,
-}
-
 /// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`、`llvm.zext`（自己补零扩展）、
 /// `crc32*` 内建，或自己回绕后会补符号扩展的 `add` / `sub` / `mul` / `shl`（左操作数）。这时结果不必补符号扩展
 /// （高位不定，使用者只读低 `w` 位）。使用者已转换过（不再是 llvm op）时保守地返回 `false`
@@ -123,139 +105,113 @@ fn fused_mul(rw: &Rewriter<'_, '_>, mul: OpId) -> Option<OpId> {
     ok.then_some(u.op)
 }
 
-fn binary<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
-    let rw = &*e.rw();
-    let Some(w) = E::width_of(rw.ssa().value(lhs).ty()) else { return false };
-    if w > 1 && k == Bin::Mul && fused_mul(rw, op).is_some() {
-        // 留给使用它的 add / sub 合成乘加 / 乘减
-        return false;
+/// 整数二元运算这一类 op（`llvm.add` … `llvm.urem`）的共有语义：每个 op 只给自己的指令（寄存器形式、立即数形式、`i1`、`i128`）
+/// 与两个特性常量，补符号扩展 / 先零扩展的约定在 [`int_op`] 里写一次；只属于某个 op 的合成（乘加、`umull`）在它的 [`IntBinary::fuse`]
+pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
+    /// 窄整数的结果要补符号扩展：回绕的（加、减、乘、左移）与无符号的（无符号除余、逻辑右移）
+    const EXTEND: bool;
+    /// 窄整数先零扩展左边（无符号除余、逻辑右移）
+    const ZEXT_LHS: bool = false;
+    /// 窄整数先零扩展右边（无符号除余）
+    const ZEXT_RHS: bool = false;
+
+    fn operands(&self) -> (ValueId, ValueId);
+    /// 寄存器形式的一条指令（64 位）
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId;
+    /// `i1`（0 / 1）的运算
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId;
+    /// 右边是常量 `c` 时的立即数形式（`w` 位；`ext`：回绕后要补符号扩展）；放不进立即数为 `None`
+    fn imm<'s, E: Isel<'s, 'a>>(_: &mut E, _: ValueId, _: i64, _: u32, _: bool) -> Option<ValueId> {
+        None
     }
-    let loose = E::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op);
-    if w > 1 && matches!(k, Bin::Add | Bin::Sub) {
-        let cand: &[ValueId] = if k == Bin::Add { &[rhs, lhs] } else { &[rhs] };
-        let found = cand.iter().find_map(|&v| {
-            let d = rw.ssa().value(v).defining_op()?;
-            let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
-            (fused_mul(rw, d) == Some(op)).then_some((v, d, m.lhs, m.rhs))
-        });
-        if let Some((v, d, x, y)) = found {
-            let other = if v == rhs { lhs } else { rhs };
-            let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return false };
-            let r = if k == Bin::Add { e.mul_add(x, y, c) } else { e.mul_sub(x, y, c) };
-            let r = if w < 64 && !loose { e.sext(r, w) } else { r };
-            e.replace(op, &[r]);
-            e.rw().erase(d);
+    /// `i128`（拆成两半，见 `wide.rs`）；结果不是 `i128` 时返回 `false`、不改 IR
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's;
+    /// 只属于这个 op 的合成（`w` 位，`loose` 见 [`low_bits_only`]）：`Some(结果)` 时不走通用展开
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, _: &mut E, _: OpId, _: u32, _: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        None
+    }
+}
+
+/// `ext` 时把 `r` 按 `w` 位补符号扩展
+fn ext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: ValueId, w: u32, ext: bool) -> ValueId {
+    if ext { e.sext(r, w) } else { r }
+}
+
+/// 常量移位量 `c` 在 `w` 位里的值（越界为 `None`，走寄存器形式）
+fn shamt(c: i64, w: u32) -> Option<u8> {
+    u8::try_from(c).ok().filter(|&s| u32::from(s) < w)
+}
+
+/// 整数二元运算的 [`Select`]：`i128` → 合成 → `i1` / 立即数 / 寄存器形式
+impl<'a, O: IntBinary<'a>> Select<'a> for O {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let (lhs, rhs) = self.operands();
+        if O::wide(e, op, lhs, rhs) {
             return true;
         }
-    }
-    if k == Bin::Mul
-        && let Some([(x, zx), (y, zy)]) = mul_u32_parts(e, op)
-    {
-        let (Some(a), Some(b)) = (e.get(x), e.get(y)) else { return false };
-        let r = e.mul_u32(a, b);
+        let rw = &*e.rw();
+        let Some(w) = E::width_of(rw.ssa().value(lhs).ty()) else { return false };
+        let loose = E::LOOSE && w > 1 && w < 64 && low_bits_only(rw, op);
+        if w > 1
+            && let Some(done) = self.fuse(e, op, w, loose)
+        {
+            return done;
+        }
+        let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+        let imm = e.const_int(rhs);
+        let r = if w == 1 { O::bool_op(e, a, b) } else { int_op::<O, E>(e, w, a, b, imm, loose) };
         e.replace(op, &[r]);
-        for z in [zx, zy].into_iter().flatten() {
-            e.rw().erase(z);
-        }
-        return true;
-    }
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let imm = e.const_int(rhs);
-    let r = if w == 1 { bool_op(e, k, a, b) } else { int_op(e, k, w, a, b, imm, loose) };
-    e.replace(op, &[r]);
-    true
-}
-
-/// `i1` 的运算（0 / 1）
-fn bool_op<'s, 'a>(e: &mut impl Isel<'s, 'a>, k: Bin, a: ValueId, b: ValueId) -> ValueId {
-    match k {
-        Bin::Add | Bin::Sub | Bin::Xor => e.xor(a, b),
-        Bin::Mul | Bin::And => e.and(a, b),
-        Bin::Or => e.or(a, b),
-        // 移位量只能是 0；除数只能是 1
-        Bin::Shl | Bin::LShr | Bin::AShr | Bin::SDiv | Bin::UDiv => a,
-        Bin::SRem | Bin::URem => e.li(0),
+        true
     }
 }
 
-/// `w` 位（2..=64）整数的运算；`imm`：右边是常量时的值；`loose`：结果只有低 `w` 位被用到，不补符号扩展
-fn int_op<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
+/// `w` 位（2..=64）整数的运算：立即数形式，否则按约定零扩展操作数、寄存器形式、补符号扩展
+fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: ValueId, b: ValueId, imm: Option<i64>, loose: bool) -> ValueId {
     let small = w < 64;
-    let wrap = |e: &mut E, r: ValueId| if small && !loose { e.sext(r, w) } else { r };
-    // 立即数形式
-    if let Some(c) = imm {
-        let shift = u8::try_from(c).ok().filter(|&s| u32::from(s) < w);
-        match (k, shift) {
-            (Bin::Add, _) if E::imm_arith(c) => {
-                let r = e.add_imm(a, c);
-                return wrap(e, r);
-            }
-            (Bin::Sub, _) if E::imm_arith(c) && E::imm_arith(c.wrapping_neg()) => {
-                let r = e.add_imm(a, -c);
-                return wrap(e, r);
-            }
-            (Bin::And, _) if E::imm_logic(c) => return e.and_imm(a, c as u64),
-            (Bin::Or, _) if E::imm_logic(c) => return e.or_imm(a, c),
-            (Bin::Xor, _) if E::imm_logic(c) => return e.xor_imm(a, c),
-            (Bin::Shl, Some(s)) => {
-                let r = e.shl(a, s);
-                return wrap(e, r);
-            }
-            (Bin::LShr | Bin::AShr, Some(0)) => return a,
-            // 零扩展后右移至少一位：结果在 w 位的正数范围里，不用补符号扩展
-            (Bin::LShr, Some(s)) => {
-                let z = if small { e.zext(a, w) } else { a };
-                return e.lshr(z, s);
-            }
-            (Bin::AShr, Some(s)) => return e.ashr(a, s),
-            // 乘 2^k ± 1：移位再加 / 减（两条单周期指令，乘法要 3～4 个周期）
-            (Bin::Mul, _) if c > 2 && ((c - 1) as u64).is_power_of_two() && ((c - 1).trailing_zeros()) < w => {
-                let t = e.shl(a, (c - 1).trailing_zeros() as u8);
-                let r = e.add(t, a);
-                return wrap(e, r);
-            }
-            (Bin::Mul, _) if c > 2 && c < i64::MAX && ((c + 1) as u64).is_power_of_two() && ((c + 1).trailing_zeros()) < w => {
-                let t = e.shl(a, (c + 1).trailing_zeros() as u8);
-                let r = e.sub(t, a);
-                return wrap(e, r);
-            }
-            _ => {}
-        }
+    let extend = small && !loose;
+    if let Some(c) = imm
+        && let Some(r) = O::imm(e, a, c, w, extend)
+    {
+        return r;
     }
-    match k {
-        Bin::And => return e.and(a, b),
-        Bin::Or => return e.or(a, b),
-        Bin::Xor => return e.xor(a, b),
-        _ => {}
-    }
-    // 无符号的除法与右移要先零扩展
-    let (x, y) = if small && matches!(k, Bin::UDiv | Bin::URem) {
-        (e.zext(a, w), e.zext(b, w))
-    } else if small && k == Bin::LShr {
-        (e.zext(a, w), b)
-    } else {
-        (a, b)
-    };
-    let r = match k {
-        Bin::Add => e.add(x, y),
-        Bin::Sub => e.sub(x, y),
-        Bin::Mul => e.mul(x, y),
-        Bin::Shl => e.shl_var(x, y),
-        Bin::LShr => e.lshr_var(x, y),
-        Bin::AShr => e.ashr_var(x, y),
-        Bin::SDiv => e.divrem(true, false, x, y),
-        Bin::UDiv => e.divrem(false, false, x, y),
-        Bin::SRem => e.divrem(true, true, x, y),
-        Bin::URem => e.divrem(false, true, x, y),
-        Bin::And | Bin::Or | Bin::Xor => unreachable!("上面已返回"),
-    };
-    // 回绕的运算补符号扩展（有符号的除法、余数、算术右移与无符号的结果不会越出 w 位的约定）
-    match k {
-        Bin::Add | Bin::Sub | Bin::Mul | Bin::Shl => wrap(e, r),
-        // 无符号的结果可能越出有符号的范围，补符号扩展
-        Bin::UDiv | Bin::URem | Bin::LShr if small && !loose => e.sext(r, w),
-        _ => r,
-    }
+    let x = if small && O::ZEXT_LHS { e.zext(a, w) } else { a };
+    let y = if small && O::ZEXT_RHS { e.zext(b, w) } else { b };
+    let r = O::reg(e, x, y);
+    // 有符号的除法、余数、算术右移与按位运算不会越出 w 位的约定
+    if O::EXTEND { ext(e, r, w, extend) } else { r }
+}
+
+/// 加 / 减的乘加合成：`cand` 里第一个"只被这次加减用、同块"的乘法 `x * y` 与另一边 `c` 合成一条 `acc(x, y, c)`
+fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
+    e: &mut E,
+    op: OpId,
+    (lhs, rhs): (ValueId, ValueId),
+    cand: &[ValueId],
+    w: u32,
+    loose: bool,
+    acc: impl Fn(&mut E, ValueId, ValueId, ValueId) -> ValueId,
+) -> Option<bool> {
+    let rw = &*e.rw();
+    let (v, d, x, y) = cand.iter().find_map(|&v| {
+        let d = rw.ssa().value(v).defining_op()?;
+        let m = rw.ssa().op(d).get::<llvm::MulOp>()?;
+        (fused_mul(rw, d) == Some(op)).then_some((v, d, m.lhs, m.rhs))
+    })?;
+    let other = if v == rhs { lhs } else { rhs };
+    let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
+    let r = acc(e, x, y, c);
+    let r = ext(e, r, w, w < 64 && !loose);
+    e.replace(op, &[r]);
+    e.rw().erase(d);
+    Some(true)
 }
 
 // ---- 比较 ----
@@ -613,111 +569,340 @@ impl<'a> Select<'a> for llvm::UndefOp {
     }
 }
 
-/// 二元整数 op：运算种类与两个操作数
-trait BinOp<'a>: mlircontext::Op<'a> {
-    const K: Bin;
-    fn operands(&self) -> (ValueId, ValueId);
-}
-
-/// 二元整数 op 的 [`Select`]
-impl<'a, O: BinOp<'a>> Select<'a> for O {
-    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+impl<'a> IntBinary<'a> for llvm::AddOp {
+    const EXTEND: bool = true;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.add(x, y)
+    }
+    /// `i1` 的加即异或
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.xor(a, b)
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        if !E::imm_arith(c) {
+            return None;
+        }
+        let r = e.add_imm(a, c);
+        Some(ext(e, r, w, extend))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
     where
         'a: 's,
     {
-        let (lhs, rhs) = self.operands();
-        wide::binary(e, op, O::K, lhs, rhs) || binary(e, op, O::K, lhs, rhs)
+        wide::add_sub(e, op, a, b, false)
+    }
+    /// 一边是只被这次加法用的乘法：合成乘加（同 LLVM 的 `madd`；先看右边）
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs, self.lhs], w, loose, |e, x, y, c| e.mul_add(x, y, c))
     }
 }
 
-impl<'a> BinOp<'a> for llvm::AddOp {
-    const K: Bin = Bin::Add;
+impl<'a> IntBinary<'a> for llvm::SubOp {
+    const EXTEND: bool = true;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::SubOp {
-    const K: Bin = Bin::Sub;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.sub(x, y)
+    }
+    /// `i1` 的减即异或
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.xor(a, b)
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        if !(E::imm_arith(c) && E::imm_arith(c.wrapping_neg())) {
+            return None;
+        }
+        let r = e.add_imm(a, -c);
+        Some(ext(e, r, w, extend))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::add_sub(e, op, a, b, true)
+    }
+    /// 右边是只被这次减法用的乘法：合成乘减（同 LLVM 的 `msub`）
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs], w, loose, |e, x, y, c| e.mul_sub(x, y, c))
     }
 }
 
-impl<'a> BinOp<'a> for llvm::MulOp {
-    const K: Bin = Bin::Mul;
+impl<'a> IntBinary<'a> for llvm::MulOp {
+    const EXTEND: bool = true;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::AndOp {
-    const K: Bin = Bin::And;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.mul(x, y)
+    }
+    /// `i1` 的乘即与
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.and(a, b)
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::mul(e, op, a, b)
+    }
+    /// 只被同块一个 `add` / `sub` 用：让给它合成乘加 / 乘减；两边是 `i32` 的零扩展：`umull`（[`Isel::mul_u32`]）
+    fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, _: u32, _: bool) -> Option<bool>
+    where
+        'a: 's,
+    {
+        if fused_mul(e.rw(), op).is_some() {
+            return Some(false);
+        }
+        let [(x, zx), (y, zy)] = mul_u32_parts(e, op)?;
+        let (Some(a), Some(b)) = (e.get(x), e.get(y)) else { return Some(false) };
+        let r = e.mul_u32(a, b);
+        e.replace(op, &[r]);
+        for z in [zx, zy].into_iter().flatten() {
+            e.rw().erase(z);
+        }
+        Some(true)
     }
 }
 
-impl<'a> BinOp<'a> for llvm::OrOp {
-    const K: Bin = Bin::Or;
+impl<'a> IntBinary<'a> for llvm::AndOp {
+    const EXTEND: bool = false;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::XOrOp {
-    const K: Bin = Bin::Xor;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.and(x, y)
+    }
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.and(a, b)
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+        E::imm_logic(c).then(|| e.and_imm(a, c as u64))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::bitwise(e, op, a, b, |e, x, y| e.and(x, y))
     }
 }
 
-impl<'a> BinOp<'a> for llvm::ShlOp {
-    const K: Bin = Bin::Shl;
+impl<'a> IntBinary<'a> for llvm::OrOp {
+    const EXTEND: bool = false;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::LShrOp {
-    const K: Bin = Bin::LShr;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.or(x, y)
+    }
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.or(a, b)
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+        E::imm_logic(c).then(|| e.or_imm(a, c))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::bitwise(e, op, a, b, |e, x, y| e.or(x, y))
     }
 }
 
-impl<'a> BinOp<'a> for llvm::AShrOp {
-    const K: Bin = Bin::AShr;
+impl<'a> IntBinary<'a> for llvm::XOrOp {
+    const EXTEND: bool = false;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::SDivOp {
-    const K: Bin = Bin::SDiv;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.xor(x, y)
+    }
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, b: ValueId) -> ValueId {
+        e.xor(a, b)
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, _: u32, _: bool) -> Option<ValueId> {
+        E::imm_logic(c).then(|| e.xor_imm(a, c))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::bitwise(e, op, a, b, |e, x, y| e.xor(x, y))
     }
 }
 
-impl<'a> BinOp<'a> for llvm::UDivOp {
-    const K: Bin = Bin::UDiv;
+impl<'a> IntBinary<'a> for llvm::ShlOp {
+    const EXTEND: bool = true;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
     }
-}
-
-impl<'a> BinOp<'a> for llvm::SRemOp {
-    const K: Bin = Bin::SRem;
-    fn operands(&self) -> (ValueId, ValueId) {
-        (self.lhs, self.rhs)
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.shl_var(x, y)
+    }
+    /// 移位量只能是 0
+    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+        a
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, extend: bool) -> Option<ValueId> {
+        let s = shamt(c, w)?;
+        let r = e.shl(a, s);
+        Some(ext(e, r, w, extend))
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::shift(e, op, wide::Shift::Shl, a, b)
     }
 }
 
-impl<'a> BinOp<'a> for llvm::URemOp {
-    const K: Bin = Bin::URem;
+impl<'a> IntBinary<'a> for llvm::LShrOp {
+    const EXTEND: bool = true;
+    const ZEXT_LHS: bool = true;
     fn operands(&self) -> (ValueId, ValueId) {
         (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.lshr_var(x, y)
+    }
+    /// 移位量只能是 0
+    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+        a
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
+        // 零扩展后右移至少一位：结果在 w 位的正数范围里，不用补符号扩展
+        match shamt(c, w)? {
+            0 => Some(a),
+            s => {
+                let z = if w < 64 { e.zext(a, w) } else { a };
+                Some(e.lshr(z, s))
+            }
+        }
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::shift(e, op, wide::Shift::LShr, a, b)
+    }
+}
+
+impl<'a> IntBinary<'a> for llvm::AShrOp {
+    const EXTEND: bool = false;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.ashr_var(x, y)
+    }
+    /// 移位量只能是 0
+    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+        a
+    }
+    fn imm<'s, E: Isel<'s, 'a>>(e: &mut E, a: ValueId, c: i64, w: u32, _: bool) -> Option<ValueId> {
+        match shamt(c, w)? {
+            0 => Some(a),
+            s => Some(e.ashr(a, s)),
+        }
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::shift(e, op, wide::Shift::AShr, a, b)
+    }
+}
+
+impl<'a> IntBinary<'a> for llvm::SDivOp {
+    const EXTEND: bool = false;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.divrem(true, false, x, y)
+    }
+    /// 除数只能是 1
+    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+        a
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::divide(e, op, "div", a, b)
+    }
+}
+
+impl<'a> IntBinary<'a> for llvm::UDivOp {
+    const EXTEND: bool = true;
+    const ZEXT_LHS: bool = true;
+    const ZEXT_RHS: bool = true;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.divrem(false, false, x, y)
+    }
+    /// 除数只能是 1
+    fn bool_op<'s, E: Isel<'s, 'a>>(_: &mut E, a: ValueId, _: ValueId) -> ValueId {
+        a
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::divide(e, op, "udiv", a, b)
+    }
+}
+
+impl<'a> IntBinary<'a> for llvm::SRemOp {
+    const EXTEND: bool = false;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.divrem(true, true, x, y)
+    }
+    /// 除数只能是 1，余数为 0
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
+        e.li(0)
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::divide(e, op, "mod", a, b)
+    }
+}
+
+impl<'a> IntBinary<'a> for llvm::URemOp {
+    const EXTEND: bool = true;
+    const ZEXT_LHS: bool = true;
+    const ZEXT_RHS: bool = true;
+    fn operands(&self) -> (ValueId, ValueId) {
+        (self.lhs, self.rhs)
+    }
+    fn reg<'s, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId) -> ValueId {
+        e.divrem(false, true, x, y)
+    }
+    /// 除数只能是 1，余数为 0
+    fn bool_op<'s, E: Isel<'s, 'a>>(e: &mut E, _: ValueId, _: ValueId) -> ValueId {
+        e.li(0)
+    }
+    fn wide<'s, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId) -> bool
+    where
+        'a: 's,
+    {
+        wide::divide(e, op, "umod", a, b)
     }
 }
 
