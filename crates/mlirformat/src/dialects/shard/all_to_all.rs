@@ -5,7 +5,7 @@ use super::*;
     "shard.all_to_all",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType, SameOperandsAndResultRank)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<AnyNon0RankedTensor>(input, result), SameOperandsAndResultElementType, SameOperandsAndResultRank)
 )]
 pub struct AllToAllOp {
     pub grid: Attribute<'static>,

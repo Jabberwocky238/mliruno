@@ -40,7 +40,7 @@ pub struct LaunchOp {
     pub workgroup_attributions: Option<Attribute<'static>>,
     pub body: RegionId,
     #[name = "asyncToken"]
-    pub async_token: Vec<Type<'static>>,
+    pub async_token: Option<Type<'static>>,
 }
 
 /// `(%x, %y, %z) in (%sx = %a, %sy = %b, %sz = %c)`：入口块参数名（id、大小）与大小对应的 operand
@@ -125,7 +125,7 @@ impl<'a> IRParse<'a> for LaunchOp {
         let token = crate::Cursor::fixed_type("!gpu.async.token");
         let mut f = LaunchOp::default();
         if p.eat_kw("async") {
-            f.async_token.push(token.clone());
+            f.async_token = Some(token.clone());
             if p.eat("[") {
                 f.async_dependencies = p.list("]", |p| p.value(ssa))?;
             }
@@ -176,7 +176,7 @@ impl IRPrint for LaunchOp {
         let config = if cluster { 18 } else { 12 };
         let args: Vec<ValueId> = ssa.region(self.body).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = String::new();
-        if !self.async_token.is_empty() {
+        if !self.async_token.is_none() {
             out.push_str(" async");
             if !self.async_dependencies.is_empty() {
                 out.push_str(&format!(" [{}]", p.values(&self.async_dependencies)));

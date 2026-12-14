@@ -37,7 +37,7 @@ pub struct LaunchFunc {
     pub kernel: Attribute<'static>,
     pub cooperative: bool,
     #[name = "asyncToken"]
-    pub async_token: Vec<Type<'static>>,
+    pub async_token: Option<Type<'static>>,
 }
 
 /// `(%a, %b, %c)`
@@ -58,7 +58,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
         let mut f = LaunchFunc::default();
         let (mut async_object_ty, mut kernel_operands_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("async") {
-            f.async_token.push(token.clone());
+            f.async_token = Some(token.clone());
         }
         if p.eat("[") {
             f.async_dependencies = p.list("]", |p| p.value(ssa))?;
@@ -124,11 +124,11 @@ impl<'a> IRParse<'a> for LaunchFunc {
 impl IRPrint for LaunchFunc {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
-        if !self.async_token.is_empty() {
+        if !self.async_token.is_none() {
             out.push_str("async");
         }
         if !self.async_dependencies.is_empty() {
-            out.push_str(&format!("{}[{}]", if self.async_token.is_empty() { "" } else { " " }, p.values(&self.async_dependencies)));
+            out.push_str(&format!("{}[{}]", if self.async_token.is_none() { "" } else { " " }, p.values(&self.async_dependencies)));
         }
         if let Some(o) = self.async_object.first() {
             out.push_str(&format!("<{} : {}>", p.value(*o), ssa.value(*o).ty()));

@@ -5,7 +5,7 @@ use super::*;
     "shard.shift",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType, SameOperandsAndResultShape)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<AnyNon0RankedTensor>(input), AnyRankedTensor(result), SameOperandsAndResultElementType, SameOperandsAndResultShape)
 )]
 pub struct ShiftOp {
     pub grid: Attribute<'static>,

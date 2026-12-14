@@ -180,7 +180,7 @@ impl Lower {
     fn wait(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::WaitOp>()?;
         let at = At::Before(o);
-        if r.async_token.is_empty() {
+        if r.async_token.is_none() {
             for &d in &r.async_dependencies {
                 if Self::is_stream(b, d) {
                     self.void_call(b, o, at, "mgpuStreamSynchronize", alloc::vec![d]);
@@ -213,7 +213,7 @@ impl Lower {
         let r = b.ssa.op(o).get::<gpu::AllocOp>()?;
         let t = self.t;
         let lay = Layout::of(&t, &r.memref).filter(|l| l.identity)?;
-        if (r.host_shared && !r.async_token.is_empty()) || r.async_dependencies.len() > 1 {
+        if (r.host_shared && !r.async_token.is_none()) || r.async_dependencies.len() > 1 {
             return Some(());
         }
         let at = At::Before(o);
@@ -232,7 +232,7 @@ impl Lower {
         }
         let desc = Desc::new(b, t, at).build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
         let m = b.cast_to(desc, &r.memref, at);
-        if r.async_token.is_empty() {
+        if r.async_token.is_none() {
             b.ssa.op_mut(o).replace(&[m]);
         } else {
             b.ssa.op_mut(o).replace(&[m, stream]);
@@ -259,7 +259,7 @@ impl Lower {
         let null = self.zero(b, at, self.t.ptr());
         let stream = r.async_dependencies.first().copied().unwrap_or(null);
         self.void_call(b, o, at, "mgpuMemFree", alloc::vec![p, stream]);
-        if r.async_token.is_empty() {
+        if r.async_token.is_none() {
             b.ssa.op_mut(o).erase();
         } else {
             b.ssa.op_mut(o).replace(&[stream]);
@@ -298,7 +298,7 @@ impl Lower {
 
     fn memcpy(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::MemcpyOp>()?;
-        if r.async_dependencies.len() != 1 || r.async_token.is_empty() {
+        if r.async_dependencies.len() != 1 || r.async_token.is_none() {
             return Some(());
         }
         let at = At::Before(o);
@@ -322,7 +322,7 @@ impl Lower {
 
     fn memset(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::MemsetOp>()?;
-        if r.async_dependencies.len() != 1 || r.async_token.is_empty() {
+        if r.async_dependencies.len() != 1 || r.async_token.is_none() {
             return Some(());
         }
         let at = At::Before(o);
@@ -357,7 +357,7 @@ impl Lower {
     fn launch(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::LaunchFunc>()?;
         let t = self.t;
-        if r.async_token.is_empty() && !r.async_dependencies.is_empty() {
+        if r.async_token.is_none() && !r.async_dependencies.is_empty() {
             return Some(());
         }
         let at = At::Before(o);
@@ -374,7 +374,7 @@ impl Lower {
                 }
                 Some(first)
             }
-            None if !r.async_token.is_empty() => self.ptr_call(b, o, at, STREAM_CREATE, Vec::new()),
+            None if !r.async_token.is_none() => self.ptr_call(b, o, at, STREAM_CREATE, Vec::new()),
             None => None,
         };
         let mut args = Vec::new();
@@ -442,7 +442,7 @@ impl Lower {
         };
         b.op(&n, at);
         match stream {
-            Some(s) if !r.async_token.is_empty() => b.ssa.op_mut(o).replace(&[s]),
+            Some(s) if !r.async_token.is_none() => b.ssa.op_mut(o).replace(&[s]),
             _ => b.ssa.op_mut(o).erase(),
         }
         Some(())

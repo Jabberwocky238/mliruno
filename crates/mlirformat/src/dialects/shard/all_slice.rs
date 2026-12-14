@@ -5,7 +5,7 @@ use super::*;
     "shard.all_slice",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType, SameOperandsAndResultRank)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<AnyNon0RankedTensor>(input, result), SameOperandsAndResultElementType, SameOperandsAndResultRank)
 )]
 pub struct AllSliceOp {
     pub grid: Attribute<'static>,

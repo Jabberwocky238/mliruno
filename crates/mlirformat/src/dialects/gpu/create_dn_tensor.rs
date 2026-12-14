@@ -17,5 +17,5 @@ pub struct CreateDnTensorOp {
     pub dn_tensor: Type<'static>,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Vec<Type<'static>>,
+    pub async_token: Option<Type<'static>>,
 }

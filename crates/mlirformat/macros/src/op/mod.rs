@@ -969,7 +969,12 @@ fn result_names(s: &Schema, args: &Args) -> TokenStream {
                     let (id, name) = (&f.ident, &f.name);
                     match f.arity {
                         Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
-                        _ => quote! {
+                        Arity::Optional => quote! {
+                            if self.#id.is_some() {
+                                v.push(::core::option::Option::Some(::std::string::String::from(#name)));
+                            }
+                        },
+                        Arity::Variadic => quote! {
                             for k in 0..self.#id.len() {
                                 v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
                             }

@@ -5,7 +5,7 @@ use super::*;
     "shard.sharding",
     asm_names = names,
     format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` index_list($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` index_list($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets))
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect, I64(dynamic_sharded_dims_offsets, dynamic_halo_sizes), AnyTypeOf<Shard_Sharding>(result), Sharding(split_axes, static_halo_sizes, static_sharded_dims_offsets))
 )]
 pub struct ShardingOp {
     pub grid: Attribute<'static>,

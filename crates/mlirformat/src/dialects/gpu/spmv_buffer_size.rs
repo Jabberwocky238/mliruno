@@ -28,5 +28,5 @@ pub struct SpMVBufferSizeOp {
     pub buffer_sz: Type<'static>,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Vec<Type<'static>>,
+    pub async_token: Option<Type<'static>>,
 }

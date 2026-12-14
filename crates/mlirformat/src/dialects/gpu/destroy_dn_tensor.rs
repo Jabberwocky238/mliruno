@@ -14,5 +14,5 @@ pub struct DestroyDnTensorOp {
     pub dn_tensor: ValueId,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Vec<Type<'static>>,
+    pub async_token: Option<Type<'static>>,
 }

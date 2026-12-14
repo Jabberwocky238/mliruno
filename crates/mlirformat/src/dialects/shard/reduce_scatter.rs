@@ -5,7 +5,7 @@ use super::*;
     "shard.reduce_scatter",
     asm_names = names,
     format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultRank, FlatSymbolRefAttr(grid), IndexAttr(scatter_dim))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<(AnyMemRef, AnyRankedTensor)>(input, result), SameOperandsAndResultRank, FlatSymbolRefAttr(grid), IndexAttr(scatter_dim))
 )]
 pub struct ReduceScatterOp {
     pub grid: Attribute<'static>,
