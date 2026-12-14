@@ -9,7 +9,9 @@
 //! - `icmp`：同一个值比、常量在左（换边换谓词）、`ult x, 0` / `uge x, 0`；`icmp ne/eq (zext i1 b), 0` → `b` / `!b`；
 //!   `xor (icmp p a b), true`（`icmp` 只有这一个使用）→ 取反谓词。
 //! - `select`：条件为常量、两边相同、`select c, true, false` → `c`、`select c, false, true` → `!c`。
-//! - 扩展与截断：`zext (zext x)`、`sext (sext x)` 合成一次；`trunc (zext/sext x)` 按宽度变成 `x` / 扩展 / 截断；`trunc (trunc x)`。
+//! - 字节铺满：`b | b << 8 | … | b << (w-8)`（b 只有低 8 位）→ `b * 0x0101…01`。
+//! - 判空穿过 inbounds 的 gep：`ptrtoint (gep inbounds p, ..) == 0` → `ptrtoint p == 0`（同 LLVM foldGEPICmp）。
+//! - 扩展与截断：`zext (trunc x)`（截掉的位已知是 0，如 cttz 的结果）→ `x`；`zext (zext x)`、`sext (sext x)` 合成一次；`trunc (zext/sext x)` 按宽度变成 `x` / 扩展 / 截断；`trunc (trunc x)`。
 //! - 指针：`ptrtoint (llvm.mlir.zero)` → 0；`gep p[0]` → `p`；`gep (gep p[C1] : i8)[C2] : i8` → `gep p[C1+C2] : i8`；`bitcast` 到同类型、`bitcast (bitcast x)` 回到原类型。
 //!
 //! - 分支：见 `simplify_cfg`（常量条件、空转块、并入单前驱、统一的块参数等）。
@@ -430,6 +432,10 @@ fn maybe_one(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
             _ => all,
         };
     }
+    // 数位的内建函数：结果不超过位宽 w，只有表示 w 要的低几位可能为 1（i64 的 cttz 只用低 7 位）
+    if op.is::<llvm::CountTrailingZerosOp>() || op.is::<llvm::CountLeadingZerosOp>() || op.is::<llvm::CtPopOp>() {
+        return mask(u64::MAX, 64 - u64::from(w).leading_zeros()) & all;
+    }
     if depth == 0 {
         return all;
     }
@@ -454,6 +460,41 @@ fn maybe_one(ssa: &SsaCfg<'_>, v: ValueId, w: u32, depth: u32) -> u64 {
     all
 }
 
+/// `op`（w 位的 or 树）是否把同一个字节 `b`（只有低 8 位可能为 1）按 `b | b << 8 | … | b << (w - 8)` 铺满：是则给出 `b`
+fn byte_splat(ssa: &SsaCfg<'_>, op: OpId, w: u32) -> Option<ValueId> {
+    if w < 16 || w % 8 != 0 {
+        return None;
+    }
+    let n = (w / 8) as usize;
+    let mut leaves = Vec::new();
+    let mut stack = alloc::vec![ssa.op(op).result(0)];
+    while let Some(v) = stack.pop() {
+        if leaves.len() > n {
+            return None;
+        }
+        match ssa.value(v).defining::<llvm::OrOp>() {
+            Some(o) => stack.extend([o.lhs, o.rhs]),
+            None => leaves.push(v),
+        }
+    }
+    if leaves.len() != n {
+        return None;
+    }
+    let mut seen = alloc::vec![false; n];
+    let mut base = None;
+    for v in leaves {
+        let (b, k) = match ssa.value(v).defining::<llvm::ShlOp>() {
+            Some(s) => (s.lhs, cint(ssa, s.rhs)?),
+            None => (v, 0),
+        };
+        if k % 8 != 0 || k >= u64::from(w) || core::mem::replace(&mut seen[(k / 8) as usize], true) || *base.get_or_insert(b) != b {
+            return None;
+        }
+    }
+    let b = base?;
+    (maybe_one(ssa, b, w, MAYBE_ONE_DEPTH) & !0xff == 0).then_some(b)
+}
+
 /// llvm.or
 struct Or;
 
@@ -461,6 +502,13 @@ impl<'a> Rule<'a> for Or {
     type Root = llvm::OrOp;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if let Some(w) = width(&r.res)
+            && let Some(b) = byte_splat(rw.ssa(), op, w)
+        {
+            // 同一个字节铺满每个字节位置（[b; 8] 读成 u64，hashbrown 的 h2 组匹配）：一次乘法
+            let k = konst(rw, op, w, mask(0x0101_0101_0101_0101, w));
+            return rw.replace_with(op, &llvm::MulOp { lhs: b, rhs: k, res: r.res.clone(), ..Default::default() });
+        }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
     }
 }
@@ -780,6 +828,14 @@ struct SExt;
 impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
+        // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
+        if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
+            && *rw.ssa().value(t.arg).ty() == r.res
+            && let (Some(wx), Some(wn)) = (width(&r.res), width(rw.ssa().value(r.arg).ty()))
+            && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !mask(u64::MAX, wn) == 0
+        {
+            return to_value(rw, op, t.arg);
+        }
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         cast(rw, op, Cast::SExt, r.arg, &r.res)
     }
@@ -900,7 +956,7 @@ impl<'a> Rule<'a> for FunnelShift {
 /// 登记全部规则
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
+    t.add(ICmp).add(GepNull).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(FunnelShift);
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
@@ -908,6 +964,38 @@ fn register(t: &mut RuleTable) {
 #[cfg(test)]
 mod tests {
     use mlircontext::Context;
+/// gep 带 inbounds 标志
+fn gep_inbounds(g: &llvm::GEPOp) -> bool {
+    matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0))
+}
+
+/// 判空穿过 inbounds 的 gep（同 LLVM foldGEPICmp：inbounds 的 gep 只有基址为 null 时结果才可能是 null）：
+/// `icmp eq/ne/ule/ugt (ptrtoint (gep inbounds p, ..)), 0` → 同样比 `ptrtoint p`。hashbrown 查找里
+/// `Option<Bucket>` 判空的基址是表的 ctrl 指针，剥掉后循环不变、LICM 提出去；基址是栈槽时随后折成常量
+struct GepNull;
+
+impl<'a> Rule<'a> for GepNull {
+    type Root = llvm::ICmpOp;
+
+    fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use ICmpPredicate as P;
+        let ssa = rw.ssa();
+        if !matches!(r.predicate, P::Eq | P::Ne | P::Ule | P::Ugt) || cint(ssa, r.rhs) != Some(0) {
+            return false;
+        }
+        let Some(pi) = ssa.value(r.lhs).defining::<llvm::PtrToIntOp>() else { return false };
+        let mut p = pi.arg;
+        while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>().filter(gep_inbounds) {
+            p = g.base;
+        }
+        if p == pi.arg {
+            return false;
+        }
+        let lhs = rw.create_value(&llvm::PtrToIntOp { arg: p, res: pi.res.clone(), ..Default::default() }, op);
+        rw.update(op, &llvm::ICmpOp { lhs, ..r.clone() })
+    }
+}
+
     use mlirformat::{dialect, Dialects};
 
     use crate::{InstCombine, PassCx, PassManager};
@@ -1054,3 +1142,57 @@ mod tests {
         assert_eq!(got, want, "{got}");
     }
 }
+
+    /// hashbrown 的 h2 铺满 8 字节：or 树换成一次乘法
+    #[test]
+    fn byte_splat_to_mul() {
+        let mut src = alloc::string::String::from("llvm.func @f(%x: i8) -> i64 {\n  %z = llvm.zext %x : i8 to i64\n");
+        let mut acc = alloc::string::String::from("%z");
+        for k in 1..8 {
+            src += &alloc::format!("  %c{k} = llvm.mlir.constant({} : i64) : i64\n  %s{k} = llvm.shl %z, %c{k} : i64\n  %o{k} = llvm.or {acc}, %s{k} : i64\n", 8 * k);
+            acc = alloc::format!("%o{k}");
+        }
+        src += &alloc::format!("  llvm.return {acc} : i64\n}}\n");
+        let got = run(&src);
+        assert!(!got.contains("llvm.or") && !got.contains("llvm.shl") && got.contains("llvm.mul"), "{got}");
+        assert!(got.contains("72340172838076673"), "乘 0x0101010101010101：{got}");
+    }
+
+    /// i64 cttz 截成 i32 再零扩展回 i64：结果不超过 64，截断与扩展都去掉
+    #[test]
+    fn zext_trunc_cttz() {
+        let src = r#"llvm.func @f(%x: i64) -> i64 {
+  %t = "llvm.intr.cttz"(%x) <{is_zero_poison = true}> : (i64) -> i64
+  %a = llvm.trunc %t : i64 to i32
+  %b = llvm.zext %a : i32 to i64
+  llvm.return %b : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.trunc") && !got.contains("llvm.zext"), "{got}");
+    }
+
+    /// 判空穿过 inbounds 的 gep 比基址；不带 inbounds 的不动
+    #[test]
+    fn gep_inbounds_null() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %i: i64) -> i1 {
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %g = llvm.getelementptr inbounds %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<16 x i8>
+  %h = llvm.getelementptr inbounds %g[-16] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a = llvm.ptrtoint %h : !llvm.ptr to i64
+  %c = llvm.icmp "ule" %a, %z : i64
+  llvm.return %c : i1
+}
+llvm.func @g(%p: !llvm.ptr) -> i1 {
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %h = llvm.getelementptr %p[-16] : (!llvm.ptr) -> !llvm.ptr, i8
+  %a = llvm.ptrtoint %h : !llvm.ptr to i64
+  %c = llvm.icmp "ule" %a, %z : i64
+  llvm.return %c : i1
+}
+"#;
+        let got = run(src);
+        let f = &got[..got.find("llvm.func @g").expect("两个函数")];
+        assert!(!f.contains("getelementptr") && f.contains("llvm.ptrtoint %arg0"), "{got}");
+        assert!(got[got.find("llvm.func @g").unwrap()..].contains("getelementptr"), "{got}");
+    }
