@@ -59,6 +59,8 @@ fn branch<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, test:
     } else if next == Some(t.0) {
         e.cond_jump(test, true, f, t, At::Before(op));
     } else {
+        // 拆块会把 `op` 挪进新块：要在 `op` 前算的比较先算好（riscv 的浮点比较，见 [`Isel::settle`]）
+        let test = e.settle(test);
         let cont = e.rw().split_block(op);
         e.cond_jump(test, false, t, (cont, Vec::new()), At::End(from));
         e.jump(f, false, At::Before(op));

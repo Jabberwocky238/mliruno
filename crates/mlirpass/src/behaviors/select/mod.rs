@@ -241,6 +241,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
 
     /// 物理寄存器里的值拷进虚拟寄存器（块参数要虚拟寄存器）；已是虚拟寄存器的原样
     fn to_virt(&mut self, x: ValueId) -> ValueId;
+    /// 条件跳转要放到别处（拆块后原块的末尾）之前，把还要在被转换的 op 前出指令的比较先算好；缺省原样
+    fn settle(&mut self, test: Test<Self::Flags>) -> Test<Self::Flags> {
+        test
+    }
     /// `cond_br` 按寄存器 `c` 非零跳转的条件
     fn branch_test(&mut self, c: ValueId) -> Test<Self::Flags> {
         Test::Flags(self.test(c), Self::NE)

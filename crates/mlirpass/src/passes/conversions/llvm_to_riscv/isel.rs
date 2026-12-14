@@ -352,6 +352,14 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         self.e.rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest, dest_args, fall, fall_args }, at);
     }
 
+    /// 浮点比较先算成 0 / 1（`fcmp_value` 在被转换的 op 前出指令，拆块后那里已不是跳转所在的块）；整数比较跳转时直接比两边
+    fn settle(&mut self, test: Test<Cmp>) -> Test<Cmp> {
+        match test {
+            Test::Flags(f @ Cmp::Float(..), cc) => Test::Nonzero(self.setcc(f, cc)),
+            t => t,
+        }
+    }
+
     /// 比较记下来，跳转时在 `at` 处放右边（见 [`Isel::cond_jump`]）
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, _: At) -> Cmp {
         Cmp::Int(v, rhs)
