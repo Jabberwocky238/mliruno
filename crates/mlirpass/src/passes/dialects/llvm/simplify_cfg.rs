@@ -655,7 +655,10 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
+        // 传 -1 的边直接接到出口 ^bb5；传 0 的边去向（^bb4）用到块参数 %v，按规则不改道，switch 留给它一个前驱
+        assert!(got.contains("// pred: ^bb0\n") && got.matches("llvm.switch").count() == 1, "{got}");
+        let sw = got.split("llvm.switch").next().unwrap_or("");
+        assert!(sw.contains("(%3: i32, %4: i64):  // pred: ^bb0"), "合流块只剩传 0 的那个前驱：{got}");
     }
 
     /// sha1 取数据循环的样子：空指针传进 Option 的 niche 块参数，块里 switch(select(ptrtoint p ≤ 0, …))；
@@ -667,7 +670,11 @@ mod tests {
   %c0 = llvm.mlir.constant(0 : i64) : i64
   %c1 = llvm.mlir.constant(1 : i64) : i64
   %c7 = llvm.mlir.constant(7 : i64) : i64
-  llvm.cond_br %c, ^bb1(%null : !llvm.ptr), ^bb1(%p : !llvm.ptr)
+  llvm.cond_br %c, ^bba, ^bbb
+^bba:
+  llvm.br ^bb1(%null : !llvm.ptr)
+^bbb:
+  llvm.br ^bb1(%p : !llvm.ptr)
 ^bb1(%q: !llvm.ptr):
   %i = llvm.ptrtoint %q : !llvm.ptr to i64
   %le = llvm.icmp "ule" %i, %c0 : i64

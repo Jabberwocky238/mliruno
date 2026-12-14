@@ -272,7 +272,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Iv(Step::Ptr(gep_offset(ssa, &g, &layout)?))
             } else {
                 let o = ssa.value(n).defining_op()?;
-                let a_uses_ok = ssa.value(a).uses().iter().all(|u| u.op == o || !in_loop_op(ssa, r, &blocks, u.op));
+                // 累加器在循环里只给更新用；循环头的出口边把它传出循环也行（剩下的圈由原循环算完，传出的值照样对）
+                let exit_use = |u: &mlirformat::Use| u.op == ht && u.index > 0;
+                let a_uses_ok = ssa.value(a).uses().iter().all(|u| u.op == o || exit_use(u) || !in_loop_op(ssa, r, &blocks, u.op));
                 let n_uses_ok = ssa.value(n).uses().iter().all(|u| u.op == ssa.block(lb).last_op().unwrap_or(o) || !in_loop_op(ssa, r, &blocks, u.op));
                 if let Some((Reduction::Ordered, x, y)) = widen.reduction(ssa, o) {
                     let other = if x == a { y } else if y == a { x } else { return None };
@@ -285,7 +287,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 // 同一种可交换、可结合的整数运算串起来、最底下一环用到累加器（整数运算按模算，重排结果不变）
                 let (kind, items, bottom) = red_chain(widen, ssa, a, n)?;
                 // 累加器在循环里只给链底这一环用；更新的结果在循环里只传回循环头
-                let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || !in_loop_op(ssa, r, &blocks, u.op));
+                let a_ok = ssa.value(a).uses().iter().all(|u| u.op == bottom || exit_use(u) || !in_loop_op(ssa, r, &blocks, u.op));
                 if !a_ok || !n_uses_ok || wv(ssa, a).is_none() {
                     return None;
                 }
@@ -433,7 +435,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         // 比最宽的道窄的值只能是读出来、只给扩展用的短向量（v1：目标要答得出短向量的扩展）
         for &o in &plan.order {
-            let res = ssa.op(o).result(0);
+            // 写没有结果（写的宽度在 store() 里已按整向量要求过）
+            let Some(&res) = ssa.op(o).results().first() else { continue };
             let Some((w, _)) = lane_of(ssa, res).filter(|&(w, _)| w > 1 && w < widest) else { continue };
             let only_ext = ssa.op(o).is::<llvm::LoadOp>()
                 && ssa.value(res).uses().iter().all(|u| {
