@@ -79,7 +79,7 @@ def llc(ll, out, abi):
 
 def ours(mlir, out, abi):
     m = MARCH[abi][0]
-    pipeline = f'builtin.module(llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,inline{{default-pipeline= callee-limit=50}},llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-tailcallelim,instcombine,llvm-indvars,llvm-constraint-elim,instcombine,llvm-loop-unroll,instcombine,llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-licm,cse,llvm-div-by-constant,llvm-remat-constants,convert-llvm-to-riscv{{march={m} abi={abi}}},riscv-sched,riscv-regalloc{{march={m}}})'
+    pipeline = f'builtin.module(llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,inline{{default-pipeline= callee-limit=50}},llvm-const-copy-elim,llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-tailcallelim,instcombine,llvm-indvars,llvm-constraint-elim,instcombine,llvm-loop-unroll,instcombine,llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-licm,cse,llvm-div-by-constant,llvm-remat-constants,convert-llvm-to-riscv{{march={m} abi={abi}}},riscv-sched,riscv-regalloc{{march={m}}})'
     r = run([UNO_OPT, mlir, '--target=riscv32', f'-march={m}', f'-mabi={abi}', '-p', pipeline, '-c', '-o', out])
     if r.returncode == 0:
         return None

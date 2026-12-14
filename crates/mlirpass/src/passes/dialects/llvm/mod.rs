@@ -1,6 +1,7 @@
 //! llvm 方言专属的 pass：中端优化（SPEC 12.3）
 
 mod add_comdats;
+mod const_copy_elim;
 mod constraint_elim;
 mod di_scope;
 mod div_const;
@@ -19,6 +20,7 @@ mod sroa;
 mod tail_call_elim;
 
 pub use add_comdats::AddComdats;
+pub use const_copy_elim::ConstantCopyElim;
 pub use constraint_elim::ConstraintElimination;
 pub use di_scope::DiScopeForLlvmFunc;
 pub use div_const::DivByConstant;
