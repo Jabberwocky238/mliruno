@@ -32,22 +32,17 @@ enum Bin {
     URem,
 }
 
-/// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`，
-/// 或自己回绕后会补符号扩展的 `add` / `sub` / `mul` / `shl`（左操作数）。这时结果不必补符号扩展
+/// `op` 的结果只有低 `w` 位被用到：每个使用者都是同宽的 `llvm.store`（存的值）、`llvm.trunc`、`llvm.zext`（自己补零扩展）、
+/// `crc32*` 内建，或自己回绕后会补符号扩展的 `add` / `sub` / `mul` / `shl`（左操作数）。这时结果不必补符号扩展
 /// （高位不定，使用者只读低 `w` 位）。使用者已转换过（不再是 llvm op）时保守地返回 `false`
 pub(in super::super) fn low_bits_only(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-    users_ok(rw, op, false, 0)
-}
-
-/// 同 [`low_bits_only`]，另外 `llvm.zext` 也算（零扩展的取数：`zext` 见到它就不再扩展）
-pub(in super::super) fn low_bits_or_zext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-    users_ok(rw, op, true, 0)
+    users_ok(rw, op, 0)
 }
 
 /// 只看低位的使用者的判断（见 [`low_bits_only`]）；`and` / `or` / `xor` 的结果低位只取决于输入的低位，
 /// 但它们自己不补符号扩展，所以要它们的使用者也只看低位（递归，深度有限）。循环 / 漏斗移位（`fshl` / `fshr`）
 /// 的结果低位只取决于输入的低位，算只看低位
-fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
+fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, depth: u32) -> bool {
     let ssa = rw.ssa();
     let res = ssa.op(op).result(0);
     let uses = ssa.value(res).uses();
@@ -62,7 +57,7 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
                 // `crc32*` 的两个操作数都只读低位（crc 是 W，数据按宽度读 W / X 的低位）
                 matches!(&c.intrin, mlircontext::Attribute::Str { lit, .. } if lit.starts_with("llvm.aarch64.crc32"))
             } else if o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>() {
-                depth < 6 && users_ok(rw, u.op, false, depth + 1)
+                depth < 6 && users_ok(rw, u.op, depth + 1)
             } else {
                 o.is::<llvm::TruncOp>()
                     || o.is::<llvm::AddOp>()
@@ -70,7 +65,8 @@ fn users_ok(rw: &Rewriter<'_, '_>, op: OpId, zext: bool, depth: u32) -> bool {
                     || o.is::<llvm::MulOp>()
                     || o.is::<llvm::FshlOp>()
                     || o.is::<llvm::FshrOp>()
-                    || (zext && o.is::<llvm::ZExtOp>())
+                    // `zext` 只读低位：它自己补零扩展（源已知是零扩展的取数时才省，见 `zero_extended`）
+                    || o.is::<llvm::ZExtOp>()
             }
         })
 }
@@ -386,8 +382,12 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Trunc> {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 结果只被只看低位的使用者用到（如紧跟的 zext）：不补符号扩展，直接用源的寄存器
+        let to = T::width_of(&r.res);
+        let loose = T::LOOSE && to.is_some_and(|w| w > 1 && w < 64) && low_bits_only(rw, op);
         let mut e = T::emit(rw, op);
-        let Some(v) = trunc(&mut e, r) else { return false };
+        let v = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)) } else { trunc(&mut e, r) };
+        let Some(v) = v else { return false };
         Cast::replace(e.rw(), op, &[v]);
         true
     }
