@@ -1578,7 +1578,7 @@ unotest 提交号和 mliruno 提交号一起发给统筹——不能跑测试，
 | jw238-43 [1d8e41] | 12.17.4-2 小工具函数 trait 化（`ConstantLike` / `ConstQuery` / `Build` / `Type`、`Attribute` 方法），删光复制 | rocdl 349（多为 `I32` / 向量类型约束） | `ConstQuery` 落地后通知 a00e77 / 0461d9 改用 |
 | jw238-5b [c05196] | — | nvvm 182 + sparse_tensor 32 + amdgpu 29 + async 28 = 271 | |
 | 12.11 x86 [3fe3bb] | — | transform 136 + nvgpu 25 + xevm 25 + xegpu 19 = 205 | |
-| ↳ 12.11 x86 [3fe3bb]（接 b506ae） | 12.17.1 第 6 步机器方言访存事实（riscv / aarch64 / x86 访存指令 impl MemAccess；需求清单见 42 → b506ae 转来的 8 条：成对形式一条合计、addr=基址 + offset=已乘比例字节偏移、寄存器偏移用 Whole、pre/post-index、ordered、调用 / 屏障 ReadsAny+WritesAny、x86 disp / index），每做完一个架构报 42 | — | 42 的调度读写边等它 |
+| ↳ indvars 续做 [a00e77]（接 b506ae） | 12.17.1 第 6 步机器方言访存事实（riscv / aarch64 / x86 访存指令 impl MemAccess；需求清单见 42 → b506ae 转来的 8 条：成对形式一条合计、addr=基址 + offset=已乘比例字节偏移、寄存器偏移用 Whole、pre/post-index、ordered、调用 / 屏障 ReadsAny+WritesAny、x86 disp / index）；连同别名层认机器层地址（帧对象、全局量、加减立即数）与 sched.rs 读写边改问别名层，三架构各一提交、配 unotest | — | 需求方即实现方 |
 | ↳ jw238-5b [c05196]（接 b506ae，nvvm 之后） | 12.17.4-1 选指令公共层余下步骤（三家合计 ≥ −2000 行，已减 736；下一步 float / mem / call 规则并入 `conversions/isel/`） | — | |
 
 - 共享文件（`mlirformat/src/constraint/`、`macros/src/op/*.rs`、`alias/mod.rs`、`mlirformat/src/mem_access.rs`）按 hunk 提交，冲突时等 3 秒重读重试，三次不成找对方协商（CLAUDE.md）。
