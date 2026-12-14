@@ -103,6 +103,8 @@ struct Counted {
     k: u64,
     /// 条件为真时走出口
     exit_on_true: bool,
+    /// 整数归纳变量是循环头第几个块参数（指针计数的为 `None`）
+    iv: Option<usize>,
 }
 
 impl Counted {
@@ -118,6 +120,39 @@ impl Counted {
         }
         None
     }
+}
+
+/// 整数归纳变量 `iv` 在循环 `l` 里只用作 `getelementptr` 的动态下标（基址一路经 gep 追到 `llvm.alloca`）、
+/// 自身的比较与加常量（计数），且至少当过一次下标
+fn indexes_stack(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, iv: ValueId) -> bool {
+    let in_loop = |o: OpId| ssa.op(o).parent_block().and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+    let on_stack = |mut p: ValueId| {
+        for _ in 0..16 {
+            let Some(d) = ssa.value(p).defining_op() else { return false };
+            if ssa.op(d).is::<llvm::AllocaOp>() {
+                return true;
+            }
+            let Some(g) = ssa.op(d).get::<llvm::GEPOp>() else { return false };
+            p = g.base;
+        }
+        false
+    };
+    let mut indexed = false;
+    for u in ssa.value(iv).uses() {
+        if !in_loop(u.op) {
+            continue;
+        }
+        let x = ssa.op(u.op);
+        if let Some(g) = x.get::<llvm::GEPOp>() {
+            if g.base == iv || !on_stack(g.base) {
+                return false;
+            }
+            indexed = true;
+        } else if !(x.is::<llvm::ICmpOp>() || x.is::<llvm::AddOp>() || x.is::<llvm::BrOp>() || x.is::<llvm::CondBrOp>()) {
+            return false;
+        }
+    }
+    indexed
 }
 
 /// 从 `x` 出发走得到 `l` 里的块
@@ -139,7 +174,7 @@ fn reaches_loop(cfg: &Cfg, x: usize, l: &Loop) -> bool {
 /// 指针归纳变量的计数出口（切片迭代器）：见 [`pointer_exit`]；当作从 0 起、步长 `c`、比到 `n` 的整数计数
 fn pointer_counted(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, args: &[ValueId], init: &[ValueId], next: &[ValueId], exit_on_true: bool) -> Option<Counted> {
     let (_, step, n) = pointer_exit(ssa, cmp, args, init, next)?;
-    Some(Counted { c0: 0, step, w: 64, pred: cmp.predicate, off: 0, k: n, exit_on_true })
+    Some(Counted { c0: 0, step, w: 64, pred: cmp.predicate, off: 0, k: n, exit_on_true, iv: None })
 }
 
 impl LoopUnroll {
@@ -188,7 +223,10 @@ impl LoopUnroll {
         if total > self.trial_threshold {
             return false;
         }
-        if total > self.threshold && !self.folds(cx, ssa, func, r, cfg, l, latch, iters, exec) {
+        // 归纳变量在循环里只当栈上数组（alloca）的下标：展开后下标成常量，之后的 SROA 把数组拆进寄存器（matmul4 的 4×4 数组）；
+        // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽，到试展开的上限都直接展开
+        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i]));
+        if total > self.threshold && !stack && !self.folds(cx, ssa, func, r, cfg, l, latch, iters, exec) {
             rejected.insert(hb);
             return false;
         }
@@ -246,7 +284,7 @@ impl LoopUnroll {
                 let Some(w) = width(ssa.value(a).ty()) else { continue };
                 let Some(c0) = cint(ssa, init[j]) else { continue };
                 let Some(step) = offset_from(ssa, next[j], a).filter(|&s| s != 0) else { continue };
-                return Some(Counted { c0, step, w, pred: cmp.predicate, off, k, exit_on_true: !in_t });
+                return Some(Counted { c0, step, w, pred: cmp.predicate, off, k, exit_on_true: !in_t, iv: Some(j) });
             }
         }
         None
@@ -425,6 +463,58 @@ llvm.func @f(%p: !llvm.ptr, %a: i1, %b: i1) -> i64 {
         let got = run(src);
         assert!(!got.contains("icmp"), "四轮全展开、计数比较折掉：{got}");
         assert_eq!(got.matches("llvm.load").count(), 4, "{got}");
+    }
+
+    /// 归纳变量只当栈上数组的下标（matmul4 的 j 循环）：16 轮 × 约 28 个 op 超过直接展开的 200，展开后 instcombine 也缩不回去
+    /// （试展开会拒），但下标成常量后 SROA 能拆数组，照样展开
+    #[test]
+    fn stack_indexed_unrolls() {
+        let src = r#"llvm.func @f() -> f32 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c16 = llvm.mlir.constant(16 : i64) : i64
+  %n = llvm.mlir.constant(64 : i64) : i64
+  %a0 = llvm.alloca %n x f32 : (i64) -> !llvm.ptr
+  %a1 = llvm.alloca %n x f32 : (i64) -> !llvm.ptr
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  %more = llvm.icmp "ult" %i, %c16 : i64
+  llvm.cond_br %more, ^bb2, ^bb3
+^bb2:
+  %g0 = llvm.getelementptr %a0[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x0 = llvm.load %g0 : !llvm.ptr -> f32
+  %y0 = llvm.fmul %x0, %x0 : f32
+  llvm.store %y0, %g0 : f32, !llvm.ptr
+  %g1 = llvm.getelementptr %a1[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x1 = llvm.load %g1 : !llvm.ptr -> f32
+  %y1 = llvm.fmul %x1, %x1 : f32
+  llvm.store %y1, %g1 : f32, !llvm.ptr
+  %g2 = llvm.getelementptr %a0[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x2 = llvm.load %g2 : !llvm.ptr -> f32
+  %y2 = llvm.fmul %x2, %x2 : f32
+  llvm.store %y2, %g2 : f32, !llvm.ptr
+  %g3 = llvm.getelementptr %a1[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x3 = llvm.load %g3 : !llvm.ptr -> f32
+  %y3 = llvm.fmul %x3, %x3 : f32
+  llvm.store %y3, %g3 : f32, !llvm.ptr
+  %g4 = llvm.getelementptr %a0[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x4 = llvm.load %g4 : !llvm.ptr -> f32
+  %y4 = llvm.fmul %x4, %x4 : f32
+  llvm.store %y4, %g4 : f32, !llvm.ptr
+  %g5 = llvm.getelementptr %a1[%i] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %x5 = llvm.load %g5 : !llvm.ptr -> f32
+  %y5 = llvm.fmul %x5, %x5 : f32
+  llvm.store %y5, %g5 : f32, !llvm.ptr
+  %nx = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%nx : i64)
+^bb3:
+  %r = llvm.load %a0 : !llvm.ptr -> f32
+  llvm.return %r : f32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("icmp"), "{got}");
+        assert_eq!(got.matches("llvm.fmul").count(), 96, "{got}");
     }
 
     #[test]
