@@ -9,8 +9,8 @@ use crate::{UImm, mlir};
 #[mlir::op(
     "aarch64.ins_b_lane",
     format = "$acc `,` $rn attr-dict `:` type($acc) `,` type($rn) `->` type($rd)",
-    asmfmt = "`mov` $rd `[` $index `]` `,` $rn `[` `0` `]`",
-    mcfmt = "0 1 1 01110000 index:4 1 0 0000 1 rn:5 {rd,acc}:5",
+    asmfmt = "`mov` $rd `[` $index `]` `,` $rn `[` $from `]`",
+    mcfmt = "0 1 1 01110000 index:4 1 0 from:4 1 rn:5 {rd,acc}:5",
     traits(NoMemoryEffect)
 )]
 #[derive(PartialEq)]
@@ -23,6 +23,8 @@ pub struct InsLaneB {
     pub rn: ValueId,
     /// 换的道
     pub index: UImm<4>,
+    /// 取源的第几道
+    pub from: UImm<4>,
     /// 结果 Vd
     #[dtype]
     pub rd: VLaneB,
@@ -36,6 +38,6 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -mattr=+neon -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<InsLaneB>(&[("mov v0.b[5], v1.b[0]", 0x6E0B_0420)]);
+        check_asm_mc::<InsLaneB>(&[("mov v0.b[5], v1.b[0]", 0x6E0B_0420), ("mov v0.b[5], v1.b[9]", 0x6E0B_4C20)]);
     }
 }

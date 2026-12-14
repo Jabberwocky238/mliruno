@@ -1208,6 +1208,157 @@ impl<'a> Rule<'a> for VShuffleSpecial {
     }
 }
 
+/// 按 `w` 位一道看洗牌（源道宽 `lane`、两源连起来编号，`None` 不定）：每个 `w` 位道的字节要么都不定，要么是同一个
+/// `w` 位源道的顺序字节；看不成为 `None`
+fn lift_mask(mask: &[Option<u32>], lane: u32, w: u32) -> Option<Vec<Option<u32>>> {
+    let b = lane / 8;
+    let bytes: Vec<Option<u32>> = mask.iter().flat_map(|&k| (0..b).map(move |j| k.map(|k| k * b + j))).collect();
+    let wb = (w / 8) as usize;
+    bytes
+        .chunks(wb)
+        .map(|c| {
+            let Some(j) = c.iter().position(Option::is_some) else { return Some(None) };
+            let start = c[j]?.checked_sub(j as u32)?;
+            if start % wb as u32 != 0 {
+                return None;
+            }
+            c.iter().enumerate().all(|(i, &x)| x.is_none_or(|x| x == start + i as u32)).then_some(Some(start / wb as u32))
+        })
+        .collect()
+}
+
+/// 洗牌的基底：一条指令（或什么都不做）得到的向量，各道取自哪个源道
+#[derive(Clone, Copy)]
+enum Base {
+    /// 第 0 / 1 个源本身
+    Src(u32),
+    /// `uzp1` / `uzp2`（`hi`），`swap` 时两个源对调
+    Uzp { hi: bool, swap: bool },
+    /// `zip1`
+    Zip { swap: bool },
+    /// `ext`：两源（`swap` 时对调）连起来从第 `k` 道起
+    Ext { k: u32, swap: bool },
+    /// `dup`：铺满源道 `k`
+    Dup(u32),
+}
+
+impl Base {
+    /// 第 `i` 道取自哪个源道（`n` 道，两源连起来编号）
+    fn lane(self, i: u32, n: u32) -> u32 {
+        let sw = |k: u32, swap: bool| if swap { (k + n) % (2 * n) } else { k };
+        match self {
+            Base::Src(s) => s * n + i,
+            Base::Uzp { hi, swap } => sw(2 * i + u32::from(hi), swap),
+            Base::Zip { swap } => sw(i / 2 + (i % 2) * n, swap),
+            Base::Ext { k, swap } => sw(k + i, swap),
+            Base::Dup(k) => k,
+        }
+    }
+
+    /// 要几条指令
+    fn cost(self) -> u32 {
+        u32::from(!matches!(self, Base::Src(_)))
+    }
+
+    fn emit(self, e: &mut Emit<'_, '_, '_>, w: u32, a: ValueId, b: ValueId) -> ValueId {
+        let n = 128 / w;
+        let pair = |swap: bool| if swap { (b, a) } else { (a, b) };
+        match self {
+            Base::Src(s) => if s == 0 { a } else { b },
+            Base::Uzp { hi, swap } => {
+                let (x, y) = pair(swap);
+                if hi {
+                    e.v(&aarch64::Uzp2V { rn: x, rm: y, rd: vq(w), ..Default::default() })
+                } else {
+                    e.v(&aarch64::Uzp1V { rn: x, rm: y, rd: vq(w), ..Default::default() })
+                }
+            }
+            Base::Zip { swap } => {
+                let (x, y) = pair(swap);
+                zip1(e, w, x, y)
+            }
+            Base::Ext { k, swap } => {
+                let (x, y) = pair(swap);
+                e.v(&aarch64::ExtV { rn: x, rm: y, imm: UImm::<4>(k * w / 8), rd: VB, ..Default::default() })
+            }
+            Base::Dup(k) => dup_lane(e, if k < n { a } else { b }, w, k % n),
+        }
+    }
+}
+
+/// `ins v.T[i], v.T[j]`（道宽 `w`）：`acc` 的第 `i` 道换成 `rn` 的第 `j` 道；结果与 `acc` 同一个寄存器（tied）
+fn ins_lane(e: &mut Emit<'_, '_, '_>, w: u32, acc: ValueId, rn: ValueId, i: u32, j: u32) -> ValueId {
+    use aarch64::{VLaneB, VLaneD, VLaneH, VLaneS};
+    match w {
+        8 => e.v(&aarch64::InsLaneB { acc, rn, index: UImm::<4>(i), from: UImm::<4>(j), rd: VLaneB::default(), ..Default::default() }),
+        16 => e.v(&aarch64::InsLaneH { acc, rn, index: UImm::<3>(i), from: UImm::<3>(j), rd: VLaneH::default(), ..Default::default() }),
+        32 => e.v(&aarch64::InsLaneS { acc, rn, index: UImm::<2>(i), from: UImm::<2>(j), rd: VLaneS::default(), ..Default::default() }),
+        _ => e.v(&aarch64::InsLaneD { acc, rn, index: UImm::<1>(i), from: UImm::<1>(j), rd: VLaneD::default(), ..Default::default() }),
+    }
+}
+
+/// 常量洗牌：按能看成的最宽道，选一条指令的基底（源本身 / `uzp` / `zip1` / `ext` / `dup`），不合的道逐个
+/// `ins v.T[i], v.T[j]` 补上；总共不超过 2 条（用到两个源时 3 条，同 `tbl` 两次加 `orr`）才用，否则留给 `tbl`。
+/// 同 LLVM 的 AArch64 洗牌降级（先认单指令形状，再认 `ins` 补道，最后 `tbl`）；结构体字段的整块读（几个字段交错）
+/// 就是这样拆
+struct VShuffleIns;
+
+impl<'a> Rule<'a> for VShuffleIns {
+    type Root = llvm::ShuffleVectorOp;
+    const BENEFIT: u16 = 1;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = rw.ssa().value(r.v1).ty().clone();
+        let Some((lane, float)) = lanes(&r.res) else { return false };
+        if lanes(&src) != Some((lane, float)) || is_mask(&r.res) || is_mask(&src) {
+            return false;
+        }
+        let Some(mask) = shuffle_mask(&r.mask) else { return false };
+        let n0 = count(lane);
+        if mask.len() != n0 as usize || mask.iter().flatten().any(|&k| k >= 2 * n0) {
+            return false;
+        }
+        // 各道都取同一道：[`VShuffle`] 的 `dup`（源已经铺满时什么都不出）
+        if let Some(&Some(k)) = mask.iter().find(|x| x.is_some())
+            && mask.iter().all(|x| x.is_none_or(|x| x == k))
+        {
+            return false;
+        }
+        let Some((w, m)) = [64, 32, 16, 8].into_iter().filter(|&w| w >= lane).find_map(|w| lift_mask(&mask, lane, w).map(|m| (w, m))) else {
+            return false;
+        };
+        let n = 128 / w;
+        // 两个源是同一个值：第 k 道与第 k + n 道相同
+        let same = r.v1 == r.v2;
+        let norm = |k: u32| if same { k % n } else { k };
+        let mut bases = alloc::vec![Base::Src(0), Base::Src(1)];
+        for swap in [false, true] {
+            bases.extend([Base::Uzp { hi: false, swap }, Base::Uzp { hi: true, swap }, Base::Zip { swap }]);
+            bases.extend((1..n).map(|k| Base::Ext { k, swap }));
+        }
+        bases.extend(m.iter().flatten().map(|&k| Base::Dup(k)));
+        let misses = |b: Base| m.iter().enumerate().filter(|&(i, k)| k.is_some_and(|k| norm(b.lane(i as u32, n)) != norm(k))).count() as u32;
+        // 条数相同时少用 `ins`：它与基底同一个寄存器，基底之后还有用时寄存器分配要先拷贝
+        let Some((best, total)) = bases.iter().map(|&b| (b, b.cost() + misses(b))).min_by_key(|&(b, c)| (c, misses(b))) else { return false };
+        let two = !same && m.iter().flatten().any(|&k| k < n) && m.iter().flatten().any(|&k| k >= n);
+        if total == 0 || total > if two { 3 } else { 2 } {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        let mut v = best.emit(&mut e, w, a, b);
+        for (i, k) in m.iter().enumerate() {
+            let Some(k) = *k else { continue };
+            if norm(best.lane(i as u32, n)) != norm(k) {
+                let k = norm(k);
+                v = ins_lane(&mut e, w, v, if k < n { a } else { b }, i as u32, k % n);
+            }
+        }
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// `zext` / `sext` 的源是 128 位向量取低半 / 高半的 `shufflevector`（循环向量化逐级加宽、rustc 后端的 64 位向量都这样写，
 /// 同 LLVM 的 `uxtl` / `uxtl2`）：低半 `ushll` / `sshll`，高半 `ushll2` / `sshll2`，道宽 8 / 16 / 32 → 翻倍。
 /// 中间那个 64 位的洗牌随后没人用，收尾时删掉
@@ -1887,7 +2038,7 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(VReduce::<llvm::VectorReduceSMinOp>::new(Red::MinMax { unsigned: false, max: false }))
         .add(VReduce::<llvm::VectorReduceUMaxOp>::new(Red::MinMax { unsigned: true, max: true }))
         .add(VReduce::<llvm::VectorReduceUMinOp>::new(Red::MinMax { unsigned: true, max: false }));
-    t.add(VShuffleSpecial).add(VWidenHalf::<llvm::ZExtOp>::new(false)).add(VWidenHalf::<llvm::SExtOp>::new(true)).add(VMulWiden).add(VMulAddWiden);
+    t.add(VShuffleSpecial).add(VShuffleIns).add(VWidenHalf::<llvm::ZExtOp>::new(false)).add(VWidenHalf::<llvm::SExtOp>::new(true)).add(VMulWiden).add(VMulAddWiden);
     t.add(VInt::<llvm::AddOp>::new(IBin::Add));
     t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
     t.add(VInt::<llvm::MulOp>::new(IBin::Mul));
