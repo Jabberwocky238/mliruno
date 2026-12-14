@@ -276,7 +276,7 @@ impl Dialects {
             let Target::Block(b) = f.target else { return Ok(false) };
             let &to = addr.get(&b).ok_or_else(|| PrintError::new("跳转目标不在本 region"))?;
             let op = ssa.op(f.op.expect("整段编码的 fixup 都有 op")).data();
-            let fx = self.fixups(op.dialect()).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
+            let fx = self.fixups(self.machine_of(op.dialect())).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
             fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
             Ok(true)
         })?;

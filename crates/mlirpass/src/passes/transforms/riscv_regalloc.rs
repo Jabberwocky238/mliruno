@@ -15,6 +15,10 @@
 //! - [`RiscvRegAlloc::fpr_spill`]：整数溢出槽放进函数没用到的浮点寄存器（`fmv.w.x` / `fmv.x.w`，RV64 为 `.d`），
 //!   不读写内存；不含调用的函数先用调用者保存的，含调用的只用被调用者保存的（序言里保存）。
 //! - [`RiscvRegAlloc::const_pool`]：模块级常量池，见 `riscv_pool.rs`。
+//!
+//! 另有两个裸机约定的选项（缺省关；docc 的 CCU 标量核两个都开）：
+//! - [`RiscvRegAlloc::single_float`]：只有 F 没有 D：浮点的拷贝、溢出用 `fsgnj.s` / `flw` / `fsw`。
+//! - [`RiscvRegAlloc::caller_saved_only`]：没有被调用者保存的寄存器（`s0`–`s11`、`fs*` 全按调用者保存分配，序言不保存）。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -34,6 +38,8 @@ pub struct RiscvRegAlloc {
     fpr_spill: bool,
     pool: Vec<u8>,
     fast: bool,
+    single: bool,
+    caller_only: bool,
 }
 
 impl Default for RiscvRegAlloc {
@@ -51,12 +57,12 @@ impl RiscvRegAlloc {
 
     /// RV64，LP64D
     pub fn rv64() -> Self {
-        Self { rv32: false, fpr_spill: false, pool: Vec::new(), fast: false }
+        Self { rv32: false, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
     }
 
     /// RV32，ilp32d
     pub fn rv32() -> Self {
-        Self { rv32: true, fpr_spill: false, pool: Vec::new(), fast: false }
+        Self { rv32: true, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
     }
 
     /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
@@ -68,6 +74,18 @@ impl RiscvRegAlloc {
     /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
+        self
+    }
+
+    /// 只有 F（单精度）没有 D：浮点寄存器的拷贝、溢出、读回用 `fsgnj.s` / `fsw` / `flw`
+    pub fn single_float(mut self, on: bool) -> Self {
+        self.single = on;
+        self
+    }
+
+    /// 没有被调用者保存的寄存器：全部按调用者保存分配（裸机、只有一个入口、互调只在生成的代码里）
+    pub fn caller_saved_only(mut self, on: bool) -> Self {
+        self.caller_only = on;
         self
     }
 
@@ -87,7 +105,7 @@ impl Pass for RiscvRegAlloc {
         if !self.pool.is_empty() {
             riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }
@@ -174,15 +192,17 @@ struct Riscv {
     roles: Roles,
     rv32: bool,
     fpr_spill: bool,
+    single: bool,
+    caller_only: bool,
 }
 
 impl Riscv {
-    fn new(rv32: bool, fpr_spill: bool) -> Self {
+    fn new(o: &RiscvRegAlloc) -> Self {
         let mut roles = Roles::default();
-        roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::Add>();
+        roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>().add::<riscv::Add>();
         roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { roles, rv32, fpr_spill }
+        Self { roles, rv32: o.rv32, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -342,6 +362,13 @@ impl<'a> MachineOp<'a> for riscv::Fsw {
     }
 }
 
+/// `fsgnj.s rd, rs, rs` 是拷贝
+impl<'a> MachineOp<'a> for riscv::FsgnjS {
+    fn copy_src(&self) -> Option<ValueId> {
+        (self.rs1 == self.rs2).then_some(self.rs1)
+    }
+}
+
 impl<'a> MachineOp<'a> for riscv::Fsd {
     fn sp_offset(&self, _: &SsaCfg<'_>, _: ValueId) -> Option<i64> {
         imm(&self.offset)
@@ -354,16 +381,17 @@ impl Isa for Riscv {
         if with_fp {
             callee.push(8);
         }
+        let mut caller = vec![10, 11, 12, 13, 14, 15, 16, 17, 5, 6, 7, 29, 30, 1];
+        let mut fcaller: Vec<u8> = (0..=7).chain(10..=17).chain(28..=31).collect();
+        let mut fcallee = vec![8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+        if self.caller_only {
+            caller.append(&mut callee);
+            fcaller.append(&mut fcallee);
+        }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller: vec![10, 11, 12, 13, 14, 15, 16, 17, 5, 6, 7, 29, 30, 1], callee, sink: Some(0), ty: Gpr::x(0).into() },
-                ClassRegs {
-                    class: RegClass::Float,
-                    caller: (0..=7).chain(10..=17).chain(28..=31).collect(),
-                    callee: vec![8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
-                    sink: None,
-                    ty: Fpr::f(0).into(),
-                },
+                ClassRegs { class: RegClass::Int, caller, callee, sink: Some(0), ty: Gpr::x(0).into() },
+                ClassRegs { class: RegClass::Float, caller: fcaller, callee: fcallee, sink: None, ty: Fpr::f(0).into() },
             ],
             sp: SP,
             fp: 8,
@@ -406,6 +434,7 @@ impl Isa for Riscv {
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
         match reg_of(cx.ssa.value(src).ty()) {
+            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::FsgnjS { rs1: src, rs2: src, rd: Fpr::f(dst) }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst) }),
             _ => cx.val(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0) }),
         }
@@ -414,6 +443,7 @@ impl Isa for Riscv {
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(ty) {
+            Some((RegClass::Float, _)) if self.single => cx.val(c, &riscv::Flw { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
             Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
             _ if self.rv32 => cx.val(c, &riscv::Lw { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
             _ => cx.val(c, &riscv::Ld { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
@@ -423,6 +453,7 @@ impl Isa for Riscv {
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(cx.ssa.value(v).ty()) {
+            Some((RegClass::Float, _)) if self.single => cx.put(c, &riscv::Fsw { data: v, rs1: base, offset: Lo12::Imm(off) }),
             Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off) }),
             _ if self.rv32 => cx.put(c, &riscv::Sw { data: v, rs1: base, offset: Lo12::Imm(off) }),
             _ => cx.put(c, &riscv::Sd { data: v, rs1: base, offset: Lo12::Imm(off) }),

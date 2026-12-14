@@ -166,7 +166,7 @@ fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             _ => return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name))),
         };
         let op = x.op.ok_or_else(|| TargetError::new("fixup 不知道是哪个 op 登记的"))?;
-        let ns = ssa.op(op).data().dialect();
+        let ns = dialects.machine_of(ssa.op(op).data().dialect());
         let fixup = dialects
             .fixups(ns)
             .and_then(|fx| fx.name(x.kind))
