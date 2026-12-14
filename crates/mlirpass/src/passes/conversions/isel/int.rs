@@ -386,7 +386,9 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, kind::Trunc> {
         let to = T::width_of(&r.res);
         let loose = T::LOOSE && to.is_some_and(|w| w > 1 && w < 64) && low_bits_only(rw, op);
         let mut e = T::emit(rw, op);
-        let v = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)) } else { trunc(&mut e, r) };
+        // 源是零扩展的取数时不透传：下游 zext 会以为已零扩展（零扩展的是取数的宽度，不是截断后的宽度）
+        let pass = if loose { e.value_width(r.arg).and_then(|_| e.get(r.arg)).filter(|&a| !e.zero_extended(a)) } else { None };
+        let v = if pass.is_some() { pass } else { trunc(&mut e, r) };
         let Some(v) = v else { return false };
         Cast::replace(e.rw(), op, &[v]);
         true
