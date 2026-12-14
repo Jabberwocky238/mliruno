@@ -12,7 +12,7 @@
 //! 做法（同 LLVM 的 skeleton，不原地改原循环）：前置块后接"次数检查"块，够 `K = VF · IC` 圈就进向量循环，否则直接进
 //! 原循环；向量循环每圈做原循环 K 圈：读整向量、按道算、累加进 IC 个向量累加器；剩不够 K 圈时到"收尾"块，累加器
 //! 两两合并后 `llvm.intr.vector.reduce.*` 归约成标量，带着归纳变量的当前值进原循环把剩下的圈做完（原循环即余数循环）。
-//! VF = 向量位宽 / 算式里最宽的道宽，IC = 2。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
+//! VF = 向量位宽 / 算式里最宽的道宽，IC 让累加器凑满 4 个 128 位子向量（[`IC_VECTOR`]）。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
 //! 只交错不向量化：VF = 1、IC = 4 个标量累加器（打断乘法 / 加法的依赖链），收尾逐个合并。
 
 use alloc::vec;
@@ -24,7 +24,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, width};
+use super::instcombine::{cint, mask, width};
 
 /// 值 `v` 的整数位宽
 fn wv(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
@@ -54,8 +54,9 @@ use crate::{Pass, PassCx, PassError};
 const UNROLL_MAX_TRIP: u64 = 32;
 const UNROLL_MAX_OPS: u64 = 600;
 
-/// 交错数：向量化时每圈 2 套向量累加器；只交错（VF = 1）时 4 个标量累加器
-const IC_VECTOR: u64 = 2;
+/// 交错数：向量化时累加器（128 位子向量）凑满这么多个——每套一个子向量时交错 4 套、两个时 2 套、更多时不交错
+/// （4 条独立依赖链盖住乘法 4 拍的延迟，同 LLVM AArch64 的最大交错数 4）；只交错（VF = 1）时 4 个标量累加器
+const IC_VECTOR: u64 = 4;
 const IC_SCALAR: u64 = 4;
 
 /// 循环向量化；目标由类型参数 `T` 定（静态派发），见 [`LoopVectorize::aarch64`] / [`LoopVectorize::x86`]
@@ -455,7 +456,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         }
         let max_sub = u64::from(widest / narrowest);
         plan.vf = vf;
-        plan.ic = if max_sub >= 4 { 1 } else { IC_VECTOR };
+        plan.ic = (IC_VECTOR / max_sub).max(1);
         // 逐道拼的按子向量各拼一个（每个子向量都是 128 位整向量，选指令的放道规则认得）
         // 变宽的只做整数扩展（逐级取半再扩展一倍）与窄整数转宽浮点（先扩展再同宽转换）；变窄的、浮点宽窄转换不做
         for &o in &plan.order {
@@ -1039,6 +1040,48 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             (x, bound, mlircontext::IntoStatic::into_static(b.ssa.value(x).ty().clone()))
         };
         let a = s.unsigned_abs();
+        // 无符号比较、朝出口走：折成和阈值比一次（同 LLVM 先算向量圈数）。c = a·(k-1)：
+        // 递增 x <u B / x ≤u B：x 与 B − c 比（B < c 时做不满）；递减 x ≥u B / x >u B：x 与 B + c 比（回绕时做不满）
+        if let Some(w) = width(&ty)
+            && let Some(c) = a.checked_mul(k - 1).filter(|&c| c <= mask(u64::MAX, w))
+        {
+            let max = mask(u64::MAX, w);
+            let up = s > 0 && matches!(self.exit.pred, P::Ult | P::Ule);
+            let down = s < 0 && matches!(self.exit.pred, P::Uge | P::Ugt);
+            let pred = self.exit.pred;
+            if up || down {
+                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: Type::int(1), ..Default::default() };
+                let t = match cint(b.ssa, bi) {
+                    Some(bc) if up => match bc.checked_sub(c) {
+                        Some(t) => Some(int_const(b, &ty, t as i64, at)),
+                        None => return b.value(&fals(), at),
+                    },
+                    Some(bc) => match bc.checked_add(c).filter(|&t| t <= max) {
+                        Some(t) => Some(int_const(b, &ty, t as i64, at)),
+                        None => return b.value(&fals(), at),
+                    },
+                    // B 是运行时的值：严格比较时用 select 兜住回绕（阈值循环不变，LICM 提出去）
+                    None if pred == P::Ult => {
+                        let cc = int_const(b, &ty, c as i64, at);
+                        let ge = b.value(&llvm::ICmpOp { predicate: P::Uge, lhs: bi, rhs: cc, res: Type::int(1), ..Default::default() }, at);
+                        let sub = b.value(&llvm::SubOp { lhs: bi, rhs: cc, res: ty.clone(), ..Default::default() }, at);
+                        let z = int_const(b, &ty, 0, at);
+                        Some(b.value(&llvm::SelectOp { condition: ge, true_value: sub, false_value: z, res: ty.clone(), ..Default::default() }, at))
+                    }
+                    None if pred == P::Ugt => {
+                        let cc = int_const(b, &ty, c as i64, at);
+                        let add = b.value(&llvm::AddOp { lhs: bi, rhs: cc, res: ty.clone(), ..Default::default() }, at);
+                        let ovf = b.value(&llvm::ICmpOp { predicate: P::Ult, lhs: add, rhs: bi, res: Type::int(1), ..Default::default() }, at);
+                        let m = int_const(b, &ty, max as i64, at);
+                        Some(b.value(&llvm::SelectOp { condition: ovf, true_value: m, false_value: add, res: ty.clone(), ..Default::default() }, at))
+                    }
+                    None => None,
+                };
+                if let Some(t) = t {
+                    return b.value(&llvm::ICmpOp { predicate: pred, lhs: xi, rhs: t, res: Type::int(1), ..Default::default() }, at);
+                }
+            }
+        }
         // 离出口还有多远（按字节 / 按值）
         let d = if s > 0 {
             b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: ty.clone(), ..Default::default() }, at)
@@ -1503,7 +1546,7 @@ mod tests {
     }
 
     /// 切片迭代器上的 u64 求和（`for w in words(d) { s = s.wrapping_add(w) }` 读合并后的样子）：
-    /// VF = 2、IC = 2，向量循环每圈读 2 × vector<2xi64>，收尾 vector.reduce.add，原循环留作余数循环
+    /// VF = 2、IC = 4，向量循环每圈读 4 × vector<2xi64>，收尾 vector.reduce.add，原循环留作余数循环
     #[test]
     fn sum_u64_slice() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -1523,7 +1566,7 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("-> vector<2xi64>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
-        assert_eq!(got.matches("llvm.load").count(), 3, "两个整向量读 + 余数循环的标量读：{got}");
+        assert_eq!(got.matches("llvm.load").count(), 5, "4 个整向量读 + 余数循环的标量读：{got}");
     }
 
     /// 整数下标：`for i in 0..n { s += a[i] * a[i + 3] }`（i32）：VF = 4，按 base[i] 重算地址读整向量
@@ -1625,8 +1668,8 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("llvm.fmul") && got.contains(": vector<2xf64>") && !got.contains("vector.reduce"), "{got}");
-        // 向量循环 2 套 × 2 道 = 4 次逐道 fadd，加余数循环 1 次
-        assert_eq!(got.matches("llvm.fadd").count(), 5, "{got}");
+        // 向量循环 4 套 × 2 道 = 8 次逐道 fadd，加余数循环 1 次
+        assert_eq!(got.matches("llvm.fadd").count(), 9, "{got}");
     }
 
     /// 除以常量（没有 VecOp 的纯运算）：只交错，向量循环里 udiv 抄 4 份，加余数循环 1 份
@@ -1836,7 +1879,7 @@ mod tests {
     }
 
     /// `for i in 0..n { s += i }`（basic.rs 的 sum_to）：归约项是归纳变量本身——按道建步长向量
-    /// splat(i) + <0, 1, 2, 3>（第二套 + <4, 5, 6, 7>），VF = 4；不能把原循环头的块参数铺满（它不支配向量循环，EntryLivein）
+    /// splat(i) + <0, 1, 2, 3>（第二套 + <4, 5, 6, 7>，依此类推 4 套），VF = 4；不能把原循环头的块参数铺满（它不支配向量循环，EntryLivein）
     #[test]
     fn iv_as_term_widened() {
         let src = r#"llvm.func @f(%n: i32) -> i32 {
