@@ -46,7 +46,8 @@ pub trait Pass: Send + Sync {
     }
 
     /// 只改各个函数（隔离的子 op）内部，函数之间互不依赖：管线里相邻的这类 pass 合成一组，每个函数只借出一次、
-    /// 在子 IR 里依次跑完整组再归还（同 LLVM 的 function pass manager；借出 / 归还的代价不随 pass 数成倍）
+    /// 在子 IR 里依次跑完整组再归还（同 LLVM 的 function pass manager；借出 / 归还的代价不随 pass 数成倍）。
+    /// 可以把函数本身原位换成新 op（在它前面建、再删掉它）或删掉它：组里后面的 pass 跑在新 op 上、删掉时不再跑
     fn per_function(&self) -> bool {
         false
     }

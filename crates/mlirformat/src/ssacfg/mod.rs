@@ -645,12 +645,13 @@ impl<'a> SsaCfg<'a> {
     /// was done to it
     ///
     /// 子 IR 顶块里的 op 可以换成别的 op（如选指令把 `llvm.func` 换成 `func.func`）：新 op 顶替借出的 op 的位置
-    /// （块里的前后、源位置）；借出的 op 须已在子 IR 里删掉
+    /// （块里的前后）；也可以删掉（顶块空了，如删掉函数声明）：从原位摘掉。换或删时借出的 op 须已在子 IR 里删掉
     pub fn unlend(&mut self, child: SsaCfg<'a>) -> Result<(), SsaError> {
-        let now = child.block(child.top).first_op().ok_or(SsaError::NotLent)?;
-        let op = child.root.unwrap_or(now);
+        let first = child.block(child.top).first_op();
+        let op = child.root.or(first).ok_or(SsaError::NotLent)?;
+        let now = first;
         let at = self.lent.iter().position(|(o, _)| *o == op).ok_or(SsaError::NotLent)?;
-        if child.block(child.top).len() != 1 || (now != op && child.ops.get(op).is_some()) {
+        if child.block(child.top).len() > 1 || (now != Some(op) && child.ops.get(op).is_some()) {
             return Err(SsaError::NotLent);
         }
         let (_, links) = self.lent.remove(at);
@@ -661,20 +662,27 @@ impl<'a> SsaCfg<'a> {
         self.values.absorb(values);
         self.blocks.absorb(blocks);
         self.regions.absorb(regions);
-        if now != op {
-            // 新 op 顶替：前后邻居、所在块的首尾指向它，源位置随之
+        if now != Some(op) {
+            // 新 op 顶替（或删掉时前后直接相连）：前后邻居、所在块的首尾改指新 op；删掉时块里少一个
             if let Some(p) = links.prev {
-                self.set_links(p, |l| l.next = Some(now));
+                self.set_links(p, |l| l.next = now.or(links.next));
             } else if let Some(b) = links.parent {
-                self.block_data_mut(b).first = Some(now);
+                self.block_data_mut(b).first = now.or(links.next);
             }
             if let Some(n) = links.next {
-                self.set_links(n, |l| l.prev = Some(now));
+                self.set_links(n, |l| l.prev = now.or(links.prev));
             } else if let Some(b) = links.parent {
-                self.block_data_mut(b).last = Some(now);
+                self.block_data_mut(b).last = now.or(links.prev);
+            }
+            if now.is_none()
+                && let Some(b) = links.parent
+            {
+                self.block_data_mut(b).len -= 1;
             }
         }
-        self.node_mut(now).links = links;
+        if let Some(now) = now {
+            self.node_mut(now).links = links;
+        }
         self.add_resources(resources);
         Ok(())
     }
@@ -943,5 +951,11 @@ mod tests {
         ssa.unlend(child).unwrap();
         assert_eq!(ssa.block(ssa.top()).last_op(), Some(copy2));
         assert_eq!(ssa.block(ssa.top()).ops().collect::<Vec<_>>(), alloc::vec![a, copy, copy2]);
+        // 在子 IR 里删掉：从原位摘掉
+        let mut child = ssa.lend(copy).unwrap();
+        child.op_mut(copy).erase();
+        ssa.unlend(child).unwrap();
+        assert_eq!(ssa.block(ssa.top()).ops().collect::<Vec<_>>(), alloc::vec![a, copy2]);
+        assert_eq!(ssa.block(ssa.top()).len(), 2);
     }
 }

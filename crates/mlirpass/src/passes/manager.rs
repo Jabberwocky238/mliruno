@@ -52,6 +52,13 @@ impl PassManager {
         self.add(Nest { anchor, inner })
     }
 
+    /// 拆成逐个 pass 的子管线（锚点不变），各带 pass 名：查错时逐个跑、每个之后看 IR。
+    /// 子管线之间没有按函数成组并行，正常编译不用它
+    pub fn split(self) -> Vec<(String, PassManager)> {
+        let anchor = self.anchor;
+        self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p] })).collect()
+    }
+
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
     pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
         let top = ssa.top();
@@ -118,8 +125,27 @@ impl Pass for Group<'_> {
         true
     }
 
+    /// 依次跑；某个 pass 把函数换成了新 op（如选指令把 `llvm.func` 换成 `func.func`）时，后面的跑在新 op 上（按位置找：原来的
+    /// 前一个之后、块首），删掉了（如删掉声明）时后面的不跑
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        self.0.iter().try_for_each(|p| p.run(cx, ssa, op, exec))
+        let mut op = op;
+        for p in self.0 {
+            let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
+            p.run(cx, ssa, op, exec)?;
+            if ssa.op(op).exists() {
+                continue;
+            }
+            let Some(block) = block else { return Ok(()) };
+            let at = match prev {
+                Some(q) => ssa.op(q).next(),
+                None => ssa.block(block).first_op(),
+            };
+            match at {
+                Some(n) if Some(n) != next => op = n,
+                _ => return Ok(()),
+            }
+        }
+        Ok(())
     }
 }
 

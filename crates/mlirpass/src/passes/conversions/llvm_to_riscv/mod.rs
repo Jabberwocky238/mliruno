@@ -135,9 +135,15 @@ impl Pass for LlvmToRiscv {
         "convert-llvm-to-riscv"
     }
 
+    /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
+    /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
+    fn per_function(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
-            return Err(PassError::new(self.name(), "须跑在模块上（要把 llvm.func 换成 func.func）").at(op));
+            return self.one(cx, ssa, op, exec);
         }
         let name = self.name();
         Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
@@ -148,6 +154,24 @@ impl Pass for LlvmToRiscv {
 }
 
 impl LlvmToRiscv {
+    /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
+    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let name = self.name();
+        self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
+        let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
+        header(cx, ssa, f);
+        // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
+        let at = match prev {
+            Some(q) => ssa.op(q).next(),
+            None => block.and_then(|b| ssa.block(b).first_op()),
+        };
+        if let Some(n) = at.filter(|&n| Some(n) != next) {
+            ReconcileUnrealizedCasts::new().run(cx, ssa, n, exec)?;
+            dead_code(ssa, n);
+        }
+        Ok(())
+    }
+
     /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
     /// 函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
