@@ -189,7 +189,7 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default() };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
         for scc in sccs(&mut st, ctx, ssa, &nodes) {
@@ -247,6 +247,15 @@ struct State {
     distinct_next: Option<i64>,
     /// 符号名 → 活着的 op（不在死函数里）对它的引用数：第一次要用时扫一遍模块，之后随内联、判死增量更新
     refs: Option<BTreeMap<String, usize>>,
+    /// 各调用者（内联进它的节点）的（本次 pass 开始时的 op 数，现在的估计）：增长预算见 [`caller_budget`]
+    growth: IdMap<OpId, (usize, usize)>,
+}
+
+/// 调用者的增长预算（同 LLVM 内联器对调用者的增长上限）：一次 inline pass 里内联进同一个调用者的总量不超过
+/// 原来的 16 倍再加 8000 个 op，且整体不超过 60000。正常函数远到不了；互递归 / 去虚化后成环的函数逐层内联会指数增长
+/// （regex_lite 编译卡死、吃满 35G），到预算就不再往里内联
+fn caller_budget(initial: usize) -> usize {
+    initial.saturating_mul(16).saturating_add(8000).min(60_000)
 }
 
 impl State {
@@ -618,7 +627,14 @@ impl Inline {
                 }
                 h = history[k].1;
             }
-            if seen || !self.should_inline(st, ctx, ssa, call, source, target) {
+            if seen {
+                continue;
+            }
+            let &mut (initial, now) = st.growth.entry(source).or_insert_with(|| {
+                let n = count_ops(ssa, source);
+                (n, n)
+            });
+            if now > caller_budget(initial) || !self.should_inline(st, ctx, ssa, call, source, target) {
                 continue;
             }
             let last_use = st.uses(ssa, target) == Some(1);
@@ -635,6 +651,9 @@ impl Inline {
                 }
             }
             st.count_refs(ssa, &new_ops, true);
+            if let Some(g) = st.growth.get_mut(&source) {
+                g.1 = g.1.saturating_add(new_ops.len());
+            }
             any = true;
             history.push((target, hist));
             let id = history.len() - 1;
@@ -1386,6 +1405,24 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(Inline::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 6 个函数成环、每个调下一个 4 次（互递归 / 去虚化后成环的样子）：逐层内联是 4^k 增长；有调用者增长预算
+    /// （caller_budget）时很快停下，输出有界（以前 regex_lite 卡死 22 分钟、35G）
+    #[test]
+    fn recursive_cycle_budget() {
+        let mut src = alloc::string::String::from("module {\n");
+        for i in 0..6 {
+            let next = (i + 1) % 6;
+            src += &alloc::format!("  llvm.func @f{i}(%x: i64) -> i64 {{\n");
+            for k in 0..4 {
+                src += &alloc::format!("    %c{k} = llvm.call @f{next}(%x) : (i64) -> i64\n");
+            }
+            src += "    %s0 = llvm.add %c0, %c1 : i64\n    %s1 = llvm.add %c2, %c3 : i64\n    %s2 = llvm.add %s0, %s1 : i64\n    llvm.return %s2 : i64\n  }\n";
+        }
+        src += "}\n";
+        let got = run(&src);
+        assert!(got.lines().count() < 6 * 70_000, "{}", got.lines().count());
     }
 
     /// 多个块的被调者：调用处切开，各个返回改成跳到后一半（与 `mlir-opt --inline` 一致，canonicalize 后成 select）
