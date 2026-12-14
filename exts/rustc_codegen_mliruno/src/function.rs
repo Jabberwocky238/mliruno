@@ -586,15 +586,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         self.memcpy_n(dst, src, &n);
     }
 
-    /// 拷贝 `n`（指针宽度的整数值）个字节：调 `memcpy`（同 LLVM 把 llvm.memcpy 下降成库调用；no_std 里由
-    /// compiler_builtins 提供）
+    /// 拷贝 `n`（指针宽度的整数值）个字节：`llvm.intr.memcpy`（同 cg_llvm 的 memcpy 内建）——中端（SROA、读写合并、别名层）
+    /// 按内建认得它，选指令把常量长度的小复制展开成读写、其余下降成库调用 `memcpy`。原来直接发库调用，中端看不透：
+    /// serde_json 的 BTreeMap<String, Value>::insert 每搬一个 32 字节的 Value 都是一次 bl memcpy（45 次，LLVM 0 次）
     fn memcpy_n(&mut self, dst: &str, src: &str, n: &str) {
         let isz = self.cx.isize_ty();
-        let n = n.to_string();
-        let tys = ["!llvm.ptr".to_string(), "!llvm.ptr".to_string(), isz];
-        self.declare("memcpy", &tys, Some("!llvm.ptr"));
-        let args = [dst.to_string(), src.to_string(), n];
-        self.emit(call(&Callee::Symbol("memcpy".into()), &args, &tys, Some("!llvm.ptr")));
+        self.emit_void(format!("\"llvm.intr.memcpy\"({dst}, {src}, {n}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, {isz}) -> ()"));
     }
 
     /// 按布局从地址读出一个值
