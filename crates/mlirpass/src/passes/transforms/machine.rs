@@ -329,7 +329,7 @@ fn dead_at_end(ssa: &SsaCfg<'_>, roles: &Roles, at: OpId, r: (RegClass, u8), phy
 }
 
 /// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型
-fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
+pub(super) fn same_kind(a: &Type<'_>, b: &Type<'_>) -> bool {
     match (a, b) {
         (Type::Extended(x), Type::Extended(y)) => x.name == y.name,
         _ => a == b,

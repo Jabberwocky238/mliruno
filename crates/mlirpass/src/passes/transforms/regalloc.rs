@@ -350,6 +350,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 先挑"丢弃"：跳转实参也算使用，删实参之后就看不出来了
         self.sink(&prog, &regs);
         self.drop_args(&prog)?;
+        // 合进源的拷贝（[`Prog::coalesce`]）：使用者已改读源所在寄存器里的值，跳转实参也已删掉
+        for o in prog.elided() {
+            self.cx.ssa.op_mut(o).erase();
+        }
 
         // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的帧指针 + 帧对象
         let mut saves: Vec<(RegClass, u8, i64)> = Vec::new();
