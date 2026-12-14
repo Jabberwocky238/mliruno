@@ -1,6 +1,6 @@
 //! 与目标无关的 llvm 内建函数选指令规则。不是 pass。值的约定：窄整数符号扩展到 64 位。
 //!
-//! - `memcpy` / `memmove` / `memset`：调 C 库的同名函数（同 llc 在长度不是小常量时的做法）；`lifetime.*` 删掉（同 LLVM）。
+//! - `memcpy` / `memmove`：常量长度不超过 64 字节且是 8 的倍数的展开成 64 位读写（先全读再全写）；其余与 `memset` 调 C 库的同名函数（同 llc）；`lifetime.*` 删掉（同 LLVM）。
 //! - `ctlz`：零扩展后 64 位前导零个数，再减去高出来的 `64 - N` 位；`cttz`：窄的先在第 N 位放一个 1（0 时得 N），
 //!   这时源不为 0（[`Isel::ctz_nonzero`]）。
 //! - `ctpop`：SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）。
@@ -18,6 +18,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::Cast;
 use super::{Isel, IselTarget, R};
+use crate::consts::ConstQuery;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 整数位宽（2..=64）
@@ -45,11 +46,29 @@ fn libc<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, args: &[
     true
 }
 
+/// 不超过这么多字节、且是 8 的倍数的常量长度复制就地展开成 64 位读写（同 llc 的 `MaxStoresPerMemcpy` 做法）
+const INLINE_COPY_BYTES: u64 = 64;
+
+/// 常量长度 `len` 的小复制：全部先读再全部写（重叠的 memmove 也对），替换 `op`；不是小常量返回 `false`
+fn copy_inline<T: IselTarget>(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
+    let Some(n) = rw.ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
+    if n == 0 || n > INLINE_COPY_BYTES || n % 8 != 0 || volatile.as_bool() != Some(false) {
+        return false;
+    }
+    let mut e = T::emit(rw, op);
+    let words: alloc::vec::Vec<ValueId> = (0..n / 8).map(|i| e.load64(src, i32::try_from(i * 8).unwrap_or(0))).collect();
+    for (i, w) in words.into_iter().enumerate() {
+        e.store64(dst, i32::try_from(i * 8).unwrap_or(0), w);
+    }
+    e.rw().erase(op);
+    true
+}
+
 impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::MemcpyOp> {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        libc::<T>(rw, op, "memcpy", &[r.dst, r.src, r.len])
+        copy_inline::<T>(rw, op, r.dst, r.src, r.len, &r.is_volatile) || libc::<T>(rw, op, "memcpy", &[r.dst, r.src, r.len])
     }
 }
 
@@ -57,7 +76,7 @@ impl<'a, T: IselTarget> Rule<'a> for R<T, llvm::MemmoveOp> {
     type Root = llvm::MemmoveOp;
 
     fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        libc::<T>(rw, op, "memmove", &[r.dst, r.src, r.len])
+        copy_inline::<T>(rw, op, r.dst, r.src, r.len, &r.is_volatile) || libc::<T>(rw, op, "memmove", &[r.dst, r.src, r.len])
     }
 }
 
