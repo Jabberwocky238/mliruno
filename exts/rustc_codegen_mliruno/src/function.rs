@@ -834,6 +834,24 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
     }
 
+    /// 编译期常量的 `[u32; N]`（`simd_shuffle` 的下标）；不是常量、读不出时为 `None`
+    fn const_u32s(&self, op: &Operand<'tcx>) -> Option<Vec<u32>> {
+        let Operand::Constant(c) = op else { return None };
+        let cv = self.mono(c.const_);
+        let n = match cv.ty().kind() {
+            ty::Array(_, len) => len.try_to_target_usize(self.cx.tcx)?,
+            _ => return None,
+        };
+        let Ok(ConstValue::Indirect { alloc_id, offset }) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return None };
+        let alloc = self.cx.tcx.global_alloc(alloc_id).unwrap_memory();
+        (0..n)
+            .map(|i| match alloc.inner().read_scalar(&self.cx, alloc_range(offset + Size::from_bytes(4 * i), Size::from_bytes(4)), false) {
+                Ok(ConstScalar::Int(x)) => u32::try_from(x.to_bits(Size::from_bytes(4))).ok(),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// 从常量的内存里读一个标量；未初始化的字节（如 `None` 的载荷）给 poison
     fn alloc_scalar(&mut self, id: AllocId, at: Size, s: Scalar) -> R<String> {
         let alloc = self.cx.tcx.global_alloc(id).unwrap_memory();
@@ -1882,6 +1900,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     fn neon_vector(&self, n: u64, s: Scalar, t: &str) -> bool {
         self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
             // 只做元素不宽于 32 位的：两道的 64 位元素经内存拼进 / 拆出 q 寄存器，比逐元素两次标量运算还贵
+            // （等 SROA / mem2reg 能把只按整个向量读写的临时区提升成 SSA 向量后再放开 i64 / f64）
             && matches!(t, "i8" | "i16" | "i32" | "f32")
             // 128 位整个做；64 位（`uint8x8_t` 等）放在 q 寄存器的低半做，见 [`Self::vload`]
             && matches!(n * s.size(&self.cx).bits(), 64 | 128)
@@ -2241,6 +2260,26 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             "simd_shuffle" => {
                 let (a, n, s, _) = vector(self, &args[0].node)?;
                 let (b, _, _, _) = vector(self, &args[1].node)?;
+                // aarch64 上下标是编译期常量、源与结果都是 64 / 128 位：整个向量 `shufflevector`（64 位的放 q 低半，下标按 128 位的道数换算）
+                let t = self.mem_ty(s)?;
+                let (m, _) = dl.ty.simd_size_and_type(tcx);
+                if self.neon_vector(n, s, &t)
+                    && self.neon_vector(m, s, &t)
+                    && let Some(idx) = self.const_u32s(&args[2].node)
+                {
+                    let w = self.neon_lanes(s);
+                    let va = self.vload(&a, n, s, &t);
+                    let vb = self.vload(&b, n, s, &t);
+                    // 下标 k < n 取 a 的第 k 道；否则取 b 的第 k - n 道（在 128 位里是第 w + k - n 道）；结果多出来的道填 a 的第 0 道
+                    let mut mask: Vec<String> = idx.iter().map(|&k| u64::from(k)).map(|k| if k < n { k } else { w + k - n }).map(|k| format!("{k}")).collect();
+                    mask.resize(w as usize, String::from("0"));
+                    let vt = format!("vector<{w}x{t}>");
+                    let r = self.emit(format!("llvm.shufflevector {va}, {vb} [{}] : {vt}", mask.join(", ")));
+                    if let Some(d) = daddr.as_deref() {
+                        self.vstore(&r, d, m, s, &t);
+                    }
+                    return Ok(true);
+                }
                 let Val::Mem(idx) = self.operand(&args[2].node)? else { return self.unsupported("simd_shuffle 的下标不在内存里") };
                 let (m, _) = dl.ty.simd_size_and_type(tcx);
                 let isz = self.cx.isize_ty();
