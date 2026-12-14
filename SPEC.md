@@ -1838,3 +1838,24 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   整向量读写明元素对齐 cb631202c。v2（写）因小算子几乎全是只读归约，排后。
   覆盖不到（需新机制）：累加器上两步以上的递推（rotate / saturate / fmul_div / f32ops）、归约互相引用（minmax）、非连续读（sext_zext / stride_load）、
   循环内分支（branchy / switch / bsearch / fcmp，需 if-conversion）；sum_u8 等 e7 的短向量扩展。
+
+### 12.21 shard-partition（用户 2026-12-14 批："就这么弄，开始，trait Partition"；追加"往里塞"：第二期也做；1f 负责）
+
+上游 `-shard-partition`（`Shard/Transforms/Partition.cpp`）：按 `shard.shard` 标注把函数改写成单设备上的 SPMD 形式。
+
+- pass：`mlirpass/src/passes/dialects/shard/partition.rs`，锚在 `func.func`，不按函数借出（要往上查模块顶层的 `shard.grid`）。
+  做法同上游：先查是否全标注（`checkFullyAnnotated`）；新建块，块参数换成分片后的类型（`shardShapedType`），按映射逐个 op 分区，删掉旧块；
+  函数类型改成新块参数与 `return` 操作数的类型。`shard.sharding` 不复制；`shard.get_sharding` 复制其分片定义；`shard.shard` 链上做重分片。
+- 分片的值：`behaviors/partition/` 下的 `Sharding`（grid 符号、split_axes、partial 轴与归约种类、halo、sharded_dims_offsets），由 `shard.sharding` 读出；
+  `shard_type(ty, grid)` 照上游 `shardShape`。纯数据，没有行为。
+- 行为：`behaviors/partition/` 下的 trait `Partition<'a>: Op<'a>`（上游 `ShardingInterface` 的分区部分：`loop_iterators`、`indexing_maps`、`partition`），
+  各 op 在 `behaviors/partition/<方言>.rs` 自己实现，静态类型表登记（同 `FoldTable`）。
+  - `partition` 拿到的写入口 `Partitioner` 只开放三件事：建 op（含按映射克隆）、查 grid、重分片（reshard）；op 不直接碰 `SsaCfg` 的可变接口。
+  - 上游的两种通用实现（`IndependentParallelIteratorDomainShardingInterface`、`ElementwiseShardingInterface`）是一类 op 共有的做法，做成两个函数，
+    op 的实现里一行转调；不做 blanket impl、不做缺省方法兜底。
+  - 没登记 `Partition` 的 op：pass 照上游 `partitionFullyReplicatedOperation` 全复制（按映射克隆）。这是 pass 的规则，不是 trait 的缺省。
+  - 上游的 `getShardingOption` / `getShardingAnnotations` / `addShardingAnnotations` 属 sharding-propagation，不在本 trait 里；以后另开 trait。
+- 第一期：骨架 + `Sharding` + `arith.constant`、`bufferization.alloc_tensor` / `dealloc_tensor` / `materialize_in_destination`、`func.return`、`shard.shard`
+  （mlir23 的 4 条：Arith、Bufferization 各 1，`test/pass/shard-partition` 2）；重分片只做源与目标相同 / 都全复制时的直通。
+- 第二期：重分片四种模式（update_halo、move_last_split_axis = all_to_all、split_last_axis = all_slice、unsplit_last_axes = all_gather），
+  linalg / tosa / tensor 的 `Partition` 实现，照上游全部做。
