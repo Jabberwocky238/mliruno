@@ -5,13 +5,15 @@
 //! - 已知位：源值高位已经是 0 时零扩展是空操作；源值已经是从不多于这些位符号扩展来的时符号扩展是空操作；
 //! - 所需位：扩展结果的所有使用者只看低 w 位时，扩展也是多余的；
 //! - 扩展套扩展：外层扩展 w 位、内层扩展不少于 w 位时，外层直接读内层的源，内层没人用了就删；
-//! - 同一块里物化同一个立即数（值与类型都相同）的，后面的改用前面的那份。
+//! - 同一块里物化同一个立即数（值与类型都相同）的，后面的改用前面的那份；
+//! - 同一块里同一个比较（同 op、同操作数、同属性，结果有 NZCV）又做一次、中间没有别的写标志的 op 时，后面的改用前面的
+//!   标志（选指令给每个使用者重发比较，同 LLVM 的 `cmp; csel; csel`）。
 //!
 //! 只替换类型相同的值（虚拟寄存器换虚拟寄存器），不碰物理寄存器。
 
 use alloc::vec::Vec;
 
-use mlirformat::dialects::aarch64::Gpr;
+use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12, Nzcv};
 use mlirformat::{Exec, SsaCfg};
 use mlircontext::{OpId, RegionId, ValueId};
 
@@ -43,6 +45,7 @@ impl Pass for Aarch64ExtElim {
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, &table);
+            merge_flags(ssa, region);
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -111,6 +114,93 @@ fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &B
     changed
 }
 
+/// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）
+fn writes_flags(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let op = ssa.op(o);
+    op.results().iter().any(|&r| Nzcv::try_from(ssa.value(r).ty()).is_ok()) || is_call(op.name()) || !op.regions().is_empty()
+}
+
+/// 调用 / 系统调用（标志不跨它们保存；也绝不合并：两次一样的调用不是同一个值）
+fn is_call(name: &str) -> bool {
+    matches!(name, "aarch64.bl" | "aarch64.blr" | "aarch64.invoke" | "aarch64.tail_b" | "aarch64.tail_br" | "aarch64.svc" | "aarch64.hvc" | "aarch64.brk")
+}
+
+/// 能合并的只有纯比较（白名单）：只写 NZCV、没有别的结果（cmp / cmn / tst 的数值结果是零寄存器）、无副作用、不读内存。
+/// `adds` / `subs` 等有数值结果的也写 NZCV，不当比较合并；调用永远不合并
+fn is_compare(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    const COMPARES: [&str; 16] = [
+        "aarch64.subs_imm",
+        "aarch64.subs_shift",
+        "aarch64.subs_ext",
+        "aarch64.adds_imm",
+        "aarch64.adds_shift",
+        "aarch64.adds_ext",
+        "aarch64.ands_imm",
+        "aarch64.ands_shift",
+        "aarch64.fcmp",
+        "aarch64.fcmp_zero",
+        "aarch64.fcmpe",
+        "aarch64.fcmpe_zero",
+        "aarch64.ccmp_imm",
+        "aarch64.ccmp_reg",
+        "aarch64.ccmn_imm",
+        "aarch64.ccmn_reg",
+    ];
+    let op = ssa.op(o);
+    COMPARES.contains(&op.name())
+        && op.regions().is_empty()
+        && op.results().iter().all(|&r| {
+            let t = ssa.value(r).ty();
+            Nzcv::try_from(t).is_ok() || Gpr::try_from(t).is_ok_and(|g| g.num == Some(31))
+        })
+}
+
+/// 沿寄存器拷贝（`add x, x, #0`，虚拟寄存器之间）找到原值
+fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
+    while let Some(a) = ssa.value(v).defining::<AddImm>()
+        && a.imm == Lo12::Imm(0)
+        && !a.lsl12
+        && Gpr::try_from(ssa.value(a.rn).ty()).is_ok_and(|g| g.num.is_none())
+    {
+        v = a.rn;
+    }
+    v
+}
+
+/// 同一块里相邻两次一样的比较（中间没有别的写标志的 op）：后面的结果都换成前面的、删掉后面的
+fn merge_flags(ssa: &mut SsaCfg<'_>, region: RegionId) {
+    for b in ssa.region(region).blocks().to_vec() {
+        let mut last: Option<OpId> = None;
+        for o in ssa.block(b).ops().collect::<Vec<_>>() {
+            if !ssa.op(o).exists() || !writes_flags(ssa, o) {
+                continue;
+            }
+            // 写标志但不是比较（调用等）：之前的标志作废，它自己也不参与合并
+            if !is_compare(ssa, o) {
+                last = None;
+                continue;
+            }
+            if let Some(p) = last
+                && ssa.op(p).name() == ssa.op(o).name()
+                && ssa.op(p).operands().len() == ssa.op(o).operands().len()
+                && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
+                && ssa.op(o).regions().is_empty()
+                && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types() }
+                // 物理寄存器的结果（`cmp` 即 `subs zr, …` 丢弃的差）只在没人用时合并
+                && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses() || Gpr::try_from(ssa.value(r).ty()).map_or(true, |g| g.num.is_none()))
+            {
+                let (old, new): (Vec<ValueId>, Vec<ValueId>) = (ssa.op(o).results().to_vec(), ssa.op(p).results().to_vec());
+                for (r, n) in old.into_iter().zip(new) {
+                    ssa.value_mut(r).replace_all_uses(n);
+                }
+                ssa.op_mut(o).erase();
+                continue;
+            }
+            last = Some(o);
+        }
+    }
+}
+
 /// 删掉没人用的常量链 `o`（链上前一个值跟着删）
 fn erase_const_chain(ssa: &mut SsaCfg<'_>, o: OpId, table: &BitsTable) {
     let inputs = ssa.op(o).operands().to_vec();
@@ -147,5 +237,52 @@ fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
                 None => seen.push((v, r)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::PassManager;
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Func));
+        ds.add(mlirformat::dialects::aarch64::Aarch64::default());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Aarch64ExtElim::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 同一块里两次一样的 `cmp` 合成一次；两次一样的 `bl`（实参是同一个值的两份拷贝）都要留着（siphasher 的
+    /// `d_rounds` 连调两次，c0b36b891 把第二次当成比较删了）
+    #[test]
+    fn merges_compares_not_calls() {
+        let src = r#"module {
+  func.func @t(%arg0: !aarch64.x<0>, %arg1: !aarch64.x<1>, %arg2: !aarch64.x<30>) {
+    %0 = aarch64.add_imm %arg0, 0 : !aarch64.x<0> -> !aarch64.x
+    %1 = aarch64.add_imm %arg1, 0 : !aarch64.x<1> -> !aarch64.x
+    %2:2 = aarch64.subs_shift %0, %1 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x<31>, !aarch64.nzcv
+    %3 = aarch64.csel %0, %1, %2#1[cond = 3] : !aarch64.x, !aarch64.x, !aarch64.nzcv -> !aarch64.x
+    %4:2 = aarch64.subs_shift %0, %1 [shift = 0, amount = 0] : !aarch64.x, !aarch64.x -> !aarch64.x<31>, !aarch64.nzcv
+    %5 = aarch64.csel %1, %0, %4#1[cond = 3] : !aarch64.x, !aarch64.x, !aarch64.nzcv -> !aarch64.x
+    %6 = aarch64.add_imm %3, 0 : !aarch64.x -> !aarch64.x<0>
+    %7 = aarch64.bl @g implicit(%6) : !aarch64.x<0> -> !aarch64.x<30>
+    %8 = aarch64.add_imm %3, 0 : !aarch64.x -> !aarch64.x<0>
+    %9 = aarch64.bl @g implicit(%8) : !aarch64.x<0> -> !aarch64.x<30>
+    %10 = aarch64.add_imm %5, 0 : !aarch64.x -> !aarch64.x<0>
+    aarch64.ret %arg2 implicit(%10) : !aarch64.x<30>, !aarch64.x<0>
+  }
+}
+"#;
+        let out = run(src);
+        assert_eq!(out.matches("aarch64.bl").count(), 2, "{out}");
+        assert_eq!(out.matches("aarch64.subs_shift").count(), 1, "{out}");
     }
 }
