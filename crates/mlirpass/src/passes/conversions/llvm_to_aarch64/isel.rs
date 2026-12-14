@@ -24,6 +24,7 @@ impl IselTarget for Aarch64 {
         }
         match op {
             VecOp::Mul => lane < 64,
+            VecOp::IToF { .. } | VecOp::FToI { .. } | VecOp::FPExt | VecOp::FPTrunc => false,
             VecOp::ZExt | VecOp::SExt | VecOp::Trunc | VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
             _ => true,
         }

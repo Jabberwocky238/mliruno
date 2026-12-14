@@ -125,6 +125,13 @@ pub(crate) enum VecOp {
     FDiv,
     FNeg,
     Reduce(ReduceKind),
+    /// 整数道（宽 `from`）转浮点；`lane` 填结果的浮点道宽，`from` 可与它不同（u32 → f64 先加宽）
+    IToF { signed: bool, from: u32 },
+    /// 浮点转整数道（宽 `to`）；`lane` 填源的浮点道宽
+    FToI { signed: bool, to: u32 },
+    /// f32 ⇄ f64；`lane` 填窄的一边
+    FPExt,
+    FPTrunc,
 }
 
 /// 选指令的目标：标记类型
