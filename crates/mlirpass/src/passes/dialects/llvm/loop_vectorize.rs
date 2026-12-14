@@ -608,12 +608,13 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             None => return None,
         };
         let operands = op.operands().to_vec();
-        let mut any = false;
+        let (mut any, mut all) = (false, true);
         for &x in &operands {
             match self.classify(ssa, r, x, lanes)? {
                 Cls::Varying => any = true,
                 // 各道相同的操作数要铺满
                 Cls::Uniform => {
+                    all = false;
                     if !self.scalar && !lane_of(ssa, x).is_some_and(|(w, f)| T::vector_op(VecOp::Splat, w, f)) && wv(ssa, x) != Some(1) {
                         return None;
                     }
@@ -632,7 +633,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             return Some(Cls::Varying);
         };
         let w = lane_of(ssa, res)?.0;
-        if !self.scalar && !T::vector_op(q.op, q.lane, q.float) && !mul_wide::<T>(ssa, o) {
+        if !self.scalar && !T::vector_op(q.op, q.lane, q.float) && !(all && mul_wide::<T>(ssa, o)) {
             return None;
         }
         if w > 1 {
@@ -1081,7 +1082,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
 }
 
 /// `o` 是两边都从不超过一半宽的整数同样零 / 符号扩展来的乘法，目标有对应的加宽乘（[`VecOp::MulWide`]）：
-/// 道宽两倍的向量乘法没有时也能做（`u32 as u64 * u8 as u64` 这类；扩展照常逐级取半，乘法由选指令合成 umull）
+/// 道宽两倍的向量乘法没有时也能做（`u32 as u64 * u8 as u64` 这类；扩展照常逐级取半，乘法由选指令合成 umull）。
+/// 两边都要各道不同（调用方查）：循环不变的一边会铺成宽道的向量，选指令合成不了
 fn mul_wide<T: IselTarget>(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(m) = ssa.op(o).get::<llvm::MulOp>() else { return false };
     let Some(w) = wv(ssa, ssa.op(o).result(0)) else { return false };
@@ -1633,6 +1635,35 @@ mod tests {
         assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
         assert!(got.contains("vector<16xi8>"), "{got}");
         assert_eq!(got.matches("llvm.insertelement").count(), 32, "u8 16 道 + u32 4 × 4 道：{got}");
+    }
+
+    /// struct_aos：`s += p.x as u64 * p.w as u64`（x: u32、w: u8，每圈 12 字节）——i64 向量乘 NEON 没有，两边都扩展自
+    /// ≤ 32 位时按加宽乘做（选指令合成 umull / umlal）；结果有 vector<2xi64> 的 mul，两边是 zext 自 vector<2xi32>
+    #[test]
+    fn mul_wide_struct_fields() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> i32
+  %f = llvm.getelementptr %q[10] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w = llvm.load %f {alignment = 1 : i64} : !llvm.ptr -> i8
+  %xe = llvm.zext %x : i32 to i64
+  %we = llvm.zext %w : i8 to i64
+  %m = llvm.mul %xe, %we : i64
+  %s2 = llvm.add %s, %m : i64
+  %q2 = llvm.getelementptr %q[12] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.intr.vector.reduce.add") && got.contains(": vector<2xi32> to vector<2xi64>"), "{got}");
+        assert!(got.lines().any(|l| l.contains("llvm.mul") && l.contains("vector<2xi64>")), "{got}");
     }
 
     /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加
