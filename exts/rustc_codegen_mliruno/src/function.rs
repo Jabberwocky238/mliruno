@@ -2891,7 +2891,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 }
 
 /// 落地块得到的异常：（异常对象指针, 选择子）
-const EH_TY: &str = "!llvm.struct<(ptr, i32)>";
+const EH_TY: &str = "!llvm.struct<(!llvm.ptr, i32)>";
 
 /// [`call`] 给出的 `llvm.call` 通用形式改成 `llvm.invoke`：正常出口 `cont`、展开出口 `lp`（两个后继都不带参数）
 fn to_invoke(text: &str, cont: &str, lp: &str) -> String {
