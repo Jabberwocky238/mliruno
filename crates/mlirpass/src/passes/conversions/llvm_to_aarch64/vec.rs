@@ -1572,8 +1572,49 @@ impl<'a> Rule<'a> for VTruncShort {
     }
 }
 
+/// `fpext <2 x f32> → <2 x f64>`（源是短向量）：`fcvtl`
+struct VFpExt;
+
+impl<'a> Rule<'a> for VFpExt {
+    type Root = llvm::FPExtOp;
+
+    fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let from = rw.ssa().value(r.arg).ty().clone();
+        let ok = matches!(Class::of(&from), Some(Class::V { lane: 32, float: true, bits: 64 })) && matches!(Class::of(&r.res), Some(Class::V { lane: 64, float: true, bits: 128 }));
+        if !ok {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(rn) = e.get(r.arg) else { return false };
+        let v = e.v(&aarch64::FcvtlV2s { rn, rd: aarch64::V2d::default(), ..Default::default() });
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// `fptrunc <2 x f64> → <2 x f32>`（结果是短向量）：`fcvtn`
+struct VFpTrunc;
+
+impl<'a> Rule<'a> for VFpTrunc {
+    type Root = llvm::FPTruncOp;
+
+    fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let from = rw.ssa().value(r.arg).ty().clone();
+        let ok = matches!(Class::of(&from), Some(Class::V { lane: 64, float: true, bits: 128 })) && matches!(Class::of(&r.res), Some(Class::V { lane: 32, float: true, bits: 64 }));
+        if !ok {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(rn) = e.get(r.arg) else { return false };
+        let v = e.v(&aarch64::FcvtnV2d { rn, rd: aarch64::V2s::default(), ..Default::default() });
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
     t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
+    t.add(VFpExt).add(VFpTrunc);
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
         .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
         .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))

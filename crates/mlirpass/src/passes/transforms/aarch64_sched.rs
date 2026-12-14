@@ -183,6 +183,8 @@ fn model() -> Model {
     m.pure::<aarch64::OrrV>(3).pure::<aarch64::OrnV>(3).pure::<aarch64::EorV>(3).pure::<aarch64::NotV>(3);
     // CNT / ADDV（字节）：A510 同为 3 / 4
     m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
+    // FCVTL / FCVTN：A510 同为 4
+    m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4);
     m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);
     m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3);
     m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4);
