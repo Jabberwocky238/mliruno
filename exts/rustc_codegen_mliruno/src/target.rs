@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64ExtElim, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, LoopHoist, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
@@ -187,7 +187,7 @@ impl Machine {
         };
         let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::new().ptr_bits(bits)).add(GlobalValueNumbering::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new());
         match self {
-            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()),
+            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86RegAlloc::new()),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::rv64()),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::rv32()),

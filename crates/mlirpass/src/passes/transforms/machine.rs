@@ -4,7 +4,10 @@
 
 use alloc::boxed::Box;
 
-use mlircontext::{Op, OpId, ValueId};
+use alloc::vec::Vec;
+
+use mlircontext::{Op, OpId, RegionId, Type, ValueId};
+use regalloc2::RegClass;
 use mlirformat::{Entry, OpRef, SsaCfg, Table, Typed};
 
 /// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]
@@ -166,5 +169,63 @@ impl Roles {
             let value = ssa.value(v);
             value.uses().len() == 1 && value.defining_op().is_some_and(|d| self.remat(ssa, d))
         })
+    }
+}
+
+/// 分配后的块内复制传播（同 LLVM `MachineCopyPropagation`）：拷贝 `b ← a` 之后、`a` 与 `b` 的寄存器都没被改写前，
+/// `plain` 认可的 op（operand 寄存器可任意换）读 `b` 的改读 `a`；拷贝没人用了就删。调用之后全部作废
+/// （调用者保存的寄存器被破坏）。`reg`：值的物理寄存器；编号为 `sp` 的寄存器（sp / 零寄存器）不碰
+pub(super) fn copy_prop(
+    ssa: &mut SsaCfg<'_>,
+    region: RegionId,
+    roles: &Roles,
+    reg: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
+    plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
+    sp: u8,
+) {
+    let phys = |ssa: &SsaCfg<'_>, v: ValueId| reg(ssa.value(v).ty());
+    let blocks = ssa.region(region).blocks().to_vec();
+    let mut copies: Vec<OpId> = Vec::new();
+    for b in blocks {
+        // 生效中的拷贝：（目标寄存器的值，源值）
+        let mut live: Vec<(ValueId, ValueId)> = Vec::new();
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for o in ops {
+            if plain(ssa, o) {
+                let tied = roles.tied(ssa, o);
+                let operands = ssa.op(o).operands().to_vec();
+                for (i, x) in operands.into_iter().enumerate() {
+                    if Some(i) == tied {
+                        continue;
+                    }
+                    if let Some(&(_, src)) = live.iter().find(|(dst, _)| *dst == x) {
+                        ssa.op_mut(o).set_operand(i, src);
+                    }
+                }
+            }
+            if roles.is_call(ssa, o) {
+                live.clear();
+                continue;
+            }
+            // 本 op 写的寄存器：以它为源或目标的拷贝作废
+            let defs: Vec<(RegClass, u8)> = ssa.op(o).results().iter().filter_map(|&r| phys(ssa, r)).collect();
+            live.retain(|&(dst, src)| {
+                let (d, s) = (phys(ssa, dst), phys(ssa, src));
+                !defs.iter().any(|r| Some(*r) == d || Some(*r) == s)
+            });
+            if let Some(src) = roles.copy_src(ssa, o) {
+                let dst = ssa.op(o).result(0);
+                let (Some(d), Some(s)) = (phys(ssa, dst), phys(ssa, src)) else { continue };
+                if d.0 == s.0 && d.1 != sp && s.1 != sp && d != s {
+                    live.push((dst, src));
+                    copies.push(o);
+                }
+            }
+        }
+    }
+    for o in copies {
+        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() {
+            ssa.op_mut(o).erase();
+        }
     }
 }
