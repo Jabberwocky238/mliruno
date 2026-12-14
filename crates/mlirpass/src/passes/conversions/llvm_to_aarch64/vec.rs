@@ -14,6 +14,9 @@
 //! - 取一道（常量下标）：`ext` 把它挪到第 0 道，浮点就是结果，整数再 `fmov` 到通用寄存器并按值的约定符号扩展（`i1` 取最低位）。
 //! - 放一道（常量下标）：铺满后按常量掩码合并。`shufflevector`：两个源各 `tbl` 一次（另一个源的字节下标越界取 0）再相或。
 //!
+//! - 加宽乘：`zext(shufflevector 取半)` → `ushll{2}`；两边都是它的 `<2 x i64>` 乘 → `umull{2}`，再加上累加 → `umlal{2}`；
+//!   `<4 x i32>` 取偶 / 奇道 → `uzp1` / `uzp2`，`<2 x i64>` 交换 / 拼接、取高半 → `ext #8`。
+//!
 //! 动态下标、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
 
 use alloc::vec::Vec;
@@ -904,7 +907,149 @@ impl<'a> Rule<'a> for VShuffle {
     }
 }
 
+/// 128 位整数向量的几种固定洗牌用专门指令（同 LLVM 的 `isUZPMask` / `isEXTMask`），比两次 `tbl` 加 `orr` 省：
+/// `<4 x i32>` 取偶 / 奇数道 → `uzp1` / `uzp2`；`<2 x i64>` 的 `[1, 2]`（或两源相同时的 `[1, 0]`）→ `ext #8`；
+/// 结果放在 q 低半的 `[2, 3, ..]`（`vget_high`）→ `ext #8`
+struct VShuffleSpecial;
+
+impl<'a> Rule<'a> for VShuffleSpecial {
+    type Root = llvm::ShuffleVectorOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = rw.ssa().value(r.v1).ty().clone();
+        let Some((lane, false)) = lanes(&r.res) else { return false };
+        if lanes(&src) != Some((lane, false)) || is_mask(&src) {
+            return false;
+        }
+        let Some(mask) = shuffle_mask(&r.mask) else { return false };
+        let m: Vec<u32> = mask.iter().map(|k| k.unwrap_or(u32::MAX)).collect();
+        let same = r.v1 == r.v2;
+        let mut e = Emit::new(rw, op);
+        let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        let v = match (lane, m.as_slice()) {
+            (32, [0, 2, 4, 6]) => e.v(&aarch64::Uzp1V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
+            (32, [1, 3, 5, 7]) => e.v(&aarch64::Uzp2V { rn: a, rm: b, rd: vq(32), ..Default::default() }),
+            (64, [1, 2]) => e.v(&aarch64::ExtV { rn: a, rm: b, imm: UImm::<4>(8), rd: VB, ..Default::default() }),
+            (64, [1, 0]) if same => e.v(&aarch64::ExtV { rn: a, rm: a, imm: UImm::<4>(8), rd: VB, ..Default::default() }),
+            // 高半挪到低半（其余道不用）
+            (32, [2, 3, ..]) | (16, [4, 5, 6, 7, ..]) | (8, [8, 9, 10, 11, 12, 13, 14, 15, ..]) => {
+                e.v(&aarch64::ExtV { rn: a, rm: a, imm: UImm::<4>(8), rd: VB, ..Default::default() })
+            }
+            _ => return false,
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// `zext`（`<2 x i32>` → `<2 x i64>`）的源是 128 位 `<4 x i32>` 取低半的 `shufflevector`（rustc 后端的 64 位向量放在
+/// q 低半，加宽写成"取低半再扩展"）：`ushll .2d, .2s, #0`；取高半时 `ushll2`。中间那个 64 位的洗牌随后没人用，删掉
+struct VWidenU32;
+
+impl<'a> Rule<'a> for VWidenU32 {
+    type Root = llvm::ZExtOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
+            return false;
+        }
+        let Some(sh) = rw.ssa().value(r.arg).defining::<llvm::ShuffleVectorOp>() else { return false };
+        if lanes(rw.ssa().value(sh.v1).ty()) != Some((32, false)) {
+            return false;
+        }
+        let Some(mask) = shuffle_mask(&sh.mask) else { return false };
+        let hi = match mask.as_slice() {
+            [Some(0), Some(1)] => false,
+            [Some(2), Some(3)] => true,
+            _ => return false,
+        };
+        let mut e = Emit::new(rw, op);
+        let Some(v) = e.get(sh.v1) else { return false };
+        let w = if hi {
+            e.v(&aarch64::Ushll2V4s { rn: v, rd: aarch64::V2d::default(), ..Default::default() })
+        } else {
+            e.v(&aarch64::UshllV2s { rn: v, rd: aarch64::V2d::default(), ..Default::default() })
+        };
+        Cast::replace(e.rw, op, &[w]);
+        true
+    }
+}
+
+/// 已选成 `ushll` / `ushll2` 的值：（源，取的是不是高半）
+fn widened(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, bool)> {
+    let x = e.get(v)?;
+    let ssa = e.rw.ssa();
+    if let Some(u) = ssa.value(x).defining::<aarch64::UshllV2s>() {
+        return Some((u.rn, false));
+    }
+    ssa.value(x).defining::<aarch64::Ushll2V4s>().map(|u| (u.rn, true))
+}
+
+/// `<2 x i64>` 的 `mul`，两个操作数都是同一半的 u32 零扩展：`umull` / `umull2`（同 LLVM 的 `AArch64ISD::UMULL`）
+struct VMulWiden;
+
+impl<'a> Rule<'a> for VMulWiden {
+    type Root = llvm::MulOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some((a, ha)), Some((b, hb))) = (widened(&mut e, r.lhs), widened(&mut e, r.rhs)) else { return false };
+        if ha != hb {
+            return false;
+        }
+        let v = if ha {
+            e.v(&aarch64::Umull2V4s { rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
+        } else {
+            e.v(&aarch64::UmullV2s { rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// `<2 x i64>` 的 `add`，一边是 `umull` / `umull2`：`umlal` / `umlal2`（乘积单独的那条没人用就删了）
+struct VMulAddWiden;
+
+impl<'a> Rule<'a> for VMulAddWiden {
+    type Root = llvm::AddOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if lanes(&r.res) != Some((64, false)) || is_mask(&r.res) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(x), Some(y)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
+        let prod = |e: &Emit<'_, '_, '_>, v: ValueId| -> Option<(ValueId, ValueId, bool)> {
+            let ssa = e.rw.ssa();
+            if let Some(m) = ssa.value(v).defining::<aarch64::UmullV2s>() {
+                return Some((m.rn, m.rm, false));
+            }
+            ssa.value(v).defining::<aarch64::Umull2V4s>().map(|m| (m.rn, m.rm, true))
+        };
+        let (acc, (a, b, hi)) = match (prod(&e, y), prod(&e, x)) {
+            (Some(p), _) => (x, p),
+            (None, Some(p)) => (y, p),
+            (None, None) => return false,
+        };
+        let v = if hi {
+            e.v(&aarch64::Umlal2V4s { acc, rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
+        } else {
+            e.v(&aarch64::UmlalV2s { acc, rn: a, rm: b, rd: aarch64::V2d::default(), ..Default::default() })
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable) {
+    t.add(VShuffleSpecial).add(VWidenU32).add(VMulWiden).add(VMulAddWiden);
     t.add(VInt::<llvm::AddOp>::new(IBin::Add));
     t.add(VInt::<llvm::SubOp>::new(IBin::Sub));
     t.add(VInt::<llvm::MulOp>::new(IBin::Mul));

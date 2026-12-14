@@ -2038,6 +2038,20 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         _ => t.trim_start_matches('i').parse().unwrap_or(64),
                     }
                 };
+                // aarch64 上 u32x2 → u64x2（同 42 的约定）：取低半的 shufflevector 再整个 zext，选成 ushll（与 mul / add 合成
+                // umull / umlal）。别的宽度 / 有符号的选指令还没认，仍逐元素
+                if !fi && !ti && !et.is_signed() && st == "i32" && tt == "i64" && n == 2 && self.neon_vector(n, s, &st) {
+                    let w = self.neon_lanes(s);
+                    let v = self.vload(&a, n, s, &st);
+                    let mask: Vec<String> = (0..n).map(|k| format!("{k}")).collect();
+                    let lo = self.emit(format!("llvm.shufflevector {v}, {v} [{}] : vector<{w}x{st}>", mask.join(", ")));
+                    let ext = if et.is_signed() { "sext" } else { "zext" };
+                    let r = self.emit(format!("llvm.{ext} {lo} : vector<{n}x{st}> to vector<{n}x{tt}>"));
+                    if let Some(d) = daddr.as_deref() {
+                        self.vstore(&r, d, n, ds, &tt);
+                    }
+                    return Ok(true);
+                }
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let x = lane(self, &a, s, i)?;

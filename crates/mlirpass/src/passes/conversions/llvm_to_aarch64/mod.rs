@@ -202,11 +202,11 @@ impl LlvmToAarch64 {
             self.rules.apply(o, &mut rw);
         }
 
-        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了
+        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了；加宽乘里只作中间值的 64 位洗牌也是
         loop {
             let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
                 .into_iter()
-                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
+                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison" | "llvm.shufflevector"))
                 .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
                 .collect();
             if dead.is_empty() {

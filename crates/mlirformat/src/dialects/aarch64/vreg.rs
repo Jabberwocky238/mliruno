@@ -390,3 +390,72 @@ impl<const Q: bool> Reg for VOne<Q> {
 pub type V1q = VOne<true>;
 /// `pmull` 的源寄存器 `v<n>.1d`
 pub type V1d = VOne<false>;
+
+/// 排列固定的向量寄存器 `v<n>.<排列>`：`Q` 为 128 位，`S` 为元素宽度（0 b、1 h、2 s、3 d）。加宽类指令（`umull` 等）
+/// 的源与结果排列不同，排列由 op 定，不看值的类型；类型就是普通的 `q` / `d`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VArr<const Q: bool, const S: u8> {
+    pub num: Option<u8>,
+}
+
+impl<const Q: bool, const S: u8> TypeTrait for VArr<Q, S> {}
+
+impl<const Q: bool, const S: u8> VArr<Q, S> {
+    const SUFFIX: &'static str = match (Q, S) {
+        (false, 0) => "8b",
+        (true, 0) => "16b",
+        (false, 1) => "4h",
+        (true, 1) => "8h",
+        (false, 2) => "2s",
+        (true, 2) => "4s",
+        (false, _) => "1d",
+        (true, _) => "2d",
+    };
+}
+
+impl<const Q: bool, const S: u8> Reg for VArr<Q, S> {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Fpr::try_from(t).map(|f| Self { num: f.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Fpr { size: if Q { FpSize::Q } else { FpSize::D }, num: self.num }.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Some(format!("v{}.{}", self.num?, Self::SUFFIX))
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        let rest = s.strip_prefix('v')?;
+        let (n, arr) = rest.split_once('.')?;
+        if arr != Self::SUFFIX || n.is_empty() || (n.len() > 1 && n.starts_with('0')) {
+            return None;
+        }
+        let n: u8 = n.parse().ok()?;
+        (n <= 31).then_some(Self { num: Some(n) })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        self.num.map_or(u32::MAX, |n| FP_UNIT + u32::from(n))
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(self.unit())
+    }
+}
+
+/// `v<n>.2s`
+pub type V2s = VArr<false, 2>;
+/// `v<n>.4s`
+pub type V4s = VArr<true, 2>;
+/// `v<n>.2d`
+pub type V2d = VArr<true, 3>;
