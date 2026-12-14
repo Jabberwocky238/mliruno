@@ -196,8 +196,10 @@ struct Plan<'w, T> {
     pure: Vec<OpId>,
     /// 各归约链上"另一边的项"
     terms: Vec<Vec<ValueId>>,
-    /// 各个读每圈地址前进的字节数
+    /// 各个读写每圈地址前进的字节数
     advance: IdMap<OpId, i64>,
+    /// 要在运行时查不重叠的（写，另一个读写）
+    checks: Vec<(OpId, OpId)>,
     vf: u64,
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
@@ -345,6 +347,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             pure,
             terms,
             advance: IdMap::default(),
+            checks: Vec::new(),
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
@@ -376,34 +379,37 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 plan.classify(ssa, r, other, &mut lanes)?;
             }
         }
-        // 写：逐个排进去；每个写与循环里其余的读写要么别名层证明不重叠，要么就是同一个地址（同一圈先读后写）
-        let mut mem: Vec<OpId> = Vec::new();
+        // 写：先逐个排进去；再看向量循环里会执行的每对"写 × 其余读写"：别名层证明不重叠、或同一个地址值
+        // （同一圈先读后写）就行；否则在次数检查里加运行时检查（两边在剩下的圈里碰到的字节区间不重叠，同 LLVM memcheck）
         let mut stores: Vec<OpId> = Vec::new();
         for &b in &plan.blocks {
-            for o in ssa.block(b).ops() {
-                if ssa.op(o).is::<llvm::StoreOp>() {
-                    stores.push(o);
-                    mem.push(o);
-                } else if ssa.op(o).is::<llvm::LoadOp>() {
-                    mem.push(o);
-                }
-            }
+            stores.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).is::<llvm::StoreOp>()));
+        }
+        for &st in &stores {
+            plan.store(ssa, r, st, &mut lanes)?;
         }
         if !stores.is_empty() {
             let fa = FuncAlias::new(ssa, func, r, 64);
             let addr = |o: OpId| ssa.op(o).get::<llvm::StoreOp>().map(|s| s.addr).or_else(|| ssa.op(o).get::<llvm::LoadOp>().map(|l| l.addr));
-            for &s in &stores {
-                let sa = cx.dialects().mem_access(cx.ctx(), ssa, s)?;
+            let mem: Vec<OpId> = plan.order.iter().copied().filter(|&o| addr(o).is_some()).collect();
+            for (i, &st) in stores.iter().enumerate() {
+                let sa = cx.dialects().mem_access(cx.ctx(), ssa, st)?;
                 for &m in &mem {
-                    if m == s || (addr(m) == addr(s) && ssa.op(m).is::<llvm::LoadOp>()) {
+                    // 写 × 写只看一次
+                    if m == st || (ssa.op(m).is::<llvm::StoreOp>() && stores[..i].contains(&m)) || (addr(m) == addr(st) && ssa.op(m).is::<llvm::LoadOp>()) {
                         continue;
                     }
                     let ma = cx.dialects().mem_access(cx.ctx(), ssa, m)?;
-                    if !sa.iter().all(|x| ma.iter().all(|y| fa.alias(ssa, x, y) == AliasResult::No)) {
+                    if sa.iter().all(|x| ma.iter().all(|y| fa.alias(ssa, x, y) == AliasResult::No)) {
+                        continue;
+                    }
+                    // 运行时检查要两边地址都随圈数单调前进
+                    let fwd = |o: OpId| plan.advance.get(&o).is_some_and(|&a| a > 0);
+                    if !fwd(st) || !fwd(m) {
                         return None;
                     }
+                    plan.checks.push((st, m));
                 }
-                plan.store(ssa, r, s, &mut lanes)?;
             }
         }
         if stores.is_empty() && !plan.roles.iter().any(|x| matches!(x, Role::Red(..) | Role::Ord(..))) {
@@ -621,7 +627,11 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let mut b = Build::new(ssa, cx.dialects());
         // ---- 次数检查：够 K 圈进向量循环，否则进原循环 ----
         let ck = At::End(check);
-        let go = self.enough(&mut b, self.init[self.exit.iv], k, ck);
+        let mut go = self.enough(&mut b, self.init[self.exit.iv], k, ck);
+        if !self.checks.is_empty() {
+            let ok = self.no_overlap(&mut b, ck);
+            go = b.value(&llvm::AndOp { lhs: go, rhs: ok, res: Type::int(1), ..Default::default() }, ck);
+        }
         let mut entry = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
@@ -729,6 +739,70 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
         }
         b.op(&llvm::BrOp { dest: self.header, dest_operands: cont, ..Default::default() }, tt);
+    }
+
+    /// 运行时检查（在次数检查块里，用进入时的归纳变量）：各对读写在剩下最多 n 圈里碰到的字节区间不重叠。
+    /// n 取到出口的距离 ÷ 步长再加 1（只会多算，检查更保守）
+    fn no_overlap(&self, b: &mut Build<'_, '_>, at: At) -> ValueId {
+        let i64t = Type::int(64);
+        let Role::Iv(step) = self.roles[self.exit.iv] else { unreachable!("出口用的是归纳变量") };
+        let s = match step {
+            Step::Int(s) | Step::Ptr(s) => s,
+        };
+        let x = self.init[self.exit.iv];
+        let (xi, bi) = match step {
+            Step::Ptr(_) => (
+                b.value(&llvm::PtrToIntOp { arg: x, res: i64t.clone(), ..Default::default() }, at),
+                b.value(&llvm::PtrToIntOp { arg: self.exit.bound, res: i64t.clone(), ..Default::default() }, at),
+            ),
+            Step::Int(_) => {
+                let w = wv(b.ssa, x).unwrap_or(64);
+                let (xi, bi) = (x, self.exit.bound);
+                if w < 64 {
+                    (b.value(&llvm::ZExtOp { arg: xi, res: i64t.clone(), ..Default::default() }, at), b.value(&llvm::ZExtOp { arg: bi, res: i64t.clone(), ..Default::default() }, at))
+                } else {
+                    (xi, bi)
+                }
+            }
+        };
+        let d = if s > 0 { b.value(&llvm::SubOp { lhs: bi, rhs: xi, res: i64t.clone(), ..Default::default() }, at) } else { b.value(&llvm::SubOp { lhs: xi, rhs: bi, res: i64t.clone(), ..Default::default() }, at) };
+        let a = int_const(b, &i64t, s.unsigned_abs() as i64, at);
+        let n = b.value(&llvm::UDivOp { lhs: d, rhs: a, res: i64t.clone(), ..Default::default() }, at);
+        let one = int_const(b, &i64t, 1, at);
+        let n = b.value(&llvm::AddOp { lhs: n, rhs: one, res: i64t.clone(), ..Default::default() }, at);
+        let init: Vec<Vec<ValueId>> = self.init.iter().map(|&v| vec![v]).collect();
+        let empty = IdMap::default();
+        // 读写 `o` 的区间 [起点, 起点 + n·前进 + 宽)
+        let range = |b: &mut Build<'_, '_>, o: OpId| -> Option<(ValueId, ValueId)> {
+            let (addr, val) = match b.ssa.op(o).get::<llvm::StoreOp>() {
+                Some(st) => (st.addr, st.value),
+                None => {
+                    let ld = b.ssa.op(o).get::<llvm::LoadOp>()?;
+                    (ld.addr, b.ssa.op(o).result(0))
+                }
+            };
+            let size = lane_of(b.ssa, val).map_or(1, |(w, _)| i64::from(w / 8));
+            let p = self.part_addr(b, o, addr, size, 0, &init, &empty, at)?;
+            let lo = b.value(&llvm::PtrToIntOp { arg: p, res: i64t.clone(), ..Default::default() }, at);
+            let adv = int_const(b, &i64t, *self.advance.get(&o)?, at);
+            let span = b.value(&llvm::MulOp { lhs: n, rhs: adv, res: i64t.clone(), ..Default::default() }, at);
+            let w = int_const(b, &i64t, size, at);
+            let span = b.value(&llvm::AddOp { lhs: span, rhs: w, res: i64t.clone(), ..Default::default() }, at);
+            let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: i64t.clone(), ..Default::default() }, at);
+            Some((lo, hi))
+        };
+        let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::int(1), ..Default::default() }, at);
+        for &(st, m) in &self.checks {
+            let (Some((l1, h1)), Some((l2, h2))) = (range(b, st), range(b, m)) else {
+                // 算不出就当重叠（不进向量循环）
+                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: Type::int(1), ..Default::default() }, at);
+            };
+            let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: Type::int(1), ..Default::default() }, at);
+            let c2 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h2, rhs: l1, res: Type::int(1), ..Default::default() }, at);
+            let apart = b.value(&llvm::OrOp { lhs: c1, rhs: c2, res: Type::int(1), ..Default::default() }, at);
+            ok = b.value(&llvm::AndOp { lhs: ok, rhs: apart, res: Type::int(1), ..Default::default() }, at);
+        }
+        ok
     }
 
     /// 从归纳变量的当前值 `x` 起还能做满 `k` 圈（留在循环里的条件对 `x, x + s, …, x + (k - 1)·s` 都成立）
@@ -1310,6 +1384,30 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains(": vector<4xi32>, !llvm.ptr"), "整向量写：{got}");
+    }
+
+    /// 逐元素映射、两个指针不带 noalias：别名层证不出，次数检查里加运行时检查（区间不重叠才进向量循环）
+    #[test]
+    fn map_runtime_check() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr, %o: !llvm.ptr) {
+  %c3 = llvm.mlir.constant(3 : i32) : i32
+  llvm.br ^bb1(%p, %o : !llvm.ptr, !llvm.ptr)
+^bb1(%q: !llvm.ptr, %w: !llvm.ptr):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 4 : i64} : !llvm.ptr -> i32
+  %y = llvm.mul %x, %c3 : i32
+  llvm.store %y, %w {alignment = 4 : i64} : i32, !llvm.ptr
+  %q2 = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %w2 = llvm.getelementptr %w[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %w2 : !llvm.ptr, !llvm.ptr)
+^bb3:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(got.contains(": vector<4xi32>, !llvm.ptr") && got.contains("llvm.udiv"), "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
