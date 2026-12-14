@@ -7,13 +7,14 @@
 //! 各操作数拷进约束给的物理寄存器、顶替同号的块参数，指令整块挪到原处；结果取块里同号寄存器最后一次的定义
 //! （没被改写的取拷进去的值），按值的约定拷回虚拟寄存器（窄整数符号扩展，`i1` 取最低位）。
 //! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理。
+//! `svc`（系统调用）不说读写哪些寄存器：按约束补上隐式读写（全部操作数的寄存器读、全部结果的寄存器写），参数不被当成死值、结果取 `svc` 写的。
 //! 不支持：模板里有标签或跳转、`i128` / 向量以外放不进一个寄存器的操作数。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
-use mlirformat::dialects::aarch64::{DataReg, Fpr, Gpr};
+use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::Isel as _;
@@ -128,6 +129,14 @@ impl<'a> Rule<'a> for InlineAsm {
             // 同号不同宽（如约束给 x9、模板写 w9）：按模板的类型再拷一次
             let x = if e.rw.ssa().value(x).ty() == e.rw.ssa().value(a).ty() { x } else { copy_in(&mut e, x, r) };
             bind.push(x);
+        }
+        // 系统调用 `svc`：指令本身不说读写哪些寄存器，按约束补上隐式读（全部操作数所在的物理寄存器）与隐式写（全部结果的寄存器）
+        for o in e.rw.ssa().block(block).ops().collect::<Vec<_>>() {
+            let Some(sv) = e.rw.ssa().op(o).get::<aarch64::Svc>() else { continue };
+            let defs = outs.iter().map(|&(f, n)| if f { Fpr { size: FpSize::D, num: Some(n) }.into() } else { Gpr { wide: true, num: Some(n) }.into() }).collect();
+            let full = aarch64::Svc { imm: sv.imm, implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
+            e.rw.create(&full, o);
+            e.rw.erase(o);
         }
         // 各寄存器在块里最后一次的定义
         let mut last: Vec<((bool, u8), ValueId)> = given.clone();

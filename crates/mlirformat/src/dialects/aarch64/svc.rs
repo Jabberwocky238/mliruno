@@ -1,8 +1,13 @@
 //! `aarch64.svc`：SVC，`svc #imm16`。
+//!
+//! 系统调用读写哪些寄存器由调用约定定（Linux：x8 与 x0..x5 读、x0 写），指令本身不说：内联汇编按约束补上隐式读写
+//! （同 `bl` 的 `implicit.rs`，`ret` 的写法），寄存器分配据此保留参数、取回结果。汇编与机器码不打印，读回得到空。
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use alloc::vec::Vec;
+
+use mlircontext::{Context, Type, ValueId};
 
 use super::system::{Fields, Form};
 use super::system::Kind;
@@ -11,13 +16,17 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 /// SVC
 #[mlir::op(
     "aarch64.svc",
-    format = "$imm attr-dict",
+    format = "$imm (`implicit` `(` $implicit^ `)`)? attr-dict (`:` type($implicit)^)? (`->` type($defs)^)?",
     mcfmt = "11010100 000 imm:16 000 01"
 )]
 #[derive(PartialEq)]
 pub struct Svc {
     /// 16 位立即数
     pub imm: u16,
+    /// 隐式读（系统调用号与参数所在的物理寄存器）
+    pub implicit: Vec<ValueId>,
+    /// 隐式写（返回值所在的物理寄存器；类型是物理寄存器）
+    pub defs: Vec<Type<'static>>,
 }
 
 const FORM: Form = Form { op: "aarch64.svc", mnemonic: "svc", kind: Kind::Exception(0xD400_0001) };

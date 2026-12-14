@@ -222,9 +222,9 @@ impl<'s> AsmCursor<'s> {
         Ok(&rest[..n])
     }
 
-    /// 立即数 `#16` / `#0x10` / `#-4`
+    /// 立即数 `#16` / `#0x10` / `#-4`；`#` 可省（同 LLVM 的 AArch64 汇编读入：`svc 0`）
     pub fn imm(&mut self) -> Result<i64, ParseError> {
-        self.expect("#")?;
+        self.eat("#");
         let neg = self.eat("-");
         let rest = self.rest();
         let (radix, skip) = if rest.starts_with("0x") || rest.starts_with("0X") { (16, 2) } else { (10, 0) };
@@ -238,9 +238,9 @@ impl<'s> AsmCursor<'s> {
         Ok(if neg { -v } else { v })
     }
 
-    /// 立即数 `#16` / `#0xffff000000000000` / `#-1`，按 64 位补码读成 `u64`（负数回绕）
+    /// 立即数 `#16` / `#0xffff000000000000` / `#-1`，按 64 位补码读成 `u64`（负数回绕）；`#` 可省
     pub fn imm_u64(&mut self) -> Result<u64, ParseError> {
-        self.expect("#")?;
+        self.eat("#");
         let neg = self.eat("-");
         let rest = self.rest();
         let (radix, skip) = if rest.starts_with("0x") || rest.starts_with("0X") { (16, 2) } else { (10, 0) };
