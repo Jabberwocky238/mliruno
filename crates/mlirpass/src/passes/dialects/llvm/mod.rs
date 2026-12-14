@@ -1,5 +1,6 @@
 //! llvm 方言专属的 pass：中端优化（SPEC 12.3）
 
+mod add_comdats;
 mod constraint_elim;
 mod di_scope;
 mod export_prep;
@@ -16,6 +17,7 @@ mod simplify_cfg;
 mod sroa;
 mod tail_call_elim;
 
+pub use add_comdats::AddComdats;
 pub use constraint_elim::ConstraintElimination;
 pub use di_scope::DiScopeForLlvmFunc;
 pub use export_prep::{LegalizeForExport, UseDefaultVisibility};

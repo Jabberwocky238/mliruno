@@ -1,0 +1,96 @@
+//! `AddComdats`：给 `linkonce` / `linkonce_odr` 的 `llvm.func` 加上 comdat（MLIR 的 `-llvm-add-comdats`，
+//! `AddComdats.cpp`）。
+//!
+//! 模块里没有名为 `__llvm_comdat` 的 `llvm.comdat` 时在模块开头建一个；每个这样的函数在它里面开头插一个同名的
+//! `llvm.comdat_selector @函数 any`（所以后处理的排在前面，同上游），函数的 `comdat` 设为 `@__llvm_comdat::@函数`。
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, OpId, Str};
+use mlirformat::dialects::llvm::{self, Comdat};
+use mlirformat::{At, Exec, SsaCfg};
+
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
+
+/// 放 comdat 选择器的 `llvm.comdat` 的名字（同上游）
+const COMDAT: &str = "__llvm_comdat";
+
+/// llvm-add-comdats
+pub struct AddComdats {
+    behaviors: Behaviors,
+}
+
+impl Default for AddComdats {
+    fn default() -> Self {
+        Self { behaviors: Behaviors::upstream() }
+    }
+}
+
+impl AddComdats {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// 符号属性的名字（`@f` / `"f"`）
+fn symbol_name(a: &Attribute<'_>) -> Option<String> {
+    match a {
+        Attribute::Str { lit, .. } => Some(lit.to_string()),
+        Attribute::SymbolRef(p) => p.first().map(|s| s.trim_start_matches('@').to_string()),
+        _ => None,
+    }
+}
+
+impl Pass for AddComdats {
+    fn name(&self) -> &str {
+        "llvm-add-comdats"
+    }
+
+    fn needs_symbol_table(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        let Some(&r) = ssa.op(op).regions().first() else { return Ok(()) };
+        let Some(&top) = ssa.region(r).blocks().first() else { return Ok(()) };
+        let funcs: Vec<OpId> = ssa
+            .block(top)
+            .ops()
+            .filter(|&o| {
+                ssa.op(o).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.linkage.as_ref().is_some_and(|l| {
+                    let t = l.to_string();
+                    t.ends_with("<linkonce>") || t.ends_with("<linkonce_odr>")
+                }))
+            })
+            .collect();
+        if funcs.is_empty() {
+            return Ok(());
+        }
+        let existing = ssa.block(top).ops().find(|&o| ssa.op(o).get::<llvm::ComdatOp>().is_some_and(|c| symbol_name(&c.sym_name).as_deref() == Some(COMDAT)));
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+        let body = match existing {
+            Some(c) => {
+                let region = rw.ssa().op(c).region(0);
+                match rw.ssa().region(region).blocks().first() {
+                    Some(&b) => b,
+                    None => rw.add_block(region),
+                }
+            }
+            None => {
+                let c = rw.create_at(&llvm::ComdatOp { sym_name: Attribute::Str { lit: Str::from(COMDAT), ty: None }, ..Default::default() }, At::Start(top));
+                let region = rw.ssa().op(c).region(0);
+                rw.add_block(region)
+            }
+        };
+        for f in funcs {
+            let Some(mut fo) = rw.ssa().op(f).get::<llvm::LLVMFuncOp>() else { continue };
+            let Some(name) = symbol_name(&fo.sym_name) else { continue };
+            let sel = llvm::ComdatSelectorOp { sym_name: Attribute::Str { lit: Str::Owned(name.clone()), ty: None }, comdat: Comdat::Any, ..Default::default() };
+            rw.create_at(&sel, At::Start(body));
+            fo.comdat = Some(Attribute::SymbolRef(alloc::vec![Str::from(COMDAT), Str::Owned(name)]));
+            rw.update(f, &fo);
+        }
+        Ok(())
+    }
+}
