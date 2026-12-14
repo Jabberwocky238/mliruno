@@ -1518,6 +1518,17 @@ x86 / riscv / aarch64 / ks 等机器方言上游 MLIR 没有，不在此项（�
   - trait 检查：`AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b)`；`TypesMatchWith<X>(from, to)`（X 实现 `mlirformat::TypesMatchWith`：`const SUMMARY` + `fn transform`）；
     `AttrSizedOperandSegments` / `AttrSizedResultSegments` 无参写进 traits；`ParentOneOf(A, B)` 同 `HasParent`。
   - 改名：`SignlessIntegerOrIndex` → `AnySignlessIntegerOrIndex`。
+- **约束写法（公共词汇，83f58a742 / ddbd3954f / 08ff5a1e7，`mlirformat/src/constraint/`）**：`traits(..)` 里的 `约束(字段, ..)` / `约束<参数>(字段, ..)`，
+  字段是 operand / 结果时是类型约束（`TypeConstraint`），字段是属性时是属性约束（`AttrConstraint`）；名字同 ODS，summary 逐字照上游。
+  - 类型：`I32(x)`、`I<32>`、`F16`、`Index`、`AnyMemRef`、`VectorOfLengthAndType<4, F16, 8>`（多长度在末尾）、`LLVM_PointerInAddressSpace<3>`、`TransformHandleTypeInterface` 等；
+    ODS 类型列表写成元组（任一）：`AnyTypeOf<(I32, F32)>`；报错 "operand #k must be [variadic of ]..., but got '...'"，k 按平铺位置。
+  - 属性：`I32Attr(m)`、`ConfinedAttr<I32Attr, IntIsOneOf<16, 32>>(m)`、`ConfinedAttr<I64Attr, (IntMinValue<0>, IntMaxValue<15>)>(x)`（谓词元组 = 全都满足）、
+    `AnyAttrOf<(I32Attr, I64Attr)>(y)`、`ConfinedAttr<DenseI64ArrayAttr, DenseArrayStrictlySorted>(z)`；负数写 `IntMinValue<{ -1 }>`；
+    报错 "attribute '<ODS 名>' failed to satisfy constraint: <summary>"，先于操作数类型查；`Option<Attribute>` 字段没有就不查；没写类型的整数 / 浮点属性算满足种类。
+  - 方言专有的：在方言 `constraints.rs` 写同名标记类型实现 `TypeConstraint` / `AttrConstraint`；嵌在上面的写法里直接写，单独用时写 `AnyTypeOf<X>(..)` / `AnyAttrOf<(X,)>(..)`
+    （带 `<..>` 的项宏才认作约束），op 文件 `use super::constraints::X`。不要再为"某属性是 I32Attr"写一个 `Constraint` 结构体。
+  - 多字段：`AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch(a, b)`、`TypesMatchWith<X>(from, to)`（X 实现 `mlirformat::TypesMatchWith`）；
+    无参 trait 位：`AttrSizedOperandSegments` / `AttrSizedResultSegments`；`HasParent` / `ParentOneOf(A, B)`。
 - 每做完一个方言，`gap.py` 该方言的"缺"归零（个别做不了的写进本节"遗留"并说明原因）；`--verify` 在上游 660 个 fixture 上不得新增误报。
 
 #### 12.17.4 冗余压缩（D）
