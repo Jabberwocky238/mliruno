@@ -151,6 +151,8 @@ fn model() -> Model {
     m.pure::<aarch64::Umulh>(5);
     // CRC32：2 拍（`CortexA510MCWrite<2, 0, CortexA510UnitMAC>`）
     m.pure::<aarch64::Crc32b>(2).pure::<aarch64::Crc32h>(2).pure::<aarch64::Crc32w>(2).pure::<aarch64::Crc32x>(2);
+    // PMULL（.1q ← .1d）：4 拍（`CortexA510MCWrite<4, 0, CortexA510UnitVMC>`，PMULLv1i64）
+    m.pure::<aarch64::Pmull>(4);
     m.pure::<aarch64::Crc32cb>(2).pure::<aarch64::Crc32ch>(2).pure::<aarch64::Crc32cw>(2).pure::<aarch64::Crc32cx>(2);
     // 访存
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);

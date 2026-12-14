@@ -2,7 +2,7 @@
 //! 向量实参与结果在内存里（同 `simd()`），逐元素算。
 //!
 //! 已做：`fptosi.sat` / `fptoui.sat`（向量或标量，饱和转换，同 `as`）；`aarch64.crc32{,c}{b,h,w,x}`（写成内联汇编）；
-//! `aarch64.{isb,dmb,dsb}`（按 `sy`）；`aarch64.neon.pmull64`（按位展开的无进位乘）；`aarch64.neon.{u,s}{max,min}p.*`（逐对取最值，逐元素）；
+//! `aarch64.{isb,dmb,dsb}`（按 `sy`）；`aarch64.neon.pmull64`（`llvm.call_intrinsic`，结果 i128，选成 `pmull`）；`aarch64.neon.{u,s}{max,min}p.*`（逐对取最值，逐元素）；
 //! `aarch64.neon.sqdmulh.*`（两倍宽度里算再饱和）；`aarch64.neon.tbl1.*`（逐字节查表，越界取 0）。
 //! 其余报"还不支持"。
 
@@ -76,27 +76,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (dpv, dl) = self.place(dest)?;
                 self.store(Val::Imm(v), dpv.addr.as_deref(), dl)
             }
-            // PMULL（64×64 → 128 位无进位乘）：按 b 的每一位，把 a 左移后异或进结果
+            // PMULL（64×64 → 128 位无进位乘）：结果直接要 i128（选指令放一对 x）
             "aarch64.neon" if name == "aarch64.neon.pmull64" => {
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
-                let a = self.emit(format!("llvm.zext {a} : i64 to i128"));
-                let (zero, one) = (self.int_const("i64", 0), self.int_const("i64", 1));
-                let mut acc = self.int_const("i128", 0);
-                for i in 0..64 {
-                    let k = self.int_const("i64", i);
-                    let bit = self.emit(format!("llvm.lshr {b}, {k} : i64"));
-                    let bit = self.emit(format!("llvm.and {bit}, {one} : i64"));
-                    let mask = self.emit(format!("llvm.sub {zero}, {bit} : i64"));
-                    let mask = self.emit(format!("llvm.sext {mask} : i64 to i128"));
-                    let k = self.int_const("i128", i);
-                    let t = self.emit(format!("llvm.shl {a}, {k} : i128"));
-                    let t = self.emit(format!("llvm.and {t}, {mask} : i128"));
-                    acc = self.emit(format!("llvm.xor {acc}, {t} : i128"));
-                }
+                let v = self.emit(format!("llvm.call_intrinsic \"llvm.aarch64.neon.pmull64\"({a}, {b}) : (i64, i64) -> i128"));
                 let (dpv, _) = self.place(dest)?;
                 let Some(daddr) = dpv.addr.clone() else { return Ok(()) };
-                self.emit_void(format!("llvm.store {acc}, {daddr} {{alignment = 1 : i64}} : i128, !llvm.ptr"));
+                self.emit_void(format!("llvm.store {v}, {daddr} {{alignment = 1 : i64}} : i128, !llvm.ptr"));
                 Ok(())
             }
             // 逐对取最值（`{u,s}{max,min}p`）：结果前一半取 a 的相邻两元素，后一半取 b 的
