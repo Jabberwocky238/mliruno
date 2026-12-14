@@ -227,6 +227,9 @@ impl Machine {
             Machine::X86_64 => pm.add(mliruno::pass::SlpVectorize::x86()),
             _ => pm,
         };
+        // SLP 拼出的向量（insertelement 链）操作数是循环不变量时提出循环（同 LLVM：SLP 之后还有 LICM）——matmul4 的 a 在
+        // 初始化循环完全展开后成了 16 个标量，SLP 每圈逐道拼 a 的行；提出去后只拼一次
+        let pm = pm.add(LoopHoist::<P>::new());
         // 循环转成先判断一次、回边上判断（同 LLVM LoopRotate：每圈少一次跳转）。放在循环 pass（向量化、展开、LICM）之后，
         // 它们认的都是"头里判断"的形状；入口那次判断多半是常量，随后的 instcombine 折掉
         let pm = pm.add(LoopRotate::new()).add(InstCombine::new());
