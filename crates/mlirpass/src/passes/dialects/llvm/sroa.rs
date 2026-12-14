@@ -92,9 +92,10 @@ fn has_narrower(ssa: &SsaCfg<'_>, alloca: OpId, bits: u32) -> bool {
     })
 }
 
-/// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、两边地址都落在
-/// alloca 上、中间没有写内存、且某一边的槽上有更窄的读写时，换成等长的 `llvm.intr.memcpy`——复制是可拆的切片，
-/// 接下来按两边各自的分区拆成窄的读写（否则整块读写跨过几个分区，槽就拆不开）
+/// 预拆分（同 LLVM SROA 的 load / store 预拆分）：`i128` 及更宽的整数 load 只被一个 store 用、中间没有写内存、
+/// 至少一边地址落在 alloca 上且那个槽上有更窄的读写时，换成等长的复制——复制是可拆的切片，接下来按 alloca 那边的分区
+/// 拆成窄的读写（否则整块读写跨过几个分区，槽就拆不开）。两边都是 alloca 用 `memcpy`；另一边是别处的内存（hex 的
+/// GenericShunt 把 Option<Result<u8, FromHexError>> 整块写进 `*residual`）用 `memmove`，不需要证两边不重叠
 fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
@@ -110,10 +111,11 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
         if st.value != r || st.addr == r || st.volatile_ || st.ordering.is_some() || ssa.op(so).parent_block() != ssa.op(lo).parent_block() {
             continue;
         }
-        let (Some(src), Some(dst)) = (crate::alias::root_alloca(ssa, l.addr), crate::alias::root_alloca(ssa, st.addr)) else { continue };
-        if !has_narrower(ssa, src, width) && !has_narrower(ssa, dst, width) {
+        let (src, dst) = (crate::alias::root_alloca(ssa, l.addr), crate::alias::root_alloca(ssa, st.addr));
+        if !src.is_some_and(|a| has_narrower(ssa, a, width)) && !dst.is_some_and(|a| has_narrower(ssa, a, width)) {
             continue;
         }
+        let both = src.is_some() && dst.is_some();
         // load 与 store 之间不能写内存
         let mut clean = true;
         let mut at = ssa.op(lo).next();
@@ -133,7 +135,11 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
         }
         let mut b = Build::new(ssa, cx.dialects());
         let n = int64(&mut b, i64::from(width / 8), At::Before(so));
-        b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(so));
+        if both {
+            b.op(&llvm::MemcpyOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(so));
+        } else {
+            b.op(&llvm::MemmoveOp { dst: st.addr, src: l.addr, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, At::Before(so));
+        }
         ssa.op_mut(so).erase();
         ssa.op_mut(lo).erase();
     }
@@ -693,6 +699,42 @@ llvm.func @f(%x: i64) -> i64 {
         let got = run(src);
         assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
         assert_eq!(got.matches("llvm.intr.lifetime").count(), 2, "{got}");
+    }
+
+    /// hex 的 GenericShunt::next：16 字节的 Option<Result<u8, FromHexError>> 临时量两条路按字段写（i32@0 / i8@4 / i64@8），
+    /// 合流后按字段读，出错那条路把整块 i128 写进 *residual（不是 alloca）——预拆分成按分区的读写后槽能拆开、提升
+    #[test]
+    fn presplit_into_foreign_pointer() {
+        let src = r#"llvm.func @f(%c: i1, %x: i32, %y: i8, %z: i64, %out: !llvm.ptr) -> i8 {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %p = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  %p4 = llvm.getelementptr %p[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  %p8 = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.store %x, %p : i32, !llvm.ptr
+  llvm.store %y, %p4 : i8, !llvm.ptr
+  llvm.store %z, %p8 : i64, !llvm.ptr
+  llvm.br ^bb3
+^bb2:
+  llvm.store %y, %p4 : i8, !llvm.ptr
+  llvm.store %x, %p : i32, !llvm.ptr
+  llvm.br ^bb3
+^bb3:
+  %t = llvm.load %p : !llvm.ptr -> i32
+  %bad = llvm.icmp "eq" %t, %x : i32
+  llvm.cond_br %bad, ^bb4, ^bb5
+^bb4:
+  %all = llvm.load %p : !llvm.ptr -> i128
+  llvm.store %all, %out : i128, !llvm.ptr
+  llvm.br ^bb5
+^bb5:
+  %v = llvm.load %p4 : !llvm.ptr -> i8
+  llvm.return %v : i8
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("-> i128") && !got.contains("memmove"), "整块读应拆成按分区的读写：{got}");
     }
 
     /// hex 解码里 Result 的样子：同一个 4 字节槽一条路写 i32、另一条路只写低字节，合流后读低字节、再把后 3 字节复制走。
