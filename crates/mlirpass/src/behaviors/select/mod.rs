@@ -173,11 +173,11 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 通用寄存器的位宽（riscv 的 RV32 为 32）：比它窄的整数按约定扩展，两倍宽的拆成一对（见 `wide.rs`）
     const XLEN: u32 = 64;
     const LOOSE: bool;
-    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::set_w32`]），
+    /// 2..=32 位整数的值高位不定义（同 LLVM，SPEC 12.20.1）：32 位及更窄的运算用 32 位形式（[`Isel::w32`]），
     /// 真要 64 位（比较更窄的值、有符号除、扩展）时才显式扩展；关着时是"按符号扩展存放"的约定
     const ANYEXT: bool = false;
     /// 有 32 位形式、且结果自带符号扩展（riscv RV64 的 `addw` / `mulw` / `sllw` / `divw` …，读源的低 32 位）：
-    /// 旧约定下 `i32` 的运算用它（[`Isel::set_w32`]），不用补扩展、无符号的也不用先零扩展
+    /// 旧约定下 `i32` 的运算用它（[`Isel::w32`]），不用补扩展、无符号的也不用先零扩展
     const W32_SEXT: bool = false;
     /// 浮点转 32 / 64 位整数的指令本身就是 Rust `as` 的语义（越界饱和、NaN 为 0；aarch64 的 fcvtzs / fcvtzu）：
     /// 后端为 `as` 生成的比较 + 选择夹紧链可以直接用转换的结果（见 int.rs 的 `saturating_cast`）
@@ -257,9 +257,13 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
     /// `a * b + c`（低 64 位）
     fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
-    /// 之后的整数原语（加减乘、按位、移位、除余、比较、条件选择、常量）出 32 位形式（aarch64 的 W 寄存器，写入清高 32 位）；
-    /// 用完关掉。没有 32 位形式的目标忽略（见 [`Isel::ANYEXT`]）
-    fn set_w32(&mut self, _on: bool) {}
+    /// 32 位视图：经它出的整数原语（加减乘、按位、移位、除余、比较、条件选择、常量）用 32 位形式
+    /// （aarch64 的 W 寄存器，写入清高 32 位；riscv RV64 的 `*w`）。没有 32 位形式的目标借出同样的发射器
+    type W32<'e>: Isel<'s, 'a, Flags = Self::Flags>
+    where
+        Self: 'e;
+    /// 借出 [`Isel::W32`] 视图
+    fn w32(&mut self) -> Self::W32<'_>;
     /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
     const MUL_U32: bool = false;
     /// `a`、`b` 各取低 32 位的无符号 64 位积

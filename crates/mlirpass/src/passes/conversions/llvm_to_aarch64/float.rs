@@ -11,7 +11,7 @@ use mlirformat::dialects::aarch64::{self, FpSize, Fpr, Gpr, Round};
 use mlirformat::dialects::llvm::FCmpPredicate;
 
 use crate::behaviors::{FBin, FCond, FIsel, FpWidth, Isel as _};
-use super::emit::{Emit, XV, fv};
+use super::emit::{Emit, Width, XV, fv};
 
 fn size(fw: FpWidth) -> FpSize {
     match fw {
@@ -20,7 +20,7 @@ fn size(fw: FpWidth) -> FpSize {
     }
 }
 
-impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
+impl<'s, 'a, W: Width> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type Flags = ValueId;
 
     fn fcond(p: FCmpPredicate) -> Option<FCond> {

@@ -79,12 +79,7 @@ impl<'a> Rule<'a> for CmpXchg {
                 let (a, b) = (e.zext(old, w), e.zext(want, w));
                 e.cmp(a, b)
             }
-            32 => {
-                e.set_w32(true);
-                let f = e.cmp(old, want);
-                e.set_w32(false);
-                f
-            }
+            32 => e.w32().cmp(old, want),
             _ => e.cmp(old, want),
         };
         let eq = e.setcc(f, EQ);

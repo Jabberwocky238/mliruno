@@ -164,12 +164,12 @@ pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
             Err(if ax && w < 32 { e.sext(b, w) } else { b })
         }
     };
-    e.set_w32(ax);
-    let flags = match b {
-        Ok(k) => e.cmp_imm(a, k),
-        Err(b) => e.cmp(a, b),
+    let flags = match (ax, b) {
+        (true, Ok(k)) => e.w32().cmp_imm(a, k),
+        (true, Err(b)) => e.w32().cmp(a, b),
+        (false, Ok(k)) => e.cmp_imm(a, k),
+        (false, Err(b)) => e.cmp(a, b),
     };
-    e.set_w32(false);
     Some(flags)
 }
 
@@ -215,27 +215,49 @@ fn int_op<'s, 'a: 's, O: IntBinary<'a>, E: Isel<'s, 'a>>(e: &mut E, w: u32, a: V
     let ax = anyext::<E>(w);
     let ws = w32_sext::<E>(w);
     let extend = small && !loose && !ax && !ws;
-    // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式
-    let pre = |e: &mut E, v: ValueId, z: bool, s: bool| match (ax && w < 32, z, s) {
-        (true, true, _) => e.zext(v, w),
-        (true, _, true) => e.sext(v, w),
-        _ => v,
-    };
-    let a = pre(e, a, O::ZEXT_LHS, O::SEXT_LHS);
-    e.set_w32(ax || ws);
-    if let Some(c) = imm
-        && let Some(r) = O::imm(e, a, c, w, extend)
-    {
-        e.set_w32(false);
-        return r;
+    // 高位不定义的约定：比 32 位窄的先按需扩展（立即数形式也用扩展后的），再用 32 位形式（[`Isel::w32`]）
+    let narrow = ax && w < 32;
+    let a = if narrow { pre_ext(e, a, w, O::ZEXT_LHS, O::SEXT_LHS) } else { a };
+    let w32 = ax || ws;
+    if let Some(c) = imm {
+        let r = if w32 { O::imm(&mut e.w32(), a, c, w, extend) } else { O::imm(e, a, c, w, extend) };
+        if let Some(r) = r {
+            return r;
+        }
     }
     let x = if small && !ax && !ws && O::ZEXT_LHS { e.zext(a, w) } else { a };
-    let b = pre(e, b, O::ZEXT_RHS, O::SEXT_RHS);
+    let b = if narrow { pre_ext(&mut e.w32(), b, w, O::ZEXT_RHS, O::SEXT_RHS) } else { b };
     let y = if small && !ax && !ws && O::ZEXT_RHS { e.zext(b, w) } else { b };
-    let r = O::reg(e, x, y);
-    e.set_w32(false);
+    let r = if w32 { O::reg(&mut e.w32(), x, y) } else { O::reg(e, x, y) };
     // 有符号的除法、余数、算术右移与按位运算不会越出 w 位的约定
     if O::EXTEND { ext(e, r, w, extend) } else { r }
+}
+
+/// 高位不定义的约定下比 32 位窄的操作数按 `z`（零扩展）/ `s`（符号扩展）先扩展到 `w` 位以上
+fn pre_ext<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, v: ValueId, w: u32, z: bool, s: bool) -> ValueId {
+    match (z, s) {
+        (true, _) => e.zext(v, w),
+        (_, true) => e.sext(v, w),
+        _ => v,
+    }
+}
+
+/// 乘加合成的累加方式
+#[derive(Clone, Copy)]
+enum MulAcc {
+    /// `x * y + c`
+    Add,
+    /// `c - x * y`
+    Sub,
+}
+
+impl MulAcc {
+    fn emit<'s, 'a, E: Isel<'s, 'a>>(self, e: &mut E, x: ValueId, y: ValueId, c: ValueId) -> ValueId {
+        match self {
+            Self::Add => e.mul_add(x, y, c),
+            Self::Sub => e.mul_sub(x, y, c),
+        }
+    }
 }
 
 /// 加 / 减的乘加合成：`cand` 里第一个"只被这次加减用、同块"的乘法 `x * y` 与另一边 `c` 合成一条 `acc(x, y, c)`
@@ -246,7 +268,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     cand: &[ValueId],
     w: u32,
     loose: bool,
-    acc: impl Fn(&mut E, ValueId, ValueId, ValueId) -> ValueId,
+    acc: MulAcc,
 ) -> Option<bool> {
     let rw = &*e.rw();
     let (v, d, x, y) = cand.iter().find_map(|&v| {
@@ -257,9 +279,7 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
     let other = if v == rhs { lhs } else { rhs };
     let (Some(c), Some(x), Some(y)) = (e.get(other), e.get(x), e.get(y)) else { return Some(false) };
     let ws = w32_sext::<E>(w);
-    e.set_w32(anyext::<E>(w) || ws);
-    let r = acc(e, x, y, c);
-    e.set_w32(false);
+    let r = if anyext::<E>(w) || ws { acc.emit(&mut e.w32(), x, y, c) } else { acc.emit(e, x, y, c) };
     let r = ext(e, r, w, w < E::XLEN && !loose && !ws);
     e.replace(op, &[r]);
     e.rw().erase(d);
@@ -349,9 +369,7 @@ fn select<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> Option<Valu
     let w = E::width_of(&r.res)?;
     let (c, a, b) = (e.get(r.condition)?, e.get(r.true_value)?, e.get(r.false_value)?);
     let flags = e.test(c);
-    e.set_w32(anyext::<E>(w));
-    let v = e.select(flags, E::NE, a, b);
-    e.set_w32(false);
+    let v = if anyext::<E>(w) { e.w32().select(flags, E::NE, a, b) } else { e.select(flags, E::NE, a, b) };
     Some(v)
 }
 
@@ -433,9 +451,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = icmp(e, &c) else { return false };
-            e.set_w32(E::width_of(&r.res).is_some_and(anyext::<E>));
-            let v = e.select(flags, cond, a, b);
-            e.set_w32(false);
+            let v = if E::width_of(&r.res).is_some_and(anyext::<E>) { e.w32().select(flags, cond, a, b) } else { e.select(flags, cond, a, b) };
             e.replace(op, &[v]);
             e.rw().erase(d);
             return true;
@@ -720,7 +736,7 @@ impl<'a> IntBinary<'a> for llvm::AddOp {
     where
         'a: 's,
     {
-        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs, self.lhs], w, loose, |e, x, y, c| e.mul_add(x, y, c))
+        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs, self.lhs], w, loose, MulAcc::Add)
     }
 }
 
@@ -754,7 +770,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     where
         'a: 's,
     {
-        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs], w, loose, |e, x, y, c| e.mul_sub(x, y, c))
+        mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs], w, loose, MulAcc::Sub)
     }
 }
 

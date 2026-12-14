@@ -126,6 +126,11 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         Self { rw, at, _x: core::marker::PhantomData }
     }
 
+    /// 同一处的发射器（重借用）
+    pub(in super::super) fn reborrow(&mut self) -> Emit<'_, 's, 'a, X> {
+        Emit::new(&mut *self.rw, self.at)
+    }
+
     /// 寄存器宽
     pub(in super::super) const fn xlen(&self) -> u32 {
         X::BITS

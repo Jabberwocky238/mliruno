@@ -137,10 +137,7 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
         let Some(x) = e.get(r.in_) else { return false };
         // 高位不定义的约定下 32 位直接 `clz w`
         let n = if E::ANYEXT && w == 32 {
-            e.set_w32(true);
-            let n = e.clz(x);
-            e.set_w32(false);
-            n
+            e.w32().clz(x)
         } else {
             let z = e.zext(x, w);
             let n = e.clz(z);
@@ -221,9 +218,7 @@ fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: 
     let Some(a) = e.get(x) else { return false };
     // 高位不定义的约定下 32 位直接 `rev w` / `rbit w`
     let w32 = E::ANYEXT && w == 32;
-    e.set_w32(w32);
-    let r = e.reverse(a, bytes);
-    e.set_w32(false);
+    let r = if w32 { e.w32().reverse(a, bytes) } else { e.reverse(a, bytes) };
     let Some(r) = r else { return false };
     let r = if w < E::XLEN && !w32 { e.ashr(r, (E::XLEN - w) as u8) } else { r };
     e.replace(op, &[r]);
@@ -274,14 +269,9 @@ fn min_max<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Valu
         let (sx, sy) = (e.sext(x, w), e.sext(y, w));
         e.cmp(sx, sy)
     } else {
-        e.set_w32(E::ANYEXT && w == 32);
-        let f = e.cmp(x, y);
-        e.set_w32(false);
-        f
+        if E::ANYEXT && w == 32 { e.w32().cmp(x, y) } else { e.cmp(x, y) }
     };
-    e.set_w32(E::ANYEXT && w <= 32);
-    let r = e.select(f, E::cc(p), x, y);
-    e.set_w32(false);
+    let r = if E::ANYEXT && w <= 32 { e.w32().select(f, E::cc(p), x, y) } else { e.select(f, E::cc(p), x, y) };
     e.replace(op, &[r]);
     true
 }

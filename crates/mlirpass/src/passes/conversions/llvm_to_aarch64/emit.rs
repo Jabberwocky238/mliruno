@@ -8,6 +8,7 @@
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
@@ -161,27 +162,120 @@ pub(super) fn logical_imm(v: u64) -> bool {
     (e ^ rot).count_ones() == 2
 }
 
-/// 往被转换的 op 前插指令
-pub(crate) struct Emit<'r, 's, 'a> {
+/// 整数原语的位宽：[`X64`]（X 寄存器）或 [`W32`]（W 寄存器，写入清高 32 位）；差异都在各自的实现里
+pub(crate) trait Width: Sized {
+    /// 整数原语的位宽
+    const BITS: u8;
+    /// 整数原语的结果寄存器
+    fn rd() -> Gpr;
+    /// 比较用的零寄存器
+    fn zr() -> Gpr;
+    /// 常量放进寄存器
+    fn li(e: &mut Emit<'_, '_, '_, Self>, k: i64) -> ValueId;
+    /// 加减的另一边是扩展来的值时用带扩展的形式（`add x, x, w, sxtw`）：扩展的源与扩展方式
+    fn ext_src(e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)>;
+}
+
+/// 64 位形式（X 寄存器）
+pub(crate) struct X64;
+
+/// 32 位形式（W 寄存器）：[`Isel::w32`] 借出的视图
+pub(crate) struct W32;
+
+impl Width for X64 {
+    const BITS: u8 = 64;
+
+    fn rd() -> Gpr {
+        XV
+    }
+
+    fn zr() -> Gpr {
+        Gpr { wide: true, num: Some(R31) }
+    }
+
+    fn li(e: &mut Emit<'_, '_, '_, Self>, k: i64) -> ValueId {
+        e.li64(k)
+    }
+
+    fn ext_src(e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)> {
+        e.ext_src(v)
+    }
+}
+
+impl Width for W32 {
+    const BITS: u8 = 32;
+
+    fn rd() -> Gpr {
+        Gpr { wide: false, num: None }
+    }
+
+    fn zr() -> Gpr {
+        Gpr { wide: false, num: Some(R31) }
+    }
+
+    fn li(e: &mut Emit<'_, '_, '_, Self>, k: i64) -> ValueId {
+        e.li32(k as u32)
+    }
+
+    /// W 形式没有带扩展的加减
+    fn ext_src(_: &Emit<'_, '_, '_, Self>, _: ValueId) -> Option<(ValueId, u8)> {
+        None
+    }
+}
+
+/// 往被转换的 op 前插指令；整数原语的位宽是类型参数 `W`（[`X64`] / [`W32`]）
+pub(crate) struct Emit<'r, 's, 'a, W = X64> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
-    /// 整数原语出 W 形式（32 位运算，写 W 清高 32 位；见 [`Isel::set_w32`]）
-    w32: bool,
+    width: PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self { rw, at, w32: false }
+        Self { rw, at, width: PhantomData }
+    }
+}
+
+impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
+    /// 同一处、整数原语 `V` 位宽的发射器（重借用）
+    fn view<V>(&mut self) -> Emit<'_, 's, 'a, V> {
+        Emit { rw: &mut *self.rw, at: self.at, width: PhantomData }
     }
 
-    /// 整数原语的结果寄存器：W 形式时为 W
-    const fn xv(&self) -> Gpr {
-        Gpr { wide: !self.w32, num: None }
+    /// 整数原语的结果寄存器
+    fn xv(&self) -> Gpr {
+        W::rd()
     }
 
-    /// 整数原语的位宽（W 形式 32，否则 64）
+    /// 整数原语的位宽
     const fn bits(&self) -> u8 {
-        if self.w32 { 32 } else { 64 }
+        W::BITS
+    }
+
+    /// 64 位常量放进 X：`movz` / `movn` + `movk`，或 `orr xzr, #imm`
+    fn li64(&mut self, v: i64) -> ValueId {
+        let u = v as u64;
+        let half = |x: u64, hw: u8| ((x >> (16 * hw)) & 0xFFFF) as u16;
+        let zeros = (0..4).filter(|&hw| half(u, hw) == 0).count();
+        let ones = (0..4).filter(|&hw| half(u, hw) == 0xFFFF).count();
+        if zeros < 3 && ones < 3 && logical_imm(u) {
+            let z = self.zero();
+            return self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: u });
+        }
+        let (mut r, skip) = if ones > zeros {
+            // movn：从全 1 出发，第一个不是 0xFFFF 的半字（全是 0xFFFF 时取 0）
+            let hw = (0..4).find(|&hw| half(u, hw) != 0xFFFF).unwrap_or(0);
+            (self.v(&aarch64::Movn { rd: XV, imm16: !half(u, hw), hw }), (hw, 0xFFFF))
+        } else {
+            let hw = (0..4).find(|&hw| half(u, hw) != 0).unwrap_or(0);
+            (self.v(&aarch64::Movz { rd: XV, imm16: half(u, hw), hw }), (hw, 0))
+        };
+        for hw in 0..4u8 {
+            if hw != skip.0 && half(u, hw) != skip.1 {
+                r = self.v(&aarch64::Movk { rd_in: r, rd: XV, imm16: half(u, hw), hw });
+            }
+        }
+        r
     }
 
     /// 32 位常量放进 W：`orr wzr, #imm`，或 `movz` / `movn` + `movk`
@@ -207,8 +301,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 
     /// 比较用的零寄存器（同 [`Emit::xv`] 的位宽）
-    const fn zr(&self) -> Gpr {
-        Gpr { wide: !self.w32, num: Some(R31) }
+    fn zr(&self) -> Gpr {
+        W::zr()
     }
 
     /// 插一条指令，返回它
@@ -376,7 +470,16 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 }
 
-impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
+    type W32<'e>
+        = Emit<'e, 's, 'a, W32>
+    where
+        Self: 'e;
+
+    fn w32(&mut self) -> Emit<'_, 's, 'a, W32> {
+        self.view()
+    }
+
     const LOOSE: bool = true;
     const SATURATING_FCVT: bool = true;
     const CVTF_W32: bool = true;
@@ -507,13 +610,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
 
     /// 64 位加扩展来的值用带扩展的形式（`add x, x, w, sxtw`）
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if !self.w32 {
-            if let Some((src, option)) = self.ext_src(b) {
-                return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0 });
-            }
-            if let Some((src, option)) = self.ext_src(a) {
-                return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
-            }
+        if let Some((src, option)) = W::ext_src(self, b) {
+            return self.v(&aarch64::AddExt { rn: a, rm: src, rd: XV, option, amount: 0 });
+        }
+        if let Some((src, option)) = W::ext_src(self, a) {
+            return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
         }
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
@@ -524,9 +625,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        if !self.w32
-            && let Some((src, option)) = self.ext_src(b)
-        {
+        if let Some((src, option)) = W::ext_src(self, b) {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0 });
         }
         self.v(&aarch64::SubShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
@@ -576,10 +675,6 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     const MUL_U32: bool = true;
     /// i32 及更窄的值高位不定义（SPEC 12.20.1，同 LLVM）
     const ANYEXT: bool = true;
-
-    fn set_w32(&mut self, on: bool) {
-        self.w32 = on;
-    }
 
     /// `umull`（即 `umaddl` 加零寄存器）：只读两边的 W
     fn mul_u32(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -722,7 +817,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
-        self.funnel_fast(f)
+        self.view::<X64>().funnel_fast(f)
     }
 
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
@@ -731,7 +826,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(self, Ok(name), args, &Conv::default(), &rets)
+        emit_call(&mut self.view::<X64>(), Ok(name), args, &Conv::default(), &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -746,33 +841,8 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         Some(normalize(raw, w))
     }
 
-    /// 常量放进寄存器：`movz` / `movn` + `movk`，或 `orr xzr, #imm`
     fn li(&mut self, v: i64) -> ValueId {
-        if self.w32 {
-            return self.li32(v as u32);
-        }
-        let u = v as u64;
-        let half = |x: u64, hw: u8| ((x >> (16 * hw)) & 0xFFFF) as u16;
-        let zeros = (0..4).filter(|&hw| half(u, hw) == 0).count();
-        let ones = (0..4).filter(|&hw| half(u, hw) == 0xFFFF).count();
-        if zeros < 3 && ones < 3 && logical_imm(u) {
-            let z = self.zero();
-            return self.v(&aarch64::OrrImm { rn: z, rd: XV, imm: u });
-        }
-        let (mut r, skip) = if ones > zeros {
-            // movn：从全 1 出发，第一个不是 0xFFFF 的半字（全是 0xFFFF 时取 0）
-            let hw = (0..4).find(|&hw| half(u, hw) != 0xFFFF).unwrap_or(0);
-            (self.v(&aarch64::Movn { rd: XV, imm16: !half(u, hw), hw }), (hw, 0xFFFF))
-        } else {
-            let hw = (0..4).find(|&hw| half(u, hw) != 0).unwrap_or(0);
-            (self.v(&aarch64::Movz { rd: XV, imm16: half(u, hw), hw }), (hw, 0))
-        };
-        for hw in 0..4u8 {
-            if hw != skip.0 && half(u, hw) != skip.1 {
-                r = self.v(&aarch64::Movk { rd_in: r, rd: XV, imm16: half(u, hw), hw });
-            }
-        }
-        r
+        W::li(self, v)
     }
 
     /// `cmp a, #c`（`c` 放不进立即数时先放进寄存器），返回标志

@@ -257,6 +257,16 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 }
 
 impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+    /// 没有 32 位形式：借出同样的发射器
+    type W32<'e>
+        = Emit<'e, 's, 'a>
+    where
+        Self: 'e;
+
+    fn w32(&mut self) -> Emit<'_, 's, 'a> {
+        Emit::new(&mut *self.rw, self.at)
+    }
+
     const LOOSE: bool = false;
 
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
