@@ -109,7 +109,11 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
         branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa));
-        if let Some(d) = dead {
+        // 合成进跳转的比较没人用了才删（还有使用者时留给它自己的规则）
+        if let Some(d) = dead
+            && let ssa = e.rw().ssa()
+            && !ssa.op(d).results().iter().any(|&v| ssa.value(v).has_uses())
+        {
             e.rw().erase(d);
         }
         true
