@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "sparse_tensor.foreach",
     format = "`in` $tensor (`init` `(` $initArgs^ `)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region",
+    traits(AnyRankedTensor(tensor), AnyType(init_args, results), Foreach(tensor, init_args, order, region, results))
 )]
 pub struct ForeachOp {
     pub tensor: ValueId,

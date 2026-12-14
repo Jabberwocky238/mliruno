@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "sparse_tensor.storage_specifier.set",
     format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))",
+    traits(AnyTypeOf<SparseTensorStorageSpecifier>(specifier), Index(value), AnyTypeOf<SparseTensorStorageSpecifier>(result), AllTypesMatch(result, specifier), SpecifierAccess(specifier, specifier_kind, level))
 )]
 pub struct SetStorageSpecifierOp {
     pub specifier: ValueId,

@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "sparse_tensor.compress",
     format = "$values `,` $filled `,` $added `,` $count `into` $tensor `[` $lvlCoords `]` attr-dict `:` type($values) `,` type($filled) `,` type($added) `,` type($tensor)",
+    traits(StridedMemRefRankOf<AnyType, 1>(values), Strided1DMemRefOf<I1>(filled), Strided1DMemRefOf<Index>(added), Index(count), AnySparseTensor(tensor), Index(lvl_coords), AnySparseTensor(result), AllTypesMatch(tensor, result), Compress(tensor, lvl_coords))
 )]
 pub struct CompressOp {
     pub values: ValueId,

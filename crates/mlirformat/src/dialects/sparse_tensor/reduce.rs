@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "sparse_tensor.reduce",
     format = "$x `,` $y `,` $identity attr-dict `:` type($output) $region",
+    traits(SameOperandsAndResultType, Reduce(x, region))
 )]
 pub struct ReduceOp {
     pub x: ValueId,

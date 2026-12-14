@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "sparse_tensor.disassemble",
     format = "$tensor attr-dict `:` type($tensor) `out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->` `(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)",
-    traits(AttrSizedResultSegments)
+    traits(AnySparseTensor(tensor), RankedTensorOf<AnySignlessIntegerOrIndex>(out_levels), RankedTensorOf<AnyType>(out_values), RankedTensorOf<AnySignlessIntegerOrIndex>(ret_levels), RankedTensorOf<AnyType>(ret_values), AttrSizedResultSegments, Disassemble(tensor, out_levels, out_values, ret_levels, ret_values))
 )]
 pub struct DisassembleOp {
     pub tensor: ValueId,

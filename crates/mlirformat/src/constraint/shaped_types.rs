@@ -152,7 +152,7 @@ impl TypeConstraint for AnySparseTensor {
     }
 
     fn summary() -> String {
-        String::from("sparse tensor of any type values")
+        String::from("sparse tensor of any non-token type values")
     }
 }
 
