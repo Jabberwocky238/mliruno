@@ -1465,7 +1465,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.operand(op)
             }
             PointerCoercion::Unsize => {
-                let (Some(src), Some(dst)) = (from.builtin_deref(true), to.builtin_deref(true)) else {
+                let Some((src, dst)) = self.unsize_pointees(from, to) else {
                     return self.unsupported(format!("`{from}` → `{to}` 的 unsize（智能指针）"));
                 };
                 let (src, dst) = tcx.struct_lockstep_tails_for_codegen(src, dst, self.cx.typing_env());
@@ -1494,6 +1494,34 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 Ok(Val::Pair(p, meta))
             }
         }
+    }
+
+    /// unsize 的源与目标的被指向类型（同 cg_ssa 的 `unsize_ptr`）：指针（`&T`、`*T`、`Box<T>`）直接取；
+    /// 同一个结构体（`Arc<T>` → `Arc<dyn Tr>`、`NonNull<T>` …）沿唯一的非 ZST 字段往下找，它的值的表示与那个字段相同
+    fn unsize_pointees(&self, from: Ty<'tcx>, to: Ty<'tcx>) -> Option<(Ty<'tcx>, Ty<'tcx>)> {
+        if let (Some(src), Some(dst)) = (from.builtin_deref(true), to.builtin_deref(true)) {
+            return Some((src, dst));
+        }
+        let (ty::Adt(a, args_a), ty::Adt(b, args_b)) = (from.kind(), to.kind()) else { return None };
+        if a != b || !a.is_struct() {
+            return None;
+        }
+        let tcx = self.cx.tcx;
+        let env = self.cx.typing_env();
+        let mut found = None;
+        for f in a.non_enum_variant().fields.iter() {
+            let fa = tcx.normalize_erasing_regions(env, f.ty(tcx, *args_a));
+            if self.layout(fa).is_zst() {
+                continue;
+            }
+            // 只能有一个非 ZST 字段（CoerceUnsized 的要求）
+            if found.is_some() {
+                return None;
+            }
+            found = Some((fa, tcx.normalize_erasing_regions(env, f.ty(tcx, *args_b))));
+        }
+        let (fa, fb) = found?;
+        self.unsize_pointees(fa, fb)
     }
 
     fn discriminant(&mut self, p: Place<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
