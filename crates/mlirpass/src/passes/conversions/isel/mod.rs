@@ -1,0 +1,124 @@
+//! 选指令的公共层（SPEC 12.17.4-1）：与目标无关的选指令规则写一次，按目标 trait [`IselTarget`] 泛型；
+//! 各目标（`llvm_to_x86`、`llvm_to_aarch64`、`llvm_to_riscv`）只实现"具体发哪条指令"（[`Isel`]）。
+//!
+//! - [`IselTarget`]：目标的标记类型，给出它的发射器类型（[`Isel`] 的实现，即各目标的 `Emit`）；
+//! - [`Isel`]：发射器能做的基本运算：取值 / 取一对值、常量、整数运算、移位、比较与条件码、条件选择、取数存数、
+//!   调库函数。条件码是目标自己的编号（`u8`），由 [`Isel::int_cond`] 与几个常量给出；
+//! - 规则（如 [`wide`] 的 `i128` 拆分）是 `Rule<T: IselTarget>`，目标在自己的 `register` 里登记 `wide::register::<目标>`。
+//!
+//! 标志位约定：读标志的 [`Isel::select`] / [`Isel::setcc`] 紧跟在产生它的 [`Isel::cmp`] / [`Isel::test`] 之后，
+//! 中间只放不改标志的 op（x86 的移位、`xor` 清零都改标志），公共规则按这个次序写。
+
+mod wide;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{OpId, Type, ValueId};
+use mlirformat::dialects::llvm::ICmpPredicate;
+
+use crate::Rewriter;
+
+pub(super) use wide::register as register_wide;
+
+/// 调库函数时结果放在哪类寄存器
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ret {
+    /// 64 位通用寄存器
+    X64,
+    F32,
+    F64,
+}
+
+/// 选指令的目标：标记类型
+pub(super) trait IselTarget: 'static {
+    /// 发射器：在某个 op 之前生成目标指令
+    type E<'r, 's, 'a>: Isel<'s, 'a>
+    where
+        's: 'r,
+        'a: 's;
+
+    /// 在 `at` 之前生成指令的发射器
+    fn emit<'r, 's, 'a>(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self::E<'r, 's, 'a>
+    where
+        's: 'r,
+        'a: 's;
+
+    /// 寄存器能放下的标量（整数 / 指针 / 浮点）的位宽；放不下为 `None`
+    fn width_of(t: &Type<'_>) -> Option<u32>;
+}
+
+/// 发射器：目标的基本指令
+pub(super) trait Isel<'s, 'a> {
+    /// 相等 / 不等 / 无符号小于 的条件码
+    const EQ: u8;
+    const NE: u8;
+    const LO: u8;
+
+    fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
+
+    /// 值 `v` 在寄存器里的样子（还没转换的值经类型转换取回）
+    fn get(&mut self, v: ValueId) -> Option<ValueId>;
+    /// `i128` 值的（低半，高半）
+    fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)>;
+    /// `v` 是整数常量时的值
+    fn const_wide(&self, v: ValueId) -> Option<i128>;
+
+    /// 0（aarch64 是零寄存器，x86 是 `xor`，会改标志）
+    fn zero(&mut self) -> ValueId;
+    fn add(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn add_imm(&mut self, a: ValueId, k: i64) -> ValueId;
+    fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn and(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn and_imm(&mut self, a: ValueId, k: u64) -> ValueId;
+    fn or(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 按位取反
+    fn not(&mut self, a: ValueId) -> ValueId;
+    fn neg(&mut self, a: ValueId) -> ValueId;
+    /// 64 位乘的低 64 位
+    fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 64 位无符号乘的高 64 位
+    fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// `a * b + c`（低 64 位）
+    fn mul_add(&mut self, a: ValueId, b: ValueId, c: ValueId) -> ValueId;
+    /// 常量移位（0..64）
+    fn shl(&mut self, a: ValueId, n: u8) -> ValueId;
+    fn lshr(&mut self, a: ValueId, n: u8) -> ValueId;
+    fn ashr(&mut self, a: ValueId, n: u8) -> ValueId;
+    /// 变量移位（移位量只看低 6 位）
+    fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId;
+    /// 低 `w` 位符号 / 零扩展到 64 位
+    fn sext(&mut self, a: ValueId, w: u32) -> ValueId;
+    fn zext(&mut self, a: ValueId, w: u32) -> ValueId;
+    /// 64 位前导零 / 尾随零个数（0 时为 64）
+    fn clz(&mut self, a: ValueId) -> ValueId;
+    fn ctz(&mut self, a: ValueId) -> ValueId;
+    /// 按字节（`bytes`）/ 按位翻转；目标没有对应指令时为 `None`
+    fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId>;
+
+    /// 比较 `a`、`b`，结果是标志
+    fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId;
+    /// 与 0 比较
+    fn test(&mut self, a: ValueId) -> ValueId;
+    /// 条件成立为 1，否则 0
+    fn setcc(&mut self, flags: ValueId, cc: u8) -> ValueId;
+    /// 条件成立取 `t`，否则 `f`
+    fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId;
+    /// 整数比较谓词（操作数 `w` 位）的条件码
+    fn int_cond(p: ICmpPredicate, w: u32) -> u8;
+
+    /// 取 / 存 `addr + off` 处的 64 位
+    fn load64(&mut self, addr: ValueId, off: i32) -> ValueId;
+    fn store64(&mut self, addr: ValueId, off: i32, v: ValueId);
+
+    /// 调库函数 `name`，结果放在 `rets` 类的寄存器里
+    fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;
+}
+
+/// `i128`
+pub(super) fn is_wide(t: &Type<'_>) -> bool {
+    matches!(t, Type::Integer { width: 128, .. })
+}

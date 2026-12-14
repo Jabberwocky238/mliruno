@@ -117,7 +117,7 @@ pub(super) fn is_mask(t: &Type<'_>) -> bool {
     matches!(t, Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(&*s.elem, Type::Integer { width: 1, .. }))
 }
 
-/// `i128`：放在一对 `x` 寄存器里（见 `wide.rs`）
+/// `i128`：放在一对 `x` 寄存器里（见 `conversions/isel/wide.rs`）
 pub(super) fn is_wide(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { width: 128, .. })
 }

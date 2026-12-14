@@ -236,7 +236,7 @@ pub(super) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
-    // `i128` 的比较在 `wide.rs` 里单独做
+    // `i128` 的比较在 `conversions/isel/wide.rs` 里单独做
     if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| Class::of(ssa.value(c.lhs).ty()).is_none()) {
         return None;
     }

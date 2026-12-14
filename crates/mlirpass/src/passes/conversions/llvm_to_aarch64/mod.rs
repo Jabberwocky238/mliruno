@@ -14,7 +14,7 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 aarch64 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`wide.rs`（`i128`）、`vec.rs`（128 位向量）、`asm.rs`（内联汇编）；`emit.rs` 是生成指令的小工具。
+//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`isel.rs`（公共选指令规则 `conversions/isel/` 要的基本指令，`i128` 拆分在那里）、`vec.rs`（128 位向量）、`asm.rs`（内联汇编）；`emit.rs` 是生成指令的小工具。
 
 mod asm;
 mod atomic;
@@ -26,7 +26,7 @@ mod intr;
 mod rotate;
 mod mem;
 mod vec;
-mod wide;
+mod isel;
 
 use alloc::vec::Vec;
 
@@ -76,7 +76,7 @@ impl LlvmToAarch64 {
         rotate::register(&mut rules);
         atomic::register(&mut rules);
         asm::register(&mut rules);
-        wide::register(&mut rules);
+        super::isel::register_wide::<isel::Aarch64>(&mut rules);
         vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream(), darwin }
     }
