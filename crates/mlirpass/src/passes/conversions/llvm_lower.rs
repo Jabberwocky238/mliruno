@@ -279,6 +279,11 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
         .iter()
         .map(|&b| ssa.block(b).ops().last().and_then(|t| ssa.op(t).get::<llvm::InvokeOp>()).and_then(|i| index(i.normal_dest)))
         .collect();
+    // 只能排在 invoke 所在块紧后面的块（正常去向）：链断了另起时不选它们，等 invoke 所在块排好再接上
+    let mut follows = alloc::vec![false; n];
+    for s in normal.iter().flatten() {
+        follows[*s] = true;
+    }
     // 支配树（Cooper–Harvey–Kennedy，按逆后序迭代）；块多时不算，免得平方的开销
     let small = n <= 2000;
     let mut rpo = Vec::with_capacity(n);
@@ -386,7 +391,8 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
             .filter(|&s| !placed[s])
             .or(looping)
             .or_else(|| cands.first().copied())
-            .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i]))
+            .or_else(|| (0..n).find(|&i| !placed[i] && !cold[i] && !follows[i]))
+            .or_else(|| (0..n).find(|&i| !placed[i] && !follows[i]))
             .or_else(|| (0..n).find(|&i| !placed[i]));
     }
     ssa.region_mut(region).reorder(order.iter().map(|&k| blocks[k]).collect());
