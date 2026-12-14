@@ -282,7 +282,7 @@ fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
 }
 
 /// `getelementptr` 的常量偏移（字节）；有非常量下标为 `None`
-pub(super) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option<i64> {
+pub(crate) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option<i64> {
     let Attribute::Type(t) = &g.elem_type else { return None };
     let elem = LlvmTy::of_xlen(t, bits)?;
     let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };

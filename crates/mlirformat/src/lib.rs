@@ -8,6 +8,7 @@ use crate as format;
 use mlircontext as context;
 
 mod asm;
+mod constant_like;
 mod constraint;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
 pub mod dialects;
@@ -19,6 +20,7 @@ mod fixup;
 mod flow;
 mod function;
 mod ir;
+mod mem_access;
 mod location;
 mod machine;
 mod mc;
@@ -34,11 +36,13 @@ mod text;
 mod test_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
+pub use constant_like::ConstantLike;
 pub use constraint::{Constraint, DynamicSizes, IndexedAccess, OffsetSizeStride, OpTypes, SingleOffsetSizeStride, TypeConstraint};
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IRParse, IRPrint, IRVerify};
+pub use mem_access::{Access, AccessKind, AccessSize, MemAccess, OrderedFlag};
 pub use location::Location;
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, OverflowFlags, PropValue};

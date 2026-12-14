@@ -3,10 +3,8 @@
 //!
 //! 1. **冗余读**：沿支配树记下"某地址现在的值"——读过的（`llvm.load` 的结果）与写进去的（`llvm.store` 的值，写→读转发）；
 //!    再读同一地址、同一类型时直接用记下的值，删掉这次读。遇到可能写到该地址的 op 就忘掉它：
-//!    - 地址拆成"基对象 + 常量偏移"（顺着常量偏移的 `getelementptr` 走），基对象是 `alloca`、全局量（`addressof`）、
-//!      函数参数或别的值；同一基对象按字节区间判断重叠，不同的 `alloca` / 全局量互不重叠，`alloca` 也不会与参数重叠；
-//!    - 地址只被读写和 `getelementptr` 用到的 `alloca`（没有逃逸）不会被调用和不认识的 op 改到；
-//!    - volatile / 原子的读写、调用、副作用不明的 op 改到所有逃逸了的内存。
+//!    - 会不会改到由别名分析（`crate::alias`）判断：访存事实取 op 定义里声明的 `MemAccess`，没声明的取副作用；
+//!    - volatile / 原子的读写、调用、访存不明的 op 改到所有逃逸了的内存（没逃逸的 `alloca` 除外）。
 //!
 //!    跨块：块 B 的直接支配者为 D 时，从 D 末尾到 B 开头的各条路径上经过的块（不含 D，B 在环里时含 B 自己）里的写都要算进去。
 //! 2. **分支条件传播**：块 B 只有一个前驱、由条件跳转的一条边进入时，B 支配的范围里：条件为常量 `true` / `false`；
@@ -23,27 +21,28 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, IdSet, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{At, Def, Exec, SsaCfg};
+use mlirformat::{Access, AccessKind, At, Exec, SsaCfg};
 
-use super::super::super::conversions::{Build, LlvmTy, case_values, parse_int};
+use super::super::super::conversions::{Build, case_values, parse_int};
 use super::super::super::transforms::Dominators;
-use super::sroa::gep_offset;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
+use crate::alias::{AccessTable, AliasResult, FuncAlias, MemLoc};
 use crate::{BranchTable, EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
 
 /// 全局值编号：冗余读与分支条件传播
 pub struct GlobalValueNumbering {
     ptr_bits: u32,
     effects: EffectsTable,
+    accesses: AccessTable,
     branches: BranchTable,
 }
 
 impl Default for GlobalValueNumbering {
     fn default() -> Self {
-        Self { ptr_bits: 64, effects: EffectsTable::upstream(), branches: BranchTable::upstream() }
+        Self { ptr_bits: 64, effects: EffectsTable::upstream(), accesses: AccessTable::upstream(), branches: BranchTable::upstream() }
     }
 }
 
@@ -74,38 +73,19 @@ impl Pass for GlobalValueNumbering {
         }
         for r in ssa.op(op).regions().to_vec() {
             let mut f = Func { gvn: self, ctx, cx };
-            f.region(ssa, r);
+            f.region(ssa, op, r);
         }
         Ok(())
     }
 }
 
-/// 地址的基对象
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Base {
-    /// `alloca` 的结果
-    Alloca(ValueId),
-    /// 全局量（`addressof` 的符号名）
-    Global(Str<'static>),
-    /// 函数参数（入口块的参数）
-    Arg(ValueId),
-    /// 别的值（读出来的指针、块参数等）
-    Other(ValueId),
-}
-
-/// 一个内存位置：基对象、相对它的字节偏移（不是常量时为 `None`）、字节数（不知道时为 `None`）
-#[derive(Debug, Clone)]
-struct Loc {
-    base: Base,
-    off: Option<i64>,
-    size: Option<u64>,
-}
-
 /// 一处写
 #[derive(Debug, Clone)]
 enum Clobber {
-    /// 写到这个位置
-    At(Loc),
+    /// 声明了访存事实的写
+    Write(Access),
+    /// 副作用里的写（只知道地址的基对象）
+    At(MemLoc),
     /// 什么逃逸了的内存都可能写
     Escaped,
 }
@@ -114,7 +94,9 @@ enum Clobber {
 #[derive(Debug, Clone)]
 struct Known {
     ptr: ValueId,
-    loc: Loc,
+    loc: MemLoc,
+    /// 记下它的那次读写
+    acc: Access,
     val: ValueId,
 }
 
@@ -125,7 +107,7 @@ struct Func<'g, 'c> {
 }
 
 impl Func<'_, '_> {
-    fn region(&mut self, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    fn region(&mut self, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId) {
         let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
             return;
@@ -173,9 +155,7 @@ impl Func<'_, '_> {
         }
 
         // 2. 冗余读
-        let entry_args: Vec<ValueId> = ssa.block(blocks[0]).args().to_vec();
-        let escaped = self.escaped_allocas(ssa, r);
-        let mem = Mem { bits: self.gvn.ptr_bits, args: &entry_args, escaped: &escaped };
+        let mem = FuncAlias::new(ssa, func, r, self.gvn.ptr_bits);
         let clobbers: Vec<Vec<Clobber>> = blocks.iter().map(|&b| self.block_clobbers(ssa, &mem, b)).collect();
         let mut work = vec![(0usize, Vec::<Known>::new())];
         while let Some((b, mut known)) = work.pop() {
@@ -185,7 +165,7 @@ impl Func<'_, '_> {
                 if preds[c] != [b] {
                     for p in paths_between(&preds, b, c) {
                         for cl in &clobbers[p] {
-                            mem.forget(&mut k, cl);
+                            forget(ssa, &mem, &mut k, cl);
                         }
                     }
                 }
@@ -201,7 +181,7 @@ impl Func<'_, '_> {
     }
 
     /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，先碰到可能写内存的 op 就算没有
-    fn available(&self, ssa: &SsaCfg<'_>, mem: &Mem<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
+    fn available(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
         let ops: Vec<OpId> = ssa.block(p).ops().collect();
         for &o in ops.iter().rev() {
             if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
@@ -220,7 +200,7 @@ impl Func<'_, '_> {
     }
 
     /// 做一处沿块参数的读；做了返回 `true`
-    fn phi_load(&self, ssa: &mut SsaCfg<'_>, mem: &Mem<'_>, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
+    fn phi_load(&self, ssa: &mut SsaCfg<'_>, mem: &FuncAlias, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -381,54 +361,13 @@ impl Func<'_, '_> {
         }
     }
 
-    /// 地址逃逸了的 `alloca`（不在这里的 `alloca` 只被读写与 `getelementptr` 用到）
-    fn escaped_allocas(&self, ssa: &SsaCfg<'_>, r: RegionId) -> IdSet<ValueId> {
-        let mut escaped = IdSet::default();
-        for &b in ssa.region(r).blocks() {
-            for o in ssa.block(b).ops() {
-                if !ssa.op(o).is::<llvm::AllocaOp>() {
-                    continue;
-                }
-                let a = ssa.op(o).result(0);
-                let mut work = vec![a];
-                let mut esc = false;
-                while let Some(v) = work.pop() {
-                    for u in ssa.value(v).uses() {
-                        if let Some(g) = ssa.op(u.op).get::<llvm::GEPOp>() {
-                            if g.base == v && !g.dynamic_indices.contains(&v) {
-                                work.push(ssa.op(u.op).result(0));
-                                continue;
-                            }
-                        } else if let Some(l) = ssa.op(u.op).get::<llvm::LoadOp>() {
-                            if l.addr == v {
-                                continue;
-                            }
-                        } else if let Some(s) = ssa.op(u.op).get::<llvm::StoreOp>() {
-                            if s.addr == v && s.value != v {
-                                continue;
-                            }
-                        }
-                        esc = true;
-                    }
-                }
-                if esc {
-                    escaped.insert(a);
-                }
-            }
-        }
-        escaped
-    }
-
     /// op 的写（不写为空）
-    fn clobber(&self, ssa: &SsaCfg<'_>, mem: &Mem<'_>, o: OpId) -> Vec<Clobber> {
-        if let Some(l) = ssa.op(o).get::<llvm::LoadOp>() {
-            return if l.volatile_ || l.ordering.is_some() { vec![Clobber::Escaped] } else { Vec::new() };
-        }
-        if let Some(s) = ssa.op(o).get::<llvm::StoreOp>() {
-            if s.volatile_ || s.ordering.is_some() {
+    fn clobber(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, o: OpId) -> Vec<Clobber> {
+        if let Some(acc) = self.gvn.accesses.of(self.ctx, ssa, o) {
+            if acc.iter().any(|a| a.ordered) {
                 return vec![Clobber::Escaped];
             }
-            return vec![Clobber::At(mem.loc(ssa, s.addr, ssa.value(s.value).ty()))];
+            return acc.into_iter().filter(|a| a.kind == AccessKind::Write).map(Clobber::Write).collect();
         }
         let data = ssa.op(o).data();
         if self.ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
@@ -439,7 +378,7 @@ impl Func<'_, '_> {
                 .iter()
                 .filter(|e| matches!(e.kind, EffectKind::Write | EffectKind::Free) && e.resource == Resource::Memory)
                 .map(|e| match e.on {
-                    Some(v) => Clobber::At(Loc { base: mem.loc(ssa, v, ssa.value(v).ty()).base, off: None, size: None }),
+                    Some(v) => Clobber::At(mem.base_of(ssa, v)),
                     None => Clobber::Escaped,
                 })
                 .collect(),
@@ -447,39 +386,47 @@ impl Func<'_, '_> {
         }
     }
 
-    fn block_clobbers(&self, ssa: &SsaCfg<'_>, mem: &Mem<'_>, b: BlockId) -> Vec<Clobber> {
+    /// 读写 op `o`（`llvm.load` / `llvm.store`）声明的那一处访存
+    fn access(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<Access> {
+        let mut acc = self.gvn.accesses.of(self.ctx, ssa, o)?;
+        (acc.len() == 1).then(|| acc.remove(0))
+    }
+
+    fn block_clobbers(&self, ssa: &SsaCfg<'_>, mem: &FuncAlias, b: BlockId) -> Vec<Clobber> {
         ssa.block(b).ops().flat_map(|o| self.clobber(ssa, mem, o)).collect()
     }
 
     /// 块里自上而下：删冗余读、记下读写的值
-    fn loads(&self, ssa: &mut SsaCfg<'_>, mem: &Mem<'_>, b: BlockId, known: &mut Vec<Known>) {
+    fn loads(&self, ssa: &mut SsaCfg<'_>, mem: &FuncAlias, b: BlockId, known: &mut Vec<Known>) {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for o in ops {
             if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
                 && !l.volatile_
                 && l.ordering.is_none()
             {
-                let loc = mem.loc(ssa, l.addr, &l.res);
+                let Some(acc) = self.access(ssa, o) else { continue };
+                let loc = mem.loc(ssa, &acc);
                 let res = ssa.op(o).result(0);
-                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || same_loc(&k.loc, &loc)) && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
+                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
                 match hit {
                     Some(v) => {
                         ssa.value_mut(res).replace_all_uses(v);
                         ssa.op_mut(o).erase();
                     }
-                    None => known.push(Known { ptr: l.addr, loc, val: res }),
+                    None => known.push(Known { ptr: l.addr, loc, acc, val: res }),
                 }
                 continue;
             }
             for cl in self.clobber(ssa, mem, o) {
-                mem.forget(known, &cl);
+                forget(ssa, mem, known, &cl);
             }
             if let Some(s) = ssa.op(o).get::<llvm::StoreOp>()
                 && !s.volatile_
                 && s.ordering.is_none()
+                && let Some(acc) = self.access(ssa, o)
             {
-                let loc = mem.loc(ssa, s.addr, ssa.value(s.value).ty());
-                known.push(Known { ptr: s.addr, loc, val: s.value });
+                let loc = mem.loc(ssa, &acc);
+                known.push(Known { ptr: s.addr, loc, acc, val: s.value });
             }
         }
     }
@@ -518,71 +465,13 @@ fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
     out
 }
 
-/// 地址分析
-struct Mem<'m> {
-    bits: u32,
-    /// 函数参数
-    args: &'m [ValueId],
-    /// 逃逸了的 `alloca`
-    escaped: &'m IdSet<ValueId>,
-}
-
-impl Mem<'_> {
-    /// 地址 `p` 处类型为 `ty` 的位置
-    fn loc(&self, ssa: &SsaCfg<'_>, mut p: ValueId, ty: &Type<'_>) -> Loc {
-        let mut off = Some(0i64);
-        while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
-            off = match (off, gep_offset(ssa, &g, self.bits)) {
-                (Some(a), Some(d)) => a.checked_add(d),
-                _ => None,
-            };
-            p = g.base;
-        }
-        let base = if ssa.value(p).defining::<llvm::AllocaOp>().is_some() {
-            Base::Alloca(p)
-        } else if let Some(a) = ssa.value(p).defining::<llvm::AddressOfOp>() {
-            match &a.global_name {
-                Attribute::SymbolRef(path) => Base::Global(Str::from(path.iter().map(|s| s.trim_matches('"')).collect::<Vec<_>>().join("::"))),
-                _ => Base::Other(p),
-            }
-        } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
-            Base::Arg(p)
-        } else {
-            Base::Other(p)
-        };
-        Loc { base, off, size: LlvmTy::of_xlen(ty, self.bits).map(|t| t.size()) }
-    }
-
-    /// `a` 与 `b` 可能重叠
-    fn may_alias(&self, a: &Loc, b: &Loc) -> bool {
-        if a.base == b.base {
-            return match (a.off, a.size, b.off, b.size) {
-                (Some(x), Some(m), Some(y), Some(n)) => x < y + n as i64 && y < x + m as i64,
-                _ => true,
-            };
-        }
-        let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_));
-        match (&a.base, &b.base) {
-            _ if identified(&a.base) && identified(&b.base) => false,
-            (Base::Alloca(_), Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_)) => false,
-            // 没逃逸的 `alloca` 只经它自己的地址访问
-            (Base::Alloca(x), _) | (_, Base::Alloca(x)) => self.escaped.contains(x),
-            _ => true,
-        }
-    }
-
-    /// 写 `cl` 之后忘掉可能被改的值
-    fn forget(&self, known: &mut Vec<Known>, cl: &Clobber) {
-        known.retain(|k| match cl {
-            Clobber::At(l) => !self.may_alias(&k.loc, l),
-            Clobber::Escaped => matches!(k.loc.base, Base::Alloca(a) if !self.escaped.contains(&a)),
-        });
-    }
-}
-
-/// 两个位置相同（同一基对象、同一常量偏移）
-fn same_loc(a: &Loc, b: &Loc) -> bool {
-    a.base == b.base && a.off.is_some() && a.off == b.off
+/// 写 `cl` 之后忘掉可能被改的值
+fn forget(ssa: &SsaCfg<'_>, mem: &FuncAlias, known: &mut Vec<Known>, cl: &Clobber) {
+    known.retain(|k| match cl {
+        Clobber::Write(w) => mem.alias(ssa, w, &k.acc) == AliasResult::No,
+        Clobber::At(l) => mem.alias_loc(l, &k.loc) == AliasResult::No,
+        Clobber::Escaped => !mem.unknown_clobbers(&k.loc),
+    });
 }
 
 /// 整数常量（`llvm.mlir.constant`）的值（`i1` 的 `true` 为 1）
@@ -758,5 +647,27 @@ llvm.func @f(%p: !llvm.ptr, %x: i32) -> i32 {
         let body = out.split("\n^bb1(").nth(1).unwrap().split("^bb2:").next().unwrap();
         assert_eq!(body.matches("llvm.load").count(), 1, "{out}");
         assert_eq!(out.split("\n^bb1(").next().unwrap().matches("llvm.load").count(), 1, "{out}");
+    }
+
+    /// 别名层：没逃逸的 noalias 参数指向的内存不会被经别的指针的写改到；没有 noalias 时要重读
+    #[test]
+    fn noalias_argument() {
+        let f = |attr: &str| {
+            alloc::format!(
+                "llvm.func @f(%p: !llvm.ptr{attr}, %q: !llvm.ptr) -> i32 {{
+  %c = llvm.mlir.constant(7 : i32) : i32
+  %a = llvm.load %p : !llvm.ptr -> i32
+  llvm.store %c, %q : i32, !llvm.ptr
+  %b = llvm.load %p : !llvm.ptr -> i32
+  %s = llvm.add %a, %b : i32
+  llvm.return %s : i32
+}}
+"
+            )
+        };
+        let got = run(&f(" {llvm.noalias}"));
+        assert_eq!(got.matches("llvm.load").count(), 1, "{got}");
+        let got = run(&f(""));
+        assert_eq!(got.matches("llvm.load").count(), 2, "{got}");
     }
 }

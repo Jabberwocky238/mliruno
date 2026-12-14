@@ -3,6 +3,8 @@
 //! 查询 [`EffectsTable::of`] 的顺序：
 //! 1. 自身：trait 位 `NoMemoryEffect` 没有副作用，否则取表里登记的实现；`HasRecursiveMemoryEffects`（或实现声明了 [`Effects::RECURSIVE`]）再合并内部各 op 的副作用。
 //!    登记的实现：取出具体 op 结构体，调 [`Effects::effects`]。
+//!    没登记、但 op 定义里声明了访存事实（`MemAccess`，见 `crate::alias`）的：读 / 写各自的地址；volatile / 原子的访问另记一次
+//!    不特定位置的读写。
 //! 2. 自身既没有 `NoMemoryEffect` 也没登记、又不是递归的：`None`，调用方按最坏情况（什么都可能读写）处理。
 
 mod affine;
@@ -119,6 +121,8 @@ impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
 #[derive(Default)]
 pub struct EffectsTable {
     table: Table<dyn Handler>,
+    /// 声明了访存事实的 op
+    accesses: crate::alias::AccessTable,
 }
 
 impl core::ops::Deref for EffectsTable {
@@ -146,6 +150,7 @@ impl EffectsTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::default();
+        t.accesses = crate::alias::AccessTable::upstream();
         t.add::<dialects::cf::Assert>();
         t.add::<dialects::bufferization::CloneOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::gpu::AllocOp>().add::<dialects::gpu::DeallocOp>().add::<dialects::gpu::MemsetOp>().add::<dialects::gpu::MemcpyOp>();
@@ -265,7 +270,7 @@ impl EffectsTable {
         t.add::<dialects::affine::LoadOp>().add::<dialects::affine::VectorLoadOp>().add::<dialects::affine::StoreOp>().add::<dialects::affine::VectorStoreOp>();
         t.add::<dialects::affine::DmaStartOp>().add::<dialects::affine::DmaWaitOp>();
         t.add::<dialects::riscv::Csrrs>().add::<dialects::riscv::CsrrsRv32>();
-        t.add::<dialects::llvm::AllocaOp>().add::<dialects::llvm::LoadOp>().add::<dialects::llvm::StoreOp>().add::<dialects::llvm::InlineAsmOp>().add::<dialects::llvm::NoAliasScopeDeclOp>();
+        t.add::<dialects::llvm::AllocaOp>().add::<dialects::llvm::InlineAsmOp>().add::<dialects::llvm::NoAliasScopeDeclOp>();
         t
     }
 
@@ -299,11 +304,27 @@ impl EffectsTable {
             EffectKind::Write | EffectKind::Free => false})
     }
 
+    /// 由访存事实推出的副作用；`op` 没声明时返回 `false`
+    fn declared(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
+        let Some(acc) = self.accesses.of(ctx, ssa, op) else { return false };
+        for a in &acc {
+            out.push(match a.kind {
+                mlirformat::AccessKind::Read => Effect::read(a.addr),
+                mlirformat::AccessKind::Write => Effect::write(a.addr),
+            });
+        }
+        if acc.iter().any(|a| a.ordered) {
+            out.push(Effect { kind: EffectKind::Write, on: None, resource: Resource::Memory });
+            out.push(Effect { kind: EffectKind::Read, on: None, resource: Resource::Memory });
+        }
+        true
+    }
+
     fn collect(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let o = ssa.op(op).data();
         // 自身的副作用：NoMemoryEffect 没有；否则取登记的实现（同上游：带递归副作用的 op 也可以有自己的，比如 linalg 读写 memref）
         let handler = self.get(o.name());
-        let own = ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) || handler.is_some_and(|h| h.effects(ssa, op, out));
+        let own = ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) || handler.is_some_and(|h| h.effects(ssa, op, out)) || (handler.is_none() && self.declared(ctx, ssa, op, out));
         if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) || handler.is_some_and(|h| h.recursive()) {
             return ssa.op(op).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.collect(ctx, ssa, x, out))));
         }

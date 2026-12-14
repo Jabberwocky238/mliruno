@@ -19,7 +19,7 @@ use crate::{PassCx, Rewriter};
 
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::passes) enum Ty {
+pub(crate) enum Ty {
     Int(u32),
     /// 半精度（`f16` / `bf16`）
     Half,
@@ -54,7 +54,7 @@ impl Ty {
     }
 
     /// 同 [`Ty::of`]，寄存器宽 `xlen`：32 时指针为 [`Ty::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
-    pub(in crate::passes) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
+    pub(crate) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
         match t {
             Type::Index => Some(Self::Int(xlen)),
             _ if xlen == 32 => Some(Self::of(t)?.ptr32()),
@@ -94,7 +94,7 @@ impl Ty {
     }
 
     /// 占的字节数（含尾部填充）
-    pub(in crate::passes) fn size(&self) -> u64 {
+    pub(crate) fn size(&self) -> u64 {
         match self {
             Self::Int(w) => u64::from(w.div_ceil(8)).next_power_of_two(),
             Self::Half => 2,
@@ -246,7 +246,7 @@ pub(super) const fn normalize(v: i64, w: u32) -> i64 {
 }
 
 /// 整数常量的原文（`42`、`-1`、`0x10`）
-pub(in crate::passes) fn parse_int(lit: &str) -> Option<i64> {
+pub(crate) fn parse_int(lit: &str) -> Option<i64> {
     let lit = lit.trim();
     let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
     let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {

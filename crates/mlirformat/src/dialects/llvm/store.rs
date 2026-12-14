@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.store",
-    format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))"
+    format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))",
+    traits(Writes(addr, value), Ordered(volatile_, ordering), AliasScopes(alias_scopes, noalias_scopes))
 )]
 pub struct StoreOp {
     pub value: ValueId,

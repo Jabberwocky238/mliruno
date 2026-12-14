@@ -7,6 +7,7 @@
 mod asmfmt;
 mod format;
 mod mc;
+mod mem_access;
 mod sdm;
 mod verify;
 
@@ -589,6 +590,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     };
     let names = result_names(&schema, &args);
     let check = verify::body(&schema, &args.items)?;
+    let mem = mem_access::expand(&schema, &args.items)?;
     let ident = &schema.ident;
     let verify = quote! {
         impl ::mliruno::format::IRVerify for #ident {
@@ -606,6 +608,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         #ir
         #names
         #verify
+        #mem
         #asm
         #mc
     })

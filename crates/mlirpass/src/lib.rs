@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+mod alias;
 mod behaviors;
 mod error;
 mod pass;

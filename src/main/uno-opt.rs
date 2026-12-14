@@ -477,7 +477,17 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "llvm-remat-constants" => no_opts(&kv).map(|()| Box::new(RematerializeConstants::new()) as Box<dyn Pass>),
         "llvm-constraint-elim" => no_opts(&kv).map(|()| Box::new(ConstraintElimination::new()) as Box<dyn Pass>),
         "llvm-indvars" => no_opts(&kv).map(|()| Box::new(IndVarSimplify::new()) as Box<dyn Pass>),
-        "llvm-licm" => no_opts(&kv).map(|()| Box::new(LoopHoist::new()) as Box<dyn Pass>),
+        "llvm-licm" => {
+            let mut p = LoopHoist::new();
+            for (k, v) in kv {
+                match (k, v) {
+                    ("ptr-bits", "32") => p = p.ptr_bits(32),
+                    ("ptr-bits", "64") => p = p.ptr_bits(64),
+                    _ => return Err(format!("llvm-licm 不认识选项 {k}={v}")),
+                }
+            }
+            Ok(Box::new(p) as Box<dyn Pass>)
+        }
         "llvm-tailcallelim" => no_opts(&kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>),
         "llvm-loop-rotate" => {
             let mut p = LoopRotate::new();

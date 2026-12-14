@@ -108,6 +108,8 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                 });
             }
             Some(ops) if c == "HasParent" => stmts.push(has_parent(ops)),
+            // 访存事实（见 `mem_access.rs`），不是约束
+            Some(_) if super::mem_access::NAMES.iter().any(|n| c == n) => {}
             Some(fields) => {
                 for id in fields {
                     if s.by_ident(id).is_none() {

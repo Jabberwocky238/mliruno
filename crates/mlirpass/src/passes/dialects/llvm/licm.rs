@@ -5,27 +5,47 @@
 //! - 能提的：操作数都在循环外定义（或已提出去）、不读写内存、不会出错的 op——整数 / 浮点运算、比较、`select`、类型转换、
 //!   `getelementptr`、`extractvalue` / `insertvalue`、常量类；整数除法 / 取余只在除数是非零常量（`sdiv` / `srem` 还不能是 -1）时提。
 //!   提出去的 op 多算一次也没有副作用（结果至多是 poison，不用就无妨），所以不要求循环一定执行。
+//! - 读内存（`llvm.load` 等声明了访存事实的读）由别名分析（`crate::alias`）判断：不是 volatile / 原子、地址循环不变、
+//!   循环里没有可能改到它的写（访存不明的 op 只改不到没逃逸的 `alloca`），且提前读不会出错（地址一定能访问：
+//!   带 `llvm.dereferenceable` 的参数、常量大小的 `alloca` 里的常量偏移）。
 //! - 里层循环先提（提到里层前置块，它在外层循环里，外层再接着提）。
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Traits};
+use mlircontext::{Context, OpId, RegionId, Traits};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{Access, AccessKind, At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, mask, width};
 use super::loops::{block_in, loops, Cfg, Loop};
+use crate::alias::{AccessTable, AliasResult, FuncAlias};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
 
 /// 循环不变量外提
-#[derive(Default)]
-pub struct LoopHoist;
+pub struct LoopHoist {
+    ptr_bits: u32,
+    accesses: AccessTable,
+    effects: EffectsTable,
+}
+
+impl Default for LoopHoist {
+    fn default() -> Self {
+        Self { ptr_bits: 64, accesses: AccessTable::upstream(), effects: EffectsTable::upstream() }
+    }
+}
 
 impl LoopHoist {
+    /// 指针 64 位
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// 指针的宽度（32 或 64）
+    pub fn ptr_bits(mut self, bits: u32) -> Self {
+        self.ptr_bits = bits;
+        self
     }
 }
 
@@ -49,8 +69,10 @@ impl Pass for LoopHoist {
                 }
             }
             let Some(cfg) = Cfg::new(ssa, r) else { continue };
+            let fa = FuncAlias::new(ssa, op, r, self.ptr_bits);
+            let mem = Mem { ctx, fa: &fa, accesses: &self.accesses, effects: &self.effects };
             for l in loops(&cfg) {
-                hoist(ssa, r, &cfg, &l);
+                hoist(ssa, r, &cfg, &l, &mem);
             }
         }
         Ok(())
@@ -148,16 +170,74 @@ fn hoistable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     }
 }
 
+/// 判断读能不能提要用的
+struct Mem<'m> {
+    ctx: &'m Context,
+    fa: &'m FuncAlias,
+    accesses: &'m AccessTable,
+    /// 没声明访存事实的 op 退回查副作用（如 `noalias.scope.decl` 登记为无副作用）
+    effects: &'m EffectsTable,
+}
+
+/// 循环里的写
+struct Writes {
+    /// 声明了访存事实的写
+    known: Vec<Access>,
+    /// 有访存不明的 op
+    unknown: bool,
+    /// 有 volatile / 原子的访存
+    ordered: bool,
+}
+
+impl Mem<'_> {
+    fn writes(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> Writes {
+        let mut w = Writes { known: Vec::new(), unknown: false, ordered: false };
+        for &b in &l.body {
+            for o in ssa.block(cfg.blocks[b]).ops() {
+                for x in ssa.op(o).preorder() {
+                    match self.accesses.of(self.ctx, ssa, x) {
+                        Some(acc) => {
+                            w.ordered |= acc.iter().any(|a| a.ordered);
+                            w.known.extend(acc.into_iter().filter(|a| a.kind == AccessKind::Write));
+                        }
+                        // 副作用里只有读的不算写；有写或不明的按访存不明
+                        None => w.unknown |= !self.effects.of(self.ctx, ssa, x).is_some_and(|es| es.iter().all(|e| e.kind == EffectKind::Read && e.resource != Resource::Volatile)),
+                    }
+                }
+            }
+        }
+        w
+    }
+
+    /// 读 `o` 提到循环外后读到的值不变、提前读不会出错
+    fn load_hoistable(&self, ssa: &SsaCfg<'_>, o: OpId, w: &Writes) -> bool {
+        if w.ordered {
+            return false;
+        }
+        let Some(acc) = self.accesses.of(self.ctx, ssa, o) else { return false };
+        let [a] = acc.as_slice() else { return false };
+        if a.kind != AccessKind::Read || a.ordered || ssa.op(o).results().len() != 1 {
+            return false;
+        }
+        let loc = self.fa.loc(ssa, a);
+        if !self.fa.dereferenceable(&loc) || (w.unknown && self.fa.unknown_clobbers(&loc)) {
+            return false;
+        }
+        w.known.iter().all(|x| self.fa.alias(ssa, x, a) == AliasResult::No)
+    }
+}
+
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
-fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn hoist(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_>) -> bool {
     let Some(p) = preheader(ssa, cfg, l) else { return false };
     let Some(term) = ssa.block(cfg.blocks[p]).last_op() else { return false };
+    let writes = mem.writes(ssa, cfg, l);
     let mut moved = false;
     // 按支配树先序走：定义先于使用，提出去的 op 的结果接着算作循环外
     for b in cfg.dom_order(&l.body) {
         let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
         for o in ops {
-            if !hoistable(ssa, o) {
+            if !hoistable(ssa, o) && !mem.load_hoistable(ssa, o, &writes) {
                 continue;
             }
             let invariant = ssa.op(o).operands().iter().all(|&v| {
@@ -245,5 +325,37 @@ mod tests {
 "#;
         let got = run(src);
         assert_eq!(got, want, "{got}");
+    }
+
+    /// 读：noalias + dereferenceable 的参数上的读，循环里只有经别的指针的写、调用，提出去；参数没有 noalias 时不提
+    #[test]
+    fn hoist_noalias_load() {
+        let f = |attr: &str| {
+            alloc::format!(
+                r#"llvm.func @g()
+llvm.func @f(%p: !llvm.ptr{attr}, %q: !llvm.ptr, %n: i64) -> i64 {{
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %f = llvm.getelementptr %p[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  %v = llvm.load %f : !llvm.ptr -> i64
+  llvm.store %i, %q : i64, !llvm.ptr
+  llvm.call @g() : () -> ()
+  %s2 = llvm.add %s, %v : i64
+  %i2 = llvm.add %i, %c1 : i64
+  %c = llvm.icmp "ult" %i2, %n : i64
+  llvm.cond_br %c, ^bb1(%i2, %s2 : i64, i64), ^bb2
+^bb2:
+  llvm.return %s2 : i64
+}}
+"#
+            )
+        };
+        let in_loop = |got: &str| got.split("\n^bb1").nth(1).is_some_and(|body| body.contains("llvm.load"));
+        let got = run(&f(" {llvm.noalias, llvm.dereferenceable = 16 : i64}"));
+        assert!(!in_loop(&got), "{got}");
+        let got = run(&f(" {llvm.dereferenceable = 16 : i64}"));
+        assert!(in_loop(&got), "{got}");
     }
 }
