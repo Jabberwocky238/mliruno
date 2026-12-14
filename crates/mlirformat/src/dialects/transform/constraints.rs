@@ -155,7 +155,7 @@ impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'s
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (reduction, passthrough, elementwise, contraction): (&Option<Attribute<'static>>, &bool, &bool, &Option<Attribute<'static>>)) -> Result<(), String> {
         let n = usize::from(reduction.is_some()) + usize::from(*passthrough) + usize::from(*elementwise) + usize::from(contraction.is_some());
         if n > 1 {
-            return Err(String::from("only one of {'reduction_position', 'passthrough', 'elementwise', 'contraction'} is allowed"));
+            return Err(String::from("only one of {\"reduction_position\", \"passthrough\", \"elementwise\", \"contraction\"} is allowed"));
         }
         if let Some(c) = contraction
             && array_len(c) != 2
@@ -693,6 +693,24 @@ impl crate::TypeConstraint for Transform_AnyHandleOrParam {
 /// 是否实现 `TransformOpInterface`（op 定义的 traits 里声明）
 fn transform_op(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
     ctx.has_trait(ssa.op(o).data(), Traits::TRANSFORM_OP_INTERFACE)
+}
+
+/// `transform.sequence`：`SequenceOp::verify` 的子 op 部分——结尾的 `transform.yield` 以外都要实现 TransformOpInterface
+pub struct Sequence;
+
+impl Constraint<(&RegionId,)> for Sequence {
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, _: OpId, (body,): (&RegionId,)) -> Result<(), String> {
+        let Some(&entry) = ssa.region(*body).blocks().first() else { return Ok(()) };
+        let ops: Vec<OpId> = ssa.block(entry).ops().collect();
+        let rest = match ops.split_last() {
+            Some((&t, rest)) if ssa.op(t).name() == "transform.yield" => rest,
+            _ => &ops[..],
+        };
+        if rest.iter().any(|&c| !transform_op(ctx, ssa, c)) {
+            return Err(String::from("expected children ops to implement TransformOpInterface"));
+        }
+        Ok(())
+    }
 }
 
 /// `transform.named_sequence`：`verifyNamedSequenceOp`（"消耗"标注的检查要接口信息，不在格式层）

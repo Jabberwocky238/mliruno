@@ -1636,9 +1636,10 @@ fn llvm_struct_self_refs(name: &str, body: &str) -> Option<String> {
     Some(format!("<\"{id}\", {packed}({})>", out.join(", ")))
 }
 
-/// 空白按上游打印规整：连续空白并成一个空格，括号内侧与逗号前不留空格（字符串字面量里不动）；本已规整时返回 `None`
+/// 空白按上游打印规整：连续空白并成一个空格，括号内侧与逗号前不留空格，逗号后恰好一个空格（`(i32,i32)` → `(i32, i32)`，
+/// 同上游 `LLVMStructType` 的打印；字符串字面量里不动）；本已规整时返回 `None`
 fn llvm_ws(name: &str, body: &str) -> Option<String> {
-    if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") {
+    if !matches!(name, "llvm.struct" | "llvm.array" | "llvm.func" | "llvm.md_node") || !body.contains(['\n', '\t', '\r']) && !body.contains("  ") && !body.contains("( ") && !body.contains(" )") && !tight_comma(body) {
         return None;
     }
     let mut out = String::with_capacity(body.len());
@@ -1658,10 +1659,15 @@ fn llvm_ws(name: &str, body: &str) -> Option<String> {
             pending = true;
             continue;
         }
-        if pending && !matches!(out.chars().last(), Some('(' | '<' | '[') | None) && !matches!(c, ')' | '>' | ']' | ',') {
+        if pending && !matches!(out.chars().last(), Some('(' | '<' | '[' | ' ') | None) && !matches!(c, ')' | '>' | ']' | ',') {
             out.push(' ');
         }
         pending = false;
+        if c == ',' {
+            out.push_str(", ");
+            prev = c;
+            continue;
+        }
         if c == '"' {
             quoted = true;
         }
@@ -1669,6 +1675,24 @@ fn llvm_ws(name: &str, body: &str) -> Option<String> {
         prev = c;
     }
     (out != body).then_some(out)
+}
+
+/// 有后面紧跟非空白的逗号（不看字符串字面量里的）
+fn tight_comma(body: &str) -> bool {
+    let mut quoted = false;
+    let mut prev = '\0';
+    let mut it = body.chars().peekable();
+    while let Some(c) = it.next() {
+        if quoted {
+            quoted = !(c == '"' && prev != '\\');
+        } else if c == '"' {
+            quoted = true;
+        } else if c == ',' && it.peek().is_some_and(|n| !n.is_whitespace()) {
+            return true;
+        }
+        prev = c;
+    }
+    false
 }
 
 fn quant_uniform_body(name: &str, body: &str) -> Option<String> {

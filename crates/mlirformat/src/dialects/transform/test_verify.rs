@@ -26,7 +26,7 @@ fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
     let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| String::from(m.text()))
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
@@ -46,9 +46,9 @@ fn case_00() {
 
 #[test]
 fn case_01() {
-    err::<transform::YieldOp>(r#"module attributes { transform.with_named_sequence } {
+    err::<transform::NamedSequenceOp>(r#"module attributes { transform.with_named_sequence } {
   transform.named_sequence @foo(%arg0: !transform.any_op {transform.readonly}) {
-    "test.unknown_op" () : () -> ()
+    arith.constant 42.0 : f32
     transform.yield
   }
 }"#, r#"expected children ops to implement TransformOpInterface"#);
@@ -71,7 +71,7 @@ fn case_02() {
 fn case_03() {
     err::<transform::WithPDLPatternsOp>(r#"transform.with_pdl_patterns {
 ^bb0(%arg0: !transform.any_op):
-  "test.something"() : () -> ()
+  arith.constant 42.0 : f32
 }"#, r#"expects only pattern and top-level transform ops in its body"#);
 }
 
@@ -100,7 +100,7 @@ fn case_05() {
 
 #[test]
 fn case_06() {
-    err::<transform::YieldOp>(r#"module attributes { transform.with_named_sequence} {
+    err::<transform::NamedSequenceOp>(r#"module attributes { transform.with_named_sequence} {
   func.func private @foo()
 
   transform.named_sequence @nested(%arg0: !transform.any_op) {
@@ -111,7 +111,7 @@ fn case_06() {
 
 #[test]
 fn case_07() {
-    err::<transform::YieldOp>(r#"module attributes { transform.with_named_sequence} {
+    err::<transform::NamedSequenceOp>(r#"module attributes { transform.with_named_sequence} {
   func.func private @foo()
 
   transform.named_sequence @nested(%arg0: !transform.any_op) -> !transform.op<"builtin.module"> {
@@ -352,14 +352,7 @@ fn case_29() {
 
 #[test]
 fn case_32() {
-    err::<transform::MapForallToBlocks>(r#"func.func public @improperly_sized_grid_dims(%arg0: memref<32x32xf32>, %arg1: memref<32x32xf32>, %arg2: memref<32x32xf32>) {
-  scf.forall (%arg3, %arg4) in (1, 1) {
-    linalg.matmul ins(%arg0, %arg1 : memref<32x32xf32>, memref<32x32xf32>) outs(%arg2 : memref<32x32xf32>)
-  } {mapping = [#gpu.block<x>, #gpu.block<y>]}
-  return
-}
-
-module attributes {transform.with_named_sequence} {
+    err::<transform::MapForallToBlocks>(r#"module attributes {transform.with_named_sequence} {
   transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
     %arg0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
     %5 = transform.gpu.map_forall_to_blocks %arg1 generate_gpu_launch grid_dims = [50, 16] : (!transform.any_op) -> !transform.any_op

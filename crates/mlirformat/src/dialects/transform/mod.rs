@@ -367,7 +367,7 @@ pub enum VectorTransferSplit {
 
 mod syntax;
 mod constraints;
-use constraints::{MatchDims, MatchStructuredDim, MatchStructuredOperand, MatchStructuredResult, MatchStructuredBody, Interchange, HoistPadTranspose, SameResultTypes, MultiTileSizes, PackGreedily, PackTranspose, Pad, Split, TileUsingFor, Vectorize, InnerTileAlignments, BufferizeToAllocation, OneShotBufferize, SimplifyBoundedAffineOps, SuperVectorize, GridDims, Knob, ForeachMatch, SplitHandle, NumAssociations, ApplyRegisteredPass, Transform_LinalgPackOp, Transform_TensorPadOp, Transform_TensorExpandShapeOp, Transform_LinalgTransposeOp, Transform_LinalgUnpackOp, Transform_TensorEmptyOp, Transform_TensorCollapseShapeOp, Transform_TensorExtractSliceOp, Transform_LinalgCopyOp, Transform_BufferizationAllocTensorOp, Transform_AnyHandleType, Transform_AnyHandleOrParam, NamedSequence, WithPdlPatterns};
+use constraints::{MatchDims, MatchStructuredDim, MatchStructuredOperand, MatchStructuredResult, MatchStructuredBody, Interchange, HoistPadTranspose, SameResultTypes, MultiTileSizes, PackGreedily, PackTranspose, Pad, Split, TileUsingFor, Vectorize, InnerTileAlignments, BufferizeToAllocation, OneShotBufferize, SimplifyBoundedAffineOps, SuperVectorize, GridDims, Knob, ForeachMatch, SplitHandle, NumAssociations, ApplyRegisteredPass, Transform_LinalgPackOp, Transform_TensorPadOp, Transform_TensorExpandShapeOp, Transform_LinalgTransposeOp, Transform_LinalgUnpackOp, Transform_TensorEmptyOp, Transform_TensorCollapseShapeOp, Transform_TensorExtractSliceOp, Transform_LinalgCopyOp, Transform_BufferizationAllocTensorOp, Transform_AnyHandleType, Transform_AnyHandleOrParam, NamedSequence, Sequence, WithPdlPatterns};
 mod affine;
 mod arm_neon;
 mod arm_sve;
