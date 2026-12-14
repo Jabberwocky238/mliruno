@@ -185,7 +185,7 @@ impl Machine {
             Some(t) => pm.add(FloatConstantPool::new(t)),
             None => pm,
         };
-        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(LoopHoist::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new());
+        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::new().ptr_bits(bits)).add(GlobalValueNumbering::new().ptr_bits(bits)).add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86RegAlloc::new()),
