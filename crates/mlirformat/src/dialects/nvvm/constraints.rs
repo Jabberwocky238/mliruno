@@ -1175,3 +1175,90 @@ impl Constraint<LdRedArgs<'_>> for Tcgen05LdRed {
         Ok(())
     }
 }
+
+/// `#nvvm.shape<m = 64, n = 8, k = 16>` 里 `key` 的值
+fn shape_dim(a: &Attribute<'_>, key: &str) -> i64 {
+    let s = a.to_string();
+    let Some(i) = s.find(&format!("{key} = ")) else { return 0 };
+    s[i + key.len() + 3..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)
+}
+
+/// `nvvm.wgmma.mma_async`（`WgmmaMmaAsyncOp::verify`）
+pub struct WgmmaMmaAsync;
+
+type WgmmaArgs<'f> = (
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Attribute<'static>,
+    &'f Option<Attribute<'static>>,
+    &'f Type<'static>,
+);
+
+impl Constraint<WgmmaArgs<'_>> for WgmmaMmaAsync {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (shape, ta, tb, td, sa, sb, la, lb, satfinite, results): WgmmaArgs<'_>) -> Result<(), String> {
+        let Some(fields) = struct_fields(results) else { return Err(String::from("expected results to be struct")) };
+        if let Some(t) = fields.iter().find(|t| **t != fields[0]) {
+            return Err(format!("all elements in struct must be same type but there is {t}"));
+        }
+        let (ta, tb, td) = (enum_text(ta), enum_text(tb), enum_text(td));
+        if !["f32", "f16", "s32"].contains(&td.as_str()) {
+            return Err(format!("does not support the given output type {td}"));
+        }
+        if td == "s32" && (enum_text(sa) == "neg" || enum_text(sb) == "neg") {
+            return Err(String::from("has s32 output, scaleA and scaleB cannot be neg"));
+        }
+        let f_acc = td == "f32" || td == "f16";
+        let ok = match ta.as_str() {
+            "f16" => f_acc && tb == "f16",
+            "tf32" => td == "f32" && tb == "tf32",
+            "u8" | "s8" => td == "s32" && (tb == "u8" || tb == "s8"),
+            "b1" => td == "s32" && tb == "b1",
+            "bf16" => f_acc && tb == "bf16",
+            "e4m3" | "e5m2" => f_acc && (tb == "e5m2" || tb == "e4m3"),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("{td} += {ta} * {tb}, it is not supported."));
+        }
+        let (m, n, k) = (shape_dim(shape, "m"), shape_dim(shape, "n"), shape_dim(shape, "k"));
+        if m != 64 {
+            return Err(String::from("shape 'm' must be 64"));
+        }
+        let want_k = match ta.as_str() {
+            "tf32" => 8,
+            "f16" | "bf16" => 16,
+            "s8" | "u8" | "e4m3" | "e5m2" => 32,
+            _ => 256,
+        };
+        if want_k != k {
+            return Err(format!("shape 'k' must be {want_k} for input type {ta}"));
+        }
+        let short = ["u8", "s8", "b1"].contains(&ta.as_str());
+        let n_ok = if short { (8..=32).contains(&n) && n % 8 == 0 || (48..=256).contains(&n) && n % 16 == 0 } else { (8..=256).contains(&n) && n % 8 == 0 };
+        if !n_ok {
+            return Err(format!("has input type {ta} n is set to {n}, it is not supported."));
+        }
+        let (la, lb) = (enum_text(la), enum_text(lb));
+        if ta != "f16" && ta != "bf16" && (la == "col" || lb == "row") {
+            return Err(format!(
+                "given layouts layout_a = {la} and layout_b = {lb} for input types {ta} and {tb} requires transpose. However, this is only supported for: f16 and bf16"
+            ));
+        }
+        let expected = match td.as_str() {
+            "f16" => n / 4,
+            _ => n / 2,
+        };
+        if fields.len() as i64 != expected {
+            return Err(format!("results {expected}, however output struct has {} elements", fields.len()));
+        }
+        if td != "s32" && satfinite.as_ref().is_some_and(|s| enum_text(s) == "satfinite") {
+            return Err(format!(" `satfinite` can be only used with s32 accumulator, however the current accumulator is {td}"));
+        }
+        Ok(())
+    }
+}

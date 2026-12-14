@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.wgmma.mma_async",
     format = "$descriptorA `,` $descriptorB `,` $inouts `,` $shape `,` `D` `[` $typeD `,` $scaleD (`,` $satfinite^)? `]` `,` `A` `[` $typeA `,` $scaleA `,` $layoutA `]` `,` `B` `[` $typeB `,` $scaleB `,` $layoutB `]` attr-dict `:` type($inouts) `->` type($results)",
-    traits(LLVM_AnyStruct(inouts), I64(descriptor_a, descriptor_b), LLVM_AnyStruct(results))
+    traits(LLVM_AnyStruct(inouts), I64(descriptor_a, descriptor_b), LLVM_AnyStruct(results), WgmmaMmaAsync(shape, type_a, type_b, type_d, scale_a, scale_b, layout_a, layout_b, satfinite, results))
 )]
 pub struct WgmmaMmaAsyncOp {
     pub inouts: ValueId,
