@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "xegpu.store_matrix",
     format = "$data `,` $mem_desc `` index_list($offsets, $const_offsets) prop-dict attr-dict `` `:` type(operands)",
-    traits(StoreMatrix(data, mem_desc, subgroup_block_io, layout), WritesAny)
+    traits(StoreMatrix(data, mem_desc, subgroup_block_io, layout), WritesAny, DenseI64ArrayAttr(const_offsets))
 )]
 pub struct StoreMatrixOp {
     pub data: ValueId,

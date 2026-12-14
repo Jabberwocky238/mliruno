@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.store_nd",
     format = "$value `,` $TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))",
-    traits(StoreNd(value, tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout), WritesAny)
+    traits(StoreNd(value, tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout), WritesAny, DenseI64ArrayAttr(const_offsets))
 )]
 pub struct StoreNdOp {
     pub value: ValueId,

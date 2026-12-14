@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.load",
     format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` type(operands) `->` type($value)",
-    traits(LoadGather(source, offsets, mask, chunk_size, l1_hint, l2_hint, l3_hint, layout, contiguity, value), ReadsAny)
+    traits(LoadGather(source, offsets, mask, chunk_size, l1_hint, l2_hint, l3_hint, layout, contiguity, value), ReadsAny, I64Attr(chunk_size), I64Attr(contiguity))
 )]
 pub struct LoadGatherOp {
     pub source: ValueId,

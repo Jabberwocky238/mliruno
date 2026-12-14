@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.prefetch_nd",
     format = "$TensorDesc `` index_list($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))",
-    traits(PrefetchNd(tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout))
+    traits(PrefetchNd(tensor_desc, offsets, const_offsets, l1_hint, l2_hint, l3_hint, layout), DenseI64ArrayAttr(const_offsets))
 )]
 pub struct PrefetchNdOp {
     #[name = "TensorDesc"]

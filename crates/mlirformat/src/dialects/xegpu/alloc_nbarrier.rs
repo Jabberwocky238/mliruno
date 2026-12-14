@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "xegpu.alloc_nbarrier",
     format = "$nbarrier_num attr-dict",
-    traits(AllocNbarrier(nbarrier_num))
+    traits(AllocNbarrier(nbarrier_num), I64Attr(nbarrier_num))
 )]
 pub struct AllocNbarrierOp {
     #[attr(int = "i64")]
