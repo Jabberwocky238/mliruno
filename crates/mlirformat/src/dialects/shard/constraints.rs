@@ -54,10 +54,10 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
         let mut seen = Vec::new();
         for &a in groups.iter().flatten() {
             if a < 0 {
-                return Err(String::from("grid axis is expected to be non-negative"));
+                return Err(crate::VerifyMsg::plain("grid axis is expected to be non-negative"));
             }
             if seen.contains(&a) {
-                return Err(String::from("grid axis duplicated"));
+                return Err(crate::VerifyMsg::plain("grid axis duplicated"));
             }
             seen.push(a);
         }
@@ -67,7 +67,7 @@ impl Constraint<(&Attribute<'static>, &Option<Attribute<'static>>, &Option<Attri
             return Err(String::from("halo sizes and shard offsets are mutually exclusive"));
         }
         if halo != 0 && halo != 2 * groups.iter().filter(|g| !g.is_empty()).count() {
-            return Err(String::from("halo sizes must be specified for all split axes."));
+            return Err(crate::VerifyMsg::plain("halo sizes must be specified for all split axes."));
         }
         Ok(())
     }

@@ -179,10 +179,10 @@ pub struct MmaLoad;
 impl Constraint<(&ValueId, &Type<'static>)> for MmaLoad {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, res): (&ValueId, &Type<'static>)) -> Result<(), String> {
         if !last_dim_unit_stride(ssa.value(*src).ty()) {
-            return Err(String::from("expected source memref most minor dim must have unit stride"));
+            return Err(crate::VerifyMsg::plain("expected source memref most minor dim must have unit stride"));
         }
         if !matches!(mma_operand(res).as_deref(), Some("AOp" | "BOp" | "COp")) {
-            return Err(String::from("only AOp, BOp and COp can be loaded"));
+            return Err(crate::VerifyMsg::plain("only AOp, BOp and COp can be loaded"));
         }
         Ok(())
     }
@@ -194,10 +194,10 @@ pub struct MmaStore;
 impl Constraint<(&ValueId, &ValueId)> for MmaStore {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (src, dst): (&ValueId, &ValueId)) -> Result<(), String> {
         if !last_dim_unit_stride(ssa.value(*dst).ty()) {
-            return Err(String::from("expected destination memref most minor dim must have unit stride"));
+            return Err(crate::VerifyMsg::plain("expected destination memref most minor dim must have unit stride"));
         }
         if mma_operand(ssa.value(*src).ty()).as_deref() != Some("COp") {
-            return Err(String::from("expected the operand matrix being stored to have 'COp' operand type"));
+            return Err(crate::VerifyMsg::plain("expected the operand matrix being stored to have 'COp' operand type"));
         }
         Ok(())
     }
