@@ -1711,3 +1711,11 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
 迁移：先 int（llvm + arith 一起）→ float → mem / ctrl / call → intr / wide / atomic；每步旧规则删掉（顶替，不并存），**产物不许变慢、指令序列不变或更好**（统筹量）。
 预计：五个目录合计 ~18000 行 → 明显下降（以 `arith_to_riscv` 整体消失、三目标的按 op 规则收进 `behaviors/select` 为主）。
 分工：jw238-5b（原 isel 公共层负责人）；12.19 的产物速度内核照做，二者交替，产物速度优先。
+
+**12.19 原因记录（统筹汇总，12-13 晚）**：
+- xxh3 28×：core::arch NEON 内建被标量化（42 查明）→ e7：rustc 后端 SIMD 值表示 + aarch64 NEON 选指令。
+- libm 1.65×：f64 常量 mov+3×movk+fmov 共 5 条，LLVM 常量池 adrp+ldr（cos 350 vs 214 条）→ 5b：浮点 / 宽常量进 .rodata 常量池。
+- deflate 1.36×：① 稠密 switch 降成线性比较链（decompress 312 cmp vs 156）→ 5b：跳转表 / 二分；
+  ② 窄整数扩展没消（decompress +124 ubfx +64 sxtw；compress_inner +71 ubfx +34 sxtw +29 sxth）→ 73：机器层 peephole / 已知位；
+  ③ ldr/str 498 vs ~353，疑溢出 → 73：寄存器分配。
+- 中端：SwitchToLookupTable（同 LLVM SimplifyCFG；atan2 象限、hex 字符分类）→ 42。
