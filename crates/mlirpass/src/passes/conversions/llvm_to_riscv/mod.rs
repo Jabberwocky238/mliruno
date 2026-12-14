@@ -40,7 +40,7 @@ use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12};
-use mlirformat::{At, Cursor, Exec, SsaCfg};
+use mlirformat::{At, Cursor, SsaCfg};
 
 pub use self::abi::FloatAbi;
 pub(super) use self::abi::Conv;
@@ -59,25 +59,27 @@ pub(super) use self::emit::{Emit, fits12};
 pub(super) use self::mem::frame_object;
 pub(super) use self::float::{FBin, MinMax, bitcast, fbinary, fcmp, fconstant, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
 pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
-use super::llvm_lower::{Ty, header};
-use super::{Build, ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use super::instruction_select::{InstructionSelect, SelectTarget};
+use super::llvm_lower::Ty;
+use super::{Build, Split};
+use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
-/// llvm → riscv 选指令（XLEN 是类型参数 `X`：[`riscv::Rv64`] / [`riscv::Rv32`]）
-pub struct LlvmToRiscv<X = riscv::Rv64> {
-    rules: RuleTable,
-    behaviors: Behaviors,
+/// llvm → riscv 选指令（XLEN 是类型参数 `X`：[`riscv::Rv64`] / [`riscv::Rv32`]；公共遍历见 [`InstructionSelect`]）
+pub type LlvmToRiscv<X = riscv::Rv64> = InstructionSelect<RiscvSelect<X>>;
+
+/// riscv 选指令的目标差异
+pub struct RiscvSelect<X> {
     cc: Conv<X>,
     fpu: soft::Fpu,
 }
 
-impl Default for LlvmToRiscv<riscv::Rv64> {
+impl Default for InstructionSelect<RiscvSelect<riscv::Rv64>> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl LlvmToRiscv<riscv::Rv64> {
+impl InstructionSelect<RiscvSelect<riscv::Rv64>> {
     /// RV64GC，LP64D
     pub fn new() -> Self {
         Self::rv64()
@@ -94,7 +96,7 @@ impl LlvmToRiscv<riscv::Rv64> {
     }
 }
 
-impl LlvmToRiscv<riscv::Rv32> {
+impl InstructionSelect<RiscvSelect<riscv::Rv32>> {
     /// RV32IMAFDC，ilp32d（指针 32 位，`i64` 放在一对寄存器里）
     pub fn rv32() -> Self {
         Self::rv32_with(FloatAbi::Double)
@@ -106,102 +108,43 @@ impl LlvmToRiscv<riscv::Rv32> {
     }
 }
 
-impl<X: RvXlen> LlvmToRiscv<X> {
+impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
     fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
         // llvm 的整数运算、比较、扩展截断、常量：公共的 Select（`isel.rs`）
         crate::behaviors::register_int(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         crate::behaviors::register_float(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
+        // 两倍寄存器宽的取数 / 存数：公共的 Select（`isel.rs` 的 load64 / store64 把 `addi` 来的地址折进偏移）
+        crate::behaviors::register_wide(&mut rules, isel::RiscvTarget::<X>::new(cc.float));
         int::register::<X>(&mut rules);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);
         atomic::register::<X>(&mut rules);
-        wide::register::<X>(&mut rules);
         mem::register::<X>(&mut rules);
         ctrl::register(&mut rules, cc);
         agg::register::<X>(&mut rules);
         float::register::<X>(&mut rules);
         soft::register(&mut rules, cc);
-        Self { rules, behaviors: Behaviors::upstream(), cc, fpu: FloatAbi::Double }
+        Self::with_rules(RiscvSelect { cc, fpu: FloatAbi::Double }, rules)
     }
 
     /// 硬件的浮点（`-march` 的 F / D）：`Soft` 没有、`Single` 只有 F、`Double`（缺省）都有。硬件没有的浮点类型走软件浮点
     /// （见 `soft.rs`）；调用约定的浮点（`*_with` 给的）不能比它宽
     pub fn fpu(mut self, fpu: FloatAbi) -> Self {
-        self.fpu = fpu;
+        self.target_mut().fpu = fpu;
         self
-    }
-
-    /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
-    pub fn rules_mut(&mut self) -> &mut RuleTable {
-        &mut self.rules
     }
 }
 
-impl<X: RvXlen> Pass for LlvmToRiscv<X> {
+impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
     fn name(&self) -> &str {
         "convert-llvm-to-riscv"
     }
 
-    /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
-    /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
-    fn per_function(&self) -> bool {
-        true
-    }
-
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.one(cx, ssa, op, exec);
-        }
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
-        ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
-        dead_code(ssa, op);
-        Ok(())
-    }
-}
-
-impl<X: RvXlen> LlvmToRiscv<X> {
-    /// 只做函数 `f`（按函数跑时）：函数体、函数头，再在换上的 `func.func` 上收尾；声明删掉后没有收尾
-    fn one<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, f: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let name = self.name();
-        self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
-        let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
-        header(cx, ssa, f);
-        // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
-        let at = match prev {
-            Some(q) => ssa.op(q).next(),
-            None => block.and_then(|b| ssa.block(b).first_op()),
-        };
-        if let Some(n) = at.filter(|&n| Some(n) != next) {
-            ReconcileUnrealizedCasts::new().run(cx, ssa, n, exec)?;
-            dead_code(ssa, n);
-        }
-        Ok(())
-    }
-
-    /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
-    /// 函数体与函数头
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
-        }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
-        for f in funcs {
-            if !skip.contains(&f) {
-                self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
-            }
-            const_pool(cx, ssa, f);
-            header(cx, ssa, f);
-        }
-        Ok(())
-    }
-
-    /// 函数 `f` 的函数体
-    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         super::llvm_lower::prepare(ssa, ssa.op(f).region(0));
         let xlen = X::BITS;
@@ -211,7 +154,7 @@ impl<X: RvXlen> LlvmToRiscv<X> {
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`
         // 要知道函数的签名，不走规则
         {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
             mem::frame_objects::<X>(&mut rw, f);
             if let Some(h) = hidden
                 && !ctrl::demoted_returns::<X>(&mut rw, f, h)
@@ -227,26 +170,16 @@ impl<X: RvXlen> LlvmToRiscv<X> {
                 ctrl::va_starts(&mut rw, f, self.cc, &fixed);
             }
         }
-        apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
+        Ok(true)
+    }
 
-        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了
-        loop {
-            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
-                .into_iter()
-                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
-                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
-                .collect();
-            if dead.is_empty() {
-                break;
-            }
-            for o in dead.into_iter().rev() {
-                ssa.op_mut(o).erase();
-            }
-        }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
-        }
-        Ok(())
+    /// 整个模块一起做时，函数头之前补上常量池
+    fn before_header(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) {
+        const_pool(cx, ssa, f);
+    }
+
+    fn removable(&self, name: &str) -> bool {
+        removable(name)
     }
 }
 
@@ -284,29 +217,6 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg
         }
     }
     Ok(hidden)
-}
-
-/// 对函数 `f` 里的 op 逐个试 `rules`：常量（`is_const`）最后做，能折成立即数的用完就没人用了，删掉，其余的再试
-pub(super) fn apply_rules(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, is_const: impl Fn(&SsaCfg<'_>, OpId) -> bool) {
-    let ops = Split::ops_within(ssa, f, &[]);
-    let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| is_const(ssa, o));
-    for o in others {
-        if ssa.op(o).exists() {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
-            rules.apply(o, &mut rw);
-        }
-    }
-    for o in consts {
-        if !ssa.op(o).exists() {
-            continue;
-        }
-        if !ssa.value(ssa.op(o).result(0)).has_uses() {
-            ssa.op_mut(o).erase();
-            continue;
-        }
-        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
-        rules.apply(o, &mut rw);
-    }
 }
 
 /// 函数 `f` 用到的常量池（[`F64_POOL`]）里还没有的全局量，补在 `f` 之前：`memref.global "private" constant`，
@@ -348,23 +258,9 @@ fn has_effects(name: &str) -> bool {
     matches!(n, "call" | "jal" | "jalr" | "ecall" | "ebreak") || n.starts_with("amo") || n.starts_with("lr_") || n.starts_with("sc_") || n.starts_with("csr")
 }
 
-/// 反复删掉 `root` 里结果都没人用、没有副作用的 riscv op，直到不再变化
-pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
-    loop {
-        let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
-            .into_iter()
-            .filter(|&o| {
-                let name = ssa.op(o).name();
-                name.starts_with("riscv.") && !has_effects(name) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses())
-            })
-            .collect();
-        if dead.is_empty() {
-            return;
-        }
-        for o in dead.into_iter().rev() {
-            ssa.op_mut(o).erase();
-        }
-    }
+/// 结果没人用就能删的 riscv op（没有副作用的）
+pub(super) fn removable(name: &str) -> bool {
+    name.starts_with("riscv.") && !has_effects(name)
 }
 
 /// llvm 函数的签名（见 [`abi::llvm_sig`]）：（结果，各固定参数，是否变参）

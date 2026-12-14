@@ -187,6 +187,16 @@ impl<X: RvXlen, W: RvWidth> RvIsel<'_, '_, '_, X, W> {
         if cond & 1 == 1 { self.e.xori(lt, 1) } else { lt }
     }
 
+    /// 取 / 存两倍寄存器宽的一半（`off` 是 0 或一个寄存器宽）：地址是 `addi` 来的、两半的偏移都放得进 12 位时折进
+    /// 访存的偏移（两半一样折，同原来 `wide.rs` 的 `address`）
+    fn fold(&self, addr: ValueId, off: i32) -> (ValueId, i64) {
+        let step = i64::from(X::BITS / 8);
+        match self.e.rw.ssa().value(addr).defining::<riscv::Addi>() {
+            Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) => (rs1, k + i64::from(off)),
+            _ => (addr, i64::from(off)),
+        }
+    }
+
     /// 32 位形式（RV64 的 `*w`）还是 XLEN 宽的
     const fn w(&self) -> bool {
         W::W32
@@ -589,11 +599,13 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
 
     /// 取 / 存一个寄存器宽（RV64 `ld` / `sd`，RV32 `lw` / `sw`）
     fn load64(&mut self, addr: ValueId, off: i32) -> ValueId {
-        self.e.v(&X::load_word(addr, Gpr::default(), Lo12::Imm(i64::from(off))))
+        let (rs1, off) = self.fold(addr, off);
+        self.e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(off)))
     }
 
     fn store64(&mut self, addr: ValueId, off: i32, data: ValueId) {
-        self.e.op(&X::store_word(data, addr, Lo12::Imm(i64::from(off))));
+        let (rs1, off) = self.fold(addr, off);
+        self.e.op(&X::store_word(data, rs1, Lo12::Imm(off)));
     }
 
     /// 实参是 llvm 值（按调用约定放进参数寄存器，见 `ctrl.rs` 的 `call`）

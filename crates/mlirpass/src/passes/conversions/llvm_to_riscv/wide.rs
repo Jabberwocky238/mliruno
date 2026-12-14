@@ -13,14 +13,13 @@ use crate::passes::RvXlen;
 use alloc::string::String;
 
 use mlircontext::{OpId, Type, ValueId};
-use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::dialects::riscv::{self, Lo12, Gpr};
+use mlirformat::dialects::llvm::ICmpPredicate;
 
 use super::super::Cast;
 use super::abi::Conv;
 use super::ctrl::call;
-use super::emit::{Class, Emit, RV32, fits12, wide};
-use crate::{Rewriter, Rule, RuleTable};
+use super::emit::{Class, Emit, RV32, wide};
+use crate::Rewriter;
 
 /// 两个操作数（都是两倍 XLEN 宽）的（低半，高半）
 fn operands<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, a: ValueId, b: ValueId) -> Option<((ValueId, ValueId), (ValueId, ValueId))> {
@@ -392,63 +391,6 @@ pub(in super::super) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId,
 }
 
 
-/// 访存地址（基址，两半的偏移）：基址是 `addi rs, imm` 且两半的偏移都放得进 12 位时折进去
-fn address<X: RvXlen>(e: &Emit<'_, '_, '_, X>, v: ValueId) -> (ValueId, i64, i64) {
-    let step = i64::from(e.xlen() / 8);
-    match e.rw.ssa().value(v).defining::<riscv::Addi>() {
-        Some(riscv::Addi { rs1, imm: Lo12::Imm(k), rd, .. }) if rd.num.is_none() && fits12(k + step) => (rs1, k, k + step),
-        _ => (v, 0, step),
-    }
-}
-
-fn atomic(o: Option<llvm::AtomicOrdering>) -> bool {
-    !matches!(o, None | Some(llvm::AtomicOrdering::NotAtomic))
-}
-
-/// llvm.load（两倍 XLEN 宽）：两次取（小端：低半在前）
-struct Load<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Load<X> {
-    type Root = llvm::LoadOp;
-
-    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if wide(&r.res, X::BITS).is_none() || atomic(r.ordering) {
-            return false;
-        }
-        let mut e = Emit::<X>::new(rw, op);
-        let Some(addr) = e.get(r.addr) else { return false };
-        let (rs1, o0, o1) = address(&e, addr);
-        let (lo, hi) = (e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(o0))), e.v(&X::load_word(rs1, Gpr::default(), Lo12::Imm(o1))));
-        e.replace_pair(op, lo, hi);
-        true
-    }
-}
-
-/// llvm.store（两倍 XLEN 宽）：两次存
-struct Store<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Store<X> {
-    type Root = llvm::StoreOp;
-
-    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if wide(rw.ssa().value(r.value).ty(), X::BITS).is_none() || atomic(r.ordering) {
-            return false;
-        }
-        let mut e = Emit::<X>::new(rw, op);
-        let Some((d0, d1)) = e.pair(r.value) else { return false };
-        let Some(addr) = e.get(r.addr) else { return false };
-        let (rs1, o0, o1) = address(&e, addr);
-        e.op(&X::store_word(d0, rs1, Lo12::Imm(o0)));
-        e.op(&X::store_word(d1, rs1, Lo12::Imm(o1)));
-        e.rw.erase(op);
-        true
-    }
-}
-
 /// 浮点的运行库后缀：`f32` 为 `sf`，`f64` 为 `df`
 fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
     match Class::of_xlen(t, RV32)? {
@@ -480,7 +422,3 @@ pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
     libcall(rw, op, cc, name, &[arg], alloc::vec![Class::X(xlen), Class::X(xlen)])
 }
 
-/// 登记本文件的规则
-pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData });
-}
