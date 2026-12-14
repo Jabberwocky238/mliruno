@@ -205,7 +205,7 @@ impl<X: RvXlen> Riscv<X> {
     fn new(o: &RiscvRegAlloc<X>) -> Self {
         let mut roles = Roles::default();
         roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>().add::<riscv::Add>();
-        roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
+        roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>().add::<riscv::Invoke>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
         Self { xlen: PhantomData, unwind: o.unwind, roles, fpr_spill: o.fpr_spill, single: o.single, caller_only: o.caller_only }
     }
@@ -241,6 +241,17 @@ impl<'a> MachineOp<'a> for riscv::FsgnjD {
 impl<'a> MachineOp<'a> for riscv::Add {
     fn sp_offset(&self, ssa: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         const_of(ssa, if self.rs1 == sp { self.rs2 } else { self.rs1 })
+    }
+}
+
+/// 调用并终结本块：正常返回落空到第 0 个后继
+impl<'a> MachineOp<'a> for riscv::Invoke {
+    fn is_call(&self) -> bool {
+        true
+    }
+
+    fn fall(&self) -> Option<usize> {
+        Some(0)
     }
 }
 

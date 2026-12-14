@@ -527,8 +527,23 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
 /// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。实参或结果放不下时为 `None`（还没改动）
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+    call_op(rw, op, cc, target, args, fixed, rets, None).map(|(vals, _)| vals)
+}
+
+/// invoke 的两个去向：正常返回（块与实参）、落地块（块与实参）
+type Edges = ((BlockId, Vec<ValueId>), (BlockId, Vec<ValueId>));
+
+/// 同 [`call`]；`invoke` 为 `Some` 时调用是终结 op `riscv.invoke`（正常返回落到 `invoke.0`，展开到 `invoke.1`；隐式写总含
+/// a0 / a1，结果在正常去向的开头拷回）。另返回调用 op
+#[allow(clippy::too_many_arguments)]
+fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
     let xlen = X::BITS;
     let ret_locs = assign(cc, rets, RET_REGS, usize::MAX, false)?;
+    // 正常去向的第一个 op（结果拷回的位置）
+    let normal_first = match &invoke {
+        Some(((d, _), _)) => Some(rw.ssa().block(*d).first_op()?),
+        None => None,
+    };
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
         classes.push(Class::parts(rw.ssa().value(v).ty(), xlen)?);
@@ -549,7 +564,7 @@ pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc:
             implicit_uses.push(place(&mut e, x, c, l, &mut sp)?);
         }
     }
-    let implicit_defs: Vec<AnyReg> = ret_locs
+    let mut implicit_defs: Vec<AnyReg> = ret_locs
         .iter()
         .flatten()
         .map(|l| match *l {
@@ -558,12 +573,29 @@ pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc:
             ArgLoc::Stack(_) => unreachable!("返回值不上栈"),
         })
         .collect();
-    let call = match target {
-        Ok(name) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs }),
-        Err(f) => {
+    let call = match (target, invoke) {
+        (target, Some(((dest, dest_args), (unwind, unwind_args)))) => {
+            // a0 / a1 不是返回值时也作隐式写（排在返回值之后）：展开到落地块时那里是异常指针 / 选择子
+            for n in [10, 11] {
+                if !implicit_defs.contains(&AnyReg::X(Gpr::x(n))) {
+                    implicit_defs.push(AnyReg::X(Gpr::x(n)));
+                }
+            }
+            let (callee, rn) = match target {
+                Ok(name) => (Symbol { name: name.into(), addend: 0 }, None),
+                Err(f) => (Symbol::default(), Some(e.get(f)?)),
+            };
+            e.op(&riscv::Invoke { callee, rn, implicit_uses, implicit_defs, dest, dest_args, unwind, unwind_args })
+        }
+        (Ok(name), None) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs }),
+        (Err(f), None) => {
             let rs1 = e.get(f)?;
             e.op(&riscv::Jalr { rs1, rd: Gpr::RA, offset: Lo12::Imm(0), implicit_uses, implicit_defs, ..Default::default() })
         }
+    };
+    let mut e = match normal_first {
+        Some(first) => Emit::<X>::new(e.rw, first),
+        None => e,
     };
     // 结果：`ra`，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
     let mut vals = Vec::new();
@@ -594,7 +626,143 @@ pub(in super::super) fn call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc:
             });
         }
     }
-    Some(vals)
+    Some((vals, call))
+}
+
+/// llvm.invoke：`riscv.invoke`（同 [`Call`] 的标量 / 两倍宽结果；结果降级、聚合结果的不认）。落地块里的
+/// `llvm.landingpad` 一并转换：异常指针 / 选择子是 invoke 的隐式写 a0 / a1
+struct Invoke<X> {
+    cc: Conv<X>,
+}
+
+impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
+    type Root = llvm::InvokeOp;
+
+    fn rewrite(&self, r: &llvm::InvokeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
+            return false;
+        }
+        let xlen = X::BITS;
+        let rets: Vec<Vec<Class>> = match r.result.first() {
+            None => Vec::new(),
+            Some(t) if agg::leaves_of(t, xlen).is_some() => return false,
+            Some(t) => match Class::parts(t, xlen) {
+                Some(cs) => alloc::vec![cs],
+                None => return false,
+            },
+        };
+        let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
+        let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
+            Some(Attribute::SymbolRef(path)) => match path.last() {
+                Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
+                None => return false,
+            },
+            Some(_) => return false,
+            None => match r.callee_operands.split_first() {
+                Some((&f, rest)) => (Err(f), rest),
+                None => return false,
+            },
+        };
+        let fixed = match &r.var_callee_type {
+            None => usize::MAX,
+            Some(Attribute::Type(mlircontext::Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+                Some(n) => n,
+                None => return false,
+            },
+            Some(_) => return false,
+        };
+        // 聚合实参不认（invoke 里少见）
+        if args.iter().any(|&v| agg::leaves_of(rw.ssa().value(v).ty(), xlen).is_some()) {
+            return false;
+        }
+        // 落地块里的 `llvm.landingpad`（前面可能有重算的常量）；标记要的信息先取好，之后就改 IR 了
+        let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
+        let Some(pad) = pad_marker(rw, lp) else { return false };
+        let get = |rw: &mut Rewriter<'_, '_>, vs: &[ValueId]| -> Option<Vec<ValueId>> {
+            let mut e = Emit::<X>::new(rw, op);
+            vs.iter().map(|&v| e.get(v)).collect()
+        };
+        let (Some(dest_args), Some(unwind_args)) = (get(rw, &r.normal_dest_operands), get(rw, &r.unwind_dest_operands)) else { return false };
+        let edges = ((r.normal_dest, dest_args), (r.unwind_dest, unwind_args));
+        let Some((vals, inv)) = call_op(rw, op, self.cc, target, args, fixed, &rets, Some(edges)) else { return false };
+        let res = |rw: &Rewriter<'_, '_>, n: u8| {
+            let ssa = rw.ssa();
+            ssa.op(inv).results().iter().copied().find(|&v| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(n))).expect("隐式写含 a0 / a1")
+        };
+        let (ptr, sel) = (res(rw, 10), res(rw, 11));
+        if rets.is_empty() {
+            rw.erase(op);
+        } else if is_wide {
+            Cast::replace_many(rw, op, &vals);
+        } else {
+            Cast::replace(rw, op, &[vals[0]]);
+        }
+        landing_pad::<X>(rw, lp, &pad, ptr, sel);
+        true
+    }
+}
+
+/// llvm.landingpad（`lp`）：`riscv.landing_pad` 标记落地点；异常指针 / 选择子（`ptr` / `sel`，invoke 的隐式写 a0 / a1）
+/// 拷回虚拟寄存器。结果的 `extractvalue` 换成对应字段，其余使用者（`resume` 等）经转换取回两个字段
+fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::LandingPad, ptr: ValueId, sel: ValueId) {
+    let mut e = Emit::<X>::new(rw, lp);
+    e.op(pad);
+    let parts = [e.mv_to(ptr, Gpr::default()), e.mv_to(sel, Gpr::default())];
+    let res = e.rw.ssa().op(lp).result(0);
+    let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+    for u in users {
+        let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+        let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+        let Some(&p) = parts.get(i as usize) else { continue };
+        Cast::replace(e.rw, u, &[p]);
+    }
+    Cast::replace_many(e.rw, lp, &parts);
+}
+
+/// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
+fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<riscv::LandingPad> {
+    let ssa = rw.ssa();
+    let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
+    let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
+    let Some(Attribute::SymbolRef(path)) = &f.personality else { return None };
+    Some(riscv::LandingPad { personality: String::from(&**path.last()?), catch_all: !r.operand.is_empty() })
+}
+
+/// llvm.resume：`call _Unwind_Resume(异常指针)`，不返回（`ebreak` 结束本块）。异常指针是落地块的第 0 个字段
+struct Resume<X> {
+    _x: core::marker::PhantomData<fn() -> X>,
+}
+
+/// 结构体 `v` 的第 0 个字段（转换后的值）
+fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, mut v: ValueId) -> Option<ValueId> {
+    for _ in 0..8 {
+        if let Some(c) = rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [p, _] = c.inputs[..]
+        {
+            return Some(p);
+        }
+        let iv = rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
+        if iv.position.dense_values().and_then(|p| p.first().copied()) == Some(0) {
+            return Emit::<X>::new(rw, op).get(iv.value);
+        }
+        v = iv.container;
+    }
+    None
+}
+
+impl<'a, X: RvXlen> Rule<'a> for Resume<X> {
+    type Root = llvm::ResumeOp;
+
+    fn rewrite(&self, r: &llvm::ResumeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(ptr) = field0::<X>(rw, op, r.value) else { return false };
+        // 异常指针已在虚拟寄存器里：拷到 a0 作唯一的实参
+        let mut e = Emit::<X>::new(rw, op);
+        let a0 = e.mv_to(ptr, Gpr::x(10));
+        e.op(&riscv::Call { target: Symbol { name: "_Unwind_Resume".into(), addend: 0 }, implicit_uses: alloc::vec![a0], implicit_defs: Vec::new() });
+        e.rw.create(&riscv::Ebreak::default(), op);
+        e.rw.erase(op);
+        true
+    }
 }
 
 /// llvm.unreachable：`ebreak`（同 LLVM 开 `TrapUnreachable` 时的陷入），块到此结束
@@ -627,5 +795,5 @@ impl<'a> Rule<'a> for Trap {
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
     // llvm.br / cond_br / switch：公共的 Select（`isel.rs`）
     crate::behaviors::register_ctrl(t, super::isel::RiscvTarget::<X>::new(cc.float));
-    t.add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
+    t.add(Return { cc }).add(Call { cc }).add(Invoke { cc }).add(Resume::<X> { _x: core::marker::PhantomData }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy::<X> { _x: core::marker::PhantomData }).add(VaArg::<X> { _x: core::marker::PhantomData });
 }

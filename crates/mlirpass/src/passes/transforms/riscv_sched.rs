@@ -132,6 +132,7 @@ fn model() -> Model {
     m.barrier::<riscv::AmominW>(12).barrier::<riscv::AmominD>(12).barrier::<riscv::AmominuW>(12).barrier::<riscv::AmominuD>(12);
     m.barrier::<riscv::LrW>(8).barrier::<riscv::LrD>(8).barrier::<riscv::ScW>(8).barrier::<riscv::ScD>(8);
     m.barrier::<riscv::Fence>(1).barrier::<riscv::Ebreak>(1).barrier::<riscv::Csrrs>(1).barrier::<riscv::CsrrsRv32>(1);
+    m.barrier::<riscv::Invoke>(1).barrier::<riscv::LandingPad>(1);
     m.barrier::<riscv::Call>(1).barrier::<riscv::Jalr>(1).barrier::<riscv::Jr>(1).barrier::<riscv::J>(1).barrier::<riscv::Bcond>(1).barrier::<riscv::Fallthrough>(1);
     m
 }
@@ -177,6 +178,7 @@ fn rocket() -> Model {
     m.barrier::<riscv::AmominW>(3).barrier::<riscv::AmominD>(3).barrier::<riscv::AmominuW>(3).barrier::<riscv::AmominuD>(3);
     m.barrier::<riscv::LrW>(3).barrier::<riscv::LrD>(3).barrier::<riscv::ScW>(3).barrier::<riscv::ScD>(3);
     m.barrier::<riscv::Fence>(1).barrier::<riscv::Ebreak>(1).barrier::<riscv::Csrrs>(1).barrier::<riscv::CsrrsRv32>(1);
+    m.barrier::<riscv::Invoke>(1).barrier::<riscv::LandingPad>(1);
     m.barrier::<riscv::Call>(1).barrier::<riscv::Jalr>(1).barrier::<riscv::Jr>(1).barrier::<riscv::J>(1).barrier::<riscv::Bcond>(1).barrier::<riscv::Fallthrough>(1);
     m
 }

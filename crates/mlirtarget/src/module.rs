@@ -225,19 +225,22 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
         let o = ssa.op(op);
         let end = starts[k + 1..].iter().map(|&(_, e)| e as u64).find(|&e| e > start as u64).unwrap_or(len);
         // 各目标的 invoke：落地块，与那里的落地标记（personality、是否捕获一切）
-        let unwind = o.get::<aarch64::Invoke>().map(|i| i.unwind).or_else(|| o.get::<x86::Invoke>().map(|i| i.unwind));
+        let unwind = o.get::<aarch64::Invoke>().map(|i| i.unwind).or_else(|| o.get::<x86::Invoke>().map(|i| i.unwind)).or_else(|| o.get::<riscv::Invoke>().map(|i| i.unwind));
         let landing = if let Some(u) = unwind {
             any = true;
             let pad = ssa.block(u).ops().find_map(|x| {
                 let x = ssa.op(x);
-                x.get::<aarch64::LandingPad>().map(|p| (p.personality, p.catch_all)).or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
+                x.get::<aarch64::LandingPad>()
+                    .map(|p| (p.personality, p.catch_all))
+                    .or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
+                    .or_else(|| x.get::<riscv::LandingPad>().map(|p| (p.personality, p.catch_all)))
             });
             let first = ssa.block(u).first_op().and_then(|x| at.get(&x).copied());
             if let Some((p, _)) = &pad {
                 personality.get_or_insert_with(|| p.clone());
             }
             Some((first?, pad.is_some_and(|p| p.1)))
-        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() || o.is::<x86::Call>() || o.is::<x86::CallR64>() {
+        } else if o.is::<aarch64::Bl>() || o.is::<aarch64::Blr>() || o.is::<x86::Call>() || o.is::<x86::CallR64>() || o.is::<riscv::Call>() || o.is::<riscv::Jalr>() {
             None
         } else {
             continue;

@@ -146,6 +146,11 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
         "convert-llvm-to-riscv"
     }
 
+    /// 常量最后；`llvm.resume` 也最后（要落地块已转换，取它的异常指针）
+    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() { 2 } else { 0 }
+    }
+
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
@@ -260,7 +265,7 @@ pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) {
 /// 有副作用的 riscv op（结果没人用也不能删）：调用、原子、`lr` / `sc`
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("riscv.");
-    matches!(n, "call" | "jal" | "jalr" | "ecall" | "ebreak") || n.starts_with("amo") || n.starts_with("lr_") || n.starts_with("sc_") || n.starts_with("csr")
+    matches!(n, "call" | "jal" | "jalr" | "invoke" | "landing_pad" | "ecall" | "ebreak") || n.starts_with("amo") || n.starts_with("lr_") || n.starts_with("sc_") || n.starts_with("csr")
 }
 
 /// 结果没人用就能删的 riscv op（没有副作用的）
