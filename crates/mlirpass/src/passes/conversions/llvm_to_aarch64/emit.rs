@@ -252,6 +252,16 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         W::BITS
     }
 
+    /// 同 [`Self::shifted`]，再加循环右移（`ror` 即 `extr x, x, x, #r`，shift 字段 3）：`and` / `orr` / `eor` 用，`add` / `sub` 没有
+    fn shifted_logic(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
+        if let Some(s) = self.shifted(v) {
+            return Some(s);
+        }
+        let val = self.rw.ssa().value(v);
+        let x = val.defining::<aarch64::Extr>()?;
+        (val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)).then_some((x.rn, 3, x.lsb))
+    }
+
     /// `v` 是只被一处用的常量移位（`lsl` / `lsr` 即 `ubfm`，`asr` 即 `sbfm`，同宽）时的（源，shift 字段，位数）：
     /// 用它的 `add` / `sub` / `and` / `orr` / `eor` 改成移位寄存器形式直接读源（同 LLVM，省一条；移位没人用了，收尾删掉）
     fn shifted(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
@@ -683,7 +693,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -697,7 +707,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
@@ -706,7 +716,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+        let (a, (b, shift, amount)) = match (self.shifted_logic(b), self.shifted_logic(a)) {
             (Some(s), _) => (a, s),
             (None, Some(s)) => (b, s),
             _ => (a, (b, 0, 0)),
