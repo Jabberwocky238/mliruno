@@ -91,6 +91,11 @@ impl Pass for LoopUnroll {
                 if !self.unroll_one(cx, ssa, op, r, &mut rejected, exec) {
                     break;
                 }
+                // 展开出的各份里出口判断都是常量（同 LLVM simplifyLoopAfterUnroll）：先折掉，外层循环才只剩一条回边
+                // （matmul4 的 k 展开后每份的 k < 4 判断都连回 j 的头，j 有 5 条回边、展开不了）
+                if self.combine.run(cx, ssa, op, exec).is_err() {
+                    break;
+                }
             }
             // 完全展开不了的内层循环按运行时次数展开；做过的（按原循环的头，它成了余数循环）不再做
             let mut done = IdSet::default();
@@ -232,12 +237,13 @@ impl LoopUnroll {
             }
         }
         let total = usize::try_from(iters).map_or(usize::MAX, |n| n.saturating_mul(size));
-        if total > self.trial_threshold {
+        // 归纳变量在循环里只当栈上数组（alloca）的下标：展开后下标成常量，之后的 SROA 把数组拆进寄存器（matmul4 的 4×4 数组）；
+        // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽（展开后能提升的栈访问算作省掉的代价）：
+        // 上限放到试展开上限的 STACK_FACTOR 倍，直接展开。matmul4 的 i 循环（里面 j、k 已展开）约 900 个 op，原来被 600 挡住
+        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i]));
+        if total > if stack { self.trial_threshold.saturating_mul(STACK_FACTOR) } else { self.trial_threshold } {
             return false;
         }
-        // 归纳变量在循环里只当栈上数组（alloca）的下标：展开后下标成常量，之后的 SROA 把数组拆进寄存器（matmul4 的 4×4 数组）；
-        // 这份收益 instcombine 试算看不到，同 LLVM 完全展开时对 alloca 的放宽，到试展开的上限都直接展开
-        let stack = c.iv.is_some_and(|i| indexes_stack(ssa, cfg, l, args[i]));
         if total > self.threshold && !stack && !self.folds(cx, ssa, func, r, cfg, l, latch, iters, exec) {
             rejected.insert(hb);
             return false;
@@ -418,6 +424,9 @@ impl LoopUnroll {
         }
     }
 }
+
+/// 只当栈上数组下标的循环完全展开时，大小上限是试展开上限（`trial-threshold`）的几倍
+const STACK_FACTOR: usize = 4;
 
 /// 按运行时次数展开时主循环每圈做几圈原循环
 const RUNTIME_FACTOR: usize = 4;

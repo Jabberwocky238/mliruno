@@ -690,6 +690,16 @@ impl<'a> Rule<'a> for ICmp {
             let new = llvm::ICmpOp { lhs: r.rhs, rhs: r.lhs, predicate: swapped(r.predicate), ..r.clone() };
             return rw.update(op, &new);
         }
+        // 栈上槽的地址不是 0（同 LLVM isKnownNonZero 对 alloca）：切片判空 `ptrtoint(alloca) <= 0` 折掉，
+        // 否则 ptrtoint 让 SROA 把槽当逃逸（matmul4 末尾 m.iter().flatten() 的 m）
+        let alloca_addr = rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>().is_some_and(|p| rw.ssa().value(p.arg).defining::<llvm::AllocaOp>().is_some());
+        if alloca_addr && cb == Some(0) {
+            match r.predicate {
+                ICmpPredicate::Eq | ICmpPredicate::Ule => return to_const(rw, op, 1, 0),
+                ICmpPredicate::Ne | ICmpPredicate::Ugt => return to_const(rw, op, 1, 1),
+                _ => {}
+            }
+        }
         match (r.predicate, cb) {
             (ICmpPredicate::Ult, Some(0)) => return to_const(rw, op, 1, 0),
             (ICmpPredicate::Uge, Some(0)) => return to_const(rw, op, 1, 1),
@@ -1009,6 +1019,22 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 栈上槽的地址判空（切片迭代器的 `ptrtoint <= 0`）折成假
+    #[test]
+    fn alloca_addr_not_null() {
+        let src = r#"llvm.func @f() -> i1 {
+  %n = llvm.mlir.constant(16 : i64) : i64
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %a = llvm.alloca %n x i8 : (i64) -> !llvm.ptr
+  %p = llvm.ptrtoint %a : !llvm.ptr to i64
+  %c = llvm.icmp "ule" %p, %z : i64
+  llvm.return %c : i1
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.icmp"), "{got}");
     }
 
     /// 循环里逐字节写满的 [u8; 4]（op_bswap 的 from_be_bytes）：sroa 把上一圈的字 %p 一层层用掩码清掉再 or 进新字节，

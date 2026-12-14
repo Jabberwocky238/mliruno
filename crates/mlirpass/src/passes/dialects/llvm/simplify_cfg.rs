@@ -559,8 +559,29 @@ impl<'a> Rule<'a> for CondBr {
         if fold_arms(rw, op, r) {
             return true;
         }
+        if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
+            return true;
+        }
         uniform_successors(rw, op)
     }
+}
+
+/// 后继 `dest` 只有 `op` 这一个前驱（另一个后继 `other` 不是它、`op` 不在它里面）：块参数的用处改用传来的值
+/// （同 LLVM 只有一个入值的 phi 直接被替换；cond_br 的后继不合并，块参数留着就挡住常量传播——展开出来的循环各份收到常量下标）
+fn single_pred_args(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId], other: BlockId) -> bool {
+    let ssa = rw.ssa();
+    if dest == other || ssa.op(op).parent_block() == Some(dest) || ssa.block(dest).preds().len() != 1 {
+        return false;
+    }
+    let args = ssa.block(dest).args().to_vec();
+    let mut changed = false;
+    for (a, &v) in args.into_iter().zip(operands) {
+        if a != v && rw.ssa().value(a).has_uses() {
+            rw.replace_all_uses(a, v);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// `v` 是 `op` 所在块的块参数，或在本块里（几步之内）由块参数算出来；入口块（没有前驱可线程化）不算
