@@ -24,9 +24,13 @@ use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFi
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
 const INLINE_LIMIT: usize = 150;
 
+/// Linux 上 x18 可分配（[`Aarch64RegAlloc::use_x18`]）；验证完再打开
+const USE_X18: bool = false;
+
 /// 目标机
 pub(crate) enum Machine {
-    Aarch64,
+    /// `x18`：x18 可分配（Linux；Darwin / Windows / Android 上是保留的平台寄存器）
+    Aarch64 { x18: bool },
     /// x86-64（SysV）
     X86_64,
     /// `abi`：浮点调用约定（`lp64d` 等）；`ext`：启用的扩展
@@ -155,7 +159,7 @@ impl Machine {
             a => Err(format!("不支持 RISC-V 调用约定 `{a}`")),
         };
         Ok(match sess.target.arch {
-            Arch::AArch64 => Machine::Aarch64,
+            Arch::AArch64 => Machine::Aarch64 { x18: sess.target.os == rustc_target::spec::Os::Linux },
             Arch::X86_64 => Machine::X86_64,
             Arch::RiscV64 => Machine::Riscv64 { ext: RiscvExt::new(sess), abi: abi()? },
             Arch::RiscV32 => Machine::Riscv32 { ext: RiscvExt::new(sess), abi: abi()? },
@@ -167,7 +171,7 @@ impl Machine {
     fn dialects(&self) -> Dialects {
         let mut d = Dialects::new();
         match self {
-            Machine::Aarch64 => d.add(Aarch64Isa::default()),
+            Machine::Aarch64 { .. } => d.add(Aarch64Isa::default()),
             Machine::X86_64 => d.add(X86Isa::<Bits64>::default()),
             Machine::Riscv64 { ext, .. } => d.add(ext.dialect::<Rv64>()),
             Machine::Riscv32 { ext, .. } => d.add(ext.dialect::<Rv32>()),
@@ -189,7 +193,7 @@ impl Machine {
     fn passes_for<P: PtrWidth>(&self) -> PassManager {
         // 浮点常量池（模块层，同 ConstantCopyElim 一组）：目标不能便宜生成的浮点常量放进每函数一个的池（同 LLVM 的 ConstantPool）
         let pool = match self {
-            Machine::Aarch64 => Some(PoolTarget::Aarch64),
+            Machine::Aarch64 { .. } => Some(PoolTarget::Aarch64),
             Machine::X86_64 => Some(PoolTarget::X86),
             Machine::Riscv64 { .. } | Machine::Riscv32 { .. } => None,
         };
@@ -216,14 +220,14 @@ impl Machine {
             .add(LoopUnroll::new().full_only().then(Box::new(ScalarReplacementOfAggregates::<P>::new())).then(Box::new(Mem2Reg::new())).then(Box::new(InstCombine::new())));
         // 循环向量化（边界检查先消掉，再展开之前；同 LLVM）：按目标选向量宽度，riscv 不加
         let pm = match self {
-            Machine::Aarch64 => pm.add(mliruno::pass::LoopVectorize::aarch64()),
+            Machine::Aarch64 { .. } => pm.add(mliruno::pass::LoopVectorize::aarch64()),
             Machine::X86_64 => pm.add(mliruno::pass::LoopVectorize::x86()),
             _ => pm,
         };
         let pm = pm.add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(LoopHoist::<P>::new()).add(GlobalValueNumbering::<P>::new());
         // 基本块内 SLP（展开、SROA、GVN 之后：同一行的地址已合并成同一个基址；同 LLVM 在循环 pass 之后）
         let pm = match self {
-            Machine::Aarch64 => pm.add(mliruno::pass::SlpVectorize::aarch64()),
+            Machine::Aarch64 { .. } => pm.add(mliruno::pass::SlpVectorize::aarch64()),
             Machine::X86_64 => pm.add(mliruno::pass::SlpVectorize::x86()),
             _ => pm,
         };
@@ -236,7 +240,7 @@ impl Machine {
         // 循环外对归纳变量旧值的用处改用新值（LSR 的一小块，放在最后一次 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
         let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(LoopRotate::new().exit_uses_only()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {
-            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds())).add(Aarch64PostRa::new()),
+            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(USE_X18 && *x18)).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(X86RegAlloc::new().unwind_tables(self.unwinds())),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv64>::new().unwind_tables(self.unwinds())),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv32>::new().unwind_tables(self.unwinds())),
@@ -246,7 +250,7 @@ impl Machine {
     /// 按架构写 ELF 的写出器
     fn writer(&self) -> ElfWriter {
         match self {
-            Machine::Aarch64 => ElfWriter::new(Aarch64::new()),
+            Machine::Aarch64 { .. } => ElfWriter::new(Aarch64::new()),
             Machine::X86_64 => ElfWriter::new(X86_64),
             Machine::Riscv64 { ext, abi } => ElfWriter::new(Riscv::rv64(ext.elf_flags(*abi))),
             Machine::Riscv32 { ext, abi } => ElfWriter::new(Riscv::rv32(ext.elf_flags(*abi))),

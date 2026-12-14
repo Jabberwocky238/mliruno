@@ -2,7 +2,7 @@
 //! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 aarch64 的寄存器表、op 角色与发射：
 //!
 //! - 通用寄存器：调用者保存的 `x0`–`x13`、`x15`–`x17`、`x30`（返回地址）先用，被调用者保存的 `x19`–`x28`
-//!   （不作帧指针时还有 `x29`）；保留不分配：`x14`（大偏移地址）、`x18`（平台寄存器）、作帧指针时的 `x29`、编号 31（sp / 零寄存器）。
+//!   （不作帧指针时还有 `x29`）；保留不分配：`x14`（大偏移地址）、`x18`（平台寄存器；Linux 上可经 [`Aarch64RegAlloc::use_x18`] 分配）、作帧指针时的 `x29`、编号 31（sp / 零寄存器）。
 //! - 浮点寄存器：调用者保存的 `v0`–`v7`、`v16`–`v31` 先用，被调用者保存的 `v8`–`v15`（只保存低 64 位，正合 `d`）。
 //! - 编号 31：入口块里第一个 `!aarch64.x<31>` 参数是进入时的 sp，其余是零寄存器（选指令保证这个次序），都不参与分配。
 //! - 拷贝是 `add rd, rn, #0`（也能读写 sp）与 `fmov`；`movk` / `bfm` 的结果复用第 0 个 operand；
@@ -27,6 +27,7 @@ use crate::{Pass, PassCx, PassError};
 pub struct Aarch64RegAlloc {
     fast: bool,
     unwind: bool,
+    x18: bool,
 }
 
 impl Aarch64RegAlloc {
@@ -45,6 +46,12 @@ impl Aarch64RegAlloc {
         self.unwind = on;
         self
     }
+
+    /// x18 当普通的调用者保存寄存器分配（同 LLVM：平台寄存器只在 Darwin / Windows / Android 等保留，Linux 上照常分配）
+    pub fn use_x18(mut self, on: bool) -> Self {
+        self.x18 = on;
+        self
+    }
 }
 
 impl Pass for Aarch64RegAlloc {
@@ -58,7 +65,7 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         Ok(())
     }
 }
@@ -112,6 +119,8 @@ struct Aarch64 {
     roles: Roles,
     /// 出调用帧信息（[`Aarch64RegAlloc::unwind_tables`]）
     unwind: bool,
+    /// x18 可分配（[`Aarch64RegAlloc::use_x18`]）
+    x18: bool,
 }
 
 /// aarch64 机器 op 的事实表（分配后的机器层 pass 用）
@@ -138,12 +147,18 @@ impl Aarch64 {
         roles.add::<aarch64::Rev>().add::<aarch64::Rev16>().add::<aarch64::Rev32>().add::<aarch64::LdrReg>().add::<aarch64::LdrbReg>().add::<aarch64::LdrhReg>().add::<aarch64::LdrsbReg>().add::<aarch64::LdrshReg>();
         roles.add::<aarch64::LdrswReg>().add::<aarch64::StrReg>().add::<aarch64::StrbReg>().add::<aarch64::StrhReg>().add::<aarch64::CcmpImm>().add::<aarch64::CcmpReg>().add::<aarch64::CcmnImm>().add::<aarch64::CcmnReg>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
-        Self { roles, unwind: false }
+        Self { roles, unwind: false, x18: false }
     }
 
     /// 出调用帧信息
     const fn unwind(mut self, on: bool) -> Self {
         self.unwind = on;
+        self
+    }
+
+    /// x18 可分配
+    const fn x18(mut self, on: bool) -> Self {
+        self.x18 = on;
         self
     }
 
@@ -911,7 +926,7 @@ impl Isa for Aarch64 {
         }
         RegFile {
             classes: vec![
-                ClassRegs { class: RegClass::Int, caller: (0..=13).chain([15, 16, 17, 30]).collect(), callee, sink: None, ty: Gpr::x(0).into() },
+                ClassRegs { class: RegClass::Int, caller: (0..=13).chain([15, 16, 17]).chain(self.x18.then_some(18)).chain([30]).collect(), callee, sink: None, ty: Gpr::x(0).into() },
                 ClassRegs { class: RegClass::Float, caller: (0..=7).chain(16..=31).collect(), callee: (8..=15).collect(), sink: None, ty: Fpr::new(FpSize::D, 0).into() },
             ],
             sp: 31,
