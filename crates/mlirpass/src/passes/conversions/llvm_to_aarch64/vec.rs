@@ -875,7 +875,7 @@ impl<'a> Rule<'a> for VInsert {
         let mut e = Emit::new(rw, op);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
         // 放进全 0 向量的第 0 道（rustc 后端读 64 位 NEON 向量就是这样）：`fmov d, x` / `fmov s, w` 写低位、清零其余（同 LLVM）
-        if i == 0 && !float && !mask && matches!(lane, 32 | 64) && e.rw.ssa().value(r.vector).defining::<llvm::ZeroOp>().is_some() {
+        if i == 0 && !float && !mask && matches!(lane, 32 | 64) && zero_vector(&e, r.vector) {
             let Some(s) = e.get(r.value) else { return false };
             let x = to_vec(&mut e, s, lane == 64);
             Cast::replace(e.rw, op, &[x]);
@@ -886,6 +886,19 @@ impl<'a> Rule<'a> for VInsert {
         Cast::replace(e.rw, op, &[x]);
         true
     }
+}
+
+/// llvm 值 `v` 是全 0 向量：还没转换的 `llvm.mlir.zero`，或已经转换成 `fmov d, <0>` 的（[`vzero`]；转换会立即改接使用者，
+/// 先转换了的按 llvm op 认不出）
+fn zero_vector(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
+    let ssa = e.rw.ssa();
+    if ssa.value(v).defining::<llvm::ZeroOp>().is_some() {
+        return true;
+    }
+    let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>() else { return false };
+    let [x] = c.inputs[..] else { return false };
+    let Some(f) = ssa.value(x).defining::<aarch64::FmovToFp>() else { return false };
+    e.is_zero_reg(f.rn) || ssa.value(f.rn).defining::<aarch64::Movz>().is_some_and(|m| m.imm16 == 0)
 }
 
 /// `shufflevector` 的掩码（`-1` 为不定，取 `None`）

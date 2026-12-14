@@ -441,7 +441,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     }
 
     /// `v` 是零寄存器：入口块里不是第一个的 `!aarch64.x<31>` 参数
-    fn is_zero_reg(&self, v: ValueId) -> bool {
+    pub(super) fn is_zero_reg(&self, v: ValueId) -> bool {
         let ssa = self.rw.ssa();
         if Gpr::try_from(ssa.value(v).ty()) != Ok(Gpr::x(R31)) {
             return false;
