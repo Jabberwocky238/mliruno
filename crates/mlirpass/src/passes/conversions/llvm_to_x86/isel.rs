@@ -18,6 +18,11 @@ impl IselTarget for X86 {
     /// 与 `vec.rs` 的规则对应：`i8` 乘与移位、变量移位、`i64` 的比较 / 最值 / 算术右移没有；
     /// 16 / 8 位道的洗牌逐道做（不值得）；整数 ⇄ 浮点（道宽不同）还没做
     fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
+        // 整数 ⇄ 浮点：浮点一边是整向量（32 / 64 位道），整数道 8 / 16 / 32（窄的先 punpckl 加宽、或转换后 pack 截断）；
+        // SSE2 没有 32 位无符号与 64 位整数的转换（vec.rs 的 int_to_fp / fp_to_int）
+        if let VecOp::IToF { signed, from: n } | VecOp::FToI { signed, to: n } = op {
+            return float && matches!(lane, 32 | 64) && matches!(n, 8 | 16 | 32) && (signed || n < 32);
+        }
         if float {
             return matches!(lane, 32 | 64)
                 && matches!(op, VecOp::Load | VecOp::Store | VecOp::Splat | VecOp::Insert | VecOp::Extract | VecOp::FCmp | VecOp::Select | VecOp::Shuffle | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg);

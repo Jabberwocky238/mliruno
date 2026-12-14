@@ -734,39 +734,99 @@ impl<'a> Rule<'a> for VBitcast {
     }
 }
 
-/// llvm.sitofp：`vector<4xi32>` → `vector<4xf32>`
-struct VSIToFP;
+/// 整数向量 → 浮点向量（道数相同）：先加宽到 32 位（短向量逐级 punpckl，见 [`widen`]）再 `cvtdq2ps`（4 × f32）/
+/// `cvtdq2pd`（2 × f64，读低 2 道）。SSE2 没有 32 / 64 位无符号与 64 位整数的转换：不转（vector_op 答否）
+fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let (Some((l, n)), Some((fl, true))) = (int_lanes(rw.ssa().value(arg).ty()), lanes(res)) else { return false };
+    if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !signed) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(x) = e.get(arg) else { return false };
+    let x = if l < 32 {
+        let Some(x) = widen(&mut e, x, l, 32, signed) else { return false };
+        x
+    } else {
+        x
+    };
+    let v = if fl == 32 { e.v(&x86::Cvtdq2psRr { src1: x, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvtdq2pdRr { src1: x, dst: VV, ..Default::default() }) };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
 
-impl<'a> Rule<'a> for VSIToFP {
-    type Root = llvm::SIToFPOp;
+/// 浮点向量 → 整数向量（道数相同，向零舍入）：`cvttps2dq`（4 × f32）/ `cvttpd2dq`（2 × f64，写低 2 道）得 32 位，
+/// 更窄的再截（见 [`narrow`]；无符号的值在 i32 的正数范围里，有符号转换也对）。32 位无符号、64 位整数不转
+fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
+    let (Some((fl, true)), Some((l, n))) = (lanes(rw.ssa().value(arg).ty()), int_lanes(res)) else { return false };
+    if n != count(fl) || !matches!(l, 8 | 16 | 32) || (l == 32 && !signed) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some(a) = e.get(arg) else { return false };
+    let x = if fl == 32 { e.v(&x86::Cvttps2dqRr { src1: a, dst: VV, ..Default::default() }) } else { e.v(&x86::Cvttpd2dqRr { src1: a, dst: VV, ..Default::default() }) };
+    let v = if l < 32 {
+        let Some(v) = narrow(&mut e, x, 32, l) else { return false };
+        v
+    } else {
+        x
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
 
-    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(rw.ssa().value(r.arg).ty()) != Some((32, false)) || lanes(&r.res) != Some((32, true)) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = e.v(&x86::Cvtdq2psRr { src1: a, dst: VV, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+/// llvm.sitofp / uitofp（向量）
+struct VIToFP<T> {
+    signed: bool,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> VIToFP<T> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _t: core::marker::PhantomData }
     }
 }
 
-/// llvm.fptosi：`vector<4xf32>` → `vector<4xi32>`（向零舍入）
-struct VFPToSI;
+impl<'a> Rule<'a> for VIToFP<llvm::SIToFPOp> {
+    type Root = llvm::SIToFPOp;
 
-impl<'a> Rule<'a> for VFPToSI {
+    fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        int_to_fp(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+impl<'a> Rule<'a> for VIToFP<llvm::UIToFPOp> {
+    type Root = llvm::UIToFPOp;
+
+    fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        int_to_fp(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+/// llvm.fptosi / fptoui（向量）
+struct VFPToI<T> {
+    signed: bool,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T> VFPToI<T> {
+    const fn new(signed: bool) -> Self {
+        Self { signed, _t: core::marker::PhantomData }
+    }
+}
+
+impl<'a> Rule<'a> for VFPToI<llvm::FPToSIOp> {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if lanes(rw.ssa().value(r.arg).ty()) != Some((32, true)) || lanes(&r.res) != Some((32, false)) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = e.v(&x86::Cvttps2dqRr { src1: a, dst: VV, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fp_to_int(rw, op, self.signed, r.arg, &r.res)
+    }
+}
+
+impl<'a> Rule<'a> for VFPToI<llvm::FPToUIOp> {
+    type Root = llvm::FPToUIOp;
+
+    fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fp_to_int(rw, op, self.signed, r.arg, &r.res)
     }
 }
 
@@ -1302,8 +1362,8 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(VFCmp);
     t.add(VSelect);
     t.add(VBitcast);
-    t.add(VSIToFP);
-    t.add(VFPToSI);
+    t.add(VIToFP::<llvm::SIToFPOp>::new(true)).add(VIToFP::<llvm::UIToFPOp>::new(false));
+    t.add(VFPToI::<llvm::FPToSIOp>::new(true)).add(VFPToI::<llvm::FPToUIOp>::new(false));
     t.add(VExtMask::<llvm::SExtOp>::new(false));
     t.add(VExtMask::<llvm::ZExtOp>::new(true));
     t.add(FMulAdd);
