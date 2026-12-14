@@ -464,7 +464,17 @@ impl<'a> Rule<'a> for EdgeSelect {
         let ssa = rw.ssa();
         let Some(home) = ssa.op(op).parent_block() else { return false };
         let Some(t) = ssa.block(home).last_op() else { return false };
-        let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>().filter(|c| c.condition == r.condition && c.true_dest != c.false_dest) else { return false };
+        // 跳转按 c 或 !c（`xor c, true`：sha256 消息字循环里 Range::next 融合后的 has = i < 16、出口按 !has）
+        let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>().filter(|c| c.true_dest != c.false_dest) else { return false };
+        let inverted = if cb.condition == r.condition {
+            false
+        } else if ssa.value(cb.condition).defining::<llvm::XOrOp>().is_some_and(|x| {
+            (x.lhs == r.condition && super::instcombine::cint(ssa, x.rhs) == Some(1)) || (x.rhs == r.condition && super::instcombine::cint(ssa, x.lhs) == Some(1))
+        }) {
+            true
+        } else {
+            return false;
+        };
         // 用处所在块从哪条边来：Some(true / false)；判不了 None
         let side = |b: BlockId| -> Option<bool> {
             let mut x = b;
@@ -492,7 +502,7 @@ impl<'a> Rule<'a> for EdgeSelect {
                 if b == home {
                     return None;
                 }
-                side(b).map(|t| (u.op, u.index as usize, if t { r.true_value } else { r.false_value }))
+                side(b).map(|t| (u.op, u.index as usize, if t != inverted { r.true_value } else { r.false_value }))
             })
             .collect();
         if fixes.is_empty() {
