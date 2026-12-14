@@ -23,6 +23,9 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
 mod effects;
+/// 沿地址算术往上找基址的步数上限：走不到的块里可以有首尾相接的 `getelementptr` 环（那里不要求支配），不设上限会死循环
+const MAX_CHAIN: usize = 64;
+
 mod layout;
 mod machine;
 mod uses;
@@ -144,7 +147,7 @@ impl FuncAlias {
     /// 地址 `p` 处 `size` 字节的位置
     fn loc_at(&self, ssa: &SsaCfg<'_>, mut p: ValueId, size: Option<u64>) -> MemLoc {
         let mut off = Some(0i64);
-        loop {
+        for _ in 0..MAX_CHAIN {
             let (base, d) = if let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
                 (g.base, gep_offset(ssa, &g, &LlvmLayout { ptr_bits: self.ptr_bits }))
             } else if let Some((b, k)) = machine::derive(ssa, p) {
@@ -336,7 +339,8 @@ pub(crate) fn const_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
 /// 指针 `p` 拆成基址 + 常量字节偏移：越过 [`const_offset`] 算得出的 `getelementptr`，溢出时停下
 pub(crate) fn decompose(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
     let mut off = 0i64;
-    while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
+    for _ in 0..MAX_CHAIN {
+        let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() else { break };
         let Some(sum) = const_offset(ssa, &g).and_then(|d| off.checked_add(d)) else { break };
         off = sum;
         p = g.base;

@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, IdSet, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
@@ -110,7 +110,12 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
 pub(crate) fn uses_of(ssa: &SsaCfg<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<PtrUse> {
     let mut out = Vec::new();
     let mut work = vec![(p, Some(0i64))];
+    // 走不到的块里的 `getelementptr` 环：每个派生地址只展开一次
+    let mut seen: IdSet<ValueId> = IdSet::default();
     while let Some((v, off)) = work.pop() {
+        if !seen.insert(v) {
+            continue;
+        }
         for u in ssa.value(v).uses() {
             let kind = kind_of(ssa, u.op, v);
             if let UseKind::Gep = kind {
@@ -126,7 +131,7 @@ pub(crate) fn uses_of(ssa: &SsaCfg<'_>, p: ValueId, l: &dyn DataLayout) -> Vec<P
 
 /// `p` 落在哪个 `llvm.alloca` 上（往上越过下标全是常量的 `getelementptr`）
 pub(crate) fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
-    loop {
+    for _ in 0..super::MAX_CHAIN {
         let d = ssa.value(p).defining_op()?;
         if ssa.op(d).is::<llvm::AllocaOp>() {
             return Some(d);
@@ -137,4 +142,5 @@ pub(crate) fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
         }
         p = g.base;
     }
+    None
 }

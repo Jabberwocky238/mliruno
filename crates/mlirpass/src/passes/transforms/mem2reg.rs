@@ -17,7 +17,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::dominance::Dominators;
@@ -81,6 +81,8 @@ impl Pass for Mem2Reg {
 /// 一个 region 里的提升计划
 struct RegionPlan {
     blocks: Vec<BlockId>,
+    /// 块 → 在 `blocks` 里的序号（大函数里逐个找是平方的）
+    index: BTreeMap<BlockId, usize>,
     /// 各块的后继（块序号）
     succs: Vec<Vec<usize>>,
     /// 要加块参数的块
@@ -308,7 +310,7 @@ impl Mem2Reg {
                 return None;
             }
         }
-        Some(RegionPlan { blocks, succs, phi })
+        Some(RegionPlan { blocks, index, succs, phi })
     }
 
     /// 沿支配树改写 region `r`：读换成当前值，写更新当前值；遇到子 region 要处理的区域 op 先交给它把值传进去，
@@ -372,7 +374,7 @@ impl Mem2Reg {
             if let Some(t) = ssa.block(b).last_op() {
                 let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
                 for (k, s) in targets.iter().enumerate() {
-                    let Some(si) = rp.blocks.iter().position(|x| x == s) else { continue };
+                    let Some(&si) = rp.index.get(s) else { continue };
                     if !rp.phi[si] {
                         continue;
                     }
@@ -402,23 +404,26 @@ impl Mem2Reg {
                 .iter()
                 .enumerate()
                 .filter_map(|(k, s)| {
-                    let si = plan.blocks.iter().position(|x| x == s)?;
+                    let si = *plan.index.get(s)?;
                     args[si]?;
                     Some((si, *self.branch.operands(ssa, t, k)?.last()?))
                 })
                 .collect()
         };
+        let fw: Vec<Vec<(usize, ValueId)>> = (0..n).map(|j| forwards(ssa, j)).collect();
         let mut changed = true;
         while changed {
             changed = false;
+            // 每个值被转给没用的合流参数的次数
+            let mut forwarded: IdMap<ValueId, usize> = IdMap::default();
+            for &(s, v) in fw.iter().flatten() {
+                if dead[s] {
+                    *forwarded.entry(v).or_insert(0) += 1;
+                }
+            }
             for i in 0..n {
                 let Some(a) = args[i].filter(|_| dead[i]) else { continue };
-                // 用到 `a` 的次数里，转给没用的合流参数的有几次
-                let mut forwarded = 0;
-                for j in 0..n {
-                    forwarded += forwards(ssa, j).iter().filter(|&&(s, v)| v == a && dead[s]).count();
-                }
-                if ssa.value(a).uses().len() != forwarded {
+                if ssa.value(a).uses().len() != forwarded.get(&a).copied().unwrap_or(0) {
                     dead[i] = false;
                     changed = true;
                 }
@@ -429,7 +434,7 @@ impl Mem2Reg {
             let Some(t) = ssa.block(plan.blocks[j]).last_op() else { continue };
             let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
             for (k, s) in targets.iter().enumerate() {
-                let Some(si) = plan.blocks.iter().position(|x| x == s) else { continue };
+                let Some(&si) = plan.index.get(s) else { continue };
                 if args[si].is_none() || !dead[si] {
                     continue;
                 }
