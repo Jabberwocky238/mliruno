@@ -455,7 +455,7 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
 struct EdgeSelect;
 
 /// [`EdgeSelect`] 沿唯一前驱往上走的块数
-const EDGE_WALK: usize = 8;
+const EDGE_WALK: usize = 16;
 
 impl<'a> Rule<'a> for EdgeSelect {
     type Root = llvm::SelectOp;
@@ -475,22 +475,39 @@ impl<'a> Rule<'a> for EdgeSelect {
         } else {
             return false;
         };
-        // 用处所在块从哪条边来：Some(true / false)；判不了 None
+        // 用处所在块从哪条边来：Some(true / false)；判不了 None。往前驱方向搜：每个前驱都判得出且一致才算（if 两支汇合的块：
+        // Range::next 的 select 在回边块里，回边块有两个前驱，都来自头的真边）；走过的块跳过（菱形汇合、环），走到入口块或超过
+        // EDGE_WALK 个块判不了
         let side = |b: BlockId| -> Option<bool> {
-            let mut x = b;
-            for _ in 0..EDGE_WALK {
-                let preds = ssa.block(x).preds();
-                let [u] = preds else { return None };
-                let p = ssa.op(u.op).parent_block()?;
-                if p == home {
-                    if x == home {
-                        return None;
-                    }
-                    return if x == cb.true_dest { Some(true) } else if x == cb.false_dest { Some(false) } else { None };
+            let mut seen: Vec<BlockId> = Vec::new();
+            let mut work = alloc::vec![b];
+            let mut got: Option<bool> = None;
+            while let Some(x) = work.pop() {
+                if seen.contains(&x) {
+                    continue;
                 }
-                x = p;
+                if x == home || seen.len() >= EDGE_WALK {
+                    return None;
+                }
+                seen.push(x);
+                let preds = ssa.block(x).preds();
+                if preds.is_empty() {
+                    return None;
+                }
+                for u in preds {
+                    let p = ssa.op(u.op).parent_block()?;
+                    if p == home {
+                        let t = if x == cb.true_dest { true } else if x == cb.false_dest { false } else { return None };
+                        if got.is_some_and(|g| g != t) {
+                            return None;
+                        }
+                        got = Some(t);
+                    } else {
+                        work.push(p);
+                    }
+                }
             }
-            None
+            got
         };
         let res = ssa.op(op).result(0);
         let fixes: Vec<(OpId, usize, ValueId)> = ssa
@@ -1355,6 +1372,38 @@ llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.select"), "{got}");
+    }
+
+    /// Range::next 的 select 在 if 两支汇合后的回边块里：回边块两个前驱都来自头的真边，next 就是 i + 1
+    #[test]
+    fn select_known_after_diamond() {
+        let src = r#"llvm.func @g(i64)
+llvm.func @h(i64)
+llvm.func @f(%n: i64, %c: i1) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  %lt = llvm.icmp "ult" %i, %n : i64
+  %i1 = llvm.add %i, %c1 : i64
+  %next = llvm.select %lt, %i1, %i : i1, i64
+  llvm.cond_br %lt, ^bb2, ^bb5
+^bb2:
+  llvm.cond_br %c, ^bb3, ^bb4
+^bb3:
+  llvm.call @g(%i) : (i64) -> ()
+  llvm.br ^bb6
+^bb4:
+  llvm.call @h(%i) : (i64) -> ()
+  llvm.br ^bb6
+^bb6:
+  llvm.br ^bb1(%next : i64)
+^bb5:
+  llvm.return
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.select"), "汇合块从两支来、两支都来自头的真边：{got}");
     }
 
     /// bsearch 的 `if let Ok(i) = .. { s += i } else { s ^= 1 }`：两臂各一条纯运算、跳回同一个循环头（循环头另有入口边）→

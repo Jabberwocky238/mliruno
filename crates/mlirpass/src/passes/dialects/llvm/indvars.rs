@@ -61,6 +61,12 @@ impl Pass for IndVarSimplify {
             return run_each(self, cx, ssa, children, exec);
         }
         for r in ssa.op(op).regions().to_vec() {
+            // 同步步进的归纳变量合并成一个：改一处就重算 CFG
+            for _ in 0..16 {
+                if !self.merge_ivs(cx, ssa, r) {
+                    break;
+                }
+            }
             // 出口改成比整数计数器（LFTR）：改一处就重算 CFG，次数有上限
             for _ in 0..16 {
                 if !self.lftr(cx, ssa, r) {
@@ -82,6 +88,66 @@ impl Pass for IndVarSimplify {
 }
 
 impl IndVarSimplify {
+    /// 同步步进的整数归纳变量合并（同 LLVM IndVarSimplify 删冗余的归纳变量）：同一循环头的块参数 a、b，回边上各传自己加同一个
+    /// 常数 C、进入值都是常量（相差 d）或是同一个值（d = 0）时，b 恒等于 a + d（模 2^w 精确，回绕也成立）：b 的用处换成
+    /// a + d，之后 b 没人用、由区域化简删掉。bench 的 input()（Range 的下标与 Vec 的写入位置每圈都加 1）：每圈少一次 add、一个寄存器
+    fn merge_ivs(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        for l in loops(&cfg) {
+            let [latch] = l.latches[..] else { continue };
+            let Some(entering) = l.entering(&cfg) else { continue };
+            let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[entering]);
+            let Some((_, _, init)) = edge_operands(ssa, &self.branches, pb, hb) else { continue };
+            let Some((_, _, next)) = edge_operands(ssa, &self.branches, lb, hb) else { continue };
+            let args = ssa.block(hb).args().to_vec();
+            if init.len() != args.len() || next.len() != args.len() {
+                continue;
+            }
+            // （下标，宽度，步长）
+            let ivs: Vec<(usize, u32, u64)> = (0..args.len())
+                .filter_map(|j| {
+                    let w = width(ssa.value(args[j]).ty()).filter(|&w| w <= 64)?;
+                    let st = offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)?;
+                    Some((j, w, mask(st, w)))
+                })
+                .collect();
+            for (x, &(i, wi, si)) in ivs.iter().enumerate() {
+                for &(j, wj, sj) in &ivs[x + 1..] {
+                    if wi != wj || si != sj || !ssa.value(args[j]).has_uses() {
+                        continue;
+                    }
+                    let d = if init[i] == init[j] {
+                        0
+                    } else {
+                        let (Some(a), Some(b)) = (cint(ssa, init[i]), cint(ssa, init[j])) else { continue };
+                        mask(b.wrapping_sub(a), wi)
+                    };
+                    // b 的用处（除了它自己回边上的 b + C）换成 a + d
+                    let (a, b) = (args[i], args[j]);
+                    let nb = ssa.value(next[j]).defining_op();
+                    let uses: Vec<mlirformat::Use> = ssa.value(b).uses().iter().filter(|u| Some(u.op) != nb).copied().collect();
+                    if uses.is_empty() {
+                        continue;
+                    }
+                    let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
+                    let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
+                    let repl = if d == 0 {
+                        a
+                    } else {
+                        let mut bld = Build::new(ssa, cx.dialects());
+                        let dc = bld.value(&llvm::ConstantOp { value: Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", d as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+                        bld.value(&llvm::AddOp { lhs: a, rhs: dc, res: ty, ..Default::default() }, at)
+                    };
+                    for u in uses {
+                        ssa.op_mut(u.op).set_operand(u.index as usize, repl);
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// 线性函数测试替换（LLVM `linearFunctionTestReplace` 的一种）：循环头里指针归纳变量 p（每圈 `+ s` 字节）以
     /// `icmp eq / ne p, p0 + N`（N 是 s 的正整数倍）出循环，同一循环头另有从常量 c0 起每圈加 1 的整数计数器 i 时，
     /// 出口条件换成 `icmp uge / ult i, c0 + N / s`。两者同步，i 不超过 `c0 + N / s`，所以等价；之后约束消除与本 pass 的
@@ -707,6 +773,29 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(IndVarSimplify::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 下标 i 与写入位置 k 都从 0 起每圈加 1：k 换成 i，循环头只剩一个计数参数
+    #[test]
+    fn merge_lockstep_ivs() {
+        let got = run(r#"llvm.func @g(i64, i64)
+llvm.func @f(%n: i64) {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %k: i64):
+  %lt = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %lt, ^bb2, ^bb3
+^bb2:
+  llvm.call @g(%i, %k) : (i64, i64) -> ()
+  %i1 = llvm.add %i, %c1 : i64
+  %k1 = llvm.add %k, %c1 : i64
+  llvm.br ^bb1(%i1, %k1 : i64, i64)
+^bb3:
+  llvm.return
+}
+"#);
+        assert!(got.lines().any(|l| l.contains("llvm.call @g(%") && { let a: Vec<&str> = l.split(['(', ',', ')']).collect(); a.len() > 2 && a[1].trim() == a[2].trim() }), "两个实参是同一个值：{got}");
     }
 
     /// i 从 0 到 23：`i < 47`、`46 - i < 47` 两个边界检查都折掉；`i < n` 不知道 n，留下
