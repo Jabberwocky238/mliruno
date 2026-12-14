@@ -241,7 +241,7 @@ impl Machine {
 
     /// 跑管线。查错用：环境变量 `MLIRUNO_DUMP_DIR=<目录>` 设了时逐个 pass 跑，每个 pass 之后把模块写成
     /// `<目录>/<CGU>.<序号>-<pass 名>.mlir`（序号从 00 起；`00-input` 是进管线前）；另设 `MLIRUNO_DUMP_FILTER=<子串>`
-    /// 时只写含这个子串（如函数名）的模块。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
+    /// 时只写含这个子串（如函数名）的模块；`MLIRUNO_DUMP_PASSES=<序号,..>` 时只写这几步（大模块逐步全打很慢）。`MLIRUNO_SKIP_PASS=<a,b,..>` 跳过这些 pass（二分查错用）：一项是 pass 名
     /// （`llvm-sroa`，跳过它的每一次）或带序号的 `<序号>-<pass 名>`（`19-llvm-sroa`，序号同 dump 的文件名，只跳这一次）。
     /// 都没设时整条管线一起跑（按函数的 pass 成组并行）
     fn run_passes(&self, dialects: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, path: &Path, exec: &ThreadMulti) -> Result<(), mliruno::pass::PassError> {
@@ -252,12 +252,16 @@ impl Machine {
             return self.passes().run(cx, ssa, exec);
         }
         let filter = std::env::var("MLIRUNO_DUMP_FILTER").ok();
+        let only: Option<Vec<usize>> = std::env::var("MLIRUNO_DUMP_PASSES").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect());
         let cgu = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(d) = &dir {
             let _ = std::fs::create_dir_all(d);
         }
         let dump = |ssa: &SsaCfg<'_>, n: usize, name: &str| {
             let Some(d) = &dir else { return };
+            if only.as_ref().is_some_and(|o| !o.contains(&n)) {
+                return;
+            }
             // 先按符号过滤再打印（大模块整个打印很慢，过滤不中时不必打）
             if filter.as_deref().is_some_and(|f| !mentions(ssa, f)) {
                 return;
