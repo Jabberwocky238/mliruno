@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.comdat_selector",
-    format = "$sym_name $comdat attr-dict"
+    format = "$sym_name $comdat attr-dict",
+    traits(StrAttr(sym_name))
 )]
 pub struct ComdatSelectorOp {
     #[attr(symbol)]

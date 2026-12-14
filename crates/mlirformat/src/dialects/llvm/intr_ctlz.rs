@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.ctlz",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, I1Attr(is_zero_poison))
 )]
 pub struct CountLeadingZerosOp {
     #[name = "in"]

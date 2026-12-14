@@ -6,7 +6,7 @@ use super::common::{take, with_props};
 /// `alignment` 写在 attr-dict 里，为 0 时不写。
 #[mlir::op(
     "llvm.alloca",
-    traits(AllocatesScoped(res))
+    traits(AllocatesScoped(res), I64Attr(alignment), TypeAttr(elem_type))
 )]
 pub struct AllocaOp {
     #[name = "arraySize"]

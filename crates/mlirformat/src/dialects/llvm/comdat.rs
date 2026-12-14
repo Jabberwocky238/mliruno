@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.comdat",
     format = "$sym_name $body attr-dict",
-    traits(NoRegionArguments, NoTerminator, SymbolTable)
+    traits(NoRegionArguments, NoTerminator, SymbolTable, StrAttr(sym_name))
 )]
 pub struct ComdatOp {
     #[attr(symbol)]

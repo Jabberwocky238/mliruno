@@ -6,7 +6,7 @@ use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_ca
 /// 手写，照 MLIR `CallOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
 #[mlir::op(
     "llvm.call",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, StrAttr(modular_format), ArrayAttr(nobuiltins), DenseI32ArrayAttr(allocsize), StrAttr(zero_call_used_regs), StrAttr(trap_func_name), DenseI32ArrayAttr(op_bundle_sizes), ArrayAttr(op_bundle_tags))
 )]
 pub struct CallOp {
     pub callee_operands: Vec<ValueId>,

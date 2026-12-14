@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.matrix.column.major.load",
     format = "$data `,` `<` `stride` `=` $stride `>` attr-dict`:` type($res) `from` qualified(type($data)) `stride` type($stride)",
-    traits(LLVM_AnyPointer(data), AnySignlessInteger(stride), LLVM_AnyVector(res))
+    traits(LLVM_AnyPointer(data), AnySignlessInteger(stride), LLVM_AnyVector(res), I1Attr(is_volatile), I32Attr(rows), I32Attr(columns))
 )]
 pub struct MatrixColumnMajorLoadOp {
     pub data: ValueId,

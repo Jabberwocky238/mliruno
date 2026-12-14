@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.matrix.column.major.store",
     format = "$matrix `,` $data `,` `<` `stride` `=` $stride `>` attr-dict`:` type($matrix) `to` qualified(type($data)) `stride` type($stride)",
-    traits(LLVM_AnyVector(matrix), LLVM_AnyPointer(data), AnySignlessInteger(stride))
+    traits(LLVM_AnyVector(matrix), LLVM_AnyPointer(data), AnySignlessInteger(stride), I1Attr(is_volatile), I32Attr(rows), I32Attr(columns))
 )]
 pub struct MatrixColumnMajorStoreOp {
     pub matrix: ValueId,

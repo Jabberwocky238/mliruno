@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.fence",
     format = "(`syncscope` `(` $syncscope^ `)`)? $ordering attr-dict",
-    traits(Fence(ordering))
+    traits(Fence(ordering), StrAttr(syncscope))
 )]
 pub struct FenceOp {
     pub ordering: AtomicOrdering,

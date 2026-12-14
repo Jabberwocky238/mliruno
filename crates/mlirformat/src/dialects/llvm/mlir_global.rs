@@ -8,7 +8,7 @@ use super::common::{int_attr, parse_common, print_common, str_len, take, with_pr
 /// 手写，照 MLIR `GlobalOp::parse` / `print`。
 #[mlir::op(
     "llvm.mlir.global",
-    traits(IsIsolatedFromAbove, SingleBlock)
+    traits(IsIsolatedFromAbove, SingleBlock, I64Attr(alignment), ConfinedAttr<I32Attr, IntNonNegative>(addr_space), StrAttr(section), ArrayAttr(target_specific_attrs))
 )]
 pub struct GlobalOp {
     #[attr]

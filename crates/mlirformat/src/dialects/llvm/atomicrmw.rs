@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.atomicrmw",
     format = "(`volatile` $volatile_^)? $bin_op $ptr `,` $val (`syncscope` `(` $syncscope^ `)`)? $ordering attr-dict `:` qualified(type($ptr)) `,` type($val)",
-    traits(AllTypesMatch(val, res))
+    traits(AllTypesMatch(val, res), StrAttr(syncscope), I64Attr(alignment))
 )]
 pub struct AtomicRMWOp {
     pub ptr: ValueId,

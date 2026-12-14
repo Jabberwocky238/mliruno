@@ -8,7 +8,7 @@ use crate::Cases;
 /// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
 #[mlir::op(
     "llvm.func",
-    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
+    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove, StrAttr(sym_name), StrAttr(sym_visibility), StrAttr(garbage_collector), ArrayAttr(passthrough), StrAttr(section), I64Attr(alignment), StrAttr(target_cpu), StrAttr(tune_cpu), StrAttr(reciprocal_estimates), StrAttr(prefer_vector_width), BoolAttr(no_signed_zeros_fp_math), StrAttr(fp_contract), StrAttr(instrument_function_entry), StrAttr(instrument_function_exit), StrAttr(modular_format), ArrayAttr(nobuiltins), DenseI32ArrayAttr(allocsize), StrAttr(zero_call_used_regs), DenseI32ArrayAttr(work_group_size_hint), DenseI32ArrayAttr(reqd_work_group_size), I32Attr(intel_reqd_sub_group_size), BoolAttr(use_sample_profile))
 )]
 pub struct LLVMFuncOp {
     pub sym_name: Attribute<'static>,

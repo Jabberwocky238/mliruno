@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "llvm.mlir.global_dtors",
-    format = "`dtors` `=` $dtors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict"
+    format = "`dtors` `=` $dtors `,` `priorities` `=` $priorities `,` `data` `=` $data attr-dict",
+    traits(I32ArrayAttr(priorities), ArrayAttr(data))
 )]
 pub struct GlobalDtorsOp {
     pub dtors: Attribute<'static>,

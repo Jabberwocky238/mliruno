@@ -2,7 +2,8 @@ use super::*;
 
 /// `llvm.intr.ubsantrap <{failureKind = k : i8}> attr-dict`（上游 `prop-dict attr-dict`，宏还不支持 `prop-dict`，手写）
 #[mlir::op(
-    "llvm.intr.ubsantrap"
+    "llvm.intr.ubsantrap",
+    traits(I8Attr(failure_kind))
 )]
 pub struct UBSanTrap {
     #[name = "failureKind"]

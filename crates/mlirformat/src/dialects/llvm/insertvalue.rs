@@ -6,7 +6,7 @@ use super::common::{element_type, parse_position, position_attr, print_position}
 /// 手写：上游格式里有 `custom<InsertExtractValueElementType>`。
 #[mlir::op(
     "llvm.insertvalue",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(container, res), NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(container, res), NoMemoryEffect, DenseI64ArrayAttr(position))
 )]
 pub struct InsertValueOp {
     pub container: ValueId,

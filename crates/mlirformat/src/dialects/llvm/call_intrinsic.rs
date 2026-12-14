@@ -5,7 +5,7 @@ use super::common::{parse_bundles, parse_call_sig, print_bundles, print_call_sig
 /// `llvm.call_intrinsic "name"(args) [bundles]? attr-dict : (arg-types) -> results`。手写，照 MLIR `CallIntrinsicOp::parse` / `print`。
 #[mlir::op(
     "llvm.call_intrinsic",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, StrAttr(intrin), DenseI32ArrayAttr(op_bundle_sizes), ArrayAttr(op_bundle_tags))
 )]
 pub struct CallIntrinsicOp {
     pub args: Vec<ValueId>,

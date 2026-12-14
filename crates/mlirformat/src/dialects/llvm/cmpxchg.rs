@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.cmpxchg",
     format = "(`weak` $weak^)? (`volatile` $volatile_^)? $ptr `,` $cmp `,` $val (`syncscope` `(` $syncscope^ `)`)? $success_ordering $failure_ordering attr-dict `:` qualified(type($ptr)) `,` type($val)",
-    traits(AllTypesMatch(cmp, val))
+    traits(AllTypesMatch(cmp, val), StrAttr(syncscope), I64Attr(alignment))
 )]
 pub struct AtomicCmpXchgOp {
     pub ptr: ValueId,

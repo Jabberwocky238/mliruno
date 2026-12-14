@@ -7,7 +7,7 @@ use crate::Cases;
 /// 手写：上游格式里有 `custom<LLVMLinkage>`。
 #[mlir::op(
     "llvm.mlir.ifunc",
-    traits(IsIsolatedFromAbove)
+    traits(IsIsolatedFromAbove, StrAttr(sym_name), TypeAttr(i_func_type), TypeAttr(resolver_type), ConfinedAttr<I32Attr, IntNonNegative>(address_space))
 )]
 pub struct IFuncOp {
     #[attr(symbol)]

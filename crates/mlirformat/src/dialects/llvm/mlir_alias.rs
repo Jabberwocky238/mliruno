@@ -6,7 +6,7 @@ use super::common::{parse_common, print_common};
 /// 手写，照 MLIR `AliasOp::parse` / `print`。
 #[mlir::op(
     "llvm.mlir.alias",
-    traits(IsIsolatedFromAbove, SingleBlock)
+    traits(IsIsolatedFromAbove, SingleBlock, TypeAttr(alias_type), StrAttr(sym_name))
 )]
 pub struct AliasOp {
     pub alias_type: Attribute<'static>,
