@@ -324,10 +324,68 @@ fn reaches_users(ssa: &SsaCfg<'_>, succ: BlockId, defined: &[ValueId], dest: Blo
 }
 
 fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
-    match thread(ssa, succ, operands)? {
-        (Known::Const(c), t, f) => if c & 1 == 1 { t } else { f },
-        _ => None,
+    if let Some((Known::Const(c), t, f)) = thread(ssa, succ, operands) {
+        return if c & 1 == 1 { t } else { f };
     }
+    thread_const_wide(ssa, succ, operands)
+}
+
+/// 同 [`thread_const`]，但块里可有 ptrtoint / sext / add / sub / and / or / select，块参数与结果可在块外用（改道后本块仍支配
+/// 那些用处，见 [`reaches_users`]）——Option<&T> 的空指针判别（sha1 的 iter_mut().enumerate()：到头时传空指针给下一块判空，
+/// 另一路还用这个指针）。只用于条件定为常量的线程化，且同 LLVM JumpThreading 不跨循环头：本块或新去向是循环头时不做
+/// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
+fn thread_const_wide(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+    if loop_header(ssa, succ) {
+        return None;
+    }
+    let t = ssa.block(succ).last_op()?;
+    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let defined = pure_defs(ssa, succ, t)?;
+    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let (dest, ops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
+    if dest == succ || loop_header(ssa, dest) {
+        return None;
+    }
+    let mapped = ops
+        .iter()
+        .map(|&v| match ssa.value(v).def() {
+            Def::Arg(b, i) if b == succ => Some(operands[i as usize]),
+            Def::Result(o, _) if ssa.op(o).parent_block() == Some(succ) => None,
+            _ => Some(v),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if reaches_users(ssa, succ, &defined, dest) {
+        return None;
+    }
+    Some((dest, mapped))
+}
+
+/// `b` 是循环头：有回边进来，即某个前驱被 `b` 支配（从入口块出发、不经过 `b` 走不到它）；走太远判不了时当作是
+fn loop_header(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
+    let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+    if preds.contains(&b) {
+        return true;
+    }
+    let Some(entry) = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) else { return true };
+    if entry == b {
+        return !preds.is_empty();
+    }
+    // 不经过 b 从入口走得到的块
+    let mut seen: HashSet<BlockId> = HashSet::new();
+    let mut work = alloc::vec![entry];
+    while let Some(x) = work.pop() {
+        if x == b || !seen.insert(x) {
+            continue;
+        }
+        if seen.len() > MAX_WALK * 4 {
+            return true;
+        }
+        if let Some(l) = ssa.block(x).last_op() {
+            work.extend(ssa.op(l).successors().iter().copied());
+        }
+    }
+    // 有前驱走不到 → 它被 b 支配 → 那条边是回边
+    preds.iter().any(|p| !seen.contains(p))
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
@@ -689,6 +747,37 @@ mod tests {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
+    }
+
+    /// 切片迭代器的 Option<&T>（sha1 的 words.iter_mut().enumerate()）：到头时传空指针给下一块判空、判空后另一路还用这个指针——
+    /// 传空指针的那条边直接线程化到出口（判空块与出口都不是循环头）
+    #[test]
+    fn option_ptr_niche_threaded() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i32 {
+  %null = llvm.mlir.zero : !llvm.ptr
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.br ^bb1(%p, %z : !llvm.ptr, i32)
+^bb1(%q: !llvm.ptr, %s: i32):
+  %end = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %end, ^bb3(%null, %q : !llvm.ptr, !llvm.ptr), ^bb2
+^bb2:
+  %n = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb3(%q, %n : !llvm.ptr, !llvm.ptr)
+^bb3(%x: !llvm.ptr, %nx: !llvm.ptr):
+  %xi = llvm.ptrtoint %x : !llvm.ptr to i64
+  %none = llvm.icmp "eq" %xi, %c0 : i64
+  llvm.cond_br %none, ^bb4, ^bb5
+^bb5:
+  %v = llvm.load %x : !llvm.ptr -> i32
+  %s2 = llvm.add %s, %v : i32
+  llvm.br ^bb1(%nx, %s2 : !llvm.ptr, i32)
+^bb4:
+  llvm.return %s : i32
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.mlir.zero"), "空指针那条边应直接到出口：{got}");
     }
 
     /// 默认分支走不到：只是把分支值传下去的 switch 直接跳；别的 switch 最后一个分支当默认分支
