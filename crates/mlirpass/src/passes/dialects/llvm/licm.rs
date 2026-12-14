@@ -111,6 +111,19 @@ pub(super) fn ensure_preheader(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, 
     true
 }
 
+/// `v` 的使用者都把它送进 fp / SIMD 寄存器（结果在 fp / SIMD 寄存器里），或者是结果仍在通用寄存器、再往下 `depth`
+/// 步之内都这样的中间步（`movk` 链等）
+fn feeds_vector(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> bool {
+    use mlirformat::dialects::aarch64::Fpr;
+    let uses = ssa.value(v).uses();
+    !uses.is_empty()
+        && uses.iter().all(|u| {
+            let op = ssa.op(u.op);
+            let &[r] = op.results() else { return false };
+            Fpr::try_from(ssa.value(r).ty()).is_ok() || (depth > 0 && op.data().dialect() != "llvm" && feeds_vector(ssa, r, depth - 1))
+        })
+}
+
 /// `o` 能提：单个结果、没有 region、声明了不碰内存、不会出错
 fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     let op = ssa.op(o);
@@ -126,8 +139,10 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
         return false;
     }
     // 机器方言的常量物化（没有 operand 的 `movz` / `adrp` 等）不提：它们是有意放在用处旁边的（`llvm-remat-constants`、
-    // 寄存器分配的重算），提出去只会占着寄存器跨过整个循环
-    if op.operands().is_empty() && op.data().dialect() != "llvm" {
+    // 寄存器分配的重算），提出去只会占着寄存器跨过整个循环。例外：只喂向量常量的（经 `movk` 等通用寄存器上的中间步，
+    // 最终都给结果在 fp / SIMD 寄存器里的 op，如 `fmov d, x` / `dup v, w`）——向量常量拼起来要好几条，每圈重做划不来，
+    // fp 寄存器也多（op_sum_u8 的 tbl 下标表，同 LLVM 把它们提到循环外）
+    if op.operands().is_empty() && op.data().dialect() != "llvm" && !feeds_vector(ssa, op.result(0), 4) {
         return false;
     }
     // 会陷入的只有 llvm 的整数除法 / 取余
