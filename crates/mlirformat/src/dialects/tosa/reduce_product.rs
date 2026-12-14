@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.reduce_product",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(NoMemoryEffect, TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_TensorAtLeast1D>(input, output), I32Attr(axis))
 )]
 pub struct ReduceProductOp {
     pub input: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.apply_scale",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, TosaResolvableShapeOperands, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, TosaResolvableShapeOperands, Vectorizable, AnyTypeOf<Tosa_IntLike>(value, multiplier, output), AnyTypeOf<Tosa_Int8Like>(shift))
 )]
 pub struct ApplyScaleOp {
     pub value: ValueId,

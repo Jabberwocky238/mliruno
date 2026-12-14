@@ -8,7 +8,7 @@ use mlircontext::Dim;
 /// 写成张量类型，或由初值的类型推出（MLIR 的 `custom<VariableOpTypeOrInitialValue>`）。
 #[mlir::op(
     "tosa.variable",
-    traits(TosaResolvableShapeOperands)
+    traits(TosaResolvableShapeOperands, TypeAttr(type_))
 )]
 pub struct VariableOp {
     #[attr(symbol)]

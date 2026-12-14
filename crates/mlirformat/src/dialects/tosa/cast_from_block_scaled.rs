@@ -3,7 +3,7 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.cast_from_block_scaled",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands, AnyTypeOf<Tosa_MXFPDataTensorAtLeast1D>(input_data), AnyTypeOf<Tosa_MXFPScaleTensorAtLeast1D>(input_scale), AnyTypeOf<Tosa_TensorAtLeast1D>(output_data))
 )]
 pub struct CastFromBlockScaledOp {
     pub input_data: ValueId,

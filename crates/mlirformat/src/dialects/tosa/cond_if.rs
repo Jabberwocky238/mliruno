@@ -6,7 +6,7 @@ use super::*;
 /// 写时取 then region 入口块参数的名字。没有输入时 `-> ..` 照常写（MLIR 的 `printArrowTypeList`）。
 #[mlir::op(
     "tosa.cond_if",
-    traits(HasRecursiveMemoryEffects, SingleBlock, TosaResolvableShapeOperands)
+    traits(HasRecursiveMemoryEffects, SingleBlock, TosaResolvableShapeOperands, AnyTypeOf<Tosa_I1Tensor>(condition), AnyTypeOf<Tosa_Tensor>(input_list, output_list))
 )]
 pub struct IfOp {
     pub condition: ValueId,

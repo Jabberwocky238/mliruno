@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.dim",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands, TosaShapeOperator)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands, TosaShapeOperator, AnyTypeOf<Tosa_TensorAtLeast1D>(input1), I32Attr(axis), AnyTypeOf<Tosa_Shape>(output))
 )]
 pub struct DimOp {
     pub input1: ValueId,
