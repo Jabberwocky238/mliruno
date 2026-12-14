@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.sin",
     format = "$src attr-dict `:` type($src)",
-    traits(F32(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
+    traits(BoolAttr(ftz), F32(src, res), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct SinOp {
     pub src: ValueId,

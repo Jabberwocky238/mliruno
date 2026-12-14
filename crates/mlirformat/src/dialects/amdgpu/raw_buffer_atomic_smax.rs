@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.raw_buffer_atomic_smax",
     format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)",
-    traits(I32(value, indices, sgpr_offset, old_value), AttrSizedOperandSegments, AllTypesMatch(old_value, value), RawBuffer(memref, indices), Reads(memref), Writes(memref))
+    traits(BoolAttr(bounds_check), I32Attr(index_offset), I32(value, indices, sgpr_offset, old_value), AttrSizedOperandSegments, AllTypesMatch(old_value, value), RawBuffer(memref, indices), Reads(memref), Writes(memref))
 )]
 pub struct RawBufferAtomicSmaxOp {
     pub value: ValueId,

@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.convert.f32x2.to.s2f6x2",
     format = "$a `,` $b (`,` $scaleFactor^)? attr-dict `:` type($dst)",
-    traits(F32(a, b), I16(scale_factor), AnyTypeOf<(I16, VectorOfLengthAndType<2, I8>)>(dst))
+    traits(BoolAttr(relu), F32(a, b), I16(scale_factor), AnyTypeOf<(I16, VectorOfLengthAndType<2, I8>)>(dst))
 )]
 pub struct ConvertF32x2ToS2F6x2Op {
     #[dtype(is = f32)]

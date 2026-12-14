@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.dpp",
     format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)",
-    traits(AnyTypeOf<AMDGPU_IntOrFloatOr1DVectorWidthLeq64>(old, src), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands, AllTypesMatch(result, old, src), Dpp(kind, perm_argument))
+    traits(I32Attr(row_mask, bank_mask), BoolAttr(bound_ctrl), AnyTypeOf<AMDGPU_IntOrFloatOr1DVectorWidthLeq64>(old, src), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands, AllTypesMatch(result, old, src), Dpp(kind, perm_argument))
 )]
 pub struct DPPOp {
     pub old: ValueId,

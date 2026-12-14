@@ -689,16 +689,17 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>)> for DmaBase 
     }
 }
 
-/// 方言类型的类型参数（`!amdgpu.tdm_base<i32>`、`!amdgpu.tdm_gather_base<i32, i16>`）
+/// 方言类型的类型参数（`!amdgpu.tdm_base<i32>`、`!amdgpu.tdm_gather_base<i32, i16>`），按打印出的文字取 `<..>` 里逗号分开的各项
 fn type_params(t: &Type<'_>) -> Vec<Type<'static>> {
-    let Some(e) = t.extended() else { return Vec::new() };
-    let params: Vec<Type<'static>> = e.params.iter().filter_map(|a| if let Attribute::Type(t) = a { Some(mlircontext::IntoStatic::into_static(t.clone())) } else { None }).collect();
-    if !params.is_empty() {
-        return params;
+    if t.extended().is_none() {
+        return Vec::new();
     }
-    let body = e.body.as_deref().unwrap_or("").trim();
-    let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
-    inner.split(',').map(str::trim).filter(|s| !s.is_empty()).map(Cursor::fixed_type).collect()
+    let s = t.to_string();
+    let (Some(i), Some(j)) = (s.find('<'), s.rfind('>')) else { return Vec::new() };
+    if i >= j {
+        return Vec::new();
+    }
+    s[i + 1..j].split(',').map(str::trim).filter(|x| !x.is_empty()).map(Cursor::fixed_type).collect()
 }
 
 /// 稠密数组属性的值
@@ -885,6 +886,11 @@ fn int_or_float(t: &Type<'_>) -> bool {
     is_int(t) || is_float(t)
 }
 
+/// `AnyIntegerOrFloat`：无符号性整数或浮点
+fn signless_int_or_float(t: &Type<'_>) -> bool {
+    matches!(t, Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) || is_float(t)
+}
+
 /// 秩为 1 的定长 vector，元素满足 `elem`
 fn fixed_1d(t: &Type<'_>, elem: impl Fn(&Type<'_>) -> bool) -> bool {
     t.shaped().is_some_and(|s| s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() == 1 && !matches!(d[0], Dim::Scalable(_))) && elem(&s.elem))
@@ -896,7 +902,7 @@ pub struct AnyIntegerOrFloatOr1DVector;
 
 impl crate::TypeConstraint for AnyIntegerOrFloatOr1DVector {
     fn holds(ty: &Type<'_>) -> bool {
-        int_or_float(ty) || fixed_1d(ty, int_or_float)
+        signless_int_or_float(ty) || fixed_1d(ty, signless_int_or_float)
     }
 
     fn summary() -> String {
@@ -916,5 +922,19 @@ impl crate::TypeConstraint for AMDGPU_IntOrFloatOr1DVectorWidthLeq64 {
 
     fn summary() -> String {
         String::from("integer or float with element bitwidth <= 64 or fixed-length vector of integer or float with element bitwidth <= 64 values of ranks 1")
+    }
+}
+
+/// `VectorOfMinMaxLengthAndType<MIN, MAX, [T]>`：秩为 1、元素个数在 [MIN, MAX] 的 vector
+#[allow(non_camel_case_types)]
+pub struct VectorOfMinMaxLengthAndType<const MIN: i64, const MAX: i64, T>(core::marker::PhantomData<T>);
+
+impl<const MIN: i64, const MAX: i64, T: crate::TypeConstraint> crate::TypeConstraint for VectorOfMinMaxLengthAndType<MIN, MAX, T> {
+    fn holds(ty: &Type<'_>) -> bool {
+        ty.shaped().is_some_and(|s| s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() == 1) && (MIN..=MAX).contains(&len(ty)) && T::holds(&s.elem))
+    }
+
+    fn summary() -> String {
+        format!("vector of {} values of at least length {MIN} of at most length {MAX}", T::summary())
     }
 }

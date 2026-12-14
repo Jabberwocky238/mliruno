@@ -168,7 +168,7 @@ use constraints::{
 
 #[allow(unused_imports)]
 use constraints::{
-    AMDGPU_DsBarrierStateType, AMDGPU_IntOrFloatOr1DVectorWidthLeq64, AMDGPU_TDMBaseType, AMDGPU_TDMDescriptorType, AMDGPU_TDMGatherBaseType, AnyIntegerOrFloatOr1DVector,
+    VectorOfMinMaxLengthAndType, AMDGPU_DsBarrierStateType, AMDGPU_IntOrFloatOr1DVectorWidthLeq64, AMDGPU_TDMBaseType, AMDGPU_TDMDescriptorType, AMDGPU_TDMGatherBaseType, AnyIntegerOrFloatOr1DVector,
 };
 
 #[cfg(test)]

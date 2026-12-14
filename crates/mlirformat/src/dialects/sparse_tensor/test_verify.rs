@@ -683,3 +683,50 @@ sparse_tensor.print %arg0 : tensor<10x10xf64>
 return
 }"#, "operand #0 must be sparse tensor of any non-token type values");
 }
+
+/// 上游接受的写法（unotest `Dialect/SparseTensor/semi_ring.uno`、`spy_sddmm.uno`，回归误报过 "must end with a terminator"）
+#[test]
+fn upstream_valid() {
+    let semi_ring = r#"#SM = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+#trait = { indexing_maps = [ affine_map<(i,j) -> (i,j)> ], iterator_types = ["parallel", "parallel"] }
+func.func @add_only_where_nonzero(%argA: tensor<8x8xf64, #SM>) -> tensor<8x8xf64, #SM> {
+  %c = arith.constant 2.0 : f64
+  %result = linalg.generic #trait outs(%argA: tensor<8x8xf64, #SM>) {
+    ^bb(%a: f64):
+      %u = sparse_tensor.unary %a : f64 to f64
+        present={
+          ^bb0(%p: f64):
+            %add = arith.addf %p, %c : f64
+            sparse_tensor.yield %add : f64
+        }
+        absent={}
+      linalg.yield %u : f64
+  } -> tensor<8x8xf64, #SM>
+  return %result : tensor<8x8xf64, #SM>
+}"#;
+    assert_eq!(verify::<sparse_tensor::UnaryOp>(semi_ring), Ok(()));
+    let sddmm = r#"#SM = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
+#trait = { indexing_maps = [ affine_map<(i,j,k) -> (i,k)>, affine_map<(i,j,k) -> (k,j)>, affine_map<(i,j,k) -> (i,j)> ], iterator_types = ["parallel", "parallel", "reduction"] }
+func.func @sparse_sampled_dd(%argA: tensor<8x8xf64>, %argB: tensor<8x8xf64>, %argS: tensor<8x8xf64, #SM>) -> tensor<8x8xf64, #SM> {
+  %f0 = arith.constant 0.0 : f64
+  %result = linalg.generic #trait ins(%argA, %argB: tensor<8x8xf64>, tensor<8x8xf64>) outs(%argS: tensor<8x8xf64, #SM>) {
+    ^bb(%a: f64, %b: f64, %s: f64):
+      %u = sparse_tensor.unary %s : f64 to f64
+        present={
+          ^bb0(%p: f64):
+            %mul = arith.mulf %a, %b : f64
+            sparse_tensor.yield %mul : f64
+        }
+        absent={}
+      %r = sparse_tensor.reduce %s, %u, %f0 : f64 {
+        ^bb0(%p: f64, %q: f64):
+          %add = arith.addf %p, %q : f64
+          sparse_tensor.yield %add : f64
+      }
+      linalg.yield %r : f64
+  } -> tensor<8x8xf64, #SM>
+  return %result : tensor<8x8xf64, #SM>
+}"#;
+    assert_eq!(verify::<sparse_tensor::UnaryOp>(sddmm), Ok(()));
+    assert_eq!(verify::<sparse_tensor::ReduceOp>(sddmm), Ok(()));
+}

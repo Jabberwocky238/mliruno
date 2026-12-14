@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.barrier.reduction",
     format = "qualified($reductionOp) $reductionPredicate (`id` `=` $barrierId^)? `->` type($res) attr-dict",
-    traits(I32(barrier_id, reduction_predicate, res))
+    traits(BoolAttr(aligned), I32(barrier_id, reduction_predicate, res))
 )]
 pub struct BarrierReductionOp {
     #[name = "barrierId"]

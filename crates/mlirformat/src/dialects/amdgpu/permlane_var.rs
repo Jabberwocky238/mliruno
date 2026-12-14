@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.permlane_var",
     format = "$src `,` $selector attr-dict `:` type($result)",
-    traits(AnyTypeOf<AnyIntegerOrFloatOr1DVector>(src), I32(selector), AnyTypeOf<AnyIntegerOrFloatOr1DVector>(result), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(result, src))
+    traits(BoolAttr(cross, fetch_inactive, bound_ctrl), AnyTypeOf<AnyIntegerOrFloatOr1DVector>(src), I32(selector), AnyTypeOf<AnyIntegerOrFloatOr1DVector>(result), AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(result, src))
 )]
 pub struct PermlaneVarOp {
     pub src: ValueId,

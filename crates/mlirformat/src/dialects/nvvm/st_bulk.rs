@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.st.bulk",
     format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)",
-    traits(AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>)>(addr), I64(size), BulkStore(init_val))
+    traits(I64Attr(init_val), AnyTypeOf<(LLVM_PointerInAddressSpace<0>, LLVM_PointerInAddressSpace<3>)>(addr), I64(size), BulkStore(init_val))
 )]
 pub struct BulkStoreOp {
     pub addr: ValueId,

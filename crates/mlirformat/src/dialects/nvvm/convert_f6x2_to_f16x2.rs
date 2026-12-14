@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.convert.f6x2.to.f16x2",
     format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)",
-    traits(VectorOfLengthAndType<2, I8>(src), VectorOfLengthAndType<2, F16>(dst))
+    traits(BoolAttr(relu), VectorOfLengthAndType<2, I8>(src), VectorOfLengthAndType<2, F16>(dst))
 )]
 pub struct ConvertF6x2ToF16x2Op {
     pub src: ValueId,

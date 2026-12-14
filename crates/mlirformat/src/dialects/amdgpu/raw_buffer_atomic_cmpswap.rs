@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "amdgpu.raw_buffer_atomic_cmpswap",
     format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)",
-    traits(I32(indices, sgpr_offset), AttrSizedOperandSegments, AllTypesMatch(src, cmp, value), RawBuffer(memref, indices), Reads(memref), Writes(memref))
+    traits(BoolAttr(bounds_check), I32Attr(index_offset), I32(indices, sgpr_offset), AttrSizedOperandSegments, AllTypesMatch(src, cmp, value), RawBuffer(memref, indices), Reads(memref), Writes(memref))
 )]
 pub struct RawBufferAtomicCmpswapOp {
     pub src: ValueId,

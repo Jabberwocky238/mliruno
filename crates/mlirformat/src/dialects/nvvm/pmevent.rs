@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "nvvm.pmevent",
     format = "attr-dict (`id` `=` $eventId^)? (`mask` `=` $maskedEventId^)?",
-    traits(PmEvent(masked_event_id, event_id))
+    traits(I16Attr(masked_event_id), I32Attr(event_id), PmEvent(masked_event_id, event_id))
 )]
 pub struct PMEventOp {
     #[name = "maskedEventId"]

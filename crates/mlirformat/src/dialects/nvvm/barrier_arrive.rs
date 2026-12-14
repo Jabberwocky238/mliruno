@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "nvvm.barrier.arrive",
     format = "(`id` `=` $barrierId^)? `number_of_threads` `=` $numberOfThreads attr-dict",
-    traits(I32(barrier_id, number_of_threads))
+    traits(BoolAttr(aligned), I32(barrier_id, number_of_threads))
 )]
 pub struct BarrierArriveOp {
     #[name = "barrierId"]
