@@ -212,6 +212,8 @@ fn model() -> Model {
     m.pure::<aarch64::UshrV16b>(2).pure::<aarch64::UshrV8h>(2).pure::<aarch64::UshrV4s>(2).pure::<aarch64::UshrV2d>(2);
     m.pure::<aarch64::SshrV16b>(2).pure::<aarch64::SshrV8h>(2).pure::<aarch64::SshrV4s>(2).pure::<aarch64::SshrV2d>(2);
     m.pure::<aarch64::ShrnV8b>(4).pure::<aarch64::ShrnV4h>(4).pure::<aarch64::ShrnV2s>(4);
+    // INS（general / element）：A510 为 3 / 2
+    m.pure::<aarch64::InsGprB>(3).pure::<aarch64::InsLaneB>(2).pure::<aarch64::InsGprH>(3).pure::<aarch64::InsLaneH>(2).pure::<aarch64::InsGprS>(3).pure::<aarch64::InsLaneS>(2).pure::<aarch64::InsGprD>(3).pure::<aarch64::InsLaneD>(2);
     // MLA / MLS（向量）：A510 为 4
     m.pure::<aarch64::MlaV>(4).pure::<aarch64::MlsV>(4);
     // REV16 / REV32 / REV64（向量）：A510 为 2

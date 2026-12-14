@@ -126,6 +126,7 @@ impl Aarch64 {
         // 加宽乘加：累加值与结果同一个寄存器
         roles.add::<aarch64::UmlalV8b>().add::<aarch64::Umlal2V16b>().add::<aarch64::UmlalV4h>().add::<aarch64::Umlal2V8h>().add::<aarch64::UmlalV2s>().add::<aarch64::Umlal2V4s>().add::<aarch64::SmlalV8b>().add::<aarch64::Smlal2V16b>().add::<aarch64::SmlalV4h>().add::<aarch64::Smlal2V8h>().add::<aarch64::SmlalV2s>().add::<aarch64::Smlal2V4s>();
         roles.add::<aarch64::MlaV>().add::<aarch64::MlsV>();
+        roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
         roles.add::<aarch64::OrrV>();
@@ -593,6 +594,62 @@ impl<'a> MachineOp<'a> for aarch64::UmlalV4h {
 
 /// 加宽乘加：结果与累加值（第 0 个 operand）同一个寄存器
 impl<'a> MachineOp<'a> for aarch64::Umlal2V8h {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsGprB {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsLaneB {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsGprH {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsLaneH {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsGprS {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsLaneS {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsGprD {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::InsLaneD {
     fn tied(&self) -> Option<usize> {
         Some(0)
     }

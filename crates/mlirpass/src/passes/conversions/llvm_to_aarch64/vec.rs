@@ -202,6 +202,19 @@ fn extract(e: &mut Emit<'_, '_, '_>, v: ValueId, lane: u32, float: bool, mask: b
 
 /// 第 `i` 道换成标量 `s`（约定同 [`extract`]；`i1` 是 0 / 1）
 fn insert(e: &mut Emit<'_, '_, '_>, v: ValueId, s: ValueId, lane: u32, float: bool, mask: bool, i: u32) -> ValueId {
+    use aarch64::{VLaneB, VLaneD, VLaneH, VLaneS};
+    // `ins v.T[i], w|x`（整数）/ `ins v.T[i], v.T[0]`（浮点标量），一条（同 LLVM 的 `mov v.s[i], w`）；结果与 `v` 同一个
+    // 寄存器（tied，`v` 之后还有用时寄存器分配先拷贝）
+    if !mask {
+        return match (lane, float) {
+            (8, _) => e.v(&aarch64::InsGprB { acc: v, rn: s, index: UImm::<4>(i), rd: VLaneB::default(), ..Default::default() }),
+            (16, _) => e.v(&aarch64::InsGprH { acc: v, rn: s, index: UImm::<3>(i), rd: VLaneH::default(), ..Default::default() }),
+            (32, false) => e.v(&aarch64::InsGprS { acc: v, rn: s, index: UImm::<2>(i), rd: VLaneS::default(), ..Default::default() }),
+            (32, true) => e.v(&aarch64::InsLaneS { acc: v, rn: s, index: UImm::<2>(i), rd: VLaneS::default(), ..Default::default() }),
+            (_, false) => e.v(&aarch64::InsGprD { acc: v, rn: s, index: UImm::<1>(i), rd: VLaneD::default(), ..Default::default() }),
+            (_, true) => e.v(&aarch64::InsLaneD { acc: v, rn: s, index: UImm::<1>(i), rd: VLaneD::default(), ..Default::default() }),
+        };
+    }
     let s = if mask { e.neg(s) } else { s };
     let sp = splat(e, s, lane, float);
     let mut sel = alloc::vec![0u128; count(lane) as usize];
