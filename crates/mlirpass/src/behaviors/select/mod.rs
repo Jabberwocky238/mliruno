@@ -356,6 +356,11 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn funnel(&mut self, _f: &Funnel) -> Option<ValueId> {
         None
     }
+    /// `a + b`（`sub` 时 `a - b`）同时给出标志（aarch64 `adds` / `subs`）：进位 / 借位用 `Uge` / `Ult` 读（无符号的
+    /// 加溢出为 `Uge`，减借位为 `Ult`）；目标没有时为 `None`（调用方另算比较）
+    fn add_flags(&mut self, _a: ValueId, _b: ValueId, _sub: bool) -> Option<(ValueId, Self::Flags)> {
+        None
+    }
     /// 零扩展到 64 位的 `a` 里 1 的个数；目标没有对应指令时为 `None`（公共层用 SWAR 展开）
     fn popcount(&mut self, _a: ValueId) -> Option<ValueId> {
         None

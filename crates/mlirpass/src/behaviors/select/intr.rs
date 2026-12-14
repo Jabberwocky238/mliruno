@@ -326,6 +326,12 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
     let Some(w) = width::<E>(e.rw(), a) else { return false };
     let cc = E::cc;
     let (Some(x), Some(y)) = (e.get(a), e.get(b)) else { return false };
+    // 高位不定义的约定下 32 位的直接在 32 位里算（aarch64 `w` 形式）：同整宽，省掉扩展与两头夹
+    if E::HighBits::ANYEXT && w == 32 {
+        let r = full_sat(&mut e.w32(), x, y, add, signed, 32);
+        e.replace(op, &[r]);
+        return true;
+    }
     let r = if w < E::XLEN {
         // 在 64 位里算准，再夹到 N 位的范围
         let (x, y) = match (signed, E::HighBits::ANYEXT && w <= 32) {
@@ -352,7 +358,27 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
         };
         // 回到约定：N 位符号扩展（高位不定义的约定下不用）
         if E::HighBits::ANYEXT && w <= 32 { s } else { e.sext(s, w) }
-    } else if !signed {
+    } else {
+        full_sat(e, x, y, add, signed, E::XLEN)
+    };
+    e.replace(op, &[r]);
+    true
+}
+
+/// 整宽（`bits` 位，`e` 的整数原语就是这么宽）的饱和加减
+fn full_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId, add: bool, signed: bool, bits: u32) -> ValueId {
+    let cc = E::cc;
+    // 加减本身给出进位 / 借位：`adds` + `csinv … lo`、`subs` + `csel zr … lo`（同 LLVM）
+    if !signed && let Some((s, f)) = e.add_flags(x, y, !add) {
+        return if add {
+            let ones = e.li(-1);
+            e.select(f, cc(ICmpPredicate::Uge), ones, s)
+        } else {
+            let z = e.zero();
+            e.select(f, cc(ICmpPredicate::Ult), z, s)
+        };
+    }
+    if !signed {
         let s = if add { e.add(x, y) } else { e.sub(x, y) };
         if add {
             // 和 < 加数：进位，取全 1
@@ -372,14 +398,12 @@ fn saturate<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: Val
         let q = if add { e.xor(y, s) } else { e.xor(x, y) };
         let m = e.and(p, q);
         // 极值先算好，比较紧挨着选择
-        let sign = e.ashr(x, (E::XLEN - 1) as u8);
-        let max = e.li(i64::MAX);
+        let sign = e.ashr(x, (bits - 1) as u8);
+        let max = e.li(((1u64 << (bits - 1)) - 1).cast_signed());
         let ext = e.xor(sign, max);
         let f = e.test(m);
         e.select(f, cc(ICmpPredicate::Slt), ext, s)
-    };
-    e.replace(op, &[r]);
-    true
+    }
 }
 
 

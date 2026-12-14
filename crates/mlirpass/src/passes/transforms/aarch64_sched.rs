@@ -81,6 +81,12 @@ impl SchedOp<'_> for aarch64::SubsShift {
     }
 }
 
+impl SchedOp<'_> for aarch64::AddsShift {
+    fn sched(&self) -> Sched {
+        shifted(self.amount)
+    }
+}
+
 impl SchedOp<'_> for aarch64::AndShift {
     fn sched(&self) -> Sched {
         shifted(self.amount)
@@ -146,10 +152,10 @@ fn model() -> Model {
     m.pure::<aarch64::AddImm>(1).pure::<aarch64::AddTprel>(1).pure::<aarch64::SubImm>(1).pure::<aarch64::AddsImm>(1).pure::<aarch64::SubsImm>(1);
     m.pure::<aarch64::AndImm>(1).pure::<aarch64::OrrImm>(1).pure::<aarch64::EorImm>(1);
     m.pure::<aarch64::Movz>(1).pure::<aarch64::Movn>(1).pure::<aarch64::Movk>(1).pure::<aarch64::Adrp>(1);
-    m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1);
+    m.pure::<aarch64::Clz>(1).pure::<aarch64::Rbit>(1).pure::<aarch64::Rev>(1).pure::<aarch64::Csel>(1).pure::<aarch64::Csinc>(1).pure::<aarch64::Csinv>(1);
     m.pure::<aarch64::AddExt>(2).pure::<aarch64::Lslv>(2).pure::<aarch64::Lsrv>(2).pure::<aarch64::Asrv>(2).pure::<aarch64::Rorv>(2).pure::<aarch64::Extr>(1);
     m.pure::<aarch64::Sbfm>(2).pure::<aarch64::Ubfm>(2);
-    m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>();
+    m.typed::<aarch64::AddShift>().typed::<aarch64::SubShift>().typed::<aarch64::SubsShift>().typed::<aarch64::AddsShift>();
     m.typed::<aarch64::AndShift>().typed::<aarch64::OrrShift>().typed::<aarch64::EorShift>();
     m.typed::<aarch64::Madd>().typed::<aarch64::Msub>().typed::<aarch64::Sdiv>().typed::<aarch64::Udiv>();
     m.pure::<aarch64::Umulh>(5);

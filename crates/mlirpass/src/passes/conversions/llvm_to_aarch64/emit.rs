@@ -252,6 +252,40 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         W::BITS
     }
 
+    /// `v` 是只被一处用的常量移位（`lsl` / `lsr` 即 `ubfm`，`asr` 即 `sbfm`，同宽）时的（源，shift 字段，位数）：
+    /// 用它的 `add` / `sub` / `and` / `orr` / `eor` 改成移位寄存器形式直接读源（同 LLVM，省一条；移位没人用了，收尾删掉）
+    fn shifted(&self, v: ValueId) -> Option<(ValueId, u8, u8)> {
+        let val = self.rw.ssa().value(v);
+        if val.uses().len() != 1 {
+            return None;
+        }
+        let bits = W::BITS;
+        let (rn, rd, signed, immr, imms) = if let Some(b) = val.defining::<aarch64::Ubfm>() {
+            (b.rn, b.rd, false, b.immr, b.imms)
+        } else {
+            let b = val.defining::<aarch64::Sbfm>()?;
+            (b.rn, b.rd, true, b.immr, b.imms)
+        };
+        if rd.num.is_some() || (!rd.wide && bits == 64) {
+            return None;
+        }
+        // 64 位的移位给 32 位的使用者：只看低 32 位，`ubfx x, x, #r, #(32 - r)` 即 `lsr w, #r`，`lsl x, #s` 即 `lsl w, #s`
+        if rd.wide && bits == 32 {
+            return match (signed, immr, imms) {
+                (false, r, 31) if (1..32).contains(&r) => Some((rn, 1, r)),
+                (false, r, m) if (32..63).contains(&m) && r == m + 1 => Some((rn, 0, 63 - m)),
+                _ => None,
+            };
+        }
+        match (signed, immr, imms) {
+            // asr #immr / lsr #immr
+            (s, r, m) if m == bits - 1 && r != 0 => Some((rn, if s { 2 } else { 1 }, r)),
+            // lsl #(bits - 1 - imms)：immr = imms + 1
+            (false, r, m) if m < bits - 1 && r == m + 1 => Some((rn, 0, bits - 1 - m)),
+            _ => None,
+        }
+    }
+
     /// 64 位常量放进 X：`movz` / `movn` + `movk`，或 `orr xzr, #imm`
     fn li64(&mut self, v: i64) -> ValueId {
         let u = v as u64;
@@ -621,6 +655,12 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         {
             return self.v(&aarch64::AddExt { rn: b, rm: src, rd: XV, option, amount: 0 });
         }
+        if let Some((rm, shift, amount)) = self.shifted(b) {
+            return self.v(&aarch64::AddShift { rn: a, rm, rd: self.xv(), shift, amount });
+        }
+        if let Some((rm, shift, amount)) = self.shifted(a) {
+            return self.v(&aarch64::AddShift { rn: b, rm, rd: self.xv(), shift, amount });
+        }
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
@@ -636,11 +676,19 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         {
             return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: 0 });
         }
+        if let Some((rm, shift, amount)) = self.shifted(b) {
+            return self.v(&aarch64::SubShift { rn: a, rm, rd: self.xv(), shift, amount });
+        }
         self.v(&aarch64::SubShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::AndShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
+        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+            (Some(s), _) => (a, s),
+            (None, Some(s)) => (b, s),
+            _ => (a, (b, 0, 0)),
+        };
+        self.v(&aarch64::AndShift { rn: a, rm: b, rd: self.xv(), shift, amount })
     }
 
     /// `a & imm`（`imm` 须能编码，见 [`logical_imm`]）
@@ -649,11 +697,21 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
+        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+            (Some(s), _) => (a, s),
+            (None, Some(s)) => (b, s),
+            _ => (a, (b, 0, 0)),
+        };
+        self.v(&aarch64::OrrShift { rn: a, rm: b, rd: self.xv(), shift, amount })
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&aarch64::EorShift { rn: a, rm: b, rd: self.xv(), shift: 0, amount: 0 })
+        let (a, (b, shift, amount)) = match (self.shifted(b), self.shifted(a)) {
+            (Some(s), _) => (a, s),
+            (None, Some(s)) => (b, s),
+            _ => (a, (b, 0, 0)),
+        };
+        self.v(&aarch64::EorShift { rn: a, rm: b, rd: self.xv(), shift, amount })
     }
 
     fn not(&mut self, a: ValueId) -> ValueId {
@@ -780,6 +838,26 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// `rev` / `rbit`
+    /// `adds` / `subs`（移位寄存器形式，单用户的常量移位并进来）：结果与 NZCV；`hs` 即加的进位、`lo` 即减的借位
+    fn add_flags(&mut self, a: ValueId, b: ValueId, sub: bool) -> Option<(ValueId, ValueId)> {
+        let (rn, (rm, shift, amount)) = match (self.shifted(b), sub) {
+            (Some(s), _) => (a, s),
+            (None, false) => match self.shifted(a) {
+                Some(s) => (b, s),
+                None => (a, (b, 0, 0)),
+            },
+            (None, true) => (a, (b, 0, 0)),
+        };
+        let rd = self.xv();
+        let n = if sub {
+            self.rw.create(&aarch64::SubsShift { rn, rm, rd, shift, amount }, self.at)
+        } else {
+            self.rw.create(&aarch64::AddsShift { rn, rm, rd, shift, amount }, self.at)
+        };
+        let op = self.rw.ssa().op(n);
+        Some((op.result(0), op.result(1)))
+    }
+
     /// 同 LLVM：`fmov d, x`；`cnt v.8b`；`addv b, v.8b`；`fmov w, s`（`addv` 清了其余位，32 位读出即零扩展）
     fn popcount(&mut self, a: ValueId) -> Option<ValueId> {
         let d = self.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true });
@@ -826,7 +904,19 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Csinc { rn: z, rm: z, flags, rd: self.xv(), cond: Cond(cond ^ 1), ..Default::default() })
     }
 
+    /// 一边是全 1（`mov #-1` 即 `movn #0`）时 `csinv rd, 另一边, zr`（同 LLVM，省掉物化全 1）
     fn select(&mut self, flags: ValueId, cc: u8, t: ValueId, f: ValueId) -> ValueId {
+        let ones = |e: &Self, v: ValueId| {
+            e.rw.ssa().value(v).defining::<aarch64::Movn>().is_some_and(|m| m.imm16 == 0 && m.hw == 0 && m.rd.num.is_none() && (m.rd.wide || W::BITS == 32))
+        };
+        if ones(self, t) && !ones(self, f) {
+            let z = self.zero();
+            return self.v(&aarch64::Csinv { rn: f, rm: z, flags, rd: self.xv(), cond: Cond(cc ^ 1), ..Default::default() });
+        }
+        if ones(self, f) && !ones(self, t) {
+            let z = self.zero();
+            return self.v(&aarch64::Csinv { rn: t, rm: z, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
+        }
         self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() })
     }
 
