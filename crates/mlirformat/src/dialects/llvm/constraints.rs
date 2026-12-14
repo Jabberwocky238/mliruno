@@ -500,3 +500,126 @@ impl Constraint<(&Attribute<'static>,)> for NoAliasScopeDecl {
         prop_kind("scope", a, &["llvm.alias_scope"])
     }
 }
+
+/// `llvm.landingpad`：所在函数有 personality；没有 cleanup 时至少一个子句；非数组子句只能是 null / addressof / addressof 的 bitcast
+pub struct Landingpad;
+
+impl Constraint<(&Vec<ValueId>, &bool)> for Landingpad {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (operands, cleanup): (&Vec<ValueId>, &bool)) -> Result<(), String> {
+        if let Some(f) = ssa.op(op).ancestors().find_map(|o| ssa.op(o).get::<super::LLVMFuncOp>()) {
+            if f.personality.is_none() {
+                return Err(String::from("llvm.landingpad needs to be in a function with a personality"));
+            }
+        }
+        if !*cleanup && operands.is_empty() {
+            return Err(String::from("landingpad instruction expects at least one clause or cleanup attribute"));
+        }
+        for (i, &v) in operands.iter().enumerate() {
+            if ssa.value(v).ty().extended().is_some_and(|e| &*e.name == "llvm.array") {
+                continue;
+            }
+            let def = ssa.value(v).defining_op();
+            let is = |o: Option<OpId>, name: &str| o.is_some_and(|o| ssa.op(o).name() == name);
+            if is(def, "llvm.bitcast") {
+                let arg = def.map(|d| ssa.op(d).operand(0));
+                if arg.is_some_and(|a| is(ssa.value(a).defining_op(), "llvm.mlir.addressof")) {
+                    continue;
+                }
+                return Err(String::from("constant clauses expected"));
+            }
+            if is(def, "llvm.mlir.zero") || is(def, "llvm.mlir.addressof") {
+                continue;
+            }
+            return Err(format!("clause #{i} is not a known constant - null, addressof, bitcast"));
+        }
+        Ok(())
+    }
+}
+
+/// `llvm.func`：链接方式、内联属性的搭配、函数里 landingpad / resume 的类型一致
+pub struct Func;
+
+impl Constraint<(&Option<Attribute<'static>>, &bool, &bool, &bool)> for Func {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (linkage, no_inline, always_inline, optimize_none): (&Option<Attribute<'static>>, &bool, &bool, &bool)) -> Result<(), String> {
+        let l = linkage.as_ref().and_then(|a| a.case_of("llvm.linkage")).unwrap_or("external").trim();
+        if l == "common" {
+            return Err(String::from("functions cannot have 'common' linkage"));
+        }
+        let o = ssa.op(op);
+        let external = o.regions().first().is_none_or(|&r| ssa.region(r).blocks().is_empty());
+        if external {
+            if l != "external" && l != "extern_weak" {
+                return Err(String::from("external functions must have 'external' or 'extern_weak' linkage"));
+            }
+            return Ok(());
+        }
+        if *no_inline && *always_inline {
+            return Err(String::from("no_inline and always_inline attributes are incompatible"));
+        }
+        if *optimize_none && !*no_inline {
+            return Err(String::from("with optimize_none must also be no_inline"));
+        }
+        let mut seen: Option<Type<'_>> = None;
+        for x in o.preorder().skip(1) {
+            let (ty, msg) = match ssa.op(x).name() {
+                "llvm.landingpad" => (ssa.value(ssa.op(x).results()[0]).ty(), "'llvm.landingpad' should have a consistent result type inside a function"),
+                "llvm.resume" => (ssa.value(ssa.op(x).operand(0)).ty(), "'llvm.resume' should have a consistent input type inside a function"),
+                _ => continue,
+            };
+            match &seen {
+                None => seen = Some(ty.clone()),
+                Some(t) if t != ty => return Err(String::from(msg)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `llvm.mlir.constant`（上游 `ConstantOp::verify` 的结构部分：字符串、结构体、target 扩展类型、属性种类与结果类型的搭配）
+pub struct Constant;
+
+impl Constraint<(&Attribute<'static>, &Type<'static>)> for Constant {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (value, ty): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+        let name = ty.extended().map(|e| String::from(&*e.name));
+        if let Attribute::Str { .. } = value {
+            let n = value.text().map(|s| s.len()).unwrap_or(0);
+            let arr = name.as_deref() == Some("llvm.array");
+            let ok = arr && element_type(ty, &[0]).is_some_and(|e| e == Type::int(8)) && element_type(ty, &[i64::try_from(n).unwrap_or(i64::MAX).saturating_sub(1).max(0)]).is_some() && (n == 0 || element_type(ty, &[i64::try_from(n).unwrap_or(0)]).is_none());
+            return if ok { Ok(()) } else { Err(format!("expected array type of {n} i8 elements for the string constant")) };
+        }
+        match name.as_deref() {
+            Some("llvm.struct") => {
+                let Attribute::Array(xs) = value else { return Err(String::from("expected array attribute for struct type")) };
+                let mut count = 0usize;
+                while element_type(ty, &[i64::try_from(count).unwrap_or(i64::MAX)]).is_some() {
+                    count += 1;
+                }
+                if xs.len() != count {
+                    return Err(format!("expected array attribute of size {count}"));
+                }
+                for (i, a) in xs.iter().enumerate() {
+                    let et = element_type(ty, &[i64::try_from(i).unwrap_or(0)]).unwrap_or(Type::NoneType);
+                    if !matches!(et, Type::Integer { .. } | Type::Index | Type::Float(_)) {
+                        return Err(String::from("expected struct element types to be floating point type or integer type"));
+                    }
+                    let own = match a {
+                        Attribute::Int { ty, .. } | Attribute::Float { ty, .. } => ty.clone(),
+                        Attribute::Bool(_) => Some(Type::I1),
+                        _ => return Err(String::from("expected element of array attribute to be floating point or integer")),
+                    };
+                    if own.is_some_and(|t| t != et) {
+                        return Err(format!("struct element at index {i} is of wrong type"));
+                    }
+                }
+                Ok(())
+            }
+            Some("llvm.target") => Err(String::from("does not support target extension type.")),
+            _ => match value {
+                Attribute::Int { .. } | Attribute::Bool(_) if !matches!(ty, Type::Integer { .. }) && !matches!(value, Attribute::Int { ty: Some(Type::Float(_)), .. }) => Err(String::from("expected integer type")),
+                Attribute::Array(_) if name.as_deref() != Some("llvm.array") => Err(String::from("expected array or struct type for array attribute")),
+                _ => Ok(()),
+            },
+        }
+    }
+}

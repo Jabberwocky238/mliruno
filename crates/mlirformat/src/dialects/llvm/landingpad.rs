@@ -4,7 +4,7 @@ use super::*;
 /// 手写，照 MLIR `LandingpadOp::parse` / `print`：数组类型的子句打印成 `filter`，其余为 `catch`。
 #[mlir::op(
     "llvm.landingpad",
-    traits(LLVM_Type(res))
+    traits(LLVM_Type(res), Landingpad(operand, cleanup))
 )]
 pub struct LandingpadOp {
     pub operand: Vec<ValueId>,
