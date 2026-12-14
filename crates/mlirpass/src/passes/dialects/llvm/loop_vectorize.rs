@@ -127,7 +127,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: Regi
                 break;
             }
             done.push(hb);
-            if let Some(plan) = Plan::<T>::analyze(ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(ssa, &cfg, r, l, true)) {
+            if let Some(plan) = Plan::<T>::analyze(cx, ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, ssa, &cfg, r, l, true)) {
                 plan.build(cx, ssa);
                 changed = true;
                 break;
@@ -189,6 +189,8 @@ struct Plan<T> {
     /// 要在向量循环里算的 op（定义先于使用）与各值的分类
     order: Vec<OpId>,
     cls: IdMap<ValueId, Cls>,
+    /// 循环里没有 VecOp 的纯运算（只交错时照抄）
+    pure: Vec<OpId>,
     vf: u64,
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
@@ -197,7 +199,7 @@ struct Plan<T> {
 }
 
 impl<T: IselTarget> Plan<T> {
-    fn analyze(ssa: &SsaCfg<'_>, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
+    fn analyze(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
@@ -324,12 +326,19 @@ impl<T: IselTarget> Plan<T> {
         if !ok || (matches!(step, Step::Ptr(_)) && matches!(pred, P::Slt | P::Sle | P::Sgt | P::Sge)) {
             return None;
         }
-        // 循环里只许纯运算与只读的普通读
+        // 循环里只许纯运算与只读的普通读；没有 VecOp 的纯运算（除法、ctpop、bswap…）记下来，只交错时照抄
+        let mut pure = Vec::new();
         for &b in &blocks {
             for o in ssa.block(b).ops() {
-                if !allowed(ssa, o) {
+                let op = ssa.op(o);
+                let plain = op.regions().is_empty() && op.results().len() == 1 && cx.ctx().has_trait(op.data(), Traits::NO_MEMORY_EFFECT);
+                if allowed(ssa, o) {
+                    continue;
+                }
+                if !plain {
                     return None;
                 }
+                pure.push(o);
             }
         }
         let mut plan = Self {
@@ -341,6 +350,7 @@ impl<T: IselTarget> Plan<T> {
             exit: Exit { iv, pred, bound },
             order: Vec::new(),
             cls: IdMap::default(),
+            pure,
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
@@ -351,6 +361,10 @@ impl<T: IselTarget> Plan<T> {
         for i in 0..plan.roles.len() {
             if let Role::Red(kind, other) = plan.roles[i] {
                 let w = wv(ssa, args[i])?;
+                // 宽于 64 位的只做单位元是 0 / 1 的（u128 的连乘、异或、加）
+                if w > 64 && !matches!(kind, ReduceKind::Add | ReduceKind::Mul | ReduceKind::Or | ReduceKind::Xor) {
+                    return None;
+                }
                 lanes.push(w);
                 if !scalar && (!T::vector_op(VecOp::Reduce(kind), w, false) || !T::vector_op(red_op(kind), w, false)) {
                     return None;
@@ -478,7 +492,12 @@ impl<T: IselTarget> Plan<T> {
     /// 循环里的普通运算：操作数都分类过、至少一个各道不同、目标答得出（只交错时不问）
     fn generic(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, o: OpId, lanes: &mut Vec<u32>) -> Option<Cls> {
         let op = ssa.op(o);
-        let vop = vec_op(ssa, o)?;
+        // 没有 VecOp 的纯运算只在只交错时可以（原样抄 IC 份）
+        let vop = match vec_op(ssa, o) {
+            Some(x) => Some(x),
+            None if self.scalar && self.pure.contains(&o) => None,
+            None => return None,
+        };
         let operands = op.operands().to_vec();
         let mut any = false;
         for &x in &operands {
@@ -493,6 +512,11 @@ impl<T: IselTarget> Plan<T> {
             return None;
         }
         let res = op.result(0);
+        let Some(vop) = vop else {
+            self.order.push(o);
+            self.cls.insert(v, Cls::Varying);
+            return Some(Cls::Varying);
+        };
         let (w, rfloat) = lane_of(ssa, res)?;
         // 问目标时的道宽 / 是否浮点：比较看操作数；扩展、截断、浮点宽窄看窄的一边；浮点转整数看源
         let (lane, float) = match vop {
@@ -736,7 +760,17 @@ impl<T: IselTarget> Plan<T> {
         let mut out = Vec::with_capacity(self.ic as usize);
         for q in 0..self.ic as usize {
             let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, parts, uni, at)).collect();
-            let n = widened(b, o, &xs, self.vf, at);
+            let n = if self.vf == 1 {
+                // 只交错：原样抄一份，换操作数
+                let copy = b.ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+                b.ssa.op_mut(copy).insert(at);
+                for (k, &x) in xs.iter().enumerate() {
+                    b.ssa.op_mut(copy).set_operand(k, x);
+                }
+                b.ssa.op(copy).result(0)
+            } else {
+                widened(b, o, &xs, self.vf, at)
+            };
             out.push(n);
         }
         parts.insert(res, out);
@@ -1236,6 +1270,31 @@ mod tests {
         assert!(got.contains("llvm.fmul") && got.contains(": vector<2xf64>") && !got.contains("vector.reduce"), "{got}");
         // 向量循环 2 套 × 2 道 = 4 次逐道 fadd，加余数循环 1 次
         assert_eq!(got.matches("llvm.fadd").count(), 5, "{got}");
+    }
+
+    /// 除以常量（没有 VecOp 的纯运算）：只交错，向量循环里 udiv 抄 4 份，加余数循环 1 份
+    #[test]
+    fn udiv_interleave_only() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c10 = llvm.mlir.constant(10 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i64
+  %y = llvm.udiv %x, %c10 : i64
+  %s2 = llvm.add %s, %y : i64
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("vector"), "{got}");
+        assert_eq!(got.matches("llvm.udiv").count(), 5, "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
