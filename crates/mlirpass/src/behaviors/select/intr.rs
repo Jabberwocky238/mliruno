@@ -15,6 +15,7 @@ use alloc::string::String;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::wide;
 use super::{Isel, IselTarget, Select, SelectRule};
 use crate::consts::ConstQuery;
 use crate::{Rewriter, RuleTable};
@@ -123,6 +124,9 @@ impl<'a> Select<'a> for llvm::CountLeadingZerosOp {
     where
         'a: 's,
     {
+        if wide::ctlz(e, op, self) {
+            return true;
+        }
         let r = self;
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
@@ -139,6 +143,9 @@ impl<'a> Select<'a> for llvm::CountTrailingZerosOp {
     where
         'a: 's,
     {
+        if wide::cttz(e, op, self) {
+            return true;
+        }
         let r = self;
         let Some(w) = width::<E>(e.rw(), r.in_) else { return false };
         let Some(x) = e.get(r.in_) else { return false };
@@ -205,6 +212,9 @@ impl<'a> Select<'a> for llvm::ByteSwapOp {
     where
         'a: 's,
     {
+        if wide::bswap(e, op, self) {
+            return true;
+        }
         let r = self;
         reverse(e, op, r.in_, true)
     }
@@ -215,6 +225,9 @@ impl<'a> Select<'a> for llvm::BitReverseOp {
     where
         'a: 's,
     {
+        if wide::bitreverse(e, op, self) {
+            return true;
+        }
         let r = self;
         reverse(e, op, r.in_, false)
     }

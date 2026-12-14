@@ -8,13 +8,14 @@
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::wide;
 use super::float::{fconst, fkind, fselect, fzero};
 use super::{Isel, IselTarget, Select, SelectRule, is_wide};
 use crate::{Rewriter, RuleTable};
 
 /// 二元整数运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Bin {
+pub(super) enum Bin {
     Add,
     Sub,
     Mul,
@@ -261,6 +262,9 @@ impl<'a> Select<'a> for llvm::ICmpOp {
     where
         'a: 's,
     {
+        if wide::icmp(e, op, self) {
+            return true;
+        }
         let r = self;
         let rw = &*e.rw();
         if fused_into_branch(rw, op).is_some() || fused_into_select::<E>(rw, op).is_some() {
@@ -286,6 +290,9 @@ impl<'a> Select<'a> for llvm::SelectOp {
     where
         'a: 's,
     {
+        if wide::select(e, op, self) {
+            return true;
+        }
         let r = self;
         if fkind(&r.res).is_some() {
             return fselect(e, op, r);
@@ -325,6 +332,9 @@ impl<'a> Select<'a> for llvm::ZExtOp {
     where
         'a: 's,
     {
+        if wide::zext(e, op, self) {
+            return true;
+        }
         let r = self;
         let Some(v) = zext(e, r) else { return false };
         e.replace(op, &[v]);
@@ -345,6 +355,9 @@ impl<'a> Select<'a> for llvm::SExtOp {
     where
         'a: 's,
     {
+        if wide::sext(e, op, self) {
+            return true;
+        }
         let r = self;
         let Some(v) = sext(e, r) else { return false };
         e.replace(op, &[v]);
@@ -374,6 +387,9 @@ impl<'a> Select<'a> for llvm::TruncOp {
     where
         'a: 's,
     {
+        if wide::trunc(e, op, self) {
+            return true;
+        }
         let r = self;
         let rw = &*e.rw();
         // 结果只被只看低位的使用者用到（如紧跟的 zext）：不补符号扩展，直接用源的寄存器
@@ -424,6 +440,9 @@ impl<'a> Select<'a> for llvm::ConstantOp {
     where
         'a: 's,
     {
+        if wide::constant(e, op, self) {
+            return true;
+        }
         let r = self;
         let rw = &*e.rw();
         if E::width_of(&r.res).is_none() {
@@ -439,6 +458,9 @@ impl<'a> Select<'a> for llvm::ConstantOp {
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
 fn zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
+    if wide::zero(e, op) {
+        return true;
+    }
     if E::width_of(ty).is_none() {
         return fzero(e, op, ty);
     }
@@ -490,7 +512,7 @@ impl<'a, O: BinOp<'a>> Select<'a> for O {
         'a: 's,
     {
         let (lhs, rhs) = self.operands();
-        binary(e, op, O::K, lhs, rhs)
+        wide::binary(e, op, O::K, lhs, rhs) || binary(e, op, O::K, lhs, rhs)
     }
 }
 

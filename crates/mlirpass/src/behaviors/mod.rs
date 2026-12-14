@@ -26,7 +26,7 @@ pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, 
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use rewrite::INLINE_ASM;
 pub(crate) use speculation::Speculation;
-pub(crate) use select::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, float_bits, is_wide, low_bits_only, register_ctrl, register_float, register_int, register_intr, register_rotate, swap_bits};
+pub(crate) use select::{Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, Ret, Test, float_bits, low_bits_only, register_ctrl, register_float, register_int, register_intr, register_rotate, register_wide, swap_bits};
 pub(crate) use int_range::{ConstantIntRanges, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 

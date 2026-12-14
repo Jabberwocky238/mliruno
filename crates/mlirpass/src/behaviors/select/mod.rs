@@ -14,6 +14,7 @@ mod float;
 mod int;
 mod intr;
 mod rotate;
+mod wide;
 
 use core::marker::PhantomData;
 
@@ -30,6 +31,7 @@ pub(crate) use ctrl::register as register_ctrl;
 pub(crate) use float::{fcmp_flags, fcmp_single, float_bits, register as register_float};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
+pub(crate) use wide::register as register_wide;
 pub(crate) use int::{bool_signed, fused_into_branch, icmp, low_bits_only, register as register_int};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
@@ -81,10 +83,6 @@ pub(crate) trait IselTarget: 'static {
         'a: 's;
 
 
-    /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
-    fn width_of(t: &Type<'_>) -> Option<u32> {
-        <Self::E<'static, 'static, 'static> as Isel<'static, 'static>>::width_of(t)
-    }
 }
 
 /// 发射器：目标的基本指令（浮点的在 [`FIsel`]）
@@ -99,6 +97,8 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
     /// 用 `with`（寄存器里的值）替换 `op` 的结果（还没转换的使用者经类型转换取回）
     fn replace(&mut self, op: OpId, with: &[ValueId]);
+    /// 用 `parts`（一个 `i128` 结果的低半、高半，或调库函数的结果）替换 `op` 的结果
+    fn replace_many(&mut self, op: OpId, parts: &[ValueId]);
     /// 在 `at` 处无条件跳到 `dest`；`fall` 时 `dest` 是布局上的下一块（落空）
     fn jump(&mut self, dest: Dest, fall: bool, at: At);
     /// 在块末尾 `at` 处按 `test`（`negate` 时取反）跳到 `dest`，否则落空到 `fall`

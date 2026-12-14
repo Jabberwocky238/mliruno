@@ -261,6 +261,10 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         Cast::replace(self.rw, op, with);
     }
 
+    fn replace_many(&mut self, op: OpId, parts: &[ValueId]) {
+        Cast::replace_many(self.rw, op, parts);
+    }
+
     /// 落空为 `fallthrough`，否则 `jmp`
     fn jump(&mut self, (dest, dest_args): Dest, fall: bool, at: At) {
         let rw = &mut *self.rw;

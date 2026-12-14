@@ -11,6 +11,7 @@
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
+use super::wide;
 use super::{FBin, Isel, IselTarget, Select, SelectRule, fused_into_branch};
 use crate::RuleTable;
 
@@ -172,6 +173,9 @@ impl<'a> Select<'a> for llvm::SIToFPOp {
     where
         'a: 's,
     {
+        if wide::sitofp(e, op, self) {
+            return true;
+        }
         let r = self;
         int_to_fp(e, op, true, r.arg, &r.res)
     }
@@ -182,6 +186,9 @@ impl<'a> Select<'a> for llvm::UIToFPOp {
     where
         'a: 's,
     {
+        if wide::uitofp(e, op, self) {
+            return true;
+        }
         let r = self;
         int_to_fp(e, op, false, r.arg, &r.res)
     }
@@ -207,6 +214,9 @@ impl<'a> Select<'a> for llvm::FPToSIOp {
     where
         'a: 's,
     {
+        if wide::fptosi(e, op, self) {
+            return true;
+        }
         let r = self;
         fp_to_int(e, op, true, r.arg, &r.res)
     }
@@ -217,6 +227,9 @@ impl<'a> Select<'a> for llvm::FPToUIOp {
     where
         'a: 's,
     {
+        if wide::fptoui(e, op, self) {
+            return true;
+        }
         let r = self;
         fp_to_int(e, op, false, r.arg, &r.res)
     }
