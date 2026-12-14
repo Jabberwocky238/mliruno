@@ -393,10 +393,52 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let save = self.pos;
         if self.eat_kw("loc") && self.peek() == Some(b'(') {
             let g = self.group()?;
-            return Ok(Some(self.expand(&g[1..g.len() - 1])));
+            let text = self.expand(&g[1..g.len() - 1]);
+            return Ok(Some(Self::line_only_col(text)));
         }
         self.pos = save;
         Ok(None)
+    }
+
+    /// 位置里只写了行号的 `"file":line` 补上列号 0（同上游：`FileLineColLoc` 读入后总按 `line:col` 打印）
+    fn line_only_col(text: Str<'a>) -> Str<'a> {
+        let b = text.as_bytes();
+        let mut inserts = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] != b'"' {
+                i += 1;
+                continue;
+            }
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+            // `"file":行号` 后面不是 `:列号`
+            if i < b.len() && b[i] == b':' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                let mut j = i + 1;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if b.get(j) != Some(&b':') {
+                    inserts.push(j);
+                }
+                i = j;
+            }
+        }
+        if inserts.is_empty() {
+            return text;
+        }
+        let mut out = String::with_capacity(text.len() + 2 * inserts.len());
+        let mut from = 0;
+        for at in inserts {
+            out.push_str(&text[from..at]);
+            out.push_str(":0");
+            from = at;
+        }
+        out.push_str(&text[from..]);
+        Str::from(out)
     }
 
     fn opt_ty(&mut self) -> R<Option<Type<'a>>> {

@@ -1365,11 +1365,11 @@ impl<'a> Rule<'a> for MaskedReduction {
         let fm = fmf(&red.fastmath, false);
         let out = match kind.as_str() {
             "maximumf" | "minimumf" => {
-                // 被掩掉的位置换成中性值：maximum 用最小的负数（-次正规最小值），minimum 用最大的有限值
+                // 被掩掉的位置换成中性值：maximum 用最小的负数（-次正规最小值），minimum 用最大的有限值；写法同上游打印（6 位有效数字）
                 let lit = match (kind.as_str(), float_bits(&red.dest)) {
-                    ("maximumf", 64) => "-4.940656e-324",
+                    ("maximumf", 64) => "-4.940660e-324",
                     ("maximumf", 16) => "-5.960460e-08",
-                    ("maximumf", _) => "-1.401298e-45",
+                    ("maximumf", _) => "-1.401300e-45",
                     (_, 64) => "1.7976931348623157E+308",
                     (_, 16) => "6.550400e+04",
                     _ => "3.40282347E+38",
