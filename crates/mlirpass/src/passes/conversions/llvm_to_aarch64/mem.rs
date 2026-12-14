@@ -86,6 +86,41 @@ fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, V
     if !rd.wide || rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num == Some(31)) {
         return None;
     }
+    // 下标是按访问宽度左移出来的（`lsl x, y, #log2 size`，只给这里用）：移位折进寻址；`y` 是 32 位零 / 符号扩展来的
+    // （`ubfm / sbfm x, #0, #31`）或本身是 W 寄存器时再折进 uxtw / sxtw（同 LLVM 的 `ldrh w, [x, w, uxtw #1]`）
+    if amount == 0 && option == 3 && size > 1 {
+        let ssa = e.rw.ssa();
+        if let Some(u) = ssa.value(rm).defining::<aarch64::Ubfm>()
+            && u.rd.wide
+            && u.imms < 63
+            && u32::from(u.immr) == (64 - (63 - u32::from(u.imms))) % 64
+            && 1i64 << (63 - u.imms) == size
+            // 只给这里用：原来 llvm 值留下的类型转换（结果已没人用，收尾才删）不算
+            && ssa
+                .value(rm)
+                .uses()
+                .iter()
+                .filter(|w| {
+                    let o = ssa.op(w.op);
+                    !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                })
+                .count()
+                == 1
+        {
+            let y = u.rn;
+            let yv = ssa.value(y);
+            if let Some(z) = yv.defining::<aarch64::Ubfm>().filter(|z| z.immr == 0 && z.imms == 31 && z.rd.wide) {
+                return Some((rn, z.rn, true, 2));
+            }
+            if let Some(z) = yv.defining::<aarch64::Sbfm>().filter(|z| z.immr == 0 && z.imms == 31 && z.rd.wide) {
+                return Some((rn, z.rn, true, 6));
+            }
+            if aarch64::Gpr::try_from(yv.ty()).is_ok_and(|g| !g.wide) {
+                return Some((rn, y, true, 2));
+            }
+            return Some((rn, y, true, 3));
+        }
+    }
     match u32::from(amount) {
         0 => Some((rn, rm, false, option)),
         n if size > 1 && 1i64 << n == size => Some((rn, rm, true, option)),
