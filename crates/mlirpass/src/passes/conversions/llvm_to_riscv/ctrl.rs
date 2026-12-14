@@ -629,7 +629,7 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
     Some((vals, call))
 }
 
-/// llvm.invoke：`riscv.invoke`（同 [`Call`] 的标量 / 两倍宽结果；结果降级、聚合结果的不认）。落地块里的
+/// llvm.invoke：`riscv.invoke`（同 [`Call`] 的标量 / 两倍宽 / 寄存器里放得下的聚合结果；结果降级的不认）。落地块里的
 /// `llvm.landingpad` 一并转换：异常指针 / 选择子是 invoke 的隐式写 a0 / a1
 struct Invoke<X> {
     cc: Conv<X>,
@@ -643,10 +643,18 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
             return false;
         }
         let xlen = X::BITS;
-        let rets: Vec<Vec<Class>> = match r.result.first() {
-            None => Vec::new(),
-            Some(t) if agg::leaves_of(t, xlen).is_some() => return false,
-            Some(t) => match Class::parts(t, xlen) {
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of(t, xlen));
+        if r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
+            return false;
+        }
+        // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
+        let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
+            (None, _) => Vec::new(),
+            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts(t, xlen)).collect() {
+                Some(cs) => cs,
+                None => return false,
+            },
+            (Some(t), None) => match Class::parts(t, xlen) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
@@ -683,6 +691,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
             vs.iter().map(|&v| e.get(v)).collect()
         };
         let (Some(dest_args), Some(unwind_args)) = (get(rw, &r.normal_dest_operands), get(rw, &r.unwind_dest_operands)) else { return false };
+        let Some(normal_first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
         let edges = ((r.normal_dest, dest_args), (r.unwind_dest, unwind_args));
         let Some((vals, inv)) = call_op(rw, op, self.cc, target, args, fixed, &rets, Some(edges)) else { return false };
         let res = |rw: &Rewriter<'_, '_>, n: u8| {
@@ -692,6 +701,17 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         let (ptr, sel) = (res(rw, 10), res(rw, 11));
         if rets.is_empty() {
             rw.erase(op);
+        } else if let Some(leaves) = res_leaves {
+            // 按各叶子的部分数分组，在正常去向的开头（结果拷回之后）拼回聚合值
+            let mut parts = Vec::with_capacity(rets.len());
+            let mut at = 0;
+            for cs in &rets {
+                parts.push(vals[at..at + cs.len()].to_vec());
+                at += cs.len();
+            }
+            let ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
+            let Some(v) = agg::assemble(rw, normal_first, &ty, &leaves, &parts) else { return false };
+            rw.replace(op, &[v]);
         } else if is_wide {
             Cast::replace_many(rw, op, &vals);
         } else {
