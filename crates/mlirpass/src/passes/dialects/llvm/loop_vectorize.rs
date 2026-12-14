@@ -46,7 +46,7 @@ fn lane_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(u32, bool)> {
 use super::licm::ensure_preheader;
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{gep_offset, LlvmLayout};
-use crate::behaviors::{IselTarget, ReduceKind, VecOp};
+use crate::behaviors::{IselTarget, ReduceKind, VecOp, WidenTable};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -57,6 +57,8 @@ const IC_SCALAR: u64 = 4;
 /// 循环向量化；目标由类型参数 `T` 定（静态派发），见 [`LoopVectorize::aarch64`] / [`LoopVectorize::x86`]
 pub struct LoopVectorize {
     target: Target,
+    /// 各逐元素 op 怎么换成向量版（行为表，op 自己实现）
+    widen: WidenTable,
 }
 
 #[derive(Clone, Copy)]
@@ -68,12 +70,12 @@ enum Target {
 impl LoopVectorize {
     /// AArch64（NEON，128 位）
     pub fn aarch64() -> Self {
-        Self { target: Target::Aarch64 }
+        Self { target: Target::Aarch64, widen: WidenTable::upstream() }
     }
 
     /// x86-64（SSE2，128 位）
     pub fn x86() -> Self {
-        Self { target: Target::X86 }
+        Self { target: Target::X86, widen: WidenTable::upstream() }
     }
 }
 
@@ -94,8 +96,8 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
-                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, r),
-                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, r),
+                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, r, &self.widen),
+                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, r, &self.widen),
             }
         }
         Ok(())
@@ -103,7 +105,7 @@ impl Pass for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, widen: &WidenTable) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -127,7 +129,7 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: Regi
                 break;
             }
             done.push(hb);
-            if let Some(plan) = Plan::<T>::analyze(cx, ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, ssa, &cfg, r, l, true)) {
+            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, &cfg, r, l, false).or_else(|| Plan::<T>::analyze(cx, widen, ssa, &cfg, r, l, true)) {
                 plan.build(cx, ssa);
                 changed = true;
                 break;
@@ -178,7 +180,8 @@ enum Cls {
     Varying,
 }
 
-struct Plan<T> {
+struct Plan<'w, T> {
+    widen: &'w WidenTable,
     header: BlockId,
     pre: BlockId,
     /// 循环里的块（循环头在前）
@@ -202,8 +205,8 @@ struct Plan<T> {
     _t: PhantomData<fn() -> T>,
 }
 
-impl<T: IselTarget> Plan<T> {
-    fn analyze(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
+impl<'w, T: IselTarget> Plan<'w, T> {
+    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool) -> Option<Self> {
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
@@ -325,10 +328,13 @@ impl<T: IselTarget> Plan<T> {
                 if !plain {
                     return None;
                 }
-                pure.push(o);
+                if !widen.covers(ssa, o) {
+                    pure.push(o);
+                }
             }
         }
         let mut plan = Self {
+            widen,
             header: hb,
             pre: pb,
             blocks,
@@ -393,7 +399,7 @@ impl<T: IselTarget> Plan<T> {
                     (user.is::<llvm::ZExtOp>() && T::vector_op(VecOp::ZExt, w, false))
                         || (user.is::<llvm::SExtOp>() && T::vector_op(VecOp::SExt, w, false))
                         // 窄整数直接转成宽浮点（u32 → f64：ushll + ucvtf）
-                        || matches!(vec_op(ssa, u.op), Some(op @ VecOp::IToF { .. }) if lane_of(ssa, user.result(0)).is_some_and(|(fw, _)| T::vector_op(op, fw, true)))
+                        || matches!(widen.lanes(ssa, u.op), Some(l) if matches!(l.op, VecOp::IToF { .. }) && T::vector_op(l.op, l.lane, l.float))
                 });
             if !only_ext {
                 return None;
@@ -484,8 +490,8 @@ impl<T: IselTarget> Plan<T> {
     /// 循环里的普通运算：操作数都分类过、至少一个各道不同、目标答得出（只交错时不问）
     fn generic(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, o: OpId, lanes: &mut Vec<u32>) -> Option<Cls> {
         let op = ssa.op(o);
-        // 没有 VecOp 的纯运算只在只交错时可以（原样抄 IC 份）
-        let vop = match vec_op(ssa, o) {
+        // 问目标的内容由 op 自己给（[`crate::behaviors::Widen`]）；没有的纯运算只在只交错时可以（原样抄 IC 份）
+        let lanes_q = match self.widen.lanes(ssa, o) {
             Some(x) => Some(x),
             None if self.scalar && self.pure.contains(&o) => None,
             None => return None,
@@ -504,29 +510,13 @@ impl<T: IselTarget> Plan<T> {
             return None;
         }
         let res = op.result(0);
-        let Some(vop) = vop else {
+        let Some(q) = lanes_q else {
             self.order.push(o);
             self.cls.insert(v, Cls::Varying);
             return Some(Cls::Varying);
         };
-        let (w, rfloat) = lane_of(ssa, res)?;
-        // 问目标时的道宽 / 是否浮点：比较看操作数；扩展、截断、浮点宽窄看窄的一边；浮点转整数看源
-        let (lane, float) = match vop {
-            VecOp::ICmp => (wv(ssa, operands[0])?, false),
-            VecOp::ZExt | VecOp::SExt => (wv(ssa, operands[0])?, false),
-            VecOp::Trunc => (w, false),
-            VecOp::FToI { .. } | VecOp::FPExt => lane_of(ssa, operands[0])?,
-            _ => (w, rfloat),
-        };
-        let vop = match vop {
-            VecOp::Shl | VecOp::LShr | VecOp::AShr if cint(ssa, operands[1]).is_none() => match vop {
-                VecOp::Shl => VecOp::ShlVar,
-                VecOp::LShr => VecOp::LShrVar,
-                _ => VecOp::AShrVar,
-            },
-            x => x,
-        };
-        if !self.scalar && !T::vector_op(vop, lane, float) {
+        let w = lane_of(ssa, res)?.0;
+        if !self.scalar && !T::vector_op(q.op, q.lane, q.float) {
             return None;
         }
         if w > 1 {
@@ -769,7 +759,8 @@ impl<T: IselTarget> Plan<T> {
                 }
                 b.ssa.op(copy).result(0)
             } else {
-                widened(b, o, &xs, self.vf, at)
+                let rt = vector_ty(&mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone()), self.vf);
+                self.widen.widen(b.ssa, o, &xs, rt, at).expect("分类时查过表")
             };
             out.push(n);
         }
@@ -782,181 +773,13 @@ fn in_loop_op(ssa: &SsaCfg<'_>, r: RegionId, blocks: &[BlockId], op: OpId) -> bo
     block_in(ssa, op, r).is_some_and(|b| blocks.contains(&b))
 }
 
-/// 循环里允许出现的 op：纯运算、普通读、分支（v1 不许写 / 调用 / volatile / 原子）
+/// 循环里不用另查就允许的 op：普通读（非 volatile / 原子）、分支；其余要是纯运算（见 [`Plan::analyze`]）
 fn allowed(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
     if let Some(ld) = op.get::<llvm::LoadOp>() {
         return !ld.volatile_ && ld.ordering.is_none();
     }
-    vec_op(ssa, o).is_some()
-        || op.is::<llvm::ConstantOp>()
-        || op.is::<llvm::GEPOp>()
-        || op.is::<llvm::PtrToIntOp>()
-        || op.is::<llvm::BrOp>()
-        || op.is::<llvm::CondBrOp>()
-        || op.is::<llvm::ZeroOp>()
-}
-
-/// llvm op 对应的 [`VecOp`]（v1 只有整数）
-fn vec_op(ssa: &SsaCfg<'_>, o: OpId) -> Option<VecOp> {
-    let op = ssa.op(o);
-    Some(if op.is::<llvm::AddOp>() {
-        VecOp::Add
-    } else if op.is::<llvm::SubOp>() {
-        VecOp::Sub
-    } else if op.is::<llvm::MulOp>() {
-        VecOp::Mul
-    } else if op.is::<llvm::AndOp>() {
-        VecOp::And
-    } else if op.is::<llvm::OrOp>() {
-        VecOp::Or
-    } else if op.is::<llvm::XOrOp>() {
-        VecOp::Xor
-    } else if op.is::<llvm::ShlOp>() {
-        VecOp::Shl
-    } else if op.is::<llvm::LShrOp>() {
-        VecOp::LShr
-    } else if op.is::<llvm::AShrOp>() {
-        VecOp::AShr
-    } else if op.is::<llvm::UMinOp>() {
-        VecOp::UMin
-    } else if op.is::<llvm::UMaxOp>() {
-        VecOp::UMax
-    } else if op.is::<llvm::SMinOp>() {
-        VecOp::SMin
-    } else if op.is::<llvm::SMaxOp>() {
-        VecOp::SMax
-    } else if op.is::<llvm::ICmpOp>() {
-        VecOp::ICmp
-    } else if op.is::<llvm::SelectOp>() {
-        VecOp::Select
-    } else if op.is::<llvm::ZExtOp>() {
-        VecOp::ZExt
-    } else if op.is::<llvm::SExtOp>() {
-        VecOp::SExt
-    } else if op.is::<llvm::TruncOp>() {
-        VecOp::Trunc
-    } else if op.is::<llvm::FAddOp>() {
-        VecOp::FAdd
-    } else if op.is::<llvm::FSubOp>() {
-        VecOp::FSub
-    } else if op.is::<llvm::FMulOp>() {
-        VecOp::FMul
-    } else if op.is::<llvm::FDivOp>() {
-        VecOp::FDiv
-    } else if op.is::<llvm::FNegOp>() {
-        VecOp::FNeg
-    } else if let Some(c) = op.get::<llvm::UIToFPOp>() {
-        VecOp::IToF { signed: false, from: wv(ssa, c.arg)? }
-    } else if let Some(c) = op.get::<llvm::SIToFPOp>() {
-        VecOp::IToF { signed: true, from: wv(ssa, c.arg)? }
-    } else if op.is::<llvm::FPToUIOp>() {
-        VecOp::FToI { signed: false, to: wv(ssa, op.result(0))? }
-    } else if op.is::<llvm::FPToSIOp>() {
-        VecOp::FToI { signed: true, to: wv(ssa, op.result(0))? }
-    } else if op.is::<llvm::FPExtOp>() {
-        VecOp::FPExt
-    } else if op.is::<llvm::FPTruncOp>() {
-        VecOp::FPTrunc
-    } else {
-        return None;
-    })
-}
-
-/// op `o` 换成按道的同一个 op（操作数换成 `xs`，结果类型换成 `vf` 道的向量）
-fn widened(b: &mut Build<'_, '_>, o: OpId, xs: &[ValueId], vf: u64, at: At) -> ValueId {
-    let res = b.ssa.op(o).result(0);
-    let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
-    let vt = vector_ty(&ty, vf);
-    let op = b.ssa.op(o);
-    if let Some(x) = op.get::<llvm::AddOp>() {
-        return b.value(&llvm::AddOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SubOp>() {
-        return b.value(&llvm::SubOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::MulOp>() {
-        return b.value(&llvm::MulOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::AndOp>() {
-        return b.value(&llvm::AndOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::OrOp>() {
-        return b.value(&llvm::OrOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::XOrOp>() {
-        return b.value(&llvm::XOrOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::ShlOp>() {
-        return b.value(&llvm::ShlOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::LShrOp>() {
-        return b.value(&llvm::LShrOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::AShrOp>() {
-        return b.value(&llvm::AShrOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::UMinOp>() {
-        return b.value(&llvm::UMinOp { a: xs[0], b: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::UMaxOp>() {
-        return b.value(&llvm::UMaxOp { a: xs[0], b: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SMinOp>() {
-        return b.value(&llvm::SMinOp { a: xs[0], b: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SMaxOp>() {
-        return b.value(&llvm::SMaxOp { a: xs[0], b: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::ICmpOp>() {
-        return b.value(&llvm::ICmpOp { lhs: xs[0], rhs: xs[1], res: vector_ty(&Type::int(1), vf), ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SelectOp>() {
-        return b.value(&llvm::SelectOp { condition: xs[0], true_value: xs[1], false_value: xs[2], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::ZExtOp>() {
-        return b.value(&llvm::ZExtOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SExtOp>() {
-        return b.value(&llvm::SExtOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::TruncOp>() {
-        return b.value(&llvm::TruncOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FAddOp>() {
-        return b.value(&llvm::FAddOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FSubOp>() {
-        return b.value(&llvm::FSubOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FMulOp>() {
-        return b.value(&llvm::FMulOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FDivOp>() {
-        return b.value(&llvm::FDivOp { lhs: xs[0], rhs: xs[1], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FNegOp>() {
-        return b.value(&llvm::FNegOp { operand: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::UIToFPOp>() {
-        return b.value(&llvm::UIToFPOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::SIToFPOp>() {
-        return b.value(&llvm::SIToFPOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FPToUIOp>() {
-        return b.value(&llvm::FPToUIOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FPToSIOp>() {
-        return b.value(&llvm::FPToSIOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FPExtOp>() {
-        return b.value(&llvm::FPExtOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    if let Some(x) = op.get::<llvm::FPTruncOp>() {
-        return b.value(&llvm::FPTruncOp { arg: xs[0], res: vt, ..x }, at);
-    }
-    unreachable!("分类时只放进了能向量化的 op")
+    op.is::<llvm::BrOp>() || op.is::<llvm::CondBrOp>()
 }
 
 /// `op` 是可作归约的整数运算时：（种类，两个操作数）
