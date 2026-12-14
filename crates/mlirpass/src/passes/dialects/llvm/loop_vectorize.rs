@@ -425,32 +425,59 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             plan.vf = 1;
             return Some(plan);
         }
-        let vf = u64::from(T::VECTOR_BITS / widest);
+        // VF 按最窄的道定（同 LLVM 取最窄类型的做法）：道宽 w 的值拆成 w / 最窄 个 128 位的子向量（u8 读、u64 累加：
+        // 一次读 16 字节，累加器 8 个 <2xi64>）；子向量多时不再交错，免得累加器太多
+        let narrowest = lanes.iter().copied().filter(|&w| w > 1).min()?;
+        let vf = u64::from(T::VECTOR_BITS / narrowest);
         if vf < 2 {
             return None;
         }
-        // 逐道拼的只做整向量（选指令的放道规则只认 128 位）
-        if plan.gathers.iter().any(|&o| lane_of(ssa, ssa.op(o).result(0)).map(|(w, _)| w) != Some(widest)) {
+        let max_sub = u64::from(widest / narrowest);
+        plan.vf = vf;
+        plan.ic = if max_sub >= 4 { 1 } else { IC_VECTOR };
+        // 逐道拼的只做一个子向量的（选指令的放道规则只认 128 位整向量）
+        if plan.gathers.iter().any(|&o| lane_of(ssa, ssa.op(o).result(0)).map(|(w, _)| w) != Some(narrowest)) {
             return None;
         }
-        // 比最宽的道窄的值只能是读出来、只给扩展用的短向量（v1：目标要答得出短向量的扩展）
+        // 变宽的只做整数扩展（逐级取半再扩展一倍）与窄整数转宽浮点（先扩展再同宽转换）；变窄的、浮点宽窄转换不做
         for &o in &plan.order {
-            // 写没有结果（写的宽度在 store() 里已按整向量要求过）
-            let Some(&res) = ssa.op(o).results().first() else { continue };
-            let Some((w, _)) = lane_of(ssa, res).filter(|&(w, _)| w > 1 && w < widest) else { continue };
-            let only_ext = ssa.op(o).is::<llvm::LoadOp>()
-                && ssa.value(res).uses().iter().all(|u| {
-                    let user = ssa.op(u.op);
-                    (user.is::<llvm::ZExtOp>() && T::vector_op(VecOp::ZExt, w, false))
-                        || (user.is::<llvm::SExtOp>() && T::vector_op(VecOp::SExt, w, false))
-                        // 窄整数直接转成宽浮点（u32 → f64：ushll + ucvtf）
-                        || matches!(widen.lanes(ssa, u.op), Some(l) if matches!(l.op, VecOp::IToF { .. }) && T::vector_op(l.op, l.lane, l.float))
-                });
-            if !only_ext {
+            let op = ssa.op(o);
+            let (Some(&res), Some(&x)) = (op.results().first(), op.operands().first()) else { continue };
+            // select 的条件要来自同宽的比较（子向量一一对应），或各道相同
+            if let Some(sel) = op.get::<llvm::SelectOp>() {
+                let same = match plan.cls.get(&sel.condition) {
+                    Some(Cls::Varying) => ssa.value(sel.condition).defining::<llvm::ICmpOp>().is_some_and(|c| lane_of(ssa, c.lhs).map(|x| x.0) == lane_of(ssa, res).map(|x| x.0)),
+                    _ => true,
+                };
+                if !same {
+                    return None;
+                }
+                continue;
+            }
+            if op.is::<llvm::LoadOp>() || op.is::<llvm::ICmpOp>() {
+                continue;
+            }
+            let (Some((wi, _)), Some((wo, fo))) = (lane_of(ssa, x), lane_of(ssa, res)) else { continue };
+            if wi == wo {
+                continue;
+            }
+            let ext = op.is::<llvm::ZExtOp>() || op.is::<llvm::SExtOp>() || op.is::<llvm::UIToFPOp>() || op.is::<llvm::SIToFPOp>();
+            if !ext || wi > wo {
+                return None;
+            }
+            let signed = op.is::<llvm::SExtOp>() || op.is::<llvm::SIToFPOp>();
+            let step = if signed { VecOp::SExt } else { VecOp::ZExt };
+            let mut cw = wi;
+            while cw < wo {
+                if !T::vector_op(step, cw, false) {
+                    return None;
+                }
+                cw *= 2;
+            }
+            if fo && !T::vector_op(VecOp::IToF { signed, from: wo }, wo, true) {
                 return None;
             }
         }
-        plan.vf = vf;
         Some(plan)
     }
 
@@ -635,8 +662,9 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let n = match self.roles[i] {
                 Role::Iv(_) | Role::Ord(..) => vec![ssa.block_mut(body).add_arg(ty, None)],
                 Role::Red(..) => {
-                    let vt = vector_ty(&ty, self.vf);
-                    (0..ic).map(|_| ssa.block_mut(body).add_arg(vt.clone(), None)).collect()
+                    let w = lane_of(ssa, a).map_or(64, |(w, _)| w);
+                    let vt = vector_ty(&ty, self.sub_lanes(w));
+                    (0..ic * self.sub(w)).map(|_| ssa.block_mut(body).add_arg(vt.clone(), None)).collect()
                 }
             };
             vargs.push(n);
@@ -655,8 +683,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Iv(_) | Role::Ord(..) => entry.push(self.init[i]),
                 Role::Red(kind, ..) => {
                     let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
-                    let vt = vector_ty(&ty, self.vf);
                     let w = wv(b.ssa, a).unwrap_or(64);
+                    let vt = vector_ty(&ty, self.sub_lanes(w));
                     let id = identity(kind, w);
                     let idv = splat_const(&mut b, &ty, &vt, id, w, ck);
                     // 第 0 套的第 0 道放原初值
@@ -667,7 +695,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         b.value(&llvm::InsertElementOp { vector: idv, value: self.init[i], position: zero, res: vt.clone(), ..Default::default() }, ck)
                     };
                     entry.push(first);
-                    for _ in 1..ic {
+                    for _ in 1..ic * self.sub(w) {
                         entry.push(idv);
                     }
                 }
@@ -703,24 +731,30 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     next_iv[i] = Some(n);
                     back.push(n);
                 }
-                Role::Red(kind, t) => {
+                Role::Red(kind, tm) => {
+                    let w = lane_of(b.ssa, a).map_or(64, |(w, _)| w);
+                    let sub = self.sub(w);
                     for q in 0..ic as usize {
-                        let mut x = self.operand(&mut b, self.terms[t][0], q, &parts, &uni, bt);
-                        for &y in &self.terms[t][1..] {
-                            let y = self.operand(&mut b, y, q, &parts, &uni, bt);
-                            x = red_apply(&mut b, kind, x, y, bt);
+                        for t in 0..sub as usize {
+                            let mut x = self.operand(&mut b, self.terms[tm][0], q, t, sub, &parts, &uni, bt);
+                            for &y in &self.terms[tm][1..] {
+                                let y = self.operand(&mut b, y, q, t, sub, &parts, &uni, bt);
+                                x = red_apply(&mut b, kind, x, y, bt);
+                            }
+                            let acc = vargs[i][q * sub as usize + t];
+                            back.push(red_apply(&mut b, kind, acc, x, bt));
                         }
-                        let acc = vargs[i][q];
-                        back.push(red_apply(&mut b, kind, acc, x, bt));
                     }
                 }
                 Role::Ord(o, other) => {
-                    // 按原来的圈序：第 q 套第 j 道是第 q·VF + j 圈
+                    // 按原来的圈序：第 q 套第 t 个子向量第 j 道是第 q·VF + t·L + j 圈
                     let mut acc = vargs[i][0];
                     let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
-                    for q in 0..ic as usize {
-                        let x = self.operand(&mut b, other, q, &parts, &uni, bt);
-                        for j in 0..self.vf {
+                    let w = lane_of(b.ssa, a).map_or(64, |(w, _)| w);
+                    let (sub, l) = (self.sub(w), self.sub_lanes(w));
+                    for (q, t) in (0..ic as usize).flat_map(|q| (0..sub as usize).map(move |t| (q, t))) {
+                        let x = self.operand(&mut b, other, q, t, sub, &parts, &uni, bt);
+                        for j in 0..l {
                             let pos = int_const(&mut b, &Type::int(64), j as i64, bt);
                             let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: ty.clone(), ..Default::default() }, bt);
                             // 有序累加一步：照原来那条 fadd / fmul 建标量版（保留它的标志；累加器放左边，交换两边在 IEEE 下逐位相同）
@@ -745,11 +779,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     at_back += 1;
                 }
                 Role::Red(kind, ..) => {
+                    let n = ic as usize * self.sub(lane_of(b.ssa, a).map_or(64, |(w, _)| w)) as usize;
                     let mut acc = back[at_back];
-                    for q in 1..ic as usize {
+                    for q in 1..n {
                         acc = red_apply(&mut b, kind, acc, back[at_back + q], tt);
                     }
-                    at_back += ic as usize;
+                    at_back += n;
                     let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
                     cont.push(reduce(&mut b, kind, acc, ty, tt));
                 }
@@ -799,7 +834,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 }
             };
             let size = lane_of(b.ssa, val).map_or(1, |(w, _)| i64::from(w / 8));
-            let p = self.part_addr(b, o, addr, size, 0, &init, &empty, at)?;
+            let p = self.part_addr(b, o, addr, size, 0, 0, &init, &empty, at)?;
             let lo = b.value(&llvm::PtrToIntOp { arg: p, res: i64t.clone(), ..Default::default() }, at);
             let adv = int_const(b, &i64t, *self.advance.get(&o)?, at);
             let span = b.value(&llvm::MulOp { lhs: n, rhs: adv, res: i64t.clone(), ..Default::default() }, at);
@@ -862,21 +897,60 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         b.value(&llvm::AndOp { lhs: inside, rhs: far, res: Type::int(1), ..Default::default() }, at)
     }
 
-    /// 值 `v` 第 `q` 套（向量）；各道相同的就铺满
-    fn operand(&self, b: &mut Build<'_, '_>, v: ValueId, q: usize, parts: &IdMap<ValueId, Vec<ValueId>>, uni: &IdMap<ValueId, ValueId>, at: At) -> ValueId {
+    /// 道宽 `w` 的值每套拆成几个 128 位子向量（只交错时 1）
+    fn sub(&self, w: u32) -> u64 {
+        if self.vf == 1 {
+            return 1;
+        }
+        (self.vf * u64::from(w) / u64::from(T::VECTOR_BITS)).max(1)
+    }
+
+    /// 道宽 `w` 的子向量道数
+    fn sub_lanes(&self, w: u32) -> u64 {
+        self.vf / self.sub(w)
+    }
+
+    /// 值 `v` 第 `q` 套第 `t` 个子向量（`sub` 是这一处要的子向量数，各道相同的值按它铺满）
+    #[allow(clippy::too_many_arguments)]
+    fn operand(&self, b: &mut Build<'_, '_>, v: ValueId, q: usize, t: usize, sub: u64, parts: &IdMap<ValueId, Vec<ValueId>>, uni: &IdMap<ValueId, ValueId>, at: At) -> ValueId {
         if let Some(p) = parts.get(&v) {
-            return p[q];
+            let n = p.len() / self.ic as usize;
+            debug_assert_eq!(n as u64, sub, "子向量数不一致");
+            return p[q * n + t];
         }
         let s = uni.get(&v).copied().unwrap_or(v);
         let ty = mlircontext::IntoStatic::into_static(b.ssa.value(s).ty().clone());
-        let vt = vector_ty(&ty, self.vf);
+        let vt = vector_ty(&ty, self.vf / sub);
         splat(b, s, &vt, at)
+    }
+
+    /// 子向量 `v`（`l` 道、道宽 `cw` 位）逐级取低半 / 高半再扩展一倍，到道宽 `to`：按道序给出各子向量
+    #[allow(clippy::too_many_arguments)]
+    fn extend(&self, b: &mut Build<'_, '_>, v: ValueId, l: u64, cw: u32, to: u32, signed: bool, at: At) -> Vec<ValueId> {
+        if cw >= to {
+            return vec![v];
+        }
+        let et = Type::int(cw);
+        let wt = Type::int(cw * 2);
+        let half = l / 2;
+        let mut out = Vec::new();
+        for h in 0..2 {
+            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..half).map(|k| Str::from(alloc::format!("{}", h * half + k))).collect::<Vec<_>>().into_boxed_slice() };
+            let part = b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: vector_ty(&et, half), ..Default::default() }, at);
+            let x = if signed {
+                b.value(&llvm::SExtOp { arg: part, res: vector_ty(&wt, half), ..Default::default() }, at)
+            } else {
+                b.value(&llvm::ZExtOp { arg: part, res: vector_ty(&wt, half), ..Default::default() }, at)
+            };
+            out.extend(self.extend(b, x, half, cw * 2, to, signed, at));
+        }
+        out
     }
 
     /// 在向量循环里算 op `o`：常量照抄，读换成整向量读，其余换成按道的同名 op（IC 套）
     /// 读写 `o`（地址 `addr`、读写宽 `size` 字节）第 q 套的地址：本圈第 0 道的地址加 q·VF 圈前进的字节
     #[allow(clippy::too_many_arguments)]
-    fn part_addr(&self, b: &mut Build<'_, '_>, o: OpId, addr: ValueId, size: i64, q: i64, vargs: &[Vec<ValueId>], uni: &IdMap<ValueId, ValueId>, at: At) -> Option<ValueId> {
+    fn part_addr(&self, b: &mut Build<'_, '_>, o: OpId, addr: ValueId, size: i64, q: i64, t: i64, vargs: &[Vec<ValueId>], uni: &IdMap<ValueId, ValueId>, at: At) -> Option<ValueId> {
         let Some(Cls::Addr { gep, iv, off }) = self.cls.get(&addr).copied() else { return None };
         let step = self.advance.get(&o).copied().unwrap_or(size);
         // 指针归纳变量本身，或用向量循环里的整数归纳变量重算 base[i]
@@ -888,17 +962,26 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 b.value(&llvm::GEPOp { base: gb, dynamic_indices: vec![vargs[iv][0]], ..g }, at)
             }
         };
-        Some(byte_gep(b, base, off + q * self.vf as i64 * step, at))
+        // 第 t 个子向量从第 q·VF + t·L 圈起（L 是子向量道数）
+        let l = self.sub_lanes((size * 8) as u32) as i64;
+        Some(byte_gep(b, base, off + (q * self.vf as i64 + t * l) * step, at))
     }
 
+    /// 在向量循环里算 op `o`：常量照抄；读换成整向量读（每套各子向量）；扩展逐级取半；其余换成按道的同名 op。
+    /// 结果按"第 q 套第 t 个子向量"存进 `parts`（下标 q·sub + t）
     fn widen(&self, b: &mut Build<'_, '_>, o: OpId, vargs: &[Vec<ValueId>], parts: &mut IdMap<ValueId, Vec<ValueId>>, uni: &mut IdMap<ValueId, ValueId>, at: At) {
+        let ic = self.ic as usize;
+        let align = |a: &Option<Attribute<'static>>, size: i64| a.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
         if let Some(st) = b.ssa.op(o).get::<llvm::StoreOp>() {
-            let size = lane_of(b.ssa, st.value).map_or(1, |(w, _)| i64::from(w / 8));
-            for q in 0..self.ic as i64 {
-                let v = self.operand(b, st.value, q as usize, parts, uni, at);
-                let Some(addr) = self.part_addr(b, o, st.addr, size, q, vargs, uni, at) else { return };
-                let alignment = st.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
-                b.op(&llvm::StoreOp { value: v, addr, alignment, ..Default::default() }, at);
+            let Some((w, _)) = lane_of(b.ssa, st.value) else { return };
+            let size = i64::from(w / 8);
+            let sub = self.sub(w);
+            for q in 0..ic {
+                for t in 0..sub as usize {
+                    let v = self.operand(b, st.value, q, t, sub, parts, uni, at);
+                    let Some(addr) = self.part_addr(b, o, st.addr, size, q as i64, t as i64, vargs, uni, at) else { return };
+                    b.op(&llvm::StoreOp { value: v, addr, alignment: align(&st.alignment, size), ..Default::default() }, at);
+                }
             }
             return;
         }
@@ -909,20 +992,21 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             return;
         }
         let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
-        let vt = vector_ty(&ty, self.vf);
+        let (w, _) = lane_of(b.ssa, res).unwrap_or((1, false));
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
-            let size = lane_of(b.ssa, res).map_or(1, |(w, _)| i64::from(w / 8));
-            let mut out = Vec::with_capacity(self.ic as usize);
+            let size = i64::from(w / 8);
+            let (sub, l) = (self.sub(w), self.sub_lanes(w));
+            let vt = vector_ty(&ty, l);
+            let mut out = Vec::with_capacity(ic * sub as usize);
             if self.gathers.contains(&o) {
-                // 第 q 套第 j 道是第 q·VF + j 圈：逐道读标量、按道放进去
+                // 第 q 套第 j 道是第 q·VF + j 圈：逐道读标量、按道放进去（只有一个子向量）
                 let step = self.advance.get(&o).copied().unwrap_or(size);
-                let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
-                for q in 0..self.ic as i64 {
-                    let Some(a0) = self.part_addr(b, o, ld.addr, size, q, vargs, uni, at) else { return };
+                for q in 0..ic as i64 {
+                    let Some(a0) = self.part_addr(b, o, ld.addr, size, q, 0, vargs, uni, at) else { return };
                     let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
-                    for j in 0..self.vf as i64 {
+                    for j in 0..l as i64 {
                         let addr = byte_gep(b, a0, j * step, at);
-                        let x = b.value(&llvm::LoadOp { addr, res: ty.clone(), alignment: alignment.clone(), ..Default::default() }, at);
+                        let x = b.value(&llvm::LoadOp { addr, res: ty.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
                         let pos = int_const(b, &Type::int(64), j, at);
                         v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
                     }
@@ -931,32 +1015,67 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 parts.insert(res, out);
                 return;
             }
-            for q in 0..self.ic as i64 {
-                let Some(addr) = self.part_addr(b, o, ld.addr, size, q, vargs, uni, at) else { return };
-                // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
-                let alignment = ld.alignment.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
-                out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment, ..Default::default() }, at));
+            for q in 0..ic as i64 {
+                for t in 0..sub as i64 {
+                    let Some(addr) = self.part_addr(b, o, ld.addr, size, q, t, vargs, uni, at) else { return };
+                    // 原来的读没写对齐时按元素的自然对齐写明（不写就是整向量的对齐，凭空多声称了对齐）
+                    out.push(b.value(&llvm::LoadOp { addr, res: vt.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at));
+                }
             }
             parts.insert(res, out);
             return;
         }
         let operands = b.ssa.op(o).operands().to_vec();
-        let mut out = Vec::with_capacity(self.ic as usize);
-        for q in 0..self.ic as usize {
-            let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, parts, uni, at)).collect();
-            let n = if self.vf == 1 {
-                // 只交错：原样抄一份，换操作数
+        // 只交错：原样抄一份，换操作数
+        if self.vf == 1 {
+            let mut out = Vec::with_capacity(ic);
+            for q in 0..ic {
+                let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, 0, 1, parts, uni, at)).collect();
                 let copy = b.ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
                 b.ssa.op_mut(copy).insert(at);
                 for (k, &x) in xs.iter().enumerate() {
                     b.ssa.op_mut(copy).set_operand(k, x);
                 }
-                b.ssa.op(copy).result(0)
-            } else {
-                let rt = vector_ty(&mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone()), self.vf);
-                self.widen.widen(b.ssa, o, &xs, rt, at).expect("分类时查过表")
-            };
-            out.push(n);
+                out.push(b.ssa.op(copy).result(0));
+            }
+            parts.insert(res, out);
+            return;
+        }
+        // 变宽（整数扩展、窄整数转宽浮点）：每个源子向量逐级取半扩展到结果的整数宽，浮点再同宽转换
+        let wi = operands.first().and_then(|&x| lane_of(b.ssa, x)).map_or(w, |(x, _)| x);
+        let widening = wi < w && !b.ssa.op(o).is::<llvm::ICmpOp>() && !b.ssa.op(o).is::<llvm::SelectOp>();
+        if widening {
+            let signed = b.ssa.op(o).is::<llvm::SExtOp>() || b.ssa.op(o).is::<llvm::SIToFPOp>();
+            let float = lane_of(b.ssa, res).is_some_and(|(_, f)| f);
+            let (si, li) = (self.sub(wi), self.sub_lanes(wi));
+            let lo = self.sub_lanes(w);
+            let mut out = Vec::new();
+            for q in 0..ic {
+                for t in 0..si as usize {
+                    let x = self.operand(b, operands[0], q, t, si, parts, uni, at);
+                    for e in self.extend(b, x, li, wi, w, signed, at) {
+                        out.push(if float {
+                            // 同宽的整数转浮点：照原来那条 op 建，操作数换成扩展好的整数向量
+                            self.widen.widen(b.ssa, o, &[e], vector_ty(&ty, lo), at).expect("分类时查过表")
+                        } else {
+                            e
+                        });
+                    }
+                }
+            }
+            parts.insert(res, out);
+            return;
+        }
+        // 同宽的逐元素 op（比较的结果、select 的条件跟着操作数的子向量数）
+        let lane_w = if b.ssa.op(o).is::<llvm::ICmpOp>() { wi } else { w };
+        let (sub, l) = (self.sub(lane_w), self.sub_lanes(lane_w));
+        let rt = vector_ty(&ty, l);
+        let mut out = Vec::with_capacity(ic * sub as usize);
+        for q in 0..ic {
+            for t in 0..sub as usize {
+                let xs: Vec<ValueId> = operands.iter().map(|&x| self.operand(b, x, q, t, sub, parts, uni, at)).collect();
+                out.push(self.widen.widen(b.ssa, o, &xs, rt.clone(), at).expect("分类时查过表"));
+            }
         }
         parts.insert(res, out);
     }
@@ -1466,6 +1585,31 @@ mod tests {
 "#;
         let got = run(src);
         assert!(got.contains("llvm.insertelement") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
+    }
+
+    /// u8 读、u64 累加（sum_u8）：VF 按最窄的 u8 定为 16，一次读 vector<16xi8>，逐级取半扩展成 8 个 <2xi64> 累加
+    #[test]
+    fn sum_u8_split() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q : !llvm.ptr -> i8
+  %w = llvm.zext %x : i8 to i64
+  %s2 = llvm.add %s, %w : i64
+  %q2 = llvm.getelementptr %q[1] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("-> vector<16xi8>") && got.contains("vector<8xi8> to vector<8xi16>") && got.contains("llvm.intr.vector.reduce.add"), "{got}");
+        // 16 道 → 8 个 <2xi64>：三级共 2 + 4 + 8 = 14 次扩展
+        assert_eq!(got.matches("llvm.zext").count(), 14 + 1, "{got}");
     }
 
     /// 不变（保守）：循环里有写，v1 不做
