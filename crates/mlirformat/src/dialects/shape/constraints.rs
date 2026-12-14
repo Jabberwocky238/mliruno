@@ -114,7 +114,6 @@ shape_type!(Shape_SizeOrIndexType, "size or index", |t| is_shape_type(t, "size")
 shape_type!(Shape_ShapeOrSizeType, "shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size"));
 shape_type!(Shape_AnyShapeOrSizeType, "any shape or size", |t| is_shape_type(t, "shape") || is_shape_type(t, "size") || extent_tensor(t) || *t == Type::Index);
 shape_type!(IndexTensor, "tensor of index values", |t| mlircontext::TensorType::try_from(t).is_ok_and(|x| *x.elem() == Type::Index));
-shape_type!(AnyShaped, "shaped of any non-token type values", |t| matches!(t, Type::Shaped(_)));
 shape_type!(ShapedOrValueShape, "shaped of any non-token type values or ", |t| matches!(t, Type::Shaped(_)) || is_shape_type(t, "value_shape"));
 shape_type!(ValueAsShapeArg, "1D tensor of integer or index values or ", |t| {
     mlircontext::TensorType::try_from(t).is_ok_and(|x| x.rank() == Some(1) && matches!(x.elem(), Type::Integer { .. } | Type::Index)) || is_shape_type(t, "value_shape")
