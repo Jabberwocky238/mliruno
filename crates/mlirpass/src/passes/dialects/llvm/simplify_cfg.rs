@@ -239,10 +239,23 @@ fn eval(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId) -> Op
 fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
-    let defined = pure_defs(ssa, succ, t)?;
+    // 块参数与块里算的值都只在块里用（a5f6ef6d6 曾放宽到与 thread_switch 相同——在循环里会绕着循环反复线程化，
+    // 编 probe sort.rs 时 instcombine 吃到 150G；放宽要另做防循环的版本）
+    let local_only = |v: ValueId| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(succ));
+    if !ssa.block(succ).args().iter().all(|&a| local_only(a)) {
+        return None;
+    }
+    for o in ssa.block(succ).ops() {
+        if o == t {
+            break;
+        }
+        let op = ssa.op(o);
+        let pure = op.is::<llvm::TruncOp>() || op.is::<llvm::ZExtOp>() || op.is::<llvm::XOrOp>() || op.is::<llvm::ICmpOp>();
+        if !pure || !op.results().iter().all(|&r| local_only(r)) {
+            return None;
+        }
+    }
     let cond = eval(ssa, succ, operands, cb.condition)?;
-    // 改道后 `succ` 不再支配去向：`succ` 定义的值（含块参数）在块外的用处，从去向出发不经过 `succ` 要走不到
-    // （Option<&T> 的空指针判别：迭代器的 next 结果作块参数在下一块判空，判别后另一路还要用它）
     let edge = |dest: BlockId, ops: &[ValueId]| -> Option<Edge> {
         let mapped = ops
             .iter()
@@ -252,9 +265,6 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
                 _ => Some(v),
             })
             .collect::<Option<Vec<_>>>()?;
-        if dest == succ || reaches_users(ssa, succ, &defined, dest) {
-            return None;
-        }
         Some((dest, mapped))
     };
     Some((cond, edge(cb.true_dest, &cb.true_dest_operands), edge(cb.false_dest, &cb.false_dest_operands)))
@@ -679,37 +689,6 @@ mod tests {
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.switch") && !got.contains("llvm.select"), "{got}");
-    }
-
-    /// 切片迭代器的 Option<&T>（sha1 的 words.iter_mut().enumerate()）：到头时传空指针给下一块判空、判空后另一路还要用这个指针——
-    /// 传空指针的那条边直接线程化到出口（cond_br 的线程化原来要块参数只在块里用、不认 ptrtoint）
-    #[test]
-    fn option_ptr_niche_threaded() {
-        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i32 {
-  %null = llvm.mlir.zero : !llvm.ptr
-  %c0 = llvm.mlir.constant(0 : i64) : i64
-  %z = llvm.mlir.constant(0 : i32) : i32
-  llvm.br ^bb1(%p, %z : !llvm.ptr, i32)
-^bb1(%q: !llvm.ptr, %s: i32):
-  %end = llvm.icmp "eq" %q, %e : !llvm.ptr
-  llvm.cond_br %end, ^bb3(%null, %q : !llvm.ptr, !llvm.ptr), ^bb2
-^bb2:
-  %n = llvm.getelementptr %q[4] : (!llvm.ptr) -> !llvm.ptr, i8
-  llvm.br ^bb3(%q, %n : !llvm.ptr, !llvm.ptr)
-^bb3(%x: !llvm.ptr, %nx: !llvm.ptr):
-  %xi = llvm.ptrtoint %x : !llvm.ptr to i64
-  %none = llvm.icmp "eq" %xi, %c0 : i64
-  llvm.cond_br %none, ^bb4, ^bb5
-^bb5:
-  %v = llvm.load %x : !llvm.ptr -> i32
-  %s2 = llvm.add %s, %v : i32
-  llvm.br ^bb1(%nx, %s2 : !llvm.ptr, i32)
-^bb4:
-  llvm.return %s : i32
-}
-"#;
-        let got = run(src);
-        assert!(!got.contains("llvm.mlir.zero"), "空指针那条边应直接到出口：{got}");
     }
 
     /// 默认分支走不到：只是把分支值传下去的 switch 直接跳；别的 switch 最后一个分支当默认分支
