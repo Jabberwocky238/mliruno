@@ -1083,6 +1083,25 @@ impl<'a> Rule<'a> for VInsert {
                 Cast::replace(e.rw, op, &[x]);
                 return true;
             }
+            // 放的是只为它读的 64 位整数（`ldr x` 只给这里用）：直接读进 d（`ldr d`，同 LLVM），新的读放在原来那条读的位置
+            // （中间可能有写内存的 op）
+            if lane == 64
+                && let Some(d) = e.rw.ssa().value(s).defining_op()
+                && let Some(l) = e.rw.ssa().op(d).get::<aarch64::Ldr>()
+                && matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide && g.num.is_none())
+                && let [su] = e.rw.ssa().value(s).uses()
+                && let cast = su.op
+                && e.rw.ssa().op(cast).get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some()
+                && e.rw.ssa().op(cast).results().iter().all(|&c| e.rw.ssa().value(c).uses().iter().all(|u| u.op == op))
+            {
+                let ld = aarch64::Ldr { rt: aarch64::DataReg::Fpr(Fpr { size: FpSize::D, num: None }), ..l };
+                let n = e.rw.create(&ld, d);
+                let x = e.rw.ssa().op(n).result(0);
+                Cast::replace(e.rw, op, &[x]);
+                e.rw.erase(cast);
+                e.rw.erase(d);
+                return true;
+            }
             let x = to_vec(&mut e, s, lane == 64);
             Cast::replace(e.rw, op, &[x]);
             return true;
