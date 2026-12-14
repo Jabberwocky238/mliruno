@@ -612,7 +612,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
     }
 
-    const JUMP_TABLE: bool = false;
+    const JUMP_TABLE: bool = true;
 
     /// 下标拷进 x16、x17 占住（`movz #0`），`br_table`
     fn jump_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
