@@ -1601,9 +1601,29 @@ impl<'a> Rule<'a> for ThreeWay {
         if !matches!(r.predicate, P::Eq | P::Ne) {
             return false;
         }
+        let cmp_of = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
+        // `zext (a < b) == zext (a > b)`（次序任意）：两者不会同时成立，相等只在两者都假时——就是 a == b（bsearch 查找结尾；
+        // LLVM 先认成 ucmp / scmp 再化简）
+        if let (Some(p), Some(q)) = (cmp_of(r.lhs), cmp_of(r.rhs)) {
+            let norm = |c: &llvm::ICmpOp| match c.predicate {
+                P::Ult => Some((c.lhs, c.rhs, false)),
+                P::Ugt => Some((c.rhs, c.lhs, false)),
+                P::Slt => Some((c.lhs, c.rhs, true)),
+                P::Sgt => Some((c.rhs, c.lhs, true)),
+                _ => None,
+            };
+            // 都化成 x < y 的形式：同一对操作数、同符号、方向相反（一个是 x < y，另一个是 y < x）
+            if let (Some((x1, y1, s1)), Some((x2, y2, s2))) = (norm(&p), norm(&q))
+                && s1 == s2
+                && (x1, y1) == (y2, x2)
+                && x1 != y1
+            {
+                let pred = if r.predicate == P::Eq { P::Eq } else { P::Ne };
+                return rw.update(op, &llvm::ICmpOp { lhs: x1, rhs: y1, predicate: pred, ..r.clone() });
+            }
+        }
         let (Some(w), Some(c)) = (width(ssa.value(r.lhs).ty()), cint(ssa, r.rhs)) else { return false };
         let Some(sub) = ssa.value(r.lhs).defining::<llvm::SubOp>() else { return false };
-        let cmp_of = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
         let (Some(g), Some(l)) = (cmp_of(sub.lhs), cmp_of(sub.rhs)) else { return false };
         let (x, y) = (g.lhs, g.rhs);
         let signed = match (g.predicate, l.predicate) {
@@ -2044,6 +2064,33 @@ llvm.func @f(%n: i64) {
         let got = run(src);
         assert!(!got.contains("llvm.sub") && !got.contains("llvm.zext"), "{got}");
         assert!(got.contains("llvm.icmp \"ult\" %arg0, %arg1") && got.contains("llvm.icmp \"sle\" %arg0, %arg1"), "{got}");
+    }
+
+    /// bsearch 查找结尾：`zext (a < b) == zext (a > b)` 就是 `a == b`（ne 同理、有符号同理，两边次序任意）
+    #[test]
+    fn zext_lt_eq_zext_gt() {
+        let eq = r#"llvm.func @f(%a: i64, %b: i64) -> i1 {
+  %g = llvm.icmp "ugt" %a, %b : i64
+  %l = llvm.icmp "ult" %a, %b : i64
+  %zg = llvm.zext %g : i1 to i8
+  %zl = llvm.zext %l : i1 to i8
+  %e = llvm.icmp "eq" %zl, %zg : i8
+  llvm.return %e : i1
+}
+"#;
+        let got = run(eq);
+        assert!(!got.contains("llvm.zext") && got.contains("llvm.icmp \"eq\" %arg0, %arg1"), "{got}");
+        let ne = r#"llvm.func @f(%a: i64, %b: i64) -> i1 {
+  %g = llvm.icmp "sgt" %b, %a : i64
+  %l = llvm.icmp "sgt" %a, %b : i64
+  %zg = llvm.zext %g : i1 to i8
+  %zl = llvm.zext %l : i1 to i8
+  %n = llvm.icmp "ne" %zg, %zl : i8
+  llvm.return %n : i1
+}
+"#;
+        let got = run(ne);
+        assert!(!got.contains("llvm.zext") && got.contains("llvm.icmp \"ne\" %arg0, %arg1"), "{got}");
     }
 
     /// 切片 iter_mut 走栈上数组：游标从 alloca 起每圈 inbounds +4（块参数），到头时 select 出 null；
