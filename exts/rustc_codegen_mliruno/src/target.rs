@@ -233,7 +233,8 @@ impl Machine {
         // 循环转成先判断一次、回边上判断（同 LLVM LoopRotate：每圈少一次跳转）。放在循环 pass（向量化、展开、LICM）之后，
         // 它们认的都是"头里判断"的形状；入口那次判断多半是常量，随后的 instcombine 折掉
         let pm = pm.add(LoopRotate::new()).add(InstCombine::new());
-        let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
+        // 循环外对归纳变量旧值的用处改用新值（LSR 的一小块，放在最后一次 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
+        let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(LoopRotate::new().exit_uses_only()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds())).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(X86RegAlloc::new().unwind_tables(self.unwinds())),
