@@ -19,14 +19,14 @@ fn dialects() -> Dialects {
     d
 }
 
-/// 读入 `src`，对第一个 `T` 跑校验
+/// 读入 `src`，校验全部 `T`、报第一个错（同 mlir-opt；顶层可能有多个 op，合法的同类 op 可能在前）
 fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let (mut ctx, d) = (Context::new(), dialects());
     d.declare_traits(&mut ctx);
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
-    let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
-    let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
-    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME))
+    let ids: alloc::vec::Vec<_> = ssa.block(ssa.top()).ops().flat_map(|t| ssa.op(t).preorder()).filter(|o| ssa.op(*o).is::<T>()).collect();
+    assert!(!ids.is_empty(), "找到 op");
+    ids.into_iter().try_for_each(|id| ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id).map_err(|m| m.line(<T as Op<'_>>::NAME)))
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {
@@ -352,7 +352,14 @@ fn case_29() {
 
 #[test]
 fn case_32() {
-    err::<transform::MapForallToBlocks>(r#"module attributes {transform.with_named_sequence} {
+    err::<transform::MapForallToBlocks>(r#"func.func public @improperly_sized_grid_dims(%arg0: memref<32x32xf32>, %arg1: memref<32x32xf32>, %arg2: memref<32x32xf32>) {
+  scf.forall (%arg3, %arg4) in (1, 1) {
+    linalg.matmul ins(%arg0, %arg1 : memref<32x32xf32>, memref<32x32xf32>) outs(%arg2 : memref<32x32xf32>)
+  } {mapping = [#gpu.block<x>, #gpu.block<y>]}
+  return
+}
+
+module attributes {transform.with_named_sequence} {
   transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
     %arg0 = transform.structured.match ops{["func.func"]} in %arg1 : (!transform.any_op) -> !transform.any_op
     %5 = transform.gpu.map_forall_to_blocks %arg1 generate_gpu_launch grid_dims = [50, 16] : (!transform.any_op) -> !transform.any_op
