@@ -534,7 +534,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
 
     /// 块 `a` 支配块 `b`（同一 region）
     fn block_dominates(&self, a: BlockId, b: BlockId) -> bool {
-        BlockDominance { ssa: self.ssa }.dominates(a, b)
+        BlockDominance::new(self.ssa).dominates(a, b)
     }
 
     /// `a` 严格支配 `b`（外层 op 算支配内部；图 region 里同块的都算）（MLIR `DominanceInfo::properlyDominates`）

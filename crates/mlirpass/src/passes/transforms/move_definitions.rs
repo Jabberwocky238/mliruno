@@ -20,7 +20,7 @@ pub(super) struct DefinitionMover<'r, 'a> {
 impl DefinitionMover<'_, '_> {
     /// 值 `v` 严格支配 op `p`：结果的定义 op 在 `p` 前且不包住 `p`；块参数所在块支配 `p` 所在块
     fn value_dominates(&self, v: ValueId, p: OpId) -> bool {
-        let dom = BlockDominance { ssa: self.ssa };
+        let dom = BlockDominance::new(self.ssa);
         match self.ssa.value(v).def() {
             Def::Result(d, _) => !self.ssa.op(p).ancestors().any(|x| x == d) && dom.op_properly_dominates(d, p),
             Def::Arg(b, _) => self.ssa.op(p).parent_block().is_some_and(|pb| dom.dominates(b, pb)),
@@ -31,7 +31,7 @@ impl DefinitionMover<'_, '_> {
     /// 要挪到 `at` 之前的 op（按程序先后）；挪不了（块参数、有副作用的 op、`at` 自己在其中等）为 `None`
     pub(super) fn plan(&self, values: &[ValueId], at: OpId) -> Option<Vec<OpId>> {
         let ssa = self.ssa;
-        let dom = BlockDominance { ssa };
+        let dom = BlockDominance::new(ssa);
         let at_block = ssa.op(at).parent_block()?;
         let mut work: Vec<OpId> = Vec::new();
         for &v in values {

@@ -51,7 +51,7 @@ impl ControlFlowSink {
 
     /// 上游 `allUsersDominatedBy`：`def` 的每个使用所在的块都被 `entry` 支配
     fn users_dominated(&self, ssa: &SsaCfg<'_>, def: OpId, entry: mlircontext::BlockId) -> bool {
-        let dom = BlockDominance { ssa };
+        let dom = BlockDominance::new(ssa);
         ssa.op(def).results().iter().flat_map(|&r| ssa.value(r).uses()).all(|u| ssa.op(u.op).parent_block().is_some_and(|b| dom.dominates(entry, b)))
     }
 }

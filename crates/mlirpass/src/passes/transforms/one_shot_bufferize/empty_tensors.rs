@@ -69,7 +69,7 @@ impl Pass for EliminateEmptyTensors {
                 let mut visited = Vec::new();
                 let empties = a.find_reverse((ins, src), &is_empty, cfg, Some(&mut visited));
                 let needed = h.subset_extraction_values(&a, ins);
-                let dom = BlockDominance { ssa };
+                let dom = BlockDominance::new(ssa);
                 let mut plans = Vec::new();
                 for v in empties {
                     let Some(e) = ssa.value(v).defining_op() else { continue };

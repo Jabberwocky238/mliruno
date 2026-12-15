@@ -111,7 +111,7 @@ impl<'r, 'a> Hoisting<'r, 'a> {
     }
 
     fn dom(&self) -> BlockDominance<'r, 'a> {
-        BlockDominance { ssa: self.ssa }
+        BlockDominance::new(self.ssa)
     }
 
     /// 已知的控制流 op（region 分支）
