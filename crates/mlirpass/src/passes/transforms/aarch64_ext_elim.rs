@@ -269,10 +269,19 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
                 continue;
             };
             let uses: Vec<OpId> = ssa.value(base).uses().iter().map(|u| u.op).collect();
-            if uses.len() != 2 || uses.iter().filter(|&&u| u == o).count() != 1 {
+            if uses.iter().filter(|&&u| u == o).count() != 1 {
                 continue;
             }
             let Some(&a) = ops[i + 1..].iter().find(|&&x| uses.contains(&x)) else { continue };
+            // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
+            // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
+            // 寄存器分配会先拷贝，不会错，只是不划算
+            let dom = super::block_dominance::BlockDominance { ssa: &*ssa };
+            let before = |u: &OpId| dom.op_properly_dominates(*u, o);
+            let ok = uses.iter().all(|u| *u == o || *u == a || before(u));
+            if !ok || uses.iter().filter(|&&u| u == a).count() != 1 {
+                continue;
+            }
             let k = if let Some(x) = ssa.op(a).get::<AddImm>() {
                 match (x.rn == base, x.imm, x.lsl12, x.rd.num) {
                     (true, Lo12::Imm(k), false, None) => Some((k, x.rd)),
