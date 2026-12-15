@@ -244,6 +244,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 有跳转表分派（[`Isel::jump_table`]）：稠密的 `switch` 查表跳，不按值二分
     const JUMP_TABLE: bool = false;
     /// 在 `at` 处按下标 `index`（已零扩展、已和表长比过）跳到 `targets[index]`（各项不带块参数）
+    /// 已转换的值 `v` 已知落在 `[0, 返回值]` 里（低位掩码的 `and`、零扩展等）；不知道为 `None`
+    fn known_max(&self, _v: ValueId) -> Option<u64> {
+        None
+    }
     fn jump_table(&mut self, _index: ValueId, _targets: Vec<BlockId>, _at: At) {
         unreachable!("JUMP_TABLE 为 false 时不查表")
     }

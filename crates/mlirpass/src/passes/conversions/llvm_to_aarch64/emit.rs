@@ -879,6 +879,31 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     const MUL_U32: bool = true;
+
+    /// `and` 低位掩码、`ubfm` 零扩展 / 取位段、`sbfm` 符号扩展（源已知非负且装得下）、`movz` 常量
+    fn known_max(&self, v: ValueId) -> Option<u64> {
+        let ssa = self.rw.ssa();
+        let val = ssa.value(v);
+        if let Some(a) = val.defining::<aarch64::AndImm>() {
+            return Some(a.imm.min(self.known_max(a.rn).unwrap_or(u64::MAX)));
+        }
+        if let Some(m) = val.defining::<aarch64::Movz>() {
+            return Some(u64::from(m.imm16) << (16 * u32::from(m.hw)));
+        }
+        if let Some(u) = val.defining::<aarch64::Ubfm>() {
+            let bits = if u.rd.wide { 64 } else { 32 };
+            // 取位段（`imms >= immr`）：宽 imms - immr + 1；左移（`imms < immr`）：宽 imms + 1 再左移，按上界算
+            let width = if u.imms >= u.immr { u32::from(u.imms - u.immr) + 1 } else { (u32::from(u.imms) + 1 + (bits - u32::from(u.immr))).min(bits) };
+            return Some(if width >= 64 { u64::MAX } else { (1u64 << width) - 1 });
+        }
+        if let Some(s) = val.defining::<aarch64::Sbfm>()
+            && s.immr == 0
+        {
+            let m = self.known_max(s.rn)?;
+            return (m < 1u64 << s.imms).then_some(m);
+        }
+        None
+    }
     const CCMP: bool = true;
 
     /// `ccmp` / `ccmn`（立即数 0..31 / -31..-1，否则寄存器）；`#nzcv` 取让 `cond` 为 `want` 的标志

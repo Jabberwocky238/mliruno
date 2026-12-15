@@ -271,15 +271,28 @@ fn table<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, v: Val
         pads.push((d, b));
         b
     };
-    let holes = cases.len() < span as usize;
+    // 条件已知在 `[0, m]` 里（`b & 15` 一类）：表补到覆盖整段（多出的项去 default，至多补到原长的两倍），就不用查范围，
+    // 直接落进表体（同 LLVM 按已知位省掉界检查）
+    let full = if lo <= 0 {
+        e.known_max(v).map(|m| i128::from(m) - i128::from(lo) + 1).filter(|&n| n <= 2 * i128::from(span) && n <= TABLE_MAX)
+    } else {
+        None
+    };
+    let len = full.map_or(span as usize, |n| (n as usize).max(span as usize));
+    let holes = cases.len() < len;
     let hole = if holes { pad(e, default.clone()) } else { default.0 };
-    let mut targets = alloc::vec![hole; span as usize];
+    let mut targets = alloc::vec![hole; len];
     for c in cases {
         targets[(c.4 - lo) as usize] = pad(e, (c.2, c.3));
     }
     let end = At::End(from);
-    let flags = e.cmp_at(idx, rhs, end);
-    e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, default, (body, Vec::new()), end);
+    let covered = full.is_some();
+    if covered {
+        jump(e, from, (body, Vec::new()), end);
+    } else {
+        let flags = e.cmp_at(idx, rhs, end);
+        e.cond_jump(Test::Flags(flags, E::cc(ICmpPredicate::Ugt)), false, default, (body, Vec::new()), end);
+    }
     e.jump_table(idx, targets, At::End(body));
     for (d, b) in pads {
         e.jump(d, false, At::End(b));
