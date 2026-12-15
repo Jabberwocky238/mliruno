@@ -131,6 +131,8 @@ impl<P: PtrWidth> FuncAlias<P> {
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
+        let loadptr = std::env::var_os("MLIRUNO_EXP_LOADPTR").is_some();
+        let fresh = std::env::var_os("MLIRUNO_EXP_FRESHBASE").is_some();
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
@@ -138,7 +140,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 let a = ssa.op(o).result(0);
                 if escapes(ssa, a) {
                     escaped.insert(a);
-                    if only_passed(ssa, a) {
+                    if only_passed(ssa, a, loadptr) {
                         passed.insert(a);
                     }
                 }
@@ -162,8 +164,6 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        let loadptr = std::env::var_os("MLIRUNO_EXP_LOADPTR").is_some();
-        let fresh = std::env::var_os("MLIRUNO_EXP_FRESHBASE").is_some();
         Self { width: PhantomData, args, noalias, escaped, deref, passed, loadptr, fresh }
     }
 
@@ -355,16 +355,50 @@ fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
     uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
 }
 
-/// 逃逸了的 `alloca` `a` 的逃逸用处都是调用的实参，且调用点上对应的参数标了 `llvm.nocapture`
-fn only_passed(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
-    uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
-        if !matches!(u.kind, UseKind::Other) {
-            return true;
+/// 逃逸了的 `alloca` `a` 的逃逸用处都是调用的实参，且调用点上对应的参数标了 `llvm.nocapture`。
+/// `through_args`（LOADPTR 开着时）：作分支操作数传进块参数也不算逃逸，接着看那个块参数的用处（同 LLVM 判捕获时
+/// 穿过 phi）。kern::map：HashMap::entry 的 Vacant 路把 map 经块参数传给 insert（items / growth_left 的读写）
+fn only_passed(ssa: &SsaCfg<'_>, a: ValueId, through_args: bool) -> bool {
+    let mut work = vec![a];
+    let mut seen: IdSet<ValueId> = IdSet::default();
+    while let Some(p) = work.pop() {
+        if !seen.insert(p) {
+            continue;
         }
-        let Some(c) = ssa.op(u.op).get::<llvm::CallOp>() else { return false };
-        let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
-        !at.is_empty() && at.iter().all(|&i| arg_has(&c.arg_attrs, i, "llvm.nocapture"))
-    })
+        for u in uses_of(ssa, p, &LlvmLayout::<P64>::new()) {
+            if !matches!(u.kind, UseKind::Other) {
+                continue;
+            }
+            if let Some(c) = ssa.op(u.op).get::<llvm::CallOp>() {
+                let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
+                if !at.is_empty() && at.iter().all(|&i| arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
+                    continue;
+                }
+                return false;
+            }
+            // 分支把它送进后继的块参数：那些块参数接着看
+            let succs = ssa.op(u.op).successors().to_vec();
+            if !through_args || succs.is_empty() || ssa.op(u.op).operands().iter().filter(|&&x| x == u.ptr).count() == 0 {
+                return false;
+            }
+            let mut found = false;
+            for (s, &b) in succs.iter().enumerate() {
+                let Some(ops) = branch_operands(ssa, u.op, s) else { return false };
+                for (i, &x) in ops.iter().enumerate() {
+                    if x == u.ptr {
+                        let Some(&arg) = ssa.block(b).args().get(i) else { return false };
+                        work.push(arg);
+                        found = true;
+                    }
+                }
+            }
+            // 作了分支的条件 / 别的非块参数操作数
+            if !found || ssa.op(u.op).operands().iter().filter(|&&x| x == u.ptr).count() != succs.iter().enumerate().map(|(s, _)| branch_operands(ssa, u.op, s).map_or(0, |o| o.iter().filter(|&&x| x == u.ptr).count())).sum::<usize>() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// 第 `i` 个参数有属性 `name`
