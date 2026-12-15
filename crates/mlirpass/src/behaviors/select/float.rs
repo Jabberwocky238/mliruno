@@ -141,7 +141,7 @@ impl<'a> Select<'a> for llvm::FCmpOp {
     {
         let r = self;
         let cond = E::fcond(r.predicate);
-        if cond.is_some_and(|c| c.second.is_none()) && (fused_into_branch(e.rw(), op, E::XLEN).is_some() || flag_users::<E>(e.rw(), op, true)) {
+        if cond.is_some_and(|c| c.second.is_none()) && (fused_into_branch::<E>(e.rw(), op).is_some() || flag_users::<E>(e.rw(), op, true)) {
             return false;
         }
         let v = match cond {

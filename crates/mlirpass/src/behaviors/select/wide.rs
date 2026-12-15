@@ -18,8 +18,8 @@ use super::{HighBits, Isel, IselTarget, Ret, Select, SelectRule, wide_of};
 use crate::{Rewriter, RuleTable};
 
 /// 结果是不是 `i128`
-pub(super) fn wide_result(rw: &Rewriter<'_, '_>, op: OpId, xlen: u32) -> bool {
-    wide_of(rw.ssa().value(rw.ssa().op(op).result(0)).ty(), xlen)
+pub(super) fn wide_result<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    wide_of::<E>(rw.ssa().value(rw.ssa().op(op).result(0)).ty())
 }
 
 /// 用一对值替换 `op` 的结果
@@ -41,11 +41,11 @@ pub(super) fn operands<'s, 'a>(e: &mut impl Isel<'s, 'a>, a: ValueId, b: ValueId
 
 /// 加（`sub` 为减）
 pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, sub: bool) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     // 高半已知为 0 的一边不加（ryu mul_shift_64 的 `(b0 >> 64) + b2`：原来多一条 `add hi, hi, xzr`）
-    let (za, zb) = (hi_zero(e.rw(), a, E::XLEN), hi_zero(e.rw(), b, E::XLEN));
+    let (za, zb) = (hi_zero::<E>(e.rw(), a), hi_zero::<E>(e.rw(), b));
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
     // 带进位的加减（目标有时）；高半已知为 0 的一边交 `None`
     if let Some((lo, hi)) = e.add_carry((a0, (!za).then_some(a1)), (b0, (!zb).then_some(b1)), sub) {
@@ -77,21 +77,22 @@ pub(super) fn add_sub<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: Value
 
 /// 两倍寄存器宽的值 `v` 的高半已知为 0：自不宽于 `xlen` 位的整数 `zext` 来、高半为 0 的常量，或它们的 or / xor（两边都是）、
 /// and（一边是）——mul128 的 `w as u128 | 1`：原来高半当未知，多一条乘零寄存器的 madd
-fn hi_zero(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
-    hi_zero_at(rw, v, xlen, 4)
+fn hi_zero<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    hi_zero_at::<E>(rw, v, 4)
 }
 
-fn hi_zero_at(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32, depth: u32) -> bool {
+fn hi_zero_at<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, depth: u32) -> bool {
+    let xlen = E::XLEN;
     let ssa = rw.ssa();
     if depth > 0 {
         if let Some(o) = ssa.value(v).defining::<llvm::OrOp>() {
-            return hi_zero_at(rw, o.lhs, xlen, depth - 1) && hi_zero_at(rw, o.rhs, xlen, depth - 1);
+            return hi_zero_at::<E>(rw, o.lhs, depth - 1) && hi_zero_at::<E>(rw, o.rhs, depth - 1);
         }
         if let Some(o) = ssa.value(v).defining::<llvm::XOrOp>() {
-            return hi_zero_at(rw, o.lhs, xlen, depth - 1) && hi_zero_at(rw, o.rhs, xlen, depth - 1);
+            return hi_zero_at::<E>(rw, o.lhs, depth - 1) && hi_zero_at::<E>(rw, o.rhs, depth - 1);
         }
         if let Some(o) = ssa.value(v).defining::<llvm::AndOp>() {
-            return hi_zero_at(rw, o.lhs, xlen, depth - 1) || hi_zero_at(rw, o.rhs, xlen, depth - 1);
+            return hi_zero_at::<E>(rw, o.lhs, depth - 1) || hi_zero_at::<E>(rw, o.rhs, depth - 1);
         }
     }
     if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
@@ -111,19 +112,20 @@ fn hi_zero_at(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32, depth: u32) -> bool 
 }
 
 /// 两倍寄存器宽的值 `v` 是不宽于 `xlen` 位的整数 `sext` 来的
-fn hi_sign(rw: &Rewriter<'_, '_>, v: ValueId, xlen: u32) -> bool {
+fn hi_sign<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    let xlen = E::XLEN;
     let ssa = rw.ssa();
     ssa.value(v).defining::<llvm::SExtOp>().is_some_and(|s| ssa.value(s.arg).ty().int_width().is_some_and(|(w, _)| w <= xlen))
 }
 
 /// 乘：低半之积的高 64 位加上两个交叉积
 pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId, rhs: ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     // 高半已知为 0 的（`zext` 自不宽于 64 位、高半为 0 的常量）不用算交叉积：u64 × u64 → u128 只要 `mul` + `umulh`
-    let (za, zb) = (hi_zero(e.rw(), lhs, E::XLEN), hi_zero(e.rw(), rhs, E::XLEN));
-    let (sa, sb) = (hi_sign(e.rw(), lhs, E::XLEN), hi_sign(e.rw(), rhs, E::XLEN));
+    let (za, zb) = (hi_zero::<E>(e.rw(), lhs), hi_zero::<E>(e.rw(), rhs));
+    let (sa, sb) = (hi_sign::<E>(e.rw(), lhs), hi_sign::<E>(e.rw(), rhs));
     let Some(((a0, a1), (b0, b1))) = operands(e, lhs, rhs) else { return false };
     // 两边都是 i64 符号扩展来的：i64 × i64 → i128 是 `mul` + `smulh`（同 LLVM 的 `MULHS`；
     // 否则交叉积要两条乘加、外加高半的进位，见下）。转换前按 llvm op 认，转换后按换出来的高半认
@@ -149,7 +151,7 @@ pub(super) fn mul<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, lhs: ValueId
 
 /// 按位运算（`f` 是两半各做的那条指令）
 pub(super) fn bitwise<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, a: ValueId, b: ValueId, f: impl Fn(&mut E, ValueId, ValueId) -> ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some(((a0, a1), (b0, b1))) = operands(e, a, b) else { return false };
@@ -170,7 +172,7 @@ pub(super) enum Shift {
 }
 
 pub(super) fn shift<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some((a0, a1)) = e.pair(a) else { return false };
@@ -269,7 +271,7 @@ pub(super) fn libcall<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, name: St
 
 /// 除法 / 取余：`__{u,}{div,mod}ti3`
 pub(super) fn divide<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, base: &str, a: ValueId, b: ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     // 两倍寄存器宽：RV32 的 `i64` 是 `__*di3`，64 位目标的 `i128` 是 `__*ti3`
@@ -318,7 +320,7 @@ pub(super) fn halves<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, r: &llvm::SelectOp) -> 
 
 /// 扩展到 `i128`（值已按约定符号扩展到 64 位）
 pub(super) fn extend<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some(w) = E::width_of(e.rw().ssa().value(arg).ty()) else { return false };
@@ -349,7 +351,7 @@ impl<'a> Select<'a> for llvm::LoadOp {
         'a: 's,
     {
         let r = self;
-        if !wide_of(&r.res, E::XLEN) || !plain(r.ordering) {
+        if !wide_of::<E>(&r.res) || !plain(r.ordering) {
             return false;
         }
         let Some(addr) = e.get(r.addr) else { return false };
@@ -367,7 +369,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
         'a: 's,
     {
         let r = self;
-        if !wide_of(e.rw().ssa().value(r.value).ty(), E::XLEN) || !plain(r.ordering) {
+        if !wide_of::<E>(e.rw().ssa().value(r.value).ty()) || !plain(r.ordering) {
             return false;
         }
         let (Some((lo, hi)), Some(addr)) = (e.pair(r.value), e.get(r.addr)) else { return false };
@@ -380,7 +382,7 @@ impl<'a> Select<'a> for llvm::StoreOp {
 
 /// `ctlz` / `cttz`：两半各算，按高半（`ctlz`）/ 低半（`cttz`）是否为零选
 pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, leading: bool) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some((a0, a1)) = e.pair(x) else { return false };
@@ -398,7 +400,7 @@ pub(super) fn count_zeros<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: V
 
 /// `bswap` / `bitreverse`：两半各自翻转后交换（目标没有翻转指令时不匹配）
 pub(super) fn reverse<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, x: ValueId, bytes: bool) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some((a0, a1)) = e.pair(x) else { return false };
@@ -417,7 +419,7 @@ pub(super) fn float(t: &Type<'_>) -> Option<(&'static str, Ret)> {
 
 /// 两倍寄存器宽的整数转浮点：`__float{un,}{ti,di}{sf,df}`（RV32 的 `i64` 是 `di`）
 pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    if !wide_of(e.rw().ssa().value(arg).ty(), E::XLEN) {
+    if !wide_of::<E>(e.rw().ssa().value(arg).ty()) {
         return false;
     }
     let Some((sfx, c)) = float(res) else { return false };
@@ -428,7 +430,7 @@ pub(super) fn int_to_fp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed
 
 /// 浮点转两倍寄存器宽的整数：`__fix{uns,}{sf,df}{ti,di}`
 pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId) -> bool {
-    if !wide_result(e.rw(), op, E::XLEN) {
+    if !wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some((sfx, _)) = float(e.rw().ssa().value(arg).ty()) else { return false };

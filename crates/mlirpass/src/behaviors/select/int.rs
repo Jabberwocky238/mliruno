@@ -494,12 +494,12 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
 
 /// `icmp` / `fcmp` 的结果只给一个 `cond_br` 当条件时，返回那个 `cond_br`。不要求同块：比较只有这一个使用者，
 /// 操作数支配比较、比较支配跳转，在跳转处直接比是对的（同 LLVM CodeGenPrepare 把比较下沉到使用它的块）
-pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId, xlen: u32) -> Option<OpId> {
+pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     // 两倍寄存器宽的比较在 `wide.rs` 里单独做
-    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| wide_of(ssa.value(c.lhs).ty(), xlen)) {
+    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| wide_of::<E>(ssa.value(c.lhs).ty())) {
         return None;
     }
     let user = u.op;
@@ -512,7 +512,7 @@ pub(crate) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId, xlen: u32) -> 
 fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
     let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
-    if wide_of(ssa.value(c.lhs).ty(), E::XLEN) {
+    if wide_of::<E>(ssa.value(c.lhs).ty()) {
         return None;
     }
     let v = ssa.op(cmp).result(0);
@@ -529,7 +529,7 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
     let ssa = rw.ssa();
     let op = ssa.op(cmp);
     let min = match (op.get::<llvm::ICmpOp>(), op.get::<llvm::FCmpOp>()) {
-        (Some(c), _) if !wide_of(ssa.value(c.lhs).ty(), E::XLEN) => 2,
+        (Some(c), _) if !wide_of::<E>(ssa.value(c.lhs).ty()) => 2,
         (_, Some(c)) if E::fcond(c.predicate).is_some_and(|f| f.second.is_none()) => 1,
         _ => return false,
     };
@@ -574,7 +574,7 @@ pub(crate) fn erase_if_dead<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) {
 
 /// `llvm::ICmpOp`（`i128`）
 fn wide_icmp<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::ICmpOp) -> bool {
-    if !wide_of(e.rw().ssa().value(r.lhs).ty(), E::XLEN) {
+    if !wide_of::<E>(e.rw().ssa().value(r.lhs).ty()) {
         return false;
     }
     let Some(v) = wide::compare(e, r.predicate, r.lhs, r.rhs) else { return false };
@@ -593,7 +593,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         }
         let r = self;
         let rw = &*e.rw();
-        if fused_into_branch(rw, op, E::XLEN).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
+        if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
             return false;
         }
         let Some((flags, cond)) = icmp(e, r) else { return false };
@@ -716,7 +716,7 @@ pub(crate) fn saturating_cast(ssa: &mlirformat::SsaCfg<'_>, outer: &llvm::Select
 
 /// `llvm::SelectOp`（`i128`）
 fn wide_select<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::SelectOp) -> bool {
-    if !wide_of(&r.res, E::XLEN) {
+    if !wide_of::<E>(&r.res) {
         return false;
     }
     let Some((lo, hi)) = wide::halves(e, r) else { return false };
@@ -952,7 +952,7 @@ impl<'a> Select<'a> for llvm::IntToPtrOp {
 /// 常量：拆成两半放进寄存器
 /// `llvm::ConstantOp`（`i128`）
 fn wide_constant<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, _: &llvm::ConstantOp) -> bool {
-    if !wide::wide_result(e.rw(), op, E::XLEN) {
+    if !wide::wide_result::<E>(e.rw(), op) {
         return false;
     }
     let v = e.rw().ssa().op(op).result(0);
@@ -984,7 +984,7 @@ impl<'a> Select<'a> for llvm::ConstantOp {
 
 /// `poison` / `undef` / `zero`：两半都是 0
 fn wide_zero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId) -> bool {
-    if !wide::wide_result(e.rw(), op, E::XLEN) {
+    if !wide::wide_result::<E>(e.rw(), op) {
         return false;
     }
     let z = e.zero();

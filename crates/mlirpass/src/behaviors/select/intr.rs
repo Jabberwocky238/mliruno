@@ -442,7 +442,7 @@ fn full_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, x: ValueId, y: ValueId, add:
 
 /// `uadd.sat`（`i128`）：带进位加，进位出（高半相加溢出或加低半进位后溢出）时两半都取全 1
 fn wide_uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAddSat) -> bool {
-    if !wide::wide_result(e.rw(), op, E::XLEN) {
+    if !wide::wide_result::<E>(e.rw(), op) {
         return false;
     }
     let Some(((a0, a1), (b0, b1))) = wide::operands(e, r.a, r.b) else { return false };

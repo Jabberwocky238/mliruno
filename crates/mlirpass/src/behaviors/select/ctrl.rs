@@ -32,7 +32,7 @@ fn pass_args<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, vs: &[ValueId]) -> Option<V
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
-        if wide_of(e.rw().ssa().value(v).ty(), E::XLEN) {
+        if wide_of::<E>(e.rw().ssa().value(v).ty()) {
             let (lo, hi) = e.pair(v)?;
             out.push(e.to_virt(lo));
             his.push(e.to_virt(hi));
@@ -103,7 +103,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
     {
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
-        let cmp = e.rw().ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch(e.rw(), d, E::XLEN) == Some(op) || flag_users::<E>(e.rw(), d, false));
+        let cmp = e.rw().ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch::<E>(e.rw(), d) == Some(op) || flag_users::<E>(e.rw(), d, false));
         let ic = cmp.and_then(|d| e.rw().ssa().op(d).get::<llvm::ICmpOp>());
         // 浮点比较里要两个条件的不合成
         let fc = cmp
@@ -151,7 +151,7 @@ impl<'a> Select<'a> for llvm::SwitchOp {
     {
         let r = self;
         let ty = e.rw().ssa().value(r.value).ty();
-        let wide = wide_of(ty, E::XLEN);
+        let wide = wide_of::<E>(ty);
         let Some(w) = (if wide { Some(2 * E::XLEN) } else { E::width_of(ty) }) else { return false };
         let Some(ks) = (if wide { case_values_wide(&r.case_values) } else { case_values(&r.case_values).map(|v| v.into_iter().map(i128::from).collect()) }) else {
             return false;
