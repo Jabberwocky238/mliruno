@@ -372,7 +372,13 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         enum Node {
             Leaf(ValueId),
             Phi(usize),
+            /// 验证中（MLIRUNO_EXP_REACHPRE）：块末尾补读一次（往上先碰到了可能改到它的 op）
+            Reload(usize),
         }
+        // 补读的前提：地址证得出可访问（提前读不会出错），且在入口块定义 / 是函数参数（支配补读处）
+        let pre_ok = std::env::var_os("MLIRUNO_EXP_REACHPRE").is_some()
+            && mem.dereferenceable(&mem.loc(ssa, acc))
+            && ssa.value(addr).block().is_none_or(|b| b == blocks[0]);
         let mut end: Vec<(usize, Node)> = Vec::new();
         let mut phis: Vec<usize> = alloc::vec![h];
         let mut work: Vec<usize> = preds[h].clone();
@@ -404,12 +410,23 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     }
                     Node::Phi(j)
                 }
+                Reach::Clobber if pre_ok => Node::Reload(b),
                 _ => return false,
             };
             end.push((b, n));
         }
         if !end.iter().any(|(_, n)| matches!(n, Node::Leaf(_))) {
             return false;
+        }
+        // 补读：各块末尾（终结符前）复制一份这次读
+        let mut reloads: Vec<(usize, ValueId)> = Vec::new();
+        for &(b, n) in &end {
+            if let Node::Reload(_) = n {
+                let Some(term) = ssa.block(blocks[b]).last_op() else { return false };
+                let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+                ssa.op_mut(copy).insert(At::Before(term));
+                reloads.push((b, ssa.op(copy).result(0)));
+            }
         }
         let args: Vec<(usize, ValueId)> = phis.iter().map(|&j| (j, ssa.block_mut(blocks[j]).add_arg(ty.clone(), None))).collect();
         let arg_of = |j: usize| args.iter().find(|(x, _)| *x == j).map(|&(_, a)| a);
@@ -420,6 +437,10 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     Node::Leaf(v) => v,
                     Node::Phi(k) => match arg_of(k) {
                         Some(a) => a,
+                        None => continue,
+                    },
+                    Node::Reload(rb) => match reloads.iter().find(|(x, _)| *x == rb) {
+                        Some(&(_, r)) => r,
                         None => continue,
                     },
                 };
