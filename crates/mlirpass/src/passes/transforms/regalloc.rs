@@ -233,6 +233,14 @@ pub(super) trait Isa {
     fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
         false
     }
+    /// `op` 的第 `i` 个 operand（不固定寄存器的）只能分到编号小于返回值的寄存器（2 的幂）
+    fn use_limit(&self, _ssa: &SsaCfg<'_>, _op: OpId, _i: usize) -> Option<usize> {
+        None
+    }
+    /// `op` 在调用之外额外破坏的通用寄存器
+    fn clobbers(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Vec<u8> {
+        Vec::new()
+    }
     /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`IV_REBASE`]）
     fn imm_offset(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<(ValueId, i64)> {
         None
@@ -308,7 +316,7 @@ const IV_REBASE: bool = false;
 /// 分配后把回边上只有拷贝的边块并进前驱末尾（[`Func::sink_edge_copies`]）；验证完再打开
 const EDGE_COPY_SINK: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
-const COLD_EDGE_TO_END: bool = false;
+const COLD_EDGE_TO_END: bool = true;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
 const REBASE_FRAME: bool = false;
 /// 调用所在块相对循环头的频率不超过这么多才算冷
