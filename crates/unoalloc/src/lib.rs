@@ -155,7 +155,7 @@ impl PReg {
 
     /// 机器 `env` 上按 [`PReg::index`] 建表要的长度：只覆盖登记了的类别
     #[inline]
-    pub fn index_bound<M: Machine>(env: &M) -> usize {
+    pub(crate) fn index_bound<M: Machine>(env: &M) -> usize {
         env.num_classes() << Self::MAX_BITS
     }
     pub const INVALID: u16 = ((RegClass::Int.0 as u16) << Self::MAX_BITS) | (Self::MAX as u16);
@@ -349,13 +349,13 @@ impl PRegSet {
 
     /// Add all of the registers in one set to this one, mutating in
     /// place.
-    pub fn union_from(&mut self, other: PRegSet) {
+    pub(crate) fn union_from(&mut self, other: PRegSet) {
         for i in 0..self.bits.len() {
             self.bits[i] |= other.bits[i];
         }
     }
 
-    pub fn intersect_from(&mut self, other: PRegSet) {
+    pub(crate) fn intersect_from(&mut self, other: PRegSet) {
         for i in 0..self.bits.len() {
             self.bits[i] &= other.bits[i];
         }
@@ -379,7 +379,7 @@ impl PRegSet {
     }
 
     /// 整个集合是不是空的（各类都没有）
-    pub fn is_empty_set(&self) -> bool {
+    pub(crate) fn is_empty_set(&self) -> bool {
         self.bits.iter().all(|&w| w == 0)
     }
 
@@ -389,12 +389,12 @@ impl PRegSet {
     }
 
     /// Returns the maximum register in this set, with the highest hw_enc value.
-    pub fn max_preg(&self) -> Option<PReg> {
+    pub(crate) fn max_preg(&self) -> Option<PReg> {
         self.into_iter().last()
     }
 
     /// Add all registers from `0..reg` to this set, not including `reg` itself.
-    pub fn add_up_to(&mut self, reg: PReg) {
+    pub(crate) fn add_up_to(&mut self, reg: PReg) {
         let (index, bit) = Self::split_index(reg);
         for i in 0..index {
             self.bits[i] = !0;
@@ -588,25 +588,25 @@ impl SpillSlot {
 
     /// Get the spillslot `offset` slots away.
     #[inline(always)]
-    pub fn plus(self, offset: usize) -> Self {
+    pub(crate) fn plus(self, offset: usize) -> Self {
         SpillSlot::new(self.index() + offset)
     }
 
     /// Get the invalid spillslot, used for initializing data structures.
     #[inline(always)]
-    pub fn invalid() -> Self {
+    pub(crate) fn invalid() -> Self {
         SpillSlot { bits: 0xffff_ffff }
     }
 
     /// Is this the invalid spillslot?
     #[inline(always)]
-    pub fn is_invalid(self) -> bool {
+    pub(crate) fn is_invalid(self) -> bool {
         self == Self::invalid()
     }
 
     /// Is this a valid spillslot (not `SpillSlot::invalid()`)?
     #[inline(always)]
-    pub fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         self != Self::invalid()
     }
 }
@@ -819,7 +819,7 @@ impl Operand {
     /// be in a register, and that is used up until the "after" point,
     /// i.e., must not conflict with any results.
     #[inline(always)]
-    pub fn reg_use_at_end(vreg: VReg) -> Self {
+    pub(crate) fn reg_use_at_end(vreg: VReg) -> Self {
         Operand::new(
             vreg,
             OperandConstraint::Reg,
@@ -854,7 +854,7 @@ impl Operand {
     /// for use as "temporary registers" that an instruction can use
     /// throughout its execution separately from the inputs and outputs.
     #[inline(always)]
-    pub fn reg_def_at_start(vreg: VReg) -> Self {
+    pub(crate) fn reg_def_at_start(vreg: VReg) -> Self {
         Operand::new(
             vreg,
             OperandConstraint::Reg,
@@ -876,7 +876,7 @@ impl Operand {
     /// of moves, but will never hold a value live in the scratch
     /// register across an instruction.
     #[inline(always)]
-    pub fn reg_temp(vreg: VReg) -> Self {
+    pub(crate) fn reg_temp(vreg: VReg) -> Self {
         // For now a temp is equivalent to a def-at-start operand,
         // which gives the desired semantics but does not enforce the
         // "not reused later" constraint.
@@ -933,7 +933,7 @@ impl Operand {
 
     /// Same as `reg_fixed_use` but at `OperandPos::Late`.
     #[inline(always)]
-    pub fn reg_fixed_use_at_end(vreg: VReg, preg: PReg) -> Self {
+    pub(crate) fn reg_fixed_use_at_end(vreg: VReg, preg: PReg) -> Self {
         Operand::new(
             vreg,
             OperandConstraint::FixedReg(preg),
@@ -944,7 +944,7 @@ impl Operand {
 
     /// Same as `reg_fixed_def` but at `OperandPos::Early`.
     #[inline(always)]
-    pub fn reg_fixed_def_at_start(vreg: VReg, preg: PReg) -> Self {
+    pub(crate) fn reg_fixed_def_at_start(vreg: VReg, preg: PReg) -> Self {
         Operand::new(
             vreg,
             OperandConstraint::FixedReg(preg),
@@ -970,7 +970,7 @@ impl Operand {
     /// no constraints on its location (i.e., it can be allocated into
     /// either a register or on the stack).
     #[inline(always)]
-    pub fn any_def(vreg: VReg) -> Self {
+    pub(crate) fn any_def(vreg: VReg) -> Self {
         Operand::new(
             vreg,
             OperandConstraint::Any,
@@ -983,7 +983,7 @@ impl Operand {
     /// given fixed `preg`, *without* tracking liveranges in that
     /// `preg`. Must only be used for non-allocatable registers.
     #[inline(always)]
-    pub fn fixed_nonallocatable(preg: PReg) -> Self {
+    pub(crate) fn fixed_nonallocatable(preg: PReg) -> Self {
         Operand::new(
             VReg::new(VReg::MAX, preg.class()),
             OperandConstraint::FixedReg(preg),
@@ -1026,7 +1026,7 @@ impl Operand {
     /// or after it does. Ordinarily, uses occur at "before" and defs
     /// at "after", though there are cases where this is not true.
     #[inline(always)]
-    pub fn pos(self) -> OperandPos {
+    pub(crate) fn pos(self) -> OperandPos {
         let pos_field = (self.bits >> Self::POS_SHIFT) & Self::POS_MASK;
         match pos_field {
             0 => OperandPos::Early,
@@ -1038,7 +1038,7 @@ impl Operand {
     /// Get the "constraint" of this operand, i.e., what requirements
     /// its allocation must fulfill.
     #[inline(always)]
-    pub fn constraint(self) -> OperandConstraint {
+    pub(crate) fn constraint(self) -> OperandConstraint {
         let constraint_field =
             ((self.bits >> Self::CONSTRAINT_SHIFT) & Self::CONSTRAINT_MASK) as usize;
         if constraint_field & 0b1000000 != 0 {
@@ -1061,7 +1061,7 @@ impl Operand {
     /// [`Operand::fixed_nonallocatable`]), then returns the physical register that it will
     /// be assigned to.
     #[inline(always)]
-    pub fn as_fixed_nonallocatable(self) -> Option<PReg> {
+    pub(crate) fn as_fixed_nonallocatable(self) -> Option<PReg> {
         match self.constraint() {
             OperandConstraint::FixedReg(preg) if self.vreg().vreg() == VReg::MAX => Some(preg),
             _ => None,
@@ -1147,7 +1147,7 @@ impl Allocation {
     /// Get the "none" allocation, which is distinct from the other
     /// possibilities and is used to initialize data structures.
     #[inline(always)]
-    pub fn none() -> Allocation {
+    pub(crate) fn none() -> Allocation {
         Allocation::new(AllocationKind::None, 0)
     }
 
@@ -1159,7 +1159,7 @@ impl Allocation {
 
     /// Create an allocation into a spillslot.
     #[inline(always)]
-    pub fn stack(slot: SpillSlot) -> Allocation {
+    pub(crate) fn stack(slot: SpillSlot) -> Allocation {
         Allocation::new(AllocationKind::Stack, slot.bits as usize)
     }
 
@@ -1188,7 +1188,7 @@ impl Allocation {
 
     /// Is the allocation a register?
     #[inline(always)]
-    pub fn is_reg(self) -> bool {
+    pub(crate) fn is_reg(self) -> bool {
         self.kind() == AllocationKind::Reg
     }
 
@@ -1449,7 +1449,7 @@ impl ProgPoint {
 
     /// Get the instruction that this ProgPoint is before or after.
     #[inline(always)]
-    pub fn inst(self) -> Inst {
+    pub(crate) fn inst(self) -> Inst {
         // Cast to i32 to do an arithmetic right-shift, which will
         // preserve an `Inst::invalid()` (which is -1, or all-ones).
         Inst::new(((self.bits as i32) >> 1) as usize)
@@ -1458,7 +1458,7 @@ impl ProgPoint {
     /// Get the "position" (Before or After) relative to the
     /// instruction.
     #[inline(always)]
-    pub fn pos(self) -> InstPosition {
+    pub(crate) fn pos(self) -> InstPosition {
         match self.bits & 1 {
             0 => InstPosition::Before,
             1 => InstPosition::After,
@@ -1487,7 +1487,7 @@ impl ProgPoint {
 
     /// Convert to a raw encoding in 32 bits.
     #[inline(always)]
-    pub fn to_index(self) -> u32 {
+    pub(crate) fn to_index(self) -> u32 {
         self.bits
     }
 
@@ -1498,7 +1498,7 @@ impl ProgPoint {
     }
 
     #[inline(always)]
-    pub fn invalid() -> Self {
+    pub(crate) fn invalid() -> Self {
         Self::before(Inst::new(usize::MAX))
     }
 }
@@ -1679,13 +1679,13 @@ impl MachineEnv {
     }
 
     /// 类 `class` 的专用 scratch（须先 [`MachineEnv::class`] 登记这一类；不能在首选 / 非首选里）
-    pub fn with_scratch(mut self, class: RegClass, preg: PReg) -> Self {
+    pub(crate) fn with_scratch(mut self, class: RegClass, preg: PReg) -> Self {
         self.classes[class.index()].scratch = Some(preg);
         self
     }
 
     /// 当作栈槽用的固定 `PReg`
-    pub fn with_fixed_stack_slots(mut self, pregs: Vec<PReg>) -> Self {
+    pub(crate) fn with_fixed_stack_slots(mut self, pregs: Vec<PReg>) -> Self {
         self.fixed_stack_slots = pregs;
         self
     }
