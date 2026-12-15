@@ -79,6 +79,18 @@ fn dupable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     false
 }
 
+/// 条件 `cond` 是 `icmp eq/ne 块参数, x`（两边次序任意）、这条边给那个块参数传进来的正是 x：给出条件值（不要求常量）
+fn ident_cmp(ssa: &SsaCfg<'_>, cond: ValueId, args: &[ValueId], incoming: &[ValueId]) -> Option<u64> {
+    let cmp = ssa.value(cond).defining::<llvm::ICmpOp>()?;
+    let eq = match cmp.predicate {
+        ICmpPredicate::Eq => true,
+        ICmpPredicate::Ne => false,
+        _ => return None,
+    };
+    let same = |x: ValueId, y: ValueId| args.iter().position(|&a| a == x).is_some_and(|k| incoming.get(k) == Some(&y));
+    (same(cmp.lhs, cmp.rhs) || same(cmp.rhs, cmp.lhs)).then_some(u64::from(eq))
+}
+
 /// 按位宽 `w` 符号扩展
 fn sext(v: u64, w: u32) -> i64 {
     if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
@@ -204,22 +216,39 @@ impl JumpThreading {
             if args.is_empty() {
                 continue;
             }
+            // 试验中（开关 MLIRUNO_EXP_JTEDGE）：前驱也可以是 cond_br / switch 的某一条边（逐个槽位穿），条件是 `块参数 == x`、
+            // 这条边传进来的正是 x 时直接定（不要求常量）——inflate::core::decompress 回拷的三路汇合：只有一条边传进来的判别值
+            // 等于比较的那个值，走到 memmove，那条路上长度是常量 4
+            let edge_mode = std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some();
             for &pi in &cfg.preds[bi] {
                 let p = cfg.blocks[pi];
                 let Some(pt) = ssa.block(p).last_op() else { continue };
-                let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
-                if pbr.dest != b || pbr.dest_operands.len() != args.len() {
+                let is_br = ssa.op(pt).is::<llvm::BrOp>();
+                // 边模式只认 cond_br 的边，前驱不能是 B 自己（自环边：复制的块又用 B 里的值，修补不对，libm 寄存器分配
+                // 报 EntryLivein）
+                if !is_br && !(edge_mode && ssa.op(pt).is::<llvm::CondBrOp>() && p != b) {
                     continue;
                 }
-                let env: Vec<(ValueId, u64)> = args.iter().zip(&pbr.dest_operands).filter_map(|(&a, &v)| Some((a, cint(ssa, v)?))).collect();
-                if env.is_empty() {
+                let Some(h) = self.branches.get(ssa.op(pt).data().name()) else { continue };
+                let slots: Vec<usize> = ssa.op(pt).successors().iter().enumerate().filter(|&(_, &x)| x == b).map(|(i, _)| i).collect();
+                for slot in slots {
+                let Some(incoming) = h.operands(ssa, pt, slot) else { continue };
+                if incoming.len() != args.len() {
                     continue;
                 }
-                let Some(c) = eval(ssa, cb.condition, &env, b, 8) else {
+                let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, cint(ssa, v)?))).collect();
+                let idc = if edge_mode { ident_cmp(ssa, cb.condition, &args, &incoming) } else { None };
+                if env.is_empty() && idc.is_none() {
+                    continue;
+                }
+                let Some(c) = eval(ssa, cb.condition, &env, b, 8).or(idc) else {
+                    if !is_br {
+                        continue;
+                    }
                     // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks；开关 MLIRUNO_EXP_JTCOST）：B 的分支与块参数无关、一边是
                     // 直接 unreachable 的块（越界 / 溢出的 panic），另一边 C 只有 B 一个前驱、C 的分支由 B 的块参数定——hex decode
                     // 的判别值合流块后面先查一次 enumerate 计数溢出、再判判别值
-                    if cost_mode && self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &pbr.dest_operands, &ops, &env) {
+                    if cost_mode && self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
                         return true;
                     }
                     continue;
@@ -239,8 +268,9 @@ impl JumpThreading {
                     continue;
                 }
                 let _ = t;
-                self.rewrite(cx, ssa, r, (p, pt), b, s, &s_ops, &args, &pbr.dest_operands, &ops);
+                self.rewrite(cx, ssa, r, (p, pt, slot), b, s, &s_ops, &args, &incoming, &ops);
                 return true;
+                }
             }
         }
         false
@@ -355,7 +385,7 @@ impl JumpThreading {
         cx: PassCx<'_>,
         ssa: &mut SsaCfg<'_>,
         r: RegionId,
-        (_p, pt): (BlockId, OpId),
+        (_p, pt, slot): (BlockId, OpId, usize),
         b: BlockId,
         s: BlockId,
         s_ops: &[ValueId],
@@ -384,8 +414,8 @@ impl JumpThreading {
         Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nb));
         // 2. P 改跳复制的块
         let h = self.branches.get(ssa.op(pt).data().name()).expect("llvm.br is a branch");
-        h.set_operands(ssa, pt, 0, Vec::new());
-        ssa.op_mut(pt).set_successor(0, nb);
+        h.set_operands(ssa, pt, slot, Vec::new());
+        ssa.op_mut(pt).set_successor(slot, nb);
         // 3. SSA 修补
         let Some(cfg) = Cfg::new(ssa, r) else { return };
         let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
