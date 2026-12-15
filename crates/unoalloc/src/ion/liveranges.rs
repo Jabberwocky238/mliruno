@@ -103,8 +103,9 @@ fn slot_idx(i: usize) -> Result<u16, RegAllocError> {
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn create_pregs_and_vregs(&mut self) {
         // Create PRegs from the env.
+        let bound = PReg::index_bound(self.env);
         self.pregs.resize(
-            PReg::NUM_INDEX,
+            bound,
             PRegData {
                 allocations: LiveRangeSet::new(),
                 is_stack: false,

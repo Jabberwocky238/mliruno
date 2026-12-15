@@ -2,6 +2,9 @@
 
 use crate::{Machine, PReg, PRegSet, PRegSetIter, RegClass};
 
+/// 起点提示取模用的数：沿用原来的 `PReg::MAX`（63），PReg 编码放宽后保持遍历次序、产物不变
+const HINT_MODULUS: usize = 63;
+
 /// Keep track of where we are in the register traversal.
 struct Cursor {
     first: PRegSetIter,
@@ -12,7 +15,7 @@ impl Cursor {
     #[inline]
     fn new(registers: &PRegSet, class: RegClass, offset_hint: usize) -> Self {
         let mut mask = PRegSet::empty();
-        mask.add_up_to(PReg::new(offset_hint % PReg::MAX, class));
+        mask.add_up_to(PReg::new(offset_hint % HINT_MODULUS, class));
         let first = *registers & mask.invert();
         let second = *registers & mask;
         Self {

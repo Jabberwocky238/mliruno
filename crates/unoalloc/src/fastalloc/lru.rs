@@ -35,7 +35,7 @@ impl Lru {
                 prev: u8::MAX,
                 next: u8::MAX
             };
-            PReg::MAX + 1
+            PRegSet::PER_CLASS
         ];
         let no_of_regs = regs.len();
         for i in 0..no_of_regs {

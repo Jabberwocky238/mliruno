@@ -503,7 +503,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     items: [init_available_pregs, init_available_pregs],
                 },
                 lrus: Lrus::new(&regs),
-                vreg_in_preg: vec![VReg::invalid(); PReg::NUM_INDEX],
+                vreg_in_preg: vec![VReg::invalid(); PReg::index_bound(env)],
                 stack: Stack::new(func, env),
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],

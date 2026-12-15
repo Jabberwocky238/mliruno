@@ -160,6 +160,12 @@ impl PReg {
     pub const MAX_BITS: usize = 6;
     pub const MAX: usize = (1 << Self::MAX_BITS) - 1;
     pub const NUM_INDEX: usize = 1 << (Self::MAX_BITS + RegClass::BITS); // including RegClass bits
+
+    /// 机器 `env` 上按 [`PReg::index`] 建表要的长度：只覆盖登记了的类别
+    #[inline]
+    pub fn index_bound<M: Machine>(env: &M) -> usize {
+        env.num_classes() << Self::MAX_BITS
+    }
     pub const INVALID: u8 = ((RegClass::Int.0) << Self::MAX_BITS) | (Self::MAX as u8);
 
     /// Create a new PReg. The `hw_enc` range is 6 bits.
@@ -266,7 +272,7 @@ impl PRegSet {
     const BITS: usize = core::mem::size_of::<Word>() * 8;
 
     /// 每个类别能放的寄存器数（类内编号的上限）
-    const PER_CLASS: usize = Self::BITS;
+    pub(crate) const PER_CLASS: usize = Self::BITS;
 
     /// Length of the internal bit array.
     const LEN: usize = RegClass::MAX_CLASSES;
