@@ -1754,6 +1754,32 @@ impl<'a> Rule<'a> for Trunc {
         {
             return to_value(rw, op, v);
         }
+        // 验证中（MLIRUNO_EXP_SELANDOR）：trunc 成 i1 的 select，两边都是 i1 的 zext 或常量：在 i1 上选（Rust 的 bool 以 i8
+        // 经过 select：regex 的 `select(x >=u lo, zext(x <=u hi), 0) : i8` 再 trunc，之后 Select 才改得成 and）
+        if self.x.selandor
+            && width(&r.res) == Some(1)
+            && let Some(sel) = rw.ssa().value(r.arg).defining::<llvm::SelectOp>()
+            && width(rw.ssa().value(sel.condition).ty()) == Some(1)
+        {
+            let ssa = rw.ssa();
+            // 一边在 i1 上的值：zext i1 取原值；常量取最低位（先记下，再建常量）
+            let arm = |v: ValueId| -> Option<Result<ValueId, u64>> {
+                if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>().filter(|z| width(ssa.value(z.arg).ty()) == Some(1)) {
+                    return Some(Ok(z.arg));
+                }
+                cint(ssa, v).map(|c| Err(c & 1))
+            };
+            if let (Some(t), Some(f)) = (arm(sel.true_value), arm(sel.false_value))
+                && (t.is_ok() || f.is_ok())
+            {
+                let mut get = |a: Result<ValueId, u64>| match a {
+                    Ok(v) => v,
+                    Err(c) => konst(rw, op, 1, c),
+                };
+                let (tv, fv) = (get(t), get(f));
+                return rw.replace_with(op, &llvm::SelectOp { condition: sel.condition, true_value: tv, false_value: fv, res: Type::int(1), ..Default::default() });
+            }
+        }
         cast(rw, op, Cast::Trunc, r.arg, &r.res)
     }
 }
