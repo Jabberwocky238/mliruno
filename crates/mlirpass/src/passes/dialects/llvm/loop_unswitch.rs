@@ -278,6 +278,13 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
                         return false;
                     }
                 }
+                // 展开出口在循环外的 invoke 不复制：两份 invoke 会共用同一个落地块，aarch64 选指令的落地块直接取自
+                // 那一条 invoke 的 x0 / x1（MLIRUNO_UNWIND=1 编 event-listener 的 EventListener::wait_internal）
+                if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
+                    && !in_loop(inv.unwind_dest)
+                {
+                    return false;
+                }
                 if ssa.op(x).is::<llvm::AllocaOp>() {
                     return false;
                 }
