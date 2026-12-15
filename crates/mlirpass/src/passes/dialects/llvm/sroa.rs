@@ -93,6 +93,19 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
 }
 
 
+/// 地址 `p`（落在 alloca 上、常量偏移）起 `bits` 位的这一段里，槽上有比它窄的读写
+fn narrower_within(ssa: &SsaCfg<'_>, p: ValueId, bits: u32) -> bool {
+    let Some(root) = crate::alias::root_alloca(ssa, p) else { return false };
+    let (_, off) = crate::alias::decompose(ssa, p);
+    let end = off + i64::from(bits / 8);
+    uses_of(ssa, ssa.op(root).result(0), &LlvmLayout::<P64>::new()).iter().any(|u| {
+        let (UseKind::Load { ty, .. } | UseKind::Store { ty, .. }) = &u.kind else { return false };
+        let Some(at) = u.off else { return false };
+        let Some(n) = type_size::<P64>(ty) else { return false };
+        n * 8 < u64::from(bits) && at >= off && at + n as i64 <= end
+    })
+}
+
 /// 槽 `alloca`（经 gep）上的读写都是整数（没有向量 / 浮点 / 指针）
 fn int_only(ssa: &SsaCfg<'_>, alloca: OpId) -> bool {
     uses_of(ssa, ssa.op(alloca).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| match &u.kind {
@@ -187,6 +200,11 @@ fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
         // 窄于 128 位（PRESPLIT64）：两边的槽都只有整数读写。zmij 的 write_exp_float_simd_32 先整块写 vector<16xi8> 再读前
         // 8 字节，原来整个槽升成向量；换成部分复制后升不成，带着向量元素类型的 alloca 留到选指令（`llvm.alloca` 没能转换）
         if width < 128 && [src, dst].into_iter().flatten().any(|a| !int_only(ssa, a)) {
+            continue;
+        }
+        // 窄于 128 位：只在这次读写覆盖的那一段里本身有更窄的读写时拆（同 LLVM：读写横跨已有分区的边界才预拆）。槽上别处有
+        // 窄读写不算——a87：rem_pio2_large +222、miniz decompress +127，8 字节的整块搬运被切成两个 i32
+        if width < 128 && !narrower_within(ssa, l.addr, width) && !narrower_within(ssa, st.addr, width) {
             continue;
         }
         let both = src.is_some() && dst.is_some();
