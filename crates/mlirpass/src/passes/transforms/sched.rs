@@ -339,6 +339,16 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         }
     }
 
+    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条发的是读时，就绪的读里有同基址、偏移紧挨着的先发
+    // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）：sha1 的 16 个消息字原来被拆散到各自的用处前
+    let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
+    let load_at = |i: usize| -> Option<(ValueId, i64, u64)> {
+        let acc = mem.get(i)?.as_ref()?;
+        let [a] = acc.as_slice() else { return None };
+        let (Some(b), mlirformat::AccessSize::Fixed(Some(sz))) = (a.addr, &a.size) else { return None };
+        (a.kind == AccessKind::Read && !a.ordered).then_some((b, a.offset, *sz))
+    };
+    let mut last_load: Option<(ValueId, i64, u64)> = None;
     let mut done = vec![false; n];
     let mut issued_at = vec![0u32; n];
     let mut order = Vec::with_capacity(n);
@@ -390,8 +400,18 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             }
             *now.iter().min().expect("非空")
         } else {
-            *now.iter().max_by_key(|&&i| (!bad(i), height[i], core::cmp::Reverse(i))).expect("非空")
+            let partner = if cluster {
+                last_load.and_then(|(b, o, sz)| {
+                    now.iter().copied().find(|&i| !bad(i) && load_at(i).is_some_and(|(b2, o2, s2)| b2 == b && s2 == sz && (o2 == o + sz as i64 || o2 + sz as i64 == o)))
+                })
+            } else {
+                None
+            };
+            partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), height[i], core::cmp::Reverse(i))).expect("非空"))
         };
+        if cluster {
+            last_load = load_at(pick);
+        }
         let d = grows(pick);
         for c in 0..2 {
             live[c] = (live[c] as i64 + d[c]).max(0) as usize;
