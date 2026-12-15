@@ -51,10 +51,7 @@ const INLINE_COPY_BYTES: u64 = 64;
 /// 常量长度 `len` 的小复制：全部先读再全部写（重叠的 memmove 也对），替换 `op`；不是小常量返回 `false`
 fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, src: ValueId, len: ValueId, volatile: &mlircontext::Attribute<'_>) -> bool {
     let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
-    // 验证中：开关 MLIRUNO_EXP_COPY128 打开时上限 128 字节（16 次 64 位读写，同 llc aarch64 的 MaxStoresPerMemcpy = 16）——
-    // regex_lite PikeVM::search 里 `mem::swap` 两个 96 字节的结构体经临时槽三次 memcpy，原来都调库函数（每次匹配 6.26M 次）
-    let limit = if std::env::var_os("MLIRUNO_EXP_COPY128").is_some() { 2 * INLINE_COPY_BYTES } else { INLINE_COPY_BYTES };
-    if n < 8 || n > limit || volatile.as_bool() != Some(false) {
+    if n < 8 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
     }
     // 地址取选指令后的值（直接用 llvm 的指针值会留下 unrealized_conversion_cast）
