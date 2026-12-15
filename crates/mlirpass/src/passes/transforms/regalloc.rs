@@ -233,6 +233,10 @@ pub(super) trait Isa {
     fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
         false
     }
+    /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`IV_REBASE`]）
+    fn imm_offset(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<(ValueId, i64)> {
+        None
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -299,6 +303,8 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
+/// 分配前把块参数在新值定义之后的用处改成从新值算（[`Func::iv_rebase`]）；验证完再打开
+const IV_REBASE: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
 const COLD_EDGE_TO_END: bool = false;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
@@ -347,6 +353,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
+        if IV_REBASE {
+            self.iv_rebase();
+        }
         if SPLIT_CALLS {
             self.split_around_calls();
         }
@@ -1175,6 +1184,61 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 每条进来的边都传同一个值（自己传给自己的不算）的块参数换成那个值，各边上的实参删掉（同 LLVM 的平凡 phi 化简）：
     /// 否则每条边上都要一次搬运。只换虚拟寄存器里、类型相同的值（物理寄存器的值不延长它的活跃范围）。SSA 里每条边都传的
     /// 值支配所有前驱，也就支配这个块
+    /// 块参数 `p` 沿一条边换成 `v = p + off`（如循环里指针 `p - 4` 传回循环头）时，`p` 在 `v` 定义之后的用处若是（`p` + 立即数），
+    /// 改成从 `v` 算（`p - 2` → `v + 2`），`p` 就死在 `v` 的定义处、能和 `v` 分到同一寄存器，回边上不用再拷贝（同 LLVM LSR 把同一归纳变量的
+    /// 多个偏移收成一个）。`p` 的所有用处都在 `v` 的定义块里、定义之后的都能改才改
+    fn iv_rebase(&mut self) {
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
+        for &b in &blocks {
+            let Some(t) = self.ssa().block(b).ops().last() else { continue };
+            for (k, &s) in self.ssa().op(t).successors().iter().enumerate() {
+                edges.entry(s).or_default().push((t, k));
+            }
+        }
+        for &h in &blocks[1..] {
+            let Some(ins) = edges.get(&h) else { continue };
+            for i in 0..self.ssa().block(h).args().len() {
+                let p = self.ssa().block(h).args()[i];
+                for &(t, k) in ins {
+                    let Some(v) = self.branches.operands(self.ssa(), t, k).and_then(|xs| xs.get(i).copied()) else { continue };
+                    let Some(d) = self.ssa().value(v).defining_op() else { continue };
+                    let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) else { continue };
+                    let Some(b) = self.ssa().op(d).parent_block() else { continue };
+                    if base != p || self.ssa().value(v).ty() != self.ssa().value(p).ty() {
+                        continue;
+                    }
+                    let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+                    let Some(at) = ops.iter().position(|&o| o == d) else { continue };
+                    let mut later = Vec::new();
+                    let mut ok = true;
+                    for u in self.ssa().value(p).uses() {
+                        if u.op == d {
+                            continue;
+                        }
+                        match ops.iter().position(|&o| o == u.op) {
+                            Some(j) if j < at => {}
+                            Some(_) if self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty()) => later.push(u.op),
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    later.dedup();
+                    if !ok || later.is_empty() || !later.iter().all(|&u| self.isa.rebase(&mut self.cx, u, p, v, -off, false)) {
+                        continue;
+                    }
+                    for u in later {
+                        let done = self.isa.rebase(&mut self.cx, u, p, v, -off, true);
+                        debug_assert!(done, "检查过能改");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     fn uniform_args(&mut self) {
         loop {
             let blocks = self.ssa().region(self.region).blocks().to_vec();

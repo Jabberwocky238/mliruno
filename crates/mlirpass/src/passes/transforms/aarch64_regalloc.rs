@@ -1067,6 +1067,15 @@ impl Isa for Aarch64 {
         false
     }
 
+    fn imm_offset(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, i64)> {
+        if let Some(a) = ssa.op(op).get::<aarch64::AddImm>() {
+            let Lo12::Imm(k) = a.imm else { return None };
+            return (!a.lsl12).then_some((a.rn, k));
+        }
+        let sb = ssa.op(op).get::<aarch64::SubImm>()?;
+        (!sb.lsl12).then_some((sb.rn, -i64::from(sb.imm12)))
+    }
+
     fn regs(&self, with_fp: bool) -> RegFile {
         let mut callee: Vec<u8> = (19..=28).collect();
         if with_fp {
