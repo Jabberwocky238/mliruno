@@ -95,14 +95,14 @@ impl<'a> Rule<'a> for MoveFromUninit {
 /// T 是只被这两次复制（与 lifetime）用到的 `alloca`、两次之间没有可能改到 S 的写时，第二次改成直接从 S 复制；T 随后只写不读，
 /// [`WriteOnlyAlloca`] 把它连同第一次复制删掉。链（S → T1 → T2 → D）反复转发到底。D 与 S 不能证明是不同的 `alloca` 时
 /// 用 `memmove`（原来经 T 中转时重叠也对）。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
-/// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）。验证中：开关 MLIRUNO_EXP_CPYFWD
+/// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）
 struct MemcpyForward;
 
 impl<'a> Rule<'a> for MemcpyForward {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() || r.is_volatile.as_bool() != Some(false) {
+        if r.is_volatile.as_bool() != Some(false) {
             return false;
         }
         let ssa = rw.ssa();
@@ -663,10 +663,6 @@ mod tests {
     /// 经两个临时槽的复制链 S → T1 → T2 → D：转发成一次从 S 复制，两个临时槽删掉；两次复制之间写了 S 时不转发
     #[test]
     fn memcpy_chain_forwarding() {
-        // 验证中：开关 MLIRUNO_EXP_CPYFWD 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() {
-            return;
-        }
         let f = |clobber: &str| {
             alloc::format!(
                 r#"llvm.func @g(!llvm.ptr)
@@ -695,10 +691,6 @@ llvm.func @f(%d: !llvm.ptr, %x: i64) {{
     /// 跨块：第一次复制在分支前、第二次在汇合块；一臂写了 S 时不转发
     #[test]
     fn memcpy_forwarding_across_blocks() {
-        // 验证中：开关 MLIRUNO_EXP_CPYFWD 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() {
-            return;
-        }
         let f = |arm: &str| {
             alloc::format!(
                 r#"llvm.func @g(!llvm.ptr)
