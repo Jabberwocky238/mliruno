@@ -39,8 +39,6 @@ const MAX_ROUNDS: usize = 8;
 /// 栈上聚合的标量替换；指针宽度是类型参数（[`P64`] / [`P32`]）
 pub struct ScalarReplacementOfAggregates<P = P64> {
     width: PhantomData<fn() -> P>,
-    /// 试验开关 MLIRUNO_EXP_CALLESC（见 [`Access::Call`]），建 pass 时读一次
-    callesc: bool,
     /// 试验开关 MLIRUNO_EXP_SROA16（只被复制碰到的长段切成 16 字节一片），建 pass 时读一次
     sroa16: bool,
 }
@@ -49,7 +47,6 @@ impl<P> Default for ScalarReplacementOfAggregates<P> {
     fn default() -> Self {
         Self {
             width: PhantomData,
-            callesc: std::env::var_os("MLIRUNO_EXP_CALLESC").is_some(),
             sroa16: std::env::var_os("MLIRUNO_EXP_SROA16").is_some(),
         }
     }
@@ -257,7 +254,7 @@ enum Access {
     /// 整段不拆、留在内存（新槽是字节数组），gep 改到新槽上，经它的读写不动（stride_load 的数组 IntoIter：
     /// start / end 照样拆出去提升，只 data 留内存，同 LLVM 凭 nuw 判它们不重叠）
     Dyn { op: OpId, off: u64, len: u64 },
-    /// 槽本身作直接调用的实参，调用点上那个参数标了 `llvm.nocapture`（试验中：开关 MLIRUNO_EXP_CALLESC）：不参与分区；
+    /// 槽本身作直接调用的实参，调用点上那个参数标了 `llvm.nocapture`：不参与分区；
     /// 拆的时候原槽留下给调用用，调用前把各分区写回原槽、调用后读回来（调用之外没人碰原槽）
     Call { op: OpId },
 }
@@ -432,7 +429,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     };
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
                 }
-                UseKind::Other if u.ptr == slot && self.callesc => {
+                UseKind::Other if u.ptr == slot => {
                     let c = ssa.op(o).get::<llvm::CallOp>()?;
                     let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
                     if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
