@@ -201,6 +201,12 @@ impl<'a> Select<'a> for llvm::SwitchOp {
         }
         let Some(default_args) = pass_args(e, &r.default_operands) else { return false };
         let eq = E::EQ;
+        // 区间比较只在比较值已按位宽规范（符号扩展过，或本来就是整宽）时
+        let extended = ks.len() > BISECT_MIN || E::HighBits::ANYEXT || w >= E::XLEN;
+        if !wide && extended && let Some(rs) = clusters(&cases) {
+            ranges(e, op, from, v, cases, rs, (r.default_destination, default_args));
+            return true;
+        }
         if E::JUMP_TABLE && !wide && let Some((lo, span)) = dense(&cases) {
             table(e, op, from, v, cases, (r.default_destination, default_args), lo, span);
             return true;
@@ -231,6 +237,53 @@ const TABLE_MIN: usize = 4;
 const TABLE_MAX: i128 = 4096;
 /// 跳转表的密度下限（case 数 / 表长，百分比；同 LLVM 非 optsize 的 40%）
 const TABLE_DENSITY: i128 = 40;
+
+/// 去向（连同实参）相同、值连续的 case 合成区间（同 LLVM `SwitchLowering` 的 range cluster）：合并后至多
+/// [`BISECT_MIN`] 段、且确实有合并时，按段的长度从长到短给出（下标为 `cases` 里该段第一个 case，段的值 `[a, b]`）
+fn clusters(cases: &[Case]) -> Option<Vec<(usize, i64, i64)>> {
+    let mut order: Vec<usize> = (0..cases.len()).collect();
+    order.sort_by_key(|&i| cases[i].4);
+    let mut rs: Vec<(usize, i64, i64)> = Vec::new();
+    for i in order {
+        let c = &cases[i];
+        match rs.last_mut() {
+            Some((j, _, b)) if c.4 == b.wrapping_add(1) && cases[*j].2 == c.2 && cases[*j].3 == c.3 => *b = c.4,
+            _ => rs.push((i, c.4, c.4)),
+        }
+    }
+    if rs.len() >= cases.len() || rs.len() > BISECT_MIN {
+        return None;
+    }
+    rs.sort_by_key(|&(_, a, b)| core::cmp::Reverse(i128::from(b) - i128::from(a)));
+    Some(rs)
+}
+
+/// 按段逐个比较：单个值照常比相等；区间 `[a, b]` 用 `v - a` 无符号不大于 `b - a`（同 LLVM `sub; cmp; b.ls`）；都不中走 default
+fn ranges<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, mut from: BlockId, v: ValueId, cases: Vec<Case>, rs: Vec<(usize, i64, i64)>, default: Dest) {
+    for (i, a, b) in rs {
+        let (lhs, rhs, d, args, _) = cases[i].clone();
+        // 减出下标先在本块里算好（插在 op 之前，拆块之后 op 就不在本块了）
+        let (lhs, rhs, cc) = if a == b {
+            (lhs, rhs, E::EQ)
+        } else {
+            let idx = if E::imm_arith(a.wrapping_neg()) {
+                e.add_imm(v, a.wrapping_neg())
+            } else {
+                let k = e.li(a);
+                e.sub(v, k)
+            };
+            let n = b.wrapping_sub(a);
+            (idx, if E::imm_arith(n) { Err(n) } else { Ok(e.li(n)) }, E::cc(ICmpPredicate::Ule))
+        };
+        let cont = e.rw().split_block(op);
+        let end = At::End(from);
+        let test = Test::Flags(e.cmp_at(lhs, rhs, end), cc);
+        e.cond_jump(test, false, (d, args), (cont, Vec::new()), end);
+        from = cont;
+    }
+    jump(e, from, default, At::Before(op));
+    e.rw().erase(op);
+}
 
 /// case 值稠密到能查表：（最小值，表长）
 fn dense(cases: &[Case]) -> Option<(i64, i64)> {
