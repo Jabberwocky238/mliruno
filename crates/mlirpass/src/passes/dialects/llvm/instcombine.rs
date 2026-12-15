@@ -35,6 +35,10 @@ struct Exp {
     shlshr: bool,
     selandor: bool,
     xorfact: bool,
+    /// MLIRUNO_EXP_MAJ（见 [`majority_as_or`]）
+    maj: bool,
+    /// MLIRUNO_EXP_CMP3（见 [`three_way_cmp`]）
+    cmp3: bool,
     chsel: bool,
     edgerange: bool,
     truncpair: bool,
@@ -53,6 +57,8 @@ impl Exp {
             shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
             selandor: on("MLIRUNO_EXP_SELANDOR"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
+            maj: on("MLIRUNO_EXP_MAJ"),
+            cmp3: on("MLIRUNO_EXP_CMP3"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
             truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
@@ -1057,6 +1063,11 @@ impl<'a> Rule<'a> for Xor {
                 return rw.replace_with(op, &flipped);
             }
         }
+        if self.x.maj
+            && let Some(v) = majority_as_or(rw, op, r)
+        {
+            return to_value(rw, op, v);
+        }
         if self.x.xorfact
             && let Some(v) = xor_factor(rw, op, r)
         {
@@ -1069,6 +1080,98 @@ impl<'a> Rule<'a> for Xor {
         }
         binary(rw, op, Bin::Xor, r.lhs, r.rhs, &r.res)
     }
+}
+
+/// 三路比较的结果再和常量比（试验中：开关 MLIRUNO_EXP_CMP3）：`v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，
+/// 有符号或无符号，外面可再套一层 sext），`icmp P v, C` 只看 v ∈ {-1, 0, 1} 里哪些满足：{-1} → `x < y`、{0} → `x == y`、
+/// {1} → `x > y`、{-1, 0} → `x <= y`、{0, 1} → `x >= y`、{-1, 1} → `x != y`，全满足 / 都不满足为常量（同 LLVM InstCombine
+/// 对 scmp / ucmp 的折叠）。serde_json BTreeMap insert 的键比较：memcmp 之后先物化 Ordering 再 `cmn #1; b.eq`
+fn three_way_cmp(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::ICmpOp) -> Option<bool> {
+    use llvm::ICmpPredicate as P;
+    let ssa = rw.ssa();
+    let c = cint(ssa, r.rhs)?;
+    let wv = width(ssa.value(r.lhs).ty())?;
+    let c = signed(c, wv);
+    let mut v = r.lhs;
+    if let Some(e) = ssa.value(v).defining::<llvm::SExtOp>() {
+        v = e.arg;
+    }
+    let sub = ssa.value(v).defining::<llvm::SubOp>()?;
+    let zarg = |x: ValueId| ssa.value(x).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
+    let (g, l) = (zarg(sub.lhs)?, zarg(sub.rhs)?);
+    let signed_cmp = match (g.predicate, l.predicate) {
+        (P::Sgt, P::Slt) => true,
+        (P::Ugt, P::Ult) => false,
+        _ => return None,
+    };
+    if (g.lhs, g.rhs) != (l.lhs, l.rhs) {
+        return None;
+    }
+    let (x, y) = (g.lhs, g.rhs);
+    // v 的三个可能值里哪些满足 `P v, C`（v 按 wv 位有符号 / 无符号解释）
+    let holds = |k: i64| -> Option<bool> {
+        let (ks, cs) = (k, c);
+        let (ku, cu) = (mask(k as u64, wv), mask(c as u64, wv));
+        Some(match r.predicate {
+            P::Eq => ks == cs,
+            P::Ne => ks != cs,
+            P::Sgt => ks > cs,
+            P::Sge => ks >= cs,
+            P::Slt => ks < cs,
+            P::Sle => ks <= cs,
+            P::Ugt => ku > cu,
+            P::Uge => ku >= cu,
+            P::Ult => ku < cu,
+            P::Ule => ku <= cu,
+        })
+    };
+    let set = (holds(-1)?, holds(0)?, holds(1)?);
+    let pick = |s: P, u: P| if signed_cmp { s } else { u };
+    let pred = match set {
+        (false, false, false) | (true, true, true) => {
+            let k = konst(rw, op, 1, u64::from(set.0));
+            return Some(to_value(rw, op, k));
+        }
+        (true, false, false) => pick(P::Slt, P::Ult),
+        (false, true, false) => P::Eq,
+        (false, false, true) => pick(P::Sgt, P::Ugt),
+        (true, true, false) => pick(P::Sle, P::Ule),
+        (false, true, true) => pick(P::Sge, P::Uge),
+        (true, false, true) => P::Ne,
+    };
+    Some(rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs: y, predicate: pred, res: r.res.clone(), ..Default::default() }))
+}
+
+/// 按位多数（试验中：开关 MLIRUNO_EXP_MAJ）：`(a & b) ^ (a & c) ^ (b & c)`（任意结合、交换）→ `(a & b) | (c & (a | b))`
+/// （同 LLVM InstCombine 对 SHA-1 Maj 的化简：3 and + 2 eor → 2 and + 2 orr，依赖链 3 → 3 但少一条）。三个 and 与里层 xor
+/// 只此一处用。sha1_smol process 每轮一次
+fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
+    let ssa = rw.ssa();
+    width(&r.res)?;
+    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
+    let pair = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|a| single(v) && a.lhs != a.rhs).map(|a| (a.lhs, a.rhs));
+    for (inner, third) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+        let Some(x) = ssa.value(inner).defining::<llvm::XOrOp>().filter(|_| single(inner)) else { continue };
+        let (Some(p), Some(q), Some(t)) = (pair(x.lhs), pair(x.rhs), pair(third)) else { continue };
+        let mut all: Vec<ValueId> = Vec::new();
+        for v in [p.0, p.1, q.0, q.1, t.0, t.1] {
+            if !all.contains(&v) {
+                all.push(v);
+            }
+        }
+        let has = |e: (ValueId, ValueId), u: ValueId, w: ValueId| (e.0 == u && e.1 == w) || (e.0 == w && e.1 == u);
+        let [a, b, c] = all[..] else { continue };
+        let covered = |u, w| has(p, u, w) || has(q, u, w) || has(t, u, w);
+        if !(covered(a, b) && covered(a, c) && covered(b, c)) {
+            continue;
+        }
+        let res = r.res.clone();
+        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res: res.clone(), ..Default::default() }, op);
+        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res: res.clone(), ..Default::default() }, op);
+        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res: res.clone(), ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res, ..Default::default() }, op));
+    }
+    None
 }
 
 /// 按位选择（试验中：开关 MLIRUNO_EXP_CHSEL）：`d ^ (b & (c ^ d))` → `(b & c) | (d & ~b)`（b 的位为 1 取 c、为 0 取 d）。
@@ -1294,6 +1397,11 @@ impl<'a> Rule<'a> for ICmp {
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if width(&r.res) != Some(1) {
             return false;
+        }
+        if self.x.cmp3
+            && let Some(done) = three_way_cmp(rw, op, r)
+        {
+            return done;
         }
         // 块参数与常量的无符号比较：每条入边上送进来的值都被那条边的分支条件限定在同一边时折成常量（同 LLVM 的
         // LazyValueInfo / CorrelatedValuePropagation 按边合并 phi 的范围）。xxh64 的 `while input.len() >= 32`：rustc 出的就是

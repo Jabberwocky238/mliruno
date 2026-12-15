@@ -29,6 +29,81 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(CondBr { cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
     t.add(Switch);
     t.add(EdgeSelect);
+    t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });
+}
+
+/// 验证中（MLIRUNO_EXP_CMP3）：按三路比较 `v = zext(x > y) - zext(x < y)`（rustc 后端的 `Ord::cmp`，有符号或无符号）分支的
+/// `llvm.switch`，三个结果（-1 / 0 / 1，没有分支的走默认）里有两个去同一块时，改成一次比较跳走单独的那个、另两个跳同一块，
+/// 实参不同的位置用另一次比较的 select 选（同 LLVM 对 scmp / ucmp 的 switch：不物化 Ordering）。serde_json BTreeMap insert
+/// 的键比较：memcmp 之后 `cset gt; cset lt; sub; sxtb` 再 `cmn #1; b.eq` / `cmp #0; b.eq`
+struct ThreeWaySwitch {
+    on: bool,
+}
+
+impl<'a> Rule<'a> for ThreeWaySwitch {
+    type Root = llvm::SwitchOp;
+
+    fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use llvm::ICmpPredicate as P;
+        if !self.on {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let Some(sub) = ssa.value(r.value).defining::<llvm::SubOp>() else { return false };
+        let zarg = |x: ValueId| ssa.value(x).defining::<llvm::ZExtOp>().and_then(|z| ssa.value(z.arg).defining::<llvm::ICmpOp>());
+        let (Some(g), Some(l)) = (zarg(sub.lhs), zarg(sub.rhs)) else { return false };
+        let (gt, lt) = match (g.predicate, l.predicate) {
+            (P::Sgt, P::Slt) => (P::Sgt, P::Slt),
+            (P::Ugt, P::Ult) => (P::Ugt, P::Ult),
+            _ => return false,
+        };
+        if (g.lhs, g.rhs) != (l.lhs, l.rhs) {
+            return false;
+        }
+        let (x, y) = (g.lhs, g.rhs);
+        let Some(all) = cases(r) else { return false };
+        let w = ssa.value(r.value).ty().int_width().map_or(64, |(w, _)| w);
+        let norm = |k: i64| if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
+        // 分支值都在 {-1, 0, 1} 里
+        if all.iter().any(|c| !matches!(norm(c.value), -1..=1)) {
+            return false;
+        }
+        let out = |k: i64| match all.iter().find(|c| norm(c.value) == k) {
+            Some(c) => (c.dest, c.operands.clone()),
+            None => (r.default_destination, r.default_operands.clone()),
+        };
+        let (m, z, p) = (out(-1), out(0), out(1));
+        // （单独的那个结果的谓词，它的去向，同一块的两个结果里第一个为真的谓词，那两个结果）
+        let (lone_pred, lone, pick_pred, (a, b)) = if m.0 == z.0 {
+            (gt, p, lt, (m, z))
+        } else if z.0 == p.0 {
+            (lt, m, gt, (p, z))
+        } else if m.0 == p.0 {
+            (P::Eq, z, lt, (m, p))
+        } else {
+            return false;
+        };
+        if a.1.len() != b.1.len() {
+            return false;
+        }
+        let ty = mlircontext::Type::int(1);
+        let c1 = rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: lone_pred, res: ty.clone(), ..Default::default() }, op);
+        let mut args = Vec::with_capacity(a.1.len());
+        let mut c2 = None;
+        for (&va, &vb) in a.1.iter().zip(&b.1) {
+            if va == vb {
+                args.push(va);
+                continue;
+            }
+            let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: ty.clone(), ..Default::default() }, op));
+            let res = rw.ssa().value(va).ty().clone().into_static();
+            args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res, ..Default::default() }, op));
+        }
+        let n = llvm::CondBrOp { condition: c1, true_dest: lone.0, true_dest_operands: lone.1, false_dest: a.0, false_dest_operands: args, ..Default::default() };
+        rw.create(&n, op);
+        rw.erase(op);
+        true
+    }
 }
 
 /// 块 `b` 末尾的 `llvm.br`
