@@ -436,8 +436,6 @@ impl State {
 struct Exp {
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外算一次（[`Func::remat_offsets`]）
     remat_off_loop: bool,
-    /// `MLIRUNO_EXP_EDGESINK`：只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）
-    edge_arg_sink: bool,
     /// `MLIRUNO_EXP_FRAMEFOLD`：帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）
     frame_fold: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
@@ -465,7 +463,6 @@ impl Exp {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
-            edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
             frame_fold: on("MLIRUNO_EXP_FRAMEFOLD"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
@@ -530,9 +527,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         self.iv_rebase();
-        if self.exp.edge_arg_sink {
-            self.sink_edge_args();
-        }
         if self.exp.entry_arg_unify || self.exp.arg_redirect {
             self.unify_entry_args();
         }
@@ -849,43 +843,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         live_in
-    }
-
-    /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前：调度常把它放在对应块参数最后一次使用之前
-    /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，regalloc2 合并不了块参数与实参，回边上多一块拷贝。
-    /// 挪到块参数最后一次使用之后，两者就能分到同一个寄存器（SSA 里挪后不改语义）
-    fn sink_edge_args(&mut self) {
-        let roles = self.isa.roles();
-        for b in self.ssa().region(self.region).blocks().to_vec() {
-            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
-            let Some(&t) = ops.last() else { continue };
-            let succs = self.ssa().op(t).successors().to_vec();
-            for (k, &to) in succs.iter().enumerate() {
-                let Some(args) = self.branches.operands(self.ssa(), t, k) else { continue };
-                for (i, &v) in args.iter().enumerate() {
-                    let Some(&p) = self.ssa().block(to).args().get(i) else { continue };
-                    let Some(d) = self.ssa().value(v).defining_op() else { continue };
-                    let Some(at) = ops.iter().position(|&o| o == d) else { continue };
-                    // 简单定义、只给终结符用
-                    let simple = roles.adds_const(self.ssa(), d) || roles.copy_src(self.ssa(), d).is_some() || roles.remat(self.ssa(), d);
-                    if !simple || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == t) {
-                        continue;
-                    }
-                    // 块参数在本块里、定义之后还用到（去向是本块自己时才看得到；别的块的块参数在本块里没有用处）
-                    let later = ops[at + 1..ops.len() - 1].iter().any(|&o| self.ssa().op(o).operands().contains(&p));
-                    if !later {
-                        continue;
-                    }
-                    // 挪过的区间里有读改写同一个操作数的 op（如后变址存回基址）时不挪：定义的操作数活过它，分配器只好先拷一份
-                    let ins = self.ssa().op(d).operands().to_vec();
-                    let tied_over = ops[at + 1..ops.len() - 1].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
-                    if tied_over {
-                        continue;
-                    }
-                    self.cx.ssa.op_mut(d).move_to(At::Before(t));
-                }
-            }
-        }
     }
 
     /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器时，参数在别处的用处（operand 寄存器可任意换的 op）改用拷贝：
