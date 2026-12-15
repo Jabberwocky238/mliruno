@@ -1000,13 +1000,22 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         return None;
     }
     let spec = rw.behaviors().speculation();
+    // 扩展 / 截断 / 位转换不计数（同 LLVM 按代价算：ldrb 已零扩展、截断只是换用低位寄存器）。branchy 的
+    // `if b < 64 {..} else if b < 128 {..} else {..}`：内层两路合成 select 后外层一臂是 icmp + zext + xor + mul + select，
+    // 按条数 5 条超额，外层分支留着（随机数据误预测多）。验证中：开关 MLIRUNO_EXP_SPEC
+    let free_casts = std::env::var_os("MLIRUNO_EXP_SPEC").is_some();
     let mut body = Vec::new();
+    let mut cost = 0usize;
     for o in ssa.block(arm).ops() {
         if o == t {
             break;
         }
-        if body.len() == SPECULATE_BUDGET || !ssa.op(o).regions().is_empty() || !spec.pure(rw.ctx(), rw.dialects(), ssa, o) {
+        let free = free_casts && (ssa.op(o).is::<llvm::ZExtOp>() || ssa.op(o).is::<llvm::TruncOp>() || ssa.op(o).is::<llvm::BitcastOp>());
+        if (!free && cost == SPECULATE_BUDGET) || body.len() == 2 * SPECULATE_BUDGET || !ssa.op(o).regions().is_empty() || !spec.pure(rw.ctx(), rw.dialects(), ssa, o) {
             return None;
+        }
+        if !free {
+            cost += 1;
         }
         body.push(o);
     }
@@ -1347,6 +1356,37 @@ mod tests {
 
     /// hashbrown 探测：命中传 (1, 下标)、落空传 (0, _) 给汇合块，汇合块判标志、命中的去向用着汇合块的下标参数：
     /// 下标改由边传入去向，命中那条边直接改到去向（不再经过汇合块判标志）
+    /// branchy：一臂是 icmp + zext + xor + mul + select（扩展不计数，4 条），两臂合成 select、分支去掉
+    #[test]
+    fn speculate_arm_with_free_zext() {
+        // 验证中：开关 MLIRUNO_EXP_SPEC 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_SPEC").is_none() {
+            return;
+        }
+        let src = r#"llvm.func @f(%s: i64, %b: i8) -> i64 {
+  %c64 = llvm.mlir.constant(64 : i8) : i8
+  %c128 = llvm.mlir.constant(-128 : i8) : i8
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %lt = llvm.icmp "ult" %b, %c64 : i8
+  llvm.cond_br %lt, ^bb1, ^bb2
+^bb1:
+  %a = llvm.add %s, %c3 : i64
+  llvm.br ^bb3(%a : i64)
+^bb2:
+  %l2 = llvm.icmp "ult" %b, %c128 : i8
+  %z = llvm.zext %b : i8 to i64
+  %x = llvm.xor %s, %z : i64
+  %m = llvm.mul %s, %c3 : i64
+  %v = llvm.select %l2, %x, %m : i1, i64
+  llvm.br ^bb3(%v : i64)
+^bb3(%r: i64):
+  llvm.return %r : i64
+}
+"#;
+        let got = run(src);
+        assert!(!got.contains("llvm.cond_br"), "{got}");
+    }
+
     #[test]
     fn forward_then_thread_flag() {
         // 两个前驱都以 cond_br 结尾（探测循环里的命中 / 落空判断），另一边去 ^bb6

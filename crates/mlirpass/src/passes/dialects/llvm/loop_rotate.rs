@@ -72,6 +72,10 @@ impl Pass for LoopRotate {
         for r in ssa.op(op).regions().to_vec() {
             if self.exit_only {
                 exit_uses_via_next(cx, ssa, r);
+                // 验证中：开关 MLIRUNO_EXP_COUNTDOWN
+                if std::env::var_os("MLIRUNO_EXP_COUNTDOWN").is_some() {
+                    count_down(cx, ssa, r);
+                }
                 continue;
             }
             for _ in 0..256 {
@@ -167,6 +171,137 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         };
         if ssa.op(user).operands().get(i) == Some(&p) {
             ssa.op_mut(user).set_operand(i, prev);
+        }
+    }
+}
+
+/// 只用于退出判断的计数器改成向下数到 0（LLVM LSR 的一小块）：头参数 p 从 s 起、回边传回 q = p + 1，q 只用作回边实参与
+/// 回边块的退出判断 `q <u n`（n 在循环外）时，改成 p 从 n − s 起、q = p − 1、判断 `q != 0`。aarch64 上 `subs` + `b.ne`
+/// 一条判断（原来 `add` + `cmp` + `b.lo`），也少占一个放 n 的寄存器。要求进循环时一定 s <u n（否则原来跑一圈就出，改后
+/// 会从 n − s 绕一大圈）：前置块只 `br` 进头，往上经只转交参数的块，到一个真边进来的 `cond_br`，条件是 `s <u n`
+/// （`ult s, n` / `ugt n, s`；s 是常量 0 时也认 `ne n, 0`）。kern::itoa_sum 的 `for _ in 0..n`
+fn count_down(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    // （前置块的终结符，头参数号，n，s，q，退出比较）
+    let mut todo: Vec<(OpId, usize, ValueId, ValueId, OpId, OpId)> = Vec::new();
+    let is_one = |v: ValueId| super::instcombine::cint(ssa, v) == Some(1);
+    for l in loops(&cfg) {
+        let [latch] = l.latches[..] else { continue };
+        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let Some(t) = ssa.block(lb).last_op() else { continue };
+        let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
+        if cb.true_dest != hb || cb.false_dest == hb {
+            continue;
+        }
+        let Some(ic) = ssa.value(cb.condition).defining::<llvm::ICmpOp>() else { continue };
+        let Some(ic_op) = ssa.value(cb.condition).defining_op() else { continue };
+        if ssa.value(cb.condition).uses().len() != 1 {
+            continue;
+        }
+        let outside = |v: ValueId| match ssa.value(v).def() {
+            mlirformat::Def::Result(d, _) => block_in(ssa, d, r).and_then(|b| cfg.index(b)).is_some_and(|b| !l.contains(b)),
+            mlirformat::Def::Arg(b, _) => cfg.index(b).is_some_and(|b| !l.contains(b)),
+            mlirformat::Def::Forward => false,
+        };
+        let (q, n) = match ic.predicate {
+            llvm::ICmpPredicate::Ult => (ic.lhs, ic.rhs),
+            llvm::ICmpPredicate::Ugt => (ic.rhs, ic.lhs),
+            _ => continue,
+        };
+        if !outside(n) || super::instcombine::width(ssa.value(q).ty()) != Some(64) {
+            continue;
+        }
+        let Some(k) = cb.true_dest_operands.iter().position(|&v| v == q) else { continue };
+        let args = ssa.block(hb).args().to_vec();
+        if cb.true_dest_operands.len() != args.len() || cb.true_dest_operands.iter().filter(|&&v| v == q).count() != 1 {
+            continue;
+        }
+        let p = args[k];
+        let Some(add) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
+        if add.lhs != p || !is_one(add.rhs) || ssa.value(q).uses().len() != 2 || ssa.value(p).uses().len() != 1 {
+            continue;
+        }
+        let Some(add_op) = ssa.value(q).defining_op() else { continue };
+        // 前置块：从循环外进头的唯一前驱，以只跳头的 llvm.br 结束
+        let Some(pre) = l.entering(&cfg) else { continue };
+        let pb = cfg.blocks[pre];
+        let Some(pt) = ssa.block(pb).last_op() else { continue };
+        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
+            continue;
+        }
+        let s0 = pbr.dest_operands[k];
+        // 往上找守卫：经只转交参数的块（值是该块参数时换成前驱送进来的实参）
+        let (mut cur, mut sv, mut guarded) = (pb, s0, false);
+        for _ in 0..4 {
+            let preds = ssa.block(cur).preds();
+            let [u] = preds else { break };
+            let g = u.op;
+            let Some(gb) = ssa.op(g).parent_block() else { break };
+            if let mlirformat::Def::Arg(b, i) = ssa.value(sv).def() {
+                if b != cur {
+                    break;
+                }
+                let Some((_, _, ops)) = edge_operands(ssa, &BranchTable::upstream(), gb, cur) else { break };
+                let Some(&v) = ops.get(i as usize) else { break };
+                sv = v;
+            }
+            if let Some(gc) = ssa.op(g).get::<llvm::CondBrOp>() {
+                if gc.true_dest == cur && gc.false_dest != cur {
+                    if let Some(c) = ssa.value(gc.condition).defining::<llvm::ICmpOp>() {
+                        let zero = super::instcombine::cint(ssa, sv) == Some(0);
+                        guarded = match c.predicate {
+                            llvm::ICmpPredicate::Ult => c.lhs == sv && c.rhs == n,
+                            llvm::ICmpPredicate::Ugt => (c.lhs == n && c.rhs == sv) || (zero && c.lhs == n && super::instcombine::cint(ssa, c.rhs) == Some(0)),
+                            llvm::ICmpPredicate::Ne => zero && ((c.lhs == n && super::instcombine::cint(ssa, c.rhs) == Some(0)) || (c.rhs == n && super::instcombine::cint(ssa, c.lhs) == Some(0))),
+                            _ => false,
+                        };
+                    }
+                }
+                break;
+            }
+            if !ssa.op(g).is::<llvm::BrOp>() {
+                break;
+            }
+            cur = gb;
+        }
+        if guarded {
+            todo.push((pt, k, n, s0, add_op, ic_op));
+        }
+    }
+    for (pt, k, n, s0, add_op, ic_op) in todo {
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(n).ty().clone());
+        let at = At::Before(pt);
+        let mut b = Build::new(ssa, cx.dialects());
+        let j0 = b.value(&llvm::SubOp { lhs: n, rhs: s0, res: ty.clone(), ..Default::default() }, at);
+        let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        br.dest_operands[k] = j0;
+        let mut b = Build::new(ssa, cx.dialects());
+        b.op(&br, at);
+        ssa.op_mut(pt).erase();
+        // q = p + 1 → p − 1（常量换成 −1）；退出判断换成 q != 0
+        let Some(add) = ssa.op(add_op).get::<llvm::AddOp>() else { continue };
+        let q = ssa.op(add_op).result(0);
+        let at = At::Before(add_op);
+        let mut b = Build::new(ssa, cx.dialects());
+        let m1 = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from("-1"), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+        let pos = ssa.op(add_op).operands().iter().position(|&v| v == add.rhs).unwrap_or(1);
+        ssa.op_mut(add_op).set_operand(pos, m1);
+        let at = At::Before(ic_op);
+        let mut b = Build::new(ssa, cx.dialects());
+        let z = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from("0"), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: llvm::ICmpPredicate::Ne, res: mlircontext::Type::int(1), ..Default::default() }, at);
+        let old = ssa.op(ic_op).result(0);
+        let users: Vec<(OpId, usize)> = ssa.value(old).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+        for (o, i) in users {
+            ssa.op_mut(o).set_operand(i, nc);
+        }
+        ssa.op_mut(ic_op).erase();
+        // 减 1 挪到判断紧前（q 只给这个判断与回边实参用，都在回边块里）：选指令后 aarch64-ext-elim 把 `sub; cmp #0`
+        // 合成 `subs`（要求同一块里）
+        if let Some(nc_op) = ssa.value(nc).defining_op() {
+            ssa.op_mut(add_op).detach();
+            ssa.op_mut(add_op).insert(At::Before(nc_op));
         }
     }
 }
@@ -359,6 +494,50 @@ mod tests {
     /// 回边是循环体末尾的 cond_br（serde_json 的 SWAR：剩下 ≥ 8 字节就读一个字，找到转义字符就出、否则回头）：拆出回边块再转，
     /// 头里的判断复制到回边上
     /// 出口用归纳变量旧值 p：改成回边上传的新值 q = p + 8 再减 8（p 在 q 之后没人用）
+    /// 只用于退出判断的计数器（有 n > 0 守卫）改成从 n 往下数、判 != 0；没有守卫时不改
+    #[test]
+    fn count_down_guarded_counter() {
+        // 验证中：开关 MLIRUNO_EXP_COUNTDOWN 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_COUNTDOWN").is_none() {
+            return;
+        }
+        let f = |guard: &str| {
+            alloc::format!(
+                r#"llvm.func @g(i64) -> i64
+llvm.func @f(%n: i64) -> i64 {{
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %one = llvm.mlir.constant(1 : i64) : i64
+  {guard}
+^bb1:
+  llvm.br ^bb2(%z, %z : i64, i64)
+^bb2(%i: i64, %s: i64):
+  %i2 = llvm.add %i, %one : i64
+  %x = llvm.call @g(%s) : (i64) -> i64
+  %c = llvm.icmp "ult" %i2, %n : i64
+  llvm.cond_br %c, ^bb2(%i2, %x : i64, i64), ^bb3(%x : i64)
+^bb3(%r: i64):
+  llvm.return %r : i64
+}}
+"#
+            )
+        };
+        let run = |src: &str| {
+            let mut ds = Dialects::new();
+            ds.add(dialect!(Builtin));
+            ds.add(dialect!(Llvm));
+            let mut ctx = Context::new();
+            ds.declare_traits(&mut ctx);
+            let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+            PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+            ds.print(&ctx, &ssa, false, &crate::test_exec())
+        };
+        let got = run(&f(r#"%gc = llvm.icmp "ugt" %n, %z : i64
+  llvm.cond_br %gc, ^bb1, ^bb3(%z : i64)"#));
+        assert!(got.contains(r#"llvm.icmp "ne""#) && !got.contains(r#"llvm.icmp "ult""#) && got.contains("llvm.sub %arg0"), "{got}");
+        let got = run(&f("llvm.br ^bb1"));
+        assert!(got.contains(r#"llvm.icmp "ult""#), "没有守卫不改：{got}");
+    }
+
     #[test]
     fn exit_use_via_next() {
         let src = r#"llvm.func @g(i64) -> i1

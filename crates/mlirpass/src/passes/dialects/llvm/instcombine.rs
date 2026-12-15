@@ -996,6 +996,19 @@ impl<'a> Rule<'a> for ICmp {
         if width(&r.res) != Some(1) {
             return false;
         }
+        // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
+        // ryu format32 / format64 入口取符号位既给分支又当长度。验证中：开关 MLIRUNO_EXP_SIGNBIT
+        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
+            && signbit_exp()
+            && cint(rw.ssa(), r.rhs) == Some(0)
+            && let Some(x) = sign_bit_of(rw.ssa(), r.lhs)
+        {
+            let ty = rw.ssa().value(x).ty().clone().into_static();
+            let w = width(&ty).unwrap_or(64);
+            let z = konst(rw, op, w, 0);
+            let predicate = if r.predicate == ICmpPredicate::Ne { ICmpPredicate::Slt } else { ICmpPredicate::Sge };
+            return rw.update(op, &llvm::ICmpOp { lhs: x, rhs: z, predicate, ..r.clone() });
+        }
         // 同一基址、常量偏移的两个指针判等
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && width(rw.ssa().value(r.lhs).ty()).is_none() {
             let (ba, oa) = crate::alias::decompose(rw.ssa(), r.lhs);
@@ -1331,6 +1344,24 @@ impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // zext (x <s 0) → x >>u (W−1)（单位比较再扩展就是那一位本身，同 LLVM）；W 与结果宽不同时再截 / 扩。
+        // 验证中：开关 MLIRUNO_EXP_SIGNBIT
+        if signbit_exp()
+            && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
+            && c.predicate == ICmpPredicate::Slt
+            && cint(rw.ssa(), c.rhs) == Some(0)
+            && let (Some(w), Some(wr)) = (width(rw.ssa().value(c.lhs).ty()), width(&r.res))
+            && w <= 64
+        {
+            let ty = rw.ssa().value(c.lhs).ty().clone().into_static();
+            let k = konst(rw, op, w, u64::from(w - 1));
+            let sh = rw.create_value(&llvm::LShrOp { lhs: c.lhs, rhs: k, res: ty, ..Default::default() }, op);
+            return match wr.cmp(&w) {
+                core::cmp::Ordering::Equal => to_value(rw, op, sh),
+                core::cmp::Ordering::Greater => rw.update(op, &llvm::ZExtOp { arg: sh, ..r.clone() }),
+                core::cmp::Ordering::Less => rw.replace_with(op, &llvm::TruncOp { arg: sh, res: r.res.clone(), ..Default::default() }),
+            };
+        }
         // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
             && *rw.ssa().value(t.arg).ty() == r.res
@@ -1404,6 +1435,18 @@ impl<'a> Rule<'a> for Gep {
         };
         rw.replace_with(op, &new)
     }
+}
+
+/// 验证中的符号位改写（icmp ne/eq (lshr x, W−1), 0 → slt / sge；zext (slt x, 0) → lshr）：开关 MLIRUNO_EXP_SIGNBIT
+fn signbit_exp() -> bool {
+    std::env::var_os("MLIRUNO_EXP_SIGNBIT").is_some()
+}
+
+/// `v` 是 `x >>u (W−1)`（W 是 x 的位宽，不超过 64）：返回 x
+fn sign_bit_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+    let sh = ssa.value(v).defining::<llvm::LShrOp>()?;
+    let w = width(ssa.value(sh.lhs).ty()).filter(|&w| w <= 64)?;
+    (cint(ssa, sh.rhs) == Some(u64::from(w - 1))).then_some(sh.lhs)
 }
 
 /// llvm.bitcast：到同类型、或转回原类型；整数常量转成 f32 / f64 时直接成浮点常量（同 LLVM 常量折叠；位型写成十六进制
@@ -2136,6 +2179,30 @@ llvm.func @f(%n: i64) {
         let got = run(src);
         assert!(!got.contains("llvm.sub") && !got.contains("llvm.zext"), "{got}");
         assert!(got.contains("llvm.icmp \"ult\" %arg0, %arg1") && got.contains("llvm.icmp \"sle\" %arg0, %arg1"), "{got}");
+    }
+
+    /// 符号位：`(x >> 63) != 0` 给分支 → `x <s 0`；同一个比较再 zext 成 i64 → `x >> 63` 本身
+    #[test]
+    fn sign_bit_compare_and_zext() {
+        // 验证中：开关 MLIRUNO_EXP_SIGNBIT 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_SIGNBIT").is_none() {
+            return;
+        }
+        let src = r#"llvm.func @f(%x: i64) -> i64 {
+  %c63 = llvm.mlir.constant(63 : i64) : i64
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %s = llvm.lshr %x, %c63 : i64
+  %c = llvm.icmp "ne" %s, %z : i64
+  %n = llvm.zext %c : i1 to i64
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.return %n : i64
+^bb2:
+  llvm.return %z : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains(r#"llvm.icmp "slt" %arg0"#) && !got.contains("llvm.zext") && !got.contains(r#"icmp "ne""#), "{got}");
     }
 
     /// 整数常量 bitcast 成 f64 / f32：直接成十六进制写的浮点常量（scalbn 的 0x1p1023）；向量的不折
