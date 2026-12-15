@@ -147,8 +147,8 @@ impl CodegenBackend for MlirunoBackend {
         };
         // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
-        // 整个后端共用的线程池
-        let exec = ThreadMulti::default();
+        // 整个后端共用的线程池：缺省按 CPU 数；`MLIRUNO_THREADS=n` 指定线程数（对比单 / 多线程的产物与编译时间用）
+        let exec = std::env::var("MLIRUNO_THREADS").ok().and_then(|s| s.parse::<usize>().ok()).and_then(core::num::NonZeroUsize::new).map_or_else(ThreadMulti::default, ThreadMulti::from);
         let job = |idx: usize, name: String, kind: ModuleKind, text: String| Job {
             idx,
             ir: (want_ir && kind == ModuleKind::Regular).then(|| outputs.temp_path_for_cgu(OutputType::LlvmAssembly, &name)),
