@@ -1144,6 +1144,58 @@ impl Isa for Aarch64 {
         }
     }
 
+    /// `sxtw x, w; cmp x, #k` → `cmp w, #k`：符号扩展保持相等、有符号与（k 小于 2^31 时）无符号大小关系；N / V（mi / pl / vs / vc）
+    /// 在 32 位溢出时会不同，标志有这类使用者（或 ccmp 一类接着改标志的）就不改
+    fn narrow_ext_cmp(&self, cx: &mut Cx<'_, '_>, op: OpId) -> bool {
+        let ssa = &*cx.ssa;
+        let Some(mut s) = ssa.op(op).get::<aarch64::SubsImm>() else { return false };
+        let [r, flags] = ssa.op(op).results()[..] else { return false };
+        if ssa.value(r).has_uses() || s.lsl12 {
+            return false;
+        }
+        let Some(d) = ssa.value(s.rn).defining_op() else { return false };
+        let Some(x) = ssa.op(d).get::<aarch64::Sbfm>() else { return false };
+        if x.immr != 0 || x.imms != 31 {
+            return false;
+        }
+        let narrow_ok = |c: aarch64::Cond| !(4..=7).contains(&c.0);
+        let ok = ssa.value(flags).uses().iter().all(|u| {
+            let o = ssa.op(u.op);
+            if let Some(b) = o.get::<aarch64::BCond>() {
+                narrow_ok(b.cond)
+            } else if let Some(c) = o.get::<aarch64::Csel>() {
+                narrow_ok(c.cond)
+            } else if let Some(c) = o.get::<aarch64::Csinc>() {
+                narrow_ok(c.cond)
+            } else if let Some(c) = o.get::<aarch64::Csinv>() {
+                narrow_ok(c.cond)
+            } else if let Some(c) = o.get::<aarch64::Csneg>() {
+                narrow_ok(c.cond)
+            } else {
+                false
+            }
+        });
+        if !ok {
+            return false;
+        }
+        let src = x.rn;
+        let wide_src = super::machine::same_kind(ssa.value(src).ty(), ssa.value(s.rn).ty());
+        if wide_src {
+            return false;
+        }
+        s.rn = src;
+        s.rd = Gpr::w(31);
+        if cx.ssa.op_mut(op).update(&s).is_err() {
+            return false;
+        }
+        cx.ssa.value_mut(r).set_ty(Gpr::w(31).into());
+        let ext = cx.ssa.op(d).result(0);
+        if !cx.ssa.value(ext).has_uses() {
+            cx.ssa.op_mut(d).erase();
+        }
+        true
+    }
+
     fn imm_offset(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, i64)> {
         if let Some(a) = ssa.op(op).get::<aarch64::AddImm>() {
             let Lo12::Imm(k) = a.imm else { return None };

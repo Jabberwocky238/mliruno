@@ -227,6 +227,11 @@ pub(super) trait Isa {
     fn clobbers(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Vec<u8> {
         Vec::new()
     }
+    /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值（[`CMP_NARROW`]），
+    /// 扩展没人用了就删；改了为真
+    fn narrow_ext_cmp(&self, _cx: &mut Cx<'_, '_>, _op: OpId) -> bool {
+        false
+    }
     /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`Func::iv_rebase`]）
     fn imm_offset(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<(ValueId, i64)> {
         None
@@ -300,6 +305,8 @@ const REMAT_OFF_LOOP: bool = false;
 const EDGE_ARG_SINK: bool = false;
 /// 帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）；验证完再打开
 const FRAME_FOLD: bool = false;
+/// 比较符号扩展后的值改成比较扩展前的窄值、删掉扩展（[`Isa::narrow_ext_cmp`]）；验证完再打开
+const CMP_NARROW: bool = false;
 /// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
 const TAIL_DUP_RET: bool = false;
 
@@ -338,6 +345,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
+        if CMP_NARROW {
+            for o in self.ops() {
+                if self.ssa().op(o).exists() {
+                    self.isa.narrow_ext_cmp(&mut self.cx, o);
+                }
+            }
+        }
         self.iv_rebase();
         if EDGE_ARG_SINK {
             self.sink_edge_args();
