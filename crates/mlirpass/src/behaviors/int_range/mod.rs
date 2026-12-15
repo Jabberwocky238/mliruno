@@ -388,6 +388,10 @@ impl Solver<'_, '_> {
     fn visit(&mut self, o: OpId) {
         let ssa = self.ssa;
         if !ssa.op(o).successors().is_empty() {
+            // 带结果的终结符（`llvm.invoke`：调用的返回值）：结果取全范围。原来直接走分支、结果一直没有值域，
+            // 环变量经回边 `x + invoke 结果` 传回时那条边什么也不并进来，块参数只剩进环的初值——constraint-elim 据此把
+            // 环头的退出比较折成常量（MLIRUNO_UNWIND=1 时 base64 incremental_writes 死循环）
+            self.max_all(&ssa.op(o).results().to_vec());
             return self.visit_branch(o);
         }
         if !ssa.op(o).regions().is_empty() {
