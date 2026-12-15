@@ -657,6 +657,43 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         } else {
             return;
         }
+        // 验证中（MLIRUNO_EXP_SELPROP）：已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `to` 支配的地方换成
+        // 选中的那一边（同 LLVM GVN propagateEquality + InstCombine 的支配条件 select）。base64 internal_decode：
+        // `chunks_exact(32).next()` 的 (ptr, len) 是 `select some, 32, 0`，进了 Some 分支之后切片长度检查 `len >= 16` 仍按 select 算
+        if std::env::var_os("MLIRUNO_EXP_SELPROP").is_some() {
+            let mut i = 0;
+            while i < facts.len() {
+                let (v, k) = facts[i];
+                if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>()
+                    && width(ssa.value(v).ty()) == Some(1)
+                {
+                    let t = |w: ValueId| ssa.const_int(w).and_then(ApInt::as_u64) == Some(1);
+                    let other = if t(x.rhs) { Some(x.lhs) } else if t(x.lhs) { Some(x.rhs) } else { None };
+                    if let Some(o) = other
+                        && !facts.iter().any(|f| f.0 == o)
+                    {
+                        facts.push((o, k ^ 1));
+                    }
+                }
+                i += 1;
+            }
+            let dominated = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
+            for &(v, k) in &facts {
+                if width(ssa.value(v).ty()) != Some(1) {
+                    continue;
+                }
+                let sels: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).get::<llvm::SelectOp>().is_some_and(|s| s.condition == v)).collect();
+                for so in sels {
+                    let Some(sel) = ssa.op(so).get::<llvm::SelectOp>() else { continue };
+                    let arm = if k & 1 == 1 { sel.true_value } else { sel.false_value };
+                    let r = ssa.op(so).result(0);
+                    let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).filter(|&o| dominated(ssa, o)).collect();
+                    if !uses.is_empty() {
+                        ssa.value_mut(r).replace_uses_if(arm, |u| uses.contains(&u.op));
+                    }
+                }
+            }
+        }
         for (v, k) in facts {
             if ssa.const_int(v).is_some() {
                 continue;
