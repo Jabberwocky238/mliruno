@@ -1006,7 +1006,16 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
     // 扩展 / 截断 / 位转换不计数（同 LLVM 按代价算：ldrb 已零扩展、截断只是换用低位寄存器）。branchy 的
     // `if b < 64 {..} else if b < 128 {..} else {..}`：内层两路合成 select 后外层一臂是 icmp + zext + xor + mul + select，
     // 按条数 5 条超额，外层分支留着（随机数据误预测多）。验证中：开关 MLIRUNO_EXP_SPEC
-    let free_casts = std::env::var_os("MLIRUNO_EXP_SPEC").is_some();
+    // 只在臂跳回循环头（目标块在本块之前：回边）时放宽——循环里投机掉分支省的是每圈的误预测；循环外的直线代码照旧按条数
+    // （统筹 A/B：不分场合放宽时 branchy 快 7.6%，ryu format64 / hexrt 循环外多出 9 / 10 条，慢 8.4% / 6.7%）
+    // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才建 CFG 查
+    let back_edge = || {
+        let Some(r) = ssa.block(arm).parent() else { return false };
+        let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
+        matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
+    };
+    let strict_cost = ssa.block(arm).ops().take_while(|&o| o != t).count();
+    let free_casts = strict_cost > SPECULATE_BUDGET && std::env::var_os("MLIRUNO_EXP_SPEC").is_some() && back_edge();
     let mut body = Vec::new();
     let mut cost = 0usize;
     for o in ssa.block(arm).ops() {
@@ -1366,28 +1375,45 @@ mod tests {
         if std::env::var_os("MLIRUNO_EXP_SPEC").is_none() {
             return;
         }
-        let src = r#"llvm.func @f(%s: i64, %b: i8) -> i64 {
+        // 两臂跳回循环头（回边）：扩展不计数，合成 select；同样的两臂向前汇合（循环外直线代码）：照旧按条数，不合
+        let body = |merge_back: bool| {
+            let (tail, ret) = if merge_back { ("^bb1(%v, %i2 : i64, i64)", "") } else { ("^bb5(%v : i64)", "^bb5(%r: i64):\n  llvm.return %r : i64\n") };
+            let tail_a = if merge_back { "^bb1(%a, %i2 : i64, i64)" } else { "^bb5(%a : i64)" };
+            alloc::format!(
+                r#"llvm.func @f(%s0: i64, %b: i8, %n: i64) -> i64 {{
   %c64 = llvm.mlir.constant(64 : i8) : i8
   %c128 = llvm.mlir.constant(-128 : i8) : i8
   %c3 = llvm.mlir.constant(3 : i64) : i64
-  %lt = llvm.icmp "ult" %b, %c64 : i8
-  llvm.cond_br %lt, ^bb1, ^bb2
-^bb1:
-  %a = llvm.add %s, %c3 : i64
-  llvm.br ^bb3(%a : i64)
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %one = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%s0, %z : i64, i64)
+^bb1(%s: i64, %i: i64):
+  %c = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %c, ^bb2, ^bb6
 ^bb2:
+  %i2 = llvm.add %i, %one : i64
+  %lt = llvm.icmp "ult" %b, %c64 : i8
+  llvm.cond_br %lt, ^bb3, ^bb4
+^bb3:
+  %a = llvm.add %s, %c3 : i64
+  llvm.br {tail_a}
+^bb4:
   %l2 = llvm.icmp "ult" %b, %c128 : i8
-  %z = llvm.zext %b : i8 to i64
-  %x = llvm.xor %s, %z : i64
+  %zb = llvm.zext %b : i8 to i64
+  %x = llvm.xor %s, %zb : i64
   %m = llvm.mul %s, %c3 : i64
   %v = llvm.select %l2, %x, %m : i1, i64
-  llvm.br ^bb3(%v : i64)
-^bb3(%r: i64):
-  llvm.return %r : i64
-}
-"#;
-        let got = run(src);
-        assert!(!got.contains("llvm.cond_br"), "{got}");
+  llvm.br {tail}
+{ret}^bb6:
+  llvm.return %s : i64
+}}
+"#
+            )
+        };
+        let got = run(&body(true));
+        assert_eq!(got.matches("llvm.cond_br").count(), 1, "回边上合成 select：{got}");
+        let got = run(&body(false));
+        assert!(got.matches("llvm.cond_br").count() >= 2, "向前汇合不放宽：{got}");
     }
 
     #[test]
