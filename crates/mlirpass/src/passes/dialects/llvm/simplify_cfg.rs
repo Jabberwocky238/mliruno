@@ -595,6 +595,9 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
         let n = llvm::CondBrOp { condition: cy, true_dest: y, true_dest_operands: y_ops, false_dest: f, false_dest_operands: f_ops.clone(), ..Default::default() };
         rw.create(&n, op);
         rw.replace(op, &[]);
+        // T 唯一的前驱是本块，现在没有前驱了：当场删掉（同 LLVM 每次 SimplifyCFG 迭代都删不可达块）——留着的话它的跳转
+        // 还算 Y / F 的前驱，不可达的块里还会出现自己用自己的值，别的规则碰上会来回改
+        rw.erase_block(t);
         return true;
     }
     false

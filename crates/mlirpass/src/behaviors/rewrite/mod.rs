@@ -311,6 +311,16 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.ssa.block_mut(src).erase();
     }
 
+    /// 删掉没有前驱了的块 `b`（连同其中的 op，从后往前删）
+    pub fn erase_block(&mut self, b: BlockId) {
+        debug_assert!(self.ssa.block(b).preds().is_empty(), "只删没有前驱的块");
+        let ops: Vec<OpId> = self.ssa.block(b).ops().collect();
+        for &o in ops.iter().rev() {
+            self.erase(o);
+        }
+        self.ssa.block_mut(b).erase();
+    }
+
     /// 删掉 `op` 在 `idxs` 处的操作数（原地修改）
     pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
         self.ssa.op_mut(op).erase_operands(idxs);

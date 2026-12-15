@@ -176,19 +176,40 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
     }
 
-    /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，先碰到可能写内存的 op 就算没有
-    fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>) -> Option<ValueId> {
-        let ops: Vec<OpId> = ssa.block(p).ops().collect();
-        for &o in ops.iter().rev() {
-            if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
-                && !l.volatile_
-                && l.ordering.is_none()
-                && l.addr == addr
-                && &l.res == ty
-            {
-                return Some(ssa.op(o).result(0));
+    /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，或同址、写入值同型的写（写→读转发），
+    /// 先碰到可能写内存的 op 就算没有。走到块头还没有着落、块只有一个前驱（不是 `stop`）时接着往上找，至多 [`UP_BLOCKS`] 块
+    /// （单前驱链上的值支配 `p` 的末尾）。同址：同一个值，或同一个基址、同样下标的 gep（CSE 之前同一个字段的地址每处各算一次）
+    fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId)) -> Option<ValueId> {
+        let same = |a: ValueId| a == addr || same_gep(ssa, a, addr);
+        let mut b = p;
+        for _ in 0..UP_BLOCKS {
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            for &o in ops.iter().rev() {
+                if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
+                    && !l.volatile_
+                    && l.ordering.is_none()
+                    && same(l.addr)
+                    && &l.res == ty
+                {
+                    return Some(ssa.op(o).result(0));
+                }
+                if let Some(st) = ssa.op(o).get::<llvm::StoreOp>()
+                    && !st.volatile_
+                    && st.ordering.is_none()
+                    && same(st.addr)
+                    && ssa.value(st.value).ty() == ty
+                {
+                    return Some(st.value);
+                }
+                if !self.clobber(ssa, o).is_empty() {
+                    return None;
+                }
             }
-            if !self.clobber(ssa, o).is_empty() {
+            let (blocks, preds, stop) = cfg;
+            let i = blocks.iter().position(|&x| x == b)?;
+            let [q] = preds[i].as_slice() else { return None };
+            b = blocks[*q];
+            if b == stop || b == p {
                 return None;
             }
         }
@@ -220,20 +241,33 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 if l.volatile_ || l.ordering.is_some() {
                     break;
                 }
-                let Some(k) = args.iter().position(|&a| a == l.addr) else { continue };
+                // 地址是 H 的块参数：各前驱传进来的值；在 H 之外定义（支配 H，也就支配每个前驱的末尾）：各前驱都用它本身
+                // （循环里读写同一个不变地址：json 的读位置每圈写回、下一圈头里又读出来，改成沿回边带过来）
+                let k = args.iter().position(|&a| a == l.addr);
+                let outside = k.is_none() && ssa.value(l.addr).defining_op().map_or_else(|| !args.contains(&l.addr), |d| ssa.op(d).parent_block() != Some(hb));
+                if k.is_none() && !outside {
+                    continue;
+                }
                 let mut plan = Vec::new();
                 let mut fresh = false;
                 for &p in &preds[h] {
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
-                    let Some(&v) = ins.get(k) else { break };
-                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res) {
+                    let v = match k {
+                        Some(k) => match ins.get(k) {
+                            Some(&v) => v,
+                            None => break,
+                        },
+                        None => l.addr,
+                    };
+                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res, (blocks, preds, hb)) {
                         Src::Have(x)
                     } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
-                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res), self.available(ssa, pb, s.false_value, &l.res))
+                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res, (blocks, preds, hb)), self.available(ssa, pb, s.false_value, &l.res, (blocks, preds, hb)))
                     {
                         Src::Select(s.condition, a, b)
-                    } else if ssa.op(term).is::<llvm::BrOp>() {
+                    } else if ssa.op(term).is::<llvm::BrOp>() && !outside {
+                        // 地址在 H 外的不补读：每个前驱都要已经有着落（在前驱补读多半只是把读挪到各前驱、读的次数变多）
                         Src::Load(v)
                     } else {
                         break;
@@ -413,6 +447,15 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     }
 }
 
+/// [`Func::available`] 沿单前驱链往上找的块数上限
+const UP_BLOCKS: usize = 4;
+
+/// `a`、`b` 是同一个基址、同样下标（同样的元素类型）的 gep：算出同一个地址
+fn same_gep(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> bool {
+    let (Some(x), Some(y)) = (ssa.value(a).defining::<llvm::GEPOp>(), ssa.value(b).defining::<llvm::GEPOp>()) else { return false };
+    x.base == y.base && x.dynamic_indices == y.dynamic_indices && x.raw_constant_indices == y.raw_constant_indices && x.elem_type == y.elem_type
+}
+
 /// 支配树（先序区间）
 struct Tree<'b> {
     blocks: &'b [BlockId],
@@ -552,6 +595,29 @@ mod tests {
     }
 
     /// 写→读转发、重复读合并；调用改不到没逃逸的槽，但会改到参数指向的内存
+    /// 循环里读写同一个不变地址：前置块写过、回边上也写过，头里的读改成块参数沿边带过来（json 的读位置）
+    #[test]
+    fn loop_invariant_addr_load_forwarded() {
+        let got = run(r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.store %c1, %p : i64, !llvm.ptr
+  llvm.br ^bb1
+^bb1:
+  %i = llvm.load %p : !llvm.ptr -> i64
+  %lt = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %lt, ^bb2, ^bb3
+^bb2:
+  %i1 = llvm.add %i, %c1 : i64
+  llvm.store %i1, %p : i64, !llvm.ptr
+  llvm.br ^bb1
+^bb3:
+  llvm.return %i : i64
+}
+"#);
+        assert_eq!(got.matches("llvm.load").count(), 0, "头里的读沿边带过来：{got}");
+        assert_eq!(got.matches("llvm.store").count(), 2, "写都留着：{got}");
+    }
+
     #[test]
     fn redundant_loads() {
         let src = "llvm.func @g()
