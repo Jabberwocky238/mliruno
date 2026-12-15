@@ -837,6 +837,16 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let mut last_pos = ProgPoint::before(Inst::new(0));
         let mut edits = Edits::with_capacity(self.func.num_insts());
 
+        // 各类是不是元组类：（基类，单元数，基类槽宽）
+        let tuples: SmallVec<[Option<(RegClass, usize, usize)>; 4]> = (0..self.env.num_classes())
+            .map(|k| {
+                let mut units = self.env.units(PReg::new(0, RegClass::new(k as u8)));
+                let base = units.next()?.class();
+                let n = 1 + units.count();
+                (n > 1).then(|| (base, n, self.env.spillslot_size(base)))
+            })
+            .collect();
+
         while i < inserted_moves.moves.len() {
             let start = i;
             let pos_prio = inserted_moves.moves[i].pos_prio;
@@ -857,7 +867,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let mut by_class: SmallVec<[SmallVec<[InsertedMove; 8]>; 4]> =
                 (0..self.env.num_classes()).map(|_| smallvec![]).collect();
             for m in moves {
-                by_class[m.to_vreg.class().index()].push(m.clone());
+                let class = m.to_vreg.class();
+                let Some((base, n, step)) = tuples[class.index()] else {
+                    by_class[class.index()].push(m.clone());
+                    continue;
+                };
+                // 元组类的搬移拆成基类的逐个搬移（寄存器按单元，栈槽按基类槽宽偏移），和同一点上基类自己的搬移
+                // 一起在基类里排顺序：单元重叠也就照常处理
+                let piece = |a: Allocation, i: usize| match (a.as_reg(), a.as_stack()) {
+                    (Some(r), _) => Allocation::reg(self.env.units(r).nth(i).expect("元组的单元")),
+                    (_, Some(slot)) => Allocation::stack(slot.plus(i * step)),
+                    _ => a,
+                };
+                for i in 0..n {
+                    by_class[base.index()].push(InsertedMove { from_alloc: piece(m.from_alloc, i), to_alloc: piece(m.to_alloc, i), ..m.clone() });
+                }
             }
 
             for (k, moves) in by_class.iter().enumerate() {
