@@ -8408,7 +8408,7 @@ use super::sdm;
 use super::{X86, X86Mode};
 use crate::Dialect;
 
-/// 注册全部向量机器 op
+/// 注册全部向量机器 op（只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）
 pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Aaa>();
     d.register_asm::<Aaa>();
@@ -9481,12 +9481,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ClwbM>();
     d.register_asm::<ClwbM>();
     d.register_mc::<ClwbM>();
-    d.register_op::<Clzero32>();
-    d.register_asm::<Clzero32>();
-    d.register_mc::<Clzero32>();
-    d.register_op::<Clzero64>();
-    d.register_asm::<Clzero64>();
-    d.register_mc::<Clzero64>();
     d.register_op::<Cmc>();
     d.register_asm::<Cmc>();
     d.register_mc::<Cmc>();
@@ -10870,18 +10864,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<InvlpgM>();
     d.register_asm::<InvlpgM>();
     d.register_mc::<InvlpgM>();
-    d.register_op::<Invlpga32>();
-    d.register_asm::<Invlpga32>();
-    d.register_mc::<Invlpga32>();
-    d.register_op::<Invlpga64>();
-    d.register_asm::<Invlpga64>();
-    d.register_mc::<Invlpga64>();
-    d.register_op::<Invlpgb32>();
-    d.register_asm::<Invlpgb32>();
-    d.register_mc::<Invlpgb32>();
-    d.register_op::<Invlpgb64>();
-    d.register_asm::<Invlpgb64>();
-    d.register_mc::<Invlpgb64>();
     d.register_op::<InvpcidRm>();
     d.register_asm::<InvpcidRm>();
     d.register_mc::<InvpcidRm>();
@@ -11152,12 +11134,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LeaRm>();
     d.register_asm::<LeaRm>();
     d.register_mc::<LeaRm>();
-    d.register_op::<Leave32>();
-    d.register_asm::<Leave32>();
-    d.register_mc::<Leave32>();
-    d.register_op::<Leave64>();
-    d.register_asm::<Leave64>();
-    d.register_mc::<Leave64>();
     d.register_op::<LesRm>();
     d.register_asm::<LesRm>();
     d.register_mc::<LesRm>();
@@ -11275,18 +11251,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LzcntRr>();
     d.register_asm::<LzcntRr>();
     d.register_mc::<LzcntRr>();
-    d.register_op::<MaskmovdquRr32>();
-    d.register_asm::<MaskmovdquRr32>();
-    d.register_mc::<MaskmovdquRr32>();
-    d.register_op::<MaskmovdquRr64>();
-    d.register_asm::<MaskmovdquRr64>();
-    d.register_mc::<MaskmovdquRr64>();
-    d.register_op::<MaskmovqRr32>();
-    d.register_asm::<MaskmovqRr32>();
-    d.register_mc::<MaskmovqRr32>();
-    d.register_op::<MaskmovqRr64>();
-    d.register_asm::<MaskmovqRr64>();
-    d.register_mc::<MaskmovqRr64>();
     d.register_op::<MaxpdRm>();
     d.register_asm::<MaxpdRm>();
     d.register_mc::<MaxpdRm>();
@@ -11338,18 +11302,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MinssRr>();
     d.register_asm::<MinssRr>();
     d.register_mc::<MinssRr>();
-    d.register_op::<Monitor32>();
-    d.register_asm::<Monitor32>();
-    d.register_mc::<Monitor32>();
-    d.register_op::<Monitor64>();
-    d.register_asm::<Monitor64>();
-    d.register_mc::<Monitor64>();
-    d.register_op::<Monitorx32>();
-    d.register_asm::<Monitorx32>();
-    d.register_mc::<Monitorx32>();
-    d.register_op::<Monitorx64>();
-    d.register_asm::<Monitorx64>();
-    d.register_mc::<Monitorx64>();
     d.register_op::<Montmul>();
     d.register_asm::<Montmul>();
     d.register_mc::<Montmul>();
@@ -13414,12 +13366,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PushpR>();
     d.register_asm::<PushpR>();
     d.register_mc::<PushpR>();
-    d.register_op::<Pvalidate32>();
-    d.register_asm::<Pvalidate32>();
-    d.register_mc::<Pvalidate32>();
-    d.register_op::<Pvalidate64>();
-    d.register_asm::<Pvalidate64>();
-    d.register_mc::<Pvalidate64>();
     d.register_op::<PxorRm>();
     d.register_asm::<PxorRm>();
     d.register_mc::<PxorRm>();
@@ -17605,12 +17551,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vmlaunch>();
     d.register_asm::<Vmlaunch>();
     d.register_mc::<Vmlaunch>();
-    d.register_op::<Vmload32>();
-    d.register_asm::<Vmload32>();
-    d.register_mc::<Vmload32>();
-    d.register_op::<Vmload64>();
-    d.register_asm::<Vmload64>();
-    d.register_mc::<Vmload64>();
     d.register_op::<Vmmcall>();
     d.register_asm::<Vmmcall>();
     d.register_mc::<Vmmcall>();
@@ -17893,18 +17833,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vmresume>();
     d.register_asm::<Vmresume>();
     d.register_mc::<Vmresume>();
-    d.register_op::<Vmrun32>();
-    d.register_asm::<Vmrun32>();
-    d.register_mc::<Vmrun32>();
-    d.register_op::<Vmrun64>();
-    d.register_asm::<Vmrun64>();
-    d.register_mc::<Vmrun64>();
-    d.register_op::<Vmsave32>();
-    d.register_asm::<Vmsave32>();
-    d.register_mc::<Vmsave32>();
-    d.register_op::<Vmsave64>();
-    d.register_asm::<Vmsave64>();
-    d.register_mc::<Vmsave64>();
     d.register_op::<Vmulbf16Rrm>();
     d.register_asm::<Vmulbf16Rrm>();
     d.register_mc::<Vmulbf16Rrm>();
@@ -21007,4 +20935,84 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Xtest>();
     d.register_asm::<Xtest>();
     d.register_mc::<Xtest>();
+}
+
+/// 只靠模式区分的一对里 16 / 32 位模式用的那个（隐式地址寄存器 eax）
+pub(super) fn register_mode32<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<Clzero32>();
+    d.register_asm::<Clzero32>();
+    d.register_mc::<Clzero32>();
+    d.register_op::<Invlpga32>();
+    d.register_asm::<Invlpga32>();
+    d.register_mc::<Invlpga32>();
+    d.register_op::<Invlpgb32>();
+    d.register_asm::<Invlpgb32>();
+    d.register_mc::<Invlpgb32>();
+    d.register_op::<Leave32>();
+    d.register_asm::<Leave32>();
+    d.register_mc::<Leave32>();
+    d.register_op::<MaskmovdquRr32>();
+    d.register_asm::<MaskmovdquRr32>();
+    d.register_mc::<MaskmovdquRr32>();
+    d.register_op::<MaskmovqRr32>();
+    d.register_asm::<MaskmovqRr32>();
+    d.register_mc::<MaskmovqRr32>();
+    d.register_op::<Monitor32>();
+    d.register_asm::<Monitor32>();
+    d.register_mc::<Monitor32>();
+    d.register_op::<Monitorx32>();
+    d.register_asm::<Monitorx32>();
+    d.register_mc::<Monitorx32>();
+    d.register_op::<Pvalidate32>();
+    d.register_asm::<Pvalidate32>();
+    d.register_mc::<Pvalidate32>();
+    d.register_op::<Vmload32>();
+    d.register_asm::<Vmload32>();
+    d.register_mc::<Vmload32>();
+    d.register_op::<Vmrun32>();
+    d.register_asm::<Vmrun32>();
+    d.register_mc::<Vmrun32>();
+    d.register_op::<Vmsave32>();
+    d.register_asm::<Vmsave32>();
+    d.register_mc::<Vmsave32>();
+}
+
+/// 只靠模式区分的一对里 64 位模式用的那个（隐式地址寄存器 rax）
+pub(super) fn register_mode64<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<Clzero64>();
+    d.register_asm::<Clzero64>();
+    d.register_mc::<Clzero64>();
+    d.register_op::<Invlpga64>();
+    d.register_asm::<Invlpga64>();
+    d.register_mc::<Invlpga64>();
+    d.register_op::<Invlpgb64>();
+    d.register_asm::<Invlpgb64>();
+    d.register_mc::<Invlpgb64>();
+    d.register_op::<Leave64>();
+    d.register_asm::<Leave64>();
+    d.register_mc::<Leave64>();
+    d.register_op::<MaskmovdquRr64>();
+    d.register_asm::<MaskmovdquRr64>();
+    d.register_mc::<MaskmovdquRr64>();
+    d.register_op::<MaskmovqRr64>();
+    d.register_asm::<MaskmovqRr64>();
+    d.register_mc::<MaskmovqRr64>();
+    d.register_op::<Monitor64>();
+    d.register_asm::<Monitor64>();
+    d.register_mc::<Monitor64>();
+    d.register_op::<Monitorx64>();
+    d.register_asm::<Monitorx64>();
+    d.register_mc::<Monitorx64>();
+    d.register_op::<Pvalidate64>();
+    d.register_asm::<Pvalidate64>();
+    d.register_mc::<Pvalidate64>();
+    d.register_op::<Vmload64>();
+    d.register_asm::<Vmload64>();
+    d.register_mc::<Vmload64>();
+    d.register_op::<Vmrun64>();
+    d.register_asm::<Vmrun64>();
+    d.register_mc::<Vmrun64>();
+    d.register_op::<Vmsave64>();
+    d.register_asm::<Vmsave64>();
+    d.register_mc::<Vmsave64>();
 }

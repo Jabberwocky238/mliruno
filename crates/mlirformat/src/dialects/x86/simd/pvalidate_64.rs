@@ -1,4 +1,4 @@
-//! `x86.pvalidate_64`：`pvalidate`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+//! `x86.pvalidate`：`pvalidate`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
 
 use alloc::vec;
 
@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `pvalidate`
 #[mlir::op(
-    "x86.pvalidate_64",
+    "x86.pvalidate",
     generic_only,
     mcfmt = "F2 0F 01 FF",
     asmfmt = "pvalidate ",
@@ -40,11 +40,11 @@ const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(64), 0),
 impl<'a> SdmInsn<'a> for Pvalidate64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { defs: vec![self.eax_out.to_type(), self.eflags.to_type()], uses: vec![self.rax, self.rcx, self.rdx], ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.pvalidate_64")
+        args(ROLES, FLAGS, &v, ssa, "x86.pvalidate")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.pvalidate_64")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.pvalidate")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { rax: u.next().unwrap_or_default(), rcx: u.next().unwrap_or_default(), rdx: u.next().unwrap_or_default(), eax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })

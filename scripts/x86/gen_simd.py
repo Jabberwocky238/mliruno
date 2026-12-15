@@ -741,15 +741,15 @@ def camel(s):
     return "".join(p[:1].upper() + p[1:] for p in s.split("_"))
 
 
-def rust_op(name, rows):
-    """一个 op 的源文件"""
+def rust_op(name, rows, ir=None):
+    """一个 op 的源文件；`ir` 为 IR 里的 op 名（缺省同文件名，按模式区分的一对共用一个）"""
     first = rows[0]
     roles = first["roles"]
     fread, fwrite, iuses, idefs = first["flags"]
     kwb = first["kwb"]
     kinds = [k for _, k, _ in first["ops"]]
     ident = camel(name)
-    full = "x86." + name
+    full = "x86." + (ir or name)
     has_mask = any(y["deco"] & 1 for y in rows)
     has_zero = any(y["deco"] & 2 for y in rows)
     has_rc = any(y["deco"] & 12 for y in rows)
@@ -993,6 +993,10 @@ def rust_op(name, rows):
     lines.append("}")
     return "\n".join(lines) + "\n", ident
 
+
+# 只靠机器模式区分的一对（SPEC 12.23 J24）：两个宽度的编码相同，只差隐式地址寄存器 eax / rax（或 32 位那行 N.E.）。
+# IR 里是同一个 op（名字不带位宽），结构体按模式两个，各模式只注册自己那个（同 riscv 按 XLEN 注册，见 `X86Mode::mode_ops`）
+MODE_SPLIT = {"invlpgb", "vmrun", "vmload", "vmsave", "monitor", "monitorx", "clzero", "invlpga", "pvalidate", "maskmovdqu_rr", "maskmovq_rr", "leave"}
 
 # 通用寄存器按编号的名字（按宽度合并的 op 里隐式读写的通用寄存器这样命名，不再 al / ax / eax / rax 各一套）
 GPR_NAMES = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"]
@@ -1421,10 +1425,17 @@ def main():
         ops[name] = [(None, merged)]
     # 按宽度拆开的一族合成一个 op（SPEC 12.23 J23：宽度是 op 的枚举字段 `width`）：各宽度的行拼起来，角色、隐式读写按宽度选
     kept = []
+    # 按模式区分的一对：文件名 → （IR 名，位宽）
+    mode_pair = {}
     for (mn, shape), bits in sorted(wide.items()):
         names = {b: "%s_%s%d" % (mn, shape, b) for b in sorted(bits)}
         name = "%s_%s" % (mn, shape) if shape else mn
         why = wide_unfit(name, [(b, ops.get(n, [(None, None)])[0][1]) for b, n in names.items()], taken, ops)
+        if name in MODE_SPLIT:
+            assert why and "按模式区分" in why and sorted(bits) == [32, 64], (name, why, bits)
+            for b, n in names.items():
+                mode_pair[n] = (name, b)
+            continue
         if why:
             kept.append((name, why))
             continue
@@ -1440,7 +1451,7 @@ def main():
     files = {}
     idents = []
     for name, members in sorted(ops.items()):
-        src, ident = rust_op(name, members[0][1]) if members[0][0] is None else rust_op_wide(name, members)
+        src, ident = rust_op(name, members[0][1], mode_pair.get(name, (None,))[0]) if members[0][0] is None else rust_op_wide(name, members)
         files[name + ".rs"] = src
         idents.append((name, ident))
     mod = [
@@ -1461,13 +1472,25 @@ def main():
     mod.append("use super::{X86, X86Mode};")
     mod.append("use crate::Dialect;")
     mod.append("")
-    mod.append("/// 注册全部向量机器 op")
+    mod.append("/// 注册全部向量机器 op（只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）")
     mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
-    for _, ident in idents:
+    for name, ident in idents:
+        if name in mode_pair:
+            continue
         mod.append("    d.register_op::<%s>();" % ident)
         mod.append("    d.register_asm::<%s>();" % ident)
         mod.append("    d.register_mc::<%s>();" % ident)
     mod.append("}")
+    for bits, other in ((32, "16 / 32 位"), (64, "64 位")):
+        mod.append("")
+        mod.append("/// 只靠模式区分的一对里 %s模式用的那个（隐式地址寄存器 %s）" % (other, "eax" if bits == 32 else "rax"))
+        mod.append("pub(super) fn register_mode%d<M: X86Mode>(d: &mut X86<M>) {" % bits)
+        for name, ident in idents:
+            if mode_pair.get(name, (None, 0))[1] == bits:
+                mod.append("    d.register_op::<%s>();" % ident)
+                mod.append("    d.register_asm::<%s>();" % ident)
+                mod.append("    d.register_mc::<%s>();" % ident)
+        mod.append("}")
     files["mod.rs"] = "\n".join(mod) + "\n"
     out = a.out or OUT
     os.makedirs(out, exist_ok=True)

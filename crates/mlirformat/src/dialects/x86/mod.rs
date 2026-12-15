@@ -345,6 +345,7 @@ impl<M: X86Mode> Default for X86<M> {
         let mut d = Self { ops: OpTable::new(), mode: PhantomData };
         d.register_vector();
         simd::register(&mut d);
+        M::mode_ops(&mut d);
         d.register_op::<AddRr>();
         d.register_asm::<AddRr>();
         d.register_mc::<AddRr>();
