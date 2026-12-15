@@ -159,11 +159,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // Align up to `size`.
         debug_assert!(size.is_power_of_two());
         offset = (offset + size - 1) & !(size - 1);
-        let slot = if self.func.multi_spillslot_named_by_last_slot() {
-            offset + size - 1
-        } else {
-            offset
-        };
+        let slot = offset;
         offset += size;
         self.ctx.output.num_spillslots = offset as _;
         Allocation::stack(SpillSlot::new(slot as usize))

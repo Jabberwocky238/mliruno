@@ -168,20 +168,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if !self.vregs[vreg].ranges.is_empty() {
             let last_range_index = self.vregs[vreg].ranges.last().unwrap().index;
             let last_range = self.ranges[last_range_index].range;
-            if self.func.allow_multiple_vreg_defs() {
-                if last_range.contains(&range) {
-                    // Special case (may occur when multiple defs of pinned
-                    // physical regs occur): if this new range overlaps the
-                    // existing range, return it.
-                    return last_range_index;
-                }
-                // If this range's end falls in the middle of the last
-                // range, truncate it to be contiguous so we can merge
-                // below.
-                if range.to >= last_range.from && range.to <= last_range.to {
-                    range.to = last_range.from;
-                }
-            }
             debug_assert!(
                 range.to <= last_range.from,
                 "range {:?}, last_range {:?}",

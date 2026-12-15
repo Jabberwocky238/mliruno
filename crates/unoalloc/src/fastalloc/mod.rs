@@ -93,11 +93,7 @@ impl<'a, F: Function, M: Machine> Stack<'a, F, M> {
         // Align up to `size`.
         debug_assert!(size.is_power_of_two());
         offset = (offset + size - 1) & !(size - 1);
-        let slot = if self.func.multi_spillslot_named_by_last_slot() {
-            offset + size - 1
-        } else {
-            offset
-        };
+        let slot = offset;
         offset += size;
         self.num_spillslots = offset;
         trace!("Allocated slot: {slot}");
@@ -1110,11 +1106,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     let mut offset = num_spillslots;
                     debug_assert!(size.is_power_of_two());
                     offset = (offset + size - 1) & !(size - 1);
-                    let slot = if self.func.multi_spillslot_named_by_last_slot() {
-                        offset + size - 1
-                    } else {
-                        offset
-                    };
+                    let slot = offset;
                     offset += size;
                     num_spillslots = offset;
                     trace!("Retrieved slot {slot} for scratch resolver");
