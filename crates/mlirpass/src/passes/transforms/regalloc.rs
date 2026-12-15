@@ -1449,7 +1449,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     /// 源与目标是同一个物理寄存器的拷贝：使用者改用源，拷贝删掉（sp 的除外）
     /// 组元组的合并（同 LLVM 合并 REG_SEQUENCE）：组元组前拷进第 `i` 个单元的输入，只给这次拷贝用、在同一块里定义、
-    /// 定义到拷贝之间没有调用也没人读写那个单元时，把定义直接改到那个单元上；拷贝成了自拷贝，由 [`Func::drop_self_copies`] 删掉
+    /// 定义到拷贝之间没有调用也没人读写那个单元时，把定义直接改到那个单元上；拷贝成了自拷贝，由 [`Func::drop_self_copies`] 删掉。
+    /// 输入是读改写链（`ext` 起头、一串 `ins` 复用它）时整条链一起改：链上每个值都只给下一环用、同一块、原是虚拟寄存器
     fn merge_tuple_inputs(&mut self, prog: &Prog, env: &MachineEnv) {
         let roles = self.isa.roles();
         let virt: BTreeSet<ValueId> = prog.virtual_defs().iter().copied().collect();
@@ -1462,39 +1463,53 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let Some(mv) = self.ssa().value(m).defining_op() else { continue };
                 let Some(p) = roles.copy_src(self.ssa(), mv) else { continue };
                 let Some((base, Some(u))) = self.isa.reg_of(self.ssa().value(m).ty()) else { continue };
-                if self.ssa().value(m).uses().len() != 1 || self.ssa().value(p).uses().len() != 1 || !virt.contains(&p) {
+                let Some(b) = self.ssa().op(mv).parent_block() else { continue };
+                if self.ssa().value(m).uses().len() != 1 {
                     continue;
                 }
-                let Some(d) = self.ssa().value(p).defining_op() else { continue };
-                let Some((pc, Some(_))) = self.isa.reg_of(self.ssa().value(p).ty()) else { continue };
-                let (Some(b), Some(bm)) = (self.ssa().op(d).parent_block(), self.ssa().op(mv).parent_block()) else { continue };
-                if pc != base || b != bm || roles.is_call(self.ssa(), d) || self.isa.tuple_op(self.ssa(), d).is_some() {
-                    continue;
-                }
-                let k = self.ssa().op(d).results().iter().position(|&r| r == p).expect("p 是 d 的结果");
-                if roles.tied_defs(self.ssa(), d).iter().any(|&(r, _)| r == k) {
-                    continue;
-                }
-                let unit = Loc::Reg(base.index() as u8, u);
-                let touches = |ssa: &SsaCfg<'_>, v: ValueId| match self.isa.reg_of(ssa.value(v).ty()) {
-                    Some((c, Some(n))) => pieces(env, c, Loc::Reg(c.index() as u8, n)).contains(&unit),
-                    _ => false,
-                };
+                // 从拷贝的源往回沿读改写走到链头：链上的值（与其定义）
                 let ssa = self.ssa();
+                let mut chain: Vec<ValueId> = Vec::new();
+                let mut head = None;
+                let mut v = p;
+                loop {
+                    let ok = ssa.value(v).uses().len() == 1 && virt.contains(&v) && matches!(self.isa.reg_of(ssa.value(v).ty()), Some((c, Some(_))) if c == base);
+                    let Some(d) = ssa.value(v).defining_op().filter(|&d| ok && ssa.op(d).parent_block() == Some(b)) else { break };
+                    if roles.is_call(ssa, d) || self.isa.tuple_op(ssa, d).is_some() || chain.len() > 64 {
+                        break;
+                    }
+                    chain.push(v);
+                    let k = ssa.op(d).results().iter().position(|&r| r == v).expect("v 是 d 的结果");
+                    match roles.tied_defs(ssa, d).iter().find(|&&(r, _)| r == k) {
+                        Some(&(_, q)) => v = ssa.op(d).operand(q),
+                        None => {
+                            head = Some(d);
+                            break;
+                        }
+                    }
+                }
+                let Some(d) = head else { continue };
+                let unit = Loc::Reg(base.index() as u8, u);
+                let touches = |v: ValueId| {
+                    !chain.contains(&v)
+                        && match self.isa.reg_of(ssa.value(v).ty()) {
+                            Some((c, Some(n))) => pieces(env, c, Loc::Reg(c.index() as u8, n)).contains(&unit),
+                            _ => false,
+                        }
+                };
                 let ops: Vec<OpId> = ssa.block(b).ops().collect();
                 let (Some(from), Some(to)) = (ops.iter().position(|&o| o == d), ops.iter().position(|&o| o == mv)) else { continue };
                 if from >= to {
                     continue;
                 }
-                let d_ok = !ssa.op(d).operands().iter().any(|&v| touches(ssa, v)) && !ssa.op(d).results().iter().any(|&r| r != p && touches(ssa, r));
-                let between_ok = ops[from + 1..to].iter().all(|&o| {
-                    !roles.is_call(ssa, o) && !ssa.op(o).operands().iter().chain(ssa.op(o).results()).any(|&v| touches(ssa, v))
-                });
-                if !(d_ok && between_ok) {
+                let ok = ops[from..to].iter().all(|&o| (o == d || !roles.is_call(ssa, o)) && !ssa.op(o).operands().iter().chain(ssa.op(o).results()).any(|&v| touches(v)));
+                if !ok {
                     continue;
                 }
-                let ty = self.isa.assign(self.ssa().value(p).ty(), u);
-                self.cx.ssa.value_mut(p).set_ty(ty);
+                for v in chain {
+                    let ty = self.isa.assign(self.ssa().value(v).ty(), u);
+                    self.cx.ssa.value_mut(v).set_ty(ty);
+                }
             }
         }
     }
