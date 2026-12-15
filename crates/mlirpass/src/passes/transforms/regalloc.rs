@@ -310,21 +310,12 @@ pub(super) trait Isa {
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
 /// `fast`：用 regalloc2 的 Fastalloc（O0：分配快、产物差些，同 LLVM `-O0` 的 fast 分配器），否则用 Ion
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
-/// 试验开关 `MLIRUNO_EXP_PAR_RA` 打开时先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾；关着时逐个函数三相
-/// 接着做。函数之间没有共享状态（各函数只改自己的区域、编号只增不复用），两种做法产物应逐字节相同
+/// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
+/// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
 pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &dyn Exec) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
-    if std::env::var_os("MLIRUNO_EXP_PAR_RA").is_none() {
-        for f in funcs {
-            let (parked, job) = Func::new(ssa, dialects, ssa.op(f).region(0), isa, &branches).prepare(algorithm)?;
-            let out = job.allocate();
-            Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;
-            retype(ssa, f)?;
-        }
-        return Ok(());
-    }
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
         let r = ssa.op(f).region(0);
