@@ -637,11 +637,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             }
             groups.entry((gep, iv, step, off.div_euclid(step))).or_default().push((o, off.rem_euclid(step), size));
         }
-        // 验证中（MLIRUNO_EXP_BYTE1）：只有一个成员的组（带空隙的跨步读，如步长 3 只读第 0 个字节）也整块读再 shufflevector 抽出
-        // （同 LLVM 的 interleave group 带 gap；aarch64 选成 tbl）。ops stride_load 的 `d[i]`、i += 3
-        let byte1 = std::env::var_os("MLIRUNO_EXP_BYTE1").is_some();
         for ((_, _, step, _), members) in groups {
-            if members.len() < 2 && !byte1 {
+            if members.len() < 2 {
                 continue;
             }
             let lo = members.iter().map(|&(_, f, _)| f).min().unwrap_or(0);

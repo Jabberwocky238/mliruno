@@ -163,59 +163,6 @@ impl Counted {
     }
 }
 
-/// 无符号上界：常量、zext、`and` 常量、`a - (a & m)`（≤ a）、右移常量、无符号 min 形状的 select；推不出为 `None`
-/// （[`LoopUnroll`] 按上界完全展开用，见 `MLIRUNO_EXP_UNROLLUB`）
-fn upper_bound(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
-    if let Some(c) = cint(ssa, v) {
-        return u64::try_from(c).ok();
-    }
-    if depth == 0 {
-        return None;
-    }
-    let d = ssa.value(v).defining_op()?;
-    let op = ssa.op(d);
-    if let Some(z) = op.get::<llvm::ZExtOp>() {
-        return upper_bound(ssa, z.arg, depth - 1);
-    }
-    if let Some(a) = op.get::<llvm::AndOp>() {
-        let (x, y) = (upper_bound(ssa, a.lhs, depth - 1), upper_bound(ssa, a.rhs, depth - 1));
-        return match (x, y) {
-            (Some(x), Some(y)) => Some(x.min(y)),
-            (x, y) => x.or(y),
-        };
-    }
-    if let Some(s) = op.get::<llvm::SubOp>()
-        && let Some(m) = ssa.value(s.rhs).defining::<llvm::AndOp>()
-        && (m.lhs == s.lhs || m.rhs == s.lhs)
-    {
-        return upper_bound(ssa, s.lhs, depth - 1);
-    }
-    if let Some(sh) = op.get::<llvm::LShrOp>()
-        && let Some(k) = cint(ssa, sh.rhs).filter(|&k| (0..64).contains(&k))
-    {
-        return upper_bound(ssa, sh.lhs, depth - 1).map(|u| u >> k);
-    }
-    if let Some(sel) = op.get::<llvm::SelectOp>()
-        && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
-    {
-        let same = sel.true_value == c.lhs && sel.false_value == c.rhs;
-        let swapped = sel.true_value == c.rhs && sel.false_value == c.lhs;
-        let umin = match c.predicate {
-            llvm::ICmpPredicate::Ult | llvm::ICmpPredicate::Ule => same,
-            llvm::ICmpPredicate::Ugt | llvm::ICmpPredicate::Uge => swapped,
-            _ => false,
-        };
-        if umin {
-            let (x, y) = (upper_bound(ssa, sel.true_value, depth - 1), upper_bound(ssa, sel.false_value, depth - 1));
-            return match (x, y) {
-                (Some(x), Some(y)) => Some(x.min(y)),
-                (x, y) => x.or(y),
-            };
-        }
-    }
-    None
-}
-
 /// [`simulate`] 里表达式求值的深度上限
 const SIM_DEPTH: u32 = 12;
 
@@ -485,32 +432,12 @@ impl LoopUnroll {
             if let Some(c) = pointer_counted(ssa, &cmp, args, init, next, !in_t) {
                 return Some(c);
             }
-            // 验证中（MLIRUNO_EXP_UNROLLUB）：界不是常量时按它的上界算轮数（同 LLVM 按最大次数完全展开、每份留着出口判断）：
-            // 只认"真边留在循环里、`iv + off <u / <=u K`"，归纳变量递增，K 越小越早出去，按上界展开的份数不少于实际圈数。
-            // siphasher 每块 `while i < len - (len & 7)`（len = min(剩余, 64)）：至多 8 圈，LLVM 整个展开
-            let k = match cint(ssa, cmp.rhs) {
-                Some(k) => k,
-                None if std::env::var_os("MLIRUNO_EXP_UNROLLUB").is_some()
-                    && in_t
-                    && matches!(cmp.predicate, llvm::ICmpPredicate::Ult | llvm::ICmpPredicate::Ule) =>
-                {
-                    match upper_bound(ssa, cmp.rhs, 6) {
-                        Some(u) => u,
-                        None => continue,
-                    }
-                }
-                None => continue,
-            };
-            let bounded = cint(ssa, cmp.rhs).is_none();
+            let Some(k) = cint(ssa, cmp.rhs) else { continue };
             for (j, &a) in args.iter().enumerate() {
                 let Some(off) = offset_from(ssa, cmp.lhs, a) else { continue };
                 let Some(w) = width(ssa.value(a).ty()) else { continue };
                 let Some(c0) = cint(ssa, init[j]) else { continue };
                 let Some(step) = offset_from(ssa, next[j], a).filter(|&s| s != 0) else { continue };
-                // 按上界：步长为正、不回绕（上界 + 步长放得下）
-                if bounded && (step >= 1 << 32 || k >= 1 << 40 || k.saturating_add(step).saturating_add(off) >= 1u64 << w.min(63)) {
-                    continue;
-                }
                 return Some(Counted { c0, step, w, pred: cmp.predicate, off, k, exit_on_true: !in_t, iv: Some(j) });
             }
         }

@@ -24,16 +24,8 @@ use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
 /// 常量除数的除法改乘法
-pub struct DivByConstant {
-    /// 试验开关 MLIRUNO_EXP_REMSHL（见 [`times_const`]），建 pass 时读一次
-    remshl: bool,
-}
-
-impl Default for DivByConstant {
-    fn default() -> Self {
-        Self { remshl: std::env::var_os("MLIRUNO_EXP_REMSHL").is_some() }
-    }
-}
+#[derive(Default)]
+pub struct DivByConstant;
 
 impl DivByConstant {
     pub fn new() -> Self {
@@ -150,26 +142,6 @@ fn seval(x: i64, d: i64, w: u32) -> i64 {
 }
 
 /// 低 `w` 位全 1
-/// 余数里的 q·d。验证中（MLIRUNO_EXP_REMSHL）：d = 2^k + 1 / 2^k − 1 时写成 (q << k) ± q（同 LLVM 选指令把乘小常量拆成移位加减；
-/// aarch64 出一条带移位的 add / sub，不占乘法器）——ops sdiv_const 每个元素 x % 3 的 msub 是第三次乘法，LLVM 只有两次 smulh
-fn times_const(b: &mut Build<'_, '_>, q: mlircontext::ValueId, d: mlircontext::ValueId, dv: i128, res: &Type<'static>, at: At, remshl: bool) -> mlircontext::ValueId {
-    if remshl && dv > 2 {
-        for (k, plus) in [(dv - 1, true), (dv + 1, false)] {
-            if k > 0 && (k as u128).is_power_of_two() && k.trailing_zeros() < 63 {
-                let sh = k.trailing_zeros();
-                let c = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{sh}")), ty: Some(res.clone()) }, res: res.clone(), ..Default::default() }, at);
-                let t = b.value(&llvm::ShlOp { lhs: q, rhs: c, res: res.clone(), ..Default::default() }, at);
-                return if plus {
-                    b.value(&llvm::AddOp { lhs: t, rhs: q, res: res.clone(), ..Default::default() }, at)
-                } else {
-                    b.value(&llvm::SubOp { lhs: t, rhs: q, res: res.clone(), ..Default::default() }, at)
-                };
-            }
-        }
-    }
-    b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at)
-}
-
 fn mask(w: u32) -> u64 {
     if w >= 64 { u64::MAX } else { (1u64 << w) - 1 }
 }
@@ -397,7 +369,7 @@ impl Pass for DivByConstant {
                 let at = At::Before(o);
                 let q = Self::signed_quotient(&mut b, x, dv, w, &res, at, cat);
                 let out = if rem {
-                    let qd = times_const(&mut b, q, d, i128::from(dv), &res, at, self.remshl);
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
                 } else {
                     q
@@ -440,7 +412,7 @@ impl Pass for DivByConstant {
             if w > 32 {
                 let q = Self::wide_quotient(&mut b, xq, m, add, s, w, &res, at, cat);
                 let out = if rem {
-                    let qd = times_const(&mut b, q, d, i128::from(dv), &res, at, self.remshl);
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                     b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
                 } else {
                     q
@@ -469,7 +441,7 @@ impl Pass for DivByConstant {
             };
             let q = b.value(&llvm::TruncOp { arg: q64, res: res.clone(), ..Default::default() }, at);
             let out = if rem {
-                let qd = times_const(&mut b, q, d, i128::from(dv), &res, at, self.remshl);
+                let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
                 b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
             } else {
                 q
