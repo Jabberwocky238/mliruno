@@ -40,11 +40,13 @@ pub struct LoopUnroll {
     runtime: bool,
     /// 真展开过循环的函数接着跑的 pass（[`LoopUnroll::then`]；没展开的函数不跑，省编译时间）
     then: Vec<alloc::boxed::Box<dyn Pass>>,
+    /// 试验开关 MLIRUNO_EXP_UNSWITCHEH（同 loop-unswitch）：展开出口在循环外的 invoke 也复制；默认不展开这种循环
+    eh: bool,
 }
 
 impl Default for LoopUnroll {
     fn default() -> Self {
-        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new() }
+        Self { max_trip: 32, threshold: 200, trial_threshold: 600, branches: BranchTable::upstream(), combine: InstCombine::new(), runtime: true, then: Vec::new(), eh: std::env::var_os("MLIRUNO_EXP_UNSWITCHEH").is_some() }
     }
 }
 
@@ -358,6 +360,14 @@ impl LoopUnroll {
                         if call.noduplicate || call.convergent {
                             return false;
                         }
+                    }
+                    // 展开出口在循环外的 invoke 不复制（SPEC 12.22，同 loop-unswitch 31b9e9f53）：各圈的 invoke 共用同一个
+                    // 落地块，aarch64 选指令的落地块直接取那一条 invoke 的 x0 / x1。plotters 的 draw_mesh（criterion）
+                    if !self.eh
+                        && let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
+                        && cfg.index(inv.unwind_dest).is_none_or(|i| !l.contains(i))
+                    {
+                        return false;
                     }
                 }
             }
