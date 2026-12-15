@@ -62,7 +62,7 @@ impl Pass for Mem2Reg {
         true
     }
 
-    fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         // 各 region 的控制流只算一次，各槽共用（提升只加块参数、改分支实参，不改块与后继）
         let mut cfgs = Cfgs::new();
         loop {
@@ -70,7 +70,7 @@ impl Pass for Mem2Reg {
             let mut changed = false;
             for a in allocs {
                 if ssa.op(a).exists() {
-                    changed |= self.promote_one(ssa, a, &mut cfgs);
+                    changed |= self.promote_one(ssa, a, &mut cfgs, cx.dialects());
                 }
             }
             if !changed {
@@ -158,17 +158,67 @@ struct Plan {
     dead: Vec<(OpId, Access)>,
     /// 提升后要删的可删用法与地址别名
     discard: Vec<OpId>,
+    /// 只在冷路径上的地址逃逸（见 [`cold_escape`]）：逃逸前补写当前值，分配保留
+    escapes: Vec<OpId>,
+}
+
+/// 地址逃逸的用法 `o`（llvm.store 把槽的地址当值写走、或把它当调用的实参）只在冷路径上（试验中：开关 MLIRUNO_EXP_COLDESC）：
+/// 从 `o` 所在的块起能走到的每个块都不离开函数（终结符没有后继的必须是 llvm.unreachable，没有 return / resume / invoke），
+/// 这些块里（含 `o` 所在的块）也没有槽的别的读写——逃逸之后不会再回到读写这个槽的地方，提升之后在逃逸前补写一次当前值即可
+/// （Rust 越界 / 断言失败时格式化报错信息，把局部变量的地址放进 fmt::Arguments；epsilon_closure 的状态号、sparse set 的 len）
+fn cold_escape(ssa: &SsaCfg<'_>, o: OpId, slot: ValueId, root: RegionId) -> bool {
+    use mlirformat::dialects::llvm;
+    let op = ssa.op(o);
+    let escapes = op.get::<llvm::StoreOp>().is_some_and(|st| st.value == slot && st.addr != slot) || op.get::<llvm::CallOp>().is_some_and(|c| c.callee_operands.contains(&slot));
+    if !escapes {
+        return false;
+    }
+    let Some(start) = op.parent_block() else { return false };
+    if ssa.block(start).parent() != Some(root) {
+        return false;
+    }
+    let mut seen: Vec<BlockId> = Vec::new();
+    let mut work = vec![start];
+    while let Some(b) = work.pop() {
+        if seen.contains(&b) {
+            continue;
+        }
+        if seen.len() > 64 {
+            return false;
+        }
+        seen.push(b);
+        for x in ssa.block(b).ops() {
+            let xo = ssa.op(x);
+            if !xo.regions().is_empty() || xo.is::<llvm::InvokeOp>() || xo.is::<llvm::ReturnOp>() || xo.is::<llvm::ResumeOp>() {
+                return false;
+            }
+            // 槽的别的用法：只许同样的逃逸写 / 调用
+            if xo.operands().contains(&slot) && x != o {
+                let other = xo.get::<llvm::StoreOp>().is_some_and(|st| st.value == slot && st.addr != slot) || xo.get::<llvm::CallOp>().is_some_and(|c| c.callee_operands.contains(&slot));
+                if !other {
+                    return false;
+                }
+            }
+        }
+        let Some(t) = ssa.block(b).last_op() else { return false };
+        let succs = ssa.op(t).successors().to_vec();
+        if succs.is_empty() && !ssa.op(t).is::<llvm::UnreachableOp>() {
+            return false;
+        }
+        work.extend(succs);
+    }
+    true
 }
 
 impl Mem2Reg {
     /// 提升分配 op `alloc` 的槽；不可提升时什么都不改，返回 `false`
-    fn promote_one(&self, ssa: &mut SsaCfg<'_>, alloc: OpId, cfgs: &mut Cfgs) -> bool {
+    fn promote_one(&self, ssa: &mut SsaCfg<'_>, alloc: OpId, cfgs: &mut Cfgs, dialects: &mlirformat::Dialects) -> bool {
         let Some(plan) = self.plan(ssa, alloc, cfgs) else { return false };
         let entry = cfgs.0[&plan.root].blocks[0];
         let Some(init) = self.promote.default_value(ssa, alloc, At::Start(entry), &plan.elem) else { return false };
         let mut at_end = BTreeMap::new();
         let mut args = Vec::new();
-        self.promote_region(ssa, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args);
+        self.promote_region(ssa, &plan, cfgs, plan.root, None, init, &mut at_end, &mut args, dialects);
         for (r, a) in &args {
             self.prune(ssa, &cfgs.0[r], a);
         }
@@ -200,7 +250,10 @@ impl Mem2Reg {
                 break;
             }
         }
-        ssa.op_mut(plan.alloc).erase();
+        // 有冷逃逸时分配保留（逃逸处还要用它的地址）
+        if plan.escapes.is_empty() {
+            ssa.op_mut(plan.alloc).erase();
+        }
         if let Some(d) = ssa.value(init).defining_op()
             && !ssa.value(init).has_uses()
         {
@@ -252,9 +305,19 @@ impl Mem2Reg {
         let root = ssa.block(home).parent()?;
         // 读写所在的 region；可删用法与别名在哪里都行
         let mut discard = Vec::new();
+        let mut escapes = Vec::new();
+        let coldesc = std::env::var_os("MLIRUNO_EXP_COLDESC").is_some() && ssa.op(alloc).is::<mlirformat::dialects::llvm::AllocaOp>();
         let (mut store_regions, mut use_regions) = (Vec::new(), Vec::new());
         for u in ssa.value(slot).uses() {
-            let acc = self.promote.access(ssa, u.op, slot)?;
+            let Some(acc) = self.promote.access(ssa, u.op, slot) else {
+                if coldesc && cold_escape(ssa, u.op, slot, root) {
+                    if !escapes.contains(&u.op) {
+                        escapes.push(u.op);
+                    }
+                    continue;
+                }
+                return None;
+            };
             match acc {
                 Access::Load(_) | Access::Store(_) | Access::Read => {
                     let r = ssa.block(ssa.op(u.op).parent_block()?).parent()?;
@@ -276,9 +339,9 @@ impl Mem2Reg {
         let mut regions = BTreeMap::new();
         for r in core::iter::once(root).chain(nested.keys().copied()) {
             let cfg = cfgs.get(ssa, r);
-            regions.insert(r, self.plan_region(ssa, cfg, alloc, slot, &nested, &mut dead)?);
+            regions.insert(r, self.plan_region(ssa, cfg, alloc, slot, &nested, &escapes, &mut dead)?);
         }
-        Some(Plan { alloc, slot, elem, root, regions, nested, dead, discard })
+        Some(Plan { alloc, slot, elem, root, regions, nested, dead, discard, escapes })
     }
 
     /// `op` 的子 region 里有要处理的：给出里面有没有写
@@ -294,7 +357,7 @@ impl Mem2Reg {
 
     /// 一个 region 的合流点（剪枝的 SSA）。只扫有槽的读写、分配或要处理的区域 op 的块（由槽的使用者等找出），其余块不看
     #[allow(clippy::too_many_arguments)]
-    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &RegionCfg, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
+    fn plan_region(&self, ssa: &SsaCfg<'_>, cfg: &RegionCfg, alloc: OpId, slot: ValueId, nested: &BTreeMap<RegionId, bool>, escapes: &[OpId], dead: &mut Vec<(OpId, Access)>) -> Option<RegionPlan> {
         let blocks = &cfg.blocks;
         let n = blocks.len();
         // 要扫的块：槽的使用者、分配、持有要处理的子 region 的 op 所在的（本 region 的）块
@@ -326,6 +389,12 @@ impl Mem2Reg {
                         return None;
                     }
                     (true, has)
+                } else if escapes.contains(&o) {
+                    // 冷逃逸：要用到逃逸前的当前值，算一次读（不可达块里的不会有：cold_escape 要求所在块在本 region）
+                    if cfg.idom[i].is_none() {
+                        return None;
+                    }
+                    (true, false)
                 } else {
                     let acc = if ssa.op(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
                     let Some(acc @ (Access::Load(_) | Access::Store(_) | Access::Read)) = acc else { continue };
@@ -385,7 +454,7 @@ impl Mem2Reg {
     /// 处理完子 region 再取出之后的值（上游 `promoteInRegion` / `promoteInBlock`）。`entry` 是进入 region 时
     /// 槽里的值（分配所在的 region 为 `None`），`init` 是槽的初值；`at_end` 记下各块出口处的值，`args` 记下各 region 加的块参数
     #[allow(clippy::too_many_arguments)]
-    fn promote_region(&self, ssa: &mut SsaCfg<'_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>) {
+    fn promote_region(&self, ssa: &mut SsaCfg<'_>, plan: &Plan, cfgs: &Cfgs, r: RegionId, entry: Option<ValueId>, init: ValueId, at_end: &mut BTreeMap<BlockId, ValueId>, args_out: &mut Vec<(RegionId, Vec<Option<ValueId>>)>, dialects: &mlirformat::Dialects) {
         let rp = &plan.regions[&r];
         let cfg = &cfgs.0[&r];
         let n = cfg.blocks.len();
@@ -410,13 +479,20 @@ impl Mem2Reg {
                     let entries = self.promote.setup_region(ssa, o, &plan.elem, reaching, has);
                     for (sub, def) in entries {
                         if plan.nested.contains_key(&sub) {
-                            self.promote_region(ssa, plan, cfgs, sub, Some(def), init, at_end, args_out);
+                            self.promote_region(ssa, plan, cfgs, sub, Some(def), init, at_end, args_out, dialects);
                         }
                     }
                     cur = Some(self.promote.finalize_region(ssa, o, &plan.elem, reaching, has, at_end));
                     continue;
                 }
                 if !ssa.op(o).operands().contains(&plan.slot) {
+                    continue;
+                }
+                if plan.escapes.contains(&o) {
+                    // 冷逃逸之前把当前值写回槽（逃逸之后不再回到读写这个槽的地方，见 cold_escape）
+                    let st = mlirformat::dialects::llvm::StoreOp { value: cur.unwrap_or(init), addr: plan.slot, ..Default::default() };
+                    let mut bld = super::super::conversions::Build::new(ssa, dialects);
+                    bld.op(&st, At::Before(o));
                     continue;
                 }
                 match self.promote.access(ssa, o, plan.slot) {
