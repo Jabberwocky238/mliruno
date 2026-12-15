@@ -28,7 +28,7 @@ use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
 use regalloc2::RegClass;
 
-use crate::alias::{AliasResult, FuncAlias, MemEffects, P64};
+use crate::alias::{AliasResult, FuncAlias, MemEffects, MemLoc, P64};
 use crate::PassCx;
 
 /// op 的类别
@@ -342,13 +342,29 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条发的是读时，就绪的读里有同基址、偏移紧挨着的先发
     // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）：sha1 的 16 个消息字原来被拆散到各自的用处前
     let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
-    let load_at = |i: usize| -> Option<(ValueId, i64, u64)> {
-        let acc = mem.get(i)?.as_ref()?;
-        let [a] = acc.as_slice() else { return None };
-        let (Some(b), mlirformat::AccessSize::Fixed(Some(sz))) = (a.addr, &a.size) else { return None };
-        (a.kind == AccessKind::Read && !a.ordered).then_some((b, a.offset, *sz))
+    // 每条读的位置（别名层的基对象 + 偏移，看穿 `add x, y, #k` 拷贝），以及紧挨在它前、后的同宽位置
+    let near: Vec<Option<(u64, [MemLoc; 3])>> = if cluster {
+        (0..n)
+            .map(|i| {
+                let acc = mem.get(i)?.as_ref()?;
+                let [a] = acc.as_slice() else { return None };
+                let mlirformat::AccessSize::Fixed(Some(sz)) = &a.size else { return None };
+                if a.kind != AccessKind::Read || a.ordered || a.addr.is_none() {
+                    return None;
+                }
+                let at = |d: i64| {
+                    let mut b = a.clone();
+                    b.offset += d;
+                    fa.loc(ssa, &b)
+                };
+                let k = i64::try_from(*sz).ok()?;
+                Some((*sz, [at(0), at(-k), at(k)]))
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
-    let mut last_load: Option<(ValueId, i64, u64)> = None;
+    let mut last_load: Option<usize> = None;
     let mut done = vec![false; n];
     let mut issued_at = vec![0u32; n];
     let mut order = Vec::with_capacity(n);
@@ -401,8 +417,8 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             *now.iter().min().expect("非空")
         } else {
             let partner = if cluster {
-                last_load.and_then(|(b, o, sz)| {
-                    now.iter().copied().find(|&i| !bad(i) && load_at(i).is_some_and(|(b2, o2, s2)| b2 == b && s2 == sz && (o2 == o + sz as i64 || o2 + sz as i64 == o)))
+                last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
+                    now.iter().copied().find(|&i| !bad(i) && near[i].as_ref().is_some_and(|(s2, [here, ..])| s2 == sz && (here.same(before) || here.same(after))))
                 })
             } else {
                 None
@@ -410,7 +426,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), height[i], core::cmp::Reverse(i))).expect("非空"))
         };
         if cluster {
-            last_load = load_at(pick);
+            last_load = near[pick].is_some().then_some(pick);
         }
         let d = grows(pick);
         for c in 0..2 {
