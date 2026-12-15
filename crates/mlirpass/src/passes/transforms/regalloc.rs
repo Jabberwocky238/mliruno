@@ -442,6 +442,9 @@ struct Exp {
     /// `MLIRUNO_EXP_REMATRELOAD`：读回溢出的表地址时改成重算（[`Isa::remat_into`]；deflate decompress_fast 里 adrp 表地址
     /// 溢出进栈、环里每圈读回）
     remat_reload: bool,
+    /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
+    /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
+    remat_loop2: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -459,6 +462,7 @@ impl Exp {
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
             remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
+            remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
@@ -1363,7 +1367,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             .collect();
         // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
         let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        if self.exp.remat_off_loop {
+        if self.exp.remat_off_loop || self.exp.remat_loop2 {
             let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
             for (h, l) in self.natural_loops(&blocks) {
                 by_head.entry(h).or_default().extend(l);
@@ -1404,7 +1408,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 skip.extend(l.iter().copied());
                 let Some(p) = *pre else { continue };
-                if !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
+                if !self.exp.remat_loop2 && !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
                     continue;
                 }
                 let Some(t) = self.ssa().block(p).ops().last() else { continue };
