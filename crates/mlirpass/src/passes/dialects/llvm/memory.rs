@@ -110,6 +110,8 @@ struct MemcpyForward {
     /// 验证中（MLIRUNO_EXP_CPYPRIV）：S 的根是地址不逃逸的 alloca 时同样处理（见 [`may_write`]）。BTreeMap::insert 的
     /// `%22 ← %28` 一步：中间对 B 树节点（读出来的指针）的 memmove 原来算作可能写到 %28
     private: bool,
+    /// 验证中（MLIRUNO_EXP_CPYLOOP）：跨块时两次复制可以在同一个环上（见 [`MemcpyForward::forward`]）
+    loopy: bool,
 }
 
 impl<'a> Rule<'a> for MemcpyForward {
@@ -228,9 +230,12 @@ impl MemcpyForward {
                 }
                 seen
             };
-            let fwd = reach(cfg.succs[i1].clone(), &|x| cfg.succs[x].clone());
-            let bwd = reach(cfg.preds[i2].clone(), &|x| cfg.preds[x].clone());
-            let mid: Vec<usize> = (0..cfg.blocks.len()).filter(|&x| fwd[x] && bwd[x]).collect();
+            // 验证中（MLIRUNO_EXP_CPYLOOP）：两次复制在同一个环上时只看不再经过第一次复制所在块的路：再进那一块就会
+            // 再做一次第一次复制，第二次读到的总是最近那次写进 T 的（BTreeMap::insert 查找环里 bb35 写 %14、bb26 读）
+            let stop = self.loopy.then_some(i1);
+            let fwd = reach(cfg.succs[i1].clone(), &|x| if Some(x) == stop { Vec::new() } else { cfg.succs[x].clone() });
+            let bwd = reach(cfg.preds[i2].clone(), &|x| if Some(x) == stop { Vec::new() } else { cfg.preds[x].clone() });
+            let mid: Vec<usize> = (0..cfg.blocks.len()).filter(|&x| fwd[x] && bwd[x] && Some(x) != stop).collect();
             if mid.contains(&i1) || mid.contains(&i2) {
                 return false;
             }
@@ -781,7 +786,8 @@ pub(super) fn register(t: &mut RuleTable) {
     let multi = std::env::var_os("MLIRUNO_EXP_CPYMULTI").is_some();
     let noalias = std::env::var_os("MLIRUNO_EXP_CPYNOALIAS").is_some();
     let private = std::env::var_os("MLIRUNO_EXP_CPYPRIV").is_some();
-    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    let loopy = std::env::var_os("MLIRUNO_EXP_CPYLOOP").is_some();
+    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
