@@ -885,10 +885,41 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 if roles.fall(self.ssa(), j).is_some() || self.ssa().op(j).successors().len() != 1 || !self.ssa().op(j).operands().is_empty() {
                     continue;
                 }
+                // 分配后的值名不是严格 SSA：返回块里的 operand 用的是汇合处那个值的名字，前驱 `u` 自己在同一寄存器里定义的
+                // （跳转前的拷贝，如 `x0 ← x10`）是另一个名字。复制件照原名读的话，`u` 里那条拷贝没人按名字用，会被当死拷贝删掉
+                // （probe switch128：返回值丢了）。所以复制件读的寄存器在 `u` 里有定义时改读 `u` 里最后的那个
+                let Some(ub) = self.ssa().op(j).parent_block() else { continue };
+                let mut last: BTreeMap<(RegClass, u8), ValueId> = BTreeMap::new();
+                for o in self.ssa().block(ub).ops().take_while(|&o| o != j).collect::<Vec<_>>() {
+                    for &v in self.ssa().op(o).results() {
+                        if let Some((c, Some(n))) = self.isa.reg_of(self.ssa().value(v).ty()) {
+                            last.insert((c, n), v);
+                        }
+                    }
+                }
                 let mut map = Mapping::new();
+                let mut made: BTreeSet<ValueId> = BTreeSet::new();
                 for &o in &ops {
                     let c = self.cx.ssa.op_mut(o).clone_op(&mut map);
                     self.cx.ssa.op_mut(c).insert(At::Before(j));
+                    for (k, v) in self.ssa().op(c).operands().to_vec().into_iter().enumerate() {
+                        if made.contains(&v) {
+                            continue;
+                        }
+                        if let Some((cl, Some(n))) = self.isa.reg_of(self.ssa().value(v).ty())
+                            && let Some(&w) = last.get(&(cl, n))
+                            && w != v
+                            && self.ssa().value(w).ty() == self.ssa().value(v).ty()
+                        {
+                            self.cx.ssa.op_mut(c).set_operand(k, w);
+                        }
+                    }
+                    for &v in self.ssa().op(c).results() {
+                        made.insert(v);
+                        if let Some((cl, Some(n))) = self.isa.reg_of(self.ssa().value(v).ty()) {
+                            last.insert((cl, n), v);
+                        }
+                    }
                 }
                 self.cx.ssa.op_mut(j).erase();
             }
