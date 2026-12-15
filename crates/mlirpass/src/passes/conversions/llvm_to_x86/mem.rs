@@ -49,8 +49,8 @@ impl<'a> Rule<'a> for Load {
         let (b, addr) = address(&e, p);
         let base = Some(b);
         let v = match c {
-            Class::X(1 | 8) => e.v(&x86::MovsxRm { base, index: None, addr, msize: 1, width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
-            Class::X(16) => e.v(&x86::MovsxRm { base, index: None, addr, msize: 2, width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
+            Class::X(1 | 8) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
+            Class::X(16) => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
             Class::X(32) => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
             Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
             Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
@@ -60,7 +60,7 @@ impl<'a> Rule<'a> for Load {
             Class::V { bits: 64, .. } => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
             Class::V { bits: 32, .. } => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
             Class::V { .. } => {
-                let w = e.v(&x86::MovsxRm { base, index: None, addr, msize: 2, width: x86::OpWidth::W64, dst: XV, ..Default::default() });
+                let w = e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() });
                 e.v(&x86::MovdRg { src1: w, dst: VV, ..Default::default() })
             }
         };

@@ -574,8 +574,8 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     let sp = *sp.get_or_insert_with(|| b.ssa.block_mut(entry).add_arg(phys(RSP).into(), None));
                     let (base, index, addr) = (Some(sp), None, at(off + 8));
                     match c {
-                        Class::X(1 | 8) => b.value(&x86::MovsxRm { base, index, addr, msize: 1, width: x86::OpWidth::W64, dst: XV, ..Default::default() }, pos()),
-                        Class::X(16) => b.value(&x86::MovsxRm { base, index, addr, msize: 2, width: x86::OpWidth::W64, dst: XV, ..Default::default() }, pos()),
+                        Class::X(1 | 8) => b.value(&x86::MovsxRm64 { base, index, addr, msize: 1, dst: XV, ..Default::default() }, pos()),
+                        Class::X(16) => b.value(&x86::MovsxRm64 { base, index, addr, msize: 2, dst: XV, ..Default::default() }, pos()),
                         Class::X(32) => b.value(&x86::MovsxdRm { base, index, addr, dst: XV, ..Default::default() }, pos()),
                         Class::X(_) => b.value(&x86::MovRm { base, addr, rd: XV, ..Default::default() }, pos()),
                         Class::F32 => b.value(&x86::MovssRm { base, index, addr, dst: VV, ..Default::default() }, pos()),

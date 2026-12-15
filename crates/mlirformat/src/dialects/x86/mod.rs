@@ -145,7 +145,6 @@ fn lane_bits(t: &Type<'_>) -> Type<'static> {
 pub use adc_mi::AdcMi;
 pub use amx_tile_load::TileLoadOp;
 pub use sdm::{Bits16, Bits32, Bits64, X86Mode};
-pub use vinsn::OpWidth;
 pub use amx_tile_mulf::TileMulFOp;
 pub use amx_tile_muli::TileMulIOp;
 pub use amx_tile_store::TileStoreOp;
@@ -345,7 +344,6 @@ impl<M: X86Mode> Default for X86<M> {
         let mut d = Self { ops: OpTable::new(), mode: PhantomData };
         d.register_vector();
         simd::register(&mut d);
-        M::mode_ops(&mut d);
         d.register_op::<AddRr>();
         d.register_asm::<AddRr>();
         d.register_mc::<AddRr>();
