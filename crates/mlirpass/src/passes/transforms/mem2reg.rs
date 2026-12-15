@@ -557,7 +557,11 @@ impl Mem2Reg {
                 })
                 .collect()
         };
-        let fw: Vec<Vec<(usize, ValueId)>> = (0..n).map(|j| forwards(ssa, j)).collect();
+        // 只有加了参数的块的前驱才可能给它们传实参：只看这些块（原来每个槽都扫全函数的块，大函数上槽数 × 块数）
+        let mut srcs: Vec<usize> = (0..n).filter(|&i| args[i].is_some()).flat_map(|i| plan.preds[i].iter().copied()).collect();
+        srcs.sort_unstable();
+        srcs.dedup();
+        let fw: Vec<Vec<(usize, ValueId)>> = srcs.iter().map(|&j| forwards(ssa, j)).collect();
         let mut changed = true;
         while changed {
             changed = false;
@@ -577,7 +581,7 @@ impl Mem2Reg {
             }
         }
         // 先去掉前驱传来的实参，再删参数
-        for j in 0..n {
+        for &j in &srcs {
             let Some(t) = ssa.block(plan.blocks[j]).last_op() else { continue };
             let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
             for (k, s) in targets.iter().enumerate() {
