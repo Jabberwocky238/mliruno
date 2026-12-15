@@ -39,11 +39,13 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 pub struct GlobalValueNumbering<P = P64> {
     width: PhantomData<fn() -> P>,
     branches: BranchTable,
+    /// 试验开关 MLIRUNO_EXP_LDSEL（见 [`Func::loads`]），建 pass 时读一次
+    ldsel: bool,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
-        Self { width: PhantomData, branches: BranchTable::upstream() }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: std::env::var_os("MLIRUNO_EXP_LDSEL").is_some() }
     }
 }
 
@@ -730,6 +732,18 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let loc = mem.loc(ssa, &acc);
                 let res = ssa.op(o).result(0);
                 let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
+                // 试验中（开关 MLIRUNO_EXP_LDSEL）：读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
+                // 之间选（同 LLVM InstCombine 两边都已读过的 load(select)）——sort bidirectional_merge 每步读 l、读 r、比较后
+                // 选出指针再读一次，3 次读 → 2 次
+                let hit = hit.or_else(|| {
+                    if !self.gvn.ldsel {
+                        return None;
+                    }
+                    let sel = ssa.value(l.addr).defining::<llvm::SelectOp>()?;
+                    let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty() == &l.res).map(|k| k.val);
+                    let (a, b) = (val_of(sel.true_value)?, val_of(sel.false_value)?);
+                    Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: l.res.clone(), ..Default::default() }, At::Before(o)))
+                });
                 match hit {
                     Some(v) => {
                         ssa.value_mut(res).replace_all_uses(v);
