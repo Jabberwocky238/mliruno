@@ -1013,6 +1013,18 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
     };
     let strict_cost = ssa.block(arm).ops().take_while(|&o| o != t).count();
+    // 建 CFG 之前先排掉无论回边与否都做不了的臂（下面的循环里同样会失败）：运算总数超过 2 × 预算、扩展 / 截断 / 位转换以外的
+    // 超过预算、有带 region 或不纯的运算。纯判断换序，结果不变；免得大函数上每次都重建 CFG（regex parse_inner 的 instcombine）
+    if strict_cost > SPECULATE_BUDGET {
+        let cast = |o: OpId| ssa.op(o).is::<llvm::ZExtOp>() || ssa.op(o).is::<llvm::TruncOp>() || ssa.op(o).is::<llvm::BitcastOp>();
+        let ops: Vec<OpId> = ssa.block(arm).ops().take_while(|&o| o != t).collect();
+        if ops.len() > 2 * SPECULATE_BUDGET
+            || ops.iter().filter(|&&o| !cast(o)).count() > SPECULATE_BUDGET
+            || ops.iter().any(|&o| !ssa.op(o).regions().is_empty() || !spec.pure(rw.ctx(), rw.dialects(), ssa, o))
+        {
+            return None;
+        }
+    }
     let free_casts = strict_cost > SPECULATE_BUDGET && back_edge();
     let mut body = Vec::new();
     let mut cost = 0usize;
