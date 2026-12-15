@@ -20,6 +20,9 @@ use mlircontext::{OpId, RegionId, ValueId};
 use crate::behaviors::{BitsTable, Known};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
+/// `cset; cset; and; cbz` 改成 ccmp 链（[`ccmp_chain`]）；验证完再打开
+const CCMP_CHAIN: bool = false;
+
 /// aarch64 的多余扩展消除
 #[derive(Default)]
 pub struct Aarch64ExtElim;
@@ -51,6 +54,9 @@ impl Pass for Aarch64ExtElim {
             merge_flags_across(ssa, region);
             cset_add_to_cinc(ssa, region, cx.dialects());
             cset_branch(ssa, region, cx.dialects());
+            if CCMP_CHAIN {
+                ccmp_chain(ssa, region, cx.dialects());
+            }
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -610,6 +616,99 @@ fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
                 }
                 None => seen.push((v, r)),
             }
+        }
+    }
+}
+
+/// `cset c1; cset c2; and a, c1, c2; cbz a`（两个条件都成立才不跳）改成 `cmp1; ccmp <cmp2 的操作数>, #nzcv, ¬k1; b.k2`（同 LLVM
+/// 的 and-of-compares → ccmp 链）。`csinc r, xzr, xzr, k` 的值是 ¬k；ccmp 在 ¬k1 成立时做第二个比较，否则把标志设成让 k2 成立的
+/// 值，所以最后 k2 成立当且仅当原来 `a == 0`。只认：两个 cset、and、cmp2 的标志都只有这一个使用者；cmp2 是结果不用的 `subs`
+/// 立即数（大于 31 的先 movz 进寄存器）或不移位的寄存器形式；cmp1 到 cbz 之间除 cmp2 外没有写标志的 op。[`CCMP_CHAIN`]
+fn ccmp_chain(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
+    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    let single = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).uses().len() == 1;
+    // 让条件 k 成立的 nzcv
+    let make_true = |k: u8| -> u32 {
+        match k {
+            0 => 0b0100,  // eq: Z
+            2 => 0b0010,  // hs: C
+            4 => 0b1000,  // mi: N
+            6 => 0b0001,  // vs: V
+            8 => 0b0010,  // hi: C && !Z
+            11 => 0b1000, // lt: N != V
+            13 => 0b0100, // le: Z || N != V
+            _ => 0b0000,  // ne / lo / pl / vc / ls / ge / gt：全 0 时成立
+        }
+    };
+    for b in ssa.region(region).blocks().to_vec() {
+        let Some(t) = ssa.block(b).ops().last() else { continue };
+        let (rt, dest, dest_args, fall, fall_args, attrs, on_zero) = if let Some(c) = ssa.op(t).get::<Cbz>() {
+            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, true)
+        } else if let Some(c) = ssa.op(t).get::<Cbnz>() {
+            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, false)
+        } else {
+            continue;
+        };
+        let Some(a) = ssa.value(rt).defining::<AndShift>() else { continue };
+        if a.amount != 0 || !single(ssa, rt) {
+            continue;
+        }
+        let (Some(c1), Some(c2)) = (ssa.value(a.rn).defining::<Csinc>(), ssa.value(a.rm).defining::<Csinc>()) else { continue };
+        if !single(ssa, a.rn) || !single(ssa, a.rm) || !zr(ssa, c1.rn) || !zr(ssa, c1.rm) || !zr(ssa, c2.rn) || !zr(ssa, c2.rm) {
+            continue;
+        }
+        let (Some(cmp1), Some(cmp2)) = (ssa.value(c1.flags).defining_op(), ssa.value(c2.flags).defining_op()) else { continue };
+        if cmp1 == cmp2 || !single(ssa, c2.flags) {
+            continue;
+        }
+        // cmp2：结果不用的 subs 立即数 / 不移位寄存器
+        enum Rhs {
+            Imm(u32),
+            Reg(ValueId),
+        }
+        let (rn, rhs, wide) = if let Some(c) = ssa.op(cmp2).get::<SubsImm>() {
+            if c.lsl12 || ssa.value(ssa.op(cmp2).result(0)).has_uses() {
+                continue;
+            }
+            (c.rn, Rhs::Imm(u32::from(c.imm12)), c.rd.wide)
+        } else if let Some(c) = ssa.op(cmp2).get::<SubsShift>() {
+            if c.amount != 0 || ssa.value(ssa.op(cmp2).result(0)).has_uses() {
+                continue;
+            }
+            (c.rn, Rhs::Reg(c.rm), c.rd.wide)
+        } else {
+            continue;
+        };
+        // cmp1 到 cbz 之间除 cmp2 外不写标志（cmp1、cmp2 都得在本块）
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let (Some(i1), Some(_)) = (ops.iter().position(|&o| o == cmp1), ops.iter().position(|&o| o == cmp2)) else { continue };
+        if ops[i1 + 1..ops.len() - 1].iter().any(|&o| o != cmp2 && writes_flags(ssa, o)) {
+            continue;
+        }
+        let (k1, k2) = (c1.cond.0, c2.cond.0);
+        let nzcv = mlirformat::UImm(make_true(k2));
+        let cond = Cond(k1 ^ 1);
+        let ccmp = match rhs {
+            Rhs::Imm(k) if k < 32 => put(ssa, dialects, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags: c1.flags, nzcv, cond, ..Default::default() }, t),
+            Rhs::Imm(k) => {
+                let m = put(ssa, dialects, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, t);
+                let rm = ssa.op(m).result(0);
+                put(ssa, dialects, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, t)
+            }
+            Rhs::Reg(rm) => put(ssa, dialects, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, t),
+        };
+        let flags = ssa.op(ccmp).result(0);
+        // cbz：a == 0 时跳 ⇔ k2 成立；cbnz 反过来
+        let bc = if on_zero { k2 } else { k2 ^ 1 };
+        put(ssa, dialects, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, t);
+        let (and_op, c1_op, c2_op) = (ssa.value(rt).defining_op(), ssa.value(a.rn).defining_op(), ssa.value(a.rm).defining_op());
+        ssa.op_mut(t).erase();
+        for o in [and_op, c1_op, c2_op].into_iter().flatten() {
+            ssa.op_mut(o).erase();
+        }
+        if !ssa.value(ssa.op(cmp2).result(1)).has_uses() {
+            ssa.op_mut(cmp2).erase();
         }
     }
 }
