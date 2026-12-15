@@ -261,6 +261,20 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|c| matches!(c.inputs[..], [x] if self.const_int(x) == Some(-1)))
     }
 
+    /// 变量移位的位数：`lslv` / `lsrv` / `asrv` 只看低 log2(位宽) 位，位数是 `and y, #imm`、`imm` 的这几位全是 1 时直接用 `y`
+    /// （试验开关 MLIRUNO_EXP_SHAMT，默认关；inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
+    /// 使用者时照样留给它们
+    fn shift_amount(&self, s: ValueId) -> ValueId {
+        if std::env::var_os("MLIRUNO_EXP_SHAMT").is_none() {
+            return s;
+        }
+        let low = u64::from(W::BITS) - 1;
+        match self.rw.ssa().value(s).defining::<aarch64::AndImm>() {
+            Some(a) if a.rd.num.is_none() && a.imm & low == low => a.rn,
+            _ => s,
+        }
+    }
+
     /// `v` 是只被一处用的按位取反（`eor x, 全1` 或 `orn zr, x`，同宽）时的 `x`：`and` / `orr` / `eor` 改成
     /// `bic` / `orn` / `eon`（同 LLVM）
     fn inverted(&self, v: ValueId) -> Option<ValueId> {
@@ -1139,14 +1153,17 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        let s = self.shift_amount(s);
         self.v(&aarch64::Lslv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
     fn lshr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        let s = self.shift_amount(s);
         self.v(&aarch64::Lsrv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
     fn ashr_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
+        let s = self.shift_amount(s);
         self.v(&aarch64::Asrv { rn: a, rm: s, rd: self.xv(), ..Default::default() })
     }
 
