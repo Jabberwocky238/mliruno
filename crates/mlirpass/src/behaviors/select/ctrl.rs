@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::At;
+use mlirformat::dialects::cf;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::cmp::int_compare;
@@ -702,6 +703,30 @@ fn bisect<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, from: BlockId, mut c
 }
 
 /// 登记本文件的规则（目标 `T`）
+/// cf.cond_br：与 llvm.cond_br 同一段选法
+impl<'a> Select<'a> for cf::CondBr {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::CondBrOp {
+            condition: self.condition,
+            true_dest: self.true_dest,
+            true_dest_operands: self.true_dest_operands.clone(),
+            false_dest: self.false_dest,
+            false_dest_operands: self.false_dest_operands.clone(),
+            branch_weights: self.branch_weights.clone(),
+            ..Default::default()
+        }
+        .select(op, e)
+    }
+}
+
+/// cf 的控制流走公共的 Select（arith → 目标直接选）
+pub(crate) fn register_cf<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, cf::CondBr>::new(target));
+}
+
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::BrOp>::new(target)).add(SelectRule::<T, llvm::CondBrOp>::new(target)).add(SelectRule::<T, llvm::SwitchOp>::new(target));
 }

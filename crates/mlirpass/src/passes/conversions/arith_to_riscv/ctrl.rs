@@ -12,12 +12,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId};
 use mlirformat::At;
-use mlirformat::dialects::{arith, cf, func, index, riscv};
+use mlirformat::dialects::{cf, func, riscv};
 
 use super::super::Cast;
 use super::super::llvm_lower::case_values;
-use super::super::llvm_to_riscv::{Class, Conv, Emit, Fused, br, call, cond_branch, fused_into_branch, ret, switch};
-use super::int::{cmpi_predicate, index_predicate};
+use super::super::llvm_to_riscv::{Class, Conv, Emit, br, call, ret, switch};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.br
@@ -30,27 +29,6 @@ impl<'a, X: RvXlen> Rule<'a> for Br<X> {
 
     fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         br::<X>(rw, op, r.dest, &r.dest_operands)
-    }
-}
-
-/// cf.cond_br
-struct CondBr<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for CondBr<X> {
-    type Root = cf::CondBr;
-
-    fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ssa = rw.ssa();
-        let fused = ssa.value(r.condition).defining_op().filter(|&d| fused_into_branch(rw, d) == Some(op)).and_then(|d| {
-            if let Some(c) = ssa.op(d).get::<arith::CmpI>() {
-                Some(Fused { cmp: d, predicate: cmpi_predicate(c.predicate), lhs: c.lhs, rhs: c.rhs })
-            } else {
-                ssa.op(d).get::<index::CmpOp>().map(|c| Fused { cmp: d, predicate: index_predicate(c.pred), lhs: c.lhs, rhs: c.rhs })
-            }
-        });
-        cond_branch::<X>(rw, op, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
     }
 }
 
@@ -176,6 +154,6 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 
 /// 登记本文件的规则（调用约定 `cc`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
-    t.add(Br::<X> { _x: core::marker::PhantomData }).add(CondBr::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Assert::<X> { _x: core::marker::PhantomData });
+    t.add(Br::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Assert::<X> { _x: core::marker::PhantomData });
     t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
 }

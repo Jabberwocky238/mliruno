@@ -8,7 +8,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, index};
 
-use super::cmp::{IntCmp, IntCompare, cond_branch_condition, int_compare};
+use super::cmp::{IntCmp, IntCompare, choice, cond_branch_condition, int_compare};
 use super::wide;
 use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
 use super::{HighBits, Isel, IselTarget, Select, SelectRule, wide_of};
@@ -598,7 +598,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
     }
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
-    let s = ssa.op(u.op).get::<llvm::SelectOp>()?;
+    let s = choice(ssa, u.op)?;
     (s.condition == v && s.true_value != v && s.false_value != v && E::width_of(&s.res).is_some() && (!same_block || ssa.op(u.op).parent_block() == ssa.op(cmp).parent_block())).then_some(u.op)
 }
 
@@ -622,7 +622,7 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
         && uses.iter().all(|u| {
             let o = ssa.op(u.op);
             let here = !same_block || o.parent_block() == op.parent_block();
-            let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
+            let sel = choice(ssa, u.op).is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
             let br = cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1;
             // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`；取反再 `zext` 同样（[`not_to_zext`]）
             let zx = o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == v);
@@ -2056,7 +2056,39 @@ impl<'a> IntBinary<'a> for index::RemUOp {
 }
 
 /// 登记 arith / index 的整数二元运算（与 llvm 的同一套 [`IntBinary`] 选法；i128 不接，留给目标自己的规则）
+
+/// arith.cmpi / index.cmp / arith.select：与 llvm.icmp / llvm.select 同一段选法（比较合进跳转、选择经 behavior 认）
+impl<'a> Select<'a> for arith::CmpI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let c = self.int_cmp();
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for index::CmpOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let c = self.int_cmp();
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for arith::Select {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::SelectOp { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
 pub(crate) fn register_arith<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, arith::CmpI>::new(target)).add(SelectRule::<T, index::CmpOp>::new(target)).add(SelectRule::<T, arith::Select>::new(target));
     t.add(SelectRule::<T, arith::AddI>::new(target)).add(SelectRule::<T, arith::SubI>::new(target)).add(SelectRule::<T, arith::MulI>::new(target));
     t.add(SelectRule::<T, arith::AndI>::new(target)).add(SelectRule::<T, arith::OrI>::new(target)).add(SelectRule::<T, arith::XOrI>::new(target));
     t.add(SelectRule::<T, arith::ShLI>::new(target)).add(SelectRule::<T, arith::ShRUI>::new(target)).add(SelectRule::<T, arith::ShRSI>::new(target));

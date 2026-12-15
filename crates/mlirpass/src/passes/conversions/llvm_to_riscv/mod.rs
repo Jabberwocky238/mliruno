@@ -49,7 +49,7 @@ pub(super) use self::emit::wide;
 use self::float::F64_POOL;
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用
-pub(super) use self::ctrl::{Fused, br, call, cond_branch, ret, switch};
+pub(super) use self::ctrl::{br, call, ret, switch};
 pub(super) use self::abi::FloatAbi as Float;
 pub(super) use self::wide::{
     Bit, Shift, add as wide_add, bitwise as wide_bitwise, constant as wide_constant, divide as wide_divide, extend as wide_extend, fp_to_int as wide_fp_to_int, icmp as wide_icmp,
@@ -58,7 +58,7 @@ pub(super) use self::wide::{
 pub(super) use self::emit::{Emit, fits12};
 pub(super) use self::mem::frame_object;
 pub(super) use self::float::{MinMax, fcmp, fconstant, fmin_max};
-pub(super) use self::int::{Bin, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
+pub(super) use self::int::{Bin, constant, extend, int_op, min_max_value, truncate};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::Ty;
 use super::{Build, Split};
@@ -112,6 +112,7 @@ impl InstructionSelect<RiscvSelect<riscv::Rv32>> {
 pub(super) fn register_arith_int<X: RvXlen>(rules: &mut RuleTable, cc: Conv<X>) {
     crate::behaviors::register_arith(rules, isel::RiscvTarget::<X>::new(cc.float));
     crate::behaviors::register_arith_float(rules, isel::RiscvTarget::<X>::new(cc.float));
+    crate::behaviors::register_cf(rules, isel::RiscvTarget::<X>::new(cc.float));
 }
 
 impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {

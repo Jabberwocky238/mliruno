@@ -28,7 +28,7 @@ use mlirformat::dialects::llvm::{FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
 
-pub(crate) use ctrl::register as register_ctrl;
+pub(crate) use ctrl::{register as register_ctrl, register_cf};
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use ctrl::{next_block, three_way_part};
 

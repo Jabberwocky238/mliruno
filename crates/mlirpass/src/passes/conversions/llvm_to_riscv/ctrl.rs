@@ -63,23 +63,6 @@ fn jump(rw: &mut Rewriter<'_, '_>, from: BlockId, dest: BlockId, dest_args: Vec<
     }
 }
 
-/// 条件跳转：在块 `from` 末尾按 `(rs1 cond rs2)` 跳到 `t`，否则到 `f`；`op` 是被替换的终结 op（之后删掉）
-#[allow(clippy::too_many_arguments)]
-fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, rs1: ValueId, rs2: ValueId, cond: u8, t: (BlockId, Vec<ValueId>), f: (BlockId, Vec<ValueId>)) {
-    let next = next_block(rw, from);
-    if next == Some(f.0) {
-        rw.create(&riscv::Bcond { rs1, rs2, cond, dest: t.0, dest_args: t.1, fall: f.0, fall_args: f.1 }, op);
-    } else if next == Some(t.0) {
-        // 取反：eq↔ne、lt↔ge、ltu↔geu
-        rw.create(&riscv::Bcond { rs1, rs2, cond: cond ^ 1, dest: f.0, dest_args: f.1, fall: t.0, fall_args: t.1 }, op);
-    } else {
-        let cont = rw.split_block(op);
-        rw.create_at(&riscv::Bcond { rs1, rs2, cond, dest: t.0, dest_args: t.1, fall: cont, fall_args: Vec::new() }, At::End(from));
-        rw.create(&riscv::J { dest: f.0, dest_args: f.1 }, op);
-    }
-    rw.erase(op);
-}
-
 /// 无条件跳转（见 [`jump`]）：转换并替换 `op`
 pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
     let Some(from) = rw.ssa().op(op).parent_block() else { return false };
@@ -87,46 +70,6 @@ pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest:
     let Some(args) = pass_args(&mut e, operands) else { return false };
     jump(e.rw, from, dest, args, At::Before(op));
     e.rw.erase(op);
-    true
-}
-
-/// 合进条件跳转的整数比较（见 [`fused_into_branch`]）
-pub(in super::super) struct Fused {
-    /// 比较 op（转换后删掉）
-    pub(in super::super) cmp: OpId,
-    pub(in super::super) predicate: ICmpPredicate,
-    pub(in super::super) lhs: ValueId,
-    pub(in super::super) rhs: ValueId,
-}
-
-/// 条件跳转：`fused` 有时合成一条比较跳转，否则 `bnez condition`；转换并替换 `op`
-pub(in super::super) fn cond_branch<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, condition: ValueId, fused: Option<Fused>, t: (BlockId, &[ValueId]), f: (BlockId, &[ValueId])) -> bool {
-    let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let (rs1, rs2, cond, dead) = match fused {
-        Some(c) => {
-            let Some(w) = e.class(e.rw.ssa().value(c.lhs).ty()).and_then(Class::width) else { return false };
-            let (cond, swap) = branch_cond(c.predicate, w);
-            let Some(a) = e.get(c.lhs) else { return false };
-            let b = if e.const_int(c.rhs) == Some(0) {
-                e.zero()
-            } else {
-                let Some(b) = e.get(c.rhs) else { return false };
-                b
-            };
-            if swap { (b, a, cond, Some(c.cmp)) } else { (a, b, cond, Some(c.cmp)) }
-        }
-        None => {
-            let Some(c) = e.get(condition) else { return false };
-            let z = e.zero();
-            (c, z, 1, None)
-        }
-    };
-    let (Some(ta), Some(fa)) = (pass_args(&mut e, t.1), pass_args(&mut e, f.1)) else { return false };
-    branch(e.rw, op, from, rs1, rs2, cond, (t.0, ta), (f.0, fa));
-    if let Some(d) = dead {
-        rw.erase(d);
-    }
     true
 }
 

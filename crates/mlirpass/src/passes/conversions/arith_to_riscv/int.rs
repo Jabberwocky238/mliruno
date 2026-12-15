@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::{arith, index, riscv};
 
 use super::super::Cast;
-use super::super::llvm_to_riscv::{Bin, Class, Emit, constant, extend, fconstant, icmp, int_op, min_max_value, select, truncate};
+use super::super::llvm_to_riscv::{Bin, Class, Emit, constant, extend, fconstant, int_op, min_max_value, truncate};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 展开成几条指令的二元运算
@@ -216,61 +216,6 @@ pub(super) const fn cmpi_predicate(p: arith::CmpIPredicate) -> ICmpPredicate {
         arith::CmpIPredicate::ule => ICmpPredicate::Ule,
         arith::CmpIPredicate::ugt => ICmpPredicate::Ugt,
         arith::CmpIPredicate::uge => ICmpPredicate::Uge,
-    }
-}
-
-/// `index.cmp` 的谓词对应的 llvm 谓词
-pub(super) const fn index_predicate(p: index::IndexCmpPredicate) -> ICmpPredicate {
-    match p {
-        index::IndexCmpPredicate::eq => ICmpPredicate::Eq,
-        index::IndexCmpPredicate::ne => ICmpPredicate::Ne,
-        index::IndexCmpPredicate::slt => ICmpPredicate::Slt,
-        index::IndexCmpPredicate::sle => ICmpPredicate::Sle,
-        index::IndexCmpPredicate::sgt => ICmpPredicate::Sgt,
-        index::IndexCmpPredicate::sge => ICmpPredicate::Sge,
-        index::IndexCmpPredicate::ult => ICmpPredicate::Ult,
-        index::IndexCmpPredicate::ule => ICmpPredicate::Ule,
-        index::IndexCmpPredicate::ugt => ICmpPredicate::Ugt,
-        index::IndexCmpPredicate::uge => ICmpPredicate::Uge,
-    }
-}
-
-/// arith.cmpi：只给同一块里的 `cf.cond_br` 用一次时留给它合成比较跳转
-struct CmpI<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for CmpI<X> {
-    type Root = arith::CmpI;
-
-    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        icmp::<X>(rw, op, cmpi_predicate(r.predicate), r.lhs, r.rhs)
-    }
-}
-
-/// index.cmp（同 `arith.cmpi`）
-struct IndexCmp<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for IndexCmp<X> {
-    type Root = index::CmpOp;
-
-    fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        icmp::<X>(rw, op, index_predicate(r.pred), r.lhs, r.rhs)
-    }
-}
-
-/// arith.select（标量条件）
-struct Select<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Select<X> {
-    type Root = arith::Select;
-
-    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        select::<X>(rw, op, r.condition, r.true_value, r.false_value, &r.result)
     }
 }
 
@@ -535,7 +480,6 @@ pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     t.add(Resize::<arith::IndexCastUI, X>::new(false));
     t.add(Resize::<index::CastSOp, X>::new(true));
     t.add(Resize::<index::CastUOp, X>::new(false));
-    t.add(CmpI::<X> { _x: core::marker::PhantomData }).add(IndexCmp::<X> { _x: core::marker::PhantomData }).add(Select::<X> { _x: core::marker::PhantomData });
     t.add(Constant::<X> { _x: core::marker::PhantomData }).add(IndexConstant::<X> { _x: core::marker::PhantomData }).add(BoolConstant::<X> { _x: core::marker::PhantomData }).add(SizeOf::<X> { _x: core::marker::PhantomData });
     t.add(AddUIExtended::<X> { _x: core::marker::PhantomData }).add(SubUIExtended::<X> { _x: core::marker::PhantomData }).add(MulSIExtended::<X> { _x: core::marker::PhantomData }).add(MulUIExtended::<X> { _x: core::marker::PhantomData });
 }

@@ -1,5 +1,5 @@
 //! 一类 op 共有的行为（选指令用）：整数比较（`llvm.icmp` / `arith.cmpi` / `index.cmp`）与条件跳转（`llvm.cond_br` /
-//! `cf.cond_br`）。各 op 自己实现，公共选指令按类型列表静态派发查（[`int_compare`]、[`cond_branch_condition`]），
+//! `cf.cond_br`）与条件选择（`llvm.select` / `arith.select`）。各 op 自己实现，公共选指令按类型列表静态派发查（[`int_compare`]、[`cond_branch_condition`]），
 //! 不按某一个源方言的 op 写死。
 
 use mlircontext::{Op, OpId, ValueId};
@@ -99,4 +99,39 @@ pub(crate) fn cond_branch_condition(ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueI
         return Some(b.condition());
     }
     o.get::<cf::CondBr>().map(|b| b.condition())
+}
+
+/// 条件选择：条件、真值、假值、结果类型
+#[derive(Debug, Clone)]
+pub(crate) struct Choice {
+    pub(crate) condition: ValueId,
+    pub(crate) true_value: ValueId,
+    pub(crate) false_value: ValueId,
+    pub(crate) res: mlircontext::Type<'static>,
+}
+
+/// 条件选择的 op
+pub(crate) trait Choose<'a>: Op<'a> {
+    fn choice(&self) -> Choice;
+}
+
+impl Choose<'_> for llvm::SelectOp {
+    fn choice(&self) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.res.clone() }
+    }
+}
+
+impl Choose<'_> for arith::Select {
+    fn choice(&self) -> Choice {
+        Choice { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone() }
+    }
+}
+
+/// `op` 是条件选择时的选择（按类型列表查）
+pub(crate) fn choice(ssa: &SsaCfg<'_>, op: OpId) -> Option<Choice> {
+    let o = ssa.op(op);
+    if let Some(s) = o.get::<llvm::SelectOp>() {
+        return Some(s.choice());
+    }
+    o.get::<arith::Select>().map(|s| s.choice())
 }
