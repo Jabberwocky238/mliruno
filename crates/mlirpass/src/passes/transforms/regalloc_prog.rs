@@ -93,7 +93,7 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
 /// （`x0 ← x2, x2 ← x1, x1 ← x3`）。定义读改写（tied）的不动
 /// 沿边传给块参数的值，块参数唯一的用处是拷进固定寄存器（如循环里累加值传给调用的参数寄存器）时，传过去的值也提示定义在那个寄存器
 /// （[`def_hints`]）；验证完再打开
-const EDGE_ARG_HINT: bool = false;
+const EDGE_ARG_HINT: bool = true;
 
 fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
