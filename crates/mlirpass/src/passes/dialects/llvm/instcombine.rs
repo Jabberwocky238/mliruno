@@ -47,8 +47,9 @@ impl Exp {
         let on = |n: &str| std::env::var_os(n).is_some();
         Self {
             icmpor: on("MLIRUNO_EXP_ICMPOR"),
-            icmprange: on("MLIRUNO_EXP_ICMPRANGE"),
-            shlshr: on("MLIRUNO_EXP_SHLSHR"),
+            // ROTEXIT（llvm-loop-rotate）打开时一起开：转出来的守卫和外层判断要靠 CDARGS + ICMPRANGE 合并（rand）
+            icmprange: on("MLIRUNO_EXP_ICMPRANGE") || on("MLIRUNO_EXP_ROTEXIT"),
+            shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),

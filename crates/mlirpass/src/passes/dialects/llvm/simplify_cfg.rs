@@ -24,7 +24,9 @@ use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(Br).add(SinkCommonTail);
-    t.add(CondBr { cdargs: std::env::var_os("MLIRUNO_EXP_CDARGS").is_some() });
+    // ROTEXIT（llvm-loop-rotate）打开时一起开（见 instcombine 的 Exp）
+    let on = |n: &str| std::env::var_os(n).is_some();
+    t.add(CondBr { cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
     t.add(Switch);
     t.add(EdgeSelect);
 }
