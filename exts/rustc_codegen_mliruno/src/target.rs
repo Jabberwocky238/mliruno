@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86 as X86Isa};
 use mliruno::format::{Dialects, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
+use mliruno::pass::{P32, P64, PtrWidth, Aarch64ExtElim, Aarch64PostRa, Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LlvmToX86, Aarch64Sched, RiscvSched, IndVarSimplify, ConstraintElimination, ConstantCopyElim, DivByConstant, FloatConstantPool, PoolTarget, RematerializeConstants, StackColoring, LoopHoist, LoopRotate, LoopUnroll, LoopUnswitch, RangeCheckSplit, Reassociate, FunctionAttrs, JumpThreading, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim, X86RegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target, X86_64};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
@@ -203,6 +203,12 @@ impl Machine {
             .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new())
             // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
             .add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
+        // 内联之后推出模块内函数哪些指针参数不被捕获（同 LLVM FunctionAttrs）：只传给这些参数的栈对象，别的调用改不到，
+        // GVN 才敢把 hex encode 里 String 的 len 留在寄存器里跨过 next 的调用。试验中：开关 MLIRUNO_EXP_NOCAP
+        let pm = if std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { pm.add(FunctionAttrs::new()) } else { pm };
+        // 前驱传进合流块的常量定下合流块末尾分支的去向时直接走过去（同 LLVM JumpThreading）：Option / Result 的 `?` 链合流后
+        // 按判别值再判一次（hex::decode 每个字符）。试验中：开关 MLIRUNO_EXP_JT
+        let pm = if std::env::var_os("MLIRUNO_EXP_JT").is_some() { pm.add(JumpThreading::new()).add(InstCombine::new()) } else { pm };
         let pm = match pool {
             Some(t) => pm.add(FloatConstantPool::new(t)),
             None => pm,

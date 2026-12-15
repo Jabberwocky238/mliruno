@@ -82,8 +82,8 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
 enum Clobber {
     /// 声明了访存事实的写（含释放；没有地址的为不特定位置）
     Write(Access),
-    /// 什么逃逸了的内存都可能写
-    Escaped,
+    /// 什么逃逸了的内存都可能写（这个 op 访存不明）
+    Escaped(OpId),
 }
 
 /// 记下的"地址 → 值"
@@ -171,7 +171,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        while budget > 0 && self.phi_load(ssa, &blocks, &preds) {
+        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some();
+        while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || nocap && self.phi_load_up(ssa, &blocks, &preds, &mem)) {
             budget -= 1;
         }
     }
@@ -179,7 +180,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，或同址、写入值同型的写（写→读转发），
     /// 先碰到可能写内存的 op 就算没有。走到块头还没有着落、块只有一个前驱（不是 `stop`）时接着往上找，至多 [`UP_BLOCKS`] 块
     /// （单前驱链上的值支配 `p` 的末尾）。同址：同一个值，或同一个基址、同样下标的 gep（CSE 之前同一个字段的地址每处各算一次）
-    fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId)) -> Option<ValueId> {
+    /// `at`：给了时（读的那处访存与别名分析），可能写内存的 op 按位置判断：改不到这处的不算
+    fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId), at: Option<(&Access, &FuncAlias<P>)>) -> Option<ValueId> {
         let same = |a: ValueId| a == addr || same_gep(ssa, a, addr);
         let mut b = p;
         for _ in 0..UP_BLOCKS {
@@ -201,8 +203,17 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 {
                     return Some(st.value);
                 }
-                if !self.clobber(ssa, o).is_empty() {
-                    return None;
+                let cls = self.clobber(ssa, o);
+                if !cls.is_empty() {
+                    let safe = at.is_some_and(|(a, mem)| {
+                        cls.iter().all(|c| match c {
+                            Clobber::Write(w) => mem.alias(ssa, w, a) == AliasResult::No,
+                            Clobber::Escaped(x) => !mem.op_clobbers(ssa, *x, &mem.loc(ssa, a)),
+                        })
+                    });
+                    if !safe {
+                        return None;
+                    }
                 }
             }
             let (blocks, preds, stop) = cfg;
@@ -217,7 +228,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     }
 
     /// 做一处沿块参数的读；做了返回 `true`
-    fn phi_load(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>]) -> bool {
+    fn phi_load(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
         /// 前驱的着落
         enum Src {
             Have(ValueId),
@@ -250,6 +261,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
                 let mut plan = Vec::new();
                 let mut fresh = false;
+                // 地址在 H 外时至多一个前驱补读（进循环的那条边：原本每次进 H 都要读，挪到那个前驱末尾读一次）。
+                // 试验中：开关 MLIRUNO_EXP_NOCAP（关时地址在 H 外不补读）
+                let mut reload = if outside && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { 1 } else { 0 };
                 for &p in &preds[h] {
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
@@ -260,14 +274,20 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                         },
                         None => l.addr,
                     };
-                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res, (blocks, preds, hb)) {
+                    // 地址在 H 外（各前驱读的都是 H 里这处）：按位置判断写。试验中：开关 MLIRUNO_EXP_NOCAP
+                    let acc = if outside && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { self.access(ssa, o) } else { None };
+                    let at = acc.as_ref().map(|a| (a, mem));
+                    let src = if let Some(x) = self.available(ssa, pb, v, &l.res, (blocks, preds, hb), at) {
                         Src::Have(x)
                     } else if let Some(s) = ssa.value(v).defining_op().and_then(|d| ssa.op(d).get::<llvm::SelectOp>())
-                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res, (blocks, preds, hb)), self.available(ssa, pb, s.false_value, &l.res, (blocks, preds, hb)))
+                        && let (Some(a), Some(b)) = (self.available(ssa, pb, s.true_value, &l.res, (blocks, preds, hb), None), self.available(ssa, pb, s.false_value, &l.res, (blocks, preds, hb), None))
                     {
                         Src::Select(s.condition, a, b)
-                    } else if ssa.op(term).is::<llvm::BrOp>() && !outside {
-                        // 地址在 H 外的不补读：每个前驱都要已经有着落（在前驱补读多半只是把读挪到各前驱、读的次数变多）
+                    } else if ssa.op(term).is::<llvm::BrOp>() && (!outside || reload > 0) {
+                        // 地址在 H 外的不随便补读：每个前驱都补读多半只是把读挪到各前驱、读的次数变多
+                        if outside {
+                            reload -= 1;
+                        }
                         Src::Load(v)
                     } else {
                         break;
@@ -288,6 +308,121 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                             let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
                             ssa.op_mut(copy).set_operand(0, v);
+                            ssa.op(copy).result(0)
+                        }
+                    };
+                    let (_, i, mut ins) = edge_operands(ssa, branches, pb, hb).expect("checked");
+                    ins.push(val);
+                    branches.get(ssa.op(term).data().name()).expect("checked").set_operands(ssa, term, i, ins);
+                }
+                let res = ssa.op(o).result(0);
+                ssa.value_mut(res).replace_all_uses(arg);
+                ssa.op_mut(o).erase();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `cls` 里的写都改不到读 `a` 的位置
+    fn untouched(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, cls: &[Clobber], a: &Access) -> bool {
+        cls.iter().all(|c| match c {
+            Clobber::Write(w) => mem.alias(ssa, w, a) == AliasResult::No,
+            Clobber::Escaped(x) => !mem.op_clobbers(ssa, *x, &mem.loc(ssa, a)),
+        })
+    }
+
+    /// 沿块参数的读的推广（试验中：开关 MLIRUNO_EXP_NOCAP）：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
+    /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
+    /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
+    fn phi_load_up(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
+        let branches = &self.gvn.branches;
+        for (x, &xb) in blocks.iter().enumerate().skip(1) {
+            if preds[x].len() != 1 {
+                continue;
+            }
+            let ops: Vec<OpId> = ssa.block(xb).ops().collect();
+            let mut before: Vec<Clobber> = Vec::new();
+            for &o in &ops {
+                let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else {
+                    before.extend(self.clobber(ssa, o));
+                    continue;
+                };
+                if l.volatile_ || l.ordering.is_some() {
+                    before.extend(self.clobber(ssa, o));
+                    continue;
+                }
+                let Some(acc) = self.access(ssa, o) else { continue };
+                if !Self::untouched(ssa, mem, &before, &acc) {
+                    continue;
+                }
+                // 往上走到合流块 H
+                let mut chain = alloc::vec![x];
+                let mut h = None;
+                let mut cur = x;
+                for _ in 0..UP_BLOCKS {
+                    let [q] = preds[cur].as_slice() else { break };
+                    let q = *q;
+                    if chain.contains(&q) || q == 0 && preds[q].is_empty() {
+                        break;
+                    }
+                    let cls: Vec<Clobber> = ssa.block(blocks[q]).ops().flat_map(|y| self.clobber(ssa, y)).collect();
+                    if !Self::untouched(ssa, mem, &cls, &acc) {
+                        break;
+                    }
+                    chain.push(q);
+                    if preds[q].len() >= 2 {
+                        h = Some(q);
+                        break;
+                    }
+                    cur = q;
+                }
+                let Some(h) = h else { continue };
+                let hb = blocks[h];
+                // 地址在这条链外定义（支配 H、也就支配 H 的每个前驱）；或是链里现算的 gep、基址与动态下标都在链外
+                // （前驱里按同址 gep 比较；补读时把 gep 一起复制过去）
+                let in_chain = |v: ValueId| match ssa.value(v).defining_op() {
+                    Some(d) => ssa.op(d).parent_block().is_some_and(|db| chain.iter().any(|&c| blocks[c] == db)),
+                    None => chain.iter().any(|&c| ssa.block(blocks[c]).args().contains(&v)),
+                };
+                let gep_copy = if in_chain(l.addr) {
+                    match ssa.value(l.addr).defining::<llvm::GEPOp>() {
+                        Some(g) if !in_chain(g.base) && !g.dynamic_indices.iter().any(|&d| in_chain(d)) => ssa.value(l.addr).defining_op(),
+                        _ => continue,
+                    }
+                } else {
+                    None
+                };
+                let mut plan: Vec<(BlockId, OpId, Option<ValueId>)> = Vec::new();
+                let mut reload = 1;
+                for &p in &preds[h] {
+                    let pb = blocks[p];
+                    let Some((term, _, _)) = edge_operands(ssa, branches, pb, hb) else { break };
+                    if let Some(v) = self.available(ssa, pb, l.addr, &l.res, (blocks, preds, hb), Some((&acc, mem))) {
+                        plan.push((pb, term, Some(v)));
+                    } else if reload > 0 && ssa.op(term).is::<llvm::BrOp>() {
+                        reload -= 1;
+                        plan.push((pb, term, None));
+                    } else {
+                        break;
+                    }
+                }
+                if plan.len() != preds[h].len() || plan.iter().all(|(_, _, v)| v.is_none()) {
+                    continue;
+                }
+                let arg = ssa.block_mut(hb).add_arg(l.res.clone(), None);
+                for (pb, term, v) in plan {
+                    let val = match v {
+                        Some(v) => v,
+                        None => {
+                            let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+                            ssa.op_mut(copy).insert(At::Before(term));
+                            if let Some(g) = gep_copy {
+                                let gc = ssa.op_mut(g).clone_op(&mut mlirformat::Mapping::new());
+                                ssa.op_mut(gc).insert(At::Before(copy));
+                                let ga = ssa.op(gc).result(0);
+                                ssa.op_mut(copy).set_operand(0, ga);
+                            }
                             ssa.op(copy).result(0)
                         }
                     };
@@ -394,9 +529,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// op 的写（不写为空）
     fn clobber(&self, ssa: &SsaCfg<'_>, o: OpId) -> Vec<Clobber> {
         // 访存不明、或有 volatile / 原子的访问：什么都可能改
-        let Some(acc) = self.cx.dialects().mem_access(self.ctx, ssa, o) else { return vec![Clobber::Escaped] };
+        let Some(acc) = self.cx.dialects().mem_access(self.ctx, ssa, o) else { return vec![Clobber::Escaped(o)] };
         if acc.iter().any(|a| a.ordered) {
-            return vec![Clobber::Escaped];
+            return vec![Clobber::Escaped(o)];
         }
         acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory).map(Clobber::Write).collect()
     }
@@ -493,7 +628,8 @@ fn paths_between(preds: &[Vec<usize>], d: usize, b: usize) -> Vec<usize> {
 fn forget<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, known: &mut Vec<Known>, cl: &Clobber) {
     known.retain(|k| match cl {
         Clobber::Write(w) => mem.alias(ssa, w, &k.acc) == AliasResult::No,
-        Clobber::Escaped => !mem.unknown_clobbers(&k.loc),
+        // 只传给了不被捕获的参数的栈对象，没拿到它的调用改不到（见 FuncAlias::op_clobbers）
+        Clobber::Escaped(o) => !mem.op_clobbers(ssa, *o, &k.loc),
     });
 }
 

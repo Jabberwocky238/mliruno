@@ -1,0 +1,367 @@
+//! `JumpThreading`（`llvm-jump-threading`）：前驱传进合流块的实参是常量、能定下合流块末尾 `llvm.cond_br` 的去向时，
+//! 让这个前驱直接走到确定的后继（LLVM `JumpThreading` 的常用部分；mliruno 专有）。
+//!
+//! 只做一种形状：合流块 B 里只有至多 [`MAX_DUP`] 条纯运算（加减、位运算、扩展 / 截断、比较、`select`），末尾是
+//! `llvm.cond_br`，条件由 B 的块参数算出；前驱 P 以无条件 `llvm.br` 进 B，传的实参代进去能算出条件。这时给 P 复制一份
+//! B（块参数换成 P 传的值，末尾直接跳到确定的后继 S），P 改跳到这份复制。
+//!
+//! SSA 修补：复制之后 B 里定义的值有两个定义（B 里的原值、复制块里的值），它们在 B 外的用处按到达的定义重写（同 LLVM
+//! `SSAUpdater`：沿前驱找，多前驱的块加块参数接各前驱的值；多出来的平凡块参数由之后的 instcombine 去掉）。不穿过循环头。
+//!
+//! 典型是 `Option` / `Result` 的 `?` 链：几个分支各算出（判别值，载荷）合流，合流后再按判别值判一次，可是大多数分支
+//! 传进来的判别值是常量（hex::decode 每个字符的 `val()`）。
+
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlirformat::dialects::llvm::{self, ICmpPredicate};
+use mlirformat::{At, Exec, Mapping, SsaCfg};
+
+use super::super::super::conversions::Build;
+use super::instcombine::{cint, mask, width};
+use super::loops::{block_in, loops, Cfg};
+use crate::passes::manager::{isolated_children, run_each};
+use crate::{BranchTable, Pass, PassCx, PassError};
+
+/// 复制的合流块里纯运算的条数上限（同 LLVM `jump-threading-threshold` 的 6 条起步）
+const MAX_DUP: usize = 6;
+
+/// 每个 region 至多做几次（每次改完重算 CFG）
+const MAX_THREADS: usize = 64;
+
+/// llvm-jump-threading
+pub struct JumpThreading {
+    branches: BranchTable,
+}
+
+impl Default for JumpThreading {
+    fn default() -> Self {
+        Self { branches: BranchTable::upstream() }
+    }
+}
+
+impl JumpThreading {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// 能复制、能代常量算的纯运算
+fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let x = ssa.op(o);
+    x.is::<llvm::AddOp>()
+        || x.is::<llvm::SubOp>()
+        || x.is::<llvm::AndOp>()
+        || x.is::<llvm::OrOp>()
+        || x.is::<llvm::XOrOp>()
+        || x.is::<llvm::ZExtOp>()
+        || x.is::<llvm::TruncOp>()
+        || x.is::<llvm::ICmpOp>()
+        || x.is::<llvm::SelectOp>()
+        || x.is::<llvm::ConstantOp>()
+}
+
+/// 按位宽 `w` 符号扩展
+fn sext(v: u64, w: u32) -> i64 {
+    if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
+}
+
+/// 在 `env`（块参数 → 常量）下算 `v`；算不出返回 `None`。只看块 `b` 里的运算
+fn eval(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], b: mlircontext::BlockId, depth: u32) -> Option<u64> {
+    if let Some(c) = cint(ssa, v) {
+        return Some(c);
+    }
+    if let Some(&(_, c)) = env.iter().find(|(a, _)| *a == v) {
+        return Some(c);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let d = ssa.value(v).defining_op()?;
+    if ssa.op(d).parent_block() != Some(b) {
+        return None;
+    }
+    let w = width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
+    let ev = |x: ValueId| eval(ssa, x, env, b, depth - 1);
+    let op = ssa.op(d);
+    let r = if let Some(x) = op.get::<llvm::AddOp>() {
+        ev(x.lhs)?.wrapping_add(ev(x.rhs)?)
+    } else if let Some(x) = op.get::<llvm::SubOp>() {
+        ev(x.lhs)?.wrapping_sub(ev(x.rhs)?)
+    } else if let Some(x) = op.get::<llvm::AndOp>() {
+        ev(x.lhs)? & ev(x.rhs)?
+    } else if let Some(x) = op.get::<llvm::OrOp>() {
+        ev(x.lhs)? | ev(x.rhs)?
+    } else if let Some(x) = op.get::<llvm::XOrOp>() {
+        ev(x.lhs)? ^ ev(x.rhs)?
+    } else if let Some(x) = op.get::<llvm::ZExtOp>() {
+        ev(x.arg)?
+    } else if let Some(x) = op.get::<llvm::TruncOp>() {
+        ev(x.arg)?
+    } else if let Some(x) = op.get::<llvm::SelectOp>() {
+        if ev(x.condition)? & 1 == 1 { ev(x.true_value)? } else { ev(x.false_value)? }
+    } else if let Some(x) = op.get::<llvm::ICmpOp>() {
+        let wo = width(ssa.value(x.lhs).ty()).filter(|&w| w <= 64)?;
+        let (a, c) = (mask(ev(x.lhs)?, wo), mask(ev(x.rhs)?, wo));
+        let (sa, sc) = (sext(a, wo), sext(c, wo));
+        let t = match x.predicate {
+            ICmpPredicate::Eq => a == c,
+            ICmpPredicate::Ne => a != c,
+            ICmpPredicate::Ult => a < c,
+            ICmpPredicate::Ule => a <= c,
+            ICmpPredicate::Ugt => a > c,
+            ICmpPredicate::Uge => a >= c,
+            ICmpPredicate::Slt => sa < sc,
+            ICmpPredicate::Sle => sa <= sc,
+            ICmpPredicate::Sgt => sa > sc,
+            ICmpPredicate::Sge => sa >= sc,
+        };
+        u64::from(t)
+    } else {
+        return None;
+    };
+    Some(mask(r, w))
+}
+
+impl Pass for JumpThreading {
+    fn name(&self) -> &str {
+        "llvm-jump-threading"
+    }
+
+    fn per_function(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let ctx = cx.ctx();
+        if !ctx.has_trait(ssa.op(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) || ssa.op(op).is::<mlirformat::dialects::builtin::ModuleOp>() {
+            let children = isolated_children(ctx, ssa, op);
+            return run_each(self, cx, ssa, children, exec);
+        }
+        for r in ssa.op(op).regions().to_vec() {
+            for _ in 0..MAX_THREADS {
+                if !self.thread_one(cx, ssa, r) {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl JumpThreading {
+    /// 找一处能做的做掉；做了返回真
+    fn thread_one(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
+        let Some(cfg) = Cfg::new(ssa, r) else { return false };
+        // 不穿过循环头（同 LLVM JumpThreading 的 LoopHeaders）：进循环的前驱传常量初值时会复制循环头、剥出一圈，
+        // 循环形状坏了展开 / 向量化就认不出（ops::matmul4 的读 19 → 62）
+        let headers: Vec<usize> = loops(&cfg).iter().map(|l| l.header).collect();
+        for bi in 1..cfg.blocks.len() {
+            if !cfg.reachable(bi) || headers.contains(&bi) {
+                continue;
+            }
+            let b = cfg.blocks[bi];
+            let Some(term) = ssa.block(b).last_op() else { continue };
+            let Some(cb) = ssa.op(term).get::<llvm::CondBrOp>() else { continue };
+            if cb.true_dest == cb.false_dest || cb.true_dest == b || cb.false_dest == b {
+                continue;
+            }
+            let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| o != term).collect();
+            if ops.len() > MAX_DUP || !ops.iter().all(|&o| cheap(ssa, o)) {
+                continue;
+            }
+            let args: Vec<ValueId> = ssa.block(b).args().to_vec();
+            if args.is_empty() {
+                continue;
+            }
+            for &pi in &cfg.preds[bi] {
+                let p = cfg.blocks[pi];
+                let Some(pt) = ssa.block(p).last_op() else { continue };
+                let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+                if pbr.dest != b || pbr.dest_operands.len() != args.len() {
+                    continue;
+                }
+                let env: Vec<(ValueId, u64)> = args.iter().zip(&pbr.dest_operands).filter_map(|(&a, &v)| Some((a, cint(ssa, v)?))).collect();
+                if env.is_empty() {
+                    continue;
+                }
+                let Some(c) = eval(ssa, cb.condition, &env, b, 8) else { continue };
+                let (s, t, s_ops) = if c & 1 == 1 { (cb.true_dest, cb.false_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.true_dest, cb.false_dest_operands.clone()) };
+                let Some(si) = cfg.index(s) else { continue };
+                if s == t || cfg.dominates(si, pi) {
+                    continue;
+                }
+                let _ = t;
+                self.rewrite(cx, ssa, r, (p, pt), b, s, &s_ops, &args, &pbr.dest_operands, &ops);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 改写：给 P 复制一份 B（块参数换成 P 传的值），末尾直接跳 S；P 改跳到复制的块。之后 B 里定义的每个值有两个定义
+    /// （B 里的原值、复制块里的值），在 B 外的用处按到达的定义重写（同 LLVM SSAUpdater：多前驱的块加块参数接各前驱的值）
+    #[allow(clippy::too_many_arguments)]
+    fn rewrite(
+        &self,
+        cx: PassCx<'_>,
+        ssa: &mut SsaCfg<'_>,
+        r: RegionId,
+        (_p, pt): (BlockId, OpId),
+        b: BlockId,
+        s: BlockId,
+        s_ops: &[ValueId],
+        args: &[ValueId],
+        incoming: &[ValueId],
+        ops: &[OpId],
+    ) {
+        // B 里定义、在 B 外有用处的值，和这些用处（先记下：之后加的块参数实参也是用处）
+        let defined: Vec<ValueId> = args.iter().copied().chain(ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
+        let outside: Vec<(ValueId, Vec<mlirformat::Use>)> = defined
+            .iter()
+            .map(|&x| (x, ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r) != Some(b)).cloned().collect::<Vec<_>>()))
+            .filter(|(_, us)| !us.is_empty())
+            .collect();
+        // 1. 复制 B 给 P
+        let nb = ssa.region_mut(r).add_block();
+        let mut map = Mapping::new();
+        for (&a, &v) in args.iter().zip(incoming) {
+            map.map_value(a, v);
+        }
+        for &o in ops {
+            let c = ssa.op_mut(o).clone_op(&mut map);
+            ssa.op_mut(c).insert(At::End(nb));
+        }
+        let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
+        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nb));
+        // 2. P 改跳复制的块
+        let h = self.branches.get(ssa.op(pt).data().name()).expect("llvm.br is a branch");
+        h.set_operands(ssa, pt, 0, Vec::new());
+        ssa.op_mut(pt).set_successor(0, nb);
+        // 3. SSA 修补
+        let Some(cfg) = Cfg::new(ssa, r) else { return };
+        let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
+        for (x, uses) in outside {
+            let mut up = Updater { cfg: &cfg, branches: &self.branches, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default() };
+            for u in uses {
+                let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg.index(q)) else { continue };
+                if ub == ni {
+                    continue;
+                }
+                let v = up.value_in(ssa, ub, 0);
+                ssa.op_mut(u.op).set_operand(u.index as usize, v);
+            }
+        }
+    }
+}
+
+/// 一个值在两个定义（B 里的原值 `x`、复制块里的 `xc`）下的 SSA 修补
+struct Updater<'u> {
+    cfg: &'u Cfg,
+    branches: &'u BranchTable,
+    b: usize,
+    nb: usize,
+    x: ValueId,
+    xc: ValueId,
+    /// 块入口的值
+    memo: IdMap<usize, ValueId>,
+}
+
+/// 沿前驱递归的深度上限（再深就当作到达原值，不该出现：原来的用处都由 B 支配）
+const MAX_DEPTH: u32 = 512;
+
+impl Updater<'_> {
+    /// 块 `q` 末尾的值
+    fn value_out(&mut self, ssa: &mut SsaCfg<'_>, q: usize, depth: u32) -> ValueId {
+        if q == self.b {
+            self.x
+        } else if q == self.nb {
+            self.xc
+        } else {
+            self.value_in(ssa, q, depth + 1)
+        }
+    }
+
+    /// 块 `u` 入口的值：一个前驱时取它末尾的值；多个前驱时加块参数接各前驱末尾的值（先登记再递归，环上不重复加）
+    fn value_in(&mut self, ssa: &mut SsaCfg<'_>, u: usize, depth: u32) -> ValueId {
+        if let Some(&v) = self.memo.get(&u) {
+            return v;
+        }
+        let preds = self.cfg.preds[u].clone();
+        if depth > MAX_DEPTH || preds.is_empty() {
+            return self.x;
+        }
+        if let [q] = preds.as_slice() {
+            let v = self.value_out(ssa, *q, depth);
+            self.memo.insert(u, v);
+            return v;
+        }
+        let ub = self.cfg.blocks[u];
+        let ty = ssa.value(self.x).ty().clone();
+        let a = ssa.block_mut(ub).add_arg(ty, None);
+        self.memo.insert(u, a);
+        for q in preds {
+            let v = self.value_out(ssa, q, depth);
+            let qb = self.cfg.blocks[q];
+            let Some(term) = ssa.block(qb).last_op() else { continue };
+            let Some(h) = self.branches.get(ssa.op(term).data().name()) else { continue };
+            let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &x)| x == ub).map(|(i, _)| i).collect();
+            for i in slots {
+                let mut ins = h.operands(ssa, term, i).unwrap_or_default();
+                ins.push(v);
+                h.set_operands(ssa, term, i, ins);
+            }
+        }
+        a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::dialects::{builtin, llvm};
+    use mlirformat::Dialects;
+
+    use super::*;
+    use crate::PassManager;
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(builtin::BuiltinDialect::all());
+        ds.add(llvm::LlvmDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(JumpThreading::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// Result 式的合流：一支传常量判别值 0（Ok），合流后按判别值判；那一支直接走到 Ok 的后继，载荷由后继的新块参数接
+    #[test]
+    fn threads_constant_discriminant() {
+        let got = run(r#"llvm.func @use(i32)
+llvm.func @err()
+llvm.func @f(%c: i1, %x: i32, %d: i32) {
+  %z = llvm.mlir.constant(0 : i32) : i32
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.br ^bb3(%z, %x : i32, i32)
+^bb2:
+  llvm.br ^bb3(%d, %x : i32, i32)
+^bb3(%k: i32, %v: i32):
+  %ok = llvm.icmp "eq" %k, %z : i32
+  llvm.cond_br %ok, ^bb4, ^bb5
+^bb4:
+  llvm.call @use(%v) : (i32) -> ()
+  llvm.return
+^bb5:
+  llvm.call @err() : () -> ()
+  llvm.return
+}
+"#);
+        // ^bb1 不再进合流块：它的复制直接跳 Ok 的后继，后继多一个块参数接载荷
+        assert_eq!(got.matches("llvm.icmp \"eq\"").count(), 2, "合流块复制了一份：{got}");
+        assert!(got.contains("llvm.call @use(%"), "{got}");
+        assert!(!got.contains("llvm.call @use(%arg1)"), "载荷改由块参数接：{got}");
+    }
+}

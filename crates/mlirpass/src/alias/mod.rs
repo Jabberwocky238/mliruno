@@ -108,8 +108,8 @@ pub(crate) struct FuncAlias<P = P64> {
     escaped: IdSet<ValueId>,
     /// 一定能访问的字节数：带 `llvm.dereferenceable` 的参数、常量大小的 `alloca`
     deref: Vec<(ValueId, u64)>,
-    /// 一定能访问的全局量（大小已知，不是 `extern_weak` / `thread_local`）：（符号名，字节数）
-    globals: Vec<(Str<'static>, u64)>,
+    /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
+    passed: IdSet<ValueId>,
 }
 
 impl<P: PtrWidth> FuncAlias<P> {
@@ -117,13 +117,19 @@ impl<P: PtrWidth> FuncAlias<P> {
     pub(crate) fn new(ssa: &SsaCfg<'_>, func: OpId, r: RegionId) -> Self {
         let args: Vec<ValueId> = ssa.region(r).blocks().first().map_or_else(Vec::new, |&b| ssa.block(b).args().to_vec());
         let mut escaped = IdSet::default();
+        let mut passed = IdSet::default();
         let mut deref = Vec::new();
+        // 调用点上的参数属性（llvm-function-attrs 标的 llvm.nocapture）。试验中：开关 MLIRUNO_EXP_NOCAP
+        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some();
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
                 let Some(al) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
                 let a = ssa.op(o).result(0);
                 if escapes(ssa, a) {
                     escaped.insert(a);
+                    if nocap && only_passed(ssa, a) {
+                        passed.insert(a);
+                    }
                 }
                 let elem = match &al.elem_type {
                     Attribute::Type(t) => size_of(&LlvmLayout::<P>::new(), t),
@@ -145,24 +151,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        // 所在模块里大小已知的全局量（同 LLVM isDereferenceablePointer：全局对象的类型大小以内都能访问；extern_weak 的可能是空）。
-        // 试验中：开关 MLIRUNO_EXP_GDEREF（hashbrown get 里 foldhash 的 GLOBAL_SEED_STORAGE 每圈读一次）
-        let mut globals = Vec::new();
-        if std::env::var_os("MLIRUNO_EXP_GDEREF").is_some()
-            && let Some(m) = ssa.op(func).parent_block()
-        {
-            for o in ssa.block(m).ops() {
-                let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() else { continue };
-                let weak = alloc::format!("{:?}", g.linkage).contains("extern_weak");
-                if weak || g.thread_local_ {
-                    continue;
-                }
-                if let Some(n) = size_of(&LlvmLayout::<P>::new(), &g.global_type) {
-                    globals.push((Str::from(g.sym_name.clone()), n));
-                }
-            }
-        }
-        Self { width: PhantomData, args, noalias, escaped, deref, globals }
+        Self { width: PhantomData, args, noalias, escaped, deref, passed }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -295,23 +284,31 @@ impl<P: PtrWidth> FuncAlias<P> {
     /// 位置 `l` 一定能访问（读它不会出错，可以提前读）：基对象是一定能访问的参数 / `alloca`，且区间在范围内
     pub(crate) fn dereferenceable(&self, l: &MemLoc) -> bool {
         let (Some(off), Some(size)) = (l.off, l.size) else { return false };
-        let n = match &l.base {
-            Base::Alloca(v) | Base::Arg(v) => match self.deref.iter().find(|(x, _)| x == v) {
-                Some(&(_, n)) => n,
-                None => return false,
-            },
-            Base::Global(name) => match self.globals.iter().find(|(x, _)| x == name) {
-                Some(&(_, n)) => n,
-                None => return false,
-            },
-            _ => return false,
-        };
+        let (Base::Alloca(v) | Base::Arg(v)) = l.base else { return false };
+        let Some(&(_, n)) = self.deref.iter().find(|(x, _)| *x == v) else { return false };
         off >= 0 && (off as u64).checked_add(size).is_some_and(|end| end <= n)
     }
 
     /// 访存不明的 op（调用等）可能改到位置 `l`：没逃逸的 `alloca`、noalias 参数改不到
     pub(crate) fn unknown_clobbers(&self, l: &MemLoc) -> bool {
         !l.is_private(self)
+    }
+
+    /// 访存不明的 op `o` 可能改到位置 `l`：同 [`Self::unknown_clobbers`]，另外只传给了不被捕获的参数的 `alloca`
+    /// 只有 `o` 自己拿到了它（操作数里有由它派生的地址）时才改得到
+    pub(crate) fn op_clobbers(&self, ssa: &SsaCfg<'_>, o: OpId, l: &MemLoc) -> bool {
+        if l.is_private(self) {
+            return false;
+        }
+        if self.passed.is_empty() {
+            return true;
+        }
+        let given = |a: ValueId| ssa.op(o).operands().iter().any(|&v| self.loc_at(ssa, v, None).objects().contains(&Base::Alloca(a)));
+        !l.objects().iter().all(|b| match b {
+            Base::Alloca(a) => !self.escaped.contains(a) || (self.passed.contains(a) && !given(*a)),
+            Base::Arg(a) => self.noalias.contains(a),
+            _ => false,
+        })
     }
 }
 
@@ -324,6 +321,18 @@ fn scoped_no_alias(a: &Access, b: &Access) -> bool {
 /// 指针 `a`（或由它派生的地址）除了作读写的地址、`getelementptr` 的基址以外还有别的用处：地址逃逸了
 fn escapes(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
     uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().any(|u| !matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+}
+
+/// 逃逸了的 `alloca` `a` 的逃逸用处都是调用的实参，且调用点上对应的参数标了 `llvm.nocapture`
+fn only_passed(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+    uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
+        if !matches!(u.kind, UseKind::Other) {
+            return true;
+        }
+        let Some(c) = ssa.op(u.op).get::<llvm::CallOp>() else { return false };
+        let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == u.ptr).map(|(i, _)| i).collect();
+        !at.is_empty() && at.iter().all(|&i| arg_has(&c.arg_attrs, i, "llvm.nocapture"))
+    })
 }
 
 /// 第 `i` 个参数有属性 `name`
