@@ -272,7 +272,24 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             if uses.iter().filter(|&&u| u == o).count() != 1 {
                 continue;
             }
-            let Some(&a) = ops[i + 1..].iter().find(|&&x| uses.contains(&x)) else { continue };
+            // 加在读之后；没有的话，加在读之前也行（同一块，`p' = p + k` 在读之前算好、到读为止没人用——switch_dense 的
+            // `add x0, x0, #1; ldrb w1, [x0]`，`p'` 只当回边实参）
+            let after = ops[i + 1..].iter().find(|&&x| uses.contains(&x)).copied();
+            let pre = || {
+                let j = (0..i).rev().find(|&j| {
+                    let x = ops[j];
+                    uses.contains(&x) && (ssa.op(x).get::<AddImm>().is_some() || ssa.op(x).get::<a64::SubImm>().is_some())
+                })?;
+                let r = ssa.op(ops[j]).result(0);
+                ops[j + 1..=i].iter().all(|&y| !ssa.op(y).operands().contains(&r)).then_some(ops[j])
+            };
+            let a = match after {
+                Some(a) => a,
+                None => {
+                    let Some(a) = pre() else { continue };
+                    a
+                }
+            };
             // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
             // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
             // 寄存器分配会先拷贝，不会错，只是不划算
