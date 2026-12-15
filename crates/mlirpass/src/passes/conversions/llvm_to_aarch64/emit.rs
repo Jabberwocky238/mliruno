@@ -1208,6 +1208,28 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.op(&aarch64::Str { data: v, kind, rn: addr, offset: aarch64::Lo12::Imm(off.into()), unscaled: false });
     }
 
+    /// `ldr w` / `ldrh` / `ldrb`；偏移不是宽度的倍数时用不缩放的（`ldur` 一类，偏移都很小）
+    fn load_n(&mut self, addr: ValueId, off: i32, bytes: u8) -> Option<ValueId> {
+        let rt = aarch64::DataReg::Gpr(Gpr { wide: false, num: None });
+        let (offset, unscaled) = (aarch64::Lo12::Imm(off.into()), off % i32::from(bytes) != 0);
+        Some(match bytes {
+            4 => self.v(&aarch64::Ldr { rt, rn: addr, offset, unscaled }),
+            2 => self.v(&aarch64::Ldrh { rt, rn: addr, offset, unscaled }),
+            1 => self.v(&aarch64::Ldrb { rt, rn: addr, offset, unscaled }),
+            _ => return None,
+        })
+    }
+
+    fn store_n(&mut self, addr: ValueId, off: i32, bytes: u8, v: ValueId) {
+        let kind = aarch64::DataKind::W;
+        let (offset, unscaled) = (aarch64::Lo12::Imm(off.into()), off % i32::from(bytes) != 0);
+        match bytes {
+            4 => self.op(&aarch64::Str { data: v, kind, rn: addr, offset, unscaled }),
+            2 => self.op(&aarch64::Strh { data: v, kind, rn: addr, offset, unscaled }),
+            _ => self.op(&aarch64::Strb { data: v, kind, rn: addr, offset, unscaled }),
+        };
+    }
+
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
         self.view::<X64>().funnel_fast(f)
     }

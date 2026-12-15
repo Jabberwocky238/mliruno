@@ -425,6 +425,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 取 / 存 `addr + off` 处的 64 位
     fn load64(&mut self, addr: ValueId, off: i32) -> ValueId;
     fn store64(&mut self, addr: ValueId, off: i32, v: ValueId);
+    /// `bytes`（1 / 2 / 4）字节的零扩展读；目标没有时 `None`（小复制退回调库函数）
+    fn load_n(&mut self, _addr: ValueId, _off: i32, _bytes: u8) -> Option<ValueId> {
+        None
+    }
+    /// 写 `v` 的低 `bytes`（1 / 2 / 4）字节；与 [`Isel::load_n`] 成对，`load_n` 有的宽度这里都有
+    fn store_n(&mut self, _addr: ValueId, _off: i32, _bytes: u8, _v: ValueId) {
+        unreachable!("load_n 为 None 时不调")
+    }
 
     /// 调库函数 `name`，结果放在 `rets` 类的寄存器里
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;
