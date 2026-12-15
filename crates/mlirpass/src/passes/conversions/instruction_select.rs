@@ -44,6 +44,26 @@ pub trait SelectTarget: Send + Sync {
 
     /// 结果没人用就能删的目标指令（目标方言里没有副作用的）
     fn removable(&self, name: &str) -> bool;
+
+    /// 函数 op（缺省 `llvm.func`；arith → riscv 是 `func.func`）
+    fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()
+    }
+
+    /// 函数体选完后还剩就报错的源方言 op（缺省 `llvm.*`）
+    fn is_source(&self, name: &str) -> bool {
+        name.starts_with("llvm.")
+    }
+
+    /// 函数头（缺省：有函数体的 `llvm.func` 换成 `func.func`，声明删掉）；`single` 时 pass 只跑在这一个函数上
+    fn header(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, _single: bool) {
+        header(cx, ssa, f);
+    }
+
+    /// 按函数跑（见 [`Pass::per_function`]；缺省是）
+    fn per_function(&self) -> bool {
+        true
+    }
 }
 
 /// llvm → 目标方言的选指令（目标是 `T`）
@@ -76,11 +96,11 @@ impl<T: SelectTarget> Pass for InstructionSelect<T> {
     /// 各函数互不依赖：按函数跑时每个函数做完函数体、函数头（`llvm.func` 原位换成 `func.func`，声明删掉）与收尾，
     /// 与前后的按函数 pass 合成一组（见 [`Pass::per_function`]）
     fn per_function(&self) -> bool {
-        true
+        self.target.per_function()
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
+        if self.target.is_func(ssa, op) {
             return self.one(cx, ssa, op, exec);
         }
         let name = self.name();
@@ -95,7 +115,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
         let name = self.name();
         self.body(name, cx, ssa, f).map_err(|e| e.or_at(f))?;
         let (block, prev, next) = (ssa.op(f).parent_block(), ssa.op(f).prev(), ssa.op(f).next());
-        header(cx, ssa, f);
+        self.target.header(cx, ssa, f, true);
         // 函数头把新的 `func.func` 建在原位（原来的前一个之后）；那里是原来的后一个时，是删掉了的声明
         let at = match prev {
             Some(q) => ssa.op(q).next(),
@@ -110,16 +130,16 @@ impl<T: SelectTarget> InstructionSelect<T> {
     /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
     /// 函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
+        if self.target.is_func(ssa, root) {
             return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
         }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
+        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| self.target.is_func(ssa, o)).collect();
         for f in funcs {
             if !skip.contains(&f) {
                 self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
             }
             self.target.before_header(cx, ssa, f);
-            header(cx, ssa, f);
+            self.target.header(cx, ssa, f, false);
         }
         Ok(())
     }
@@ -143,7 +163,7 @@ impl<T: SelectTarget> InstructionSelect<T> {
                 ssa.op_mut(o).erase();
             }
         }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
+        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| self.target.is_source(ssa.op(o).name())) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
         Ok(())

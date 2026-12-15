@@ -30,26 +30,26 @@ use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
 use mlirformat::{Exec, SsaCfg};
 
-use super::instruction_select::{apply_rounds, dead_code};
+use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_to_riscv::{Conv, Float, block_args, const_pool, removable};
-use super::{ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
-/// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`）
-pub struct ArithToRiscv<X = riscv::Rv64> {
-    rules: RuleTable,
-    behaviors: Behaviors,
+/// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
+pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;
+
+/// arith → riscv 选指令的目标差异：调用约定（浮点约定、XLEN）
+pub struct ArithRiscvSelect<X> {
     cc: Conv<X>,
 }
 
-impl Default for ArithToRiscv<riscv::Rv64> {
+impl Default for InstructionSelect<ArithRiscvSelect<riscv::Rv64>> {
     /// RV64
     fn default() -> Self {
         Self::rv64()
     }
 }
 
-impl ArithToRiscv<riscv::Rv64> {
+impl InstructionSelect<ArithRiscvSelect<riscv::Rv64>> {
     /// RV64GC，LP64D
     pub fn rv64() -> Self {
         Self::rv64_with(Float::Double)
@@ -61,7 +61,7 @@ impl ArithToRiscv<riscv::Rv64> {
     }
 }
 
-impl ArithToRiscv<riscv::Rv32> {
+impl InstructionSelect<ArithRiscvSelect<riscv::Rv32>> {
     /// RV32IMAFDC，ilp32d（`index` 为 32 位，`i64` 放在一对寄存器里）
     pub fn rv32() -> Self {
         Self::rv32_with(Float::Double)
@@ -73,7 +73,7 @@ impl ArithToRiscv<riscv::Rv32> {
     }
 }
 
-impl<X: RvXlen> ArithToRiscv<X> {
+impl<X: RvXlen> InstructionSelect<ArithRiscvSelect<X>> {
     fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
         // 整数二元运算：公共的 Select（与 llvm op 同一套）
@@ -83,76 +83,63 @@ impl<X: RvXlen> ArithToRiscv<X> {
         memref::register::<X>(&mut rules);
         wide::register(&mut rules, cc);
         ctrl::register(&mut rules, cc);
-        Self { rules, behaviors: Behaviors::upstream(), cc }
-    }
-
-    /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
-    pub fn rules_mut(&mut self) -> &mut RuleTable {
-        &mut self.rules
+        Self::with_rules(ArithRiscvSelect { cc }, rules)
     }
 }
 
-impl<X: RvXlen> Pass for ArithToRiscv<X> {
+impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     fn name(&self) -> &str {
         "convert-arith-to-riscv"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip, root == op))?;
-        ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
-        dead_code(ssa, op, removable);
-        Ok(())
-    }
-}
-
-impl<X: RvXlen> ArithToRiscv<X> {
-    /// 一个任务：`root` 是函数时做它的函数体，`outer`（就是 pass 的锚点）时连函数头一起做；否则做其中各函数
-    /// （`skip` 里的函数体已做过）的函数体与函数头
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], outer: bool) -> Result<(), PassError> {
-        if ssa.op(root).get::<func::FuncOp>().is_some() {
-            self.body(pass, cx, ssa, root)?;
-            if outer {
-                signature(ssa, root);
-                const_pool(cx, ssa, root);
-            }
-            return Ok(());
-        }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some()).collect();
-        for f in funcs {
-            if !skip.contains(&f) {
-                self.body(pass, cx, ssa, f)?;
-            }
-            if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
-                ssa.op_mut(f).erase();
-            } else {
-                signature(ssa, f);
-                const_pool(cx, ssa, f);
-            }
-        }
-        Ok(())
-    }
-
-    /// 函数 `f` 的函数体
-    fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
+    /// 块参数按调用约定换成寄存器；帧对象（入口块里静态大小的 `memref.alloca`）先放好，见 [`memref::frame_objects`]
+    fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         // 声明（没有函数体）
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         block_args(pass, cx, ssa, f, self.cc)?;
-        // 帧对象（入口块里静态大小的 memref.alloca）先放好，见 [`memref::frame_objects`]
-        {
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            memref::frame_objects::<X>(&mut rw, f);
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        memref::frame_objects::<X>(&mut rw, f);
+        Ok(true)
+    }
+
+    /// 常量最后
+    fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
+        let o = ssa.op(o);
+        if o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>() { 2 } else { 0 }
+    }
+
+    /// 源方言里没有要收尾删的 llvm op
+    fn dead_llvm(&self, _name: &str) -> bool {
+        false
+    }
+
+    fn removable(&self, name: &str) -> bool {
+        removable(name)
+    }
+
+    fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        ssa.op(o).get::<func::FuncOp>().is_some()
+    }
+
+    fn is_source(&self, name: &str) -> bool {
+        is_source(name)
+    }
+
+    /// 函数头：签名换成入口块参数的类型、常量池；整个模块一起做时没有函数体的声明删掉（调用按符号名），只跑在单个函数上时不删
+    fn header(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, single: bool) {
+        if !single && ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
+            ssa.op_mut(f).erase();
+            return;
         }
-        apply_rounds(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| {
-            let o = ssa.op(o);
-            if o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>() { 2 } else { 0 }
-        });
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| is_source(ssa.op(o).name())) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
-        }
-        Ok(())
+        signature(ssa, f);
+        const_pool(cx, ssa, f);
+    }
+
+    /// 整个模块一起做（声明要在函数头里删）
+    fn per_function(&self) -> bool {
+        false
     }
 }
 
