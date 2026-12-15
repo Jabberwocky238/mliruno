@@ -61,6 +61,38 @@ fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
         .all(|u| matches!(u.kind, UseKind::Copy { dst: false, volatile: false, call: false, .. } | UseKind::Lifetime | UseKind::Gep))
 }
 
+/// 源与目的是同一个地址的复制（`memcpy(p ← p)` / `memmove(p ← p)`，非易变）：什么都不改，删掉（同 LLVM）。zmij 的
+/// write_to_zmij_buffer 里有，还会让 LoadFromCopy（LDCPY）反复改写。试验中：开关 MLIRUNO_EXP_SELFCPY（be-1f-a81：只有 zmij 三个
+/// 函数变，to_bcd_4x4 −1、write_to_zmij_buffer 两个实例 +2 / +1，交统筹量）
+struct SelfCopy;
+
+impl<'a> Rule<'a> for SelfCopy {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.dst != r.src || r.is_volatile.as_bool() != Some(false) {
+            return false;
+        }
+        rw.erase(op);
+        true
+    }
+}
+
+/// [`SelfCopy`] 的 memmove 版
+struct SelfMove;
+
+impl<'a> Rule<'a> for SelfMove {
+    type Root = llvm::MemmoveOp;
+
+    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.dst != r.src || r.is_volatile.as_bool() != Some(false) {
+            return false;
+        }
+        rw.erase(op);
+        true
+    }
+}
+
 /// 从没写过的对象 `memcpy` 出去
 struct CopyFromUninit;
 
@@ -859,6 +891,9 @@ pub(super) fn register(t: &mut RuleTable) {
     let private = std::env::var_os("MLIRUNO_EXP_CPYPRIV").is_some();
     let loopy = std::env::var_os("MLIRUNO_EXP_CPYLOOP").is_some();
     let ldcpy = std::env::var_os("MLIRUNO_EXP_LDCPY").is_some();
+    if std::env::var_os("MLIRUNO_EXP_SELFCPY").is_some() {
+        t.add(SelfCopy).add(SelfMove);
+    }
     t.add(LoadFromCopy { on: ldcpy });
     t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
