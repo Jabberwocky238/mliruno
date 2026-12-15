@@ -499,8 +499,9 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 let len = i - s;
                 // 验证中（MLIRUNO_EXP_SROA8）：同一条件按 8 字节切成 i64（json BTreeMap::insert 的 32 字节 Value 在五六个栈槽之间
                 // 倒手，SROA16 切成 i128 后 memcpy 41 → 15 条，但 i128 靠寄存器对搬，时间反而慢）
-                // 只切到 32 字节：xxh3 的 64 / 128 字节累加数组切成 8 / 16 个 i64 后整片溢出（a82：xxh3 各函数 +600..+900 条）
-                if sroa8 && len > 8 && len <= 32 && len % 8 == 0 {
+                // 只切 24 / 32 字节的段（String、serde_json::Value）：16 字节的（xxh3 按 u128 / 向量读写的）拆成两个 i64、
+                // 64 / 128 字节的累加数组切开都整片溢出（a82 / a83：xxh3 各函数 +450..+900 条）
+                if sroa8 && matches!(len, 24 | 32) {
                     let mut c = s;
                     while c < i {
                         parts.push(Part { start: c, end: c + 8, ty: None, ptr: None, align: 1 });
