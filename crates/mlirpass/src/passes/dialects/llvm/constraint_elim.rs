@@ -154,9 +154,8 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     let Some(d) = ssa.value(v).defining_op() else { return plain() };
     let op = ssa.op(d);
     // 无符号 min / max 形状的 select（cmp::min / max）：v ≤ p、v ≤ q（umin）或 v ≥ p、v ≥ q（umax）。deflate find_match 的
-    // `max_match_len = min(258, x)`。试验中：开关 MLIRUNO_EXP_CONJ
+    // `max_match_len = min(258, x)`
     if let Some(sel) = op.get::<llvm::SelectOp>()
-        && (std::env::var_os("MLIRUNO_EXP_CONJ").is_some() || loopinv())
         && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
     {
         let (p, q) = (c.lhs, c.rhs);
@@ -475,10 +474,8 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
 fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
     let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
     // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
-    // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）。
-    // 试验中：开关 MLIRUNO_EXP_CONJ
+    // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）
     if matches!(pred, ICmpPredicate::Ult | ICmpPredicate::Ule)
-        && std::env::var_os("MLIRUNO_EXP_CONJ").is_some()
         && let Some(add) = ssa.value(cmp.lhs).defining::<llvm::AddOp>()
         && let (Some(cm), Some(k)) = (cint(ssa, add.rhs), cint(ssa, cmp.rhs))
         && let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)
@@ -953,8 +950,7 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
         out.push((c, holds));
         return;
     }
-    // 试验中：开关 MLIRUNO_EXP_CONJ 设了才拆 and / or / xor
-    if depth == 0 || std::env::var_os("MLIRUNO_EXP_CONJ").is_none() {
+    if depth == 0 {
         return;
     }
     if let Some(a) = op.get::<llvm::AndOp>() {

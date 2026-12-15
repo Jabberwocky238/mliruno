@@ -564,8 +564,8 @@ impl LoopUnroll {
         }
         // 每份的头现在只有一个前驱（第一份是进循环的块，之后是上一份的回边块）：头的块参数换成那条边传进来的值。
         // 进循环的块以 switch 等结尾时 simplify-cfg 不换，第一份的计数判断（i = 0 < 3）就留到了最后（deflate find_match 的
-        // `for _ in 0..3`）。试验中：开关 MLIRUNO_EXP_CONJ
-        if std::env::var_os("MLIRUNO_EXP_CONJ").is_some() {
+        // `for _ in 0..3`）
+        {
             let entering = l.entering(cfg).map(|e| cfg.blocks[e]);
             for (k, &h) in heads.iter().enumerate() {
                 let from = if k == 0 { entering } else { latches.get(k - 1).copied() };
