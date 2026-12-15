@@ -75,7 +75,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.output.allocs.preallocate(4 * ninstrs);
         ctx.output.inst_alloc_offsets.clear();
         ctx.output.num_spillslots = 0;
-        ctx.output.debug_locations.clear();
         ctx.output.edits.clear();
 
         Self { func, env, ctx }

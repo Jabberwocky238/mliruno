@@ -263,7 +263,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             );
         let mut block_param_dests = Vec::with_capacity(3 * self.func.num_insts());
 
-        let debug_labels = self.func.debug_value_labels();
 
         let mut reuse_input_insts = Vec::with_capacity(self.func.num_insts() / 2);
 
@@ -517,53 +516,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     }
                 }
 
-                // Scan debug-labels on this vreg that overlap with
-                // this range, producing a debug-info output record
-                // giving the allocation location for each label.
-                if !debug_labels.is_empty() {
-                    // Do a binary search to find the start of any
-                    // labels for this vreg. Recall that we require
-                    // debug-label requests to be sorted by vreg as a
-                    // precondition (which we verified above).
-                    let start = debug_labels
-                        .binary_search_by(|&(label_vreg, _label_from, _label_to, _label)| {
-                            // Search for the point just before the first
-                            // tuple that could be for `vreg` overlapping
-                            // with `range`. Never return
-                            // `Ordering::Equal`; `binary_search_by` in
-                            // this case returns the index of the first
-                            // entry that is greater as an `Err`.
-                            if label_vreg.vreg() < vreg.index() {
-                                core::cmp::Ordering::Less
-                            } else {
-                                core::cmp::Ordering::Greater
-                            }
-                        })
-                        .unwrap_err();
-
-                    for &(label_vreg, label_from, label_to, label) in &debug_labels[start..] {
-                        let label_from = ProgPoint::before(label_from);
-                        let label_to = ProgPoint::before(label_to);
-                        let label_range = CodeRange {
-                            from: label_from,
-                            to: label_to,
-                        };
-                        if label_vreg.vreg() != vreg.index() {
-                            break;
-                        }
-                        if !range.overlaps(&label_range) {
-                            continue;
-                        }
-
-                        let from = core::cmp::max(label_from, range.from);
-                        let to = core::cmp::min(label_to, range.to);
-
-                        self.ctx
-                            .output
-                            .debug_locations
-                            .push((label, from, to, alloc));
-                    }
-                }
             }
 
             if !inter_block_dests.is_empty() {
@@ -702,9 +654,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
         }
 
-        // Sort the debug-locations vector; we provide this
-        // invariant to the client.
-        self.output.debug_locations.sort_unstable();
 
         inserted_moves
     }

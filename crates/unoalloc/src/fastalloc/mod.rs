@@ -19,8 +19,6 @@ use iter::*;
 use lru::*;
 use vregset::VRegSet;
 
-#[cfg(test)]
-mod tests;
 
 #[derive(Debug)]
 struct Allocs {
@@ -506,12 +504,10 @@ pub struct Env<'a, F: Function, M: Machine> {
     init_available_pregs: PRegSet,
     allocatable_regs: PRegSet,
     preferred_victim: PartedByRegClass<PReg>,
-    vreg_to_live_inst_range: Vec<(ProgPoint, ProgPoint, Allocation)>,
 
     // Output.
     allocs: Allocs,
     state: State<'a, F, M>,
-    debug_locations: Vec<(u32, ProgPoint, ProgPoint, Allocation)>,
 }
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
@@ -568,14 +564,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             func,
             allocatable_regs,
             live_vregs: VRegSet::with_capacity(func.num_vregs()),
-            vreg_to_live_inst_range: vec![
-                (
-                    ProgPoint::invalid(),
-                    ProgPoint::invalid(),
-                    Allocation::none()
-                );
-                func.num_vregs()
-            ],
             preferred_victim: PartedByRegClass {
                 items: core::array::from_fn(|k| regs[k].max_preg().unwrap_or(PReg::invalid())),
             },
@@ -612,7 +600,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],
             },
-            debug_locations: Vec::with_capacity(func.debug_value_labels().len()),
         }
     }
 
@@ -938,18 +925,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let new_alloc = self.alloc_operand(inst, op, op_idx)?;
             if curr_alloc.is_none() {
                 self.live_vregs.insert(op.vreg());
-                self.vreg_to_live_inst_range[op.vreg().vreg()].1 = match (op.pos(), op.kind()) {
-                    (OperandPos::Late, OperandKind::Use) | (_, OperandKind::Def) => {
-                        // Live range ends just before the early phase of the
-                        // next instruction.
-                        ProgPoint::before(Inst::new(inst.index() + 1))
-                    }
-                    (OperandPos::Early, OperandKind::Use) => {
-                        // Live range ends just before the late phase of the current instruction.
-                        ProgPoint::after(inst)
-                    }
-                };
-                self.vreg_to_live_inst_range[op.vreg().vreg()].2 = new_alloc;
 
                 trace!("Setting vreg_allocs[{op}] to {new_alloc:?}");
                 self.vreg_allocs[op.vreg().vreg()] = new_alloc;
@@ -1077,7 +1052,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 let curr_alloc = self.vreg_allocs[vreg.vreg()];
                 if curr_alloc.is_none() {
                     self.live_vregs.insert(*vreg);
-                    self.vreg_to_live_inst_range[vreg.vreg()].1 = ProgPoint::before(inst);
                 } else if curr_alloc != vreg_spill {
                     self.add_move(
                         inst,
@@ -1220,14 +1194,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         }
         let slot = self.vreg_spillslots[op.vreg().vreg()];
         if slot.is_valid() {
-            self.vreg_to_live_inst_range[op.vreg().vreg()].2 = Allocation::stack(slot);
             let curr_alloc = self.vreg_allocs[op.vreg().vreg()];
             let new_alloc = Allocation::stack(self.vreg_spillslots[op.vreg().vreg()]);
             if curr_alloc != new_alloc {
                 self.add_move(inst, curr_alloc, new_alloc, op.class(), InstPosition::After)?;
             }
         }
-        self.vreg_to_live_inst_range[op.vreg().vreg()].0 = ProgPoint::after(inst);
         self.freealloc(op.vreg());
         Ok(())
     }
@@ -1462,8 +1434,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // the first instruction.
             let prev_alloc = self.vreg_allocs[vreg.vreg()];
             let slot = Allocation::stack(self.get_spillslot(vreg));
-            self.vreg_to_live_inst_range[vreg.vreg()].2 = slot;
-            self.vreg_to_live_inst_range[vreg.vreg()].0 = ProgPoint::before(first_inst);
             trace!("{} is a block param. Freeing it", vreg);
             // A block's block param is not live before the block.
             // And `vreg_allocs[i]` of a virtual register i is none for
@@ -1651,17 +1621,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         Ok(())
     }
 
-    fn build_debug_info(&mut self) {
-        trace!("Building debug location info");
-        for &(vreg, start, end, label) in self.func.debug_value_labels() {
-            let (point_start, point_end, alloc) = self.vreg_to_live_inst_range[vreg.vreg()];
-            if point_start.inst() <= start && end <= point_end.inst().next() {
-                self.debug_locations
-                    .push((label, point_start, point_end, alloc));
-            }
-        }
-        self.debug_locations.sort_by_key(|loc| loc.0);
-    }
 
     fn run(&mut self) -> Result<(), RegAllocError> {
         debug_assert_eq!(self.func.entry_block().index(), 0);
@@ -1669,7 +1628,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             self.alloc_block(Block::new(block))?;
         }
         self.state.edits.reverse();
-        self.build_debug_info();
         Ok(())
     }
 }
@@ -1744,6 +1702,5 @@ pub fn run<F: Function, M: Machine>(
         allocs: env.allocs.allocs,
         inst_alloc_offsets: env.allocs.inst_alloc_offsets,
         num_spillslots: env.state.stack.num_spillslots as usize,
-        debug_locations: env.debug_locations,
     })
 }

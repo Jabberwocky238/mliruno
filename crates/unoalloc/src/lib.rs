@@ -1232,26 +1232,6 @@ pub trait Function {
     /// Get the number of `VReg` in use in this function.
     fn num_vregs(&self) -> usize;
 
-    /// Get the VRegs for which we should generate value-location
-    /// metadata for debugging purposes. This can be used to generate
-    /// e.g. DWARF with valid prgram-point ranges for each value
-    /// expression in a way that is more efficient than a post-hoc
-    /// analysis of the allocator's output.
-    ///
-    /// Each tuple is (vreg, inclusive_start, exclusive_end,
-    /// label). In the `Output` there will be (label, inclusive_start,
-    /// exclusive_end, alloc)` tuples. The ranges may not exactly
-    /// match -- specifically, the returned metadata may cover only a
-    /// subset of the requested ranges -- if the value is not live for
-    /// the entire requested ranges.
-    ///
-    /// The instruction indices imply a program point just *before*
-    /// the instruction.
-    ///
-    /// Precondition: we require this slice to be sorted by vreg.
-    fn debug_value_labels(&self) -> &[(VReg, Inst, Inst, u32)] {
-        &[]
-    }
 
     // --------------
     // Spills/reloads
@@ -1648,13 +1628,6 @@ pub struct Output {
     /// Allocation offset in `allocs` for each instruction.
     pub inst_alloc_offsets: Vec<u32>,
 
-    /// Debug info: a labeled value (as applied to vregs by
-    /// `Function::debug_value_labels()` on the input side) is located
-    /// in the given allocation from the first program point
-    /// (inclusive) to the second (exclusive). Guaranteed to be sorted
-    /// by label and program point, and the ranges are guaranteed to
-    /// be disjoint.
-    pub debug_locations: Vec<(u32, ProgPoint, ProgPoint, Allocation)>,
 }
 
 impl Output {
