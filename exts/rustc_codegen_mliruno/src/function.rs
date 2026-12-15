@@ -713,6 +713,16 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     // ---------- 位置 ----------
 
     fn place(&mut self, place: Place<'tcx>) -> R<(PlaceVal, TyAndLayout<'tcx>)> {
+        let (mut pv, l) = self.place_addr(place)?;
+        if l.is_zst() {
+            pv.addr = None;
+        }
+        Ok((pv, l))
+    }
+
+    /// 位置的地址，ZST 也保留（取地址用：`addr_of_mut!((*p).slice)` 的尾字段是 `[T; 0]`，地址是分配 + 偏移，不能换成悬空指针——
+    /// rowan 的 ThinArc::from_header_and_iter 往那里逐字节写，换成对齐值 8 就写到地址 8）
+    fn place_addr(&mut self, place: Place<'tcx>) -> R<(PlaceVal, TyAndLayout<'tcx>)> {
         let mut pty = mir::PlaceTy::from_ty(self.local_ty(place.local));
         let mut pv = PlaceVal { addr: self.locals[place.local.as_usize()].clone(), meta: None };
         for elem in place.projection {
@@ -721,11 +731,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             let next = pty.projection_ty(self.cx.tcx, elem);
             pty = mir::PlaceTy { ty: self.mono(next.ty), variant_index: next.variant_index };
         }
-        let l = self.place_layout(pty);
-        if l.is_zst() {
-            pv.addr = None;
-        }
-        Ok((pv, l))
+        Ok((pv, self.place_layout(pty)))
     }
 
     fn place_layout(&self, pty: mir::PlaceTy<'tcx>) -> TyAndLayout<'tcx> {
@@ -1146,7 +1152,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.load(pv.addr.as_deref(), l)
             }
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => {
-                let (pv, _) = self.place(*p)?;
+                let (pv, _) = self.place_addr(*p)?;
                 let addr = match pv.addr {
                     Some(a) => a,
                     // ZST 的地址：任意非空且对齐的指针即可
