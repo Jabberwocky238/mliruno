@@ -425,8 +425,9 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             };
             partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), height[i], core::cmp::Reverse(i))).expect("非空"))
         };
-        if cluster {
-            last_load = near[pick].is_some().then_some(pick);
+        // 中间插进来的非读（如读要用的 `add x, y, #0` 拷贝还没就绪时先发它）不打断：只有新的读换掉锚
+        if cluster && near[pick].is_some() {
+            last_load = Some(pick);
         }
         let d = grows(pick);
         for c in 0..2 {
