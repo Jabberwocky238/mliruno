@@ -35,6 +35,117 @@ const LR: u8 = 30;
 const SRET_REG: u8 = 8;
 
 /// 参数属性 `attrs`（`arg_attrs` / `res_attrs`）里第 `i` 个带属性 `name`
+/// 试验开关（验证中，默认关，MLIRUNO_EXP_BRSPLIT）：跳转条件是只给它用的 i1 `and` / `or` / `xor c, true` 时拆成一串条件跳转
+/// （同 LLVM SelectionDAGBuilder 的 FindMergedConditions）：`cond_br (and a, b), T, F` → `cond_br a, N, F; N: cond_br b, T, F`，
+/// `or` 对称，取反就对调两个去向；反复做到拆不动。原来的 `cond_br` 从切开处落进紧跟的新块 N（条件换成第二个操作数），
+/// 第二个比较只给它用时一并挪进 N（短路时不算）。miniz find_match 的 `len >= 3 && !(len == 3 && dist >= 8192)`
+/// 原来 3 个 `cset` + `and` + `eor` + `cbz`；CCMP3 只认与树，有取反的接不住
+pub(super) fn split_conditions(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    use mlircontext::Type;
+    use mlirformat::At;
+    if std::env::var_os("MLIRUNO_EXP_BRSPLIT").is_none() {
+        return;
+    }
+    let Some(&region) = rw.ssa().op(f).regions().first() else { return };
+    // 只由比较经 and / or 组成的条件树：选指令的 `cmp + ccmp` 链一条就接得住，拆成分支反而多（同 LLVM aarch64 的
+    // shouldKeepJumpConditionsTogether）；含取反或别的 i1 值时才拆
+    fn cmp_tree(ssa: &mlirformat::SsaCfg<'_>, v: ValueId, depth: u32) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        if ssa.value(v).defining::<llvm::ICmpOp>().is_some() || ssa.value(v).defining::<llvm::FCmpOp>().is_some() {
+            return true;
+        }
+        if let Some(a) = ssa.value(v).defining::<llvm::AndOp>() {
+            return cmp_tree(ssa, a.lhs, depth + 1) && cmp_tree(ssa, a.rhs, depth + 1);
+        }
+        if let Some(o) = ssa.value(v).defining::<llvm::OrOp>() {
+            return cmp_tree(ssa, o.lhs, depth + 1) && cmp_tree(ssa, o.rhs, depth + 1);
+        }
+        false
+    }
+    // 防止意外的死循环：一个函数最多拆这么多次
+    for _ in 0..4096 {
+        let ssa = rw.ssa();
+        // （块，cond_br，条件的定义，种类：0 与、1 或、2 非，两个操作数）
+        let mut todo = None;
+        for &b in ssa.region(region).blocks() {
+            let Some(t) = ssa.block(b).last_op() else { continue };
+            let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
+            let c = br.condition;
+            let v = ssa.value(c);
+            let (Some(d), 1) = (v.defining_op(), v.uses().len()) else { continue };
+            if ssa.op(d).parent_block() != Some(b) {
+                continue;
+            }
+            let i1 = |x: ValueId| *ssa.value(x).ty() == Type::I1;
+            if cmp_tree(ssa, c, 0) {
+                continue;
+            }
+            if let Some(a) = ssa.op(d).get::<llvm::AndOp>()
+                && i1(a.lhs) && i1(a.rhs)
+            {
+                todo = Some((b, t, br, d, 0u8, a.lhs, a.rhs));
+            } else if let Some(o) = ssa.op(d).get::<llvm::OrOp>()
+                && i1(o.lhs) && i1(o.rhs)
+            {
+                todo = Some((b, t, br, d, 1, o.lhs, o.rhs));
+            } else if let Some(x) = ssa.op(d).get::<llvm::XOrOp>()
+                && i1(x.lhs)
+            {
+                // `xor c, true`（任一边是常量 true）
+                let is_true = |v: ValueId| ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|k| matches!(&k.value, Attribute::Bool(true)) || matches!(&k.value, Attribute::Int { lit, .. } if lit.trim() == "1" || lit.trim() == "-1" || lit.trim() == "true"));
+                if is_true(x.rhs) {
+                    todo = Some((b, t, br, d, 2, x.lhs, x.lhs));
+                } else if is_true(x.lhs) {
+                    todo = Some((b, t, br, d, 2, x.rhs, x.rhs));
+                }
+            }
+            if todo.is_some() {
+                break;
+            }
+        }
+        let Some((b, t, br, d, kind, a, c)) = todo else { return };
+        if kind == 2 {
+            // 取反：对调两个去向，条件换成被取反的值
+            let flipped = llvm::CondBrOp {
+                condition: a,
+                true_dest: br.false_dest,
+                true_dest_operands: br.false_dest_operands.clone(),
+                false_dest: br.true_dest,
+                false_dest_operands: br.true_dest_operands.clone(),
+                loop_annotation: br.loop_annotation.clone(),
+                ..Default::default()
+            };
+            rw.create(&flipped, t);
+            rw.erase(t);
+            rw.erase(d);
+            continue;
+        }
+        // 从 cond_br 切开：它落进新块 n（紧跟在 b 后），b 末尾补第一级跳转
+        let n = rw.split_block(t);
+        let first = if kind == 0 {
+            llvm::CondBrOp { condition: a, true_dest: n, false_dest: br.false_dest, false_dest_operands: br.false_dest_operands.clone(), ..Default::default() }
+        } else {
+            llvm::CondBrOp { condition: a, true_dest: br.true_dest, true_dest_operands: br.true_dest_operands.clone(), false_dest: n, ..Default::default() }
+        };
+        rw.create_at(&first, At::End(b));
+        let second = llvm::CondBrOp { condition: c, branch_weights: None, ..br.clone() };
+        let t2 = rw.create(&second, t);
+        rw.erase(t);
+        rw.erase(d);
+        // 第二个条件只给 n 的跳转用、定义在 b 里且没有副作用（比较）：挪进 n
+        let ssa = rw.ssa();
+        if let Some(def) = ssa.value(c).defining_op()
+            && ssa.value(c).uses().len() == 1
+            && ssa.op(def).parent_block() == Some(b)
+            && (ssa.op(def).is::<llvm::ICmpOp>() || ssa.op(def).is::<llvm::FCmpOp>())
+        {
+            rw.move_before(def, t2);
+        }
+    }
+}
+
 pub(super) fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
     let Some(Attribute::Array(dicts)) = attrs else { return false };
     matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
