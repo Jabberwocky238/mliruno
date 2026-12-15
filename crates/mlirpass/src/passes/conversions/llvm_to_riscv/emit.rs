@@ -20,9 +20,6 @@ use super::super::Cast;
 use super::super::llvm_lower::{normalize, parse_int};
 use crate::Rewriter;
 
-/// RV64 的寄存器宽
-pub(in super::super) const RV64: u32 = 64;
-
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum Class {

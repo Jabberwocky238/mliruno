@@ -438,11 +438,6 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>>;
 }
 
-/// `i128`（64 位目标的两倍寄存器宽）
-pub(crate) fn is_wide(t: &Type<'_>) -> bool {
-    matches!(t, Type::Integer { width: 128, .. })
-}
-
 /// 寄存器宽 `E::XLEN` 两倍的整数（64 位目标的 `i128`、RV32 的 `i64`）：拆成一对放（见 `wide.rs`）
 pub(crate) fn wide_of<'s, 'a: 's, E: Isel<'s, 'a>>(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { width, .. } if *width == 2 * E::XLEN)
