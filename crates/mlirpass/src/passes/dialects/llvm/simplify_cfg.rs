@@ -1005,7 +1005,7 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
     let spec = rw.behaviors().speculation();
     // 扩展 / 截断 / 位转换不计数（同 LLVM 按代价算：ldrb 已零扩展、截断只是换用低位寄存器）。branchy 的
     // `if b < 64 {..} else if b < 128 {..} else {..}`：内层两路合成 select 后外层一臂是 icmp + zext + xor + mul + select，
-    // 按条数 5 条超额，外层分支留着（随机数据误预测多）。验证中：开关 MLIRUNO_EXP_SPEC
+    // 按条数 5 条超额，外层分支留着（随机数据误预测多）
     // 只在臂跳回循环头（目标块在本块之前：回边）时放宽——循环里投机掉分支省的是每圈的误预测；循环外的直线代码照旧按条数
     // （统筹 A/B：不分场合放宽时 branchy 快 7.6%，ryu format64 / hexrt 循环外多出 9 / 10 条，慢 8.4% / 6.7%）
     // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才建 CFG 查
@@ -1015,7 +1015,7 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
     };
     let strict_cost = ssa.block(arm).ops().take_while(|&o| o != t).count();
-    let free_casts = strict_cost > SPECULATE_BUDGET && std::env::var_os("MLIRUNO_EXP_SPEC").is_some() && back_edge();
+    let free_casts = strict_cost > SPECULATE_BUDGET && back_edge();
     let mut body = Vec::new();
     let mut cost = 0usize;
     for o in ssa.block(arm).ops() {
@@ -1371,10 +1371,6 @@ mod tests {
     /// branchy：一臂是 icmp + zext + xor + mul + select（扩展不计数，4 条），两臂合成 select、分支去掉
     #[test]
     fn speculate_arm_with_free_zext() {
-        // 验证中：开关 MLIRUNO_EXP_SPEC 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_SPEC").is_none() {
-            return;
-        }
         // 两臂跳回循环头（回边）：扩展不计数，合成 select；同样的两臂向前汇合（循环外直线代码）：照旧按条数，不合
         let body = |merge_back: bool| {
             let (tail, ret) = if merge_back { ("^bb1(%v, %i2 : i64, i64)", "") } else { ("^bb5(%v : i64)", "^bb5(%r: i64):\n  llvm.return %r : i64\n") };
