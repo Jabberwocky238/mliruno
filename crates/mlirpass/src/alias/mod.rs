@@ -29,11 +29,13 @@ const MAX_CHAIN: usize = 64;
 
 mod layout;
 mod machine;
+mod reach;
 mod uses;
 
 pub(crate) use uses::{libc_args, root_alloca, uses_of, PtrUse, UseKind};
 
 pub(crate) use effects::MemEffects;
+pub(crate) use reach::{clobbers, reaching, same_gep, Clobber, Reach};
 
 pub(crate) use layout::{agg, ext, fixed_vector, gep_offset, is_llvm_ptr, size_align, size_of, split_top, struct_layout, Agg, LlvmLayout, MlirDefaultLayout, StructLayout};
 pub use layout::{PtrWidth, P32, P64};

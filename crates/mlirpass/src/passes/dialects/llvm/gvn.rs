@@ -31,7 +31,7 @@ use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{AliasResult, FuncAlias, MemLoc, PtrWidth, P64};
+use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -75,15 +75,6 @@ impl<P: PtrWidth> Pass for GlobalValueNumbering<P> {
         }
         Ok(())
     }
-}
-
-/// 一处写
-#[derive(Debug, Clone)]
-enum Clobber {
-    /// 声明了访存事实的写（含释放；没有地址的为不特定位置）
-    Write(Access),
-    /// 什么逃逸了的内存都可能写（这个 op 访存不明）
-    Escaped(OpId),
 }
 
 /// 记下的"地址 → 值"
@@ -235,7 +226,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     }
                 };
                 let Some(acc) = self.access(ssa, o) else { continue };
-                if !Self::untouched(ssa, mem, &cls, &acc) {
+                if !mem.untouched(ssa, &cls, &acc) {
                     continue;
                 }
                 if let Some(g) = gep {
@@ -256,48 +247,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
     /// 同 [`Self::available`]，"同址"由 `same` 判断（地址翻译到前驱后按形状比）
     fn available_with(&self, ssa: &SsaCfg<'_>, p: BlockId, same: &dyn Fn(ValueId) -> bool, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId), at: Option<(&Access, &FuncAlias<P>)>) -> Option<ValueId> {
-        let mut b = p;
-        for _ in 0..UP_BLOCKS {
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            for &o in ops.iter().rev() {
-                if let Some(l) = ssa.op(o).get::<llvm::LoadOp>()
-                    && !l.volatile_
-                    && l.ordering.is_none()
-                    && same(l.addr)
-                    && &l.res == ty
-                {
-                    return Some(ssa.op(o).result(0));
-                }
-                if let Some(st) = ssa.op(o).get::<llvm::StoreOp>()
-                    && !st.volatile_
-                    && st.ordering.is_none()
-                    && same(st.addr)
-                    && ssa.value(st.value).ty() == ty
-                {
-                    return Some(st.value);
-                }
-                let cls = self.clobber(ssa, o);
-                if !cls.is_empty() {
-                    let safe = at.is_some_and(|(a, mem)| {
-                        cls.iter().all(|c| match c {
-                            Clobber::Write(w) => mem.alias(ssa, w, a) == AliasResult::No,
-                            Clobber::Escaped(x) => !mem.op_clobbers(ssa, *x, &mem.loc(ssa, a)),
-                        })
-                    });
-                    if !safe {
-                        return None;
-                    }
-                }
-            }
-            let (blocks, preds, stop) = cfg;
-            let i = blocks.iter().position(|&x| x == b)?;
-            let [q] = preds[i].as_slice() else { return None };
-            b = blocks[*q];
-            if b == stop || b == p {
-                return None;
-            }
-        }
-        None
+        reaching(self.ctx, self.cx.dialects(), ssa, p, same, ty, cfg, at, UP_BLOCKS).value()
     }
 
     /// 做一处沿块参数的读；做了返回 `true`
@@ -397,14 +347,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         false
     }
 
-    /// `cls` 里的写都改不到读 `a` 的位置
-    fn untouched(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, cls: &[Clobber], a: &Access) -> bool {
-        cls.iter().all(|c| match c {
-            Clobber::Write(w) => mem.alias(ssa, w, a) == AliasResult::No,
-            Clobber::Escaped(x) => !mem.op_clobbers(ssa, *x, &mem.loc(ssa, a)),
-        })
-    }
-
     /// 沿块参数的读的推广（试验中：开关 MLIRUNO_EXP_NOCAP）：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
     /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
     /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
@@ -426,7 +368,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     continue;
                 }
                 let Some(acc) = self.access(ssa, o) else { continue };
-                if !Self::untouched(ssa, mem, &before, &acc) {
+                if !mem.untouched(ssa, &before, &acc) {
                     continue;
                 }
                 // 往上走到合流块 H
@@ -440,7 +382,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                         break;
                     }
                     let cls: Vec<Clobber> = ssa.block(blocks[q]).ops().flat_map(|y| self.clobber(ssa, y)).collect();
-                    if !Self::untouched(ssa, mem, &cls, &acc) {
+                    if !mem.untouched(ssa, &cls, &acc) {
                         break;
                     }
                     chain.push(q);
@@ -718,14 +660,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         }
     }
 
-    /// op 的写（不写为空）
+    /// op 的写（不写为空），见 [`clobbers`]
     fn clobber(&self, ssa: &SsaCfg<'_>, o: OpId) -> Vec<Clobber> {
-        // 访存不明、或有 volatile / 原子的访问：什么都可能改
-        let Some(acc) = self.cx.dialects().mem_access(self.ctx, ssa, o) else { return vec![Clobber::Escaped(o)] };
-        if acc.iter().any(|a| a.ordered) {
-            return vec![Clobber::Escaped(o)];
-        }
-        acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory).map(Clobber::Write).collect()
+        clobbers(self.ctx, self.cx.dialects(), ssa, o)
     }
 
     /// 读写 op `o`（`llvm.load` / `llvm.store`）声明的那一处访存
@@ -776,12 +713,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
 /// [`Func::available`] 沿单前驱链往上找的块数上限
 const UP_BLOCKS: usize = 4;
-
-/// `a`、`b` 是同一个基址、同样下标（同样的元素类型）的 gep：算出同一个地址
-fn same_gep(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> bool {
-    let (Some(x), Some(y)) = (ssa.value(a).defining::<llvm::GEPOp>(), ssa.value(b).defining::<llvm::GEPOp>()) else { return false };
-    x.base == y.base && x.dynamic_indices == y.dynamic_indices && x.raw_constant_indices == y.raw_constant_indices && x.elem_type == y.elem_type
-}
 
 /// 支配树（先序区间）
 struct Tree<'b> {
