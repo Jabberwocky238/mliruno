@@ -171,7 +171,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some();
+        // phi_load_up：NOCAP（按位置判断写）或 PHITR（地址翻译）任一打开时做
+        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() || std::env::var_os("MLIRUNO_EXP_PHITR").is_some();
         while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || nocap && self.phi_load_up(ssa, &blocks, &preds, &mem)) {
             budget -= 1;
         }
@@ -182,7 +183,11 @@ impl<P: PtrWidth> Func<'_, '_, P> {
     /// （单前驱链上的值支配 `p` 的末尾）。同址：同一个值，或同一个基址、同样下标的 gep（CSE 之前同一个字段的地址每处各算一次）
     /// `at`：给了时（读的那处访存与别名分析），可能写内存的 op 按位置判断：改不到这处的不算
     fn available(&self, ssa: &SsaCfg<'_>, p: BlockId, addr: ValueId, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId), at: Option<(&Access, &FuncAlias<P>)>) -> Option<ValueId> {
-        let same = |a: ValueId| a == addr || same_gep(ssa, a, addr);
+        self.available_with(ssa, p, &|a: ValueId| a == addr || same_gep(ssa, a, addr), ty, cfg, at)
+    }
+
+    /// 同 [`Self::available`]，"同址"由 `same` 判断（地址翻译到前驱后按形状比）
+    fn available_with(&self, ssa: &SsaCfg<'_>, p: BlockId, same: &dyn Fn(ValueId) -> bool, ty: &Type<'_>, cfg: (&[BlockId], &[Vec<usize>], BlockId), at: Option<(&Access, &FuncAlias<P>)>) -> Option<ValueId> {
         let mut b = p;
         for _ in 0..UP_BLOCKS {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -385,22 +390,85 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     Some(d) => ssa.op(d).parent_block().is_some_and(|db| chain.iter().any(|&c| blocks[c] == db)),
                     None => chain.iter().any(|&c| ssa.block(blocks[c]).args().contains(&v)),
                 };
+                // 地址翻译（试验中：开关 MLIRUNO_EXP_PHITR）：地址是 gep base[a + c]（base 在链外、a 是 H 的块参数、c 常量）时，
+                // 各前驱里按"a 换成传进来的值"找读过的同址值——循环里读 v[i - 1] 沿回边就是上一圈读过的 v[i]（同 LLVM GVN 的
+                // PHI 翻译；core::slice::sort drift::create_run 找升序段）
+                let mut trans: Option<(ValueId, usize, u64, u64)> = None;
                 let gep_copy = if in_chain(l.addr) {
                     match ssa.value(l.addr).defining::<llvm::GEPOp>() {
                         Some(g) if !in_chain(g.base) && !g.dynamic_indices.iter().any(|&d| in_chain(d)) => ssa.value(l.addr).defining_op(),
+                        Some(g) if std::env::var_os("MLIRUNO_EXP_PHITR").is_some() && !in_chain(g.base) => {
+                            let hargs = ssa.block(hb).args().to_vec();
+                            let size = match &g.elem_type {
+                                Attribute::Type(t) => crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t),
+                                _ => None,
+                            };
+                            let found = match (g.dynamic_indices.as_slice(), size) {
+                                ([idx], Some(sz)) => hargs.iter().enumerate().find_map(|(k, &a)| super::loops::offset_from(ssa, *idx, a).map(|c| (g.base, k, c, sz))),
+                                _ => None,
+                            };
+                            let Some(t) = found else { continue };
+                            trans = Some(t);
+                            None
+                        }
                         _ => continue,
                     }
                 } else {
                     None
                 };
+                // 只开 PHITR（NOCAP 没开）时只做地址翻译这一种
+                if trans.is_none() && std::env::var_os("MLIRUNO_EXP_NOCAP").is_none() {
+                    continue;
+                }
                 let mut plan: Vec<(BlockId, OpId, Option<ValueId>)> = Vec::new();
                 let mut reload = 1;
+                // 翻译的补读：（前驱，常量字节偏移）
+                let mut trans_reload: Vec<(BlockId, i64)> = Vec::new();
                 for &p in &preds[h] {
                     let pb = blocks[p];
-                    let Some((term, _, _)) = edge_operands(ssa, branches, pb, hb) else { break };
-                    if let Some(v) = self.available(ssa, pb, l.addr, &l.res, (blocks, preds, hb), Some((&acc, mem))) {
+                    let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
+                    let found = match trans {
+                        None => self.available(ssa, pb, l.addr, &l.res, (blocks, preds, hb), Some((&acc, mem))),
+                        Some((base, k, c, sz)) => {
+                            let Some(&v) = ins.get(k) else { break };
+                            // 传进来的值可能是只有一个前驱的块的块参数：追到那条边上传进来的值（常量才能按字节偏移比、补读）
+                            let mut v = v;
+                            for _ in 0..4 {
+                                let mlirformat::Def::Arg(blk, n) = ssa.value(v).def() else { break };
+                                let [pu] = ssa.block(blk).preds() else { break };
+                                let Some(qb) = ssa.op(pu.op).parent_block() else { break };
+                                let Some((_, _, qi)) = edge_operands(ssa, branches, qb, blk) else { break };
+                                let Some(&w) = qi.get(n as usize) else { break };
+                                v = w;
+                            }
+                            let konst = super::instcombine::cint(ssa, v).map(|kv| (kv.wrapping_add(c) as i64).wrapping_mul(sz as i64));
+                            let same = |a: ValueId| {
+                                if let Some(g2) = ssa.value(a).defining::<llvm::GEPOp>()
+                                    && g2.base == base
+                                    && let [j] = g2.dynamic_indices.as_slice()
+                                    && matches!(&g2.elem_type, Attribute::Type(t) if crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t) == Some(sz))
+                                    && (super::loops::offset_from(ssa, *j, v) == Some(c) || super::loops::offset_from(ssa, v, *j) == Some(c.wrapping_neg()))
+                                {
+                                    return true;
+                                }
+                                konst.is_some_and(|off| super::loops::ptr_offset(ssa, a, base) == Some(off))
+                            };
+                            let got = self.available_with(ssa, pb, &same, &l.res, (blocks, preds, hb), None);
+                            if got.is_none() && reload > 0 && ssa.op(term).is::<llvm::BrOp>() && let Some(off) = konst {
+                                reload -= 1;
+                                trans_reload.push((pb, off));
+                                plan.push((pb, term, None));
+                                continue;
+                            }
+                            if got.is_none() {
+                                break;
+                            }
+                            got
+                        }
+                    };
+                    if let Some(v) = found {
                         plan.push((pb, term, Some(v)));
-                    } else if reload > 0 && ssa.op(term).is::<llvm::BrOp>() {
+                    } else if trans.is_none() && reload > 0 && ssa.op(term).is::<llvm::BrOp>() {
                         reload -= 1;
                         plan.push((pb, term, None));
                     } else {
@@ -414,6 +482,25 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 for (pb, term, v) in plan {
                     let val = match v {
                         Some(v) => v,
+                        None if trans.is_some() => {
+                            // 翻译的补读：gep base[常量字节] + 读
+                            let (base, _, _, _) = trans.expect("checked");
+                            let off = trans_reload.iter().find(|(b, _)| *b == pb).map_or(0, |&(_, o)| o);
+                            let pty = mlircontext::IntoStatic::into_static(ssa.value(base).ty().clone());
+                            let g = llvm::GEPOp {
+                                base,
+                                dynamic_indices: Vec::new(),
+                                raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+                                elem_type: Attribute::Type(Type::int(8)),
+                                res: pty,
+                                ..Default::default()
+                            };
+                            let ga = Build::new(ssa, self.cx.dialects()).value(&g, At::Before(term));
+                            let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+                            ssa.op_mut(copy).insert(At::Before(term));
+                            ssa.op_mut(copy).set_operand(0, ga);
+                            ssa.op(copy).result(0)
+                        }
                         None => {
                             let copy = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
                             ssa.op_mut(copy).insert(At::Before(term));
