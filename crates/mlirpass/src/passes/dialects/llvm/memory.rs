@@ -127,35 +127,63 @@ impl<'a> Rule<'a> for MemcpyForward {
         }
         let Some(c1) = first else { return false };
         let Some(m1) = ssa.op(c1).get::<llvm::MemcpyOp>() else { return false };
-        if m1.dst != t || m1.is_volatile.as_bool() != Some(false) || super::instcombine::cint(ssa, m1.len) != Some(n) || ssa.op(c1).parent_block() != Some(blk) || !ssa.op(c1).is_before(op) {
+        if m1.dst != t || m1.is_volatile.as_bool() != Some(false) || super::instcombine::cint(ssa, m1.len) != Some(n) {
             return false;
         }
         let src = m1.src;
         let src_root = alias::root_alloca(ssa, src);
-        // 两次复制之间：只许常量、getelementptr、不碰 S 的 lifetime、目的是别的 alloca 的复制（S 不是 alloca 时一概不许写）
-        let mut at = ssa.op(c1).next();
-        while let Some(o) = at {
-            if o == op {
-                break;
+        let Some(b1) = ssa.op(c1).parent_block() else { return false };
+        // 从 `from`（不含）往后到 `to`（不含；None 到块尾）之间的 op 都改不到 S
+        let clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
+            let mut at = from.map_or(first, |f| ssa.op(f).next());
+            while let Some(o) = at {
+                if Some(o) == to {
+                    return true;
+                }
+                if may_write(rw, o, src_root) {
+                    return false;
+                }
+                at = ssa.op(o).next();
             }
-            let x = ssa.op(o);
-            let ok = if x.is::<llvm::ConstantOp>() || x.is::<llvm::GEPOp>() {
-                true
-            } else if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
-                let p = x.operands().first().copied();
-                src_root.is_some() && p.and_then(|p| alias::root_alloca(ssa, p)) != src_root
-            } else if let Some(m) = x.get::<llvm::MemcpyOp>() {
-                src_root.is_some() && alias::root_alloca(ssa, m.dst).is_some_and(|d| Some(d) != src_root)
-            } else {
-                false
-            };
-            if !ok {
+            to.is_none()
+        };
+        if b1 == blk {
+            // 同一块：第一次在前，之间不写 S
+            if !ssa.op(c1).is_before(op) || !clean(Some(c1), None, Some(op)) {
                 return false;
             }
-            at = x.next();
-        }
-        if at != Some(op) {
-            return false;
+        } else {
+            // 跨块：第一次所在块支配第二次所在块；从第一次到第二次的每条路上都不写 S（第一次之后的块尾、中间的块、第二次之前的
+            // 块首）；两个块不在经过中间块的环上
+            let Some(r) = ssa.block(blk).parent() else { return false };
+            let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
+            let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
+            if !cfg.dominates(i1, i2) {
+                return false;
+            }
+            let reach = |start: Vec<usize>, next: &dyn Fn(usize) -> Vec<usize>| {
+                let mut seen = alloc::vec![false; cfg.blocks.len()];
+                let mut work = start;
+                while let Some(x) = work.pop() {
+                    if core::mem::replace(&mut seen[x], true) {
+                        continue;
+                    }
+                    work.extend(next(x));
+                }
+                seen
+            };
+            let fwd = reach(cfg.succs[i1].clone(), &|x| cfg.succs[x].clone());
+            let bwd = reach(cfg.preds[i2].clone(), &|x| cfg.preds[x].clone());
+            let mid: Vec<usize> = (0..cfg.blocks.len()).filter(|&x| fwd[x] && bwd[x]).collect();
+            if mid.contains(&i1) || mid.contains(&i2) {
+                return false;
+            }
+            if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
+                return false;
+            }
+            if !mid.iter().all(|&x| clean(None, ssa.block(cfg.blocks[x]).first_op(), None)) {
+                return false;
+            }
         }
         let dst_root = alias::root_alloca(ssa, r.dst);
         let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
@@ -168,6 +196,19 @@ impl<'a> Rule<'a> for MemcpyForward {
         rw.erase(op);
         true
     }
+}
+
+/// `o` 可能改到根对象是 `src_root` 的内存（`None`：根对象不是 alloca，任何写都算）：lifetime 看是不是同一个 alloca；其余按访存
+/// 事实，写 / 释放的地址都落在别的 alloca 上才不算；访存不明的 op 算
+fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>) -> bool {
+    let ssa = rw.ssa();
+    let x = ssa.op(o);
+    let other = |p: ValueId| src_root.is_some() && alias::root_alloca(ssa, p).is_some_and(|d| Some(d) != src_root);
+    if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
+        return !x.operands().first().is_some_and(|&p| other(p));
+    }
+    let Some(acc) = rw.dialects().mem_access(rw.ctx(), ssa, o) else { return true };
+    acc.iter().any(|a| matches!(a.kind, mlirformat::AccessKind::Write | mlirformat::AccessKind::Free) && a.resource == mlirformat::AccessResource::Memory && !a.addr.is_some_and(other))
 }
 
 /// 能换成一次整数访问的长度
@@ -649,6 +690,39 @@ llvm.func @f(%d: !llvm.ptr, %x: i64) {{
         assert_eq!(got.matches("llvm.intr.mem").count(), 1, "{got}");
         let got = run(&f("llvm.store %x, %s : i64, !llvm.ptr"));
         assert!(got.matches("llvm.alloca").count() >= 2, "写了 S 不转发：{got}");
+    }
+
+    /// 跨块：第一次复制在分支前、第二次在汇合块；一臂写了 S 时不转发
+    #[test]
+    fn memcpy_forwarding_across_blocks() {
+        // 验证中：开关 MLIRUNO_EXP_CPYFWD 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() {
+            return;
+        }
+        let f = |arm: &str| {
+            alloc::format!(
+                r#"llvm.func @g(!llvm.ptr)
+llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
+  %n = llvm.mlir.constant(32 : i64) : i64
+  %s = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  %t = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  llvm.call @g(%s) : (!llvm.ptr) -> ()
+  "llvm.intr.memcpy"(%t, %s, %n) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  {arm}
+  llvm.br ^bb2
+^bb2:
+  "llvm.intr.memcpy"(%d, %t, %n) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  llvm.return
+}}
+"#
+            )
+        };
+        let got = run(&f(""));
+        assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
+        let got = run(&f("llvm.store %x, %s : i64, !llvm.ptr"));
+        assert_eq!(got.matches("llvm.alloca").count(), 2, "一臂写了 S 不转发：{got}");
     }
 
     /// 未初始化的对象一路复制：复制全删；只写不读的对象连写一起删；被读的对象保留
