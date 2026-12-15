@@ -25,13 +25,13 @@ use alloc::vec::Vec;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, Context, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
-use mlirformat::{Access, AccessKind, AccessResource, At, Exec, SsaCfg};
+use mlirformat::{Access, At, Exec, SsaCfg};
 
 use super::super::super::conversions::{Build, case_values};
 use super::super::super::transforms::Dominators;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
-use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, P64};
+use crate::alias::{clobbers, reaching, same_gep, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, Reach, P64};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 全局值编号：冗余读与分支条件传播
@@ -261,7 +261,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         let branches = &self.gvn.branches;
         for (h, &hb) in blocks.iter().enumerate().skip(1) {
             let args: Vec<ValueId> = ssa.block(hb).args().to_vec();
-            if args.is_empty() || preds[h].is_empty() {
+            // REACHJOIN 开着时没有块参数的合流块也看（地址在 H 外的读用不到 H 的块参数）
+            let reachjoin = std::env::var_os("MLIRUNO_EXP_REACHJOIN").is_some() && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some();
+            if (args.is_empty() && !reachjoin) || preds[h].is_empty() {
                 continue;
             }
             let ops: Vec<OpId> = ssa.block(hb).ops().collect();
@@ -281,6 +283,17 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let outside = k.is_none() && ssa.value(l.addr).defining_op().map_or_else(|| !args.contains(&l.addr), |d| ssa.op(d).parent_block() != Some(hb));
                 if k.is_none() && !outside {
                     continue;
+                }
+                // 验证中（MLIRUNO_EXP_REACHJOIN，要 NOCAP）：地址在 H 外时穿过合流块找值——各前驱末尾往上找，碰到合流块就接着找
+                // 它各前驱末尾的值，需要处加块参数（只转发、不补读：哪里碰到可能改到它的 op 就整个不做）。regex epsilon_closure：
+                // 循环头 24 个前驱、21 个是 cond_br，stack.len 写在支配它们的块里
+                if outside
+                    && std::env::var_os("MLIRUNO_EXP_REACHJOIN").is_some()
+                    && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some()
+                    && let Some(acc) = self.access(ssa, o)
+                    && self.join_forward(ssa, blocks, preds, mem, h, o, &acc)
+                {
+                    return true;
                 }
                 let mut plan = Vec::new();
                 let mut fresh = false;
@@ -345,6 +358,83 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             }
         }
         false
+    }
+
+    /// [`Self::phi_load`] 的穿过合流块：头 `h` 里的读 `o`（地址在 H 外）换成 H 的块参数，各前驱末尾的值沿 CFG 往上找
+    /// （[`reaching`]），碰到合流块 J 就在 J 加块参数、接着找 J 各前驱末尾的值。先算完整个计划（哪里找不到就整个不做），再改 IR
+    #[allow(clippy::too_many_arguments)]
+    fn join_forward(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>, h: usize, o: OpId, acc: &Access) -> bool {
+        let Some(l) = ssa.op(o).get::<llvm::LoadOp>() else { return false };
+        let (addr, ty) = (l.addr, l.res.clone());
+        let branches = &self.gvn.branches;
+        // 块（下标）末尾的值：读写到的值，或某个合流块（下标）的块参数
+        #[derive(Clone, Copy)]
+        enum Node {
+            Leaf(ValueId),
+            Phi(usize),
+        }
+        let mut end: Vec<(usize, Node)> = Vec::new();
+        let mut phis: Vec<usize> = alloc::vec![h];
+        let mut work: Vec<usize> = preds[h].clone();
+        for &q in &preds[h] {
+            if edge_operands(ssa, branches, blocks[q], blocks[h]).is_none() {
+                return false;
+            }
+        }
+        let same = |a: ValueId| a == addr || same_gep(ssa, a, addr);
+        while let Some(b) = work.pop() {
+            if end.iter().any(|(x, _)| *x == b) {
+                continue;
+            }
+            if end.len() >= JOIN_NODES {
+                return false;
+            }
+            let n = match reaching(self.ctx, self.cx.dialects(), ssa, blocks[b], &same, &ty, (blocks, preds, blocks[0]), Some((acc, mem)), JOIN_UP) {
+                Reach::Value(v) => Node::Leaf(v),
+                Reach::Join(jb) => {
+                    let Some(j) = blocks.iter().position(|&x| x == jb) else { return false };
+                    if !phis.contains(&j) {
+                        for &q in &preds[j] {
+                            if edge_operands(ssa, branches, blocks[q], jb).is_none() {
+                                return false;
+                            }
+                            work.push(q);
+                        }
+                        phis.push(j);
+                    }
+                    Node::Phi(j)
+                }
+                _ => return false,
+            };
+            end.push((b, n));
+        }
+        if !end.iter().any(|(_, n)| matches!(n, Node::Leaf(_))) {
+            return false;
+        }
+        let args: Vec<(usize, ValueId)> = phis.iter().map(|&j| (j, ssa.block_mut(blocks[j]).add_arg(ty.clone(), None))).collect();
+        let arg_of = |j: usize| args.iter().find(|(x, _)| *x == j).map(|&(_, a)| a);
+        for &j in &phis {
+            for &q in &preds[j] {
+                let Some(&(_, n)) = end.iter().find(|(x, _)| *x == q) else { continue };
+                let v = match n {
+                    Node::Leaf(v) => v,
+                    Node::Phi(k) => match arg_of(k) {
+                        Some(a) => a,
+                        None => continue,
+                    },
+                };
+                let Some((term, i, mut ins)) = edge_operands(ssa, branches, blocks[q], blocks[j]) else { continue };
+                ins.push(v);
+                if let Some(hd) = branches.get(ssa.op(term).data().name()) {
+                    hd.set_operands(ssa, term, i, ins);
+                }
+            }
+        }
+        let Some(ha) = arg_of(h) else { return false };
+        let res = ssa.op(o).result(0);
+        ssa.value_mut(res).replace_all_uses(ha);
+        ssa.op_mut(o).erase();
+        true
     }
 
     /// 沿块参数的读的推广（试验中：开关 MLIRUNO_EXP_NOCAP）：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
@@ -713,6 +803,12 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
 /// [`Func::available`] 沿单前驱链往上找的块数上限
 const UP_BLOCKS: usize = 4;
+
+/// [`Func::join_forward`] 至多找多少个块的末尾值
+const JOIN_NODES: usize = 256;
+
+/// [`Func::join_forward`] 每次沿单前驱链往上至多走的块数
+const JOIN_UP: usize = 32;
 
 /// 支配树（先序区间）
 struct Tree<'b> {
