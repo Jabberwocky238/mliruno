@@ -33,6 +33,7 @@ struct Exp {
     icmpor: bool,
     icmprange: bool,
     shlshr: bool,
+    selandor: bool,
     xorfact: bool,
     chsel: bool,
     edgerange: bool,
@@ -50,6 +51,7 @@ impl Exp {
             // ROTEXIT（llvm-loop-rotate）打开时一起开：转出来的守卫和外层判断要靠 CDARGS + ICMPRANGE 合并（rand）
             icmprange: on("MLIRUNO_EXP_ICMPRANGE") || on("MLIRUNO_EXP_ROTEXIT"),
             shlshr: on("MLIRUNO_EXP_SHLSHR") || on("MLIRUNO_EXP_ROTEXIT"),
+            selandor: on("MLIRUNO_EXP_SELANDOR"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
@@ -1526,7 +1528,9 @@ impl<'a> Rule<'a> for ICmp {
 }
 
 /// llvm.select
-struct Select;
+struct Select {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
@@ -1577,6 +1581,15 @@ impl<'a> Rule<'a> for Select {
                 (Some(0), Some(1)) => {
                     let t = konst(rw, op, 1, 1);
                     return rw.replace_with(op, &llvm::XOrOp { lhs: r.condition, rhs: t, res: Type::int(1), ..Default::default() });
+                }
+                // 验证中（MLIRUNO_EXP_SELANDOR）：逻辑与 / 或（`&&` / `||` 降成的 select）另一边是比较时改成按位与 / 或（同 LLVM：
+                // 比较没有副作用、不会出错，先算也一样），区间判断（range_of_and）才认得。regex 的 is_ascii_alphanumeric：
+                // `select(x >=u 0x30, x <=u 0x39, false)` 原来出 cmp; cset ls; cmp; csel; and #1 三段
+                (None, Some(0)) if self.x.selandor && rw.ssa().value(r.true_value).defining::<llvm::ICmpOp>().is_some() => {
+                    return rw.replace_with(op, &llvm::AndOp { lhs: r.condition, rhs: r.true_value, res: Type::int(1), ..Default::default() });
+                }
+                (Some(1), None) if self.x.selandor && rw.ssa().value(r.false_value).defining::<llvm::ICmpOp>().is_some() => {
+                    return rw.replace_with(op, &llvm::OrOp { lhs: r.condition, rhs: r.false_value, res: Type::int(1), ..Default::default() });
                 }
                 _ => {}
             }
@@ -2329,7 +2342,7 @@ fn register(t: &mut RuleTable) {
     // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
     let x = Exp::read();
     t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr { x }).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
