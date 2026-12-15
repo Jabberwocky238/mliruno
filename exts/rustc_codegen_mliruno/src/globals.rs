@@ -36,6 +36,8 @@ pub(crate) struct Unit<'tcx> {
     pub(crate) defined: HashSet<String>,
     /// 已命名、还没生成的匿名内存（按命名的先后）
     pending: Vec<(String, AllocId, ConstAllocation<'tcx>)>,
+    /// 正在生成的静态量要放进的节（`#[link_section]`；[`Unit::define_static`] 里临时设上）
+    section: Option<String>,
     /// 匿名内存的名字前缀；`None` 是单个函数的局部 Unit：名字是占位名，合并时换成 CGU 里的名字（见 [`Unit::absorb`]）
     prefix: Option<String>,
 }
@@ -54,6 +56,7 @@ impl<'tcx> Unit<'tcx> {
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
+            section: None,
             prefix,
         }
     }
@@ -68,6 +71,7 @@ impl<'tcx> Unit<'tcx> {
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
+            section: None,
             prefix: None,
         }
     }
@@ -204,7 +208,15 @@ impl<'tcx> Unit<'tcx> {
         let sym = tcx.symbol_name(Instance::mono(tcx, def_id)).name.to_string();
         let alloc = tcx.eval_static_initializer(def_id).map_err(|_| "静态量的初值求值失败".to_string())?;
         let constant = alloc.inner().mutability.is_not();
-        self.global(&sym, alloc, constant && !tls, internal, tls)?;
+        // `#[link_section = ".."]` 放进那一节；`#[used]`（含 linker 形式）不许按没人用删掉——同 cg_llvm 的 llvm.used /
+        // llvm.compiler.used：salsa / inventory 经 `.init_array` 里的静态登记构造函数，丢了就"ingredient was not registered"
+        let attrs = tcx.codegen_fn_attrs(def_id);
+        let used = attrs.flags.intersects(CodegenFnAttrFlags::USED_COMPILER | CodegenFnAttrFlags::USED_LINKER);
+        let section = attrs.link_section.map(|s| s.to_string());
+        self.section = section;
+        let r = self.global(&sym, alloc, constant && !tls, internal && !used, tls);
+        self.section = None;
+        r?;
         self.defined.insert(sym);
         Ok(())
     }
@@ -218,10 +230,11 @@ impl<'tcx> Unit<'tcx> {
         let ptrs: Vec<(usize, AllocId)> = a.provenance().ptrs().iter().map(|&(o, p)| (o.bytes() as usize, p.alloc_id())).collect();
         let linkage = if internal { "internal" } else { "external" };
         let flags = if constant { "constant, " } else { "" };
+        let section = self.section.as_ref().map(|s| format!(", section = {}", quote(s))).unwrap_or_default();
         let align = a.align.bytes();
         let head = |ty: &str, value: &str| {
             format!(
-                "\"llvm.mlir.global\"() <{{alignment = {align} : i64, {flags}global_type = {ty}, linkage = #llvm.linkage<{linkage}>, sym_name = {}{}{value}}}>",
+                "\"llvm.mlir.global\"() <{{alignment = {align} : i64, {flags}global_type = {ty}, linkage = #llvm.linkage<{linkage}>{section}, sym_name = {}{}{value}}}>",
                 quote(sym),
                 if tls { ", thread_local_" } else { "" }
             )
