@@ -17,7 +17,6 @@ use crate::ion::data_structures::{
     VRegIndex,
 };
 use crate::{Function, Inst, Machine, OperandConstraint, OperandKind, PReg, ProgPoint};
-use alloc::format;
 use core::convert::TryFrom;
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
@@ -161,18 +160,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             for entry in &list {
                 self.ranges[entry.index].bundle = to;
 
-                if self.annotations_enabled {
-                    self.annotate(
-                        entry.range.from,
-                        format!(
-                            " MERGE range{} v{} from bundle{} to bundle{}",
-                            entry.index.index(),
-                            self.ranges[entry.index].vreg.index(),
-                            from.index(),
-                            to.index(),
-                        ),
-                    );
-                }
             }
             self.bundles[to].ranges = list;
             self.merge_bundle_properties(from, to);
@@ -213,36 +200,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .sort_unstable_by_key(|entry| entry.range.from);
         }
 
-        if self.annotations_enabled {
-            trace!("merging: merged = {:?}", self.bundles[to].ranges);
-            let mut last_range = None;
-            for i in 0..self.bundles[to].ranges.len() {
-                let entry = self.bundles[to].ranges[i];
-                if last_range.is_some() {
-                    debug_assert!(last_range.unwrap() < entry.range);
-                }
-                last_range = Some(entry.range);
-
-                if self.ranges[entry.index].bundle == from {
-                    self.annotate(
-                        entry.range.from,
-                        format!(
-                            " MERGE range{} v{} from bundle{} to bundle{}",
-                            entry.index.index(),
-                            self.ranges[entry.index].vreg.index(),
-                            from.index(),
-                            to.index(),
-                        ),
-                    );
-                }
-
-                trace!(
-                    " -> merged result for bundle{}: range{}",
-                    to.index(),
-                    entry.index.index(),
-                );
-            }
-        }
 
         if self.bundles[from].spillset != self.bundles[to].spillset {
             // Widen the range for the target spillset to include the one being merged in.

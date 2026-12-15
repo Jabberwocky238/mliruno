@@ -566,7 +566,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm, split_calls: std::env::var_os("MLIRUNO_EXP_CALLSPLIT").is_some(), split_loops: std::env::var_os("MLIRUNO_EXP_LOOPSPLIT").is_some() };
+        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: std::env::var_os("MLIRUNO_EXP_CALLSPLIT").is_some(), split_loops: std::env::var_os("MLIRUNO_EXP_LOOPSPLIT").is_some() };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))

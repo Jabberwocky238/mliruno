@@ -1727,21 +1727,20 @@ fn log_output<'a, F: Function, M: Machine>(env: &Env<'a, F, M>) {
 pub fn run<F: Function, M: Machine>(
     func: &F,
     mach_env: &M,
-    verbose_log: bool,
     enable_ssa_checker: bool,
 ) -> Result<Output, RegAllocError> {
     if enable_ssa_checker {
         validate_ssa(func, &CFGInfo::new(func)?)?;
     }
 
-    if trace_enabled!() || verbose_log {
+    if trace_enabled!() {
         log_function(func);
     }
 
     let mut env = Env::new(func, mach_env);
     env.run()?;
 
-    if trace_enabled!() || verbose_log {
+    if trace_enabled!() {
         log_output(&env);
     }
 

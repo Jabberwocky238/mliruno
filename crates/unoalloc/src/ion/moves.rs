@@ -25,10 +25,9 @@ use crate::ion::data_structures::{
 use crate::ion::reg_traversal::RegTraversalIter;
 use crate::moves::{MoveAndScratchResolver, ParallelMoves};
 use crate::{
-    Allocation, Block, Edit, Function, FxHashMap, Inst, InstPosition, Machine, OperandConstraint,
+    Allocation, Block, Function, FxHashMap, Inst, InstPosition, Machine, OperandConstraint,
     OperandKind, OperandPos, PReg, ProgPoint, RegClass, SpillSlot,
 };
-use alloc::format;
 use alloc::vec::Vec;
 use hashbrown::hash_map::Entry;
 use smallvec::{smallvec, SmallVec};
@@ -303,28 +302,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 );
                 debug_assert!(alloc != Allocation::none());
 
-                if self.annotations_enabled {
-                    self.annotate(
-                        range.from,
-                        format!(
-                            " <<< start v{} in {} (range{}) (bundle{})",
-                            vreg.index(),
-                            alloc,
-                            entry.index.index(),
-                            self.ranges[entry.index].bundle.raw_u32(),
-                        ),
-                    );
-                    self.annotate(
-                        range.to,
-                        format!(
-                            "     end   v{} in {} (range{}) (bundle{}) >>>",
-                            vreg.index(),
-                            alloc,
-                            entry.index.index(),
-                            self.ranges[entry.index].bundle.raw_u32(),
-                        ),
-                    );
-                }
 
                 prev.advance(entry);
 
@@ -413,7 +390,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         let BlockparamOut {
                             from_vreg,
                             from_block,
-                            to_block,
+                            to_block: _,
                             to_vreg,
                         } = self.blockparam_outs[blockparam_out_idx];
                         if (from_vreg, from_block) > (vreg, block) {
@@ -442,19 +419,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                                 }
                             }
 
-                            if self.annotations_enabled {
-                                self.annotate(
-                                    self.cfginfo.block_exit[block.index()],
-                                    format!(
-                                        "blockparam-out: block{} to block{}: v{} to v{} in {}",
-                                        from_block.index(),
-                                        to_block.index(),
-                                        from_vreg.index(),
-                                        to_vreg.index(),
-                                        alloc
-                                    ),
-                                );
-                            }
                         }
 
                         blockparam_out_idx += 1;
@@ -507,19 +471,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                                 from_block.index(),
                                 alloc,
                             );
-                            #[cfg(debug_assertions)]
-                            if self.annotations_enabled {
-                                self.annotate(
-                                    self.cfginfo.block_entry[block.index()],
-                                    format!(
-                                        "blockparam-in: block{} to block{}:into v{} in {}",
-                                        from_block.index(),
-                                        to_block.index(),
-                                        to_vreg.index(),
-                                        alloc
-                                    ),
-                                );
-                            }
                         }
                         idx += 1;
                     }
@@ -748,12 +699,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     );
                     if input_alloc != output_alloc {
                         #[cfg(debug_assertions)]
-                        if self.annotations_enabled {
-                            self.annotate(
-                                ProgPoint::before(inst),
-                                format!(" reuse-input-copy: {} -> {}", input_alloc, output_alloc),
-                            );
-                        }
                         let input_operand = self.func.inst_operands(inst)[input_idx];
                         inserted_moves.push(
                             ProgPoint::before(inst),
@@ -1003,15 +948,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.output.stats.edits_count = edits.len();
 
         // Add debug annotations.
-        if self.annotations_enabled {
-            for &(pos_prio, ref edit) in edits.iter() {
-                match edit {
-                    &Edit::Move { from, to } => {
-                        self.annotate(pos_prio.pos, format!("move {} -> {}", from, to));
-                    }
-                }
-            }
-        }
 
         edits
     }

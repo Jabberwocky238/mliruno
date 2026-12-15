@@ -23,7 +23,6 @@ use crate::{
 };
 use alloc::collections::BTreeMap;
 use alloc::collections::VecDeque;
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt::Debug;
@@ -544,10 +543,6 @@ pub struct Ctx {
 
     pub(crate) allocated_bundle_count: usize,
 
-    // For debug output only: a list of textual annotations at every
-    // ProgPoint to insert into the final allocated program listing.
-    pub(crate) debug_annotations: FxHashMap<ProgPoint, Vec<String>>,
-    pub(crate) annotations_enabled: bool,
 
     // Cached allocation for `try_to_allocate_bundle_to_reg` to avoid allocating
     // a new HashSet on every call.
@@ -623,8 +618,6 @@ impl Default for Ctx {
             preferred_victim_by_class: Default::default(),
             multi_fixed_reg_fixups: Default::default(),
             allocated_bundle_count: Default::default(),
-            debug_annotations: Default::default(),
-            annotations_enabled: Default::default(),
             conflict_set: Default::default(),
             output: Default::default(),
             scratch_conflicts: Default::default(),

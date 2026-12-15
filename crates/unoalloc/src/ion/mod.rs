@@ -17,7 +17,7 @@ use crate::ssa::validate_ssa;
 use crate::{Function, Machine, PReg, RegAllocError, RegClass, VecExt};
 mod data_structures;
 pub(crate) use data_structures::{u64_key, VRegIndex};
-pub use data_structures::Ctx;
+pub(crate) use data_structures::Ctx;
 pub use data_structures::Stats;
 use data_structures::*;
 mod reg_traversal;
@@ -32,7 +32,6 @@ mod merge;
 mod process;
 use process::*;
 use smallvec::smallvec;
-mod dump;
 mod moves;
 mod spill;
 
@@ -69,7 +68,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.preferred_victim_by_class.resize(classes, PReg::invalid());
         ctx.multi_fixed_reg_fixups.clear();
         ctx.allocated_bundle_count = 0;
-        ctx.debug_annotations.clear();
         ctx.scratch_bump
             .get_mut()
             .expect("we dropped all refs to this")
@@ -92,9 +90,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.fixup_multi_fixed_vregs();
         self.merge_vreg_bundles();
         self.queue_bundles();
-        if trace_enabled!() {
-            self.dump_state();
-        }
         Ok(())
     }
 
@@ -102,9 +97,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.process_bundles()?;
         self.try_allocating_regs_for_spilled_bundles();
         self.allocate_spillslots();
-        if trace_enabled!() {
-            self.dump_state();
-        }
         let moves = self.apply_allocations_and_insert_moves();
         Ok(self.resolve_inserted_moves(moves))
     }
@@ -114,7 +106,6 @@ pub fn run<F: Function, M: Machine>(
     func: &F,
     mach_env: &M,
     ctx: &mut Ctx,
-    enable_annotations: bool,
     enable_ssa_checker: bool,
 ) -> Result<(), RegAllocError> {
     ctx.cfginfo.init(func, &mut ctx.cfginfo_ctx)?;
@@ -123,7 +114,6 @@ pub fn run<F: Function, M: Machine>(
         validate_ssa(func, &ctx.cfginfo)?;
     }
 
-    ctx.annotations_enabled = enable_annotations;
     ctx.block_calls.clear();
     if ctx.split_calls {
         for b in 0..func.num_blocks() {
@@ -136,10 +126,6 @@ pub fn run<F: Function, M: Machine>(
     env.init()?;
 
     let mut edits = env.run()?;
-
-    if enable_annotations {
-        env.dump_results();
-    }
 
     ctx.output.edits.extend(edits.drain_edits());
 

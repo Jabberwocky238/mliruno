@@ -52,7 +52,7 @@ mod ssa;
 #[macro_use]
 mod index;
 
-pub use self::ion::Ctx;
+use self::ion::Ctx;
 use alloc::vec::Vec;
 pub use index::{Block, Inst, InstRange};
 
@@ -1866,35 +1866,13 @@ pub fn run<F: Function>(
     match options.algorithm {
         Algorithm::Ion => {
             let mut ctx = Ctx::default();
-            run_with_ctx(func, env, options, &mut ctx)?;
-            Ok(ctx.output)
-        }
-        Algorithm::Fastalloc => {
-            fastalloc::run(func, env, options.verbose_log, options.validate_ssa)
-        }
-    }
-}
-
-/// Run the allocator with reusable context.
-///
-/// Return value points to `ctx.output` that can be alternatively `std::mem::take`n.
-pub fn run_with_ctx<'a, F: Function>(
-    func: &F,
-    env: &MachineEnv,
-    options: &RegallocOptions,
-    ctx: &'a mut Ctx,
-) -> Result<&'a Output, RegAllocError> {
-    match options.algorithm {
-        Algorithm::Ion => {
             ctx.split_calls = options.split_calls;
             ctx.split_loops = options.split_loops;
-            ion::run(func, env, ctx, options.verbose_log, options.validate_ssa)?
+            ion::run(func, env, &mut ctx, options.validate_ssa)?;
+            Ok(ctx.output)
         }
-        Algorithm::Fastalloc => {
-            ctx.output = fastalloc::run(func, env, options.verbose_log, options.validate_ssa)?
-        }
+        Algorithm::Fastalloc => fastalloc::run(func, env, options.validate_ssa),
     }
-    Ok(&ctx.output)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1907,9 +1885,6 @@ pub enum Algorithm {
 /// Options for allocation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RegallocOptions {
-    /// Add extra verbosity to debug logs.
-    pub verbose_log: bool,
-
     /// Run the SSA validator before allocating registers.
     pub validate_ssa: bool,
 
