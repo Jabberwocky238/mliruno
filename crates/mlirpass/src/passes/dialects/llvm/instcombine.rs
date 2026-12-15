@@ -326,11 +326,6 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     false
 }
 
-/// 验证中的比较常量规范化（见 ICmp 规则）：开关 MLIRUNO_EXP_ICMPEQ
-fn icmpeq_exp() -> bool {
-    std::env::var_os("MLIRUNO_EXP_ICMPEQ").is_some()
-}
-
 /// `v` 由同种运算 `k` 与常量算出：（另一个操作数，常量）
 fn inner(ssa: &SsaCfg<'_>, k: Bin, v: ValueId) -> Option<(ValueId, u64)> {
     let def = ssa.value(v).defining_op()?;
@@ -407,9 +402,8 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边。验证中：开关 MLIRUNO_EXP_ICMPEQ
-        if icmpeq_exp()
-            && let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
+        // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
+        if let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
             && a.predicate == b.predicate
             && a.lhs == b.lhs
             && a.rhs == b.rhs
@@ -1179,9 +1173,8 @@ impl<'a> Rule<'a> for ICmp {
             }
         }
         // 比较常量的规范化（同 LLVM InstCombine）：hex BytesToHexChars::next 里 `(x + 1) ≤u 0 && zext(x + 1) == 0` 两个比较都是
-        // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）。验证中：开关 MLIRUNO_EXP_ICMPEQ
-        if icmpeq_exp()
-            && let Some(c) = cb
+        // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）
+        if let Some(c) = cb
             && let Some(w) = width(rw.ssa().value(r.lhs).ty()).filter(|&w| w <= 64)
         {
             let ssa = rw.ssa();
@@ -2189,10 +2182,6 @@ llvm.func @f(%n: i64) {
     /// hex BytesToHexChars::next：(x + 1) ≤u 0 && zext(x + 1) == 0 → x == -1
     #[test]
     fn icmp_add_one_is_minus_one() {
-        // 验证中：开关 MLIRUNO_EXP_ICMPEQ 打开时才测（去开关时删掉这一句）
-        if std::env::var_os("MLIRUNO_EXP_ICMPEQ").is_none() {
-            return;
-        }
         let got = run(r#"llvm.func @f(%x: i32) -> i1 {
   %c1 = llvm.mlir.constant(1 : i32) : i32
   %z32 = llvm.mlir.constant(0 : i32) : i32
