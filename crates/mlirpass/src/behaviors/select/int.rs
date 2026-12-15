@@ -1129,6 +1129,8 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
             && w == E::XLEN
             && e.const_int(self.lhs) == Some(0)
             && std::env::var_os("MLIRUNO_EXP_NEGZR").is_some()
+            // 右边是乘法时留给下面的乘减合成（`0 - a * b` → `mneg`，乘法跟着这条一起选，单独取它的值会落空）
+            && e.rw().ssa().value(self.rhs).defining::<llvm::MulOp>().is_none()
             && let Some(y) = e.get(self.rhs)
         {
             let z = e.zero();
