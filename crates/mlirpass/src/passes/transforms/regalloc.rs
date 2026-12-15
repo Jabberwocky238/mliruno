@@ -305,6 +305,8 @@ impl State {
 const SPLIT_CALLS: bool = false;
 /// 分配前把块参数在新值定义之后的用处改成从新值算（[`Func::iv_rebase`]）；验证完再打开
 const IV_REBASE: bool = false;
+/// 分配后把回边上只有拷贝的边块并进前驱末尾（[`Func::sink_edge_copies`]）；验证完再打开
+const EDGE_COPY_SINK: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
 const COLD_EDGE_TO_END: bool = false;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
@@ -487,6 +489,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if COLD_EDGE_TO_END {
             self.sink_cold_edges();
         }
+        if EDGE_COPY_SINK {
+            self.sink_edge_copies();
+        }
         self.thread_jumps();
         Ok(())
     }
@@ -590,6 +595,90 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let mut order: Vec<BlockId> = blocks.iter().copied().filter(|b| !moved.contains(b)).collect();
         order.extend(moved);
         self.cx.ssa.region_mut(self.region).reorder(order);
+    }
+
+    /// 分配后回边上的拷贝块并进前驱：条件跳转跳到（不是落空到）一个只有它一个前驱、只有拷贝再无条件跳回之前的块（循环头）的边块时，
+    /// 拷贝的目标寄存器都不活进条件跳转的另一个后继、条件跳转也不读它们，就把拷贝挪到条件跳转之前、条件跳转直接跳回循环头、边块删掉：
+    /// 每圈少一次跳转，出循环那次多做几条拷贝（同 LLVM 把回边的 PHI 拷贝放在循环体末尾）
+    fn sink_edge_copies(&mut self) {
+        let roles = self.isa.roles();
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let at = |x: BlockId| blocks.iter().position(|&y| y == x);
+        let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
+        let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
+        for &e in &blocks[1..] {
+            let [u] = self.ssa().block(e).preds()[..] else { continue };
+            let (t, i) = (u.op, u.index as usize);
+            let Some(x) = self.ssa().op(t).parent_block() else { continue };
+            let ops: Vec<OpId> = self.ssa().block(e).ops().collect();
+            let Some((&j, copies)) = ops.split_last() else { continue };
+            let [dest] = self.ssa().op(j).successors()[..] else { continue };
+            if copies.is_empty() || x == e || roles.fall(self.ssa(), t) == Some(i) || roles.fall(self.ssa(), j).is_some() || !self.ssa().op(j).operands().is_empty() || !at(dest).zip(at(x)).is_some_and(|(d, p)| d <= p) {
+                continue;
+            }
+            let others: Vec<BlockId> = self.ssa().op(t).successors().iter().enumerate().filter(|&(k, _)| k != i).map(|(_, &b)| b).collect();
+            let read: BTreeSet<(RegClass, u8)> = self.ssa().op(t).operands().iter().filter_map(|&v| reg(v)).collect();
+            let mut dsts = Vec::new();
+            let ok = copies.iter().all(|&c| {
+                let r = (roles.copy_src(self.ssa(), c).is_some() && self.ssa().op(c).results().len() == 1).then(|| reg(self.ssa().op(c).result(0))).flatten();
+                r.is_some_and(|r| {
+                    dsts.push(r);
+                    !read.contains(&r)
+                })
+            });
+            if !ok || others.iter().any(|&f| dsts.iter().any(|&r| self.reg_live_in(f, r))) {
+                continue;
+            }
+            done.push((copies.to_vec(), t, i, dest, e));
+        }
+        for (copies, t, i, dest, e) in done {
+            for c in copies {
+                self.cx.ssa.op_mut(c).move_to(mlirformat::At::Before(t));
+            }
+            self.cx.ssa.op_mut(t).set_successor(i, dest);
+            self.cx.ssa.block_mut(e).erase();
+        }
+    }
+
+    /// 物理寄存器 `r` 活进块 `b`：分配到 `r` 的某个值在 `b` 入口活着
+    fn reg_live_in(&self, b: BlockId, r: (RegClass, u8)) -> bool {
+        let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let mut vals: Vec<ValueId> = self.ssa().region(self.region).blocks().first().map(|&e| self.ssa().block(e).args().to_vec()).unwrap_or_default();
+        for &x in &blocks {
+            for o in self.ssa().block(x).ops() {
+                vals.extend(self.ssa().op(o).results().iter().copied());
+            }
+        }
+        vals.into_iter().filter(|&v| reg(v) == Some(r)).any(|v| self.live_in_blocks(v).contains(&b))
+    }
+
+    /// 值 `v` 活进哪些块（同 [`Func::live_out`]：从各用处沿前驱往回走到定义所在的块）
+    fn live_in_blocks(&self, v: ValueId) -> BTreeSet<BlockId> {
+        let def_block = match self.ssa().value(v).def() {
+            mlirformat::Def::Result(o, _) => self.ssa().op(o).parent_block(),
+            mlirformat::Def::Arg(b, _) => Some(b),
+            mlirformat::Def::Forward => None,
+        };
+        let mut live_in: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = Vec::new();
+        for u in self.ssa().value(v).uses() {
+            if let Some(b) = self.ssa().op(u.op).parent_block()
+                && Some(b) != def_block
+                && live_in.insert(b)
+            {
+                work.push(b);
+            }
+        }
+        while let Some(b) = work.pop() {
+            for p in self.ssa().block(b).preds() {
+                let Some(pb) = self.ssa().op(p.op).parent_block() else { continue };
+                if Some(pb) != def_block && live_in.insert(pb) {
+                    work.push(pb);
+                }
+            }
+        }
+        live_in
     }
 
     /// 只有一条无条件跳转的块（拆边后没有搬运的，如循环回边）：不经落空到它的前驱直接跳到它的目标，没人再到它就删掉
