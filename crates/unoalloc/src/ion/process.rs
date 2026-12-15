@@ -1370,9 +1370,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 }
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
-    /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的一段连续的块：都比冲突所在块深（内层环）、都不含调用、
-    /// 里面有这个 bundle 的使用；段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，
-    /// 不再和调用冲突，环里的使用直接用寄存器
+    /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的连续块段：都比冲突所在块深（内层环）、都不含调用。
+    /// 取 bundle 在段里使用最多的那段，且段里的使用要过 bundle 全部使用的一半（否则切下一小段、剩下的大段反而分不到寄存器，
+    /// regex 上 14→31 处栈访问）；段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，不再和调用冲突
     fn call_free_region_split(&self, bundle: LiveBundleIndex, conflict: ProgPoint) -> Option<ProgPoint> {
         let cfg = &self.ctx.cfginfo;
         let calls = &self.ctx.block_calls;
@@ -1390,6 +1390,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let first = cfg.insn_block[start.inst().index()].index();
         let last = cfg.insn_block[end.prev().inst().index()].index();
         let ok = |b: usize| cfg.approx_loop_depth[b] > depth && !calls[b];
+        let uses_in = |from: ProgPoint, to: ProgPoint| -> usize {
+            ranges
+                .iter()
+                .filter(|e| e.range.from < to && from < e.range.to)
+                .map(|e| self.ctx.ranges[e.index].uses.iter().filter(|u| u.pos >= from && u.pos < to).count())
+                .sum()
+        };
+        let total = uses_in(start, end);
+        let mut best: Option<(usize, ProgPoint, ProgPoint)> = None;
         let mut b = first;
         while b <= last {
             if !ok(b) {
@@ -1402,18 +1411,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
             let from = cfg.block_entry[s];
             let to = cfg.block_exit[b].next();
-            let used = ranges.iter().any(|e| {
-                e.range.from < to && from < e.range.to && self.ctx.ranges[e.index].uses.iter().any(|u| u.pos >= from && u.pos < to)
-            });
-            if used {
-                if from > start && from < end {
-                    return Some(from);
-                }
-                if to > start && to < end {
-                    return Some(to);
-                }
+            let n = uses_in(from, to);
+            if n > 0 && best.is_none_or(|(m, _, _)| n > m) {
+                best = Some((n, from, to));
             }
             b += 1;
+        }
+        let (n, from, to) = best?;
+        if 2 * n <= total {
+            return None;
+        }
+        if from > start && from < end {
+            return Some(from);
+        }
+        if to > start && to < end {
+            return Some(to);
         }
         None
     }
