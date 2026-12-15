@@ -744,7 +744,7 @@ pub use ucvtf_v::UcvtfV;
 pub use fcvtzs_v::FcvtzsV;
 pub use fcvtzu_v::FcvtzuV;
 pub use vreg::{V16b, V1d, V1q, V2d, V2s, V4h, V4s, V8b, V8h, VArr, VBytes, VLane, VLaneB, VLaneD, VLaneH, VLaneS, VOne, VReg, VRegF, VSize, VTable};
-pub use vtuple::{VReg2, VReg3, VReg4, VRegList, VRegN};
+pub use vtuple::{VReg2, VReg3, VReg4, VRegList, VRegN, VTable2, VTableN};
 pub use asm_blob::AsmBlob;
 pub use casp::Casp;
 pub use caspa::Caspa;

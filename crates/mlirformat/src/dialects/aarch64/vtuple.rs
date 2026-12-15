@@ -114,6 +114,57 @@ impl<const N: u8> Reg for VRegN<N> {
     }
 }
 
+/// N 个连号的查表寄存器（`tbl` / `tbx` 的表，排列固定 `16b`）：值的类型同 [`VRegN`]（`!aarch64.v<N>x16b`），
+/// 读写宽度固定，机器码读回时排列不取缺省
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VTableN<const N: u8> {
+    /// 首寄存器编号；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+/// 两个连号的查表寄存器
+pub type VTable2 = VTableN<2>;
+
+impl<const N: u8> VTableN<N> {
+    const fn regs(self) -> VRegN<N> {
+        VRegN { q: true, size: VSize::B, num: self.num }
+    }
+}
+
+impl<const N: u8> Reg for VTableN<N> {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        VRegN::<N>::from_type(t).map(|r| Self { num: r.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.regs().to_type()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        self.regs().asm_name()
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        VRegN::<N>::from_asm(s).filter(|r| r.q && r.size == VSize::B).map(|r| Self { num: r.num })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        self.regs().unit()
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        self.regs().def_unit()
+    }
+}
+
 /// 个数在运行时的元组（2..=4 个）：只给伪 op `aarch64.vtuple` / `aarch64.vtuple_get` 用（一个 op 要接各种个数）；
 /// 具体指令的操作数用定长的 [`VReg2`] / [`VReg3`] / [`VReg4`]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

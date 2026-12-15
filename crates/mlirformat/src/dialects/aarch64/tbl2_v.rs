@@ -3,7 +3,7 @@
 use mlircontext::ValueId;
 
 use super::vreg::VBytes;
-use super::vtuple::VReg2;
+use super::vtuple::VTable2;
 use crate::mlir;
 
 /// TBL（向量）：查表（两个连号表寄存器，共 32 字节）：各字节按 `rm` 的下标取表的字节，越界（≥ 32）取 0
@@ -17,7 +17,7 @@ use crate::mlir;
 #[derive(PartialEq)]
 pub struct Tbl2V {
     /// 表 `{Vn.16b, Vn+1.16b}`
-    #[dtype(reg = VReg2)]
+    #[dtype(reg = VTable2)]
     pub rn: ValueId,
     /// 下标 Vm
     #[dtype(reg = VBytes)]
