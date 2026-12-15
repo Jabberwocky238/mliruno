@@ -10,7 +10,7 @@
 //!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use crate::passes::RvXlen;
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 

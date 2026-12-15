@@ -722,9 +722,39 @@ impl<'a> Select<'a> for cf::CondBr {
     }
 }
 
+/// cf.br：同 llvm.br
+impl<'a> Select<'a> for cf::Br {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::BrOp { dest: self.dest, dest_operands: self.dest_operands.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+/// cf.switch：同 llvm.switch（case 值的读法一样，见 [`case_values`]）
+impl<'a> Select<'a> for cf::Switch {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::SwitchOp {
+            value: self.flag,
+            default_operands: self.default_operands.clone(),
+            case_operands: self.case_operands.clone(),
+            case_values: self.case_values.clone(),
+            case_operand_segments: self.case_operand_segments.clone(),
+            default_destination: self.default_destination,
+            case_destinations: self.case_destinations.clone(),
+            ..Default::default()
+        }
+        .select(op, e)
+    }
+}
+
 /// cf 的控制流走公共的 Select（arith → 目标直接选）
 pub(crate) fn register_cf<T: IselTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, cf::CondBr>::new(target));
+    t.add(SelectRule::<T, cf::Br>::new(target)).add(SelectRule::<T, cf::CondBr>::new(target)).add(SelectRule::<T, cf::Switch>::new(target));
 }
 
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {

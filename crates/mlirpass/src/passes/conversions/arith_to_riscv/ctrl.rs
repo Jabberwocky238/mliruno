@@ -15,38 +15,8 @@ use mlirformat::At;
 use mlirformat::dialects::{cf, func, riscv};
 
 use super::super::Cast;
-use super::super::llvm_lower::case_values;
-use super::super::llvm_to_riscv::{Class, Conv, Emit, br, call, ret, switch};
+use super::super::llvm_to_riscv::{Class, Conv, Emit, call, ret};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// cf.br
-struct Br<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Br<X> {
-    type Root = cf::Br;
-
-    fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        br::<X>(rw, op, r.dest, &r.dest_operands)
-    }
-}
-
-/// cf.switch
-struct Switch<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Switch<X> {
-    type Root = cf::Switch;
-
-    fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ks = case_values(&r.case_values).unwrap_or_default();
-        let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
-        let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-        switch::<X>(rw, op, r.flag, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
-    }
-}
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
 struct Assert<X> {
@@ -154,6 +124,6 @@ impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
 
 /// 登记本文件的规则（调用约定 `cc`）
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable, cc: Conv<X>) {
-    t.add(Br::<X> { _x: core::marker::PhantomData }).add(Switch::<X> { _x: core::marker::PhantomData }).add(Assert::<X> { _x: core::marker::PhantomData });
+    t.add(Assert::<X> { _x: core::marker::PhantomData });
     t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant::<X> { _x: core::marker::PhantomData });
 }

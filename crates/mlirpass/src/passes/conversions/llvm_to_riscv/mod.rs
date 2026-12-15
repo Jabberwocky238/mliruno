@@ -49,7 +49,7 @@ pub(super) use self::emit::wide;
 use self::float::F64_POOL;
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用
-pub(super) use self::ctrl::{br, call, ret, switch};
+pub(super) use self::ctrl::{call, ret};
 pub(super) use self::abi::FloatAbi as Float;
 pub(super) use self::wide::{
     Bit, Shift, add as wide_add, bitwise as wide_bitwise, constant as wide_constant, divide as wide_divide, extend as wide_extend, fp_to_int as wide_fp_to_int, icmp as wide_icmp,

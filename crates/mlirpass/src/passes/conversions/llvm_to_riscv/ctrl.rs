@@ -18,99 +18,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, IntoStatic, OpId, ValueId};
-use mlirformat::At;
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, leaf_value, normalize, var_fixed};
+use super::super::llvm_lower::{Ty, leaf_value, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
 use crate::{Rewriter, Rule, RuleTable};
 
-use crate::behaviors::next_block;
-
-/// 传给后继块的值换成寄存器里的值：各值（两倍 XLEN 宽的取低半）依次，之后是两倍 XLEN 宽的值的高半（同块参数的
-/// 排法，见 `block_args`）
-fn pass_args<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
-    let mut out = Vec::with_capacity(vs.len());
-    let mut his = Vec::new();
-    for &v in vs {
-        let mut p = e.parts(v)?;
-        // 物理寄存器里的（`x0` 当 0 用）先拷进虚拟寄存器：块参数只收可分配的值
-        for x in &mut p {
-            if Gpr::try_from(e.rw.ssa().value(*x).ty()).is_ok_and(|g| g.num.is_some()) {
-                *x = e.mv_to(*x, Gpr::default());
-            }
-        }
-        out.push(p[0]);
-        his.extend_from_slice(&p[1..]);
-    }
-    out.extend(his);
-    Some(out)
-}
-
-/// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空，否则 `j`
-fn jump(rw: &mut Rewriter<'_, '_>, from: BlockId, dest: BlockId, dest_args: Vec<ValueId>, at: At) {
-    if next_block(rw, from) == Some(dest) {
-        rw.create_at(&riscv::Fallthrough { dest, dest_args }, at);
-    } else {
-        rw.create_at(&riscv::J { dest, dest_args }, at);
-    }
-}
-
-/// 无条件跳转（见 [`jump`]）：转换并替换 `op`
-pub(in super::super) fn br<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
-    let Some(from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(args) = pass_args(&mut e, operands) else { return false };
-    jump(e.rw, from, dest, args, At::Before(op));
-    e.rw.erase(op);
-    true
-}
-
-/// 多路跳转：逐个分支值 `beq` 比较，每次比较后拆出一块接着比，最后跳到缺省目标。`sizes[i]` 是第 i 个分支在
-/// `operands` 里的块参数个数；转换并替换 `op`
-#[allow(clippy::too_many_arguments)]
-pub(in super::super) fn switch<X: RvXlen>(
-    rw: &mut Rewriter<'_, '_>,
-    op: OpId,
-    value: ValueId,
-    ks: &[i64],
-    dests: &[BlockId],
-    sizes: &[usize],
-    operands: &[ValueId],
-    default: (BlockId, &[ValueId])) -> bool {
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(value).ty()).and_then(Class::width) else { return false };
-    if ks.len() != dests.len() || ks.len() != sizes.len() {
-        return false;
-    }
-    let Some(mut from) = rw.ssa().op(op).parent_block() else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(v) = e.get(value) else { return false };
-    // 先在原块里备好各分支的比较值与块参数
-    let mut cases = Vec::with_capacity(ks.len());
-    let mut at = 0usize;
-    for ((&k, &d), &n) in ks.iter().zip(dests).zip(sizes) {
-        let Some(args) = operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
-        at += n;
-        let k = normalize(k, w);
-        let rhs = if k == 0 { e.zero() } else { e.li(k) };
-        cases.push((rhs, d, args));
-    }
-    let Some(default_args) = pass_args(&mut e, default.1) else { return false };
-    for (rhs, d, args) in cases {
-        let cont = e.rw.split_block(op);
-        e.rw.create_at(&riscv::Bcond { rs1: v, rs2: rhs, cond: 0, dest: d, dest_args: args, fall: cont, fall_args: Vec::new() }, At::End(from));
-        from = cont;
-    }
-    jump(e.rw, from, default.0, default_args, At::Before(op));
-    e.rw.erase(op);
-    true
-}
 
 /// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
 fn box_half<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, x: ValueId) -> ValueId {
