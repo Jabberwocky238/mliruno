@@ -48,12 +48,14 @@ struct RotateExp {
     cmpnext: bool,
     /// MLIRUNO_EXP_ARGOFF：差一个常量偏移的指针块参数合并（[`offset_args`]）
     argoff: bool,
+    /// MLIRUNO_EXP_SWITCH1：只剩一个分支的 switch 换成 icmp + cond_br（[`single_case_switch`]）
+    switch1: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -100,6 +102,10 @@ impl Pass for LoopRotate {
                 // 验证中：开关 MLIRUNO_EXP_LSR
                 if self.exp.lsr {
                     count_down_rem(cx, ssa, r);
+                }
+                // 验证中：开关 MLIRUNO_EXP_SWITCH1
+                if self.exp.switch1 {
+                    single_case_switch(cx, ssa, r);
                 }
                 // 验证中：开关 MLIRUNO_EXP_CMPNEXT
                 if self.exp.cmpnext {
@@ -273,6 +279,54 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let old = ssa.op(ic_op).result(0);
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
+    }
+}
+
+/// 验证中（MLIRUNO_EXP_SWITCH1）：只有一个分支的 `llvm.switch` 换成 `icmp eq` + `cond_br`。simplify-cfg 对分支值取决于本块
+/// 块参数的留着不换（给前驱的 switch 线程化用），这里已是最后一次 CFG 化简之后：留到选指令的 switch 把 i32 值符号扩展到
+/// 64 位再比（`sub w8, w8, #1; sxtw x0, w8; cmp x0, #0; b.eq`），换成比较后合成 `subs; b.eq`。miniz_oxide find_match 的
+/// `probes_left -= 1; if probes_left == 0`。只换分支值是本块里加减常量算出来的
+fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let blocks = ssa.region(r).blocks().to_vec();
+    for b in blocks {
+        let Some(t) = ssa.block(b).last_op() else { continue };
+        let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() else { continue };
+        let [dest] = sw.case_destinations[..] else { continue };
+        // 只换"本块里刚加减过常量的值"（计数器减 1 后马上比较，能合成 subs）：别的（大状态机的分派）换成带实参的 cond_br
+        // 只会在边上多拷贝（inflate decompress +31）
+        let counter = ssa.value(sw.value).defining_op().is_some_and(|d| {
+            ssa.op(d).parent_block() == Some(b)
+                && (ssa.op(d).get::<llvm::AddOp>().is_some_and(|a| super::instcombine::cint(ssa, a.rhs).is_some())
+                    || ssa.op(d).get::<llvm::SubOp>().is_some_and(|a| super::instcombine::cint(ssa, a.rhs).is_some()))
+        });
+        if !counter {
+            continue;
+        }
+        let Some(values) = super::super::super::conversions::case_values(&sw.case_values) else { continue };
+        let [k] = values[..] else { continue };
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(sw.value).ty().clone());
+        let Some(w) = super::instcombine::width(&ty) else { continue };
+        let k = if w >= 64 { k } else { (k << (64 - w)) >> (64 - w) };
+        // switch 的权重：缺省在前；cond_br：真边（分支）在前
+        let weights = sw.branch_weights.as_ref().and_then(|a| a.dense_values()).filter(|w: &Vec<i64>| w.len() == 2);
+        let branch_weights = weights.and_then(|w| mlircontext::NamedAttr::of("branch_weights", mlircontext::Attribute::dense_i32(&[w[1], w[0]])).value);
+        let at = At::Before(t);
+        let mut bld = Build::new(ssa, cx.dialects());
+        let kv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{k}")), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, at);
+        let c = bld.value(&llvm::ICmpOp { lhs: sw.value, rhs: kv, predicate: llvm::ICmpPredicate::Eq, res: mlircontext::Type::int(1), ..Default::default() }, at);
+        bld.op(
+            &llvm::CondBrOp {
+                condition: c,
+                branch_weights,
+                true_dest: dest,
+                true_dest_operands: sw.case_operands.clone(),
+                false_dest: sw.default_destination,
+                false_dest_operands: sw.default_operands.clone(),
+                ..Default::default()
+            },
+            at,
+        );
+        ssa.op_mut(t).erase();
     }
 }
 
