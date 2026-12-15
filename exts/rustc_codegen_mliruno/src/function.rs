@@ -271,7 +271,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         self.landing_pads()?;
 
         let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
-        let sret = matches!(self.repr(ret), Repr::Mem).then(|| ret.size.bytes());
+        // 外部调用约定的短向量在寄存器里返回（`ret_ty` 有值），不经 sret
+        let sret = (matches!(self.repr(ret), Repr::Mem) && ret_ty.is_none()).then(|| ret.size.bytes());
         let arg_attrs = if attrs.is_empty() {
             String::new()
         } else {
