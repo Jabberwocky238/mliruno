@@ -4,7 +4,6 @@
 use mlircontext::ValueId;
 
 use super::vreg::VReg;
-use super::vtuple::VRegList;
 use crate::mlir;
 
 /// 取元组的第 `index` 个
