@@ -47,7 +47,10 @@ impl Pass for Aarch64PostRa {
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp);
+            machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp, |t| match reg_of(t) {
+                Some((c, Some(n))) => Some((c, n)),
+                _ => None,
+            });
         }
         pair_ldst(ssa, cx.dialects(), op);
         post_index(ssa, cx.dialects(), op);

@@ -358,6 +358,11 @@ type Slots = Vec<((ValueId, i64, u64), ValueId)>;
 /// `narrow`：浮点 / SIMD 寄存器类型只写低几个字节、其余位清零时的字节数（aarch64 的 `b` / `h` / `s` / `d`；`q` 与通用寄存器为
 /// `None`）。一个槽的写全是 16 字节写窄值（溢出一律写满 16 字节，见 `Isa::spill`）时，槽的高位一定是 0：窄着读出来的值
 /// 按 16 字节存回也是原样（循环里读回 `ldr d`、回边上存回 `str q`）
+///
+/// `phys`：寄存器类型所在的物理寄存器。试验开关 `MLIRUNO_EXP_SLOTREG`（默认关）开着时按寄存器认"槽里装着的值"：分配后同一个
+/// 寄存器在不同前驱里是不同的值（各前驱各读一次同一个槽进同一个寄存器，汇合后用其中一个的名字），按值比交集就丢了；按寄存器比
+/// 要在寄存器被改写时作废
+#[allow(clippy::too_many_arguments)]
 pub(super) fn redundant_slot_stores(
     ssa: &mut SsaCfg<'_>,
     region: RegionId,
@@ -366,7 +371,14 @@ pub(super) fn redundant_slot_stores(
     ctx: &Context,
     is_sp: impl Fn(&Type<'_>) -> bool,
     narrow: impl Fn(&Type<'_>) -> Option<u64>,
+    phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
 ) {
+    let by_reg = std::env::var_os("MLIRUNO_EXP_SLOTREG").is_some();
+    // 两个值在同一个寄存器里、同一种类型（按寄存器认时）
+    let same = |ssa: &SsaCfg<'_>, a: ValueId, b: ValueId| -> bool {
+        a == b || (by_reg && ssa.value(a).ty() == ssa.value(b).ty() && phys(ssa.value(a).ty()).is_some())
+    };
+    let same_entry = |ssa: &SsaCfg<'_>, x: &((ValueId, i64, u64), ValueId), y: &((ValueId, i64, u64), ValueId)| x.0 == y.0 && same(ssa, x.1, y.1);
     let blocks = ssa.region(region).blocks().to_vec();
     let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
     let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
@@ -410,6 +422,14 @@ pub(super) fn redundant_slot_stores(
                 st.clear();
                 continue;
             }
+            // 按寄存器认时：改写了寄存器，它装着的槽值就作废
+            if by_reg {
+                for &r in ssa.op(o).results() {
+                    if let Some(p) = phys(ssa.value(r).ty()) {
+                        st.retain(|&(_, w)| phys(ssa.value(w).ty()) != Some(p));
+                    }
+                }
+            }
             match slot_of(ssa, o) {
                 Some((k, true)) => {
                     st.retain(|(x, _)| !overlaps(x, &k));
@@ -425,7 +445,7 @@ pub(super) fn redundant_slot_stores(
                         st.retain(|(x, _)| !overlaps(x, &k));
                         continue;
                     };
-                    if st.iter().any(|&(x, w)| x == k && w == v) {
+                    if st.iter().any(|&(x, w)| x == k && same(ssa, w, v)) {
                         dead.push(o);
                         continue;
                     }
@@ -446,6 +466,7 @@ pub(super) fn redundant_slot_stores(
     };
     // 出口状态：`None` 为还没算（交运算里当全集）
     let mut out: Vec<Option<Slots>> = vec![None; blocks.len()];
+    let mut converged = false;
     for _ in 0..64 {
         let mut changed = false;
         for (i, &b) in blocks.iter().enumerate() {
@@ -456,7 +477,7 @@ pub(super) fn redundant_slot_stores(
                 let Some(first) = it.next() else { continue };
                 let mut st = first.clone();
                 for o in it {
-                    st.retain(|e| o.contains(e));
+                    st.retain(|e| o.iter().any(|f| same_entry(ssa, e, f)));
                 }
                 // 有前驱还没算：先按已算的走，下一轮再收紧
                 st
@@ -469,11 +490,12 @@ pub(super) fn redundant_slot_stores(
             }
         }
         if !changed {
+            converged = true;
             break;
         }
     }
     // 不动点之后按各块入口状态收集多余的写（没收敛就什么也不删）
-    if out.iter().any(Option::is_none) {
+    if out.iter().any(Option::is_none) || (by_reg && !converged) {
         return;
     }
     let mut dead = Vec::new();
@@ -484,7 +506,7 @@ pub(super) fn redundant_slot_stores(
             let mut st = out[preds[i][0]].clone().unwrap_or_default();
             for &p in &preds[i][1..] {
                 let o = out[p].as_ref();
-                st.retain(|e| o.is_some_and(|o| o.contains(e)));
+                st.retain(|e| o.is_some_and(|o| o.iter().any(|f| same_entry(ssa, e, f))));
             }
             st
         };
