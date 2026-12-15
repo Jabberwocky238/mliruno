@@ -66,6 +66,13 @@ enum Base {
     Unknown,
     /// 机器层的帧：进入函数时的 sp（`sp_in`）之下本函数的帧对象
     Frame,
+    /// 由 `llvm.load` 读出来的指针（试验中：开关 MLIRUNO_EXP_LOADPTR，关时算 [`Base::Other`]）
+    Loaded(ValueId),
+    /// 本函数里新分配的对象：`__rust_alloc` / `__rust_alloc_zeroed` / `malloc` / `calloc` 的结果（试验中：开关
+    /// MLIRUNO_EXP_FRESHBASE，关时算 [`Base::Other`]）
+    Fresh(ValueId),
+    /// 空指针（`llvm.mlir.zero`）：经它访问是未定义行为，与什么都不重叠（开关同 [`Base::Fresh`]）
+    Null,
 }
 
 /// 一处访存的位置：基对象、相对它的字节偏移（不是常量时为 `None`）、字节数（不知道时为 `None`）
@@ -112,6 +119,9 @@ pub(crate) struct FuncAlias<P = P64> {
     deref: Vec<(ValueId, u64)>,
     /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
     passed: IdSet<ValueId>,
+    /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建表时读一次
+    loadptr: bool,
+    fresh: bool,
 }
 
 impl<P: PtrWidth> FuncAlias<P> {
@@ -152,7 +162,9 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref, passed }
+        let loadptr = std::env::var_os("MLIRUNO_EXP_LOADPTR").is_some();
+        let fresh = std::env::var_os("MLIRUNO_EXP_FRESHBASE").is_some();
+        Self { width: PhantomData, args, noalias, escaped, deref, passed, loadptr, fresh }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -191,6 +203,12 @@ impl<P: PtrWidth> FuncAlias<P> {
             }
         } else if matches!(ssa.value(p).def(), Def::Arg(..)) && self.args.contains(&p) {
             Base::Arg(p)
+        } else if self.loadptr && ssa.value(p).defining::<llvm::LoadOp>().is_some() {
+            Base::Loaded(p)
+        } else if self.fresh && ssa.value(p).defining::<llvm::ZeroOp>().is_some() {
+            Base::Null
+        } else if self.fresh && ssa.value(p).defining::<llvm::CallOp>().is_some_and(|c| is_allocator(&c.callee)) {
+            Base::Fresh(p)
         } else {
             Base::Other(p)
         }
@@ -224,12 +242,17 @@ impl<P: PtrWidth> FuncAlias<P> {
                 _ => AliasResult::May,
             };
         }
-        let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_) | Base::Frame);
+        let identified = |x: &Base| matches!(x, Base::Alloca(_) | Base::Global(_) | Base::Frame | Base::Fresh(_));
         // 两个不同的基对象不重叠；看穿 select / 块参数时要求两边的每一对对象都不重叠
         let disjoint = |x: &Base, y: &Base| {
             x != y
                 && match (x, y) {
                     _ if identified(x) && identified(y) => true,
+                    (Base::Null, _) | (_, Base::Null) => true,
+                    // 参数指向的内存在进函数前就有，不会是本函数里才分配的
+                    (Base::Fresh(_), Base::Arg(_)) | (Base::Arg(_), Base::Fresh(_)) => true,
+                    // 只传给过不被捕获的参数的 alloca：地址从没存进内存，读出来的指针指不到它
+                    (Base::Alloca(v), Base::Loaded(_)) | (Base::Loaded(_), Base::Alloca(v)) if self.passed.contains(v) => true,
                     // 参数指不到本函数新开的栈对象
                     (Base::Alloca(_) | Base::Frame, Base::Arg(_)) | (Base::Arg(_), Base::Alloca(_) | Base::Frame) => true,
                     // 没逃逸的 `alloca` 只经它自己的地址访问
@@ -311,6 +334,14 @@ impl<P: PtrWidth> FuncAlias<P> {
             _ => false,
         })
     }
+}
+
+/// 被调者是分配函数（同 LLVM MemoryBuiltins 认的 `__rust_alloc` 等）：返回的是新对象
+fn is_allocator(callee: &Option<Attribute<'_>>) -> bool {
+    let Some(Attribute::SymbolRef(path)) = callee else { return false };
+    let Some(name) = path.last() else { return false };
+    let name = name.trim_matches('"');
+    ["___rust_alloc", "___rust_alloc_zeroed"].iter().any(|s| name.ends_with(s)) || matches!(name, "malloc" | "calloc" | "__rust_alloc" | "__rust_alloc_zeroed")
 }
 
 /// `a` 所属的域全在 `b` 的不重叠域里
