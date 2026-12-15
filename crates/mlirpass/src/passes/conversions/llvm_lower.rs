@@ -398,9 +398,13 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
     ssa.region_mut(region).reorder(order.iter().map(|&k| blocks[k]).collect());
 }
 
-/// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数
+/// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
 pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
+    // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定
+    if let Ok(c) = mlircontext::Const::try_from(a) {
+        return c.ints();
+    }
     let body = match a {
         Attribute::Builtin { body, .. } => &**body,
         Attribute::DenseArray { values, .. } => return values.iter().map(|v| parse_int(v)).collect(),
