@@ -1376,8 +1376,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的连续块段：都比冲突所在块深（内层环）、都不含调用。
-    /// 取 bundle 在段里使用最多的那段，且段里的使用要过 bundle 全部使用的一半（否则切下一小段、剩下的大段反而分不到寄存器，
-    /// regex 上 14→31 处栈访问）；段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，不再和调用冲突
+    /// 取 bundle 在段里使用最多的那段（取第一个找到的段时切下一小段、剩下的大段反而分不到寄存器，regex 上 14→31 处栈访问；
+    /// 再要求段里使用过全部一半时，分散用在几个内层环里的表指针一个也切不出来，deflate decompress_fast 热环 27→28）；
+    /// 段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，不再和调用冲突
     /// `bundle` 覆盖的块里比最浅处深的连续块段（环，可以含调用），取 bundle 使用最多、且过全部使用一半的那段；段起点在 bundle
     /// 里面就切在起点，否则切在段终点（同 LLVM greedy 的 region split）。regex epsilon_closure：热环里有一次 memcpy，环里
     /// x19 / x20 / x22 / x23 / x27 / x28 全空着，十几个环不变值却因为在环外和别的值冲突而整段溢出，每圈读栈
@@ -1453,7 +1454,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .map(|e| self.ctx.ranges[e.index].uses.iter().filter(|u| u.pos >= from && u.pos < to).count())
                 .sum()
         };
-        let total = uses_in(start, end);
         let mut best: Option<(usize, ProgPoint, ProgPoint)> = None;
         let mut b = first;
         while b <= last {
@@ -1473,10 +1473,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
             b += 1;
         }
-        let (n, from, to) = best?;
-        if 2 * n <= total {
-            return None;
-        }
+        let (_, from, to) = best?;
         if from > start && from < end {
             return Some(from);
         }
