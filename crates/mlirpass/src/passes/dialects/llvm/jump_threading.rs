@@ -202,13 +202,10 @@ impl JumpThreading {
                 continue;
             }
             let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| o != term).collect();
-            // 试验中（开关 MLIRUNO_EXP_JTCOST）：复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的
-            // 指令），总数另设上限 MAX_DUP_TOTAL——hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，
-            // 判别值传常量时几乎全部折掉
-            let cost_mode = std::env::var_os("MLIRUNO_EXP_JTCOST").is_some();
-            let limit = if cost_mode { MAX_DUP_TOTAL } else { MAX_DUP };
-            // 两块穿透（cost_mode）时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
-            if ops.len() > limit || !ops.iter().all(|&o| if cost_mode { dupable(ssa, o) } else { cheap(ssa, o) }) {
+            // 复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的指令），总数另设上限 MAX_DUP_TOTAL——
+            // hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，判别值传常量时几乎全部折掉。
+            // 两块穿透时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
+            if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(ssa, o)) {
                 continue;
             }
             let b_pure = ops.iter().all(|&o| cheap(ssa, o));
@@ -245,10 +242,10 @@ impl JumpThreading {
                     if !is_br {
                         continue;
                     }
-                    // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks；开关 MLIRUNO_EXP_JTCOST）：B 的分支与块参数无关、一边是
+                    // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks）：B 的分支与块参数无关、一边是
                     // 直接 unreachable 的块（越界 / 溢出的 panic），另一边 C 只有 B 一个前驱、C 的分支由 B 的块参数定——hex decode
                     // 的判别值合流块后面先查一次 enumerate 计数溢出、再判判别值
-                    if cost_mode && self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
+                    if self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &incoming, &ops, &env) {
                         return true;
                     }
                     continue;
@@ -256,11 +253,9 @@ impl JumpThreading {
                 if !b_pure {
                     continue;
                 }
-                if cost_mode {
-                    let left = ops.iter().filter(|&&o| ssa.op(o).results().iter().any(|&v| eval(ssa, v, &env, b, 8).is_none())).count();
-                    if left > MAX_DUP {
-                        continue;
-                    }
+                let left = ops.iter().filter(|&&o| ssa.op(o).results().iter().any(|&v| eval(ssa, v, &env, b, 8).is_none())).count();
+                if left > MAX_DUP {
+                    continue;
                 }
                 let (s, t, s_ops) = if c & 1 == 1 { (cb.true_dest, cb.false_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.true_dest, cb.false_dest_operands.clone()) };
                 let Some(si) = cfg.index(s) else { continue };
