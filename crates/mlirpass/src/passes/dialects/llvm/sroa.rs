@@ -43,6 +43,8 @@ pub struct ScalarReplacementOfAggregates<P = P64> {
     sroa16: bool,
     /// 试验开关 MLIRUNO_EXP_SROA8：同 SROA16 但按 8 字节切成 i64（i128 片要靠寄存器对搬，m1 里 SROA16 让 json 慢了 13%）
     sroa8: bool,
+    /// 试验开关 MLIRUNO_EXP_PRESPLIT64：[`presplit`] 也拆 64 位的读写对（见那里）
+    presplit64: bool,
 }
 
 impl<P> Default for ScalarReplacementOfAggregates<P> {
@@ -51,6 +53,7 @@ impl<P> Default for ScalarReplacementOfAggregates<P> {
             width: PhantomData,
             sroa16: std::env::var_os("MLIRUNO_EXP_SROA16").is_some(),
             sroa8: std::env::var_os("MLIRUNO_EXP_SROA8").is_some(),
+            presplit64: std::env::var_os("MLIRUNO_EXP_PRESPLIT64").is_some(),
         }
     }
 }
@@ -73,7 +76,7 @@ impl<P: PtrWidth> Pass for ScalarReplacementOfAggregates<P> {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         for _ in 0..MAX_ROUNDS {
             retype_copies::<P>(ssa, op);
-            presplit(cx, ssa, op);
+            presplit(cx, ssa, op, if self.presplit64 { 64 } else { 128 });
             let allocas: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
             let mut changed = false;
             for a in allocas {
@@ -151,12 +154,15 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
 /// 至少一边地址落在 alloca 上且那个槽上有更窄的读写时，换成等长的复制——复制是可拆的切片，接下来按 alloca 那边的分区
 /// 拆成窄的读写（否则整块读写跨过几个分区，槽就拆不开）。两边都是 alloca 用 `memcpy`；另一边是别处的内存（hex 的
 /// GenericShunt 把 Option<Result<u8, FromHexError>> 整块写进 `*residual`）用 `memmove`，不需要证两边不重叠
-fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
+///
+/// `min`：拆的最小位宽（128；开关 MLIRUNO_EXP_PRESPLIT64 时 64）。sha1_smol 的 u32x4 按调用约定以两个 i64 传，内联后
+/// `store (load i64 %arg0), %slot` 一次写两个字，0..8 并成一个分区、整个槽按 i64 加宽，每轮多出取高半 / extr
+fn presplit(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, min: u32) {
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
         let Type::Integer { width, .. } = l.res else { continue };
-        if width < 128 || width % 8 != 0 || l.volatile_ || l.ordering.is_some() {
+        if width < min || width % 8 != 0 || l.volatile_ || l.ordering.is_some() {
             continue;
         }
         let r = ssa.op(lo).result(0);
