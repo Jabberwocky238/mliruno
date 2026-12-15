@@ -263,13 +263,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
     pub fn add_liverange_to_preg(&mut self, range: CodeRange, reg: PReg) {
         trace!("adding liverange to preg: {:?} to {}", range, reg);
-        let preg_idx = PRegIndex::new(reg.index());
-        let Some(preg) = self.pregs.get_mut(preg_idx.index()) else { reg.unregistered() };
-        let res = preg
-            .allocations
-            .btree
-            .insert(LiveRangeKey::from_range(&range), LiveRangeIndex::invalid());
-        debug_assert!(res.is_none());
+        // 固定占用（clobber、固定寄存器约束）记在寄存器覆盖的各单元上
+        for unit in self.env.units(reg) {
+            let Some(preg) = self.pregs.get_mut(unit.index()) else { unit.unregistered() };
+            let res = preg
+                .allocations
+                .btree
+                .insert(LiveRangeKey::from_range(&range), LiveRangeIndex::invalid());
+            debug_assert!(res.is_none());
+        }
     }
 
     pub fn is_live_in(&mut self, block: Block, vreg: VRegIndex) -> bool {
