@@ -1732,6 +1732,19 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
    每合并一处，量产物速度，变慢就不合。
 分工：jw238-1f（与 unlend / absorb 热点同属编译速度，一起做）。
 
+现状（2026-12-14，jw238-1f）：
+- **定位手段**：`MLIRUNO_TIME_PASSES=1` 时 PassManager 每个 pass 跑完往 stderr 打一行 `MLIRUNO_TIME\t<pass>\t<µs>\t<op 数>\t<函数名>`
+  （按函数的 pass 每个函数一行，3adfac265 / 2a2fdeb85）。h31 的 regex_lite / miniz_oxide 长尾按它量：时间八成在 instcombine，
+  且集中在少数大函数（regex Parser::parse_inner 8642 op 一次 2 s）。之前"unlend / absorb 占九成"在这份数据里已不成立。
+- **已修**：simplify_cfg 的线程化规则一上来就调 loop_header（每次从入口走一遍、建 HashSet），大函数上平方级；改成先做便宜的检查
+  （1db195a65，纯判断换序，产物逐字节不变）。regex_lite 按 pass 累加 12.1 s → 4.5 s（instcombine 9.4 → 1.9），miniz_oxide 4.1 → 2.0 s。
+  剩下没有集中的热点（instcombine 1.9 s、mem2reg 0.57 s、inline 0.37 s）。
+- **环境变量读取**：试验开关改成建 pass / 登记规则时读一次存进结构体字段（不用 static）：instcombine a3b2ebde7、sroa d4a2c6c27、
+  mem2reg + jump_threading bbbf63d1e、loop_rotate + indvars 0e65fb4cb、licm + div_const + memory 2057f91d0，产物不变。
+  还剩 gvn / emit / aarch64_post_ra / aarch64_ext_elim / select/* / constraint_elim（工作区有同事未提交的改动或开关待定论），
+  cf.rs 的 DEVIRT、loop_vectorize 的 ICEXT 等开关定论后一并改。
+- 上面 1、2（按函数成组、合并 pass）还没做：现在长尾在单个 pass 内部的算法上，先修算法；成组 / 合并等全量墙钟数据再定。
+
 #### 12.17.4-1′ 选指令改为"基于行为的机器方言 transform"（用户 2026-12-13 定，取代 12.17.4-1 的做法）
 
 用户原话："isel 本质上也是个 pass，相当于机器方言上的 transform，还是要基于 behavior 才能复用和通用"。
