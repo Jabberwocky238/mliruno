@@ -20,11 +20,14 @@ pub struct PassManager {
     /// 每个 pass 跑完往 stderr 打一行耗时（`MLIRUNO_TIME\t<pass>\t<微秒>`，按函数的 pass 每个函数一行）：环境变量
     /// MLIRUNO_TIME_PASSES 设了时为真，建管线时读一次（查编译慢在哪个 pass，SPEC 12.18.1）
     timing: bool,
+    /// 每个 pass 跑完往 stderr 打一行"改了没有"（`MLIRUNO_STAT\t<pass>\t<0/1>\t<op 数>\t<函数名>`，按函数的 pass 每个函数一行）：
+    /// 环境变量 MLIRUNO_PASS_STATS 设了时为真，建管线时读一次。找整条流水线上一处都没改过的遍（删掉它逐字节不变）
+    stats: bool,
 }
 
 impl Default for PassManager {
     fn default() -> Self {
-        Self { anchor: None, passes: Vec::new(), timing: std::env::var_os("MLIRUNO_TIME_PASSES").is_some() }
+        Self { anchor: None, passes: Vec::new(), timing: std::env::var_os("MLIRUNO_TIME_PASSES").is_some(), stats: std::env::var_os("MLIRUNO_PASS_STATS").is_some() }
     }
 }
 
@@ -54,6 +57,7 @@ impl PassManager {
             anchor: (anchor != ANY).then(|| anchor.clone()),
             passes: inner.passes,
             timing: inner.timing,
+            stats: inner.stats,
         };
         self.add(Nest { anchor, inner })
     }
@@ -62,8 +66,8 @@ impl PassManager {
     /// 子管线之间没有按函数成组并行，正常编译不用它
     pub fn split(self) -> Vec<(String, PassManager)> {
         let anchor = self.anchor;
-        let timing = self.timing;
-        self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p], timing })).collect()
+        let (timing, stats) = (self.timing, self.stats);
+        self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p], timing, stats })).collect()
     }
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
@@ -108,12 +112,12 @@ impl PassManager {
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
-                timed(self.timing, p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
+                timed((self.timing, self.stats), p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
                 i += 1;
                 continue;
             }
             let children = isolated_children(cx.ctx(), ssa, op);
-            run_each(&Group(&self.passes[i..i + n], self.timing), cx, ssa, children, exec)?;
+            run_each(&Group(&self.passes[i..i + n], (self.timing, self.stats)), cx, ssa, children, exec)?;
             // 各函数跑完后，模块顶层（隔离的子 op 以外）由要管它的 pass 再看一遍（Pass::run_top）
             for q in &self.passes[i..i + n] {
                 q.run_top(cx, ssa, op, exec)?;
@@ -125,8 +129,8 @@ impl PassManager {
 }
 
 /// 跑 `f`；`on` 时往 stderr 打一行 pass 名、耗时（微秒）、跑之前 `op` 里的 op 数与函数名（`llvm.func` 的符号名，别的 op 空）
-fn timed<'a, T>(on: bool, name: &str, ssa: &mut SsaCfg<'a>, op: OpId, f: impl FnOnce(&mut SsaCfg<'a>) -> T) -> T {
-    if !on {
+fn timed<'a, T>((on, stats): (bool, bool), name: &str, ssa: &mut SsaCfg<'a>, op: OpId, f: impl FnOnce(&mut SsaCfg<'a>) -> T) -> T {
+    if !on && !stats {
         return f(ssa);
     }
     let n = ssa.op(op).preorder().count();
@@ -134,14 +138,37 @@ fn timed<'a, T>(on: bool, name: &str, ssa: &mut SsaCfg<'a>, op: OpId, f: impl Fn
         Some(mlircontext::Attribute::Str { lit, .. }) => String::from(&*lit),
         _ => String::new(),
     };
+    let before = stats.then(|| fingerprint(ssa, op));
     let t = std::time::Instant::now();
     let r = f(ssa);
-    std::eprintln!("MLIRUNO_TIME\t{name}\t{}\t{n}\t{sym}", t.elapsed().as_micros());
+    if on {
+        std::eprintln!("MLIRUNO_TIME\t{name}\t{}\t{n}\t{sym}", t.elapsed().as_micros());
+    }
+    if let Some(b) = before {
+        // 跑完 op 被删掉 / 换掉（选指令换成新的函数 op）也算改过
+        let changed = !ssa.op(op).exists() || fingerprint(ssa, op) != b;
+        std::eprintln!("MLIRUNO_STAT\t{name}\t{}\t{n}\t{sym}", u8::from(changed));
+    }
     r
 }
 
+/// `op` 连同内部的指纹（[`PassManager::stats`] 用）：先序各 op 的名字、操作数、结果、属性（Debug 形式）与各块参数个数的哈希
+fn fingerprint(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
+    use core::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for o in ssa.op(op).preorder() {
+        alloc::format!("{:?}", ssa.op(o).data()).hash(&mut h);
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                ssa.block(b).args().len().hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
 /// 一组按函数的 pass：在一个函数上依次跑完（第二项：是否计时，见 [`PassManager::timing`]）
-struct Group<'p>(&'p [Box<dyn Pass>], bool);
+struct Group<'p>(&'p [Box<dyn Pass>], (bool, bool));
 
 impl Pass for Group<'_> {
     fn name(&self) -> &str {
