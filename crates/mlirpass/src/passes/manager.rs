@@ -14,10 +14,18 @@ use crate::{Pass, PassCx, PassError};
 /// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
 /// pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 /// ```
-#[derive(Default)]
 pub struct PassManager {
     anchor: Option<String>,
     passes: Vec<Box<dyn Pass>>,
+    /// 每个 pass 跑完往 stderr 打一行耗时（`MLIRUNO_TIME\t<pass>\t<微秒>`，按函数的 pass 每个函数一行）：环境变量
+    /// MLIRUNO_TIME_PASSES 设了时为真，建管线时读一次（查编译慢在哪个 pass，SPEC 12.18.1）
+    timing: bool,
+}
+
+impl Default for PassManager {
+    fn default() -> Self {
+        Self { anchor: None, passes: Vec::new(), timing: std::env::var_os("MLIRUNO_TIME_PASSES").is_some() }
+    }
 }
 
 impl PassManager {
@@ -28,10 +36,7 @@ impl PassManager {
 
     /// 只能跑在名为 `anchor` 的 op 上的空管线
     pub fn on(anchor: impl Into<String>) -> Self {
-        Self {
-            anchor: Some(anchor.into()),
-            passes: Vec::new(),
-        }
+        Self { anchor: Some(anchor.into()), ..Self::default() }
     }
 
     /// 追加一个 pass
@@ -48,6 +53,7 @@ impl PassManager {
         let inner = PassManager {
             anchor: (anchor != ANY).then(|| anchor.clone()),
             passes: inner.passes,
+            timing: inner.timing,
         };
         self.add(Nest { anchor, inner })
     }
@@ -56,7 +62,8 @@ impl PassManager {
     /// 子管线之间没有按函数成组并行，正常编译不用它
     pub fn split(self) -> Vec<(String, PassManager)> {
         let anchor = self.anchor;
-        self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p] })).collect()
+        let timing = self.timing;
+        self.passes.into_iter().map(|p| (String::from(p.name()), PassManager { anchor: anchor.clone(), passes: alloc::vec![p], timing })).collect()
     }
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
@@ -101,12 +108,12 @@ impl PassManager {
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
-                p.run(cx, ssa, op, exec)?;
+                timed(self.timing, p.name(), || p.run(cx, ssa, op, exec))?;
                 i += 1;
                 continue;
             }
             let children = isolated_children(cx.ctx(), ssa, op);
-            run_each(&Group(&self.passes[i..i + n]), cx, ssa, children, exec)?;
+            run_each(&Group(&self.passes[i..i + n], self.timing), cx, ssa, children, exec)?;
             // 各函数跑完后，模块顶层（隔离的子 op 以外）由要管它的 pass 再看一遍（Pass::run_top）
             for q in &self.passes[i..i + n] {
                 q.run_top(cx, ssa, op, exec)?;
@@ -117,8 +124,19 @@ impl PassManager {
     }
 }
 
-/// 一组按函数的 pass：在一个函数上依次跑完
-struct Group<'p>(&'p [Box<dyn Pass>]);
+/// 跑 `f`；`on` 时往 stderr 打一行 pass 名与耗时（微秒）
+fn timed<T>(on: bool, name: &str, f: impl FnOnce() -> T) -> T {
+    if !on {
+        return f();
+    }
+    let t = std::time::Instant::now();
+    let r = f();
+    std::eprintln!("MLIRUNO_TIME\t{name}\t{}", t.elapsed().as_micros());
+    r
+}
+
+/// 一组按函数的 pass：在一个函数上依次跑完（第二项：是否计时，见 [`PassManager::timing`]）
+struct Group<'p>(&'p [Box<dyn Pass>], bool);
 
 impl Pass for Group<'_> {
     fn name(&self) -> &str {
@@ -135,7 +153,7 @@ impl Pass for Group<'_> {
         let mut op = op;
         for p in self.0 {
             let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
-            p.run(cx, ssa, op, exec)?;
+            timed(self.1, p.name(), || p.run(cx, ssa, op, exec))?;
             if ssa.op(op).exists() {
                 continue;
             }
