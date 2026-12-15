@@ -464,6 +464,18 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 while i < to && covered[i as usize] {
                     i += 1;
                 }
+                // 验证中（MLIRUNO_EXP_SROA16）：只被复制碰到的一段，长 32..=128 字节、是 16 的倍数时切成 16 字节一片（各片升成
+                // i128、之后 mem2reg 进寄存器；同 LLVM SROA 把只被整块复制的临时槽拆成寄存器值）——regex PikeVM::search 里
+                // mem::swap 两个 96 字节结构体的临时槽，原来整段留在栈上、三次 96 字节复制
+                let len = i - s;
+                if std::env::var_os("MLIRUNO_EXP_SROA16").is_some() && len > 16 && len <= 128 && len % 16 == 0 {
+                    let mut c = s;
+                    while c < i {
+                        parts.push(Part { start: c, end: c + 16, ty: None, ptr: None, align: 1 });
+                        c += 16;
+                    }
+                    continue;
+                }
                 parts.push(Part { start: s, end: i, ty: None, ptr: None, align: 1 });
             }
         };

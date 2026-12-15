@@ -1217,6 +1217,8 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             4 => self.v(&aarch64::Ldr { rt, rn: addr, offset, unscaled }),
             2 => self.v(&aarch64::Ldrh { rt, rn: addr, offset, unscaled }),
             1 => self.v(&aarch64::Ldrb { rt, rn: addr, offset, unscaled }),
+            // 16 字节：q 寄存器（复制就地展开用，见 intr.rs copy_inline）
+            16 => self.v(&aarch64::Ldr { rt: aarch64::DataReg::Fpr(aarch64::Fpr { size: aarch64::FpSize::Q, num: None }), rn: addr, offset, unscaled }),
             _ => return None,
         })
     }
@@ -1227,6 +1229,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         match bytes {
             4 => self.op(&aarch64::Str { data: v, kind, rn: addr, offset, unscaled }),
             2 => self.op(&aarch64::Strh { data: v, kind, rn: addr, offset, unscaled }),
+            16 => self.op(&aarch64::Str { data: v, kind: aarch64::DataKind::Fp(aarch64::FpSize::Q), rn: addr, offset, unscaled }),
             _ => self.op(&aarch64::Strb { data: v, kind, rn: addr, offset, unscaled }),
         };
     }
