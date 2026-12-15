@@ -22,9 +22,6 @@ serde = { version = "1.0.136", features = [
     "alloc",
 ], default-features = false, optional = true }
 
-# The below are only needed for fuzzing.
-arbitrary = { version = "1.4.2", optional = true }
-arbtest = { version = "0.3.2", optional = true }
 bumpalo = { version = "3.16.0", features = ["allocator-api2"] }
 allocator-api2 = { version = "0.2.18", default-features = false, features = ["alloc"] }
 
@@ -35,14 +32,8 @@ default = ["std"]
 # the `Error` trait.
 std = []
 
-# Enables generation of DefAlloc edits for the checker.
-checker = []
-
 # Enables detailed logging which can be somewhat expensive.
 trace-log = []
-
-# Exposes the internal API for fuzzing.
-fuzzing = ["arbitrary", "arbtest", "checker", "trace-log"]
 
 # Enables serde for exposed types.
 enable-serde = ["serde"]

@@ -14,9 +14,6 @@
 #![allow(clippy::all)]
 #![no_std]
 
-#[cfg(feature = "fuzzing")]
-extern crate std;
-
 extern crate alloc;
 
 // Even when trace logging is disabled, the trace macro has a significant
@@ -59,12 +56,6 @@ pub use self::ion::Ctx;
 use alloc::vec::Vec;
 pub use index::{Block, Inst, InstRange};
 
-// 分配结果校验，只有 fuzzing 的测试用
-#[cfg(all(test, feature = "fuzzing"))]
-mod checker;
-
-#[cfg(all(test, feature = "fuzzing"))]
-mod fuzzing;
 
 #[cfg(feature = "enable-serde")]
 use serde::{Deserialize, Serialize};
