@@ -318,6 +318,8 @@ struct Exp {
     entry_arg_unify: bool,
     /// `MLIRUNO_EXP_CHAINHINT`：拷进固定寄存器的值在唯一前驱链上定义时也提示（`def_hints`）
     chain_hint: bool,
+    /// `MLIRUNO_EXP_SHRINKWRAP`：序言 / 尾声挪到真用到帧的区域（[`Func::shrink_point`]）
+    shrink_wrap: bool,
 }
 
 impl Exp {
@@ -331,6 +333,7 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             entry_arg_unify: on("MLIRUNO_EXP_ENTRYUNIFY"),
             chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
+            shrink_wrap: on("MLIRUNO_EXP_SHRINKWRAP"),
         }
     }
 }
@@ -444,7 +447,15 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
         let fp_slot = fp.map(|_| self.new_slot());
         let n = if pushed != 0 && self.used + frame == 0 && !calls { 0 } else { (self.used + frame + pushed + 15) / 16 * 16 - pushed };
-        let mut c = Cursor { at: At::Start(entry) };
+        // 收缩包装：序言放在保存点（调用帧信息仍在函数开头，见下）
+        let wrap = if self.exp.shrink_wrap {
+            self.dup_rets_for_wrap();
+            self.shrink_point(&regs, fp, sp_in)
+        } else {
+            None
+        };
+        let fast: BTreeSet<OpId> = wrap.as_ref().map(|w| w.1.clone()).unwrap_or_default();
+        let mut c = Cursor { at: At::Start(wrap.as_ref().map_or(entry, |w| w.0)) };
         if n == 0 {
             self.cx.ssa.value_mut(self.sp1).define(sp_in);
             self.sp1 = sp_in;
@@ -480,11 +491,36 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let mut at: Vec<(RegClass, u8, i64)> = saves.iter().map(|&(class, r, slot)| (class, r, slot - cfa)).collect();
             at.extend(fp_slot.map(|slot| (RegClass::Int, regs.fp, slot - cfa)));
             at.extend(regs.lr.zip(self.ra_slot).map(|(lr, slot)| (RegClass::Int, lr, slot - cfa)));
-            self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
+            // 收缩包装时调用帧信息仍放在函数开头：展开只在调用处查，调用都在保存点之后建好帧的区域里，从开头起就按建好的帧描述
+            // 对它们都成立；快路径不调用、不会从那里展开（异步采样展开在快路径上会读错，可接受）。这样也不受之后挪块的影响
+            if wrap.is_some() {
+                let mut ci = Cursor { at: At::Start(entry) };
+                self.isa.frame_info(&mut self.cx, &mut ci, cfa, &at);
+            } else {
+                self.isa.frame_info(&mut self.cx, &mut c, cfa, &at);
+            }
+        }
+        if wrap.is_some() {
+            // 返回地址的保存跟着序言挪到保存点
+            if let Some(st) = self.ra_store {
+                self.cx.ssa.op_mut(st).move_to(c.at);
+            }
+            // 快路径的返回不读回返回地址（快路径不碰返回地址寄存器），用进入时的那个值
+            let ra = self.ra_store.and_then(|st| self.isa.roles().stored_value(self.ssa(), st));
+            for &r in &fast {
+                let op0 = self.ssa().op(r).operand(0);
+                if let (Some(ra), Some(d)) = (ra, self.ssa().value(op0).defining_op())
+                    && self.ra_loads.contains(&d)
+                {
+                    self.cx.ssa.op_mut(r).set_operand(0, ra);
+                    self.cx.ssa.op_mut(d).erase();
+                    self.ra_loads.retain(|&x| x != d);
+                }
+            }
         }
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
-        self.ret_fixups(&regs, n, &saves, fp_slot);
+        self.ret_fixups(&regs, n, &saves, fp_slot, &fast);
         self.sink_cold_edges();
         self.sink_edge_copies();
         self.thread_jumps();
@@ -778,6 +814,126 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         false
     }
 
+    /// 收缩包装前把小的返回块（只有拷贝、读回返回地址与返回）复制进以无条件跳转到它的前驱：返回块常是快慢两路的汇合点，
+    /// 不拆开的话它既不被保存点支配、又从保存点走得到，收缩包装做不成。读回返回地址的复制件也记进 `ra_loads`
+    fn dup_rets_for_wrap(&mut self) {
+        let roles = self.isa.roles();
+        let entry = self.ssa().region(self.region).blocks()[0];
+        for r in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(r).ops().collect();
+            let Some((&ret, body)) = ops.split_last() else { continue };
+            if r == entry || !roles.is_ret(self.ssa(), ret) || body.len() > 3 || !body.iter().all(|&o| self.ra_loads.contains(&o) || roles.copy_src(self.ssa(), o).is_some()) {
+                continue;
+            }
+            let preds = self.ssa().block(r).preds().to_vec();
+            if preds.len() < 2 {
+                continue;
+            }
+            for u in preds {
+                let j = u.op;
+                if roles.fall(self.ssa(), j).is_some() || self.ssa().op(j).successors().len() != 1 || !self.ssa().op(j).operands().is_empty() {
+                    continue;
+                }
+                let mut map = Mapping::new();
+                for &o in &ops {
+                    let c = self.cx.ssa.op_mut(o).clone_op(&mut map);
+                    self.cx.ssa.op_mut(c).insert(At::Before(j));
+                    if self.ra_loads.contains(&o) {
+                        self.ra_loads.push(c);
+                    }
+                }
+                self.cx.ssa.op_mut(j).erase();
+            }
+            if self.ssa().block(r).preds().is_empty() {
+                self.ra_loads.retain(|o| !ops.contains(o));
+                self.cx.ssa.block_mut(r).erase();
+            }
+        }
+    }
+
+    /// 收缩包装的保存点（同 LLVM ShrinkWrap）：用到被调用者保存寄存器、栈（序言之后的 sp、帧指针、进入时的 sp）或含调用的块的
+    /// 最近公共支配者 S。S 不是入口、不在循环里；每个返回要么被 S 支配（照常拆帧），要么从 S 走不到（快路径，不建帧也不拆）；
+    /// 快路径上不写返回地址寄存器（读回返回地址的除外）。给出（S，快路径的返回）；不满足、或没有快路径时不做
+    fn shrink_point(&self, regs: &RegFile, fp: Option<ValueId>, sp_in: ValueId) -> Option<(BlockId, BTreeSet<OpId>)> {
+        let roles = self.isa.roles();
+        let ssa = self.ssa();
+        let blocks = ssa.region(self.region).blocks().to_vec();
+        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
+        let dom = Dominators::new(&succs);
+        let dominates = |a: usize, mut b: usize| -> bool {
+            loop {
+                if a == b {
+                    return true;
+                }
+                match dom.idom[b] {
+                    Some(p) if p != b => b = p,
+                    _ => return false,
+                }
+            }
+        };
+        let special: BTreeSet<OpId> = self.ra_loads.iter().copied().chain(self.ra_store).collect();
+        let needs = |o: OpId| -> bool {
+            if special.contains(&o) {
+                return false;
+            }
+            if roles.is_call(ssa, o) {
+                return true;
+            }
+            let op = ssa.op(o);
+            op.operands().iter().chain(op.results()).any(|&v| v == self.sp1 || Some(v) == fp || v == sp_in || matches!(self.isa.reg_of(ssa.value(v).ty()), Some((c, Some(n))) if regs.is_callee(c, n)))
+        };
+        let fblocks: Vec<usize> = (0..blocks.len()).filter(|&k| ssa.block(blocks[k]).ops().any(needs)).collect();
+        let mut s = *fblocks.first()?;
+        for &k in &fblocks[1..] {
+            while !dominates(s, k) {
+                s = match dom.idom[s] {
+                    Some(p) if p != s => p,
+                    _ => return None,
+                };
+            }
+        }
+        if s == 0 || self.natural_loops(&blocks).iter().any(|(_, l)| l.contains(&blocks[s])) {
+            return None;
+        }
+        let mut reach = BTreeSet::from([s]);
+        let mut work = vec![s];
+        while let Some(x) = work.pop() {
+            for &y in &succs[x] {
+                if reach.insert(y) {
+                    work.push(y);
+                }
+            }
+        }
+        let mut fast = BTreeSet::new();
+        for (k, &b) in blocks.iter().enumerate() {
+            let Some(t) = ssa.block(b).ops().last() else { continue };
+            if !roles.is_ret(ssa, t) || dominates(s, k) {
+                continue;
+            }
+            if reach.contains(&k) {
+                return None;
+            }
+            fast.insert(t);
+        }
+        if fast.is_empty() {
+            return None;
+        }
+        if let Some(lr) = regs.lr {
+            for (k, &b) in blocks.iter().enumerate() {
+                if dominates(s, k) {
+                    continue;
+                }
+                for o in ssa.block(b).ops() {
+                    if !self.ra_loads.contains(&o) && ssa.op(o).results().iter().any(|&v| self.isa.reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(lr)))) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some((blocks[s], fast))
+    }
+
     /// 分配后把小的返回块复制进以无条件跳转到它的前驱（同 LLVM TailDuplication 对返回块）：返回块只有不超过两条拷贝和返回时，
     /// 前驱末尾的 `b` 换成这几条，省一次跳转；返回块没有前驱了就删掉
     fn tail_dup_ret(&mut self) {
@@ -891,7 +1047,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 返回前：返回地址拷进返回地址寄存器（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、帧指针、sp（帧大小 `n`）
-    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>) {
+    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>, fast: &BTreeSet<OpId>) {
         let sp1 = self.sp1;
         let roles = self.isa.roles();
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
@@ -905,6 +1061,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     let lr = self.isa.mv(&mut self.cx, &mut c, target, lr_reg);
                     self.cx.ssa.op_mut(r).set_operand(0, lr);
                 }
+            }
+            // 收缩包装的快路径：没建帧，不拆
+            if fast.contains(&r) {
+                continue;
             }
             let mut i = 0;
             while i < saves.len() {
