@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, ValueId};
 
-use super::branch::JT_ENTRY16;
+use super::branch::{JT_ENTRY16, JT_ENTRY32};
 use super::common::gpr_read;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, Target, mlir};
 
@@ -49,8 +49,13 @@ const OP: &str = "aarch64.br_table";
 
 /// `adr x17, #16`、`ldrsh x16, [x17, x16, lsl #1]`、`add x16, x17, x16, lsl #2`、`br x16`（llvm-mc -show-encoding）
 const CODE: [u32; 4] = [0x1000_0091, 0x78B0_7A30, 0x8B10_0A30, 0xD61F_0200];
+/// 32 位表项的形式：`adr x17, #16`、`ldrsw x16, [x17, x16, lsl #2]`、`add x16, x17, x16`、`br x16`（llvm-mc -show-encoding）
+const CODE32: [u32; 4] = [0x1000_0091, 0xB8B0_7A30, 0x8B10_0230, 0xD61F_0200];
 /// 表头相对本 op 开头的字节偏移
 pub(super) const TABLE: usize = 16;
+/// 所在函数的 op 超过这么多个（按每个 4 字节估，留出伪指令展开的余量）时表项用 32 位：16 位表项只够 ±128 KiB
+/// （同 LLVM 按距离选表项宽度；rust-analyzer hir-ty 的 exec_intrinsic 表项距离 135388 字节）
+const WIDE_OPS: usize = 16384;
 
 impl BrTable {
     /// 下标寄存器（x16）
@@ -68,6 +73,13 @@ impl BrTable {
             _ => Err(PrintError::new(format!("{OP}：下标须在 x16、占位须在 x17，或下标在 x0 ~ x15、占位同下标"))),
         }
     }
+
+    /// 所在函数大到 16 位表项可能放不下：用 32 位表项（[`WIDE_OPS`]）
+    fn wide(&self, ssa: &SsaCfg<'_>) -> bool {
+        let Some(&b) = self.targets.first() else { return false };
+        let Some(r) = ssa.block(b).parent() else { return false };
+        ssa.region(r).blocks().iter().map(|&x| ssa.block(x).ops().count()).sum::<usize>() > WIDE_OPS
+    }
 }
 
 impl<'a> AsmParse<'a> for BrTable {
@@ -81,6 +93,13 @@ impl<'a> AsmParse<'a> for BrTable {
 impl AsmPrint for BrTable {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
         let n = self.check(ssa)?;
+        if self.wide(ssa) {
+            let mut s = format!("adr x17, 1f\n\tldrsw x16, [x17, x{n}, lsl #2]\n\tadd x16, x17, x16\n\tbr x16\n1:");
+            for &b in &self.targets {
+                s.push_str(&format!("\n\t.word {} - 1b", p.label(b)?));
+            }
+            return Ok(s);
+        }
         let mut s = format!("adr x17, 1f\n\tldrsh x16, [x17, x{n}, lsl #1]\n\tadd x16, x17, x16, lsl #2\n\tbr x16\n1:");
         for &b in &self.targets {
             s.push_str(&format!("\n\t.hword ({} - 1b) >> 2", p.label(b)?));
@@ -103,6 +122,16 @@ impl<'a> MCParse<'a> for BrTable {
 impl MCPrint for BrTable {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let n = self.check(ssa)?;
+        if self.wide(ssa) {
+            for (k, w) in CODE32.into_iter().enumerate() {
+                out.u32_le(if k == 1 { (w & !(0x1F << 16)) | (u32::from(n) << 16) } else { w });
+            }
+            for (k, &b) in self.targets.iter().enumerate() {
+                out.fixup(TABLE + 4 * k, JT_ENTRY32, Target::Block(b), 0);
+                out.bytes(&[0, 0, 0, 0]);
+            }
+            return Ok(());
+        }
         for (k, w) in CODE.into_iter().enumerate() {
             // `ldrsh` 的 Rm 是下标寄存器
             out.u32_le(if k == 1 { (w & !(0x1F << 16)) | (u32::from(n) << 16) } else { w });

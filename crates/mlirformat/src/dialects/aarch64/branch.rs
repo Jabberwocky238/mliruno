@@ -59,6 +59,8 @@ pub(super) const TPREL_LO12_NC: FixupKind = FixupKind(15);
 
 /// 跳转表的一项（[`BrTable`](super::BrTable)）：有符号半字，（目标 − 表头）/ 4；表头 = op 开头 + 16
 pub(super) const JT_ENTRY16: FixupKind = FixupKind(16);
+/// 跳转表的一项（32 位表项，大函数用）：有符号字，目标 − 表头（字节）；表头 = op 开头 + 16
+pub(super) const JT_ENTRY32: FixupKind = FixupKind(17);
 
 /// aarch64 的 fixup 回填：PC 为本指令开头，位移以 4 字节为单位。
 #[derive(Debug, Default)]
@@ -112,6 +114,7 @@ impl Fixups for Aarch64Fixups {
             14 => "tprel_hi12",
             15 => "tprel_lo12_nc",
             16 => "jt_entry16",
+            17 => "jt_entry32",
             _ => return None,
         })
     }
@@ -125,6 +128,13 @@ impl Fixups for Aarch64Fixups {
             let h = ((off >> 2) as i16).to_le_bytes();
             let at = insn.get_mut(f.at..f.at + 2).ok_or_else(|| PrintError::new("跳转表项越界"))?;
             at.copy_from_slice(&h);
+            return Ok(());
+        }
+        if f.kind == JT_ENTRY32 {
+            let off = target - (f.insn + super::br_table::TABLE) as i64;
+            let w = i32::try_from(off).map_err(|_| PrintError::new(format!("跳转表项 {off} 超出 32 位")))?;
+            let at = insn.get_mut(f.at..f.at + 4).ok_or_else(|| PrintError::new("跳转表项越界"))?;
+            at.copy_from_slice(&w.to_le_bytes());
             return Ok(());
         }
         let (bits, lsb) = field_of(f.kind).ok_or_else(|| PrintError::new(format!("未知的 fixup 种类 {}", f.kind.0)))?;
