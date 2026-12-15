@@ -133,14 +133,25 @@ impl<'a> Rule<'a> for MemcpyForward {
         let src = m1.src;
         let src_root = alias::root_alloca(ssa, src);
         let Some(b1) = ssa.op(c1).parent_block() else { return false };
+        // 验证中（MLIRUNO_EXP_CPYFWD2）：S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
+        // 地址没逃逸的 alloca 不算改到 S
+        let exp2 = std::env::var_os("MLIRUNO_EXP_CPYFWD2").is_some();
+        let mut drop_life: Vec<OpId> = Vec::new();
         // 从 `from`（不含）往后到 `to`（不含；None 到块尾）之间的 op 都改不到 S
-        let clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
+        let mut clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
             let mut at = from.map_or(first, |f| ssa.op(f).next());
             while let Some(o) = at {
                 if Some(o) == to {
                     return true;
                 }
-                if may_write(rw, o, src_root) {
+                let x = ssa.op(o);
+                let own_life = exp2
+                    && src_root.is_some()
+                    && (x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>())
+                    && x.operands().first().is_some_and(|&p| alias::root_alloca(ssa, p) == src_root);
+                if own_life {
+                    drop_life.push(o);
+                } else if may_write(rw, o, src_root, exp2) {
                     return false;
                 }
                 at = ssa.op(o).next();
@@ -185,6 +196,10 @@ impl<'a> Rule<'a> for MemcpyForward {
                 return false;
             }
         }
+        for o in drop_life {
+            rw.erase(o);
+        }
+        let ssa = rw.ssa();
         let dst_root = alias::root_alloca(ssa, r.dst);
         let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
         let (dst, len, is_volatile) = (r.dst, r.len, r.is_volatile.clone());
@@ -200,10 +215,19 @@ impl<'a> Rule<'a> for MemcpyForward {
 
 /// `o` 可能改到根对象是 `src_root` 的内存（`None`：根对象不是 alloca，任何写都算）：lifetime 看是不是同一个 alloca；其余按访存
 /// 事实，写 / 释放的地址都落在别的 alloca 上才不算；访存不明的 op 算
-fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>) -> bool {
+fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, exp2: bool) -> bool {
     let ssa = rw.ssa();
     let x = ssa.op(o);
-    let other = |p: ValueId| src_root.is_some() && alias::root_alloca(ssa, p).is_some_and(|d| Some(d) != src_root);
+    // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `alias::escapes`：
+    // 除了作读写的地址、gep 的基址以外的用处都算逃逸）
+    let private = |a: OpId| {
+        alias::uses_of(ssa, ssa.op(a).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
+    };
+    let other = |p: ValueId| match (src_root, alias::root_alloca(ssa, p)) {
+        (Some(s), Some(d)) => d != s,
+        (None, Some(d)) => exp2 && private(d),
+        _ => false,
+    };
     if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
         return !x.operands().first().is_some_and(|&p| other(p));
     }
