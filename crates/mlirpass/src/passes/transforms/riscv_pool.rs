@@ -52,6 +52,17 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
     if cands.is_empty() {
         return Ok(());
     }
+    // 试验开关 MLIRUNO_EXP_POOLNEAR：同一块里不远处前面有另一个候选、两者之差放得进 12 位立即数时，不进池，改成
+    // 「前者 + 差」（一条 addi，不读内存）；只算剩下的进池
+    let near = if std::env::var_os("MLIRUNO_EXP_POOLNEAR").is_some() { near_bases(ssa, &cands) } else { alloc::vec![None; cands.len()] };
+    if near.iter().any(Option::is_some) {
+        count.clear();
+        for (k, &(_, _, v)) in cands.iter().enumerate() {
+            if near[k].is_none() {
+                *count.entry(v).or_default() += 1;
+            }
+        }
+    }
     let w: usize = (X::BITS / 8) as usize;
     let per_base = 4096 / w;
     let mut ranked: Vec<(i64, usize)> = count.into_iter().collect();
@@ -62,7 +73,18 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
     let mut cx = Cx::new(ssa, dialects);
     // 各函数：入口算基址，常量改成从池里取
     let mut base_vals: BTreeMap<OpId, Vec<ValueId>> = BTreeMap::new();
-    for &(o, r, v) in &cands {
+    // 各候选改完之后放着它的值的 SSA 值（近值折叠的基）
+    let mut held: Vec<ValueId> = cands.iter().map(|&(_, r, _)| r).collect();
+    for (k, &(o, r, v)) in cands.iter().enumerate() {
+        if let Some(j) = near[k] {
+            let d = v - cands[j].2;
+            let mut c = Cursor { at: At::Before(o) };
+            let x = cx.val(&mut c, &riscv::Addi { rs1: held[j], rd: Gpr::default(), imm: Lo12::Imm(d) });
+            cx.ssa.value_mut(r).replace_all_uses(x);
+            erase_chain(cx.ssa, o);
+            held[k] = x;
+            continue;
+        }
         let Some(&i) = slot.get(&v) else { continue };
         let f = func_of(cx.ssa, o).ok_or("常量不在函数里")?;
         if !base_vals.contains_key(&f) {
@@ -78,6 +100,7 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
         let x = cx.val(&mut c, &X::load_word(base, rd, offset));
         cx.ssa.value_mut(r).replace_all_uses(x);
         erase_chain(cx.ssa, o);
+        held[k] = x;
     }
     // 调用模块外 / 经指针之后重算基址
     for &f in &funcs {
@@ -111,6 +134,45 @@ pub(super) fn run<X: RvXlen>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId
         },
     );
     Ok(())
+}
+
+/// 近值折叠最远隔几条 op（隔得越远，基的活跃范围越长、越占寄存器）
+const NEAR_WINDOW: usize = 16;
+
+/// 各候选的近值基：同一块里前面最近的、隔着不超过 [`NEAR_WINDOW`] 条 op、中间没有调用、值相差在 12 位立即数里的候选
+fn near_bases(ssa: &SsaCfg<'_>, cands: &[(OpId, ValueId, i64)]) -> Vec<Option<usize>> {
+    // 候选所在的块与块里的位置
+    let mut pos: BTreeMap<OpId, (mlircontext::BlockId, usize)> = BTreeMap::new();
+    let mut seen: BTreeSet<mlircontext::BlockId> = BTreeSet::new();
+    for &(o, _, _) in cands {
+        if let Some(b) = ssa.op(o).parent_block()
+            && seen.insert(b)
+        {
+            for (i, x) in ssa.block(b).ops().enumerate() {
+                pos.insert(x, (b, i));
+            }
+        }
+    }
+    let mut out = alloc::vec![None; cands.len()];
+    for k in 1..cands.len() {
+        let (o, _, v) = cands[k];
+        let Some(&(b, i)) = pos.get(&o) else { continue };
+        // 往前找：同块、窗口内的候选里第一个差值放得进立即数的；中间隔着调用就停
+        for j in (0..k).rev() {
+            let Some(&(jb, ji)) = pos.get(&cands[j].0) else { break };
+            if jb != b || ji >= i || i - ji > NEAR_WINDOW {
+                break;
+            }
+            if ssa.block(b).ops().skip(ji + 1).take(i - ji - 1).any(|x| matches!(ssa.op(x).name(), "riscv.call" | "riscv.jalr")) {
+                break;
+            }
+            if v.checked_sub(cands[j].2).is_some_and(|d| (-2048..=2047).contains(&d)) {
+                out[k] = Some(j);
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// 函数 `f` 里的 op（各块依次）
