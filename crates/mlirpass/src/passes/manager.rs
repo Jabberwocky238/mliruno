@@ -238,7 +238,9 @@ impl Pass for Nest {
 /// 借出、归还要独占父 IR，只能一个线程做：每一轮里并行跑这一批的同时，另一个任务归还上一批、借出下一批，
 /// 借还不占关键路径
 pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &dyn Exec) -> Result<(), PassError> {
-    if ops.len() <= 1 || exec.threads() <= 1 || pass.reads_outer_symbols() {
+    // 单线程也照样借出（只是不并行）：原地跑与借出跑的编号次序不同，后面按编号排序的地方产物会分叉；借出与否只看 op，
+    // 不看线程数，任何线程数产物逐字节相同
+    if ops.len() <= 1 || pass.reads_outer_symbols() {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
     let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 32).collect();

@@ -37,13 +37,12 @@ impl Pass for CommonSubexpressionElimination {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
         // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
+        // 单线程也同样先逐个借出处理（不看线程数），任何线程数产物逐字节相同
         let mut skip = IdSet::default();
-        if exec.threads() > 1 {
-            let children = isolated_children(cx.ctx(), ssa, op);
-            if children.len() > 1 {
-                run_each(self, cx, ssa, children.clone(), exec)?;
-                skip.extend(children);
-            }
+        let children = isolated_children(cx.ctx(), ssa, op);
+        if children.len() > 1 {
+            run_each(self, cx, ssa, children.clone(), exec)?;
+            skip.extend(children);
         }
         eliminate(cx.dialects(), cx.ctx(), ssa, op, &skip);
         Ok(())

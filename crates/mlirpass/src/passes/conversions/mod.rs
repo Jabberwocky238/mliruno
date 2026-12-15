@@ -953,7 +953,8 @@ impl Split {
                 units.extend(ssa.block(b).ops().filter(|&o| !ssa.op(o).regions().is_empty() && cx.ctx().has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE)));
             }
         }
-        if units.len() < 2 || exec.threads() <= 1 {
+        // 单线程也照样借出逐个跑（不看线程数），任何线程数产物逐字节相同
+        if units.len() < 2 {
             return work(ssa, root, &[], Vec::new());
         }
         let mut lent: Vec<(OpId, SsaCfg<'a>)> = Vec::with_capacity(units.len());
