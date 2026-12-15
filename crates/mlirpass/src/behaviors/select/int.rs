@@ -160,8 +160,8 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> 
     let (flags, c) = emit_chain(e, t)?;
     let lc = chain_leaf::<E>(e.rw(), l)?;
     let w = E::width_of(e.rw().ssa().value(lc.lhs).ty())?;
-    let cond = E::int_cond(lc.predicate, w);
     let a = e.get(lc.lhs)?;
+    let cond = E::int_cond(lc.predicate, w);
     let b = match e.const_int(lc.rhs) {
         Some(k) => Ok(k),
         None => Err(e.get(lc.rhs)?),
@@ -172,6 +172,10 @@ pub(crate) fn emit_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) -> 
 
 /// 条件链出完指令后删掉（节点、叶子都没人用了）
 pub(crate) fn erase_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) {
+    // 同一个叶子可能在链里出现两次（多处使用的叶子，[`chain_leaf`]）：第一次走到时已经删了
+    if !e.rw().ssa().value(v).exists() {
+        return;
+    }
     let Some(d) = e.rw().ssa().value(v).defining_op() else { return };
     let ssa = e.rw().ssa();
     if ssa.op(d).results().iter().any(|&r| ssa.value(r).has_uses()) {
@@ -189,7 +193,7 @@ pub(crate) fn erase_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) {
 }
 
 /// `x` 是 `i1` 取反 `xor c, true`：`c`
-fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
+pub(crate) fn not_of(rw: &Rewriter<'_, '_>, x: ValueId) -> Option<ValueId> {
     let ssa = rw.ssa();
     // 用的地方都要求另一边是比较的结果，本来就是 `i1`
     let n = ssa.value(x).defining::<llvm::XOrOp>()?;
@@ -288,12 +292,16 @@ pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
 pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
     let ax = E::HighBits::anyext(w);
     let a = e.get(lhs)?;
-    let a = if ax && w < 32 { e.sext(a, w) } else { a };
-    let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k)) {
+    // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
+    let ldrs = std::env::var_os("MLIRUNO_EXP_LDRS").is_some();
+    let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
+    // 试验开关（验证中，默认关）：移位的 12 位立即数（见 [`Isel::CMP_LSL12`]）
+    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096 && std::env::var_os("MLIRUNO_EXP_CMPLSL").is_some();
+    let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
         Some(k) => Ok(k),
         None => {
             let b = e.get(rhs)?;
-            Err(if ax && w < 32 { e.sext(b, w) } else { b })
+            Err(if ax && w < 32 && !(ldrs && e.sign_extended(b, w)) { e.sext(b, w) } else { b })
         }
     };
     let flags = match (ax, b) {
@@ -487,6 +495,23 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
                 return Some((f, E::int_cond(pred, 32)));
             }
         }
+    }
+    // 试验开关（验证中，默认关）：窄整数的无符号比较，左边是零扩展的值减常量 `c`（`(b - c) <u k`，`b` 是 `ldrb` 读的字节），
+    // 右边常量 `k <= 2^w - c` 时按 32 位直接比，不先 `sxtb`（`b >= c` 时两边是同一个数；`b < c` 时 32 位的差回绕得很大、
+    // `w` 位的差 >= 2^w - c >= k，都不成立；同 LLVM 的 hex 解码 `sub w, w, #0x41; cmp w, #6`）
+    if std::env::var_os("MLIRUNO_EXP_ZXSUB").is_some()
+        && matches!(pred, P::Ult | P::Uge)
+        && w < 32
+        && E::HighBits::anyext(w)
+        && let Some(k) = e.const_int(c.rhs).map(|k| k & ((1i64 << w) - 1))
+        && E::imm_arith(k)
+        && let Some(a) = e.get(c.lhs)
+        && let Some((b, d)) = e.minus_imm(a)
+        && (1..(1i64 << w)).contains(&d)
+        && k <= (1i64 << w) - d
+        && e.zero_extended(b, w)
+    {
+        return Some((e.w32().cmp_imm(a, k), E::int_cond(pred, 32)));
     }
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
     Some((flags, E::int_cond(c.predicate, w)))

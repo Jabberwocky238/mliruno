@@ -33,7 +33,7 @@ pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWi
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
-pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, emit_chain, erase_chain};
+pub(crate) use int::{bool_signed, fused_into_branch, icmp, register as register_int, register_arith, saturating_cast, saturating_inner, splat_scalar, flag_users, cond_flags, erase_if_dead, chain_root, emit_chain, erase_chain, not_of};
 
 /// 源 op 的选指令：在 `op` 之前用目标的发射器 `t` 发指令并替换 `op`；这个目标不支持时返回 `false`（不改 IR）
 pub(crate) trait Select<'a> {
@@ -282,6 +282,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn const_wide(&self, v: ValueId) -> Option<i128>;
     /// `v` 是整数常量时按其位宽规范化后的值
     fn const_int(&self, v: ValueId) -> Option<i64>;
+    /// `v` 是 `x - d`（`d` 为正的立即数）时的（x，d）；目标没有时 `None`
+    fn minus_imm(&self, _v: ValueId) -> Option<(ValueId, i64)> {
+        None
+    }
     /// `v` 已经是从不多于 `w` 位零扩展来的（如零扩展的取数），`zext` 不用再扩展
     fn zero_extended(&mut self, _: ValueId, _: u32) -> bool {
         false
@@ -331,6 +335,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn w32(&mut self) -> Self::W32<'_>;
     /// 目标有 32 × 32 → 64 位无符号乘（aarch64 `umull`）：两边都是 `i32` 零扩展的 `i64` 乘法用 [`Isel::mul_u32`]
     const MUL_U32: bool = false;
+    /// 目标有按一位跳转（aarch64 `tbz` / `tbnz`）：只给条件跳转用的单个位测试出 [`Test::Bit`]
+    const BIT_TEST: bool = false;
+    /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`Isel::cmp_imm`]
+    const CMP_LSL12: bool = false;
+    /// 已转换的值 `x` 只取决于另一个值的某一位、且非零当且仅当那一位为 1（与 2 的幂、逻辑右移到只剩最高位）：（那个值，位）
+    fn single_bit(&self, _x: ValueId) -> Option<(ValueId, u8)> {
+        None
+    }
     /// 目标有条件比较（aarch64 `ccmp`）：条件是比较的与 / 或时连成一串，见 [`Isel::ccmp`]
     const CCMP: bool = false;
     /// 条件比较：前面的标志 `flags` 满足条件码 `pcond` 时按 `a` 与 `b`（常量或寄存器，`wide` 时 64 位）比较，否则标志取成
@@ -498,6 +510,8 @@ pub(crate) trait FIsel<'s, 'a> {
 pub(crate) enum Test<F> {
     Flags(F, u8),
     Nonzero(ValueId),
+    /// 值的第 `k` 位为 1（只在 [`Isel::BIT_TEST`] 为真的目标上出现：aarch64 `tbnz` / 取反 `tbz`）
+    Bit(ValueId, u8),
 }
 
 /// 跳转目标与块参数

@@ -95,6 +95,36 @@ impl<'a> Branch<'a> for aarch64::Cbz {
 }
 
 /// 后继：0 是跳转目标，1 是落空目标
+impl<'a> Branch<'a> for aarch64::Tbz {
+    fn successor_operands(&self, i: usize) -> &[ValueId] {
+        if i == 0 { &self.dest_args } else { &self.fall_args }
+    }
+
+    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+        if i == 0 {
+            self.dest_args = vs;
+        } else {
+            self.fall_args = vs;
+        }
+    }
+}
+
+/// 后继：0 是跳转目标，1 是落空目标
+impl<'a> Branch<'a> for aarch64::Tbnz {
+    fn successor_operands(&self, i: usize) -> &[ValueId] {
+        if i == 0 { &self.dest_args } else { &self.fall_args }
+    }
+
+    fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
+        if i == 0 {
+            self.dest_args = vs;
+        } else {
+            self.fall_args = vs;
+        }
+    }
+}
+
+/// 后继：0 是跳转目标，1 是落空目标
 impl<'a> Branch<'a> for aarch64::Cbnz {
     fn successor_operands(&self, i: usize) -> &[ValueId] {
         if i == 0 { &self.dest_args } else { &self.fall_args }

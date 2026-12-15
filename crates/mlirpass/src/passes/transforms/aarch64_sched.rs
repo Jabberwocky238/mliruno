@@ -190,6 +190,8 @@ fn model() -> Model {
     m.pure::<aarch64::Pmull>(4);
     m.pure::<aarch64::Crc32cb>(2).pure::<aarch64::Crc32ch>(2).pure::<aarch64::Crc32cw>(2).pure::<aarch64::Crc32cx>(2);
     // 访存
+    // `ldp`（分配前合成，见 aarch64-ext-elim 的 pair_loads）：两个结果都按取数的延迟算
+    m.load::<aarch64::Ldp>(4);
     m.load::<aarch64::Ldr>(4).load::<aarch64::Ldrb>(4).load::<aarch64::Ldrh>(4).load::<aarch64::Ldrsb>(4).load::<aarch64::Ldrsh>(4).load::<aarch64::Ldrsw>(4);
     m.store::<aarch64::Str>().store::<aarch64::Strb>().store::<aarch64::Strh>();
     // 后变址（分配前合成，见 aarch64-ext-elim 的 post_index）：回写的基址按取数的延迟算，偏保守
@@ -208,7 +210,7 @@ fn model() -> Model {
     // CNT / ADDV（字节）：A510 同为 3 / 4
     m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
     // FCVTL / FCVTN：A510 同为 4
-    m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4).pure::<aarch64::Fcvtn2V4s>(4);
+    m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4).pure::<aarch64::Fcvtn2V4s>(4).pure::<aarch64::Bfm>(2);
     // DUP（element / general）：A510 为 3
     m.pure::<aarch64::DupLane16b>(3).pure::<aarch64::DupLane8h>(3).pure::<aarch64::DupLane4s>(3).pure::<aarch64::DupLane2d>(3);
     m.pure::<aarch64::DupGpr16b>(3).pure::<aarch64::DupGpr8b>(3).pure::<aarch64::DupGpr8h>(3).pure::<aarch64::DupGpr4s>(3).pure::<aarch64::DupGpr2d>(3);
@@ -245,6 +247,7 @@ fn model() -> Model {
     m.pure::<aarch64::UaddwV8b>(3).pure::<aarch64::Uaddw2V16b>(3).pure::<aarch64::UaddwV4h>(3).pure::<aarch64::Uaddw2V8h>(3).pure::<aarch64::UaddwV2s>(3).pure::<aarch64::Uaddw2V4s>(3).pure::<aarch64::SaddwV8b>(3).pure::<aarch64::Saddw2V16b>(3).pure::<aarch64::SaddwV4h>(3).pure::<aarch64::Saddw2V8h>(3).pure::<aarch64::SaddwV2s>(3).pure::<aarch64::Saddw2V4s>(3);
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1).barrier::<aarch64::BrTable>(1);
+    m.barrier::<aarch64::Tbz>(1).barrier::<aarch64::Tbnz>(1);
     m.barrier::<aarch64::Invoke>(1).barrier::<aarch64::LandingPad>(1);
     m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1).barrier::<aarch64::AsmBlob>(1);
     m

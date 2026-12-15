@@ -147,6 +147,7 @@ impl Aarch64 {
         roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>().add::<aarch64::Invoke>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
+        roles.add::<aarch64::Tbz>().add::<aarch64::Tbnz>();
         roles.add::<aarch64::OrrV>();
         roles.add::<aarch64::AddsImm>().add::<aarch64::SubsImm>().add::<aarch64::AddShift>().add::<aarch64::SubShift>().add::<aarch64::AddsShift>().add::<aarch64::SubsShift>().add::<aarch64::AddExt>().add::<aarch64::SubExt>();
         roles.add::<aarch64::AndImm>().add::<aarch64::OrrImm>().add::<aarch64::EorImm>().add::<aarch64::AndsImm>().add::<aarch64::AndShift>().add::<aarch64::OrrShift>().add::<aarch64::EorShift>().add::<aarch64::AndsShift>();
@@ -928,6 +929,18 @@ impl<'a> MachineOp<'a> for aarch64::Cbz {
 }
 
 impl<'a> MachineOp<'a> for aarch64::Cbnz {
+    fn fall(&self) -> Option<usize> {
+        Some(1)
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Tbz {
+    fn fall(&self) -> Option<usize> {
+        Some(1)
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Tbnz {
     fn fall(&self) -> Option<usize> {
         Some(1)
     }

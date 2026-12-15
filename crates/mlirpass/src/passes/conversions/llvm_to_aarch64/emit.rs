@@ -530,6 +530,23 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if self.is_zero_reg(a) {
             return self.v(&aarch64::Movz { rd, imm16: 0, hw: 0 });
         }
+        // 试验开关（验证中，默认关）：一条指令的常量（`movz` / `movn`、零寄存器上的 `orr #imm`）在目标寄存器里重新物化，
+        // 不经原来的寄存器拷贝（同一常量给几个实参时 `mov x11, #1; mov x3, x11; mov x4, x11` → 各自 `mov`；原来的没人用就删）
+        if std::env::var_os("MLIRUNO_EXP_ARGIMM").is_some() {
+            let ssa = self.rw.ssa();
+            let wide = |g: Gpr| g.wide == rd.wide;
+            if let Some(m) = ssa.value(a).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
+                return self.v(&aarch64::Movz { rd, ..m });
+            }
+            if let Some(m) = ssa.value(a).defining::<aarch64::Movn>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
+                return self.v(&aarch64::Movn { rd, ..m });
+            }
+            if let Some(m) = ssa.value(a).defining::<aarch64::OrrImm>().filter(|m| m.rd.num.is_none() && wide(m.rd))
+                && self.is_zero_reg(m.rn)
+            {
+                return self.v(&aarch64::OrrImm { rd, ..m });
+            }
+        }
         self.v(&aarch64::AddImm { rn: a, rd, imm: Lo12::Imm(0), lsl12: false })
     }
 
@@ -608,6 +625,12 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             }
             Test::Nonzero(rt) => {
                 rw.create_at(&aarch64::Cbnz { rt, wide: true, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            }
+            Test::Bit(rt, bit) if negate => {
+                rw.create_at(&aarch64::Tbz { rt, bit, dest, dest_args, fall, fall_args, ..Default::default() }, at);
+            }
+            Test::Bit(rt, bit) => {
+                rw.create_at(&aarch64::Tbnz { rt, bit, dest, dest_args, fall, fall_args, ..Default::default() }, at);
             }
         }
     }
@@ -811,6 +834,41 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        // 试验开关（验证中，默认关）：`(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
+        // （同 LLVM 的位段插入；hex 解码把一个字节放进低 8 位：`and; ubfx; orr` → `bfxil`）
+        if std::env::var_os("MLIRUNO_EXP_BFXIL").is_some() {
+            let bits = u32::from(W::BITS);
+            let full = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+            let ssa = self.rw.ssa();
+            let single = |v: ValueId| ssa.value(v).uses().len() == 1;
+            // `v` 是 `y & (2^n - 1)`（`and #imm` 或 `ubfx #0, #n`）：（y，n）
+            let low = |v: ValueId| -> Option<(ValueId, u32)> {
+                if let Some(m) = ssa.value(v).defining::<aarch64::AndImm>()
+                    && m.imm != 0
+                    && (m.imm & m.imm.wrapping_add(1)) == 0
+                {
+                    return Some((m.rn, m.imm.trailing_ones()));
+                }
+                let u = ssa.value(v).defining::<aarch64::Ubfm>()?;
+                (u.immr == 0).then(|| (u.rn, u32::from(u.imms) + 1))
+            };
+            // `v` 是 `x & ~(2^n - 1)`：（x，n）
+            let high = |v: ValueId| -> Option<(ValueId, u32)> {
+                let m = ssa.value(v).defining::<aarch64::AndImm>()?;
+                let lowmask = !m.imm & full;
+                (lowmask != 0 && (lowmask & lowmask.wrapping_add(1)) == 0).then(|| (m.rn, lowmask.trailing_ones()))
+            };
+            for (p, q) in [(a, b), (b, a)] {
+                if let (Some((x, n)), Some((y, n2))) = (high(p), low(q))
+                    && n == n2
+                    && n < bits
+                    && single(p)
+                    && single(q)
+                {
+                    return self.v(&aarch64::Bfm { rd_in: x, rn: y, rd: self.xv(), immr: 0, imms: (n - 1) as u8 });
+                }
+            }
+        }
         if let Some(x) = self.inverted(b) {
             return self.v(&aarch64::OrnShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
@@ -879,6 +937,34 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     const MUL_U32: bool = true;
+    const BIT_TEST: bool = true;
+    const CMP_LSL12: bool = true;
+
+    /// `and x, #2^k` 的第 k 位；`lsr x, #(宽 - 1)`（`ubfm x, #63, #63` / W 的 `#31, #31`）的最高位
+    /// `sub #d`，或 `add` 负的立即数
+    fn minus_imm(&self, v: ValueId) -> Option<(ValueId, i64)> {
+        let val = self.rw.ssa().value(v);
+        if let Some(s) = val.defining::<aarch64::SubImm>().filter(|s| !s.lsl12) {
+            return Some((s.rn, i64::from(s.imm12)));
+        }
+        let a = val.defining::<aarch64::AddImm>().filter(|a| !a.lsl12)?;
+        match a.imm {
+            Lo12::Imm(k) if k < 0 => Some((a.rn, -k)),
+            _ => None,
+        }
+    }
+
+    fn single_bit(&self, x: ValueId) -> Option<(ValueId, u8)> {
+        let val = self.rw.ssa().value(x);
+        if let Some(a) = val.defining::<aarch64::AndImm>()
+            && a.imm.is_power_of_two()
+        {
+            return Some((a.rn, a.imm.trailing_zeros() as u8));
+        }
+        let u = val.defining::<aarch64::Ubfm>()?;
+        let top = if u.rd.wide { 63 } else { 31 };
+        (u.immr == top && u.imms == top).then_some((u.rn, top))
+    }
 
     /// `and` 低位掩码、`ubfm` 零扩展 / 取位段、`sbfm` 符号扩展（源已知非负且装得下）、`movz` 常量
     fn known_max(&self, v: ValueId) -> Option<u64> {
@@ -894,7 +980,8 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             let bits = if u.rd.wide { 64 } else { 32 };
             // 取位段（`imms >= immr`）：宽 imms - immr + 1；左移（`imms < immr`）：宽 imms + 1 再左移，按上界算
             let width = if u.imms >= u.immr { u32::from(u.imms - u.immr) + 1 } else { (u32::from(u.imms) + 1 + (bits - u32::from(u.immr))).min(bits) };
-            return Some(if width >= 64 { u64::MAX } else { (1u64 << width) - 1 });
+            let by_width = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+            return Some(by_width);
         }
         if let Some(s) = val.defining::<aarch64::Sbfm>()
             && s.immr == 0
@@ -1271,6 +1358,16 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if (-4095..0).contains(&c) {
             return self.flags(&aarch64::AddsImm { rn: a, rd: self.zr(), imm12: (-c) as u16, lsl12: false });
         }
+        // 试验开关（验证中，默认关）：低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
+        // 寄存器（map get 扫描循环每圈的 `mov x15, #0x100000`；同 LLVM）
+        if std::env::var_os("MLIRUNO_EXP_CMPLSL").is_some() && c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
+            let imm12 = (c.unsigned_abs() >> 12) as u16;
+            return if c > 0 {
+                self.flags(&aarch64::SubsImm { rn: a, rd: self.zr(), imm12, lsl12: true })
+            } else {
+                self.flags(&aarch64::AddsImm { rn: a, rd: self.zr(), imm12, lsl12: true })
+            };
+        }
         let k = self.li(c);
         self.cmp(a, k)
     }
@@ -1329,5 +1426,8 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         (w >= 8 && (v.defining::<aarch64::Ldrsb>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide)) || v.defining::<aarch64::LdrsbReg>().is_some_and(|l| l.rt.wide)))
             || (w >= 16 && (v.defining::<aarch64::Ldrsh>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide)) || v.defining::<aarch64::LdrshReg>().is_some_and(|l| l.rt.wide)))
             || (w >= 32 && (v.defining::<aarch64::Ldrsw>().is_some() || v.defining::<aarch64::LdrswReg>().is_some()))
+            // 试验开关（验证中，默认关）：`sxtb` / `sxth` / `sxtw`（X 形式的 `sbfm x, #0, #k`）出来的也算
+            || (std::env::var_os("MLIRUNO_EXP_LDRS").is_some()
+                && v.defining::<aarch64::Sbfm>().is_some_and(|s| s.immr == 0 && s.rd.wide && u32::from(s.imms) + 1 <= w))
     }
 }

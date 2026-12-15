@@ -55,7 +55,7 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     // 用 q 寄存器）；不是 16 的倍数时最后一块从 `n - 16` 处、与前一块重叠。regex PikeVM::search 的 mem::swap(96 字节)
     let q = std::env::var_os("MLIRUNO_EXP_COPYQ").is_some();
     let limit = if q { 2 * INLINE_COPY_BYTES } else { INLINE_COPY_BYTES };
-    if n < 8 || n > limit || volatile.as_bool() != Some(false) {
+    if n == 0 || n > limit || volatile.as_bool() != Some(false) {
         return false;
     }
     if q && n >= 16 {
@@ -86,6 +86,30 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
         if n > INLINE_COPY_BYTES {
             return false;
         }
+    }
+    // 不到 8 字节（试验开关，验证中，默认关）：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个
+    // 从 `n - 宽度` 处读写、与第一个重叠（同 LLVM；json 里 6 字节的 `memcpy` 调用一次 7.7M 条）
+    if n < 8 {
+        if std::env::var_os("MLIRUNO_EXP_SMCPY").is_none() {
+            return false;
+        }
+        let w: u8 = match n {
+            1 => 1,
+            2 | 3 => 2,
+            _ => 4,
+        };
+        let offs: alloc::vec::Vec<i32> = if n == u64::from(w) { alloc::vec![0] } else { alloc::vec![0, (n - u64::from(w)) as i32] };
+        let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };
+        let mut words = alloc::vec::Vec::with_capacity(offs.len());
+        for &o in &offs {
+            let Some(v) = e.load_n(src, o, w) else { return false };
+            words.push(v);
+        }
+        for (&o, v) in offs.iter().zip(words) {
+            e.store_n(dst, o, w, v);
+        }
+        e.rw().erase(op);
+        return true;
     }
     // 地址取选指令后的值（直接用 llvm 的指针值会留下 unrealized_conversion_cast）
     let (Some(src), Some(dst)) = (e.get(src), e.get(dst)) else { return false };

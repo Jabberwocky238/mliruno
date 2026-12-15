@@ -27,9 +27,9 @@ fn encodable(off: i64, size: i64) -> bool {
     (off >= 0 && off % size == 0 && off / size < 4096) || (-256..256).contains(&off)
 }
 
-/// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去
-fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
-    let folded = if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::AddImm>()
+/// `v` 是 `add` / `sub` 立即数（虚拟寄存器）时的（源，有符号的加数）
+fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
+    if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::AddImm>()
         && let Lo12::Imm(k) = a.imm
         && !a.lsl12
         && a.rd.num.is_none()
@@ -42,11 +42,25 @@ fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
         Some((a.rn, -i64::from(a.imm12)))
     } else {
         None
-    };
-    match folded.filter(|&(_, k)| encodable(k, size)) {
-        Some((b, k)) => (b, Lo12::Imm(k)),
-        None => (v, Lo12::Imm(0)),
     }
+}
+
+/// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去。试验开关 `MLIRUNO_EXP_FRAMEOFF`（验证中，
+/// 默认关）：再往里折一层（帧对象 `sub v, sp_in, #off` 上的字段 `add v, #k`：合起来 `[sp_in, #k - off]`，同 LLVM 的
+/// frame index + 常量偏移；按 SSA 值推，不按分配后的寄存器）。合起来放不下就只折外层。只折到 `sp`（帧对象）：别的基址上
+/// 折两层会让外层地址与里层基址同时活着（regex PikeVM::search 的 `self + 0x18` 还要当实参传，读却改成以 `self` 为基址，
+/// 寄存器不够就溢出到栈上，+16 ldr / +8 str）
+fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
+    let Some((b, k)) = plus_imm(e, v) else { return (v, Lo12::Imm(0)) };
+    if std::env::var_os("MLIRUNO_EXP_FRAMEOFF").is_some()
+        && let Some((b2, k2)) = plus_imm(e, b)
+        && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
+        && let Some(t) = k.checked_add(k2)
+        && encodable(t, size)
+    {
+        return (b2, Lo12::Imm(t));
+    }
+    if encodable(k, size) { (b, Lo12::Imm(k)) } else { (v, Lo12::Imm(0)) }
 }
 
 /// 排序 `o` 至少有 `min` 的语义（acq_rel 兼有 acquire 与 release，seq_cst 兼有一切）
@@ -153,9 +167,43 @@ const fn bytes(c: Class) -> Option<i64> {
 
 /// `op` 的结果有使用者、且都是 `sext`
 fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).result(0)).uses();
-    !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).get::<llvm::SExtOp>().is_some())
+    // 试验开关（验证中，默认关）：相等 / 有符号比较也要符号扩展过的两边（窄整数比较先 `sxth`，见 `cmp_int`）：取数直接符号
+    // 扩展，比较就不用再扩展（deflate compress_inner 的 `ldrh; sxth; cmp`）
+    let ldrs = std::env::var_os("MLIRUNO_EXP_LDRS").is_some();
+    let res = ssa.op(op).result(0);
+    // 相等比较的另一边已知零扩展（窄整数取数、`zext`，或已转换成 `ldrb` / `ldrh` / `ldr w` / `ubfm` / `and #mask` 的值）时
+    // 两边都零扩展直接比更好，取数不改（memchr 搜索循环 `ldrb; cmp w, w17`）；否则两边要符号扩展，取数就直接 `ldrs*`
+    let other_zero = |c: &llvm::ICmpOp| {
+        let other = if c.lhs == res { c.rhs } else { c.lhs };
+        let v = ssa.value(other);
+        v.defining::<llvm::ZExtOp>().is_some()
+            || v.defining::<llvm::LoadOp>().is_some()
+            || v.defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|k| {
+                k.inputs.first().and_then(|&x| ssa.value(x).defining_op()).is_some_and(|d| {
+                    let o = ssa.op(d);
+                    o.get::<aarch64::Ldrb>().is_some()
+                        || o.get::<aarch64::Ldrh>().is_some()
+                        || o.get::<aarch64::LdrbReg>().is_some()
+                        || o.get::<aarch64::LdrhReg>().is_some()
+                        || o.get::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
+                        || o.get::<aarch64::Ubfm>().is_some_and(|s| s.immr == 0)
+                        || o.name() == "aarch64.and_imm"
+                })
+            })
+    };
+    let signed_use = |o: OpId| {
+        ssa.op(o).get::<llvm::SExtOp>().is_some()
+            || ldrs
+                && ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|c| match c.predicate {
+                    P::Slt | P::Sle | P::Sgt | P::Sge => true,
+                    P::Eq | P::Ne => !other_zero(&c),
+                    _ => false,
+                })
+    };
+    !uses.is_empty() && uses.iter().all(|u| signed_use(u.op))
 }
 
 /// llvm.load

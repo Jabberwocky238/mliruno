@@ -346,6 +346,8 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
                 (v, self.e.zero(), 1)
             }
             Test::Nonzero(c) => (c, self.e.zero(), 1),
+            // BIT_TEST 为假：通用层不会给出
+            Test::Bit(..) => unreachable!("riscv 不按一位跳转"),
         };
         // 取反：eq↔ne、lt↔ge、ltu↔geu
         let cond = if negate { cond ^ 1 } else { cond };

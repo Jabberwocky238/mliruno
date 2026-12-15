@@ -297,6 +297,8 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
                 let t = rw.create_at(&x86::TestRr { dst: v, src: v, size: Size::Q, ..Default::default() }, at);
                 (rw.ssa().op(t).result(0), CC_NE)
             }
+            // BIT_TEST 为假：通用层不会给出
+            Test::Bit(..) => unreachable!("x86 不按一位跳转"),
         };
         let cond = if negate { cond ^ 1 } else { cond };
         rw.create_at(&x86::JccRel32 { flags, cond, dest, dest_args, fall, fall_args, ..Default::default() }, at);
