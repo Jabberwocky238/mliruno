@@ -147,6 +147,9 @@ pub struct Object {
     pub(crate) symbols: Vec<Symbol>,
     /// COMDAT 节组：（签名符号名，成员节）；链接时同签名的组只留一个
     pub(crate) comdats: Vec<(String, Vec<SectionId>)>,
+    /// 名字 → 第一个同名的节 / 符号（每条符号重定位都按名字查，线性找是 O(重定位 × 符号)）
+    section_names: std::collections::HashMap<String, usize>,
+    symbol_names: std::collections::HashMap<String, usize>,
 }
 
 impl Object {
@@ -156,8 +159,10 @@ impl Object {
 
     /// 新建一节
     pub fn add_section(&mut self, name: impl Into<String>, kind: SectionKind, align: u64) -> SectionId {
+        let name = name.into();
+        self.section_names.entry(name.clone()).or_insert(self.sections.len());
         self.sections.push(Section {
-            name: name.into(),
+            name,
             kind,
             align: align.max(1),
             data: Vec::new(),
@@ -191,7 +196,7 @@ impl Object {
 
     /// 名为 `name` 的节
     pub fn section(&self, name: &str) -> Option<SectionId> {
-        self.sections.iter().position(|s| s.name == name).map(SectionId)
+        self.section_names.get(name).copied().map(SectionId)
     }
 
     /// 先按 `align` 用 `fill` 补齐，再追加 `bytes`；返回 `bytes` 在节里的偏移
@@ -236,6 +241,7 @@ impl Object {
                 id
             }
             None => {
+                self.symbol_names.insert(name.into(), self.symbols.len());
                 self.symbols.push(def);
                 SymbolId(self.symbols.len() - 1)
             }
@@ -247,6 +253,7 @@ impl Object {
         if let Some(id) = self.find(name) {
             return id;
         }
+        self.symbol_names.insert(name.into(), self.symbols.len());
         self.symbols.push(Symbol {
             name: name.into(),
             section: None,
@@ -275,7 +282,7 @@ impl Object {
     }
 
     fn find(&self, name: &str) -> Option<SymbolId> {
-        self.symbols.iter().position(|s| s.name == name).map(SymbolId)
+        self.symbol_names.get(name).copied().map(SymbolId)
     }
 
     /// 在节 `s` 登记一处重定位
