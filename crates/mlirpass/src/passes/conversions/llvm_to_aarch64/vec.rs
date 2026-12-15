@@ -2196,6 +2196,51 @@ impl<'a> Rule<'a> for VConcat {
     }
 }
 
+/// 从 128 位向量取连续的一段成 64 位短向量（`shufflevector a, b, [s, s+1, …]`，结果道数是源的一半，道宽、整数 / 浮点
+/// 不限）：短向量放在 q 寄存器的低 64 位，所以从字节 0 起就是源本身，否则 `ext` 把那段挪到低位（两个源拼起来的第 `s`
+/// 道起；落在 b 里时 `ext b, b`）。`vget_low` / `vget_high` 和循环向量化取一半都是这样（同 LLVM 的 `ext #8` / 直接用 d）
+struct VShuffleHalf;
+
+impl<'a> Rule<'a> for VShuffleHalf {
+    type Root = llvm::ShuffleVectorOp;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = rw.ssa().value(r.v1).ty().clone();
+        let (Some(Class::V { lane, float, bits: 128 }), Some(Class::V { lane: rl, float: rf, bits: 64 })) = (Class::of(&src), Class::of(&r.res)) else { return false };
+        if lane != rl || float != rf || is_mask(&src) || is_mask(&r.res) {
+            return false;
+        }
+        let Some(mask) = shuffle_mask(&r.mask) else { return false };
+        let (n, m) = (count(lane), count(lane) / 2);
+        if mask.len() != m as usize {
+            return false;
+        }
+        // 只给加宽用的取一半留给 [`VWidenHalf`]（`ushll` / `ushll2` 直接读源的低半 / 高半，不用先挪）
+        let res = rw.ssa().op(op).result(0);
+        if rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ZExtOp>() || rw.ssa().op(u.op).is::<llvm::SExtOp>()) {
+            return false;
+        }
+        // 连续的一段：第一个定下的道推出起点 s，其余（不定的随它）都得对上；整段不能跨过两个源的拼接末尾
+        let Some((i0, k0)) = mask.iter().enumerate().find_map(|(i, k)| k.map(|k| (i as u32, k))) else { return false };
+        let Some(s) = k0.checked_sub(i0) else { return false };
+        if s + m > 2 * n || !mask.iter().enumerate().all(|(i, k)| k.is_none_or(|k| k == s + i as u32)) {
+            return false;
+        }
+        let lb = lane / 8;
+        let mut e = Emit::new(rw, op);
+        let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
+        let off = s * lb;
+        let v = match off {
+            0 => a,
+            16 => b,
+            1..=15 => e.v(&aarch64::ExtV { rn: a, rm: b, imm: UImm::<4>(off), rd: VB, ..Default::default() }),
+            _ => e.v(&aarch64::ExtV { rn: b, rm: b, imm: UImm::<4>(off - 16), rd: VB, ..Default::default() }),
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// `fpext <2 x f32> → <2 x f64>`（源是短向量）：`fcvtl`
 struct VFpExt;
 
@@ -2238,7 +2283,7 @@ impl<'a> Rule<'a> for VFpTrunc {
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(VExtShort::<llvm::ZExtOp>::new(false)).add(VExtShort::<llvm::SExtOp>::new(true)).add(VTruncShort);
-    t.add(VFpExt).add(VFpTrunc).add(VByteSwap).add(VConcat);
+    t.add(VFpExt).add(VFpTrunc).add(VByteSwap).add(VConcat).add(VShuffleHalf);
     t.add(VReduce::<llvm::VectorReduceAddOp>::new(Red::Int(IBin::Add)))
         .add(VReduce::<llvm::VectorReduceMulOp>::new(Red::Int(IBin::Mul)))
         .add(VReduce::<llvm::VectorReduceAndOp>::new(Red::Int(IBin::And)))
