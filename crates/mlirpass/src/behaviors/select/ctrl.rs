@@ -13,6 +13,7 @@ use mlircontext::{BlockId, OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
+use super::cmp::int_compare;
 use super::{HighBits, Dest, Isel, IselTarget, Select, SelectRule, Test, chain_root, emit_chain, erase_chain, erase_if_dead, fcmp_flags, fcmp_single, flag_users, fused_into_branch, icmp, not_of, wide_of};
 use crate::passes::{case_values, case_values_wide, normalize};
 use crate::{Rewriter, RuleTable};
@@ -104,7 +105,7 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
         let cmp = e.rw().ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch::<E>(e.rw(), d) == Some(op) || flag_users::<E>(e.rw(), d, false));
-        let ic = cmp.and_then(|d| e.rw().ssa().op(d).get::<llvm::ICmpOp>());
+        let ic = cmp.and_then(|d| int_compare(e.rw().ssa(), d));
         // 浮点比较里要两个条件的不合成
         let fc = cmp
             .and_then(|d| e.rw().ssa().op(d).get::<llvm::FCmpOp>())

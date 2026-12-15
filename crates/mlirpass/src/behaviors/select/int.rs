@@ -8,6 +8,7 @@ use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::{arith, index};
 
+use super::cmp::{IntCmp, IntCompare, cond_branch_condition, int_compare};
 use super::wide;
 use super::float::{fcmp_flags, fcmp_single, fconst, fselect, fzero, FpWidth};
 use super::{HighBits, Isel, IselTarget, Select, SelectRule, wide_of};
@@ -95,12 +96,12 @@ fn logic_of<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> O
 }
 
 /// 条件链的叶子：只用一次的 32 / 64 位整数比较
-fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<llvm::ICmpOp> {
+fn chain_leaf<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<IntCmp> {
     let ssa = rw.ssa();
     if ssa.value(v).uses().len() != 1 {
         return None;
     }
-    let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+    let c = int_compare(ssa, ssa.value(v).defining_op()?)?;
     matches!(E::width_of(ssa.value(c.lhs).ty()), Some(32 | 64)).then_some(c)
 }
 
@@ -127,7 +128,7 @@ pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return false };
     let o = ssa.op(u.op);
-    o.is::<llvm::CondBrOp>() && o.operands().first() == Some(&v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
+    cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
 }
 
 /// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
@@ -182,7 +183,7 @@ pub(crate) fn erase_chain<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, v: ValueId) {
         return;
     }
     let kids = logic_of::<E>(e.rw(), v).map(|(_, x, y)| [x, y]);
-    let leaf = e.rw().ssa().op(d).get::<llvm::ICmpOp>().is_some();
+    let leaf = int_compare(e.rw().ssa(), d).is_some();
     if kids.is_none() && !leaf {
         return;
     }
@@ -470,7 +471,7 @@ pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
 }
 
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
-pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Option<(E::Flags, u8)> {
+pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E::Flags, u8)> {
     use ICmpPredicate as P;
     let w = e.value_width(c.lhs)?;
     // 与 0 比时无符号的 `>` / `<=` 就是 `!=` / `==`
@@ -579,11 +580,11 @@ pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     // 两倍寄存器宽的比较在 `wide.rs` 里单独做
-    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| wide_of::<E>(ssa.value(c.lhs).ty())) {
+    if int_compare(ssa, cmp).is_some_and(|c| wide_of::<E>(ssa.value(c.lhs).ty())) {
         return None;
     }
     let user = u.op;
-    (ssa.op(user).is::<llvm::CondBrOp>() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
+    (cond_branch_condition(ssa, user) == Some(v)).then_some(user)
 }
 
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
@@ -591,7 +592,7 @@ pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '
 /// 留下之后 select 可能已被前面拆块的 op（riscv 的分支式 select）挪到别的块，这时 select 照样要合成，不然比较没人转
 fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> Option<OpId> {
     let ssa = rw.ssa();
-    let c = ssa.op(cmp).get::<llvm::ICmpOp>()?;
+    let c = int_compare(ssa, cmp)?;
     if wide_of::<E>(ssa.value(c.lhs).ty()) {
         return None;
     }
@@ -608,7 +609,7 @@ fn fused_into_select<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: Op
 pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp: OpId, same_block: bool) -> bool {
     let ssa = rw.ssa();
     let op = ssa.op(cmp);
-    let min = match (op.get::<llvm::ICmpOp>(), op.get::<llvm::FCmpOp>()) {
+    let min = match (int_compare(ssa, cmp), op.get::<llvm::FCmpOp>()) {
         (Some(c), _) if !wide_of::<E>(ssa.value(c.lhs).ty()) => 2,
         (_, Some(c)) if E::fcond(c.predicate).is_some_and(|f| f.second.is_none()) => 1,
         _ => return false,
@@ -622,10 +623,10 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
             let o = ssa.op(u.op);
             let here = !same_block || o.parent_block() == op.parent_block();
             let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
-            let br = o.is::<llvm::CondBrOp>() && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
+            let br = cond_branch_condition(ssa, u.op) == Some(v) && o.operands().iter().filter(|&&x| x == v).count() == 1;
             // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`；取反再 `zext` 同样（[`not_to_zext`]）
             let zx = o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == v);
-            let nz = op.get::<llvm::ICmpOp>().is_some() && o.results().len() == 1 && not_of(rw, o.result(0)) == Some(v) && not_to_zext(rw, o.result(0), op.parent_block(), same_block);
+            let nz = int_compare(ssa, cmp).is_some() && o.results().len() == 1 && not_of(rw, o.result(0)) == Some(v) && not_to_zext(rw, o.result(0), op.parent_block(), same_block);
             here && (sel || br || zx || nz)
         })
 }
@@ -633,8 +634,8 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
 /// [`flag_users`] 的比较在使用者跟前重发：（标志，条件码）
 pub(crate) fn cond_flags<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, cmp: OpId) -> Option<(E::Flags, u8)> {
     let (ic, fc) = {
-        let op = e.rw().ssa().op(cmp);
-        (op.get::<llvm::ICmpOp>(), op.get::<llvm::FCmpOp>())
+        let ssa = e.rw().ssa();
+        (int_compare(ssa, cmp), ssa.op(cmp).get::<llvm::FCmpOp>())
     };
     if let Some(c) = ic {
         return icmp(e, &c);
@@ -676,7 +677,7 @@ impl<'a> Select<'a> for llvm::ICmpOp {
         if fused_into_branch::<E>(rw, op).is_some() || fused_into_select::<E>(rw, op, true).is_some() || flag_users::<E>(rw, op, true) || in_chain::<E>(rw, op) {
             return false;
         }
-        let Some((flags, cond)) = icmp(e, r) else { return false };
+        let Some((flags, cond)) = icmp(e, &r.int_cmp()) else { return false };
         let v = e.setcc(flags, cond);
         e.replace(op, &[v]);
         true
@@ -829,7 +830,7 @@ impl<'a> Select<'a> for llvm::SelectOp {
         let rw = &*e.rw();
         let fused = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_select::<E>(rw, d, false) == Some(op));
         if let Some(d) = fused {
-            let Some(c) = e.rw().ssa().op(d).get::<llvm::ICmpOp>() else { return false };
+            let Some(c) = int_compare(e.rw().ssa(), d) else { return false };
             // 两个值先取好（不改标志），比较紧挨着条件选择
             let (Some(a), Some(b)) = (e.get(r.true_value), e.get(r.false_value)) else { return false };
             let Some((flags, cond)) = icmp(e, &c) else { return false };
