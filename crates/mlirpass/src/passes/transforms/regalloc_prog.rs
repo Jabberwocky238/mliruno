@@ -94,6 +94,8 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
 /// 沿边传给块参数的值，块参数唯一的用处是拷进固定寄存器（如循环里累加值传给调用的参数寄存器）时，传过去的值也提示定义在那个寄存器
 /// （[`def_hints`]）；验证完再打开
 const EDGE_ARG_HINT: bool = true;
+/// 拷进固定寄存器的值在唯一前驱链上的块里定义时也提示（[`def_hints`]，链上没人碰那个寄存器）；验证完再打开
+const CHAIN_HINT: bool = false;
 
 fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
@@ -109,14 +111,42 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 continue;
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
-            let Some(j) = ops[..i].iter().position(|&x| x == d) else { continue };
+            // 定义到拷贝之间的 op：同一块里，或（[`CHAIN_HINT`]）沿唯一前驱链往上找到定义所在的块
+            let path: Vec<OpId> = if let Some(j) = ops[..i].iter().position(|&x| x == d) {
+                ops[j + 1..i].to_vec()
+            } else if CHAIN_HINT {
+                let mut path: Vec<OpId> = ops[..i].to_vec();
+                let mut cur = b;
+                let mut found = false;
+                for _ in 0..4 {
+                    let [u] = ssa.block(cur).preds()[..] else { break };
+                    let Some(pb) = ssa.op(u.op).parent_block() else { break };
+                    if pb == b {
+                        break;
+                    }
+                    let pops: Vec<OpId> = ssa.block(pb).ops().collect();
+                    if let Some(j) = pops.iter().position(|&x| x == d) {
+                        path.extend(pops[j + 1..].iter().copied());
+                        found = true;
+                        break;
+                    }
+                    path.extend(pops);
+                    cur = pb;
+                }
+                if !found {
+                    continue;
+                }
+                path
+            } else {
+                continue;
+            };
             if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
                 continue;
             }
             let touches = |x: OpId| {
                 roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&v| isa.reg_of(ssa.value(v).ty()) == Some((cr, Some(n))))
             };
-            if ops[j + 1..i].iter().any(|&x| touches(x)) {
+            if path.iter().any(|&x| touches(x)) {
                 continue;
             }
             hints.insert(s, PReg::new(usize::from(n), cr));
