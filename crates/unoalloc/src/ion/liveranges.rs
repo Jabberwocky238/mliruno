@@ -239,7 +239,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
         self.ranges[into].uses.push(u);
 
-        // Update stats.
         let range_weight = self.ranges[into].uses_spill_weight() + weight;
         self.ranges[into].set_uses_spill_weight(range_weight);
         trace!(
@@ -290,7 +289,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
             trace!("computing liveins for block{}", block.index());
 
-            self.output.stats.livein_iterations += 1;
 
             let mut live = self.liveouts[block.index()].clone();
             trace!(" -> initial liveout set: {:?}", live);
@@ -381,7 +379,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let block = Block::new(i);
             let insns = self.func.block_insns(block);
 
-            self.output.stats.livein_blocks += 1;
 
             // Init our local live-in set.
             let mut live = self.liveouts[block.index()].clone();
@@ -755,9 +752,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.blockparam_ins.sort_unstable_by_key(|x| x.key());
         self.blockparam_outs.sort_unstable_by_key(|x| x.key());
 
-        self.output.stats.initial_liverange_count = self.ranges.len();
-        self.output.stats.blockparam_ins_count = self.blockparam_ins.len();
-        self.output.stats.blockparam_outs_count = self.blockparam_outs.len();
         self.ctx.scratch_vreg_ranges = vreg_ranges;
         self.ctx.scratch_operand_rewrites = operand_rewrites;
 

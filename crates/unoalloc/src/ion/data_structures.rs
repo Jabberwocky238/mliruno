@@ -906,39 +906,6 @@ impl PosWithPrio {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Stats {
-    pub livein_blocks: usize,
-    pub livein_iterations: usize,
-    pub initial_liverange_count: usize,
-    pub merged_bundle_count: usize,
-    pub process_bundle_count: usize,
-    pub process_bundle_reg_probes_fixed: usize,
-    pub process_bundle_reg_success_fixed: usize,
-    pub process_bundle_bounding_range_probe_start_any: usize,
-    pub process_bundle_bounding_range_probes_any: usize,
-    pub process_bundle_bounding_range_success_any: usize,
-    pub process_bundle_reg_probe_start_any: usize,
-    pub process_bundle_reg_probes_any: usize,
-    pub process_bundle_reg_success_any: usize,
-    pub evict_bundle_event: usize,
-    pub evict_bundle_count: usize,
-    pub splits: usize,
-    pub splits_clobbers: usize,
-    pub splits_hot: usize,
-    pub splits_conflicts: usize,
-    pub splits_defs: usize,
-    pub splits_all: usize,
-    pub final_liverange_count: usize,
-    pub final_bundle_count: usize,
-    pub spill_bundle_count: usize,
-    pub spill_bundle_reg_probes: usize,
-    pub spill_bundle_reg_success: usize,
-    pub blockparam_ins_count: usize,
-    pub blockparam_outs_count: usize,
-    pub halfmoves_count: usize,
-    pub edits_count: usize,
-}
 
 // Helper function for generating sorting keys. The order of arguments is from
 // the most significant field to the least significant one.

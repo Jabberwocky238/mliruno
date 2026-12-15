@@ -1655,9 +1655,6 @@ pub struct Output {
     /// by label and program point, and the ranges are guaranteed to
     /// be disjoint.
     pub debug_locations: Vec<(u32, ProgPoint, ProgPoint, Allocation)>,
-
-    /// Internal stats from the allocator.
-    pub stats: ion::Stats,
 }
 
 impl Output {

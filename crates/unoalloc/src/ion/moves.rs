@@ -567,7 +567,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
 
             if !inter_block_dests.is_empty() {
-                self.output.stats.halfmoves_count += inter_block_dests.len() * 2;
 
                 inter_block_dests.sort_unstable_by_key(InterBlockDest::key);
 
@@ -593,8 +592,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         }
 
         if !block_param_dests.is_empty() {
-            self.output.stats.halfmoves_count += block_param_sources.len();
-            self.output.stats.halfmoves_count += block_param_dests.len();
 
             trace!("processing block-param moves");
             for dest in block_param_dests {
@@ -937,7 +934,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // parallel-move resolver for all moves within a single sort
         // key.
         edits.sort();
-        self.output.stats.edits_count = edits.len();
 
         // Add debug annotations.
 

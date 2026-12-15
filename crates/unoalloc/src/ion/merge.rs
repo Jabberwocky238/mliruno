@@ -392,6 +392,5 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let prio = self.bundles[bundle].prio as usize;
             self.allocation_queue.insert(bundle, prio, PReg::invalid());
         }
-        self.output.stats.merged_bundle_count = self.allocation_queue.heap.len();
     }
 }

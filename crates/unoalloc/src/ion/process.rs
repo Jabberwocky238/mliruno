@@ -40,12 +40,8 @@ pub enum AllocRegResult<'a> {
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn process_bundles(&mut self) -> Result<(), RegAllocError> {
         while let Some((bundle, hint)) = self.ctx.allocation_queue.pop() {
-            self.ctx.output.stats.process_bundle_count += 1;
             self.process_bundle(bundle, hint)?;
         }
-        self.ctx.output.stats.final_liverange_count = self.ranges.len();
-        self.ctx.output.stats.final_bundle_count = self.bundles.len();
-        self.ctx.output.stats.spill_bundle_count = self.spilled_bundles.len();
 
         Ok(())
     }
@@ -430,7 +426,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         // spill bundle?
         mut trim_ends_into_spill_bundle: bool,
     ) {
-        self.ctx.output.stats.splits += 1;
         trace!(
             "split bundle {bundle:?} at {split_at:?} and requeue with reg hint (for first part) {hint:?}"
         );
@@ -1091,7 +1086,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .index()
                 + bundle.index();
 
-            self.ctx.output.stats.process_bundle_reg_probe_start_any += 1;
             let limit = self.bundles[bundle].limit.map(|l| l as usize);
             for preg in RegTraversalIter::new(
                 self.env,
@@ -1101,7 +1095,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 scan_offset,
                 limit,
             ) {
-                self.ctx.output.stats.process_bundle_reg_probes_any += 1;
                 let preg_idx = PRegIndex::new(preg.index());
                 trace!("trying preg {:?}", preg_idx);
 
@@ -1119,7 +1112,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     &mut scratch,
                 ) {
                     AllocRegResult::Allocated(alloc) => {
-                        self.ctx.output.stats.process_bundle_reg_success_any += 1;
                         trace!(" -> allocated to any {:?}", preg_idx);
                         self.ctx.spillsets[self.ctx.bundles[bundle].spillset].hint =
                             alloc.as_reg().unwrap();
@@ -1362,11 +1354,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 break 'outer;
             } else {
                 // Evict all bundles in `conflicting bundles` and try again.
-                self.ctx.output.stats.evict_bundle_event += 1;
                 for &bundle in &lowest_cost_evict_conflict_set {
                     trace!(" -> evicting {:?}", bundle);
                     self.evict_bundle(bundle);
-                    self.ctx.output.stats.evict_bundle_count += 1;
                 }
             }
         }

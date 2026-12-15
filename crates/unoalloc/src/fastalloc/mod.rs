@@ -1,5 +1,5 @@
 use crate::moves::{MoveAndScratchResolver, ParallelMoves};
-use crate::{cfg::CFGInfo, ion::Stats, Allocation, RegAllocError};
+use crate::{cfg::CFGInfo, Allocation, RegAllocError};
 use crate::{ssa::validate_ssa, Edit, Function, Machine, Output, ProgPoint};
 use crate::{
     AllocationKind, Block, FxHashMap, Inst, InstPosition, Operand, OperandConstraint, OperandKind,
@@ -511,7 +511,6 @@ pub struct Env<'a, F: Function, M: Machine> {
     // Output.
     allocs: Allocs,
     state: State<'a, F, M>,
-    stats: Stats,
     debug_locations: Vec<(u32, ProgPoint, ProgPoint, Allocation)>,
 }
 
@@ -613,7 +612,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],
             },
-            stats: Stats::default(),
             debug_locations: Vec::with_capacity(func.debug_value_labels().len()),
         }
     }
@@ -1747,6 +1745,5 @@ pub fn run<F: Function, M: Machine>(
         inst_alloc_offsets: env.allocs.inst_alloc_offsets,
         num_spillslots: env.state.stack.num_spillslots as usize,
         debug_locations: env.debug_locations,
-        stats: env.stats,
     })
 }

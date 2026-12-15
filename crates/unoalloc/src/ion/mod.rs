@@ -18,7 +18,6 @@ use crate::{Function, Machine, PReg, RegAllocError, RegClass, VecExt};
 mod data_structures;
 pub(crate) use data_structures::{u64_key, VRegIndex};
 pub(crate) use data_structures::Ctx;
-pub use data_structures::Stats;
 use data_structures::*;
 mod reg_traversal;
 use reg_traversal::*;
@@ -78,7 +77,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.output.num_spillslots = 0;
         ctx.output.debug_locations.clear();
         ctx.output.edits.clear();
-        ctx.output.stats = Stats::default();
 
         Self { func, env, ctx }
     }

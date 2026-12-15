@@ -41,7 +41,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .sort_unstable_by_key(|entry| entry.range.from);
 
             let mut success = false;
-            self.ctx.output.stats.spill_bundle_reg_probes += 1;
             let limit = self.bundles[bundle].limit.map(|l| l as usize);
             for preg in RegTraversalIter::new(self.env, class, None, hint, bundle.index(), limit) {
                 trace!("trying bundle {:?} to preg {:?}", bundle, preg);
@@ -49,7 +48,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 if let AllocRegResult::Allocated(_) =
                     self.try_to_allocate_bundle_to_reg(bundle, preg_idx, None, &mut scratch)
                 {
-                    self.ctx.output.stats.spill_bundle_reg_success += 1;
                     success = true;
                     break;
                 }
