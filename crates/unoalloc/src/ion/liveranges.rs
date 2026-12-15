@@ -108,12 +108,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             bound,
             PRegData {
                 allocations: LiveRangeSet::new(),
-                is_stack: false,
             },
         );
-        for &preg in self.env.fixed_stack_slots() {
-            self.pregs[preg.index()].is_stack = true;
-        }
         for class in 0..self.preferred_victim_by_class.len() {
             let regclass = RegClass::new(class as u8);
             self.preferred_victim_by_class[class] = self.env.non_preferred(regclass)
@@ -150,7 +146,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn add_liverange_to_vreg(
         &mut self,
         vreg: VRegIndex,
-        mut range: CodeRange,
+        range: CodeRange,
     ) -> LiveRangeIndex {
         trace!("add_liverange_to_vreg: vreg {:?} range {:?}", vreg, range);
 
@@ -774,16 +770,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     // Search for conflicting constraints in the uses.
                     let mut requires_reg = false;
                     let mut num_fixed_reg = 0;
-                    let mut num_fixed_stack = 0;
                     let mut first_reg_slot = None;
-                    let mut first_stack_slot = None;
                     let mut min_limit = usize::MAX;
                     let mut max_fixed_reg = usize::MIN;
                     for u in uses.iter() {
                         match u.operand.constraint() {
                             OperandConstraint::Any => {
                                 first_reg_slot.get_or_insert(u.slot);
-                                first_stack_slot.get_or_insert(u.slot);
                             }
                             OperandConstraint::Reg | OperandConstraint::Reuse(_) => {
                                 first_reg_slot.get_or_insert(u.slot);
@@ -796,14 +789,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             }
                             OperandConstraint::FixedReg(preg) => {
                                 max_fixed_reg = max_fixed_reg.max(preg.hw_enc());
-                                if self.ctx.pregs[preg.index()].is_stack {
-                                    num_fixed_stack += 1;
-                                    first_stack_slot.get_or_insert(u.slot);
-                                } else {
-                                    requires_reg = true;
-                                    num_fixed_reg += 1;
-                                    first_reg_slot.get_or_insert(u.slot);
-                                }
+                                requires_reg = true;
+                                num_fixed_reg += 1;
+                                first_reg_slot.get_or_insert(u.slot);
                             }
                             // Maybe this could be supported in this future...
                             OperandConstraint::Stack => panic!(
@@ -813,22 +801,18 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     }
 
                     // Fast path if there are no conflicts.
-                    if num_fixed_reg + num_fixed_stack <= 1
-                        && !(requires_reg && num_fixed_stack != 0)
-                        && max_fixed_reg < min_limit
+                    if num_fixed_reg <= 1 && max_fixed_reg < min_limit
                     {
                         continue;
                     }
 
-                    // We pick one constraint (in order: FixedReg, Reg, FixedStack)
+                    // We pick one constraint (in order: FixedReg, Reg)
                     // and then rewrite any incompatible constraints to Any.
                     // This allows register allocation to succeed and we will
                     // later insert moves to satisfy the rewritten constraints.
-                    let source_slot = if requires_reg {
-                        first_reg_slot.unwrap()
-                    } else {
-                        first_stack_slot.unwrap()
-                    };
+                    // 走到这里一定有 FixedReg / Reg / Limit 约束（只有 Any 的走上面的快路径）
+                    debug_assert!(requires_reg);
+                    let source_slot = first_reg_slot.unwrap();
                     let mut first_preg = None;
                     for u in uses.iter_mut() {
                         if let OperandConstraint::FixedReg(preg) = u.operand.constraint() {
@@ -841,14 +825,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                                 preg_idx
                             );
 
-                            // FixedStack is incompatible if there are any
-                            // Reg/FixedReg constraints. FixedReg is
-                            // incompatible if there already is a different
-                            // FixedReg constraint. If either condition is true,
-                            // we edit the constraint below; otherwise, we can
-                            // skip this edit.
-                            if !(requires_reg && self.ctx.pregs[preg.index()].is_stack)
-                                && *first_preg.get_or_insert(preg) == preg
+                            // FixedReg is incompatible if there already is a
+                            // different FixedReg constraint. If so, we edit
+                            // the constraint below; otherwise, we can skip
+                            // this edit.
+                            if *first_preg.get_or_insert(preg) == preg
                                 && preg.hw_enc() < min_limit
                             {
                                 continue;

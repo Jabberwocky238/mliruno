@@ -833,13 +833,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     // below.
                     Allocation::stack(SpillSlot::new(SpillSlot::MAX - idx))
                 };
-                let is_stack_alloc = |alloc: Allocation| {
-                    if let Some(preg) = alloc.as_reg() {
-                        self.pregs[preg.index()].is_stack
-                    } else {
-                        alloc.is_stack()
-                    }
-                };
+                let is_stack_alloc = |alloc: Allocation| alloc.is_stack();
                 let preferred_victim = self.preferred_victim_by_class[regclass.index()];
 
                 let scratch_resolver = MoveAndScratchResolver {

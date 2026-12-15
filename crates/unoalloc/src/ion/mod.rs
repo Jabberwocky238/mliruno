@@ -48,7 +48,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.spillsets.preallocate(ninstrs);
         ctx.vregs.preallocate(ninstrs);
         for preg in ctx.pregs.iter_mut() {
-            preg.is_stack = false;
             preg.allocations.btree.clear();
         }
         ctx.allocation_queue.heap.clear();

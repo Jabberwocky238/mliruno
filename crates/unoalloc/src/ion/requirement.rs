@@ -63,7 +63,6 @@ pub enum Requirement {
     FixedReg(PReg),
     Limit(usize),
     Stack,
-    FixedStack(PReg),
 }
 impl Requirement {
     #[inline(always)]
@@ -78,15 +77,13 @@ impl Requirement {
             (Stack, Stack) => Ok(self),
             (Limit(a), Limit(b)) => Ok(Limit(a.min(b))),
             (FixedReg(a), FixedReg(b)) if a == b => Ok(self),
-            (FixedStack(a), FixedStack(b)) if a == b => Ok(self),
             // Limit a 'Register|FixedReg`.
             (Limit(a), Register) | (Register, Limit(a)) => Ok(Limit(a)),
             (Limit(a), FixedReg(b)) | (FixedReg(b), Limit(a)) if usize::from(a) > b.hw_enc() => {
                 Ok(FixedReg(b))
             }
-            // Constrain `Register|Stack` to `Fixed{Reg|Stack}`.
+            // Constrain `Register` to `FixedReg`.
             (Register, FixedReg(preg)) | (FixedReg(preg), Register) => Ok(FixedReg(preg)),
-            (Stack, FixedStack(preg)) | (FixedStack(preg), Stack) => Ok(FixedStack(preg)),
             // Fail otherwise.
             _ => Err(RequirementConflict),
         }
@@ -95,7 +92,7 @@ impl Requirement {
     #[inline(always)]
     pub fn is_stack(self) -> bool {
         match self {
-            Requirement::Stack | Requirement::FixedStack(..) => true,
+            Requirement::Stack => true,
             Requirement::Register | Requirement::FixedReg(..) | Requirement::Limit(..) => false,
             Requirement::Any => false,
         }
@@ -105,7 +102,7 @@ impl Requirement {
     pub fn is_reg(self) -> bool {
         match self {
             Requirement::Register | Requirement::FixedReg(..) | Requirement::Limit(..) => true,
-            Requirement::Stack | Requirement::FixedStack(..) => false,
+            Requirement::Stack => false,
             Requirement::Any => false,
         }
     }
@@ -115,13 +112,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     #[inline(always)]
     pub fn requirement_from_operand(&self, op: Operand) -> Requirement {
         match op.constraint() {
-            OperandConstraint::FixedReg(preg) => {
-                if self.pregs[preg.index()].is_stack {
-                    Requirement::FixedStack(preg)
-                } else {
-                    Requirement::FixedReg(preg)
-                }
-            }
+            OperandConstraint::FixedReg(preg) => Requirement::FixedReg(preg),
             OperandConstraint::Reg | OperandConstraint::Reuse(_) => Requirement::Register,
             OperandConstraint::Limit(max) => Requirement::Limit(max),
             OperandConstraint::Stack => Requirement::Stack,

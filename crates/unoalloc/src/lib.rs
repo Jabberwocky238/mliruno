@@ -1339,11 +1339,6 @@ impl ProgPoint {
     pub fn from_index(index: u32) -> Self {
         Self { bits: index }
     }
-
-    #[inline(always)]
-    pub(crate) fn invalid() -> Self {
-        Self::before(Inst::new(usize::MAX))
-    }
 }
 
 /// An instruction to insert into the program to perform some data movement.
@@ -1415,9 +1410,6 @@ pub trait Machine: core::fmt::Debug {
     /// 类 `class` 的专用 scratch（成环的并行搬运要用）；`None`：分配器自己找空的，找不到就溢出一个
     fn scratch(&self, class: RegClass) -> Option<PReg>;
 
-    /// 当作栈上位置用的 `PReg`（函数参数 / 返回值的预定栈槽）；不可分配、不能当 scratch
-    fn fixed_stack_slots(&self) -> &[PReg];
-
     /// 类 `class` 的值占几个溢出槽单元（分配器按它对齐，须是 2 的幂）
     fn spillslot_size(&self, class: RegClass) -> usize;
 
@@ -1455,11 +1447,10 @@ struct ClassEnv {
 }
 
 /// [`Machine`] 的现成实现：`MachineEnv::new()` 之后逐类 [`MachineEnv::class`] 登记（位宽是泛型参数），
-/// 再按需 [`MachineEnv::with_scratch`]、[`MachineEnv::with_fixed_stack_slots`]、[`MachineEnv::slot`]
+/// 再按需 [`MachineEnv::with_scratch`]、[`MachineEnv::slot`]
 #[derive(Clone, Debug)]
 pub struct MachineEnv {
     classes: Vec<ClassEnv>,
-    fixed_stack_slots: Vec<PReg>,
     /// 一个溢出槽单元的位宽
     slot_bits: u32,
 }
@@ -1489,7 +1480,7 @@ impl Default for MachineEnv {
 impl MachineEnv {
     /// 还没有类别；溢出槽单元 64 位
     pub fn new() -> Self {
-        MachineEnv { classes: Vec::new(), fixed_stack_slots: Vec::new(), slot_bits: 64 }
+        MachineEnv { classes: Vec::new(), slot_bits: 64 }
     }
 
     /// 登记类 `class`：寄存器位宽 `W`，首选 / 非首选寄存器。跳过的编号是空类
@@ -1562,10 +1553,6 @@ impl Machine for MachineEnv {
 
     fn scratch(&self, class: RegClass) -> Option<PReg> {
         self.classes.get(class.index()).and_then(|k| k.scratch)
-    }
-
-    fn fixed_stack_slots(&self) -> &[PReg] {
-        &self.fixed_stack_slots
     }
 
     fn spillslot_size(&self, class: RegClass) -> usize {

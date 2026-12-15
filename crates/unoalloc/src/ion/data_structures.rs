@@ -299,7 +299,6 @@ pub struct VRegData {
 #[derive(Clone, Debug)]
 pub struct PRegData {
     pub allocations: LiveRangeSet,
-    pub is_stack: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -860,11 +859,6 @@ impl Edits {
         Self {
             edits: Vec::with_capacity(n),
         }
-    }
-
-    #[inline(always)]
-    pub fn len(&self) -> usize {
-        self.edits.len()
     }
 
 

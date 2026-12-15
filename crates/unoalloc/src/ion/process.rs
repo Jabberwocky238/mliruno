@@ -987,14 +987,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let class = self.ctx.spillsets[self.bundles[bundle].spillset].class;
 
         // Grab a hint from either the queue or our spillset, if any.
-        let mut hint = if hint != PReg::invalid() {
+        let hint = if hint != PReg::invalid() {
             hint
         } else {
             self.ctx.spillsets[self.bundles[bundle].spillset].hint
         };
-        if self.ctx.pregs[hint.index()].is_stack {
-            hint = PReg::invalid();
-        }
         trace!("process_bundle: bundle {bundle:?} hint {hint:?}");
 
         let req = match self.compute_requirement(bundle) {
@@ -1050,7 +1047,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             debug_assert!(attempts < 100 * self.func.num_insts());
 
             let fixed_preg = match req {
-                Requirement::FixedReg(preg) | Requirement::FixedStack(preg) => Some(preg),
+                Requirement::FixedReg(preg) => Some(preg),
                 Requirement::Register | Requirement::Limit(..) => None,
                 Requirement::Stack => {
                     // If we must be on the stack, mark our spillset

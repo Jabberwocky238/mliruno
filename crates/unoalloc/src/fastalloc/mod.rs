@@ -9,7 +9,6 @@ use alloc::format;
 use alloc::{vec, vec::Vec};
 use core::convert::TryInto;
 use core::fmt;
-use core::iter::FromIterator;
 use core::ops::{BitAnd, BitOr, Deref, DerefMut, Index, IndexMut, Not};
 
 mod iter;
@@ -67,20 +66,15 @@ impl IndexMut<(usize, usize)> for Allocs {
 }
 
 #[derive(Debug)]
-struct Stack<'a, F: Function, M: Machine> {
+struct Stack<'a, M: Machine> {
     num_spillslots: u32,
-    func: &'a F,
     /// 溢出槽大小按机器描述里登记的位宽算
     env: &'a M,
 }
 
-impl<'a, F: Function, M: Machine> Stack<'a, F, M> {
-    fn new(func: &'a F, env: &'a M) -> Self {
-        Self {
-            num_spillslots: 0,
-            func,
-            env,
-        }
+impl<'a, M: Machine> Stack<'a, M> {
+    fn new(env: &'a M) -> Self {
+        Self { num_spillslots: 0, env }
     }
 
     /// Allocates a spill slot on the stack for `vreg`
@@ -106,7 +100,6 @@ pub struct State<'a, F: Function, M: Machine> {
     func: &'a F,
     /// The final output edits.
     edits: Vec<(ProgPoint, Edit)>,
-    fixed_stack_slots: PRegSet,
     /// The scratch registers being used in the instruction being
     /// currently processed.
     scratch_regs: PartedByRegClass<Option<PReg>>,
@@ -133,7 +126,7 @@ pub struct State<'a, F: Function, M: Machine> {
     alias: Vec<PRegSet>,
     /// 各类是不是元组类：（基类，单元数，基类槽宽）
     tuples: Vec<Option<(RegClass, usize, usize)>>,
-    stack: Stack<'a, F, M>,
+    stack: Stack<'a, M>,
     /// Least-recently-used caches for register classes Int, Float, and Vector, respectively.
     lrus: Lrus,
 }
@@ -179,7 +172,6 @@ impl<'a, F: Function, M: Machine> State<'a, F, M> {
 
     fn is_stack(&self, alloc: Allocation) -> bool {
         alloc.is_stack()
-            || (alloc.is_reg() && self.fixed_stack_slots.contains(alloc.as_reg().unwrap()))
     }
 
     fn get_spillslot(&mut self, vreg: VReg) -> SpillSlot {
@@ -514,19 +506,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let num_available_pregs: PartedByRegClass<i16> = PartedByRegClass {
             items: core::array::from_fn(|k| regs[k].len().try_into().unwrap()),
         };
-        let init_available_pregs = {
-            let mut regs = allocatable_regs;
-            for preg in env.fixed_stack_slots().iter() {
-                regs.add(*preg);
-            }
-            regs
-        };
+        let init_available_pregs = allocatable_regs;
         let dedicated_scratch_regs = PartedByRegClass {
             items: core::array::from_fn(|k| env.scratch(class(k))),
         };
         trace!("{:#?}", env);
         let (allocs, max_operand_len) = Allocs::new(func);
-        let fixed_stack_slots = PRegSet::from_iter(env.fixed_stack_slots().iter().cloned());
         let tuples: Vec<Option<(RegClass, usize, usize)>> = (0..env.num_classes())
             .map(|k| {
                 let mut units = env.units(PReg::new(0, class(k)));
@@ -575,7 +560,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 // This guess is based on the sightglass benchmarks:
                 // The average number of edits per instruction is 1.
                 edits: Vec::with_capacity(func.num_insts()),
-                fixed_stack_slots,
                 scratch_regs: dedicated_scratch_regs.clone(),
                 dedicated_scratch_regs,
                 num_available_pregs: PartedByExclusiveOperandPos {
@@ -592,7 +576,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 vreg_in_preg: vec![VReg::invalid(); PReg::index_bound(env)],
                 alias,
                 tuples,
-                stack: Stack::new(func, env),
+                stack: Stack::new(env),
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],
             },
