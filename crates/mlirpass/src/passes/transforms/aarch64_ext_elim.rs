@@ -20,9 +20,6 @@ use mlircontext::{OpId, RegionId, ValueId};
 use crate::behaviors::{BitsTable, Known};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
-/// `cset; cset; and; cbz` 改成 ccmp 链（[`ccmp_chain`]）；验证完再打开
-const CCMP_CHAIN: bool = false;
-
 /// aarch64 的多余扩展消除
 #[derive(Default)]
 pub struct Aarch64ExtElim;
@@ -54,7 +51,8 @@ impl Pass for Aarch64ExtElim {
             merge_flags_across(ssa, region);
             cset_add_to_cinc(ssa, region, cx.dialects());
             cset_branch(ssa, region, cx.dialects());
-            if CCMP_CHAIN {
+            // 试验开关（验证中，默认关）
+            if std::env::var_os("MLIRUNO_EXP_CCMP").is_some() {
                 ccmp_chain(ssa, region, cx.dialects());
             }
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
@@ -623,7 +621,7 @@ fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
 /// `cset c1; cset c2; and a, c1, c2; cbz a`（两个条件都成立才不跳）改成 `cmp1; ccmp <cmp2 的操作数>, #nzcv, ¬k1; b.k2`（同 LLVM
 /// 的 and-of-compares → ccmp 链）。`csinc r, xzr, xzr, k` 的值是 ¬k；ccmp 在 ¬k1 成立时做第二个比较，否则把标志设成让 k2 成立的
 /// 值，所以最后 k2 成立当且仅当原来 `a == 0`。只认：两个 cset、and、cmp2 的标志都只有这一个使用者；cmp2 是结果不用的 `subs`
-/// 立即数（大于 31 的先 movz 进寄存器）或不移位的寄存器形式；cmp1 到 cbz 之间除 cmp2 外没有写标志的 op。[`CCMP_CHAIN`]
+/// 立即数（大于 31 的先 movz 进寄存器）或不移位的寄存器形式；cmp1 到 cbz 之间除 cmp2 外没有写标志的 op。`MLIRUNO_EXP_CCMP`
 fn ccmp_chain(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
     let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));

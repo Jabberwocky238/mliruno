@@ -84,17 +84,8 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
     post
 }
 
-/// 直接定义进约定寄存器的值（同 LLVM 寄存器合并对调用实参 / 返回值拷贝的效果）：`r = copy s`，`r` 在可分配的
-/// 物理寄存器 `R`、`s` 是虚拟寄存器、同类同种，`s` 在本块定义且只被这次拷贝用，定义与拷贝之间没有调用、没有 op 读写 `R`：
-/// `s` 的定义固定写 `R`，拷贝就成了 `R ← R`（分配后删掉）。否则 regalloc2 不知道拷贝的去向，实参常常分得交错成环
-/// （`x0 ← x2, x2 ← x1, x1 ← x3`）。定义读改写（tied）的不动
-/// 入口块把参数（定死寄存器）拷进虚拟寄存器时，参数的其余用处改用拷贝（`Func::unify_entry_args`），拷贝提示定义在参数的寄存器，
-/// 分配后成了同寄存器拷贝被删；验证完再打开
-pub(super) const ENTRY_ARG_UNIFY: bool = false;
-/// 拷进固定寄存器的值在唯一前驱链上的块里定义时也提示（[`def_hints`]，链上没人碰那个寄存器）；验证完再打开
-const CHAIN_HINT: bool = false;
 
-fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>, chain_hint: bool, entry_unify: bool) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
@@ -108,10 +99,10 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 continue;
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
-            // 定义到拷贝之间的 op：同一块里，或（[`CHAIN_HINT`]）沿唯一前驱链往上找到定义所在的块
+            // 定义到拷贝之间的 op：同一块里，或（`MLIRUNO_EXP_CHAINHINT`）沿唯一前驱链往上找到定义所在的块
             let path: Vec<OpId> = if let Some(j) = ops[..i].iter().position(|&x| x == d) {
                 ops[j + 1..i].to_vec()
-            } else if CHAIN_HINT {
+            } else if chain_hint {
                 let mut path: Vec<OpId> = ops[..i].to_vec();
                 let mut cur = b;
                 let mut found = false;
@@ -149,8 +140,8 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
             hints.insert(s, PReg::new(usize::from(n), cr));
         }
     }
-    if ENTRY_ARG_UNIFY {
-        for &b in ssa.region(region).blocks().first() {
+    if entry_unify {
+        if let Some(&b) = ssa.region(region).blocks().first() {
             for c in ssa.block(b).ops() {
                 let Some(s) = roles.copy_src(ssa, c) else { continue };
                 let [r] = ssa.op(c).results() else { continue };
@@ -236,11 +227,11 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>) -> Result<Self, String> {
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>, chain_hint: bool, entry_unify: bool) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let hints = def_hints(ssa, region, isa, regs, branches, entry_hints);
+        let hints = def_hints(ssa, region, isa, regs, branches, entry_hints, chain_hint, entry_unify);
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();

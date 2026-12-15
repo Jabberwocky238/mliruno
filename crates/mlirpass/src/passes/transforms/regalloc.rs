@@ -216,7 +216,7 @@ pub(super) trait Isa {
     fn unwind_info(&self) -> bool {
         false
     }
-    /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`（[`FRAME_FOLD`]）；`apply` 时就地改写
+    /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`（`MLIRUNO_EXP_FRAMEFOLD`）；`apply` 时就地改写
     fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
         false
     }
@@ -228,7 +228,7 @@ pub(super) trait Isa {
     fn clobbers(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Vec<u8> {
         Vec::new()
     }
-    /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值（[`CMP_NARROW`]），
+    /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值（`MLIRUNO_EXP_CMPNARROW`），
     /// 扩展没人用了就删；改了为真
     fn narrow_ext_cmp(&self, _cx: &mut Cx<'_, '_>, _op: OpId) -> bool {
         false
@@ -300,16 +300,40 @@ impl State {
     }
 }
 
-/// 调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外（唯一进入前驱末尾）算一次（[`Func::remat_offsets`]）；验证完再打开
-const REMAT_OFF_LOOP: bool = false;
-/// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
-const EDGE_ARG_SINK: bool = false;
-/// 帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）；验证完再打开
-const FRAME_FOLD: bool = false;
-/// 比较符号扩展后的值改成比较扩展前的窄值、删掉扩展（[`Isa::narrow_ext_cmp`]）；验证完再打开
-const CMP_NARROW: bool = false;
-/// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
-const TAIL_DUP_RET: bool = false;
+
+/// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，每个函数分配开始时读一次（成对快照只要一份后端）
+#[derive(Clone, Copy, Default)]
+struct Exp {
+    /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外算一次（[`Func::remat_offsets`]）
+    remat_off_loop: bool,
+    /// `MLIRUNO_EXP_EDGESINK`：只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）
+    edge_arg_sink: bool,
+    /// `MLIRUNO_EXP_FRAMEFOLD`：帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）
+    frame_fold: bool,
+    /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
+    cmp_narrow: bool,
+    /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
+    tail_dup_ret: bool,
+    /// `MLIRUNO_EXP_ENTRYUNIFY`：入口参数的拷贝统一（[`Func::unify_entry_args`]）
+    entry_arg_unify: bool,
+    /// `MLIRUNO_EXP_CHAINHINT`：拷进固定寄存器的值在唯一前驱链上定义时也提示（`def_hints`）
+    chain_hint: bool,
+}
+
+impl Exp {
+    fn read() -> Self {
+        let on = |name: &str| std::env::var_os(name).is_some();
+        Self {
+            remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
+            edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
+            frame_fold: on("MLIRUNO_EXP_FRAMEFOLD"),
+            cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
+            tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
+            entry_arg_unify: on("MLIRUNO_EXP_ENTRYUNIFY"),
+            chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
+        }
+    }
+}
 
 struct Func<'s, 'a, 'i, I: Isa> {
     cx: Cx<'s, 'a>,
@@ -330,13 +354,14 @@ struct Func<'s, 'a, 'i, I: Isa> {
     ra_store: Option<OpId>,
     /// 入口参数拷贝里可以提示定义在参数寄存器的（不跨调用；[`Func::unify_entry_args`]）
     entry_hints: BTreeSet<ValueId>,
+    exp: Exp,
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, entry_hints: BTreeSet::new() }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, entry_hints: BTreeSet::new(), exp: Exp::read() }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -346,7 +371,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
-        if CMP_NARROW {
+        if self.exp.cmp_narrow {
             for o in self.ops() {
                 if self.ssa().op(o).exists() {
                     self.isa.narrow_ext_cmp(&mut self.cx, o);
@@ -354,10 +379,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         self.iv_rebase();
-        if EDGE_ARG_SINK {
+        if self.exp.edge_arg_sink {
             self.sink_edge_args();
         }
-        if super::regalloc_prog::ENTRY_ARG_UNIFY {
+        if self.exp.entry_arg_unify {
             self.unify_entry_args();
         }
         let regs = self.isa.regs(false);
@@ -382,7 +407,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints)?;
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints, self.exp.chain_hint, self.exp.entry_arg_unify)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>();
         let out = regalloc2::run(&prog, &env, &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
@@ -463,7 +488,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.sink_cold_edges();
         self.sink_edge_copies();
         self.thread_jumps();
-        if TAIL_DUP_RET {
+        if self.exp.tail_dup_ret {
             self.tail_dup_ret();
         }
         Ok(())
@@ -696,7 +721,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器时，参数在别处的用处（operand 寄存器可任意换的 op）改用拷贝：
     /// 否则参数的每个用处都是"这里必须在那个寄存器"的约束，分配器只好把参数留在原寄存器、拷贝另放一个，入口多一条拷贝
-    /// （[`regalloc_prog::ENTRY_ARG_UNIFY`]；拷贝的定义另由 def_hints 提示在参数的寄存器）
+    /// （`MLIRUNO_EXP_ENTRYUNIFY`；拷贝的定义另由 def_hints 提示在参数的寄存器）
     fn unify_entry_args(&mut self) {
         let roles = self.isa.roles();
         let Some(&entry) = self.ssa().region(self.region).blocks().first() else { return };
@@ -1108,8 +1133,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for d in defs {
             let v = self.ssa().op(d).result(0);
             // 帧地址作读写基址、偏移放得进立即数的用处直接改成以帧指针为基址（`ldr [fp, #off - k]`），不用先算地址
-            // （[`FRAME_FOLD`]；分配前做，SSA 里没有寄存器复用的问题）
-            if FRAME_FOLD && let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) && base == fp {
+            // （`MLIRUNO_EXP_FRAMEFOLD`；分配前做，SSA 里没有寄存器复用的问题）
+            if self.exp.frame_fold && let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) && base == fp {
                 let users: Vec<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
                 for u in users {
                     if self.isa.rebase(&mut self.cx, u, v, fp, off, false) {
@@ -1165,7 +1190,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             .collect();
         // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
         let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        if REMAT_OFF_LOOP {
+        if self.exp.remat_off_loop {
             let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
             for (h, l) in self.natural_loops(&blocks) {
                 by_head.entry(h).or_default().extend(l);
