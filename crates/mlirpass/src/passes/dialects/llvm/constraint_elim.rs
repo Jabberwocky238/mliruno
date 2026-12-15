@@ -132,6 +132,39 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     let Some(d) = ssa.value(v).defining_op() else { return plain() };
     let op = ssa.op(d);
+    // 无符号 min / max 形状的 select（cmp::min / max）：v ≤ p、v ≤ q（umin）或 v ≥ p、v ≥ q（umax）。deflate find_match 的
+    // `max_match_len = min(258, x)`。试验中：开关 MLIRUNO_EXP_CONJ
+    if let Some(sel) = op.get::<llvm::SelectOp>()
+        && std::env::var_os("MLIRUNO_EXP_CONJ").is_some()
+        && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
+    {
+        let (p, q) = (c.lhs, c.rhs);
+        let same = sel.true_value == p && sel.false_value == q;
+        let swapped = sel.true_value == q && sel.false_value == p;
+        let min = match c.predicate {
+            ICmpPredicate::Ult | ICmpPredicate::Ule if same => Some(true),
+            ICmpPredicate::Ugt | ICmpPredicate::Uge if swapped => Some(true),
+            ICmpPredicate::Ugt | ICmpPredicate::Uge if same => Some(false),
+            ICmpPredicate::Ult | ICmpPredicate::Ule if swapped => Some(false),
+            _ => None,
+        };
+        if let Some(min) = min {
+            let me = Lin::var(v);
+            let mut facts: Vec<Row> = Vec::new();
+            for x in [p, q] {
+                // 分解带前提（不回绕等）的不用它的线性式：前提这里没人证，退回变量本身
+                let d = decompose(ssa, x, depth - 1);
+                let lx = if d.needs.is_empty() && d.cond.is_empty() {
+                    facts.extend(d.facts);
+                    d.lin
+                } else {
+                    Lin::var(x)
+                };
+                facts.push(if min { me.add(&lx, -1) } else { lx.add(&me, -1) });
+            }
+            return Decomp { lin: me, facts, ..Default::default() };
+        }
+    }
     if let Some(z) = op.get::<llvm::ZExtOp>() {
         return decompose(ssa, z.arg, depth - 1);
     }
@@ -349,6 +382,26 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
 /// 一个比较成立时得到的事实；分解要的前提另外交回
 fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>)> {
     let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
+    // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
+    // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）。
+    // 试验中：开关 MLIRUNO_EXP_CONJ
+    if matches!(pred, ICmpPredicate::Ult | ICmpPredicate::Ule)
+        && std::env::var_os("MLIRUNO_EXP_CONJ").is_some()
+        && let Some(add) = ssa.value(cmp.lhs).defining::<llvm::AddOp>()
+        && let (Some(cm), Some(k)) = (cint(ssa, add.rhs), cint(ssa, cmp.rhs))
+        && let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)
+    {
+        let modulus: i128 = 1i128 << w;
+        let c = modulus - i128::from(cm);
+        let hi = if pred == ICmpPredicate::Ult { i128::from(k) - 1 } else { i128::from(k) };
+        if c > 0 && c < modulus && hi >= 0 && c + hi < modulus {
+            let d = decompose(ssa, add.lhs, DEPTH);
+            let (x, facts) = if d.needs.is_empty() && d.cond.is_empty() { (d.lin, d.facts) } else { (Lin::var(add.lhs), Vec::new()) };
+            let mut rows = alloc::vec![x.add(&Lin::konst(c + hi), -1), Lin::konst(c).add(&x, -1)];
+            rows.extend(facts);
+            return Some((rows, Vec::new(), Vec::new()));
+        }
+    }
     let (a, b) = (decompose(ssa, cmp.lhs, DEPTH), decompose(ssa, cmp.rhs, DEPTH));
     let mut rows = as_rows(pred, &a.lin, &b.lin)?;
     rows.extend(a.facts);
@@ -500,6 +553,40 @@ fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec
 
 /// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件；
 /// `induction` 时支配者里的循环头另加 [`induction_facts`]
+/// 拆条件的层数上限
+const CONJ_DEPTH: u32 = 4;
+
+/// 条件 `v` 取值 `holds` 时一定成立的比较：比较本身；`and` 为真时两边都为真、`or` 为假时两边都为假（simplify-cfg 把几个
+/// 判断合成一条分支后照样用得上：deflate find_match 的 `next == 0 || dist > max || len - 1 >= 258`）；`xor c, true` 取反
+fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICmpOp, bool)>, depth: u32) {
+    let Some(d) = ssa.value(v).defining_op() else { return };
+    let op = ssa.op(d);
+    if let Some(c) = op.get::<llvm::ICmpOp>() {
+        out.push((c, holds));
+        return;
+    }
+    // 试验中：开关 MLIRUNO_EXP_CONJ 设了才拆 and / or / xor
+    if depth == 0 || std::env::var_os("MLIRUNO_EXP_CONJ").is_none() {
+        return;
+    }
+    if let Some(a) = op.get::<llvm::AndOp>() {
+        if holds {
+            conjuncts(ssa, a.lhs, true, out, depth - 1);
+            conjuncts(ssa, a.rhs, true, out, depth - 1);
+        }
+    } else if let Some(o) = op.get::<llvm::OrOp>() {
+        if !holds {
+            conjuncts(ssa, o.lhs, false, out, depth - 1);
+            conjuncts(ssa, o.rhs, false, out, depth - 1);
+        }
+    } else if let Some(x) = op.get::<llvm::XOrOp>()
+        && super::instcombine::cint(ssa, x.rhs) == Some(1)
+        && super::instcombine::width(ssa.value(v).ty()) == Some(1)
+    {
+        conjuncts(ssa, x.lhs, !holds, out, depth - 1);
+    }
+}
+
 fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction: bool) -> Vec<Row> {
     let mut base: Vec<Row> = Vec::new();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
@@ -513,8 +600,10 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction:
             if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
                 if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
                     if br.true_dest != br.false_dest {
-                        if let Some(cmp) = ssa.value(br.condition).defining_op().and_then(|d| ssa.op(d).get::<llvm::ICmpOp>()) {
-                            let holds = br.true_dest == cfg.blocks[x];
+                        let holds = br.true_dest == cfg.blocks[x];
+                        let mut cmps = Vec::new();
+                        conjuncts(ssa, br.condition, holds, &mut cmps, CONJ_DEPTH);
+                        for (cmp, holds) in cmps {
                             if let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) {
                                 conds.extend(cond);
                                 if needs.is_empty() {
