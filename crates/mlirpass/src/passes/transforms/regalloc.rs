@@ -312,9 +312,9 @@ impl State {
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
 /// 分配前把块参数在新值定义之后的用处改成从新值算（[`Func::iv_rebase`]）；验证完再打开
-const IV_REBASE: bool = false;
+const IV_REBASE: bool = true;
 /// 分配后把回边上只有拷贝的边块并进前驱末尾（[`Func::sink_edge_copies`]）；验证完再打开
-const EDGE_COPY_SINK: bool = false;
+const EDGE_COPY_SINK: bool = true;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
 const COLD_EDGE_TO_END: bool = true;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
