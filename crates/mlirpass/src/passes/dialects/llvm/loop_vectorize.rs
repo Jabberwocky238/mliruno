@@ -561,6 +561,18 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 per += self.sub(lane_of(ssa, ssa.op(o).result(0)).map_or(64, |(w, _)| w));
             }
         }
+        // 扩宽后的中间值也占寄存器：按最宽的一个扩展结果算一份（同时活着的至少一条扩宽流）。sext_zext 读 i8、扩到 i64：
+        // 每条流 VF/2 个寄存器没算进来，交错数取到 8，一圈 36 对溢出读写。验证中：开关 MLIRUNO_EXP_ICEXT
+        if std::env::var_os("MLIRUNO_EXP_ICEXT").is_some() {
+            let widest = self
+                .order
+                .iter()
+                .filter(|&&o| ssa.op(o).is::<llvm::ZExtOp>() || ssa.op(o).is::<llvm::SExtOp>())
+                .filter_map(|&o| lane_of(ssa, ssa.op(o).result(0)).map(|(w, _)| self.sub(w)))
+                .max()
+                .unwrap_or(0);
+            per += widest;
+        }
         let budget = u64::from(T::VECTOR_REGS);
         self.ic = self.ic.min((budget / per.max(1)).max(1));
     }
