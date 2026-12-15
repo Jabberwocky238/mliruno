@@ -1743,6 +1743,10 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
   mem2reg + jump_threading bbbf63d1e、loop_rotate + indvars 0e65fb4cb、licm + div_const + memory 2057f91d0，产物不变。
   还剩 gvn / emit / aarch64_post_ra / aarch64_ext_elim / select/* / constraint_elim（工作区有同事未提交的改动或开关待定论），
   cf.rs 的 DEVIRT、loop_vectorize 的 ICEXT 等开关定论后一并改。
+- 接着又修了三处（都是纯换序 / 等价改写，产物逐字节不变）：simplify_cfg 的 speculable_arm 建 CFG 前先排掉必败的臂（88ebec59f）；
+  mem2reg 的 prune 只看加了参数的块的前驱（d3aa5b901）；重写驱动的支配关系缓存 DomMemo（behaviors/rewrite，canonicalize 每处改 IR
+  后作废；规则用 `rw.dom_memo()`），loop_header 按支配树算（411eee13f，speculable_arm 7106a76d5）。regex_lite release 按 pass 累加：
+  instcombine 9.4 s → 约 1.4 s，mem2reg 0.85 → 约 0.48 s；剩下没有单个大头（区域化简的活跃性不动点约占 instcombine 三成）。
 - 上面 1、2（按函数成组、合并 pass）还没做：现在长尾在单个 pass 内部的算法上，先修算法；成组 / 合并等全量墙钟数据再定。
 
 #### 12.17.4-1′ 选指令改为"基于行为的机器方言 transform"（用户 2026-12-13 定，取代 12.17.4-1 的做法）
