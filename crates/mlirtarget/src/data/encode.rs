@@ -82,22 +82,26 @@ fn bad(s: &str, ty: &Type<'_>) -> TargetError {
     TargetError::new(format!("全局数据：{s} 不是 {ty} 的值"))
 }
 
-/// 一个元素的位模式（低位起）
-fn scalar_bits(s: &str, ty: &Type<'_>) -> Result<u64, TargetError> {
+/// 一个元素的位模式（低位起；最宽 16 字节，`i128` 的稠密数组常量）
+fn scalar_bits(s: &str, ty: &Type<'_>) -> Result<u128, TargetError> {
     let hex = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"));
     match ty {
         Type::Integer { .. } | Type::Index => {
-            let v: i128 = match (s, hex) {
+            // 十进制超过 i128 正数范围的（u128 的大值）按无符号读
+            let v: u128 = match (s, hex) {
                 ("true", _) => 1,
                 ("false", _) => 0,
-                (_, Some(h)) => i128::from_str_radix(h, 16).map_err(|_| bad(s, ty))?,
-                _ => s.parse().map_err(|_| bad(s, ty))?,
+                (_, Some(h)) => u128::from_str_radix(h, 16).map_err(|_| bad(s, ty))?,
+                _ => match s.parse::<i128>() {
+                    Ok(v) => v as u128,
+                    Err(_) => s.parse::<u128>().map_err(|_| bad(s, ty))?,
+                },
             };
-            Ok(v as u64)
+            Ok(v)
         }
         Type::Float(k) => {
             if let Some(h) = hex {
-                return u64::from_str_radix(h, 16).map_err(|_| bad(s, ty));
+                return u128::from_str_radix(h, 16).map_err(|_| bad(s, ty));
             }
             let v: f64 = match s {
                 "inf" => f64::INFINITY,
@@ -105,13 +109,13 @@ fn scalar_bits(s: &str, ty: &Type<'_>) -> Result<u64, TargetError> {
                 "nan" => f64::NAN,
                 _ => s.parse().map_err(|_| bad(s, ty))?,
             };
-            Ok(match k {
+            Ok(u128::from(match k {
                 FloatKind::F64 => v.to_bits(),
                 FloatKind::F32 => narrow(v, 8, 23),
                 FloatKind::F16 => narrow(v, 5, 10),
                 FloatKind::BF16 => narrow(v, 8, 7),
                 _ => return Err(bad(s, ty)),
-            })
+            }))
         }
         _ => Err(bad(s, ty)),
     }
