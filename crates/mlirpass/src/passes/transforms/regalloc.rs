@@ -458,6 +458,10 @@ struct Exp {
     /// `MLIRUNO_EXP_EDGESINK2`：EDGESINK 遇到后变址改写基址时也挪：`d = base + k` 挪过 `base' = base + c`（后变址）改成
     /// `d = base' + (k - c)`（sort 划分环的 x2 = x1 + 8 在 str x0, [x1], #16 之前算，回边上多一块拷贝 + 跳转）
     edge_arg_sink2: bool,
+    /// `MLIRUNO_EXP_REGLIVE`：回边拷贝块并进前驱（[`Func::sink_edge_copies`]）判"目标寄存器活进另一个后继"时按寄存器做活跃分析
+    /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
+    /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
+    reg_live: bool,
     /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
     /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
     rebase_out: bool,
@@ -480,6 +484,7 @@ impl Exp {
             remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
+            reg_live: on("MLIRUNO_EXP_REGLIVE"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
@@ -790,7 +795,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !ok {
                 continue;
             }
-            let live = live_by_reg.get_or_insert_with(|| self.regs_live_in());
+            let live = live_by_reg.get_or_insert_with(|| if self.exp.reg_live { self.regs_live_in_flow() } else { self.regs_live_in() });
             if others.iter().any(|&f| dsts.iter().any(|r| live.get(r).is_some_and(|s| s.contains(&f)))) {
                 continue;
             }
@@ -819,6 +824,65 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         for v in vals {
             if let Some(r) = reg(v) {
                 out.entry(r).or_default().extend(self.live_in_blocks(v));
+            }
+        }
+        out
+    }
+
+    /// 各物理寄存器活进的块，按寄存器做的活跃分析：块入口活着 = 从这里出发的某条路径上先读后写。调用不算写（只会多算活跃，
+    /// 偏保守）
+    fn regs_live_in_flow(&self) -> BTreeMap<(RegClass, u8), BTreeSet<BlockId>> {
+        let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let n = blocks.len();
+        // 先读后写的（gen）、写过的（kill）、后继
+        let mut gen_: Vec<BTreeSet<(RegClass, u8)>> = vec![BTreeSet::new(); n];
+        let mut kill: Vec<BTreeSet<(RegClass, u8)>> = vec![BTreeSet::new(); n];
+        let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (k, &b) in blocks.iter().enumerate() {
+            for &a in self.ssa().block(b).args() {
+                if let Some(r) = reg(a) {
+                    kill[k].insert(r);
+                }
+            }
+            for o in self.ssa().block(b).ops() {
+                for &v in self.ssa().op(o).operands() {
+                    if let Some(r) = reg(v)
+                        && !kill[k].contains(&r)
+                    {
+                        gen_[k].insert(r);
+                    }
+                }
+                for &v in self.ssa().op(o).results() {
+                    if let Some(r) = reg(v) {
+                        kill[k].insert(r);
+                    }
+                }
+            }
+            if let Some(t) = self.ssa().block(b).ops().last() {
+                succs[k] = self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect();
+            }
+        }
+        let mut live = gen_.clone();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for k in (0..n).rev() {
+                let mut inn = gen_[k].clone();
+                for &s in &succs[k] {
+                    inn.extend(live[s].iter().copied().filter(|r| !kill[k].contains(r)));
+                }
+                if inn != live[k] {
+                    live[k] = inn;
+                    changed = true;
+                }
+            }
+        }
+        let mut out: BTreeMap<(RegClass, u8), BTreeSet<BlockId>> = BTreeMap::new();
+        for (k, rs) in live.iter().enumerate() {
+            for &r in rs {
+                out.entry(r).or_default().insert(blocks[k]);
             }
         }
         out
