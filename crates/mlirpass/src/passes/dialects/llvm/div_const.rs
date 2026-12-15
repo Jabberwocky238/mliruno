@@ -24,13 +24,73 @@ use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
 /// 常量除数的除法改乘法
-#[derive(Default)]
-pub struct DivByConstant;
+pub struct DivByConstant {
+    /// 试验开关 MLIRUNO_EXP_DIVBOUND（见 [`small_magic`]、[`widen_shl_index`]），建 pass 时读一次
+    bound: bool,
+}
+
+impl Default for DivByConstant {
+    fn default() -> Self {
+        Self { bound: std::env::var_os("MLIRUNO_EXP_DIVBOUND").is_some() }
+    }
+}
 
 impl DivByConstant {
     pub fn new() -> Self {
         Self::default()
     }
+}
+
+/// 值 `v` 的上界（含）：urem / udiv 常数、and 常数、zext、trunc、lshr 常数；`known` 是已经展开掉的 urem / udiv 的结果
+/// 原来的上界。不知道时为 `None`
+fn upper_bound(ssa: &SsaCfg<'_>, known: &alloc::collections::BTreeMap<ValueId, u64>, v: ValueId, depth: u32) -> Option<u64> {
+    if let Some(&b) = known.get(&v) {
+        return Some(b);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let w = width(ssa.value(v).ty())?;
+    let up = |x: ValueId| upper_bound(ssa, known, x, depth - 1);
+    let b = if let Some(u) = ssa.value(v).defining::<llvm::URemOp>() {
+        let c = cint(ssa, u.rhs).filter(|&c| c > 0)?;
+        Some(up(u.lhs).map_or(c - 1, |x| x.min(c - 1)))
+    } else if let Some(u) = ssa.value(v).defining::<llvm::UDivOp>() {
+        let c = cint(ssa, u.rhs).filter(|&c| c > 0)?;
+        up(u.lhs).map(|x| x / c)
+    } else if let Some(a) = ssa.value(v).defining::<llvm::AndOp>() {
+        cint(ssa, a.rhs).or_else(|| cint(ssa, a.lhs))
+    } else if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
+        up(z.arg).or_else(|| width(ssa.value(z.arg).ty()).map(mask))
+    } else if let Some(t) = ssa.value(v).defining::<llvm::TruncOp>() {
+        up(t.arg).map(|x| x.min(mask(w)))
+    } else if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
+        let c = cint(ssa, sh.rhs).filter(|&c| c < 64)?;
+        Some(up(sh.lhs).unwrap_or(mask(w)) >> c)
+    } else {
+        None
+    };
+    b.filter(|&b| b < mask(w))
+}
+
+/// 被除数已知 ≤ `b` 时 `x / d` 的小魔数（同 LLVM 按已知前导 0 选魔数）：先右移 d 的末尾 0 的个数 z，再找最小的 t 使
+/// m = ⌈2^t / d'⌉ 满足 (m·d' − 2^t)·b' < 2^t、且 b'·m 放得进 `w` 位：q = ((x >> z) · m) >> t，一次本位宽乘法。
+/// ryu 的 `(n % 10000) / 100`：`ubfx #2, #14; mul #5243; lsr #17`，不用 umull + lsr #37。找不到时 `None`
+fn small_magic(d: u64, b: u64, w: u32) -> Option<(u32, u64, u32)> {
+    let z = d.trailing_zeros();
+    let (d2, b2) = (u128::from(d >> z), u128::from(b >> z));
+    if d2 < 2 {
+        return None;
+    }
+    for t in 1..w.min(63) {
+        let p = 1u128 << t;
+        let m = p.div_ceil(d2);
+        let e = m * d2 - p;
+        if e * b2 < p && b2 * m < (1u128 << w) {
+            return Some((z, m as u64, t));
+        }
+    }
+    None
 }
 
 /// 无符号除以 `d` 的魔数（`w` 位，`1 < d < 2^w` 且不是 2 的幂）：(乘数 M（低 w 位）, 要不要加法修正, 移位 s)
@@ -353,6 +413,8 @@ impl Pass for DivByConstant {
             return run_each(self, cx, ssa, children, exec);
         }
         let ops: Vec<OpId> = ssa.op(op).preorder().skip(1).collect();
+        // 已经展开掉的 urem / udiv 的结果 → 原来的上界（MLIRUNO_EXP_DIVBOUND）
+        let mut known: alloc::collections::BTreeMap<ValueId, u64> = alloc::collections::BTreeMap::new();
         // 魔数乘数建在函数入口块开头（支配所有用处）；每次现取（入口块的第一个 op 可能就是刚换掉的除法）
         let Some(entry) = ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first().copied()) else { return Ok(()) };
         for o in ops {
@@ -399,6 +461,37 @@ impl Pass for DivByConstant {
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
             }
+            let bound = if self.bound { upper_bound(ssa, &known, x, 6) } else { None };
+            // 被除数的上界（结果的上界要在改写前记下：展开以后的 sub / lshr 看不出来）
+            let res_bound = if self.bound { upper_bound(ssa, &known, ssa.op(o).result(0), 6) } else { None };
+            if let Some((z, m, t)) = bound.and_then(|bv| small_magic(dv, bv, w)) {
+                let mut b = Build::new(ssa, cx.dialects());
+                let at = At::Before(o);
+                let k = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(res.clone()) }, res: res.clone(), ..Default::default() }, at);
+                let xs = if z > 0 {
+                    let c = k(&mut b, u64::from(z));
+                    b.value(&llvm::LShrOp { lhs: x, rhs: c, res: res.clone(), ..Default::default() }, at)
+                } else {
+                    x
+                };
+                let mc = k(&mut b, m);
+                let prod = b.value(&llvm::MulOp { lhs: xs, rhs: mc, res: res.clone(), ..Default::default() }, at);
+                let ct = k(&mut b, u64::from(t));
+                let q = b.value(&llvm::LShrOp { lhs: prod, rhs: ct, res: res.clone(), ..Default::default() }, at);
+                let out = if rem {
+                    let qd = b.value(&llvm::MulOp { lhs: q, rhs: d, res: res.clone(), ..Default::default() }, at);
+                    b.value(&llvm::SubOp { lhs: x, rhs: qd, res: res.clone(), ..Default::default() }, at)
+                } else {
+                    q
+                };
+                if let Some(rb) = res_bound {
+                    known.insert(out, rb);
+                }
+                let r = ssa.op(o).result(0);
+                ssa.value_mut(r).replace_all_uses(out);
+                ssa.op_mut(o).erase();
+                continue;
+            }
             let (pre, m, add, s) = udiv_plan(dv, w);
             let mut b = Build::new(ssa, cx.dialects());
             let at = At::Before(o);
@@ -417,6 +510,9 @@ impl Pass for DivByConstant {
                 } else {
                     q
                 };
+                if let Some(rb) = res_bound {
+                    known.insert(out, rb);
+                }
                 let r = ssa.op(o).result(0);
                 ssa.value_mut(r).replace_all_uses(out);
                 ssa.op_mut(o).erase();
@@ -446,17 +542,65 @@ impl Pass for DivByConstant {
             } else {
                 q
             };
+            if let Some(rb) = res_bound {
+                known.insert(out, rb);
+            }
             let r = ssa.op(o).result(0);
             ssa.value_mut(r).replace_all_uses(out);
             ssa.op_mut(o).erase();
         }
+        if self.bound {
+            widen_shl_index(ssa, cx, op, &known);
+        }
         Ok(())
+    }
+}
+
+/// `zext (shl r, k)` → `shl (zext r), k`（MLIRUNO_EXP_DIVBOUND）：r 的上界左移 k 位不溢出（同 LLVM 从 urem 的范围推出 shl nuw，
+/// 再把 zext 挪进去）。ryu 的数字表下标 `(n % 100) << 1` 再 zext 作 gep 下标：选指令才折得成 `ldrh [x, w, uxtw #1]`。
+/// 这个 pass 之后不再跑 instcombine，展开 urem 丢的范围只能在这里用
+fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &alloc::collections::BTreeMap<ValueId, u64>) {
+    let zexts: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::ZExtOp>()).collect();
+    for o in zexts {
+        let Some(z) = ssa.op(o).get::<llvm::ZExtOp>() else { continue };
+        let Some(sh) = ssa.value(z.arg).defining::<llvm::ShlOp>() else { continue };
+        let (Some(w), Some(k)) = (width(ssa.value(z.arg).ty()), cint(ssa, sh.rhs)) else { continue };
+        if k >= u64::from(w) {
+            continue;
+        }
+        let Some(b) = upper_bound(ssa, known, sh.lhs, 6) else { continue };
+        if u128::from(b) << k > u128::from(mask(w)) {
+            continue;
+        }
+        let res = z.res.clone();
+        let mut bld = Build::new(ssa, cx.dialects());
+        let at = At::Before(o);
+        let wide = bld.value(&llvm::ZExtOp { arg: sh.lhs, res: res.clone(), ..Default::default() }, at);
+        let c = bld.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{k}")), ty: Some(res.clone()) }, res: res.clone(), ..Default::default() }, at);
+        let n = bld.value(&llvm::ShlOp { lhs: wide, rhs: c, res: res.clone(), ..Default::default() }, at);
+        let r = ssa.op(o).result(0);
+        ssa.value_mut(r).replace_all_uses(n);
+        ssa.op_mut(o).erase();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 已知上界的小魔数：几组 (除数, 上界, 位宽) 逐个被除数核对；ryu 的 (x < 10000) / 100 同 LLVM 的 >> 2、* 5243、>> 17
+    #[test]
+    fn small_magic_numbers() {
+        assert_eq!(small_magic(100, 9999, 32), Some((2, 5243, 17)));
+        for &(d, b, w) in &[(100u64, 9999u64, 32u32), (10, 99, 32), (10, 9999, 32), (10000, 99_999_999, 32), (100, 9999, 16), (7, 60_000, 32), (3, 1 << 20, 32)] {
+            let Some((z, m, t)) = small_magic(d, b, w) else { continue };
+            for x in 0..=b {
+                let q = ((u128::from(x >> z) * u128::from(m)) >> t) as u64;
+                assert_eq!(q, x / d, "d={d} b={b} x={x}");
+                assert!(u128::from(x >> z) * u128::from(m) < 1u128 << w);
+            }
+        }
+    }
 
     /// 有符号：8 位全部除数与被除数；16 位一批除数逐个核对全部被除数；32 / 64 位核对边界与伪随机值（含负除数、2 的幂、最小值）
     #[test]
