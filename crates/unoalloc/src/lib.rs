@@ -1625,6 +1625,8 @@ struct ClassEnv {
     bits: u32,
     /// 占几个溢出槽单元（由位宽推出）
     slots: u32,
+    /// 元组类：（基类，个数，绕回模数）——这一类的寄存器 p<k> 覆盖基类从 k 起连续"个数"个寄存器
+    tuple: Option<(RegClass, u8, u8)>,
 }
 
 /// [`Machine`] 的现成实现：`MachineEnv::new()` 之后逐类 [`MachineEnv::class`] 登记（位宽是泛型参数），
@@ -1667,16 +1669,30 @@ impl MachineEnv {
     }
 
     /// 登记类 `class`：寄存器位宽 `W`，首选 / 非首选寄存器。跳过的编号是空类
-    pub fn class<W: RegWidth>(mut self, class: RegClass, preferred: PRegSet, non_preferred: PRegSet) -> Self {
+    pub fn class<W: RegWidth>(self, class: RegClass, preferred: PRegSet, non_preferred: PRegSet) -> Self {
+        self.register(class, preferred, non_preferred, W::BITS, None)
+    }
+
+    /// 登记寄存器元组类 `class`：它的寄存器 p<k> 是基类 `base` 里从 k 起连续 `n` 个寄存器（编号模 `modulus` 绕回，
+    /// 0 = 不绕回；aarch64 的 {v31, v0} 用 32）。位宽 = `n` × 基类位宽（溢出槽由它推出）；`base` 须先登记。
+    /// `preferred` / `non_preferred` 里放这一类的寄存器（按首寄存器编号）
+    pub fn tuple(self, class: RegClass, base: RegClass, n: u8, modulus: u8, preferred: PRegSet, non_preferred: PRegSet) -> Self {
+        assert!(n >= 2, "元组至少两个寄存器");
+        let bits = self.bits(base) * u32::from(n);
+        self.register(class, preferred, non_preferred, bits, Some((base, n, modulus)))
+    }
+
+    fn register(mut self, class: RegClass, preferred: PRegSet, non_preferred: PRegSet, bits: u32, tuple: Option<(RegClass, u8, u8)>) -> Self {
         assert!(class.index() < RegClass::MAX_CLASSES, "类别编号超出位打包的上限");
         if self.classes.len() <= class.index() {
-            let empty = ClassEnv { preferred: PRegSet::empty(), non_preferred: PRegSet::empty(), scratch: None, bits: 64, slots: 0 };
+            let empty = ClassEnv { preferred: PRegSet::empty(), non_preferred: PRegSet::empty(), scratch: None, bits: 64, slots: 0, tuple: None };
             self.classes.resize(class.index() + 1, empty);
         }
         let k = &mut self.classes[class.index()];
         k.preferred = preferred;
         k.non_preferred = non_preferred;
-        k.bits = W::BITS;
+        k.bits = bits;
+        k.tuple = tuple;
         self.refresh_slots();
         self
     }
@@ -1742,6 +1758,14 @@ impl Machine for MachineEnv {
 
     fn spillslot_size(&self, class: RegClass) -> usize {
         self.classes.get(class.index()).map_or(1, |k| k.slots as usize)
+    }
+
+    #[inline]
+    fn units(&self, preg: PReg) -> Units {
+        match self.classes.get(preg.class().index()).and_then(|k| k.tuple) {
+            Some((base, n, modulus)) => Units::run(base, preg.hw_enc() as u8, n, modulus),
+            None => Units::one(preg),
+        }
     }
 }
 
@@ -2002,13 +2026,28 @@ unsafe impl allocator_api2::alloc::Allocator for Bump {
 
 #[cfg(test)]
 mod tests {
-    use super::{PReg, PRegSet, RegClass};
+    use super::{Bits, Machine, MachineEnv, PReg, PRegSet, RegClass};
+    use alloc::vec;
+    use alloc::vec::Vec;
     #[allow(non_upper_case_globals)]
     const Int: RegClass = RegClass::Int;
     #[allow(non_upper_case_globals)]
     const Float: RegClass = RegClass::Float;
     #[allow(non_upper_case_globals)]
     const Vector: RegClass = RegClass::Vector;
+
+    /// 元组类：p<k> 覆盖基类从 k 起连续 n 个，模 32 绕回；位宽 = n × 基类位宽
+    #[test]
+    fn tuple_units() {
+        let q2 = RegClass::new(2);
+        let env = MachineEnv::new().class::<Bits<128>>(Float, PRegSet::empty(), PRegSet::empty()).tuple(q2, Float, 2, 32, PRegSet::empty(), PRegSet::empty());
+        let units: Vec<PReg> = env.units(PReg::new(31, q2)).collect();
+        assert_eq!(units, vec![PReg::new(31, Float), PReg::new(0, Float)]);
+        let units: Vec<PReg> = env.units(PReg::new(3, q2)).collect();
+        assert_eq!(units, vec![PReg::new(3, Float), PReg::new(4, Float)]);
+        assert_eq!(env.units(PReg::new(5, Float)).collect::<Vec<_>>(), vec![PReg::new(5, Float)]);
+        assert_eq!(env.bits(q2), 256);
+    }
 
     #[test]
     fn preg_set_len() {
