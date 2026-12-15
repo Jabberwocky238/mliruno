@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
-use regalloc2::{Block, Function, Inst, InstRange, Operand, PReg, PRegSet, RegClass, VReg};
+use regalloc2::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
 use super::regalloc::{Isa, RegFile};
 use crate::BranchTable;
@@ -212,9 +212,10 @@ impl Prog {
                     seen.push((i, v));
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
                     at_operand.insert(i, ins.operands.len());
-                    ins.operands.push(match fixed {
-                        Some(pr) => Operand::reg_fixed_use(vr, pr),
-                        None => Operand::reg_use(vr),
+                    ins.operands.push(match (fixed, isa.use_limit(ssa, o, i)) {
+                        (Some(pr), _) => Operand::reg_fixed_use(vr, pr),
+                        (None, Some(l)) => Operand::new(vr, OperandConstraint::Limit(l), OperandKind::Use, OperandPos::Early),
+                        (None, None) => Operand::reg_use(vr),
                     });
                     ins.slots.push(Slot::Use(i, vr));
                 }
@@ -237,6 +238,9 @@ impl Prog {
                         p.virtual_defs.push(v);
                     }
                     ins.slots.push(Slot::Def(i, vr));
+                }
+                for n in isa.clobbers(ssa, o) {
+                    ins.clobbers.add(PReg::new(usize::from(n), RegClass::Int));
                 }
                 if roles.is_call(ssa, o) {
                     let mut c = regs.clobbered_by_call();

@@ -58,13 +58,15 @@ impl BrTable {
     /// 占位 / 表头寄存器（x17）
     pub const SCRATCH: u8 = 17;
 
-    /// 两个 operand 须在 x16 / x17
-    fn check(&self, ssa: &SsaCfg<'_>) -> Result<(), PrintError> {
-        let (i, s) = (gpr_read(ssa, self.index, true, OP)?, gpr_read(ssa, self.scratch, true, OP)?);
-        if i.num != Some(Self::INDEX) || s.num != Some(Self::SCRATCH) {
-            return Err(PrintError::new(format!("{OP}：下标须在 x16、占位须在 x17")));
+    /// 下标在 x16、占位在 x17；或者下标在 x0 ~ x15、占位就是下标本身（x16 / x17 由寄存器分配当作被破坏）。给出下标寄存器号
+    fn check(&self, ssa: &SsaCfg<'_>) -> Result<u8, PrintError> {
+        let i = gpr_read(ssa, self.index, true, OP)?;
+        let s = gpr_read(ssa, self.scratch, true, OP)?;
+        match (i.num, s.num) {
+            (Some(Self::INDEX), Some(Self::SCRATCH)) => Ok(Self::INDEX),
+            (Some(n), _) if n < Self::INDEX && self.scratch == self.index => Ok(n),
+            _ => Err(PrintError::new(format!("{OP}：下标须在 x16、占位须在 x17，或下标在 x0 ~ x15、占位同下标"))),
         }
-        Ok(())
     }
 }
 
@@ -78,8 +80,8 @@ impl<'a> AsmParse<'a> for BrTable {
 
 impl AsmPrint for BrTable {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        self.check(ssa)?;
-        let mut s = String::from("adr x17, 1f\n\tldrsh x16, [x17, x16, lsl #1]\n\tadd x16, x17, x16, lsl #2\n\tbr x16\n1:");
+        let n = self.check(ssa)?;
+        let mut s = format!("adr x17, 1f\n\tldrsh x16, [x17, x{n}, lsl #1]\n\tadd x16, x17, x16, lsl #2\n\tbr x16\n1:");
         for &b in &self.targets {
             s.push_str(&format!("\n\t.hword ({} - 1b) >> 2", p.label(b)?));
         }
@@ -100,9 +102,10 @@ impl<'a> MCParse<'a> for BrTable {
 
 impl MCPrint for BrTable {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        self.check(ssa)?;
-        for w in CODE {
-            out.u32_le(w);
+        let n = self.check(ssa)?;
+        for (k, w) in CODE.into_iter().enumerate() {
+            // `ldrsh` 的 Rm 是下标寄存器
+            out.u32_le(if k == 1 { (w & !(0x1F << 16)) | (u32::from(n) << 16) } else { w });
         }
         for (k, &b) in self.targets.iter().enumerate() {
             out.fixup(TABLE + 2 * k, JT_ENTRY16, Target::Block(b), 0);

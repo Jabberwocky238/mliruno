@@ -1125,6 +1125,20 @@ impl Isa for Aarch64 {
         false
     }
 
+    /// 跳转表的下标不固定寄存器时（占位就是下标）只能在 x0 ~ x15：x16 / x17 是展开用的
+    fn use_limit(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<usize> {
+        let t = ssa.op(op).get::<aarch64::BrTable>()?;
+        (i == 0 && t.scratch == t.index).then_some(usize::from(aarch64::BrTable::INDEX))
+    }
+
+    /// 跳转表展开改写 x16 / x17（下标不固定寄存器时）
+    fn clobbers(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<u8> {
+        match ssa.op(op).get::<aarch64::BrTable>() {
+            Some(t) if t.scratch == t.index => vec![aarch64::BrTable::INDEX, aarch64::BrTable::SCRATCH],
+            _ => Vec::new(),
+        }
+    }
+
     fn imm_offset(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, i64)> {
         if let Some(a) = ssa.op(op).get::<aarch64::AddImm>() {
             let Lo12::Imm(k) = a.imm else { return None };
