@@ -1916,3 +1916,5 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - J24：按地址宽 `_32/_64` 拆、格式相同的 12 对（invlpgb、vmrun、vmload、monitor[x]、clzero、invlpga、maskmovdqu）进类型参数 `X86<Bits..>`；J25：simd/ 里约 2188 个标量 / APX / 系统指令挪出；J26：顶层 alu/jump/mov/stack/ctrl 手写 Fields 影子结构体交宏生成；K27：gpu_type!/shape_type!/tosa_type!、any_of_tuple! 重复宏体去重。待派。
 - E16（用户派 bc9850）：支配树在 moremath 里实现成独立数据结构，替换各套；E15 块序号线性查找 → 1f / 73 / 43 / 5b；E17、F18/F19、G20 → 43（先出方案）；H21 → 5b；I22 单测稍后点名。
 - `src/main/uno-opt.rs` 帮助文本里 3 处"（regalloc2）"改 unoalloc（原主人 d7 已不在，随下一次改该文件的人顺手做）。
+- unoalloc 清理（用户 12-15 允许）：unoalloc 是 regalloc2 的 fork，允许大规模删除其中没用的功能、fuzzing / checker / serialize、上游残留的抽象；产物逐字节不变或量出更快。→ 6e0c4d。
+- mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
