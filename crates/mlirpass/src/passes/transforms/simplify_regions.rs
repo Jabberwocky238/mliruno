@@ -294,8 +294,10 @@ impl Simplifier<'_> {
             return all;
         }
         let mut dead = 0;
-        for (i, &s) in ssa.op(u).successors().iter().enumerate() {
-            let Some(vs) = self.behaviors.branch().operands(ssa, u, i) else { continue };
+        // 各后继的操作数一次取全（逐个后继各取一次时，几百个分支的 llvm.switch 每次都要整个转换、从头解析分段，
+        // 对 switch 传出的每个值各来一遍是立方级：rust-analyzer parser 的 SyntaxKind 一个 683 op 的函数 instcombine 76 s）
+        let Some(all_vs) = self.behaviors.branch().all_operands(ssa, u) else { return all };
+        for (&s, vs) in ssa.op(u).successors().iter().zip(&all_vs) {
             for (k, &x) in vs.iter().enumerate() {
                 if x == v && ssa.block(s).args().get(k).is_some_and(|&a| !live.has(ssa, a)) {
                     dead += 1;

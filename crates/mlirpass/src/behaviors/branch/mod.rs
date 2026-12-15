@@ -24,6 +24,12 @@ pub trait Branch<'a>: Op<'a> {
     /// 改写传给第 `i` 个后继的操作数
     fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>);
 
+    /// 传给前 `n` 个后继的操作数，一次取全（逐个后继各取一次时，llvm.switch 每次都要从头解析分段：几百个分支的 switch 是
+    /// 平方级）。缺省逐个调 [`Self::successor_operands`]
+    fn all_successor_operands(&self, n: usize) -> Vec<Vec<ValueId>> {
+        (0..n).map(|i| self.successor_operands(i).to_vec()).collect()
+    }
+
     /// 第 `i` 个后继能传 `n` 个操作数（跳转表的各项不传实参）
     fn accepts(&self, _i: usize, _n: usize) -> bool {
         true
@@ -38,6 +44,7 @@ pub trait Branch<'a>: Op<'a> {
 /// 表里的一项：知道具体类型 `T`
 pub trait Handler: Send + Sync {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
+    fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>>;
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
     fn accepts(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize, n: usize) -> bool;
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
@@ -46,6 +53,11 @@ pub trait Handler: Send + Sync {
 impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         Some(ssa.op(op).get::<T>()?.successor_operands(i).to_vec())
+    }
+
+    fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+        let n = ssa.op(op).successors().len();
+        Some(ssa.op(op).get::<T>()?.all_successor_operands(n))
     }
 
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
@@ -121,6 +133,11 @@ impl BranchTable {
     /// `op` 传给第 `i` 个后继的操作数；不知道时为 `None`
     pub(crate) fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         self.handler(ssa, op)?.operands(ssa, op, i)
+    }
+
+    /// `op` 传给各个后继的操作数（按后继次序）；不知道时为 `None`。一次转换、一次取全，比逐个后继调 [`Self::operands`] 省
+    pub(crate) fn all_operands(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Vec<ValueId>>> {
+        self.handler(ssa, op)?.all_operands(ssa, op)
     }
 
     /// `op` 的第 `i` 个后继能改成传 `n` 个操作数（登记过、且接受）

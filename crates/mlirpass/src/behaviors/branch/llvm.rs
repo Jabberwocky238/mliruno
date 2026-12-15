@@ -55,6 +55,23 @@ impl<'a> Branch<'a> for llvm::SwitchOp {
             i => &self.case_operands[case_range(self, i - 1)]}
     }
 
+    fn all_successor_operands(&self, n: usize) -> Vec<Vec<ValueId>> {
+        // 分段只解析一次、按段切开（同逐个 successor_operands）
+        let sizes = self.case_operand_segments.dense_values().unwrap_or_default();
+        let mut out = Vec::with_capacity(n);
+        let mut at = 0usize;
+        for i in 0..n {
+            if i == 0 {
+                out.push(self.default_operands.clone());
+                continue;
+            }
+            let len = sizes.get(i - 1).map_or(0, |&k| k as usize);
+            out.push(self.case_operands[at..at + len].to_vec());
+            at += len;
+        }
+        out
+    }
+
     fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {
         if i == 0 {
             self.default_operands = vs;
