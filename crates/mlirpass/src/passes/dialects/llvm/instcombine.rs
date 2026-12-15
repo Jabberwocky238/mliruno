@@ -1781,6 +1781,23 @@ fn gep_inbounds(g: &llvm::GEPOp) -> bool {
     matches!(&g.no_wrap_flags, Some(Attribute::Int { lit, .. }) if lit.trim().parse::<i64>().is_ok_and(|b| b & 1 != 0))
 }
 
+/// op `o` 所在的函数允许 null 是合法地址（`null_pointer_is_valid`），或指针不在地址空间 0：这时 inbounds gep / 可解引用的读
+/// 推不出非空
+fn null_valid(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    if ssa.op(o).results().iter().any(|&r| !matches!(ssa.value(r).ty().to_string().as_str(), "!llvm.ptr")) {
+        return true;
+    }
+    let mut cur = ssa.op(o).parent_block().and_then(|b| ssa.block(b).parent_op());
+    for _ in 0..8 {
+        let Some(f) = cur else { return true };
+        if let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() {
+            return func.passthrough.as_ref().is_some_and(|a| alloc::format!("{a:?}").contains("null_pointer_is_valid"));
+        }
+        cur = ssa.op(f).parent_block().and_then(|b| ssa.block(b).parent_op());
+    }
+    true
+}
+
 /// [`known_nonnull`] 看的层数
 const NONNULL_DEPTH: u32 = 8;
 
@@ -1801,7 +1818,24 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
                 return true;
             }
             if let Some(g) = x.get::<llvm::GEPOp>().filter(gep_inbounds) {
+                // 试验中（开关 MLIRUNO_EXP_NONNULL）：inbounds 的 gep 有非零常量偏移时结果一定非空（同 LLVM isKnownNonZero：
+                // 从 null 出发、偏移非零的 inbounds gep 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360
+                if std::env::var_os("MLIRUNO_EXP_NONNULL").is_some()
+                    && !null_valid(ssa, o)
+                    && g.dynamic_indices.is_empty()
+                    && super::loops::ptr_offset(ssa, p, g.base).is_some_and(|o| o != 0)
+                {
+                    return true;
+                }
                 return known_nonnull(rw, g.base, depth - 1, seen);
+            }
+            // 试验中（同上开关）：带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
+            if let Some(l) = x.get::<llvm::LoadOp>()
+                && std::env::var_os("MLIRUNO_EXP_NONNULL").is_some()
+                && !null_valid(ssa, o)
+                && l.dereferenceable.is_some()
+            {
+                return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
                 return known_nonnull(rw, sel.true_value, depth - 1, seen) && known_nonnull(rw, sel.false_value, depth - 1, seen);
