@@ -27,6 +27,7 @@ mlirformat = { path = "../../crates/mlirformat" }
 mlirformat-macros = { path = "../../crates/mlirformat/macros" }
 mlirpass = { path = "../../crates/mlirpass" }
 mlirtarget = { path = "../../crates/mlirtarget" }
+unoalloc = { path = "../../crates/unoalloc" }
 
 [package.metadata.rust-analyzer]
 rustc_private = true
