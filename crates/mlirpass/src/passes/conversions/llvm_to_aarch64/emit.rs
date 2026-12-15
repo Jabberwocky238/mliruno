@@ -1273,6 +1273,35 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             let z = self.zero();
             return self.v(&aarch64::Csinv { rn: t, rm: z, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
         }
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_SELCONST）：常量操作数不先装寄存器——0 用零寄存器；相差 1 的两个常量
+        // （K / K + 1）出 `csinc`（`select c, 1, 0` 即 `cset`、`select c, 0, 1` 即 `cset` 取反，K 为 0 时一个寄存器都不用）。
+        // kern::regex 每字节的 `mov x1, #0; csel w2, w2, w1` 与 `mov x1, #1; mov x2, #2; csel x24, x1, x2`
+        if std::env::var_os("MLIRUNO_EXP_SELCONST").is_some() {
+            let k = |e: &Self, v: ValueId| -> Option<i64> {
+                if e.is_zero_reg(v) {
+                    return Some(0);
+                }
+                e.rw.ssa().value(v).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && (m.rd.wide || W::BITS == 32)).map(|m| i64::from(m.imm16) << (16 * u32::from(m.hw)))
+            };
+            let zr = |e: &mut Self, v: ValueId| if k(e, v) == Some(0) { e.zero() } else { v };
+            match (k(self, t), k(self, f)) {
+                // f = t + 1：成立取 t，不成立取 t + 1
+                (Some(a), Some(b)) if b == a.wrapping_add(1) => {
+                    let r = zr(self, t);
+                    return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
+                }
+                // t = f + 1：条件取反
+                (Some(a), Some(b)) if a == b.wrapping_add(1) => {
+                    let r = zr(self, f);
+                    return self.v(&aarch64::Csinc { rn: r, rm: r, flags, rd: self.xv(), cond: Cond(cc ^ 1), ..Default::default() });
+                }
+                (Some(0), _) | (_, Some(0)) => {
+                    let (t, f) = (zr(self, t), zr(self, f));
+                    return self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() });
+                }
+                _ => {}
+            }
+        }
         self.v(&aarch64::Csel { rn: t, rm: f, flags, rd: self.xv(), cond: Cond(cc), ..Default::default() })
     }
 
