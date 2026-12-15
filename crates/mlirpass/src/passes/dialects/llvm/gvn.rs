@@ -167,7 +167,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || nocap && self.phi_load_up(ssa, &blocks, &preds, &mem)) {
             budget -= 1;
         }
-        }
     }
 
     /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，或同址、写入值同型的写（写→读转发），
