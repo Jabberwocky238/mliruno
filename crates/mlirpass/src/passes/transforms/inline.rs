@@ -132,11 +132,13 @@ pub struct Inline {
     /// 被调者 op 数上限（mliruno 扩展，同 LLVM 的内联代价门限）；可丢弃的被调者只剩这一处调用时放宽到 `SINGLE_USE_LIMIT`；`None` 为不限
     callee_limit: Option<usize>,
     table: InlineTable,
+    /// 试验开关 MLIRUNO_EXP_BIGCALLER（见 [`BIG_CALLER`]），建 pass 时读一次
+    big_caller: bool,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream() }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some() }
     }
 }
 
@@ -501,6 +503,20 @@ fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         || op.is::<llvm::AddressOfOp>()
 }
 
+/// 验证中（MLIRUNO_EXP_BIGCALLER）：调用者已超过这么多 op 时，带循环的被调者即使只此一处调用也按普通上限判断（不给
+/// `SINGLE_USE_LIMIT` 的放宽）。miniz_oxide inflate：decompress_fast（几百 op、热的解码循环）并进上千 op 的 decompress 状态机，
+/// 循环里的状态（输出位置、输入指针、剩余长度）被挤到栈上、每圈存取七八次；LLVM 留着 decompress_fast 不内联
+const BIG_CALLER: usize = 1000;
+
+/// 函数体里有回边（按块的次序，某个终结符跳到不在它之后的块）：带循环
+fn has_loop(ssa: &SsaCfg<'_>, f: OpId) -> bool {
+    let Some(body) = callable_body(ssa, f) else { return false };
+    let blocks = ssa.region(body).blocks();
+    blocks.iter().enumerate().any(|(i, &b)| {
+        ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().iter().any(|s| blocks.iter().position(|x| x == s).is_some_and(|j| j <= i)))
+    })
+}
+
 fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
     ssa.op(op).preorder().count() - 1
 }
@@ -751,7 +767,7 @@ impl Inline {
                 || cold_by_weights(ssa, call);
             let cap = if cold {
                 COLD_LIMIT
-            } else if st.uses(ssa, target) == Some(1) {
+            } else if st.uses(ssa, target) == Some(1) && !(self.big_caller && has_loop(ssa, target) && count_ops(ssa, source) > BIG_CALLER) {
                 SINGLE_USE_LIMIT.max(limit)
             } else if single {
                 limit + limit / 2
