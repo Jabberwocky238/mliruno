@@ -462,6 +462,33 @@ impl Mem2Reg {
         let n = cfg.blocks.len();
         let args: Vec<Option<ValueId>> = (0..n).map(|i| rp.phi[i].then(|| ssa.block_mut(cfg.blocks[i]).add_arg(plan.elem.clone(), None))).collect();
         let children = &cfg.children;
+        // 只走"有关"的块（编译速度：原来每个槽都沿整棵支配树走一遍、逐块看终结符，代价是槽数 × 块数——rust-analyzer 的
+        // symbols::prefill 8 万 op 上 mem2reg 要 491 s）：槽的使用者 / 分配 / 区域 op 所在的块、加参数的块、给加参数的块传参的
+        // 前驱，连同它们在支配树上的祖先。别的块不改 IR、也不改往下传的当前值，跳过整棵无关子树后，有关块的访问次序不变，
+        // 产物逐字节相同。有子 region 时不剪（finalize_region 要用各块出口处的值 `at_end`）
+        let keep: Option<Vec<bool>> = plan.nested.is_empty().then(|| {
+            let mut keep = vec![false; n];
+            let mut mark = |mut i: usize, keep: &mut Vec<bool>| {
+                while !keep[i] {
+                    keep[i] = true;
+                    match cfg.idom[i] {
+                        Some(p) if p != i => i = p,
+                        _ => break,
+                    }
+                }
+            };
+            for i in 0..n {
+                if rp.busy[i] || rp.phi[i] {
+                    mark(i, &mut keep);
+                }
+                if rp.phi[i] {
+                    for &p in &cfg.preds[i] {
+                        mark(p, &mut keep);
+                    }
+                }
+            }
+            keep
+        });
         // （块序号，进入时的当前值）；分配之前没有当前值
         let mut stack: Vec<(usize, Option<ValueId>)> = vec![(0, entry)];
         while let Some((i, mut cur)) = stack.pop() {
@@ -532,7 +559,9 @@ impl Mem2Reg {
                 }
             }
             for &c in &children[i] {
-                stack.push((c, cur));
+                if keep.as_ref().is_none_or(|k| k[c]) {
+                    stack.push((c, cur));
+                }
             }
         }
         args_out.push((r, args));
