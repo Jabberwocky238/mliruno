@@ -389,6 +389,11 @@ impl PRegSet {
         self.bits[regclass.index()] == 0
     }
 
+    /// 类 `class` 里有几个寄存器
+    pub fn count(&self, class: RegClass) -> u32 {
+        self.bits[class.index()].count_ones()
+    }
+
     /// 整个集合是不是空的（各类都没有）
     pub fn is_empty_set(&self) -> bool {
         self.bits.iter().all(|&w| w == 0)

@@ -683,16 +683,42 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         Ok(())
     }
 
+    /// 位置 `pos` 上类 `class`：（还要寄存器的操作数个数，还能给的寄存器个数）。Any 操作数据此决定放寄存器还是溢出槽。
+    /// 有元组类时按可用集合现数（各类之间共用单元，静态计数不准）：基类的需求算上元组操作数要的单元，
+    /// 元组类可给的减去基类还要的寄存器可能毁掉的元组（每个至多 n 个）——宁可多溢出，不让必须放寄存器的操作数分不到
+    fn reg_budget(&self, pos: ExclusiveOperandPos, class: RegClass) -> (i16, i16) {
+        if self.alias.is_empty() {
+            return (self.num_any_reg_ops[pos][class], self.num_available_pregs[pos][class]);
+        }
+        let set = match pos {
+            ExclusiveOperandPos::Both => self.available_pregs[OperandPos::Early] & self.available_pregs[OperandPos::Late],
+            ExclusiveOperandPos::EarlyOnly => self.available_pregs[OperandPos::Early],
+            ExclusiveOperandPos::LateOnly => self.available_pregs[OperandPos::Late],
+        };
+        let avail = set.count(class) as i16;
+        match self.tuples[class.index()] {
+            Some((base, n, _)) => (self.num_any_reg_ops[pos][class], avail - n as i16 * self.num_any_reg_ops[pos][base]),
+            None => {
+                let mut need = self.num_any_reg_ops[pos][class];
+                for (k, t) in self.tuples.iter().enumerate() {
+                    match *t {
+                        Some((base, n, _)) if base == class => need += n as i16 * self.num_any_reg_ops[pos][RegClass::new(k as u8)],
+                        _ => {}
+                    }
+                }
+                (need, avail)
+            }
+        }
+    }
+
     fn allocd_within_constraint(&self, op: Operand, inst: Inst) -> bool {
         let alloc = self.vreg_allocs[op.vreg().vreg()];
         match op.constraint() {
             OperandConstraint::Any => {
                 if let Some(preg) = alloc.as_reg() {
                     let exclusive_pos: ExclusiveOperandPos = op.into();
-                    if !self.is_stack(alloc)
-                        && self.num_available_pregs[exclusive_pos][op.class()]
-                            < self.num_any_reg_ops[exclusive_pos][op.class()]
-                    {
+                    let (need, avail) = self.reg_budget(exclusive_pos, op.class());
+                    if !self.is_stack(alloc) && avail < need {
                         trace!("Need more registers to cover all any-reg ops. Going to evict {op} from {preg}");
                         return false;
                     }
@@ -845,7 +871,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     && self.vreg_allocs[op.vreg().vreg()] == Allocation::none())
                     // Not safe to alloc register because any-reg operands still
                     // need them
-                    || self.num_any_reg_ops[op.into()][op.class()] >= self.num_available_pregs[op.into()][op.class()]
+                    || { let (need, avail) = self.reg_budget(op.into(), op.class()); need >= avail }
                 {
                     // If the def is never used, it can just be put in its spillslot.
                     Allocation::stack(self.get_spillslot(op.vreg()))
