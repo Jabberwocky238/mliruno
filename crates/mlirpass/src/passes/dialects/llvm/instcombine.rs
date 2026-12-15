@@ -898,9 +898,8 @@ impl<'a> Rule<'a> for Or {
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 相邻两字节拼成 u16（小端，同 LLVM 的读合并）：zext(load p) | zext(load p+1) << 8 → zext(load i16 p)。
-        // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh。试验中：开关 MLIRUNO_EXP_LDCOMB
-        if std::env::var_os("MLIRUNO_EXP_LDCOMB").is_some()
-            && let Some(w) = width(&r.res).filter(|&w| (16..=64).contains(&w))
+        // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh
+        if let Some(w) = width(&r.res).filter(|&w| (16..=64).contains(&w))
             && let Some(addr) = adjacent_bytes(rw.ssa(), op, r.lhs, r.rhs)
         {
             let t16 = Type::int(16);
