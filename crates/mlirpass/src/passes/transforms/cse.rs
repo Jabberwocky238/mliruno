@@ -10,7 +10,7 @@
 use mlircontext::{Context, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use mlirformat::{AccessKind, Dialects, Exec, SsaCfg};
 
-use super::dominance::Dominators;
+use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::alias::MemEffects;
 use crate::{Pass, PassCx, PassError};
@@ -122,28 +122,24 @@ impl Walk<'_> {
             return;
         }
         // 多块：沿支配树先序走，每个块一个作用域，继承支配者的表；不可达的块不处理
-        let index = |b| blocks.iter().position(|&x| x == b);
+        // 块 → 序号（同一块出现多次时取第一次，同原来的线性 position）
+        let mut index: IdMap<mlircontext::BlockId, usize> = IdMap::default();
+        for (i, &b) in blocks.iter().enumerate() {
+            index.entry(b).or_insert(i);
+        }
         let succs: Vec<Vec<usize>> = blocks
             .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|&s| index(s)).collect()))
+            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
             .collect();
-        let dominator = Dominators::new(&succs).idom;
-        let mut children = vec![Vec::new(); blocks.len()];
-        for (i, d) in dominator.iter().enumerate() {
-            if let Some(d) = *d
-                && i != 0
-            {
-                children[d].push(i);
-            }
-        }
-        self.dom_walk(ssa, &blocks, &children, 0, t);
+        let tree = DomTree::new(&succs[..], 0);
+        self.dom_walk(ssa, &blocks, &tree, 0, t);
     }
 
-    fn dom_walk(&mut self, ssa: &mut SsaCfg<'_>, blocks: &[mlircontext::BlockId], children: &[Vec<usize>], i: usize, t: &mut Table) {
+    fn dom_walk(&mut self, ssa: &mut SsaCfg<'_>, blocks: &[mlircontext::BlockId], tree: &DomTree, i: usize, t: &mut Table) {
         let m = t.mark();
         self.block(ssa, blocks[i], t);
-        for &c in &children[i] {
-            self.dom_walk(ssa, blocks, children, c, t);
+        for &c in tree.children(i) {
+            self.dom_walk(ssa, blocks, tree, c, t);
         }
         t.undo(m);
     }
@@ -334,13 +330,16 @@ func.func @f() -> i32 {
         assert_eq!(out.matches("arith.constant 1").count(), 2, "{out}");
     }
 
-    /// 菱形：入口支配全部，两个分支互不支配，汇合点由入口直接支配；不可达的节点为 None
+    /// 菱形：入口支配全部，两个分支互不支配，汇合点由入口直接支配；入口与不可达的节点没有直接支配者
     #[test]
     fn dominators() {
         let succs = vec![vec![1, 2], vec![3], vec![3], vec![], vec![3]];
-        assert_eq!(Dominators::new(&succs).idom, vec![Some(0), Some(0), Some(0), Some(0), None]);
+        let t = DomTree::new(&succs[..], 0);
+        assert_eq!((0..5).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(0), Some(0), None]);
+        assert!(!t.reachable(4));
         // 循环：0 → 1 → 2 → 1，2 → 3
         let succs = vec![vec![1], vec![2], vec![1, 3], vec![]];
-        assert_eq!(Dominators::new(&succs).idom, vec![Some(0), Some(0), Some(1), Some(2)]);
+        let t = DomTree::new(&succs[..], 0);
+        assert_eq!((0..4).map(|i| t.idom(i)).collect::<Vec<_>>(), vec![None, Some(0), Some(1), Some(2)]);
     }
 }

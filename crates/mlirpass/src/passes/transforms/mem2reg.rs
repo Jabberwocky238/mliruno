@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Type, ValueId};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::dominance::Dominators;
+use moremath::DomTree;
 use crate::behaviors::Access;
 use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
 
@@ -106,15 +106,18 @@ impl RegionCfg {
             .iter()
             .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
             .collect();
-        let dom = Dominators::new(&succs);
-        let (children, df) = (dom.children(), dom.frontiers(&succs));
+        let dom = DomTree::new(&succs[..], 0);
+        // 直接支配者按原来的约定：入口指向自己，不可达的为 None
+        let idom: Vec<Option<usize>> = (0..blocks.len()).map(|i| dom.reachable(i).then(|| dom.idom(i).unwrap_or(i))).collect();
+        let children: Vec<Vec<usize>> = (0..blocks.len()).map(|i| dom.children(i).to_vec()).collect();
+        let df = dom.frontiers(&succs[..]);
         let mut preds = vec![Vec::new(); blocks.len()];
         for (i, ss) in succs.iter().enumerate() {
             for &s in ss {
                 preds[s].push(i);
             }
         }
-        Self { blocks, index, preds, idom: dom.idom, children, df }
+        Self { blocks, index, preds, idom, children, df }
     }
 }
 
