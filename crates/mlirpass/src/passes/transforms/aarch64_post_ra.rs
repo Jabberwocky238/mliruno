@@ -49,10 +49,6 @@ impl Pass for Aarch64PostRa {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp);
         }
-        // 试验开关（默认关）：2bce623d7 之后 deflate / seahash / miniz / regex-lite 出错代码，查明前关掉
-        if std::env::var_os("MLIRUNO_EXP_FIDX").is_some() {
-            fold_frame_addr(ssa, op);
-        }
         pair_ldst(ssa, cx.dialects(), op);
         post_index(ssa, cx.dialects(), op);
         Ok(())
@@ -170,82 +166,6 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
             ssa.value_mut(r1).replace_all_uses(n1);
             ssa.op_mut(o).erase();
             ssa.op_mut(a).erase();
-        }
-    }
-}
-
-/// `ldr` / `str` 的数据宽度（字节）
-fn access_bytes(kind: aarch64::DataKind) -> i64 {
-    use aarch64::{DataKind, FpSize};
-    match kind {
-        DataKind::W => 4,
-        DataKind::X => 8,
-        DataKind::Fp(FpSize::B) => 1,
-        DataKind::Fp(FpSize::H) => 2,
-        DataKind::Fp(FpSize::S) => 4,
-        DataKind::Fp(FpSize::D) => 8,
-        DataKind::Fp(FpSize::Q) => 16,
-    }
-}
-
-/// 栈对象的地址先算进寄存器再访存（`sub x8, x29, #0x38; ldr x0, [x8, #0x10]`）：偏移合起来直接相对帧指针
-/// （`ldur x0, [x29, #-0x28]`，同 LLVM 的 frame index + 常数折叠）。合起来的偏移按宽度对齐且非负时用缩放编码，
-/// 在 -256..255 里用不缩放的；都不行就不动。只认 x29（sp 在函数里会动）；算地址的那条没人用了就删
-fn fold_frame_addr(ssa: &mut SsaCfg<'_>, root: OpId) {
-    use aarch64::{AddImm, DataReg, Ldr, Str, SubImm};
-    // `v` 是 `x29 ± k`：（x29 的值，k）
-    let frame = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| -> Option<(mlircontext::ValueId, i64)> {
-        let fp = |x: mlircontext::ValueId| reg_of(ssa.value(x).ty()) == Some((regalloc2::RegClass::Int, Some(29)));
-        if let Some(s) = ssa.value(v).defining::<SubImm>() {
-            return (fp(s.rn) && !s.lsl12).then(|| (s.rn, -i64::from(s.imm12)));
-        }
-        let a = ssa.value(v).defining::<AddImm>()?;
-        match (fp(a.rn), a.imm, a.lsl12) {
-            (true, Lo12::Imm(k), false) => Some((a.rn, k)),
-            _ => None,
-        }
-    };
-    // 负偏移本来就只能用不缩放编码（编码层自己选 `ldur`），`unscaled` 只在非负而不对齐时要
-    let pick = |total: i64, size: i64| -> Option<(i64, bool)> {
-        if total >= 0 && total % size == 0 && total / size < 4096 {
-            Some((total, false))
-        } else {
-            (-256..=255).contains(&total).then_some((total, total >= 0))
-        }
-    };
-    let ops: Vec<OpId> = ssa.op(root).preorder().collect();
-    let mut bases = Vec::new();
-    for o in ops {
-        if !ssa.op(o).exists() {
-            continue;
-        }
-        if let Some(l) = ssa.op(o).get::<Ldr>() {
-            let Lo12::Imm(off) = l.offset else { continue };
-            let Some((fp, k)) = frame(ssa, l.rn) else { continue };
-            let size = match l.rt {
-                DataReg::Gpr(g) => if g.wide { 8 } else { 4 },
-                DataReg::Fpr(f) => access_bytes(aarch64::DataKind::Fp(f.size)),
-            };
-            let Some((total, unscaled)) = pick(off + k, size) else { continue };
-            bases.push(l.rn);
-            let _ = ssa.op_mut(o).update(&Ldr { rn: fp, offset: Lo12::Imm(total), unscaled, ..l });
-        } else if let Some(s) = ssa.op(o).get::<Str>() {
-            let Lo12::Imm(off) = s.offset else { continue };
-            let Some((fp, k)) = frame(ssa, s.rn) else { continue };
-            let Some((total, unscaled)) = pick(off + k, access_bytes(s.kind)) else { continue };
-            bases.push(s.rn);
-            let _ = ssa.op_mut(o).update(&Str { rn: fp, offset: Lo12::Imm(total), unscaled, ..s });
-        }
-    }
-    // 同一个基址可能折了好几条访存，只删一次
-    bases.sort();
-    bases.dedup();
-    for b in bases {
-        if !ssa.value(b).has_uses()
-            && let Some(d) = ssa.value(b).defining_op()
-            && ssa.op(d).exists()
-        {
-            ssa.op_mut(d).erase();
         }
     }
 }
