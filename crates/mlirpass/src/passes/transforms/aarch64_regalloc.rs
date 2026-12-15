@@ -1049,9 +1049,6 @@ impl Isa for Aarch64 {
         }
     }
 
-    fn addr_scratch(&self) -> Option<u8> {
-        Some(ADDR)
-    }
 
     /// `ldr` / `str`（含 `ldur` / `stur`）的基址与 `add` / `sub` 立即数的源：新偏移须放得进缩放的 12 位或 9 位有符号偏移
     fn rebase(&self, cx: &mut Cx<'_, '_>, op: OpId, base: ValueId, to: ValueId, delta: i64, apply: bool) -> bool {
