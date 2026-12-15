@@ -290,6 +290,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn zero_extended(&mut self, _: ValueId, _: u32) -> bool {
         false
     }
+    /// 32 位比较 `a` 与 `b` 的低 `w` 位零扩展（`a` 已零扩展；aarch64 的 `cmp w, w, uxtb|uxth`）；目标没有时 `None`
+    fn cmp_zext(&mut self, _a: ValueId, _b: ValueId, _w: u32) -> Option<Self::Flags> {
+        None
+    }
 
     /// `v` 已经是从不多于 `w` 位符号扩展到 64 位来的（如符号扩展的取数），`sext` 不用再扩展
     fn sign_extended(&mut self, _: ValueId, _: u32) -> bool {

@@ -1504,6 +1504,16 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.v(&aarch64::Msub { rn: q, rm: b, ra: a, rd: self.xv(), ..Default::default() })
     }
 
+    /// `cmp wa, wb, uxtb|uxth`（`subs wzr, wa, wb, uxt?`）
+    fn cmp_zext(&mut self, a: ValueId, b: ValueId, w: u32) -> Option<ValueId> {
+        let option = match w {
+            8 => 0,
+            16 => 1,
+            _ => return None,
+        };
+        Some(self.flags(&aarch64::SubsExt { rn: a, rm: b, rd: Gpr { wide: false, num: Some(31) }, option, amount: 0 }))
+    }
+
     /// 零扩展的取数（`ldrb` / `ldrh` / `ldr w`，见 `mem.rs` 的 Load）
     fn zero_extended(&mut self, v: ValueId, w: u32) -> bool {
         let v = self.rw.ssa().value(v);

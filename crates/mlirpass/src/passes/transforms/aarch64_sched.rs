@@ -183,7 +183,7 @@ fn model() -> Model {
     m.pure::<aarch64::Umulh>(5);
     // 32 × 32 → 64 位乘加（`umull` 即 `umaddl` 加零寄存器）：同 32 位乘加 3 拍（A510 的 `[SU]MADDLrrr`）
     m.pure::<aarch64::Umaddl>(3).pure::<aarch64::Smaddl>(3).pure::<aarch64::Umsubl>(3).pure::<aarch64::Smsubl>(3).pure::<aarch64::Smulh>(5);
-    m.pure::<aarch64::SubExt>(2);
+    m.pure::<aarch64::SubExt>(2).pure::<aarch64::SubsExt>(2);
     // CRC32：2 拍（`CortexA510MCWrite<2, 0, CortexA510UnitMAC>`）
     m.pure::<aarch64::Crc32b>(2).pure::<aarch64::Crc32h>(2).pure::<aarch64::Crc32w>(2).pure::<aarch64::Crc32x>(2);
     // PMULL（.1q ← .1d）：4 拍（`CortexA510MCWrite<4, 0, CortexA510UnitVMC>`，PMULLv1i64）
