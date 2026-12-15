@@ -1,6 +1,6 @@
 use core::fmt;
 
-use crate::ion::data_structures::VRegIndex;
+use crate::ion::VRegIndex;
 use crate::VReg;
 use alloc::vec;
 use alloc::vec::Vec;

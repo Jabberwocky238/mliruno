@@ -3,8 +3,8 @@
  * exception. See `LICENSE` for details.
  */
 
-pub mod domtree;
-pub mod fastalloc;
-pub mod func;
-pub mod ion;
-pub mod moves;
+mod domtree;
+mod fastalloc;
+mod func;
+mod ion;
+mod moves;

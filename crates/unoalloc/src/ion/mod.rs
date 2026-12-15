@@ -15,25 +15,26 @@
 
 use crate::ssa::validate_ssa;
 use crate::{Function, Machine, PReg, RegAllocError, RegClass, VecExt};
-pub(crate) mod data_structures;
+mod data_structures;
+pub(crate) use data_structures::{u64_key, VRegIndex};
 pub use data_structures::Ctx;
 pub use data_structures::Stats;
 use data_structures::*;
-pub(crate) mod reg_traversal;
+mod reg_traversal;
 use reg_traversal::*;
-pub(crate) mod requirement;
+mod requirement;
 use requirement::*;
-pub(crate) mod redundant_moves;
+mod redundant_moves;
 use redundant_moves::*;
-pub(crate) mod liveranges;
+mod liveranges;
 use liveranges::*;
-pub(crate) mod merge;
-pub(crate) mod process;
+mod merge;
+mod process;
 use process::*;
 use smallvec::smallvec;
-pub(crate) mod dump;
-pub(crate) mod moves;
-pub(crate) mod spill;
+mod dump;
+mod moves;
+mod spill;
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub(crate) fn new(func: &'a F, env: &'a M, ctx: &'a mut Ctx) -> Self {

@@ -43,29 +43,28 @@ use rustc_hash::FxHasher;
 type FxHashMap<K, V> = hashbrown::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 type FxHashSet<V> = hashbrown::HashSet<V, BuildHasherDefault<FxHasher>>;
 
-pub(crate) mod cfg;
-pub(crate) mod domtree;
-pub(crate) mod fastalloc;
-pub mod indexset;
-pub(crate) mod ion;
-pub(crate) mod moves;
-pub(crate) mod postorder;
-pub mod ssa;
+mod cfg;
+mod domtree;
+mod fastalloc;
+mod indexset;
+mod ion;
+mod moves;
+mod postorder;
+mod ssa;
 
 #[macro_use]
 mod index;
 
-pub use self::ion::data_structures::Ctx;
+pub use self::ion::Ctx;
 use alloc::vec::Vec;
 pub use index::{Block, Inst, InstRange};
 
-pub mod checker;
+// 分配结果校验，只有 fuzzing 的测试用
+#[cfg(all(test, feature = "fuzzing"))]
+mod checker;
 
-#[cfg(feature = "fuzzing")]
-pub mod fuzzing;
-
-#[cfg(feature = "enable-serde")]
-pub mod serialize;
+#[cfg(all(test, feature = "fuzzing"))]
+mod fuzzing;
 
 #[cfg(feature = "enable-serde")]
 use serde::{Deserialize, Serialize};
