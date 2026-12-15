@@ -556,9 +556,24 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 per += self.sub(lane_of(ssa, a).map_or(64, |(w, _)| w));
             }
         }
+        // 试验中（开关 MLIRUNO_EXP_ICEXT）：读出来就被 sext / zext 加宽的，按加宽后的道宽算（加宽后的值也要活到乘加之后）——
+        // op_sext_zext 读 i8 / i16、扩到 i64 再乘加，按读的宽度算 IC 取 4，循环里向量寄存器溢出到栈上；LLVM 取 2
+        let ext = std::env::var_os("MLIRUNO_EXP_ICEXT").is_some();
         for &o in &self.order {
             if ssa.op(o).is::<llvm::LoadOp>() {
-                per += self.sub(lane_of(ssa, ssa.op(o).result(0)).map_or(64, |(w, _)| w));
+                let r = ssa.op(o).result(0);
+                let mut w = lane_of(ssa, r).map_or(64, |(w, _)| w);
+                if ext {
+                    for u in ssa.value(r).uses() {
+                        let uo = ssa.op(u.op);
+                        if (uo.is::<llvm::SExtOp>() || uo.is::<llvm::ZExtOp>())
+                            && let Some((uw, _)) = lane_of(ssa, uo.result(0))
+                        {
+                            w = w.max(uw);
+                        }
+                    }
+                }
+                per += self.sub(w);
             }
         }
         let budget = u64::from(T::VECTOR_REGS);
