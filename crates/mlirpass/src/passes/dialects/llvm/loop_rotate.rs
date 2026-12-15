@@ -854,7 +854,14 @@ impl LoopRotate {
         }
         let (body, exit) = if t_in { (cond.true_dest, cond.false_dest) } else { (cond.false_dest, cond.true_dest) };
         let (Some(bi), Some(xi)) = (cfg.index(body), cfg.index(exit)) else { return false };
-        if body == exit || cfg.preds[bi] != [l.header] || cfg.preds[xi] != [l.header] {
+        if body == exit || cfg.preds[bi] != [l.header] {
+            return false;
+        }
+        // 出口块还有别的前驱（循环体里另有出口跳到同一处：sort drift::create_run 的 `while i < len && v[i] < v[i-1]`）：
+        // 其余条件都满足时先把 H → X 这条边拆出一个只有 `br X(..)` 的块（同 LLVM 转之前拆出口边），下一轮它就是只有 H
+        // 一个前驱的出口。试验中：开关 MLIRUNO_EXP_ROTEXIT
+        let split_exit = cfg.preds[xi] != [l.header];
+        if split_exit && std::env::var_os("MLIRUNO_EXP_ROTEXIT").is_none() {
             return false;
         }
         // 头里的 op：不多、能复制
@@ -868,6 +875,16 @@ impl LoopRotate {
                     return false;
                 }
             }
+        }
+        if split_exit {
+            let slot = ssa.op(hterm).successors().iter().position(|&x| x == exit).expect("H 跳 X");
+            let h = self.branches.get(ssa.op(hterm).data().name()).expect("llvm.cond_br is a branch");
+            let Some(ops) = h.operands(ssa, hterm, slot) else { return false };
+            let nb = ssa.region_mut(r).add_block();
+            Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: exit, dest_operands: ops, ..Default::default() }, At::End(nb));
+            h.set_operands(ssa, hterm, slot, Vec::new());
+            ssa.op_mut(hterm).set_successor(slot, nb);
+            return true;
         }
         // H 里定义、在 H 外用到的值
         let mut defs: Vec<ValueId> = ssa.block(hb).args().to_vec();
