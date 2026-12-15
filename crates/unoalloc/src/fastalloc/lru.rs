@@ -279,13 +279,13 @@ impl<T> Index<RegClass> for PartedByRegClass<T> {
     type Output = T;
 
     fn index(&self, index: RegClass) -> &Self::Output {
-        &self.items[index as usize]
+        &self.items[index.index()]
     }
 }
 
 impl<T> IndexMut<RegClass> for PartedByRegClass<T> {
     fn index_mut(&mut self, index: RegClass) -> &mut Self::Output {
-        &mut self.items[index as usize]
+        &mut self.items[index.index()]
     }
 }
 

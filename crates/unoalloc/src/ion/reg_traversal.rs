@@ -62,7 +62,7 @@ impl RegTraversalIter {
         debug_assert!(fixed != Some(PReg::invalid()));
         debug_assert!(hint != Some(PReg::invalid()));
 
-        let class_index = class as u8 as usize;
+        let class_index = class.index();
         let preferred = Cursor::new(&env.preferred_regs_by_class[class_index], class, offset);
         let non_preferred =
             Cursor::new(&env.non_preferred_regs_by_class[class_index], class, offset);

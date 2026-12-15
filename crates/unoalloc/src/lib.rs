@@ -76,19 +76,57 @@ use serde::{Deserialize, Serialize};
 /// register-allocator level. Every register must belong to only one
 /// class; i.e., they are disjoint.
 ///
-/// For tight bit-packing throughout our data structures, we support
-/// only three classes, "int", "float" and "vector". Usually two will
-/// be enough on modern machines, as they have one class of general-purpose
-/// integer registers of machine width (e.g. 64 bits), and another
-/// class of float/vector registers used both for FP and for vector
-/// operations. Additionally for machines with totally separate vector
-/// registers a third class is provided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// 类别是编号（`RegClass(k)`），个数由机器描述给出；`Int` / `Float` / `Vector` 是前三个编号的惯用名。
+/// 位打包的数据结构里眼下仍是 2 位（至多 4 类），按布局泛型化之后放开。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
-pub enum RegClass {
-    Int = 0,
-    Float = 1,
-    Vector = 2,
+pub struct RegClass(u8);
+
+#[allow(non_upper_case_globals)]
+impl RegClass {
+    pub const Int: RegClass = RegClass(0);
+    pub const Float: RegClass = RegClass(1);
+    pub const Vector: RegClass = RegClass(2);
+
+    /// 第 `index` 类
+    #[inline(always)]
+    pub const fn new(index: u8) -> Self {
+        RegClass(index)
+    }
+
+    /// 类别编号（从 0 起）
+    #[inline(always)]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// 印寄存器名用的后缀：前三类 `i` / `f` / `v`，其余 `c<k>`
+    fn suffix(self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        match self.0 {
+            0 => f.write_str("i"),
+            1 => f.write_str("f"),
+            2 => f.write_str("v"),
+            k => write!(f, "c{k}"),
+        }
+    }
+}
+
+/// 与原先无字段枚举的派生一致（判别值按 `isize` 喂），散列表的遍历次序不变
+impl core::hash::Hash for RegClass {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        state.write_isize(self.0 as isize);
+    }
+}
+
+impl core::fmt::Debug for RegClass {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        match self.0 {
+            0 => f.write_str("Int"),
+            1 => f.write_str("Float"),
+            2 => f.write_str("Vector"),
+            k => write!(f, "Class{k}"),
+        }
+    }
 }
 
 /// A physical register. Contains a physical register number and a class.
@@ -115,14 +153,14 @@ impl PReg {
     pub const MAX_BITS: usize = 6;
     pub const MAX: usize = (1 << Self::MAX_BITS) - 1;
     pub const NUM_INDEX: usize = 1 << (Self::MAX_BITS + 2); // including RegClass bits
-    pub const INVALID: u8 = ((RegClass::Int as u8) << Self::MAX_BITS) | (Self::MAX as u8);
+    pub const INVALID: u8 = ((RegClass::Int.0) << Self::MAX_BITS) | (Self::MAX as u8);
 
     /// Create a new PReg. The `hw_enc` range is 6 bits.
     #[inline(always)]
     pub const fn new(hw_enc: usize, class: RegClass) -> Self {
         debug_assert!(hw_enc <= PReg::MAX);
         PReg {
-            bits: ((class as u8) << Self::MAX_BITS) | (hw_enc as u8),
+            bits: (class.0 << Self::MAX_BITS) | (hw_enc as u8),
         }
     }
 
@@ -135,12 +173,7 @@ impl PReg {
     /// The register class.
     #[inline(always)]
     pub const fn class(self) -> RegClass {
-        match (self.bits >> Self::MAX_BITS) & 0b11 {
-            0 => RegClass::Int,
-            1 => RegClass::Float,
-            2 => RegClass::Vector,
-            _ => unreachable!(),
-        }
+        RegClass((self.bits >> Self::MAX_BITS) & 0b11)
     }
 
     /// Get an index into the (not necessarily contiguous) index space of
@@ -199,12 +232,8 @@ impl core::fmt::Debug for PReg {
 
 impl core::fmt::Display for PReg {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        let class = match self.class() {
-            RegClass::Int => "i",
-            RegClass::Float => "f",
-            RegClass::Vector => "v",
-        };
-        write!(f, "p{}{}", self.hw_enc(), class)
+        write!(f, "p{}", self.hw_enc())?;
+        self.class().suffix(f)
     }
 }
 
@@ -291,7 +320,7 @@ impl PRegSet {
     }
 
     pub fn is_empty(&self, regclass: RegClass) -> bool {
-        self.bits[regclass as usize] == 0
+        self.bits[regclass.index()] == 0
     }
 
     /// Returns the number of register in this set.
@@ -433,7 +462,7 @@ impl VReg {
     pub const fn new(virt_reg: usize, class: RegClass) -> Self {
         debug_assert!(virt_reg <= VReg::MAX);
         VReg {
-            bits: ((virt_reg as u32) << 2) | (class as u8 as u32),
+            bits: ((virt_reg as u32) << 2) | (class.0 as u32),
         }
     }
 
@@ -445,12 +474,7 @@ impl VReg {
 
     #[inline(always)]
     pub const fn class(self) -> RegClass {
-        match self.bits & 0b11 {
-            0 => RegClass::Int,
-            1 => RegClass::Float,
-            2 => RegClass::Vector,
-            _ => unreachable!(),
-        }
+        RegClass((self.bits & 0b11) as u8)
     }
 
     #[inline(always)]
@@ -729,7 +753,7 @@ impl Operand {
                 0b0010000 | log2 as u64
             }
         };
-        let class_field = vreg.class() as u8 as u64;
+        let class_field = vreg.class().0 as u64;
         let pos_field = pos as u8 as u64;
         let kind_field = kind as u8 as u64;
         Operand {
@@ -945,12 +969,7 @@ impl Operand {
     #[inline(always)]
     pub fn class(self) -> RegClass {
         let class_field = (self.bits >> Self::CLASS_SHIFT) & Self::CLASS_MASK;
-        match class_field {
-            0 => RegClass::Int,
-            1 => RegClass::Float,
-            2 => RegClass::Vector,
-            _ => unreachable!(),
-        }
+        RegClass(class_field as u8)
     }
 
     /// Get the "kind" of this operand: a definition (write) or a use
@@ -1046,17 +1065,9 @@ impl core::fmt::Display for Operand {
                 write!(f, "{:?}@{:?}", self.kind(), self.pos())?;
             }
         }
-        write!(
-            f,
-            ": {}{} {}",
-            self.vreg(),
-            match self.class() {
-                RegClass::Int => "i",
-                RegClass::Float => "f",
-                RegClass::Vector => "v",
-            },
-            self.constraint()
-        )
+        write!(f, ": {}", self.vreg())?;
+        self.class().suffix(f)?;
+        write!(f, " {}", self.constraint())
     }
 }
 
@@ -1828,7 +1839,13 @@ unsafe impl allocator_api2::alloc::Allocator for Bump {
 
 #[cfg(test)]
 mod tests {
-    use super::{PReg, PRegSet, RegClass::*};
+    use super::{PReg, PRegSet, RegClass};
+    #[allow(non_upper_case_globals)]
+    const Int: RegClass = RegClass::Int;
+    #[allow(non_upper_case_globals)]
+    const Float: RegClass = RegClass::Float;
+    #[allow(non_upper_case_globals)]
+    const Vector: RegClass = RegClass::Vector;
 
     #[test]
     fn preg_set_len() {

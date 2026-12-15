@@ -186,7 +186,7 @@ impl Function for SerializableFunction {
     }
 
     fn spillslot_size(&self, regclass: RegClass) -> usize {
-        self.spillslot_size[regclass as usize]
+        self.spillslot_size[regclass.index()]
     }
 
     fn multi_spillslot_named_by_last_slot(&self) -> bool {

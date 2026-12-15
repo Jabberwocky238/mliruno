@@ -1221,9 +1221,9 @@ impl<'a, F: Function> Env<'a, F> {
                     let mut min_bundles_assigned = 0;
                     let mut fixed_assigned = 0;
                     let mut total_regs = 0;
-                    for preg in self.env.preferred_regs_by_class[class as u8 as usize]
+                    for preg in self.env.preferred_regs_by_class[class.index()]
                         .into_iter()
-                        .chain(self.env.non_preferred_regs_by_class[class as u8 as usize])
+                        .chain(self.env.non_preferred_regs_by_class[class.index()])
                     {
                         trace!(" -> PR {:?}", preg);
                         let start = LiveRangeKey::from_range(&CodeRange {

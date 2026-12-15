@@ -104,7 +104,7 @@ impl<'a, F: Function> Env<'a, F> {
             if !self.ctx.spillsets[spillset].required {
                 continue;
             }
-            let class = self.ctx.spillsets[spillset].class as usize;
+            let class = self.ctx.spillsets[spillset].class.index();
             // Try a few existing spillslots.
             let mut i = self.ctx.slots_by_class[class].probe_start;
             let mut success = false;

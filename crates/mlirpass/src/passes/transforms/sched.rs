@@ -162,7 +162,7 @@ enum Res {
 fn resource(t: &dyn Target, ty: &Type<'_>) -> Option<Res> {
     match t.reg_of(ty) {
         Some((_, None)) => None,
-        Some((c, Some(n))) => Some(Res::Phys(c as u8, n)),
+        Some((c, Some(n))) => Some(Res::Phys(c.index() as u8, n)),
         None => Some(Res::Other(format!("{ty}"))),
     }
 }

@@ -440,26 +440,26 @@ pub struct Env<'a, F: Function> {
 impl<'a, F: Function> Env<'a, F> {
     fn new(func: &'a F, env: &'a MachineEnv) -> Self {
         let mut regs = [
-            env.preferred_regs_by_class[RegClass::Int as usize].clone(),
-            env.preferred_regs_by_class[RegClass::Float as usize].clone(),
-            env.preferred_regs_by_class[RegClass::Vector as usize].clone(),
+            env.preferred_regs_by_class[RegClass::Int.index()].clone(),
+            env.preferred_regs_by_class[RegClass::Float.index()].clone(),
+            env.preferred_regs_by_class[RegClass::Vector.index()].clone(),
         ];
-        regs[0].union_from(env.non_preferred_regs_by_class[RegClass::Int as usize]);
-        regs[1].union_from(env.non_preferred_regs_by_class[RegClass::Float as usize]);
-        regs[2].union_from(env.non_preferred_regs_by_class[RegClass::Vector as usize]);
+        regs[0].union_from(env.non_preferred_regs_by_class[RegClass::Int.index()]);
+        regs[1].union_from(env.non_preferred_regs_by_class[RegClass::Float.index()]);
+        regs[2].union_from(env.non_preferred_regs_by_class[RegClass::Vector.index()]);
         let allocatable_regs = PRegSet::from(env);
         let num_available_pregs: PartedByRegClass<i16> = PartedByRegClass {
             items: [
-                (env.preferred_regs_by_class[RegClass::Int as usize].len()
-                    + env.non_preferred_regs_by_class[RegClass::Int as usize].len())
+                (env.preferred_regs_by_class[RegClass::Int.index()].len()
+                    + env.non_preferred_regs_by_class[RegClass::Int.index()].len())
                 .try_into()
                 .unwrap(),
-                (env.preferred_regs_by_class[RegClass::Float as usize].len()
-                    + env.non_preferred_regs_by_class[RegClass::Float as usize].len())
+                (env.preferred_regs_by_class[RegClass::Float.index()].len()
+                    + env.non_preferred_regs_by_class[RegClass::Float.index()].len())
                 .try_into()
                 .unwrap(),
-                (env.preferred_regs_by_class[RegClass::Vector as usize].len()
-                    + env.non_preferred_regs_by_class[RegClass::Vector as usize].len())
+                (env.preferred_regs_by_class[RegClass::Vector.index()].len()
+                    + env.non_preferred_regs_by_class[RegClass::Vector.index()].len())
                 .try_into()
                 .unwrap(),
             ],
@@ -983,7 +983,7 @@ impl<'a, F: Function> Env<'a, F> {
                 let parallel_moves = match vreg.class() {
                     RegClass::Int => &mut int_parallel_moves,
                     RegClass::Float => &mut float_parallel_moves,
-                    RegClass::Vector => &mut vec_parallel_moves,
+                    _ => &mut vec_parallel_moves,
                 };
                 let from = Allocation::stack(self.vreg_spillslots[vreg.vreg()]);
                 let to = Allocation::stack(self.vreg_spillslots[succ_param_vreg.vreg()]);

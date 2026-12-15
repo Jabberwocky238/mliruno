@@ -126,10 +126,10 @@ impl RegFile {
         let mut non_preferred = [PRegSet::empty(); 3];
         for k in &self.classes {
             for &n in &k.caller {
-                preferred[k.class as usize].add(PReg::new(usize::from(n), k.class));
+                preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
             }
             for &n in &k.callee {
-                non_preferred[k.class as usize].add(PReg::new(usize::from(n), k.class));
+                non_preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
             }
         }
         MachineEnv { preferred_regs_by_class: preferred, non_preferred_regs_by_class: non_preferred, scratch_by_class: [None; 3], fixed_stack_slots: Vec::new() }
@@ -270,7 +270,7 @@ enum Loc {
 impl Loc {
     fn of(a: Allocation) -> Result<Self, String> {
         if let Some(r) = a.as_reg() {
-            return Ok(Loc::Reg(r.class() as u8, r.hw_enc() as u8));
+            return Ok(Loc::Reg(r.class().index() as u8, r.hw_enc() as u8));
         }
         a.as_stack().map(|s| Loc::Slot(s.index())).ok_or_else(|| String::from("regalloc2 给了空的位置"))
     }
@@ -1693,7 +1693,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         }
                         // 调用破坏的寄存器里不再有东西
                         for r in prog.clobbers(inst) {
-                            st.at.remove(&Loc::Reg(r.class() as u8, r.hw_enc() as u8));
+                            st.at.remove(&Loc::Reg(r.class().index() as u8, r.hw_enc() as u8));
                         }
                         // 再写：结果的类型换成分到的寄存器
                         for (k, slot) in prog.slots(inst).iter().enumerate() {
@@ -1799,11 +1799,7 @@ fn phys(isa: &impl Isa, regs: &RegFile, class: RegClass, n: u8) -> Type<'static>
     isa.assign(&k.ty, n)
 }
 
-/// `RegClass as u8` 的反过来
+/// `RegClass::index` 的反过来
 fn class_of(c: u8) -> RegClass {
-    match c {
-        0 => RegClass::Int,
-        1 => RegClass::Float,
-        _ => RegClass::Vector,
-    }
+    RegClass::new(c)
 }

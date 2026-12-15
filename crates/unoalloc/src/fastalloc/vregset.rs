@@ -101,7 +101,12 @@ impl fmt::Debug for VRegSet {
 mod tests {
     use super::*;
     use crate::RegClass;
-    use RegClass::*;
+    #[allow(non_upper_case_globals)]
+    const Int: RegClass = RegClass::Int;
+    #[allow(non_upper_case_globals)]
+    const Float: RegClass = RegClass::Float;
+    #[allow(non_upper_case_globals)]
+    const Vector: RegClass = RegClass::Vector;
     const VREG: fn(usize, RegClass) -> VReg = VReg::new;
 
     #[test]

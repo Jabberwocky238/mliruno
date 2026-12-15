@@ -305,7 +305,7 @@ impl Function for RealFunction {
         match regclass {
             RegClass::Int => 2,
             RegClass::Float => 4,
-            RegClass::Vector => 8,
+            _ => 8,
         }
     }
 

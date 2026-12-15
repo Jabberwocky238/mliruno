@@ -46,7 +46,7 @@ struct InstInfo {
     clobbers: PRegSet,
 }
 
-/// 各寄存器类（按 `RegClass as usize` 排）
+/// 各寄存器类（按 `RegClass::index` 排）
 const CLASSES: [RegClass; 3] = [RegClass::Int, RegClass::Float, RegClass::Vector];
 
 /// 一个块
@@ -515,6 +515,6 @@ impl Function for Prog {
     }
 
     fn spillslot_size(&self, regclass: RegClass) -> usize {
-        self.units[regclass as usize]
+        self.units[regclass.index()]
     }
 }

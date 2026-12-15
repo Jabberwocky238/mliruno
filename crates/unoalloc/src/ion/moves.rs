@@ -866,7 +866,8 @@ impl<'a, F: Function> Env<'a, F> {
                     RegClass::Float => {
                         float_moves.push(m.clone());
                     }
-                    RegClass::Vector => {
+                    // 第 3 步（机器描述 trait 化）改成按类的数组；眼下至多三类
+                    _ => {
                         vec_moves.push(m.clone());
                     }
                 }
@@ -896,7 +897,7 @@ impl<'a, F: Function> Env<'a, F> {
                     self.env, regclass, None, None, 0,
                     None, // We assume there is no limit on the set of registers available for moves.
                 );
-                let mut dedicated_scratch = self.env.scratch_by_class[regclass as usize];
+                let mut dedicated_scratch = self.env.scratch_by_class[regclass.index()];
                 let key = LiveRangeKey::from_range(&CodeRange {
                     from: pos_prio.pos,
                     to: pos_prio.pos.next(),
@@ -948,7 +949,7 @@ impl<'a, F: Function> Env<'a, F> {
                         alloc.is_stack()
                     }
                 };
-                let preferred_victim = self.preferred_victim_by_class[regclass as usize];
+                let preferred_victim = self.preferred_victim_by_class[regclass.index()];
 
                 let scratch_resolver = MoveAndScratchResolver {
                     find_free_reg,
@@ -961,14 +962,14 @@ impl<'a, F: Function> Env<'a, F> {
 
                 let mut rewrites = FxHashMap::default();
                 for i in 0..stackslot_idx {
-                    if i >= self.extra_spillslots_by_class[regclass as usize].len() {
+                    if i >= self.extra_spillslots_by_class[regclass.index()].len() {
                         let slot =
                             self.allocate_spillslot(self.func.spillslot_size(regclass) as u32);
-                        self.extra_spillslots_by_class[regclass as usize].push(slot);
+                        self.extra_spillslots_by_class[regclass.index()].push(slot);
                     }
                     rewrites.insert(
                         Allocation::stack(SpillSlot::new(SpillSlot::MAX - i)),
-                        self.extra_spillslots_by_class[regclass as usize][i],
+                        self.extra_spillslots_by_class[regclass.index()][i],
                     );
                 }
 

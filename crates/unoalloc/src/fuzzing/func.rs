@@ -126,7 +126,7 @@ impl Function for Func {
             // Test the case where 2 classes share the same
             RegClass::Int => 1,
             RegClass::Float => 1,
-            RegClass::Vector => 2,
+            _ => 2,
         }
     }
 }
