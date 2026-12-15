@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use mlirformat::dialects::aarch64::{AddImm, Gpr, Lo12, Nzcv};
 use mlirformat::{Exec, SsaCfg};
-use mlircontext::{OpId, RegionId, ValueId};
+use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
 
 use crate::behaviors::{BitsTable, Known};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -462,6 +462,9 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
 /// 与 `a` 放同一个寄存器（[`super::machine::MachineOp::tied_defs`]）。只给这两条用，所以中间没有别的读 `a`
 fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
     use mlirformat::dialects::aarch64 as a64;
+    // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
+    // rust-analyzer hir-ty 两千块的函数一个就 300 秒
+    let dom = RegionDom::new(ssa, region);
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for (i, &o) in ops.iter().enumerate() {
@@ -517,8 +520,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             // 除了读和加，基址的别的使用者都支配这次读（同块在前，或在支配它的块里，如循环头的 `cmp p, end`）：它们读的是
             // 旧值，读之后旧值只有加用（同 LLVM 的 `ldrb w, [x0], #1` 配 `cmp x0, x1`）。回写与基址 tied，万一旧值之后还活着
             // 寄存器分配会先拷贝，不会错，只是不划算
-            let dom = super::block_dominance::BlockDominance { ssa: &*ssa };
-            let before = |u: &OpId| dom.op_properly_dominates(*u, o);
+            let before = |u: &OpId| dom.op_properly_dominates(ssa, *u, o);
             // 基址加立即数（`add a, #k` / `sub a, #k`，虚拟的结果）：返回 k
             let imm_of = |u: OpId| -> Option<i64> {
                 if let Some(x) = ssa.op(u).get::<AddImm>() {
@@ -536,7 +538,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             // `str [p]; p' = p + 16` 后面）改成在回写的 `p'` 上加差值，不挡后变址（|k2| ≤ 3800、|k| ≤ 256，差值放得进 12 位）
             let rebase = std::env::var_os("MLIRUNO_EXP_POSTREB").is_some();
             let later: Vec<OpId> = if rebase {
-                uses.iter().copied().filter(|u| *u != o && *u != a && !before(u) && dom.op_properly_dominates(o, *u) && imm_of(*u).is_some_and(|k2| k2.abs() <= 3800)).collect()
+                uses.iter().copied().filter(|u| *u != o && *u != a && !before(u) && dom.op_properly_dominates(ssa, o, *u) && imm_of(*u).is_some_and(|k2| k2.abs() <= 3800)).collect()
             } else {
                 Vec::new()
             };
@@ -612,6 +614,52 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
                     ssa.value_mut(old).replace_all_uses(new);
                     ssa.op_mut(u).erase();
                 }
+            }
+        }
+    }
+}
+
+/// 一个平坦 region 的块支配关系，支配树只建一次（[`super::block_dominance::BlockDominance`] 每次查询都重建）
+struct RegionDom {
+    index: IdMap<BlockId, usize>,
+    tree: super::dominance::Dominators,
+}
+
+impl RegionDom {
+    fn new(ssa: &SsaCfg<'_>, region: RegionId) -> Self {
+        let blocks = ssa.region(region).blocks().to_vec();
+        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        let succs: Vec<Vec<usize>> = blocks
+            .iter()
+            .map(|&x| ssa.block(x).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
+            .collect();
+        let tree = super::dominance::Dominators::new(&succs);
+        Self { index, tree }
+    }
+
+    /// op `a` 严格支配 op `b`（`b` 在嵌套 region 里时先提到本 region 的祖先 op）
+    fn op_properly_dominates(&self, ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+        if a == b {
+            return false;
+        }
+        let Some(ia) = ssa.op(a).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
+        let Some(b2) = core::iter::once(b).chain(ssa.op(b).ancestors()).find(|&o| ssa.op(o).parent_block().is_some_and(|x| self.index.contains_key(&x))) else {
+            return false;
+        };
+        if b2 == a {
+            return true;
+        }
+        let Some(mut x) = ssa.op(b2).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
+        if x == ia {
+            return ssa.op(a).is_before(b2);
+        }
+        loop {
+            if x == ia {
+                return true;
+            }
+            match self.tree.idom[x] {
+                Some(p) if p != x => x = p,
+                _ => return false,
             }
         }
     }
