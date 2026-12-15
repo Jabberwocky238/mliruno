@@ -37,11 +37,13 @@ pub struct LoopHoist<P = P64> {
     sink: bool,
     /// 试验开关 MLIRUNO_EXP_SINK2（见 [`sink`] 的 `wide`），建 pass 时读一次
     sink2: bool,
+    /// 试验开关 MLIRUNO_EXP_SINKFIRST（见 [`sink`] 的 `first`），建 pass 时读一次
+    sinkfirst: bool,
 }
 
 impl<P> Default for LoopHoist<P> {
     fn default() -> Self {
-        Self { width: PhantomData, promote: std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some(), sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some(), sink2: std::env::var_os("MLIRUNO_EXP_SINK2").is_some() }
+        Self { width: PhantomData, promote: std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some(), sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some(), sink2: std::env::var_os("MLIRUNO_EXP_SINK2").is_some(), sinkfirst: std::env::var_os("MLIRUNO_EXP_SINKFIRST").is_some() }
     }
 }
 
@@ -91,7 +93,7 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             if self.sink || self.sink2 {
                 for _ in 0..8 {
                     let Some(cfg) = Cfg::new(ssa, r) else { break };
-                    if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem, self.sink2) | ch) {
+                    if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem, self.sink2, self.sinkfirst) | ch) {
                         break;
                     }
                 }
@@ -306,7 +308,9 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
 /// `wide`（试验中：开关 MLIRUNO_EXP_SINK2）：不在回边分岔上的块也沉，但要求运算的每个操作数过了 b 还活着
 /// （b 支配的别的块里另有用处：分岔处同时活着的值不增加；不限条件时 regex 解析函数活跃区间变了、静态 +360）——hex 编码循环里只在写多字节
 /// 字符的慢路径才用的 `ptr + len`
-fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>, wide: bool) -> bool {
+/// `first`（试验中：开关 MLIRUNO_EXP_SINKFIRST）：沉到的块里就有它的用处时放在第一个用处前（不是块首）：json BTreeMap::insert 的
+/// memcmp 搜索环，"下一个游标" p + 24、"下一个下标" k + 1 一路沉到回边块，放在块首仍在 memcmp 调用前、跨着调用活着
+fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>, wide: bool, first: bool) -> bool {
     let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
     if machine {
         return false;
@@ -370,7 +374,9 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
                 }
             }
             let eb = cfg.blocks[e];
-            let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
+            let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
+            let at_use = if first { ssa.block(eb).ops().find(|x| users.contains(x)) } else { None };
+            let at = at_use.or_else(|| ssa.block(eb).first_op()).map_or(At::End(eb), At::Before);
             ssa.op_mut(o).move_to(at);
             moved = true;
         }
