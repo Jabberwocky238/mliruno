@@ -326,6 +326,64 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     false
 }
 
+/// `v` = zext(load i8 addr)（非 volatile、非原子）：（读 op，地址）
+fn zext_byte_load(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId)> {
+    let z = ssa.value(v).defining::<llvm::ZExtOp>()?;
+    let lo = ssa.value(z.arg).defining_op()?;
+    let l = ssa.op(lo).get::<llvm::LoadOp>()?;
+    (width(&l.res) == Some(8) && !l.volatile_ && l.ordering.is_none()).then_some((lo, l.addr))
+}
+
+/// gep 地址的（基址，下标）：只有一个动态下标、元素一个字节
+fn byte_gep(ssa: &SsaCfg<'_>, p: ValueId) -> Option<(ValueId, ValueId)> {
+    let g = ssa.value(p).defining::<llvm::GEPOp>()?;
+    let [i] = g.dynamic_indices.as_slice() else { return None };
+    let Attribute::Type(t) = &g.elem_type else { return None };
+    (crate::alias::size_of(&crate::alias::LlvmLayout::<crate::alias::P64>::new(), t) == Some(1)).then_some((g.base, *i))
+}
+
+/// `a | b` 是相邻两字节小端拼成的 16 位数（`zext(load p) | zext(load p+1) << 8`，两边次序任意），两次读与 or 在同一块、
+/// 第一次读到 or 之间没有可能写内存的 op：返回 p
+fn adjacent_bytes(ssa: &SsaCfg<'_>, or: OpId, a: ValueId, b: ValueId) -> Option<ValueId> {
+    for (x, y) in [(a, b), (b, a)] {
+        let Some((l0, p0)) = zext_byte_load(ssa, x) else { continue };
+        let Some(sh) = ssa.value(y).defining::<llvm::ShlOp>() else { continue };
+        if cint(ssa, sh.rhs) != Some(8) {
+            continue;
+        }
+        let Some((l1, p1)) = zext_byte_load(ssa, sh.lhs) else { continue };
+        let next = match (byte_gep(ssa, p0), byte_gep(ssa, p1)) {
+            (Some((b0, i0)), Some((b1, i1))) => b0 == b1 && (super::loops::offset_from(ssa, i1, i0) == Some(1) || super::loops::offset_from(ssa, i0, i1) == Some(u64::MAX)),
+            _ => false,
+        };
+        if !next {
+            continue;
+        }
+        let blk = ssa.op(or).parent_block();
+        if ssa.op(l0).parent_block() != blk || ssa.op(l1).parent_block() != blk {
+            continue;
+        }
+        let Some(blk) = blk else { continue };
+        // 从先读的那次到 or 之间不能有写
+        let ops: Vec<OpId> = ssa.block(blk).ops().collect();
+        let (Some(i0), Some(i1), Some(io)) = (ops.iter().position(|&o| o == l0), ops.iter().position(|&o| o == l1), ops.iter().position(|&o| o == or)) else { continue };
+        let first = i0.min(i1);
+        if first > io {
+            continue;
+        }
+        let writes = ops[first..io].iter().any(|&o| {
+            let x = ssa.op(o);
+            let n = x.name();
+            x.is::<llvm::StoreOp>() || x.is::<llvm::CallOp>() || n.contains("intr") || n.contains("atomic") || n.contains("fence") || n.contains("cmpxchg") || n.contains("inline_asm")
+        });
+        if writes {
+            continue;
+        }
+        return Some(p0);
+    }
+    None
+}
+
 /// `v` 由同种运算 `k` 与常量算出：（另一个操作数，常量）
 fn inner(ssa: &SsaCfg<'_>, k: Bin, v: ValueId) -> Option<(ValueId, u64)> {
     let def = ssa.value(v).defining_op()?;
@@ -836,6 +894,20 @@ impl<'a> Rule<'a> for Or {
     type Root = llvm::OrOp;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 相邻两字节拼成 u16（小端，同 LLVM 的读合并）：zext(load p) | zext(load p+1) << 8 → zext(load i16 p)。
+        // deflate find_match 的 read_u16_le：两条 ldrb + orr 成一条 ldurh。试验中：开关 MLIRUNO_EXP_LDCOMB
+        if std::env::var_os("MLIRUNO_EXP_LDCOMB").is_some()
+            && let Some(w) = width(&r.res).filter(|&w| (16..=64).contains(&w))
+            && let Some(addr) = adjacent_bytes(rw.ssa(), op, r.lhs, r.rhs)
+        {
+            let t16 = Type::int(16);
+            let align = Some(Attribute::Int { lit: "1".into(), ty: Some(Type::int(64)) });
+            let ld = rw.create_value(&llvm::LoadOp { addr, alignment: align, res: t16, ..Default::default() }, op);
+            if w == 16 {
+                return to_value(rw, op, ld);
+            }
+            return rw.replace_with(op, &llvm::ZExtOp { arg: ld, res: r.res.clone().into_static(), ..Default::default() });
+        }
         if let Some(w) = width(&r.res)
             && let Some(b) = byte_splat(rw.ssa(), op, w)
         {
