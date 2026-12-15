@@ -87,11 +87,33 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
     let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
     // 两条 `ldr q` 也配成 `ldp q`（偏移差 16；同 LLVM 展开的 64 字节读）
     let q = |d: &DataReg| matches!(d, DataReg::Fpr(f) if f.size == aarch64::FpSize::Q);
+    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPSKIP）：两条通用寄存器的读之间隔着一条存进帧（基址 sp）的 `str` 也配：
+    // 读的基址是入口块参数（进函数前就有的指针，指不到本函数的帧），`str` 不读后一条读写的寄存器——后一条提到 `str`
+    // 之前不改语义。sha1 的消息字 [0] 与 [4] 之间分配插进了溢出的 `str x0, [sp, #16]`
+    let skip = std::env::var_os("MLIRUNO_EXP_LDPSKIP").is_some();
+    let entry_arg = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| match ssa.value(v).def() {
+        mlirformat::Def::Arg(b, _) => ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) == Some(b) && aarch64::Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num != Some(31)),
+        _ => false,
+    };
+    let frame_store = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).get::<aarch64::Str>().filter(|s| aarch64::Gpr::try_from(ssa.value(s.rn).ty()).is_ok_and(|g| g.num == Some(31)));
     for b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let mut i = 0;
         while i + 1 < ops.len() {
-            let (o1, o2) = (ops[i], ops[i + 1]);
+            let (o1, mut o2) = (ops[i], ops[i + 1]);
+            let mut used = 2;
+            if skip
+                && i + 2 < ops.len()
+                && let Some(st) = frame_store(ssa, o2)
+                && let (Some(l1), Some(l3)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(ops[i + 2]).get::<aarch64::Ldr>())
+                && l1.rn == l3.rn
+                && entry_arg(ssa, l1.rn)
+                && let DataReg::Gpr(g3) = l3.rt
+                && reg_of(ssa.value(st.data).ty()).and_then(|(_, n)| n) != g3.num
+            {
+                o2 = ops[i + 2];
+                used = 3;
+            }
             if let (Some(l1), Some(l2)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(o2).get::<aarch64::Ldr>())
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&l1.offset, &l2.offset)
                 && let (DataReg::Gpr(g1), DataReg::Gpr(g2)) = (l1.rt, l2.rt)
@@ -109,12 +131,13 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
                     ssa.value_mut(c).replace_all_uses(r1);
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
-                    i += 2;
+                    i += used;
                     continue;
                 }
             }
             if let (Some(l1), Some(l2)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(o2).get::<aarch64::Ldr>())
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&l1.offset, &l2.offset)
+                && used == 2
                 && let (DataReg::Fpr(f1), DataReg::Fpr(f2)) = (l1.rt, l2.rt)
                 && q(&l1.rt) && q(&l2.rt) && l1.rn == l2.rn && f1.num != f2.num
                 && (*k2 == k1 + 16 || *k1 == k2 + 16)
@@ -132,7 +155,8 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
                     continue;
                 }
             }
-            if let (Some(s1), Some(s2)) = (ssa.op(o1).get::<aarch64::Str>(), ssa.op(o2).get::<aarch64::Str>())
+            if used == 2
+                && let (Some(s1), Some(s2)) = (ssa.op(o1).get::<aarch64::Str>(), ssa.op(o2).get::<aarch64::Str>())
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&s1.offset, &s2.offset)
                 && let Some(sz) = match (s1.kind, s2.kind) {
                     (DataKind::X, DataKind::X) => Some(8i64),
