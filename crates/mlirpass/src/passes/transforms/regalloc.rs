@@ -238,6 +238,17 @@ pub(super) trait Isa {
     fn remat_into(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _def: OpId, _rd: u8) -> Option<ValueId> {
         None
     }
+
+    /// 后变址（读写后基址加常量，如 aarch64 的 `str x, [x1], #16`）的增量；不是后变址给 `None`
+    fn post_inc(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<i64> {
+        None
+    }
+
+    /// "基址 + 常量" `op`（`add` / `sub` 立即数）改以 `to` 为基址、常量加 `delta`，在 `c` 处新建一条，给出结果（原来的不动）；
+    /// 放不下给 `None`
+    fn readd(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _op: OpId, _to: ValueId, _delta: i64) -> Option<ValueId> {
+        None
+    }
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
     /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
@@ -445,6 +456,9 @@ struct Exp {
     /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
     /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
     remat_loop2: bool,
+    /// `MLIRUNO_EXP_EDGESINK2`：EDGESINK 遇到后变址改写基址时也挪：`d = base + k` 挪过 `base' = base + c`（后变址）改成
+    /// `d = base' + (k - c)`（sort 划分环的 x2 = x1 + 8 在 str x0, [x1], #16 之前算，回边上多一块拷贝 + 跳转）
+    edge_arg_sink2: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -463,6 +477,7 @@ impl Exp {
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
             remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
+            edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
@@ -518,7 +533,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         self.iv_rebase();
-        if self.exp.edge_arg_sink {
+        if self.exp.edge_arg_sink || self.exp.edge_arg_sink2 {
             self.sink_edge_args();
         }
         if self.exp.arg_redirect {
@@ -855,8 +870,24 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     // 挪过的区间里有读改写同一个操作数的 op（如后变址存回基址）时不挪：定义的操作数活过它，分配器只好先拷一份
                     let ins = self.ssa().op(d).operands().to_vec();
-                    let tied_over = ops[at + 1..ops.len() - 1].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
-                    if tied_over {
+                    let blockers: Vec<OpId> = ops[at + 1..ops.len() - 1].iter().copied().filter(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x)))).collect();
+                    if !blockers.is_empty() {
+                        // 恰一条后变址改写了 d 的基址：d 挪到终结符前、改以写回后的基址为基址（常量减去增量）
+                        if !self.exp.edge_arg_sink2 {
+                            continue;
+                        }
+                        let [o] = blockers[..] else { continue };
+                        let Some(inc) = self.isa.post_inc(self.ssa(), o) else { continue };
+                        let Some((base, _)) = self.isa.imm_offset(self.ssa(), d) else { continue };
+                        let Some(&(ri, _)) = roles.tied_defs(self.ssa(), o).iter().find(|&&(_, k)| self.ssa().op(o).operands().get(k) == Some(&base)) else { continue };
+                        let nb = self.ssa().op(o).result(ri);
+                        let mut c = Cursor { at: At::Before(t) };
+                        let Some(nv) = self.isa.readd(&mut self.cx, &mut c, d, nb, -inc) else { continue };
+                        self.cx.ssa.value_mut(v).replace_all_uses(nv);
+                        self.cx.ssa.op_mut(d).erase();
+                        continue;
+                    }
+                    if !self.exp.edge_arg_sink {
                         continue;
                     }
                     self.cx.ssa.op_mut(d).move_to(At::Before(t));

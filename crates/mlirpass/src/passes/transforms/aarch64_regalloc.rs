@@ -1480,6 +1480,35 @@ impl Isa for Aarch64 {
         }
     }
 
+    fn post_inc(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<i64> {
+        let o = ssa.op(op);
+        if let Some(s) = o.get::<aarch64::StrPost>() {
+            return Some(s.offset);
+        }
+        o.get::<aarch64::LdrPost>().map(|l| l.offset)
+    }
+
+    fn readd(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, op: OpId, to: ValueId, delta: i64) -> Option<ValueId> {
+        let o = cx.ssa.op(op);
+        let (k, rd) = if let Some(a) = o.get::<aarch64::AddImm>().filter(|a| !a.lsl12) {
+            let Lo12::Imm(k) = a.imm else { return None };
+            (k, a.rd)
+        } else if let Some(s) = o.get::<aarch64::SubImm>().filter(|s| !s.lsl12) {
+            (-i64::from(s.imm12), s.rd)
+        } else {
+            return None;
+        };
+        let n = k + delta;
+        if n.unsigned_abs() >= 4096 {
+            return None;
+        }
+        Some(if n >= 0 {
+            cx.val(c, &aarch64::AddImm { rn: to, rd, imm: Lo12::Imm(n), lsl12: false })
+        } else {
+            cx.val(c, &aarch64::SubImm { rn: to, rd, imm12: n.unsigned_abs() as u16, lsl12: false })
+        })
+    }
+
     /// `adrp` + `add :lo12:sym`（表地址）：两条都不读别的寄存器，直接在 `rd` 里重算
     fn remat_into(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, def: OpId, rd: u8) -> Option<ValueId> {
         let a = cx.ssa.op(def).get::<aarch64::AddImm>()?;
