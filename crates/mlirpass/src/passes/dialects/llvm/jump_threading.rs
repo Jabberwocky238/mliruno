@@ -37,11 +37,13 @@ pub struct JumpThreading {
     branches: BranchTable,
     /// 试验开关 MLIRUNO_EXP_JTEDGE（前驱可以是 cond_br 的一条边），建 pass 时读一次
     edge: bool,
+    /// 试验开关 MLIRUNO_EXP_JTLIFE（单块穿透时 B 里可以有 lifetime 标记），建 pass 时读一次
+    life: bool,
 }
 
 impl Default for JumpThreading {
     fn default() -> Self {
-        Self { branches: BranchTable::upstream(), edge: std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some() }
+        Self { branches: BranchTable::upstream(), edge: std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some(), life: std::env::var_os("MLIRUNO_EXP_JTLIFE").is_some() }
     }
 }
 
@@ -207,10 +209,14 @@ impl JumpThreading {
             // 复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的指令），总数另设上限 MAX_DUP_TOTAL——
             // hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，判别值传常量时几乎全部折掉。
             // 两块穿透时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
-            if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(ssa, o)) {
+            // 试验中（开关 MLIRUNO_EXP_JTLIFE）：lifetime.start / end 也算（复制到每条路径上各执行一次，语义不变）——hashbrown
+            // entry() 的 RustcEntry 合流块里有 lifetime.end，判别值是常量却不穿，表的地址经块参数 / ptrtoint 流走，SROA 拆不开
+            // HashMap，插入循环每圈从栈上重读表的字段（map 1.22×）
+            let marker = |o: OpId| self.life && (ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>());
+            if ops.len() > MAX_DUP_TOTAL || !ops.iter().all(|&o| dupable(ssa, o) || marker(o)) {
                 continue;
             }
-            let b_pure = ops.iter().all(|&o| cheap(ssa, o));
+            let b_pure = ops.iter().all(|&o| cheap(ssa, o) || marker(o));
             let args: Vec<ValueId> = ssa.block(b).args().to_vec();
             if args.is_empty() {
                 continue;
