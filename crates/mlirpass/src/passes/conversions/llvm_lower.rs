@@ -53,11 +53,11 @@ impl Ty {
         }
     }
 
-    /// 同 [`Ty::of`]，寄存器宽 `xlen`：32 时指针为 [`Ty::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
-    pub(crate) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
+    /// 同 [`Ty::of`]，指针宽 `P::BITS`：32 时指针为 [`Ty::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
+    pub(crate) fn of_xlen<P: crate::PtrWidth>(t: &Type<'_>) -> Option<Self> {
         match t {
-            Type::Index => Some(Self::Int(xlen)),
-            _ if xlen == 32 => Some(Self::of(t)?.ptr32()),
+            Type::Index => Some(Self::Int(P::BITS)),
+            _ if P::BITS == 32 => Some(Self::of(t)?.ptr32()),
             _ => Self::of(t),
         }
     }

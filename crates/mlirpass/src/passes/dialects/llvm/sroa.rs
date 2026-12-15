@@ -339,7 +339,7 @@ fn kind<P: PtrWidth>(t: &Type<'_>) -> Option<Kind> {
     if crate::alias::fixed_vector(t).is_some() {
         return type_size::<P>(t).map(|_| Kind::Vec);
     }
-    match LlvmTy::of_xlen(t, P::BITS)? {
+    match LlvmTy::of_xlen::<P>(t)? {
         LlvmTy::Int(w) => Some(Kind::Int(w)),
         LlvmTy::Half | LlvmTy::F32 | LlvmTy::F64 => Some(Kind::Float),
         LlvmTy::Ptr | LlvmTy::Ptr32 => Some(Kind::Ptr),

@@ -22,8 +22,8 @@ use crate::{Rewriter, Rule};
 pub(super) type Leaf = (Vec<i64>, Ty, u64);
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
-pub(super) fn leaves_of<X: mlirformat::dialects::riscv::Xlen>(t: &Type<'_>) -> Option<Vec<Leaf>> {
-    let ty = Ty::of_xlen(t, X::BITS)?;
+pub(super) fn leaves_of<X: crate::passes::RvXlen>(t: &Type<'_>) -> Option<Vec<Leaf>> {
+    let ty = Ty::of_xlen::<X::Ptr>(t)?;
     is_aggregate(&ty).then(|| abi::leaves(&ty))
 }
 
@@ -94,7 +94,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractValue<X> {
 
     fn rewrite(&self, r: &llvm::ExtractValueOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 取出的得是叶子：取子聚合时链上更深处的 `insertvalue` 不算数
-        if Ty::of_xlen(&r.res, X::BITS).is_none_or(|t| is_aggregate(&t)) {
+        if Ty::of_xlen::<X::Ptr>(&r.res).is_none_or(|t| is_aggregate(&t)) {
             return false;
         }
         let Some(pos) = r.position.dense_values() else { return false };

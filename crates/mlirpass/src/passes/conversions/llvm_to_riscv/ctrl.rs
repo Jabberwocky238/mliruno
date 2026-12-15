@@ -286,9 +286,8 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let xlen = X::BITS;
         let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
-        let demoted = r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
+        let demoted = r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(t)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
@@ -394,12 +393,11 @@ fn demoted_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, ty:
 /// 结果降级成隐藏指针（`hidden`，见 `abi.rs`）的函数 `f` 里的各 `llvm.return`：返回的聚合的各叶子存到 `hidden`，
 /// 不带值返回。聚合不是 `insertvalue` 拼出来的为 `false`
 pub(super) fn demoted_returns<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId, hidden: ValueId) -> bool {
-    let xlen = X::BITS;
     let rets: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::ReturnOp>()).collect();
     for op in rets {
         let Some(r) = rw.ssa().op(op).get::<llvm::ReturnOp>() else { continue };
         let [v] = r.arg[..] else { return false };
-        let Some(ty) = Ty::of_xlen(rw.ssa().value(v).ty(), xlen) else { return false };
+        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().value(v).ty()) else { return false };
         let mut stores = Vec::new();
         for (path, lt, off) in abi::leaves(&ty) {
             match leaf_value(rw.ssa(), v, &path) {
@@ -491,7 +489,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
     fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = Ty::of_xlen(&r.res, X::BITS) else { return false };
+        let Some(ty) = Ty::of_xlen::<X::Ptr>(&r.res) else { return false };
         if is_aggregate(&ty) {
             return false;
         }
@@ -640,9 +638,8 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
         if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let xlen = X::BITS;
         let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
-        if r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
+        if r.result.first().and_then(|t| Ty::of_xlen::<X::Ptr>(t)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
             return false;
         }
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子

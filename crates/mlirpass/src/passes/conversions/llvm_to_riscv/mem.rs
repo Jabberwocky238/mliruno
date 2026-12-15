@@ -160,7 +160,7 @@ impl<'a, X: RvXlen> Rule<'a> for Gep<X> {
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = Ty::of_xlen(t, X::BITS) else { return false };
+        let Some(elem) = Ty::of_xlen::<X::Ptr>(t) else { return false };
         let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
         let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
 
@@ -309,7 +309,6 @@ pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成新 sp 加帧大小。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
 pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
-    let xlen = X::BITS;
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -317,7 +316,7 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
-        let Some(t) = Ty::of_xlen(elem, xlen) else { continue };
+        let Some(t) = Ty::of_xlen::<X::Ptr>(elem) else { continue };
         let mut e = Emit::<X>::new(rw, op);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };

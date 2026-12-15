@@ -63,7 +63,7 @@ impl<P: PtrWidth> DataLayout for LlvmLayout<P> {
             let size = e.checked_mul(n)?;
             return Some((size, size.next_power_of_two()));
         }
-        match LlvmTy::of_xlen(t, P::BITS)? {
+        match LlvmTy::of_xlen::<P>(t)? {
             LlvmTy::Array(..) | LlvmTy::Struct { .. } => None,
             ty => Some((ty.size(), ty.align())),
         }

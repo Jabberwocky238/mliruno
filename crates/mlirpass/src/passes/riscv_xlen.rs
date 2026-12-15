@@ -33,6 +33,8 @@ pub trait RvXlen: Xlen + 'static {
 
     /// 选指令的窄整数约定：RV32 [`SignExt`]，RV64 [`SignExtW`]（`i32` 用 `*w`）
     type HighBits: HighBits;
+    /// 同宽的指针（llvm 类型布局用，见 `Ty::of_xlen`）
+    type Ptr: crate::PtrWidth;
 
     fn add_imm_word(rs1: ValueId, rd: Gpr, imm: Lo12) -> Self::AddImmWord;
 
@@ -50,6 +52,7 @@ pub trait RvXlen: Xlen + 'static {
 }
 
 impl RvXlen for Rv32 {
+    type Ptr = crate::P32;
     type Slli = riscv::SlliRv32;
     type Srli = riscv::SrliRv32;
     type Srai = riscv::SraiRv32;
@@ -102,6 +105,7 @@ impl RvXlen for Rv32 {
 }
 
 impl RvXlen for Rv64 {
+    type Ptr = crate::P64;
     type Slli = riscv::Slli;
     type Srli = riscv::Srli;
     type Srai = riscv::Srai;
