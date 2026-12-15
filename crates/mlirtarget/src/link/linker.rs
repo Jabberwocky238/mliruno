@@ -798,17 +798,28 @@ impl<'l> Session<'l> {
             let f = self.files[fi];
             let bytes = f.bytes(si);
             let has_rel = |from: u64, len: u64| rels.iter().any(|r| (from..from + len).contains(&r.offset));
+            // 每个 FDE 都要找 pc_begin 处的重定位与它的 CIE：先按偏移建表（同名取第一个，与 find 一致），免得每个都扫全节（M29）
+            let mut rel_at: HashMap<u64, usize> = HashMap::with_capacity(rels.len());
+            for (k, r) in rels.iter().enumerate() {
+                rel_at.entry(r.offset).or_insert(k);
+            }
+            let mut cie_rec: HashMap<u64, usize> = HashMap::new();
+            for (k, r) in recs.iter().enumerate() {
+                if r.2.is_none() {
+                    cie_rec.entry(r.0).or_insert(k);
+                }
+            }
             for &fde in recs {
                 let (from, len, Some(cie_at)) = fde else { continue };
                 // 函数所在的节被丢弃：pc_begin（记录里第 8 字节起）的重定位指向的节不在了
-                let dead = rels.iter().find(|r| r.offset == from + 8).and_then(|r| f.symbols().get(r.sym as usize)).is_some_and(|s| {
+                let dead = rel_at.get(&(from + 8)).map(|&k| &rels[k]).and_then(|r| f.symbols().get(r.sym as usize)).is_some_and(|s| {
                     let sec = s.shndx as usize;
                     s.defined() && s.shndx != SHN_ABS && (self.discarded.contains(&(fi, sec)) || f.sections().get(sec).is_none_or(|x| x.flags & SHF_ALLOC == 0))
                 });
                 if dead {
                     continue;
                 }
-                let Some(&cie) = recs.iter().find(|r| r.0 == cie_at && r.2.is_none()) else { return false };
+                let Some(&cie) = cie_rec.get(&cie_at).map(|&k| &recs[k]) else { return false };
                 let g = *cie_group.entry((fi, si, cie_at)).or_insert_with(|| {
                     let body = bytes[cie.0 as usize..(cie.0 + cie.1) as usize].to_vec();
                     let key = (body, has_rel(cie.0, cie.1).then_some((fi, si, cie.0)));

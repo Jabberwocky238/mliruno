@@ -152,6 +152,8 @@ impl ObjectBuilder {
             "llvm.mlir.global" => !ssa.op(op).get::<GlobalOp>().is_some_and(|g| matches!(&g.section, Some(mlircontext::Attribute::Str { lit, .. }) if &**lit == "llvm.metadata")),
             _ => true,
         });
+        // 试验开关一个模块读一次（原来每个全局量读一次环境变量）
+        let rodata_align = std::env::var_os("MLIRUNO_EXP_RODATAALIGN").is_some();
         for op in ops {
             if let Some(f) = ssa.op(op).get::<FuncOp>() {
                 if ssa.region(f.body).blocks().is_empty() {
@@ -160,7 +162,7 @@ impl ObjectBuilder {
                     funcs.push(f);
                 }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
-                global(g?, obj, layout, self.own_sections);
+                global(g?, obj, layout, self.own_sections, rodata_align);
             } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
                 aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
             } else {
@@ -324,7 +326,7 @@ fn put(obj: &mut Object, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mu
     Ok((!e.cfi.is_empty()).then(|| Frame { symbol, size: e.bytes.len() as u64, rows: e.cfi, lsda: e.lsda }))
 }
 
-fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
+fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, rodata_align: bool) {
     let (kind, default_name) = match (&g.init, g.read_only) {
         (Init::External, _) => {
             let id = obj.symbol(&g.name);
@@ -357,7 +359,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool) {
         Init::Bytes { bytes, relocs } => {
             // 试验开关 MLIRUNO_EXP_RODATAALIGN（默认关）：只读常量数组按缓存行对齐，64–512 字节的对齐到不小于它的 2 的幂（这样
             // 一定不跨 4K 页；xxh3 的 192 字节 secret 跨页时每个 stripe 有一次跨页读，慢 1.9 倍），更大的只到 64
-            let align = if std::env::var_os("MLIRUNO_EXP_RODATAALIGN").is_some() && kind == SectionKind::ReadOnly && bytes.len() >= 64 {
+            let align = if rodata_align && kind == SectionKind::ReadOnly && bytes.len() >= 64 {
                 let n = bytes.len() as u64;
                 g.align.max(if n <= 512 { n.next_power_of_two() } else { 64 })
             } else {
