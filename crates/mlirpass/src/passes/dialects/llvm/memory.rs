@@ -53,6 +53,81 @@ impl<'a> Rule<'a> for WriteOnlyAlloca {
     }
 }
 
+/// 验证中（MLIRUNO_EXP_HEAPDEL）：只写不读的堆分配（同 LLVM InstCombine 的 isAllocSiteRemovable 对 malloc / free）：
+/// `__rust_alloc` / `__rust_alloc_zeroed` 的结果（经 `getelementptr` 派生的地址）只被写、只和空指针比较、只交给
+/// `__rust_dealloc` 释放时，比较换成常量（分配算作成功）、写与释放、分配本身一起删掉。没用到的 `Vec`（collect 出来、填满、
+/// drop）：只开 k_sort 时计时程序里两个没用到的输入（16 MB + 2 MB，xorshift 填充）每次运行 4 亿条指令，LLVM 整个删掉
+struct HeapWriteOnly {
+    on: bool,
+}
+
+/// 直接调用 `call`、被调者名字以 `suffix` 结尾（rustc 的 `__rust_alloc` 经 v0 修饰后是 `…___rust_alloc`）
+fn calls_named(c: &llvm::CallOp, suffix: &str) -> bool {
+    let Some(Attribute::SymbolRef(path)) = &c.callee else { return false };
+    let [n] = &path[..] else { return false };
+    n.ends_with(suffix) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()
+}
+
+impl<'a> Rule<'a> for HeapWriteOnly {
+    type Root = llvm::CallOp;
+
+    fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !self.on || !(calls_named(r, "__rust_alloc") || calls_named(r, "__rust_alloc_zeroed")) {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let [p] = ssa.op(op).results() else { return false };
+        let p = *p;
+        let uses = alias::uses_of(ssa, p, &LlvmLayout::<P64>::new());
+        // 和空指针比较的 icmp：（op，结果为真的谓词是 ne）
+        let mut cmps: Vec<(OpId, bool)> = Vec::new();
+        let mut frees: Vec<OpId> = Vec::new();
+        for u in &uses {
+            if is_write(u) || matches!(u.kind, UseKind::Lifetime | UseKind::Gep) {
+                continue;
+            }
+            let x = ssa.op(u.op);
+            if let Some(ic) = x.get::<llvm::ICmpOp>()
+                && matches!(ic.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne)
+                && u.ptr == p
+                && [ic.lhs, ic.rhs].iter().any(|&v| ssa.value(v).defining::<llvm::ZeroOp>().is_some())
+                && [ic.lhs, ic.rhs].contains(&p)
+            {
+                cmps.push((u.op, ic.predicate == llvm::ICmpPredicate::Ne));
+                continue;
+            }
+            if let Some(c) = x.get::<llvm::CallOp>()
+                && calls_named(&c, "__rust_dealloc")
+                && u.ptr == p
+                && c.callee_operands.first() == Some(&p)
+                && c.callee_operands.iter().skip(1).all(|&v| v != p)
+                && x.results().is_empty()
+            {
+                frees.push(u.op);
+                continue;
+            }
+            return false;
+        }
+        for (o, ne) in cmps {
+            let res = rw.ssa().op(o).result(0);
+            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Bool(ne), res: Type::int(1), ..Default::default() }, o);
+            rw.replace_all_uses(res, k);
+            rw.erase(o);
+        }
+        for o in frees {
+            rw.erase(o);
+        }
+        for u in uses.iter().filter(|u| is_write(u) || matches!(u.kind, UseKind::Lifetime)) {
+            rw.erase(u.op);
+        }
+        for u in uses.iter().rev().filter(|u| matches!(u.kind, UseKind::Gep)) {
+            rw.erase(u.op);
+        }
+        rw.erase(op);
+        true
+    }
+}
+
 /// 源对象从没写过（只被复制、`lifetime`）
 fn never_written(ssa: &SsaCfg<'_>, src: ValueId) -> bool {
     let Some(base) = alias::root_alloca(ssa, src) else { return false };
@@ -895,6 +970,7 @@ pub(super) fn register(t: &mut RuleTable) {
         t.add(SelfCopy).add(SelfMove);
     }
     t.add(LoadFromCopy { on: ldcpy });
+    t.add(HeapWriteOnly { on: std::env::var_os("MLIRUNO_EXP_HEAPDEL").is_some() });
     t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
