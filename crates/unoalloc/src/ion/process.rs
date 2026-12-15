@@ -1337,6 +1337,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     }
                 }
 
+                if self.ctx.split_calls {
+                    if let Some(p) = self.call_free_region_split(bundle, lowest_cost_split_conflict_point) {
+                        split_at_point = p;
+                    }
+                }
+
                 self.split_and_requeue_bundle(
                     bundle,
                     split_at_point,
@@ -1360,6 +1366,56 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.ctx.scratch_conflicts = scratch;
         self.ctx.scratch_bundle = lowest_cost_evict_conflict_set;
         return Ok(());
+    }
+}
+
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
+    /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的一段连续的块：都比冲突所在块深（内层环）、都不含调用、
+    /// 里面有这个 bundle 的使用；段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，
+    /// 不再和调用冲突，环里的使用直接用寄存器
+    fn call_free_region_split(&self, bundle: LiveBundleIndex, conflict: ProgPoint) -> Option<ProgPoint> {
+        let cfg = &self.ctx.cfginfo;
+        let calls = &self.ctx.block_calls;
+        let ranges = &self.ctx.bundles[bundle].ranges;
+        let start = ranges.first()?.range.from;
+        let end = ranges.last()?.range.to;
+        if conflict.inst().index() >= cfg.insn_block.len() {
+            return None;
+        }
+        let cb = cfg.insn_block[conflict.inst().index()].index();
+        if !calls.get(cb).copied().unwrap_or(false) {
+            return None;
+        }
+        let depth = cfg.approx_loop_depth[cb];
+        let first = cfg.insn_block[start.inst().index()].index();
+        let last = cfg.insn_block[end.prev().inst().index()].index();
+        let ok = |b: usize| cfg.approx_loop_depth[b] > depth && !calls[b];
+        let mut b = first;
+        while b <= last {
+            if !ok(b) {
+                b += 1;
+                continue;
+            }
+            let s = b;
+            while b < last && ok(b + 1) {
+                b += 1;
+            }
+            let from = cfg.block_entry[s];
+            let to = cfg.block_exit[b].next();
+            let used = ranges.iter().any(|e| {
+                e.range.from < to && from < e.range.to && self.ctx.ranges[e.index].uses.iter().any(|u| u.pos >= from && u.pos < to)
+            });
+            if used {
+                if from > start && from < end {
+                    return Some(from);
+                }
+                if to > start && to < end {
+                    return Some(to);
+                }
+            }
+            b += 1;
+        }
+        None
     }
 }
 

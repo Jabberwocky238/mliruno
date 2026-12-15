@@ -1915,7 +1915,10 @@ pub fn run_with_ctx<'a, F: Function>(
     ctx: &'a mut Ctx,
 ) -> Result<&'a Output, RegAllocError> {
     match options.algorithm {
-        Algorithm::Ion => ion::run(func, env, ctx, options.verbose_log, options.validate_ssa)?,
+        Algorithm::Ion => {
+            ctx.split_calls = options.split_calls;
+            ion::run(func, env, ctx, options.verbose_log, options.validate_ssa)?
+        }
         Algorithm::Fastalloc => {
             ctx.output = fastalloc::run(func, env, options.verbose_log, options.validate_ssa)?
         }
@@ -1941,6 +1944,10 @@ pub struct RegallocOptions {
 
     /// The register allocation algorithm to be used.
     pub algorithm: Algorithm,
+
+    /// Ion：跨调用的 bundle 要拆时，优先沿它覆盖的、不含调用的内层环的边界拆（同 LLVM greedy 的 region split），
+    /// 内层环里那段单独拿寄存器，只在调用处存回 / 读回（试验，默认关）
+    pub split_calls: bool,
 }
 
 pub(crate) trait VecExt<T> {
