@@ -303,7 +303,7 @@ impl State {
 /// 调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外（唯一进入前驱末尾）算一次（[`Func::remat_offsets`]）；验证完再打开
 const REMAT_OFF_LOOP: bool = false;
 /// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
-const EDGE_ARG_SINK: bool = true;
+const EDGE_ARG_SINK: bool = false;
 /// 帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）；验证完再打开
 const FRAME_FOLD: bool = false;
 /// 比较符号扩展后的值改成比较扩展前的窄值、删掉扩展（[`Isa::narrow_ext_cmp`]）；验证完再打开
