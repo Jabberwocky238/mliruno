@@ -374,6 +374,9 @@ struct Exp {
     /// `MLIRUNO_EXP_ARGREDIR`：入口参数拷进虚拟寄存器、两者跨调用活着时，参数别处的用处改用拷贝（不加提示），
     /// 免得同一个值占两个寄存器跨环（[`Func::unify_entry_args`]）
     arg_redirect: bool,
+    /// `MLIRUNO_EXP_FPLR`：帧指针与返回地址存在相邻两个槽（帧指针在下），序言 / 尾声里挨着存取，合成一条 `stp` / `ldp`
+    /// （[`Func::save_return_address`]）
+    fp_lr_pair: bool,
 }
 
 impl Exp {
@@ -388,6 +391,7 @@ impl Exp {
             entry_arg_unify: on("MLIRUNO_EXP_ENTRYUNIFY"),
             chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
+            fp_lr_pair: on("MLIRUNO_EXP_FPLR"),
         }
     }
 }
@@ -468,7 +472,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         self.remat_offsets(fp);
         self.remat();
-        self.save_return_address(&regs, entry);
+        self.save_return_address(&regs, entry, fp.is_some());
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints, self.exp.chain_hint, self.exp.entry_arg_unify)?;
@@ -512,7 +516,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
         let pushed = self.isa.entry_pushed();
         let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
-        let fp_slot = fp.map(|_| self.new_slot());
+        // 帧指针的槽：`fp_lr_pair` 时是 save_return_address 在返回地址下面留的那个
+        let pair_slot = if self.exp.fp_lr_pair && fp.is_some() { self.ra_slot.map(|r| r - 8) } else { None };
+        let fp_slot = fp.map(|_| pair_slot.unwrap_or_else(|| self.new_slot()));
         let n = if pushed != 0 && self.used + frame == 0 && !calls { 0 } else { (self.used + frame + pushed + 15) / 16 * 16 - pushed };
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
@@ -542,6 +548,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if let (Some(fp), Some(slot)) = (fp, fp_slot) {
                 let fp_in = self.live_in(&regs, entry, RegClass::Int, regs.fp);
                 self.isa.store(&mut self.cx, &mut c, fp_in, sp1, slot);
+                // 返回地址紧跟着存（相邻槽，分配后合成 `stp`）
+                if pair_slot.is_some()
+                    && let Some(st) = self.ra_store
+                {
+                    self.cx.ssa.op_mut(st).move_to(c.at);
+                    c.at = At::After(st);
+                }
                 let new = self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.fp);
                 self.cx.ssa.value_mut(fp).define(new);
             }
@@ -554,7 +567,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
-        self.ret_fixups(&regs, n, &saves, fp_slot);
+        self.ret_fixups(&regs, n, &saves, fp_slot, pair_slot.is_some());
         self.sink_cold_edges();
         self.sink_edge_copies();
         self.thread_jumps();
@@ -968,7 +981,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 返回前：返回地址拷进返回地址寄存器（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、帧指针、sp（帧大小 `n`）
-    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>) {
+    fn ret_fixups(&mut self, regs: &RegFile, n: i64, saves: &[(RegClass, u8, i64)], fp_slot: Option<i64>, pair: bool) {
         let sp1 = self.sp1;
         let roles = self.isa.roles();
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
@@ -1001,6 +1014,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if let Some(slot) = fp_slot {
                 let ty = phys(self.isa, regs, RegClass::Int, regs.fp);
                 self.isa.load(&mut self.cx, &mut c, &ty, sp1, slot, regs.fp);
+                // 读回返回地址挪到紧跟着读回帧指针（相邻槽，分配后合成 `ldp`）
+                if pair
+                    && let Some(d) = self.ssa().value(self.ssa().op(r).operand(0)).defining_op()
+                    && self.ra_loads.contains(&d)
+                {
+                    self.cx.ssa.op_mut(d).move_to(c.at);
+                    c.at = At::After(d);
+                }
             }
             if n != 0 {
                 self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.sp);
@@ -1158,7 +1179,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 有调用的函数：返回地址（进入时的返回地址寄存器）在入口存进自己的栈槽，每个返回之前读回返回地址寄存器
     /// （同 LLVM 序言 / 尾声里存取 `x30` / `ra`）。否则它是一个跨调用活着的值，要占一个被调用者保存寄存器，
     /// 那个寄存器又得在序言 / 尾声里存取，还多两次拷贝
-    fn save_return_address(&mut self, regs: &RegFile, entry: BlockId) {
+    fn save_return_address(&mut self, regs: &RegFile, entry: BlockId, has_fp: bool) {
         let Some(lr) = regs.lr else { return };
         let roles = self.isa.roles();
         let ops = self.ops();
@@ -1175,6 +1196,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         };
         if self.isa.reg_of(self.ssa().value(ra).ty()) != Some((RegClass::Int, Some(lr))) || rets.iter().any(|&r| self.ssa().op(r).operand(0) != ra) {
             return;
+        }
+        // 有帧指针时先给它留下面一个槽（`fp_lr_pair`）：帧指针与返回地址相邻，存取能成对
+        if self.exp.fp_lr_pair && has_fp {
+            self.new_slot();
         }
         let slot = self.new_slot();
         self.ra_slot = Some(slot);
