@@ -27,6 +27,37 @@ use mlirformat::{Exec, SsaCfg};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// llvm 方言的窥孔化简
+/// 本文件规则用到的试验开关（MLIRUNO_EXP_*），登记规则时读一次存进规则
+#[derive(Debug, Clone, Copy)]
+struct Exp {
+    icmpor: bool,
+    xorfact: bool,
+    chsel: bool,
+    udivsel: bool,
+    edgerange: bool,
+    truncpair: bool,
+    gepsplit: bool,
+    signbit: bool,
+    nonnull: bool,
+}
+
+impl Exp {
+    fn read() -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some();
+        Self {
+            icmpor: on("MLIRUNO_EXP_ICMPOR"),
+            xorfact: on("MLIRUNO_EXP_XORFACT"),
+            chsel: on("MLIRUNO_EXP_CHSEL"),
+            udivsel: on("MLIRUNO_EXP_UDIVSEL"),
+            edgerange: on("MLIRUNO_EXP_EDGERANGE"),
+            truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
+            gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
+            signbit: on("MLIRUNO_EXP_SIGNBIT"),
+            nonnull: on("MLIRUNO_EXP_NONNULL"),
+        }
+    }
+}
+
 pub struct InstCombine {
     driver: Canonicalize,
 }
@@ -454,13 +485,15 @@ impl<'a> Rule<'a> for Mul {
 }
 
 /// llvm.and
-struct And;
+struct And {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq) {
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq, self.x.icmpor) {
             return to_value(rw, op, v);
         }
         // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
@@ -891,7 +924,9 @@ fn invert_pred(p: ICmpPredicate) -> ICmpPredicate {
 }
 
 /// llvm.or
-struct Or;
+struct Or {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for Or {
     type Root = llvm::OrOp;
@@ -933,7 +968,7 @@ impl<'a> Rule<'a> for Or {
                 }
             }
         }
-        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne) {
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne, self.x.icmpor) {
             return to_value(rw, op, v);
         }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
@@ -943,8 +978,10 @@ impl<'a> Rule<'a> for Or {
 /// 同一个 x 与两个不同常量的比较（试验中：开关 MLIRUNO_EXP_ICMPOR）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
 /// 后一个蕴含 / 被蕴含于前一个，整体就是前一个（`outer` 为 Ne 时是 or、Eq 时是 and）。hex 的 Option<char>::None 判断：
 /// `c != 0x110000 || c == 0`
-fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) -> Option<ValueId> {
-    std::env::var_os("MLIRUNO_EXP_ICMPOR")?;
+fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate, on: bool) -> Option<ValueId> {
+    if !on {
+        return None;
+    }
     let inner = if outer == ICmpPredicate::Ne { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
     let cmp = |v: ValueId| {
         let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
@@ -961,7 +998,9 @@ fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) 
 }
 
 /// llvm.xor：另有 `xor (icmp ..), true` → 取反谓词
-struct Xor;
+struct Xor {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for Xor {
     type Root = llvm::XOrOp;
@@ -977,12 +1016,12 @@ impl<'a> Rule<'a> for Xor {
                 return rw.replace_with(op, &flipped);
             }
         }
-        if std::env::var_os("MLIRUNO_EXP_XORFACT").is_some()
+        if self.x.xorfact
             && let Some(v) = xor_factor(rw, op, r)
         {
             return to_value(rw, op, v);
         }
-        if std::env::var_os("MLIRUNO_EXP_CHSEL").is_some()
+        if self.x.chsel
             && let Some(v) = choose_as_or(rw, op, r)
         {
             return to_value(rw, op, v);
@@ -1091,7 +1130,9 @@ impl<'a> Rule<'a> for AShr {
 }
 
 /// llvm.udiv
-struct UDiv;
+struct UDiv {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for UDiv {
     type Root = llvm::UDivOp;
@@ -1099,7 +1140,7 @@ impl<'a> Rule<'a> for UDiv {
     fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 验证中（MLIRUNO_EXP_UDIVSEL）：x / (x == 0 ? 1 : x) → zext(x != 0)（x ≠ 0 时商 1，x = 0 时 0 / 1 = 0）。
         // 乘 1 的溢出检查写成 `(x·1) / x != 1` 后剩下的形状（serde_json 解析 key 时 String 的容量检查，每个 key 一次 udiv）
-        if std::env::var_os("MLIRUNO_EXP_UDIVSEL").is_some()
+        if self.x.udivsel
             && let Some(w) = width(&r.res)
             && let Some(sel) = rw.ssa().value(r.rhs).defining::<llvm::SelectOp>()
             && let Some(c) = rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>()
@@ -1200,7 +1241,9 @@ pub(super) fn compare(p: ICmpPredicate, a: u64, b: u64, w: u32) -> bool {
 }
 
 /// llvm.icmp
-struct ICmp;
+struct ICmp {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for ICmp {
     type Root = llvm::ICmpOp;
@@ -1213,7 +1256,7 @@ impl<'a> Rule<'a> for ICmp {
         // LazyValueInfo / CorrelatedValuePropagation 按边合并 phi 的范围）。xxh64 的 `while input.len() >= 32`：rustc 出的就是
         // 转好的循环，头里 `remaining <u 32` 的越界检查没有支配它的条件，但进来的那条边有 `len >=u 32`、回边有
         // `!(rem − 32 <u 32)`，每圈多一次比较与跳转。验证中：开关 MLIRUNO_EXP_EDGERANGE
-        if std::env::var_os("MLIRUNO_EXP_EDGERANGE").is_some()
+        if self.x.edgerange
             && let Some(c) = cint(rw.ssa(), r.rhs)
             && let Some(w) = width(rw.ssa().value(r.lhs).ty())
             && let Some(v) = edge_range_fold(rw.ssa(), r.predicate, r.lhs, c, w)
@@ -1223,7 +1266,7 @@ impl<'a> Rule<'a> for ICmp {
         // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
         // ryu format32 / format64 入口取符号位既给分支又当长度。验证中：开关 MLIRUNO_EXP_SIGNBIT
         if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne)
-            && signbit_exp()
+            && self.x.signbit
             && cint(rw.ssa(), r.rhs) == Some(0)
             && let Some(x) = sign_bit_of(rw.ssa(), r.lhs)
         {
@@ -1594,7 +1637,9 @@ fn cast_wide(rw: &mut Rewriter<'_, '_>, op: OpId, k: Cast, arg: ValueId, res: &T
 }
 
 /// llvm.zext
-struct ZExt;
+struct ZExt {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
@@ -1602,7 +1647,7 @@ impl<'a> Rule<'a> for ZExt {
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // zext (x <s 0) → x >>u (W−1)（单位比较再扩展就是那一位本身，同 LLVM）；W 与结果宽不同时再截 / 扩。
         // 验证中：开关 MLIRUNO_EXP_SIGNBIT
-        if signbit_exp()
+        if self.x.signbit
             && let Some(c) = rw.ssa().value(r.arg).defining::<llvm::ICmpOp>()
             && c.predicate == ICmpPredicate::Slt
             && cint(rw.ssa(), c.rhs) == Some(0)
@@ -1642,13 +1687,15 @@ impl<'a> Rule<'a> for SExt {
 }
 
 /// llvm.trunc
-struct Trunc;
+struct Trunc {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if std::env::var_os("MLIRUNO_EXP_TRUNCPAIR").is_some()
+        if self.x.truncpair
             && let Some(v) = trunc_of_pair(rw.ssa(), r)
         {
             return to_value(rw, op, v);
@@ -1732,13 +1779,15 @@ impl<'a> Rule<'a> for Gep {
 /// 常量偏移从下标里分出来）：`base[x]` 与别处同样的地址经 CSE 合成一个，剩下的常量字节偏移由选指令折进访存
 /// （drift::create_run 的 `a[i]` / `a[i - 1]`：`ldr w, [x]` + `ldur w, [x, #-16]`，不再各算一次地址）。
 /// 里层不保留不回绕标志（`base[x]` 本身未必在界内）。试验开关（验证中，默认关）
-struct GepSplitConst;
+struct GepSplitConst {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for GepSplitConst {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if std::env::var_os("MLIRUNO_EXP_GEPSPLIT").is_none() {
+        if !self.x.gepsplit {
             return false;
         }
         let ssa = rw.ssa();
@@ -1890,10 +1939,6 @@ fn edge_range_fold(ssa: &SsaCfg<'_>, p: ICmpPredicate, a: ValueId, c: u64, w: u3
     out
 }
 
-/// 验证中的符号位改写（icmp ne/eq (lshr x, W−1), 0 → slt / sge；zext (slt x, 0) → lshr）：开关 MLIRUNO_EXP_SIGNBIT
-fn signbit_exp() -> bool {
-    std::env::var_os("MLIRUNO_EXP_SIGNBIT").is_some()
-}
 
 /// `v` 是 `x >>u (W−1)`（W 是 x 的位宽，不超过 64）：返回 x
 fn sign_bit_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
@@ -2017,7 +2062,7 @@ const NONNULL_DEPTH: u32 = 8;
 
 /// 指针 `p` 一定不是 null（同 LLVM isKnownNonZero 对指针）：`alloca`、全局量地址、带 `llvm.nonnull` 的参数、非空指针上
 /// inbounds 的 gep、两臂都非空的 select、各入边都非空的块参数（在环上按归纳法：先假定自己非空）
-fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>) -> bool {
+fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<ValueId>, nonnull: bool) -> bool {
     let ssa = rw.ssa();
     if seen.contains(&p) {
         return true;
@@ -2034,25 +2079,25 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
             if let Some(g) = x.get::<llvm::GEPOp>().filter(gep_inbounds) {
                 // 试验中（开关 MLIRUNO_EXP_NONNULL）：inbounds 的 gep 有非零常量偏移时结果一定非空（同 LLVM isKnownNonZero：
                 // 从 null 出发、偏移非零的 inbounds gep 是 poison）——BTreeMap 节点 keys 的地址是节点指针 + 360
-                if std::env::var_os("MLIRUNO_EXP_NONNULL").is_some()
+                if nonnull
                     && !null_valid(ssa, o)
                     && g.dynamic_indices.is_empty()
                     && super::loops::ptr_offset(ssa, p, g.base).is_some_and(|o| o != 0)
                 {
                     return true;
                 }
-                return known_nonnull(rw, g.base, depth - 1, seen);
+                return known_nonnull(rw, g.base, depth - 1, seen, nonnull);
             }
             // 试验中（同上开关）：带 dereferenceable 的读读出来的指针非空（引用 / Box 的读）
             if let Some(l) = x.get::<llvm::LoadOp>()
-                && std::env::var_os("MLIRUNO_EXP_NONNULL").is_some()
+                && nonnull
                 && !null_valid(ssa, o)
                 && l.dereferenceable.is_some()
             {
                 return true;
             }
             if let Some(sel) = x.get::<llvm::SelectOp>() {
-                return known_nonnull(rw, sel.true_value, depth - 1, seen) && known_nonnull(rw, sel.false_value, depth - 1, seen);
+                return known_nonnull(rw, sel.true_value, depth - 1, seen, nonnull) && known_nonnull(rw, sel.false_value, depth - 1, seen, nonnull);
             }
             false
         }
@@ -2067,7 +2112,7 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
             }
             seen.push(p);
             let ok = preds.iter().all(|u| match rw.behaviors().branch().operands(ssa, u.op, u.index as usize) {
-                Some(ops) => ops.get(i as usize).is_some_and(|&v| known_nonnull(rw, v, depth - 1, seen)),
+                Some(ops) => ops.get(i as usize).is_some_and(|&v| known_nonnull(rw, v, depth - 1, seen, nonnull)),
                 None => false,
             });
             seen.pop();
@@ -2080,7 +2125,9 @@ fn known_nonnull(rw: &Rewriter<'_, '_>, p: ValueId, depth: u32, seen: &mut Vec<V
 /// 判空穿过 inbounds 的 gep（同 LLVM foldGEPICmp：inbounds 的 gep 只有基址为 null 时结果才可能是 null）：
 /// `icmp eq/ne/ule/ugt (ptrtoint (gep inbounds p, ..)), 0` → 同样比 `ptrtoint p`。hashbrown 查找里
 /// `Option<Bucket>` 判空的基址是表的 ctrl 指针，剥掉后循环不变、LICM 提出去；基址是栈槽时随后折成常量
-struct GepNull;
+struct GepNull {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for GepNull {
     type Root = llvm::ICmpOp;
@@ -2094,15 +2141,15 @@ impl<'a> Rule<'a> for GepNull {
         let Some(pi) = ssa.value(r.lhs).defining::<llvm::PtrToIntOp>() else { return false };
         let is_null = matches!(r.predicate, P::Eq | P::Ule);
         // 一定非空：判空折成常量
-        if known_nonnull(rw, pi.arg, NONNULL_DEPTH, &mut Vec::new()) {
+        if known_nonnull(rw, pi.arg, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
             return to_const(rw, op, 1, u64::from(!is_null));
         }
         // select c, null, x（x 非空）判空 → c；select c, x, null → !c（Option<&T> 的空指针判别：切片迭代器到头时传 null）
         if let Some(sel) = ssa.value(pi.arg).defining::<llvm::SelectOp>() {
             let null = |v: ValueId| ssa.value(v).defining::<llvm::ZeroOp>().is_some();
-            let arm = if null(sel.true_value) && known_nonnull(rw, sel.false_value, NONNULL_DEPTH, &mut Vec::new()) {
+            let arm = if null(sel.true_value) && known_nonnull(rw, sel.false_value, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
                 Some(true)
-            } else if null(sel.false_value) && known_nonnull(rw, sel.true_value, NONNULL_DEPTH, &mut Vec::new()) {
+            } else if null(sel.false_value) && known_nonnull(rw, sel.true_value, NONNULL_DEPTH, &mut Vec::new(), self.x.nonnull) {
                 Some(false)
             } else {
                 None
@@ -2238,9 +2285,11 @@ impl<'a> Rule<'a> for ThreeWay {
 }
 
 fn register(t: &mut RuleTable) {
-    t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
-    t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
-    t.add(GepSplitConst);
+    // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
+    let x = Exp::read();
+    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv { x }).add(SDiv).add(URem).add(SRem);
+    t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
     super::memory::register(t);
