@@ -250,6 +250,9 @@ type Word = u64;
 /// A physical register set. Used to represent clobbers
 /// efficiently.
 ///
+/// 按类别分段：每个类别一个字（类内编号 = 字里的位），不借 [`PReg::index`] 的全局编号，
+/// 所以 PReg 的编码放宽时集合的布局不跟着变。
+///
 /// The set is `Copy` and is guaranteed to have constant, and small,
 /// size, as it is based on a bitset internally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -262,8 +265,11 @@ impl PRegSet {
     /// The number of bits per element in the internal bit array.
     const BITS: usize = core::mem::size_of::<Word>() * 8;
 
+    /// 每个类别能放的寄存器数（类内编号的上限）
+    const PER_CLASS: usize = Self::BITS;
+
     /// Length of the internal bit array.
-    const LEN: usize = (PReg::NUM_INDEX + Self::BITS - 1) / Self::BITS;
+    const LEN: usize = RegClass::MAX_CLASSES;
 
     /// Create an empty set.
     pub const fn empty() -> Self {
@@ -274,8 +280,8 @@ impl PRegSet {
 
     /// Splits the given register index into parts to access the internal bit array.
     const fn split_index(reg: PReg) -> (usize, usize) {
-        let index = reg.index();
-        (index >> Self::BITS.ilog2(), index & (Self::BITS - 1))
+        debug_assert!(reg.hw_enc() < Self::PER_CLASS);
+        (reg.class().index(), reg.hw_enc())
     }
 
     /// Returns whether the given register is part of the set.
@@ -402,8 +408,7 @@ impl Iterator for PRegSetIter {
             if *bits != 0 {
                 let bit = bits.trailing_zeros();
                 *bits &= !(1 << bit);
-                let index = bit as usize + self.cur * PRegSet::BITS;
-                return Some(PReg::from_index(index));
+                return Some(PReg::new(bit as usize, RegClass::new(self.cur as u8)));
             }
             self.cur += 1;
         }
