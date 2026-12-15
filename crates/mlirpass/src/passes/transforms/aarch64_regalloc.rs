@@ -135,6 +135,8 @@ impl Aarch64 {
         // 加宽乘加：累加值与结果同一个寄存器
         roles.add::<aarch64::UmlalV8b>().add::<aarch64::Umlal2V16b>().add::<aarch64::UmlalV4h>().add::<aarch64::Umlal2V8h>().add::<aarch64::UmlalV2s>().add::<aarch64::Umlal2V4s>().add::<aarch64::SmlalV8b>().add::<aarch64::Smlal2V16b>().add::<aarch64::SmlalV4h>().add::<aarch64::Smlal2V8h>().add::<aarch64::SmlalV2s>().add::<aarch64::Smlal2V4s>();
         roles.add::<aarch64::MlaV>().add::<aarch64::MlsV>();
+        // 移位累加：累加值与结果同一个寄存器
+        roles.add::<aarch64::UsraV16b>().add::<aarch64::UsraV8h>().add::<aarch64::UsraV4s>().add::<aarch64::UsraV2d>().add::<aarch64::SsraV16b>().add::<aarch64::SsraV8h>().add::<aarch64::SsraV4s>().add::<aarch64::SsraV2d>();
         // 后变址：回写的基址与基址同一个寄存器
         roles.add::<aarch64::LdrPost>().add::<aarch64::LdrbPost>().add::<aarch64::LdrhPost>().add::<aarch64::LdrsbPost>().add::<aarch64::LdrshPost>().add::<aarch64::LdrswPost>().add::<aarch64::StrPost>();
         roles.add::<aarch64::InsGprB>().add::<aarch64::InsLaneB>().add::<aarch64::InsGprH>().add::<aarch64::InsLaneH>().add::<aarch64::InsGprS>().add::<aarch64::InsLaneS>().add::<aarch64::InsGprD>().add::<aarch64::InsLaneD>();
@@ -729,6 +731,62 @@ impl<'a> MachineOp<'a> for aarch64::InsGprD {
 
 /// 换一道（INS）：结果与原向量（第 0 个 operand）同一个寄存器
 impl<'a> MachineOp<'a> for aarch64::InsLaneD {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::UsraV16b {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::UsraV8h {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::UsraV4s {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::UsraV2d {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::SsraV16b {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::SsraV8h {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::SsraV4s {
+    fn tied(&self) -> Option<usize> {
+        Some(0)
+    }
+}
+
+/// 移位累加（向量）：结果与累加值（第 0 个 operand）同一个寄存器
+impl<'a> MachineOp<'a> for aarch64::SsraV2d {
     fn tied(&self) -> Option<usize> {
         Some(0)
     }

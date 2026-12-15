@@ -221,6 +221,8 @@ fn model() -> Model {
     m.pure::<aarch64::InsGprB>(3).pure::<aarch64::InsLaneB>(2).pure::<aarch64::InsGprH>(3).pure::<aarch64::InsLaneH>(2).pure::<aarch64::InsGprS>(3).pure::<aarch64::InsLaneS>(2).pure::<aarch64::InsGprD>(3).pure::<aarch64::InsLaneD>(2);
     // MLA / MLS（向量）：A510 为 4
     m.pure::<aarch64::MlaV>(4).pure::<aarch64::MlsV>(4);
+    // 移位累加（A510：同 mla，4 拍）
+    m.pure::<aarch64::UsraV16b>(4).pure::<aarch64::UsraV8h>(4).pure::<aarch64::UsraV4s>(4).pure::<aarch64::UsraV2d>(4).pure::<aarch64::SsraV16b>(4).pure::<aarch64::SsraV8h>(4).pure::<aarch64::SsraV4s>(4).pure::<aarch64::SsraV2d>(4);
     // REV16 / REV32 / REV64（向量）：A510 为 2
     m.pure::<aarch64::Rev16V>(2).pure::<aarch64::Rev32V>(2).pure::<aarch64::Rev64V>(2);
     m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);

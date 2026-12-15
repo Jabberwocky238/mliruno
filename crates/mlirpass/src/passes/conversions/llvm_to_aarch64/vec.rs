@@ -268,6 +268,47 @@ fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: Valu
         return true;
     }
     let (Some(rn), Some(rm)) = (e.get(lhs), e.get(rhs)) else { return false };
+    // 加一个只给它用的 `ushr` / `sshr #n`：`usra` / `ssra`（同 LLVM，如常数除法的修正项）
+    if k == IBin::Add {
+        let sra = |e: &Emit<'_, '_, '_>, v: ValueId| -> Option<(ValueId, u32, bool)> {
+            let ssa = e.rw.ssa();
+            let val = ssa.value(v);
+            // 只给这里用：原来 llvm 值留下的类型转换（结果已没人用，收尾才删）不算
+            let users = val
+                .uses()
+                .iter()
+                .filter(|w| {
+                    let o = ssa.op(w.op);
+                    !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                })
+                .count();
+            if users != 1 {
+                return None;
+            }
+            match lane {
+                8 => val.defining::<aarch64::UshrV16b>().map(|u| (u.rn, u.sh.0, false)).or_else(|| val.defining::<aarch64::SshrV16b>().map(|u| (u.rn, u.sh.0, true))),
+                16 => val.defining::<aarch64::UshrV8h>().map(|u| (u.rn, u.sh.0, false)).or_else(|| val.defining::<aarch64::SshrV8h>().map(|u| (u.rn, u.sh.0, true))),
+                32 => val.defining::<aarch64::UshrV4s>().map(|u| (u.rn, u.sh.0, false)).or_else(|| val.defining::<aarch64::SshrV4s>().map(|u| (u.rn, u.sh.0, true))),
+                64 => val.defining::<aarch64::UshrV2d>().map(|u| (u.rn, u.sh.0, false)).or_else(|| val.defining::<aarch64::SshrV2d>().map(|u| (u.rn, u.sh.0, true))),
+                _ => None,
+            }
+        };
+        let side = sra(&e, rm).map(|s| (rn, s)).or_else(|| sra(&e, rn).map(|s| (rm, s)));
+        if let Some((acc, (x, n, signed))) = side {
+            let v = match (lane, signed) {
+                (8, false) => e.v(&aarch64::UsraV16b { acc, rn: x, sh: RShift::<8>(n), rd: aarch64::V16b::default(), ..Default::default() }),
+                (8, true) => e.v(&aarch64::SsraV16b { acc, rn: x, sh: RShift::<8>(n), rd: aarch64::V16b::default(), ..Default::default() }),
+                (16, false) => e.v(&aarch64::UsraV8h { acc, rn: x, sh: RShift::<16>(n), rd: aarch64::V8h::default(), ..Default::default() }),
+                (16, true) => e.v(&aarch64::SsraV8h { acc, rn: x, sh: RShift::<16>(n), rd: aarch64::V8h::default(), ..Default::default() }),
+                (32, false) => e.v(&aarch64::UsraV4s { acc, rn: x, sh: RShift::<32>(n), rd: aarch64::V4s::default(), ..Default::default() }),
+                (32, true) => e.v(&aarch64::SsraV4s { acc, rn: x, sh: RShift::<32>(n), rd: aarch64::V4s::default(), ..Default::default() }),
+                (_, false) => e.v(&aarch64::UsraV2d { acc, rn: x, sh: RShift::<64>(n), rd: aarch64::V2d::default(), ..Default::default() }),
+                (_, true) => e.v(&aarch64::SsraV2d { acc, rn: x, sh: RShift::<64>(n), rd: aarch64::V2d::default(), ..Default::default() }),
+            };
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+    }
     // 加 / 减一个只给它用的乘积：`mla` / `mls`（同 LLVM，如常数除法的余数 `x - q * d`）
     if matches!(k, IBin::Add | IBin::Sub) && lane < 64 {
         let mul = |e: &Emit<'_, '_, '_>, v: ValueId| {
