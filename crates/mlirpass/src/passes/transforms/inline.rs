@@ -191,7 +191,7 @@ impl Pass for Inline {
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
             return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).data().name())).at(op));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new(), distinct_next: None, refs: None, growth: IdMap::default(), cyclic: IdSet::default(), sizes: IdMap::default(), callees: IdMap::default() };
         st.find_discardable(ctx, ssa);
         let nodes: Vec<OpId> = ssa.op(op).preorder().filter(|&o| is_node(ssa, o)).collect();
         let all = sccs(&mut st, ctx, ssa, &nodes);
@@ -204,6 +204,10 @@ impl Pass for Inline {
                 if self.canonicalize {
                     // 规范化会删改 op，引用计数下次重建
                     st.refs = None;
+                }
+                // 整理改过分量里的函数：大小 / 调到谁的缓存作废
+                for &f in &scc {
+                    st.changed(f);
                 }
                 if !self.inline_scc(cx, ssa, &scc, &mut st) {
                     break;
@@ -257,6 +261,11 @@ struct State {
     growth: IdMap<OpId, (usize, usize)>,
     /// 在多个函数成环的调用图分量里的函数（互递归）
     cyclic: IdSet<OpId>,
+    /// 函数的 op 数（[`count_ops`]）缓存：should_inline 每个调用点都要调用者 / 被调者的大小，每次现数是
+    /// 调用点数 × 函数大小（hir-ty 单 crate inline 2832 s，op 数过 2 万的 80 次占 2408 s）。往函数里内联后作废
+    sizes: IdMap<OpId, usize>,
+    /// 函数体里调到的节点（[`calls_in`] 的被调者）缓存：判递归每个调用点都要扫一遍被调者。往函数里内联后作废
+    callees: IdMap<OpId, Vec<OpId>>,
 }
 
 /// 调用者的增长预算（同 LLVM 内联器对调用者的增长上限）：一次 inline pass 里内联进同一个调用者的总量不超过
@@ -340,6 +349,27 @@ impl State {
             let inner: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
             self.count_refs(ssa, &inner, false);
         }
+    }
+
+    /// 函数 `f` 的 op 数（按函数缓存，见 [`State::sizes`]）
+    fn size(&mut self, ssa: &SsaCfg<'_>, f: OpId) -> usize {
+        *self.sizes.entry(f).or_insert_with(|| count_ops(ssa, f))
+    }
+
+    /// 函数 `f` 体里调到的节点（按函数缓存，见 [`State::callees`]）
+    fn callees_of(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, f: OpId) -> Vec<OpId> {
+        if let Some(v) = self.callees.get(&f) {
+            return v.clone();
+        }
+        let v: Vec<OpId> = calls_in(self, ctx, ssa, f).into_iter().map(|(_, t)| t).collect();
+        self.callees.insert(f, v.clone());
+        v
+    }
+
+    /// 往函数 `f` 里内联过：它的大小、调到谁都变了
+    fn changed(&mut self, f: OpId) {
+        self.sizes.remove(&f);
+        self.callees.remove(&f);
     }
 
     /// 在离 `at` 最近的符号表里找函数 `name`（按符号表缓存）
@@ -709,6 +739,7 @@ impl Inline {
             let last_use = st.uses(ssa, target) == Some(1);
             let call_refs = own_refs(ssa, call);
             let Some(new_ops) = self.inline_call(cx, ssa, call, target, &mut st.distinct_next) else { continue };
+            st.changed(source);
             // 被调者带 personality（里面有落地块 / resume）、调用者没有：调用者取被调者的（同 LLVM 内联的要求）
             if let (Some(mut f), Some(p)) = (ssa.op(source).get::<llvm::LLVMFuncOp>(), ssa.op(target).get::<llvm::LLVMFuncOp>().and_then(|x| x.personality)) {
                 if f.personality.is_none() {
@@ -764,7 +795,7 @@ impl Inline {
             }
         }
         // 被调者调用自己或调用者：递归
-        if calls_in(st, ctx, ssa, target).iter().any(|&(_, t)| t == target || t == source) {
+        if st.callees_of(ctx, ssa, target).iter().any(|&t| t == target || t == source) {
             return false;
         }
         // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，
@@ -800,9 +831,9 @@ impl Inline {
         // 被调者本身没超过普通上限的（copy_from_slice、Vec::push 这类小函数）照常内联：留成调用只多调用开销
         if !always
             && self.big_caller
-            && self.callee_limit.is_some_and(|l| count_ops(ssa, target) > l)
+            && self.callee_limit.is_some_and(|l| st.size(ssa, target) > l)
             && has_real_call(ssa, target)
-            && count_ops(ssa, source) > BIG_CALLER
+            && st.size(ssa, source) > BIG_CALLER
             && in_loop(ssa, call)
         {
             return false;
@@ -820,7 +851,7 @@ impl Inline {
                 || cold_by_weights(ssa, call);
             let cap = if cold {
                 COLD_LIMIT
-            } else if st.uses(ssa, target) == Some(1) && !(self.big_caller && has_loop(ssa, target) && count_ops(ssa, source) > BIG_CALLER) {
+            } else if st.uses(ssa, target) == Some(1) && !(self.big_caller && has_loop(ssa, target) && st.size(ssa, source) > BIG_CALLER) {
                 SINGLE_USE_LIMIT.max(limit)
             } else if single {
                 limit + limit / 2
@@ -835,8 +866,8 @@ impl Inline {
             if limit == 0 {
                 return false;
             }
-            let caller = count_ops(ssa, source);
-            if caller > 0 && count_ops(ssa, target) * 100 / caller > limit as usize {
+            let caller = st.size(ssa, source);
+            if caller > 0 && st.size(ssa, target) * 100 / caller > limit as usize {
                 return false;
             }
         }
