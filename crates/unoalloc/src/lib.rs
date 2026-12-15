@@ -815,19 +815,6 @@ impl Operand {
         )
     }
 
-    /// Create an `Operand` that designates a use of a VReg that must
-    /// be in a register, and that is used up until the "after" point,
-    /// i.e., must not conflict with any results.
-    #[inline(always)]
-    pub(crate) fn reg_use_at_end(vreg: VReg) -> Self {
-        Operand::new(
-            vreg,
-            OperandConstraint::Reg,
-            OperandKind::Use,
-            OperandPos::Late,
-        )
-    }
-
     /// Create an `Operand` that designates a definition of a VReg
     /// that must be in a register, and that occurs at the "after"
     /// point, i.e. may reuse a register that carried a use into this
@@ -839,52 +826,6 @@ impl Operand {
             OperandConstraint::Reg,
             OperandKind::Def,
             OperandPos::Late,
-        )
-    }
-
-    /// Create an `Operand` that designates a definition of a VReg
-    /// that must be in a register, and that occurs early at the
-    /// "before" point, i.e., must not conflict with any input to the
-    /// instruction.
-    ///
-    /// Note that the register allocator will ensure that such an
-    /// early-def operand is live throughout the instruction, i.e., also
-    /// at the after-point. Hence it will also avoid conflicts with all
-    /// outputs to the instruction. As such, early defs are appropriate
-    /// for use as "temporary registers" that an instruction can use
-    /// throughout its execution separately from the inputs and outputs.
-    #[inline(always)]
-    pub(crate) fn reg_def_at_start(vreg: VReg) -> Self {
-        Operand::new(
-            vreg,
-            OperandConstraint::Reg,
-            OperandKind::Def,
-            OperandPos::Early,
-        )
-    }
-
-    /// Create an `Operand` that designates a def (and use) of a
-    /// temporary *within* the instruction. This register is assumed
-    /// to be written by the instruction, and will not conflict with
-    /// any input or output, but should not be used after the
-    /// instruction completes.
-    ///
-    /// Note that within a single instruction, the dedicated scratch
-    /// register (as specified in the `MachineEnv`) is also always
-    /// available for use. The register allocator may use the register
-    /// *between* instructions in order to implement certain sequences
-    /// of moves, but will never hold a value live in the scratch
-    /// register across an instruction.
-    #[inline(always)]
-    pub(crate) fn reg_temp(vreg: VReg) -> Self {
-        // For now a temp is equivalent to a def-at-start operand,
-        // which gives the desired semantics but does not enforce the
-        // "not reused later" constraint.
-        Operand::new(
-            vreg,
-            OperandConstraint::Reg,
-            OperandKind::Def,
-            OperandPos::Early,
         )
     }
 
@@ -931,28 +872,6 @@ impl Operand {
         )
     }
 
-    /// Same as `reg_fixed_use` but at `OperandPos::Late`.
-    #[inline(always)]
-    pub(crate) fn reg_fixed_use_at_end(vreg: VReg, preg: PReg) -> Self {
-        Operand::new(
-            vreg,
-            OperandConstraint::FixedReg(preg),
-            OperandKind::Use,
-            OperandPos::Late,
-        )
-    }
-
-    /// Same as `reg_fixed_def` but at `OperandPos::Early`.
-    #[inline(always)]
-    pub(crate) fn reg_fixed_def_at_start(vreg: VReg, preg: PReg) -> Self {
-        Operand::new(
-            vreg,
-            OperandConstraint::FixedReg(preg),
-            OperandKind::Def,
-            OperandPos::Early,
-        )
-    }
-
     /// Create an `Operand` that designates a use of a vreg and places
     /// no constraints on its location (i.e., it can be allocated into
     /// either a register or on the stack).
@@ -961,32 +880,6 @@ impl Operand {
         Operand::new(
             vreg,
             OperandConstraint::Any,
-            OperandKind::Use,
-            OperandPos::Early,
-        )
-    }
-
-    /// Create an `Operand` that designates a def of a vreg and places
-    /// no constraints on its location (i.e., it can be allocated into
-    /// either a register or on the stack).
-    #[inline(always)]
-    pub(crate) fn any_def(vreg: VReg) -> Self {
-        Operand::new(
-            vreg,
-            OperandConstraint::Any,
-            OperandKind::Def,
-            OperandPos::Late,
-        )
-    }
-
-    /// Create an `Operand` that always results in an assignment to the
-    /// given fixed `preg`, *without* tracking liveranges in that
-    /// `preg`. Must only be used for non-allocatable registers.
-    #[inline(always)]
-    pub(crate) fn fixed_nonallocatable(preg: PReg) -> Self {
-        Operand::new(
-            VReg::new(VReg::MAX, preg.class()),
-            OperandConstraint::FixedReg(preg),
             OperandKind::Use,
             OperandPos::Early,
         )
@@ -1675,18 +1568,6 @@ impl MachineEnv {
         k.bits = bits;
         k.tuple = tuple;
         self.refresh_slots();
-        self
-    }
-
-    /// 类 `class` 的专用 scratch（须先 [`MachineEnv::class`] 登记这一类；不能在首选 / 非首选里）
-    pub(crate) fn with_scratch(mut self, class: RegClass, preg: PReg) -> Self {
-        self.classes[class.index()].scratch = Some(preg);
-        self
-    }
-
-    /// 当作栈槽用的固定 `PReg`
-    pub(crate) fn with_fixed_stack_slots(mut self, pregs: Vec<PReg>) -> Self {
-        self.fixed_stack_slots = pregs;
         self
     }
 
