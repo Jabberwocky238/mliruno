@@ -86,7 +86,7 @@ impl MemLoc {
     pub(crate) fn is_private<P: PtrWidth>(&self, fa: &FuncAlias<P>) -> bool {
         self.objects().iter().all(|b| match b {
             Base::Alloca(a) => !fa.escaped.contains(a),
-            Base::Arg(a) => fa.noalias.contains(a),
+            Base::Arg(a) => fa.noalias.contains(a) || fa.readonly.contains(a),
             _ => false,
         })
     }
@@ -110,6 +110,9 @@ pub(crate) struct FuncAlias<P = P64> {
     deref: Vec<(ValueId, u64)>,
     /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
     passed: IdSet<ValueId>,
+    /// 同时带 `llvm.noalias` 与 `llvm.readonly` 的参数（同 LLVM：函数执行期间它指向的内存谁都不写，逃逸与否都一样）。
+    /// 试验中：开关 MLIRUNO_EXP_ROARG
+    readonly: IdSet<ValueId>,
 }
 
 impl<P: PtrWidth> FuncAlias<P> {
@@ -141,8 +144,13 @@ impl<P: PtrWidth> FuncAlias<P> {
             }
         }
         let mut noalias = IdSet::default();
+        let mut readonly = IdSet::default();
+        let roarg = std::env::var_os("MLIRUNO_EXP_ROARG").is_some();
         if let Some(f) = ssa.op(func).get::<llvm::LLVMFuncOp>() {
             for (i, &a) in args.iter().enumerate() {
+                if roarg && arg_has(&f.arg_attrs, i, "llvm.noalias") && arg_has(&f.arg_attrs, i, "llvm.readonly") {
+                    readonly.insert(a);
+                }
                 if arg_has(&f.arg_attrs, i, "llvm.noalias") && !escapes(ssa, a) {
                     noalias.insert(a);
                 }
@@ -151,7 +159,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref, passed }
+        Self { width: PhantomData, args, noalias, escaped, deref, passed, readonly }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -235,6 +243,8 @@ impl<P: PtrWidth> FuncAlias<P> {
                     (Base::Alloca(v), _) | (_, Base::Alloca(v)) if !self.escaped.contains(v) => true,
                     // 没逃逸的 noalias 参数：经它访问的内存不经别的指针访问
                     (Base::Arg(v), _) | (_, Base::Arg(v)) if self.noalias.contains(v) => true,
+                    // noalias + readonly 的参数：它指向的内存函数执行期间没有写，别的访问（写）碰不到它
+                    (Base::Arg(v), _) | (_, Base::Arg(v)) if self.readonly.contains(v) => true,
                     _ => false,
                 }
         };
@@ -306,7 +316,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         let given = |a: ValueId| ssa.op(o).operands().iter().any(|&v| self.loc_at(ssa, v, None).objects().contains(&Base::Alloca(a)));
         !l.objects().iter().all(|b| match b {
             Base::Alloca(a) => !self.escaped.contains(a) || (self.passed.contains(a) && !given(*a)),
-            Base::Arg(a) => self.noalias.contains(a),
+            Base::Arg(a) => self.noalias.contains(a) || self.readonly.contains(a),
             _ => false,
         })
     }
