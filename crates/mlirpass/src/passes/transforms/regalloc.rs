@@ -315,6 +315,12 @@ const SPLIT_CALLS: bool = false;
 const IV_REBASE: bool = true;
 /// 分配后把回边上只有拷贝的边块并进前驱末尾（[`Func::sink_edge_copies`]）；验证完再打开
 const EDGE_COPY_SINK: bool = true;
+/// 调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外（唯一进入前驱末尾）算一次（[`Func::remat_offsets`]）；验证完再打开
+const REMAT_OFF_LOOP: bool = false;
+/// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
+const EDGE_ARG_SINK: bool = false;
+/// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
+const TAIL_DUP_RET: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
 const COLD_EDGE_TO_END: bool = true;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
@@ -365,6 +371,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.uniform_args();
         if IV_REBASE {
             self.iv_rebase();
+        }
+        if EDGE_ARG_SINK {
+            self.sink_edge_args();
         }
         if SPLIT_CALLS {
             self.split_around_calls();
@@ -501,6 +510,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             self.sink_edge_copies();
         }
         self.thread_jumps();
+        if TAIL_DUP_RET {
+            self.tail_dup_ret();
+        }
         Ok(())
     }
 
@@ -690,6 +702,67 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         live_in
+    }
+
+    /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前：调度常把它放在对应块参数最后一次使用之前
+    /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，regalloc2 合并不了块参数与实参，回边上多一块拷贝。
+    /// 挪到块参数最后一次使用之后，两者就能分到同一个寄存器（SSA 里挪后不改语义）
+    fn sink_edge_args(&mut self) {
+        let roles = self.isa.roles();
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            let Some(&t) = ops.last() else { continue };
+            let succs = self.ssa().op(t).successors().to_vec();
+            for (k, &to) in succs.iter().enumerate() {
+                let Some(args) = self.branches.operands(self.ssa(), t, k) else { continue };
+                for (i, &v) in args.iter().enumerate() {
+                    let Some(&p) = self.ssa().block(to).args().get(i) else { continue };
+                    let Some(d) = self.ssa().value(v).defining_op() else { continue };
+                    let Some(at) = ops.iter().position(|&o| o == d) else { continue };
+                    // 简单定义、只给终结符用
+                    let simple = roles.adds_const(self.ssa(), d) || roles.copy_src(self.ssa(), d).is_some() || roles.remat(self.ssa(), d);
+                    if !simple || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == t) {
+                        continue;
+                    }
+                    // 块参数在本块里、定义之后还用到（去向是本块自己时才看得到；别的块的块参数在本块里没有用处）
+                    let later = ops[at + 1..ops.len() - 1].iter().any(|&o| self.ssa().op(o).operands().contains(&p));
+                    if !later {
+                        continue;
+                    }
+                    self.cx.ssa.op_mut(d).move_to(At::Before(t));
+                }
+            }
+        }
+    }
+
+    /// 分配后把小的返回块复制进以无条件跳转到它的前驱（同 LLVM TailDuplication 对返回块）：返回块只有不超过两条拷贝和返回时，
+    /// 前驱末尾的 `b` 换成这几条，省一次跳转；返回块没有前驱了就删掉
+    fn tail_dup_ret(&mut self) {
+        let roles = self.isa.roles();
+        let entry = self.ssa().region(self.region).blocks()[0];
+        for r in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(r).ops().collect();
+            let Some((&ret, body)) = ops.split_last() else { continue };
+            if r == entry || !roles.is_ret(self.ssa(), ret) || body.len() > 2 || !body.iter().all(|&o| roles.copy_src(self.ssa(), o).is_some()) {
+                continue;
+            }
+            let preds = self.ssa().block(r).preds().to_vec();
+            for u in preds {
+                let j = u.op;
+                if roles.fall(self.ssa(), j).is_some() || self.ssa().op(j).successors().len() != 1 || !self.ssa().op(j).operands().is_empty() {
+                    continue;
+                }
+                let mut map = Mapping::new();
+                for &o in &ops {
+                    let c = self.cx.ssa.op_mut(o).clone_op(&mut map);
+                    self.cx.ssa.op_mut(c).insert(At::Before(j));
+                }
+                self.cx.ssa.op_mut(j).erase();
+            }
+            if self.ssa().block(r).preds().is_empty() {
+                self.cx.ssa.block_mut(r).erase();
+            }
+        }
     }
 
     /// 只有一条无条件跳转的块（拆边后没有搬运的，如循环回边）：不经落空到它的前驱直接跳到它的目标，没人再到它就删掉
@@ -1057,6 +1130,27 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 roles.adds_const(self.ssa(), o) && op.results().len() == 1 && op.operands().len() == 1 && Some(op.operands()[0]) != fp
             })
             .collect();
+        // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
+        let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
+        if REMAT_OFF_LOOP {
+            let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
+            for (h, l) in self.natural_loops(&blocks) {
+                by_head.entry(h).or_default().extend(l);
+            }
+            for (h, l) in by_head {
+                if l.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
+                    continue;
+                }
+                let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|p| !l.contains(p)).collect();
+                let pre = match outside[..] {
+                    [p] if self.ssa().block(p).ops().last().is_some_and(|t| self.ssa().op(t).successors() == [h]) => Some(p),
+                    _ => None,
+                };
+                quiet.push((l, pre));
+            }
+            // 外层先：一个块取包含它的最大的那个
+            quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
+        }
         for d in defs {
             let v = self.ssa().op(d).result(0);
             let base = self.ssa().op(d).operands()[0];
@@ -1066,8 +1160,41 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 continue;
             }
             let live_out = self.live_out(base);
+            // 不含原定义、不含调用的循环里的用处：在循环的唯一进入前驱末尾重算一份，循环里都读它（同 LLVM 循环外算一次）；
+            // 没有唯一进入前驱的循环里不重算（保留原值）
+            let mut skip: BTreeSet<BlockId> = BTreeSet::new();
+            for (l, pre) in &quiet {
+                if home.is_some_and(|h| l.contains(&h)) || l.iter().all(|b| skip.contains(b)) {
+                    continue;
+                }
+                let in_loop: Vec<OpId> = users.iter().copied().filter(|&u| self.ssa().op(u).parent_block().is_some_and(|b| l.contains(&b))).collect();
+                if in_loop.is_empty() {
+                    continue;
+                }
+                skip.extend(l.iter().copied());
+                let Some(p) = *pre else { continue };
+                if !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
+                    continue;
+                }
+                let Some(t) = self.ssa().block(p).ops().last() else { continue };
+                if !live_out.contains(&p) {
+                    continue;
+                }
+                let mut map = Mapping::new();
+                let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
+                self.cx.ssa.op_mut(c).insert(At::Before(t));
+                let x = self.ssa().op(c).result(0);
+                for u in in_loop {
+                    let operands = self.ssa().op(u).operands().to_vec();
+                    for (k, y) in operands.into_iter().enumerate() {
+                        if y == v {
+                            self.cx.ssa.op_mut(u).set_operand(k, x);
+                        }
+                    }
+                }
+            }
             for &b in &blocks {
-                if Some(b) == home || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
+                if Some(b) == home || skip.contains(&b) || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
                     continue;
                 }
                 let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
