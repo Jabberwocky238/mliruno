@@ -219,7 +219,7 @@ pub(super) fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option
 }
 
 /// `v` 是 `base` 加常量字节偏移（常量下标的 `getelementptr`，可多层）时的偏移；`v == base` 时为 0
-fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
+pub(super) fn ptr_offset(ssa: &SsaCfg<'_>, mut v: ValueId, base: ValueId) -> Option<i64> {
     let mut off = 0i64;
     for _ in 0..8 {
         if v == base {
