@@ -75,12 +75,12 @@ impl McBits for VSize {
 }
 
 /// 排列：（Q 位，元素宽度）
-fn arrangement(q: bool, size: VSize) -> String {
+pub(super) fn arrangement(q: bool, size: VSize) -> String {
     format!("{}{}", (if q { 128 } else { 64 }) / size.bits(), size.letter())
 }
 
 /// 读排列 `4s`、`16b` …
-fn parse_arrangement(s: &str) -> Option<(bool, VSize)> {
+pub(super) fn parse_arrangement(s: &str) -> Option<(bool, VSize)> {
     let c = s.chars().last()?;
     let n: u32 = s[..s.len() - 1].parse().ok()?;
     let size = [VSize::B, VSize::H, VSize::S, VSize::D].into_iter().find(|z| z.letter() == c)?;

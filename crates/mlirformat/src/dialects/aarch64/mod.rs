@@ -373,6 +373,9 @@ mod ucvtf_v;
 mod fcvtzs_v;
 mod fcvtzu_v;
 mod vreg;
+mod vtuple;
+mod vtuple_get;
+mod vtuple_make;
 
 #[cfg(test)]
 mod test_dialect;
@@ -719,6 +722,9 @@ pub use ucvtf_v::UcvtfV;
 pub use fcvtzs_v::FcvtzsV;
 pub use fcvtzu_v::FcvtzuV;
 pub use vreg::{V16b, V1d, V1q, V2d, V2s, V4h, V4s, V8b, V8h, VArr, VBytes, VLane, VLaneB, VLaneD, VLaneH, VLaneS, VOne, VReg, VRegF, VSize, VTable};
+pub use vtuple::{VReg2, VReg3, VReg4, VRegList, VRegN};
+pub use vtuple_get::VTupleGet;
+pub use vtuple_make::VTuple;
 
 /// aarch64 方言：注册了本方言全部 op 的注册表。
 #[derive(Debug)]
@@ -781,6 +787,9 @@ impl Default for Aarch64 {
         d.register_op::<SminV>();
         d.register_asm::<SminV>();
         d.register_mc::<SminV>();
+        // 元组的两个伪 op：分配后就改写掉，没有汇编 / 机器码
+        d.register_op::<VTuple>();
+        d.register_op::<VTupleGet>();
         d.register_op::<UmaxV>();
         d.register_asm::<UmaxV>();
         d.register_mc::<UmaxV>();
