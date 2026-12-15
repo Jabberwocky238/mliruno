@@ -938,6 +938,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     const MUL_U32: bool = true;
     const BIT_TEST: bool = true;
+    const ZERO_REG_SUB: bool = true;
     const CMP_LSL12: bool = true;
 
     /// `and x, #2^k` 的第 k 位；`lsr x, #(宽 - 1)`（`ubfm x, #63, #63` / W 的 `#31, #31`）的最高位

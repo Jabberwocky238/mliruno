@@ -337,6 +337,8 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     const MUL_U32: bool = false;
     /// 目标有按一位跳转（aarch64 `tbz` / `tbnz`）：只给条件跳转用的单个位测试出 [`Test::Bit`]
     const BIT_TEST: bool = false;
+    /// 目标有零寄存器、`sub` 的 Rn 是它时就是取负（aarch64 `neg`），[`Isel::zero`] 不改标志：`0 - y` 直接 [`Isel::sub`]
+    const ZERO_REG_SUB: bool = false;
     /// 比较的立即数还能是"12 位左移 12"（aarch64 `cmp x, #k, lsl #12`）：这种常量也交给 [`Isel::cmp_imm`]
     const CMP_LSL12: bool = false;
     /// 已转换的值 `x` 只取决于另一个值的某一位、且非零当且仅当那一位为 1（与 2 的幂、逻辑右移到只剩最高位）：（那个值，位）

@@ -152,8 +152,43 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         } else {
             None
         };
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_TBZBIT）：合进跳转的单个位测试直接 `tbz` / `tbnz`：`icmp eq / ne (and x, 2^k), 0`
+        // 测第 k 位，`icmp slt x, 0` / `icmp sgt x, -1` 测符号位（窄整数测它自己宽度的最高位，与高位怎么扩展无关）。
+        // hashbrown reserve_rehash 的控制字节 `ldrb; and #0x80; sxtb; cmp #0; b.ne` → `ldrb; tbnz w, #7`。给出（值，位，位为 1 时走真去向）
+        let bit_test = if E::BIT_TEST && !chain && zero_test.is_none() && std::env::var_os("MLIRUNO_EXP_TBZBIT").is_some() && near(e.rw()) {
+            ic.as_ref().and_then(|c| {
+                let w = e.value_width(c.lhs)?;
+                match c.predicate {
+                    ICmpPredicate::Eq | ICmpPredicate::Ne => {
+                        let (x, z) = if e.const_int(c.rhs) == Some(0) { (c.lhs, true) } else { (c.rhs, e.const_int(c.lhs) == Some(0)) };
+                        if !z {
+                            return None;
+                        }
+                        let a = e.rw().ssa().value(x).defining::<llvm::AndOp>()?;
+                        let (y, m) = match (e.const_int(a.rhs), e.const_int(a.lhs)) {
+                            (Some(m), _) => (a.lhs, m),
+                            (_, Some(m)) => (a.rhs, m),
+                            _ => return None,
+                        };
+                        // 常量按宽度截断看（i8 的 -128 即 0x80）
+                        let m = if w < 64 { (m as u64) & ((1u64 << w) - 1) } else { m as u64 };
+                        if !m.is_power_of_two() {
+                            return None;
+                        }
+                        Some((e.get(y)?, m.trailing_zeros() as u8, c.predicate == ICmpPredicate::Ne, Some(x)))
+                    }
+                    ICmpPredicate::Slt if e.const_int(c.rhs) == Some(0) => Some((e.get(c.lhs)?, (w - 1) as u8, true, None)),
+                    ICmpPredicate::Sgt if e.const_int(c.rhs) == Some(-1) => Some((e.get(c.lhs)?, (w - 1) as u8, false, None)),
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
         let test = if let Some((v, _)) = zero_test {
             Test::Nonzero(v)
+        } else if let Some((v, bit, _, _)) = bit_test {
+            Test::Bit(v, bit)
         } else if let Some((c, _, _)) = i1bit {
             let Some(v) = e.get(c) else { return false };
             // 值是规范化 i1 的 `and x, #1`（如参数、块参数）：直接测 `x` 的第 0 位，`and` 没人用了收尾删掉。它的使用者只有
@@ -178,11 +213,11 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             e.branch_test(c)
         };
         // 条件链的节点由 [`erase_chain`] 删
-        let dead = if (matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some()) && !chain { cmp } else { None };
+        let dead = if (matches!(test, Test::Flags(..) | Test::Bit(..)) || zero_test.is_some() || bit_test.is_some()) && !chain { cmp } else { None };
         // 块参数的拷贝不改标志，可以放在比较之后
         let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
         let weights = r.branch_weights.as_ref().and_then(|a| a.dense_values()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
-        if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq)| eq) {
+        if i1bit.is_some_and(|(_, neg, _)| neg) || zero_test.is_some_and(|(_, eq)| eq) || bit_test.is_some_and(|(_, _, set_true, _)| !set_true) {
             branch(e, op, from, test, (r.false_dest, fa), (r.true_dest, ta), weights.map(|(x, y)| (y, x)));
         } else {
             branch(e, op, from, test, (r.true_dest, ta), (r.false_dest, fa), weights);
@@ -200,6 +235,12 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             && !ssa.op(d).results().iter().any(|&v| ssa.value(v).has_uses())
         {
             e.rw().erase(d);
+        }
+        // 位测试合进跳转后 `and` 没人用了就删
+        if let Some((_, _, _, Some(x))) = bit_test
+            && let Some(d) = e.rw().ssa().value(x).defining_op()
+        {
+            erase_if_dead(e, d);
         }
         true
     }

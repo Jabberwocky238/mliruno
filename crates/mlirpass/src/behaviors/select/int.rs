@@ -1118,11 +1118,24 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
     {
         wide::add_sub(e, op, a, b, true)
     }
-    /// 右边是只被这次减法用的乘法：合成乘减（同 LLVM 的 `msub`）
+    /// 右边是只被这次减法用的乘法：合成乘减（同 LLVM 的 `msub`）。
+    /// 试验开关（验证中，默认关，MLIRUNO_EXP_NEGZR）：`0 - y`（全宽）直接 `neg`（`sub` 的 Rn 用零寄存器，y 的移位照样并进去），
+    /// 不先 `mov #0`（hashbrown reserve_rehash 每元素两处 `mov x7, #0; sub x8, x7, x15, lsl #4`）
     fn fuse<'s, E: Isel<'s, 'a>>(&self, e: &mut E, op: OpId, w: u32, loose: bool) -> Option<bool>
     where
         'a: 's,
     {
+        if E::ZERO_REG_SUB
+            && w == E::XLEN
+            && e.const_int(self.lhs) == Some(0)
+            && std::env::var_os("MLIRUNO_EXP_NEGZR").is_some()
+            && let Some(y) = e.get(self.rhs)
+        {
+            let z = e.zero();
+            let r = e.sub(z, y);
+            e.replace(op, &[r]);
+            return Some(true);
+        }
         mul_acc(e, op, (self.lhs, self.rhs), &[self.rhs], w, loose, MulAcc::Sub)
     }
 }
