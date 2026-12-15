@@ -431,8 +431,6 @@ struct Exp {
     /// `MLIRUNO_EXP_ARGREDIR`：入口参数拷进虚拟寄存器、两者跨调用活着时，参数别处的用处改用拷贝（不加提示），
     /// 免得同一个值占两个寄存器跨环（[`Func::unify_entry_args`]）
     arg_redirect: bool,
-    /// `MLIRUNO_EXP_TUPLEMERGE`：组元组前拷进单元的输入直接定义在那个单元上（[`Func::merge_tuple_inputs`]）
-    tuple_merge: bool,
     /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
     remat_pred: bool,
 }
@@ -444,7 +442,6 @@ impl Exp {
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
-            tuple_merge: on("MLIRUNO_EXP_TUPLEMERGE"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
         }
     }
@@ -548,9 +545,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs, &env)?;
         let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs, &env)?;
-        if self.exp.tuple_merge {
-            self.merge_tuple_inputs(&prog, &env);
-        }
+        self.merge_tuple_inputs(&prog, &env);
         if let Some(class) = self.isa.spill_class() {
             saved.extend(in_regs.values().filter(|&&n| regs.is_callee(class, n)).map(|&n| (class, n)));
         }
