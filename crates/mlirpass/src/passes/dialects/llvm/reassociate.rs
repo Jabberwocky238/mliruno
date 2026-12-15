@@ -103,9 +103,9 @@ fn interior(ssa: &SsaCfg<'_>, v: ValueId, k: Kind, ty: &Type<'_>) -> Option<OpId
 
 fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     let Some(cfg) = Cfg::new(ssa, r) else { return };
-    // 秩（同 LLVM getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；纯运算的结果取操作数秩的
-    // 最大值 + 1（依赖的值越晚算出来秩越高：sha1 的 rotl(a) 依赖上一轮刚算出的 a，比依赖 b / c / d 的 f 高）；读、调用等
-    // 其余 op 取所在块的基础秩 + 块里的次序
+    // 秩（同 LLVM BuildRankMap / getRank）：块按支配树先序给基础秩（每块隔 RANK_STEP），块参数取所在块的基础秩；不可移动的
+    // 指令（读、调用、alloca、除法 / 取余、带 region 的 op）取基础秩 + 它们之间的次序；其余指令取操作数秩的最大值（至少是
+    // 基础秩）+ 1（依赖的值越晚算出来秩越高：sha1 的 rotl(a) 依赖上一轮刚算出的 a，比依赖 b / c / d 的 f 高）
     let mut rank: IdMap<ValueId, u32> = IdMap::default();
     let all: Vec<usize> = (0..cfg.blocks.len()).filter(|&b| cfg.reachable(b)).collect();
     let order = cfg.dom_order(&all);
@@ -116,47 +116,26 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             rank.insert(a, base);
         }
         let mut pos = base;
-        // 试验中（与常量最先加同一个开关 MLIRUNO_EXP_RCONST）：同 LLVM BuildRankMap，只有不可移动的指令（读、调用、alloca、
-        // 除法 / 取余）按块里的次序依次加一；其余指令取操作数秩的最大值（至少是块的基础秩）+ 1。不然完全展开的 sha1 里
-        // 每轮的消息字读按位置排、秩涨得比 a 的依赖链快，反倒最后加
-        let llvm_rank = std::env::var_os("MLIRUNO_EXP_RCONST").is_some();
+        // 同 LLVM BuildRankMap：只有不可移动的指令（读、调用、alloca、除法 / 取余、带 region 的 op）按块里的次序依次加一；
+        // 其余指令取操作数秩的最大值（至少是块的基础秩）+ 1。不然完全展开的 sha1 里每轮的消息字读按位置排、秩涨得比 a 的
+        // 依赖链快，反倒最后加
         for o in ssa.block(b).ops() {
-            if llvm_rank {
-                let x = ssa.op(o);
-                let unmovable = x.is::<llvm::LoadOp>()
-                    || x.is::<llvm::CallOp>()
-                    || x.is::<llvm::AllocaOp>()
-                    || x.is::<llvm::UDivOp>()
-                    || x.is::<llvm::SDivOp>()
-                    || x.is::<llvm::URemOp>()
-                    || x.is::<llvm::SRemOp>()
-                    || !x.regions().is_empty();
-                let r = if unmovable {
-                    pos += 1;
-                    pos
-                } else {
-                    x.operands().iter().map(|&v| if cint(ssa, v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
-                };
-                for &v in x.results() {
-                    rank.insert(v, r);
-                }
-                continue;
-            }
-            pos += 1;
-            let pure = kind_of(ssa, o).is_some()
-                || ssa.op(o).is::<llvm::ShlOp>()
-                || ssa.op(o).is::<llvm::LShrOp>()
-                || ssa.op(o).is::<llvm::AShrOp>()
-                || ssa.op(o).is::<llvm::SubOp>()
-                || ssa.op(o).is::<llvm::ZExtOp>()
-                || ssa.op(o).is::<llvm::TruncOp>()
-                || ssa.op(o).data().name().starts_with("llvm.intr.fsh");
-            let r = if pure {
-                ssa.op(o).operands().iter().map(|&x| if cint(ssa, x).is_some() { 0 } else { rank.get(&x).copied().unwrap_or(1) }).max().unwrap_or(0) + 1
-            } else {
+            let x = ssa.op(o);
+            let unmovable = x.is::<llvm::LoadOp>()
+                || x.is::<llvm::CallOp>()
+                || x.is::<llvm::AllocaOp>()
+                || x.is::<llvm::UDivOp>()
+                || x.is::<llvm::SDivOp>()
+                || x.is::<llvm::URemOp>()
+                || x.is::<llvm::SRemOp>()
+                || !x.regions().is_empty();
+            let r = if unmovable {
+                pos += 1;
                 pos
+            } else {
+                x.operands().iter().map(|&v| if cint(ssa, v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
             };
-            for &v in ssa.op(o).results() {
+            for &v in x.results() {
                 rank.insert(v, r);
             }
         }
@@ -244,9 +223,8 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             sorted.insert(0, x);
         }
         // 已经是这个次序、常量也不多于一个且在最里层（第二个叶子，instcombine 把 `C + x` 规范成 `x + C`）：不动
-        // 试验中：MLIRUNO_EXP_RCONST 设了常量放最里层，否则放最后
-        let const_first = std::env::var_os("MLIRUNO_EXP_RCONST").is_some();
-        let const_ok = if const_first { leaves.get(1).is_some_and(|&(v, _)| cint(ssa, v).is_some()) } else { cint(ssa, leaves.last().expect("非空").0).is_some() };
+        // 常量在最里层（第二个叶子）
+        let const_ok = leaves.get(1).is_some_and(|&(v, _)| cint(ssa, v).is_some());
         let already = sorted == rest && consts.len() <= 1 && (consts.is_empty() || const_ok);
         if already {
             continue;
@@ -270,8 +248,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let cv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", mask(c, w) as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
             // 常量秩最低、最先合进来（同 LLVM：秩高的最后加，常量在最里层）——sha1 每轮 K 先和 e + w 加好，
             // 依赖上一轮 a 的 rotl(a, 5) 最后一次加上，不再拖着 + K
-            let at = if const_first { items.len().min(1) } else { items.len() };
-            items.insert(at, (cv, false));
+            items.insert(items.len().min(1), (cv, false));
         }
         let Some((&(first, _), tail)) = items.split_first() else { continue };
         let mut acc = first;
@@ -280,11 +257,9 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let xr = rank_of(bld.ssa, &rank, x);
             acc = mk(&mut bld, acc, x, neg);
             // 新建的值也登记秩（操作数秩的最大值 + 1）：后面的树拿它当叶子时（sha1 的 f = b ^ c ^ d 先被重排过），
-            // 不登记就按未知值算成最大、总排到最后。试验中：开关 MLIRUNO_EXP_RCONST
+            // 不登记就按未知值算成最大、总排到最后
             acc_rank = acc_rank.max(xr).saturating_add(1);
-            if const_first {
-                rank.insert(acc, acc_rank);
-            }
+            rank.insert(acc, acc_rank);
         }
         let ssa = bld.ssa;
         ssa.value_mut(res).replace_all_uses(acc);
@@ -346,12 +321,6 @@ llvm.func @f(%a: i32, %e: i32, %f: i32, %w: i32) -> i32 {
 }
 "#);
         let chain: Vec<&str> = got.lines().filter(|l| l.contains("llvm.add") || l.contains("llvm.sub")).collect();
-        // 试验中：开关 MLIRUNO_EXP_RCONST 没开时常量放最后（去开关时删掉这一段）
-        if std::env::var_os("MLIRUNO_EXP_RCONST").is_none() {
-            assert!(got.contains("llvm.sub %arg0, %arg1"), "acc - pos：{got}");
-            assert!(chain.last().is_some_and(|l| l.contains("llvm.add")) && got.contains("constant(20 : i64)"), "最后加常数 20：{got}");
-            return;
-        }
         assert_eq!(chain.len(), 3, "{got}");
         assert!(chain[0].contains("llvm.add %arg0, %") && got.contains("constant(20 : i64)"), "acc 先加常数 20：{got}");
         assert!(chain[1].contains("llvm.sub") && chain[1].contains("%arg1"), "再减 pos：{got}");
