@@ -257,6 +257,46 @@ impl core::fmt::Display for PReg {
     }
 }
 
+/// 一个寄存器覆盖的单元：基类 `class` 里从 `first` 起连续 `n` 个（`modulus` 非 0 时编号模它绕回，
+/// 如 aarch64 的 {v31, v0}）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Units {
+    class: RegClass,
+    first: u8,
+    n: u8,
+    modulus: u8,
+}
+
+impl Units {
+    /// 只覆盖 `preg` 自己
+    #[inline]
+    pub fn one(preg: PReg) -> Self {
+        Units { class: preg.class(), first: preg.hw_enc() as u8, n: 1, modulus: 0 }
+    }
+
+    /// 基类 `class` 里从 `first` 起连续 `n` 个，编号模 `modulus` 绕回（0 = 不绕回）
+    #[inline]
+    pub fn run(class: RegClass, first: u8, n: u8, modulus: u8) -> Self {
+        debug_assert!(n >= 1);
+        Units { class, first, n, modulus }
+    }
+}
+
+impl Iterator for Units {
+    type Item = PReg;
+
+    #[inline]
+    fn next(&mut self) -> Option<PReg> {
+        if self.n == 0 {
+            return None;
+        }
+        let hw = self.first;
+        self.n -= 1;
+        self.first = if self.modulus != 0 && hw + 1 == self.modulus { 0 } else { hw + 1 };
+        Some(PReg::new(usize::from(hw), self.class))
+    }
+}
+
 /// A type for internal bit arrays.
 type Word = u64;
 
@@ -1554,6 +1594,13 @@ pub trait Machine: core::fmt::Debug {
 
     /// 类 `class` 的值占几个溢出槽单元（分配器按它对齐，须是 2 的幂）
     fn spillslot_size(&self, class: RegClass) -> usize;
+
+    /// 寄存器 `preg` 覆盖的单元：冲突按单元查。缺省只覆盖它自己；寄存器元组（aarch64 的 {v3, v4}）、
+    /// 重叠寄存器覆盖几个基类寄存器
+    #[inline]
+    fn units(&self, preg: PReg) -> Units {
+        Units::one(preg)
+    }
 
     /// 全部可分配的寄存器（各类首选与非首选的并）
     fn allocatable(&self) -> PRegSet {
