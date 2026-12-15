@@ -460,6 +460,9 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq) {
+            return to_value(rw, op, v);
+        }
         // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
         if let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
             && a.predicate == b.predicate
@@ -931,8 +934,31 @@ impl<'a> Rule<'a> for Or {
                 }
             }
         }
+        if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne) {
+            return to_value(rw, op, v);
+        }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
     }
+}
+
+/// 同一个 x 与两个不同常量的比较（试验中：开关 MLIRUNO_EXP_ICMPOR）：`(x != a) | (x == b)`、`(x == a) & (x != b)`（a ≠ b）
+/// 后一个蕴含 / 被蕴含于前一个，整体就是前一个（`outer` 为 Ne 时是 or、Eq 时是 and）。hex 的 Option<char>::None 判断：
+/// `c != 0x110000 || c == 0`
+fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate) -> Option<ValueId> {
+    std::env::var_os("MLIRUNO_EXP_ICMPOR")?;
+    let inner = if outer == ICmpPredicate::Ne { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
+    let cmp = |v: ValueId| {
+        let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+        let k = cint(ssa, c.rhs)?;
+        Some((c.predicate, c.lhs, k))
+    };
+    let (ca, cb) = (cmp(a)?, cmp(b)?);
+    for ((x, y), keep) in [((ca, cb), a), ((cb, ca), b)] {
+        if x.0 == outer && y.0 == inner && x.1 == y.1 && x.2 != y.2 {
+            return Some(keep);
+        }
+    }
+    None
 }
 
 /// llvm.xor：另有 `xor (icmp ..), true` → 取反谓词
@@ -1575,6 +1601,67 @@ impl<'a> Rule<'a> for Gep {
     }
 }
 
+/// llvm.getelementptr：唯一的下标是 `add x, C`（C 常量）时拆成 `gep i8 (gep base[x])[C × 元素大小]`（同 LLVM InstCombine 把
+/// 常量偏移从下标里分出来）：`base[x]` 与别处同样的地址经 CSE 合成一个，剩下的常量字节偏移由选指令折进访存
+/// （drift::create_run 的 `a[i]` / `a[i - 1]`：`ldr w, [x]` + `ldur w, [x, #-16]`，不再各算一次地址）。
+/// 里层不保留不回绕标志（`base[x]` 本身未必在界内）。试验开关（验证中，默认关）
+struct GepSplitConst;
+
+impl<'a> Rule<'a> for GepSplitConst {
+    type Root = llvm::GEPOp;
+
+    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if std::env::var_os("MLIRUNO_EXP_GEPSPLIT").is_none() {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let single_dynamic = matches!(&r.raw_constant_indices, Attribute::DenseArray { values, .. } if values.len() == 1 && values[0].trim().parse::<i64>() == Ok(DYNAMIC));
+        let [idx] = r.dynamic_indices[..] else { return false };
+        if !single_dynamic {
+            return false;
+        }
+        let Some(a) = ssa.value(idx).defining::<llvm::AddOp>() else { return false };
+        let Some(w) = width(ssa.value(idx).ty()) else { return false };
+        // 有符号的常量（下标按有符号扩展）
+        let sext = |c: u64| if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
+        let (x, c) = match (cint(ssa, a.lhs), cint(ssa, a.rhs)) {
+            (_, Some(c)) => (a.lhs, sext(c)),
+            (Some(c), None) => (a.rhs, sext(c)),
+            _ => return false,
+        };
+        // 只在拆出来的 `base[x]` 别处已经有（同基址、同元素类型、下标就是 `x`）时拆：拆完与它合成一个才省；
+        // 没有时只是多一层地址，偏移折不进使用者（地址被传出去、比较）就多一条 `add`
+        let twin = ssa.value(x).uses().iter().any(|u| {
+            u.op != op
+                && ssa.op(u.op).get::<llvm::GEPOp>().is_some_and(|g| {
+                    g.base == r.base && g.dynamic_indices[..] == [x] && g.elem_type == r.elem_type && g.raw_constant_indices == r.raw_constant_indices
+                })
+        });
+        if !twin {
+            return false;
+        }
+        let Attribute::Type(t) = &r.elem_type else { return false };
+        let Some(size) = crate::alias::size_of(&crate::alias::LlvmLayout::<crate::alias::P64>::new(), t) else { return false };
+        // 元素 1 / 2 / 4 / 8 字节时访存本来就能用按宽度缩放的寄存器下标（`ldr w, [x, i, lsl #2]`），不用单独算地址；拆了反而
+        // 多一个活得更久的地址（miniz decompress 的字节数组多出 add + 溢出）。只拆没有这种寻址的（create_run 的 16 字节）
+        if matches!(size, 1 | 2 | 4 | 8) {
+            return false;
+        }
+        let Some(off) = c.checked_mul(size as i64).and_then(|o| i32::try_from(o).ok()).filter(|&o| i64::from(o) != DYNAMIC && o != 0) else { return false };
+        let inner = llvm::GEPOp { dynamic_indices: alloc::vec![x], no_wrap_flags: None, ..r.clone() };
+        let p = rw.create_value(&inner, op);
+        let outer = llvm::GEPOp {
+            base: p,
+            dynamic_indices: Vec::new(),
+            raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+            elem_type: Attribute::Type(Type::int(8)),
+            no_wrap_flags: None,
+            ..r.clone()
+        };
+        rw.replace_with(op, &outer)
+    }
+}
+
 /// 值 `v` 经入边 `from → to` 送进来时，那条边的分支条件给出的无符号范围（下界，上界）；`from` 以 `llvm.br` 结束且只有一个前驱时
 /// 往上看前驱的条件（v 是 `from` 的块参数时换成前驱送进来的实参），至多 3 层
 fn edge_bounds(ssa: &SsaCfg<'_>, mut from: mlircontext::BlockId, mut to: mlircontext::BlockId, mut v: ValueId, w: u32) -> (u64, u64) {
@@ -2026,6 +2113,7 @@ impl<'a> Rule<'a> for ThreeWay {
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp).add(GepNull).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
+    t.add(GepSplitConst);
     t.add(SplatOfExtract);
     super::simplify_cfg::register(t);
     super::memory::register(t);
