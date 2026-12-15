@@ -667,7 +667,7 @@ fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
 /// c₀ = n − i₀、q = c − 1、`q == 0` 时出去。模 2⁶⁴ 下 i + 1 == n ⟺ (n − i) − 1 == 0，不需要守卫。减 1 挪到判断紧前（合成 subs）
 fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
     let Some(cfg) = Cfg::new(ssa, r) else { return };
-    let mut todo: Vec<(OpId, usize, ValueId, ValueId, OpId, OpId)> = Vec::new();
+    let mut todo: Vec<(OpId, usize, ValueId, ValueId, OpId, OpId, bool)> = Vec::new();
     for l in loops(&cfg) {
         let [latch] = l.latches[..] else { continue };
         let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
@@ -707,9 +707,9 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
             continue;
         }
-        todo.push((pt, k, n, pbr.dest_operands[k], add_op, ic_op));
+        todo.push((pt, k, n, pbr.dest_operands[k], add_op, ic_op, exit_true));
     }
-    for (pt, k, n, i0, add_op, ic_op) in todo {
+    for (pt, k, n, i0, add_op, ic_op, exit_true) in todo {
         let ty = mlircontext::IntoStatic::into_static(ssa.value(n).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
         let c0 = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty.clone(), ..Default::default() }, At::Before(pt));
@@ -720,6 +720,18 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         ssa.op_mut(pt).erase();
         let cst = |b: &mut Build<'_, '_>, v: i64, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
         let q = ssa.op(add_op).result(0);
+        // 出口边传出去的 q：出来时原来是 n（改写后 q 是新计数 0），换成 n
+        if let Some(lt) = ssa.value(ssa.op(ic_op).result(0)).uses().first().map(|u| u.op)
+            && let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>()
+        {
+            let out = if exit_true { &mut cb.true_dest_operands } else { &mut cb.false_dest_operands };
+            if out.contains(&q) {
+                out.iter_mut().for_each(|v| if *v == q { *v = n });
+                let mut b = Build::new(ssa, cx.dialects());
+                b.op(&cb, At::Before(lt));
+                ssa.op_mut(lt).erase();
+            }
+        }
         let Some(add) = ssa.op(add_op).get::<llvm::AddOp>() else { continue };
         let pos = ssa.op(add_op).operands().iter().position(|&v| v == add.rhs).unwrap_or(1);
         let mut b = Build::new(ssa, cx.dialects());
@@ -853,6 +865,16 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         }
         // q = c − 1；判 q != 0，减 1 挪到判断紧前
         let q = ssa.op(add_op).result(0);
+        // 出口边（回边终结符的假边）传出去的 q 也是循环外的用处：出来时 q 已是新计数（0），换成余数
+        let Some(lt) = ssa.value(ssa.op(ic_op).result(0)).uses().first().map(|u| u.op) else { continue };
+        if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>()
+            && cb.false_dest_operands.contains(&q)
+        {
+            cb.false_dest_operands.iter_mut().for_each(|v| if *v == q { *v = rem });
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&cb, At::Before(lt));
+            ssa.op_mut(lt).erase();
+        }
         let Some(add) = ssa.op(add_op).get::<llvm::AddOp>() else { continue };
         let pos = ssa.op(add_op).operands().iter().position(|&v| v == add.rhs).unwrap_or(1);
         let mut b = Build::new(ssa, cx.dialects());
