@@ -134,12 +134,55 @@ pub struct State<'a, F: Function, M: Machine> {
     /// `vreg_in_preg[i]` is the virtual register currently in the physical register
     /// with index `i`.
     vreg_in_preg: Vec<VReg>,
+    /// 寄存器元组：各寄存器与之共用单元的寄存器（含自己），按 [`PReg::index`]；没有元组类时为空，走原来的按寄存器记账。
+    /// 有元组类时占用按单元记（`vreg_in_preg` 只在单元上），可用集合去掉一个寄存器时连带去掉与它共用单元的
+    alias: Vec<PRegSet>,
+    /// 各类是不是元组类：（基类，单元数，基类槽宽）
+    tuples: Vec<Option<(RegClass, usize, usize)>>,
     stack: Stack<'a, F, M>,
     /// Least-recently-used caches for register classes Int, Float, and Vector, respectively.
     lrus: Lrus,
 }
 
 impl<'a, F: Function, M: Machine> State<'a, F, M> {
+    /// 从 `pos` 的可用集合里去掉 `preg`（有元组类时连带去掉与它共用单元的寄存器）
+    #[inline]
+    fn take(&mut self, pos: OperandPos, preg: PReg) {
+        if self.alias.is_empty() {
+            self.available_pregs[pos].remove(preg);
+        } else {
+            let mask = self.alias[preg.index()].invert();
+            self.available_pregs[pos].intersect_from(mask);
+        }
+    }
+
+    /// `preg` 里放着的 vreg（有元组类时看它的单元）
+    #[inline]
+    fn occupant(&self, preg: PReg) -> VReg {
+        if self.alias.is_empty() {
+            return self.vreg_in_preg[preg.index()];
+        }
+        self.stack.env.units(preg).map(|u| self.vreg_in_preg[u.index()]).find(|&v| v != VReg::invalid()).unwrap_or(VReg::invalid())
+    }
+
+    /// 记下 `vreg` 放进了 `preg`（有元组类时记在它的各单元上）
+    #[inline]
+    fn occupy(&mut self, preg: PReg, vreg: VReg) {
+        if self.alias.is_empty() {
+            self.vreg_in_preg[preg.index()] = vreg;
+        } else {
+            for u in self.stack.env.units(preg) {
+                self.vreg_in_preg[u.index()] = vreg;
+            }
+        }
+    }
+
+    /// `preg` 腾空
+    #[inline]
+    fn vacate(&mut self, preg: PReg) {
+        self.occupy(preg, VReg::invalid());
+    }
+
     fn is_stack(&self, alloc: Allocation) -> bool {
         alloc.is_stack()
             || (alloc.is_reg() && self.fixed_stack_slots.contains(alloc.as_reg().unwrap()))
@@ -159,6 +202,24 @@ impl<'a, F: Function, M: Machine> State<'a, F, M> {
         pos: InstPosition,
     ) -> Result<(), RegAllocError> {
         trace!("Removing the vreg in preg {} for eviction", preg);
+        if !self.alias.is_empty() {
+            // 按单元逐出：各单元里的 vreg 从它自己的寄存器搬去溢出槽，腾空它占的全部单元
+            for u in self.stack.env.units(preg) {
+                let evicted_vreg = self.vreg_in_preg[u.index()];
+                if evicted_vreg == VReg::invalid() {
+                    continue;
+                }
+                let Some(held) = self.vreg_allocs[evicted_vreg.vreg()].as_reg() else { continue };
+                if self.vreg_spillslots[evicted_vreg.vreg()].is_invalid() {
+                    self.vreg_spillslots[evicted_vreg.vreg()] = self.stack.allocstack(evicted_vreg.class());
+                }
+                let slot = self.vreg_spillslots[evicted_vreg.vreg()];
+                self.vreg_allocs[evicted_vreg.vreg()] = Allocation::stack(slot);
+                self.add_move(inst, Allocation::stack(slot), Allocation::reg(held), evicted_vreg.class(), pos)?;
+                self.vacate(held);
+            }
+            return Ok(());
+        }
         let evicted_vreg = self.vreg_in_preg[preg.index()];
         trace!("The removed vreg: {}", evicted_vreg);
         debug_assert_ne!(evicted_vreg, VReg::invalid());
@@ -187,12 +248,12 @@ impl<'a, F: Function, M: Machine> State<'a, F, M> {
             self.available_pregs[OperandPos::Late] & self.available_pregs[OperandPos::Early];
         trace!("Checking {avail_regs} for scratch register for {class:?}");
         if let Some(preg) = self.lrus[class].last(avail_regs) {
-            if self.vreg_in_preg[preg.index()] != VReg::invalid() {
+            if self.occupant(preg) != VReg::invalid() {
                 self.evict_vreg_in_preg(inst, preg, pos)?;
             }
             self.scratch_regs[class] = Some(preg);
-            self.available_pregs[OperandPos::Early].remove(preg);
-            self.available_pregs[OperandPos::Late].remove(preg);
+            self.take(OperandPos::Early, preg);
+            self.take(OperandPos::Late, preg);
             Ok(())
         } else {
             trace!("Can't get a scratch register for {class:?}");
@@ -208,6 +269,22 @@ impl<'a, F: Function, M: Machine> State<'a, F, M> {
         class: RegClass,
         pos: InstPosition,
     ) -> Result<(), RegAllocError> {
+        if let Some(Some((base, n, step))) = self.tuples.get(class.index()).copied() {
+            // 元组类拆成基类的逐个搬移（寄存器按单元、栈槽按基类槽宽偏移）。`edits` 是倒着记的（最后整体反转），
+            // 按执行顺序的反序记：顺着执行会先覆盖后面要读的源时（{v3,v4} → {v4,v5}），倒着执行
+            let piece = |s: &Self, a: Allocation, i: usize| match (a.as_reg(), a.as_stack()) {
+                (Some(r), _) => Allocation::reg(s.stack.env.units(r).nth(i).expect("元组的单元")),
+                (_, Some(slot)) => Allocation::stack(slot.plus(i * step)),
+                _ => a,
+            };
+            let pieces: smallvec::SmallVec<[(Allocation, Allocation); 4]> = (0..n).map(|i| (piece(self, from, i), piece(self, to, i))).collect();
+            let forward = !(0..n).any(|i| (i + 1..n).any(|j| pieces[i].1 == pieces[j].0));
+            for k in 0..n {
+                let (f, t) = pieces[if forward { n - 1 - k } else { k }];
+                self.add_move(inst, f, t, base, pos)?;
+            }
+            return Ok(());
+        }
         if self.is_stack(from) && self.is_stack(to) {
             if self.scratch_regs[class].is_none() {
                 self.alloc_scratch_reg(inst, class, pos)?;
@@ -461,6 +538,35 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         trace!("{:#?}", env);
         let (allocs, max_operand_len) = Allocs::new(func);
         let fixed_stack_slots = PRegSet::from_iter(env.fixed_stack_slots().iter().cloned());
+        let tuples: Vec<Option<(RegClass, usize, usize)>> = (0..env.num_classes())
+            .map(|k| {
+                let mut units = env.units(PReg::new(0, class(k)));
+                let base = units.next()?.class();
+                let n = 1 + units.count();
+                (n > 1).then(|| (base, n, env.spillslot_size(base)))
+            })
+            .collect();
+        // 有元组类时：各寄存器与之共用单元的寄存器（含自己）
+        let alias: Vec<PRegSet> = if tuples.iter().all(Option::is_none) {
+            Vec::new()
+        } else {
+            let bound = PReg::index_bound(env);
+            let units_of = |p: PReg| -> PRegSet { env.units(p).collect() };
+            let tuple_regs: Vec<(PReg, PRegSet)> = allocatable_regs.into_iter().filter(|p| tuples[p.class().index()].is_some()).map(|p| (p, units_of(p))).collect();
+            (0..bound)
+                .map(|i| {
+                    let p = PReg::from_index(i);
+                    let mine = units_of(p);
+                    let mut set = mine.with(p);
+                    for (q, theirs) in &tuple_regs {
+                        if !(mine & *theirs).is_empty_set() {
+                            set.add(*q);
+                        }
+                    }
+                    set
+                })
+                .collect()
+        };
         Self {
             func,
             allocatable_regs,
@@ -504,6 +610,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 },
                 lrus: Lrus::new(&regs),
                 vreg_in_preg: vec![VReg::invalid(); PReg::index_bound(env)],
+                alias,
+                tuples,
                 stack: Stack::new(func, env),
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],
@@ -545,13 +653,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     trace!("fixed {preg} for {op} isn't available");
                     return Err(RegAllocError::TooManyLiveRegs);
                 }
-                self.available_pregs[OperandPos::Early].remove(preg);
+                self.take(OperandPos::Early, preg);
                 if self.reused_input_to_reuse_op[op_idx] != usize::MAX {
                     if op.as_fixed_nonallocatable().is_none() && !late_avail_pregs.contains(preg) {
                         trace!("fixed {preg} for {op} isn't available");
                         return Err(RegAllocError::TooManyLiveRegs);
                     }
-                    self.available_pregs[OperandPos::Late].remove(preg);
+                    self.take(OperandPos::Late, preg);
                 }
             }
             (OperandPos::Late, OperandKind::Def) => {
@@ -559,7 +667,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     trace!("fixed {preg} for {op} isn't available");
                     return Err(RegAllocError::TooManyLiveRegs);
                 }
-                self.available_pregs[OperandPos::Late].remove(preg);
+                self.take(OperandPos::Late, preg);
             }
             _ => {
                 if op.as_fixed_nonallocatable().is_none()
@@ -568,8 +676,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     trace!("fixed {preg} for {op} isn't available");
                     return Err(RegAllocError::TooManyLiveRegs);
                 }
-                self.available_pregs[OperandPos::Early].remove(preg);
-                self.available_pregs[OperandPos::Late].remove(preg);
+                self.take(OperandPos::Early, preg);
+                self.take(OperandPos::Late, preg);
             }
         }
         Ok(())
@@ -600,8 +708,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         // Say p0 is assigned to v0 during the processing of the first operand.
                         // When the second v0 operand is being processed, v0 will still be in
                         // v0, so it is still allocated within constraints.
-                        trace!("The vreg in {preg}: {}", self.vreg_in_preg[preg.index()]);
-                        self.vreg_in_preg[preg.index()] == op.vreg() &&
+                        trace!("The vreg in {preg}: {}", self.occupant(preg));
+                        self.occupant(preg) == op.vreg() &&
                             // If it's a late operand, it shouldn't be allocated to a
                             // clobber. For example:
                             // use v0 (fixed: p0), late use v0
@@ -620,8 +728,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 }
                 if let Some(preg) = alloc.as_reg() {
                     if !self.available_pregs[op.pos()].contains(preg) {
-                        trace!("The vreg in {preg}: {}", self.vreg_in_preg[preg.index()]);
-                        self.vreg_in_preg[preg.index()] == op.vreg()
+                        trace!("The vreg in {preg}: {}", self.occupant(preg));
+                        self.occupant(preg) == op.vreg()
                             && (op.pos() != OperandPos::Late
                                 || !self.func.inst_clobbers(inst).contains(preg))
                     } else {
@@ -651,7 +759,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         match alloc.kind() {
             AllocationKind::Reg => {
                 let preg = alloc.as_reg().unwrap();
-                self.vreg_in_preg[preg.index()] = VReg::invalid();
+                self.vacate(preg);
             }
             AllocationKind::Stack => (),
             AllocationKind::None => unreachable!("Attempting to free an unallocated operand!"),
@@ -700,23 +808,23 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         trace!("Vector LRU: {:?}", self.lrus[RegClass::Vector]);
         trace!("");
         let preg = self.select_suitable_reg_in_lru(op)?;
-        if self.vreg_in_preg[preg.index()] != VReg::invalid() {
+        if self.occupant(preg) != VReg::invalid() {
             self.evict_vreg_in_preg(inst, preg, InstPosition::After)?;
         }
         trace!("The allocated register for vreg {}: {}", op.vreg(), preg);
         self.lrus[op.class()].poke(preg);
-        self.available_pregs[op.pos()].remove(preg);
+        self.take(op.pos(), preg);
         match (op.pos(), op.kind()) {
             (OperandPos::Late, OperandKind::Use) => {
-                self.available_pregs[OperandPos::Early].remove(preg);
+                self.take(OperandPos::Early, preg);
             }
             (OperandPos::Early, OperandKind::Def) => {
-                self.available_pregs[OperandPos::Late].remove(preg);
+                self.take(OperandPos::Late, preg);
             }
             (OperandPos::Late, OperandKind::Def)
                 if matches!(op.constraint(), OperandConstraint::Reuse(_)) =>
             {
-                self.available_pregs[OperandPos::Early].remove(preg);
+                self.take(OperandPos::Early, preg);
             }
             _ => (),
         };
@@ -825,7 +933,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 trace!("Setting vreg_allocs[{op}] to {new_alloc:?}");
                 self.vreg_allocs[op.vreg().vreg()] = new_alloc;
                 if let Some(preg) = new_alloc.as_reg() {
-                    self.vreg_in_preg[preg.index()] = op.vreg();
+                    self.occupy(preg, op.vreg());
                 }
             }
             // Need to insert a move to propagate flow from the current
@@ -842,7 +950,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
                 if let Some(preg) = new_alloc.as_reg() {
                     // Don't change the allocation.
-                    self.vreg_in_preg[preg.index()] = VReg::invalid();
+                    self.vacate(preg);
                 }
             }
             trace!(
@@ -862,16 +970,16 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 if self.allocatable_regs.contains(preg) {
                     self.lrus[preg.class()].poke(preg);
                 }
-                self.available_pregs[op.pos()].remove(preg);
-                self.available_pregs[op.pos()].remove(preg);
+                self.take(op.pos(), preg);
+                self.take(op.pos(), preg);
                 match (op.pos(), op.kind()) {
                     (OperandPos::Late, OperandKind::Use) => {
-                        self.available_pregs[OperandPos::Early].remove(preg);
-                        self.available_pregs[OperandPos::Early].remove(preg);
+                        self.take(OperandPos::Early, preg);
+                        self.take(OperandPos::Early, preg);
                     }
                     (OperandPos::Early, OperandKind::Def) => {
-                        self.available_pregs[OperandPos::Late].remove(preg);
-                        self.available_pregs[OperandPos::Late].remove(preg);
+                        self.take(OperandPos::Late, preg);
+                        self.take(OperandPos::Late, preg);
                     }
                     _ => (),
                 };
@@ -896,6 +1004,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
     fn remove_clobbers_from_available_pregs(&mut self, clobbers: PRegSet) {
         trace!("Removing clobbers {clobbers} from late available reg sets");
+        let mut clobbers = clobbers;
+        if !self.alias.is_empty() {
+            // 被破坏的寄存器所在的元组也不可用
+            for preg in clobbers {
+                clobbers.union_from(self.alias[preg.index()]);
+            }
+        }
         let all_but_clobbers = clobbers.invert();
         self.available_pregs[OperandPos::Late].intersect_from(all_but_clobbers);
     }
@@ -952,11 +1067,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     )?;
                 }
                 self.vreg_allocs[vreg.vreg()] = vreg_spill;
-                let parallel_moves = &mut parallel_moves_by_class[vreg.class().index()];
-                let from = Allocation::stack(self.vreg_spillslots[vreg.vreg()]);
-                let to = Allocation::stack(self.vreg_spillslots[succ_param_vreg.vreg()]);
-                trace!("Recording parallel move from {from} to {to}");
-                parallel_moves.add(from, to, Some(*vreg));
+                let from = self.vreg_spillslots[vreg.vreg()];
+                let to = self.vreg_spillslots[succ_param_vreg.vreg()];
+                if let Some(Some((base, n, step))) = self.tuples.get(vreg.class().index()).copied() {
+                    // 元组类：栈槽之间的搬移拆成基类的逐段搬移
+                    for i in 0..n {
+                        let (from, to) = (Allocation::stack(from.plus(i * step)), Allocation::stack(to.plus(i * step)));
+                        trace!("Recording parallel move from {from} to {to}");
+                        parallel_moves_by_class[base.index()].add(from, to, Some(*vreg));
+                    }
+                } else {
+                    let parallel_moves = &mut parallel_moves_by_class[vreg.class().index()];
+                    let (from, to) = (Allocation::stack(from), Allocation::stack(to));
+                    trace!("Recording parallel move from {from} to {to}");
+                    parallel_moves.add(from, to, Some(*vreg));
+                }
             }
         }
 
@@ -1169,15 +1294,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             };
             // Eviction has to be done separately to avoid using a fixed register
             // as a scratch register.
-            if self.vreg_in_preg[preg.index()] != VReg::invalid()
-                && self.vreg_in_preg[preg.index()] != op.vreg()
+            if self.occupant(preg) != VReg::invalid()
+                && self.occupant(preg) != op.vreg()
             {
                 trace!(
                     "Evicting {} from fixed register {preg}",
-                    self.vreg_in_preg[preg.index()]
+                    self.occupant(preg)
                 );
                 self.evict_vreg_in_preg(inst, preg, InstPosition::After)?;
-                self.vreg_in_preg[preg.index()] = VReg::invalid();
+                self.vacate(preg);
             }
         }
         for preg in clobbers {
@@ -1358,7 +1483,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             if let Some(preg) = prev_alloc.as_reg() {
                 trace!("{} was in {}. Removing it", preg, vreg);
                 // Nothing is in that preg anymore.
-                self.state.vreg_in_preg[preg.index()] = VReg::invalid();
+                self.state.vacate(preg);
             }
             if slot == prev_alloc {
                 // No need to do any movements if the spillslot is where the vreg is expected to be.

@@ -389,6 +389,11 @@ impl PRegSet {
         self.bits[regclass.index()] == 0
     }
 
+    /// 整个集合是不是空的（各类都没有）
+    pub fn is_empty_set(&self) -> bool {
+        self.bits.iter().all(|&w| w == 0)
+    }
+
     /// Returns the number of register in this set.
     pub fn len(&self) -> u32 {
         self.bits.iter().map(|s| s.count_ones()).sum()
