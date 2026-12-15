@@ -244,13 +244,27 @@ fn lsda(ssa: &SsaCfg<'_>, starts: &[(mlircontext::OpId, usize)], len: u64) -> Op
         let unwind = o.get::<aarch64::Invoke>().map(|i| i.unwind).or_else(|| o.get::<x86::Invoke>().map(|i| i.unwind)).or_else(|| o.get::<riscv::Invoke>().map(|i| i.unwind));
         let landing = if let Some(u) = unwind {
             any = true;
-            let pad = ssa.block(u).ops().find_map(|x| {
-                let x = ssa.op(x);
-                x.get::<aarch64::LandingPad>()
-                    .map(|p| (p.personality, p.catch_all))
-                    .or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
-                    .or_else(|| x.get::<riscv::LandingPad>().map(|p| (p.personality, p.catch_all)))
-            });
+            let marker = |b: mlircontext::BlockId| {
+                ssa.block(b).ops().find_map(|x| {
+                    let x = ssa.op(x);
+                    x.get::<aarch64::LandingPad>()
+                        .map(|p| (p.personality, p.catch_all))
+                        .or_else(|| x.get::<x86::LandingPad>().map(|p| (p.personality, p.catch_all)))
+                        .or_else(|| x.get::<riscv::LandingPad>().map(|p| (p.personality, p.catch_all)))
+                })
+            };
+            // 展开边拆出的中间块（分配器在里面把 x0 / x1 搬进落地块的块参数）没有标记：沿它唯一的后继找到落地块的标记
+            let mut b = u;
+            let mut pad = marker(b);
+            for _ in 0..4 {
+                if pad.is_some() {
+                    break;
+                }
+                let Some(t) = ssa.block(b).last_op() else { break };
+                let &[s] = ssa.op(t).successors() else { break };
+                b = s;
+                pad = marker(b);
+            }
             let first = ssa.block(u).first_op().and_then(|x| at.get(&x).copied());
             if let Some((p, _)) = &pad {
                 personality.get_or_insert_with(|| p.clone());

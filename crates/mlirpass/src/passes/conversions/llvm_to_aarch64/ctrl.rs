@@ -645,9 +645,24 @@ impl<'a, A: Abi> Rule<'a> for Invoke<A> {
         let Some(first) = rw.ssa().block(r.normal_dest).first_op() else { return false };
         // 落地块里的 `llvm.landingpad`：前面可能有重算的常量（`llvm-remat-constants` 放在用处所在块的开头），展开器跳到块开头，
         // 它们照样执行；异常指针 / 选择子是 invoke 的隐式写，常量不会占 x0 / x1
-        let Some(lp) = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>()) else { return false };
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_SHAREDPAD）：多个 invoke 共用一个落地块（LLVM 允许，展开 / JT 复制块会造出来）。
+        // 异常指针 / 选择子走块参数：每个 invoke 把自己的隐式写 x0 / x1 作展开边的实参传过去，落地块读两个块参数（SSA 自然
+        // 合并；分配器在展开边上把 x0 / x1 搬进块参数，展开边拆出的中间块里也是读已写好的 x0 / x1）。落地块已由先转换的
+        // invoke 转好（里面是 `aarch64.landing_pad`）时照样转换。关时照旧只认"那一条" invoke
+        let shared = std::env::var_os("MLIRUNO_EXP_SHAREDPAD").is_some();
+        let lp = rw.ssa().block(r.unwind_dest).ops().find(|&o| rw.ssa().op(o).is::<llvm::LandingpadOp>());
+        let converted = shared && lp.is_none() && rw.ssa().block(r.unwind_dest).ops().any(|o| rw.ssa().op(o).is::<aarch64::LandingPad>());
+        if lp.is_none() && !converted {
+            return false;
+        }
         // 落地块的标记要的信息先取好：之后就改 IR 了，失败不能留半截
-        let Some(pad) = pad_marker(rw, lp) else { return false };
+        let pad = match lp {
+            Some(lp) => match pad_marker(rw, lp) {
+                Some(p) => Some(p),
+                None => return false,
+            },
+            None => None,
+        };
         let mut e = Emit::new(rw, op);
         let mut classes = Vec::with_capacity(shape.args.len());
         for &v in &shape.args {
@@ -675,10 +690,25 @@ impl<'a, A: Abi> Rule<'a> for Invoke<A> {
         };
         let call = e.op(&aarch64::Invoke { callee, rn, implicit_uses, implicit_defs, dest: r.normal_dest, dest_args, unwind: r.unwind_dest, unwind_args });
         let (ptr, sel) = (e.rw.ssa().op(call).result(ptr_at), e.rw.ssa().op(call).result(sel_at));
+        let unwind_args = e.rw.ssa().op(call).get::<aarch64::Invoke>().map(|i| i.unwind_args).unwrap_or_default();
         let mut e = Emit::new(e.rw, first);
         let vals = call_results(&mut e, call, &rets);
         shape.replace(e.rw, op, &vals);
-        landing_pad(e.rw, lp, &pad, ptr, sel);
+        if shared {
+            // 本 invoke 的 x0 / x1 作展开边的实参（第 3 组操作数）；落地块第一次转换时加两个块参数，landing_pad 读它们
+            let mut ua = unwind_args;
+            ua.push(ptr);
+            ua.push(sel);
+            e.rw.set_operand_group(call, 3, &ua);
+            if let (Some(lp), Some(pad)) = (lp, pad) {
+                let g: mlircontext::Type<'static> = XV.into();
+                let pa = e.rw.add_arg(r.unwind_dest, g.clone());
+                let sa = e.rw.add_arg(r.unwind_dest, g);
+                landing_pad(e.rw, lp, &pad, pa, sa);
+            }
+        } else if let (Some(lp), Some(pad)) = (lp, pad) {
+            landing_pad(e.rw, lp, &pad, ptr, sel);
+        }
         true
     }
 }
