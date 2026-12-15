@@ -508,6 +508,46 @@ fn free_op(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 循环里的状态（输出位置、输入指针、剩余长度）被挤到栈上、每圈存取七八次；LLVM 留着 decompress_fast 不内联
 const BIG_CALLER: usize = 1000;
 
+/// 被调者里有真调用：长度不是 ≤ 16 的常量的 memcpy / memmove / memset（选指令后是库函数调用），或直接调用同名库函数；
+/// 只通向 unreachable 的冷路径上的不算（panic 之类的调用不算：只算 transfer 那种热路径上的大块复制 / 填充）
+fn has_real_call(ssa: &SsaCfg<'_>, f: OpId) -> bool {
+    use crate::consts::ConstQuery as _;
+    let big = |len: mlircontext::ValueId| ssa.const_int(len).and_then(|n| n.as_u64()).is_none_or(|n| n > 16);
+    let libc = |c: &llvm::CallOp| match &c.callee {
+        Some(Attribute::SymbolRef(path)) => matches!(path.last().map(|s| &**s), Some("memcpy" | "memmove" | "memset")),
+        _ => false,
+    };
+    ssa.op(f).preorder().skip(1).any(|o| {
+        let x = ssa.op(o);
+        if cold_site(ssa, o) {
+            return false;
+        }
+        x.get::<llvm::CallOp>().is_some_and(|c| !c.cold && libc(&c))
+            || x.get::<llvm::MemcpyOp>().is_some_and(|m| big(m.len))
+            || x.get::<llvm::MemmoveOp>().is_some_and(|m| big(m.len))
+            || x.get::<llvm::MemsetOp>().is_some_and(|m| big(m.len))
+    })
+}
+
+/// 调用 `call` 所在的块在环上（从它的后继出发走得回它；至多看 4096 个块）
+fn in_loop(ssa: &SsaCfg<'_>, call: OpId) -> bool {
+    let Some(b) = ssa.op(call).parent_block() else { return false };
+    let succs = |x: mlircontext::BlockId| ssa.block(x).last_op().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default();
+    let mut seen: Vec<mlircontext::BlockId> = Vec::new();
+    let mut work = succs(b);
+    while let Some(x) = work.pop() {
+        if x == b {
+            return true;
+        }
+        if seen.contains(&x) || seen.len() > 4096 {
+            continue;
+        }
+        seen.push(x);
+        work.extend(succs(x));
+    }
+    false
+}
+
 /// 函数体里有回边（按块的次序，某个终结符跳到不在它之后的块）：带循环
 fn has_loop(ssa: &SsaCfg<'_>, f: OpId) -> bool {
     let Some(body) = callable_body(ssa, f) else { return false };
@@ -752,6 +792,19 @@ impl Inline {
         // 小的冷函数（RawVec 的 do_reserve_and_handle）内联后，它里面对 grow_amortized / finish_grow 的调用落在普通块里不再算冷，
         // 一层层把扩容冷路径整个展开进调用者（hex 的 hexrt 945 条，LLVM 260 条、保留 3 次 do_reserve_and_handle 调用）
         if !always && self.callee_limit.is_some() && ssa.op(target).get::<llvm::LLVMFuncOp>().is_some_and(|f| f.cold) {
+            return false;
+        }
+        // 验证中（MLIRUNO_EXP_BIGCALLER）：被调者自己有真调用（调用、长度不是小常量的 memcpy / memmove / memset——选指令后都是
+        // 调用）、调用点在调用者的环里、调用者已经很大时不内联：内联后那次调用落进外层环，跨环活着的值只能放被调者保存寄存器，
+        // 放不下就整段溢出（miniz_oxide transfer 并进 decompress_fast；LLVM 把 transfer 留成调用）
+        // 被调者本身没超过普通上限的（copy_from_slice、Vec::push 这类小函数）照常内联：留成调用只多调用开销
+        if !always
+            && self.big_caller
+            && self.callee_limit.is_some_and(|l| count_ops(ssa, target) > l)
+            && has_real_call(ssa, target)
+            && count_ops(ssa, source) > BIG_CALLER
+            && in_loop(ssa, call)
+        {
             return false;
         }
         if !always && let Some(limit) = limit {
