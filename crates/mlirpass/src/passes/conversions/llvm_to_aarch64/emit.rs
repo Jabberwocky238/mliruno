@@ -14,7 +14,7 @@ use core::marker::PhantomData;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
-use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
+use crate::behaviors::{AnyExt, Dest, Full, IntForm, Isel, Ret, Test, Word};
 use mlirformat::At;
 use super::ctrl::{Aapcs64, Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
@@ -163,10 +163,10 @@ pub(super) fn logical_imm(v: u64) -> bool {
     (e ^ rot).count_ones() == 2
 }
 
-/// 整数原语的位宽：[`X64`]（X 寄存器）或 [`W32`]（W 寄存器，写入清高 32 位）；差异都在各自的实现里
-pub(crate) trait Width: Sized {
+/// 整数原语的位宽：[`Full`]（X 寄存器）或 [`Word`]（W 寄存器，写入清高 32 位）；aarch64 的差异都在各自的实现里
+pub(crate) trait Width: IntForm + Sized {
     /// 整数原语的位宽
-    const BITS: u8;
+    const BITS: u8 = if Self::W32 { 32 } else { 64 };
     /// 整数原语的结果寄存器
     fn rd() -> Gpr;
     /// 比较用的零寄存器
@@ -177,15 +177,7 @@ pub(crate) trait Width: Sized {
     fn ext_src(e: &Emit<'_, '_, '_, Self>, v: ValueId) -> Option<(ValueId, u8)>;
 }
 
-/// 64 位形式（X 寄存器）
-pub(crate) struct X64;
-
-/// 32 位形式（W 寄存器）：[`Isel::w32`] 借出的视图
-pub(crate) struct W32;
-
-impl Width for X64 {
-    const BITS: u8 = 64;
-
+impl Width for Full {
     fn rd() -> Gpr {
         XV
     }
@@ -203,9 +195,7 @@ impl Width for X64 {
     }
 }
 
-impl Width for W32 {
-    const BITS: u8 = 32;
-
+impl Width for Word {
     fn rd() -> Gpr {
         Gpr { wide: false, num: None }
     }
@@ -224,8 +214,8 @@ impl Width for W32 {
     }
 }
 
-/// 往被转换的 op 前插指令；整数原语的位宽是类型参数 `W`（[`X64`] / [`W32`]）
-pub(crate) struct Emit<'r, 's, 'a, W = X64> {
+/// 往被转换的 op 前插指令；整数原语的位宽是类型参数 `W`（[`Full`] / [`Word`]）
+pub(crate) struct Emit<'r, 's, 'a, W = Full> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
     /// 试验开关（建 pass 时读的）
@@ -605,11 +595,11 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
 
 impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type W32<'e>
-        = Emit<'e, 's, 'a, W32>
+        = Emit<'e, 's, 'a, Word>
     where
         Self: 'e;
 
-    fn w32(&mut self) -> Emit<'_, 's, 'a, W32> {
+    fn w32(&mut self) -> Emit<'_, 's, 'a, Word> {
         self.view()
     }
 
@@ -1422,7 +1412,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
-        self.view::<X64>().funnel_fast(f)
+        self.view::<Full>().funnel_fast(f)
     }
 
     fn libcall(&mut self, name: String, args: &[ValueId], rets: &[Ret]) -> Option<Vec<ValueId>> {
@@ -1431,7 +1421,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(&mut self.view::<X64>(), Ok(name), args, &Conv::<Aapcs64>::default(), &rets)
+        emit_call(&mut self.view::<Full>(), Ok(name), args, &Conv::<Aapcs64>::default(), &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值

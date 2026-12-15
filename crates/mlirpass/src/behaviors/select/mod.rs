@@ -109,6 +109,27 @@ impl IselExp {
     }
 }
 
+/// 整数原语的形式（选指令各目标共用的类型标记）：[`Full`]（目标的自然宽度）或 [`Word`]（32 位视图：aarch64 的 W 寄存器，
+/// RV64 的 `*w`，结果符号扩展），由 [`Isel::w32`] 借出。目标自己的差异（结果寄存器、零寄存器等）挂在目标的 trait 上
+pub(crate) trait IntForm {
+    /// 32 位视图
+    const W32: bool;
+}
+
+/// 自然宽度的整数原语
+pub(crate) struct Full;
+
+impl IntForm for Full {
+    const W32: bool = false;
+}
+
+/// 32 位视图的整数原语
+pub(crate) struct Word;
+
+impl IntForm for Word {
+    const W32: bool = true;
+}
+
 pub(crate) struct SelectRule<T, O> {
     /// 目标（带着目标的运行时配置，如 riscv 的浮点约定）
     target: T,

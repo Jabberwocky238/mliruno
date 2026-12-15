@@ -25,7 +25,7 @@ use super::int::{branch_cond, select_branch, select_value};
 use super::intr::{clz, ctz};
 use crate::Rewriter;
 use crate::passes::RvXlen;
-use crate::behaviors::{Dest, FBin, FCond, FIsel, FpWidth, Isel, IselTarget, Ret, Test, VecOp};
+use crate::behaviors::{Dest, FBin, FCond, FIsel, FpWidth, Full, IntForm, Isel, IselTarget, Ret, Test, VecOp, Word};
 
 /// riscv（XLEN 为 `X`），带浮点调用约定
 pub(crate) struct RiscvTarget<X> {
@@ -70,26 +70,6 @@ impl<X: RvXlen> IselTarget for RiscvTarget<X> {
     }
 }
 
-/// 整数原语的形式：[`Full`]（XLEN 宽）或 [`Word`]（RV64 的 `*w`，结果符号扩展）
-pub(crate) trait RvWidth {
-    /// 出 `*w` 形式
-    const W32: bool;
-}
-
-/// XLEN 宽的整数原语
-pub(crate) struct Full;
-
-impl RvWidth for Full {
-    const W32: bool = false;
-}
-
-/// `*w` 形式的整数原语：[`Isel::w32`] 借出的视图
-pub(crate) struct Word;
-
-impl RvWidth for Word {
-    const W32: bool = true;
-}
-
 /// 发射器：在被转换的 op 之前生成 riscv 指令；整数原语的形式是类型参数 `W`
 pub(crate) struct RvIsel<'r, 's, 'a, X, W = Full> {
     e: Emit<'r, 's, 'a, X>,
@@ -130,7 +110,7 @@ const FPREDS: [FCmpPredicate; 16] = [
     FCmpPredicate::True,
 ];
 
-impl<X: RvXlen, W: RvWidth> RvIsel<'_, '_, '_, X, W> {
+impl<X: RvXlen, W: IntForm> RvIsel<'_, '_, '_, X, W> {
     /// 比较的右边放进寄存器（在 `at` 处；0 是 x0）
     fn rhs_at(&mut self, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         match rhs {
@@ -203,7 +183,7 @@ impl<X: RvXlen, W: RvWidth> RvIsel<'_, '_, '_, X, W> {
     }
 }
 
-impl<'s, 'a, X: RvXlen, W: RvWidth> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
+impl<'s, 'a, X: RvXlen, W: IntForm> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     type Flags = Cmp;
 
     /// 条件码就是谓词本身（[`FLOAT`] + 序号），`setcc` 时展开
@@ -291,7 +271,7 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> FIsel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     }
 }
 
-impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
+impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     type W32<'e>
         = RvIsel<'e, 's, 'a, X, Word>
     where
