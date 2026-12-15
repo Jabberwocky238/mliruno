@@ -64,8 +64,8 @@ impl Pass for Aarch64RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
         Ok(())
     }
 }

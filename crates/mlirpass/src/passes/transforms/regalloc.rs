@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{At, Dialects, Mapping, SsaCfg};
+use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
 use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use super::dominance::Dominators;
@@ -241,24 +241,77 @@ pub(super) trait Isa {
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
 /// `fast`：用 regalloc2 的 Fastalloc（O0：分配快、产物差些，同 LLVM `-O0` 的 fast 分配器），否则用 Ion
-pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool) -> Result<(), String> {
+/// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
+/// 试验开关 `MLIRUNO_EXP_PAR_RA` 打开时先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾；关着时逐个函数三相
+/// 接着做。函数之间没有共享状态（各函数只改自己的区域、编号只增不复用），两种做法产物应逐字节相同
+pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &dyn Exec) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
-    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
-    for f in funcs {
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
+    if std::env::var_os("MLIRUNO_EXP_PAR_RA").is_none() {
+        for f in funcs {
+            let (parked, job) = Func::new(ssa, dialects, ssa.op(f).region(0), isa, &branches).prepare(algorithm)?;
+            let out = job.allocate();
+            Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;
+            retype(ssa, f)?;
+        }
+        return Ok(());
+    }
+    let mut pending = Vec::with_capacity(funcs.len());
+    for &f in &funcs {
         let r = ssa.op(f).region(0);
-        if ssa.region(r).blocks().is_empty() {
-            continue;
-        }
-        Func::new(ssa, dialects, r, isa, &branches).run(algorithm)?;
-        let entry = ssa.region(r).blocks()[0];
-        let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
-        if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
-            func.function_type = Type::Function(Box::new(FunctionType { inputs, results: Vec::new() }));
-            ssa.op_mut(f).update(&func).map_err(|e| format!("{e:?}"))?;
-        }
+        pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(algorithm)?);
+    }
+    let mut outs = Vec::with_capacity(pending.len());
+    exec.execute_ordered(pending.iter().map(|(_, job)| move || job.allocate()).collect(), |o| outs.push(o));
+    for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs) {
+        Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;
+        retype(ssa, f)?;
     }
     Ok(())
+}
+
+/// 分配之后函数 `f` 的类型：参数取入口块参数（已是物理寄存器类型），没有结果
+fn retype(ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), String> {
+    let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
+    let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
+    if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
+        func.function_type = Type::Function(Box::new(FunctionType { inputs, results: Vec::new() }));
+        ssa.op_mut(f).update(&func).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+/// 一个函数准备好之后交给分配器的输入，以及收尾还要用的局部量（不借 SSA，可以跨线程）
+struct Job {
+    regs: RegFile,
+    entry: BlockId,
+    sp_in: ValueId,
+    frame: i64,
+    fp: Option<ValueId>,
+    prog: Prog,
+    env: MachineEnv,
+    opts: RegallocOptions,
+}
+
+impl Job {
+    /// 跑分配器（纯计算，只读本函数的 [`Prog`]）
+    fn allocate(&self) -> Result<Output, String> {
+        regalloc2::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("regalloc2：{e:?}"))
+    }
+}
+
+/// [`Func`] 去掉对 SSA 的借用后的状态：准备和收尾之间放着
+struct Parked {
+    region: RegionId,
+    sp1: ValueId,
+    used: i64,
+    ra_loads: Vec<OpId>,
+    ra_slot: Option<i64>,
+    tail_ok: bool,
+    ra_store: Option<OpId>,
+    entry_hints: BTreeSet<ValueId>,
+    exp: Exp,
 }
 
 /// 一个位置：寄存器或栈槽
@@ -364,11 +417,18 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, entry_hints: BTreeSet::new(), exp: Exp::read() }
     }
 
+    /// 收尾时接回准备时的状态
+    fn resume(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, isa: &'i I, branches: &'i BranchTable, p: Parked) -> Self {
+        let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp } = p;
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp }
+    }
+
     fn ssa(&self) -> &SsaCfg<'a> {
         self.cx.ssa
     }
 
-    fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
+    /// 准备：到 [`Prog`] 建好为止（改本函数的 SSA）；交出不借 SSA 的状态和分配的输入
+    fn prepare(mut self, algorithm: Algorithm) -> Result<(Parked, Job), String> {
         self.drop_unreachable();
         self.uniform_args();
         if self.exp.cmp_narrow {
@@ -410,7 +470,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints, self.exp.chain_hint, self.exp.entry_arg_unify)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>();
-        let out = regalloc2::run(&prog, &env, &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp, .. } = self;
+        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
+    }
+
+    /// 收尾：按分配结果 `out` 改写、建帧
+    fn finish(mut self, job: Job, out: Output) -> Result<(), String> {
+        let Job { regs, entry, sp_in, frame, fp, prog, env, .. } = job;
         // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
         // 区的起点也对齐，`str q` / `ldr q` 才能直接以 sp 为基址（否则偏移不是 16 的倍数，先算地址），分配后删多余存回也认得
         let wide_spill = out.edits.iter().any(|(_, e)| {

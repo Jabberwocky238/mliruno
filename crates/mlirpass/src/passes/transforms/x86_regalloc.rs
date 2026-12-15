@@ -57,8 +57,8 @@ impl Pass for X86RegAlloc {
         true
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast).map_err(|e| PassError::new(self.name(), e))
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast, exec).map_err(|e| PassError::new(self.name(), e))
     }
 }
 

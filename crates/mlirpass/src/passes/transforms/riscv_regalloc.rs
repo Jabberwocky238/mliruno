@@ -106,11 +106,11 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
         self.pool.is_empty()
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         if !self.pool.is_empty() {
             riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }
