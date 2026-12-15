@@ -434,8 +434,6 @@ impl State {
 /// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，每个函数分配开始时读一次（成对快照只要一份后端）
 #[derive(Clone, Copy, Default)]
 struct Exp {
-    /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外算一次（[`Func::remat_offsets`]）
-    remat_off_loop: bool,
     /// `MLIRUNO_EXP_FRAMEFOLD`：帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）
     frame_fold: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
@@ -462,7 +460,6 @@ impl Exp {
     fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
-            remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             frame_fold: on("MLIRUNO_EXP_FRAMEFOLD"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
@@ -1380,27 +1377,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 roles.adds_const(self.ssa(), o) && op.results().len() == 1 && op.operands().len() == 1 && Some(op.operands()[0]) != fp
             })
             .collect();
-        // 不含调用的循环（同一个头的回边合并）：（头，块，唯一进入前驱）
-        let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
-        if self.exp.remat_off_loop {
-            let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-            for (h, l) in self.natural_loops(&blocks) {
-                by_head.entry(h).or_default().extend(l);
-            }
-            for (h, l) in by_head {
-                if l.iter().any(|&b| self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o))) {
-                    continue;
-                }
-                let outside: Vec<BlockId> = self.ssa().block(h).preds().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).filter(|p| !l.contains(p)).collect();
-                let pre = match outside[..] {
-                    [p] if self.ssa().block(p).ops().last().is_some_and(|t| self.ssa().op(t).successors() == [h]) => Some(p),
-                    _ => None,
-                };
-                quiet.push((l, pre));
-            }
-            // 外层先：一个块取包含它的最大的那个
-            quiet.sort_by_key(|(l, _)| core::cmp::Reverse(l.len()));
-        }
         for d in defs {
             let v = self.ssa().op(d).result(0);
             let base = self.ssa().op(d).operands()[0];
@@ -1410,41 +1386,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 continue;
             }
             let live_out = self.live_out(base);
-            // 不含原定义、不含调用的循环里的用处：在循环的唯一进入前驱末尾重算一份，循环里都读它（同 LLVM 循环外算一次）；
-            // 没有唯一进入前驱的循环里不重算（保留原值）
-            let mut skip: BTreeSet<BlockId> = BTreeSet::new();
-            for (l, pre) in &quiet {
-                if home.is_some_and(|h| l.contains(&h)) || l.iter().all(|b| skip.contains(b)) {
-                    continue;
-                }
-                let in_loop: Vec<OpId> = users.iter().copied().filter(|&u| self.ssa().op(u).parent_block().is_some_and(|b| l.contains(&b))).collect();
-                if in_loop.is_empty() {
-                    continue;
-                }
-                skip.extend(l.iter().copied());
-                let Some(p) = *pre else { continue };
-                if !reached.contains(&p) && !self.ssa().block(p).ops().any(|o| roles.is_call(self.ssa(), o)) {
-                    continue;
-                }
-                let Some(t) = self.ssa().block(p).ops().last() else { continue };
-                if !live_out.contains(&p) {
-                    continue;
-                }
-                let mut map = Mapping::new();
-                let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
-                self.cx.ssa.op_mut(c).insert(At::Before(t));
-                let x = self.ssa().op(c).result(0);
-                for u in in_loop {
-                    let operands = self.ssa().op(u).operands().to_vec();
-                    for (k, y) in operands.into_iter().enumerate() {
-                        if y == v {
-                            self.cx.ssa.op_mut(u).set_operand(k, x);
-                        }
-                    }
-                }
-            }
             for &b in &blocks {
-                if Some(b) == home || skip.contains(&b) || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
+                if Some(b) == home || !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
                     continue;
                 }
                 let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
