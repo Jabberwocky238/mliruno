@@ -362,15 +362,19 @@ impl JumpThreading {
         let Some(cfg2) = Cfg::new(ssa, r) else { return true };
         for (defs, db, cb_) in [(bo, b, nb), (co, c, nc)] {
             let (Some(di), Some(ni)) = (cfg2.index(db), cfg2.index(cb_)) else { continue };
-            for (x, uses) in defs {
-                let mut up = Updater { cfg: &cfg2, branches: &self.branches, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default() };
-                for u in uses {
-                    let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg2.index(q)) else { continue };
-                    if Some(ub) == cfg2.index(nb) || Some(ub) == cfg2.index(nc) {
+            for (x, _) in defs {
+                let mut up = Updater { cfg: &cfg2, branches: &self.branches, cx, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+                let mut kept = Vec::new();
+                while let Some(u) = current_uses(ssa, x, r, &[b, c, nb, nc]).into_iter().find(|u| !kept.contains(&u.op)) {
+                    let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg2.index(q)) else {
+                        kept.push(u.op);
                         continue;
-                    }
+                    };
                     let v = up.value_in(ssa, ub, 0);
-                    ssa.op_mut(u.op).set_operand(u.index as usize, v);
+                    replace_in(ssa, u.op, x, v);
+                    if v == x {
+                        kept.push(u.op);
+                    }
                 }
             }
         }
@@ -419,17 +423,36 @@ impl JumpThreading {
         // 3. SSA 修补
         let Some(cfg) = Cfg::new(ssa, r) else { return };
         let (Some(bi), Some(ni)) = (cfg.index(b), cfg.index(nb)) else { return };
-        for (x, uses) in outside {
-            let mut up = Updater { cfg: &cfg, branches: &self.branches, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default() };
-            for u in uses {
-                let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg.index(q)) else { continue };
-                if ub == ni {
+        for (x, _) in outside {
+            let mut up = Updater { cfg: &cfg, branches: &self.branches, cx, b: bi, nb: ni, x, xc: map.value(x), memo: IdMap::default(), poison: None };
+            let mut kept = Vec::new();
+            while let Some(u) = current_uses(ssa, x, r, &[b, nb]).into_iter().find(|u| !kept.contains(&u.op)) {
+                let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg.index(q)) else {
+                    kept.push(u.op);
                     continue;
-                }
+                };
                 let v = up.value_in(ssa, ub, 0);
-                ssa.op_mut(u.op).set_operand(u.index as usize, v);
+                replace_in(ssa, u.op, x, v);
+                if v == x {
+                    kept.push(u.op);
+                }
             }
         }
+    }
+}
+
+/// `x` 现在的用处（不在 `skip` 的块里）。修补时现取：事先记下的用处下标会过时——给合流块加块参数时往前驱的 cond_br
+/// 追加实参，排在后面的另一个后继的实参下标整体后移，按旧下标改会改错位置、真正的用处留着原值（regex-syntax
+/// StrSearcher::next_match，可达块用着穿成不可达的块的参数）。加块参数时追加的原值 `x` 只出现在 B 的终结符里（在 skip 里）
+fn current_uses(ssa: &SsaCfg<'_>, x: ValueId, r: RegionId, skip: &[BlockId]) -> Vec<mlirformat::Use> {
+    ssa.value(x).uses().iter().filter(|u| block_in(ssa, u.op, r).is_some_and(|q| !skip.contains(&q))).cloned().collect()
+}
+
+/// op `o` 里现在还是 `x` 的操作数都换成 `v`（按现取的下标：算 `v` 时可能刚往 `o` 追加过实参）
+fn replace_in(ssa: &mut SsaCfg<'_>, o: OpId, x: ValueId, v: ValueId) {
+    let at: Vec<usize> = ssa.op(o).operands().iter().enumerate().filter(|&(_, &y)| y == x).map(|(i, _)| i).collect();
+    for i in at {
+        ssa.op_mut(o).set_operand(i, v);
     }
 }
 
@@ -437,12 +460,15 @@ impl JumpThreading {
 struct Updater<'u> {
     cfg: &'u Cfg,
     branches: &'u BranchTable,
+    cx: PassCx<'u>,
     b: usize,
     nb: usize,
     x: ValueId,
     xc: ValueId,
     /// 块入口的值
     memo: IdMap<usize, ValueId>,
+    /// 两个定义都到不了的地方（函数入口）用的 poison（建在入口块开头，支配一切）
+    poison: Option<ValueId>,
 }
 
 /// 沿前驱递归的深度上限（再深就当作到达原值，不该出现：原来的用处都由 B 支配）
@@ -466,8 +492,21 @@ impl Updater<'_> {
             return v;
         }
         let preds = self.cfg.preds[u].clone();
-        if depth > MAX_DEPTH || preds.is_empty() {
+        if depth > MAX_DEPTH {
             return self.x;
+        }
+        if preds.is_empty() {
+            // 走到函数入口还没碰到 B / 复制块：这条路上两个定义都到不了（原来的用处由 B 支配，这条路走不到用处），
+            // 给 poison。原来返回 B 里的原值：B 被穿成不可达后，入口进循环头那条边上传的是它，可达块用着不可达块的
+            // 块参数（regex-syntax StrSearcher::next_match debug 构建，erase_unreachable_blocks 报错）
+            if let Some(p) = self.poison {
+                return p;
+            }
+            let ty = mlircontext::IntoStatic::into_static(ssa.value(self.x).ty().clone());
+            let entry = self.cfg.blocks[0];
+            let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
+            self.poison = Some(p);
+            return p;
         }
         if let [q] = preds.as_slice() {
             let v = self.value_out(ssa, *q, depth);
