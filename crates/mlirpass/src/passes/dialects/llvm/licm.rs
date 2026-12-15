@@ -30,11 +30,16 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 循环不变量外提
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
-pub struct LoopHoist<P = P64>(PhantomData<fn() -> P>);
+pub struct LoopHoist<P = P64> {
+    width: PhantomData<fn() -> P>,
+    /// 试验开关 MLIRUNO_EXP_PROMOTE / MLIRUNO_EXP_SINK，建 pass 时读一次
+    promote: bool,
+    sink: bool,
+}
 
 impl<P> Default for LoopHoist<P> {
     fn default() -> Self {
-        Self(PhantomData)
+        Self { width: PhantomData, promote: std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some(), sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some() }
     }
 }
 
@@ -74,14 +79,14 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
             }
-            if std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some() {
+            if self.promote {
                 let branches = BranchTable::upstream();
                 for l in loops(&cfg) {
                     promote(ssa, &cfg, &l, &mem, &branches);
                 }
             }
             // 试验中（开关 MLIRUNO_EXP_SINK）：只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
-            if std::env::var_os("MLIRUNO_EXP_SINK").is_some() {
+            if self.sink {
                 for _ in 0..8 {
                     let Some(cfg) = Cfg::new(ssa, r) else { break };
                     if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem) | ch) {

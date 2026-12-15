@@ -96,7 +96,10 @@ impl<'a> Rule<'a> for MoveFromUninit {
 /// [`WriteOnlyAlloca`] 把它连同第一次复制删掉。链（S → T1 → T2 → D）反复转发到底。D 与 S 不能证明是不同的 `alloca` 时
 /// 用 `memmove`（原来经 T 中转时重叠也对）。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
 /// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）
-struct MemcpyForward;
+struct MemcpyForward {
+    /// 试验开关 MLIRUNO_EXP_CPYFWD2，登记规则时读一次
+    exp2: bool,
+}
 
 impl<'a> Rule<'a> for MemcpyForward {
     type Root = llvm::MemcpyOp;
@@ -135,7 +138,7 @@ impl<'a> Rule<'a> for MemcpyForward {
         let Some(b1) = ssa.op(c1).parent_block() else { return false };
         // 验证中（MLIRUNO_EXP_CPYFWD2）：S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
         // 地址没逃逸的 alloca 不算改到 S
-        let exp2 = std::env::var_os("MLIRUNO_EXP_CPYFWD2").is_some();
+        let exp2 = self.exp2;
         let mut drop_life: Vec<OpId> = Vec::new();
         // 从 `from`（不含）往后到 `to`（不含；None 到块尾）之间的 op 都改不到 S
         let mut clean = |from: Option<OpId>, first: Option<OpId>, to: Option<OpId>| {
@@ -663,7 +666,7 @@ impl<'a> Rule<'a> for StoreMerge {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(MemcpyForward).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2: std::env::var_os("MLIRUNO_EXP_CPYFWD2").is_some() }).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
