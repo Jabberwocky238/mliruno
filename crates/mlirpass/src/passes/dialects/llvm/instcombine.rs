@@ -338,6 +338,10 @@ fn inner(ssa: &SsaCfg<'_>, k: Bin, v: ValueId) -> Option<(ValueId, u64)> {
         Bin::Shl => ssa.op(def).get::<llvm::ShlOp>().map(|o| (o.lhs, o.rhs)),
         _ => None,
     }?;
+    // 不可达的块里可以有 `%a = add %a, C` 这种自己用自己的值：拿它合并后还是它自己，每轮再并一次，常数无限涨（strs probe）
+    if l == v {
+        return None;
+    }
     Some((l, cint(ssa, r)?))
 }
 
