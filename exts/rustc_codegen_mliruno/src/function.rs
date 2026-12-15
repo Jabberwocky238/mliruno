@@ -220,6 +220,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 Repr::Mem => {
                     let p = format!("%arg{i}");
+                    // 试验开关 MLIRUNO_EXP_INDNOALIAS（默认关）：按内存传的形参标 noalias（同 cg_llvm）。调用方传的总是只给这次调用的
+                    // 内存：call() 里 Val::Mem 实参一律先复制进新的临时槽；MLIRUNO_EXP_MOVEARG 下 Move 的本地变量直接传地址，
+                    // MIR 保证之后不再用它，同样只归被调方
+                    if std::env::var_os("MLIRUNO_EXP_INDNOALIAS").is_some() && l.size.bytes() > 0 {
+                        attrs.insert(p.clone(), format!("{{llvm.noalias, llvm.nonnull, llvm.noundef, llvm.align = {} : i64, llvm.dereferenceable = {} : i64}}", l.align.bytes(), l.size.bytes()));
+                    }
                     params.push((p.clone(), "!llvm.ptr".to_string()));
                     self.locals[local.as_usize()] = Some(p);
                 }
@@ -2879,12 +2885,20 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         // rust-call：最后一个实参是元组，拆成各字段分别传（同 cg_ssa；闭包体的 MIR 形参本就是拆开的，shim 经 spread_arg 再拼回）
         let rust_call = matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(self.cx.tcx).abi() == rustc_abi::ExternAbi::RustCall;
         let mut items: Vec<(Val, TyAndLayout<'tcx>)> = Vec::with_capacity(args.len());
+        // 各实参能否直接传地址（MLIRUNO_EXP_MOVEARG，默认关；同 cg_ssa：Move 的实参 MIR 保证之后不再用，被调方拥有它）：
+        // 只认整个本地变量（按自己的布局对齐分配；投影出来的如 packed 字段可能对不齐，照样复制）
+        let move_arg = std::env::var_os("MLIRUNO_EXP_MOVEARG").is_some();
+        let mut direct: Vec<bool> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
             let v = self.operand(&a.node)?;
             if rust_call && i + 1 == args.len() {
-                items.extend(self.untuple(v, l)?);
+                let parts = self.untuple(v, l)?;
+                direct.extend(parts.iter().map(|_| false));
+                items.extend(parts);
             } else {
+                // 目标就是这个本地变量（`x = f(move x)`，按 sret 返回时被调方边读边写同一块内存）时照样复制
+                direct.push(move_arg && matches!(&a.node, Operand::Move(p) if p.as_local().is_some_and(|x| x != dest.local)));
                 items.push((v, l));
             }
         }
@@ -2906,6 +2920,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     vals.push(y);
                     tys.push(self.imm_ty(sa)?);
                     tys.push(self.imm_ty(sb)?);
+                }
+                (Val::Mem(src), _) if direct[i] => {
+                    vals.push(src);
+                    tys.push("!llvm.ptr".to_string());
                 }
                 (Val::Mem(src), _) => {
                     // 被调用方拥有实参：传一份拷贝
