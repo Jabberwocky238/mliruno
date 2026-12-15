@@ -247,6 +247,9 @@ enum Access {
     /// 整段不拆、留在内存（新槽是字节数组），gep 改到新槽上，经它的读写不动（stride_load 的数组 IntoIter：
     /// start / end 照样拆出去提升，只 data 留内存，同 LLVM 凭 nuw 判它们不重叠）
     Dyn { op: OpId, off: u64, len: u64 },
+    /// 槽本身作直接调用的实参，调用点上那个参数标了 `llvm.nocapture`（试验中：开关 MLIRUNO_EXP_CALLESC）：不参与分区；
+    /// 拆的时候原槽留下给调用用，调用前把各分区写回原槽、调用后读回来（调用之外没人碰原槽）
+    Call { op: OpId },
 }
 
 /// 填充的字节
@@ -259,7 +262,7 @@ enum Fill {
 impl Access {
     fn op(&self) -> OpId {
         match *self {
-            Self::Load { op, .. } | Self::Store { op, .. } | Self::Copy { op, .. } | Self::Set { op, .. } | Self::Dyn { op, .. } => op,
+            Self::Load { op, .. } | Self::Store { op, .. } | Self::Copy { op, .. } | Self::Set { op, .. } | Self::Dyn { op, .. } | Self::Call { op } => op,
         }
     }
 
@@ -269,6 +272,7 @@ impl Access {
             Self::Load { off, ty, .. } | Self::Store { off, ty, .. } => Some((*off, off + type_size::<P>(ty)?, false)),
             Self::Copy { off, len, .. } | Self::Set { off, len, .. } => Some((*off, off + len, true)),
             Self::Dyn { off, len, .. } => Some((*off, off + len, false)),
+            Self::Call { .. } => None,
         }
     }
 }
@@ -418,6 +422,16 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     };
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
                 }
+                UseKind::Other if u.ptr == slot && std::env::var_os("MLIRUNO_EXP_CALLESC").is_some() => {
+                    let c = ssa.op(o).get::<llvm::CallOp>()?;
+                    let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
+                    if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
+                        return None;
+                    }
+                    if !accs.iter().any(|a| matches!(a, Access::Call { op } if *op == o)) {
+                        accs.push(Access::Call { op: o });
+                    }
+                }
                 _ => return None,
             }
         }
@@ -435,6 +449,9 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let mut fixed: Vec<(u64, u64)> = Vec::new();
         let mut covered = vec![false; size as usize];
         for a in accs {
+            if matches!(a, Access::Call { .. }) {
+                continue;
+            }
             let (s, e, splittable) = a.range::<P>()?;
             if !splittable && e > s {
                 fixed.push((s, e));
@@ -547,7 +564,15 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
         let slot = ssa.op(alloca).result(0);
         let Some((accs, geps, marks)) = self.collect(ssa, slot, size) else { return false };
+        let calls: Vec<OpId> = accs.iter().filter_map(|a| if let Access::Call { op } = a { Some(*op) } else { None }).collect();
+        if !calls.is_empty() && !worth_call_split(ssa, &accs, &calls) {
+            return false;
+        }
         let Some(mut parts) = self.partition(&accs, size) else { return false };
+        // 每个调用前后各写回 / 读回全部分区：分区 × 调用多了（json 的解析器结构，十几个字段、十几个调用）得不偿失
+        if parts.len() * calls.len() > MAX_CALL_COPIES {
+            return false;
+        }
         // 拆了也不会更好：只有一个占满的分区，且没有类型可用，或槽本来就是这个类型、只被直接读写
         if let [p] = &parts[..]
             && p.start == 0
@@ -656,6 +681,28 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     let new = llvm::GEPOp { base: addr, ..old };
                     b.ssa.op_mut(*op).update(&new).expect("同一个 op");
                 }
+                Access::Call { op } => {
+                    // 调用前把各分区写回原槽、调用后读回（原槽在调用之外没人碰）
+                    for p in &parts {
+                        let ptr = p.ptr.expect("新槽");
+                        let len = p.end - p.start;
+                        for (before, at) in [(true, At::Before(*op)), (false, At::After(*op))] {
+                            let q = offset(&mut b, slot, p.start, at);
+                            let qa = orig_align.min(low_bit(p.start));
+                            let (from, to, fa, ta) = if before { (ptr, q, p.align, qa) } else { (q, ptr, qa, p.align) };
+                            match &p.ty {
+                                Some(pt) => {
+                                    let v = b.value(&llvm::LoadOp { addr: from, alignment: align_attr(fa), res: pt.clone(), ..Default::default() }, at);
+                                    b.op(&llvm::StoreOp { value: v, addr: to, alignment: align_attr(ta), ..Default::default() }, at);
+                                }
+                                None => {
+                                    let n = int64(&mut b, len as i64, at);
+                                    b.op(&llvm::MemcpyOp { dst: to, src: from, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
+                                }
+                            }
+                        }
+                    }
+                }
                 Access::Set { op, off, len, val } => {
                     let at = At::Before(*op);
                     for p in parts.iter().filter(|p| p.start < off + len && *off < p.end) {
@@ -686,6 +733,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
         for &g in geps.iter().rev() {
             b.ssa.op_mut(g).erase();
+        }
+        if !calls.is_empty() {
+            // 原槽留给调用
+            return true;
         }
         let size_def = b.ssa.op(alloca).get::<llvm::AllocaOp>().map(|x| x.array_size);
         b.ssa.op_mut(alloca).erase();
@@ -785,6 +836,41 @@ fn lane_vector<P: PtrWidth>(accs: &[Access], p: &Part, tys: &[&Type<'static>]) -
         }
     }
     Some((*v).clone())
+}
+
+/// 经调用逃逸的槽拆开时，分区数 × 调用数的上限（Vec 的 ptr / cap / len 三个分区、一两个调用）
+const MAX_CALL_COPIES: usize = 6;
+
+/// 经调用逃逸的槽值不值得拆（[`Access::Call`]）：槽在某个循环里的块中被直接读写、那个块里又没有这种调用——
+/// 只经调用访问的槽（迭代器每圈传给 next）拆了每次调用前后白白多一遍写回 / 读回；拆过一次留下的原槽，读写都紧挨着调用，不会再拆
+fn worth_call_split(ssa: &SsaCfg<'_>, accs: &[Access], calls: &[OpId]) -> bool {
+    let call_blocks: Vec<_> = calls.iter().filter_map(|&c| ssa.op(c).parent_block()).collect();
+    accs.iter().any(|a| {
+        if !matches!(a, Access::Load { .. } | Access::Store { .. }) {
+            return false;
+        }
+        let Some(b) = ssa.op(a.op()).parent_block() else { return false };
+        !call_blocks.contains(&b) && in_cycle(ssa, b)
+    })
+}
+
+/// 块 `b` 在某个环上（从它的后继走得回它，至多看 256 块）
+fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
+    let mut seen = Vec::new();
+    let mut work: Vec<mlircontext::BlockId> = ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec());
+    while let Some(x) = work.pop() {
+        if x == b {
+            return true;
+        }
+        if seen.contains(&x) || seen.len() > 256 {
+            continue;
+        }
+        seen.push(x);
+        if let Some(t) = ssa.block(x).last_op() {
+            work.extend(ssa.op(t).successors().iter().copied());
+        }
+    }
+    false
 }
 
 /// `i64` 常量

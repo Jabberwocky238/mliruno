@@ -356,7 +356,7 @@ fn only_passed(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
 }
 
 /// 第 `i` 个参数有属性 `name`
-fn arg_has(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
+pub(crate) fn arg_has(attrs: &Option<Attribute<'_>>, i: usize, name: &str) -> bool {
     let Some(Attribute::Array(all)) = attrs else { return false };
     let Some(Attribute::Dict(d)) = all.get(i) else { return false };
     d.iter().any(|n| &*n.name == name)
