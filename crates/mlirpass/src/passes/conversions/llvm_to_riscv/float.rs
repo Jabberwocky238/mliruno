@@ -274,9 +274,15 @@ pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, 
     let (Some(from), Some(to)) = (Class::of_xlen::<X>(rw.ssa().value(arg).ty()), Class::of_xlen::<X>(res)) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
-    // 整数 ⇄ 浮点、同类的位转换走公共的 Select；这里只剩放在通用寄存器里的半精度（同 `i16` 的位样式）
+    // llvm.bitcast 的整数 ⇄ 浮点走公共的 Select；arith.bitcast（ArithToRiscv）还用这里，整数 ⇄ 浮点的 fmv 留着
     let v = match (from, to) {
+        (Class::X(a), Class::X(b)) if a == b => rs1,
         (Class::X(16), Class::H) | (Class::H, Class::X(16)) | (Class::H, Class::H) => rs1,
+        (Class::F32, Class::F32) | (Class::F64, Class::F64) => rs1,
+        (Class::X(32), Class::F32) => e.v(&riscv::FmvWX { rs1, ..Default::default() }),
+        (Class::X(64), Class::F64) => e.v(&riscv::FmvDX { rs1, ..Default::default() }),
+        (Class::F32, Class::X(32)) => e.v(&riscv::FmvXW { rs1, ..Default::default() }),
+        (Class::F64, Class::X(64)) => e.v(&riscv::FmvXD { rs1, ..Default::default() }),
         _ => return false,
     };
     Cast::replace(e.rw, op, &[v]);
