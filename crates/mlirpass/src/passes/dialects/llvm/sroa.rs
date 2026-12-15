@@ -37,11 +37,21 @@ const MAX_BYTES: u64 = 1 << 16;
 const MAX_ROUNDS: usize = 8;
 
 /// 栈上聚合的标量替换；指针宽度是类型参数（[`P64`] / [`P32`]）
-pub struct ScalarReplacementOfAggregates<P = P64>(PhantomData<fn() -> P>);
+pub struct ScalarReplacementOfAggregates<P = P64> {
+    width: PhantomData<fn() -> P>,
+    /// 试验开关 MLIRUNO_EXP_CALLESC（见 [`Access::Call`]），建 pass 时读一次
+    callesc: bool,
+    /// 试验开关 MLIRUNO_EXP_SROA16（只被复制碰到的长段切成 16 字节一片），建 pass 时读一次
+    sroa16: bool,
+}
 
 impl<P> Default for ScalarReplacementOfAggregates<P> {
     fn default() -> Self {
-        Self(PhantomData)
+        Self {
+            width: PhantomData,
+            callesc: std::env::var_os("MLIRUNO_EXP_CALLESC").is_some(),
+            sroa16: std::env::var_os("MLIRUNO_EXP_SROA16").is_some(),
+        }
     }
 }
 
@@ -422,7 +432,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     };
                     accs.push(Access::Set { op: o, off: at(len)?, len, val });
                 }
-                UseKind::Other if u.ptr == slot && std::env::var_os("MLIRUNO_EXP_CALLESC").is_some() => {
+                UseKind::Other if u.ptr == slot && self.callesc => {
                     let c = ssa.op(o).get::<llvm::CallOp>()?;
                     let at: Vec<usize> = c.callee_operands.iter().enumerate().filter(|&(_, &x)| x == slot).map(|(i, _)| i).collect();
                     if at.is_empty() || !at.iter().all(|&i| crate::alias::arg_has(&c.arg_attrs, i, "llvm.nocapture")) {
@@ -470,6 +480,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
         let mut parts = Vec::new();
         let mut at = 0u64;
+        let sroa16 = self.sroa16;
         let push_runs = |from: u64, to: u64, parts: &mut Vec<Part>| {
             let mut i = from;
             while i < to {
@@ -485,7 +496,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 // i128、之后 mem2reg 进寄存器；同 LLVM SROA 把只被整块复制的临时槽拆成寄存器值）——regex PikeVM::search 里
                 // mem::swap 两个 96 字节结构体的临时槽，原来整段留在栈上、三次 96 字节复制
                 let len = i - s;
-                if std::env::var_os("MLIRUNO_EXP_SROA16").is_some() && len > 16 && len <= 128 && len % 16 == 0 {
+                if sroa16 && len > 16 && len <= 128 && len % 16 == 0 {
                     let mut c = s;
                     while c < i {
                         parts.push(Part { start: c, end: c + 16, ty: None, ptr: None, align: 1 });
