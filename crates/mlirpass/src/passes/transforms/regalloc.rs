@@ -32,7 +32,6 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
-use super::dominance::Dominators;
 use super::machine::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use crate::BranchTable;
@@ -670,22 +669,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 preds[s].push(b);
             }
         }
-        let dom = Dominators::new(&sv);
-        let dominates = |a: usize, mut b: usize| -> bool {
-            loop {
-                if a == b {
-                    return true;
-                }
-                match dom.idom[b] {
-                    Some(p) if p != b => b = p,
-                    _ => return false,
-                }
-            }
-        };
+        let dom = moremath::DomTree::new(&sv[..], 0);
         let mut loops = Vec::new();
         for (b, ss) in sv.iter().enumerate() {
             for &h in ss {
-                if dom.idom[b].is_none() || !dominates(h, b) {
+                if !dom.reachable(b) || !dom.dominates(h, b) {
                     continue;
                 }
                 let mut body: BTreeSet<usize> = BTreeSet::from([h]);
@@ -1796,19 +1784,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         } else {
             Vec::new()
         };
-        let dom = self.exp.rebase_out.then(|| Dominators::new(&sv));
-        let sdom = |a: usize, mut b: usize| -> bool {
-            let Some(dom) = &dom else { return false };
-            loop {
-                match dom.idom[b] {
-                    Some(p) if p != b => b = p,
-                    _ => return false,
-                }
-                if a == b {
-                    return true;
-                }
-            }
-        };
+        let dom = self.exp.rebase_out.then(|| moremath::DomTree::new(&sv[..], 0));
+        let sdom = |a: usize, b: usize| dom.as_ref().is_some_and(|d| d.strictly_dominates(a, b));
         for &h in &blocks[1..] {
             let Some(ins) = edges.get(&h) else { continue };
             for i in 0..self.ssa().block(h).args().len() {

@@ -656,7 +656,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
 /// 一个平坦 region 的块支配关系，支配树只建一次（[`super::block_dominance::BlockDominance`] 每次查询都重建）
 struct RegionDom {
     index: IdMap<BlockId, usize>,
-    tree: super::dominance::Dominators,
+    tree: moremath::DomTree,
 }
 
 impl RegionDom {
@@ -667,7 +667,7 @@ impl RegionDom {
             .iter()
             .map(|&x| ssa.block(x).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
             .collect();
-        let tree = super::dominance::Dominators::new(&succs);
+        let tree = moremath::DomTree::new(&succs[..], 0);
         Self { index, tree }
     }
 
@@ -683,19 +683,11 @@ impl RegionDom {
         if b2 == a {
             return true;
         }
-        let Some(mut x) = ssa.op(b2).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
+        let Some(x) = ssa.op(b2).parent_block().and_then(|x| self.index.get(&x).copied()) else { return false };
         if x == ia {
             return ssa.op(a).is_before(b2);
         }
-        loop {
-            if x == ia {
-                return true;
-            }
-            match self.tree.idom[x] {
-                Some(p) if p != x => x = p,
-                _ => return false,
-            }
-        }
+        self.tree.strictly_dominates(ia, x)
     }
 }
 
