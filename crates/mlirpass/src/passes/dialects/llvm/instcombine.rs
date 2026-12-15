@@ -798,6 +798,21 @@ impl<'a> Rule<'a> for SplatOfExtract {
     }
 }
 
+/// 两边对调后的谓词（a p b = b p' a）
+fn swap_pred(p: ICmpPredicate) -> ICmpPredicate {
+    match p {
+        ICmpPredicate::Ult => ICmpPredicate::Ugt,
+        ICmpPredicate::Ugt => ICmpPredicate::Ult,
+        ICmpPredicate::Ule => ICmpPredicate::Uge,
+        ICmpPredicate::Uge => ICmpPredicate::Ule,
+        ICmpPredicate::Slt => ICmpPredicate::Sgt,
+        ICmpPredicate::Sgt => ICmpPredicate::Slt,
+        ICmpPredicate::Sle => ICmpPredicate::Sge,
+        ICmpPredicate::Sge => ICmpPredicate::Sle,
+        x => x,
+    }
+}
+
 /// 取反的谓词（!(a p b) = a p' b）
 fn invert_pred(p: ICmpPredicate) -> ICmpPredicate {
     match p {
@@ -1003,6 +1018,17 @@ impl<'a> Rule<'a> for ICmp {
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if width(&r.res) != Some(1) {
             return false;
+        }
+        // 块参数与常量的无符号比较：每条入边上送进来的值都被那条边的分支条件限定在同一边时折成常量（同 LLVM 的
+        // LazyValueInfo / CorrelatedValuePropagation 按边合并 phi 的范围）。xxh64 的 `while input.len() >= 32`：rustc 出的就是
+        // 转好的循环，头里 `remaining <u 32` 的越界检查没有支配它的条件，但进来的那条边有 `len >=u 32`、回边有
+        // `!(rem − 32 <u 32)`，每圈多一次比较与跳转。验证中：开关 MLIRUNO_EXP_EDGERANGE
+        if std::env::var_os("MLIRUNO_EXP_EDGERANGE").is_some()
+            && let Some(c) = cint(rw.ssa(), r.rhs)
+            && let Some(w) = width(rw.ssa().value(r.lhs).ty())
+            && let Some(v) = edge_range_fold(rw.ssa(), r.predicate, r.lhs, c, w)
+        {
+            return to_const(rw, op, 1, u64::from(v));
         }
         // 符号位判断：`(x >>u (W−1)) != 0` → `x <s 0`，`== 0` → `x >=s 0`（同 LLVM；选指令出 tbnz / tbz）。
         // ryu format32 / format64 入口取符号位既给分支又当长度。验证中：开关 MLIRUNO_EXP_SIGNBIT
@@ -1475,6 +1501,107 @@ impl<'a> Rule<'a> for Gep {
         };
         rw.replace_with(op, &new)
     }
+}
+
+/// 值 `v` 经入边 `from → to` 送进来时，那条边的分支条件给出的无符号范围（下界，上界）；`from` 以 `llvm.br` 结束且只有一个前驱时
+/// 往上看前驱的条件（v 是 `from` 的块参数时换成前驱送进来的实参），至多 3 层
+fn edge_bounds(ssa: &SsaCfg<'_>, mut from: mlircontext::BlockId, mut to: mlircontext::BlockId, mut v: ValueId, w: u32) -> (u64, u64) {
+    let top = mask(u64::MAX, w);
+    for _ in 0..3 {
+        let Some(t) = ssa.block(from).last_op() else { break };
+        if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
+            if cb.true_dest == cb.false_dest {
+                break;
+            }
+            let taken = cb.true_dest == to;
+            let Some(ic) = ssa.value(cb.condition).defining::<llvm::ICmpOp>() else { break };
+            let (p, k) = if ic.lhs == v {
+                match cint(ssa, ic.rhs) {
+                    Some(k) => (ic.predicate, k),
+                    None => break,
+                }
+            } else if ic.rhs == v {
+                match cint(ssa, ic.lhs) {
+                    Some(k) => (swap_pred(ic.predicate), k),
+                    None => break,
+                }
+            } else {
+                break;
+            };
+            let p = if taken { p } else { invert_pred(p) };
+            return match p {
+                ICmpPredicate::Ult if k > 0 => (0, k - 1),
+                ICmpPredicate::Ule => (0, k),
+                ICmpPredicate::Ugt if k < top => (k + 1, top),
+                ICmpPredicate::Uge => (k, top),
+                ICmpPredicate::Eq => (k, k),
+                _ => (0, top),
+            };
+        }
+        if ssa.op(t).get::<llvm::BrOp>().is_none() {
+            break;
+        }
+        let [u] = ssa.block(from).preds() else { break };
+        let Some(pb) = ssa.op(u.op).parent_block() else { break };
+        // v 是 `from` 的块参数时换成前驱送进来的实参；别的块的参数（含函数参数）原样往上
+        if let mlirformat::Def::Arg(b, i) = ssa.value(v).def()
+            && b == from
+        {
+            let ops = if let Some(br) = ssa.op(u.op).get::<llvm::BrOp>() {
+                br.dest_operands
+            } else if let Some(cb) = ssa.op(u.op).get::<llvm::CondBrOp>() {
+                if cb.true_dest == from && cb.false_dest != from { cb.true_dest_operands } else if cb.false_dest == from && cb.true_dest != from { cb.false_dest_operands } else { break }
+            } else {
+                break;
+            };
+            let Some(&nv) = ops.get(i as usize) else { break };
+            v = nv;
+        }
+        to = from;
+        from = pb;
+    }
+    (0, top)
+}
+
+/// `a` 是块参数、和常量 `c` 做无符号比较 `p`：每条入边上送进来的值的范围都使比较同真 / 同假时给出结果
+fn edge_range_fold(ssa: &SsaCfg<'_>, p: ICmpPredicate, a: ValueId, c: u64, w: u32) -> Option<bool> {
+    if !matches!(p, ICmpPredicate::Ult | ICmpPredicate::Ule | ICmpPredicate::Ugt | ICmpPredicate::Uge) || w > 64 {
+        return None;
+    }
+    let mlirformat::Def::Arg(b, i) = ssa.value(a).def() else { return None };
+    let preds = ssa.block(b).preds();
+    if preds.is_empty() || preds.len() > 8 {
+        return None;
+    }
+    let mut out: Option<bool> = None;
+    for u in preds {
+        let pb = ssa.op(u.op).parent_block()?;
+        let ops = if let Some(br) = ssa.op(u.op).get::<llvm::BrOp>() {
+            br.dest_operands
+        } else if let Some(cb) = ssa.op(u.op).get::<llvm::CondBrOp>() {
+            if cb.true_dest == b && cb.false_dest != b { cb.true_dest_operands } else if cb.false_dest == b && cb.true_dest != b { cb.false_dest_operands } else { return None }
+        } else {
+            return None;
+        };
+        let v = *ops.get(i as usize)?;
+        let (lo, hi) = edge_bounds(ssa, pb, b, v, w);
+        let r = match p {
+            ICmpPredicate::Ult if hi < c => true,
+            ICmpPredicate::Ult if lo >= c => false,
+            ICmpPredicate::Ule if hi <= c => true,
+            ICmpPredicate::Ule if lo > c => false,
+            ICmpPredicate::Ugt if lo > c => true,
+            ICmpPredicate::Ugt if hi <= c => false,
+            ICmpPredicate::Uge if lo >= c => true,
+            ICmpPredicate::Uge if hi < c => false,
+            _ => return None,
+        };
+        if out.is_some_and(|o| o != r) {
+            return None;
+        }
+        out = Some(r);
+    }
+    out
 }
 
 /// 验证中的符号位改写（icmp ne/eq (lshr x, W−1), 0 → slt / sge；zext (slt x, 0) → lshr）：开关 MLIRUNO_EXP_SIGNBIT
@@ -2262,6 +2389,45 @@ llvm.func @f(%n: i64) {
 "#;
         let got = run(src);
         assert!(got.contains(r#"llvm.icmp "slt" %arg0"#) && !got.contains("llvm.zext") && !got.contains(r#"icmp "ne""#), "{got}");
+    }
+
+    /// xxh64 的形状：进来的边有 `len >=u 32`、回边有 `!(rem - 32 <u 32)`，头里 `rem <u 32` 恒假；进来的边没有守卫时不折
+    #[test]
+    fn block_arg_range_from_edges() {
+        // 验证中：开关 MLIRUNO_EXP_EDGERANGE 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_EDGERANGE").is_none() {
+            return;
+        }
+        let f = |guard: &str| {
+            alloc::format!(
+                r#"llvm.func @p()
+llvm.func @f(%len: i64) -> i64 {{
+  %c32 = llvm.mlir.constant(32 : i64) : i64
+  %m32 = llvm.mlir.constant(-32 : i64) : i64
+  {guard}
+^bb1:
+  llvm.br ^bb2(%len : i64)
+^bb2(%rem: i64):
+  %bad = llvm.icmp "ult" %rem, %c32 : i64
+  llvm.cond_br %bad, ^bb5, ^bb3
+^bb3:
+  %n = llvm.add %rem, %m32 : i64
+  %done = llvm.icmp "ult" %n, %c32 : i64
+  llvm.cond_br %done, ^bb4(%n : i64), ^bb2(%n : i64)
+^bb4(%r: i64):
+  llvm.return %r : i64
+^bb5:
+  llvm.call @p() : () -> ()
+  llvm.unreachable
+}}
+"#
+            )
+        };
+        let got = run(&f(r#"%g = llvm.icmp "uge" %len, %c32 : i64
+  llvm.cond_br %g, ^bb1, ^bb4(%len : i64)"#));
+        assert!(!got.contains("llvm.call @p"), "越界检查折掉：{got}");
+        let got = run(&f("llvm.br ^bb1"));
+        assert!(got.contains("llvm.call @p"), "进来的边没守卫不折：{got}");
     }
 
     /// 整数常量 bitcast 成 f64 / f32：直接成十六进制写的浮点常量（scalbn 的 0x1p1023）；向量的不折
