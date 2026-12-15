@@ -161,10 +161,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let mut params: Vec<(String, String)> = Vec::new();
         // 形参名 → 它的 `arg_attrs` 字典（引用类型的形参，见 `ref_attrs`）
         let mut attrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let foreign = self.self_foreign();
         let ret_ty = match self.repr(ret) {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
             Repr::Pair(a, b, _) => Some(format!("!llvm.struct<({}, {})>", self.imm_ty(a)?, self.imm_ty(b)?)),
+            Repr::Mem if foreign && self.c_vec(ret).is_some() => self.c_vec(ret),
             Repr::Mem => {
                 params.push(("%sret".to_string(), "!llvm.ptr".to_string()));
                 self.locals[mir::RETURN_PLACE.as_usize()] = Some("%sret".into());
@@ -217,6 +219,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let hi = self.gep_to(&mut entry, &addr, off.bytes());
                     self.store_scalar_to(&mut entry, &p1, &hi, b)?;
                     self.entry = entry;
+                }
+                Repr::Mem if foreign && let Some(vt) = self.c_vec(l) => {
+                    // 外部调用约定的短向量：按值在向量寄存器里传进来，存进本地变量
+                    let p = format!("%arg{i}");
+                    params.push((p.clone(), vt.clone()));
+                    let addr = self.alloca_local(local, l);
+                    let _ = writeln!(self.entry, "  llvm.store {p}, {addr} : {vt}, !llvm.ptr");
                 }
                 Repr::Mem => {
                     let p = format!("%arg{i}");
@@ -496,6 +505,28 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             BackendRepr::ScalarPair { a, b, b_offset } => Repr::Pair(a, b, b_offset),
             _ => Repr::Mem,
         }
+    }
+
+    /// 按外部调用约定（非 Rust ABI）直接放在向量寄存器里传的值：aarch64 上 64 / 128 位的 SIMD 向量（AAPCS64 的短向量，
+    /// `uint32x4_t` 之类在 v0–v7 / 返回在 v0），给出 llvm 向量类型。Rust ABI 内部照旧按内存传
+    fn c_vec(&self, l: TyAndLayout<'tcx>) -> Option<String> {
+        let BackendRepr::SimdVector { element, count } = l.backend_repr else { return None };
+        if self.cx.tcx.sess.target.arch != rustc_target::spec::Arch::AArch64 || !matches!(l.size.bytes(), 8 | 16) {
+            return None;
+        }
+        let t = self.cx.imm_ty(element)?;
+        Some(format!("vector<{}x{t}>", count.as_u64()))
+    }
+
+    /// 函数类型 `fty` 的调用约定不是 Rust 内部的（`extern "C"` 等）
+    fn foreign_abi(&self, fty: Ty<'tcx>) -> bool {
+        use rustc_abi::ExternAbi;
+        matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && !matches!(fty.fn_sig(self.cx.tcx).abi(), ExternAbi::Rust | ExternAbi::RustCall | ExternAbi::RustCold)
+    }
+
+    /// 本函数是外部调用约定
+    fn self_foreign(&self) -> bool {
+        self.foreign_abi(self.instance.ty(self.cx.tcx, self.cx.typing_env()))
     }
 
     fn imm_ty(&self, s: Scalar) -> R<String> {
@@ -1782,6 +1813,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     fn ret(&mut self) -> R<()> {
         let l = self.layout(self.local_ty(mir::RETURN_PLACE));
         match self.repr(l) {
+            Repr::Mem if self.self_foreign() && let Some(vt) = self.c_vec(l) => {
+                let addr = self.locals[0].clone().expect("返回值有地址");
+                let v = self.emit(format!("llvm.load {addr} : !llvm.ptr -> {vt}"));
+                self.emit_void(format!("llvm.return {v} : {vt}"));
+            }
             Repr::Zst | Repr::Mem => self.emit_void("llvm.return".into()),
             Repr::Scalar(s) => {
                 let addr = self.locals[0].clone().expect("返回值有地址");
@@ -2901,10 +2937,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let (dpv, dl) = self.place(dest)?;
         let mut vals = Vec::new();
         let mut tys = Vec::new();
+        // 被调方是外部调用约定：短向量的实参 / 结果在向量寄存器里（[`FnCx::c_vec`]）
+        let callee_foreign = self.foreign_abi(fty);
+        let vec_ret = if callee_foreign { self.c_vec(dl).filter(|_| matches!(self.repr(dl), Repr::Mem)) } else { None };
         let ret_ty = match self.repr(dl) {
             Repr::Zst => None,
             Repr::Scalar(s) => Some(self.imm_ty(s)?),
             Repr::Pair(..) => Some(self.pair_struct(dl)?),
+            Repr::Mem if vec_ret.is_some() => vec_ret.clone(),
             Repr::Mem => {
                 vals.push(dpv.addr.clone().expect("非 ZST 有地址"));
                 tys.push("!llvm.ptr".to_string());
@@ -2953,6 +2993,12 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     tys.push(self.imm_ty(sa)?);
                     tys.push(self.imm_ty(sb)?);
                 }
+                (Val::Mem(src), _) if callee_foreign && self.c_vec(l).is_some() => {
+                    let vt = self.c_vec(l).expect("上面判过");
+                    let v = self.emit(format!("llvm.load {src} : !llvm.ptr -> {vt}"));
+                    vals.push(v);
+                    tys.push(vt);
+                }
                 (Val::Mem(src), _) if direct[i] => {
                     vals.push(src);
                     tys.push("!llvm.ptr".to_string());
@@ -2976,12 +3022,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
         let mut call = call(&callee, &vals, &tys, ret_ty.as_deref());
         // 结果经首个实参的地址返回：标上 `llvm.sret`
-        if matches!(self.repr(dl), Repr::Mem) {
+        if matches!(self.repr(dl), Repr::Mem) && vec_ret.is_none() {
             call = call.replacen("<{", &format!("<{{{}, ", sret_attrs(vals.len(), dl.size.bytes())), 1);
         }
         match ret_ty {
             None => {
                 self.emit_call(call, false);
+            }
+            Some(rt) if vec_ret.is_some() => {
+                let r = self.emit_call(call, true).expect("有结果的调用");
+                let addr = dpv.addr.clone().expect("非 ZST 有地址");
+                self.emit_void(format!("llvm.store {r}, {addr} : {rt}, !llvm.ptr"));
             }
             Some(rt) => {
                 let r = self.emit_call(call, true).expect("有结果的调用");
