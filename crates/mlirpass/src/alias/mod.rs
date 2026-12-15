@@ -114,7 +114,7 @@ pub(crate) struct FuncAlias<P = P64> {
     passed: IdSet<ValueId>,
     /// 带 `llvm.noalias`、逃逸的用处全是直接调用里不被捕获（`llvm.nocapture`）的实参的参数：函数执行期间只经它自己和拿到它的
     /// 那次调用访问（同 alloca 的 `passed`）。deflate compress_inner 的 `&mut CompressorOxide` 只传给 flush_block：哈希插入循环里
-    /// 写 prev[i]（读出来的指针）之后重读 head 指针字段可以合并。试验中：开关 MLIRUNO_EXP_ARGPASS（依赖 MLIRUNO_EXP_NOCAP 标的调用点属性）
+    /// 写 prev[i]（读出来的指针）之后重读 head 指针字段可以合并。试验中：开关 MLIRUNO_EXP_ARGPASS（依赖 llvm-function-attrs 标的调用点属性）
     passed_args: IdSet<ValueId>,
 }
 
@@ -125,15 +125,14 @@ impl<P: PtrWidth> FuncAlias<P> {
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
-        // 调用点上的参数属性（llvm-function-attrs 标的 llvm.nocapture）。试验中：开关 MLIRUNO_EXP_NOCAP
-        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some();
+        // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
                 let Some(al) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
                 let a = ssa.op(o).result(0);
                 if escapes(ssa, a) {
                     escaped.insert(a);
-                    if nocap && only_passed(ssa, a) {
+                    if only_passed(ssa, a) {
                         passed.insert(a);
                     }
                 }
@@ -148,7 +147,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         }
         let mut noalias = IdSet::default();
         let mut passed_args = IdSet::default();
-        let argpass = nocap && std::env::var_os("MLIRUNO_EXP_ARGPASS").is_some();
+        let argpass = std::env::var_os("MLIRUNO_EXP_ARGPASS").is_some();
         if let Some(f) = ssa.op(func).get::<llvm::LLVMFuncOp>() {
             for (i, &a) in args.iter().enumerate() {
                 if arg_has(&f.arg_attrs, i, "llvm.noalias") && !escapes(ssa, a) {

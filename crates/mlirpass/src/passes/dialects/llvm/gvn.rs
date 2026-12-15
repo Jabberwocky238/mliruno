@@ -164,9 +164,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
 
         // 3. 沿块参数的读
         let mut budget = 4 * n;
-        // phi_load_up：NOCAP（按位置判断写）或 PHITR（地址翻译）任一打开时做
-        let nocap = std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() || std::env::var_os("MLIRUNO_EXP_PHITR").is_some();
-        while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || nocap && self.phi_load_up(ssa, &blocks, &preds, &mem)) {
+        while budget > 0 && (self.phi_load(ssa, &blocks, &preds, &mem) || self.phi_load_up(ssa, &blocks, &preds, &mem)) {
             budget -= 1;
         }
     }
@@ -219,8 +217,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 let mut plan = Vec::new();
                 let mut fresh = false;
                 // 地址在 H 外时至多一个前驱补读（进循环的那条边：原本每次进 H 都要读，挪到那个前驱末尾读一次）。
-                // 试验中：开关 MLIRUNO_EXP_NOCAP（关时地址在 H 外不补读）
-                let mut reload = if outside && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { 1 } else { 0 };
+                let mut reload = if outside { 1 } else { 0 };
                 for &p in &preds[h] {
                     let pb = blocks[p];
                     let Some((term, _, ins)) = edge_operands(ssa, branches, pb, hb) else { break };
@@ -231,8 +228,8 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                         },
                         None => l.addr,
                     };
-                    // 地址在 H 外（各前驱读的都是 H 里这处）：按位置判断写。试验中：开关 MLIRUNO_EXP_NOCAP
-                    let acc = if outside && std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { self.access(ssa, o) } else { None };
+                    // 地址在 H 外（各前驱读的都是 H 里这处）：按位置判断写
+                    let acc = if outside { self.access(ssa, o) } else { None };
                     let at = acc.as_ref().map(|a| (a, mem));
                     let src = if let Some(x) = self.available(ssa, pb, v, &l.res, (blocks, preds, hb), at) {
                         Src::Have(x)
@@ -281,7 +278,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         false
     }
 
-    /// 沿块参数的读的推广（试验中：开关 MLIRUNO_EXP_NOCAP）：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
+    /// 沿块参数的读的推广：读在只有一个前驱的块里、地址在外面定义时，沿唯一前驱往上
     /// 走到第一个有多个前驱的块 H（途中的写按位置判断改不到它），在 H 上加块参数接各前驱末尾已有的值（至多一个前驱
     /// 以 `br` 进 H 时补读）。没转过的循环：头里先调用、下一块再读的循环变量（hex encode 里 String 的 len 跨过 next 的调用）
     fn phi_load_up(&self, ssa: &mut SsaCfg<'_>, blocks: &[BlockId], preds: &[Vec<usize>], mem: &FuncAlias<P>) -> bool {
@@ -360,10 +357,6 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 } else {
                     None
                 };
-                // 只开 PHITR（NOCAP 没开）时只做地址翻译这一种
-                if trans.is_none() && std::env::var_os("MLIRUNO_EXP_NOCAP").is_none() {
-                    continue;
-                }
                 let mut plan: Vec<(BlockId, OpId, Option<ValueId>)> = Vec::new();
                 let mut reload = 1;
                 // 翻译的补读：（前驱，常量字节偏移）
