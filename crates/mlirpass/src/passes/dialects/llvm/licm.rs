@@ -156,6 +156,11 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
     if !pure {
         return false;
     }
+    // 宽于 64 位的整数（i128 等）不提：选指令按寄存器对拆它，只认同一块里的定义与用处，提到循环外后跨块用就剩下
+    // unrealized_conversion_cast（hashbrown reserve_rehash 的全局种子读能提出去以后，`zext .. to i128` 跟着出去）。常量照提
+    if matches!(ssa.value(op.result(0)).ty(), mlircontext::Type::Integer { width, .. } if *width > 64) && !op.is::<llvm::ConstantOp>() {
+        return false;
+    }
     // 机器方言的常量物化（没有 operand 的 `movz` / `adrp` 等）不提：它们是有意放在用处旁边的（`llvm-remat-constants`、
     // 寄存器分配的重算），提出去只会占着寄存器跨过整个循环。例外：只喂向量常量的（经 `movk` 等通用寄存器上的中间步，
     // 最终都给结果在 fp / SIMD 寄存器里的 op，如 `fmov d, x` / `dup v, w`）——向量常量拼起来要好几条，每圈重做划不来，
