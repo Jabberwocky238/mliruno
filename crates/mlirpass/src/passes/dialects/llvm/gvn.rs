@@ -46,12 +46,14 @@ pub struct GlobalValueNumbering<P = P64> {
     reachpre: bool,
     /// 诊断开关 MLIRUNO_EXP_RJDIAG：REACHJOIN2 放弃时往 stderr 打原因（不改产物）
     rjdiag: bool,
+    /// 试验开关 MLIRUNO_EXP_REACHPREDOM：REACHPRE2 补读时地址只要支配补读处（不必在入口块里定义）
+    predom: bool,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG") }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM") }
     }
 }
 
@@ -313,9 +315,39 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             Reload(usize),
         }
         // 补读的前提：地址证得出可访问（提前读不会出错），且在入口块定义 / 是函数参数（支配补读处）
-        let pre_ok = self.gvn.reachpre
-            && mem.dereferenceable(&mem.loc(ssa, acc))
-            && ssa.value(addr).block().is_none_or(|b| b == blocks[0]);
+        let pre_base = self.gvn.reachpre && mem.dereferenceable(&mem.loc(ssa, acc));
+        let pre_ok = pre_base && ssa.value(addr).block().is_none_or(|b| b == blocks[0]);
+        // 验证中（MLIRUNO_EXP_REACHPREDOM）：地址所在的块支配补读处即可（从入口出发绕开它走不到那里）。regex epsilon_closure
+        // 的 stack.len / visited.len：地址 gep %arg[16] 在第二个块里算，原来一律不补读（RJDIAG：regex 4238 次放弃全是 pre_ok=false）
+        let addr_blk = ssa.value(addr).block().and_then(|b| blocks.iter().position(|&x| x == b));
+        let mut dom_cache: Vec<Option<bool>> = alloc::vec![None; blocks.len()];
+        let mut dominated = |b: usize| -> bool {
+            let Some(ab) = addr_blk else { return true };
+            if let Some(v) = dom_cache[b] {
+                return v;
+            }
+            // 入口出发、不进 ab，走得到 b 就不被支配；succs 由 preds 反过来
+            let mut seen = alloc::vec![false; blocks.len()];
+            let mut work = vec![0usize];
+            let mut hit = false;
+            while let Some(x) = work.pop() {
+                if x == ab || core::mem::replace(&mut seen[x], true) {
+                    continue;
+                }
+                if x == b {
+                    hit = true;
+                    break;
+                }
+                for (y, ps) in preds.iter().enumerate() {
+                    if ps.contains(&x) {
+                        work.push(y);
+                    }
+                }
+            }
+            let v = b == ab || !hit;
+            dom_cache[b] = Some(v);
+            v
+        };
         let mut end: Vec<(usize, Node)> = Vec::new();
         let mut phis: Vec<usize> = alloc::vec![h];
         let mut work: Vec<usize> = preds[h].clone();
@@ -350,7 +382,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     }
                     Node::Phi(j)
                 }
-                Reach::Clobber if pre_ok => Node::Reload(b),
+                Reach::Clobber if pre_ok || (self.gvn.predom && pre_base && dominated(b)) => Node::Reload(b),
                 r => {
                     if self.gvn.rjdiag {
                         let why = match r {
