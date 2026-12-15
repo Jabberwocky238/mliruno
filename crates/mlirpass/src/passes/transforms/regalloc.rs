@@ -456,6 +456,8 @@ struct Exp {
     fp_lr_pair: bool,
     /// `MLIRUNO_EXP_TUPLEMERGE`：组元组前拷进单元的输入直接定义在那个单元上（[`Func::merge_tuple_inputs`]）
     tuple_merge: bool,
+    /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
+    remat_pred: bool,
 }
 
 impl Exp {
@@ -472,6 +474,7 @@ impl Exp {
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             fp_lr_pair: on("MLIRUNO_EXP_FPLR"),
             tuple_merge: on("MLIRUNO_EXP_TUPLEMERGE"),
+            remat_pred: on("MLIRUNO_EXP_REMATPRED"),
         }
     }
 }
@@ -1249,6 +1252,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             {
                 continue;
             }
+            // 各块块尾装着这个常量的值（`remat_pred`）：后继只有这一个前驱时直接接着用，不再重做
+            // （deflate compress_inner 的越界检查 i - 1 < 0x8102、i < 0x8102 在相邻两块，各装一次 0x8102）
+            let mut ends: BTreeMap<BlockId, ValueId> = BTreeMap::new();
             for &b in &blocks {
                 let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
                 if !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
@@ -1256,6 +1262,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 // 块入口时 `v` 能不能直接用：本块（`d` 之后才有）或从不经过调用
                 let mut cur = if Some(b) == home || reached.contains(&b) { None } else { Some(v) };
+                if cur.is_none()
+                    && self.exp.remat_pred
+                    && Some(b) != home
+                    && let Some([p]) = preds.get(&b).map(Vec::as_slice)
+                    && let Some(&x) = ends.get(p)
+                {
+                    cur = Some(x);
+                }
                 for o in self.ssa().block(b).ops().collect::<Vec<_>>() {
                     if o == d {
                         cur = Some(v);
@@ -1282,6 +1296,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     if roles.is_call(self.ssa(), o) {
                         cur = None;
                     }
+                }
+                if self.exp.remat_pred
+                    && let Some(x) = cur
+                {
+                    ends.insert(b, x);
                 }
             }
             if !self.ssa().value(v).has_uses() {
