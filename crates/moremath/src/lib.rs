@@ -7,6 +7,8 @@ extern crate std;
 
 mod bfloat;
 mod cost;
+#[cfg(feature = "alloc")]
+mod dominator;
 mod error;
 mod function_pointer;
 mod half;
@@ -23,6 +25,8 @@ mod transform;
 
 pub use bfloat::{bf16, TowardZero};
 pub use cost::{Candidates, Cost, Quantity};
+#[cfg(feature = "alloc")]
+pub use dominator::{DomTree, Graph};
 pub use function_pointer::{FnSet, FnSetOf};
 #[cfg(feature = "alloc")]
 pub use function_pointer::FnTable;
