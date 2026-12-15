@@ -613,6 +613,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let at = |x: BlockId| blocks.iter().position(|&y| y == x);
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
+        // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
+        let loops = self.natural_loops(&blocks);
+        let back = |x: BlockId, dest: BlockId| loops.iter().any(|(h, l)| *h == dest && l.contains(&x));
         let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
         for &e in &blocks[1..] {
             let [u] = self.ssa().block(e).preds()[..] else { continue };
@@ -621,7 +624,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let ops: Vec<OpId> = self.ssa().block(e).ops().collect();
             let Some((&j, copies)) = ops.split_last() else { continue };
             let [dest] = self.ssa().op(j).successors()[..] else { continue };
-            if copies.is_empty() || x == e || roles.fall(self.ssa(), t) == Some(i) || roles.fall(self.ssa(), j).is_some() || !self.ssa().op(j).operands().is_empty() || !at(dest).zip(at(x)).is_some_and(|(d, p)| d <= p) {
+            if copies.is_empty() || x == e || roles.fall(self.ssa(), t) == Some(i) || roles.fall(self.ssa(), j).is_some() || !self.ssa().op(j).operands().is_empty() || !at(dest).zip(at(x)).is_some_and(|(d, p)| d <= p) || !back(x, dest) {
                 continue;
             }
             let others: Vec<BlockId> = self.ssa().op(t).successors().iter().enumerate().filter(|&(k, _)| k != i).map(|(_, &b)| b).collect();
