@@ -216,7 +216,11 @@ impl Machine {
             Some(t) => pm.add(FloatConstantPool::new(t)),
             None => pm,
         };
-        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
+        let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
+        // 试验中（MLIRUNO_EXP_JT2）：SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
+        // HashMap::entry 的 RustcEntry 合流后按判别值再分 Occupied / Vacant，前一次穿透时它还在栈上
+        let pm = if std::env::var_os("MLIRUNO_EXP_JT2").is_some() { pm.add(JumpThreading::new()).add(InstCombine::new()) } else { pm };
+        let pm = pm.add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
             // 消不掉的越界检查（for i in 0..len - 3 { d[i] * d[i + 3] }）：按检查成立的迭代分出不检查的主循环，向量化认得它
             .add(RangeCheckSplit::new())
             // 折掉的越界检查（恒真的 cond_br）先清掉、块合并，读合并（LoadCombine）才能把同块里逐字节的读合成宽读，
