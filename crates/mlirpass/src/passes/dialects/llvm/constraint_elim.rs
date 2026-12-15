@@ -439,6 +439,13 @@ fn edge_args(ssa: &SsaCfg<'_>, from: mlircontext::BlockId, to: mlircontext::Bloc
     if let Some(br) = ssa.op(t).get::<llvm::BrOp>() {
         return (br.dest == to).then_some(br.dest_operands);
     }
+    // switch 只认缺省边是唯一一条进 `to` 的边（验证中：MLIRUNO_EXP_TRIPBOUND；BTreeMap search_node 的回边是三路比较的 switch 缺省边）
+    if let Some(sw) = ssa.op(t).get::<llvm::SwitchOp>() {
+        if std::env::var_os("MLIRUNO_EXP_TRIPBOUND").is_none() {
+            return None;
+        }
+        return (sw.default_destination == to && !sw.case_destinations.contains(&to)).then_some(sw.default_operands);
+    }
     let br = ssa.op(t).get::<llvm::CondBrOp>()?;
     match (br.true_dest == to, br.false_dest == to) {
         (true, false) => Some(br.true_dest_operands),
@@ -536,6 +543,65 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
             let e = Lin::var(args[j]).add(&Lin::var(entry[j]), -1).add(&Lin::var(args[k]).scale(d), -1).add(&Lin::konst(d * k0), 1);
             out.push(e.clone());
             out.push(e.scale(-1));
+        }
+    }
+    // 验证中（MLIRUNO_EXP_TRIPBOUND）：计数器 k 与指针头参数 p 同步走（回边上 p' = gep p[1]），循环每圈都经过一个支配全部回边的
+    // `cond_br (p == e)`、且继续的那一边支配全部回边，e = gep p₀[m]（同元素类型、m 在循环外）：p 从 p₀ 一格一格走、走到 e 就出去，
+    // 所以 k − k₀ ≤ m（SCEV 的循环次数上界）。BTreeMap search_node 的 enumerate 计数器：m 是 zext(len: u16)，k + 1 的溢出检查折掉
+    if std::env::var_os("MLIRUNO_EXP_TRIPBOUND").is_some() {
+        let lay = crate::alias::LlvmLayout::<crate::alias::P64>::new();
+        let elem_size = |g: &llvm::GEPOp| match &g.elem_type {
+            mlircontext::Attribute::Type(t) => crate::alias::size_of(&lay, t),
+            _ => None,
+        };
+        for &(k, k0) in &counters {
+            for j in 0..args.len() {
+                if j == k || !crate::alias::is_llvm_ptr(ssa.value(args[j]).ty()) {
+                    continue;
+                }
+                // 回边上都是 p 加同一个常量字节步长
+                let mut stride = None;
+                let ok = backs.iter().all(|b| {
+                    let Some(g) = ssa.value(b[j]).defining::<llvm::GEPOp>() else { return false };
+                    if g.base != args[j] || !g.dynamic_indices.is_empty() {
+                        return false;
+                    }
+                    let Some(off) = crate::alias::gep_offset(ssa, &g, &lay).filter(|&o| o > 0) else { return false };
+                    if stride.is_some_and(|x| x != off) {
+                        return false;
+                    }
+                    stride = Some(off);
+                    true
+                });
+                let Some(st) = stride.filter(|_| ok) else { continue };
+                // 支配全部回边的块里、以 p == e 判出去的 cond_br
+                for (bi, &blk) in cfg.blocks.iter().enumerate() {
+                    if !cfg.dominates(h, bi) || !latches.iter().all(|&l| cfg.dominates(bi, l)) {
+                        continue;
+                    }
+                    let Some(t) = ssa.block(blk).last_op() else { continue };
+                    let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
+                    let Some(ic) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
+                    let cont = match ic.predicate {
+                        ICmpPredicate::Eq => br.false_dest,
+                        ICmpPredicate::Ne => br.true_dest,
+                        _ => continue,
+                    };
+                    let Some(ci) = cfg.index(cont) else { continue };
+                    if br.true_dest == br.false_dest || !latches.iter().all(|&l| cfg.dominates(ci, l)) {
+                        continue;
+                    }
+                    let e = if ic.lhs == args[j] { ic.rhs } else if ic.rhs == args[j] { ic.lhs } else { continue };
+                    let Some(eg) = ssa.value(e).defining::<llvm::GEPOp>() else { continue };
+                    let dynamic = matches!(&eg.raw_constant_indices, mlircontext::Attribute::DenseArray { values, .. } if values.len() == 1);
+                    if eg.base != entry[j] || eg.dynamic_indices.len() != 1 || !dynamic || elem_size(&eg).and_then(|n| i64::try_from(n).ok()) != Some(st) {
+                        continue;
+                    }
+                    let m = eg.dynamic_indices[0];
+                    // k − m − k₀ ≤ 0
+                    out.push(Lin::var(args[k]).add(&Lin::var(m), -1).add(&Lin::konst(k0), -1));
+                }
+            }
         }
     }
     out
