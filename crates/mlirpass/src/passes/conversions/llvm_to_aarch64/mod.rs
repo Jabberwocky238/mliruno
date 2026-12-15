@@ -128,7 +128,7 @@ impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
             2
-        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) {
+        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) || intr::sign_mask_for_float(ssa, o) {
             1
         } else {
             0

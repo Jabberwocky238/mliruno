@@ -34,6 +34,89 @@ impl<'a> Rule<'a> for FAbs {
     }
 }
 
+/// FABSBITS 的 `and` / `xor`：只给一个浮点 bitcast 用、另一边是常量时放第 1 轮转换——外面的 bitcast 先在第 0 轮认出整条
+/// （规则按 op 先后转，`and` 在前会先被换成 aarch64 的 `and`，bitcast 就认不出了）
+pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+    use crate::consts::ConstQuery as _;
+    if std::env::var_os("MLIRUNO_EXP_FABSBITS").is_none() {
+        return false;
+    }
+    let op = ssa.op(o);
+    // 里层的 `bitcast x` 也放第 1 轮：它在前、先转换的话 `and` 的操作数就成了类型转换，外层 bitcast 也认不出
+    if op.is::<llvm::BitcastOp>() {
+        let Some(&res) = op.results().first() else { return false };
+        return ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::BitcastOp>().is_none() && sign_mask_for_float(ssa, u.op));
+    }
+    let (l, r) = if let Some(a) = op.get::<llvm::AndOp>() {
+        (a.lhs, a.rhs)
+    } else if let Some(x) = op.get::<llvm::XOrOp>() {
+        (x.lhs, x.rhs)
+    } else {
+        return false;
+    };
+    let Some(&res) = op.results().first() else { return false };
+    let [u] = ssa.value(res).uses() else { return false };
+    ssa.op(u.op).is::<llvm::BitcastOp>() && (ssa.const_int(l).is_some() || ssa.const_int(r).is_some())
+}
+
+/// 试验开关（验证中，默认关，MLIRUNO_EXP_FABSBITS）：浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
+/// `bitcast (xor (bitcast x), 0x8000…)` → `fneg`（同 LLVM instcombine；libm atan 的 `f64::from_bits(x.to_bits() & (u64::MAX / 2))`，
+/// 原来 `fmov x, d; and; fmov d, x` 三条）。中间的整数值只给这里用时才换
+struct FAbsBits;
+
+impl<'a> Rule<'a> for FAbsBits {
+    type Root = llvm::BitcastOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if std::env::var_os("MLIRUNO_EXP_FABSBITS").is_none() {
+            return false;
+        }
+        let Some(size) = Class::of(&r.res).and_then(Class::fp) else { return false };
+        let bits: u32 = match size {
+            FpSize::S => 32,
+            FpSize::D => 64,
+            _ => return false,
+        };
+        use crate::consts::ConstQuery as _;
+        let ssa = rw.ssa();
+        let v = ssa.value(r.arg);
+        if v.uses().len() != 1 {
+            return false;
+        }
+        let konst = |x: ValueId| ssa.const_int(x).and_then(mlircontext::ApInt::as_u64).map(|k| k & if bits == 64 { u64::MAX } else { 0xffff_ffff });
+        let sign = 1u64 << (bits - 1);
+        // （整数的两个操作数，是 fabs 还是 fneg）
+        let (pair, abs) = if let Some(a) = v.defining::<llvm::AndOp>() {
+            ((a.lhs, a.rhs), true)
+        } else if let Some(x) = v.defining::<llvm::XOrOp>() {
+            ((x.lhs, x.rhs), false)
+        } else {
+            return false;
+        };
+        let want = if abs { sign - 1 } else { sign };
+        let src = if konst(pair.1) == Some(want) {
+            pair.0
+        } else if konst(pair.0) == Some(want) {
+            pair.1
+        } else {
+            return false;
+        };
+        // 源是同宽浮点数的 bitcast
+        let Some(b) = ssa.value(src).defining::<llvm::BitcastOp>() else { return false };
+        if Class::of(ssa.value(b.arg).ty()).and_then(Class::fp) != Some(size) {
+            return false;
+        }
+        let x0 = b.arg;
+        let mut e = Emit::new(rw, op);
+        let Some(x) = e.get(x0) else { return false };
+        let rd = FloatReg { size, num: None };
+        let out = if abs { e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() }) } else { e.v(&aarch64::Fneg { rn: x, rd, ..Default::default() }) };
+        Cast::replace(e.rw, op, &[out]);
+        true
+    }
+}
+
 struct MaxNum;
 
 impl<'a> Rule<'a> for MaxNum {
@@ -126,6 +209,6 @@ impl<'a> Rule<'a> for Crc32 {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(FAbs).add(MaxNum).add(MinNum);
+    t.add(FAbs).add(FAbsBits).add(MaxNum).add(MinNum);
     t.add(Pmull64).add(Crc32);
 }
