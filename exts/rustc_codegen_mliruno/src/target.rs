@@ -200,9 +200,12 @@ impl Machine {
         let pm = PassManager::new().add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ConstantCopyElim::new())
             // 第一轮内联把 always_inline 的小函数（NEON 内建、迭代器适配器）展进来之后先清一遍：被调者的栈槽（NEON 值按 i128
             // 拷贝的槽、Option 临时量）拆掉提升，第二轮按清理后的大小判（xxh3 的 accumulate_512_neon 200 → ~110 行、hex 的 next）
-            .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new())
-            // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
-            .add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
+            .add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
+        // 清理之后再去虚化一次（验证中：MLIRUNO_EXP_DEVIRT）：第一轮内联展开的常量条件、只收常量与自身的块参数在清理里才折掉，
+        // 之后被调者才是 addressof（xxh64 收尾的 get_unaligned_chunk 函数指针）
+        let pm = if std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some() { pm.add(ConstantCopyElim::new()) } else { pm };
+        // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
+        let pm = pm.add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         // 内联之后推出模块内函数哪些指针参数不被捕获（同 LLVM FunctionAttrs）：只传给这些参数的栈对象，别的调用改不到，
         // GVN 才敢把 hex encode 里 String 的 len 留在寄存器里跨过 next 的调用。试验中：开关 MLIRUNO_EXP_NOCAP
         let pm = if std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { pm.add(FunctionAttrs::new()) } else { pm };

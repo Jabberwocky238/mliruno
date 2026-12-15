@@ -101,7 +101,11 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 /// 块 `dest` 的某个块参数，各前驱传来的都是同一个值时，改用这个值（MLIR 的 `simplifyUniformBlockArgs`）
 pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
     let preds = rw.ssa().block(dest).preds().to_vec();
-    if preds.len() <= 1 {
+    // 验证中（MLIRUNO_EXP_DEVIRT）：只有一个前驱的块参数也换（入边上的值支配这个块）；回边送回参数自己的不算——
+    // xxh64 收尾循环的 `read = if aligned { get_aligned_chunk } else { get_unaligned_chunk }`：条件是常量 false，头参数
+    // 只收 addressof @get_unaligned_chunk 与它自己，换掉后间接调用才能去虚化、内联
+    let exp = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
+    if preds.is_empty() || (preds.len() == 1 && !exp) {
         return false;
     }
     let mut changed = false;
@@ -109,11 +113,12 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bo
         if !rw.ssa().value(a).has_uses() {
             continue;
         }
-        let mut common: Option<ValueId> = None;
+        // 各入边送进来的值都相同（回边送回自己的不算）时换成它；bad：有拿不到实参的边或两个不同的值
+        let (mut common, mut bad): (Option<ValueId>, bool) = (None, false);
         for u in &preds {
             let succs = rw.ssa().op(u.op).successors().to_vec();
             if rw.behaviors().branch().operands(rw.ssa(), u.op, 0).is_none() {
-                common = None;
+                bad = true;
                 break;
             }
             for (i, s) in succs.into_iter().enumerate() {
@@ -121,17 +126,21 @@ pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bo
                     continue;
                 }
                 let v = rw.behaviors().branch().operands(rw.ssa(), u.op, i).and_then(|vs| vs.get(n).copied());
-                if common.is_some() && common != v {
-                    common = None;
+                if exp && v == Some(a) {
+                    continue;
+                }
+                if v.is_none() || (common.is_some() && common != v) {
+                    bad = true;
                     break;
                 }
                 common = v;
             }
-            if common.is_none() {
+            if bad {
                 break;
             }
         }
-        if let Some(c) = common
+        if !bad
+            && let Some(c) = common
             && c != a
         {
             rw.replace_all_uses(a, c);
