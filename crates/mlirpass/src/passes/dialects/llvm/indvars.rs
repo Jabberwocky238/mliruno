@@ -33,6 +33,8 @@ pub struct IndVarSimplify {
     branches: BranchTable,
     /// 只合并归纳变量（[`IndVarSimplify::merge_only`]）
     merge_only: bool,
+    /// 试验开关 MLIRUNO_EXP_PTRLAG（指针的滞后归纳变量），建 pass 时读一次
+    ptrlag: bool,
 }
 
 impl Default for IndVarSimplify {
@@ -43,7 +45,7 @@ impl Default for IndVarSimplify {
 
 impl IndVarSimplify {
     pub fn new() -> Self {
-        Self { branches: BranchTable::upstream(), merge_only: false }
+        Self { branches: BranchTable::upstream(), merge_only: false, ptrlag: std::env::var_os("MLIRUNO_EXP_PTRLAG").is_some() }
     }
 
     /// 只合并同步步进的归纳变量（不做 LFTR、不按范围折比较）：放在 loop-rotate 之后——旋转给头里算出、体里用到的值
@@ -167,7 +169,7 @@ impl IndVarSimplify {
             // 指针版的滞后形状：a 每圈前进 c 字节，b 回边上传 a + K 字节、进入值 init_b = init_a + (K - c)：b 恒等于 gep a[K - c]
             // （core::slice::sort 的 partition：gap 指针总是落后 lst 一个元素，单独占一个寄存器、回边上还要一次复制）。
             // 试验中：开关 MLIRUNO_EXP_PTRLAG
-            if std::env::var_os("MLIRUNO_EXP_PTRLAG").is_some() {
+            if self.ptrlag {
                 let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
                 let pstep: Vec<Option<i64>> = (0..args.len()).map(|j| if is_ptr(args[j]) { ptr_offset(ssa, next[j], args[j]).filter(|&c| c != 0) } else { None }).collect();
                 for i in 0..args.len() {

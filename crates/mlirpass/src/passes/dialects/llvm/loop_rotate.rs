@@ -31,11 +31,26 @@ pub struct LoopRotate {
     branches: BranchTable,
     /// 只做 [`exit_uses_via_next`]、不转循环（放在 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
     exit_only: bool,
+    /// 试验开关（建 pass 时读一次）
+    exp: RotateExp,
+}
+
+/// [`LoopRotate`] 的试验开关
+#[derive(Debug, Clone, Copy)]
+struct RotateExp {
+    /// MLIRUNO_EXP_ROTEXIT：出口块另有前驱时先拆出口边
+    rotexit: bool,
+    /// MLIRUNO_EXP_PTRIV：下标 → 指针归纳变量
+    ptriv: bool,
+    /// MLIRUNO_EXP_LSR
+    lsr: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
-        Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false }
+        let on = |n: &str| std::env::var_os(n).is_some();
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR") };
+        Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
 
@@ -73,13 +88,13 @@ impl Pass for LoopRotate {
             if self.exit_only {
                 exit_uses_via_next(cx, ssa, r);
                 // 验证中：开关 MLIRUNO_EXP_PTRIV（下标 → 指针归纳变量；在向下数之前，之后 i 可能只剩退出判断）
-                if std::env::var_os("MLIRUNO_EXP_PTRIV").is_some() {
+                if self.exp.ptriv {
                     ptr_iv(cx, ssa, r);
                     drop_lockstep(cx, ssa, r);
                     count_down_eq(cx, ssa, r);
                 }
                 // 验证中：开关 MLIRUNO_EXP_LSR
-                if std::env::var_os("MLIRUNO_EXP_LSR").is_some() {
+                if self.exp.lsr {
                     count_down_rem(cx, ssa, r);
                 }
                 continue;
@@ -726,7 +741,7 @@ impl LoopRotate {
         // 其余条件都满足时先把 H → X 这条边拆出一个只有 `br X(..)` 的块（同 LLVM 转之前拆出口边），下一轮它就是只有 H
         // 一个前驱的出口。试验中：开关 MLIRUNO_EXP_ROTEXIT
         let split_exit = cfg.preds[xi] != [l.header];
-        if split_exit && std::env::var_os("MLIRUNO_EXP_ROTEXIT").is_none() {
+        if split_exit && !self.exp.rotexit {
             return false;
         }
         // 头里的 op：不多、能复制
