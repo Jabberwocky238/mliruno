@@ -455,6 +455,9 @@ pub(super) fn redundant_slot_stores(
                 None => {
                     // 其它写：访存不明的全部作废；写别处的不影响栈槽
                     match dialects.mem_access(ctx, ssa, o) {
+                        // 按寄存器认时：跳转类终结符（aarch64 的 b / b.cond / cbz 等只声明了 IsTerminator）不读写内存，
+                        // 不然每个块尾都把事实清空，跨块的原样存回一条也删不掉（调用已在上面处理）
+                        None if by_reg && ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) => {}
                         None => st.clear(),
                         Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
                         _ => {}
