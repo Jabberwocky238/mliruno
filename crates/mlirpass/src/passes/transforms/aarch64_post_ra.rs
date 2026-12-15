@@ -75,9 +75,13 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             }
         }
     }
-    // 两个数据寄存器都是 64 位：8
+    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPW）：两条 32 位的也配（`ldp w` / `stp w`，偏移差 4）：sha1 的消息字
+    // `ldr w, [x, #8]; ldr w, [x, #12]`（LLVM 是 ldp）
+    let ldpw = std::env::var_os("MLIRUNO_EXP_LDPW").is_some();
+    // 两个数据寄存器都是 64 位：8；都是 32 位（ldpw）：4
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
+        (DataReg::Gpr(x), DataReg::Gpr(y)) if ldpw && !x.wide && !y.wide => Some(4i64),
         _ => None,
     };
     let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
@@ -132,6 +136,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&s1.offset, &s2.offset)
                 && let Some(sz) = match (s1.kind, s2.kind) {
                     (DataKind::X, DataKind::X) => Some(8i64),
+                    (DataKind::W, DataKind::W) if ldpw => Some(4i64),
                     _ => None,
                 }
                 && !s1.unscaled && !s2.unscaled && s1.rn == s2.rn
