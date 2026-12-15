@@ -803,6 +803,48 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        // 试验开关（验证中，默认关；要与 TSTAND 同开才见效）：一边是只给这里用的 `(~x) & #K`：`(y & ~x) & #K` = `bic` 再
+        // `and #K`，省掉取反；随后的 `cmp #0` 由 TSTAND 合成 `ands`（serde_json skip_to_escape 的 SWAR 环：
+        // `mvn; and #0x8080…; and; cmp #0` → `bic; ands #0x8080…`，同 LLVM）
+        if std::env::var_os("MLIRUNO_EXP_BICAND2").is_some() {
+            let wide = W::BITS == 64;
+            // 使用者个数，不算已经没人用的类型转换（留给还没转换的使用者备着的，那些使用者已经转换完了）
+            let live = |ssa: &mlirformat::SsaCfg<'_>, v: ValueId| {
+                ssa.value(v)
+                    .uses()
+                    .iter()
+                    .filter(|u| {
+                        let o = ssa.op(u.op);
+                        !(o.name() == "builtin.unrealized_conversion_cast" && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                    })
+                    .count()
+            };
+            for (p, q) in [(a, b), (b, a)] {
+                let ssa = self.rw.ssa();
+                // 取反：`orn x, zr, y` 或 `eor x, y, 全 1`
+                let not_of = |v: ValueId| -> Option<ValueId> {
+                    if live(ssa, v) != 1 {
+                        return None;
+                    }
+                    if let Some(o) = ssa.value(v).defining::<aarch64::OrnShift>()
+                        && o.amount == 0 && o.rd.num.is_none() && o.rd.wide == wide && self.is_zero_reg(o.rn)
+                    {
+                        return Some(o.rm);
+                    }
+                    let x = ssa.value(v).defining::<aarch64::EorShift>()?;
+                    (x.amount == 0 && x.rd.num.is_none() && x.rd.wide == wide && self.is_ones(x.rm)).then_some(x.rn)
+                };
+                if live(ssa, p) == 1
+                    && let Some(ai) = ssa.value(p).defining::<aarch64::AndImm>()
+                    && ai.rd.num.is_none()
+                    && ai.rd.wide == wide
+                    && let Some(x) = not_of(ai.rn)
+                {
+                    let t = self.v(&aarch64::BicShift { rn: q, rm: x, rd: self.xv(), shift: 0, amount: 0 });
+                    return self.and_imm(t, ai.imm);
+                }
+            }
+        }
         if let Some(x) = self.inverted(b) {
             return self.v(&aarch64::BicShift { rn: a, rm: x, rd: self.xv(), shift: 0, amount: 0 });
         }
