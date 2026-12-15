@@ -370,13 +370,14 @@ fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option
 /// 另一路还用这个指针）。只用于条件定为常量的线程化，且同 LLVM JumpThreading 不跨循环头：本块或新去向是循环头时不做
 /// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
 fn thread_const_wide(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
-    if loop_header(ssa, succ) {
-        return None;
-    }
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    // 循环头判断要从入口走一遍，放在便宜的检查之后（都是纯判断，先后不影响结果）
+    if loop_header(ssa, succ) {
+        return None;
+    }
     let (dest, ops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
     if dest == succ || loop_header(ssa, dest) {
         return None;
@@ -401,15 +402,12 @@ fn thread_const_wide(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> O
 /// hashbrown 探测：命中 / 落空各传常量标志给汇合块，汇合块按标志分支、命中的去向用着汇合块传来的下标
 fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
-    if loop_header(ssa, succ) {
-        return None;
-    }
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
     let (k, dest) = if c & 1 == 1 { (0, cb.true_dest) } else { (1, cb.false_dest) };
-    if dest == succ || cb.true_dest == cb.false_dest || loop_header(ssa, dest) || ssa.block(dest).preds().len() != 1 {
+    if dest == succ || cb.true_dest == cb.false_dest || ssa.block(dest).preds().len() != 1 || loop_header(ssa, succ) || loop_header(ssa, dest) {
         return None;
     }
     let args = ssa.block(succ).args().to_vec();
