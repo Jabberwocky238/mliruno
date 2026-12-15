@@ -44,12 +44,14 @@ struct RotateExp {
     ptriv: bool,
     /// MLIRUNO_EXP_LSR
     lsr: bool,
+    /// MLIRUNO_EXP_CMPNEXT：等号比较改比加过步长的值（[`cmp_via_next`]）
+    cmpnext: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -96,6 +98,10 @@ impl Pass for LoopRotate {
                 // 验证中：开关 MLIRUNO_EXP_LSR
                 if self.exp.lsr {
                     count_down_rem(cx, ssa, r);
+                }
+                // 验证中：开关 MLIRUNO_EXP_CMPNEXT
+                if self.exp.cmpnext {
+                    cmp_via_next(cx, ssa, r);
                 }
                 continue;
             }
@@ -194,6 +200,88 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             ssa.op_mut(user).set_operand(i, prev);
         }
     }
+}
+
+/// 验证中（MLIRUNO_EXP_CMPNEXT）：等号比较改比加过常量的值：`q = add p, K` 与 `icmp eq/ne p, C`，p 只给这两处用、q 的块
+/// 支配比较的块（同一块时 q 挪到比较之前）时，改成 `icmp eq/ne q, C + K`（模 2ʷ 下等价）。p 在 q 之后就死了，q 与 p 能占同一个寄存器，回边上不再拷贝，
+/// 减 1 与比较合成 subs（同 LLVM LSR 让出口比较用 IV.next）。hashbrown reserve_rehash 的计数器：`sub x5, x3, #1; cmp x3, #1;
+/// b.eq; mov x3, x5` → `subs; b.eq`
+fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    let mut todo: Vec<(OpId, OpId, u64)> = Vec::new();
+    for &b in ssa.region(r).blocks() {
+        for o in ssa.block(b).ops() {
+            let Some(ic) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
+            if !matches!(ic.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) {
+                continue;
+            }
+            let (p, c) = match (super::instcombine::cint(ssa, ic.lhs), super::instcombine::cint(ssa, ic.rhs)) {
+                (None, Some(c)) => (ic.lhs, c),
+                (Some(c), None) => (ic.rhs, c),
+                _ => continue,
+            };
+            let Some(w) = super::instcombine::width(ssa.value(p).ty()) else { continue };
+            let uses = ssa.value(p).uses();
+            if uses.len() != 2 {
+                continue;
+            }
+            let Some(other) = uses.iter().map(|u| u.op).find(|&u| u != o) else { continue };
+            let Some(ob) = ssa.op(other).parent_block() else { continue };
+            let same = ob == b;
+            if !same && !matches!((cfg.index(ob), cfg.index(b)), (Some(x), Some(y)) if cfg.dominates(x, y)) {
+                continue;
+            }
+            let k = if let Some(a) = ssa.op(other).get::<llvm::AddOp>() {
+                match (a.lhs == p, a.rhs == p) {
+                    (true, false) => super::instcombine::cint(ssa, a.rhs),
+                    (false, true) => super::instcombine::cint(ssa, a.lhs),
+                    _ => None,
+                }
+            } else if let Some(sb) = ssa.op(other).get::<llvm::SubOp>() {
+                if sb.lhs == p && sb.rhs != p { super::instcombine::cint(ssa, sb.rhs).map(|k| k.wrapping_neg()) } else { None }
+            } else {
+                None
+            };
+            let Some(k) = k else { continue };
+            // 常量要支配比较（挪 q 到比较之前时）
+            let k_ok = !same || ssa.op(other).operands().iter().all(|&v| v == p || ssa.value(v).defining_op().and_then(|d| ssa.op(d).parent_block()).is_some_and(|db| db != b) || ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).parent_block() == Some(b) && before(ssa, d, o)));
+            if !k_ok {
+                continue;
+            }
+            todo.push((o, other, super::instcombine::mask(c.wrapping_add(k), w)));
+        }
+    }
+    for (ic_op, step, nc) in todo {
+        let Some(ic) = ssa.op(ic_op).get::<llvm::ICmpOp>() else { continue };
+        let q = ssa.op(step).result(0);
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(q).ty().clone());
+        let w = super::instcombine::width(&ty).unwrap_or(64);
+        let lit = if w >= 64 { nc as i64 } else { ((nc << (64 - w)) as i64) >> (64 - w) };
+        if ssa.op(step).parent_block() == ssa.op(ic_op).parent_block() && !before(ssa, step, ic_op) {
+            ssa.op_mut(step).detach();
+            ssa.op_mut(step).insert(At::Before(ic_op));
+        }
+        let mut b = Build::new(ssa, cx.dialects());
+        let cv = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{lit}")), ty: Some(ty.clone()) }, res: ty, ..Default::default() }, At::Before(ic_op));
+        let nic = b.value(&llvm::ICmpOp { lhs: q, rhs: cv, predicate: ic.predicate, res: mlircontext::Type::int(1), ..Default::default() }, At::Before(ic_op));
+        let old = ssa.op(ic_op).result(0);
+        ssa.value_mut(old).replace_all_uses(nic);
+        ssa.op_mut(ic_op).erase();
+    }
+}
+
+/// 同一块里 `a` 在 `b` 之前
+fn before(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
+    let Some(blk) = ssa.op(a).parent_block() else { return false };
+    for o in ssa.block(blk).ops() {
+        if o == a {
+            return true;
+        }
+        if o == b {
+            return false;
+        }
+    }
+    false
 }
 
 /// 下标归纳变量换成指针归纳变量（LLVM LSR 的主体）：头参数 i 回边上传 i + 1，循环里 `gep base[i]` 或 `gep base[i + inv]`
