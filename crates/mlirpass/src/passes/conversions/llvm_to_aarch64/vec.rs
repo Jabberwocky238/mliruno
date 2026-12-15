@@ -84,6 +84,24 @@ fn zip1(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> ValueId 
     e.v(&aarch64::Zip1V { rn: a, rm: b, rd: vq(lane), ..Default::default() })
 }
 
+/// 两个 64 位的值拼成 128 位（`a` 在低半）：`zip1 v.2d`；`b` 是 `fcvtn` 的结果时直接 `fcvtn2` 写进高半（同 LLVM 把两半
+/// `fptrunc <2 x f64>` 拼成四道，省掉一条）。`fptrunc` 先转换时，`b` 是包着 `fcvtn` 结果的
+/// `unrealized_conversion_cast`（给还没转换的 shuffle 用）：剥掉再认
+fn concat_halves(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId) -> ValueId {
+    let ssa = e.rw.ssa();
+    let mut v = b;
+    while let Some(d) = ssa.value(v).defining_op()
+        && ssa.op(d).name() == "builtin.unrealized_conversion_cast"
+        && let [x] = ssa.op(d).operands()
+    {
+        v = *x;
+    }
+    if let Some(n) = ssa.value(v).defining::<aarch64::FcvtnV2d>() {
+        return e.v(&aarch64::Fcvtn2V4s { lo: a, rn: n.rn, rd: vq(32), ..Default::default() });
+    }
+    zip1(e, 64, a, b)
+}
+
 /// 128 位常量装进向量寄存器
 fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
     let lo = e.li(bits as u64 as i64);
@@ -1205,7 +1223,7 @@ impl<'a> Rule<'a> for VShuffle {
         // 两个源各取低半拼起来（64 位向量补成 128 位后的拼接 `[0, …, n/2-1, n, …, n+n/2-1]`）：`zip1 v.2d`
         let h = n / 2;
         if mask.iter().enumerate().all(|(i, m)| m.is_none_or(|k| k == if (i as u32) < h { i as u32 } else { n + i as u32 - h })) {
-            let v = zip1(&mut e, 64, a, b);
+            let v = concat_halves(&mut e, a, b);
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
@@ -2172,7 +2190,7 @@ impl<'a> Rule<'a> for VConcat {
         }
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.v1), e.get(r.v2)) else { return false };
-        let v = zip1(&mut e, 64, a, b);
+        let v = concat_halves(&mut e, a, b);
         Cast::replace(e.rw, op, &[v]);
         true
     }

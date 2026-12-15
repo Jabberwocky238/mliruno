@@ -208,7 +208,7 @@ fn model() -> Model {
     // CNT / ADDV（字节）：A510 同为 3 / 4
     m.pure::<aarch64::CntV>(3).pure::<aarch64::AddvB>(4);
     // FCVTL / FCVTN：A510 同为 4
-    m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4);
+    m.pure::<aarch64::FcvtlV2s>(4).pure::<aarch64::FcvtnV2d>(4).pure::<aarch64::Fcvtn2V4s>(4);
     // DUP（element / general）：A510 为 3
     m.pure::<aarch64::DupLane16b>(3).pure::<aarch64::DupLane8h>(3).pure::<aarch64::DupLane4s>(3).pure::<aarch64::DupLane2d>(3);
     m.pure::<aarch64::DupGpr16b>(3).pure::<aarch64::DupGpr8b>(3).pure::<aarch64::DupGpr8h>(3).pure::<aarch64::DupGpr4s>(3).pure::<aarch64::DupGpr2d>(3);
