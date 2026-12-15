@@ -564,12 +564,13 @@ pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &R
         return;
     }
     // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
-    let leaks = blocks.iter().any(|&b| {
-        ssa.block(b).ops().any(|o| {
-            let op = ssa.op(o);
-            op.operands().iter().any(|&v| is_sp(ssa.value(v).ty()))
-                && op.results().iter().any(|&r| !is_sp(ssa.value(r).ty()))
-                && dialects.mem_access(ctx, ssa, o).is_none_or(|acc| acc.is_empty())
+    // 按 sp 那一个值认（类型认不出：aarch64 的 x<31> 也是零寄存器，如 `madd x, y, z, xzr`）
+    let leaks = bases.first().is_some_and(|&sp| {
+        blocks.iter().any(|&b| {
+            ssa.block(b).ops().any(|o| {
+                let op = ssa.op(o);
+                op.operands().contains(&sp) && op.results().iter().any(|&r| !is_sp(ssa.value(r).ty())) && dialects.mem_access(ctx, ssa, o).is_none_or(|acc| acc.is_empty())
+            })
         })
     });
     // 一个块从出口走到入口；`dead` 收集死写
