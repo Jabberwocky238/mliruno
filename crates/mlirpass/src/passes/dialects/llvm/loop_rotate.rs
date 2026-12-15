@@ -50,12 +50,14 @@ struct RotateExp {
     argoff: bool,
     /// MLIRUNO_EXP_SWITCH1：只剩一个分支的 switch 换成 icmp + cond_br（[`single_case_switch`]）
     switch1: bool,
+    /// MLIRUNO_EXP_LOADCARRY：上一圈读过的元素沿回边带过来（[`carry_loads`]）
+    loadcarry: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF"), switch1: on("MLIRUNO_EXP_SWITCH1"), loadcarry: on("MLIRUNO_EXP_LOADCARRY") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -102,6 +104,10 @@ impl Pass for LoopRotate {
                 // 验证中：开关 MLIRUNO_EXP_LSR
                 if self.exp.lsr {
                     count_down_rem(cx, ssa, r);
+                }
+                // 验证中：开关 MLIRUNO_EXP_LOADCARRY
+                if self.exp.loadcarry {
+                    carry_loads(cx, ssa, r);
                 }
                 // 验证中：开关 MLIRUNO_EXP_SWITCH1
                 if self.exp.switch1 {
@@ -279,6 +285,118 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let old = ssa.op(ic_op).result(0);
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
+    }
+}
+
+/// 验证中（MLIRUNO_EXP_LOADCARRY）：环头里读 `B[i + c - 1]` 与 `B[i + c]`（头每圈都执行、回边块被它支配）（同一个环外的基址、同样的单个动态
+/// 下标的 gep、同类型），i 每圈加 1、环里没有可能写内存的 op 时，这一圈的 `B[i + c - 1]` 就是上一圈读到的 `B[i + c]`：头上加
+/// 一个块参数，回边传这一圈读到的 `B[i + c]`，前置块里读第一圈的 `B[i0 + c - 1]`，删掉环里那次读（同 LLVM 转环后 GVN 的
+/// 跨回边读转发）。core::slice::sort 的 drift::create_run 找升序段：`!is_less(&v[i], &v[i - 1])` 每圈两次读 → 一次
+fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    let mut todo = Vec::new();
+    for l in loops(&cfg) {
+        let [latch] = l.latches[..] else { continue };
+        let hb = cfg.blocks[l.header];
+        let Some(lt) = ssa.block(cfg.blocks[latch]).last_op() else { continue };
+        let Some((next, _)) = latch_split(ssa, lt, hb) else { continue };
+        let args = ssa.block(hb).args().to_vec();
+        if next.len() != args.len() {
+            continue;
+        }
+        let Some(pre) = l.entering(&cfg) else { continue };
+        let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
+        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
+            continue;
+        }
+        let ops: Vec<OpId> = ssa.block(hb).ops().collect();
+        // 环里（各块）不写内存
+        let writes = l.body.iter().any(|&bi| ssa.block(cfg.blocks[bi]).ops().any(|o| !crate::alias::clobbers(cx.ctx(), cx.dialects(), ssa, o).is_empty()));
+        if writes {
+            continue;
+        }
+        let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
+        let outside = |v: ValueId| match ssa.value(v).def() {
+            mlirformat::Def::Result(d, _) => block_in(ssa, d, r).is_none_or(|b| !in_loop(b)),
+            mlirformat::Def::Arg(b, _) => !in_loop(b),
+            mlirformat::Def::Forward => false,
+        };
+        // 每圈加 1 的头参数
+        let step1 = |k: usize| ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && super::instcombine::cint(ssa, a.rhs) == Some(1));
+        // 读：（op，基址，gep 的元素类型，下标相对头参数 k 的常量偏移）
+        let mut reads: Vec<(OpId, ValueId, llvm::GEPOp, usize, i64)> = Vec::new();
+        for &o in &ops {
+            let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
+            if ld.volatile_ || ld.ordering.is_some() {
+                continue;
+            }
+            let Some(g) = ssa.value(ld.addr).defining::<llvm::GEPOp>() else { continue };
+            let [idx] = g.dynamic_indices[..] else { continue };
+            let one = matches!(&g.raw_constant_indices, mlircontext::Attribute::DenseArray { values, .. } if values.len() == 1);
+            if !one || !outside(g.base) {
+                continue;
+            }
+            let (k, c) = if let Some(k) = args.iter().position(|&a| a == idx) {
+                (k, 0)
+            } else if let Some(a) = ssa.value(idx).defining::<llvm::AddOp>()
+                && let Some(k) = args.iter().position(|&x| x == a.lhs)
+                && let Some(c) = super::instcombine::cint(ssa, a.rhs)
+            {
+                (k, c as i64)
+            } else {
+                continue;
+            };
+            if step1(k) {
+                reads.push((o, g.base, g, k, c));
+            }
+        }
+        'pair: for (i, (o1, b1, g1, k1, c1)) in reads.iter().enumerate() {
+            for (o2, b2, g2, k2, c2) in &reads[..] {
+                if o1 == o2 || b1 != b2 || k1 != k2 || c2.checked_sub(*c1) != Some(1) || g1.elem_type != g2.elem_type || g1.raw_constant_indices != g2.raw_constant_indices {
+                    continue;
+                }
+                let (Some(l1), Some(l2)) = (ssa.op(*o1).get::<llvm::LoadOp>(), ssa.op(*o2).get::<llvm::LoadOp>()) else { continue };
+                if l1.res != l2.res {
+                    continue;
+                }
+                todo.push((pt, lt, hb, *o1, *o2, *k1, *c1, g1.clone(), pbr.dest_operands[*k1]));
+                let _ = i;
+                break 'pair;
+            }
+        }
+    }
+    for (pt, lt, hb, o1, o2, _k, c1, g, i0) in todo {
+        let Some(l1) = ssa.op(o1).get::<llvm::LoadOp>() else { continue };
+        let ity = mlircontext::IntoStatic::into_static(ssa.value(i0).ty().clone());
+        let at = At::Before(pt);
+        let mut b = Build::new(ssa, cx.dialects());
+        let idx0 = if c1 == 0 {
+            i0
+        } else {
+            let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{c1}")), ty: Some(ity.clone()) }, res: ity.clone(), ..Default::default() }, at);
+            b.value(&llvm::AddOp { lhs: i0, rhs: k, res: ity, ..Default::default() }, at)
+        };
+        let a0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], ..g }, at);
+        let v0 = b.value(&llvm::LoadOp { addr: a0, ..l1.clone() }, at);
+        let carried = ssa.op(o2).result(0);
+        let arg = ssa.block_mut(hb).add_arg(l1.res.clone(), None);
+        // 前置块的 br、回边的 cond_br 各多送一个
+        if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
+            br.dest_operands.push(v0);
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&br, At::Before(pt));
+            ssa.op_mut(pt).erase();
+        }
+        if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
+            if cb.true_dest == hb { cb.true_dest_operands.push(carried) } else { cb.false_dest_operands.push(carried) }
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&cb, At::Before(lt));
+            ssa.op_mut(lt).erase();
+        }
+        let old = ssa.op(o1).result(0);
+        ssa.value_mut(old).replace_all_uses(arg);
+        ssa.op_mut(o1).erase();
     }
 }
 
