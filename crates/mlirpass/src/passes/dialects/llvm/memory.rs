@@ -91,6 +91,85 @@ impl<'a> Rule<'a> for MoveFromUninit {
     }
 }
 
+/// 经临时槽的复制直接从源复制（LLVM MemCpyOpt 的 memcpy-memcpy 转发）：`memcpy(T ← S, n)` 之后同一块里 `memcpy(D ← T, n)`，
+/// T 是只被这两次复制（与 lifetime）用到的 `alloca`、两次之间没有可能改到 S 的写时，第二次改成直接从 S 复制；T 随后只写不读，
+/// [`WriteOnlyAlloca`] 把它连同第一次复制删掉。链（S → T1 → T2 → D）反复转发到底。D 与 S 不能证明是不同的 `alloca` 时
+/// 用 `memmove`（原来经 T 中转时重叠也对）。serde_json 的 BTreeMap<String, Value>::insert：同一个 32 字节的 K / V 在五六个
+/// 栈槽之间一路倒手，每次插入 177 条（LLVM 52 条）。验证中：开关 MLIRUNO_EXP_CPYFWD
+struct MemcpyForward;
+
+impl<'a> Rule<'a> for MemcpyForward {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() || r.is_volatile.as_bool() != Some(false) {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let Some(n) = super::instcombine::cint(ssa, r.len) else { return false };
+        let t = r.src;
+        if ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
+            return false;
+        }
+        let Some(blk) = ssa.op(op).parent_block() else { return false };
+        // T 的用处：这次复制（源）、恰好一次写满它的复制（目的）、lifetime
+        let uses = alias::uses_of(ssa, t, &LlvmLayout::<P64>::new());
+        let mut first: Option<OpId> = None;
+        for u in &uses {
+            if u.op == op {
+                continue;
+            }
+            match u.kind {
+                UseKind::Lifetime => {}
+                UseKind::Copy { dst: true, volatile: false, call: false, .. } if first.is_none() => first = Some(u.op),
+                _ => return false,
+            }
+        }
+        let Some(c1) = first else { return false };
+        let Some(m1) = ssa.op(c1).get::<llvm::MemcpyOp>() else { return false };
+        if m1.dst != t || m1.is_volatile.as_bool() != Some(false) || super::instcombine::cint(ssa, m1.len) != Some(n) || ssa.op(c1).parent_block() != Some(blk) || !ssa.op(c1).is_before(op) {
+            return false;
+        }
+        let src = m1.src;
+        let src_root = alias::root_alloca(ssa, src);
+        // 两次复制之间：只许常量、getelementptr、不碰 S 的 lifetime、目的是别的 alloca 的复制（S 不是 alloca 时一概不许写）
+        let mut at = ssa.op(c1).next();
+        while let Some(o) = at {
+            if o == op {
+                break;
+            }
+            let x = ssa.op(o);
+            let ok = if x.is::<llvm::ConstantOp>() || x.is::<llvm::GEPOp>() {
+                true
+            } else if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
+                let p = x.operands().first().copied();
+                src_root.is_some() && p.and_then(|p| alias::root_alloca(ssa, p)) != src_root
+            } else if let Some(m) = x.get::<llvm::MemcpyOp>() {
+                src_root.is_some() && alias::root_alloca(ssa, m.dst).is_some_and(|d| Some(d) != src_root)
+            } else {
+                false
+            };
+            if !ok {
+                return false;
+            }
+            at = x.next();
+        }
+        if at != Some(op) {
+            return false;
+        }
+        let dst_root = alias::root_alloca(ssa, r.dst);
+        let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
+        let (dst, len, is_volatile) = (r.dst, r.len, r.is_volatile.clone());
+        if disjoint {
+            rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
+        } else {
+            rw.create(&llvm::MemmoveOp { dst, src, len, is_volatile, ..Default::default() }, op);
+        }
+        rw.erase(op);
+        true
+    }
+}
+
 /// 能换成一次整数访问的长度
 fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
     super::instcombine::cint(ssa, len).filter(|n| matches!(n, 1 | 2 | 4 | 8))
@@ -519,7 +598,7 @@ impl<'a> Rule<'a> for StoreMerge {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    t.add(WriteOnlyAlloca).add(MemcpyForward).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
@@ -538,6 +617,38 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 经两个临时槽的复制链 S → T1 → T2 → D：转发成一次从 S 复制，两个临时槽删掉；两次复制之间写了 S 时不转发
+    #[test]
+    fn memcpy_chain_forwarding() {
+        // 验证中：开关 MLIRUNO_EXP_CPYFWD 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_CPYFWD").is_none() {
+            return;
+        }
+        let f = |clobber: &str| {
+            alloc::format!(
+                r#"llvm.func @g(!llvm.ptr)
+llvm.func @f(%d: !llvm.ptr, %x: i64) {{
+  %n = llvm.mlir.constant(32 : i64) : i64
+  %s = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  %t1 = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  %t2 = llvm.alloca %n x i8 {{alignment = 8 : i64}} : (i64) -> !llvm.ptr
+  llvm.call @g(%s) : (!llvm.ptr) -> ()
+  "llvm.intr.memcpy"(%t1, %s, %n) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  {clobber}
+  "llvm.intr.memcpy"(%t2, %t1, %n) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  "llvm.intr.memcpy"(%d, %t2, %n) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, i64) -> ()
+  llvm.return
+}}
+"#
+            )
+        };
+        let got = run(&f(""));
+        assert_eq!(got.matches("llvm.alloca").count(), 1, "{got}");
+        assert_eq!(got.matches("llvm.intr.mem").count(), 1, "{got}");
+        let got = run(&f("llvm.store %x, %s : i64, !llvm.ptr"));
+        assert!(got.matches("llvm.alloca").count() >= 2, "写了 S 不转发：{got}");
     }
 
     /// 未初始化的对象一路复制：复制全删；只写不读的对象连写一起删；被读的对象保留
