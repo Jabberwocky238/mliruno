@@ -72,6 +72,12 @@ impl Pass for LoopRotate {
         for r in ssa.op(op).regions().to_vec() {
             if self.exit_only {
                 exit_uses_via_next(cx, ssa, r);
+                // 验证中：开关 MLIRUNO_EXP_PTRIV（下标 → 指针归纳变量；在向下数之前，之后 i 可能只剩退出判断）
+                if std::env::var_os("MLIRUNO_EXP_PTRIV").is_some() {
+                    ptr_iv(cx, ssa, r);
+                    drop_lockstep(cx, ssa, r);
+                    count_down_eq(cx, ssa, r);
+                }
                 // 验证中：开关 MLIRUNO_EXP_COUNTDOWN
                 if std::env::var_os("MLIRUNO_EXP_COUNTDOWN").is_some() {
                     count_down(cx, ssa, r);
@@ -303,6 +309,360 @@ fn count_down(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         ssa.op_mut(ic_op).erase();
         // 减 1 挪到判断紧前（q 只给这个判断与回边实参用，都在回边块里）：选指令后 aarch64-ext-elim 把 `sub; cmp #0`
         // 合成 `subs`（要求同一块里）
+        if let Some(nc_op) = ssa.value(nc).defining_op() {
+            ssa.op_mut(add_op).detach();
+            ssa.op_mut(add_op).insert(At::Before(nc_op));
+        }
+    }
+}
+
+/// 下标归纳变量换成指针归纳变量（LLVM LSR 的主体）：头参数 i 回边上传 i + 1，循环里 `gep base[i]` 或 `gep base[i + inv]`
+/// （base、inv 在循环外定义，单个动态下标）时，给头添一个指针参数 p：前置块里 p₀ = gep base[i₀ (+ inv)]，回边上 p' = gep p[1]，
+/// 原 gep 的用处换成 p。同一 (base, inv, 元素类型) 的 gep 共用一个 p。之后读写的地址就是头参数本身，选指令能合成后变址
+/// （ldr / str [p], #stride），i 若只剩退出判断再交给向下数。新 gep 不带 inbounds / nuw（回边上最后一圈可能越过末尾一个元素之外）
+fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    // 每个循环：（前置块终结符，回边块终结符，头，i 的入口值，各组（gep 模板，inv，要换的 gep 们））。只在 i 除了自增之外的用处
+    // 全部能换成指针时做（之后 i 只剩退出判断，交给向下数）——换一部分、i 还留着别的用处时只是多一个归纳变量（aarch64 的
+    // [base, i, lsl #k] 寻址本来就不要额外指令）
+    type Group = (llvm::GEPOp, Option<ValueId>, Vec<OpId>);
+    let mut todo: Vec<(OpId, OpId, BlockId, ValueId, Vec<Group>)> = Vec::new();
+    for l in loops(&cfg) {
+        let [latch] = l.latches[..] else { continue };
+        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let Some(lt) = ssa.block(lb).last_op() else { continue };
+        let next: Vec<ValueId> = if let Some(br) = ssa.op(lt).get::<llvm::BrOp>() {
+            if br.dest != hb { continue }
+            br.dest_operands
+        } else if let Some(cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
+            if cb.true_dest == hb && cb.false_dest != hb { cb.true_dest_operands } else if cb.false_dest == hb && cb.true_dest != hb { cb.false_dest_operands } else { continue }
+        } else {
+            continue;
+        };
+        let Some(pre) = l.entering(&cfg) else { continue };
+        let pb = cfg.blocks[pre];
+        let Some(pt) = ssa.block(pb).last_op() else { continue };
+        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        let args = ssa.block(hb).args().to_vec();
+        if pbr.dest != hb || pbr.dest_operands.len() != args.len() || next.len() != args.len() {
+            continue;
+        }
+        let outside = |v: ValueId| match ssa.value(v).def() {
+            mlirformat::Def::Result(d, _) => block_in(ssa, d, r).and_then(|b| cfg.index(b)).is_some_and(|b| !l.contains(b)),
+            mlirformat::Def::Arg(b, _) => cfg.index(b).is_none_or(|b| !l.contains(b)),
+            mlirformat::Def::Forward => false,
+        };
+        let in_loop = |o: OpId| block_in(ssa, o, r).and_then(|b| cfg.index(b)).is_some_and(|b| l.contains(b));
+        // v 的用处全是能换的 gep（单个动态下标 v、基址在循环外）时给出它们；only_geps：只看 gep 用处（v 是 i 本身时，
+        // 它的加法用处由外面分别处理）
+        let geps_of = |v: ValueId, only_geps: bool| -> Option<Vec<(OpId, llvm::GEPOp)>> {
+            let mut out = Vec::new();
+            for u in ssa.value(v).uses() {
+                if only_geps && !ssa.op(u.op).is::<llvm::GEPOp>() {
+                    continue;
+                }
+                let g = ssa.op(u.op).get::<llvm::GEPOp>()?;
+                let single = matches!(&g.raw_constant_indices, mlircontext::Attribute::DenseArray { values, .. } if values.len() == 1);
+                if !in_loop(u.op) || g.dynamic_indices != [v] || !outside(g.base) || !single {
+                    return None;
+                }
+                out.push((u.op, g));
+            }
+            Some(out)
+        };
+        let mut found = None;
+        for (k, &i) in args.iter().enumerate() {
+            if super::instcombine::width(ssa.value(i).ty()) != Some(64) {
+                continue;
+            }
+            let q = next[k];
+            let Some(a) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
+            if a.lhs != i || super::instcombine::cint(ssa, a.rhs) != Some(1) {
+                continue;
+            }
+            let Some(q_op) = ssa.value(q).defining_op() else { continue };
+            // 只在之后能把 i 消掉时换：退出判断是 `i + 1 == n` / `!= n`（n 在循环外，向下数的等号形状）。换了指针而 i 还得留着时
+            // 只是多一个归纳变量（miniz / serde_json 的循环各大几条）
+            let exit_eq = ssa.op(lt).get::<llvm::CondBrOp>().is_some_and(|cb| {
+                let exit_true = cb.true_dest != hb;
+                ssa.value(cb.condition).defining::<llvm::ICmpOp>().is_some_and(|ic| {
+                    ((ic.predicate == llvm::ICmpPredicate::Eq && exit_true) || (ic.predicate == llvm::ICmpPredicate::Ne && !exit_true))
+                        && ((ic.lhs == q && outside(ic.rhs)) || (ic.rhs == q && outside(ic.lhs)))
+                })
+            });
+            if !exit_eq {
+                continue;
+            }
+            let mut groups: Vec<Group> = Vec::new();
+            let mut ok = true;
+            for u in ssa.value(i).uses() {
+                if u.op == q_op {
+                    continue;
+                }
+                let x = ssa.op(u.op);
+                let (v, inv) = if x.is::<llvm::GEPOp>() {
+                    (i, None)
+                } else if let Some(ad) = x.get::<llvm::AddOp>() {
+                    let other = if ad.lhs == i { ad.rhs } else { ad.lhs };
+                    if !in_loop(u.op) || !outside(other) {
+                        ok = false;
+                        break;
+                    }
+                    (x.result(0), Some(other))
+                } else {
+                    ok = false;
+                    break;
+                };
+                let Some(gs) = geps_of(v, inv.is_none()) else {
+                    ok = false;
+                    break;
+                };
+                for (go, g) in gs {
+                    match groups.iter_mut().find(|(t, ginv, _)| t.base == g.base && t.elem_type == g.elem_type && *ginv == inv) {
+                        Some(grp) => {
+                            if !grp.2.contains(&go) {
+                                grp.2.push(go)
+                            }
+                        }
+                        None => groups.push((g, inv, alloc::vec![go])),
+                    }
+                }
+            }
+            if ok && !groups.is_empty() {
+                found = Some((pbr.dest_operands[k], groups));
+                break;
+            }
+        }
+        if let Some((i0, groups)) = found {
+            todo.push((pt, lt, hb, i0, groups));
+        }
+    }
+    for (mut pt, mut lt, hb, i0, groups) in todo {
+      for (t, inv, geps) in groups {
+        let mut b = Build::new(ssa, cx.dialects());
+        let at = At::Before(pt);
+        let idx0 = match inv {
+            Some(inv) => {
+                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(i0).ty().clone());
+                b.value(&llvm::AddOp { lhs: i0, rhs: inv, res: ty, ..Default::default() }, at)
+            }
+            None => i0,
+        };
+        let p0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], no_wrap_flags: None, ..t.clone() }, at);
+        let pty = mlircontext::IntoStatic::into_static(ssa.value(p0).ty().clone());
+        let p = ssa.block_mut(hb).add_arg(pty, None);
+        // 前置块：br 多送 p₀
+        let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        br.dest_operands.push(p0);
+        let mut b = Build::new(ssa, cx.dialects());
+        let npt = b.op(&br, At::Before(pt));
+        ssa.op_mut(pt).erase();
+        pt = npt;
+        // 回边：p' = gep p[1]，回边终结符多送 p'
+        let mut b = Build::new(ssa, cx.dialects());
+        let i64t = mlircontext::Type::int(64);
+        let one = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from("1"), ty: Some(i64t.clone()) }, res: i64t, ..Default::default() }, At::Before(lt));
+        let pn = b.value(&llvm::GEPOp { base: p, dynamic_indices: alloc::vec![one], no_wrap_flags: None, ..t.clone() }, At::Before(lt));
+        let nlt = if let Some(mut br) = ssa.op(lt).get::<llvm::BrOp>() {
+            br.dest_operands.push(pn);
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&br, At::Before(lt))
+        } else if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
+            if cb.true_dest == hb { cb.true_dest_operands.push(pn) } else { cb.false_dest_operands.push(pn) }
+            let mut b = Build::new(ssa, cx.dialects());
+            b.op(&cb, At::Before(lt))
+        } else {
+            continue;
+        };
+        ssa.op_mut(lt).erase();
+        lt = nlt;
+        for g in geps {
+            let gr = ssa.op(g).result(0);
+            ssa.value_mut(gr).replace_all_uses(p);
+            let idx = ssa.op(g).operands().get(1).copied();
+            ssa.op_mut(g).erase();
+            // 下标 i + inv 没人用了就删（留着它 i 就多一个用处，之后的向下数认不出）
+            if let Some(ix) = idx
+                && inv.is_some()
+                && !ssa.value(ix).has_uses()
+                && let Some(d) = ssa.value(ix).defining_op()
+                && ssa.op(d).is::<llvm::AddOp>()
+            {
+                ssa.op_mut(d).erase();
+            }
+        }
+      }
+    }
+}
+
+/// 回边块以 `cond_br` 结束、一边回头一边出去时：（回边终结符，回边那一侧的实参，出口那一侧是真边吗）
+fn latch_split(ssa: &SsaCfg<'_>, lt: OpId, hb: BlockId) -> Option<(Vec<ValueId>, bool)> {
+    let cb = ssa.op(lt).get::<llvm::CondBrOp>()?;
+    if cb.true_dest == hb && cb.false_dest != hb {
+        Some((cb.true_dest_operands, false))
+    } else if cb.false_dest == hb && cb.true_dest != hb {
+        Some((cb.false_dest_operands, true))
+    } else {
+        None
+    }
+}
+
+/// 把块参数 k 从头上去掉：前置块的 br、回边的 cond_br 都少送这一个（调用方保证参数已没有别的用处）
+fn drop_header_arg(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, pt: OpId, lt: OpId, hb: BlockId, k: usize) {
+    if let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() {
+        br.dest_operands.remove(k);
+        let mut b = Build::new(ssa, cx.dialects());
+        b.op(&br, At::Before(pt));
+        ssa.op_mut(pt).erase();
+    }
+    if let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() {
+        if cb.true_dest == hb { cb.true_dest_operands.remove(k); } else { cb.false_dest_operands.remove(k); }
+        let mut b = Build::new(ssa, cx.dialects());
+        b.op(&cb, At::Before(lt));
+        ssa.op_mut(lt).erase();
+    }
+}
+
+/// 同步计数器合并（LSR / IndVars 的一小块）：头参数 b 与 i 都每圈 +1（回边上 b' = b + 1、i' = i + 1），b 只给 b' 用、b' 只出现在
+/// 回边终结符上（回边与出口两侧）、退出判断是 `i' == n` 时，出口那侧的 b' 换成前置块里算的 b₀ + (n − i₀)，b 与 b' 删掉。kern::sort 的 collect：
+/// Vec 的长度每圈 +1，只在出口写回
+fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    loop {
+        let Some(cfg) = Cfg::new(ssa, r) else { return };
+        let mut job = None;
+        'l: for l in loops(&cfg) {
+            let [latch] = l.latches[..] else { continue };
+            let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+            let Some(lt) = ssa.block(lb).last_op() else { continue };
+            let Some((next, _)) = latch_split(ssa, lt, hb) else { continue };
+            let Some(pre) = l.entering(&cfg) else { continue };
+            let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
+            let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+            let args = ssa.block(hb).args().to_vec();
+            if pbr.dest != hb || pbr.dest_operands.len() != args.len() || next.len() != args.len() {
+                continue;
+            }
+            let step1 = |k: usize| {
+                ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && super::instcombine::cint(ssa, a.rhs) == Some(1))
+                    && super::instcombine::width(ssa.value(args[k]).ty()) == Some(64)
+            };
+            let ivs: Vec<usize> = (0..args.len()).filter(|&k| step1(k)).collect();
+            for &kb in &ivs {
+                let (b, bn) = (args[kb], next[kb]);
+                // b 只给 b' 用；b' 只在回边终结符上
+                if ssa.value(b).uses().len() != 1 || !ssa.value(bn).uses().iter().all(|u| u.op == lt) {
+                    continue;
+                }
+                // 退出判断是 `i' == n`（真边出去）或 `i' != n`（假边出去）、i 也每圈 +1、n 在循环外：趟数 = n − i₀，
+                // b 的终值 = b₀ + (n − i₀)，在前置块里算好，和 i' 怎么变（之后向下数会改它）无关
+                let Some(cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { continue };
+                let Some(ic) = ssa.value(cb.condition).defining::<llvm::ICmpOp>() else { continue };
+                let exit_true = cb.true_dest != hb;
+                if !((ic.predicate == llvm::ICmpPredicate::Eq && exit_true) || (ic.predicate == llvm::ICmpPredicate::Ne && !exit_true)) {
+                    continue;
+                }
+                let in_l = |v: ValueId| match ssa.value(v).def() {
+                    mlirformat::Def::Result(d, _) => block_in(ssa, d, r).and_then(|x| cfg.index(x)).is_some_and(|x| l.contains(x)),
+                    mlirformat::Def::Arg(x, _) => cfg.index(x).is_some_and(|x| l.contains(x)),
+                    mlirformat::Def::Forward => true,
+                };
+                let Some(&ki) = ivs.iter().find(|&&k| k != kb && ((ic.lhs == next[k] && !in_l(ic.rhs)) || (ic.rhs == next[k] && !in_l(ic.lhs)))) else { continue };
+                let n = if ic.lhs == next[ki] { ic.rhs } else { ic.lhs };
+                job = Some((pt, lt, hb, kb, pbr.dest_operands[kb], pbr.dest_operands[ki], bn, n));
+                break 'l;
+            }
+        }
+        let Some((pt, lt, hb, kb, b0, i0, bn, n)) = job else { return };
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(b0).ty().clone());
+        let mut b = Build::new(ssa, cx.dialects());
+        let trips = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty.clone(), ..Default::default() }, At::Before(pt));
+        let e = b.value(&llvm::AddOp { lhs: b0, rhs: trips, res: ty, ..Default::default() }, At::Before(pt));
+        // 出口那侧的 b' 换成 e（回边那侧随参数一起去掉）
+        let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { return };
+        if cb.true_dest == hb { cb.false_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) } else { cb.true_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) }
+        let mut b = Build::new(ssa, cx.dialects());
+        let nlt = b.op(&cb, At::Before(lt));
+        ssa.op_mut(lt).erase();
+        drop_header_arg(cx, ssa, pt, nlt, hb, kb);
+        if let Some(bo) = ssa.value(bn).defining_op() {
+            ssa.op_mut(bo).erase();
+        }
+        ssa.block_mut(hb).erase_arg(kb);
+    }
+}
+
+/// 向下数的等号形状：头参数 i、回边上 q = i + 1、`q == n` 时出去（n 在循环外）、i 只给 q 用、q 只给判断与回边实参用时，改成
+/// c₀ = n − i₀、q = c − 1、`q == 0` 时出去。模 2⁶⁴ 下 i + 1 == n ⟺ (n − i) − 1 == 0，不需要守卫。减 1 挪到判断紧前（合成 subs）
+fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
+    let Some(cfg) = Cfg::new(ssa, r) else { return };
+    let mut todo: Vec<(OpId, usize, ValueId, ValueId, OpId, OpId)> = Vec::new();
+    for l in loops(&cfg) {
+        let [latch] = l.latches[..] else { continue };
+        let (hb, lb) = (cfg.blocks[l.header], cfg.blocks[latch]);
+        let Some(lt) = ssa.block(lb).last_op() else { continue };
+        let Some((next, exit_true)) = latch_split(ssa, lt, hb) else { continue };
+        let Some(cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { continue };
+        let Some(ic) = ssa.value(cb.condition).defining::<llvm::ICmpOp>() else { continue };
+        let Some(ic_op) = ssa.value(cb.condition).defining_op() else { continue };
+        let pred_ok = (ic.predicate == llvm::ICmpPredicate::Eq && exit_true) || (ic.predicate == llvm::ICmpPredicate::Ne && !exit_true);
+        if !pred_ok || ssa.value(cb.condition).uses().len() != 1 {
+            continue;
+        }
+        let outside = |v: ValueId| match ssa.value(v).def() {
+            mlirformat::Def::Result(d, _) => block_in(ssa, d, r).and_then(|b| cfg.index(b)).is_some_and(|b| !l.contains(b)),
+            mlirformat::Def::Arg(b, _) => cfg.index(b).is_none_or(|b| !l.contains(b)),
+            mlirformat::Def::Forward => false,
+        };
+        let (q, n) = if outside(ic.rhs) { (ic.lhs, ic.rhs) } else if outside(ic.lhs) { (ic.rhs, ic.lhs) } else { continue };
+        if super::instcombine::width(ssa.value(q).ty()) != Some(64) {
+            continue;
+        }
+        let Some(k) = next.iter().position(|&v| v == q) else { continue };
+        let args = ssa.block(hb).args().to_vec();
+        let i = args[k];
+        let Some(add) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
+        let Some(add_op) = ssa.value(q).defining_op() else { continue };
+        if add.lhs != i || super::instcombine::cint(ssa, add.rhs) != Some(1) || ssa.value(i).uses().len() != 1 {
+            continue;
+        }
+        // q 只给判断与回边终结符用
+        if !ssa.value(q).uses().iter().all(|u| u.op == ic_op || u.op == lt) {
+            continue;
+        }
+        let Some(pre) = l.entering(&cfg) else { continue };
+        let Some(pt) = ssa.block(cfg.blocks[pre]).last_op() else { continue };
+        let Some(pbr) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        if pbr.dest != hb || pbr.dest_operands.len() != args.len() {
+            continue;
+        }
+        todo.push((pt, k, n, pbr.dest_operands[k], add_op, ic_op));
+    }
+    for (pt, k, n, i0, add_op, ic_op) in todo {
+        let ty = mlircontext::IntoStatic::into_static(ssa.value(n).ty().clone());
+        let mut b = Build::new(ssa, cx.dialects());
+        let c0 = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty.clone(), ..Default::default() }, At::Before(pt));
+        let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
+        br.dest_operands[k] = c0;
+        let mut b = Build::new(ssa, cx.dialects());
+        b.op(&br, At::Before(pt));
+        ssa.op_mut(pt).erase();
+        let cst = |b: &mut Build<'_, '_>, v: i64, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+        let q = ssa.op(add_op).result(0);
+        let Some(add) = ssa.op(add_op).get::<llvm::AddOp>() else { continue };
+        let pos = ssa.op(add_op).operands().iter().position(|&v| v == add.rhs).unwrap_or(1);
+        let mut b = Build::new(ssa, cx.dialects());
+        let m1 = cst(&mut b, -1, At::Before(add_op));
+        ssa.op_mut(add_op).set_operand(pos, m1);
+        let Some(ic) = ssa.op(ic_op).get::<llvm::ICmpOp>() else { continue };
+        let mut b = Build::new(ssa, cx.dialects());
+        let z = cst(&mut b, 0, At::Before(ic_op));
+        let nc = b.value(&llvm::ICmpOp { lhs: q, rhs: z, predicate: ic.predicate, res: mlircontext::Type::int(1), ..Default::default() }, At::Before(ic_op));
+        let old = ssa.op(ic_op).result(0);
+        let users: Vec<(OpId, usize)> = ssa.value(old).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+        for (o, i) in users {
+            ssa.op_mut(o).set_operand(i, nc);
+        }
+        ssa.op_mut(ic_op).erase();
         if let Some(nc_op) = ssa.value(nc).defining_op() {
             ssa.op_mut(add_op).detach();
             ssa.op_mut(add_op).insert(At::Before(nc_op));
@@ -709,6 +1069,47 @@ llvm.func @f(%r0: i64) -> i64 {
         PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
         assert!(got.contains("llvm.lshr %arg0") && got.contains("llvm.and %arg0") && got.contains(r#"llvm.icmp "ne""#), "{got}");
+    }
+
+    /// sort 的 collect 形状：src[i]、dst[i + len₀] 换成指针归纳变量，与 i 同步的长度计数删掉（终值 len₀ + n），
+    /// i 改成向下数（判 == 0）
+    #[test]
+    fn pointer_iv_lsr() {
+        // 验证中：开关 MLIRUNO_EXP_PTRIV 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_PTRIV").is_none() {
+            return;
+        }
+        let src = r#"llvm.func @f(%src: !llvm.ptr, %dst: !llvm.ptr, %len0: i64, %n: i64) -> i64 {
+  %z = llvm.mlir.constant(0 : i64) : i64
+  %one = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%z, %len0 : i64, i64)
+^bb1(%i: i64, %len: i64):
+  %j = llvm.add %i, %len0 : i64
+  %ps = llvm.getelementptr inbounds|nuw %src[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i64
+  %x = llvm.load %ps : !llvm.ptr -> i64
+  %pd = llvm.getelementptr inbounds|nuw %dst[%j] : (!llvm.ptr, i64) -> !llvm.ptr, i64
+  llvm.store %x, %pd : i64, !llvm.ptr
+  %len2 = llvm.add %len, %one : i64
+  %i2 = llvm.add %i, %one : i64
+  %e = llvm.icmp "eq" %i2, %n : i64
+  llvm.cond_br %e, ^bb2(%len2 : i64), ^bb1(%i2, %len2 : i64, i64)
+^bb2(%r: i64):
+  llvm.return %r : i64
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(LoopRotate::new().exit_uses_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        // 头参数：向下数的 c 与两个指针（长度计数没了）
+        let hdr = got.lines().find(|l| l.trim_start().starts_with("^bb1(")).unwrap_or("");
+        assert_eq!(hdr.matches("!llvm.ptr").count(), 2, "{got}");
+        assert_eq!(hdr.matches(": i64").count(), 1, "{got}");
+        assert!(!got.contains("%src[%") || got.contains("[1]"), "{got}");
     }
 
     #[test]
