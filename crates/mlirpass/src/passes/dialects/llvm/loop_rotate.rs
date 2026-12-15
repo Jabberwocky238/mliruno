@@ -46,12 +46,14 @@ struct RotateExp {
     lsr: bool,
     /// MLIRUNO_EXP_CMPNEXT：等号比较改比加过步长的值（[`cmp_via_next`]）
     cmpnext: bool,
+    /// MLIRUNO_EXP_ARGOFF：差一个常量偏移的指针块参数合并（[`offset_args`]）
+    argoff: bool,
 }
 
 impl Default for LoopRotate {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT") };
+        let exp = RotateExp { rotexit: on("MLIRUNO_EXP_ROTEXIT"), ptriv: on("MLIRUNO_EXP_PTRIV"), lsr: on("MLIRUNO_EXP_LSR"), cmpnext: on("MLIRUNO_EXP_CMPNEXT"), argoff: on("MLIRUNO_EXP_ARGOFF") };
         Self { max_header: 16, branches: BranchTable::upstream(), exit_only: false, exp }
     }
 }
@@ -102,6 +104,10 @@ impl Pass for LoopRotate {
                 // 验证中：开关 MLIRUNO_EXP_CMPNEXT
                 if self.exp.cmpnext {
                     cmp_via_next(cx, ssa, r);
+                }
+                // 验证中：开关 MLIRUNO_EXP_ARGOFF
+                if self.exp.argoff {
+                    offset_args(cx, ssa, r, &self.branches);
                 }
                 continue;
             }
@@ -267,6 +273,104 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let old = ssa.op(ic_op).result(0);
         ssa.value_mut(old).replace_all_uses(nic);
         ssa.op_mut(ic_op).erase();
+    }
+}
+
+/// 沿常量偏移的 `getelementptr` 追到根：（根，字节偏移）
+fn ptr_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> (ValueId, i64) {
+    let mut off = 0i64;
+    for _ in 0..8 {
+        let Some(g) = ssa.value(v).defining::<llvm::GEPOp>() else { break };
+        let Some(d) = crate::alias::gep_offset(ssa, &g, &crate::alias::LlvmLayout::<crate::alias::P64>::new()) else { break };
+        let Some(o) = off.checked_add(d) else { break };
+        off = o;
+        v = g.base;
+    }
+    (v, off)
+}
+
+/// 验证中（MLIRUNO_EXP_ARGOFF）：块 B 的两个指针块参数 a、b，每条入边上传进来的都满足 a = b + d（d 同一个常量，按常量偏移的
+/// gep 追到同一个根比偏移）时，B 里的 a 换成 `gep b[d]`、a 从 B 与各前驱的终结符上去掉。core::slice::sort 的 partition：
+/// 出口块同时接 gap（= lst − 8）与 lst，循环里旧的 lst 因此活过回边判断、每圈多一次加法与一次拷贝；循环头上同样的形状
+/// （gap 总落后 lst 一个元素）也一并合掉
+fn offset_args(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, branches: &BranchTable) {
+    for _ in 0..32 {
+        let mut job = None;
+        'b: for &b in ssa.region(r).blocks().iter().skip(1) {
+            let args = ssa.block(b).args().to_vec();
+            if args.len() < 2 {
+                continue;
+            }
+            let mut preds: Vec<BlockId> = Vec::new();
+            for u in ssa.block(b).preds() {
+                let Some(pb) = ssa.op(u.op).parent_block() else { continue 'b };
+                if !preds.contains(&pb) {
+                    preds.push(pb);
+                }
+            }
+            let mut ins: Vec<Vec<ValueId>> = Vec::new();
+            for &pb in &preds {
+                let Some((_, _, v)) = edge_operands(ssa, branches, pb, b) else { continue 'b };
+                if v.len() != args.len() {
+                    continue 'b;
+                }
+                ins.push(v);
+            }
+            if ins.is_empty() {
+                continue;
+            }
+            let is_ptr = |v: ValueId| crate::alias::is_llvm_ptr(ssa.value(v).ty());
+            for i in 0..args.len() {
+                if !is_ptr(args[i]) {
+                    continue;
+                }
+                for j in 0..args.len() {
+                    if i == j || !is_ptr(args[j]) {
+                        continue;
+                    }
+                    let mut d: Option<i64> = None;
+                    let ok = ins.iter().all(|e| {
+                        let ((ri, oi), (rj, oj)) = (ptr_root(ssa, e[i]), ptr_root(ssa, e[j]));
+                        let Some(dd) = oi.checked_sub(oj) else { return false };
+                        ri == rj && *d.get_or_insert(dd) == dd
+                    });
+                    if let (true, Some(d)) = (ok, d)
+                        && i32::try_from(d).is_ok()
+                    {
+                        job = Some((b, i, j, d, preds.clone()));
+                        break 'b;
+                    }
+                }
+            }
+        }
+        let Some((b, i, j, d, preds)) = job else { return };
+        let (xi, xj) = (ssa.block(b).args()[i], ssa.block(b).args()[j]);
+        let repl = if d == 0 {
+            xj
+        } else {
+            let at = ssa.block(b).first_op().map_or(At::End(b), At::Before);
+            let res = mlircontext::IntoStatic::into_static(ssa.value(xj).ty().clone());
+            let mut bld = Build::new(ssa, cx.dialects());
+            bld.value(
+                &llvm::GEPOp {
+                    base: xj,
+                    raw_constant_indices: mlircontext::Attribute::DenseArray { ty: mlircontext::Type::int(32), values: alloc::vec![mlircontext::Str::from(alloc::format!("{d}"))].into_boxed_slice() },
+                    elem_type: mlircontext::Attribute::Type(mlircontext::Type::int(8)),
+                    res,
+                    ..Default::default()
+                },
+                at,
+            )
+        };
+        ssa.value_mut(xi).replace_all_uses(repl);
+        for pb in preds {
+            let Some((term, k, mut v)) = edge_operands(ssa, branches, pb, b) else { continue };
+            v.remove(i);
+            if let Some(h) = branches.get(ssa.op(term).data().name()) {
+                h.set_operands(ssa, term, k, v);
+            }
+        }
+        ssa.block_mut(b).erase_arg(i);
     }
 }
 
