@@ -325,7 +325,12 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
             }
             // 沉到 b 的一个后继 S：S 只有 b 一个前驱、支配所有用处（同 LLVM InstCombine tryToSinkInstruction；S 只有一个前驱，
             // 不会是循环头）。转义扫描的循环里处理转义的路径也在循环体内，用处在那条路径上
-            let Some(e) = cfg.succs[b].iter().copied().find(|&e| cfg.preds[e][..] == [b] && uses.iter().all(|&u| cfg.dominates(e, u))) else { continue };
+            // 只在 b 是回边块（一边直接回循环头）时、沉到另一边：离开最紧那一圈的方向（逐字节扫描 vs 找到要转义的字节）；
+            // 循环里不在回边分岔上的块、循环外的直线代码都不动（不然 regex 解析函数挪动后活跃区间变了，静态 +360）
+            if !cfg.succs[b].contains(&l.header) {
+                continue;
+            }
+            let Some(e) = cfg.succs[b].iter().copied().find(|&e| e != l.header && cfg.preds[e][..] == [b] && uses.iter().all(|&u| cfg.dominates(e, u))) else { continue };
             let eb = cfg.blocks[e];
             let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
             ssa.op_mut(o).move_to(at);
