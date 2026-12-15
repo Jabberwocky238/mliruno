@@ -57,8 +57,6 @@ use alloc::vec::Vec;
 pub use index::{Block, Inst, InstRange};
 
 
-#[cfg(feature = "enable-serde")]
-use serde::{Deserialize, Serialize};
 
 /// Register classes.
 ///
@@ -69,7 +67,6 @@ use serde::{Deserialize, Serialize};
 /// 类别是编号（`RegClass(k)`），个数由机器描述给出；`Int` / `Float` / `Vector` 是前三个编号的惯用名。
 /// 位打包的数据结构里眼下仍是 2 位（至多 4 类），按布局泛型化之后放开。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct RegClass(u8);
 
 #[allow(non_upper_case_globals)]
@@ -140,7 +137,6 @@ impl core::fmt::Debug for RegClass {
 /// the MSB, or equivalently, declaring that indices 0..=63 are the 64
 /// integer registers and indices 64..=127 are the 64 float registers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct PReg {
     bits: u16,
 }
@@ -298,7 +294,6 @@ type Word = u64;
 /// The set is `Copy` and is guaranteed to have constant, and small,
 /// size, as it is based on a bitset internally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct PRegSet {
     bits: [Word; Self::LEN],
 }
@@ -497,7 +492,6 @@ impl core::fmt::Display for PRegSet {
 /// we need the vreg's live range in order to track the use of that
 /// location.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct VReg {
     bits: u32,
 }
@@ -571,7 +565,6 @@ impl core::fmt::Display for VReg {
 /// and will specify how many spillslots have been used when the
 /// allocation is completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct SpillSlot {
     bits: u32,
 }
@@ -635,7 +628,6 @@ impl core::fmt::Display for SpillSlot {
 /// is usually a programming error in the client, rather than a
 /// function of bad input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum OperandConstraint {
     /// Any location is fine (register or stack slot).
     Any,
@@ -672,7 +664,6 @@ impl core::fmt::Display for OperandConstraint {
 /// The "kind" of the operand: whether it reads a vreg (Use) or writes
 /// a vreg (Def).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum OperandKind {
     Def = 0,
     Use = 1,
@@ -697,7 +688,6 @@ pub enum OperandKind {
 /// the use (normally complete at "Early") and the def (normally
 /// starting at "Late"). See `Operand` for more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum OperandPos {
     Early = 0,
     Late = 1,
@@ -726,7 +716,6 @@ pub enum OperandPos {
 /// that the conflict (overlap) is properly accounted for. See
 /// comments on the constructors below for more.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct Operand {
     /// Bit-pack into 64 bits.
     ///
@@ -1122,7 +1111,6 @@ impl core::fmt::Display for Operand {
 /// An Allocation represents the end result of regalloc for an
 /// Operand.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct Allocation {
     /// Bit-pack in 32 bits.
     ///
@@ -1257,7 +1245,6 @@ impl Allocation {
 /// spillslot/stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum AllocationKind {
     None = 0,
     Reg = 1,
@@ -1415,7 +1402,6 @@ pub trait Function {
 /// describe these two insertion points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum InstPosition {
     Before = 0,
     After = 1,
@@ -1423,7 +1409,6 @@ pub enum InstPosition {
 
 /// A program point: a single point before or after a given instruction.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct ProgPoint {
     bits: u32,
 }
@@ -1520,7 +1505,6 @@ impl ProgPoint {
 
 /// An instruction to insert into the program to perform some data movement.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum Edit {
     /// Move one allocation to another. Each allocation may be a
     /// register or a stack slot (spillslot). However, stack-to-stack
@@ -1615,7 +1599,6 @@ pub trait Machine: core::fmt::Debug {
 
 /// 一类寄存器
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 struct ClassEnv {
     preferred: PRegSet,
     non_preferred: PRegSet,
@@ -1631,7 +1614,6 @@ struct ClassEnv {
 /// [`Machine`] 的现成实现：`MachineEnv::new()` 之后逐类 [`MachineEnv::class`] 登记（位宽是泛型参数），
 /// 再按需 [`MachineEnv::with_scratch`]、[`MachineEnv::with_fixed_stack_slots`]、[`MachineEnv::slot`]
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct MachineEnv {
     classes: Vec<ClassEnv>,
     fixed_stack_slots: Vec<PReg>,
@@ -1770,7 +1752,6 @@ impl Machine for MachineEnv {
 
 /// The output of the register allocator.
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct Output {
     /// How many spillslots are needed in the frame?
     pub num_spillslots: usize,
@@ -1837,7 +1818,6 @@ impl Output {
 
 /// An error that prevents allocation.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub enum RegAllocError {
     /// Critical edge is not split between given blocks.
     CritEdge(Block, Block),
