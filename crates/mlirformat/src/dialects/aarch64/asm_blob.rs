@@ -16,7 +16,7 @@ use crate::mlir;
 #[mlir::op(
     "aarch64.asm_blob",
     format = "$code (`implicit` `(` $implicit^ `)`)? attr-dict (`:` type($implicit)^)? (`->` type($defs)^)?",
-    traits(StrAttr(code), ReadsAny, WritesAny)
+    traits(StrAttr(code), CustomMemAccess)
 )]
 pub struct AsmBlob {
     /// 机器码（每字节两位十六进制，小端字节序依次排列）
@@ -25,6 +25,19 @@ pub struct AsmBlob {
     pub implicit: Vec<ValueId>,
     /// 写的寄存器（物理寄存器类型）
     pub defs: Vec<Type<'static>>,
+}
+
+/// 读写任意内存，且有序（同 volatile：不能删、不能挪、别的访存也不能越过它）：内联汇编对编译器不透明，
+/// 没有输出的（`isb` / `dmb` / 自旋提示）也必须留着。原来写成 `traits(ReadsAny, WritesAny)` 时 blob 被当成无副作用删掉了
+/// （spin_loop 的 `isb` 没了，环里的读被提出循环）
+impl crate::MemAccess for AsmBlob {
+    fn mem_access(&self, _: &crate::SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
+        let mut r = crate::Access::read_any(crate::AccessResource::Memory);
+        let mut w = crate::Access::write_any(crate::AccessResource::Memory);
+        r.ordered = true;
+        w.ordered = true;
+        Some(alloc::vec![r, w])
+    }
 }
 
 impl AsmBlob {

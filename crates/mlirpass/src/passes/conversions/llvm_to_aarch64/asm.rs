@@ -182,6 +182,10 @@ impl<'a> Rule<'a> for InlineAsm {
         for t in &live_in {
             let Ok(reg) = DataReg::try_from(t) else { return false };
             let Some(k) = key(reg) else { return false };
+            // 31 号通用寄存器（零寄存器 / sp）不是约束给的输入：`cset w1, ne` 即 `csinc w1, wzr, wzr, eq`
+            if !k.0 && k.1 == 31 {
+                continue;
+            }
             if !given.iter().any(|(g, _)| *g == k) {
                 return false;
             }
