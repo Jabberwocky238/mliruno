@@ -1337,10 +1337,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     }
                 }
 
-                if self.ctx.split_calls {
-                    if let Some(p) = self.call_free_region_split(bundle, lowest_cost_split_conflict_point) {
-                        split_at_point = p;
-                    }
+                let mut region = None;
+                if self.ctx.split_loops {
+                    region = self.loop_region_split(bundle);
+                }
+                if region.is_none() && self.ctx.split_calls {
+                    region = self.call_free_region_split(bundle, lowest_cost_split_conflict_point);
+                }
+                if let Some(p) = region {
+                    split_at_point = p;
                 }
 
                 self.split_and_requeue_bundle(
@@ -1373,6 +1378,57 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的连续块段：都比冲突所在块深（内层环）、都不含调用。
     /// 取 bundle 在段里使用最多的那段，且段里的使用要过 bundle 全部使用的一半（否则切下一小段、剩下的大段反而分不到寄存器，
     /// regex 上 14→31 处栈访问）；段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，不再和调用冲突
+    /// `bundle` 覆盖的块里比最浅处深的连续块段（环，可以含调用），取 bundle 使用最多、且过全部使用一半的那段；段起点在 bundle
+    /// 里面就切在起点，否则切在段终点（同 LLVM greedy 的 region split）。regex epsilon_closure：热环里有一次 memcpy，环里
+    /// x19 / x20 / x22 / x23 / x27 / x28 全空着，十几个环不变值却因为在环外和别的值冲突而整段溢出，每圈读栈
+    fn loop_region_split(&self, bundle: LiveBundleIndex) -> Option<ProgPoint> {
+        let cfg = &self.ctx.cfginfo;
+        let ranges = &self.ctx.bundles[bundle].ranges;
+        let start = ranges.first()?.range.from;
+        let end = ranges.last()?.range.to;
+        let first = cfg.insn_block[start.inst().index()].index();
+        let last = cfg.insn_block[end.prev().inst().index()].index();
+        let base = (first..=last).map(|b| cfg.approx_loop_depth[b]).min()?;
+        let uses_in = |from: ProgPoint, to: ProgPoint| -> usize {
+            ranges
+                .iter()
+                .filter(|e| e.range.from < to && from < e.range.to)
+                .map(|e| self.ctx.ranges[e.index].uses.iter().filter(|u| u.pos >= from && u.pos < to).count())
+                .sum()
+        };
+        let total = uses_in(start, end);
+        let mut best: Option<(usize, ProgPoint, ProgPoint)> = None;
+        let mut b = first;
+        while b <= last {
+            if cfg.approx_loop_depth[b] <= base {
+                b += 1;
+                continue;
+            }
+            let s = b;
+            while b < last && cfg.approx_loop_depth[b + 1] > base {
+                b += 1;
+            }
+            let from = cfg.block_entry[s];
+            let to = cfg.block_exit[b].next();
+            let n = uses_in(from, to);
+            if n > 0 && best.is_none_or(|(m, _, _)| n > m) {
+                best = Some((n, from, to));
+            }
+            b += 1;
+        }
+        let (n, from, to) = best?;
+        if 2 * n <= total {
+            return None;
+        }
+        if from > start && from < end {
+            return Some(from);
+        }
+        if to > start && to < end {
+            return Some(to);
+        }
+        None
+    }
+
     fn call_free_region_split(&self, bundle: LiveBundleIndex, conflict: ProgPoint) -> Option<ProgPoint> {
         let cfg = &self.ctx.cfginfo;
         let calls = &self.ctx.block_calls;
