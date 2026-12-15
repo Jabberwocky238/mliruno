@@ -19,7 +19,7 @@ use mlirformat::{Exec, SsaCfg};
 use regalloc2::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
-use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
+use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的寄存器分配与栈帧
@@ -72,6 +72,10 @@ impl Pass for Aarch64RegAlloc {
 
 /// 值的寄存器：类与物理编号（`None` 为虚拟）
 pub(super) fn reg_of(t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
+    // 寄存器元组 `!aarch64.v<N>x<排列>`：N 个连号向量寄存器是第 N 类（Q2 / Q3 / Q4，见 [`Aarch64::tuples`]）
+    if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
+        return Some((RegClass::new(l.n), l.num));
+    }
     if let Ok(g) = Gpr::try_from(t) {
         return Some((RegClass::Int, g.num));
     }
@@ -1232,7 +1236,7 @@ impl Isa for Aarch64 {
     /// 当作调用者保存会弄坏调用方的 d8–d15，当作被调者保存又放不住跨调用的向量
     fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
         let mut regs = self.regs(with_fp);
-        let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
+        let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q) || <aarch64::VRegList as mlirformat::Reg>::from_type(t).is_ok();
         // v8–v15 被调用方只保存低 64 位：只有调用之后还活着的 128 位值才不能放进它们（同 LLVM 按活跃区间看）。
         // 块级活跃分析（只看 128 位值；块参数在块头定义，跳转实参是终结符的 operand），再逐块从块末往前扫到每个调用。
         // 不返回的调用（`bl` panic 之后 `brk`）之后什么都不活，不算
@@ -1300,6 +1304,34 @@ impl Isa for Aarch64 {
         reg_of(t)
     }
 
+    /// `ld2..4` / `st2..4` / `tbl` 多表的连号向量寄存器：Q2 / Q3 / Q4 是第 2 / 3 / 4 类，模 32 绕回、不对齐
+    fn tuples(&self) -> Vec<Tuple> {
+        (2..=4).map(|n| Tuple { class: RegClass::new(n), base: RegClass::Float, n, modulus: 32 }).collect()
+    }
+
+    fn tuple_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<TupleOp> {
+        if ssa.op(op).get::<aarch64::VTuple>().is_some() {
+            return Some(TupleOp::Make);
+        }
+        ssa.op(op).get::<aarch64::VTupleGet>().map(|g| TupleOp::Get(g.index))
+    }
+
+    fn tuple_get(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, tuple: ValueId, i: u8) -> ValueId {
+        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(cx.ssa.value(tuple).ty()).expect("元组类型");
+        let rd = aarch64::VReg { q: l.q, size: l.size, num: l.num.map(|n| (n + i) % 32) };
+        cx.val(c, &aarch64::VTupleGet { tuple, index: i, rd, ..Default::default() })
+    }
+
+    fn tuple_make(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, parts: &[ValueId], ty: &Type<'_>) -> ValueId {
+        let rd = <aarch64::VRegList as mlirformat::Reg>::from_type(ty).expect("元组类型");
+        cx.val(c, &aarch64::VTuple { parts: parts.to_vec(), rd, ..Default::default() })
+    }
+
+    fn tuple_part_ty(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+        let l = <aarch64::VRegList as mlirformat::Reg>::from_type(t).expect("元组类型");
+        mlirformat::Reg::to_type(aarch64::VReg { q: l.q, size: l.size, num: Some(n) })
+    }
+
     /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），`blr <Xn>` → `br x16 / x17`（`aarch64.tail_br`）；隐式读参数寄存器与读回的 x30
     /// `bl`，以及跳转地址在 x0–x17 的 `blr`（尾声不恢复这些寄存器，拆完栈帧地址还在）
     fn can_tail_call(&self, ssa: &SsaCfg<'_>, call: OpId) -> bool {
@@ -1330,6 +1362,9 @@ impl Isa for Aarch64 {
     }
 
     fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
+        if let Ok(l) = <aarch64::VRegList as mlirformat::Reg>::from_type(t) {
+            return mlirformat::Reg::to_type(aarch64::VRegList { num: Some(n), ..l });
+        }
         if let Ok(g) = Gpr::try_from(t) {
             return Gpr { num: Some(n), ..g }.into();
         }

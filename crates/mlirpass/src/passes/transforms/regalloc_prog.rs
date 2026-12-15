@@ -16,7 +16,7 @@ use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
 use regalloc2::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
-use super::regalloc::{Isa, RegFile};
+use super::regalloc::{Isa, RegFile, TupleOp};
 use crate::BranchTable;
 
 /// 指令的一个 operand 对应 IR 里的什么
@@ -322,6 +322,8 @@ impl Prog {
                             Operand::reg_fixed_def(vr, pr)
                         }
                         (None, Some(k)) => Operand::reg_reuse_def(vr, k),
+                        // 组元组：结果早定义，分配后把输入拷进各单元时不会盖掉别的输入
+                        (None, None) if isa.tuple_op(ssa, o) == Some(TupleOp::Make) => Operand::new(vr, OperandConstraint::Reg, OperandKind::Def, OperandPos::Early),
                         (None, None) if tied.is_empty() && let Some(&pr) = hints.get(&v) => Operand::reg_fixed_def(vr, pr),
                         (None, None) => Operand::reg_def(vr),
                     });

@@ -122,9 +122,10 @@ impl RegFile {
     }
 
     /// 分配器的机器描述：各类寄存器、位宽（溢出槽单元数由位宽推出）
-    fn env<I: Isa>(&self) -> MachineEnv {
-        let mut preferred = [PRegSet::empty(); 3];
-        let mut non_preferred = [PRegSet::empty(); 3];
+    /// 元组类（`tuples`）的首单元：各单元都可分配才行，都是调用者保存的优先
+    fn env<I: Isa>(&self, tuples: &[Tuple]) -> MachineEnv {
+        let mut preferred = [PRegSet::empty(); RegClass::MAX_CLASSES];
+        let mut non_preferred = [PRegSet::empty(); RegClass::MAX_CLASSES];
         for k in &self.classes {
             for &n in &k.caller {
                 preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
@@ -133,7 +134,54 @@ impl RegFile {
                 non_preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
             }
         }
-        MachineEnv::new().class::<I::IntWidth>(RegClass::Int, preferred[0], non_preferred[0]).class::<I::FloatWidth>(RegClass::Float, preferred[1], non_preferred[1])
+        let mut env = MachineEnv::new().class::<I::IntWidth>(RegClass::Int, preferred[0], non_preferred[0]).class::<I::FloatWidth>(RegClass::Float, preferred[1], non_preferred[1]);
+        for t in tuples {
+            let Some(k) = self.class(t.base) else { continue };
+            let (mut pre, mut non) = (PRegSet::empty(), PRegSet::empty());
+            for first in 0..t.modulus {
+                let units: Vec<u8> = (0..t.n).map(|i| (first + i) % t.modulus).collect();
+                if units.iter().all(|u| k.caller.contains(u)) {
+                    pre.add(PReg::new(usize::from(first), t.class));
+                } else if units.iter().all(|u| k.caller.contains(u) || k.callee.contains(u)) {
+                    non.add(PReg::new(usize::from(first), t.class));
+                }
+            }
+            env = env.tuple(t.class, t.base, t.n, t.modulus, pre, non);
+        }
+        env
+    }
+}
+
+/// 寄存器元组类：`n` 个编号连续（模 `modulus` 绕回）的 `base` 类寄存器，首寄存器的编号作元组的编号
+#[derive(Clone, Copy)]
+pub(super) struct Tuple {
+    pub(super) class: RegClass,
+    pub(super) base: RegClass,
+    pub(super) n: u8,
+    pub(super) modulus: u8,
+}
+
+/// 元组伪 op
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TupleOp {
+    /// 组元组：结果早定义（不与各输入共用寄存器），分配后输入不在对应单元上时先拷过去
+    Make,
+    /// 取第几个单元：结果不在那个单元上时，分配后从那个单元拷过去
+    Get(u8),
+}
+
+/// 位置 `l`（类 `class` 的值所在）占的各基本位置：元组类的寄存器 / 栈槽展开成各单元的，其余就是它自己
+fn pieces(env: &MachineEnv, class: RegClass, l: Loc) -> Vec<Loc> {
+    let units: Vec<PReg> = env.units(PReg::new(0, class)).collect();
+    if units.len() <= 1 {
+        return vec![l];
+    }
+    match l {
+        Loc::Reg(_, n) => env.units(PReg::new(usize::from(n), class)).map(|u| Loc::Reg(u.class().index() as u8, u.hw_enc() as u8)).collect(),
+        Loc::Slot(s) => {
+            let step = env.spillslot_size(units[0].class());
+            (0..units.len()).map(|i| Loc::Slot(s + i * step)).collect()
+        }
     }
 }
 
@@ -227,6 +275,26 @@ pub(super) trait Isa {
     /// `op` 在调用之外额外破坏的通用寄存器
     fn clobbers(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Vec<u8> {
         Vec::new()
+    }
+    /// 寄存器元组类（缺省没有）：分配器按单元查冲突、把元组的搬运拆成逐个单元的；只有给了元组类的目标才会调下面几个元组方法
+    fn tuples(&self) -> Vec<Tuple> {
+        Vec::new()
+    }
+    /// `op` 是组元组 / 取元组单元的伪 op
+    fn tuple_op(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<TupleOp> {
+        None
+    }
+    /// 就位地取元组 `tuple`（已分到寄存器）的第 `i` 个单元：结果就是那个单元本身，不出指令
+    fn tuple_get(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _tuple: ValueId, _i: u8) -> ValueId {
+        unreachable!("目标没有寄存器元组")
+    }
+    /// 就位地组元组：`parts` 依次就是类型 `ty`（带首单元编号）的各单元，不出指令
+    fn tuple_make(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _parts: &[ValueId], _ty: &Type<'_>) -> ValueId {
+        unreachable!("目标没有寄存器元组")
+    }
+    /// 元组类型 `t` 的一个单元单独放在寄存器 `n` 时的类型（单元单独读回栈槽用）
+    fn tuple_part_ty(&self, _t: &Type<'_>, _n: u8) -> Type<'static> {
+        unreachable!("目标没有寄存器元组")
     }
     /// 比较的操作数是符号扩展、标志的使用者都只看扩展前后一致的条件时，改成直接比较扩展前的窄值（`MLIRUNO_EXP_CMPNARROW`），
     /// 扩展没人用了就删；改了为真
@@ -335,6 +403,15 @@ impl Loc {
 struct Held {
     vregs: Vec<VReg>,
     value: Option<ValueId>,
+    /// 放的是元组的一个单元时：第几个，以及 `value` 是整个元组（单元就位在这里）还是单独的这个单元
+    part: Option<Part>,
+}
+
+/// 元组的一个单元
+#[derive(Clone, Copy)]
+struct Part {
+    index: u8,
+    whole: bool,
 }
 
 /// 各位置里放着什么
@@ -477,7 +554,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints, self.exp.chain_hint, self.exp.entry_arg_unify)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
-        let env = regs.env::<I>();
+        let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
     }
@@ -497,8 +574,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         let slots = self.used;
         self.used += 8 * out.num_spillslots as i64;
-        let in_regs = self.spill_regs(&prog, &out, &regs)?;
-        let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs)?;
+        let in_regs = self.spill_regs(&prog, &out, &regs, &env)?;
+        let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs, &env)?;
         if let Some(class) = self.isa.spill_class() {
             saved.extend(in_regs.values().filter(|&&n| regs.is_callee(class, n)).map(|&n| (class, n)));
         }
@@ -1752,7 +1829,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
 
     /// 整数溢出槽改放进寄存器（[`Isa::spill_class`] 那一类里函数没用到的）：槽 → 寄存器，用得最多的槽先放。
     /// 不含调用的函数先用调用者保存的，含调用的只用被调用者保存的（序言里保存）
-    fn spill_regs(&self, prog: &Prog, out: &Output, regs: &RegFile) -> Result<BTreeMap<usize, u8>, String> {
+    fn spill_regs(&self, prog: &Prog, out: &Output, regs: &RegFile, env: &MachineEnv) -> Result<BTreeMap<usize, u8>, String> {
         let Some(class) = self.isa.spill_class() else { return Ok(BTreeMap::new()) };
         let Some(k) = regs.class(class) else { return Ok(BTreeMap::new()) };
         let mut used: BTreeSet<u8> = BTreeSet::new();
@@ -1783,7 +1860,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     InstOrEdit::Inst(inst) => {
                         for &a in out.inst_allocs(inst) {
-                            note(Loc::of(a)?, &mut used);
+                            let l = Loc::of(a)?;
+                            match a.as_reg() {
+                                // 元组占的各单元都算用到
+                                Some(r) => env.units(r).for_each(|u| note(Loc::Reg(u.class().index() as u8, u.hw_enc() as u8), &mut used)),
+                                None => note(l, &mut used),
+                            }
                         }
                         calls |= prog.clobbers(inst) != PRegSet::empty();
                     }
@@ -1798,7 +1880,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 第 4 步：按 regalloc2 的结果改 IR（`slots`：溢出槽区起点；`in_regs`：改放进寄存器的槽）。返回用到的被调用者保存寄存器
-    fn rewrite(&mut self, prog: &Prog, out: &Output, regs: &RegFile, slots: i64, in_regs: &BTreeMap<usize, u8>) -> Result<BTreeSet<(RegClass, u8)>, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn rewrite(&mut self, prog: &Prog, out: &Output, regs: &RegFile, slots: i64, in_regs: &BTreeMap<usize, u8>, env: &MachineEnv) -> Result<BTreeSet<(RegClass, u8)>, String> {
+        // 有寄存器元组类：元组值按单元记位置（搬运已由分配器拆成逐个单元的）
+        let tupled = !self.isa.tuples().is_empty();
         let mut ends: Vec<Option<State>> = vec![None; prog.num_blocks()];
         let mut saved: BTreeSet<(RegClass, u8)> = BTreeSet::new();
         let note = |l: Loc, saved: &mut BTreeSet<(RegClass, u8)>| {
@@ -1832,14 +1917,15 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                             let l = Loc::of(allocs[k])?;
                             match *slot {
                                 Slot::Arg(v, vr) => {
-                                    st.at.insert(l, Held { vregs: vec![vr], value: Some(v) });
+                                    st.at.insert(l, Held { vregs: vec![vr], value: Some(v), part: None });
                                 }
                                 Slot::Param(vr) => match st.at.get_mut(&l) {
                                     Some(h) => h.vregs.push(vr),
                                     None => return Err(format!("块参数 {vr:?} 所在的 {l:?} 里什么都没有")),
                                 },
                                 Slot::Use(i, vr) => {
-                                    let v = st.value(l, vr)?;
+                                    let ps = if tupled { pieces(env, vr.class(), l) } else { Vec::new() };
+                                    let v = if ps.len() > 1 { self.tuple_value(prog, &mut st, &mut c, vr, l, &ps)? } else { st.value(l, vr)? };
                                     let o = op.expect("真指令");
                                     if self.ssa().op(o).operand(i) != v {
                                         self.cx.ssa.op_mut(o).set_operand(i, v);
@@ -1857,24 +1943,80 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                                 }
                             }
                         }
+                        // 组元组：结果早定义、不与输入共用寄存器，不在对应单元上的输入先拷过去
+                        if tupled
+                            && let Some(o) = op
+                            && self.isa.tuple_op(self.ssa(), o) == Some(TupleOp::Make)
+                        {
+                            let k = prog.slots(inst).iter().position(|s| matches!(s, Slot::Def(..))).ok_or_else(|| String::from("组元组没有结果"))?;
+                            let Slot::Def(_, vr) = prog.slots(inst)[k] else { unreachable!() };
+                            for (i, u) in pieces(env, vr.class(), Loc::of(allocs[k])?).into_iter().enumerate() {
+                                let Loc::Reg(_, want) = u else { return Err(String::from("元组被分到了栈槽")) };
+                                let v = self.ssa().op(o).operand(i);
+                                if self.isa.reg_of(self.ssa().value(v).ty()).and_then(|r| r.1) != Some(want) {
+                                    let m = self.isa.mv(&mut self.cx, &mut c, v, want);
+                                    self.cx.ssa.op_mut(o).set_operand(i, m);
+                                }
+                            }
+                        }
                         // 调用破坏的寄存器里不再有东西
                         for r in prog.clobbers(inst) {
                             st.at.remove(&Loc::Reg(r.class().index() as u8, r.hw_enc() as u8));
                         }
                         // 再写：结果的类型换成分到的寄存器
+                        let mut after: Vec<(ValueId, Loc, VReg)> = Vec::new();
                         for (k, slot) in prog.slots(inst).iter().enumerate() {
                             let Slot::Def(i, vr) = *slot else { continue };
                             let l = Loc::of(allocs[k])?;
                             let Loc::Reg(_, n) = l else { return Err(String::from("结果被分到了栈槽")) };
-                            note(l, &mut saved);
                             let o = op.expect("真指令");
                             let r = self.ssa().op(o).result(i);
-                            let t = self.isa.assign(self.ssa().value(r).ty(), n);
-                            self.cx.ssa.value_mut(r).set_ty(t);
-                            st.at.insert(l, Held { vregs: vec![vr], value: Some(r) });
+                            let ps = if tupled { pieces(env, vr.class(), l) } else { Vec::new() };
+                            if ps.len() > 1 {
+                                // 元组：各单元都记上
+                                let t = self.isa.assign(self.ssa().value(r).ty(), n);
+                                self.cx.ssa.value_mut(r).set_ty(t);
+                                for (j, &u) in ps.iter().enumerate() {
+                                    note(u, &mut saved);
+                                    st.at.insert(u, Held { vregs: vec![vr], value: Some(r), part: Some(Part { index: j as u8, whole: true }) });
+                                }
+                                continue;
+                            }
+                            note(l, &mut saved);
+                            // 取元组单元：结果就位在那个单元上；分到别的寄存器时在 op 之后拷过去
+                            let unit = match (tupled, self.isa.tuple_op(self.ssa(), o)) {
+                                (true, Some(TupleOp::Get(idx))) => {
+                                    let tuple = self.ssa().op(o).operand(0);
+                                    let Some((tc, Some(first))) = self.isa.reg_of(self.ssa().value(tuple).ty()) else {
+                                        return Err(String::from("取元组单元的元组不在寄存器里"));
+                                    };
+                                    match pieces(env, tc, Loc::Reg(tc.index() as u8, first)).get(usize::from(idx)) {
+                                        Some(&Loc::Reg(_, u)) => Some(u),
+                                        _ => return Err(format!("元组没有第 {idx} 个单元")),
+                                    }
+                                }
+                                _ => None,
+                            };
+                            match unit {
+                                Some(u) if u != n => {
+                                    let t = self.isa.assign(self.ssa().value(r).ty(), u);
+                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    after.push((r, l, vr));
+                                }
+                                _ => {
+                                    let t = self.isa.assign(self.ssa().value(r).ty(), n);
+                                    self.cx.ssa.value_mut(r).set_ty(t);
+                                    st.at.insert(l, Held { vregs: vec![vr], value: Some(r), part: None });
+                                }
+                            }
                         }
                         if let Some(o) = op {
                             c.at = At::After(o);
+                        }
+                        for (r, l, vr) in after {
+                            let Loc::Reg(_, n) = l else { unreachable!() };
+                            let m = self.isa.mv(&mut self.cx, &mut c, r, n);
+                            st.at.insert(l, Held { vregs: vec![vr], value: Some(m), part: None });
                         }
                     }
                 }
@@ -1887,7 +2029,16 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// regalloc2 的一次搬运：寄存器间拷贝、读栈槽、写栈槽（`in_regs` 里的槽是另一类的寄存器，跨类拷贝）
     #[allow(clippy::too_many_arguments)]
     fn edit(&mut self, prog: &Prog, st: &mut State, c: &mut Cursor, from: Loc, to: Loc, slots: i64, in_regs: &BTreeMap<usize, u8>, regs: &RegFile) -> Result<(), String> {
-        let held = st.at.get(&from).cloned().ok_or_else(|| format!("搬运的源 {from:?} 里什么都没有"))?;
+        let mut held = st.at.get(&from).cloned().ok_or_else(|| format!("搬运的源 {from:?} 里什么都没有"))?;
+        // 元组就位在这里的一个单元单独搬：先就位地取出这个单元
+        if let Some(p) = held.part
+            && p.whole
+        {
+            let piece = self.isa.tuple_get(&mut self.cx, c, held.value.expect("寄存器里有值"), p.index);
+            held.value = Some(piece);
+            held.part = Some(Part { whole: false, ..p });
+            st.at.insert(from, held.clone());
+        }
         let sp1 = self.sp1;
         let value = match (from, to) {
             (Loc::Reg(..), Loc::Reg(_, n)) => Some(self.isa.mv(&mut self.cx, c, held.value.expect("寄存器里有值"), n)),
@@ -1900,6 +2051,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let n = in_regs[&s];
                 let ty = phys(self.isa, regs, class, n);
                 Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), &ty, n))
+            }
+            (Loc::Slot(s), Loc::Reg(_, n)) if held.part.is_some() => {
+                let ty = self.isa.tuple_part_ty(self.ssa().value(prog.value(held.vregs[0])).ty(), n);
+                Some(self.isa.load(&mut self.cx, c, &ty, sp1, slots + 8 * s as i64, n))
             }
             (Loc::Slot(s), Loc::Reg(_, n)) => {
                 // 共用这个位置的值里最宽的（同宽取头一个）：块参数比跳转实参宽时按块参数读满
@@ -1917,8 +2072,38 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             (Loc::Slot(_), Loc::Slot(_)) => return Err(String::from("regalloc2 给了栈槽到栈槽的搬运")),
         };
-        st.at.insert(to, Held { vregs: held.vregs, value });
+        st.at.insert(to, Held { vregs: held.vregs, value, part: held.part });
         Ok(())
+    }
+
+    /// 元组 vreg `vr` 在寄存器 `l`（各单元 `ps`）里的值：各单元还是原来那个就位的元组时直接用它，否则就位地重组一个
+    fn tuple_value(&mut self, prog: &Prog, st: &mut State, c: &mut Cursor, vr: VReg, l: Loc, ps: &[Loc]) -> Result<ValueId, String> {
+        let mut held: Vec<Held> = Vec::new();
+        let mut same = true;
+        for (j, u) in ps.iter().enumerate() {
+            let h = st.at.get(u).filter(|h| h.vregs.contains(&vr) && h.part.is_some_and(|p| usize::from(p.index) == j)).cloned();
+            let h = h.ok_or_else(|| format!("regalloc2 说 {vr:?} 的第 {j} 个单元在 {u:?}，这里记的不是它"))?;
+            if h.value.is_none() {
+                return Err(format!("{u:?} 是栈槽，不能直接当 operand"));
+            }
+            same &= h.part.is_some_and(|p| p.whole) && h.value == held.first().map_or(h.value, |f| f.value);
+            held.push(h);
+        }
+        if same {
+            return held.first().and_then(|h| h.value).ok_or_else(|| String::from("空元组"));
+        }
+        let mut parts: Vec<ValueId> = Vec::new();
+        for (j, h) in held.iter().enumerate() {
+            let v = h.value.expect("寄存器里有值");
+            parts.push(if h.part.is_some_and(|p| p.whole) { self.isa.tuple_get(&mut self.cx, c, v, j as u8) } else { v });
+        }
+        let Loc::Reg(_, n) = l else { return Err(String::from("元组不在寄存器里")) };
+        let ty = self.isa.assign(self.ssa().value(prog.value(vr)).ty(), n);
+        let t = self.isa.tuple_make(&mut self.cx, c, &parts, &ty);
+        for (j, (&u, h)) in ps.iter().zip(held).enumerate() {
+            st.at.insert(u, Held { vregs: h.vregs, value: Some(t), part: Some(Part { index: j as u8, whole: true }) });
+        }
+        Ok(t)
     }
 
     /// 删掉块参数与跳转实参（值已经在形参该在的位置了）
