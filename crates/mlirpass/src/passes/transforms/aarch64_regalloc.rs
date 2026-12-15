@@ -1480,6 +1480,17 @@ impl Isa for Aarch64 {
         }
     }
 
+    /// `adrp` + `add :lo12:sym`（表地址）：两条都不读别的寄存器，直接在 `rd` 里重算
+    fn remat_into(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, def: OpId, rd: u8) -> Option<ValueId> {
+        let a = cx.ssa.op(def).get::<aarch64::AddImm>()?;
+        if !matches!(a.imm, Lo12::Symbol(_)) || a.lsl12 {
+            return None;
+        }
+        let p = cx.ssa.value(a.rn).defining::<aarch64::Adrp>()?;
+        let page = cx.val(c, &aarch64::Adrp { rd: Gpr::x(rd), target: p.target.clone() });
+        Some(cx.val(c, &aarch64::AddImm { rn: page, rd: Gpr::x(rd), imm: a.imm.clone(), lsl12: false }))
+    }
+
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
         let rd_g = Gpr::x(rd);
         let m = v.unsigned_abs();

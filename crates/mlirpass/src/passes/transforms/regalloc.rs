@@ -232,6 +232,12 @@ pub(super) trait Isa {
     }
     /// 通用寄存器 `rd = base + v`（`base` 是 sp 或帧指针等；`v` 可为负，可放不进立即数）
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
+
+    /// 溢出的值由不读别的寄存器的指令算出（aarch64 的 `adrp` + `add :lo12:` 表地址）时，在 `rd` 里重算一份代替读栈槽
+    /// （`MLIRUNO_EXP_REMATRELOAD`）；算不出给 `None`
+    fn remat_into(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _def: OpId, _rd: u8) -> Option<ValueId> {
+        None
+    }
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
     /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
@@ -433,6 +439,9 @@ struct Exp {
     arg_redirect: bool,
     /// `MLIRUNO_EXP_REMATPRED`：常量重做时，块的唯一前驱块尾装着它（之后没有调用）就直接用前驱那份（[`Func::remat`]）
     remat_pred: bool,
+    /// `MLIRUNO_EXP_REMATRELOAD`：读回溢出的表地址时改成重算（[`Isa::remat_into`]；deflate decompress_fast 里 adrp 表地址
+    /// 溢出进栈、环里每圈读回）
+    remat_reload: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -449,6 +458,7 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
+            remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
@@ -2089,8 +2099,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     _ => Some(v),
                 });
                 let v = widest.ok_or_else(|| format!("栈槽 {s} 里没有值"))?;
-                let ty = self.isa.assign(self.ssa().value(v).ty(), n);
-                Some(self.isa.load(&mut self.cx, c, &ty, sp1, slots + 8 * s as i64, n))
+                let remat = if self.exp.remat_reload && held.vregs.len() == 1
+                    && let Some(d) = self.ssa().value(v).defining_op()
+                {
+                    self.isa.remat_into(&mut self.cx, c, d, n)
+                } else {
+                    None
+                };
+                match remat {
+                    Some(r) => Some(r),
+                    None => {
+                        let ty = self.isa.assign(self.ssa().value(v).ty(), n);
+                        Some(self.isa.load(&mut self.cx, c, &ty, sp1, slots + 8 * s as i64, n))
+                    }
+                }
             }
             (Loc::Reg(..), Loc::Slot(s)) => {
                 self.isa.spill(&mut self.cx, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
