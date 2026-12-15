@@ -50,6 +50,7 @@ impl Pass for Aarch64ExtElim {
             merge_flags(ssa, region);
             merge_flags_across(ssa, region);
             cset_add_to_cinc(ssa, region, cx.dialects());
+            cset_branch(ssa, region, cx.dialects());
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
             for _ in 0..8 {
                 if !round(ssa, region, &table, &branches) {
@@ -456,6 +457,44 @@ fn merge_flags_across(ssa: &mut SsaCfg<'_>, region: RegionId) {
                 continue 'again;
             }
             break;
+        }
+    }
+}
+
+/// `c = cset`（`csinc c, zr, zr, k`：k 成立时 0）给 `cbz` / `cbnz` 用：改成 `b.cond`（`cbz` 取 k，`cbnz` 取 !k），
+/// 同 LLVM 的 `cmp; b.hs`。只在比较与分支同块、中间不写标志时（直接读原标志）；`cset` 没人用了就删。分支前重算比较
+/// 不划算（`cset; cbz` 换成 `cmp; b.cond` 一样多，比较的操作数还要活得更久；展开的循环里同一个 `cset` 给八处入口
+/// 用时反而每处多一条）
+fn cset_branch(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{BCond, Cbnz, Cbz, Cond, Csinc};
+    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
+    for b in ssa.region(region).blocks().to_vec() {
+        let Some(t) = ssa.block(b).ops().last() else { continue };
+        // `attrs`：可丢弃属性（分支权重）原样带到新分支
+        let (rt, dest, dest_args, fall, fall_args, attrs, on_zero) = if let Some(c) = ssa.op(t).get::<Cbz>() {
+            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, true)
+        } else if let Some(c) = ssa.op(t).get::<Cbnz>() {
+            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, false)
+        } else {
+            continue;
+        };
+        let Some(s) = ssa.value(rt).defining::<Csinc>() else { continue };
+        if !zr(ssa, s.rn) || !zr(ssa, s.rm) || s.rd.num.is_some() {
+            continue;
+        }
+        let Some(cmp) = ssa.value(s.flags).defining_op() else { continue };
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let flags = match ops.iter().position(|&o| o == cmp) {
+            Some(i) if ops[i + 1..ops.len() - 1].iter().all(|&o| !writes_flags(ssa, o)) => s.flags,
+            _ => continue,
+        };
+        let cond = if on_zero { s.cond.0 } else { s.cond.0 ^ 1 };
+        put(ssa, dialects, &BCond { flags, cond: Cond(cond), dest, dest_args, fall, fall_args, attrs }, t);
+        ssa.op_mut(t).erase();
+        if !ssa.value(rt).has_uses()
+            && let Some(d) = ssa.value(rt).defining_op()
+        {
+            ssa.op_mut(d).erase();
         }
     }
 }
