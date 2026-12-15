@@ -787,10 +787,12 @@ struct Br;
 /// 不先合并，内联就把 medium 复制四份（自身 Ir 比 LLVM 多 75%）
 struct SinkCommonTail;
 
-/// `o` 能下沉：不是终结符、没有 region、结果没人用
+/// `o` 能下沉：不是终结符、没有 region、结果没人用；`llvm.landingpad` 不沉：它必须是展开出口块的第一条（落地块里存异常的
+/// 两次写被删掉以后结果没人用，几个落地块的 landingpad 一模一样，沉到公共后继就只剩跳转，invoke 选不了指令——
+/// MLIRUNO_UNWIND=1 编 serde 的 core::intrinsics::fabs）
 fn sinkable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let x = ssa.op(o);
-    x.regions().is_empty() && x.successors().is_empty() && x.results().iter().all(|&r| !ssa.value(r).has_uses())
+    x.regions().is_empty() && x.successors().is_empty() && !x.is::<llvm::LandingpadOp>() && x.results().iter().all(|&r| !ssa.value(r).has_uses())
 }
 
 /// 两个 op 完全相同（操作数是同一批值）
