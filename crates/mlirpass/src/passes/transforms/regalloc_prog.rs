@@ -100,7 +100,7 @@ pub(super) const ENTRY_ARG_UNIFY: bool = false;
 /// 拷进固定寄存器的值在唯一前驱链上的块里定义时也提示（[`def_hints`]，链上没人碰那个寄存器）；验证完再打开
 const CHAIN_HINT: bool = false;
 
-fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
@@ -162,7 +162,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 let [r] = ssa.op(c).results() else { continue };
                 let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
                 let (Some((cs, Some(n))), Some((cr, None))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
-                if cs != cr || !regs.allocatable(cs, n) || !super::machine::same_kind(st, rt) || hints.contains_key(r) || ssa.value(s).uses().len() != 1 {
+                if cs != cr || !regs.allocatable(cs, n) || !super::machine::same_kind(st, rt) || hints.contains_key(r) || ssa.value(s).uses().len() != 1 || !entry_hints.contains(r) {
                     continue;
                 }
                 hints.insert(*r, PReg::new(usize::from(n), cs));
@@ -246,12 +246,12 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let units = CLASSES.map(|c| isa.slot_units(c));
-        let hints = def_hints(ssa, region, isa, regs, branches);
+        let hints = def_hints(ssa, region, isa, regs, branches, entry_hints);
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), units };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();

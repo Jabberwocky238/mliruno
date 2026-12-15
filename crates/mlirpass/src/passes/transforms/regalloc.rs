@@ -319,6 +319,8 @@ const EDGE_COPY_SINK: bool = true;
 const REMAT_OFF_LOOP: bool = false;
 /// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
 const EDGE_ARG_SINK: bool = false;
+/// 分配前合并每条进边都传同一个值的两个块参数（[`Func::dedup_params`]）；验证完再打开
+const PARAM_DEDUP: bool = false;
 /// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
 const TAIL_DUP_RET: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
@@ -353,13 +355,15 @@ struct Func<'s, 'a, 'i, I: Isa> {
     tail_ok: bool,
     /// 入口存返回地址的 op（[`Func::save_return_address`]）
     ra_store: Option<OpId>,
+    /// 入口参数拷贝里可以提示定义在参数寄存器的（不跨调用；[`Func::unify_entry_args`]）
+    entry_hints: BTreeSet<ValueId>,
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, entry_hints: BTreeSet::new() }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -369,6 +373,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
+        if PARAM_DEDUP {
+            self.dedup_params();
+        }
         if IV_REBASE {
             self.iv_rebase();
         }
@@ -407,13 +414,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if let Some(n) = lend {
             regs.lend(n);
         }
-        let mut prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+        let mut prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let mut out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
         // 借出了现算地址的寄存器、帧却大到偏移可能放不进立即数（溢出区 + 保存区 + 帧对象，按 4 字节缩放的 12 位估）：收回重分配
         if lend.is_some() && self.used + 8 * out.num_spillslots as i64 + SAVE_AREA + frame >= ADDR_FREE {
             regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-            prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+            prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints)?;
             out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
         }
         // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
@@ -755,7 +762,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !super::machine::same_kind(self.ssa().value(s).ty(), self.ssa().value(r).ty()) {
                 continue;
             }
+            // 拷贝跨调用活着时不动：提示定义在参数的寄存器（调用者保存）会让它在调用处被拆开、溢出，不如原样拷进别的寄存器
+            if self.crosses_call(r) || self.crosses_call(s) {
+                continue;
+            }
             // 入口块里拷贝之前的用处不动（拷贝还没定义）
+            self.entry_hints.insert(r);
             let before: BTreeSet<OpId> = self.ssa().block(entry).ops().take_while(|&o| o != c).collect();
             let users: Vec<(OpId, usize)> = self.ssa().value(s).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             for (o, i) in users {
@@ -764,6 +776,32 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
             }
         }
+    }
+
+    /// 值 `v` 跨某个调用活着：调用之后在同一块里还用到，或调用所在块里它活出块（且调用在定义之后）
+    fn crosses_call(&self, v: ValueId) -> bool {
+        let roles = self.isa.roles();
+        let out = self.live_out(v);
+        let def = self.ssa().value(v).defining_op();
+        let uses: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            // 块里 `v` 活着的起点：定义之后（定义在本块）或块头（活进本块）
+            let start = def.and_then(|d| ops.iter().position(|&o| o == d)).map_or(0, |k| k + 1);
+            for (i, &o) in ops.iter().enumerate().skip(start) {
+                if !roles.is_call(self.ssa(), o) {
+                    continue;
+                }
+                if out.contains(&b) || ops[i + 1..].iter().any(|x| uses.contains(x)) {
+                    // 活进本块或在本块定义才算（不活的块里调用无关）
+                    let live_here = start > 0 || self.live_in_blocks(v).contains(&b);
+                    if live_here {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// 分配后把小的返回块复制进以无条件跳转到它的前驱（同 LLVM TailDuplication 对返回块）：返回块只有不超过两条拷贝和返回时，
@@ -1493,6 +1531,42 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     break;
                 }
+            }
+        }
+    }
+
+    /// 分配前合并重复的块参数：每条进边都给块的两个参数传同一个值时，后一个的用处改用前一个、删掉它和各边上的实参
+    /// （同一个值在一条边上传给两个参数，两个参数各占一个寄存器，边上多一条拷贝）
+    fn dedup_params(&mut self) {
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
+        for &b in &blocks {
+            let Some(t) = self.ssa().block(b).ops().last() else { continue };
+            for (k, &s) in self.ssa().op(t).successors().iter().enumerate() {
+                edges.entry(s).or_default().push((t, k));
+            }
+        }
+        for &b in blocks.iter().skip(1) {
+            let Some(ins) = edges.get(&b) else { continue };
+            let mut j = self.ssa().block(b).args().len();
+            while j > 1 {
+                j -= 1;
+                let args: Option<Vec<Vec<ValueId>>> = ins.iter().map(|&(t, k)| self.branches.operands(self.ssa(), t, k)).collect();
+                let Some(args) = args else { break };
+                if args.iter().any(|a| a.len() != self.ssa().block(b).args().len()) {
+                    break;
+                }
+                let pj = self.ssa().block(b).args()[j];
+                let ty = self.ssa().value(pj).ty().clone();
+                let Some(i) = (0..j).find(|&i| self.ssa().value(self.ssa().block(b).args()[i]).ty() == &ty && args.iter().all(|a| a[i] == a[j])) else { continue };
+                let pi = self.ssa().block(b).args()[i];
+                for &(t, k) in ins {
+                    let Some(mut xs) = self.branches.operands(self.ssa(), t, k) else { continue };
+                    xs.remove(j);
+                    self.branches.set_operands(self.cx.ssa, t, k, xs);
+                }
+                self.cx.ssa.value_mut(pj).replace_all_uses(pi);
+                self.cx.ssa.block_mut(b).erase_arg(j);
             }
         }
     }
