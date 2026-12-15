@@ -108,7 +108,7 @@ impl PassManager {
             }
             let n = if module { self.passes[i..].iter().take_while(|q| q.per_function() && q.anchor().is_none()).count() } else { 0 };
             if n == 0 {
-                timed(self.timing, p.name(), || p.run(cx, ssa, op, exec))?;
+                timed(self.timing, p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
                 i += 1;
                 continue;
             }
@@ -124,14 +124,19 @@ impl PassManager {
     }
 }
 
-/// 跑 `f`；`on` 时往 stderr 打一行 pass 名与耗时（微秒）
-fn timed<T>(on: bool, name: &str, f: impl FnOnce() -> T) -> T {
+/// 跑 `f`；`on` 时往 stderr 打一行 pass 名、耗时（微秒）、跑之前 `op` 里的 op 数与函数名（`llvm.func` 的符号名，别的 op 空）
+fn timed<'a, T>(on: bool, name: &str, ssa: &mut SsaCfg<'a>, op: OpId, f: impl FnOnce(&mut SsaCfg<'a>) -> T) -> T {
     if !on {
-        return f();
+        return f(ssa);
     }
+    let n = ssa.op(op).preorder().count();
+    let sym = match ssa.op(op).get::<mlirformat::dialects::llvm::LLVMFuncOp>().map(|g| g.sym_name) {
+        Some(mlircontext::Attribute::Str { lit, .. }) => String::from(&*lit),
+        _ => String::new(),
+    };
     let t = std::time::Instant::now();
-    let r = f();
-    std::eprintln!("MLIRUNO_TIME\t{name}\t{}", t.elapsed().as_micros());
+    let r = f(ssa);
+    std::eprintln!("MLIRUNO_TIME\t{name}\t{}\t{n}\t{sym}", t.elapsed().as_micros());
     r
 }
 
@@ -153,7 +158,7 @@ impl Pass for Group<'_> {
         let mut op = op;
         for p in self.0 {
             let (block, prev, next) = (ssa.op(op).parent_block(), ssa.op(op).prev(), ssa.op(op).next());
-            timed(self.1, p.name(), || p.run(cx, ssa, op, exec))?;
+            timed(self.1, p.name(), ssa, op, |ssa| p.run(cx, ssa, op, exec))?;
             if ssa.op(op).exists() {
                 continue;
             }
