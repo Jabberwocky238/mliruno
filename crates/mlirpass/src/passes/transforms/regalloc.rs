@@ -264,7 +264,7 @@ pub(super) trait Isa {
     fn unwind_info(&self) -> bool {
         false
     }
-    /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`（`MLIRUNO_EXP_FRAMEFOLD`）；`apply` 时就地改写
+    /// 以 `base` 为基址、带立即数偏移的 op `op` 能改成以 `to` 为基址、偏移加 `delta`；`apply` 时就地改写
     fn rebase(&self, _cx: &mut Cx<'_, '_>, _op: OpId, _base: ValueId, _to: ValueId, _delta: i64, _apply: bool) -> bool {
         false
     }
@@ -433,8 +433,6 @@ impl State {
 /// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，每个函数分配开始时读一次（成对快照只要一份后端）
 #[derive(Clone, Copy, Default)]
 struct Exp {
-    /// `MLIRUNO_EXP_FRAMEFOLD`：帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）
-    frame_fold: bool,
     /// `MLIRUNO_EXP_CMPNARROW`：比较符号扩展后的值改成比较扩展前的窄值（[`Isa::narrow_ext_cmp`]）
     cmp_narrow: bool,
     /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
@@ -455,7 +453,6 @@ impl Exp {
     fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
-            frame_fold: on("MLIRUNO_EXP_FRAMEFOLD"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
@@ -1304,21 +1301,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             .collect();
         for d in defs {
             let v = self.ssa().op(d).result(0);
-            // 帧地址作读写基址、偏移放得进立即数的用处直接改成以帧指针为基址（`ldr [fp, #off - k]`），不用先算地址
-            // （`MLIRUNO_EXP_FRAMEFOLD`；分配前做，SSA 里没有寄存器复用的问题）
-            if self.exp.frame_fold && let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) && base == fp {
-                let users: Vec<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
-                for u in users {
-                    if self.isa.rebase(&mut self.cx, u, v, fp, off, false) {
-                        let done = self.isa.rebase(&mut self.cx, u, v, fp, off, true);
-                        debug_assert!(done, "检查过能改");
-                    }
-                }
-                if !self.ssa().value(v).has_uses() {
-                    self.cx.ssa.op_mut(d).erase();
-                    continue;
-                }
-            }
             let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
             if users.len() <= 1 && users.iter().all(|&u| self.ssa().op(u).parent_block() == self.ssa().op(d).parent_block()) {
                 continue;
