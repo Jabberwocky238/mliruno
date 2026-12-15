@@ -273,16 +273,34 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
             if cmp.rd.num != Some(31) || ssa.value(ssa.op(c).result(0)).has_uses() {
                 continue;
             }
+            let same = |ssa: &SsaCfg<'_>, o: OpId| {
+                ssa.op(o).get::<SubImm>().is_some_and(|x| x.rn == cmp.rn && x.imm12 == cmp.imm12 && x.lsl12 == cmp.lsl12 && x.rd.num.is_none() && x.rd.wide == cmp.rd.wide)
+            };
             // 找同一块里同操作数、同立即数的 `sub`
-            let Some((i, s)) = ops.iter().enumerate().find_map(|(i, &o)| {
-                // 本轮已删掉的不能再读
-                if o == c || !ssa.op(o).exists() {
-                    return None;
+            let found = ops.iter().enumerate().find_map(|(i, &o)| (o != c && ssa.op(o).exists() && same(ssa, o)).then_some((i, o)));
+            let Some((i, s)) = found else {
+                // 试验开关（验证中，默认关）：`sub` 在本块唯一的前驱里（循环头算减量、下一块比较：serde_json skip_to_escape 的
+                // `sub x17, x3, #8 … cmp x3, #8`），结果只在本块比较之后用时，挪到比较处合成 `subs`
+                if std::env::var_os("MLIRUNO_EXP_SUBSCMPX").is_none() {
+                    continue;
                 }
-                let x = ssa.op(o).get::<SubImm>()?;
-                (x.rn == cmp.rn && x.imm12 == cmp.imm12 && x.lsl12 == cmp.lsl12 && x.rd.num.is_none() && x.rd.wide == cmp.rd.wide)
-                    .then_some((i, o))
-            }) else {
+                let preds: Vec<OpId> = ssa.block(b).preds().iter().map(|u| u.op).collect();
+                let [t] = preds[..] else { continue };
+                let Some(p) = ssa.op(t).parent_block() else { continue };
+                let Some(s) = ssa.block(p).ops().find(|&o| ssa.op(o).exists() && same(ssa, o)) else { continue };
+                let sv = ssa.op(s).result(0);
+                let late = ssa.value(sv).uses().iter().all(|u| ops.iter().position(|&x| x == u.op).is_some_and(|q| q > j));
+                if !late {
+                    continue;
+                }
+                let rd = ssa.op(s).get::<SubImm>().map(|x| x.rd).unwrap_or_default();
+                let n = put(ssa, dialects, &SubsImm { rn: cmp.rn, rd, imm12: cmp.imm12, lsl12: cmp.lsl12 }, c);
+                let (v, f) = (ssa.op(n).result(0), ssa.op(n).result(1));
+                let cf = ssa.op(c).result(1);
+                ssa.value_mut(sv).replace_all_uses(v);
+                ssa.value_mut(cf).replace_all_uses(f);
+                ssa.op_mut(s).erase();
+                ssa.op_mut(c).erase();
                 continue;
             };
             // 减法在前：结果只在比较之后用（同块更靠后，或在别的块）时放到比较处（bsearch 的倒数计数只当回边实参用，中间
