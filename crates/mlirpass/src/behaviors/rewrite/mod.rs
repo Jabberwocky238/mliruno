@@ -89,8 +89,6 @@ pub(crate) enum Change {
 }
 
 /// 规则改 IR 的唯一途径：包着 SSA，记下每一处改动
-/// 内联汇编读进来的 op 带的可丢弃属性名（见 [`Rewriter::parse_asm_block`]）
-pub(crate) const INLINE_ASM: &str = "inline_asm";
 
 pub struct Rewriter<'s, 'a> {
     ssa: &'s mut SsaCfg<'a>,
@@ -420,19 +418,33 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.ssa.block_mut(src).erase();
     }
 
-    /// 把方言 `ns` 的一段汇编（不能有标签、跳转）读进一个新块，返回它；再用 [`Self::inline_block_before`] 挪到位。
-    /// 块参数是先用后定义的寄存器（类型是那个物理寄存器），见 [`Dialects::parse_asm`]。
-    /// 读进来的 op 都带可丢弃属性 [`INLINE_ASM`]（指令调度把没登记的这类 op 当屏障）
-    pub fn parse_asm_block(&mut self, ns: &str, src: &str) -> Result<BlockId, String> {
+    /// 把方言 `ns` 的一段汇编（可有标签与段内跳转）整段编成机器码：内联汇编对编译器是不透明的一段（同 LLVM 的集成汇编器），
+    /// 段内的标签只在段内解析。返回（字节，段内先用后定义的寄存器的类型，段内写到的寄存器的类型），见 [`Dialects::parse_asm`]。
+    /// 读不通、引用段外符号时报错；读进来的 op 编码后就删掉
+    pub fn assemble_asm(&mut self, ns: &str, src: &str) -> Result<(Vec<u8>, Vec<mlircontext::Type<'a>>, Vec<mlircontext::Type<'a>>), String> {
         let r = self.ssa.create_region();
-        let ops = self.dialects.parse_asm(ns, self.ctx, self.ssa, r, src).map_err(|e| String::from(e.message()))?;
-        for o in ops {
-            self.ssa.op_mut(o).attrs_mut().push(NamedAttr { name: INLINE_ASM.into(), value: None });
+        let res = self.assemble_in(ns, src, r);
+        let blocks = self.ssa.region(r).blocks().to_vec();
+        self.ssa.erase_blocks(&blocks);
+        self.ssa.region_mut(r).erase();
+        res
+    }
+
+    fn assemble_in(&mut self, ns: &str, src: &str, r: RegionId) -> Result<(Vec<u8>, Vec<mlircontext::Type<'a>>, Vec<mlircontext::Type<'a>>), String> {
+        self.dialects.parse_asm(ns, self.ctx, self.ssa, r, src).map_err(|e| String::from(e.message()))?;
+        let (bytes, fixups) = self.dialects.print_mc(self.ctx, self.ssa, r).map_err(|e| String::from(e.message()))?.into_parts();
+        if !fixups.is_empty() {
+            return Err(String::from("汇编引用了段外的符号"));
         }
-        match self.ssa.region(r).blocks() {
-            [b] => Ok(*b),
-            _ => Err(String::from("汇编里有标签或跳转")),
+        let blocks = self.ssa.region(r).blocks().to_vec();
+        let live_in = blocks.first().map_or(Vec::new(), |&b| self.ssa.block(b).args().iter().map(|&a| self.ssa.value(a).ty().clone()).collect());
+        let mut written = Vec::new();
+        for b in blocks {
+            for o in self.ssa.block(b).ops().collect::<Vec<_>>() {
+                written.extend(self.ssa.op(o).results().iter().map(|&v| self.ssa.value(v).ty().clone()));
+            }
         }
+        Ok((bytes, live_in, written))
     }
 
     /// 交换两个 region 的块

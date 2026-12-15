@@ -3,18 +3,17 @@
 //! 约定（rustc 后端照此生成）：模板里的操作数已换成具体的物理寄存器名；约束是逗号分隔的列表，
 //! `={reg}` 依次是各结果所在的寄存器，`{reg}` 依次是各操作数要放进的寄存器，`~{reg}` 是另外改写的寄存器（只作记号）。
 //!
-//! 做法：用 aarch64 方言的汇编读入把模板读成指令（[`Rewriter::parse_asm_block`]），先用后定义的寄存器是块参数；
-//! 各操作数拷进约束给的物理寄存器、顶替同号的块参数，指令整块挪到原处；结果取块里同号寄存器最后一次的定义
-//! （没被改写的取拷进去的值），按值的约定拷回虚拟寄存器（窄整数符号扩展，`i1` 取最低位）。
-//! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理。
-//! `svc`（系统调用）不说读写哪些寄存器：按约束补上隐式读写（全部操作数的寄存器读、全部结果的寄存器写），参数不被当成死值、结果取 `svc` 写的。
-//! 不支持：模板里有标签或跳转、`i128` / 向量以外放不进一个寄存器的操作数。
+//! 做法（同 LLVM：内联汇编对编译器不透明，集成汇编器出字节）：数字本地标签改名后，模板整段读入、编成机器码
+//! （[`Rewriter::assemble_asm`]，段内标签与跳转在段内解析），换成一个 [`aarch64::AsmBlob`]：各操作数拷进约束给的物理寄存器作它的读，
+//! 写是约束给的输出、段内另外写到的寄存器（clobber）与标志 NZCV；输出按值的约定拷回虚拟寄存器（`i1` 取最低位）。
+//! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理；`svc` 的读写也就是约束给的这些。
+//! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
-use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr};
+use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
 use crate::behaviors::Isel as _;
@@ -97,6 +96,65 @@ fn copy_in(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
     }
 }
 
+/// 模板里的数字本地标签（`2:`，引用 `2b` 往回找最近的、`2f` 往后找最近的）改成段内唯一的名字 `Lasm<n>_<k>`，
+/// 并去掉汇编器指示 `.arch_extension`（读入按方言注册的指令认，扩展无需开）
+fn local_labels(src: &str) -> Option<String> {
+    let lines: Vec<&str> = src.lines().collect();
+    // 各行开头的数字标签定义：（行号，标签号，冒号后的余下部分）
+    let mut defs: Vec<(usize, &str)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_start();
+        let n = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if n > 0 && t[n..].starts_with(':') {
+            defs.push((i, &t[..n]));
+        }
+    }
+    let name = |k: usize| alloc::format!("Lasm{}_{k}", defs[k].1);
+    let mut out = String::with_capacity(src.len() + 16);
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_start();
+        if t.starts_with(".arch_extension") {
+            continue;
+        }
+        let mut body = t;
+        if let Some(k) = defs.iter().position(|&(j, _)| j == i) {
+            out.push_str(&name(k));
+            out.push_str(":\n");
+            body = t[defs[k].1.len() + 1..].trim_start();
+        }
+        // 引用：整词 `<数字>b` / `<数字>f`
+        let mut line = String::with_capacity(body.len());
+        let mut rest = body;
+        while !rest.is_empty() {
+            let w = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.').len();
+            if w == 0 {
+                let c = rest.chars().next()?;
+                line.push(c);
+                rest = &rest[c.len_utf8()..];
+                continue;
+            }
+            let word = &rest[..w];
+            rest = &rest[w..];
+            let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            let dir = word[digits..].chars().next();
+            if digits > 0 && digits + 1 == word.len() && matches!(dir, Some('b' | 'f')) {
+                let n = &word[..digits];
+                let k = if dir == Some('b') {
+                    defs.iter().rposition(|&(j, d)| j <= i && d == n)?
+                } else {
+                    defs.iter().position(|&(j, d)| j > i && d == n)?
+                };
+                line.push_str(&name(k));
+            } else {
+                line.push_str(word);
+            }
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
 struct InlineAsm;
 
 impl<'a> Rule<'a> for InlineAsm {
@@ -109,8 +167,9 @@ impl<'a> Rule<'a> for InlineAsm {
             return false;
         }
         let Some(classes) = r.res.iter().map(Class::of).collect::<Option<Vec<_>>>() else { return false };
-        // 先读模板：读不通就不转换（留给"没能转换"报错）
-        let Ok(block) = rw.parse_asm_block("aarch64", &src) else { return false };
+        let Some(src) = local_labels(&src) else { return false };
+        // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
+        let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };
         let mut e = Emit::new(rw, op);
         // 操作数拷进各自的物理寄存器
         let mut given: Vec<((bool, u8), ValueId)> = Vec::with_capacity(ins.len());
@@ -119,39 +178,35 @@ impl<'a> Rule<'a> for InlineAsm {
             let ty: DataReg = if k.0 { DataReg::Fpr(Fpr { size: fp_size(&e, x), num: Some(k.1) }) } else { DataReg::Gpr(Gpr { wide: true, num: Some(k.1) }) };
             given.push((k, copy_in(&mut e, x, ty)));
         }
-        // 块参数：拷进去的同号寄存器；没有给的（模板读了没约束的寄存器）不转换
-        let args = e.rw.ssa().block(block).args().to_vec();
-        let mut bind = Vec::with_capacity(args.len());
-        for a in args {
-            let Ok(r) = DataReg::try_from(e.rw.ssa().value(a).ty()) else { return false };
-            let Some(k) = key(r) else { return false };
-            let Some(&(_, x)) = given.iter().find(|(g, _)| *g == k) else { return false };
-            // 同号不同宽（如约束给 x9、模板写 w9）：按模板的类型再拷一次
-            let x = if e.rw.ssa().value(x).ty() == e.rw.ssa().value(a).ty() { x } else { copy_in(&mut e, x, r) };
-            bind.push(x);
-        }
-        // 系统调用 `svc`：指令本身不说读写哪些寄存器，按约束补上隐式读（全部操作数所在的物理寄存器）与隐式写（全部结果的寄存器）
-        for o in e.rw.ssa().block(block).ops().collect::<Vec<_>>() {
-            let Some(sv) = e.rw.ssa().op(o).get::<aarch64::Svc>() else { continue };
-            let defs = outs.iter().map(|&(f, n)| if f { Fpr { size: FpSize::D, num: Some(n) }.into() } else { Gpr { wide: true, num: Some(n) }.into() }).collect();
-            let full = aarch64::Svc { imm: sv.imm, implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
-            e.rw.create(&full, o);
-            e.rw.erase(o);
-        }
-        // 各寄存器在块里最后一次的定义
-        let mut last: Vec<((bool, u8), ValueId)> = given.clone();
-        for o in e.rw.ssa().block(block).ops().collect::<Vec<_>>() {
-            for &v in e.rw.ssa().op(o).results() {
-                if let Some(k) = DataReg::try_from(e.rw.ssa().value(v).ty()).ok().and_then(key) {
-                    last.retain(|(g, _)| *g != k);
-                    last.push((k, v));
-                }
+        // 段内先读后写的寄存器都要由约束给出（零寄存器不算）
+        for t in &live_in {
+            let Ok(reg) = DataReg::try_from(t) else { return false };
+            let Some(k) = key(reg) else { return false };
+            if !given.iter().any(|(g, _)| *g == k) {
+                return false;
             }
         }
-        e.rw.inline_block_before(block, op, &bind);
+        // 写：约束给的输出在前（按结果的值类），段内另外写到的寄存器、标志在后
+        let mut defs: Vec<Type<'static>> = Vec::with_capacity(outs.len() + written.len() + 1);
+        for (&(f, n), c) in outs.iter().zip(&classes) {
+            defs.push(if f { Fpr { size: c.fp_reg().unwrap_or(FpSize::Q), num: Some(n) }.into() } else { Gpr { wide: true, num: Some(n) }.into() });
+        }
+        let mut seen: Vec<(bool, u8)> = outs.clone();
+        for t in &written {
+            let Some(k) = DataReg::try_from(t).ok().and_then(key) else { continue };
+            // 零寄存器 / SP 不是可分配的寄存器
+            if !k.0 && k.1 == 31 || seen.contains(&k) {
+                continue;
+            }
+            seen.push(k);
+            defs.push(if k.0 { Fpr { size: FpSize::Q, num: Some(k.1) }.into() } else { Gpr { wide: true, num: Some(k.1) }.into() });
+        }
+        defs.push(Nzcv.into());
+        let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_of(&code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
+        let b = e.rw.create(&blob, op);
+        let results = e.rw.ssa().op(b).results().to_vec();
         let mut vals = Vec::with_capacity(outs.len());
-        for (k, c) in outs.iter().zip(classes) {
-            let Some(&(_, phys)) = last.iter().rev().find(|(g, _)| g == k) else { return false };
+        for (&phys, c) in results.iter().zip(classes) {
             vals.push(match c {
                 Class::X(1) => e.and_imm(phys, 1),
                 Class::X(_) => e.mv_to(phys, XV),

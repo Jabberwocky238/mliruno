@@ -246,6 +246,6 @@ fn model() -> Model {
     // 屏障
     m.barrier::<aarch64::B>(1).barrier::<aarch64::BCond>(1).barrier::<aarch64::Cbz>(1).barrier::<aarch64::Cbnz>(1).barrier::<aarch64::Fallthrough>(1).barrier::<aarch64::BrTable>(1);
     m.barrier::<aarch64::Invoke>(1).barrier::<aarch64::LandingPad>(1);
-    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1);
+    m.barrier::<aarch64::Bl>(1).barrier::<aarch64::Blr>(1).barrier::<aarch64::Ret>(1).barrier::<aarch64::Dmb>(1).barrier::<aarch64::Brk>(1).barrier::<aarch64::Mrs>(1).barrier::<aarch64::Svc>(1).barrier::<aarch64::AsmBlob>(1);
     m
 }

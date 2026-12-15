@@ -136,10 +136,6 @@ impl Model {
         if let Some(s) = self.table.get(name).and_then(|h| h.sched(ssa.op(op))) {
             return Ok(s);
         }
-        // 内联汇编写的指令：不在表里的当屏障，原样保持先后
-        if ssa.op(op).attrs().iter().any(|a| *a.name == *crate::behaviors::INLINE_ASM) {
-            return Ok(Sched { kind: Kind::Barrier, latency: 1 });
-        }
         Err(format!("指令调度：调度表里没有登记 `{name}`"))
     }
 }
