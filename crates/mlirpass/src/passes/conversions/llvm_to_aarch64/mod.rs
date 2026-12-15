@@ -42,36 +42,37 @@ use super::{Build, Split};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 /// llvm → aarch64 选指令（公共遍历见 [`InstructionSelect`]）
-pub type LlvmToAarch64 = InstructionSelect<Aarch64Select>;
+pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<ctrl::Aapcs64>>;
 
-/// aarch64 选指令的目标差异
-pub struct Aarch64Select {
-    /// 按 Apple arm64 的调用约定（macOS / iOS），否则按 AAPCS64（Linux 等）
-    darwin: bool,
+/// aarch64 选指令的目标差异：调用约定 `A`（AAPCS64 / Apple arm64，见 `ctrl.rs`）
+pub struct Aarch64Select<A> {
+    abi: core::marker::PhantomData<fn() -> A>,
 }
 
-impl Default for InstructionSelect<Aarch64Select> {
+impl Default for InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl InstructionSelect<Aarch64Select> {
+impl InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
     /// 按 AAPCS64（Linux 等）
     pub fn new() -> Self {
-        Self::with_abi(false)
+        Self::with_abi()
     }
 
     /// 按 Apple arm64 的调用约定（macOS 本机运行、JIT 调宿主函数），与 AAPCS64 的不同见 `ctrl.rs` 开头
-    pub fn darwin() -> Self {
-        Self::with_abi(true)
+    pub fn darwin() -> InstructionSelect<Aarch64Select<ctrl::Darwin>> {
+        InstructionSelect::with_abi()
     }
+}
 
-    fn with_abi(darwin: bool) -> Self {
+impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
+    fn with_abi() -> Self {
         let mut rules = RuleTable::new();
         crate::behaviors::register_int(&mut rules, isel::Aarch64);
         mem::register(&mut rules);
-        ctrl::register(&mut rules, darwin);
+        ctrl::register::<A>(&mut rules);
         crate::behaviors::register_float(&mut rules, isel::Aarch64);
         crate::behaviors::register_intr(&mut rules, isel::Aarch64);
         intr::register(&mut rules);
@@ -80,11 +81,11 @@ impl InstructionSelect<Aarch64Select> {
         asm::register(&mut rules);
         crate::behaviors::register_wide(&mut rules, isel::Aarch64);
         vec::register(&mut rules);
-        Self::with_rules(Aarch64Select { darwin }, rules)
+        Self::with_rules(Aarch64Select { abi: core::marker::PhantomData }, rules)
     }
 }
 
-impl SelectTarget for Aarch64Select {
+impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
     fn name(&self) -> &str {
         "convert-llvm-to-aarch64"
     }
@@ -96,7 +97,7 @@ impl SelectTarget for Aarch64Select {
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
         let mut b = Build::new(ssa, cx.dialects());
         let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
-        entry_args(pass, &mut b, entry, attrs.as_ref(), self.darwin)?;
+        entry_args::<A>(pass, &mut b, entry, attrs.as_ref())?;
         for &blk in rest {
             for a in b.ssa.block(blk).args().to_vec() {
                 let ty = b.ty(a);
@@ -198,7 +199,7 @@ fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
 
 /// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉。`attrs`：函数的 `arg_attrs`
-fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<&mlircontext::Attribute<'_>>, darwin: bool) -> Result<(), PassError> {
+fn entry_args<A: ctrl::Abi>(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, attrs: Option<&mlircontext::Attribute<'_>>) -> Result<(), PassError> {
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
@@ -208,7 +209,7 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, at
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
         }
     }
-    let locs = ctrl::assign_args(&classes, &ctrl::Conv::of_attrs(darwin, attrs, args.len()));
+    let locs = ctrl::assign_args(&classes, &ctrl::Conv::<A>::of_attrs(attrs, args.len()));
     let first = b.ssa.block(entry).first_op();
     let at = move || match first {
         Some(o) => At::Before(o),

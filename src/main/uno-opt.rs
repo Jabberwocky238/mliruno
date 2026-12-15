@@ -709,7 +709,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     _ => return Err(format!("{name} 没有选项 {k}")),
                 }
             }
-            Ok(Box::new(if darwin { LlvmToAarch64::darwin() } else { LlvmToAarch64::new() }) as Box<dyn Pass>)
+            Ok(if darwin { Box::new(LlvmToAarch64::darwin()) as Box<dyn Pass> } else { Box::new(LlvmToAarch64::new()) })
         }
         "convert-llvm-to-x86" => no_opts(&kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>),
         "shard-partition" => no_opts(&kv).map(|()| Box::new(mliruno::pass::ShardPartition::new()) as Box<dyn Pass>),

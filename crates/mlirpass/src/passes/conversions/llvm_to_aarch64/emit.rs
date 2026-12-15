@@ -15,7 +15,7 @@ use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12
 
 use crate::behaviors::{AnyExt, Dest, Isel, Ret, Test};
 use mlirformat::At;
-use super::ctrl::{Conv, emit_call};
+use super::ctrl::{Aapcs64, Conv, emit_call};
 use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::aarch64::GprX;
 use super::super::Cast;
@@ -1244,7 +1244,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(&mut self.view::<X64>(), Ok(name), args, &Conv::default(), &rets)
+        emit_call(&mut self.view::<X64>(), Ok(name), args, &Conv::<Aapcs64>::default(), &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值

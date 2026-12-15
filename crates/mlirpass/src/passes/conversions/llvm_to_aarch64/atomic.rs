@@ -17,7 +17,7 @@ use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
-use super::ctrl::{Conv, emit_call, emit_call_regs};
+use super::ctrl::{Aapcs64, Conv, emit_call, emit_call_regs};
 use super::emit::{Class, Emit};
 use super::mem::dmb;
 use crate::{Rewriter, Rule, RuleTable};
@@ -68,7 +68,7 @@ impl<'a> Rule<'a> for CmpXchg {
         };
         let name = format!("__aarch64_cas{n}_{}", suffix(o));
         let mut e = Emit::new(rw, op);
-        let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::default(), &[c]).and_then(|v| v.first().copied()) else {
+        let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
             return false;
         };
         let Some(want) = e.get(r.cmp) else { return false };
@@ -125,7 +125,7 @@ impl<'a> Rule<'a> for AtomicRmw {
             _ => x,
         };
         let Some(p) = e.get(r.ptr) else { return false };
-        let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::default(), &[c]).and_then(|v| v.first().copied()) else {
+        let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
             return false;
         };
         Cast::replace(e.rw, op, &[old]);
