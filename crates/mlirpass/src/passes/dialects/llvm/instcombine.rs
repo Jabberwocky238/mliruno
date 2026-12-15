@@ -977,8 +977,84 @@ impl<'a> Rule<'a> for Xor {
                 return rw.replace_with(op, &flipped);
             }
         }
+        if std::env::var_os("MLIRUNO_EXP_XORFACT").is_some()
+            && let Some(v) = xor_factor(rw, op, r)
+        {
+            return to_value(rw, op, v);
+        }
+        if std::env::var_os("MLIRUNO_EXP_CHSEL").is_some()
+            && let Some(v) = choose_as_or(rw, op, r)
+        {
+            return to_value(rw, op, v);
+        }
         binary(rw, op, Bin::Xor, r.lhs, r.rhs, &r.res)
     }
+}
+
+/// 按位选择（试验中：开关 MLIRUNO_EXP_CHSEL）：`d ^ (b & (c ^ d))` → `(b & c) | (d & ~b)`（b 的位为 1 取 c、为 0 取 d）。
+/// 条数一样，但 and 与 bic 并行、再 orr，依赖链 3 → 2（同 LLVM 的 SHA-1 Ch：and + bic + orr）；里层 and、xor 只此一处用
+fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
+    let ssa = rw.ssa();
+    let w = width(&r.res).filter(|&w| w <= 64)?;
+    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
+    for (d, m) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+        let Some(a) = ssa.value(m).defining::<llvm::AndOp>().filter(|_| single(m)) else { continue };
+        for (b, x) in [(a.lhs, a.rhs), (a.rhs, a.lhs)] {
+            let Some(cx) = ssa.value(x).defining::<llvm::XOrOp>().filter(|_| single(x)) else { continue };
+            let c = if cx.rhs == d { cx.lhs } else if cx.lhs == d { cx.rhs } else { continue };
+            if cint(ssa, b).is_some() {
+                continue;
+            }
+            let res = r.res.clone();
+            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res: res.clone(), ..Default::default() }, op);
+            let ones = konst(rw, op, w, mask(u64::MAX, w));
+            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res: res.clone(), ..Default::default() }, op);
+            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res: res.clone(), ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res, ..Default::default() }, op));
+        }
+    }
+    None
+}
+
+/// xor 提公因式（试验中：开关 MLIRUNO_EXP_XORFACT；and 对 xor 可分配，同 LLVM InstCombine 的 factorization）：
+/// `(x & y) ^ (x & z)` → `x & (y ^ z)`；隔一层 xor 也做：`(p ^ (x & y)) ^ (x & z)` → `p ^ (x & (y ^ z))`。
+/// 被吃掉的 and、里层 xor 都只此一处用。SHA-1 的多数函数 Maj = (b&c) ^ (b&d) ^ (c&d)：5 条 → 4 条
+fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<ValueId> {
+    let ssa = rw.ssa();
+    let single = |v: ValueId| ssa.value(v).uses().len() == 1;
+    let and = |v: ValueId| ssa.value(v).defining::<llvm::AndOp>().filter(|_| single(v)).map(|a| (a.lhs, a.rhs));
+    // 两个 and 的公因子与各自剩下的那边
+    let common = |a: (ValueId, ValueId), b: (ValueId, ValueId)| -> Option<(ValueId, ValueId, ValueId)> {
+        for (x, y) in [(a.0, a.1), (a.1, a.0)] {
+            for (x2, z) in [(b.0, b.1), (b.1, b.0)] {
+                if x == x2 {
+                    return Some((x, y, z));
+                }
+            }
+        }
+        None
+    };
+    let res = r.res.clone();
+    // 直接：两边都是 and
+    if let (Some(a), Some(b)) = (and(r.lhs), and(r.rhs))
+        && let Some((x, y, z)) = common(a, b)
+    {
+        let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: res.clone(), ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res, ..Default::default() }, op));
+    }
+    // 隔一层：一边是 and，另一边是只此一处用的 xor，它的一边是 and
+    for (inner, outer) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
+        let Some(b) = and(outer) else { continue };
+        let Some(ix) = ssa.value(inner).defining::<llvm::XOrOp>().filter(|_| single(inner)) else { continue };
+        for (p, q) in [(ix.lhs, ix.rhs), (ix.rhs, ix.lhs)] {
+            let Some(a) = and(q) else { continue };
+            let Some((x, y, z)) = common(a, b) else { continue };
+            let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: res.clone(), ..Default::default() }, op);
+            let m = rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: res.clone(), ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::XOrOp { lhs: p, rhs: m, res, ..Default::default() }, op));
+        }
+    }
+    None
 }
 
 /// llvm.shl
@@ -1572,8 +1648,43 @@ impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if std::env::var_os("MLIRUNO_EXP_TRUNCPAIR").is_some()
+            && let Some(v) = trunc_of_pair(rw.ssa(), r)
+        {
+            return to_value(rw, op, v);
+        }
         cast(rw, op, Cast::Trunc, r.arg, &r.res)
     }
+}
+
+/// 拼起来再拆（试验中：开关 MLIRUNO_EXP_TRUNCPAIR）：`x = zext a | (zext b << k)`，`trunc x` 取回 a（a 的宽正好是结果宽、
+/// k ≥ 它），`trunc (x >> k)` 取回 b（b 的宽是结果宽、a 的宽 ≤ k）。SROA 把两个 u32 字段合成 i64 槽后留下的
+/// （sha1 process 每轮一处：orr x, lo, hi, lsl #32 + lsr #32，同 LLVM InstCombine）
+fn trunc_of_pair(ssa: &SsaCfg<'_>, r: &llvm::TruncOp) -> Option<ValueId> {
+    let w = width(&r.res)?;
+    let (x, s) = match ssa.value(r.arg).defining::<llvm::LShrOp>() {
+        Some(sh) => (sh.lhs, cint(ssa, sh.rhs)?),
+        None => (r.arg, 0),
+    };
+    let o = ssa.value(x).defining::<llvm::OrOp>()?;
+    let zext = |v: ValueId| ssa.value(v).defining::<llvm::ZExtOp>().map(|z| z.arg);
+    for (lo, hi) in [(o.lhs, o.rhs), (o.rhs, o.lhs)] {
+        let Some(a) = zext(lo) else { continue };
+        let Some(sh) = ssa.value(hi).defining::<llvm::ShlOp>() else { continue };
+        let (Some(b), Some(k)) = (zext(sh.lhs), cint(ssa, sh.rhs)) else { continue };
+        let (wa, wb, wx) = (width(ssa.value(a).ty())?, width(ssa.value(b).ty())?, width(ssa.value(x).ty())?);
+        // b 整个放得下（左移没挤掉 b 的高位）
+        if k + u64::from(wb) > u64::from(wx) {
+            continue;
+        }
+        if s == 0 && wa == w && u64::from(w) <= k {
+            return Some(a);
+        }
+        if s == k && wb == w && u64::from(wa) <= k {
+            return Some(b);
+        }
+    }
+    None
 }
 
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值
