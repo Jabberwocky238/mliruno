@@ -691,7 +691,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         input_alloc
                     );
                     if input_alloc != output_alloc {
-                        #[cfg(debug_assertions)]
                         let input_operand = self.func.inst_operands(inst)[input_idx];
                         inserted_moves.push(
                             ProgPoint::before(inst),
