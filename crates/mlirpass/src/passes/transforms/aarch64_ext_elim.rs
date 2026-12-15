@@ -21,12 +21,47 @@ use crate::behaviors::{BitsTable, Known};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// aarch64 的多余扩展消除
-#[derive(Default)]
-pub struct Aarch64ExtElim;
+pub struct Aarch64ExtElim {
+    exp: Exp,
+}
+
+/// 试验开关（验证中，默认关；SPEC 12.18.1：建 pass 时读一次）
+struct Exp {
+    zrop: bool,
+    subscmp: bool,
+    subscmpx: bool,
+    tstand: bool,
+    frameoff: bool,
+    prepair: bool,
+    csetrt: bool,
+    ccmp3: bool,
+    ccmp: bool,
+    csinc: bool,
+    postreb: bool,
+}
+
+impl Exp {
+    fn read() -> Self {
+        let on = |k: &str| std::env::var_os(k).is_some();
+        Self {
+            zrop: on("MLIRUNO_EXP_ZROP"),
+            subscmp: on("MLIRUNO_EXP_SUBSCMP"),
+            subscmpx: on("MLIRUNO_EXP_SUBSCMPX"),
+            tstand: on("MLIRUNO_EXP_TSTAND"),
+            frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
+            prepair: on("MLIRUNO_EXP_PREPAIR"),
+            csetrt: on("MLIRUNO_EXP_CSETRT"),
+            ccmp3: on("MLIRUNO_EXP_CCMP3"),
+            ccmp: on("MLIRUNO_EXP_CCMP"),
+            csinc: on("MLIRUNO_EXP_CSINC"),
+            postreb: on("MLIRUNO_EXP_POSTREB"),
+        }
+    }
+}
 
 impl Aarch64ExtElim {
     pub fn new() -> Self {
-        Self
+        Self { exp: Exp::read() }
     }
 }
 
@@ -46,26 +81,26 @@ impl Pass for Aarch64ExtElim {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             merge_consts(ssa, region, &table);
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_ZROP").is_some() {
+            if self.exp.zrop {
                 zero_operands(ssa, region);
             }
             sink_sub_into_cmp(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_SUBSCMP").is_some() {
-                sub_with_cmp(ssa, region, cx.dialects());
+            if self.exp.subscmp {
+                sub_with_cmp(ssa, region, cx.dialects(), self.exp.subscmpx);
             }
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_TSTAND").is_some() {
+            if self.exp.tstand {
                 tst_and(ssa, region, cx.dialects());
             }
-            post_index(ssa, region, cx.dialects());
+            post_index(ssa, region, cx.dialects(), self.exp.postreb);
             // 试验开关（验证中，默认关）
             // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
-            if std::env::var_os("MLIRUNO_EXP_FRAMEOFF").is_some() {
+            if self.exp.frameoff {
                 uniform_entry_args(ssa, region, &branches);
                 frame_base_fold(ssa, region, cx.dialects());
             }
-            if std::env::var_os("MLIRUNO_EXP_PREPAIR").is_some() {
+            if self.exp.prepair {
                 pair_loads(ssa, region, cx.dialects(), cx.ctx());
             }
             merge_flags(ssa, region);
@@ -73,19 +108,19 @@ impl Pass for Aarch64ExtElim {
             cset_add_to_cinc(ssa, region, cx.dialects());
             cset_branch(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_CSETRT").is_some() {
+            if self.exp.csetrt {
                 cset_retest(ssa, region, cx.dialects());
             }
             // 试验开关（验证中，默认关）：多叶子版（验证过后取代下面两叶子的 ccmp_chain）
-            if std::env::var_os("MLIRUNO_EXP_CCMP3").is_some() {
+            if self.exp.ccmp3 {
                 ccmp_tree(ssa, region, cx.dialects());
             }
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_CCMP").is_some() {
+            if self.exp.ccmp {
                 ccmp_chain(ssa, region, cx.dialects());
             }
             // 试验开关（验证中，默认关）
-            if std::env::var_os("MLIRUNO_EXP_CSINC").is_some() {
+            if self.exp.csinc {
                 csel_inc_to_csinc(ssa, region, cx.dialects());
             }
             // 删一个扩展可能让另一个也能删（链、所需位变小），做到不再变
@@ -261,7 +296,7 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
 /// 同一块里 `cmp a, #k`（`subs zr, a, #k`）与 `r = sub a, #k`（同宽、同一移位）：合成 `subs r, a, #k`——标志与原比较一模一样
 /// （同一个减法）。比较在前、或减法的结果只在比较之后用时放在比较处；否则放在减法处，要求两者之间不写标志。bsearch 等倒数循环的
 /// `sub x8, x3, #4; cmp x3, #4; b.ne`（LLVM 一条 `subs`）
-fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, subscmpx: bool) {
     use mlirformat::dialects::aarch64::{SubImm, SubsImm};
     for b in ssa.region(region).blocks().to_vec() {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
@@ -281,7 +316,7 @@ fn sub_with_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::D
             let Some((i, s)) = found else {
                 // 试验开关（验证中，默认关）：`sub` 在本块唯一的前驱里（循环头算减量、下一块比较：serde_json skip_to_escape 的
                 // `sub x17, x3, #8 … cmp x3, #8`），结果只在本块比较之后用时，挪到比较处合成 `subs`
-                if std::env::var_os("MLIRUNO_EXP_SUBSCMPX").is_none() {
+                if !subscmpx {
                     continue;
                 }
                 let preds: Vec<OpId> = ssa.block(b).preds().iter().map(|u| u.op).collect();
@@ -460,7 +495,7 @@ fn sink_sub_into_cmp(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirform
 /// 分配前的后变址（同 LLVM 在寄存器分配之前合成）：`ldr* rt, [a]` / `str* v, [a]` 之后同一块里的 `a' = add a, #k`
 /// （`sub` 取 `-k`，`-256 <= k <= 255`），`a` 只给这两条用：合成 `ldr* rt, [a], #k`，回写的 `a'` 由寄存器分配
 /// 与 `a` 放同一个寄存器（[`super::machine::MachineOp::tied_defs`]）。只给这两条用，所以中间没有别的读 `a`
-fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, rebase: bool) {
     use mlirformat::dialects::aarch64 as a64;
     // 支配树整个函数只算一次（这里只增删块内的 op，不动块和跳转）：原来每次跨块的支配查询都重建支配树（块数平方），
     // rust-analyzer hir-ty 两千块的函数一个就 300 秒
@@ -536,7 +571,6 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             };
             // 试验开关（验证中，默认关）：读之后另有的基址加立即数（sort 分区循环回边传的"上一位置" `p + 8`，跟在
             // `str [p]; p' = p + 16` 后面）改成在回写的 `p'` 上加差值，不挡后变址（|k2| ≤ 3800、|k| ≤ 256，差值放得进 12 位）
-            let rebase = std::env::var_os("MLIRUNO_EXP_POSTREB").is_some();
             let later: Vec<OpId> = if rebase {
                 uses.iter().copied().filter(|u| *u != o && *u != a && !before(u) && dom.op_properly_dominates(ssa, o, *u) && imm_of(*u).is_some_and(|k2| k2.abs() <= 3800)).collect()
             } else {
