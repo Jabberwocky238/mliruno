@@ -35,11 +35,13 @@ pub struct LoopHoist<P = P64> {
     /// 试验开关 MLIRUNO_EXP_PROMOTE / MLIRUNO_EXP_SINK，建 pass 时读一次
     promote: bool,
     sink: bool,
+    /// 试验开关 MLIRUNO_EXP_SINK2（见 [`sink`] 的 `wide`），建 pass 时读一次
+    sink2: bool,
 }
 
 impl<P> Default for LoopHoist<P> {
     fn default() -> Self {
-        Self { width: PhantomData, promote: std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some(), sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some() }
+        Self { width: PhantomData, promote: std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some(), sink: std::env::var_os("MLIRUNO_EXP_SINK").is_some(), sink2: std::env::var_os("MLIRUNO_EXP_SINK2").is_some() }
     }
 }
 
@@ -86,10 +88,10 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
                 }
             }
             // 试验中（开关 MLIRUNO_EXP_SINK）：只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
-            if self.sink {
+            if self.sink || self.sink2 {
                 for _ in 0..8 {
                     let Some(cfg) = Cfg::new(ssa, r) else { break };
-                    if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem) | ch) {
+                    if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem, self.sink2) | ch) {
                         break;
                     }
                 }
@@ -301,7 +303,10 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
 /// 把循环 `l` 里的纯运算沉到它所在块 b 的一个后继 S（S 只有 b 一个前驱、支配它的所有用处；同 LLVM InstCombine 的
 /// tryToSinkInstruction，出口块是特例）。serde_json 转义扫描的循环里，找到要转义的字节之后才用的地址、剩余长度每个字节都算
 /// 一次。只做 llvm 方言（机器方言的寄存器约束另说）；沉了返回真
-fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
+/// `wide`（试验中：开关 MLIRUNO_EXP_SINK2）：不在回边分岔上的块也沉，但要求运算的每个操作数过了 b 还活着
+/// （b 支配的别的块里另有用处：分岔处同时活着的值不增加；不限条件时 regex 解析函数活跃区间变了、静态 +360）——hex 编码循环里只在写多字节
+/// 字符的慢路径才用的 `ptr + len`
+fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>, wide: bool) -> bool {
     let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
     if machine {
         return false;
@@ -338,10 +343,32 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
             // 不会是循环头）。转义扫描的循环里处理转义的路径也在循环体内，用处在那条路径上
             // 只在 b 是回边块（一边直接回循环头）时、沉到另一边：离开最紧那一圈的方向（逐字节扫描 vs 找到要转义的字节）；
             // 循环里不在回边分岔上的块、循环外的直线代码都不动（不然 regex 解析函数挪动后活跃区间变了，静态 +360）
-            if !cfg.succs[b].contains(&l.header) {
+            let latch_fork = cfg.succs[b].contains(&l.header);
+            if !latch_fork && !wide {
                 continue;
             }
-            let Some(e) = cfg.succs[b].iter().copied().find(|&e| e != l.header && cfg.preds[e][..] == [b] && uses.iter().all(|&u| cfg.dominates(e, u))) else { continue };
+            let Some(e) = cfg.succs[b].iter().copied().find(|&e| e != l.header && cfg.preds[e][..] == [b] && uses.iter().all(|&u| cfg.dominates(e, u))) else {
+                // 地址计算（gep）的用处分在 b 的几个后继里（试验中：同在开关 MLIRUNO_EXP_SINK2 下）：每个后继各复制一份
+                // （同 LLVM CodeGenPrepare 把寻址下沉到用处所在的块）——快路径那份被选指令并进访存的寻址，慢路径那份单独算；
+                // hex 编码循环里 `ptr + len` 快路径 strb [x1, x19] 用、慢路径写多字节字符也用，原来每圈都单独算一次 add
+                if wide && ssa.op(o).is::<llvm::GEPOp>() && split_into_succs(ssa, r, cfg, l, b, o, &uses) {
+                    moved = true;
+                }
+                continue;
+            };
+            if !latch_fork {
+                // 每个操作数过了 b 还活着（b 支配的别的块里另有用处；常量、在循环外定义的不算）：分岔处同时活着的值不增加
+                let lives = ssa.op(o).operands().iter().all(|&v| {
+                    let outside = ssa.value(v).defining_op().and_then(|d| block_in(ssa, d, r)).and_then(|x| cfg.index(x)).is_none_or(|x| !l.body.contains(&x));
+                    let konst = ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).operands().is_empty() && ssa.op(d).regions().is_empty());
+                    outside
+                        || konst
+                        || ssa.value(v).uses().iter().any(|u| u.op != o && block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| x != b && cfg.dominates(b, x)))
+                });
+                if !lives {
+                    continue;
+                }
+            }
             let eb = cfg.blocks[e];
             let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
             ssa.op_mut(o).move_to(at);
@@ -349,6 +376,40 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
         }
     }
     moved
+}
+
+/// 把块 `b` 里的 `o`（结果只在 b 之外用，`uses` 是用处所在的块）复制到 b 的各个后继：每个用处都要被某个只有 b 一个前驱、
+/// 不是循环头的后继支配；每个这样的后继开头放一份，它支配的用处改用这份，原 op 删掉。做了返回真
+fn split_into_succs(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, b: usize, o: OpId, uses: &[usize]) -> bool {
+    let succs: Vec<usize> = cfg.succs[b].iter().copied().filter(|&e| e != l.header && cfg.preds[e][..] == [b]).collect();
+    if succs.len() < 2 || !uses.iter().all(|&u| succs.iter().any(|&e| cfg.dominates(e, u))) {
+        return false;
+    }
+    let res = ssa.op(o).result(0);
+    // 用处里有分支传参（指针加一经各个 case 的回边传回循环头：switch_dense 的 16 路）时不复制：复制只省得了被寻址吸收的那份，
+    // 传参的每份都要单独算，还丢了原来的后变址读
+    if ssa.value(res).uses().iter().any(|u| !ssa.op(u.op).successors().is_empty()) {
+        return false;
+    }
+    for &e in &succs {
+        let mine: Vec<mlirformat::Use> = ssa.value(res).uses().iter().filter(|u| block_in(ssa, u.op, r).and_then(|x| cfg.index(x)).is_some_and(|x| cfg.dominates(e, x))).cloned().collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let eb = cfg.blocks[e];
+        let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
+        let c = ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+        ssa.op_mut(c).insert(at);
+        let cv = ssa.op(c).result(0);
+        for u in mine {
+            ssa.op_mut(u.op).set_operand(u.index as usize, cv);
+        }
+    }
+    if ssa.value(res).has_uses() {
+        return false;
+    }
+    ssa.op_mut(o).erase();
+    true
 }
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
