@@ -24,3 +24,34 @@ pub struct VTupleGet {
     #[dtype]
     pub rd: VReg,
 }
+
+
+// 分配后它就位地留在 IR 里（各单元已是结果 / 输入本身，见寄存器分配），发射时是 0 字节：汇编不打印、机器码不出字节；
+// 也不会从汇编 / 机器码里读出来
+impl<'a> crate::AsmParse<'a> for VTupleGet {
+    const MNEMONICS: &'static [&'static str] = &[];
+
+    fn asm_parse(_ctx: &mlircontext::Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::AsmCursor<'_>) -> Result<Self, crate::ParseError> {
+        p.err("aarch64.vtuple_get 不出现在汇编里")
+    }
+}
+
+impl crate::AsmPrint for VTupleGet {
+    fn asm_print(&self, _ctx: &mlircontext::Context, _ssa: &crate::SsaCfg<'_>, _p: &crate::AsmPrinter) -> Result<alloc::string::String, crate::PrintError> {
+        Ok(alloc::string::String::new())
+    }
+}
+
+impl<'a> crate::MCParse<'a> for VTupleGet {
+    const MATCH: &'static [(u64, u64)] = &[];
+
+    fn mc_parse(_ctx: &mlircontext::Context, _ssa: &mut crate::SsaCfg<'a>, p: &mut crate::McCursor<'_>) -> Result<Self, crate::ParseError> {
+        p.err("aarch64.vtuple_get 不出现在机器码里")
+    }
+}
+
+impl crate::MCPrint for VTupleGet {
+    fn mc_print(&self, _ctx: &mlircontext::Context, _ssa: &crate::SsaCfg<'_>, _out: &mut crate::McOut) -> Result<(), crate::PrintError> {
+        Ok(())
+    }
+}

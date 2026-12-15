@@ -787,9 +787,13 @@ impl Default for Aarch64 {
         d.register_op::<SminV>();
         d.register_asm::<SminV>();
         d.register_mc::<SminV>();
-        // 元组的两个伪 op：分配后就改写掉，没有汇编 / 机器码
+        // 元组的两个伪 op：分配后就位地留着，发射 0 字节（汇编不打印、机器码不出字节）
         d.register_op::<VTuple>();
+        d.register_asm::<VTuple>();
+        d.register_mc::<VTuple>();
         d.register_op::<VTupleGet>();
+        d.register_asm::<VTupleGet>();
+        d.register_mc::<VTupleGet>();
         d.register_op::<UmaxV>();
         d.register_asm::<UmaxV>();
         d.register_mc::<UmaxV>();
