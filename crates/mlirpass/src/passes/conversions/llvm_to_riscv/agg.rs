@@ -22,8 +22,8 @@ use crate::{Rewriter, Rule};
 pub(super) type Leaf = (Vec<i64>, Ty, u64);
 
 /// 聚合类型 `t` 的各叶子；不是聚合为 `None`
-pub(super) fn leaves_of(t: &Type<'_>, xlen: u32) -> Option<Vec<Leaf>> {
-    let ty = Ty::of_xlen(t, xlen)?;
+pub(super) fn leaves_of<X: mlirformat::dialects::riscv::Xlen>(t: &Type<'_>) -> Option<Vec<Leaf>> {
+    let ty = Ty::of_xlen(t, X::BITS)?;
     is_aggregate(&ty).then(|| abi::leaves(&ty))
 }
 
@@ -63,13 +63,12 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, before: OpId, ty: &Type<'stati
 
 /// 入口块 `entry` 里聚合类型的参数换成各叶子的参数（插在原位置），块开头拼回聚合值顶替原参数
 pub(super) fn flatten_entry<X: RvXlen>(b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Option<()> {
-    let xlen = X::BITS;
     let first = b.ssa.block(entry).first_op()?;
     let mut i = 0;
     while i < b.ssa.block(entry).args().len() {
         let a = b.ssa.block(entry).args()[i];
         let ty = b.ty(a);
-        let Some(leaves) = leaves_of(&ty, xlen) else {
+        let Some(leaves) = leaves_of::<X>(&ty) else {
             i += 1;
             continue;
         };

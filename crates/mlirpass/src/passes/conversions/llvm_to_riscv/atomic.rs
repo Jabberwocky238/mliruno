@@ -70,7 +70,8 @@ enum Width {
 
 impl Width {
     /// 值的位宽 `w` 在寄存器宽 `xlen` 下
-    const fn of(w: u32, xlen: u32) -> Option<Self> {
+    const fn of<X: mlirformat::dialects::riscv::Xlen>(w: u32) -> Option<Self> {
+        let xlen = X::BITS;
         match w {
             8 | 16 => Some(Self::Narrow(w)),
             32 => Some(Self::Word),
@@ -157,9 +158,8 @@ impl<'a, X: RvXlen> Rule<'a> for AtomicRmw<X> {
     type Root = llvm::AtomicRMWOp;
 
     fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = X::BITS;
         let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
-        let Some(width) = Width::of(w, xlen) else { return false };
+        let Some(width) = Width::of::<X>(w) else { return false };
         let bin = r.bin_op;
         if !matches!(
             bin,
@@ -268,10 +268,9 @@ impl<'a, X: RvXlen> Rule<'a> for CmpXchg<X> {
     type Root = llvm::AtomicCmpXchgOp;
 
     fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = X::BITS;
         let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
-        let Some(width) = Width::of(w, xlen) else { return false };
-        let Some(leaves) = agg::leaves_of(&r.res, xlen) else { return false };
+        let Some(width) = Width::of::<X>(w) else { return false };
+        let Some(leaves) = agg::leaves_of::<X>(&r.res) else { return false };
         let (s_aq, s_rl) = bits(r.success_ordering);
         let (f_aq, _) = bits(r.failure_ordering);
         let ord = (s_aq || f_aq, s_rl);

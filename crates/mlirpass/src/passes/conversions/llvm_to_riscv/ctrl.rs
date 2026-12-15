@@ -241,7 +241,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match r.arg[..] {
-            [v] if let Some(leaves) = agg::leaves_of(rw.ssa().value(v).ty(), X::BITS) => {
+            [v] if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().value(v).ty()) => {
                 let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
                 ret(rw, op, self.cc, &xs)
             }
@@ -287,13 +287,13 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
             return false;
         }
         let xlen = X::BITS;
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of(t, xlen));
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
         let demoted = r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
             (Some(_), _) if demoted.is_some() => Vec::new(),
-            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts(t, xlen)).collect() {
+            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts::<X>(t)).collect() {
                 Some(cs) => cs,
                 None => return false,
             },
@@ -326,7 +326,7 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
         // 聚合的实参摊成各叶子（固定参数里的摊开后多出的也算固定参数）
         let mut flat = Vec::with_capacity(args.len());
         for (i, &v) in args.iter().enumerate() {
-            match agg::leaves_of(rw.ssa().value(v).ty(), xlen) {
+            match agg::leaves_of::<X>(rw.ssa().value(v).ty()) {
                 Some(leaves) => {
                     let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
                     if i < fixed {
@@ -641,14 +641,14 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
             return false;
         }
         let xlen = X::BITS;
-        let res_leaves = r.result.first().and_then(|t| agg::leaves_of(t, xlen));
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of::<X>(t));
         if r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).is_some_and(|t| is_aggregate(&t) && !abi::ret_fits(self.cc, &t)) {
             return false;
         }
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
         let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
             (None, _) => Vec::new(),
-            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts(t, xlen)).collect() {
+            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts::<X>(t)).collect() {
                 Some(cs) => cs,
                 None => return false,
             },
@@ -678,7 +678,7 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
             Some(_) => return false,
         };
         // 聚合实参不认（invoke 里少见）
-        if args.iter().any(|&v| agg::leaves_of(rw.ssa().value(v).ty(), xlen).is_some()) {
+        if args.iter().any(|&v| agg::leaves_of::<X>(rw.ssa().value(v).ty()).is_some()) {
             return false;
         }
         // 落地块里的 `llvm.landingpad`（前面可能有重算的常量）；标记要的信息先取好，之后就改 IR 了

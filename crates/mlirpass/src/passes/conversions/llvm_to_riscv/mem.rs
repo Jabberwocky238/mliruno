@@ -61,7 +61,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of(&r.res, X::BITS) {
+        if let Some(leaves) = agg::leaves_of::<X>(&r.res) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }
@@ -108,7 +108,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 聚合：逐个叶子存（没填过的不存，见 `agg.rs`）
-        if let Some(leaves) = agg::leaves_of(rw.ssa().value(r.value).ty(), X::BITS) {
+        if let Some(leaves) = agg::leaves_of::<X>(rw.ssa().value(r.value).ty()) {
             if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
                 return false;
             }

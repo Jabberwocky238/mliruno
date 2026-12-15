@@ -156,7 +156,8 @@ fn assign_used<X: RvXlen>(cc: Conv<X>, vals: &[Vec<Class>], regs: u8, fixed: usi
 }
 
 /// 布局类型 `t` 的标量占的寄存器（[`Class::parts`] 的同类）；聚合等为 `None`
-pub(in super::super) fn ty_parts(t: &Ty, xlen: u32) -> Option<Vec<Class>> {
+pub(in super::super) fn ty_parts<X: mlirformat::dialects::riscv::Xlen>(t: &Ty) -> Option<Vec<Class>> {
+    let xlen = X::BITS;
     match *t {
         Ty::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
         Ty::Int(w) if w == 2 * xlen => Some(alloc::vec![Class::X(xlen), Class::X(xlen)]),
@@ -197,7 +198,7 @@ pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
 
 /// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`assign`] 分）
 pub(in super::super) fn ret_fits<X: RvXlen>(cc: Conv<X>, t: &Ty) -> bool {
-    let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts(l, X::BITS)).collect();
+    let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts::<X>(l)).collect();
     parts.is_some_and(|p| assign(cc, &p, RET_REGS, usize::MAX, false).is_some())
 }
 

@@ -175,7 +175,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
                 let mut fixed: Vec<Vec<Class>> = hidden.iter().map(|_| alloc::vec![Class::X(xlen)]).collect();
                 // 聚合参数按叶子算（见 `agg.rs`）
                 for (_, t, _) in sig.1.iter().flat_map(abi::leaves) {
-                    fixed.push(abi::ty_parts(&t, xlen).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
+                    fixed.push(abi::ty_parts::<X>(&t).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
                 }
                 ctrl::va_starts(&mut rw, f, self.cc, &fixed);
             }
