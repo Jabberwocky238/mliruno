@@ -401,8 +401,10 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`；元素多时常量层写成 `dense<"0x..">`，各元素的小端字节）里的整数
 pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
-    // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定
-    if let Ok(c) = mlircontext::Const::try_from(a) {
+    // 带类型的稠密常量（十进制列表与十六进制）都由常量层读，同它写出时的约定。只读不宽于 64 位的元素：`ints` 把每个元素
+    // 截成 i64，i128 的 case 会被截错（probe switch128 回归）；宽的照旧（十进制超出 i64 时读不出，留给 `case_values_wide`）
+    let narrow = matches!(a, Attribute::Builtin { ty: Some(t), .. } if t.element_type().int_width().is_some_and(|(w, _)| w <= 64));
+    if narrow && let Ok(c) = mlircontext::Const::try_from(a) {
         return c.ints();
     }
     let body = match a {
