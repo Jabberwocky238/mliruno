@@ -27,7 +27,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
+use mlircontext::{BlockId, FunctionType, IdMap, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
@@ -566,7 +566,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm, split_calls: std::env::var_os("MLIRUNO_EXP_CALLSPLIT").is_some(), split_loops: std::env::var_os("MLIRUNO_EXP_LOOPSPLIT").is_some() };
+        let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: std::env::var_os("MLIRUNO_EXP_CALLSPLIT").is_some(), split_loops: std::env::var_os("MLIRUNO_EXP_LOOPSPLIT").is_some() };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
@@ -770,12 +770,15 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if blocks.len() < 2 {
             return;
         }
-        let at = |x: BlockId| blocks.iter().position(|&y| y == x);
+        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let at = |x: BlockId| index.get(&x).copied();
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
         let loops = self.natural_loops(&blocks);
         let back = |x: BlockId, dest: BlockId| loops.iter().any(|(h, l)| *h == dest && l.contains(&x));
         let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
+        // 各物理寄存器活进的块（头一次要用时算；挪动都在循环之后做，算好的一直有效）
+        let mut live_by_reg: Option<BTreeMap<(RegClass, u8), BTreeSet<BlockId>>> = None;
         for &e in &blocks[1..] {
             let [u] = self.ssa().block(e).preds()[..] else { continue };
             let (t, i) = (u.op, u.index as usize);
@@ -796,7 +799,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     !read.contains(&r)
                 })
             });
-            if !ok || others.iter().any(|&f| dsts.iter().any(|&r| self.reg_live_in(f, r))) {
+            if !ok {
+                continue;
+            }
+            let live = live_by_reg.get_or_insert_with(|| self.regs_live_in());
+            if others.iter().any(|&f| dsts.iter().any(|r| live.get(r).is_some_and(|s| s.contains(&f)))) {
                 continue;
             }
             done.push((copies.to_vec(), t, i, dest, e));
@@ -810,17 +817,23 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
     }
 
-    /// 物理寄存器 `r` 活进块 `b`：分配到 `r` 的某个值在 `b` 入口活着
-    fn reg_live_in(&self, b: BlockId, r: (RegClass, u8)) -> bool {
+    /// 各物理寄存器活进的块：分配到它的某个值在块入口活着（全函数一遍算好，原来每次查询都扫全函数、重算每个值）
+    fn regs_live_in(&self) -> BTreeMap<(RegClass, u8), BTreeSet<BlockId>> {
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let mut vals: Vec<ValueId> = self.ssa().region(self.region).blocks().first().map(|&e| self.ssa().block(e).args().to_vec()).unwrap_or_default();
+        let mut vals: Vec<ValueId> = blocks.first().map(|&e| self.ssa().block(e).args().to_vec()).unwrap_or_default();
         for &x in &blocks {
             for o in self.ssa().block(x).ops() {
                 vals.extend(self.ssa().op(o).results().iter().copied());
             }
         }
-        vals.into_iter().filter(|&v| reg(v) == Some(r)).any(|v| self.live_in_blocks(v).contains(&b))
+        let mut out: BTreeMap<(RegClass, u8), BTreeSet<BlockId>> = BTreeMap::new();
+        for v in vals {
+            if let Some(r) = reg(v) {
+                out.entry(r).or_default().extend(self.live_in_blocks(v));
+            }
+        }
+        out
     }
 
     /// 值 `v` 活进哪些块（同 [`Func::live_out`]：从各用处沿前驱往回走到定义所在的块）
@@ -942,6 +955,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let out = self.live_out(v);
         let def = self.ssa().value(v).defining_op();
         let uses: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+        // 活进哪些块：头一次要用时算一次（原来每个调用处都重算）
+        let mut live_in: Option<BTreeSet<BlockId>> = None;
         for b in self.ssa().region(self.region).blocks().to_vec() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
             // 块里 `v` 活着的起点：定义之后（定义在本块）或块头（活进本块）
@@ -952,7 +967,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 }
                 if out.contains(&b) || ops[i + 1..].iter().any(|x| uses.contains(x)) {
                     // 活进本块或在本块定义才算（不活的块里调用无关）
-                    let live_here = start > 0 || self.live_in_blocks(v).contains(&b);
+                    let live_here = start > 0 || live_in.get_or_insert_with(|| self.live_in_blocks(v)).contains(&b);
                     if live_here {
                         return true;
                     }
@@ -1027,7 +1042,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn thread_jumps(&mut self) {
         let roles = self.isa.roles();
         let entry = self.ssa().region(self.region).blocks()[0];
-        for b in self.ssa().region(self.region).blocks().to_vec() {
+        // 块的原序号（这里只删块、不插块，剩下的块相对次序不变）与删掉了没有：免得每次线性查块的位置
+        let order = self.ssa().region(self.region).blocks().to_vec();
+        let index: IdMap<BlockId, usize> = order.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let mut erased = vec![false; order.len()];
+        for b in order.clone() {
             let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
             let [j] = ops[..] else { continue };
             let jump = self.ssa().op(j);
@@ -1042,11 +1061,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let i = u.index as usize;
                 if roles.fall(self.ssa(), t) == Some(i) {
                     // 条件跳转跳到本块之后的块、落空到只有一条 `j` 的本块：条件取反，跳到 `j` 的目标，落空到后面那块，本块删掉
-                    let blocks = self.ssa().region(self.region).blocks();
-                    let next = blocks.iter().position(|&x| x == b).and_then(|k| blocks.get(k + 1)).copied();
+                    let next = index.get(&b).and_then(|&k| (k + 1..order.len()).find(|&n| !erased[n])).map(|n| order[n]);
                     let taken = self.ssa().op(t).successors().get(1 - i).copied();
                     // 回边：`j` 的目标不在前驱块之后
-                    let at = |x: BlockId| blocks.iter().position(|&y| y == x);
+                    let at = |x: BlockId| index.get(&x).copied();
                     let back = self.ssa().op(t).parent_block().and_then(at).zip(at(to)).is_some_and(|(p, q)| q <= p);
                     if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(&mut self.cx.ssa, t) {
                         self.cx.ssa.op_mut(t).set_successor(0, to);
@@ -1068,6 +1086,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             if !kept {
                 self.cx.ssa.block_mut(b).erase();
+                erased[index[&b]] = true;
             }
         }
     }
@@ -1912,6 +1931,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 第 2 步：多后继的跳转里，带实参的边与通往多前驱块（入口块算多一个前驱）的边拆出一个块
     fn split_edges(&mut self) -> Result<(), String> {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
+        // 当前块在 region 里的位置：原序号加上已插在它前面的新块数（落空边的新块紧插在各自的块之后，别的放在末尾）
+        let mut inserted = 0usize;
         let mut preds: BTreeMap<BlockId, usize> = BTreeMap::new();
         preds.insert(blocks[0], 1);
         for &b in &blocks {
@@ -1920,7 +1941,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 *preds.entry(s).or_default() += 1;
             }
         }
-        for b in blocks {
+        for (pos, b) in blocks.into_iter().enumerate() {
             let Some(t) = self.ssa().block(b).ops().last() else { continue };
             let succs = self.ssa().op(t).successors().to_vec();
             if succs.len() < 2 {
@@ -1936,7 +1957,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let args = args.ok_or_else(|| format!("`{}` 给后继传参的方式不认识", self.ssa().op(t).name()))?;
                 // 落空的后继须紧跟在后：新块插在本块之后，再落空到原来的后继；其余新块放在函数末尾
                 let e = if fall == Some(i) {
-                    let at = self.ssa().region(self.region).blocks().iter().position(|&x| x == b).expect("本 region 的块");
+                    let at = pos + inserted;
+                    debug_assert_eq!(self.ssa().region(self.region).blocks().get(at), Some(&b));
+                    inserted += 1;
                     self.cx.ssa.region_mut(self.region).insert_block(at + 1)
                 } else {
                     self.cx.ssa.region_mut(self.region).add_block()
