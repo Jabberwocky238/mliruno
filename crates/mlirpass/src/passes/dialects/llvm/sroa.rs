@@ -549,8 +549,10 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 // 都是同宽的整向量读写（道数 / 道宽不同）：分区取第一个向量类型，别的经向量间 bitcast
                 Some(tys[0].clone())
             } else if tys.iter().any(|t| crate::alias::fixed_vector(t).is_some()) {
-                // 向量与标量（如 i128）混着读写：选指令没有 i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
-                None
+                // 向量与标量（如 i128）混着读写：选指令没有 i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）。
+                // 验证中（MLIRUNO_EXP_SROAVB8）：8 字节以内的（如 vector<8xi8> 与 i64）取同宽整数，向量经 bitcast 进出（aarch64 一条
+                // fmov）：serde_json skip_to_escape 的 memchr NEON 路径每次 shrn 之后存进 8 字节槽、马上按 i64 读回
+                (len <= 8 && std::env::var_os("MLIRUNO_EXP_SROAVB8").is_some()).then(|| Type::int(len as u32 * 8))
             } else if len <= 16 {
                 Some(Type::int(len as u32 * 8))
             } else {
