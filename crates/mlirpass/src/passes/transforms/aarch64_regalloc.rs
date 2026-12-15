@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlirformat::{Exec, SsaCfg};
-use regalloc2::RegClass;
+use regalloc2::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
@@ -1030,6 +1030,9 @@ impl<'a> MachineOp<'a> for aarch64::Strh {
 }
 
 impl Isa for Aarch64 {
+    type IntWidth = Bits<64>;
+    /// 浮点 / SIMD 的溢出槽 16 字节（放得下 128 位向量）
+    type FloatWidth = Bits<128>;
     /// `aarch64.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–30，v / d 为 64–95）
     fn unwind_info(&self) -> bool {
         self.unwind
@@ -1291,11 +1294,6 @@ impl Isa for Aarch64 {
             }
         }
         regs
-    }
-
-    /// 浮点 / SIMD 的溢出槽 16 字节（放得下 128 位向量）
-    fn slot_units(&self, class: RegClass) -> usize {
-        if class == RegClass::Float { 2 } else { 1 }
     }
 
     fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {

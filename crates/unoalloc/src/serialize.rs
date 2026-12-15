@@ -47,7 +47,6 @@ pub struct SerializableFunction {
     block_params_out: Vec<Vec<Vec<VReg>>>,
     num_vregs: usize,
     debug_value_labels: Vec<(VReg, Inst, Inst, u32)>,
-    spillslot_size: Vec<usize>,
     multi_spillslot_named_by_last_slot: bool,
     allow_multiple_vreg_defs: bool,
 }
@@ -111,12 +110,6 @@ impl SerializableFunction {
                 .collect(),
             num_vregs: func.num_vregs(),
             debug_value_labels: func.debug_value_labels().to_vec(),
-            spillslot_size: [
-                func.spillslot_size(RegClass::Int),
-                func.spillslot_size(RegClass::Float),
-                func.spillslot_size(RegClass::Vector),
-            ]
-            .to_vec(),
             multi_spillslot_named_by_last_slot: func.multi_spillslot_named_by_last_slot(),
             allow_multiple_vreg_defs: func.allow_multiple_vreg_defs(),
         }
@@ -185,10 +178,6 @@ impl Function for SerializableFunction {
         &self.debug_value_labels[..]
     }
 
-    fn spillslot_size(&self, regclass: RegClass) -> usize {
-        self.spillslot_size[regclass.index()]
-    }
-
     fn multi_spillslot_named_by_last_slot(&self) -> bool {
         self.multi_spillslot_named_by_last_slot
     }
@@ -205,17 +194,17 @@ impl fmt::Debug for SerializableFunction {
         write!(
             f,
             "  spillslot_size(Int): {}\n",
-            self.spillslot_size(RegClass::Int)
+            self.machine_env.spillslot_size(RegClass::Int)
         )?;
         write!(
             f,
             "  spillslot_size(Float): {}\n",
-            self.spillslot_size(RegClass::Float)
+            self.machine_env.spillslot_size(RegClass::Float)
         )?;
         write!(
             f,
             "  spillslot_size(Vector): {}\n",
-            self.spillslot_size(RegClass::Vector)
+            self.machine_env.spillslot_size(RegClass::Vector)
         )?;
         write!(
             f,

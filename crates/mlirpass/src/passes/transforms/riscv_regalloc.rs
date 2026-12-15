@@ -392,6 +392,9 @@ impl<'a> MachineOp<'a> for riscv::Fsd {
 }
 
 impl<X: RvXlen> Isa for Riscv<X> {
+    type IntWidth = X::Width;
+    /// 浮点寄存器按 D 的 64 位留槽（只有 F 时 32 位的值也放进 64 位的槽）
+    type FloatWidth = regalloc2::Bits<64>;
     /// `riscv.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–31，f 为 32–63）
     fn unwind_info(&self) -> bool {
         self.unwind

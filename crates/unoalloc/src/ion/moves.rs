@@ -964,7 +964,7 @@ impl<'a, F: Function> Env<'a, F> {
                 for i in 0..stackslot_idx {
                     if i >= self.extra_spillslots_by_class[regclass.index()].len() {
                         let slot =
-                            self.allocate_spillslot(self.func.spillslot_size(regclass) as u32);
+                            self.allocate_spillslot(self.env.spillslot_size(regclass) as u32);
                         self.extra_spillslots_by_class[regclass.index()].push(slot);
                     }
                     rewrites.insert(

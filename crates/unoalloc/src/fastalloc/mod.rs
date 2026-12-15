@@ -72,20 +72,23 @@ impl IndexMut<(usize, usize)> for Allocs {
 struct Stack<'a, F: Function> {
     num_spillslots: u32,
     func: &'a F,
+    /// 溢出槽大小按机器描述里登记的位宽算
+    env: &'a MachineEnv,
 }
 
 impl<'a, F: Function> Stack<'a, F> {
-    fn new(func: &'a F) -> Self {
+    fn new(func: &'a F, env: &'a MachineEnv) -> Self {
         Self {
             num_spillslots: 0,
             func,
+            env,
         }
     }
 
     /// Allocates a spill slot on the stack for `vreg`
     fn allocstack(&mut self, class: RegClass) -> SpillSlot {
         trace!("Allocating a spillslot for class {class:?}");
-        let size: u32 = self.func.spillslot_size(class).try_into().unwrap();
+        let size: u32 = self.env.spillslot_size(class).try_into().unwrap();
         // Rest of this function was copied verbatim
         // from `Env::allocate_spillslot` in src/ion/spill.rs.
         let mut offset = self.num_spillslots;
@@ -532,7 +535,7 @@ impl<'a, F: Function> Env<'a, F> {
                 },
                 lrus: Lrus::new(&regs[0], &regs[1], &regs[2]),
                 vreg_in_preg: vec![VReg::invalid(); PReg::NUM_INDEX],
-                stack: Stack::new(func),
+                stack: Stack::new(func, env),
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
                 vreg_spillslots: vec![SpillSlot::invalid(); func.num_vregs()],
             },
@@ -1023,7 +1026,7 @@ impl<'a, F: Function> Env<'a, F> {
                     }
                 },
                 get_stackslot: || {
-                    let size: u32 = self.func.spillslot_size(class).try_into().unwrap();
+                    let size: u32 = self.stack.env.spillslot_size(class).try_into().unwrap();
                     let mut offset = num_spillslots;
                     debug_assert!(size.is_power_of_two());
                     offset = (offset + size - 1) & !(size - 1);

@@ -238,7 +238,7 @@ impl core::fmt::Display for PReg {
 }
 
 /// A type for internal bit arrays.
-type Bits = u64;
+type Word = u64;
 
 /// A physical register set. Used to represent clobbers
 /// efficiently.
@@ -248,12 +248,12 @@ type Bits = u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct PRegSet {
-    bits: [Bits; Self::LEN],
+    bits: [Word; Self::LEN],
 }
 
 impl PRegSet {
     /// The number of bits per element in the internal bit array.
-    const BITS: usize = core::mem::size_of::<Bits>() * 8;
+    const BITS: usize = core::mem::size_of::<Word>() * 8;
 
     /// Length of the internal bit array.
     const LEN: usize = (PReg::NUM_INDEX + Self::BITS - 1) / Self::BITS;
@@ -383,7 +383,7 @@ impl IntoIterator for PRegSet {
 }
 
 pub struct PRegSetIter {
-    bits: [Bits; PRegSet::LEN],
+    bits: [Word; PRegSet::LEN],
     cur: usize,
 }
 
@@ -1329,15 +1329,6 @@ pub trait Function {
     // Spills/reloads
     // --------------
 
-    /// How many logical spill slots does the given regclass require?  E.g., on
-    /// a 64-bit machine, spill slots may nominally be 64-bit words, but a
-    /// 128-bit vector value will require two slots.  The regalloc will always
-    /// align on this size.
-    ///
-    /// (This trait method's design and doc text derives from
-    /// regalloc.rs' trait of the same name.)
-    fn spillslot_size(&self, regclass: RegClass) -> usize;
-
     /// When providing a spillslot number for a multi-slot spillslot,
     /// do we provide the first or the last? This is usually related
     /// to which direction the stack grows and different clients may
@@ -1580,6 +1571,80 @@ pub struct MachineEnv {
     /// `PReg`s in this list cannot be used as an allocatable or scratch
     /// register.
     pub fixed_stack_slots: Vec<PReg>,
+
+    /// 各类寄存器的位宽（[`MachineEnv::width`] 按泛型 [`RegWidth`] 登记）
+    class_bits: [u32; 3],
+    /// 一个溢出槽单元的位宽（[`MachineEnv::slot`]）
+    slot_bits: u32,
+    /// 各类值占几个溢出槽单元（由位宽推出，按它对齐）
+    class_slots: [u32; 3],
+}
+
+/// 寄存器的位宽：2 的幂（[`Bits<32>`]、[`Bits<64>`]、[`Bits<128>`]）与异形（[`Bits<7>`]、[`Bits<35>`]）都用 [`Bits`] 写
+pub trait RegWidth {
+    const BITS: u32;
+}
+
+/// `N` 位宽的寄存器
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bits<const N: u32>;
+
+impl<const N: u32> RegWidth for Bits<N> {
+    const BITS: u32 = {
+        assert!(N > 0, "寄存器位宽不能是 0");
+        N
+    };
+}
+
+impl MachineEnv {
+    /// 每类的首选 / 非首选寄存器；没有专用 scratch、没有固定栈槽；位宽缺省都是 64 位、溢出槽单元 64 位
+    pub fn new(preferred_regs_by_class: [PRegSet; 3], non_preferred_regs_by_class: [PRegSet; 3]) -> Self {
+        MachineEnv {
+            preferred_regs_by_class,
+            non_preferred_regs_by_class,
+            scratch_by_class: [None; 3],
+            fixed_stack_slots: Vec::new(),
+            class_bits: [64; 3],
+            slot_bits: 64,
+            class_slots: [1; 3],
+        }
+    }
+
+    /// 类 `class` 的寄存器位宽为 `W`
+    pub fn width<W: RegWidth>(mut self, class: RegClass) -> Self {
+        self.class_bits[class.index()] = W::BITS;
+        self.refresh_slots();
+        self
+    }
+
+    /// 溢出槽单元的位宽为 `W`
+    pub fn slot<W: RegWidth>(mut self) -> Self {
+        self.slot_bits = W::BITS;
+        self.refresh_slots();
+        self
+    }
+
+    /// 类 `class` 的寄存器位宽
+    pub fn bits(&self, class: RegClass) -> u32 {
+        self.class_bits[class.index()]
+    }
+
+    /// 类 `class` 的值占几个溢出槽单元（分配器按它对齐）：位宽 ÷ 单元位宽向上取整，再取到 2 的幂；
+    /// 两者都是 2 的幂时就是移位
+    pub fn spillslot_size(&self, class: RegClass) -> usize {
+        self.class_slots[class.index()] as usize
+    }
+
+    fn refresh_slots(&mut self) {
+        let unit = self.slot_bits;
+        for (slots, &bits) in self.class_slots.iter_mut().zip(&self.class_bits) {
+            *slots = if bits.is_power_of_two() && unit.is_power_of_two() {
+                1 << bits.ilog2().saturating_sub(unit.ilog2())
+            } else {
+                bits.div_ceil(unit).next_power_of_two()
+            };
+        }
+    }
 }
 
 /// The output of the register allocator.

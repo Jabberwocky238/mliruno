@@ -46,9 +46,6 @@ struct InstInfo {
     clobbers: PRegSet,
 }
 
-/// 各寄存器类（按 `RegClass::index` 排）
-const CLASSES: [RegClass; 3] = [RegClass::Int, RegClass::Float, RegClass::Vector];
-
 /// 一个块
 struct BlockInfo {
     id: BlockId,
@@ -236,8 +233,6 @@ pub(super) struct Prog {
     vregs: BTreeMap<ValueId, VReg>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
-    /// 各寄存器类的溢出槽单元数（见 [`Isa::slot_units`]）
-    units: [usize; 3],
 }
 
 impl Prog {
@@ -245,9 +240,8 @@ impl Prog {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let units = CLASSES.map(|c| isa.slot_units(c));
         let hints = def_hints(ssa, region, isa, regs, branches, entry_hints);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), units };
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -512,9 +506,5 @@ impl Function for Prog {
 
     fn num_vregs(&self) -> usize {
         self.values.len()
-    }
-
-    fn spillslot_size(&self, regclass: RegClass) -> usize {
-        self.units[regclass.index()]
     }
 }

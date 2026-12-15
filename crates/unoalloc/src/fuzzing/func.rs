@@ -4,7 +4,7 @@
  */
 
 use crate::{
-    domtree, postorder, Allocation, Block, Function, Inst, InstRange, MachineEnv, Operand,
+    domtree, postorder, Allocation, Bits, Block, Function, Inst, InstRange, MachineEnv, Operand,
     OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg,
 };
 
@@ -121,14 +121,6 @@ impl Function for Func {
         self.num_vregs
     }
 
-    fn spillslot_size(&self, regclass: RegClass) -> usize {
-        match regclass {
-            // Test the case where 2 classes share the same
-            RegClass::Int => 1,
-            RegClass::Float => 1,
-            _ => 2,
-        }
-    }
 }
 
 struct FuncBuilder {
@@ -720,10 +712,12 @@ pub fn machine_env() -> MachineEnv {
         })
         .collect();
     // Register 63 is reserved for use as a fixed non-allocatable register.
-    MachineEnv {
-        preferred_regs_by_class,
-        non_preferred_regs_by_class,
-        scratch_by_class,
-        fixed_stack_slots,
-    }
+    // Int 与 Float 同占 1 个溢出槽单元，Vector 占 2 个
+    let mut env = MachineEnv::new(preferred_regs_by_class, non_preferred_regs_by_class)
+        .width::<Bits<64>>(RegClass::Int)
+        .width::<Bits<64>>(RegClass::Float)
+        .width::<Bits<128>>(RegClass::Vector);
+    env.scratch_by_class = scratch_by_class;
+    env.fixed_stack_slots = fixed_stack_slots;
+    env
 }

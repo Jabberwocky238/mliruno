@@ -1,7 +1,7 @@
 use crate::OperandConstraint::{self, *};
 use crate::OperandKind::{self, *};
 use crate::{
-    run, Algorithm, Allocation, Block, Function, Inst, InstRange, MachineEnv, Operand, OperandPos,
+    run, Algorithm, Allocation, Bits, Block, Function, Inst, InstRange, MachineEnv, Operand, OperandPos,
     PReg, PRegSet, ProgPoint, RegClass, RegallocOptions, VReg,
 };
 use alloc::vec;
@@ -141,18 +141,20 @@ impl RealFunction {
 }
 
 fn mach_env(no_of_regs: usize) -> MachineEnv {
-    MachineEnv {
-        preferred_regs_by_class: [
+    // 溢出槽单元 64 位：Int 占 2 个、Float 4 个、Vector 8 个
+    MachineEnv::new(
+        [
             (0..no_of_regs)
                 .map(|no| PReg::new(no, RegClass::Int))
                 .collect(),
             PRegSet::empty(),
             PRegSet::empty(),
         ],
-        non_preferred_regs_by_class: [PRegSet::empty(); 3],
-        scratch_by_class: [None, None, None],
-        fixed_stack_slots: vec![],
-    }
+        [PRegSet::empty(); 3],
+    )
+    .width::<Bits<128>>(RegClass::Int)
+    .width::<Bits<256>>(RegClass::Float)
+    .width::<Bits<512>>(RegClass::Vector)
 }
 
 fn op(kind: OperandKind, vreg_num: usize, constraint: OperandConstraint) -> Operand {
@@ -299,14 +301,6 @@ impl Function for RealFunction {
 
     fn num_vregs(&self) -> usize {
         self.num_vregs
-    }
-
-    fn spillslot_size(&self, regclass: crate::RegClass) -> usize {
-        match regclass {
-            RegClass::Int => 2,
-            RegClass::Float => 4,
-            _ => 8,
-        }
     }
 
     fn branch_blockparams(&self, _block: Block, _insn: Inst, _succ_idx: usize) -> &[VReg] {

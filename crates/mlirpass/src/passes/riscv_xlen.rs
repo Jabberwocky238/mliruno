@@ -9,6 +9,8 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12, Rv32, Rv64, Xlen};
 /// riscv 的 XLEN：寄存器宽（[`Xlen::BITS`]）以外的差异
 /// （`pub`、但模块私有：`LlvmToRiscv<X>` 等公开 pass 的约束要它，外面拿不到，同 sealed trait）
 pub trait RvXlen: Xlen + 'static {
+    /// 通用寄存器的位宽（寄存器分配的溢出槽按它算）
+    type Width: regalloc2::RegWidth;
     /// 读一个寄存器宽：`lw` / `ld`
     type LoadWord: for<'a> Op<'a>;
     /// 写一个寄存器宽：`sw` / `sd`
@@ -52,6 +54,7 @@ pub trait RvXlen: Xlen + 'static {
 }
 
 impl RvXlen for Rv32 {
+    type Width = regalloc2::Bits<32>;
     type Ptr = crate::P32;
     type Slli = riscv::SlliRv32;
     type Srli = riscv::SrliRv32;
@@ -105,6 +108,7 @@ impl RvXlen for Rv32 {
 }
 
 impl RvXlen for Rv64 {
+    type Width = regalloc2::Bits<64>;
     type Ptr = crate::P64;
     type Slli = riscv::Slli;
     type Srli = riscv::Srli;

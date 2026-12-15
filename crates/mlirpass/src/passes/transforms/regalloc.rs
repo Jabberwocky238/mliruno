@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
-use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, MachineEnv, Output, PReg, PRegSet, RegClass, RegallocOptions, VReg};
+use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use super::dominance::Dominators;
 use super::machine::Roles;
@@ -121,7 +121,8 @@ impl RegFile {
         s
     }
 
-    fn env(&self) -> MachineEnv {
+    /// 分配器的机器描述：各类寄存器、位宽（溢出槽单元数由位宽推出）
+    fn env<I: Isa>(&self) -> MachineEnv {
         let mut preferred = [PRegSet::empty(); 3];
         let mut non_preferred = [PRegSet::empty(); 3];
         for k in &self.classes {
@@ -132,12 +133,16 @@ impl RegFile {
                 non_preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
             }
         }
-        MachineEnv { preferred_regs_by_class: preferred, non_preferred_regs_by_class: non_preferred, scratch_by_class: [None; 3], fixed_stack_slots: Vec::new() }
+        MachineEnv::new(preferred, non_preferred).width::<I::IntWidth>(RegClass::Int).width::<I::FloatWidth>(RegClass::Float)
     }
 }
 
 /// 目标的发射：寄存器类型，以及分配之后要补的指令怎么出
 pub(super) trait Isa {
+    /// 整数寄存器的位宽（溢出槽单元 64 位，单元数由 unoalloc 按位宽推出）
+    type IntWidth: RegWidth;
+    /// 浮点 / 向量寄存器的位宽（x86 的 xmm、aarch64 的 q 是 128 位，溢出槽占 2 个单元）
+    type FloatWidth: RegWidth;
     /// 寄存器表；`with_fp`：帧指针可分配（函数没用到帧指针）
     fn regs(&self, with_fp: bool) -> RegFile;
     /// 函数 `region` 用的寄存器表（缺省同 [`Isa::regs`]；aarch64 在有向量值时不用只保存低半的 v8–v15）
@@ -156,7 +161,7 @@ pub(super) trait Isa {
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId;
     /// 从 `base + off` 读出类型为 `ty` 的值到寄存器 `rd`
     fn load(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, ty: &Type<'_>, base: ValueId, off: i64, rd: u8) -> ValueId;
-    /// 把 `v` 存到 `base + off`（槽的大小见 [`Isa::slot_units`]）
+    /// 把 `v` 存到 `base + off`（槽的大小由 [`Isa::IntWidth`] / [`Isa::FloatWidth`] 推出）
     fn store(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64);
     /// 溢出：把 `v` 写进它的溢出槽（缺省同 [`Isa::store`]）。同一个槽先后放共用一个位置的几个值（跳转实参与块参数，
     /// 如向量累加器的初值是 64 位的 `d`、块参数是 128 位的 `q`），写入要写满之后按最宽的值读回的宽度
@@ -181,10 +186,6 @@ pub(super) trait Isa {
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
-    /// 这一类寄存器的溢出槽占几个 8 字节单元（x86 的 xmm 放 128 位向量，占 2 个）
-    fn slot_units(&self, _class: RegClass) -> usize {
-        1
-    }
     /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
     fn spill_class(&self) -> Option<RegClass> {
         None
@@ -383,12 +384,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
-        let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
+        let env = regs.env::<I>();
+        let out = regalloc2::run(&prog, &env, &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
         // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
         // 区的起点也对齐，`str q` / `ldr q` 才能直接以 sp 为基址（否则偏移不是 16 的倍数，先算地址），分配后删多余存回也认得
         let wide_spill = out.edits.iter().any(|(_, e)| {
             let regalloc2::Edit::Move { from, to } = e;
-            let wide = |a: &regalloc2::Allocation| a.as_reg().is_some_and(|r| self.isa.slot_units(r.class()) > 1);
+            let wide = |a: &regalloc2::Allocation| a.as_reg().is_some_and(|r| env.spillslot_size(r.class()) > 1);
             (from.is_stack() && wide(to)) || (to.is_stack() && wide(from))
         });
         if wide_spill {

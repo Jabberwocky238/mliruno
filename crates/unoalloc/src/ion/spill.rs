@@ -138,7 +138,7 @@ impl<'a, F: Function> Env<'a, F> {
                 self.ctx.spillslots.push(SpillSlotData {
                     ranges: self.ctx.scratch_spillset_pool.pop().unwrap_or_default(),
                     alloc: Allocation::none(),
-                    slots: self.func.spillslot_size(self.ctx.spillsets[spillset].class) as u32,
+                    slots: self.env.spillslot_size(self.ctx.spillsets[spillset].class) as u32,
                 });
                 self.ctx.slots_by_class[class].slots.push(spillslot);
                 self.ctx.slots_by_class[class].probe_start =

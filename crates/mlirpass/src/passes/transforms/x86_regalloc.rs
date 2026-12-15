@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Exec, Reg, SsaCfg};
-use regalloc2::RegClass;
+use regalloc2::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
@@ -309,6 +309,9 @@ two_address!(
 const DWARF_GPR: [u16; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
 impl Isa for X86 {
+    type IntWidth = Bits<64>;
+    /// xmm 放 128 位向量
+    type FloatWidth = Bits<128>;
     /// `x86.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（xmm 为 17–32）
     fn frame_info(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, cfa: i64, saves: &[(RegClass, u8, i64)]) {
         if !self.unwind {
@@ -357,11 +360,6 @@ impl Isa for X86 {
             return Vreg { num: Some(n), ..v }.to_type();
         }
         t.clone().into_static()
-    }
-
-    /// xmm 里可能是 128 位向量：溢出槽 16 字节
-    fn slot_units(&self, class: RegClass) -> usize {
-        if class == RegClass::Float { 2 } else { 1 }
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
