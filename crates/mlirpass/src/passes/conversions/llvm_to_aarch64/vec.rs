@@ -1601,6 +1601,11 @@ fn high_of(e: &Emit<'_, '_, '_>, w: Widened) -> Widened {
 
 fn widened_raw(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
     let x = e.get(v)?;
+    widened_of(e, x)
+}
+
+/// 已转换的值 `x` 是 `ushll{2}` / `sshll{2}` 加宽出来的
+fn widened_of(e: &Emit<'_, '_, '_>, x: ValueId) -> Option<Widened> {
     let ssa = e.rw.ssa();
     if let Some(u) = ssa.value(x).defining::<aarch64::UshllV8b>() {
         return Some(Widened { src: u.rn, hi: false, from: 8, signed: false });
@@ -1639,6 +1644,61 @@ fn widened_raw(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<Widened> {
         return Some(Widened { src: u.rn, hi: true, from: 32, signed: true });
     }
     None
+}
+
+/// 已选成 `umlal{2}` / `smlal{2}` 的值：（累加值，Vn，Vm，乘数的加宽方式）
+fn mlal_parts(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, ValueId, ValueId, Widened)> {
+    let ssa = e.rw.ssa();
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmlalV8b>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 8, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umlal2V16b>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 8, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmlalV8b>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 8, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smlal2V16b>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 8, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmlalV4h>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 16, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umlal2V8h>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 16, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmlalV4h>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 16, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smlal2V8h>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 16, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::UmlalV2s>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 32, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Umlal2V4s>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 32, signed: false }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::SmlalV2s>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: false, from: 32, signed: true }));
+    }
+    if let Some(m) = ssa.value(v).defining::<aarch64::Smlal2V4s>() {
+        return Some((m.acc, m.rn, m.rm, Widened { src: m.rn, hi: true, from: 32, signed: true }));
+    }
+    None
+}
+
+/// `v` 的使用者数（原来 llvm 值留下、结果已没人用的类型转换不算）
+fn live_uses(e: &Emit<'_, '_, '_>, v: ValueId) -> usize {
+    let ssa = e.rw.ssa();
+    ssa.value(v)
+        .uses()
+        .iter()
+        .filter(|w| {
+            let o = ssa.op(w.op);
+            !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+        })
+        .count()
 }
 
 /// 已选成 `umull{2}` / `smull{2}` 的值：（Vn，Vm，两边的加宽方式）
@@ -1792,6 +1852,23 @@ impl<'a> Rule<'a> for VMulAddWiden {
         }
         let mut e = Emit::new(rw, op);
         let (Some(x), Some(y)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
+        // `s + mlal(wide(c), a, b)`（中端把 `(s + c) + a·b` 结合成了 `s + (c + a·b)`）：重新结合成
+        // `mlal(addw(s, c), a, b)`——`sshll` + `smlal` + `add` 三条变成 `saddw` + `smlal` 两条（同 LLVM）
+        {
+            for (s, t) in [(x, y), (y, x)] {
+                if let Some((acc, a, b, w)) = mlal_parts(&e, t)
+                    && live_uses(&e, t) == 1
+                    && let Some(c) = widened_of(&e, acc)
+                    && c.from == w.from
+                    && live_uses(&e, acc) == 1
+                    && let Some(sum) = addw(&mut e, c, s, c.src)
+                    && let Some(v) = mlal(&mut e, w, sum, a, b)
+                {
+                    Cast::replace(e.rw, op, &[v]);
+                    return true;
+                }
+            }
+        }
         let v = match (widened_product(&e, y), widened_product(&e, x)) {
             (Some((a, b, w)), _) => mlal(&mut e, w, x, a, b),
             (None, Some((a, b, w))) => mlal(&mut e, w, y, a, b),
