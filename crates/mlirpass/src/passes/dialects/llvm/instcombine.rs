@@ -31,6 +31,8 @@ use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 #[derive(Debug, Clone, Copy)]
 struct Exp {
     icmpor: bool,
+    icmprange: bool,
+    shlshr: bool,
     xorfact: bool,
     chsel: bool,
     edgerange: bool,
@@ -45,6 +47,8 @@ impl Exp {
         let on = |n: &str| std::env::var_os(n).is_some();
         Self {
             icmpor: on("MLIRUNO_EXP_ICMPOR"),
+            icmprange: on("MLIRUNO_EXP_ICMPRANGE"),
+            shlshr: on("MLIRUNO_EXP_SHLSHR"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
@@ -492,6 +496,9 @@ impl<'a> Rule<'a> for And {
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Eq, self.x.icmpor) {
+            return to_value(rw, op, v);
+        }
+        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, true, self.x.icmprange) {
             return to_value(rw, op, v);
         }
         // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
@@ -969,6 +976,9 @@ impl<'a> Rule<'a> for Or {
         if let Some(v) = implied_pair(rw.ssa(), r.lhs, r.rhs, ICmpPredicate::Ne, self.x.icmpor) {
             return to_value(rw, op, v);
         }
+        if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, false, self.x.icmprange) {
+            return to_value(rw, op, v);
+        }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
     }
 }
@@ -993,6 +1003,36 @@ fn implied_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, outer: ICmpPredicate, 
         }
     }
     None
+}
+
+/// 同一个 x 的两个无符号上界（`x <u a` / `x <=u a`）或两个无符号下界（`x >u a` / `x >=u a`）比较的与 / 或（试验中：开关
+/// MLIRUNO_EXP_ICMPRANGE）：与取更紧的那个、或取更松的那个（另一个被它蕴含 / 蕴含它），整体就是那一个比较。fastrand 的
+/// `u32(1..1000)` 拒绝采样：`lo <u 999 && lo <u 562` → `lo <u 562`（同 LLVM InstCombine 的 icmp 范围合并）
+fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool, on: bool) -> Option<ValueId> {
+    use ICmpPredicate as P;
+    if !on {
+        return None;
+    }
+    // （x，上界时为 true，排他的界：`x <u k`；`x <=u k` 记成 `x <u k + 1`。下界：`x >u k`；`x >=u k` 记成 `x >u k - 1`）
+    let bound = |v: ValueId| -> Option<(ValueId, bool, i128)> {
+        let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+        let k = i128::from(cint(ssa, c.rhs)?);
+        match c.predicate {
+            P::Ult => Some((c.lhs, true, k)),
+            P::Ule => Some((c.lhs, true, k + 1)),
+            P::Ugt => Some((c.lhs, false, k)),
+            P::Uge => Some((c.lhs, false, k - 1)),
+            _ => None,
+        }
+    };
+    let ((xa, ua, ka), (xb, ub, kb)) = (bound(a)?, bound(b)?);
+    // 常量按无符号比较：负的（高位为 1 的）不做，免得符号 / 位宽的换算出错
+    if xa != xb || ua != ub || ka < 0 || kb < 0 {
+        return None;
+    }
+    // 上界：与取小的、或取大的；下界反过来
+    let keep_a = if ua == and { ka <= kb } else { ka >= kb };
+    Some(if keep_a { a } else { b })
 }
 
 /// llvm.xor：另有 `xor (icmp ..), true` → 取反谓词
@@ -1106,12 +1146,33 @@ impl<'a> Rule<'a> for Shl {
 }
 
 /// llvm.lshr
-struct LShr;
+struct LShr {
+    x: Exp,
+}
 
 impl<'a> Rule<'a> for LShr {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 试验开关（验证中，默认关）：`(X << c1) >> c2`（逻辑右移），c1 <= c2，X 是不宽于 `位宽 - c1` 位的整数零扩展来的
+        // （左移不丢位）：`X >> (c2 - c1)`，c1 = c2 时就是 X。fastrand `u8(..8)` 的旋转量 `((x as u32 as u64) << 3) >> 32`
+        // → `x >> 29`（原来 ubfx; lsl; neg lsr 三条）
+        if self.x.shlshr
+            && let Some(s) = rw.ssa().value(r.lhs).defining::<llvm::ShlOp>()
+            && let (Some(c1), Some(c2)) = (cint(rw.ssa(), s.rhs), cint(rw.ssa(), r.rhs))
+            && c1 <= c2
+            && let Some((w, _)) = r.res.int_width()
+            && u64::from(w) > c2
+            && let Some(z) = rw.ssa().value(s.lhs).defining::<llvm::ZExtOp>()
+            && rw.ssa().value(z.arg).ty().int_width().is_some_and(|(n, _)| u64::from(n) + c1 <= u64::from(w))
+        {
+            let x = s.lhs;
+            if c1 == c2 {
+                return to_value(rw, op, x);
+            }
+            let k = konst(rw, op, w, c2 - c1);
+            return rw.replace_with(op, &llvm::LShrOp { lhs: x, rhs: k, res: r.res.clone(), ..Default::default() });
+        }
         binary(rw, op, Bin::LShr, r.lhs, r.rhs, &r.res)
     }
 }
@@ -2266,7 +2327,7 @@ impl<'a> Rule<'a> for ThreeWay {
 fn register(t: &mut RuleTable) {
     // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
     let x = Exp::read();
-    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
+    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr { x }).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);

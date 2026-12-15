@@ -24,7 +24,7 @@ use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(Br).add(SinkCommonTail);
-    t.add(CondBr);
+    t.add(CondBr { cdargs: std::env::var_os("MLIRUNO_EXP_CDARGS").is_some() });
     t.add(Switch);
     t.add(EdgeSelect);
 }
@@ -538,7 +538,7 @@ const COMMON_DEST_OPS: usize = 4;
 /// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
-fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
+fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool) -> bool {
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
     let cheap = |o: OpId| {
@@ -562,9 +562,15 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
         } else {
             (r.false_dest, &r.false_dest_operands, r.true_dest, &r.true_dest_operands)
         };
-        if t == home || t == f || !t_ops.is_empty() || !ssa.block(t).args().is_empty() || ssa.block(t).preds().len() != 1 {
+        // 试验开关（验证中，默认关）：T 只有本块一个前驱时可以带块参数——参数就是这条边传来的值，合并时直接代入
+        // （fastrand u32(1..1000) 的 `lo < 999` → `lo < 562` 两层分支，内层块带着循环状态的参数）
+        let has_args = !t_ops.is_empty() || !ssa.block(t).args().is_empty();
+        if t == home || t == f || ssa.block(t).preds().len() != 1 || (has_args && !(cdargs && t_ops.len() == ssa.block(t).args().len())) {
             continue;
         }
+        // T 的块参数 → 本块传来的值
+        let args: Vec<(ValueId, ValueId)> = ssa.block(t).args().iter().copied().zip(t_ops.iter().copied()).collect();
+        let sub = |v: ValueId| args.iter().find(|(a, _)| *a == v).map_or(v, |(_, x)| *x);
         let Some(tt) = ssa.block(t).last_op() else { continue };
         let Some(cb) = ssa.op(tt).get::<llvm::CondBrOp>() else { continue };
         let ops: Vec<OpId> = ssa.block(t).ops().filter(|&o| o != tt).collect();
@@ -572,17 +578,22 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) 
             continue;
         }
         // T 的 cond_br 有一边是 F（实参相同），另一边是 Y
-        let (y, y_ops, f_is_true) = if cb.false_dest == f && cb.false_dest_operands == *f_ops && cb.true_dest != f {
-            (cb.true_dest, cb.true_dest_operands.clone(), false)
-        } else if cb.true_dest == f && cb.true_dest_operands == *f_ops && cb.false_dest != f {
-            (cb.false_dest, cb.false_dest_operands.clone(), true)
+        let same = |xs: &[ValueId]| xs.len() == f_ops.len() && xs.iter().zip(f_ops.iter()).all(|(&x, &y)| sub(x) == y);
+        let (y, y_ops, f_is_true) = if cb.false_dest == f && same(&cb.false_dest_operands) && cb.true_dest != f {
+            (cb.true_dest, cb.true_dest_operands.iter().map(|&v| sub(v)).collect::<Vec<_>>(), false)
+        } else if cb.true_dest == f && same(&cb.true_dest_operands) && cb.false_dest != f {
+            (cb.false_dest, cb.false_dest_operands.iter().map(|&v| sub(v)).collect::<Vec<_>>(), true)
         } else {
             continue;
         };
         if y == t {
             continue;
         }
-        let (c1, c2) = (r.condition, cb.condition);
+        let (c1, c2) = (r.condition, sub(cb.condition));
+        // 块参数的使用者（T 里的运算）改读传来的值，再把运算挪进本块
+        for &(a, x) in &args {
+            rw.replace_all_uses(a, x);
+        }
         for o in ops {
             rw.move_before(o, op);
         }
@@ -889,7 +900,10 @@ impl<'a> Rule<'a> for Br {
 
 // ---- llvm.cond_br ----
 
-struct CondBr;
+struct CondBr {
+    /// 试验开关 MLIRUNO_EXP_CDARGS（见 [`fold_to_common_dest`]），登记规则时读一次
+    cdargs: bool,
+}
 
 impl<'a> Rule<'a> for CondBr {
     type Root = llvm::CondBrOp;
@@ -998,7 +1012,7 @@ impl<'a> Rule<'a> for CondBr {
         if fold_arms(rw, op, r) {
             return true;
         }
-        if fold_to_common_dest(rw, op, r) {
+        if fold_to_common_dest(rw, op, r, self.cdargs) {
             return true;
         }
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
