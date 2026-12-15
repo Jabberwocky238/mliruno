@@ -117,6 +117,14 @@ impl Pass for RematerializeConstants {
                 None
             };
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
+            // 验证中（MLIRUNO_EXP_REMATCALL）：循环里有调用时整数常量 / 全局地址 / 零不提到循环外（提出去的值要跨调用活着，只能占
+            // callee-saved，占满就溢出到栈上、每圈存取；就地物化一两条指令）。regex search：循环里调 epsilon_closure，提出去的
+            // 8 个常量与 2 个全局地址都跨着调用活着（同 LLVM MachineLICM 在寄存器压力高时不提廉价指令）
+            let rematcall = std::env::var_os("MLIRUNO_EXP_REMATCALL").is_some();
+            let has_call: Vec<bool> = lps
+                .iter()
+                .map(|l| rematcall && l.body.iter().any(|&b| ssa.block(cfg.blocks[b]).ops().any(|o| ssa.op(o).is::<llvm::CallOp>())))
+                .collect();
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
             for &c in &consts {
@@ -138,6 +146,7 @@ impl Pass for RematerializeConstants {
             for c in consts {
                 // 便宜的整数常量在提出太多常量的循环里就地复制
                 let stay_in = cheap_int(ssa, c);
+                let remat_ok = !pool_load(ssa, c) && !ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, mlircontext::Attribute::Float { .. }));
                 let Some(home) = ssa.op(c).parent_block().and_then(|b| cfg.index(b)) else { continue };
                 let res = ssa.op(c).result(0);
                 // 每个使用放副本的块：使用所在的块，在不含 home 的循环里时退到循环头的直接支配者
@@ -148,7 +157,7 @@ impl Pass for RematerializeConstants {
                         continue;
                     }
                     while let Some(i) = escape(b, home) {
-                        if stay_in && hoisted[i] > HOIST_LIMIT {
+                        if stay_in && hoisted[i] > HOIST_LIMIT || remat_ok && has_call[i] {
                             break;
                         }
                         let Some(d) = cfg.idom(lps[i].header) else { break };
