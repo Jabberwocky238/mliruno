@@ -1020,6 +1020,38 @@ impl<'a> Rule<'a> for VBitcastShort {
     }
 }
 
+/// `i128` 与 128 位向量之间的 bitcast：`i128` 是两个 x 寄存器，向量在 q 寄存器里——两半各插 / 取 64 位一道
+/// （rand chacha20 neon 的 `[u32; 4]` 按值传后成 `i128` 读、再当 `<4 x i32>` 用）
+struct VBitcastWide;
+
+impl<'a> Rule<'a> for VBitcastWide {
+    type Root = llvm::BitcastOp;
+
+    fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ty = rw.ssa().value(r.arg).ty().clone();
+        let i128_ = |t: &Type<'_>| matches!(t, Type::Integer { width: 128, .. });
+        let v128 = |t: &Type<'_>| matches!(Class::of(t), Some(Class::V { bits: 128, .. })) && !is_mask(t);
+        let mut e = Emit::new(rw, op);
+        if i128_(&ty) && v128(&r.res) {
+            let Some(p) = e.parts(r.arg) else { return false };
+            let [lo, hi] = p[..] else { return false };
+            let z = const128(&mut e, 0);
+            let a = insert(&mut e, z, lo, 64, false, false, 0);
+            let b = insert(&mut e, a, hi, 64, false, false, 1);
+            Cast::replace(e.rw, op, &[b]);
+            return true;
+        }
+        if v128(&ty) && i128_(&r.res) {
+            let Some(a) = e.get(r.arg) else { return false };
+            let lo = extract(&mut e, a, 64, false, false, 0);
+            let hi = extract(&mut e, a, 64, false, false, 1);
+            Cast::replace_many(e.rw, op, &[lo, hi]);
+            return true;
+        }
+        false
+    }
+}
+
 /// llvm.mlir.constant（向量）
 struct VConstant;
 
@@ -2366,7 +2398,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(VCvt::<llvm::FPToUIOp>::new(Cvt::FToU));
     t.add(VExtMask::<llvm::SExtOp>::new(false));
     t.add(VExtMask::<llvm::ZExtOp>::new(true));
-    t.add(VBitcast).add(VBitcastShort);
+    t.add(VBitcast).add(VBitcastShort).add(VBitcastWide);
     t.add(VConstant);
     t.add(VZero::<llvm::ZeroOp>::new());
     t.add(VZero::<llvm::PoisonOp>::new());
