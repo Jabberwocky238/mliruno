@@ -1181,7 +1181,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
         }
         for preg in clobbers {
-            if self.vreg_in_preg[preg.index()] != VReg::invalid() {
+            let Some(&held) = self.vreg_in_preg.get(preg.index()) else { preg.unregistered() };
+            if held != VReg::invalid() {
                 trace!(
                     "Evicting {} from clobber {preg}",
                     self.vreg_in_preg[preg.index()]

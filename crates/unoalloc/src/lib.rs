@@ -161,6 +161,13 @@ impl PReg {
     pub const MAX: usize = (1 << Self::MAX_BITS) - 1;
     pub const NUM_INDEX: usize = 1 << (Self::MAX_BITS + RegClass::BITS); // including RegClass bits
 
+    /// 寄存器 `self` 的类别没在机器里登记（clobber、固定约束等里出现了）：明确报错，不让它成为下标越界
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn unregistered(self) -> ! {
+        panic!("寄存器 {self} 的类别 {:?} 没在 Machine 里登记（Machine::num_classes 之外）", self.class())
+    }
+
     /// 机器 `env` 上按 [`PReg::index`] 建表要的长度：只覆盖登记了的类别
     #[inline]
     pub fn index_bound<M: Machine>(env: &M) -> usize {

@@ -264,7 +264,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn add_liverange_to_preg(&mut self, range: CodeRange, reg: PReg) {
         trace!("adding liverange to preg: {:?} to {}", range, reg);
         let preg_idx = PRegIndex::new(reg.index());
-        let res = self.pregs[preg_idx.index()]
+        let Some(preg) = self.pregs.get_mut(preg_idx.index()) else { reg.unregistered() };
+        let res = preg
             .allocations
             .btree
             .insert(LiveRangeKey::from_range(&range), LiveRangeIndex::invalid());
