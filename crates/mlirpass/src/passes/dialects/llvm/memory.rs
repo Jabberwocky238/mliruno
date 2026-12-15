@@ -99,18 +99,46 @@ impl<'a> Rule<'a> for MoveFromUninit {
 struct MemcpyForward {
     /// 试验开关 MLIRUNO_EXP_CPYFWD2，登记规则时读一次
     exp2: bool,
+    /// 验证中（MLIRUNO_EXP_CPYFWD3）：两次复制都可以是 memmove（T 是只被这两次复制写读的 alloca，与 S / D 不重叠时 memmove
+    /// 与 memcpy 一样）。serde_json BTreeMap::insert 的 Value 链第一步是 `memmove(%21 ← arg3)`，原来只认 memcpy，整条链断在第一步
+    exp3: bool,
+    /// 验证中（MLIRUNO_EXP_CPYMULTI）：T 可以被别的复制读出不止一次（见 [`MemcpyForward::forward`]）
+    multi: bool,
+    /// 验证中（MLIRUNO_EXP_CPYNOALIAS）：S 的根是不逃逸的 noalias 参数时，写到别的根（alloca / 别的参数 / 读出来的指针）、
+    /// 访存不明的调用都改不到 S（见 [`may_write`]）
+    noalias: bool,
+    /// 验证中（MLIRUNO_EXP_CPYPRIV）：S 的根是地址不逃逸的 alloca 时同样处理（见 [`may_write`]）。BTreeMap::insert 的
+    /// `%22 ← %28` 一步：中间对 B 树节点（读出来的指针）的 memmove 原来算作可能写到 %28
+    private: bool,
 }
 
 impl<'a> Rule<'a> for MemcpyForward {
     type Root = llvm::MemcpyOp;
 
     fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.is_volatile.as_bool() != Some(false) {
+        self.forward(op, r.dst, r.src, r.len, &r.is_volatile, rw)
+    }
+}
+
+/// [`MemcpyForward`] 的 memmove 版（第二次复制是 `memmove(D ← T)`；开关 MLIRUNO_EXP_CPYFWD3）
+struct MemmoveForward(MemcpyForward);
+
+impl<'a> Rule<'a> for MemmoveForward {
+    type Root = llvm::MemmoveOp;
+
+    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        self.0.exp3 && self.0.forward(op, r.dst, r.src, r.len, &r.is_volatile, rw)
+    }
+}
+
+impl MemcpyForward {
+    /// 第二次复制 `op`：`D ← T`（`dst ← t`，长 `len`）
+    fn forward(&self, op: OpId, dst0: ValueId, t: ValueId, len0: ValueId, vol: &Attribute<'_>, rw: &mut Rewriter<'_, '_>) -> bool {
+        if vol.as_bool() != Some(false) {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(n) = super::instcombine::cint(ssa, r.len) else { return false };
-        let t = r.src;
+        let Some(n) = super::instcombine::cint(ssa, len0) else { return false };
         if ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
             return false;
         }
@@ -125,16 +153,30 @@ impl<'a> Rule<'a> for MemcpyForward {
             match u.kind {
                 UseKind::Lifetime => {}
                 UseKind::Copy { dst: true, volatile: false, call: false, .. } if first.is_none() => first = Some(u.op),
+                // 验证中（MLIRUNO_EXP_CPYMULTI）：T 还被别的复制读出（同一份临时值复制给好几处：BTreeMap::insert 的 Value
+                // 在 %22 之后既复制给 %17 又复制给 %18）：每次读各自判断能不能直接从 S 复制，读全转走后 T 只写不读
+                UseKind::Copy { dst: false, volatile: false, call: false, .. } if self.multi => {}
                 _ => return false,
             }
         }
         let Some(c1) = first else { return false };
-        let Some(m1) = ssa.op(c1).get::<llvm::MemcpyOp>() else { return false };
-        if m1.dst != t || m1.is_volatile.as_bool() != Some(false) || super::instcombine::cint(ssa, m1.len) != Some(n) {
+        let m1 = match ssa.op(c1).get::<llvm::MemcpyOp>() {
+            Some(m) => (m.dst, m.src, m.len, m.is_volatile.as_bool()),
+            None => match ssa.op(c1).get::<llvm::MemmoveOp>().filter(|_| self.exp3) {
+                Some(m) => (m.dst, m.src, m.len, m.is_volatile.as_bool()),
+                None => return false,
+            },
+        };
+        if m1.0 != t || m1.3 != Some(false) || super::instcombine::cint(ssa, m1.2) != Some(n) {
             return false;
         }
-        let src = m1.src;
+        let src = m1.1;
         let src_root = alias::root_alloca(ssa, src);
+        let guard = match root_of(ssa, src) {
+            Root::Arg(a) if self.noalias && noalias_unescaped(ssa, a) => Some(Root::Arg(a)),
+            Root::Alloca(a) if self.private && unescaped(ssa, ssa.op(a).result(0)) => Some(Root::Alloca(a)),
+            _ => None,
+        };
         let Some(b1) = ssa.op(c1).parent_block() else { return false };
         // 验证中（MLIRUNO_EXP_CPYFWD2）：S 自己的 lifetime 标记夹在中间时删掉它（只是把 S 的生命期放长）；S 不是 alloca 时，写进
         // 地址没逃逸的 alloca 不算改到 S
@@ -154,7 +196,7 @@ impl<'a> Rule<'a> for MemcpyForward {
                     && x.operands().first().is_some_and(|&p| alias::root_alloca(ssa, p) == src_root);
                 if own_life {
                     drop_life.push(o);
-                } else if may_write(rw, o, src_root, exp2) {
+                } else if may_write(rw, o, src_root, exp2, guard.as_ref()) {
                     return false;
                 }
                 at = ssa.op(o).next();
@@ -203,9 +245,9 @@ impl<'a> Rule<'a> for MemcpyForward {
             rw.erase(o);
         }
         let ssa = rw.ssa();
-        let dst_root = alias::root_alloca(ssa, r.dst);
+        let dst_root = alias::root_alloca(ssa, dst0);
         let disjoint = matches!((dst_root, src_root), (Some(a), Some(b)) if a != b);
-        let (dst, len, is_volatile) = (r.dst, r.len, r.is_volatile.clone());
+        let (dst, len, is_volatile) = (dst0, len0, mlircontext::IntoStatic::into_static(vol.clone()));
         if disjoint {
             rw.create(&llvm::MemcpyOp { dst, src, len, is_volatile, ..Default::default() }, op);
         } else {
@@ -218,7 +260,10 @@ impl<'a> Rule<'a> for MemcpyForward {
 
 /// `o` 可能改到根对象是 `src_root` 的内存（`None`：根对象不是 alloca，任何写都算）：lifetime 看是不是同一个 alloca；其余按访存
 /// 事实，写 / 释放的地址都落在别的 alloca 上才不算；访存不明的 op 算
-fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, exp2: bool) -> bool {
+///
+/// `guard`：S 的根是地址不逃逸的对象（noalias 参数或 alloca）时，根不同的地址（别的 alloca / 参数、读出来的指针）、访存不明
+/// 的调用都碰不到它：拿不到它的地址
+fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, exp2: bool, guard: Option<&Root>) -> bool {
     let ssa = rw.ssa();
     let x = ssa.op(o);
     // 地址没逃逸的 alloca：只经它自己派生的地址访问，碰不到别的指针指向的内存（逃逸的判断同别名层 `alias::escapes`：
@@ -226,16 +271,81 @@ fn may_write(rw: &Rewriter<'_, '_>, o: OpId, src_root: Option<OpId>, exp2: bool)
     let private = |a: OpId| {
         alias::uses_of(ssa, ssa.op(a).result(0), &LlvmLayout::<P64>::new()).iter().all(|u| matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep))
     };
-    let other = |p: ValueId| match (src_root, alias::root_alloca(ssa, p)) {
-        (Some(s), Some(d)) => d != s,
-        (None, Some(d)) => exp2 && private(d),
-        _ => false,
+    let other = |p: ValueId| {
+        if let Some(g) = guard {
+            return match (g, root_of(ssa, p)) {
+                (_, Root::Unknown) => false,
+                (_, Root::Loaded) => true,
+                (Root::Arg(a), Root::Arg(b)) => a != &b,
+                (Root::Alloca(a), Root::Alloca(b)) => a != &b,
+                _ => true,
+            };
+        }
+        match (src_root, alias::root_alloca(ssa, p)) {
+            (Some(s), Some(d)) => d != s,
+            (None, Some(d)) => exp2 && private(d),
+            _ => false,
+        }
     };
     if x.is::<llvm::LifetimeStartOp>() || x.is::<llvm::LifetimeEndOp>() {
         return !x.operands().first().is_some_and(|&p| other(p));
     }
-    let Some(acc) = rw.dialects().mem_access(rw.ctx(), ssa, o) else { return true };
+    // 访存不明的 op（调用）：S 是不逃逸的 noalias 参数时拿不到它的地址，改不到
+    let Some(acc) = rw.dialects().mem_access(rw.ctx(), ssa, o) else { return guard.is_none() };
     acc.iter().any(|a| matches!(a.kind, mlirformat::AccessKind::Write | mlirformat::AccessKind::Free) && a.resource == mlirformat::AccessResource::Memory && !a.addr.is_some_and(other))
+}
+
+/// 地址的根（沿 gep 的基址往上；基于基址的地址不论下标都还基于它）
+enum Root {
+    Alloca(OpId),
+    /// 函数参数
+    Arg(ValueId),
+    /// 从内存读出来的指针
+    Loaded,
+    Unknown,
+}
+
+fn root_of(ssa: &SsaCfg<'_>, mut p: ValueId) -> Root {
+    for _ in 0..16 {
+        let Some(d) = ssa.value(p).defining_op() else {
+            // 块参数：是函数入口块的参数（函数参数）才认
+            let mlirformat::Def::Arg(b, _) = ssa.value(p).def() else { return Root::Unknown };
+            let Some(r) = ssa.block(b).parent() else { return Root::Unknown };
+            if ssa.region(r).blocks().first() != Some(&b) || ssa.region(r).parent().is_none_or(|f| !ssa.op(f).is::<llvm::LLVMFuncOp>()) {
+                return Root::Unknown;
+            }
+            return Root::Arg(p);
+        };
+        let x = ssa.op(d);
+        if x.is::<llvm::AllocaOp>() {
+            return Root::Alloca(d);
+        }
+        if x.is::<llvm::LoadOp>() {
+            return Root::Loaded;
+        }
+        let Some(g) = x.get::<llvm::GEPOp>() else { return Root::Unknown };
+        p = g.base;
+    }
+    Root::Unknown
+}
+
+/// 函数参数 `a` 带 llvm.noalias、地址不逃逸（只作读写地址、gep 基址、lifetime、不是调用的复制 / 填充）：函数执行期间只经它
+/// 自己派生的地址访问，别的指针、拿不到它的调用都碰不到它指向的内存
+fn noalias_unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+    let mlirformat::Def::Arg(b, i) = ssa.value(a).def() else { return false };
+    let Some(f) = ssa.block(b).parent().and_then(|r| ssa.region(r).parent()) else { return false };
+    let Some(func) = ssa.op(f).get::<llvm::LLVMFuncOp>() else { return false };
+    if !alias::arg_has(&func.arg_attrs, i as usize, "llvm.noalias") {
+        return false;
+    }
+    unescaped(ssa, a)
+}
+
+/// 地址 `a` 不逃逸：派生出的用处只有读写的地址、gep 的基址、lifetime、不是调用的复制 / 填充
+fn unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
+    alias::uses_of(ssa, a, &LlvmLayout::<P64>::new()).iter().all(|u| {
+        matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. })
+    })
 }
 
 /// 能换成一次整数访问的长度
@@ -666,7 +776,12 @@ impl<'a> Rule<'a> for StoreMerge {
 }
 
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2: std::env::var_os("MLIRUNO_EXP_CPYFWD2").is_some() }).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
+    let exp2 = std::env::var_os("MLIRUNO_EXP_CPYFWD2").is_some();
+    let exp3 = std::env::var_os("MLIRUNO_EXP_CPYFWD3").is_some();
+    let multi = std::env::var_os("MLIRUNO_EXP_CPYMULTI").is_some();
+    let noalias = std::env::var_os("MLIRUNO_EXP_CPYNOALIAS").is_some();
+    let private = std::env::var_os("MLIRUNO_EXP_CPYPRIV").is_some();
+    t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
 #[cfg(test)]
