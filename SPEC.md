@@ -1758,6 +1758,12 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
   ② 窄整数扩展没消（decompress +124 ubfx +64 sxtw；compress_inner +71 ubfx +34 sxtw +29 sxth）→ 73：机器层 peephole / 已知位；
   ③ ldr/str 498 vs ~353，疑溢出 → 73：寄存器分配。
 - 中端：SwitchToLookupTable（同 LLVM SimplifyCFG；atan2 象限、hex 字符分类）→ 42。
+- regex 1.41×（43，12-14 晚查，h30 数据 regex2）：epsilon_closure 1056M vs 669M、search 425 vs 367M。① 热循环里的不变量（set / slots 的
+  指针、长度、步长）已被 LICM 提到前置块，但分配器全溢到栈上、每圈重读重写（`ldr [sp,#..]` / `str x26,[sp,#0x40]`）→ 分配器（73，等用户定方向）；
+  ② 中端剩余：`stack.len`（arg1[16]）、`set.len`（[0x30]）每圈写回后下一圈又从内存读，LLVM GVN 把它变成头参数、只写不读。循环头 24 个前驱
+  中 21 个是 cond_br、没有一个直接写它（写在支配它们的块里），现有 phi_load_up 只沿单前驱链找、只在 br 边补读，扩展成"读在 H 里 + br 边全补读"
+  试过（HDRLOAD）不生效且别处变大，已撤——需要按内存 SSA 的读转发 / PRE（大件，待排）；③ 剩下 1 次变长 copy_from_slice 同 LLVM 也调 memcpy。
+  已交：swap 的 96 字节三次 memcpy → SROA16 + COPYQ（ed2cf2e0c，待 A/B）。
 - 12-13 23:5x e7 额度用完暂停：xxh3 ①SROA 认向量（sroa.rs 197/282/287/369 of_xlen 对向量返回 None；加 type_size、Kind::Vec、分区取向量类型、bitcast、LlvmLayout::scalar 补向量）→ ②u64x2 走 NEON（须在①后，否则慢 3.6×）→ ③aarch64 umull/umlal、ext、uzp 转 42；e7 的 regex / json / ryu 暂空缺。
 
 **12.17.4-1′ 用户确认（2026-12-14）**：5b 的 Select 草案通过，唯一改动——**不要 `SelectCx` 之类的上下文类型**。
