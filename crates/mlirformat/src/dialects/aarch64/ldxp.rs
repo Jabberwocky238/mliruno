@@ -4,7 +4,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{GprSp, GprX};
+use super::reg::{GprXSp, GprX};
 use crate::mlir;
 
 /// LDXP（独占成对取数）
@@ -18,7 +18,7 @@ use crate::mlir;
 #[derive(PartialEq)]
 pub struct Ldxp {
     /// 地址
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
     /// 取到的第一个（低地址）
     #[dtype]

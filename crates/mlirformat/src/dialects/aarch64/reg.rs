@@ -683,6 +683,141 @@ impl Reg for Fpr {
     }
 }
 
+/// 64 位通用寄存器，编号 31 为栈指针 `sp`（同 [`GprX`]，读写宽度固定、与值类型上写的无关）：访存的基址
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GprXSp {
+    /// 物理编号 0..=31（31 为 SP）；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+impl From<GprXSp> for Gpr {
+    fn from(r: GprXSp) -> Self {
+        Self { wide: true, num: r.num }
+    }
+}
+
+impl From<Gpr> for GprXSp {
+    fn from(r: Gpr) -> Self {
+        Self { num: r.num }
+    }
+}
+
+impl Reg for GprXSp {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(Self::from)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Gpr::from(self).into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr::from(*self).asm_name(R31::Sp)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Sp).filter(|g| g.wide).map(Self::from)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::from(*self).unit(R31::Sp)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr::from(*self).def_unit(R31::Sp)
+    }
+}
+
+/// 按固定宽度读写的浮点 / 向量寄存器（同 [`GprX`]）：`S` 是 [`FpSize`] 的序号（`b` 0、`h` 1、`s` 2、`d` 3、`q` 4）。
+/// 用于宽度由指令定死的操作数（`addv <Bd>`、`ldp <Qt>`），机器码读回时宽度不靠类型的缺省值
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FprN<const S: u8> {
+    /// 物理编号 0..=31；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+/// `b` 寄存器
+pub type FprB = FprN<0>;
+/// `h` 寄存器
+pub type FprH = FprN<1>;
+/// `s` 寄存器
+pub type FprS = FprN<2>;
+/// `d` 寄存器
+pub type FprD = FprN<3>;
+/// `q` 寄存器
+pub type FprQ = FprN<4>;
+
+impl<const S: u8> FprN<S> {
+    /// 宽度
+    pub const fn size() -> FpSize {
+        match S {
+            0 => FpSize::B,
+            1 => FpSize::H,
+            2 => FpSize::S,
+            3 => FpSize::D,
+            _ => FpSize::Q,
+        }
+    }
+
+    const fn fpr(self) -> Fpr {
+        Fpr { size: Self::size(), num: self.num }
+    }
+}
+
+impl<const S: u8> From<FprN<S>> for Fpr {
+    fn from(r: FprN<S>) -> Self {
+        r.fpr()
+    }
+}
+
+impl<const S: u8> From<Fpr> for FprN<S> {
+    fn from(r: Fpr) -> Self {
+        Self { num: r.num }
+    }
+}
+
+impl<const S: u8> Reg for FprN<S> {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Fpr::try_from(t).map(Self::from)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.fpr().into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Fpr::asm_name(&self.fpr())
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Fpr::from_asm(s).filter(|f| f.size == Self::size()).map(Self::from)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        Fpr::unit(&self.fpr())
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(Fpr::unit(&self.fpr()))
+    }
+}
+
 /// 标量浮点寄存器：只有 `h` / `s` / `d` 三种宽度（标量浮点运算的操作数）；其余同 [`Fpr`]。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FloatReg {

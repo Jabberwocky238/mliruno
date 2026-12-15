@@ -2,7 +2,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::Fpr;
+use super::reg::FprB;
 use super::vreg::VBytes;
 use crate::mlir;
 
@@ -21,7 +21,7 @@ pub struct AddvB {
     pub rn: ValueId,
     /// 结果 Bd
     #[dtype]
-    pub rd: Fpr,
+    pub rd: FprB,
 }
 
 #[cfg(test)]

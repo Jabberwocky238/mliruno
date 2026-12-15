@@ -97,7 +97,7 @@ fn concat_halves(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId) -> ValueId {
         v = *x;
     }
     if let Some(n) = ssa.value(v).defining::<aarch64::FcvtnV2d>() {
-        return e.v(&aarch64::Fcvtn2V4s { lo: a, rn: n.rn, rd: vq(32), ..Default::default() });
+        return e.v(&aarch64::Fcvtn2V4s { lo: a, rn: n.rn, rd: aarch64::V4s { num: None }, ..Default::default() });
     }
     zip1(e, 64, a, b)
 }

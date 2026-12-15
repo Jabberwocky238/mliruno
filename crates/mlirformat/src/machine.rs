@@ -410,7 +410,11 @@ impl AsmCursor<'_> {
 
     /// 读一个寄存器名
     pub fn reg<R: Reg>(&mut self) -> Result<R, ParseError> {
-        let w = self.word()?;
+        // 寄存器列表 `{v1.16b, v2.16b}`（元组）整段交给寄存器类型认
+        let w = match self.braced() {
+            Some(w) => w,
+            None => self.word()?,
+        };
         R::from_asm(w).map_or_else(|| self.err(format!("寄存器 `{w}` 无效")), Ok)
     }
 
@@ -436,7 +440,9 @@ impl AsmCursor<'_> {
 impl AsmPrinter {
     /// 往一行汇编里接一个词：`[`、`#`、`(`、`{` 之后与 `,`、`]`、`)`、`}`、`!` 之前不加空格，其余用一个空格隔开
     pub fn push(&self, out: &mut String, tok: &str) {
-        let glue = out.is_empty() || out.ends_with(['[', '#', '(', '{']) || tok.starts_with([',', ']', ')', '}', '!']);
+        // 车道下标 `[k]` 紧贴前面的向量寄存器（`v0.h[3]`、`v2.s[1]`）：前一个词带排列（含 `.`）
+        let lane = tok.starts_with('[') && out.rsplit(' ').next().is_some_and(|w| w.contains('.') && !w.ends_with(','));
+        let glue = out.is_empty() || lane || out.ends_with(['[', '#', '(', '{']) || tok.starts_with([',', ']', ')', '}', '!']);
         if !glue {
             out.push(' ');
         }

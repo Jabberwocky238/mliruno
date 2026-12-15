@@ -4,7 +4,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{GprSp, GprX};
+use super::reg::{GprXSp, GprX};
 use crate::mlir;
 
 /// STILP（成对存数，释放语义，RCPC3）
@@ -24,6 +24,6 @@ pub struct Stilp {
     #[dtype(reg = GprX)]
     pub rt2: ValueId,
     /// 地址
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
 }

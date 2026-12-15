@@ -4,7 +4,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{Gpr, GprSp, GprX};
+use super::reg::{Gpr, GprXSp, GprX};
 use crate::mlir;
 
 /// STXP（独占成对存数；状态 0 为成功）
@@ -24,7 +24,7 @@ pub struct Stxp {
     #[dtype(reg = GprX)]
     pub rt2: ValueId,
     /// 地址
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
     /// 状态（w 寄存器）
     #[dtype]

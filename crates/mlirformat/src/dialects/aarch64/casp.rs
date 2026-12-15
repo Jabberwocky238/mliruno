@@ -4,7 +4,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{GprSp, GprX};
+use super::reg::{GprXSp, GprX};
 use crate::mlir;
 
 /// CASP（成对比较并交换，LSE；两对寄存器都偶数号起、连号，只编码每对的第一个）
@@ -30,7 +30,7 @@ pub struct Casp {
     #[dtype(reg = GprX)]
     pub rt2: ValueId,
     /// 地址
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
     /// 旧值的第一个（与 rs 同一寄存器）
     #[dtype]

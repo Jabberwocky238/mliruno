@@ -1195,7 +1195,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let d = self.v(&aarch64::FmovToFp { rn: a, rd: Fpr { size: FpSize::D, num: None }, wide: true });
         let b8 = VBytes { q: false, num: None };
         let c = self.v(&aarch64::CntV { rn: d, rd: b8, ..Default::default() });
-        let s = self.v(&aarch64::AddvB { rn: c, rd: Fpr { size: FpSize::B, num: None }, ..Default::default() });
+        let s = self.v(&aarch64::AddvB { rn: c, rd: aarch64::FprB { num: None }, ..Default::default() });
         Some(self.v(&aarch64::FmovToGp { rn: s, rd: Gpr { wide: false, num: None }, from: FpSize::S }))
     }
 

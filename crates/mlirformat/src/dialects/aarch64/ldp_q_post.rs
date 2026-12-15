@@ -3,7 +3,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{Fpr, GprSp};
+use super::reg::{FprQ, GprXSp};
 use crate::{PairOff, SsaCfg, mlir};
 
 /// LDP（q，后变址）：从 `rn` 起取 32 字节，回写 `rn + offset`（同 LLVM 展开的 `ldr q` 配对加后增量）
@@ -17,19 +17,19 @@ use crate::{PairOff, SsaCfg, mlir};
 #[derive(PartialEq)]
 pub struct LdpQPost {
     /// 基址 Rn（编号 31 为 SP；与回写的 `wb` 同一个寄存器）
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
     /// 回写时加的字节数（16 的倍数，-1024..=1008）
     pub offset: PairOff<16>,
     /// 第一个取到的 Qt（低地址）
     #[dtype]
-    pub rt: Fpr,
+    pub rt: FprQ,
     /// 第二个取到的 Qt2（高地址）
     #[dtype]
-    pub rt2: Fpr,
+    pub rt2: FprQ,
     /// 回写后的基址
     #[dtype]
-    pub wb: GprSp,
+    pub wb: GprXSp,
 }
 
 /// 读 `rn` 起的 32 字节（后变址：地址是加之前的基址）

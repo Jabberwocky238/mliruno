@@ -550,7 +550,7 @@ pub use prfm::Prfm;
 pub use prfm_lit::PrfmLit;
 pub use prfm_reg::PrfmReg;
 pub use rbit::Rbit;
-pub use reg::{DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, GprSp, GprW, GprX, Nzcv};
+pub use reg::{DataKind, DataReg, FloatReg, FpSize, Fpr, FprB, FprD, FprH, FprN, FprQ, FprS, Gpr, GprSp, GprW, GprX, GprXSp, Nzcv};
 pub use ret::Ret;
 pub use rev16::Rev16;
 pub use rev32::Rev32;

@@ -4,7 +4,7 @@
 
 use mlircontext::ValueId;
 
-use super::reg::{GprSp, GprX};
+use super::reg::{GprXSp, GprX};
 use crate::mlir;
 
 /// SWPPAL（成对交换 128 位，LSE128）
@@ -24,7 +24,7 @@ pub struct Swppal {
     #[dtype(reg = GprX)]
     pub rt2: ValueId,
     /// 地址
-    #[dtype(reg = GprSp)]
+    #[dtype(reg = GprXSp)]
     pub rn: ValueId,
     /// 旧值低 64 位（与 rt 同一寄存器）
     #[dtype]

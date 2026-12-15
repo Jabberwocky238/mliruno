@@ -211,6 +211,18 @@ impl<'s> AsmCursor<'s> {
     }
 
     /// 助记符、寄存器名等：`[A-Za-z0-9_.]+`，读成小写（不分大小写）
+    /// 读一段 `{ … }`（含两边的括号，小写）；不是 `{` 开头时位置不动、返回 `None`
+    pub fn braced(&mut self) -> Option<&'s str> {
+        self.ws();
+        let rest = self.rest();
+        if !rest.starts_with('{') {
+            return None;
+        }
+        let n = rest.find('}')? + 1;
+        self.pos += n;
+        Some(&rest[..n])
+    }
+
     pub fn word(&mut self) -> Result<&'s str, ParseError> {
         self.ws();
         let rest = self.rest();

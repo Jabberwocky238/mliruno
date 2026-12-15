@@ -2,7 +2,7 @@
 
 use mlircontext::ValueId;
 
-use super::vreg::{V2d, VReg};
+use super::vreg::{V2d, V4s};
 use crate::mlir;
 
 /// 两个 f64 变窄成两个 f32，放进高半；低半是 `lo`（寄存器与 `rd` 相同；同 LLVM 把两半 `fcvtn` 拼成四道时的 `fcvtn2`）。
@@ -17,14 +17,14 @@ use crate::mlir;
 #[derive(PartialEq)]
 pub struct Fcvtn2V4s {
     /// 低半（寄存器与 `rd` 相同）
-    #[dtype(reg = VReg)]
+    #[dtype(reg = V4s)]
     pub lo: ValueId,
     /// 源 Vn
     #[dtype(reg = V2d)]
     pub rn: ValueId,
     /// 结果 Vd
     #[dtype]
-    pub rd: VReg,
+    pub rd: V4s,
 }
 
 #[cfg(test)]
