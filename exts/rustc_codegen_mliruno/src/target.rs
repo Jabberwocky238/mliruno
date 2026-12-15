@@ -219,6 +219,9 @@ impl Machine {
         let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
         // 试验中（MLIRUNO_EXP_JT2）：SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
         // HashMap::entry 的 RustcEntry 合流后按判别值再分 Occupied / Vacant，前一次穿透时它还在栈上
+        // 试验中（MLIRUNO_EXP_FA2）：再推一次指针参数不被捕获——前一次（内联之后）闭包环境还在栈上，参数存进去算捕获，
+        // SROA 拆掉以后只剩读：hashbrown reserve_rehash 的 hasher 指针（kern::map 传 &map.hasher，map 因此算逃逸）
+        let pm = if std::env::var_os("MLIRUNO_EXP_FA2").is_some() { pm.add(FunctionAttrs::new()) } else { pm };
         let pm = if std::env::var_os("MLIRUNO_EXP_JT2").is_some() { pm.add(JumpThreading::new()).add(InstCombine::new()) } else { pm };
         let pm = pm.add(GlobalValueNumbering::<P>::new()).add(TailCallElim::new()).add(IndVarSimplify::new()).add(ConstraintElimination::new())
             // 消不掉的越界检查（for i in 0..len - 3 { d[i] * d[i + 3] }）：按检查成立的迭代分出不检查的主循环，向量化认得它
