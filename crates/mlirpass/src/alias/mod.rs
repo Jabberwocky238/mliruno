@@ -88,7 +88,7 @@ impl MemLoc {
     pub(crate) fn is_private<P: PtrWidth>(&self, fa: &FuncAlias<P>) -> bool {
         self.objects().iter().all(|b| match b {
             Base::Alloca(a) => !fa.escaped.contains(a),
-            Base::Arg(a) => fa.noalias.contains(a) || fa.readonly.contains(a),
+            Base::Arg(a) => fa.noalias.contains(a),
             _ => false,
         })
     }
@@ -112,9 +112,6 @@ pub(crate) struct FuncAlias<P = P64> {
     deref: Vec<(ValueId, u64)>,
     /// 逃逸了、但只是传给了直接调用里不被捕获（`llvm.nocapture`）的参数的 `alloca`：只有拿到它的那次调用改得到它
     passed: IdSet<ValueId>,
-    /// 同时带 `llvm.noalias` 与 `llvm.readonly` 的参数（同 LLVM：函数执行期间它指向的内存谁都不写，逃逸与否都一样）。
-    /// 试验中：开关 MLIRUNO_EXP_ROARG
-    readonly: IdSet<ValueId>,
     /// 带 `llvm.noalias`、逃逸的用处全是直接调用里不被捕获（`llvm.nocapture`）的实参的参数：函数执行期间只经它自己和拿到它的
     /// 那次调用访问（同 alloca 的 `passed`）。deflate compress_inner 的 `&mut CompressorOxide` 只传给 flush_block：哈希插入循环里
     /// 写 prev[i]（读出来的指针）之后重读 head 指针字段可以合并。试验中：开关 MLIRUNO_EXP_ARGPASS（依赖 MLIRUNO_EXP_NOCAP 标的调用点属性）
@@ -150,15 +147,10 @@ impl<P: PtrWidth> FuncAlias<P> {
             }
         }
         let mut noalias = IdSet::default();
-        let mut readonly = IdSet::default();
         let mut passed_args = IdSet::default();
         let argpass = nocap && std::env::var_os("MLIRUNO_EXP_ARGPASS").is_some();
-        let roarg = std::env::var_os("MLIRUNO_EXP_ROARG").is_some();
         if let Some(f) = ssa.op(func).get::<llvm::LLVMFuncOp>() {
             for (i, &a) in args.iter().enumerate() {
-                if roarg && arg_has(&f.arg_attrs, i, "llvm.noalias") && arg_has(&f.arg_attrs, i, "llvm.readonly") {
-                    readonly.insert(a);
-                }
                 if arg_has(&f.arg_attrs, i, "llvm.noalias") && !escapes(ssa, a) {
                     noalias.insert(a);
                 } else if argpass && arg_has(&f.arg_attrs, i, "llvm.noalias") && only_passed(ssa, a) {
@@ -169,7 +161,7 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref, passed, readonly, passed_args }
+        Self { width: PhantomData, args, noalias, escaped, deref, passed, passed_args }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -253,8 +245,6 @@ impl<P: PtrWidth> FuncAlias<P> {
                     (Base::Alloca(v), _) | (_, Base::Alloca(v)) if !self.escaped.contains(v) => true,
                     // 没逃逸的 noalias 参数：经它访问的内存不经别的指针访问
                     (Base::Arg(v), _) | (_, Base::Arg(v)) if self.noalias.contains(v) => true,
-                    // noalias + readonly 的参数：它指向的内存函数执行期间没有写，别的访问（写）碰不到它
-                    (Base::Arg(v), _) | (_, Base::Arg(v)) if self.readonly.contains(v) => true,
                     // 只传给了不被捕获参数的 noalias 参数：别的指针（读出来的、alloca、全局量）指不到它；访存不明（Unknown）的不算
                     (Base::Arg(v), y) | (y, Base::Arg(v)) if self.passed_args.contains(v) && *y != Base::Unknown => true,
                     _ => false,
@@ -328,7 +318,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         let given = |b: Base| ssa.op(o).operands().iter().any(|&v| self.loc_at(ssa, v, None).objects().contains(&b));
         !l.objects().iter().all(|b| match b {
             Base::Alloca(a) => !self.escaped.contains(a) || (self.passed.contains(a) && !given(Base::Alloca(*a))),
-            Base::Arg(a) => self.noalias.contains(a) || self.readonly.contains(a) || (self.passed_args.contains(a) && !given(Base::Arg(*a))),
+            Base::Arg(a) => self.noalias.contains(a) || (self.passed_args.contains(a) && !given(Base::Arg(*a))),
             _ => false,
         })
     }
