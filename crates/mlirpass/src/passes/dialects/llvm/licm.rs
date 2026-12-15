@@ -74,6 +74,15 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
             }
+            // 试验中（开关 MLIRUNO_EXP_SINK）：只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
+            if std::env::var_os("MLIRUNO_EXP_SINK").is_some() {
+                for _ in 0..8 {
+                    let Some(cfg) = Cfg::new(ssa, r) else { break };
+                    if !loops(&cfg).iter().fold(false, |ch, l| sink(ssa, r, &cfg, l, &mem) | ch) {
+                        break;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -276,6 +285,54 @@ fn always_runs(cfg: &Cfg, l: &Loop, b: usize) -> bool {
         let leaves = cfg.succs[x].is_empty() || cfg.succs[x].iter().any(|&s| !l.contains(s));
         !leaves || cfg.dominates(b, x)
     })
+}
+
+/// 把循环 `l` 里的纯运算沉到它所在块 b 的一个后继 S（S 只有 b 一个前驱、支配它的所有用处；同 LLVM InstCombine 的
+/// tryToSinkInstruction，出口块是特例）。serde_json 转义扫描的循环里，找到要转义的字节之后才用的地址、剩余长度每个字节都算
+/// 一次。只做 llvm 方言（机器方言的寄存器约束另说）；沉了返回真
+fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>) -> bool {
+    let machine = ssa.block(cfg.blocks[l.header]).ops().any(|o| ssa.op(o).data().dialect() != "llvm");
+    if machine {
+        return false;
+    }
+    let mut moved = false;
+    for &b in &l.body {
+        let ops: Vec<OpId> = ssa.block(cfg.blocks[b]).ops().collect();
+        for &o in ops.iter().rev() {
+            if !hoistable(ssa, mem, o) || ssa.op(o).results().len() != 1 {
+                continue;
+            }
+            let res = ssa.op(o).result(0);
+            // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
+            // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
+            let ty = ssa.value(res).ty();
+            let scalar = width(ty).is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty.to_string().as_str(), "f32" | "f64" | "f16");
+            let konst = ssa.op(o).operands().is_empty();
+            // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
+            let scalar_in = ssa.op(o).operands().iter().all(|&v| {
+                let t = ssa.value(v).ty();
+                width(t).is_some() || crate::alias::is_llvm_ptr(t) || matches!(t.to_string().as_str(), "f32" | "f64" | "f16")
+            });
+            if !scalar || konst || !scalar_in {
+                continue;
+            }
+            let uses: Vec<usize> = match ssa.value(res).uses().iter().map(|u| block_in(ssa, u.op, r).and_then(|x| cfg.index(x))).collect::<Option<Vec<usize>>>() {
+                Some(v) if !v.is_empty() => v,
+                _ => continue,
+            };
+            if uses.iter().any(|&u| u == b) {
+                continue;
+            }
+            // 沉到 b 的一个后继 S：S 只有 b 一个前驱、支配所有用处（同 LLVM InstCombine tryToSinkInstruction；S 只有一个前驱，
+            // 不会是循环头）。转义扫描的循环里处理转义的路径也在循环体内，用处在那条路径上
+            let Some(e) = cfg.succs[b].iter().copied().find(|&e| cfg.preds[e][..] == [b] && uses.iter().all(|&u| cfg.dominates(e, u))) else { continue };
+            let eb = cfg.blocks[e];
+            let at = ssa.block(eb).first_op().map_or(At::End(eb), At::Before);
+            ssa.op_mut(o).move_to(at);
+            moved = true;
+        }
+    }
+    moved
 }
 
 /// 把循环 `l` 里能提的 op 提到前置块末尾（终结符前）；提了返回真
