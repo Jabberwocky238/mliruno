@@ -687,9 +687,9 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
             (rax, self.li_to(0, 2))
         };
         let d = if signed {
-            self.op(&x86::IdivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
+            self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: phys(0), rdx_out: Some(phys(2).to_type()), ..Default::default() })
         } else {
-            self.op(&x86::DivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
+            self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: phys(0), rdx_out: Some(phys(2).to_type()), ..Default::default() })
         };
         let v = self.rw.ssa().op(d).result(usize::from(rem));
         self.mv_to(v, XV)

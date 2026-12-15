@@ -145,6 +145,7 @@ fn lane_bits(t: &Type<'_>) -> Type<'static> {
 pub use adc_mi::AdcMi;
 pub use amx_tile_load::TileLoadOp;
 pub use sdm::{Bits16, Bits32, Bits64, X86Mode};
+pub use vinsn::OpWidth;
 pub use amx_tile_mulf::TileMulFOp;
 pub use amx_tile_muli::TileMulIOp;
 pub use amx_tile_store::TileStoreOp;

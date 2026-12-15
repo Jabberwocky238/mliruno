@@ -62,15 +62,15 @@ impl<'a> Rule<'a> for CmpXchg {
         let mut e = Emit::new(rw, op);
         let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
         let a = e.mv_to(want, rax(s));
-        // `lock` 前缀的那一行（第 2 行）
-        let lock = EncVariant(2);
-        let (base, index, addr) = (Some(p), None, at(0));
-        let x = match s {
-            Size::B => e.op(&x86::CmpxchgMr8 { src1: new, al: a, base, index, addr, enc: lock, al_out: rax(s), ..Default::default() }),
-            Size::W => e.op(&x86::CmpxchgMr16 { src1: new, ax: a, base, index, addr, enc: lock, ax_out: rax(s), ..Default::default() }),
-            Size::D => e.op(&x86::CmpxchgMr32 { src1: new, eax: a, base, index, addr, enc: lock, eax_out: rax(s), ..Default::default() }),
-            Size::Q => e.op(&x86::CmpxchgMr64 { src1: new, rax: a, base, index, addr, enc: lock, rax_out: rax(s), ..Default::default() }),
+        // `lock` 前缀的那一行：每个宽度两行（不带、带 `lock`），依次 8 / 16 / 32 / 64 位
+        let (width, lock) = match s {
+            Size::B => (x86::OpWidth::W8, EncVariant(2)),
+            Size::W => (x86::OpWidth::W16, EncVariant(4)),
+            Size::D => (x86::OpWidth::W32, EncVariant(6)),
+            Size::Q => (x86::OpWidth::W64, EncVariant(8)),
         };
+        let (base, index, addr) = (Some(p), None, at(0));
+        let x = e.op(&x86::CmpxchgMr { src2: new, rax: a, base, index, addr, enc: lock, width, rax_out: rax(s), ..Default::default() });
         let (old, zf) = (e.rw.ssa().op(x).result(0), e.rw.ssa().op(x).result(1));
         // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
         let eq = e.setcc(zf, CC_E);
