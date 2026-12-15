@@ -15,7 +15,7 @@
 use mlirformat::dialects::riscv;
 use mlirformat::{Exec, SsaCfg};
 use mlircontext::{Op, OpId, Type};
-use regalloc2::RegClass;
+use unoalloc::RegClass;
 
 use super::sched::{self, Model, Target};
 use crate::{Pass, PassCx, PassError};

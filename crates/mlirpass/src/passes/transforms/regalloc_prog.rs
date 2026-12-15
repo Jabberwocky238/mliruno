@@ -1,10 +1,10 @@
-//! 一个函数在 regalloc2 眼里的样子（[`Prog`] 实现 [`Function`]）：按块的次序给 op 编号，再加两种伪指令——
+//! 一个函数在 unoalloc 眼里的样子（[`Prog`] 实现 [`Function`]）：按块的次序给 op 编号，再加两种伪指令——
 //! 入口块最前面一条定义入口参数（固定在各自的寄存器上），带参数的块最前面一条"用"一下各参数（约束任意），
 //! 从它分到的位置得知参数落在哪。
 //!
 //! 寄存器类型的值是 vreg（不可分配的寄存器的值除外）：物理寄存器的值在定义与每次使用处都固定在那个寄存器，
 //! 虚拟的由分配器挑；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器（它自己固定定义的除外）。
-//! 跳转传给后继的实参（行为"分支"）不当 operand，走 regalloc2 的块参数。
+//! 跳转传给后继的实参（行为"分支"）不当 operand，走 unoalloc 的块参数。
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
-use regalloc2::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
+use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
 use super::regalloc::{Isa, RegFile, TupleOp};
 use crate::BranchTable;
@@ -38,8 +38,8 @@ struct InstInfo {
     op: Option<OpId>,
     operands: Vec<Operand>,
     slots: Vec<Slot>,
-    /// 同一个值又作了第几个 operand：（operand 下标, 头一次出现的 operand 下标）。只交给 regalloc2 一次
-    /// （同一 vreg 在一条指令里有两个固定约束时 regalloc2 会分配失败）
+    /// 同一个值又作了第几个 operand：（operand 下标, 头一次出现的 operand 下标）。只交给 unoalloc 一次
+    /// （同一 vreg 在一条指令里有两个固定约束时 unoalloc 会分配失败）
     dups: Vec<(usize, usize)>,
     ret: bool,
     branch: bool,
@@ -178,7 +178,7 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
     hints
 }
 
-/// 交给 regalloc2 的函数
+/// 交给 unoalloc 的函数
 pub(super) struct Prog {
     insts: Vec<InstInfo>,
     blocks: Vec<BlockInfo>,
@@ -273,7 +273,7 @@ impl Prog {
                     });
                     ins.slots.push(Slot::Use(i, vr));
                 }
-                // 读改写：（第几个结果，交给 regalloc2 的第几个 operand）
+                // 读改写：（第几个结果，交给 unoalloc 的第几个 operand）
                 let tied: Vec<(usize, usize)> = roles.tied_defs(ssa, o).into_iter().filter_map(|(r, t)| at_operand.get(&t).map(|&k| (r, k))).collect();
                 let mut fixed_defs = PRegSet::empty();
                 for (i, &v) in r.results().iter().enumerate() {

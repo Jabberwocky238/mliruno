@@ -1,5 +1,5 @@
 //! `Aarch64RegAlloc`：aarch64 方言（A64，AAPCS64）的寄存器分配与栈帧，跑在 [`LlvmToAarch64`](crate::LlvmToAarch64) 之后。
-//! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 aarch64 的寄存器表、op 角色与发射：
+//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 aarch64 的寄存器表、op 角色与发射：
 //!
 //! - 通用寄存器：调用者保存的 `x0`–`x13`、`x15`–`x17`、`x30`（返回地址）先用，被调用者保存的 `x19`–`x28`
 //!   （不作帧指针时还有 `x29`）；保留不分配：`x14`（大偏移地址）、`x18`（平台寄存器；Linux 上可经 [`Aarch64RegAlloc::use_x18`] 分配）、作帧指针时的 `x29`、编号 31（sp / 零寄存器）。
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlirformat::{Exec, SsaCfg};
-use regalloc2::{Bits, RegClass};
+use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile, Tuple, TupleOp};
@@ -35,7 +35,7 @@ impl Aarch64RegAlloc {
         Self::default()
     }
 
-    /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
+    /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
         self

@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, IdSet, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed};
-use regalloc2::RegClass;
+use unoalloc::RegClass;
 
 use crate::alias::{AliasResult, FuncAlias, MemEffects, MemLoc, P64};
 use crate::PassCx;

@@ -8,7 +8,7 @@
 use mlirformat::dialects::aarch64;
 use mlirformat::{Exec, SsaCfg};
 use mlircontext::{OpId, Type};
-use regalloc2::RegClass;
+use unoalloc::RegClass;
 
 use super::sched::{self, Kind, Model, Sched, SchedOp, Target};
 use crate::{Pass, PassCx, PassError};

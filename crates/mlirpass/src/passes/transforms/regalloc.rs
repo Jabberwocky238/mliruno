@@ -1,4 +1,4 @@
-//! 寄存器分配与栈帧的通用部分，不是 pass。分配交给 regalloc2（Ion）；各目标（`riscv_regalloc.rs`、`aarch64_regalloc.rs`）
+//! 寄存器分配与栈帧的通用部分，不是 pass。分配交给 unoalloc（Ion）；各目标（`riscv_regalloc.rs`、`aarch64_regalloc.rs`）
 //! 只给三样：
 //!
 //! - 寄存器表 [`RegFile`]（数据）：每类寄存器里调用者保存的（先用）与被调用者保存的，sp / 帧指针 / 返回地址的编号；
@@ -9,10 +9,10 @@
 //! 对每个有函数体的 `func.func`（跑在选指令之后）：
 //! 1. 目标预处理（[`Isa::prepare`]，如 riscv 的 `auipc` 重算）；调用时栈上的实参区、帧对象的大小。
 //! 2. 拆边：多后继的跳转里，带实参的边与通往多前驱块的边（关键边）各拆出一个块，由无条件跳转 / 落空过去。
-//! 3. 交给 regalloc2（[`Prog`]）：寄存器类型的值是 vreg；物理寄存器的值（实参、返回值、调用的隐式结果等）是固定约束，
+//! 3. 交给 unoalloc（[`Prog`]）：寄存器类型的值是 vreg；物理寄存器的值（实参、返回值、调用的隐式结果等）是固定约束，
 //!    不可分配的寄存器（零寄存器、sp、帧指针等）的值不参与；读改写的结果复用绑定的 operand；调用破坏调用者保存的寄存器。
 //! 4. 按结果改 IR（[`Func::rewrite`]）：按逆后序逐块记"每个位置（寄存器 / 栈槽）放着哪些 vreg、对应 IR 里哪个值"，
-//!    regalloc2 的搬运落成拷贝 / 读写栈槽，operand 换成所在寄存器里的值，结果的类型换成分到的寄存器；
+//!    unoalloc 的搬运落成拷贝 / 读写栈槽，operand 换成所在寄存器里的值，结果的类型换成分到的寄存器；
 //!    之后删掉块参数与跳转实参（值已经在该在的寄存器里）。没人用的结果写"丢弃"寄存器（[`ClassRegs::sink`]）。
 //!    目标给了 [`Isa::spill_class`] 时，整数的溢出槽先放进那类里函数没用到的寄存器（[`Func::spill_regs`]），搬运是跨类拷贝。
 //! 5. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + O)` 是调用时栈上实参区（选指令用"sp 拷到 sp"
@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
-use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
+use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use super::dominance::Dominators;
 use super::machine::Roles;
@@ -325,7 +325,7 @@ pub(super) trait Isa {
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
-/// `fast`：用 regalloc2 的 Fastalloc（O0：分配快、产物差些，同 LLVM `-O0` 的 fast 分配器），否则用 Ion
+/// `fast`：用 unoalloc 的 Fastalloc（O0：分配快、产物差些，同 LLVM `-O0` 的 fast 分配器），否则用 Ion
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
@@ -373,7 +373,7 @@ struct Job {
 impl Job {
     /// 跑分配器（纯计算，只读本函数的 [`Prog`]）
     fn allocate(&self) -> Result<Output, String> {
-        regalloc2::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("regalloc2：{e:?}"))
+        unoalloc::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"))
     }
 }
 
@@ -401,7 +401,7 @@ impl Loc {
         if let Some(r) = a.as_reg() {
             return Ok(Loc::Reg(r.class().index() as u8, r.hw_enc() as u8));
         }
-        a.as_stack().map(|s| Loc::Slot(s.index())).ok_or_else(|| String::from("regalloc2 给了空的位置"))
+        a.as_stack().map(|s| Loc::Slot(s.index())).ok_or_else(|| String::from("unoalloc 给了空的位置"))
     }
 }
 
@@ -432,7 +432,7 @@ impl State {
     fn value(&self, l: Loc, v: VReg) -> Result<ValueId, String> {
         match self.at.get(&l) {
             Some(h) if h.vregs.contains(&v) => h.value.ok_or_else(|| format!("{l:?} 是栈槽，不能直接当 operand")),
-            _ => Err(format!("regalloc2 说 {v:?} 在 {l:?}，这里记的不是它")),
+            _ => Err(format!("unoalloc 说 {v:?} 在 {l:?}，这里记的不是它")),
         }
     }
 }
@@ -575,11 +575,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 收尾：按分配结果 `out` 改写、建帧
     fn finish(mut self, job: Job, out: Output) -> Result<(), String> {
         let Job { regs, entry, sp_in, frame, fp, prog, env, .. } = job;
-        // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：regalloc2 把这种槽对齐到它的单位数，
+        // 有多个单位的类（aarch64 的浮点 / SIMD，16 字节）溢出进栈时溢出区按 16 字节对齐：unoalloc 把这种槽对齐到它的单位数，
         // 区的起点也对齐，`str q` / `ldr q` 才能直接以 sp 为基址（否则偏移不是 16 的倍数，先算地址），分配后删多余存回也认得
         let wide_spill = out.edits.iter().any(|(_, e)| {
-            let regalloc2::Edit::Move { from, to } = e;
-            let wide = |a: &regalloc2::Allocation| a.as_reg().is_some_and(|r| env.spillslot_size(r.class()) > 1);
+            let unoalloc::Edit::Move { from, to } = e;
+            let wide = |a: &unoalloc::Allocation| a.as_reg().is_some_and(|r| env.spillslot_size(r.class()) > 1);
             (from.is_stack() && wide(to)) || (to.is_stack() && wide(from))
         });
         if wide_spill {
@@ -852,7 +852,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前：调度常把它放在对应块参数最后一次使用之前
-    /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，regalloc2 合并不了块参数与实参，回边上多一块拷贝。
+    /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，unoalloc 合并不了块参数与实参，回边上多一块拷贝。
     /// 挪到块参数最后一次使用之后，两者就能分到同一个寄存器（SSA 里挪后不改语义）
     fn sink_edge_args(&mut self) {
         let roles = self.isa.roles();
@@ -1736,7 +1736,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(-deepest)
     }
 
-    /// 先删掉入口到不了的块（regalloc2 只从入口块起看块，到不了的块里的值它不认识）
+    /// 先删掉入口到不了的块（unoalloc 只从入口块起看块，到不了的块里的值它不认识）
     fn drop_unreachable(&mut self) {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let mut seen: BTreeSet<BlockId> = BTreeSet::new();
@@ -1970,7 +1970,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         };
         for bi in 0..prog.num_blocks() {
-            for item in out.block_insts_and_edits(prog, regalloc2::Block::new(bi)) {
+            for item in out.block_insts_and_edits(prog, unoalloc::Block::new(bi)) {
                 match item {
                     InstOrEdit::Edit(Edit::Move { from, to }) => {
                         let (from, to) = (Loc::of(*from)?, Loc::of(*to)?);
@@ -2005,7 +2005,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(slots.into_iter().map(|(s, _)| s).zip(free).collect())
     }
 
-    /// 第 4 步：按 regalloc2 的结果改 IR（`slots`：溢出槽区起点；`in_regs`：改放进寄存器的槽）。返回用到的被调用者保存寄存器
+    /// 第 4 步：按 unoalloc 的结果改 IR（`slots`：溢出槽区起点；`in_regs`：改放进寄存器的槽）。返回用到的被调用者保存寄存器
     #[allow(clippy::too_many_arguments)]
     fn rewrite(&mut self, prog: &Prog, out: &Output, regs: &RegFile, slots: i64, in_regs: &BTreeMap<usize, u8>, env: &MachineEnv) -> Result<BTreeSet<(RegClass, u8)>, String> {
         // 有寄存器元组类：元组值按单元记位置（搬运已由分配器拆成逐个单元的）
@@ -2028,7 +2028,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 prog.preds(bi).iter().find_map(|p| ends[p.index()].clone()).ok_or_else(|| format!("块 {bi} 的前驱都还没处理"))?
             };
             let mut c = Cursor { at: At::Start(block) };
-            for item in out.block_insts_and_edits(prog, regalloc2::Block::new(bi)) {
+            for item in out.block_insts_and_edits(prog, unoalloc::Block::new(bi)) {
                 match item {
                     InstOrEdit::Edit(Edit::Move { from, to }) => {
                         let (from, to) = (Loc::of(*from)?, Loc::of(*to)?);
@@ -2152,7 +2152,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(saved)
     }
 
-    /// regalloc2 的一次搬运：寄存器间拷贝、读栈槽、写栈槽（`in_regs` 里的槽是另一类的寄存器，跨类拷贝）
+    /// unoalloc 的一次搬运：寄存器间拷贝、读栈槽、写栈槽（`in_regs` 里的槽是另一类的寄存器，跨类拷贝）
     #[allow(clippy::too_many_arguments)]
     fn edit(&mut self, prog: &Prog, st: &mut State, c: &mut Cursor, from: Loc, to: Loc, slots: i64, in_regs: &BTreeMap<usize, u8>, regs: &RegFile) -> Result<(), String> {
         let mut held = st.at.get(&from).cloned().ok_or_else(|| format!("搬运的源 {from:?} 里什么都没有"))?;
@@ -2208,7 +2208,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 self.isa.spill(&mut self.cx, c, held.value.expect("寄存器里有值"), sp1, slots + 8 * s as i64);
                 None
             }
-            (Loc::Slot(_), Loc::Slot(_)) => return Err(String::from("regalloc2 给了栈槽到栈槽的搬运")),
+            (Loc::Slot(_), Loc::Slot(_)) => return Err(String::from("unoalloc 给了栈槽到栈槽的搬运")),
         };
         st.at.insert(to, Held { vregs: held.vregs, value, part: held.part });
         Ok(())
@@ -2220,7 +2220,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let mut same = true;
         for (j, u) in ps.iter().enumerate() {
             let h = st.at.get(u).filter(|h| h.vregs.contains(&vr) && h.part.is_some_and(|p| usize::from(p.index) == j)).cloned();
-            let h = h.ok_or_else(|| format!("regalloc2 说 {vr:?} 的第 {j} 个单元在 {u:?}，这里记的不是它"))?;
+            let h = h.ok_or_else(|| format!("unoalloc 说 {vr:?} 的第 {j} 个单元在 {u:?}，这里记的不是它"))?;
             if h.value.is_none() {
                 return Err(format!("{u:?} 是栈槽，不能直接当 operand"));
             }

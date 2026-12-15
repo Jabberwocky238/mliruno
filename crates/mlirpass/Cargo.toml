@@ -9,8 +9,8 @@ license = "MIT"
 mlirformat = "=0.16.9"
 mlircontext = "=0.4.5"
 moremath = { version = "=0.2.6", features = ["alloc"] }
-# 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc；源码里仍写 regalloc2::（依赖改名），逐步改成 unoalloc::
-regalloc2 = { package = "unoalloc", version = "=0.1.0", default-features = false }
+# 寄存器分配器：fork 自 regalloc2 0.15.2 的 unoalloc
+unoalloc = { version = "=0.1.0", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [dev-dependencies]

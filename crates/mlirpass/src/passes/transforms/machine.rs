@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context, IdMap, Op, OpId, RegionId, Type, ValueId};
-use regalloc2::RegClass;
+use unoalloc::RegClass;
 use mlirformat::{AccessKind, AccessSize, Dialects, Entry, OpRef, SsaCfg, Table, Typed};
 
 /// op 在寄存器分配里的角色：由具体 op 结构体实现，登记进 [`Roles`]

@@ -1,7 +1,7 @@
 //! `RiscvRegAlloc`：riscv 方言的寄存器分配与栈帧，跑在选指令（[`LlvmToRiscv`](crate::LlvmToRiscv)、
 //! [`ArithToRiscv`](crate::ArithToRiscv)）之后。RV64（LP64D，`RiscvRegAlloc::<Rv64>`）与 RV32（ilp32d，`RiscvRegAlloc::<Rv32>`）
 //! 只差在整数的存取（`ld` / `sd` 与 `lw` / `sw`）和常量的拼法（`addiw` 与 `addi`）；溢出槽一律 8 字节（RV32 上 `f64` 也要 8 字节）。
-//! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 riscv 的寄存器表、op 角色与发射：
+//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 riscv 的寄存器表、op 角色与发射：
 //!
 //! - 预处理：`auipc` 在每个使用者前重算一份（结果放 `t3`），`%pcrel_lo` 配对的是紧挨着的那份；原来的删掉。
 //! - 可分配：调用者保存的 `a*`、`t0`–`t2`、`t4`、`t5`、`ra`（先用），被调用者保存的 `s1`–`s11`（不作帧指针时还有 `s0`）；
@@ -27,7 +27,7 @@ use core::marker::PhantomData;
 use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Rv64};
 use mlirformat::{At, Exec, SsaCfg};
-use regalloc2::RegClass;
+use unoalloc::RegClass;
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
@@ -64,7 +64,7 @@ impl<X> RiscvRegAlloc<X> {
         self
     }
 
-    /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
+    /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
         self
@@ -394,7 +394,7 @@ impl<'a> MachineOp<'a> for riscv::Fsd {
 impl<X: RvXlen> Isa for Riscv<X> {
     type IntWidth = X::Width;
     /// 浮点寄存器按 D 的 64 位留槽（只有 F 时 32 位的值也放进 64 位的槽）
-    type FloatWidth = regalloc2::Bits<64>;
+    type FloatWidth = unoalloc::Bits<64>;
     /// `riscv.cfi`：先 `.cfi_def_cfa_offset`，再各寄存器的 `.cfi_offset`（DWARF：x 为 0–31，f 为 32–63）
     fn unwind_info(&self) -> bool {
         self.unwind

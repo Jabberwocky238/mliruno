@@ -1,5 +1,5 @@
 //! `X86RegAlloc`：x86 方言（x86-64，SysV）的寄存器分配与栈帧，跑在 [`LlvmToX86`](crate::LlvmToX86) 之后。
-//! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 x86 的寄存器表、op 角色与发射：
+//! 步骤见 `regalloc.rs`（分配交给 unoalloc）；这里是 x86 的寄存器表、op 角色与发射：
 //!
 //! - 通用寄存器（编号 rax 0、rcx 1、rdx 2、rbx 3、rsp 4、rbp 5、rsi 6、rdi 7、r8–r15）：调用者保存的 rax rcx rdx rsi rdi r8–r11 先用，
 //!   被调用者保存的 rbx r12–r15（不作帧指针时还有 rbp）；rsp 不参与分配。
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::x86::{self, Addr, Disp, Gpr, Size, VecWidth, Vreg};
 use mlirformat::{Exec, Reg, SsaCfg};
-use regalloc2::{Bits, RegClass};
+use unoalloc::{Bits, RegClass};
 
 use super::machine::{MachineOp, Roles};
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
@@ -34,7 +34,7 @@ impl X86RegAlloc {
         Self::default()
     }
 
-    /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
+    /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
     pub fn fast(mut self, on: bool) -> Self {
         self.fast = on;
         self
