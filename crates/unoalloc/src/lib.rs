@@ -88,9 +88,8 @@ impl RegClass {
     pub const Float: RegClass = RegClass(1);
     pub const Vector: RegClass = RegClass(2);
 
-    /// 位打包（`PReg` / `VReg` / `Operand` 里各 2 位）容得下的类别数
-    /// 编码里类别占的位数（PReg、VReg、Operand 都按它打包）
-    pub const BITS: usize = 2;
+    /// 编码里类别占的位数（PReg、VReg、Operand 都按它打包）：3 位、至多 8 类——整数、浮点之外放得下寄存器元组类（aarch64 的 Q2/Q3/Q4 等）
+    pub const BITS: usize = 3;
     /// 类别编码的掩码
     pub const MASK: u8 = (1 << Self::BITS) - 1;
     pub const MAX_CLASSES: usize = 1 << Self::BITS;
@@ -153,7 +152,7 @@ impl core::fmt::Debug for RegClass {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct PReg {
-    bits: u8,
+    bits: u16,
 }
 
 impl PReg {
@@ -173,14 +172,14 @@ impl PReg {
     pub fn index_bound<M: Machine>(env: &M) -> usize {
         env.num_classes() << Self::MAX_BITS
     }
-    pub const INVALID: u8 = ((RegClass::Int.0) << Self::MAX_BITS) | (Self::MAX as u8);
+    pub const INVALID: u16 = ((RegClass::Int.0 as u16) << Self::MAX_BITS) | (Self::MAX as u16);
 
     /// Create a new PReg. The `hw_enc` range is 6 bits.
     #[inline(always)]
     pub const fn new(hw_enc: usize, class: RegClass) -> Self {
         debug_assert!(hw_enc <= PReg::MAX);
         PReg {
-            bits: (class.0 << Self::MAX_BITS) | (hw_enc as u8),
+            bits: ((class.0 as u16) << Self::MAX_BITS) | (hw_enc as u16),
         }
     }
 
@@ -193,7 +192,7 @@ impl PReg {
     /// The register class.
     #[inline(always)]
     pub const fn class(self) -> RegClass {
-        RegClass((self.bits >> Self::MAX_BITS) & RegClass::MASK)
+        RegClass((self.bits >> Self::MAX_BITS) as u8 & RegClass::MASK)
     }
 
     /// Get an index into the (not necessarily contiguous) index space of
@@ -208,7 +207,7 @@ impl PReg {
     #[inline(always)]
     pub const fn from_index(index: usize) -> Self {
         PReg {
-            bits: (index & (Self::NUM_INDEX - 1)) as u8,
+            bits: (index & (Self::NUM_INDEX - 1)) as u16,
         }
     }
 
