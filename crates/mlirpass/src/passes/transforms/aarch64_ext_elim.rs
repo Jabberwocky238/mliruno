@@ -60,6 +60,11 @@ impl Pass for Aarch64ExtElim {
             }
             post_index(ssa, region, cx.dialects());
             // 试验开关（验证中，默认关）
+            // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
+            if std::env::var_os("MLIRUNO_EXP_FRAMEOFF").is_some() {
+                uniform_entry_args(ssa, region, &branches);
+                frame_base_fold(ssa, region, cx.dialects());
+            }
             if std::env::var_os("MLIRUNO_EXP_PREPAIR").is_some() {
                 pair_loads(ssa, region, cx.dialects(), cx.ctx());
             }
@@ -598,6 +603,106 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
 /// `ldp`，放在前一条的位置：两条之间不能有写内存、有序或访存不明的 op。分配后的 `pair_ldst` 只配紧挨着的两条，调度把
 /// 读拉开、中间的寄存器又被占用后就配不上了（sha1 process 读消息块 16 条 `ldr w`，LLVM 是 8 条 `ldp w`，它分配前就让
 /// 相邻的读成簇）
+/// 每条入边都传同一个值、且那个值定义在入口块（支配全函数）的块参数：使用改读那个值（帧对象的地址经块参数传进循环时，
+/// 循环里的读写才认得出基址是 `sub v, sp_in, #off`，见 [`frame_base_fold`]；kern::map 的 HashMap 槽）。参数本身留着、没人用
+fn uniform_entry_args(ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable) {
+    let blocks = ssa.region(region).blocks().to_vec();
+    let Some(&entry) = blocks.first() else { return };
+    let mut in_entry: Vec<ValueId> = ssa.block(entry).args().to_vec();
+    for o in ssa.block(entry).ops() {
+        in_entry.extend(ssa.op(o).results().iter().copied());
+    }
+    for &b in &blocks[1..] {
+        let args = ssa.block(b).args().to_vec();
+        if args.is_empty() {
+            continue;
+        }
+        // 各入边传给本块的实参
+        let mut incoming: Vec<Vec<ValueId>> = Vec::new();
+        let mut ok = true;
+        let preds: Vec<OpId> = ssa.block(b).preds().iter().map(|u| u.op).collect();
+        for t in preds {
+            let succs = ssa.op(t).successors().to_vec();
+            for (i, &s) in succs.iter().enumerate() {
+                if s != b {
+                    continue;
+                }
+                match branches.operands(ssa, t, i) {
+                    Some(vs) if vs.len() == args.len() => incoming.push(vs),
+                    _ => ok = false,
+                }
+            }
+        }
+        if !ok || incoming.is_empty() {
+            continue;
+        }
+        for (k, &a) in args.iter().enumerate() {
+            let mut vals = incoming.iter().map(|vs| vs[k]).filter(|&v| v != a);
+            let Some(x) = vals.next() else { continue };
+            if vals.all(|v| v == x) && in_entry.contains(&x) && ssa.value(a).ty() == ssa.value(x).ty() {
+                ssa.value_mut(a).replace_all_uses(x);
+            }
+        }
+    }
+}
+
+/// `ldr` / `str` 的基址是帧对象 `sub v, sp_in, #off`（或 `add v, sp_in, #k`）、合起来的偏移放得进时直接以 `sp_in` 为基址
+/// （同 LLVM 的 frame index + 常量偏移）。选指令的 FRAMEOFF 只管经 `address` 的读写；成块存储（HashMap 初始化的 4 条 `str`）、
+/// 16 字节的读等直接以帧对象为基址，留下 `sub xN, x29, #0x48; ldr / ldp [xN]`（kern::map）。分配后的配对再把相邻的配成
+/// `ldp` / `stp [x29, …]`；这里不出 `sp` 基址的 `ldp`（分配器只认 `ldr` / `str` 那样用 `sp`）
+fn frame_base_fold(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
+    use mlirformat::dialects::aarch64::{DataKind, DataReg, FpSize, Ldr, Str, SubImm};
+    let bytes = |k: DataKind| -> i64 {
+        match k {
+            DataKind::W => 4,
+            DataKind::X => 8,
+            DataKind::Fp(FpSize::B) => 1,
+            DataKind::Fp(FpSize::H) => 2,
+            DataKind::Fp(FpSize::S) => 4,
+            DataKind::Fp(FpSize::D) => 8,
+            DataKind::Fp(FpSize::Q) => 16,
+        }
+    };
+    let kind_of = |r: DataReg| match r {
+        DataReg::Gpr(g) => if g.wide { DataKind::X } else { DataKind::W },
+        DataReg::Fpr(f) => DataKind::Fp(f.size),
+    };
+    let fits = |t: i64, sz: i64| (t >= 0 && t % sz == 0 && t / sz < 4096) || (-256..256).contains(&t);
+    // 帧对象：（sp_in，相对它的偏移）
+    let frame = |ssa: &SsaCfg<'_>, v: ValueId| -> Option<(ValueId, i64)> {
+        let is_sp = |x: ValueId| Gpr::try_from(ssa.value(x).ty()).is_ok_and(|g| g.num == Some(31));
+        if let Some(s) = ssa.value(v).defining::<SubImm>()
+            && !s.lsl12 && s.rd.num.is_none() && is_sp(s.rn)
+        {
+            return Some((s.rn, -i64::from(s.imm12)));
+        }
+        let a = ssa.value(v).defining::<AddImm>()?;
+        let Lo12::Imm(k) = a.imm else { return None };
+        (!a.lsl12 && a.rd.num.is_none() && is_sp(a.rn)).then_some((a.rn, k))
+    };
+    for b in ssa.region(region).blocks().to_vec() {
+        for o in ssa.block(b).ops().collect::<Vec<_>>() {
+            if let Some(l) = ssa.op(o).get::<Ldr>()
+                && let Lo12::Imm(k) = l.offset
+                && let Some((sp, d)) = frame(ssa, l.rn)
+                && fits(d + k, bytes(kind_of(l.rt)))
+            {
+                let n = put(ssa, dialects, &Ldr { rn: sp, offset: Lo12::Imm(d + k), ..l }, o);
+                let (old, new) = (ssa.op(o).result(0), ssa.op(n).result(0));
+                ssa.value_mut(old).replace_all_uses(new);
+                ssa.op_mut(o).erase();
+            } else if let Some(s) = ssa.op(o).get::<Str>()
+                && let Lo12::Imm(k) = s.offset
+                && let Some((sp, d)) = frame(ssa, s.rn)
+                && fits(d + k, bytes(s.kind))
+            {
+                put(ssa, dialects, &Str { rn: sp, offset: Lo12::Imm(d + k), ..s }, o);
+                ssa.op_mut(o).erase();
+            }
+        }
+    }
+}
+
 fn pair_loads(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects, ctx: &mlircontext::Context) {
     use mlirformat::dialects::aarch64 as a64;
     use mlirformat::AccessKind;
