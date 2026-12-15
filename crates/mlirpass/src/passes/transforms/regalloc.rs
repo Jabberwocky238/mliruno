@@ -454,6 +454,8 @@ struct Exp {
     /// `MLIRUNO_EXP_FPLR`：帧指针与返回地址存在相邻两个槽（帧指针在下），序言 / 尾声里挨着存取，合成一条 `stp` / `ldp`
     /// （[`Func::save_return_address`]）
     fp_lr_pair: bool,
+    /// `MLIRUNO_EXP_TUPLEMERGE`：组元组前拷进单元的输入直接定义在那个单元上（[`Func::merge_tuple_inputs`]）
+    tuple_merge: bool,
 }
 
 impl Exp {
@@ -469,6 +471,7 @@ impl Exp {
             chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             fp_lr_pair: on("MLIRUNO_EXP_FPLR"),
+            tuple_merge: on("MLIRUNO_EXP_TUPLEMERGE"),
         }
     }
 }
@@ -576,6 +579,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.used += 8 * out.num_spillslots as i64;
         let in_regs = self.spill_regs(&prog, &out, &regs, &env)?;
         let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs, &env)?;
+        if self.exp.tuple_merge {
+            self.merge_tuple_inputs(&prog, &env);
+        }
         if let Some(class) = self.isa.spill_class() {
             saved.extend(in_regs.values().filter(|&&n| regs.is_callee(class, n)).map(|&n| (class, n)));
         }
@@ -1583,6 +1589,57 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 源与目标是同一个物理寄存器的拷贝：使用者改用源，拷贝删掉（sp 的除外）
+    /// 组元组的合并（同 LLVM 合并 REG_SEQUENCE）：组元组前拷进第 `i` 个单元的输入，只给这次拷贝用、在同一块里定义、
+    /// 定义到拷贝之间没有调用也没人读写那个单元时，把定义直接改到那个单元上；拷贝成了自拷贝，由 [`Func::drop_self_copies`] 删掉
+    fn merge_tuple_inputs(&mut self, prog: &Prog, env: &MachineEnv) {
+        let roles = self.isa.roles();
+        let virt: BTreeSet<ValueId> = prog.virtual_defs().iter().copied().collect();
+        for t in self.ops() {
+            if self.isa.tuple_op(self.ssa(), t) != Some(TupleOp::Make) {
+                continue;
+            }
+            for i in 0..self.ssa().op(t).operands().len() {
+                let m = self.ssa().op(t).operand(i);
+                let Some(mv) = self.ssa().value(m).defining_op() else { continue };
+                let Some(p) = roles.copy_src(self.ssa(), mv) else { continue };
+                let Some((base, Some(u))) = self.isa.reg_of(self.ssa().value(m).ty()) else { continue };
+                if self.ssa().value(m).uses().len() != 1 || self.ssa().value(p).uses().len() != 1 || !virt.contains(&p) {
+                    continue;
+                }
+                let Some(d) = self.ssa().value(p).defining_op() else { continue };
+                let Some((pc, Some(_))) = self.isa.reg_of(self.ssa().value(p).ty()) else { continue };
+                let (Some(b), Some(bm)) = (self.ssa().op(d).parent_block(), self.ssa().op(mv).parent_block()) else { continue };
+                if pc != base || b != bm || roles.is_call(self.ssa(), d) || self.isa.tuple_op(self.ssa(), d).is_some() {
+                    continue;
+                }
+                let k = self.ssa().op(d).results().iter().position(|&r| r == p).expect("p 是 d 的结果");
+                if roles.tied_defs(self.ssa(), d).iter().any(|&(r, _)| r == k) {
+                    continue;
+                }
+                let unit = Loc::Reg(base.index() as u8, u);
+                let touches = |ssa: &SsaCfg<'_>, v: ValueId| match self.isa.reg_of(ssa.value(v).ty()) {
+                    Some((c, Some(n))) => pieces(env, c, Loc::Reg(c.index() as u8, n)).contains(&unit),
+                    _ => false,
+                };
+                let ssa = self.ssa();
+                let ops: Vec<OpId> = ssa.block(b).ops().collect();
+                let (Some(from), Some(to)) = (ops.iter().position(|&o| o == d), ops.iter().position(|&o| o == mv)) else { continue };
+                if from >= to {
+                    continue;
+                }
+                let d_ok = !ssa.op(d).operands().iter().any(|&v| touches(ssa, v)) && !ssa.op(d).results().iter().any(|&r| r != p && touches(ssa, r));
+                let between_ok = ops[from + 1..to].iter().all(|&o| {
+                    !roles.is_call(ssa, o) && !ssa.op(o).operands().iter().chain(ssa.op(o).results()).any(|&v| touches(ssa, v))
+                });
+                if !(d_ok && between_ok) {
+                    continue;
+                }
+                let ty = self.isa.assign(self.ssa().value(p).ty(), u);
+                self.cx.ssa.value_mut(p).set_ty(ty);
+            }
+        }
+    }
+
     fn drop_self_copies(&mut self) {
         let roles = self.isa.roles();
         for o in self.ops() {
