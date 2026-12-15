@@ -1533,10 +1533,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         let isz = self.cx.isize_ty();
                         self.int_const(&isz, n as i128)
                     }
-                    (ty::Dynamic(a, _), ty::Dynamic(b, _)) => match old {
-                        Some(m) if a.principal_def_id() == b.principal_def_id() || b.principal_def_id().is_none() => m,
-                        _ => return self.unsupported("trait 对象向上转换"),
-                    },
+                    (ty::Dynamic(a, _), ty::Dynamic(b, _)) => {
+                        let Some(m) = old else { return self.unsupported("trait 对象向上转换的源不是胖指针") };
+                        // 同 cg_ssa unsized_info：主 trait 不变（或目标没有主 trait）时虚表原样用；向上转换到超 trait 时从源虚表
+                        // 的 TraitVPtr 项取超 trait 的虚表（首个超 trait 没有这一项，与源共用同一张虚表）
+                        if a.principal_def_id() == b.principal_def_id() || b.principal_def_id().is_none() {
+                            m
+                        } else if let Some(idx) = tcx.supertrait_vtable_slot((src, dst)) {
+                            self.vtable_slot(&m, idx as u64)
+                        } else {
+                            m
+                        }
+                    }
                     (_, ty::Dynamic(data, _)) => {
                         let principal = data.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p));
                         let name = self.unit.vtable(src, principal);
@@ -2750,8 +2758,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     "atomic_umin" => ("umin", 1),
                     _ => return Ok(false),
                 };
+                // 指针的算术 / 位运算原子操作（AtomicPtr::fetch_sub / fetch_and …）：按指针宽度的整数做，结果再转回指针
                 if t == "!llvm.ptr" && op != "xchg" {
-                    return self.unsupported(format!("指针的 `{name}`"));
+                    let isz = self.cx.isize_ty();
+                    let mut v = self.imm(&args[1].node)?;
+                    if self.operand_ty(&args[1].node).is_any_ptr() {
+                        v = self.emit(format!("llvm.ptrtoint {v} : !llvm.ptr to {isz}"));
+                    }
+                    let r = self.emit(format!("llvm.atomicrmw {op} {p}, {v} {} {{alignment = {align} : i64}} : !llvm.ptr, {isz}", ord(at)));
+                    let r = self.emit(format!("llvm.inttoptr {r} : {isz} to !llvm.ptr"));
+                    let (dpv, dl) = self.place(dest)?;
+                    self.store(Val::Imm(r), dpv.addr.as_deref(), dl)?;
+                    return Ok(true);
                 }
                 let v = self.imm(&args[1].node)?;
                 self.emit(format!("llvm.atomicrmw {op} {p}, {v} {} {{alignment = {align} : i64}} : !llvm.ptr, {t}", ord(at)))
@@ -2826,6 +2844,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let fty = self.operand_ty(func);
         // 被调用者：直接调用记符号；经函数指针、虚表的记指针值；虚调用的第一个实参只传数据指针
         let mut virtual_self = false;
+        // 虚调用按值的 dyn self：第 0 个实参改用（数据指针，虚表）
+        let mut self_override: Option<Val> = None;
         let mut track_caller = false;
         let callee = match *fty.kind() {
             ty::FnDef(def_id, gargs) => {
@@ -2848,8 +2868,17 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => return Ok(()),
                     InstanceKind::Virtual(_, idx) => {
                         let Some(first) = args.first() else { return self.unsupported("没有 self 的虚调用") };
-                        let Val::Pair(_, vtable) = self.operand(&first.node)? else {
-                            return self.unsupported("虚调用的 self 不是胖指针");
+                        let vtable = match self.operand(&first.node)? {
+                            Val::Pair(_, vtable) => vtable,
+                            // 按值的 dyn self（`<Box<dyn FnOnce()> as FnOnce>::call_once` 里的 `move *b`）：同 cg_ssa，
+                            // 取这个不定长位置的数据指针与虚表，按数据指针传
+                            _ => {
+                                let (Operand::Copy(p) | Operand::Move(p)) = &first.node else { return self.unsupported("虚调用的 self 不是胖指针") };
+                                let (pv, _) = self.place(*p)?;
+                                let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return self.unsupported("虚调用的 self 不是胖指针") };
+                                self_override = Some(Val::Pair(data, vtable.clone()));
+                                vtable
+                            }
                         };
                         virtual_self = true;
                         Callee::Ptr(self.vtable_slot(&vtable, idx as u64))
@@ -2891,7 +2920,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let mut direct: Vec<bool> = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
-            let v = self.operand(&a.node)?;
+            let v = match self_override.take() {
+                Some(sv) if i == 0 => sv,
+                _ => self.operand(&a.node)?,
+            };
             if rust_call && i + 1 == args.len() {
                 let parts = self.untuple(v, l)?;
                 direct.extend(parts.iter().map(|_| false));
