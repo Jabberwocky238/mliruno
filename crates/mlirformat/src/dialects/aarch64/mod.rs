@@ -354,6 +354,7 @@ mod addv_b;
 mod neg_v;
 mod ext_v;
 mod tbl1_v;
+mod tbl2_v;
 mod fadd_v;
 mod fsub_v;
 mod fmul_elem_2d;
@@ -703,6 +704,7 @@ pub use addv_b::AddvB;
 pub use neg_v::NegV;
 pub use ext_v::ExtV;
 pub use tbl1_v::Tbl1V;
+pub use tbl2_v::Tbl2V;
 pub use fadd_v::FaddV;
 pub use fsub_v::FsubV;
 pub use fmul_elem_2d::FmulElem2d;
@@ -788,6 +790,9 @@ impl Default for Aarch64 {
         d.register_asm::<SminV>();
         d.register_mc::<SminV>();
         // 元组的两个伪 op：分配后就位地留着，发射 0 字节（汇编不打印、机器码不出字节）
+        d.register_op::<Tbl2V>();
+        d.register_asm::<Tbl2V>();
+        d.register_mc::<Tbl2V>();
         d.register_op::<VTuple>();
         d.register_asm::<VTuple>();
         d.register_mc::<VTuple>();
