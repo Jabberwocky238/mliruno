@@ -28,11 +28,13 @@ use crate::{BranchTable, Pass, PassCx, PassError, PromoteTable};
 pub struct Mem2Reg {
     promote: PromoteTable,
     branch: BranchTable,
+    /// 试验开关 MLIRUNO_EXP_COLDESC（见 [`cold_escape`]），建 pass 时读一次
+    coldesc: bool,
 }
 
 impl Default for Mem2Reg {
     fn default() -> Self {
-        Self { promote: PromoteTable::upstream(), branch: BranchTable::upstream() }
+        Self { promote: PromoteTable::upstream(), branch: BranchTable::upstream(), coldesc: std::env::var_os("MLIRUNO_EXP_COLDESC").is_some() }
     }
 }
 
@@ -306,7 +308,7 @@ impl Mem2Reg {
         // 读写所在的 region；可删用法与别名在哪里都行
         let mut discard = Vec::new();
         let mut escapes = Vec::new();
-        let coldesc = std::env::var_os("MLIRUNO_EXP_COLDESC").is_some() && ssa.op(alloc).is::<mlirformat::dialects::llvm::AllocaOp>();
+        let coldesc = self.coldesc && ssa.op(alloc).is::<mlirformat::dialects::llvm::AllocaOp>();
         let (mut store_regions, mut use_regions) = (Vec::new(), Vec::new());
         for u in ssa.value(slot).uses() {
             let Some(acc) = self.promote.access(ssa, u.op, slot) else {

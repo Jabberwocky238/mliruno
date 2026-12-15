@@ -35,11 +35,13 @@ const MAX_THREADS: usize = 64;
 /// llvm-jump-threading
 pub struct JumpThreading {
     branches: BranchTable,
+    /// 试验开关 MLIRUNO_EXP_JTEDGE（前驱可以是 cond_br 的一条边），建 pass 时读一次
+    edge: bool,
 }
 
 impl Default for JumpThreading {
     fn default() -> Self {
-        Self { branches: BranchTable::upstream() }
+        Self { branches: BranchTable::upstream(), edge: std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some() }
     }
 }
 
@@ -216,7 +218,7 @@ impl JumpThreading {
             // 试验中（开关 MLIRUNO_EXP_JTEDGE）：前驱也可以是 cond_br / switch 的某一条边（逐个槽位穿），条件是 `块参数 == x`、
             // 这条边传进来的正是 x 时直接定（不要求常量）——inflate::core::decompress 回拷的三路汇合：只有一条边传进来的判别值
             // 等于比较的那个值，走到 memmove，那条路上长度是常量 4
-            let edge_mode = std::env::var_os("MLIRUNO_EXP_JTEDGE").is_some();
+            let edge_mode = self.edge;
             for &pi in &cfg.preds[bi] {
                 let p = cfg.blocks[pi];
                 let Some(pt) = ssa.block(p).last_op() else { continue };
