@@ -10,6 +10,7 @@
 //!   （`add` 没别的使用者时随后被删掉）。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
+use crate::behaviors::IselExp;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, ValueId};
@@ -52,7 +53,7 @@ fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
 /// 寄存器不够就溢出到栈上，+16 ldr / +8 str）
 fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
     let Some((b, k)) = plus_imm(e, v) else { return (v, Lo12::Imm(0)) };
-    if std::env::var_os("MLIRUNO_EXP_FRAMEOFF").is_some()
+    if e.x.frameoff
         && let Some((b2, k2)) = plus_imm(e, b)
         && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
         && let Some(t) = k.checked_add(k2)
@@ -166,13 +167,12 @@ const fn bytes(c: Class) -> Option<i64> {
 }
 
 /// `op` 的结果有使用者、且都是 `sext`
-fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
     use llvm::ICmpPredicate as P;
     let ssa = rw.ssa();
     let uses = ssa.value(ssa.op(op).result(0)).uses();
     // 试验开关（验证中，默认关）：相等 / 有符号比较也要符号扩展过的两边（窄整数比较先 `sxth`，见 `cmp_int`）：取数直接符号
     // 扩展，比较就不用再扩展（deflate compress_inner 的 `ldrh; sxth; cmp`）
-    let ldrs = std::env::var_os("MLIRUNO_EXP_LDRS").is_some();
     let res = ssa.op(op).result(0);
     // 相等比较的另一边已知零扩展（窄整数取数、`zext`，或已转换成 `ldrb` / `ldrh` / `ldr w` / `ubfm` / `and #mask` 的值）时
     // 两边都零扩展直接比更好，取数不改（memchr 搜索循环 `ldrb; cmp w, w17`）；否则两边要符号扩展，取数就直接 `ldrs*`
@@ -190,7 +190,7 @@ fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
                         || o.get::<aarch64::LdrhReg>().is_some()
                         || o.get::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
                         || o.get::<aarch64::Ubfm>().is_some_and(|s| s.immr == 0)
-                        || o.name() == "aarch64.and_imm"
+                        || o.is::<aarch64::AndImm>()
                 })
             })
     };
@@ -207,7 +207,9 @@ fn only_sext(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
 }
 
 /// llvm.load
-struct Load;
+struct Load {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Load {
     type Root = llvm::LoadOp;
@@ -220,8 +222,8 @@ impl<'a> Rule<'a> for Load {
         }
         // 高位不定义（SPEC 12.20.1）：窄整数零扩展取数，只被 `sext` 用到时取符号扩展的（同 LLVM 把 sext 折进 ldrs*）
         let narrow = matches!(c, Class::X(1 | 8 | 16 | 32));
-        let zero = narrow && !only_sext(rw, op);
-        let mut e = Emit::new(rw, op);
+        let zero = narrow && !only_sext(rw, op, self.x.ldrs);
+        let mut e = Emit::new(rw, op, self.x);
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
             dmb(&mut e);
@@ -270,7 +272,9 @@ impl<'a> Rule<'a> for Load {
 }
 
 /// llvm.store
-struct Store;
+struct Store {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Store {
     type Root = llvm::StoreOp;
@@ -281,7 +285,7 @@ impl<'a> Rule<'a> for Store {
         if is_mask(rw.ssa().value(r.value).ty()) {
             return false;
         }
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         if at_least(r.ordering, AtomicOrdering::Release) {
             dmb(&mut e);
@@ -324,7 +328,9 @@ impl<'a> Rule<'a> for Store {
 const DYNAMIC: i64 = i32::MIN as i64;
 
 /// llvm.getelementptr
-struct Gep;
+struct Gep {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Gep {
     type Root = llvm::GEPOp;
@@ -335,7 +341,7 @@ impl<'a> Rule<'a> for Gep {
         let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
         let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
 
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         // 常量偏移，以及（动态下标，元素大小）
         let mut off: i64 = 0;
         let mut terms: Vec<(ValueId, i64)> = Vec::new();
@@ -390,7 +396,9 @@ impl<'a> Rule<'a> for Gep {
 }
 
 /// llvm.mlir.addressof：`adrp` + `add :lo12:`
-struct AddressOf;
+struct AddressOf {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for AddressOf {
     type Root = llvm::AddressOfOp;
@@ -405,7 +413,7 @@ impl<'a> Rule<'a> for AddressOf {
         if !uses.is_empty() && uses.iter().all(|u| rw.ssa().op(u.op).is::<llvm::ThreadlocalAddressOp>()) {
             return false;
         }
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let v = e.addr_of(&name);
         Cast::replace(e.rw, op, &[v]);
         true
@@ -414,7 +422,9 @@ impl<'a> Rule<'a> for AddressOf {
 
 /// `llvm.intr.threadlocal.address(addressof @x)`：TLS 的 Local Exec 模型（可执行文件里定义的线程局部量）：
 /// `mrs xd, TPIDR_EL0; add xd, xd, :tprel_hi12:x, lsl #12; add xd, xd, :tprel_lo12_nc:x`
-struct ThreadlocalAddress;
+struct ThreadlocalAddress {
+    x: IselExp,
+}
 
 /// `TPIDR_EL0` 的系统寄存器编号（op0:op1:CRn:CRm:op2 = 3:3:13:0:2）
 const TPIDR_EL0: u16 = 0xDE82;
@@ -428,7 +438,7 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
         let Attribute::SymbolRef(path) = &a.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let sym = aarch64::Symbol { name: alloc::string::String::from(&**name), addend: 0 };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let tp = e.v(&aarch64::Mrs { rd: XV, sysreg: TPIDR_EL0, ..Default::default() });
         let hi = e.v(&aarch64::AddTprel { rn: tp, rd: XV, sym: sym.clone(), hi: true });
         let v = e.v(&aarch64::AddTprel { rn: hi, rd: XV, sym, hi: false });
@@ -441,15 +451,15 @@ impl<'a> Rule<'a> for ThreadlocalAddress {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(Load).add(Store).add(Gep).add(AddressOf).add(ThreadlocalAddress);
+pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+    t.add(Load { x }).add(Store { x }).add(Gep { x }).add(AddressOf { x }).add(ThreadlocalAddress { x });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
 /// 按对齐向下排），结果是 `sub rd, sp_in, #偏移`（大偏移先减多再加回，第一条的偏移即最深处）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, x: IselExp) {
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -458,7 +468,7 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
         let Some(t) = Ty::of(elem) else { continue };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, x);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {

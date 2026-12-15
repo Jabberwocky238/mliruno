@@ -9,6 +9,7 @@
 //!   32 位用 W 比较、更窄的先零扩展）。
 //! - `fence`：`dmb ish`；单线程作用域（`atomic_signal_fence`）不出指令。
 
+use crate::behaviors::IselExp;
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -49,7 +50,9 @@ fn int_bytes(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(Class, u32)> {
 }
 
 /// llvm.cmpxchg
-struct CmpXchg;
+struct CmpXchg {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for CmpXchg {
     type Root = llvm::AtomicCmpXchgOp;
@@ -67,7 +70,7 @@ impl<'a> Rule<'a> for CmpXchg {
             (s, _) => s,
         };
         let name = format!("__aarch64_cas{n}_{}", suffix(o));
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let Some(old) = emit_call(&mut e, Ok(name), &[r.cmp, r.val, r.ptr], &Conv::<Aapcs64>::default(), &[c]).and_then(|v| v.first().copied()) else {
             return false;
         };
@@ -98,7 +101,9 @@ impl<'a> Rule<'a> for CmpXchg {
 }
 
 /// llvm.atomicrmw
-struct AtomicRmw;
+struct AtomicRmw {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for AtomicRmw {
     type Root = llvm::AtomicRMWOp;
@@ -114,7 +119,7 @@ impl<'a> Rule<'a> for AtomicRmw {
             _ => return false,
         };
         let name = format!("__aarch64_{base}{n}_{}", suffix(r.ordering));
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let Some(x) = e.get(r.val) else { return false };
         let arg = match r.bin_op {
             AtomicBinOp::Sub => e.neg(x),
@@ -134,14 +139,16 @@ impl<'a> Rule<'a> for AtomicRmw {
 }
 
 /// llvm.fence
-struct Fence;
+struct Fence {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Fence {
     type Root = llvm::FenceOp;
 
     fn rewrite(&self, r: &llvm::FenceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let single = matches!(&r.syncscope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread");
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         if !single {
             dmb(&mut e);
         }
@@ -150,6 +157,6 @@ impl<'a> Rule<'a> for Fence {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(CmpXchg).add(AtomicRmw).add(Fence);
+pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+    t.add(CmpXchg { x }).add(AtomicRmw { x }).add(Fence { x });
 }

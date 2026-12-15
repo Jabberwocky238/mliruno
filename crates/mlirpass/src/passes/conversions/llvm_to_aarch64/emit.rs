@@ -7,6 +7,7 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
+use crate::behaviors::IselExp;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
@@ -227,19 +228,21 @@ impl Width for W32 {
 pub(crate) struct Emit<'r, 's, 'a, W = X64> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
+    /// 试验开关（建 pass 时读的）
+    pub(super) x: IselExp,
     width: PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self { rw, at, width: PhantomData }
+    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId, x: IselExp) -> Self {
+        Self { rw, at, x, width: PhantomData }
     }
 }
 
 impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// 同一处、整数原语 `V` 位宽的发射器（重借用）
     fn view<V>(&mut self) -> Emit<'_, 's, 'a, V> {
-        Emit { rw: &mut *self.rw, at: self.at, width: PhantomData }
+        Emit { rw: &mut *self.rw, at: self.at, x: self.x, width: PhantomData }
     }
 
     /// 整数原语的结果寄存器
@@ -265,7 +268,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// （试验开关 MLIRUNO_EXP_SHAMT，默认关；inflate 解码环的 `and x, y, #0x3f; lsr x, x, x`，同 LLVM）。`and` 还有别的
     /// 使用者时照样留给它们
     fn shift_amount(&self, s: ValueId) -> ValueId {
-        if std::env::var_os("MLIRUNO_EXP_SHAMT").is_none() {
+        if !self.x.shamt {
             return s;
         }
         let low = u64::from(W::BITS) - 1;
@@ -307,7 +310,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         }
         // 试验开关（验证中，默认关）：循环移位不折进按位运算（sha1 每轮的 `eor w, w, w, ror #2`：带 ror 的移位操作数
         // 在有的核上多一拍，而它正在相邻轮的依赖链上；LLVM 那里 rol 30 是单独一条）
-        if std::env::var_os("MLIRUNO_EXP_NOROR").is_some() {
+        if self.x.noror {
             return None;
         }
         let val = self.rw.ssa().value(v);
@@ -431,7 +434,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
-        let f = ssa.op(self.at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
+        let f = ssa.op(self.at).ancestors().find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>() || ssa.op(o).is::<mlirformat::dialects::llvm::LLVMFuncOp>()).expect("转换的 op 在函数里");
         ssa.region(ssa.op(f).region(0)).blocks()[0]
     }
 
@@ -551,7 +554,7 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         }
         // 试验开关（验证中，默认关）：一条指令的常量（`movz` / `movn`、零寄存器上的 `orr #imm`）在目标寄存器里重新物化，
         // 不经原来的寄存器拷贝（同一常量给几个实参时 `mov x11, #1; mov x3, x11; mov x4, x11` → 各自 `mov`；原来的没人用就删）
-        if std::env::var_os("MLIRUNO_EXP_ARGIMM").is_some() {
+        if self.x.argimm {
             let ssa = self.rw.ssa();
             let wide = |g: Gpr| g.wide == rd.wide;
             if let Some(m) = ssa.value(a).defining::<aarch64::Movz>().filter(|m| m.rd.num.is_none() && wide(m.rd)) {
@@ -686,6 +689,9 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     const EQ: u8 = 0;
+    fn exp(&self) -> IselExp {
+        self.x
+    }
     const NE: u8 = 1;
     const LO: u8 = 3;
 
@@ -820,7 +826,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         // 试验开关（验证中，默认关；要与 TSTAND 同开才见效）：一边是只给这里用的 `(~x) & #K`：`(y & ~x) & #K` = `bic` 再
         // `and #K`，省掉取反；随后的 `cmp #0` 由 TSTAND 合成 `ands`（serde_json skip_to_escape 的 SWAR 环：
         // `mvn; and #0x8080…; and; cmp #0` → `bic; ands #0x8080…`，同 LLVM）
-        if std::env::var_os("MLIRUNO_EXP_BICAND2").is_some() {
+        if self.x.bicand2 {
             let wide = W::BITS == 64;
             // 使用者个数，不算已经没人用的类型转换（留给还没转换的使用者备着的，那些使用者已经转换完了）
             let live = |ssa: &mlirformat::SsaCfg<'_>, v: ValueId| {
@@ -829,7 +835,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
                     .iter()
                     .filter(|u| {
                         let o = ssa.op(u.op);
-                        !(o.name() == "builtin.unrealized_conversion_cast" && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                        !(o.is::<mlirformat::dialects::builtin::UnrealizedConversionCast>() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
                     })
                     .count()
             };
@@ -897,7 +903,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
         // 试验开关（验证中，默认关）：`(x & ~(2^n - 1)) | (y & (2^n - 1))`（两边都只给这里用）：`bfxil x, y, #0, #n`，一条
         // （同 LLVM 的位段插入；hex 解码把一个字节放进低 8 位：`and; ubfx; orr` → `bfxil`）
-        if std::env::var_os("MLIRUNO_EXP_BFXIL").is_some() {
+        if self.x.bfxil {
             let bits = u32::from(W::BITS);
             let full = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
             let ssa = self.rw.ssa();
@@ -1335,7 +1341,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         // 试验开关（验证中，默认关，MLIRUNO_EXP_SELCONST）：常量操作数不先装寄存器——0 用零寄存器；相差 1 的两个常量
         // （K / K + 1）出 `csinc`（`select c, 1, 0` 即 `cset`、`select c, 0, 1` 即 `cset` 取反，K 为 0 时一个寄存器都不用）。
         // kern::regex 每字节的 `mov x1, #0; csel w2, w2, w1` 与 `mov x1, #1; mov x2, #2; csel x24, x1, x2`
-        if std::env::var_os("MLIRUNO_EXP_SELCONST").is_some() {
+        if self.x.selconst {
             let k = |e: &Self, v: ValueId| -> Option<i64> {
                 if e.is_zero_reg(v) {
                     return Some(0);
@@ -1454,7 +1460,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         }
         // 试验开关（验证中，默认关）：低 12 位为 0、高位放得进 12 位的用移位立即数 `cmp a, #k, lsl #12`，不先把常量放进
         // 寄存器（map get 扫描循环每圈的 `mov x15, #0x100000`；同 LLVM）
-        if std::env::var_os("MLIRUNO_EXP_CMPLSL").is_some() && c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
+        if self.x.cmplsl && c != 0 && c.unsigned_abs() & 0xfff == 0 && c.unsigned_abs() >> 12 < 4096 {
             let imm12 = (c.unsigned_abs() >> 12) as u16;
             return if c > 0 {
                 self.flags(&aarch64::SubsImm { rn: a, rd: self.zr(), imm12, lsl12: true })
@@ -1531,7 +1537,7 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             || (w >= 16 && (v.defining::<aarch64::Ldrsh>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide)) || v.defining::<aarch64::LdrshReg>().is_some_and(|l| l.rt.wide)))
             || (w >= 32 && (v.defining::<aarch64::Ldrsw>().is_some() || v.defining::<aarch64::LdrswReg>().is_some()))
             // 试验开关（验证中，默认关）：`sxtb` / `sxth` / `sxtw`（X 形式的 `sbfm x, #0, #k`）出来的也算
-            || (std::env::var_os("MLIRUNO_EXP_LDRS").is_some()
+            || (self.x.ldrs
                 && v.defining::<aarch64::Sbfm>().is_some_and(|s| s.immr == 0 && s.rd.wide && u32::from(s.imms) + 1 <= w))
     }
 }

@@ -268,12 +268,14 @@ pub(super) fn layout_blocks(ssa: &mut SsaCfg<'_>, region: RegionId) {
     if n < 3 {
         return;
     }
-    let index = |b: BlockId| blocks.iter().position(|&x| x == b);
+    // 块 → 序号表一次建好（不逐次线性找）
+    let pos: mlircontext::IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+    let index = |b: BlockId| pos.get(&b).copied();
     let succs: Vec<Vec<usize>> = blocks
         .iter()
         .map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|&s| index(s)).collect()).unwrap_or_default())
         .collect();
-    let cold: Vec<bool> = blocks.iter().map(|&b| ssa.block(b).ops().last().is_some_and(|t| ssa.op(t).name() == "llvm.unreachable")).collect();
+    let cold: Vec<bool> = blocks.iter().map(|&b| ssa.block(b).ops().last().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>())).collect();
     // `llvm.invoke` 的正常后继：选出来的调用靠落空返回，须紧接在后（见各目标的 `invoke`）
     let normal: Vec<Option<usize>> = blocks
         .iter()

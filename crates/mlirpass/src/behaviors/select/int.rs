@@ -127,7 +127,7 @@ pub(crate) fn chain_root<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: 
     let ssa = rw.ssa();
     let [u] = ssa.value(v).uses() else { return false };
     let o = ssa.op(u.op);
-    o.name() == "llvm.cond_br" && o.operands().first() == Some(&v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
+    o.is::<llvm::CondBrOp>() && o.operands().first() == Some(&v) && o.operands().iter().filter(|&&x| x == v).count() == 1 && chain_len::<E>(rw, v, 3).is_some()
 }
 
 /// `op`（比较或链节点）在某条条件链里：留给链根的 `cond_br`
@@ -293,10 +293,10 @@ pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, 
     let ax = E::HighBits::anyext(w);
     let a = e.get(lhs)?;
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
-    let ldrs = std::env::var_os("MLIRUNO_EXP_LDRS").is_some();
+    let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
     // 试验开关（验证中，默认关）：移位的 12 位立即数（见 [`Isel::CMP_LSL12`]）
-    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096 && std::env::var_os("MLIRUNO_EXP_CMPLSL").is_some();
+    let lsl12 = |k: i64| E::CMP_LSL12 && k != 0 && k.unsigned_abs() & 0xfff == 0 && k.unsigned_abs() >> 12 < 4096 && e.exp().cmplsl;
     let b = match e.const_int(rhs).filter(|&k| E::imm_arith(k) || lsl12(k)) {
         Some(k) => Ok(k),
         None => {
@@ -358,7 +358,22 @@ impl<'a, O: IntBinary<'a>> Select<'a> for O {
         }
         let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
         let imm = e.const_int(rhs);
-        let r = if w == 1 { O::bool_op(e, a, b) } else { int_op::<O, E>(e, w, a, b, imm, loose) };
+        // 试验开关（验证中，默认关，MLIRUNO_EXP_BOOLIMM）：i1 的与 / 或 / 异或常量（取反 `xor c, true`）用立即数形式
+        // （寄存器里的 i1 是 0 / 1，常量按 `& 1` 取），不先把常量 `mov` 进寄存器（regex search 的 `mov #1; eor x, x, x10`）
+        let logic = {
+            let o = e.rw().ssa().op(op);
+            o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>()
+        };
+        let bimm = if w == 1 && e.exp().boolimm && logic { imm.map(|c| c & 1).filter(|&c| c != 0) } else { None };
+        let r = if let Some(c) = bimm
+            && let Some(r) = O::imm(e, a, c, w, loose)
+        {
+            r
+        } else if w == 1 {
+            O::bool_op(e, a, b)
+        } else {
+            int_op::<O, E>(e, w, a, b, imm, loose)
+        };
         e.replace(op, &[r]);
         true
     }
@@ -499,7 +514,7 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
     // 试验开关（验证中，默认关）：窄整数的无符号比较，左边是零扩展的值减常量 `c`（`(b - c) <u k`，`b` 是 `ldrb` 读的字节），
     // 右边常量 `k <= 2^w - c` 时按 32 位直接比，不先 `sxtb`（`b >= c` 时两边是同一个数；`b < c` 时 32 位的差回绕得很大、
     // `w` 位的差 >= 2^w - c >= k，都不成立；同 LLVM 的 hex 解码 `sub w, w, #0x41; cmp w, #6`）
-    if std::env::var_os("MLIRUNO_EXP_ZXSUB").is_some()
+    if e.exp().zxsub
         && matches!(pred, P::Ult | P::Uge)
         && w < 32
         && E::HighBits::anyext(w)
@@ -515,7 +530,7 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
     }
     // 试验开关（验证中，默认关）：比 32 位窄的 eq / ne，两边都已零扩展（`ldrh` / `ldrb` 读出来、`and` 掩过的）时不再
     // `sxth` / `sxtb`，按 32 位直接比；常量按 `w` 位取无符号值（deflate 的 `ldrh; sxth; cmp`，同 LLVM 的 `cmp w, w`）
-    if std::env::var_os("MLIRUNO_EXP_EQZX").is_some()
+    if e.exp().eqzx
         && matches!(pred, P::Eq | P::Ne)
         && w < 32
         && E::HighBits::anyext(w)
@@ -540,7 +555,7 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &llvm::ICmpOp) -> Opti
         }
     }
     // 只有右边已零扩展：eq / ne 两边对调
-    if std::env::var_os("MLIRUNO_EXP_EQZX").is_some()
+    if e.exp().eqzx
         && matches!(pred, P::Eq | P::Ne)
         && w < 32
         && E::HighBits::anyext(w)
@@ -568,7 +583,7 @@ pub(crate) fn fused_into_branch<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '
         return None;
     }
     let user = u.op;
-    (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).operands().first() == Some(&v)).then_some(user)
+    (ssa.op(user).is::<llvm::CondBrOp>() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
 /// 整数比较 `cmp` 只被同一块里的一个整数 / 指针 `llvm.select` 当条件用一次：返回那个 select（比较与条件选择合成，
@@ -607,7 +622,7 @@ pub(crate) fn flag_users<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, cmp
             let o = ssa.op(u.op);
             let here = !same_block || o.parent_block() == op.parent_block();
             let sel = o.get::<llvm::SelectOp>().is_some_and(|s| s.condition == v && s.true_value != v && s.false_value != v && (E::width_of(&s.res).is_some() || FpWidth::of(&s.res).is_some()));
-            let br = o.name() == "llvm.cond_br" && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
+            let br = o.is::<llvm::CondBrOp>() && o.operands().iter().filter(|&&x| x == v).count() == 1 && o.operands().first() == Some(&v);
             // `zext` 成 0 / 1（如归并时指针按比较前进）：在它跟前重发比较、`cset`；取反再 `zext` 同样（[`not_to_zext`]）
             let zx = o.get::<llvm::ZExtOp>().is_some_and(|z| z.arg == v);
             let nz = op.get::<llvm::ICmpOp>().is_some() && o.results().len() == 1 && not_of(rw, o.result(0)) == Some(v) && not_to_zext(rw, o.result(0), op.parent_block(), same_block);
@@ -1168,7 +1183,7 @@ impl<'a> IntBinary<'a> for llvm::SubOp {
         if E::ZERO_REG_SUB
             && w == E::XLEN
             && e.const_int(self.lhs) == Some(0)
-            && std::env::var_os("MLIRUNO_EXP_NEGZR").is_some()
+            && e.exp().negzr
             // 右边是乘法时留给下面的乘减合成（`0 - a * b` → `mneg`，乘法跟着这条一起选，单独取它的值会落空）
             && e.rw().ssa().value(self.rhs).defining::<llvm::MulOp>().is_none()
             && let Some(y) = e.get(self.rhs)

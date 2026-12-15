@@ -53,7 +53,7 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     let Some(n) = e.rw().ssa().const_int(len).and_then(mlircontext::ApInt::as_u64) else { return false };
     // 验证中（MLIRUNO_EXP_COPYQ）：16..=128 字节按 16 字节读写（aarch64 的 ldr / str q，同 llc 的 MaxStoresPerMemcpy = 16、
     // 用 q 寄存器）；不是 16 的倍数时最后一块从 `n - 16` 处、与前一块重叠。regex PikeVM::search 的 mem::swap(96 字节)
-    let q = std::env::var_os("MLIRUNO_EXP_COPYQ").is_some();
+    let q = e.exp().copyq;
     let limit = if q { 2 * INLINE_COPY_BYTES } else { INLINE_COPY_BYTES };
     if n == 0 || n > limit || volatile.as_bool() != Some(false) {
         return false;
@@ -90,7 +90,7 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     // 不到 8 字节（试验开关，验证中，默认关）：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个
     // 从 `n - 宽度` 处读写、与第一个重叠（同 LLVM；json 里 6 字节的 `memcpy` 调用一次 7.7M 条）
     if n < 8 {
-        if std::env::var_os("MLIRUNO_EXP_SMCPY").is_none() {
+        if !e.exp().smcpy {
             return false;
         }
         let w: u8 = match n {

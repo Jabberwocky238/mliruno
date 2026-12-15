@@ -28,6 +28,7 @@ mod vec;
 mod isel;
 pub(crate) use isel::Aarch64;
 
+use crate::behaviors::IselExp;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type};
@@ -47,6 +48,8 @@ pub type LlvmToAarch64 = InstructionSelect<Aarch64Select<ctrl::Aapcs64>>;
 /// aarch64 选指令的目标差异：调用约定 `A`（AAPCS64 / Apple arm64，见 `ctrl.rs`）
 pub struct Aarch64Select<A> {
     abi: core::marker::PhantomData<fn() -> A>,
+    /// 试验开关（建 pass 时读一次）
+    x: IselExp,
 }
 
 impl Default for InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
@@ -69,19 +72,20 @@ impl InstructionSelect<Aarch64Select<ctrl::Aapcs64>> {
 
 impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
     fn with_abi() -> Self {
+        let x = IselExp::read();
         let mut rules = RuleTable::new();
-        crate::behaviors::register_int(&mut rules, isel::Aarch64);
-        mem::register(&mut rules);
-        ctrl::register::<A>(&mut rules);
-        crate::behaviors::register_float(&mut rules, isel::Aarch64);
-        crate::behaviors::register_intr(&mut rules, isel::Aarch64);
-        intr::register(&mut rules);
-        crate::behaviors::register_rotate(&mut rules, isel::Aarch64);
-        atomic::register(&mut rules);
-        asm::register(&mut rules);
-        crate::behaviors::register_wide(&mut rules, isel::Aarch64);
-        vec::register(&mut rules);
-        Self::with_rules(Aarch64Select { abi: core::marker::PhantomData }, rules)
+        crate::behaviors::register_int(&mut rules, isel::Aarch64 { x });
+        mem::register(&mut rules, x);
+        ctrl::register::<A>(&mut rules, x);
+        crate::behaviors::register_float(&mut rules, isel::Aarch64 { x });
+        crate::behaviors::register_intr(&mut rules, isel::Aarch64 { x });
+        intr::register(&mut rules, x);
+        crate::behaviors::register_rotate(&mut rules, isel::Aarch64 { x });
+        atomic::register(&mut rules, x);
+        asm::register(&mut rules, x);
+        crate::behaviors::register_wide(&mut rules, isel::Aarch64 { x });
+        vec::register(&mut rules, x);
+        Self::with_rules(Aarch64Select { abi: core::marker::PhantomData, x }, rules)
     }
 }
 
@@ -118,8 +122,8 @@ impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
             }
         }
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
-        mem::frame_objects(&mut rw, f);
-        ctrl::split_conditions(&mut rw, f);
+        mem::frame_objects(&mut rw, f, self.x);
+        ctrl::split_conditions(&mut rw, f, self.x.brsplit);
         Ok(true)
     }
 
@@ -128,7 +132,7 @@ impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
             2
-        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) || intr::sign_mask_for_float(ssa, o) {
+        } else if crate::behaviors::saturating_inner(ssa, o) || chain_splat(ssa, o) || intr::sign_mask_for_float(ssa, o, self.x.fabsbits) || crate::behaviors::three_way_part(ssa, o, self.x.sw3way) {
             1
         } else {
             0

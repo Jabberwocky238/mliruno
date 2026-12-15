@@ -32,14 +32,7 @@ use super::mem::{frame_object, load_scalar, store_scalar};
 use super::int::branch_cond;
 use crate::{Rewriter, Rule, RuleTable};
 
-/// 块 `b` 在布局上的下一块
-fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
-    let ssa = rw.ssa();
-    let r = ssa.block(b).parent()?;
-    let blocks = ssa.region(r).blocks();
-    let i = blocks.iter().position(|&x| x == b)?;
-    blocks.get(i + 1).copied()
-}
+use crate::behaviors::next_block;
 
 /// 传给后继块的值换成寄存器里的值：各值（两倍 XLEN 宽的取低半）依次，之后是两倍 XLEN 宽的值的高半（同块参数的
 /// 排法，见 `block_args`）

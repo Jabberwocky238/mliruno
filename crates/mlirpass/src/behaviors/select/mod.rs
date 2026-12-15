@@ -29,6 +29,8 @@ use crate::{Rewriter, Rule};
 
 pub(crate) use ctrl::register as register_ctrl;
 pub(crate) use ctrl::WEIGHTS;
+pub(crate) use ctrl::{next_block, three_way_part};
+
 pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
@@ -43,6 +45,70 @@ pub(crate) trait Select<'a> {
 }
 
 /// 把源 op `O` 的 [`Select`] 登成目标 `T` 的一条规则
+/// 选指令的试验开关（MLIRUNO_EXP_*，验证中，默认都关）：建 pass 时读一次（[`IselExp::read`]），存进目标值与发射器，
+/// 选指令时不再逐 op 读环境变量。都是 aarch64 的试验：riscv / x86 用 [`Isel::exp`] 的缺省（全关）
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IselExp {
+    pub(crate) brbit: bool,
+    pub(crate) cbz: bool,
+    pub(crate) tbzbit: bool,
+    pub(crate) swzx: bool,
+    pub(crate) swbit: bool,
+    pub(crate) sw3way: bool,
+    pub(crate) copyq: bool,
+    pub(crate) smcpy: bool,
+    pub(crate) ldrs: bool,
+    pub(crate) cmplsl: bool,
+    pub(crate) boolimm: bool,
+    pub(crate) zxsub: bool,
+    pub(crate) eqzx: bool,
+    pub(crate) negzr: bool,
+    pub(crate) brsplit: bool,
+    pub(crate) sharedpad: bool,
+    pub(crate) fabsbits: bool,
+    pub(crate) shamt: bool,
+    pub(crate) noror: bool,
+    pub(crate) argimm: bool,
+    pub(crate) bicand2: bool,
+    pub(crate) bfxil: bool,
+    pub(crate) selconst: bool,
+    pub(crate) tbl2: bool,
+    pub(crate) frameoff: bool,
+}
+
+impl IselExp {
+    pub(crate) fn read() -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some();
+        Self {
+            brbit: on("MLIRUNO_EXP_BRBIT"),
+            cbz: on("MLIRUNO_EXP_CBZ"),
+            tbzbit: on("MLIRUNO_EXP_TBZBIT"),
+            swzx: on("MLIRUNO_EXP_SWZX"),
+            swbit: on("MLIRUNO_EXP_SWBIT"),
+            sw3way: on("MLIRUNO_EXP_SW3WAY"),
+            copyq: on("MLIRUNO_EXP_COPYQ"),
+            smcpy: on("MLIRUNO_EXP_SMCPY"),
+            ldrs: on("MLIRUNO_EXP_LDRS"),
+            cmplsl: on("MLIRUNO_EXP_CMPLSL"),
+            boolimm: on("MLIRUNO_EXP_BOOLIMM"),
+            zxsub: on("MLIRUNO_EXP_ZXSUB"),
+            eqzx: on("MLIRUNO_EXP_EQZX"),
+            negzr: on("MLIRUNO_EXP_NEGZR"),
+            brsplit: on("MLIRUNO_EXP_BRSPLIT"),
+            sharedpad: on("MLIRUNO_EXP_SHAREDPAD"),
+            fabsbits: on("MLIRUNO_EXP_FABSBITS"),
+            shamt: on("MLIRUNO_EXP_SHAMT"),
+            noror: on("MLIRUNO_EXP_NOROR"),
+            argimm: on("MLIRUNO_EXP_ARGIMM"),
+            bicand2: on("MLIRUNO_EXP_BICAND2"),
+            bfxil: on("MLIRUNO_EXP_BFXIL"),
+            selconst: on("MLIRUNO_EXP_SELCONST"),
+            tbl2: on("MLIRUNO_EXP_TBL2"),
+            frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
+        }
+    }
+}
+
 pub(crate) struct SelectRule<T, O> {
     /// 目标（带着目标的运行时配置，如 riscv 的浮点约定）
     target: T,
@@ -230,6 +296,10 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 相等 / 不等 / 无符号小于 的条件码
     const EQ: u8;
     const NE: u8;
+    /// 试验开关（[`IselExp`]）
+    fn exp(&self) -> IselExp {
+        IselExp::default()
+    }
     const LO: u8;
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;

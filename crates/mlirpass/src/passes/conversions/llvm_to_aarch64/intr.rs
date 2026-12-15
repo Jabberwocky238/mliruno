@@ -5,6 +5,7 @@
 //! - `llvm.aarch64.neon.pmull64(i64, i64)`：两个源各 `fmov d, x` 后 `pmull`；结果是 `vector<16xi8>`（同 LLVM）就是那个 q 寄存器，
 //!   是 `i128` 时低半 `fmov x, d`、高半 `ext #8` 后 `fmov x, d`，放一对 `x`。
 
+use crate::behaviors::IselExp;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::aarch64::{self, FloatReg, FpSize, Fpr};
 use mlirformat::dialects::llvm;
@@ -19,14 +20,16 @@ fn fp(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<FloatReg> {
     Class::of(rw.ssa().value(v).ty()).and_then(Class::fp).map(|size| FloatReg { size, num: None })
 }
 
-struct FAbs;
+struct FAbs {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for FAbs {
     type Root = llvm::FAbsOp;
 
     fn rewrite(&self, r: &llvm::FAbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.in_) else { return false };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let Some(x) = e.get(r.in_) else { return false };
         let v = e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -36,16 +39,16 @@ impl<'a> Rule<'a> for FAbs {
 
 /// FABSBITS 的 `and` / `xor`：只给一个浮点 bitcast 用、另一边是常量时放第 1 轮转换——外面的 bitcast 先在第 0 轮认出整条
 /// （规则按 op 先后转，`and` 在前会先被换成 aarch64 的 `and`，bitcast 就认不出了）
-pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool {
+pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId, on: bool) -> bool {
     use crate::consts::ConstQuery as _;
-    if std::env::var_os("MLIRUNO_EXP_FABSBITS").is_none() {
+    if !on {
         return false;
     }
     let op = ssa.op(o);
     // 里层的 `bitcast x` 也放第 1 轮：它在前、先转换的话 `and` 的操作数就成了类型转换，外层 bitcast 也认不出
     if op.is::<llvm::BitcastOp>() {
         let Some(&res) = op.results().first() else { return false };
-        return ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::BitcastOp>().is_none() && sign_mask_for_float(ssa, u.op));
+        return ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::BitcastOp>().is_none() && sign_mask_for_float(ssa, u.op, on));
     }
     let (l, r) = if let Some(a) = op.get::<llvm::AndOp>() {
         (a.lhs, a.rhs)
@@ -62,14 +65,16 @@ pub(super) fn sign_mask_for_float(ssa: &mlirformat::SsaCfg<'_>, o: OpId) -> bool
 /// 试验开关（验证中，默认关，MLIRUNO_EXP_FABSBITS）：浮点数按位清 / 翻符号位：`bitcast (and (bitcast x), 0x7fff…)` → `fabs`，
 /// `bitcast (xor (bitcast x), 0x8000…)` → `fneg`（同 LLVM instcombine；libm atan 的 `f64::from_bits(x.to_bits() & (u64::MAX / 2))`，
 /// 原来 `fmov x, d; and; fmov d, x` 三条）。中间的整数值只给这里用时才换
-struct FAbsBits;
+struct FAbsBits {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for FAbsBits {
     type Root = llvm::BitcastOp;
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if std::env::var_os("MLIRUNO_EXP_FABSBITS").is_none() {
+        if !self.x.fabsbits {
             return false;
         }
         let Some(size) = Class::of(&r.res).and_then(Class::fp) else { return false };
@@ -108,7 +113,7 @@ impl<'a> Rule<'a> for FAbsBits {
             return false;
         }
         let x0 = b.arg;
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let Some(x) = e.get(x0) else { return false };
         let rd = FloatReg { size, num: None };
         let out = if abs { e.v(&aarch64::Fabs { rn: x, rd, ..Default::default() }) } else { e.v(&aarch64::Fneg { rn: x, rd, ..Default::default() }) };
@@ -117,14 +122,16 @@ impl<'a> Rule<'a> for FAbsBits {
     }
 }
 
-struct MaxNum;
+struct MaxNum {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for MaxNum {
     type Root = llvm::MaxNumOp;
 
     fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = e.v(&aarch64::Fmaxnm { rn: x, rm: y, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -132,14 +139,16 @@ impl<'a> Rule<'a> for MaxNum {
     }
 }
 
-struct MinNum;
+struct MinNum {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for MinNum {
     type Root = llvm::MinNumOp;
 
     fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(rd) = fp(rw, r.a) else { return false };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let (Some(x), Some(y)) = (e.get(r.a), e.get(r.b)) else { return false };
         let v = e.v(&aarch64::Fminnm { rn: x, rm: y, rd, ..Default::default() });
         Cast::replace(e.rw, op, &[v]);
@@ -147,7 +156,9 @@ impl<'a> Rule<'a> for MinNum {
     }
 }
 
-struct Pmull64;
+struct Pmull64 {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Pmull64 {
     type Root = llvm::CallIntrinsicOp;
@@ -157,7 +168,7 @@ impl<'a> Rule<'a> for Pmull64 {
             return false;
         }
         let d = Fpr { size: FpSize::D, num: None };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let (Some(a), Some(b)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
         let a = e.v(&aarch64::FmovToFp { rn: a, rd: d, wide: true });
         let b = e.v(&aarch64::FmovToFp { rn: b, rd: d, wide: true });
@@ -177,7 +188,9 @@ impl<'a> Rule<'a> for Pmull64 {
 
 /// `llvm.call_intrinsic "llvm.aarch64.crc32{,c}{b,h,w,x}"(crc: i32, 数据) -> i32`：一条 `crc32*`，虚拟寄存器（同 LLVM）。
 /// 结果写 W（高 32 位为 0），按约定补符号扩展；只被只看低位的使用者用到（下一次 `crc32*` 的 crc 等）时不补
-struct Crc32;
+struct Crc32 {
+    x: IselExp,
+}
 
 impl<'a> Rule<'a> for Crc32 {
     type Root = llvm::CallIntrinsicOp;
@@ -190,7 +203,7 @@ impl<'a> Rule<'a> for Crc32 {
         }
         let insn = alloc::string::String::from(insn);
         let rd = aarch64::Gpr { wide: false, num: None };
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::new(rw, op, self.x);
         let (Some(rn), Some(rm)) = (e.get(r.args[0]), e.get(r.args[1])) else { return false };
         let v = match insn.as_str() {
             "crc32b" => e.v(&aarch64::Crc32b { rn, rm, rd, ..Default::default() }),
@@ -208,7 +221,7 @@ impl<'a> Rule<'a> for Crc32 {
     }
 }
 
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(FAbs).add(FAbsBits).add(MaxNum).add(MinNum);
-    t.add(Pmull64).add(Crc32);
+pub(super) fn register(t: &mut RuleTable, x: IselExp) {
+    t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
+    t.add(Pmull64 { x }).add(Crc32 { x });
 }
