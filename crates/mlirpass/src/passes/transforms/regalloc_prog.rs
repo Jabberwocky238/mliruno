@@ -91,9 +91,6 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
 /// 物理寄存器 `R`、`s` 是虚拟寄存器、同类同种，`s` 在本块定义且只被这次拷贝用，定义与拷贝之间没有调用、没有 op 读写 `R`：
 /// `s` 的定义固定写 `R`，拷贝就成了 `R ← R`（分配后删掉）。否则 regalloc2 不知道拷贝的去向，实参常常分得交错成环
 /// （`x0 ← x2, x2 ← x1, x1 ← x3`）。定义读改写（tied）的不动
-/// 沿边传给块参数的值，块参数唯一的用处是拷进固定寄存器（如循环里累加值传给调用的参数寄存器）时，传过去的值也提示定义在那个寄存器
-/// （[`def_hints`]）；验证完再打开
-const EDGE_ARG_HINT: bool = true;
 /// 入口块把参数（定死寄存器）拷进虚拟寄存器时，参数的其余用处改用拷贝（`Func::unify_entry_args`），拷贝提示定义在参数的寄存器，
 /// 分配后成了同寄存器拷贝被删；验证完再打开
 pub(super) const ENTRY_ARG_UNIFY: bool = false;
@@ -169,63 +166,61 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
             }
         }
     }
-    if EDGE_ARG_HINT {
-        // 只看回边（逆后序里往回跳的边）：循环里每圈都过的拷贝才值得把值固定在那个寄存器里
-        let order = rpo_order(ssa, ssa.region(region).blocks());
-        let pos: BTreeMap<BlockId, usize> = order.iter().enumerate().map(|(k, &x)| (x, k)).collect();
-        for &b in ssa.region(region).blocks() {
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            let Some(&t) = ops.last() else { continue };
-            for (k, &to) in ssa.op(t).successors().iter().enumerate() {
-                let Some(args) = branches.operands(ssa, t, k) else { continue };
-                if !pos.get(&to).zip(pos.get(&b)).is_some_and(|(a, c)| a <= c) {
+    // 只看回边（逆后序里往回跳的边）：循环里每圈都过的拷贝才值得把值固定在那个寄存器里
+    let order = rpo_order(ssa, ssa.region(region).blocks());
+    let pos: BTreeMap<BlockId, usize> = order.iter().enumerate().map(|(k, &x)| (x, k)).collect();
+    for &b in ssa.region(region).blocks() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        let Some(&t) = ops.last() else { continue };
+        for (k, &to) in ssa.op(t).successors().iter().enumerate() {
+            let Some(args) = branches.operands(ssa, t, k) else { continue };
+            if !pos.get(&to).zip(pos.get(&b)).is_some_and(|(a, c)| a <= c) {
+                continue;
+            }
+            for (i, &v) in args.iter().enumerate() {
+                let Some(&p) = ssa.block(to).args().get(i) else { continue };
+                // 值只用作块实参（别处用到它，固定在那个寄存器会在别的路径上多出搬运）
+                if !ssa.value(v).uses().iter().all(|w| !ssa.op(w.op).successors().is_empty()) {
                     continue;
                 }
-                for (i, &v) in args.iter().enumerate() {
-                    let Some(&p) = ssa.block(to).args().get(i) else { continue };
-                    // 值只用作块实参（别处用到它，固定在那个寄存器会在别的路径上多出搬运）
-                    if !ssa.value(v).uses().iter().all(|w| !ssa.op(w.op).successors().is_empty()) {
-                        continue;
-                    }
-                    // 块参数唯一的用处：拷进固定寄存器
-                    let [u] = ssa.value(p).uses()[..] else { continue };
-                    let [r] = ssa.op(u.op).results() else { continue };
-                    if roles.copy_src(ssa, u.op) != Some(p) || hints.contains_key(&v) {
-                        continue;
-                    }
-                    let (vt, rt) = (ssa.value(v).ty(), ssa.value(*r).ty());
-                    let (Some((cv, None)), Some((cr, Some(n)))) = (isa.reg_of(vt), isa.reg_of(rt)) else { continue };
-                    if cv != cr || !regs.allocatable(cr, n) || !super::machine::same_kind(vt, rt) {
-                        continue;
-                    }
-                    let touches = |x: OpId| {
-                        roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&w| isa.reg_of(ssa.value(w).ty()) == Some((cr, Some(n))))
-                    };
-                    // 拷贝在去向块里，它之前没人碰那个寄存器
-                    let to_ops: Vec<OpId> = ssa.block(to).ops().collect();
-                    let Some(at) = to_ops.iter().position(|&x| x == u.op) else { continue };
-                    if to_ops[..at].iter().any(|&x| touches(x)) {
-                        continue;
-                    }
-                    // 传过去的值在本块定义（或本块是拆边放的、在唯一前驱里定义），定义到本块末尾之间没人碰那个寄存器
-                    let Some(d) = ssa.value(v).defining_op() else { continue };
-                    if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
-                        continue;
-                    }
-                    let path: Vec<OpId> = if let Some(j) = ops.iter().position(|&x| x == d) {
-                        ops[j + 1..].to_vec()
-                    } else {
-                        let [pu] = ssa.block(b).preds()[..] else { continue };
-                        let Some(pb) = ssa.op(pu.op).parent_block() else { continue };
-                        let pops: Vec<OpId> = ssa.block(pb).ops().collect();
-                        let Some(j) = pops.iter().position(|&x| x == d) else { continue };
-                        pops[j + 1..].iter().chain(&ops).copied().collect()
-                    };
-                    if path.iter().any(|&x| touches(x)) {
-                        continue;
-                    }
-                    hints.insert(v, PReg::new(usize::from(n), cr));
+                // 块参数唯一的用处：拷进固定寄存器
+                let [u] = ssa.value(p).uses()[..] else { continue };
+                let [r] = ssa.op(u.op).results() else { continue };
+                if roles.copy_src(ssa, u.op) != Some(p) || hints.contains_key(&v) {
+                    continue;
                 }
+                let (vt, rt) = (ssa.value(v).ty(), ssa.value(*r).ty());
+                let (Some((cv, None)), Some((cr, Some(n)))) = (isa.reg_of(vt), isa.reg_of(rt)) else { continue };
+                if cv != cr || !regs.allocatable(cr, n) || !super::machine::same_kind(vt, rt) {
+                    continue;
+                }
+                let touches = |x: OpId| {
+                    roles.is_call(ssa, x) || ssa.op(x).operands().iter().chain(ssa.op(x).results()).any(|&w| isa.reg_of(ssa.value(w).ty()) == Some((cr, Some(n))))
+                };
+                // 拷贝在去向块里，它之前没人碰那个寄存器
+                let to_ops: Vec<OpId> = ssa.block(to).ops().collect();
+                let Some(at) = to_ops.iter().position(|&x| x == u.op) else { continue };
+                if to_ops[..at].iter().any(|&x| touches(x)) {
+                    continue;
+                }
+                // 传过去的值在本块定义（或本块是拆边放的、在唯一前驱里定义），定义到本块末尾之间没人碰那个寄存器
+                let Some(d) = ssa.value(v).defining_op() else { continue };
+                if !roles.tied_defs(ssa, d).is_empty() || roles.is_call(ssa, d) {
+                    continue;
+                }
+                let path: Vec<OpId> = if let Some(j) = ops.iter().position(|&x| x == d) {
+                    ops[j + 1..].to_vec()
+                } else {
+                    let [pu] = ssa.block(b).preds()[..] else { continue };
+                    let Some(pb) = ssa.op(pu.op).parent_block() else { continue };
+                    let pops: Vec<OpId> = ssa.block(pb).ops().collect();
+                    let Some(j) = pops.iter().position(|&x| x == d) else { continue };
+                    pops[j + 1..].iter().chain(&ops).copied().collect()
+                };
+                if path.iter().any(|&x| touches(x)) {
+                    continue;
+                }
+                hints.insert(v, PReg::new(usize::from(n), cr));
             }
         }
     }

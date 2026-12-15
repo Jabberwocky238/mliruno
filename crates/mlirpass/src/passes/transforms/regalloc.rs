@@ -241,7 +241,7 @@ pub(super) trait Isa {
     fn clobbers(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Vec<u8> {
         Vec::new()
     }
-    /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`IV_REBASE`]）
+    /// `op` 算的是（某值 + 立即数）时给出（那个值，立即数）（[`Func::iv_rebase`]）
     fn imm_offset(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> Option<(ValueId, i64)> {
         None
     }
@@ -311,10 +311,6 @@ impl State {
 /// 一个函数的分配
 /// 冷调用周围拆活跃区间（[`Func::split_around_calls`]）；验证完再打开
 const SPLIT_CALLS: bool = false;
-/// 分配前把块参数在新值定义之后的用处改成从新值算（[`Func::iv_rebase`]）；验证完再打开
-const IV_REBASE: bool = true;
-/// 分配后把回边上只有拷贝的边块并进前驱末尾（[`Func::sink_edge_copies`]）；验证完再打开
-const EDGE_COPY_SINK: bool = true;
 /// 调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外（唯一进入前驱末尾）算一次（[`Func::remat_offsets`]）；验证完再打开
 const REMAT_OFF_LOOP: bool = false;
 /// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
@@ -323,8 +319,6 @@ const EDGE_ARG_SINK: bool = false;
 const FRAME_FOLD: bool = false;
 /// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
 const TAIL_DUP_RET: bool = false;
-/// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
-const COLD_EDGE_TO_END: bool = true;
 /// 叶子函数的帧对象经 sp 访问、不建帧记录（[`Isa::rebase`]）；验证完再打开
 const REBASE_FRAME: bool = false;
 /// 调用所在块相对循环头的频率不超过这么多才算冷
@@ -373,9 +367,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
-        if IV_REBASE {
-            self.iv_rebase();
-        }
+        self.iv_rebase();
         if EDGE_ARG_SINK {
             self.sink_edge_args();
         }
@@ -510,12 +502,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         // 先删两端同一寄存器的拷贝：调用结果拷出再拷回返回寄存器（`bl; x0 ← x0; ret`）删掉后调用才紧挨着返回，认得出尾调用
         self.drop_self_copies();
         self.ret_fixups(&regs, n, &saves, fp_slot);
-        if COLD_EDGE_TO_END {
-            self.sink_cold_edges();
-        }
-        if EDGE_COPY_SINK {
-            self.sink_edge_copies();
-        }
+        self.sink_cold_edges();
+        self.sink_edge_copies();
         self.thread_jumps();
         if TAIL_DUP_RET {
             self.tail_dup_ret();
