@@ -371,6 +371,9 @@ struct Exp {
     entry_arg_unify: bool,
     /// `MLIRUNO_EXP_CHAINHINT`：拷进固定寄存器的值在唯一前驱链上定义时也提示（`def_hints`）
     chain_hint: bool,
+    /// `MLIRUNO_EXP_ARGREDIR`：入口参数拷进虚拟寄存器、两者跨调用活着时，参数别处的用处改用拷贝（不加提示），
+    /// 免得同一个值占两个寄存器跨环（[`Func::unify_entry_args`]）
+    arg_redirect: bool,
 }
 
 impl Exp {
@@ -384,6 +387,7 @@ impl Exp {
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
             entry_arg_unify: on("MLIRUNO_EXP_ENTRYUNIFY"),
             chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
+            arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
         }
     }
 }
@@ -442,7 +446,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if self.exp.edge_arg_sink {
             self.sink_edge_args();
         }
-        if self.exp.entry_arg_unify {
+        if self.exp.entry_arg_unify || self.exp.arg_redirect {
             self.unify_entry_args();
         }
         let regs = self.isa.regs(false);
@@ -802,12 +806,19 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             if !super::machine::same_kind(self.ssa().value(s).ty(), self.ssa().value(r).ty()) {
                 continue;
             }
-            // 拷贝跨调用活着时不动：提示定义在参数的寄存器（调用者保存）会让它在调用处被拆开、溢出，不如原样拷进别的寄存器
-            if self.crosses_call(r) || self.crosses_call(s) {
+            // 拷贝跨调用活着时不提示：提示定义在参数的寄存器（调用者保存）会让它在调用处被拆开、溢出，不如原样拷进别的寄存器；
+            // 但参数别处的用处仍改用拷贝（`arg_redirect`），不然参数与拷贝是同一个值、各占一个寄存器跨环，参数那份在调用处溢出
+            let crosses = self.crosses_call(r) || self.crosses_call(s);
+            if crosses && !self.exp.arg_redirect {
+                continue;
+            }
+            if !crosses && !self.exp.entry_arg_unify {
                 continue;
             }
             // 入口块里拷贝之前的用处不动（拷贝还没定义）
-            self.entry_hints.insert(r);
+            if !crosses {
+                self.entry_hints.insert(r);
+            }
             let before: BTreeSet<OpId> = self.ssa().block(entry).ops().take_while(|&o| o != c).collect();
             let users: Vec<(OpId, usize)> = self.ssa().value(s).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             for (o, i) in users {
