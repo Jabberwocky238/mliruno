@@ -23,10 +23,10 @@ use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg}
 
 use super::super::super::conversions::Build;
 use super::instcombine::{cint, mask, width};
-use super::loops::{block_in, loops, Cfg, Loop};
+use super::loops::{block_in, edge_operands, loops, Cfg, Loop};
 use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{Pass, PassCx, PassError};
+use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// 循环不变量外提
 /// 指针宽度是类型参数（[`P64`] / [`P32`]）
@@ -73,6 +73,12 @@ impl<P: PtrWidth> Pass for LoopHoist<P> {
             let mem = Mem { ctx, fa: &fa, dialects: cx.dialects() };
             for l in loops(&cfg) {
                 hoist(ssa, r, &cfg, &l, &mem);
+            }
+            if std::env::var_os("MLIRUNO_EXP_PROMOTE").is_some() {
+                let branches = BranchTable::upstream();
+                for l in loops(&cfg) {
+                    promote(ssa, &cfg, &l, &mem, &branches);
+                }
             }
             // 试验中（开关 MLIRUNO_EXP_SINK）：只在循环外用到的纯运算沉到出口（同 LLVM LICM 的 sink）
             if std::env::var_os("MLIRUNO_EXP_SINK").is_some() {
@@ -377,6 +383,232 @@ fn hoist<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, me
         }
     }
     moved
+}
+
+/// 一处地址在循环里的事件（按块内顺序）
+enum Event {
+    /// 读这个地址（要换成当前值的读）
+    Use(OpId),
+    /// 写这个地址（之后的当前值是写进去的值）
+    Def(ValueId),
+    /// 可能改到这个地址的别的 op（之后重读一次）
+    Clobber(OpId),
+}
+
+/// 验证中（MLIRUNO_EXP_PROMOTE）：循环里同一地址（在循环外定义）的读换成 SSA 值，写照旧保留（同 LLVM GVN 跨回边的读转发 / LICM
+/// 标量提升里"只换读"的那一半）：前置块里读一次作初值，循环里写进去的值就是之后的当前值，别名层判断可能改到它的 op 之后重读一次，
+/// 合流块（含头）加块参数接各前驱末尾的当前值。前置块里那次读要么地址证得出可访问、要么头块里一进来就读它。只在循环里有写这个
+/// 地址时做（没写的读 LICM 已经提了）。regex epsilon_closure 的 `stack.len` / `set.len`：每圈 pop / push 写回后下一圈又读
+fn promote<P: PtrWidth>(ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>, branches: &BranchTable) -> bool {
+    let Some(p) = preheader(ssa, cfg, l) else { return false };
+    let outside = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).block().and_then(|b| cfg.index(b)).is_none_or(|b| !l.contains(b));
+    let mut addrs: Vec<ValueId> = Vec::new();
+    for &b in &l.body {
+        for o in ssa.block(cfg.blocks[b]).ops() {
+            if let Some(ld) = ssa.op(o).get::<llvm::LoadOp>()
+                && !ld.volatile_
+                && ld.ordering.is_none()
+                && outside(ssa, ld.addr)
+                && !addrs.contains(&ld.addr)
+            {
+                addrs.push(ld.addr);
+            }
+        }
+    }
+    let mut changed = false;
+    for a in addrs {
+        changed |= promote_addr(ssa, cfg, l, mem, branches, p, a);
+    }
+    changed
+}
+
+/// [`promote`] 的一个地址
+fn promote_addr<P: PtrWidth>(ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop, mem: &Mem<'_, P>, branches: &BranchTable, p: usize, a: ValueId) -> bool {
+    // 第一处读作模板（类型、对齐、访存事实）
+    let tmpl = l.body.iter().flat_map(|&b| ssa.block(cfg.blocks[b]).ops()).find(|&o| ssa.op(o).get::<llvm::LoadOp>().is_some_and(|ld| ld.addr == a));
+    let Some(tmpl) = tmpl else { return false };
+    let Some(ld) = ssa.op(tmpl).get::<llvm::LoadOp>() else { return false };
+    let ty = ld.res.clone();
+    let Some(acc) = mem.dialects.mem_access(mem.ctx, ssa, tmpl) else { return false };
+    let [acc_a] = acc.as_slice() else { return false };
+    let loc = mem.fa.loc(ssa, acc_a);
+    let mut events: Vec<Vec<Event>> = Vec::with_capacity(l.body.len());
+    let mut defs = 0usize;
+    for &b in &l.body {
+        let mut ev = Vec::new();
+        let bb = cfg.blocks[b];
+        let last = ssa.block(bb).last_op();
+        for o in ssa.block(bb).ops() {
+            let op = ssa.op(o);
+            // 同址：同一个地址值，或别名层判定一定是同一处（LICM 外提出好几份同样的 gep，CSE 之前地址值不同）
+            let same = |ssa: &SsaCfg<'_>, addr: ValueId| {
+                addr == a
+                    || mem.dialects.mem_access(mem.ctx, ssa, o).is_some_and(|xs| matches!(xs.as_slice(), [x] if mem.fa.alias(ssa, x, acc_a) == AliasResult::Must))
+            };
+            if let Some(x) = op.get::<llvm::LoadOp>()
+                && same(ssa, x.addr)
+            {
+                if x.volatile_ || x.ordering.is_some() || x.res != ty {
+                    return false;
+                }
+                ev.push(Event::Use(o));
+                continue;
+            }
+            if let Some(st) = op.get::<llvm::StoreOp>()
+                && same(ssa, st.addr)
+            {
+                if st.volatile_ || st.ordering.is_some() || *ssa.value(st.value).ty() != ty {
+                    return false;
+                }
+                defs += 1;
+                ev.push(Event::Def(st.value));
+                continue;
+            }
+            let clobber = if !op.regions().is_empty() {
+                true
+            } else if plain_branch(mem.ctx, ssa, o) {
+                false
+            } else {
+                match mem.dialects.mem_access(mem.ctx, ssa, o) {
+                    None => mem.fa.op_clobbers(ssa, o, &loc),
+                    Some(xs) => {
+                        if xs.iter().any(|x| x.ordered) {
+                            return false;
+                        }
+                        xs.iter().any(|x| matches!(x.kind, AccessKind::Write | AccessKind::Free) && x.resource == AccessResource::Memory && mem.fa.alias(ssa, x, acc_a) != AliasResult::No)
+                    }
+                }
+            };
+            if clobber {
+                // 终结符之后没法插重读
+                if Some(o) == last {
+                    return false;
+                }
+                ev.push(Event::Clobber(o));
+            }
+        }
+        events.push(ev);
+    }
+    if defs == 0 {
+        return false;
+    }
+    let pos = |b: usize| l.body.binary_search(&b).ok();
+    // 前置块提前读：地址可访问，或头块第一件事就是读它
+    let Some(hi) = pos(l.header) else { return false };
+    if !mem.fa.dereferenceable(&loc) && !matches!(events[hi].first(), Some(Event::Use(_))) {
+        return false;
+    }
+    // 入口处值是活的块（剪枝 SSA）：块里第一件事是读；或块里不写不改、循环里有个后继入口处活
+    let n = l.body.len();
+    let mut live_in = alloc::vec![false; n];
+    let kills = |i: usize| events[i].iter().any(|e| !matches!(e, Event::Use(_)));
+    loop {
+        let mut grew = false;
+        for i in 0..n {
+            if live_in[i] {
+                continue;
+            }
+            let b = l.body[i];
+            let first_use = matches!(events[i].first(), Some(Event::Use(_)));
+            let pass = !kills(i) && cfg.succs[b].iter().any(|&s| pos(s).is_some_and(|j| live_in[j]));
+            if first_use || pass {
+                live_in[i] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let live_out = |i: usize| cfg.succs[l.body[i]].iter().any(|&s| pos(s).is_some_and(|j| live_in[j]));
+    // 要加块参数的块（头、循环里的合流块，且入口处值是活的）与它们的入边都要能加实参
+    let joins: Vec<usize> = l.body.iter().copied().filter(|&b| (b == l.header || cfg.preds[b].len() > 1) && pos(b).is_some_and(|i| live_in[i])).collect();
+    if joins.is_empty() {
+        return false;
+    }
+    for &b in &joins {
+        for &q in &cfg.preds[b] {
+            if !(l.contains(q) || q == p) || edge_operands(ssa, branches, cfg.blocks[q], cfg.blocks[b]).is_none() {
+                return false;
+            }
+        }
+    }
+    let Some(pterm) = ssa.block(cfg.blocks[p]).last_op() else { return false };
+    let reload = |ssa: &mut SsaCfg<'_>, at: At| -> ValueId {
+        let c = ssa.op_mut(tmpl).clone_op(&mut mlirformat::Mapping::new());
+        ssa.op_mut(c).insert(at);
+        ssa.op(c).result(0)
+    };
+    let init = reload(ssa, At::Before(pterm));
+    // 改到它的 op 之后先不重读，后面真用到（读、或块末尾值还活）时才补
+    enum Cur {
+        Val(ValueId),
+        After(OpId),
+    }
+    let get = |ssa: &mut SsaCfg<'_>, c: &mut Cur| -> ValueId {
+        match *c {
+            Cur::Val(v) => v,
+            Cur::After(o) => {
+                let v = reload(ssa, At::After(o));
+                *c = Cur::Val(v);
+                v
+            }
+        }
+    };
+    let mut vin: Vec<Option<ValueId>> = alloc::vec![None; l.body.len()];
+    let mut vout: Vec<Option<ValueId>> = alloc::vec![None; l.body.len()];
+    for &b in &joins {
+        let i = pos(b).unwrap_or(0);
+        vin[i] = Some(ssa.block_mut(cfg.blocks[b]).add_arg(ty.clone(), None));
+    }
+    // 循环里被换掉的读的结果 → 它的值（写进去的值可能就是这样一个读）
+    let mut subst: Vec<(ValueId, ValueId)> = Vec::new();
+    let resolve = |subst: &[(ValueId, ValueId)], v: ValueId| subst.iter().find(|(k, _)| *k == v).map_or(v, |&(_, x)| x);
+    let mut uses: Vec<OpId> = Vec::new();
+    for b in cfg.dom_order(&l.body) {
+        let Some(i) = pos(b) else { continue };
+        let cur = match vin[i] {
+            Some(v) => v,
+            None => {
+                // 不是合流块：只有一个前驱（在循环里、支配它，按支配树先序已经算过）
+                match cfg.preds[b].first().and_then(|&q| pos(q)).and_then(|j| vout[j]) {
+                    Some(v) => v,
+                    None => init,
+                }
+            }
+        };
+        vin[i] = Some(cur);
+        let mut c = Cur::Val(cur);
+        for e in core::mem::take(&mut events[i]) {
+            match e {
+                Event::Use(o) => {
+                    let v = get(ssa, &mut c);
+                    subst.push((ssa.op(o).result(0), v));
+                    uses.push(o);
+                }
+                Event::Def(v) => c = Cur::Val(resolve(&subst, v)),
+                Event::Clobber(o) => c = Cur::After(o),
+            }
+        }
+        vout[i] = Some(if live_out(i) { get(ssa, &mut c) } else { match c { Cur::Val(v) => v, Cur::After(_) => init } });
+    }
+    for &b in &joins {
+        for &q in &cfg.preds[b].clone() {
+            let incoming = if q == p { init } else { pos(q).and_then(|j| vout[j]).unwrap_or(init) };
+            let Some((term, slot, mut ins)) = edge_operands(ssa, branches, cfg.blocks[q], cfg.blocks[b]) else { continue };
+            ins.push(incoming);
+            if let Some(h) = branches.get(ssa.op(term).data().name()) {
+                h.set_operands(ssa, term, slot, ins);
+            }
+        }
+    }
+    for o in uses {
+        let res = ssa.op(o).result(0);
+        let v = resolve(&subst, res);
+        ssa.value_mut(res).replace_all_uses(v);
+        ssa.op_mut(o).erase();
+    }
+    true
 }
 
 #[cfg(test)]
