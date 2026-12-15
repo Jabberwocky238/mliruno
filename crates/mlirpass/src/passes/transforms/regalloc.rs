@@ -766,6 +766,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn sink_edge_copies(&mut self) {
         let roles = self.isa.roles();
         let blocks = self.ssa().region(self.region).blocks().to_vec();
+        // 没有边可挪（空函数进来 `natural_loops` 的支配树会 panic）
+        if blocks.len() < 2 {
+            return;
+        }
         let at = |x: BlockId| blocks.iter().position(|&y| y == x);
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
