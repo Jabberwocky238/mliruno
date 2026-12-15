@@ -485,6 +485,15 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
         let hi = if pred == ICmpPredicate::Ult { i128::from(k) - 1 } else { i128::from(k) };
         if c > 0 && c < modulus && hi >= 0 && c + hi < modulus {
             let d = decompose(ssa, add.lhs, DEPTH);
+            // 试验中（开关 MLIRUNO_EXP_RANGEDEC）：分解带前提（不回绕等）时也用分解出的线性式，前提交回给判定去证
+            // （同其余比较）。原来一律退回变量本身，`(and(p, 0x7fff) + zext(umax(n, 1))) − 1 <u 33026` 里 and / umax 的界
+            // 全用不上——deflate find_match 每圈两次字典下标检查（下标 ≤ 32767 + 257 − 1）
+            if std::env::var_os("MLIRUNO_EXP_RANGEDEC").is_some() && !(d.needs.is_empty() && d.cond.is_empty()) {
+                let x = d.lin;
+                let mut rows = alloc::vec![x.add(&Lin::konst(c + hi), -1), Lin::konst(c).add(&x, -1)];
+                rows.extend(d.facts);
+                return Some((rows, d.needs, d.cond, 2));
+            }
             let (x, facts) = if d.needs.is_empty() && d.cond.is_empty() { (d.lin, d.facts) } else { (Lin::var(add.lhs), Vec::new()) };
             let mut rows = alloc::vec![x.add(&Lin::konst(c + hi), -1), Lin::konst(c).add(&x, -1)];
             rows.extend(facts);
