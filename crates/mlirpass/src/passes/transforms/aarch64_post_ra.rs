@@ -49,7 +49,10 @@ impl Pass for Aarch64PostRa {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))), narrow_fp);
         }
-        fold_frame_addr(ssa, op);
+        // 试验开关（默认关）：2bce623d7 之后 deflate / seahash / miniz / regex-lite 出错代码，查明前关掉
+        if std::env::var_os("MLIRUNO_EXP_FIDX").is_some() {
+            fold_frame_addr(ssa, op);
+        }
         pair_ldst(ssa, cx.dialects(), op);
         post_index(ssa, cx.dialects(), op);
         Ok(())
