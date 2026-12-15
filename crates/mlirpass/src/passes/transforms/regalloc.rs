@@ -319,8 +319,8 @@ const EDGE_COPY_SINK: bool = true;
 const REMAT_OFF_LOOP: bool = false;
 /// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
 const EDGE_ARG_SINK: bool = false;
-/// 分配前合并每条进边都传同一个值的两个块参数（[`Func::dedup_params`]）；验证完再打开
-const PARAM_DEDUP: bool = false;
+/// 帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）；验证完再打开
+const FRAME_FOLD: bool = false;
 /// 分配后把小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）；验证完再打开
 const TAIL_DUP_RET: bool = false;
 /// 分配后把冷边块（拆边放的拷贝块、去向冷）挪到函数末尾（[`Func::sink_cold_edges`]）；验证完再打开
@@ -373,9 +373,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         self.drop_unreachable();
         self.uniform_args();
-        if PARAM_DEDUP {
-            self.dedup_params();
-        }
         if IV_REBASE {
             self.iv_rebase();
         }
@@ -1158,6 +1155,21 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             .collect();
         for d in defs {
             let v = self.ssa().op(d).result(0);
+            // 帧地址作读写基址、偏移放得进立即数的用处直接改成以帧指针为基址（`ldr [fp, #off - k]`），不用先算地址
+            // （[`FRAME_FOLD`]；分配前做，SSA 里没有寄存器复用的问题）
+            if FRAME_FOLD && let Some((base, off)) = self.isa.imm_offset(self.ssa(), d) && base == fp {
+                let users: Vec<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+                for u in users {
+                    if self.isa.rebase(&mut self.cx, u, v, fp, off, false) {
+                        let done = self.isa.rebase(&mut self.cx, u, v, fp, off, true);
+                        debug_assert!(done, "检查过能改");
+                    }
+                }
+                if !self.ssa().value(v).has_uses() {
+                    self.cx.ssa.op_mut(d).erase();
+                    continue;
+                }
+            }
             let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
             if users.len() <= 1 && users.iter().all(|&u| self.ssa().op(u).parent_block() == self.ssa().op(d).parent_block()) {
                 continue;
@@ -1531,42 +1543,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     break;
                 }
-            }
-        }
-    }
-
-    /// 分配前合并重复的块参数：每条进边都给块的两个参数传同一个值时，后一个的用处改用前一个、删掉它和各边上的实参
-    /// （同一个值在一条边上传给两个参数，两个参数各占一个寄存器，边上多一条拷贝）
-    fn dedup_params(&mut self) {
-        let blocks = self.ssa().region(self.region).blocks().to_vec();
-        let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
-        for &b in &blocks {
-            let Some(t) = self.ssa().block(b).ops().last() else { continue };
-            for (k, &s) in self.ssa().op(t).successors().iter().enumerate() {
-                edges.entry(s).or_default().push((t, k));
-            }
-        }
-        for &b in blocks.iter().skip(1) {
-            let Some(ins) = edges.get(&b) else { continue };
-            let mut j = self.ssa().block(b).args().len();
-            while j > 1 {
-                j -= 1;
-                let args: Option<Vec<Vec<ValueId>>> = ins.iter().map(|&(t, k)| self.branches.operands(self.ssa(), t, k)).collect();
-                let Some(args) = args else { break };
-                if args.iter().any(|a| a.len() != self.ssa().block(b).args().len()) {
-                    break;
-                }
-                let pj = self.ssa().block(b).args()[j];
-                let ty = self.ssa().value(pj).ty().clone();
-                let Some(i) = (0..j).find(|&i| self.ssa().value(self.ssa().block(b).args()[i]).ty() == &ty && args.iter().all(|a| a[i] == a[j])) else { continue };
-                let pi = self.ssa().block(b).args()[i];
-                for &(t, k) in ins {
-                    let Some(mut xs) = self.branches.operands(self.ssa(), t, k) else { continue };
-                    xs.remove(j);
-                    self.branches.set_operands(self.cx.ssa, t, k, xs);
-                }
-                self.cx.ssa.value_mut(pj).replace_all_uses(pi);
-                self.cx.ssa.block_mut(b).erase_arg(j);
             }
         }
     }
