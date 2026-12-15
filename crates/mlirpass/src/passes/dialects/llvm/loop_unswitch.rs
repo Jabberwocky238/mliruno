@@ -26,12 +26,20 @@ const MAX_OPS: usize = 160;
 const MAX_PER_FUNC: usize = 4;
 
 /// 把循环不变的分支提到循环前
-#[derive(Default)]
-pub struct LoopUnswitch;
+pub struct LoopUnswitch {
+    /// 试验开关 MLIRUNO_EXP_UNSWITCHEH：展开出口在循环外的 invoke 也复制（默认不复制，见 [`try_clone`]），建 pass 时读一次
+    eh: bool,
+}
+
+impl Default for LoopUnswitch {
+    fn default() -> Self {
+        Self { eh: std::env::var_os("MLIRUNO_EXP_UNSWITCHEH").is_some() }
+    }
+}
 
 impl LoopUnswitch {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -53,7 +61,7 @@ impl Pass for LoopUnswitch {
         for r in ssa.op(op).regions().to_vec() {
             let mut cloned = 0usize;
             for _ in 0..64 {
-                if !unswitch_one(cx, ssa, r, &mut cloned) {
+                if !unswitch_one(cx, ssa, r, &mut cloned, self.eh) {
                     break;
                 }
             }
@@ -62,7 +70,7 @@ impl Pass for LoopUnswitch {
     }
 }
 
-fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut usize) -> bool {
+fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut usize, eh: bool) -> bool {
     let Some(cfg) = Cfg::new(ssa, r) else { return false };
     for l in loops(&cfg) {
         if try_trivial(cx, ssa, &cfg, &l) {
@@ -73,7 +81,7 @@ fn unswitch_one(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cloned: &mut 
         return false;
     }
     for l in loops(&cfg) {
-        if try_clone(cx, ssa, r, &cfg, &l) {
+        if try_clone(cx, ssa, r, &cfg, &l, eh) {
             *cloned += 1;
             return true;
         }
@@ -259,7 +267,7 @@ fn side_effect_free(cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId) -> bool {
 }
 
 /// 非平凡情形（见模块说明）
-fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop) -> bool {
+fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, eh: bool) -> bool {
     let Some(pt) = preheader_br(ssa, cfg, l) else { return false };
     let in_loop = |b: BlockId| cfg.index(b).is_some_and(|i| l.contains(i));
     let branches = invariant_branches(cx, ssa, cfg, l);
@@ -280,7 +288,9 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
                 }
                 // 展开出口在循环外的 invoke 不复制：两份 invoke 会共用同一个落地块，aarch64 选指令的落地块直接取自
                 // 那一条 invoke 的 x0 / x1（MLIRUNO_UNWIND=1 编 event-listener 的 EventListener::wait_internal）
-                if let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
+                // （MLIRUNO_EXP_UNSWITCHEH 开着时照常复制：配 5b 的 SHAREDPAD 选指令支持共用落地块）
+                if !eh
+                    && let Some(inv) = ssa.op(x).get::<llvm::InvokeOp>()
                     && !in_loop(inv.unwind_dest)
                 {
                     return false;
