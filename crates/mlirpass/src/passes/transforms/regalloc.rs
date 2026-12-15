@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
-use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
+use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
 use super::dominance::Dominators;
 use super::machine::Roles;
@@ -133,7 +133,7 @@ impl RegFile {
                 non_preferred[k.class.index()].add(PReg::new(usize::from(n), k.class));
             }
         }
-        MachineEnv::new(preferred, non_preferred).width::<I::IntWidth>(RegClass::Int).width::<I::FloatWidth>(RegClass::Float)
+        MachineEnv::new().class::<I::IntWidth>(RegClass::Int, preferred[0], non_preferred[0]).class::<I::FloatWidth>(RegClass::Float, preferred[1], non_preferred[1])
     }
 }
 

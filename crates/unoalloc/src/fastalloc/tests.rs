@@ -142,19 +142,16 @@ impl RealFunction {
 
 fn mach_env(no_of_regs: usize) -> MachineEnv {
     // 溢出槽单元 64 位：Int 占 2 个、Float 4 个、Vector 8 个
-    MachineEnv::new(
-        [
+    MachineEnv::new()
+        .class::<Bits<128>>(
+            RegClass::Int,
             (0..no_of_regs)
                 .map(|no| PReg::new(no, RegClass::Int))
                 .collect(),
             PRegSet::empty(),
-            PRegSet::empty(),
-        ],
-        [PRegSet::empty(); 3],
-    )
-    .width::<Bits<128>>(RegClass::Int)
-    .width::<Bits<256>>(RegClass::Float)
-    .width::<Bits<512>>(RegClass::Vector)
+        )
+        .class::<Bits<256>>(RegClass::Float, PRegSet::empty(), PRegSet::empty())
+        .class::<Bits<512>>(RegClass::Vector, PRegSet::empty(), PRegSet::empty())
 }
 
 fn op(kind: OperandKind, vreg_num: usize, constraint: OperandConstraint) -> Operand {

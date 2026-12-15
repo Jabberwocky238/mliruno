@@ -88,6 +88,9 @@ impl RegClass {
     pub const Float: RegClass = RegClass(1);
     pub const Vector: RegClass = RegClass(2);
 
+    /// 位打包（`PReg` / `VReg` / `Operand` 里各 2 位）容得下的类别数
+    pub const MAX_CLASSES: usize = 4;
+
     /// 第 `index` 类
     #[inline(always)]
     pub const fn new(index: u8) -> Self {
@@ -400,22 +403,6 @@ impl Iterator for PRegSetIter {
             }
             self.cur += 1;
         }
-    }
-}
-
-impl From<&MachineEnv> for PRegSet {
-    fn from(env: &MachineEnv) -> Self {
-        let mut res = Self::default();
-
-        for class in env.preferred_regs_by_class.iter() {
-            res.union_from(*class)
-        }
-
-        for class in env.non_preferred_regs_by_class.iter() {
-            res.union_from(*class)
-        }
-
-        res
     }
 }
 
@@ -1524,60 +1511,62 @@ impl<'a> Iterator for OutputIter<'a> {
     }
 }
 
-/// A machine environment tells the register allocator which registers
-/// are available to allocate and what register may be used as a
-/// scratch register for each class, and some other miscellaneous info
-/// as well.
+/// 机器描述：分配器只经这个 trait 读寄存器的情况。类别是编号 `0..num_classes()`，每类有首选 / 非首选寄存器、
+/// 可选的专用 scratch、位宽推出的溢出槽单元数；另有当作栈槽用的固定 `PReg`。
+/// [`MachineEnv`] 是现成的实现，宿主也可以自己实现。
+pub trait Machine: core::fmt::Debug {
+    /// 类别个数（类别编号 `0..num_classes()`；眼下位打包至多 [`RegClass::MAX_CLASSES`] 类）
+    fn num_classes(&self) -> usize;
+
+    /// 类 `class` 先用的寄存器（不含专用 scratch）
+    fn preferred(&self, class: RegClass) -> PRegSet;
+
+    /// 类 `class` 首选用完再用的寄存器（不含专用 scratch）
+    fn non_preferred(&self, class: RegClass) -> PRegSet;
+
+    /// 类 `class` 的专用 scratch（成环的并行搬运要用）；`None`：分配器自己找空的，找不到就溢出一个
+    fn scratch(&self, class: RegClass) -> Option<PReg>;
+
+    /// 当作栈上位置用的 `PReg`（函数参数 / 返回值的预定栈槽）；不可分配、不能当 scratch
+    fn fixed_stack_slots(&self) -> &[PReg];
+
+    /// 类 `class` 的值占几个溢出槽单元（分配器按它对齐，须是 2 的幂）
+    fn spillslot_size(&self, class: RegClass) -> usize;
+
+    /// 全部可分配的寄存器（各类首选与非首选的并）
+    fn allocatable(&self) -> PRegSet {
+        let mut res = PRegSet::empty();
+        for k in 0..self.num_classes() {
+            let class = RegClass::new(k as u8);
+            res.union_from(self.preferred(class));
+            res.union_from(self.non_preferred(class));
+        }
+        res
+    }
+}
+
+/// 一类寄存器
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
+struct ClassEnv {
+    preferred: PRegSet,
+    non_preferred: PRegSet,
+    scratch: Option<PReg>,
+    /// 位宽（[`MachineEnv::class`] 按泛型 [`RegWidth`] 登记）
+    bits: u32,
+    /// 占几个溢出槽单元（由位宽推出）
+    slots: u32,
+}
+
+/// [`Machine`] 的现成实现：`MachineEnv::new()` 之后逐类 [`MachineEnv::class`] 登记（位宽是泛型参数），
+/// 再按需 [`MachineEnv::with_scratch`]、[`MachineEnv::with_fixed_stack_slots`]、[`MachineEnv::slot`]
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "enable-serde", derive(Serialize, Deserialize))]
 pub struct MachineEnv {
-    /// Preferred physical registers for each class. These are the
-    /// registers that will be allocated first, if free.
-    ///
-    /// If an explicit scratch register is provided in `scratch_by_class` then
-    /// it must not appear in this list.
-    pub preferred_regs_by_class: [PRegSet; 3],
-
-    /// Non-preferred physical registers for each class. These are the
-    /// registers that will be allocated if a preferred register is
-    /// not available; using one of these is considered suboptimal,
-    /// but still better than spilling.
-    ///
-    /// If an explicit scratch register is provided in `scratch_by_class` then
-    /// it must not appear in this list.
-    pub non_preferred_regs_by_class: [PRegSet; 3],
-
-    /// Optional dedicated scratch register per class. This is needed to perform
-    /// moves between registers when cyclic move patterns occur. The
-    /// register should not be placed in either the preferred or
-    /// non-preferred list (i.e., it is not otherwise allocatable).
-    ///
-    /// Note that the register allocator will freely use this register
-    /// between instructions, but *within* the machine code generated
-    /// by a single (regalloc-level) instruction, the client is free
-    /// to use the scratch register. E.g., if one "instruction" causes
-    /// the emission of two machine-code instructions, this lowering
-    /// can use the scratch register between them.
-    ///
-    /// If a scratch register is not provided then the register allocator will
-    /// automatically allocate one as needed, spilling a value to the stack if
-    /// necessary.
-    pub scratch_by_class: [Option<PReg>; 3],
-
-    /// Some `PReg`s can be designated as locations on the stack rather than
-    /// actual registers. These can be used to tell the register allocator about
-    /// pre-defined stack slots used for function arguments and return values.
-    ///
-    /// `PReg`s in this list cannot be used as an allocatable or scratch
-    /// register.
-    pub fixed_stack_slots: Vec<PReg>,
-
-    /// 各类寄存器的位宽（[`MachineEnv::width`] 按泛型 [`RegWidth`] 登记）
-    class_bits: [u32; 3],
-    /// 一个溢出槽单元的位宽（[`MachineEnv::slot`]）
+    classes: Vec<ClassEnv>,
+    fixed_stack_slots: Vec<PReg>,
+    /// 一个溢出槽单元的位宽
     slot_bits: u32,
-    /// 各类值占几个溢出槽单元（由位宽推出，按它对齐）
-    class_slots: [u32; 3],
 }
 
 /// 寄存器的位宽：2 的幂（[`Bits<32>`]、[`Bits<64>`]、[`Bits<128>`]）与异形（[`Bits<7>`]、[`Bits<35>`]）都用 [`Bits`] 写
@@ -1596,24 +1585,42 @@ impl<const N: u32> RegWidth for Bits<N> {
     };
 }
 
+impl Default for MachineEnv {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MachineEnv {
-    /// 每类的首选 / 非首选寄存器；没有专用 scratch、没有固定栈槽；位宽缺省都是 64 位、溢出槽单元 64 位
-    pub fn new(preferred_regs_by_class: [PRegSet; 3], non_preferred_regs_by_class: [PRegSet; 3]) -> Self {
-        MachineEnv {
-            preferred_regs_by_class,
-            non_preferred_regs_by_class,
-            scratch_by_class: [None; 3],
-            fixed_stack_slots: Vec::new(),
-            class_bits: [64; 3],
-            slot_bits: 64,
-            class_slots: [1; 3],
-        }
+    /// 还没有类别；溢出槽单元 64 位
+    pub fn new() -> Self {
+        MachineEnv { classes: Vec::new(), fixed_stack_slots: Vec::new(), slot_bits: 64 }
     }
 
-    /// 类 `class` 的寄存器位宽为 `W`
-    pub fn width<W: RegWidth>(mut self, class: RegClass) -> Self {
-        self.class_bits[class.index()] = W::BITS;
+    /// 登记类 `class`：寄存器位宽 `W`，首选 / 非首选寄存器。跳过的编号是空类
+    pub fn class<W: RegWidth>(mut self, class: RegClass, preferred: PRegSet, non_preferred: PRegSet) -> Self {
+        assert!(class.index() < RegClass::MAX_CLASSES, "类别编号超出位打包的上限");
+        if self.classes.len() <= class.index() {
+            let empty = ClassEnv { preferred: PRegSet::empty(), non_preferred: PRegSet::empty(), scratch: None, bits: 64, slots: 0 };
+            self.classes.resize(class.index() + 1, empty);
+        }
+        let k = &mut self.classes[class.index()];
+        k.preferred = preferred;
+        k.non_preferred = non_preferred;
+        k.bits = W::BITS;
         self.refresh_slots();
+        self
+    }
+
+    /// 类 `class` 的专用 scratch（须先 [`MachineEnv::class`] 登记这一类；不能在首选 / 非首选里）
+    pub fn with_scratch(mut self, class: RegClass, preg: PReg) -> Self {
+        self.classes[class.index()].scratch = Some(preg);
+        self
+    }
+
+    /// 当作栈槽用的固定 `PReg`
+    pub fn with_fixed_stack_slots(mut self, pregs: Vec<PReg>) -> Self {
+        self.fixed_stack_slots = pregs;
         self
     }
 
@@ -1626,24 +1633,46 @@ impl MachineEnv {
 
     /// 类 `class` 的寄存器位宽
     pub fn bits(&self, class: RegClass) -> u32 {
-        self.class_bits[class.index()]
+        self.classes[class.index()].bits
     }
 
-    /// 类 `class` 的值占几个溢出槽单元（分配器按它对齐）：位宽 ÷ 单元位宽向上取整，再取到 2 的幂；
-    /// 两者都是 2 的幂时就是移位
-    pub fn spillslot_size(&self, class: RegClass) -> usize {
-        self.class_slots[class.index()] as usize
-    }
-
+    /// 位宽 ÷ 单元位宽向上取整，再取到 2 的幂；两者都是 2 的幂时就是移位
     fn refresh_slots(&mut self) {
         let unit = self.slot_bits;
-        for (slots, &bits) in self.class_slots.iter_mut().zip(&self.class_bits) {
-            *slots = if bits.is_power_of_two() && unit.is_power_of_two() {
+        for k in &mut self.classes {
+            let bits = k.bits;
+            k.slots = if bits.is_power_of_two() && unit.is_power_of_two() {
                 1 << bits.ilog2().saturating_sub(unit.ilog2())
             } else {
                 bits.div_ceil(unit).next_power_of_two()
             };
         }
+    }
+}
+
+impl Machine for MachineEnv {
+    fn num_classes(&self) -> usize {
+        self.classes.len()
+    }
+
+    fn preferred(&self, class: RegClass) -> PRegSet {
+        self.classes.get(class.index()).map_or(PRegSet::empty(), |k| k.preferred)
+    }
+
+    fn non_preferred(&self, class: RegClass) -> PRegSet {
+        self.classes.get(class.index()).map_or(PRegSet::empty(), |k| k.non_preferred)
+    }
+
+    fn scratch(&self, class: RegClass) -> Option<PReg> {
+        self.classes.get(class.index()).and_then(|k| k.scratch)
+    }
+
+    fn fixed_stack_slots(&self) -> &[PReg] {
+        &self.fixed_stack_slots
+    }
+
+    fn spillslot_size(&self, class: RegClass) -> usize {
+        self.classes.get(class.index()).map_or(1, |k| k.slots as usize)
     }
 }
 

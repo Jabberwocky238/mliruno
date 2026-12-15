@@ -23,7 +23,7 @@ use crate::{
         MINIMAL_BUNDLE_SPILL_WEIGHT, MINIMAL_FIXED_BUNDLE_SPILL_WEIGHT,
         MINIMAL_LIMITED_BUNDLE_SPILL_WEIGHT,
     },
-    Allocation, Function, Inst, InstPosition, OperandConstraint, OperandKind, PReg, ProgPoint,
+    Allocation, Function, Inst, InstPosition, Machine, OperandConstraint, OperandKind, PReg, ProgPoint,
     RegAllocError,
 };
 use core::fmt::Debug;
@@ -37,7 +37,7 @@ pub enum AllocRegResult<'a> {
     ConflictHighCost,
 }
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn process_bundles(&mut self) -> Result<(), RegAllocError> {
         while let Some((bundle, hint)) = self.ctx.allocation_queue.pop() {
             self.ctx.output.stats.process_bundle_count += 1;
@@ -1221,9 +1221,9 @@ impl<'a, F: Function> Env<'a, F> {
                     let mut min_bundles_assigned = 0;
                     let mut fixed_assigned = 0;
                     let mut total_regs = 0;
-                    for preg in self.env.preferred_regs_by_class[class.index()]
+                    for preg in self.env.preferred(class)
                         .into_iter()
-                        .chain(self.env.non_preferred_regs_by_class[class.index()])
+                        .chain(self.env.non_preferred(class))
                     {
                         trace!(" -> PR {:?}", preg);
                         let start = LiveRangeKey::from_range(&CodeRange {

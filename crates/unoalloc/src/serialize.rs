@@ -3,7 +3,7 @@ use core::fmt;
 use alloc::{format, string::ToString, vec::Vec};
 use serde::{Deserialize, Serialize};
 
-use crate::{Block, Function, Inst, InstRange, MachineEnv, Operand, PRegSet, RegClass, VReg};
+use crate::{Block, Function, Inst, InstRange, Machine, MachineEnv, Operand, PRegSet, RegClass, VReg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum InstOpcode {

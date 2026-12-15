@@ -21,7 +21,7 @@ use crate::ion::data_structures::{
     BlockparamIn, BlockparamOut, FixedRegFixupLevel, MultiFixedRegFixup,
 };
 use crate::{
-    Allocation, Block, Function, Inst, InstPosition, Operand, OperandConstraint, OperandKind,
+    Allocation, Block, Function, Inst, InstPosition, Machine, Operand, OperandConstraint, OperandKind,
     OperandPos, PReg, ProgPoint, RegAllocError, VReg, VecExt,
 };
 use core::convert::TryFrom;
@@ -100,7 +100,7 @@ fn slot_idx(i: usize) -> Result<u16, RegAllocError> {
     u16::try_from(i).map_err(|_| RegAllocError::TooManyOperands)
 }
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn create_pregs_and_vregs(&mut self) {
         // Create PRegs from the env.
         self.pregs.resize(
@@ -110,13 +110,14 @@ impl<'a, F: Function> Env<'a, F> {
                 is_stack: false,
             },
         );
-        for &preg in &self.env.fixed_stack_slots {
+        for &preg in self.env.fixed_stack_slots() {
             self.pregs[preg.index()].is_stack = true;
         }
         for class in 0..self.preferred_victim_by_class.len() {
-            self.preferred_victim_by_class[class] = self.env.non_preferred_regs_by_class[class]
+            let regclass = RegClass::new(class as u8);
+            self.preferred_victim_by_class[class] = self.env.non_preferred(regclass)
                 .max_preg()
-                .or(self.env.preferred_regs_by_class[class].max_preg())
+                .or(self.env.preferred(regclass).max_preg())
                 .unwrap_or(PReg::invalid());
         }
         // Create VRegs from the vreg count.

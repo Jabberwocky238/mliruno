@@ -1,6 +1,6 @@
 use crate::moves::{MoveAndScratchResolver, ParallelMoves};
 use crate::{cfg::CFGInfo, ion::Stats, Allocation, RegAllocError};
-use crate::{ssa::validate_ssa, Edit, Function, MachineEnv, Output, ProgPoint};
+use crate::{ssa::validate_ssa, Edit, Function, Machine, Output, ProgPoint};
 use crate::{
     AllocationKind, Block, FxHashMap, Inst, InstPosition, Operand, OperandConstraint, OperandKind,
     OperandPos, PReg, PRegSet, RegClass, SpillSlot, VReg,
@@ -69,15 +69,15 @@ impl IndexMut<(usize, usize)> for Allocs {
 }
 
 #[derive(Debug)]
-struct Stack<'a, F: Function> {
+struct Stack<'a, F: Function, M: Machine> {
     num_spillslots: u32,
     func: &'a F,
     /// 溢出槽大小按机器描述里登记的位宽算
-    env: &'a MachineEnv,
+    env: &'a M,
 }
 
-impl<'a, F: Function> Stack<'a, F> {
-    fn new(func: &'a F, env: &'a MachineEnv) -> Self {
+impl<'a, F: Function, M: Machine> Stack<'a, F, M> {
+    fn new(func: &'a F, env: &'a M) -> Self {
         Self {
             num_spillslots: 0,
             func,
@@ -108,7 +108,7 @@ impl<'a, F: Function> Stack<'a, F> {
 }
 
 #[derive(Debug)]
-pub struct State<'a, F: Function> {
+pub struct State<'a, F: Function, M: Machine> {
     func: &'a F,
     /// The final output edits.
     edits: Vec<(ProgPoint, Edit)>,
@@ -134,12 +134,12 @@ pub struct State<'a, F: Function> {
     /// `vreg_in_preg[i]` is the virtual register currently in the physical register
     /// with index `i`.
     vreg_in_preg: Vec<VReg>,
-    stack: Stack<'a, F>,
+    stack: Stack<'a, F, M>,
     /// Least-recently-used caches for register classes Int, Float, and Vector, respectively.
     lrus: Lrus,
 }
 
-impl<'a, F: Function> State<'a, F> {
+impl<'a, F: Function, M: Machine> State<'a, F, M> {
     fn is_stack(&self, alloc: Allocation) -> bool {
         alloc.is_stack()
             || (alloc.is_reg() && self.fixed_stack_slots.contains(alloc.as_reg().unwrap()))
@@ -399,22 +399,22 @@ impl From<Operand> for ExclusiveOperandPos {
     }
 }
 
-impl<'a, F: Function> Deref for Env<'a, F> {
-    type Target = State<'a, F>;
+impl<'a, F: Function, M: Machine> Deref for Env<'a, F, M> {
+    type Target = State<'a, F, M>;
 
     fn deref(&self) -> &Self::Target {
         &self.state
     }
 }
 
-impl<'a, F: Function> DerefMut for Env<'a, F> {
+impl<'a, F: Function, M: Machine> DerefMut for Env<'a, F, M> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.state
     }
 }
 
 #[derive(Debug)]
-pub struct Env<'a, F: Function> {
+pub struct Env<'a, F: Function, M: Machine> {
     func: &'a F,
 
     /// The virtual registers that are currently live.
@@ -435,55 +435,32 @@ pub struct Env<'a, F: Function> {
 
     // Output.
     allocs: Allocs,
-    state: State<'a, F>,
+    state: State<'a, F, M>,
     stats: Stats,
     debug_locations: Vec<(u32, ProgPoint, ProgPoint, Allocation)>,
 }
 
-impl<'a, F: Function> Env<'a, F> {
-    fn new(func: &'a F, env: &'a MachineEnv) -> Self {
-        let mut regs = [
-            env.preferred_regs_by_class[RegClass::Int.index()].clone(),
-            env.preferred_regs_by_class[RegClass::Float.index()].clone(),
-            env.preferred_regs_by_class[RegClass::Vector.index()].clone(),
-        ];
-        regs[0].union_from(env.non_preferred_regs_by_class[RegClass::Int.index()]);
-        regs[1].union_from(env.non_preferred_regs_by_class[RegClass::Float.index()]);
-        regs[2].union_from(env.non_preferred_regs_by_class[RegClass::Vector.index()]);
-        let allocatable_regs = PRegSet::from(env);
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
+    fn new(func: &'a F, env: &'a M) -> Self {
+        let class = |k: usize| RegClass::new(k as u8);
+        let regs: [PRegSet; 3] = core::array::from_fn(|k| env.preferred(class(k)) | env.non_preferred(class(k)));
+        let allocatable_regs = env.allocatable();
         let num_available_pregs: PartedByRegClass<i16> = PartedByRegClass {
-            items: [
-                (env.preferred_regs_by_class[RegClass::Int.index()].len()
-                    + env.non_preferred_regs_by_class[RegClass::Int.index()].len())
-                .try_into()
-                .unwrap(),
-                (env.preferred_regs_by_class[RegClass::Float.index()].len()
-                    + env.non_preferred_regs_by_class[RegClass::Float.index()].len())
-                .try_into()
-                .unwrap(),
-                (env.preferred_regs_by_class[RegClass::Vector.index()].len()
-                    + env.non_preferred_regs_by_class[RegClass::Vector.index()].len())
-                .try_into()
-                .unwrap(),
-            ],
+            items: core::array::from_fn(|k| regs[k].len().try_into().unwrap()),
         };
         let init_available_pregs = {
             let mut regs = allocatable_regs;
-            for preg in env.fixed_stack_slots.iter() {
+            for preg in env.fixed_stack_slots().iter() {
                 regs.add(*preg);
             }
             regs
         };
         let dedicated_scratch_regs = PartedByRegClass {
-            items: [
-                env.scratch_by_class[0],
-                env.scratch_by_class[1],
-                env.scratch_by_class[2],
-            ],
+            items: core::array::from_fn(|k| env.scratch(class(k))),
         };
         trace!("{:#?}", env);
         let (allocs, max_operand_len) = Allocs::new(func);
-        let fixed_stack_slots = PRegSet::from_iter(env.fixed_stack_slots.iter().cloned());
+        let fixed_stack_slots = PRegSet::from_iter(env.fixed_stack_slots().iter().cloned());
         Self {
             func,
             allocatable_regs,
@@ -1597,7 +1574,7 @@ fn log_function<F: Function>(func: &F) {
     }
 }
 
-fn log_output<'a, F: Function>(env: &Env<'a, F>) {
+fn log_output<'a, F: Function, M: Machine>(env: &Env<'a, F, M>) {
     trace!("Done!");
     let mut v = Vec::new();
     for i in 0..env.func.num_vregs() {
@@ -1612,9 +1589,9 @@ fn log_output<'a, F: Function>(env: &Env<'a, F>) {
     trace!("Final edits: {:?}", env.state.edits);
 }
 
-pub fn run<F: Function>(
+pub fn run<F: Function, M: Machine>(
     func: &F,
-    mach_env: &MachineEnv,
+    mach_env: &M,
     verbose_log: bool,
     enable_ssa_checker: bool,
 ) -> Result<Output, RegAllocError> {

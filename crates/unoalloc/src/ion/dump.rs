@@ -5,9 +5,9 @@ use alloc::{format, vec};
 use alloc::{string::String, vec::Vec};
 
 use super::Env;
-use crate::{Block, Function, ProgPoint};
+use crate::{Block, Function, Machine, ProgPoint};
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn dump_state(&self) {
         trace!("Bundles:");
         for (i, b) in self.bundles.iter().enumerate() {

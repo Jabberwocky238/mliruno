@@ -25,7 +25,7 @@ use crate::ion::data_structures::{
 use crate::ion::reg_traversal::RegTraversalIter;
 use crate::moves::{MoveAndScratchResolver, ParallelMoves};
 use crate::{
-    Allocation, Block, Edit, Function, FxHashMap, Inst, InstPosition, OperandConstraint,
+    Allocation, Block, Edit, Function, FxHashMap, Inst, InstPosition, Machine, OperandConstraint,
     OperandKind, OperandPos, PReg, ProgPoint, RegClass, SpillSlot,
 };
 use alloc::format;
@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use hashbrown::hash_map::Entry;
 use smallvec::{smallvec, SmallVec};
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn is_start_of_block(&self, pos: ProgPoint) -> bool {
         let block = self.ctx.cfginfo.insn_block[pos.inst().index()];
         pos == self.ctx.cfginfo.block_entry[block.index()]
@@ -170,8 +170,8 @@ impl<'a, F: Function> Env<'a, F> {
         // - Otherwise, there must be at most one in-edge to `to`,
         //   and moves go at start of `to`.
         #[inline(always)]
-        fn choose_move_location<'a, F: Function>(
-            env: &Env<'a, F>,
+        fn choose_move_location<'a, F: Function, M: Machine>(
+            env: &Env<'a, F, M>,
             from: Block,
             to: Block,
         ) -> (ProgPoint, InsertMovePrio) {
@@ -786,8 +786,8 @@ impl<'a, F: Function> Env<'a, F> {
         // Redundant-move elimination state tracker.
         let mut redundant_moves = RedundantMoveEliminator::default();
 
-        fn redundant_move_process_side_effects<'a, F: Function>(
-            this: &Env<'a, F>,
+        fn redundant_move_process_side_effects<'a, F: Function, M: Machine>(
+            this: &Env<'a, F, M>,
             redundant_moves: &mut RedundantMoveEliminator,
             from: ProgPoint,
             to: ProgPoint,
@@ -826,8 +826,8 @@ impl<'a, F: Function> Env<'a, F> {
                 }
                 // The dedicated scratch registers may be clobbered by any
                 // instruction.
-                for reg in this.env.scratch_by_class {
-                    if let Some(reg) = reg {
+                for k in 0..this.env.num_classes() {
+                    if let Some(reg) = this.env.scratch(RegClass::new(k as u8)) {
                         redundant_moves.clear_alloc(Allocation::reg(reg));
                     }
                 }
@@ -897,7 +897,7 @@ impl<'a, F: Function> Env<'a, F> {
                     self.env, regclass, None, None, 0,
                     None, // We assume there is no limit on the set of registers available for moves.
                 );
-                let mut dedicated_scratch = self.env.scratch_by_class[regclass.index()];
+                let mut dedicated_scratch = self.env.scratch(regclass);
                 let key = LiveRangeKey::from_range(&CodeRange {
                     from: pos_prio.pos,
                     to: pos_prio.pos.next(),

@@ -13,7 +13,7 @@
 //! Requirements computation.
 
 use super::{Env, LiveBundleIndex};
-use crate::{Function, Inst, Operand, OperandConstraint, PReg, ProgPoint};
+use crate::{Function, Inst, Machine, Operand, OperandConstraint, PReg, ProgPoint};
 
 pub struct RequirementConflict;
 
@@ -111,7 +111,7 @@ impl Requirement {
     }
 }
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     #[inline(always)]
     pub fn requirement_from_operand(&self, op: Operand) -> Requirement {
         match op.constraint() {

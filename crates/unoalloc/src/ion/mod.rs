@@ -14,7 +14,7 @@
 //! its design.
 
 use crate::ssa::validate_ssa;
-use crate::{Function, MachineEnv, PReg, RegAllocError, RegClass, VecExt};
+use crate::{Function, Machine, PReg, RegAllocError, RegClass, VecExt};
 pub(crate) mod data_structures;
 pub use data_structures::Ctx;
 pub use data_structures::Stats;
@@ -35,8 +35,8 @@ pub(crate) mod dump;
 pub(crate) mod moves;
 pub(crate) mod spill;
 
-impl<'a, F: Function> Env<'a, F> {
-    pub(crate) fn new(func: &'a F, env: &'a MachineEnv, ctx: &'a mut Ctx) -> Self {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
+    pub(crate) fn new(func: &'a F, env: &'a M, ctx: &'a mut Ctx) -> Self {
         let ninstrs = func.num_insts();
         let nblocks = func.num_blocks();
 
@@ -105,9 +105,9 @@ impl<'a, F: Function> Env<'a, F> {
     }
 }
 
-pub fn run<F: Function>(
+pub fn run<F: Function, M: Machine>(
     func: &F,
-    mach_env: &MachineEnv,
+    mach_env: &M,
     ctx: &mut Ctx,
     enable_annotations: bool,
     enable_ssa_checker: bool,

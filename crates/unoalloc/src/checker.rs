@@ -97,7 +97,7 @@
 
 use crate::{
     Allocation, AllocationKind, Block, Edit, Function, FxHashMap, FxHashSet, Inst, InstOrEdit,
-    InstPosition, MachineEnv, Operand, OperandConstraint, OperandKind, OperandPos, Output, PReg,
+    InstPosition, Machine, MachineEnv, Operand, OperandConstraint, OperandKind, OperandPos, Output, PReg,
     PRegSet, VReg,
 };
 use alloc::vec::Vec;
@@ -641,7 +641,7 @@ impl CheckerState {
             OperandConstraint::Reg => {
                 if let Some(preg) = alloc.as_reg() {
                     // Reject pregs that represent a fixed stack slot.
-                    if !checker.machine_env.fixed_stack_slots.contains(&preg) {
+                    if !checker.machine_env.fixed_stack_slots().contains(&preg) {
                         return Ok(());
                     }
                 }
@@ -651,7 +651,7 @@ impl CheckerState {
                 if alloc.kind() != AllocationKind::Stack {
                     // Accept pregs that represent a fixed stack slot.
                     if let Some(preg) = alloc.as_reg() {
-                        if checker.machine_env.fixed_stack_slots.contains(&preg) {
+                        if checker.machine_env.fixed_stack_slots().contains(&preg) {
                             return Ok(());
                         }
                     }
@@ -752,7 +752,7 @@ impl<'a, F: Function> Checker<'a, F> {
         bb_in.insert(f.entry_block(), CheckerState::default());
 
         let mut stack_pregs = PRegSet::empty();
-        for &preg in &machine_env.fixed_stack_slots {
+        for &preg in machine_env.fixed_stack_slots() {
             stack_pregs.add(preg);
         }
 

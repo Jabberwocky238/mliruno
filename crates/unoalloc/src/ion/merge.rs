@@ -16,11 +16,11 @@ use crate::ion::data_structures::{
     BlockparamOut, CodeRange, Env, LiveBundleIndex, LiveRangeList, SpillSet, SpillSlotIndex,
     VRegIndex,
 };
-use crate::{Function, Inst, OperandConstraint, OperandKind, PReg, ProgPoint};
+use crate::{Function, Inst, Machine, OperandConstraint, OperandKind, PReg, ProgPoint};
 use alloc::format;
 use core::convert::TryFrom;
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     fn merge_bundle_properties(&mut self, from: LiveBundleIndex, to: LiveBundleIndex) {
         if self.bundles[from].cached_fixed() {
             self.bundles[to].set_cached_fixed();

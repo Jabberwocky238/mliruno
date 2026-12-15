@@ -1,6 +1,6 @@
 //! Iterate over available registers.
 
-use crate::{MachineEnv, PReg, PRegSet, PRegSetIter, RegClass};
+use crate::{Machine, PReg, PRegSet, PRegSetIter, RegClass};
 
 /// Keep track of where we are in the register traversal.
 struct Cursor {
@@ -51,8 +51,8 @@ pub struct RegTraversalIter {
 }
 
 impl RegTraversalIter {
-    pub fn new(
-        env: &MachineEnv,
+    pub fn new<M: Machine>(
+        env: &M,
         class: RegClass,
         fixed: Option<PReg>,
         hint: Option<PReg>,
@@ -62,10 +62,8 @@ impl RegTraversalIter {
         debug_assert!(fixed != Some(PReg::invalid()));
         debug_assert!(hint != Some(PReg::invalid()));
 
-        let class_index = class.index();
-        let preferred = Cursor::new(&env.preferred_regs_by_class[class_index], class, offset);
-        let non_preferred =
-            Cursor::new(&env.non_preferred_regs_by_class[class_index], class, offset);
+        let preferred = Cursor::new(&env.preferred(class), class, offset);
+        let non_preferred = Cursor::new(&env.non_preferred(class), class, offset);
 
         Self {
             is_fixed: fixed.is_some(),

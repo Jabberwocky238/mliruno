@@ -713,11 +713,12 @@ pub fn machine_env() -> MachineEnv {
         .collect();
     // Register 63 is reserved for use as a fixed non-allocatable register.
     // Int 与 Float 同占 1 个溢出槽单元，Vector 占 2 个
-    let mut env = MachineEnv::new(preferred_regs_by_class, non_preferred_regs_by_class)
-        .width::<Bits<64>>(RegClass::Int)
-        .width::<Bits<64>>(RegClass::Float)
-        .width::<Bits<128>>(RegClass::Vector);
-    env.scratch_by_class = scratch_by_class;
-    env.fixed_stack_slots = fixed_stack_slots;
-    env
+    let [pi, pf, pv] = preferred_regs_by_class;
+    let [ni, nf, nv] = non_preferred_regs_by_class;
+    let _: [Option<PReg>; 3] = scratch_by_class;
+    MachineEnv::new()
+        .class::<Bits<64>>(RegClass::Int, pi, ni)
+        .class::<Bits<64>>(RegClass::Float, pf, nf)
+        .class::<Bits<128>>(RegClass::Vector, pv, nv)
+        .with_fixed_stack_slots(fixed_stack_slots)
 }

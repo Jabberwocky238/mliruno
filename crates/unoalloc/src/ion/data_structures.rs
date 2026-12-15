@@ -18,7 +18,7 @@ use crate::index::ContainerComparator;
 use crate::indexset::IndexSet;
 use crate::Vec2;
 use crate::{
-    define_index, Allocation, Block, Bump, Edit, Function, FxHashMap, FxHashSet, MachineEnv,
+    define_index, Allocation, Block, Bump, Edit, Function, FxHashMap, FxHashSet, Machine,
     Operand, Output, PReg, ProgPoint, RegClass, VReg,
 };
 use alloc::collections::BTreeMap;
@@ -639,13 +639,13 @@ impl Ctx {
     }
 }
 
-pub struct Env<'a, F: Function> {
+pub struct Env<'a, F: Function, M: Machine> {
     pub func: &'a F,
-    pub env: &'a MachineEnv,
+    pub env: &'a M,
     pub ctx: &'a mut Ctx,
 }
 
-impl<'a, F: Function> Deref for Env<'a, F> {
+impl<'a, F: Function, M: Machine> Deref for Env<'a, F, M> {
     type Target = Ctx;
 
     fn deref(&self) -> &Self::Target {
@@ -653,13 +653,13 @@ impl<'a, F: Function> Deref for Env<'a, F> {
     }
 }
 
-impl<'a, F: Function> DerefMut for Env<'a, F> {
+impl<'a, F: Function, M: Machine> DerefMut for Env<'a, F, M> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.ctx
     }
 }
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     /// Get the VReg (with bundled RegClass) from a vreg index.
     #[inline]
     pub fn vreg(&self, index: VRegIndex) -> VReg {

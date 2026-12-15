@@ -16,9 +16,9 @@ use super::{
     AllocRegResult, Env, LiveRangeKey, PRegIndex, RegTraversalIter, SpillSetIndex, SpillSlotData,
     SpillSlotIndex,
 };
-use crate::{Allocation, Function, SpillSlot};
+use crate::{Allocation, Function, Machine, SpillSlot};
 
-impl<'a, F: Function> Env<'a, F> {
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub fn try_allocating_regs_for_spilled_bundles(&mut self) {
         trace!("allocating regs for spilled bundles");
         let mut scratch = core::mem::take(&mut self.ctx.scratch_conflicts);
