@@ -51,6 +51,10 @@ impl Pass for Aarch64PostRa {
                 Some((c, Some(n))) => Some((c, n)),
                 _ => None,
             });
+            // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
+            if std::env::var_os("MLIRUNO_EXP_DEADSLOT").is_some() {
+                machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((regalloc2::RegClass::Int, Some(31))));
+            }
         }
         pair_ldst(ssa, cx.dialects(), op);
         post_index(ssa, cx.dialects(), op);

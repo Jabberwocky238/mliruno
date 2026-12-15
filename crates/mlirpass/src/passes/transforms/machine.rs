@@ -519,3 +519,173 @@ pub(super) fn redundant_slot_stores(
         ssa.op_mut(o).erase();
     }
 }
+
+/// 分配后删掉死的写栈槽（试验开关 `MLIRUNO_EXP_DEADSLOT`，默认关，由调用方判断）：写进槽的值在任何路径上都不会再被读
+/// （下一次读之前槽已被整个改写，或走到返回）。寄存器分配复用溢出槽时，一个值溢出进去、却在寄存器里用完了，
+/// 这条写就白做了（sha512 的展开轮里 253 条写溢出槽有 130 条这样）。
+/// 后向活跃性：块出口活跃 = 各后继入口之并；读 `[sp, #k]` 使这段字节活跃，写把它覆盖的活跃段作废，写的时候与任何活跃段都不重叠
+/// 则是死写。调用（被调者可读栈上实参区）、访存不明的 op、没有后继又不是返回的终结符（`brk`、尾调用）处一切都活跃；
+/// 返回处什么都不活跃。只看以 `is_sp` 为真的值为基址的定长读写：溢出槽的地址从不外泄，别的指针读不到它
+pub(super) fn dead_slot_stores(ssa: &mut SsaCfg<'_>, region: RegionId, roles: &Roles, dialects: &Dialects, ctx: &Context, is_sp: impl Fn(&Type<'_>) -> bool) {
+    // 活跃的字节段（基址，起，止）；`None` 为一切都活跃
+    type Live = Option<Vec<(ValueId, i64, i64)>>;
+    let blocks = ssa.region(region).blocks().to_vec();
+    let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).ops().last().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
+    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, i64), bool)> {
+        let acc = dialects.mem_access(ctx, ssa, o)?;
+        let [a] = acc.as_slice() else { return None };
+        let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
+        if a.ordered || !is_sp(ssa.value(base).ty()) {
+            return None;
+        }
+        match a.kind {
+            AccessKind::Read => Some(((base, a.offset, a.offset + *n as i64), true)),
+            AccessKind::Write => Some(((base, a.offset, a.offset + *n as i64), false)),
+            _ => None,
+        }
+    };
+    let overlaps = |x: &(ValueId, i64, i64), y: &(ValueId, i64, i64)| x.0 == y.0 && x.1 < y.2 && y.1 < x.2;
+    // 访存用到的 sp 只能有一个值（同一处内存经两个 sp 值、不同偏移访问时按值比对不上）
+    let mut bases: Vec<ValueId> = Vec::new();
+    for &b in &blocks {
+        for o in ssa.block(b).ops() {
+            for a in dialects.mem_access(ctx, ssa, o).unwrap_or_default() {
+                if let Some(p) = a.addr
+                    && is_sp(ssa.value(p).ty())
+                    && !bases.contains(&p)
+                {
+                    bases.push(p);
+                }
+            }
+        }
+    }
+    if bases.len() > 1 {
+        return;
+    }
+    // 栈上的地址外泄（由 sp 算出不是 sp 的值，如帧对象的地址 `add x0, sp, #k`）时，经别的基址的读也可能读到栈槽
+    let leaks = blocks.iter().any(|&b| {
+        ssa.block(b).ops().any(|o| {
+            let op = ssa.op(o);
+            op.operands().iter().any(|&v| is_sp(ssa.value(v).ty()))
+                && op.results().iter().any(|&r| !is_sp(ssa.value(r).ty()))
+                && dialects.mem_access(ctx, ssa, o).is_none_or(|acc| acc.is_empty())
+        })
+    });
+    // 一个块从出口走到入口；`dead` 收集死写
+    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut live: Live, dead: &mut Vec<OpId>| -> Live {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for (i, &o) in ops.iter().enumerate().rev() {
+            if roles.is_call(ssa, o) {
+                live = None;
+                continue;
+            }
+            // 终结符：没有后继又不是返回的（陷入、尾调用）一切都活跃；返回什么都不活跃（出口状态已按此给出）；跳转不读写内存
+            if i + 1 == ops.len() && ctx.has_trait(ssa.op(o).data(), mlircontext::Traits::IS_TERMINATOR) {
+                continue;
+            }
+            match slot_of(ssa, o) {
+                Some((k, true)) => {
+                    if let Some(l) = live.as_mut() {
+                        l.push(k);
+                    }
+                }
+                Some((k, false)) => match live.as_mut() {
+                    None => {}
+                    Some(l) => {
+                        if !l.iter().any(|x| overlaps(x, &k)) {
+                            dead.push(o);
+                            continue;
+                        }
+                        // 整个落在这次写里的活跃段作废（部分重叠的保守留着）
+                        l.retain(|x| !(x.0 == k.0 && k.1 <= x.1 && x.2 <= k.2));
+                    }
+                },
+                None => match dialects.mem_access(ctx, ssa, o) {
+                    None => live = None,
+                    Some(acc) => {
+                        // 成对读写（`ldp` / `stp`）等多段的：以 sp 为基址的定长读各段都活跃，写的不删也不作废（保守）；
+                        // 读别处不影响栈槽；其余读（基址不明、不定长）一切都活跃
+                        for a in &acc {
+                            if a.kind == AccessKind::Write {
+                                continue;
+                            }
+                            match (a.addr, &a.size) {
+                                (Some(p), _) if !is_sp(ssa.value(p).ty()) => {
+                                    if leaks {
+                                        live = None;
+                                    }
+                                }
+                                (Some(p), AccessSize::Fixed(Some(n))) if !a.ordered => {
+                                    if let Some(l) = live.as_mut() {
+                                        l.push((p, a.offset, a.offset + *n as i64));
+                                    }
+                                }
+                                _ => live = None,
+                            }
+                        }
+                    }
+                },
+            }
+        }
+        live
+    };
+    // 块出口状态：后继入口之并；没有后继的块按终结符给
+    let exit_of = |ssa: &SsaCfg<'_>, i: usize, ins: &[Option<Live>]| -> Option<Live> {
+        let b = blocks[i];
+        if succs[i].is_empty() {
+            let t = ssa.block(b).ops().last();
+            return Some(if t.is_some_and(|t| roles.is_ret(ssa, t)) { Some(Vec::new()) } else { None });
+        }
+        let mut out: Vec<(ValueId, i64, i64)> = Vec::new();
+        for &s in &succs[i] {
+            match &ins[s] {
+                // 后继还没算：当什么都不活跃（乐观起点，迭代到不动点）
+                None => {}
+                Some(None) => return Some(None),
+                Some(Some(l)) => {
+                    for x in l {
+                        if !out.contains(x) {
+                            out.push(*x);
+                        }
+                    }
+                }
+            }
+        }
+        Some(Some(out))
+    };
+    let mut ins: Vec<Option<Live>> = vec![None; blocks.len()];
+    let mut converged = false;
+    for _ in 0..64 {
+        let mut changed = false;
+        for i in (0..blocks.len()).rev() {
+            let Some(exit) = exit_of(ssa, i, &ins) else { continue };
+            let mut scratch = Vec::new();
+            let mut st = walk(ssa, blocks[i], exit, &mut scratch);
+            if let Some(l) = st.as_mut() {
+                l.sort_unstable();
+                l.dedup();
+            }
+            if ins[i].as_ref() != Some(&st) {
+                ins[i] = Some(st);
+                changed = true;
+            }
+        }
+        if !changed {
+            converged = true;
+            break;
+        }
+    }
+    if !converged || ins.iter().any(Option::is_none) {
+        return;
+    }
+    let mut dead = Vec::new();
+    for i in 0..blocks.len() {
+        if let Some(exit) = exit_of(ssa, i, &ins) {
+            let _ = walk(ssa, blocks[i], exit, &mut dead);
+        }
+    }
+    for o in dead {
+        ssa.op_mut(o).erase();
+    }
+}
