@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, IntoStatic, OpId, ValueId};
 use mlirformat::At;
-use mlirformat::dialects::llvm::{self, ICmpPredicate};
+use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::{Cast, Split};
@@ -29,7 +29,6 @@ use super::super::llvm_lower::{Ty, leaf_value, normalize, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
-use super::int::branch_cond;
 use crate::{Rewriter, Rule, RuleTable};
 
 use crate::behaviors::next_block;

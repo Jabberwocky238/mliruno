@@ -57,8 +57,8 @@ pub(super) use self::wide::{
 };
 pub(super) use self::emit::{Emit, fits12};
 pub(super) use self::mem::frame_object;
-pub(super) use self::float::{MinMax, fcmp, fconstant, fmin_max};
-pub(super) use self::int::{Bin, constant, extend, int_op, min_max_value, truncate};
+pub(super) use self::float::{MinMax, fcmp, fmin_max};
+pub(super) use self::int::{Bin, int_op, min_max_value};
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_lower::Ty;
 use super::{Build, Split};

@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::{arith, index, riscv};
 
 use super::super::Cast;
-use super::super::llvm_to_riscv::{Bin, Class, Emit, constant, extend, fconstant, int_op, min_max_value, truncate};
+use super::super::llvm_to_riscv::{Bin, Class, Emit, int_op, min_max_value};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 展开成几条指令的二元运算
@@ -221,125 +221,6 @@ pub(super) const fn cmpi_predicate(p: arith::CmpIPredicate) -> ICmpPredicate {
 
 // ---- 扩展、截断、常量 ----
 
-/// 整数位宽转换（含 `index`）：变宽时扩展（`signed` 为符号扩展），变窄时截断，等宽不用指令
-fn resize<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let from = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width);
-    let to = Class::of_xlen::<X>(res).and_then(Class::width);
-    match (from, to) {
-        (Some(f), Some(t)) if f > t => truncate::<X>(rw, op, arg, res),
-        (Some(_), Some(_)) => extend::<X>(rw, op, signed, arg, res),
-        _ => false,
-    }
-}
-
-/// 整数位宽转换的规则：根是 `T`，`signed` 为符号扩展
-struct Resize<T, X> {
-    signed: bool,
-    _x: core::marker::PhantomData<fn() -> X>,
-    _t: PhantomData<fn() -> T>,
-}
-
-impl<T, X: RvXlen> Resize<T, X> {
-    const fn new(signed: bool) -> Self {
-        Self { signed, _x: core::marker::PhantomData, _t: PhantomData }
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<arith::ExtSI, X> {
-    type Root = arith::ExtSI;
-
-    fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.out)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<arith::ExtUI, X> {
-    type Root = arith::ExtUI;
-
-    fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.out)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<arith::TruncI, X> {
-    type Root = arith::TruncI;
-
-    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.out)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<arith::IndexCast, X> {
-    type Root = arith::IndexCast;
-
-    fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.out)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<arith::IndexCastUI, X> {
-    type Root = arith::IndexCastUI;
-
-    fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.out)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<index::CastSOp, X> {
-    type Root = index::CastSOp;
-
-    fn rewrite(&self, r: &index::CastSOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.output)
-    }
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Resize<index::CastUOp, X> {
-    type Root = index::CastUOp;
-
-    fn rewrite(&self, r: &index::CastUOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        resize::<X>(rw, op, self.signed, r.input, &r.output)
-    }
-}
-
-/// arith.constant（整数、布尔、`index`、浮点）
-struct Constant<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for Constant<X> {
-    type Root = arith::Constant;
-
-    fn rewrite(&self, r: &arith::Constant, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        constant::<X>(rw, op, &r.result) || fconstant::<X>(rw, op, &r.value, &r.result)
-    }
-}
-
-/// index.constant
-struct IndexConstant<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for IndexConstant<X> {
-    type Root = index::ConstantOp;
-
-    fn rewrite(&self, r: &index::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        constant::<X>(rw, op, &r.result)
-    }
-}
-
-/// index.bool.constant
-struct BoolConstant<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for BoolConstant<X> {
-    type Root = index::BoolConstantOp;
-
-    fn rewrite(&self, r: &index::BoolConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        constant::<X>(rw, op, &r.result)
-    }
-}
-
 /// index.sizeof：`index` 的字节数
 struct SizeOf<X> {
     _x: core::marker::PhantomData<fn() -> X>,
@@ -473,13 +354,6 @@ pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
     t.add(Expanded::<index::CeilDivSOp, X>::new(Expand::CeilDivS));
     t.add(Expanded::<index::CeilDivUOp, X>::new(Expand::CeilDivU));
     t.add(Expanded::<index::FloorDivSOp, X>::new(Expand::FloorDivS));
-    t.add(Resize::<arith::ExtSI, X>::new(true));
-    t.add(Resize::<arith::ExtUI, X>::new(false));
-    t.add(Resize::<arith::TruncI, X>::new(true));
-    t.add(Resize::<arith::IndexCast, X>::new(true));
-    t.add(Resize::<arith::IndexCastUI, X>::new(false));
-    t.add(Resize::<index::CastSOp, X>::new(true));
-    t.add(Resize::<index::CastUOp, X>::new(false));
-    t.add(Constant::<X> { _x: core::marker::PhantomData }).add(IndexConstant::<X> { _x: core::marker::PhantomData }).add(BoolConstant::<X> { _x: core::marker::PhantomData }).add(SizeOf::<X> { _x: core::marker::PhantomData });
+    t.add(SizeOf::<X> { _x: core::marker::PhantomData });
     t.add(AddUIExtended::<X> { _x: core::marker::PhantomData }).add(SubUIExtended::<X> { _x: core::marker::PhantomData }).add(MulSIExtended::<X> { _x: core::marker::PhantomData }).add(MulUIExtended::<X> { _x: core::marker::PhantomData });
 }

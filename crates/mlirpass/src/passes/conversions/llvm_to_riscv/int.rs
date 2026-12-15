@@ -196,49 +196,6 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
 
 // ---- 扩展、截断、常量 ----
 
-/// 整数扩展（`signed` 为符号扩展）：转换并替换 `op`。符号扩展：源已符号扩展，不用指令，`i1` 取负（0 / 1 →
-/// 0 / -1）；零扩展：`i1` 本来就是 0 / 1，更宽的零扩展后仍在目标位宽的正数范围里，符号扩展的约定不破
-pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(from) = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
-    if Class::of_xlen::<X>(res).and_then(Class::width).is_none() {
-        return false;
-    }
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(a) = e.get(arg) else { return false };
-    let v = match (from, signed) {
-        (1, true) => e.neg(a),
-        (_, true) | (1, false) => a,
-        (_, false) => e.zext(a, from),
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 整数截断：转换并替换 `op`。截到 `i1` 取最低位，截到更窄的整数补符号扩展
-pub(in super::super) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(to) = Class::of_xlen::<X>(res).and_then(Class::width) else { return false };
-    if Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width).is_none() {
-        return false;
-    }
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(a) = e.get(arg) else { return false };
-    let v = if to == 1 { e.andi(a, 1) } else { e.sext(a, to) };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 整数常量（[`Emit::const_int`] 认得的）：`li`
-pub(in super::super) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: &mlircontext::Type<'_>) -> bool {
-    let mut e = Emit::<X>::new(rw, op);
-    if e.class(res).and_then(Class::width).is_none() {
-        return false;
-    }
-    let Some(v) = e.const_int(e.rw.ssa().op(op).result(0)) else { return false };
-    let x = e.li(v);
-    Cast::replace(e.rw, op, &[x]);
-    true
-}
-
 
 /// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
 pub(in super::super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {

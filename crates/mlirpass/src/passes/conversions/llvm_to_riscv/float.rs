@@ -283,23 +283,6 @@ impl<'a, X: RvXlen> Rule<'a> for Minimum<X> {
 /// RV32 上 `f64` 常量池里的全局量的名字前缀：后接 16 位十六进制的位（`__mliruno_f64_3fb999999999999a`）
 pub(in super::super) const F64_POOL: &str = "__mliruno_f64_";
 
-/// 浮点常量：位放进通用寄存器再 `fmv`（0 直接用 `x0`）。RV32 的 `f64` 不能 `fmv.d.x`：`f32` 能精确表示的
-/// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余从常量池读（[`F64_POOL`]）
-pub(in super::super) fn fconstant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
-    let fw = match Class::of(res) {
-        Some(Class::F32) => FpWidth::F32,
-        Some(Class::F64) => FpWidth::F64,
-        _ => return false,
-    };
-    // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
-    let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
-    let Some(bits) = const_bits(lit, fw) else { return false };
-    let mut e = Emit::<X>::new(rw, op);
-    let v = fbits_value(&mut e, fw, bits);
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
 /// 位样式 `bits` 的浮点常量放进浮点寄存器：RV32 的 `f64` 能由 32 位整数 / `f32` 精确表示的经 `fcvt`，其余从常量池读
 pub(super) fn fbits_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, bits: i64) -> ValueId {
     if fw == FpWidth::F64 && !X::FMV_D {

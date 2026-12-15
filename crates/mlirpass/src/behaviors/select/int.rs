@@ -2087,7 +2087,116 @@ impl<'a> Select<'a> for arith::Select {
     }
 }
 
+/// arith / index 的整数位宽转换（含 `index`）：变宽扩展（`signed` 为符号扩展），变窄截断（同 llvm.sext / zext / trunc 的选法），
+/// 等宽不用指令
+fn resize<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'static>) -> bool {
+    let (Some(from), Some(to)) = (e.value_width(arg), E::width_of(res)) else { return false };
+    if from > to {
+        return llvm::TruncOp { arg, res: res.clone(), ..Default::default() }.select(op, e);
+    }
+    if from < to {
+        return if signed { llvm::SExtOp { arg, res: res.clone(), ..Default::default() }.select(op, e) } else { llvm::ZExtOp { arg, res: res.clone(), ..Default::default() }.select(op, e) };
+    }
+    let Some(v) = e.get(arg) else { return false };
+    e.replace(op, &[v]);
+    true
+}
+
+impl<'a> Select<'a> for arith::ExtSI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, true, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::ExtUI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, false, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::TruncI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, true, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::IndexCast {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, true, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::IndexCastUI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, false, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for index::CastSOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, true, self.input, &self.output)
+    }
+}
+
+impl<'a> Select<'a> for index::CastUOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        resize(e, op, false, self.input, &self.output)
+    }
+}
+
+impl<'a> Select<'a> for arith::Constant {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for index::ConstantOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for index::BoolConstantOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::ConstantOp { value: self.value.clone(), res: self.result.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
 pub(crate) fn register_arith<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, arith::ExtSI>::new(target)).add(SelectRule::<T, arith::ExtUI>::new(target)).add(SelectRule::<T, arith::TruncI>::new(target));
+    t.add(SelectRule::<T, arith::IndexCast>::new(target)).add(SelectRule::<T, arith::IndexCastUI>::new(target));
+    t.add(SelectRule::<T, index::CastSOp>::new(target)).add(SelectRule::<T, index::CastUOp>::new(target));
+    t.add(SelectRule::<T, arith::Constant>::new(target)).add(SelectRule::<T, index::ConstantOp>::new(target)).add(SelectRule::<T, index::BoolConstantOp>::new(target));
     t.add(SelectRule::<T, arith::CmpI>::new(target)).add(SelectRule::<T, index::CmpOp>::new(target)).add(SelectRule::<T, arith::Select>::new(target));
     t.add(SelectRule::<T, arith::AddI>::new(target)).add(SelectRule::<T, arith::SubI>::new(target)).add(SelectRule::<T, arith::MulI>::new(target));
     t.add(SelectRule::<T, arith::AndI>::new(target)).add(SelectRule::<T, arith::OrI>::new(target)).add(SelectRule::<T, arith::XOrI>::new(target));
