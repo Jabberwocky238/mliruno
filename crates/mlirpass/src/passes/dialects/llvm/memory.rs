@@ -573,6 +573,77 @@ impl<'a> Rule<'a> for LoadCombine {
     }
 }
 
+/// 验证中（MLIRUNO_EXP_LDCPY）：从复制的目的读改成从源读（同 LLVM GVN 的 memcpy → load 转发）：同一块里 `memcpy(D ← S, n)`
+/// （n 常量、非易变）之后 `load T, D + off`，`0 ≤ off`、`off + size(T) ≤ n`，两者之间没有可能改到 S 或 D 的写时，读改成
+/// `load T, S + off`（对齐按 1，别名域不带：那是 D 那一侧的）。读不必等复制完成，复制之后若没人再读 D 也好删。
+/// core::slice::sort 的插入排序（sort_by_key 的 `(u32, u64)`）：每步 `memcpy(dst ← src, 16)` 之后马上从 dst 读 u32 键，
+/// 选出来是 `str x6, [x2]; ldr w3, [x2]`
+struct LoadFromCopy {
+    on: bool,
+}
+
+/// [`LoadFromCopy`] 往前找复制时至多看几个 op
+const LDCPY_WINDOW: usize = 16;
+
+impl<'a> Rule<'a> for LoadFromCopy {
+    type Root = llvm::LoadOp;
+
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !self.on || r.volatile_ || r.ordering.is_some_and(|o| o != llvm::AtomicOrdering::NotAtomic) {
+            return false;
+        }
+        let ssa = rw.ssa();
+        let Some(size) = alias::size_of(&LlvmLayout::<P64>::new(), &r.res) else { return false };
+        let (lb, lo) = alias::decompose(ssa, r.addr);
+        let mut at = ssa.op(op).prev();
+        let mut between: Vec<OpId> = Vec::new();
+        let mut found = None;
+        for _ in 0..LDCPY_WINDOW {
+            let Some(o) = at else { break };
+            if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>()
+                && m.is_volatile.as_bool() == Some(false)
+                && let Some(n) = super::instcombine::cint(ssa, m.len)
+            {
+                let (db, d_off) = alias::decompose(ssa, m.dst);
+                let off = lo - d_off;
+                if db == lb && off >= 0 && (off as u64).checked_add(size).is_some_and(|e| e <= n) {
+                    found = Some((m.src, m.dst, off));
+                    break;
+                }
+            }
+            between.push(o);
+            at = ssa.op(o).prev();
+        }
+        let Some((src, dst, off)) = found else { return false };
+        // 源与目的同一个基址（`memcpy(p ← p)` 之类）：换过去还是同一处，会反复改写
+        if alias::decompose(ssa, src).0 == lb {
+            return false;
+        }
+        // 之间的 op 都改不到 S 与 D（根不是 alloca 时任何写都算）
+        let (sr, dr) = (alias::root_alloca(ssa, src), alias::root_alloca(ssa, dst));
+        if between.iter().any(|&o| may_write(rw, o, sr, false, None) || may_write(rw, o, dr, false, None)) {
+            return false;
+        }
+        let addr = if off == 0 {
+            src
+        } else {
+            let res = mlircontext::IntoStatic::into_static(rw.ssa().value(src).ty().clone());
+            rw.create_value(
+                &llvm::GEPOp {
+                    base: src,
+                    raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+                    elem_type: Attribute::Type(Type::int(8)),
+                    res,
+                    ..Default::default()
+                },
+                op,
+            )
+        };
+        let one = Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res.clone(), ..Default::default() })
+    }
+}
+
 /// 窄写拼宽读（store-to-load forwarding；LLVM 由 SROA 的整数拓宽与 GVN 做）：同一块里 `load iN p` 之前、紧挨着的几次
 /// 整数 `store` 恰好盖满 `[p, p + N)`，中间没有别的写内存的 op 时，读换成各次写入值的拼接
 /// `zext(v) << 8 · 偏移`（小端；mliruno 的目标都是小端）。典型是 `u32::from_le_bytes([c[0], c[1], c[2], c[3]])`：
@@ -787,6 +858,8 @@ pub(super) fn register(t: &mut RuleTable) {
     let noalias = std::env::var_os("MLIRUNO_EXP_CPYNOALIAS").is_some();
     let private = std::env::var_os("MLIRUNO_EXP_CPYPRIV").is_some();
     let loopy = std::env::var_os("MLIRUNO_EXP_CPYLOOP").is_some();
+    let ldcpy = std::env::var_os("MLIRUNO_EXP_LDCPY").is_some();
+    t.add(LoadFromCopy { on: ldcpy });
     t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy).add(SmallMemmove).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
 }
 
