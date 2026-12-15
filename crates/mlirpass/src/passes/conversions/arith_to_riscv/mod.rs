@@ -28,11 +28,11 @@ use alloc::vec::Vec;
 use mlircontext::{FunctionType, IntoStatic, OpId, Type};
 use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::SsaCfg;
 
 use super::instruction_select::{InstructionSelect, SelectTarget};
 use super::llvm_to_riscv::{Conv, Float, block_args, const_pool, removable};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
 pub type ArithToRiscv<X = riscv::Rv64> = InstructionSelect<ArithRiscvSelect<X>>;

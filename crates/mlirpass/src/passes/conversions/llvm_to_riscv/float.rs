@@ -24,54 +24,6 @@ use crate::{Rewriter, Rule, RuleTable};
 /// 舍入模式：向零
 const RTZ: u8 = 1;
 
-/// 浮点二元运算
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum FBin {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-
-/// 浮点二元运算：转换并替换 `op`
-pub(in super::super) fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(c) = Class::of(res) else { return false };
-    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
-    let (Some(rs1), Some(rs2)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let v = match (c, k) {
-        (Class::F32, FBin::Add) => e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }),
-        (Class::F32, FBin::Sub) => e.v(&riscv::FsubS { rs1, rs2, ..Default::default() }),
-        (Class::F32, FBin::Mul) => e.v(&riscv::FmulS { rs1, rs2, ..Default::default() }),
-        (Class::F32, FBin::Div) => e.v(&riscv::FdivS { rs1, rs2, ..Default::default() }),
-        (Class::F64, FBin::Add) => e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }),
-        (Class::F64, FBin::Sub) => e.v(&riscv::FsubD { rs1, rs2, ..Default::default() }),
-        (Class::F64, FBin::Mul) => e.v(&riscv::FmulD { rs1, rs2, ..Default::default() }),
-        (Class::F64, FBin::Div) => e.v(&riscv::FdivD { rs1, rs2, ..Default::default() }),
-        (Class::X(_) | Class::H, _) => return false,
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
-/// 取负：`fneg`（`fsgnjn a, a`）
-pub(in super::super) fn fneg(rw: &mut Rewriter<'_, '_>, op: OpId, operand: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(c) = Class::of(res) else { return false };
-    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
-    let Some(a) = e.get(operand) else { return false };
-    let v = match c {
-        Class::F32 => e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
-        Class::F64 => e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
-        // 半精度：翻符号位（第 15 位，连同符号扩展出来的高位）
-        Class::H => {
-            let k = e.li(-0x8000);
-            e.xor(a, k)
-        }
-        Class::X(_) => return false,
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
 /// 有序比较的基本形
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ord3 {
@@ -149,31 +101,6 @@ pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, pr
     }
 }
 
-/// 整数转浮点：`signed` 为 `sitofp`
-pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
-    let fw = match Class::of(res) {
-        Some(Class::F32) => FpWidth::F32,
-        Some(Class::F64) => FpWidth::F64,
-        _ => return false,
-    };
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(a) = e.get(arg) else { return false };
-    // 归到 32 位有符号（w 形式）、32 位无符号（wu）或 64 位（l / lu）
-    let (rs1, wide, unsigned) = match (w, signed) {
-        // i1 为 0 / 1：有符号时 1 即 -1
-        (1, true) => (e.neg(a), false, false),
-        (1, false) => (a, false, false),
-        (2..32, true) => (a, false, false),
-        (2..32, false) => (e.zext(a, w), false, false),
-        (32, s) => (a, false, !s),
-        (_, s) => (a, true, !s),
-    };
-    let v = cvt_to_fp(&mut e, fw, wide, unsigned, rs1);
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
 /// `fcvt.{s,d}.{w,wu,l,lu}`：`wide` 读 64 位（否则 32 位），`unsigned` 按无符号读
 pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wide: bool, unsigned: bool, rs1: ValueId) -> ValueId {
     match (fw, wide, unsigned) {
@@ -186,27 +113,6 @@ pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wid
         (FpWidth::F64, true, false) => e.v(&riscv::FcvtDL { rs1, ..Default::default() }),
         (FpWidth::F64, true, true) => e.v(&riscv::FcvtDLu { rs1, ..Default::default() }),
     }
-}
-
-/// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
-pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of_xlen::<X>(res).and_then(Class::width) else { return false };
-    let fw = match Class::of(rw.ssa().value(arg).ty()) {
-        Some(Class::F32) => FpWidth::F32,
-        Some(Class::F64) => FpWidth::F64,
-        _ => return false,
-    };
-    let mut e = Emit::<X>::new(rw, op);
-    let Some(rs1) = e.get(arg) else { return false };
-    // 窄于 32 位的结果（范围内的值）用有符号的 w 形式算，再按约定截取
-    let v = cvt_to_int(&mut e, fw, w == 64, !signed && w >= 32, rs1);
-    let v = match w {
-        1 => e.andi(v, 1),
-        2..32 => e.sext(v, w),
-        _ => v,
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
 }
 
 /// `fcvt.{w,wu,l,lu}.{s,d}`（向零舍入）：`wide` 出 64 位（否则 32 位，结果符号扩展），`unsigned` 按无符号
@@ -222,20 +128,6 @@ pub(super) fn cvt_to_int<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wi
         (FpWidth::F64, true, false) => e.v(&riscv::FcvtLD { rs1, rm, ..Default::default() }),
         (FpWidth::F64, true, true) => e.v(&riscv::FcvtLuD { rs1, rm, ..Default::default() }),
     }
-}
-
-/// 精度转换：`fcvt.d.s` / `fcvt.s.d`
-pub(in super::super) fn fp_resize(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let classes = (Class::of(rw.ssa().value(arg).ty()), Class::of(res));
-    let mut e = Emit::<riscv::Rv64>::new(rw, op); // 浮点运算与 XLEN 无关（原来也按 RV64 建）
-    let Some(rs1) = e.get(arg) else { return false };
-    let v = match classes {
-        (Some(Class::F32), Some(Class::F64)) => e.v(&riscv::FcvtDS { rs1, ..Default::default() }),
-        (Some(Class::F64), Some(Class::F32)) => e.v(&riscv::FcvtSD { rs1, ..Default::default() }),
-        _ => return false,
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
 }
 
 /// llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`

@@ -11,6 +11,7 @@
 use alloc::string::String;
 
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
+use mlirformat::dialects::arith;
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 
 use super::wide;
@@ -406,6 +407,130 @@ pub(crate) fn fzero<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, ty: &Type<
 }
 
 /// 登记目标 `T` 的 llvm 浮点选指令（`select`、常量、`zero` / `poison` / `undef` 随整数的登记）
+// ---- arith 的浮点（与对应的 llvm op 同一段选法；arith → 目标直接选，不经 llvm 方言）----
+
+impl<'a> Select<'a> for arith::AddF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        fbinary(e, op, FBin::Add, self.lhs, self.rhs, &self.result)
+    }
+}
+
+impl<'a> Select<'a> for arith::SubF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        fbinary(e, op, FBin::Sub, self.lhs, self.rhs, &self.result)
+    }
+}
+
+impl<'a> Select<'a> for arith::MulF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        fbinary(e, op, FBin::Mul, self.lhs, self.rhs, &self.result)
+    }
+}
+
+impl<'a> Select<'a> for arith::DivF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        fbinary(e, op, FBin::Div, self.lhs, self.rhs, &self.result)
+    }
+}
+
+impl<'a> Select<'a> for arith::NegF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let Some(fw) = FpWidth::of(&self.result) else { return false };
+        let Some(a) = e.get(self.operand) else { return false };
+        let v = e.fneg(fw, a);
+        e.replace(op, &[v]);
+        true
+    }
+}
+
+impl<'a> Select<'a> for arith::ExtF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        fp_convert(e, op, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::TruncF {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        // 舍入模式只做缺省的
+        self.roundingmode.is_none() && fp_convert(e, op, self.input, &self.out)
+    }
+}
+
+impl<'a> Select<'a> for arith::SIToFP {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::SIToFPOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for arith::UIToFP {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::UIToFPOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for arith::FPToSI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::FPToSIOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for arith::FPToUI {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::FPToUIOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+impl<'a> Select<'a> for arith::Bitcast {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        llvm::BitcastOp { arg: self.input, res: self.out.clone(), ..Default::default() }.select(op, e)
+    }
+}
+
+/// arith 的浮点（四则、取负、精度转换、与整数的转换、位转换）走公共的 Select（比较、最小最大还在目标里）
+pub(crate) fn register_arith_float<T: IselTarget>(t: &mut RuleTable, target: T) {
+    t.add(SelectRule::<T, arith::AddF>::new(target)).add(SelectRule::<T, arith::SubF>::new(target));
+    t.add(SelectRule::<T, arith::MulF>::new(target)).add(SelectRule::<T, arith::DivF>::new(target)).add(SelectRule::<T, arith::NegF>::new(target));
+    t.add(SelectRule::<T, arith::ExtF>::new(target)).add(SelectRule::<T, arith::TruncF>::new(target));
+    t.add(SelectRule::<T, arith::SIToFP>::new(target)).add(SelectRule::<T, arith::UIToFP>::new(target));
+    t.add(SelectRule::<T, arith::FPToSI>::new(target)).add(SelectRule::<T, arith::FPToUI>::new(target)).add(SelectRule::<T, arith::Bitcast>::new(target));
+}
+
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::FAddOp>::new(target)).add(SelectRule::<T, llvm::FSubOp>::new(target));
     t.add(SelectRule::<T, llvm::FMulOp>::new(target)).add(SelectRule::<T, llvm::FDivOp>::new(target)).add(SelectRule::<T, llvm::FRemOp>::new(target));

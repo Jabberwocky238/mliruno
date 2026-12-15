@@ -31,7 +31,7 @@ pub(crate) use ctrl::register as register_ctrl;
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use ctrl::{next_block, three_way_part};
 
-pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, FpWidth};
+pub(crate) use float::{fcmp_flags, fcmp_single, register as register_float, register_arith_float, FpWidth};
 pub(crate) use intr::{register as register_intr, swap_bits};
 pub(crate) use rotate::register as register_rotate;
 pub(crate) use wide::register as register_wide;
