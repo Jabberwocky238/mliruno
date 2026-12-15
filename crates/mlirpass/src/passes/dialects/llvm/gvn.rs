@@ -44,12 +44,14 @@ pub struct GlobalValueNumbering<P = P64> {
     /// 试验开关 MLIRUNO_EXP_REACHJOIN2 / MLIRUNO_EXP_REACHPRE2（见 [`Func::join_forward`]），建 pass 时读一次
     reachjoin: bool,
     reachpre: bool,
+    /// 诊断开关 MLIRUNO_EXP_RJDIAG：REACHJOIN2 放弃时往 stderr 打原因（不改产物）
+    rjdiag: bool,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2") }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG") }
     }
 }
 
@@ -328,6 +330,9 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 continue;
             }
             if end.len() >= JOIN_NODES {
+                if self.gvn.rjdiag {
+                    std::eprintln!("rj2 放弃：节点超过 {JOIN_NODES}（头 {h}，读 {o:?}）");
+                }
                 return false;
             }
             let n = match reaching(self.ctx, self.cx.dialects(), ssa, blocks[b], &same, &ty, (blocks, preds, blocks[0]), Some((acc, mem)), JOIN_UP) {
@@ -346,11 +351,23 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                     Node::Phi(j)
                 }
                 Reach::Clobber if pre_ok => Node::Reload(b),
-                _ => return false,
+                r => {
+                    if self.gvn.rjdiag {
+                        let why = match r {
+                            Reach::Clobber => "碰到可能改到它的 op，不能补读（REACHPRE2 关 / 地址不可访问 / 地址不在入口块）",
+                            _ => "往上找不到（链太长或走到入口）",
+                        };
+                        std::eprintln!("rj2 放弃：{why}；块 {b}，头 {h}，读 {o:?}，pre_ok={pre_ok}");
+                    }
+                    return false;
+                }
             };
             end.push((b, n));
         }
         if !end.iter().any(|(_, n)| matches!(n, Node::Leaf(_))) {
+            if self.gvn.rjdiag {
+                std::eprintln!("rj2 放弃：没有现成的值（头 {h}，读 {o:?}）");
+            }
             return false;
         }
         // 补读：各块末尾（终结符前）复制一份这次读
