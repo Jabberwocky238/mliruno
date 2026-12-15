@@ -116,6 +116,10 @@ impl Pass for RematerializeConstants {
                 }
                 None
             };
+            // 验证中（MLIRUNO_EXP_REMATNCD）：要三条以上指令才装得出的整数常量（64 位魔数，mov + 三条 movk）不按块各复制一份，
+            // 只在各用处块的最近公共支配者放一份（同 LLVM 物化一次一直用）：ryu format64 里 10^8 / 10^4 的除法魔数在
+            // 四个块里各装一次，一次调用走过其中几块，movk 执行数是 LLVM 的 2.1 倍
+            let rematncd = std::env::var_os("MLIRUNO_EXP_REMATNCD").is_some();
             let consts: Vec<OpId> = cfg.blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| cheap(ssa, o)).collect();
             // 各循环要提出去的常量个数（按常量计，一个常量在一个循环里只算一次）
             let mut hoisted = alloc::vec![0usize; lps.len()];
@@ -158,7 +162,29 @@ impl Pass for RematerializeConstants {
                         by_block.entry(b).or_default().push((u.op, u.index as usize));
                     }
                 }
-                for (b, uses) in by_block {
+                // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
+                let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
+                let dear = rematncd && ssa.op(c).get::<llvm::ConstantOp>().is_some_and(|k| matches!(k.value, mlircontext::Attribute::Int { .. })) && !stay_in;
+                if dear && groups.len() >= 2 {
+                    // 各用处块（与 home 里剩下的用处）的最近公共支配者
+                    let left_home = ssa.value(res).uses().len() > groups.iter().map(|g| g.1.len()).sum::<usize>();
+                    let mut ncd = groups[0].0;
+                    let others: Vec<usize> = groups[1..].iter().map(|g| g.0).chain(left_home.then_some(home)).collect();
+                    for y in others {
+                        while !cfg.dominates(ncd, y) {
+                            let Some(d) = cfg.idom(ncd) else { break };
+                            ncd = d;
+                        }
+                    }
+                    if ncd == home {
+                        // 原来那份就支配所有用处：不复制
+                        groups.clear();
+                    } else if cfg.dominates(ncd, groups[0].0) {
+                        let all: Vec<(OpId, usize)> = groups.drain(..).flat_map(|g| g.1).collect();
+                        groups.push((ncd, all));
+                    }
+                }
+                for (b, uses) in groups {
                     let blk = cfg.blocks[b];
                     let copy = ssa.op_mut(c).clone_op(&mut Mapping::new());
                     // 放在本块里第一个用处前（用处都在更里层的循环里时放块首）：活跃区间从用处才开始
