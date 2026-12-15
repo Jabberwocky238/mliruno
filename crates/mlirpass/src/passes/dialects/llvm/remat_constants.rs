@@ -121,9 +121,6 @@ impl Pass for RematerializeConstants {
             // callee-saved，占满就溢出到栈上、每圈存取；就地物化一两条指令）。regex search：循环里调 epsilon_closure，提出去的
             // 8 个常量与 2 个全局地址都跨着调用活着（同 LLVM MachineLICM 在寄存器压力高时不提廉价指令）
             let rematcall = std::env::var_os("MLIRUNO_EXP_REMATCALL").is_some();
-            // 验证中（MLIRUNO_EXP_REMATDOM）：就地复制进循环的便宜整数常量，用处块的直接支配者（同一个最里层循环里）也要一份时
-            // 共用那一份：deflate compress_inner 的越界检查 `i - 1 < 0x8102`、`i < 0x8102` 在相邻两块，各物化一次 0x8102
-            let rematdom = std::env::var_os("MLIRUNO_EXP_REMATDOM").is_some();
             let has_call: Vec<bool> = lps
                 .iter()
                 .map(|l| rematcall && l.body.iter().any(|&b| ssa.block(cfg.blocks[b]).ops().any(|o| ssa.op(o).is::<llvm::CallOp>())))
@@ -170,33 +167,7 @@ impl Pass for RematerializeConstants {
                         by_block.entry(b).or_default().push((u.op, u.index as usize));
                     }
                 }
-                // 保持 by_block 原来的次序（开关关着时产物逐字节不变）
-                let mut groups: Vec<(usize, Vec<(OpId, usize)>)> = by_block.into_iter().collect();
-                if rematdom && stay_in {
-                    let keys: Vec<usize> = groups.iter().map(|g| g.0).collect();
-                    for b in keys {
-                        // 沿直接支配者往上找同一个最里层循环里、也要一份的块
-                        let has = |groups: &Vec<(usize, Vec<(OpId, usize)>)>, d: usize| groups.iter().any(|g| g.0 == d);
-                        let mut r = b;
-                        while let Some(d) = cfg.idom(r)
-                            && d != home
-                            && has(&groups, d)
-                            && inner[d] == inner[b]
-                            && inner[b].is_some()
-                        {
-                            r = d;
-                        }
-                        if r != b
-                            && let Some(k) = groups.iter().position(|g| g.0 == b)
-                        {
-                            let (_, us) = groups.remove(k);
-                            if let Some(g) = groups.iter_mut().find(|g| g.0 == r) {
-                                g.1.extend(us);
-                            }
-                        }
-                    }
-                }
-                for (b, uses) in groups {
+                for (b, uses) in by_block {
                     let blk = cfg.blocks[b];
                     let copy = ssa.op_mut(c).clone_op(&mut Mapping::new());
                     // 放在本块里第一个用处前（用处都在更里层的循环里时放块首）：活跃区间从用处才开始
