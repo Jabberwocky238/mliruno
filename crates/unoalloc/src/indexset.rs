@@ -217,9 +217,6 @@ impl IndexSet {
         }
     }
 
-    pub fn assign(&mut self, other: &Self) {
-        self.elems = other.elems.clone();
-    }
 
     #[inline(always)]
     pub fn get(&self, idx: usize) -> bool {
@@ -252,13 +249,10 @@ impl IndexSet {
         })
     }
 
-    /// Is the adaptive data structure in "small" mode? This is meant
-    /// for testing assertions only.
-    pub(crate) fn is_small(&self) -> bool {
-        match &self.elems {
-            &AdaptiveMap::Small { .. } => true,
-            _ => false,
-        }
+    /// Is the adaptive data structure in "small" mode? 只给测试用
+    #[cfg(test)]
+    fn is_small(&self) -> bool {
+        matches!(&self.elems, &AdaptiveMap::Small { .. })
     }
 
     /// Is the set empty?

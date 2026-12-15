@@ -54,7 +54,8 @@ impl VRegSet {
         self.items[vreg_num].vreg = VReg::invalid();
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.items[self.head.index()].next == self.head
     }
 

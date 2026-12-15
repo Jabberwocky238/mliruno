@@ -18,25 +18,16 @@ impl<'a> Operands<'a> {
             .filter(move |(_, op)| predicate(*op))
     }
 
-    pub fn def_ops(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
-        self.matches(|op| op.kind() == OperandKind::Def)
-    }
 
     pub fn use_ops(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
         self.matches(|op| op.kind() == OperandKind::Use)
     }
 
-    pub fn reuse(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
-        self.matches(|op| matches!(op.constraint(), OperandConstraint::Reuse(_)))
-    }
 
     pub fn fixed(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
         self.matches(|op| matches!(op.constraint(), OperandConstraint::FixedReg(_)))
     }
 
-    pub fn any_reg(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
-        self.matches(|op| matches!(op.constraint(), OperandConstraint::Reg))
-    }
 
     pub fn late(&self) -> impl Iterator<Item = (usize, Operand)> + 'a {
         self.matches(|op| op.pos() == OperandPos::Late)

@@ -508,8 +508,6 @@ pub struct Env<'a, F: Function, M: Machine> {
     preferred_victim: PartedByRegClass<PReg>,
     vreg_to_live_inst_range: Vec<(ProgPoint, ProgPoint, Allocation)>,
 
-    fixed_stack_slots: PRegSet,
-
     // Output.
     allocs: Allocs,
     state: State<'a, F, M>,
@@ -571,7 +569,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             func,
             allocatable_regs,
             live_vregs: VRegSet::with_capacity(func.num_vregs()),
-            fixed_stack_slots,
             vreg_to_live_inst_range: vec![
                 (
                     ProgPoint::invalid(),

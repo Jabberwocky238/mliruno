@@ -10,7 +10,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-#![allow(dead_code)]
+
 #![allow(clippy::all)]
 #![no_std]
 

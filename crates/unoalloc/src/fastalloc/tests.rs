@@ -211,7 +211,6 @@ struct RealInst {
 impl RealInst {
     fn is_branch(&self) -> bool {
         match self.kind {
-            RealInstKind::Branch(_, _) => true,
             _ => false,
         }
     }
@@ -226,7 +225,6 @@ impl RealInst {
 
 enum RealInstKind {
     Normal,
-    Branch(Block, Vec<VReg>),
     Ret,
 }
 

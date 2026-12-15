@@ -79,6 +79,8 @@ macro_rules! define_index {
     ($ix:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $ix(pub u32);
+        // 每个索引类型都生成这一组方法，各类型用到的不一样
+        #[allow(dead_code)]
         impl $ix {
             #[inline(always)]
             pub fn new(i: usize) -> Self {
@@ -118,16 +120,10 @@ macro_rules! define_index {
             }
         }
 
-        impl crate::index::ContainerIndex for $ix {}
     };
 }
 
-pub trait ContainerIndex: Clone + Copy + core::fmt::Debug + PartialEq + Eq {}
 
-pub trait ContainerComparator {
-    type Ix: ContainerIndex;
-    fn compare(&self, a: Self::Ix, b: Self::Ix) -> core::cmp::Ordering;
-}
 
 define_index!(Inst);
 define_index!(Block);

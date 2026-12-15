@@ -37,10 +37,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let block = self.ctx.cfginfo.insn_block[pos.inst().index()];
         pos == self.ctx.cfginfo.block_entry[block.index()]
     }
-    pub fn is_end_of_block(&self, pos: ProgPoint) -> bool {
-        let block = self.ctx.cfginfo.insn_block[pos.inst().index()];
-        pos == self.ctx.cfginfo.block_exit[block.index()]
-    }
 
     pub fn get_alloc(&self, inst: Inst, slot: usize) -> Allocation {
         let inst_allocs =
@@ -254,9 +250,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         }
 
         impl BlockparamDest {
-            fn key(&self) -> u64 {
-                u64_key(self.to_block.raw_u32(), self.from_block.raw_u32())
-            }
 
             fn source(&self) -> BlockparamSourceKey {
                 BlockparamSourceKey::new(self.from_block, self.to_vreg)

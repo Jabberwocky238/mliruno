@@ -14,7 +14,6 @@
 
 use super::liveranges::SpillWeight;
 use crate::cfg::{CFGInfo, CFGInfoCtx};
-use crate::index::ContainerComparator;
 use crate::indexset::IndexSet;
 use crate::Vec2;
 use crate::{
@@ -98,7 +97,6 @@ impl core::cmp::Ord for CodeRange {
 define_index!(LiveBundleIndex, LiveBundles, LiveBundle);
 define_index!(LiveRangeIndex, LiveRanges, LiveRange);
 define_index!(SpillSetIndex, SpillSets, SpillSet);
-define_index!(UseIndex);
 define_index!(VRegIndex, VRegs, VRegData);
 define_index!(PRegIndex);
 define_index!(SpillSlotIndex);
@@ -270,28 +268,7 @@ impl LiveBundle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BundleProperties {
-    pub minimal: bool,
-    pub fixed: bool,
-}
 
-/// Calculate the maximum `N` inline capacity for a `SmallVec<[T; N]>` we can
-/// have without bloating its size to be larger than a `Vec<T>`.
-const fn no_bloat_capacity<T>() -> usize {
-    // `Vec<T>` is three words: `(pointer, capacity, length)`.
-    //
-    // A `SmallVec<[T; N]>` replaces the first two members with the following:
-    //
-    //     union {
-    //         Inline([T; N]),
-    //         Heap(pointer, capacity),
-    //     }
-    //
-    // So if `size_of([T; N]) == size_of(pointer) + size_of(capacity)` then we
-    // get the maximum inline capacity without bloat.
-    core::mem::size_of::<usize>() * 2 / core::mem::size_of::<T>()
-}
 
 #[derive(Clone, Debug)]
 pub struct SpillSet {
@@ -785,16 +762,6 @@ impl core::cmp::Ord for LiveRangeKey {
     }
 }
 
-pub struct PrioQueueComparator<'a> {
-    pub prios: &'a [usize],
-}
-impl<'a> ContainerComparator for PrioQueueComparator<'a> {
-    type Ix = LiveBundleIndex;
-    fn compare(&self, a: Self::Ix, b: Self::Ix) -> core::cmp::Ordering {
-        self.prios[a.index()].cmp(&self.prios[b.index()])
-    }
-}
-
 impl PrioQueue {
     #[inline(always)]
     pub fn insert(&mut self, bundle: LiveBundleIndex, prio: usize, hint: PReg) {
@@ -805,10 +772,6 @@ impl PrioQueue {
         });
     }
 
-    #[inline(always)]
-    pub fn is_empty(self) -> bool {
-        self.heap.is_empty()
-    }
 
     #[inline(always)]
     pub fn pop(&mut self) -> Option<(LiveBundleIndex, PReg)> {
@@ -904,10 +867,6 @@ impl Edits {
         self.edits.len()
     }
 
-    #[inline(always)]
-    pub fn iter(&self) -> impl Iterator<Item = &(PosWithPrio, Edit)> {
-        self.edits.iter()
-    }
 
     #[inline(always)]
     pub fn drain_edits(&mut self) -> impl Iterator<Item = (ProgPoint, Edit)> + '_ {

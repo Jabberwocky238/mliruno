@@ -83,25 +83,6 @@ impl Lru {
         }
     }
 
-    /// Gets the least recently used physical register.
-    pub fn pop(&mut self) -> PReg {
-        trace!(
-            "Before popping: {:?} LRU. head: {:?}, Actual data: {:?}",
-            self.regclass,
-            self.head,
-            self.data
-        );
-        trace!("Popping {:?} LRU", self.regclass);
-        if self.is_empty() {
-            panic!("LRU is empty");
-        }
-        let oldest = self.data[self.head as usize].prev;
-        trace!("Popped p{oldest} in {:?} LRU", self.regclass);
-        if cfg!(debug_assertions) {
-            self.validate_lru();
-        }
-        PReg::new(oldest as usize, self.regclass)
-    }
 
     /// Get the last PReg in the LRU from the set `from`.
     pub fn last(&self, from: PRegSet) -> Option<PReg> {

@@ -248,18 +248,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         );
     }
 
-    pub fn find_vreg_liverange_for_pos(
-        &self,
-        vreg: VRegIndex,
-        pos: ProgPoint,
-    ) -> Option<LiveRangeIndex> {
-        for entry in &self.vregs[vreg].ranges {
-            if entry.range.contains_point(pos) {
-                return Some(entry.index);
-            }
-        }
-        None
-    }
 
     pub fn add_liverange_to_preg(&mut self, range: CodeRange, reg: PReg) {
         trace!("adding liverange to preg: {:?} to {}", range, reg);
