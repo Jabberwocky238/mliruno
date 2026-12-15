@@ -342,6 +342,11 @@ pub trait Dialect {
         McPrefixes::default()
     }
 
+    /// 一条空操作指令的机器码（[`Dialects::print_mc`] 对齐环头时用它填充）；默认没有，不填充
+    fn mc_nop(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
     /// # Panics
@@ -520,6 +525,8 @@ struct Machine {
     mode: u32,
     /// [`Dialect::mc_prefixes`]
     prefixes: McPrefixes,
+    /// [`Dialect::mc_nop`]
+    nop: Vec<u8>,
 }
 
 impl core::fmt::Debug for dyn Fixups {
@@ -574,6 +581,7 @@ impl Dialects {
         if home == D::NAMESPACE {
             machine.mode = d.mode();
             machine.prefixes = d.mc_prefixes();
+            machine.nop = d.mc_nop();
         }
         for (_, _, &e) in table.table.iter() {
             let kind = self.ops.insert((e.ir.dialect, e.ir.name), e) as u32;
@@ -696,6 +704,11 @@ impl Dialects {
     /// 编号 `kind` 的机器码读写
     pub fn mc(&self, kind: u32) -> Option<&'static McFns> {
         self.ops.at(kind as usize)?.mc
+    }
+
+    /// 方言 `ns`（的宿主）一条空操作指令的机器码（[`Dialect::mc_nop`]）；没有时为空
+    pub fn mc_nop(&self, ns: &str) -> &[u8] {
+        self.machines.get(self.machine_of(ns)).map_or(&[], |m| &m.nop)
     }
 
     /// 方言 `ns` 的 fixup 回填

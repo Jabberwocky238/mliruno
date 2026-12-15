@@ -432,7 +432,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     fn assemble_in(&mut self, ns: &str, src: &str, r: RegionId) -> Result<(Vec<u8>, Vec<mlircontext::Type<'a>>, Vec<mlircontext::Type<'a>>), String> {
         self.dialects.parse_asm(ns, self.ctx, self.ssa, r, src).map_err(|e| String::from(e.message()))?;
-        let (bytes, fixups) = self.dialects.print_mc(self.ctx, self.ssa, r).map_err(|e| String::from(e.message()))?.into_parts();
+        let (bytes, fixups) = self.dialects.print_mc(self.ctx, self.ssa, r, 0).map_err(|e| String::from(e.message()))?.into_parts();
         if !fixups.is_empty() {
             return Err(String::from("汇编引用了段外的符号"));
         }

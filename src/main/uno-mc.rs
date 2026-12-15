@@ -112,7 +112,7 @@ impl Arch {
             }
             return Ok(());
         }
-        let mc = self.dialects.print_mc(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;
+        let mc = self.dialects.print_mc(ctx, &ssa, r, 0).map_err(|e| (0, e.to_string()))?;
         let (bytes, fixups) = mc.into_parts();
         let text: Vec<&str> = asm.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         out.push_str(&format!("\t{:<40}{} encoding: {}\n", text.join("; "), self.comment, Self::bytes(&bytes)));

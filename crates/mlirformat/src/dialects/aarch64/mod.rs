@@ -781,6 +781,11 @@ impl Dialect for Aarch64 {
         &mut self.ops
     }
 
+    /// `nop`（`hint #0`）
+    fn mc_nop(&self) -> alloc::vec::Vec<u8> {
+        0xD503_201Fu32.to_le_bytes().to_vec()
+    }
+
     fn fixups(&self) -> Option<alloc::boxed::Box<dyn crate::Fixups>> {
         Some(alloc::boxed::Box::new(Aarch64Fixups))
     }

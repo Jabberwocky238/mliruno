@@ -249,11 +249,26 @@ impl Dialects {
 impl Dialects {
     /// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
     /// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
-    pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut<'d>, PrintError> {
+    ///
+    /// `loop_align` 大于 1 时最内层环的环头（布局上后面有块跳回它、跳回的那段里没有别的环头）先用方言的空操作
+    /// （[`Dialect::mc_nop`]）填到 `loop_align` 字节的整数倍（相对段首；调用方让段首至少同样对齐），同 LLVM 的
+    /// prefLoopAlignment。0 / 1 不填
+    pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId, loop_align: usize) -> Result<McOut<'d>, PrintError> {
         let blocks = ssa.region(region).blocks();
         let mut out = McOut::with_dialects(self);
         let mut addr = BTreeMap::new();
+        let heads = if loop_align > 1 { inner_loop_heads(ssa, blocks) } else { Vec::new() };
         for (i, &b) in blocks.iter().enumerate() {
+            if heads.get(i) == Some(&true)
+                && let Some(op) = ssa.block(b).ops().next()
+            {
+                let nop = self.mc_nop(ssa.op(op).data().dialect());
+                if !nop.is_empty() {
+                    while out.len() % loop_align != 0 && out.len() % nop.len() == 0 {
+                        out.bytes(nop);
+                    }
+                }
+            }
             addr.insert(b, out.len());
             let mut falls = None;
             for op in ssa.block(b).ops() {
@@ -283,4 +298,23 @@ impl Dialects {
         out.place_ops()?;
         Ok(out)
     }
+}
+
+/// 布局次序下各块是不是最内层环的环头：块 `j` 有布局上不在它前面的块 `i`（`i ≥ j`）跳回来，且 `j` 之后到最后一处
+/// 回边之间没有别的环头
+fn inner_loop_heads(ssa: &SsaCfg<'_>, blocks: &[mlircontext::BlockId]) -> Vec<bool> {
+    let index: BTreeMap<mlircontext::BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    // 环头 → 最后一处回边所在块
+    let mut latch: Vec<Option<usize>> = alloc::vec![None; blocks.len()];
+    for (i, &b) in blocks.iter().enumerate() {
+        let Some(t) = ssa.block(b).ops().last() else { continue };
+        for s in ssa.op(t).successors() {
+            if let Some(&j) = index.get(s)
+                && j <= i
+            {
+                latch[j] = Some(latch[j].map_or(i, |l| l.max(i)));
+            }
+        }
+    }
+    (0..blocks.len()).map(|j| latch[j].is_some_and(|l| j > 0 && !(j + 1..=l).any(|k| latch[k].is_some()))).collect()
 }
