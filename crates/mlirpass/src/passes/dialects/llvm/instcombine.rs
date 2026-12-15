@@ -326,6 +326,11 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     false
 }
 
+/// 验证中的比较常量规范化（见 ICmp 规则）：开关 MLIRUNO_EXP_ICMPEQ
+fn icmpeq_exp() -> bool {
+    std::env::var_os("MLIRUNO_EXP_ICMPEQ").is_some()
+}
+
 /// `v` 由同种运算 `k` 与常量算出：（另一个操作数，常量）
 fn inner(ssa: &SsaCfg<'_>, k: Bin, v: ValueId) -> Option<(ValueId, u64)> {
     let def = ssa.value(v).defining_op()?;
@@ -402,6 +407,15 @@ impl<'a> Rule<'a> for And {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边。验证中：开关 MLIRUNO_EXP_ICMPEQ
+        if icmpeq_exp()
+            && let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
+            && a.predicate == b.predicate
+            && a.lhs == b.lhs
+            && a.rhs == b.rhs
+        {
+            return to_value(rw, op, r.lhs);
+        }
         // 区间判断：(x ≥u C1) && (x ≤u C2) → (x - C1) <u (C2 - C1 + 1)（同 LLVM foldAndOfICmps 的区间合并；serde_json 判数字
         // `b'0' <= c && c <= b'9'` 成一次比较）
         if width(&r.res) == Some(1)
@@ -1162,6 +1176,39 @@ impl<'a> Rule<'a> for ICmp {
                 ICmpPredicate::Eq | ICmpPredicate::Ule => return to_const(rw, op, 1, 0),
                 ICmpPredicate::Ne | ICmpPredicate::Ugt => return to_const(rw, op, 1, 1),
                 _ => {}
+            }
+        }
+        // 比较常量的规范化（同 LLVM InstCombine）：hex BytesToHexChars::next 里 `(x + 1) ≤u 0 && zext(x + 1) == 0` 两个比较都是
+        // `x == -1`，选指令出 add + cmp + ccmp 三条（LLVM 一条 cmn）。验证中：开关 MLIRUNO_EXP_ICMPEQ
+        if icmpeq_exp()
+            && let Some(c) = cb
+            && let Some(w) = width(rw.ssa().value(r.lhs).ty()).filter(|&w| w <= 64)
+        {
+            let ssa = rw.ssa();
+            // x ≤u 0 → x == 0；x >u 0 → x != 0
+            if c == 0 && matches!(r.predicate, ICmpPredicate::Ule | ICmpPredicate::Ugt) {
+                let predicate = if r.predicate == ICmpPredicate::Ule { ICmpPredicate::Eq } else { ICmpPredicate::Ne };
+                return rw.update(op, &llvm::ICmpOp { predicate, ..r.clone() });
+            }
+            if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) {
+                // zext x == C（C 放得进 x 的宽度）→ x == C（i1 的 C = 0 由下面的规则做）
+                if let Some(z) = ssa.value(r.lhs).defining::<llvm::ZExtOp>()
+                    && let Some(w0) = width(ssa.value(z.arg).ty()).filter(|&w0| w0 > 1 && w0 < w)
+                    && c == mask(c, w0)
+                {
+                    let x = z.arg;
+                    let k = konst(rw, op, w0, c);
+                    return rw.update(op, &llvm::ICmpOp { lhs: x, rhs: k, ..r.clone() });
+                }
+                // x + C1 == C2 → x == C2 - C1（x 不是这条 add 自己：不可达块里的自引用）
+                if let Some(a) = ssa.value(r.lhs).defining::<llvm::AddOp>()
+                    && a.lhs != r.lhs
+                    && let Some(c1) = cint(ssa, a.rhs)
+                {
+                    let x = a.lhs;
+                    let k = konst(rw, op, w, mask(c.wrapping_sub(c1), w));
+                    return rw.update(op, &llvm::ICmpOp { lhs: x, rhs: k, ..r.clone() });
+                }
             }
         }
         match (r.predicate, cb) {
@@ -2137,6 +2184,29 @@ llvm.func @f(%n: i64) {
 }
 "#);
         assert!(got.contains(r#"icmp "ne""#) && !got.contains(r#"icmp "uge""#), "{got}");
+    }
+
+    /// hex BytesToHexChars::next：(x + 1) ≤u 0 && zext(x + 1) == 0 → x == -1
+    #[test]
+    fn icmp_add_one_is_minus_one() {
+        // 验证中：开关 MLIRUNO_EXP_ICMPEQ 打开时才测（去开关时删掉这一句）
+        if std::env::var_os("MLIRUNO_EXP_ICMPEQ").is_none() {
+            return;
+        }
+        let got = run(r#"llvm.func @f(%x: i32) -> i1 {
+  %c1 = llvm.mlir.constant(1 : i32) : i32
+  %z32 = llvm.mlir.constant(0 : i32) : i32
+  %z64 = llvm.mlir.constant(0 : i64) : i64
+  %a = llvm.add %x, %c1 : i32
+  %e = llvm.zext %a : i32 to i64
+  %p = llvm.icmp "ule" %a, %z32 : i32
+  %q = llvm.icmp "eq" %e, %z64 : i64
+  %r = llvm.and %p, %q : i1
+  llvm.return %r : i1
+}
+"#);
+        assert_eq!(got.matches("llvm.icmp").count(), 1, "{got}");
+        assert!(got.contains(r#"llvm.icmp "eq" %arg0"#) && got.contains("constant(-1 : i32)") && !got.contains("llvm.and"), "{got}");
     }
 
     /// 区间：(x >=u 48) && (x <=u 57) → (x - 48) <u 10

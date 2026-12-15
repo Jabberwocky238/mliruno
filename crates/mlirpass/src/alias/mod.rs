@@ -108,6 +108,8 @@ pub(crate) struct FuncAlias<P = P64> {
     escaped: IdSet<ValueId>,
     /// 一定能访问的字节数：带 `llvm.dereferenceable` 的参数、常量大小的 `alloca`
     deref: Vec<(ValueId, u64)>,
+    /// 一定能访问的全局量（大小已知，不是 `extern_weak` / `thread_local`）：（符号名，字节数）
+    globals: Vec<(Str<'static>, u64)>,
 }
 
 impl<P: PtrWidth> FuncAlias<P> {
@@ -143,7 +145,24 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref }
+        // 所在模块里大小已知的全局量（同 LLVM isDereferenceablePointer：全局对象的类型大小以内都能访问；extern_weak 的可能是空）。
+        // 试验中：开关 MLIRUNO_EXP_GDEREF（hashbrown get 里 foldhash 的 GLOBAL_SEED_STORAGE 每圈读一次）
+        let mut globals = Vec::new();
+        if std::env::var_os("MLIRUNO_EXP_GDEREF").is_some()
+            && let Some(m) = ssa.op(func).parent_block()
+        {
+            for o in ssa.block(m).ops() {
+                let Some(g) = ssa.op(o).get::<llvm::GlobalOp>() else { continue };
+                let weak = alloc::format!("{:?}", g.linkage).contains("extern_weak");
+                if weak || g.thread_local_ {
+                    continue;
+                }
+                if let Some(n) = size_of(&LlvmLayout::<P>::new(), &g.global_type) {
+                    globals.push((Str::from(g.sym_name.clone()), n));
+                }
+            }
+        }
+        Self { width: PhantomData, args, noalias, escaped, deref, globals }
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -275,9 +294,18 @@ impl<P: PtrWidth> FuncAlias<P> {
 
     /// 位置 `l` 一定能访问（读它不会出错，可以提前读）：基对象是一定能访问的参数 / `alloca`，且区间在范围内
     pub(crate) fn dereferenceable(&self, l: &MemLoc) -> bool {
-        let (Base::Alloca(v) | Base::Arg(v)) = l.base else { return false };
         let (Some(off), Some(size)) = (l.off, l.size) else { return false };
-        let Some(&(_, n)) = self.deref.iter().find(|(x, _)| *x == v) else { return false };
+        let n = match &l.base {
+            Base::Alloca(v) | Base::Arg(v) => match self.deref.iter().find(|(x, _)| x == v) {
+                Some(&(_, n)) => n,
+                None => return false,
+            },
+            Base::Global(name) => match self.globals.iter().find(|(x, _)| x == name) {
+                Some(&(_, n)) => n,
+                None => return false,
+            },
+            _ => return false,
+        };
         off >= 0 && (off as u64).checked_add(size).is_some_and(|end| end <= n)
     }
 
