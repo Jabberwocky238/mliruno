@@ -291,6 +291,11 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         if let Some(s) = self.shifted(v) {
             return Some(s);
         }
+        // 试验开关（验证中，默认关）：循环移位不折进按位运算（sha1 每轮的 `eor w, w, w, ror #2`：带 ror 的移位操作数
+        // 在有的核上多一拍，而它正在相邻轮的依赖链上；LLVM 那里 rol 30 是单独一条）
+        if std::env::var_os("MLIRUNO_EXP_NOROR").is_some() {
+            return None;
+        }
         let val = self.rw.ssa().value(v);
         let x = val.defining::<aarch64::Extr>()?;
         (val.uses().len() == 1 && x.rn == x.rm && x.lsb != 0 && x.rd.num.is_none() && x.rd.wide == (W::BITS == 64)).then_some((x.rn, 3, x.lsb))
