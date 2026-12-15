@@ -89,7 +89,11 @@ impl RegClass {
     pub const Vector: RegClass = RegClass(2);
 
     /// 位打包（`PReg` / `VReg` / `Operand` 里各 2 位）容得下的类别数
-    pub const MAX_CLASSES: usize = 4;
+    /// 编码里类别占的位数（PReg、VReg、Operand 都按它打包）
+    pub const BITS: usize = 2;
+    /// 类别编码的掩码
+    pub const MASK: u8 = (1 << Self::BITS) - 1;
+    pub const MAX_CLASSES: usize = 1 << Self::BITS;
 
     /// 第 `index` 类
     #[inline(always)]
@@ -155,7 +159,7 @@ pub struct PReg {
 impl PReg {
     pub const MAX_BITS: usize = 6;
     pub const MAX: usize = (1 << Self::MAX_BITS) - 1;
-    pub const NUM_INDEX: usize = 1 << (Self::MAX_BITS + 2); // including RegClass bits
+    pub const NUM_INDEX: usize = 1 << (Self::MAX_BITS + RegClass::BITS); // including RegClass bits
     pub const INVALID: u8 = ((RegClass::Int.0) << Self::MAX_BITS) | (Self::MAX as u8);
 
     /// Create a new PReg. The `hw_enc` range is 6 bits.
@@ -176,7 +180,7 @@ impl PReg {
     /// The register class.
     #[inline(always)]
     pub const fn class(self) -> RegClass {
-        RegClass((self.bits >> Self::MAX_BITS) & 0b11)
+        RegClass((self.bits >> Self::MAX_BITS) & RegClass::MASK)
     }
 
     /// Get an index into the (not necessarily contiguous) index space of
@@ -442,26 +446,26 @@ pub struct VReg {
 }
 
 impl VReg {
-    pub const MAX_BITS: usize = 30;
+    pub const MAX_BITS: usize = 32 - RegClass::BITS;
     pub const MAX: usize = (1 << Self::MAX_BITS) - 1;
 
     #[inline(always)]
     pub const fn new(virt_reg: usize, class: RegClass) -> Self {
         debug_assert!(virt_reg <= VReg::MAX);
         VReg {
-            bits: ((virt_reg as u32) << 2) | (class.0 as u32),
+            bits: ((virt_reg as u32) << RegClass::BITS) | (class.0 as u32),
         }
     }
 
     #[inline(always)]
     pub const fn vreg(self) -> usize {
-        let vreg = (self.bits >> 2) as usize;
+        let vreg = (self.bits >> RegClass::BITS) as usize;
         vreg
     }
 
     #[inline(always)]
     pub const fn class(self) -> RegClass {
-        RegClass((self.bits & 0b11) as u8)
+        RegClass(self.bits as u8 & RegClass::MASK)
     }
 
     #[inline(always)]
@@ -691,7 +695,7 @@ impl Operand {
     const VREG_SHIFT: usize = 0;
     const VREG_MASK: u64 = (1 << Self::VREG_BITS) - 1;
 
-    const CLASS_BITS: usize = 2;
+    const CLASS_BITS: usize = RegClass::BITS;
     const CLASS_SHIFT: usize = Self::VREG_SHIFT + Self::VREG_BITS;
     const CLASS_MASK: u64 = (1 << Self::CLASS_BITS) - 1;
 
