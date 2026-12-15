@@ -146,7 +146,11 @@ fn vector_at<P: PtrWidth>(ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Typ
 /// （uint64x2_t 等）按 i128 读出写进别的槽，槽里别处按向量读写——同一个分区里向量与 i128 混着，分区定不了类型
 /// （选指令没有 i128 ⇄ 向量的 bitcast），槽就提升不了（xxh3 的 accumulate_512_neon 里 22 个 16 字节槽）。拷贝的值
 /// 用什么类型都一样，换成向量后两边的槽都只剩向量读写
+///
+/// 每个槽上的向量读写按槽缓存（[`VectorUses`]）：原来每条读都对它的槽 `uses_of` 一遍，槽上访问多时是读数 × 用处数
+/// （hir-ty 的 intern::symbol::prefill 8.8 万 op，SROA 一个函数 96 s，采样里 vector_at → uses_of 占三分之一）
 fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let mut cache = VectorUses::default();
     let loads: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<llvm::LoadOp>()).collect();
     for lo in loads {
         let Some(l) = ssa.op(lo).get::<llvm::LoadOp>() else { continue };
@@ -165,9 +169,43 @@ fn retype_copies<P: PtrWidth>(ssa: &mut SsaCfg<'_>, root: OpId) {
             .collect();
         let Some(dsts) = stores else { continue };
         let size = u64::from(width / 8);
-        let Some(vt) = vector_at::<P>(ssa, l.addr, size).or_else(|| dsts.iter().find_map(|&d| vector_at::<P>(ssa, d, size))) else { continue };
+        let Some(vt) = cache.at::<P>(ssa, l.addr, size).or_else(|| dsts.iter().find_map(|&d| cache.at::<P>(ssa, d, size))) else { continue };
+        // 这条读、它写去的那几处的访问类型都变成向量：相关槽的缓存作废
+        for p in core::iter::once(l.addr).chain(dsts.iter().copied()) {
+            if let Some(a) = crate::alias::root_alloca(ssa, crate::alias::decompose(ssa, p).0) {
+                cache.slots.remove(&a);
+            }
+        }
         let new = llvm::LoadOp { res: vt, ..l };
         ssa.op_mut(lo).update(&new).expect("同一个 op");
+    }
+}
+
+/// 槽 → 它上面的向量读写（相对槽的偏移、类型、字节数），按 `uses_of` 的次序；[`vector_at`] 的缓存版
+#[derive(Default)]
+struct VectorUses {
+    slots: mlircontext::IdMap<OpId, Vec<(Option<i64>, Type<'static>, Option<u64>)>>,
+}
+
+impl VectorUses {
+    /// 同 [`vector_at`]
+    fn at<P: PtrWidth>(&mut self, ssa: &SsaCfg<'_>, p: ValueId, size: u64) -> Option<Type<'static>> {
+        let (base, off) = crate::alias::decompose(ssa, p);
+        let root = crate::alias::root_alloca(ssa, base)?;
+        let l = LlvmLayout::<P>::new();
+        let list = self.slots.entry(root).or_insert_with(|| {
+            uses_of(ssa, ssa.op(root).result(0), &l)
+                .into_iter()
+                .filter_map(|u| match u.kind {
+                    UseKind::Load { ty, .. } | UseKind::Store { ty, .. } if crate::alias::fixed_vector(&ty).is_some() => {
+                        let n = crate::alias::size_of(&l, &ty);
+                        Some((u.off, ty, n))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        list.iter().find(|(o, _, n)| *o == Some(off) && *n == Some(size)).map(|(_, t, _)| t.clone())
     }
 }
 
