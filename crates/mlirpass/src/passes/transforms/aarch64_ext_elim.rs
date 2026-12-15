@@ -118,8 +118,12 @@ fn round(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable, branches: &B
     changed
 }
 
-/// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）
+/// op `o` 写 NZCV：结果里有标志，或调用 / 系统调用（标志不跨它们保存）。已删的 op（各窥孔按事先收集的列表扫描，
+/// 前面合并时删掉的还在列表里）不写
 fn writes_flags(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    if !ssa.op(o).exists() {
+        return false;
+    }
     let op = ssa.op(o);
     op.results().iter().any(|&r| Nzcv::try_from(ssa.value(r).ty()).is_ok()) || is_call(op.name()) || !op.regions().is_empty()
 }
@@ -150,6 +154,9 @@ fn is_compare(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         "aarch64.ccmn_imm",
         "aarch64.ccmn_reg",
     ];
+    if !ssa.op(o).exists() {
+        return false;
+    }
     let op = ssa.op(o);
     COMPARES.contains(&op.name())
         && op.regions().is_empty()
@@ -275,13 +282,13 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             // 加在读之后；没有的话，加在读之前也行（同一块，`p' = p + k` 在读之前算好、到读为止没人用——switch_dense 的
             // `add x0, x0, #1; ldrb w1, [x0]`，`p'` 只当回边实参）
             let after = ops[i + 1..].iter().find(|&&x| uses.contains(&x)).copied();
+            // 按块当前的顺序看（前几轮删掉的 op 不在了，新插的后变址在里面）：加的结果在本块里只有读之后的 op 用
             let pre = || {
-                let j = (0..i).rev().find(|&j| {
-                    let x = ops[j];
-                    uses.contains(&x) && (ssa.op(x).get::<AddImm>().is_some() || ssa.op(x).get::<a64::SubImm>().is_some())
-                })?;
-                let r = ssa.op(ops[j]).result(0);
-                ops[j + 1..=i].iter().all(|&y| !ssa.op(y).operands().contains(&r)).then_some(ops[j])
+                let cur: Vec<OpId> = ssa.block(b).ops().collect();
+                let at = cur.iter().position(|&x| x == o)?;
+                let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (ssa.op(*x).get::<AddImm>().is_some() || ssa.op(*x).get::<a64::SubImm>().is_some()))?;
+                let r = ssa.op(x).result(0);
+                ssa.value(r).uses().iter().all(|u| cur.iter().position(|&y| y == u.op).is_none_or(|p| p > at)).then_some(x)
             };
             let a = match after {
                 Some(a) => a,
