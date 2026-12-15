@@ -78,10 +78,22 @@ fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, V
         (a.rn, a.rm, a.rd, a.amount, 3)
     } else {
         let a = val.defining::<aarch64::AddExt>()?;
-        if !matches!(a.option, 2 | 6) {
-            return None;
-        }
-        (a.rn, a.rm, a.rd, a.amount, a.option)
+        // uxtb / uxth 的源是窄读（`ldrb` / `ldrh`，W 写入时高位已清零）：同 uxtw（`ldrb w, [x, w, uxtw]`，同 LLVM 的
+        // `ldrb w, [x9, x12]`）
+        // 源已知不超过 0xff / 0xffff（窄读，或 `and` 掩码等，见 `known_max`）：高位本来就是 0
+        let narrow_load = |o: u8| {
+            let s = e.rw.ssa().value(a.rm);
+            let b = s.defining::<aarch64::Ldrb>().is_some() || s.defining::<aarch64::LdrbReg>().is_some() || s.defining::<aarch64::LdrbPost>().is_some();
+            let h = s.defining::<aarch64::Ldrh>().is_some() || s.defining::<aarch64::LdrhReg>().is_some() || s.defining::<aarch64::LdrhPost>().is_some();
+            let limit = if o == 0 { 0xff } else { 0xffff };
+            b || (o == 1 && h) || e.known_max(a.rm).is_some_and(|m| m <= limit)
+        };
+        let option = match a.option {
+            2 | 6 => a.option,
+            0 | 1 if narrow_load(a.option) => 2,
+            _ => return None,
+        };
+        (a.rn, a.rm, a.rd, a.amount, option)
     };
     if !rd.wide || rd.num.is_some() || aarch64::Gpr::try_from(e.rw.ssa().value(rn).ty()).is_ok_and(|g| g.num == Some(31)) {
         return None;
