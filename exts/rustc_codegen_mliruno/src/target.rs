@@ -207,8 +207,8 @@ impl Machine {
         // ConstantCopyElim 去虚化出的直接调用（`&dyn FnMut` 闭包）再内联一轮
         let pm = pm.add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT)));
         // 内联之后推出模块内函数哪些指针参数不被捕获（同 LLVM FunctionAttrs）：只传给这些参数的栈对象，别的调用改不到，
-        // GVN 才敢把 hex encode 里 String 的 len 留在寄存器里跨过 next 的调用。试验中：开关 MLIRUNO_EXP_NOCAP
-        let pm = if std::env::var_os("MLIRUNO_EXP_NOCAP").is_some() { pm.add(FunctionAttrs::new()) } else { pm };
+        // GVN 才敢把 hex encode 里 String 的 len 留在寄存器里跨过 next 的调用
+        let pm = pm.add(FunctionAttrs::new());
         // 前驱传进合流块的常量定下合流块末尾分支的去向时直接走过去（同 LLVM JumpThreading）：Option / Result 的 `?` 链合流后
         // 按判别值再判一次（hex::decode 每个字符）
         let pm = pm.add(JumpThreading::new()).add(InstCombine::new());
