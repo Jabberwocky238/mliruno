@@ -1764,6 +1764,13 @@ TailCallElim、IndVarSimplify、ConstraintElimination、LoopUnroll、LoopHoist�
   中 21 个是 cond_br、没有一个直接写它（写在支配它们的块里），现有 phi_load_up 只沿单前驱链找、只在 br 边补读，扩展成"读在 H 里 + br 边全补读"
   试过（HDRLOAD）不生效且别处变大，已撤——需要按内存 SSA 的读转发 / PRE（大件，待排）；③ 剩下 1 次变长 copy_from_slice 同 LLVM 也调 memcpy。
   已交：swap 的 96 字节三次 memcpy → SROA16 + COPYQ（ed2cf2e0c，待 A/B）。
+  读转发第一步 PROMOTE（33cfb56fc，LICM 里循环同址读换 SSA 值、写保留，剪枝 SSA）：epsilon_closure 循环内 len 读 10 → 6，静态混合，待 A/B。
+- sha1 1.19×（43 汇总，h31）：process 静态 1069 vs LLVM 1018。Ch 的形状 d ^ (b & (c ^ d)) 多 40 条 eor、少 20 bic / 10 orr → 1f CHSEL；
+  Maj 多 20 条 and → 1f XORFACT；11 对 orr lo, hi, lsl #32 + lsr #32 → 1f TRUNCPAIR；读消息块 16 ldr w vs 8 ldp → 5b PREPAIR / LDPW / LDPCOPY。
+  全开后 1023 vs 1018，bic / orr / eor / and 与 LLVM 完全相同，只差 ldr +2 / ldp −1 / lsr +1；中端无剩余，余下（若仍 > 1.1）在调度 / 分配
+  （开头存 6 对 callee-saved vs LLVM 4 对）。
+- op_sdiv_const 1.19×（43，h31；成对没变）：每元素 x / 7、x % 3，我们 2 smulh + 1 msub（乘法器三次），LLVM 把 q·3 写成 add x, x, x, lsl #1
+  只两次 smulh；另 LLVM 每圈 8 元素、累加走向量。→ REMSHL（9b28b82cc）：余数 q·(2^k ± 1) 写成 (q << k) ± q，msub 20 → 0，待 A/B。
 - 12-13 23:5x e7 额度用完暂停：xxh3 ①SROA 认向量（sroa.rs 197/282/287/369 of_xlen 对向量返回 None；加 type_size、Kind::Vec、分区取向量类型、bitcast、LlvmLayout::scalar 补向量）→ ②u64x2 走 NEON（须在①后，否则慢 3.6×）→ ③aarch64 umull/umlal、ext、uzp 转 42；e7 的 regex / json / ryu 暂空缺。
 
 **12.17.4-1′ 用户确认（2026-12-14）**：5b 的 Select 草案通过，唯一改动——**不要 `SelectCx` 之类的上下文类型**。
