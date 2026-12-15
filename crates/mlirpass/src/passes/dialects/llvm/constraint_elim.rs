@@ -470,8 +470,9 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
     })
 }
 
-/// 一个比较成立时得到的事实；分解要的前提另外交回
-fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>)> {
+/// 一个比较成立时得到的事实；分解要的前提另外交回。最后一项是前几行是比较本身（判定时要证的；其余是分解附带、
+/// 无条件成立的事实）
+fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<Row>, Vec<Lin>, Vec<(Row, Lin)>, usize)> {
     let pred = if holds { cmp.predicate } else { inverse(cmp.predicate)? };
     // 区间判断 `(x - c) <u K`（c、K 是常量，c + K 不超过值域）：成立时 c ≤ x ≤ c + K - 1，不需要"不回绕"的前提——x < c 时
     // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）。
@@ -490,7 +491,9 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
             let (x, facts) = if d.needs.is_empty() && d.cond.is_empty() { (d.lin, d.facts) } else { (Lin::var(add.lhs), Vec::new()) };
             let mut rows = alloc::vec![x.add(&Lin::konst(c + hi), -1), Lin::konst(c).add(&x, -1)];
             rows.extend(facts);
-            return Some((rows, Vec::new(), Vec::new()));
+            // 两行都是比较本身（c ≤ x 不是附带事实：当成已知会先假设了要证的，`checked_add(u32::MAX, i)` 的溢出判断
+            // `(i + MAX) <u MAX` 被判成恒真，i = 0 时错，probe intops O0）
+            return Some((rows, Vec::new(), Vec::new(), 2));
         }
     }
     // 有符号比较：两边都 ≤ 2^(w−1) − 1（非负）时同无符号比较——两条前提（验证中：MLIRUNO_EXP_LOOPINV）
@@ -516,7 +519,8 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
     }
     let mut cond = a.cond;
     cond.extend(b.cond);
-    Some((rows, needs, cond))
+    let main = if pred == ICmpPredicate::Eq { 2 } else { 1 };
+    Some((rows, needs, cond, main))
 }
 
 /// 带前提的事实：前提从 `facts` 证得出的加进去（加了一条可能让别的前提证得出，至多两轮）
@@ -587,7 +591,7 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
         if let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() {
             if br.true_dest != br.false_dest {
                 if let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() {
-                    if let Some((rows, needs, _)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
+                    if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, br.true_dest == hb) {
                         if needs.is_empty() {
                             out.extend(rows);
                         }
@@ -820,7 +824,7 @@ fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: 
         let mut cmps = Vec::new();
         conjuncts(ssa, br.condition, br.true_dest == hb, &mut cmps, CONJ_DEPTH);
         for (cmp, holds) in cmps {
-            if let Some((rows, needs, _)) = fact_rows(ssa, &cmp, holds)
+            if let Some((rows, needs, _, _)) = fact_rows(ssa, &cmp, holds)
                 && needs.is_empty()
             {
                 at_p.extend(rows);
@@ -993,7 +997,7 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'
                         let mut cmps = Vec::new();
                         conjuncts(ssa, br.condition, holds, &mut cmps, CONJ_DEPTH);
                         for (cmp, holds) in cmps {
-                            if let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) {
+                            if let Some((rows, needs, cond, _)) = fact_rows(ssa, &cmp, holds) {
                                 conds.extend(cond);
                                 if needs.is_empty() {
                                     base.extend(rows);
@@ -1035,16 +1039,16 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
         let facts = facts_at(ssa, cfg, b, rng, &memo);
         for (o, cmp) in cmps {
             for holds in [true, false] {
-                let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) else { break };
+                let Some((rows, needs, cond, n_main)) = fact_rows(ssa, &cmp, holds) else { break };
                 // 分解的前提与附带事实
-                let side: Vec<Row> = rows.iter().skip(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
+                let side: Vec<Row> = rows.iter().skip(n_main).cloned().collect();
                 let mut known = facts.clone();
                 known.extend(side);
                 add_cond(&mut known, &cond, rng);
                 if !needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) {
                     continue;
                 }
-                let main: Vec<Row> = rows.iter().take(if cmp.predicate == ICmpPredicate::Eq && holds { 2 } else { 1 }).cloned().collect();
+                let main: Vec<Row> = rows.iter().take(n_main).cloned().collect();
                 if !main.is_empty() && main.iter().all(|g| proves(&known, g, rng)) {
                     out.push((o, holds));
                     break;
