@@ -47,15 +47,14 @@ fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
 
 /// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去。试验开关 `MLIRUNO_EXP_FRAMEOFF`（验证中，
 /// 默认关）：再往里折一层（帧对象 `sub v, sp_in, #off` 上的字段 `add v, #k`：合起来 `[sp_in, #k - off]`，同 LLVM 的
-/// frame index + 常量偏移；按 SSA 值推，不按分配后的寄存器）。合起来放不下就只折外层。只折到帧对象的基址 `sp` / 帧指针 `x29`（选指令时带编号的这两个就是帧本身；kern::map 热环原来每圈
-/// `sub x2, x29, #0x48` 再 `ldr [x2, #0x20]`，应为 `ldur [x29, #-0x28]`）：别的基址上
+/// frame index + 常量偏移；按 SSA 值推，不按分配后的寄存器）。合起来放不下就只折外层。只折到 `sp`（帧对象）：别的基址上
 /// 折两层会让外层地址与里层基址同时活着（regex PikeVM::search 的 `self + 0x18` 还要当实参传，读却改成以 `self` 为基址，
 /// 寄存器不够就溢出到栈上，+16 ldr / +8 str）
 fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
     let Some((b, k)) = plus_imm(e, v) else { return (v, Lo12::Imm(0)) };
     if std::env::var_os("MLIRUNO_EXP_FRAMEOFF").is_some()
         && let Some((b2, k2)) = plus_imm(e, b)
-        && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| matches!(g.num, Some(29 | 31)))
+        && aarch64::Gpr::try_from(e.rw.ssa().value(b2).ty()).is_ok_and(|g| g.num == Some(31))
         && let Some(t) = k.checked_add(k2)
         && encodable(t, size)
     {
