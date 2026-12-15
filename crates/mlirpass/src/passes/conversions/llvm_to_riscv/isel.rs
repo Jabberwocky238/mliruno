@@ -373,7 +373,7 @@ impl<'s, 'a, X: RvXlen, W: RvWidth> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
     }
 
     fn width_of(t: &Type<'_>) -> Option<u32> {
-        Class::of_xlen(t, X::BITS).and_then(Class::width)
+        Class::of_xlen::<X>(t).and_then(Class::width)
     }
 
     fn value_width(&self, v: ValueId) -> Option<u32> {

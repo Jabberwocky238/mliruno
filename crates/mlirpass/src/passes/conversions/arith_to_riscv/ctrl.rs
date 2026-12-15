@@ -109,7 +109,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 fn lower_call<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
-        let Some(c) = Class::parts(t, X::BITS) else { return false };
+        let Some(c) = Class::parts::<X>(t) else { return false };
         rets.push(c);
     }
     // 两倍 XLEN 宽的结果只在唯一的结果上做（合成一对）

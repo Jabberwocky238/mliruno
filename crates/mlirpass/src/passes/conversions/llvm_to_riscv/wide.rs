@@ -10,6 +10,7 @@
 //! - 整数规则（`int.rs`）遇到这些类型不匹配，同一个根接着试这里的。
 
 use crate::passes::RvXlen;
+use mlirformat::dialects::riscv::Xlen;
 use alloc::string::String;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -18,7 +19,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
 use super::abi::Conv;
 use super::ctrl::call;
-use super::emit::{Class, Emit, RV32, wide};
+use super::emit::{Class, Emit, wide};
 use crate::Rewriter;
 
 /// 两个操作数（都是两倍 XLEN 宽）的（低半，高半）
@@ -34,14 +35,13 @@ fn pick<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, m: ValueId, a: ValueId, b: Value
 }
 
 /// 结果是不是两倍 XLEN 宽
-fn is_wide(rw: &Rewriter<'_, '_>, op: OpId, xlen: u32) -> bool {
-    wide(rw.ssa().value(rw.ssa().op(op).result(0)).ty(), xlen).is_some()
+fn is_wide<X: Xlen>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+    wide::<X>(rw.ssa().value(rw.ssa().op(op).result(0)).ty()).is_some()
 }
 
 /// 加：低半相加，`sltu` 求进位加进高半
 pub(in super::super) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
-    let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -56,8 +56,7 @@ pub(in super::super) fn add<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: V
 
 /// 减：低半相减，`sltu` 求借位从高半减掉
 pub(in super::super) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
-    let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -72,8 +71,7 @@ pub(in super::super) fn sub<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: V
 
 /// 乘：低半 `mul`；高半 `mulhu(a0, b0) + a0 * b1 + a1 * b0`
 pub(in super::super) fn mul<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, a: ValueId, b: ValueId) -> bool {
-    let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -98,8 +96,7 @@ pub(in super::super) enum Bit {
 
 /// 按位运算：两半各做
 pub(in super::super) fn bitwise<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bit, a: ValueId, b: ValueId) -> bool {
-    let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -124,7 +121,7 @@ pub(in super::super) enum Shift {
 /// 移位：移位量是常量时直接拼两半，否则见 [`shift_var`]
 pub(in super::super) fn shift<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Shift, a: ValueId, amount: ValueId) -> bool {
     let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -228,7 +225,7 @@ fn shift_var<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Shift, a0: ValueId, a1: 
 /// 两倍 XLEN 宽的漏斗移位（`left` 为 fshl）：移位量取模 2·XLEN，另一边多移一位再移余下的，免得移 2·XLEN 位
 pub(in super::super) fn funnel<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
     let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -284,7 +281,7 @@ fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: St
 /// 除法、取余：调 `__{div,udiv,mod,umod}{di,ti}3`
 pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, base: &str, a: ValueId, b: ValueId) -> bool {
     let xlen = X::BITS;
-    if !is_wide(rw, op, xlen) {
+    if !is_wide::<X>(rw, op) {
         return false;
     }
     let name = alloc::format!("__{base}{}3", X::PAIR_SUFFIX);
@@ -293,8 +290,7 @@ pub(in super::super) fn divide<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, c
 
 /// 比较（操作数两倍 XLEN 宽）：结果 0 / 1，不合进条件跳转
 pub(in super::super) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
-    let xlen = X::BITS;
-    if wide(rw.ssa().value(lhs).ty(), xlen).is_none() {
+    if wide::<X>(rw.ssa().value(lhs).ty()).is_none() {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -328,8 +324,7 @@ pub(in super::super) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, pre
 
 /// 选择（值两倍 XLEN 宽）：两半各按 `-c` 掩码选
 pub(in super::super) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: &Type<'_>) -> bool {
-    let xlen = X::BITS;
-    if wide(res, xlen).is_none() {
+    if wide::<X>(res).is_none() {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -345,10 +340,10 @@ pub(in super::super) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, c
 /// 扩展到两倍 XLEN 宽：低半是零扩展 / 符号扩展到 XLEN 的值，高半是 0 / 符号位
 pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let xlen = X::BITS;
-    if wide(res, xlen).is_none() {
+    if wide::<X>(res).is_none() {
         return false;
     }
-    let Some(from) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(from) = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(arg) else { return false };
     let (lo, hi) = match (from, signed) {
@@ -365,11 +360,10 @@ pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, s
 
 /// 截断（从两倍 XLEN 宽）：取低半，更窄的再截
 pub(in super::super) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &Type<'_>) -> bool {
-    let xlen = X::BITS;
-    if wide(rw.ssa().value(arg).ty(), xlen).is_none() {
+    if wide::<X>(rw.ssa().value(arg).ty()).is_none() {
         return false;
     }
-    let Some(to) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
+    let Some(to) = Class::of_xlen::<X>(res).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some((lo, _)) = e.pair(arg) else { return false };
     let v = if to == 1 { e.andi(lo, 1) } else { e.sext(lo, to) };
@@ -379,8 +373,7 @@ pub(in super::super) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId,
 
 /// 常量（两倍 XLEN 宽）：两半各放进寄存器
 pub(in super::super) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, res: &Type<'_>) -> bool {
-    let xlen = X::BITS;
-    if wide(res, xlen).is_none() {
+    if wide::<X>(res).is_none() {
         return false;
     }
     let v = rw.ssa().op(op).result(0);
@@ -393,7 +386,7 @@ pub(in super::super) fn constant<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId,
 
 /// 浮点的运行库后缀：`f32` 为 `sf`，`f64` 为 `df`
 fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
-    match Class::of_xlen(t, RV32)? {
+    match Class::of_xlen::<mlirformat::dialects::riscv::Rv32>(t)? {
         Class::F32 => Some("sf"),
         Class::F64 => Some("df"),
         Class::X(_) | Class::H => None,
@@ -402,11 +395,10 @@ fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
 
 /// 整数（两倍 XLEN 宽）转浮点：`__float{,un}{di,ti}{sf,df}`
 pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
-    let xlen = X::BITS;
-    if wide(rw.ssa().value(arg).ty(), xlen).is_none() {
+    if wide::<X>(rw.ssa().value(arg).ty()).is_none() {
         return false;
     }
-    let (Some(f), Some(c)) = (float_suffix(res), Class::of_xlen(res, xlen)) else { return false };
+    let (Some(f), Some(c)) = (float_suffix(res), Class::of_xlen::<X>(res)) else { return false };
     let name = alloc::format!("__float{}{}{f}", if signed { "" } else { "un" }, X::PAIR_SUFFIX);
     libcall(rw, op, cc, name, &[arg], alloc::vec![c])
 }
@@ -414,7 +406,7 @@ pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId
 /// 浮点转整数（两倍 XLEN 宽，向零舍入）：`__fix{,uns}{sf,df}{di,ti}`
 pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let xlen = X::BITS;
-    if wide(res, xlen).is_none() {
+    if wide::<X>(res).is_none() {
         return false;
     }
     let Some(f) = float_suffix(rw.ssa().value(arg).ty()) else { return false };

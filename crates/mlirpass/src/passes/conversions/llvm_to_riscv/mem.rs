@@ -76,7 +76,7 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
             rw.replace(op, &[v]);
             return true;
         }
-        let Some(c) = Class::of_xlen(&r.res, X::BITS) else { return false };
+        let Some(c) = Class::of_xlen::<X>(&r.res) else { return false };
         let (before, after) = fences(r.ordering, r.syncscope.as_ref(), true);
         let mut e = Emit::<X>::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
@@ -125,7 +125,7 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
             e.rw.erase(op);
             return true;
         }
-        let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), X::BITS) else { return false };
+        let Some(c) = Class::of_xlen::<X>(rw.ssa().value(r.value).ty()) else { return false };
         if matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;
         }
@@ -200,7 +200,7 @@ impl<'a, X: RvXlen> Rule<'a> for Gep<X> {
         let Some(mut acc) = e.get(r.base) else { return false };
         for (v, scale) in terms {
             // 两倍 XLEN 宽的下标（RV32 上的 `i64`）：地址只有 XLEN 位，取低半
-            let x = if super::emit::wide(e.rw.ssa().value(v).ty(), X::BITS).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
+            let x = if super::emit::wide::<X>(e.rw.ssa().value(v).ty()).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
             let Some(x) = x else { return false };
             let scaled = match scale {
                 0 => continue,

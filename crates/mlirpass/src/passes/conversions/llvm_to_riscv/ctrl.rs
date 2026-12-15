@@ -149,8 +149,7 @@ pub(in super::super) fn switch<X: RvXlen>(
     sizes: &[usize],
     operands: &[ValueId],
     default: (BlockId, &[ValueId])) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(value).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(value).ty()).and_then(Class::width) else { return false };
     if ks.len() != dests.len() || ks.len() != sizes.len() {
         return false;
     }
@@ -256,7 +255,7 @@ impl<'a, X: RvXlen> Rule<'a> for Return<X> {
 pub(in super::super) fn ret<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, vals: &[ValueId]) -> bool {
     let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
-        let Some(c) = Class::parts(rw.ssa().value(v).ty(), X::BITS) else { return false };
+        let Some(c) = Class::parts::<X>(rw.ssa().value(v).ty()) else { return false };
         classes.push(c);
     }
     let Some(locs) = assign(cc, &classes, RET_REGS, usize::MAX, false) else { return false };
@@ -298,12 +297,12 @@ impl<'a, X: RvXlen> Rule<'a> for Call<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts(t, xlen) {
+            (Some(t), None) => match Class::parts::<X>(t) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(t).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
@@ -537,7 +536,6 @@ type Edges = ((BlockId, Vec<ValueId>), (BlockId, Vec<ValueId>));
 /// a0 / a1，结果在正常去向的开头拷回）。另返回调用 op
 #[allow(clippy::too_many_arguments)]
 fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>], invoke: Option<Edges>) -> Option<(Vec<ValueId>, OpId)> {
-    let xlen = X::BITS;
     let ret_locs = assign(cc, rets, RET_REGS, usize::MAX, false)?;
     // 正常去向的第一个 op（结果拷回的位置）
     let normal_first = match &invoke {
@@ -546,7 +544,7 @@ fn call_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, target: 
     };
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
-        classes.push(Class::parts(rw.ssa().value(v).ty(), xlen)?);
+        classes.push(Class::parts::<X>(rw.ssa().value(v).ty())?);
     }
     let locs = assign(cc, &classes, ARG_REGS, fixed, true)?;
     let mut e = Emit::<X>::new(rw, op);
@@ -654,12 +652,12 @@ impl<'a, X: RvXlen> Rule<'a> for Invoke<X> {
                 Some(cs) => cs,
                 None => return false,
             },
-            (Some(t), None) => match Class::parts(t, xlen) {
+            (Some(t), None) => match Class::parts::<X>(t) {
                 Some(cs) => alloc::vec![cs],
                 None => return false,
             },
         };
-        let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
+        let is_wide = r.result.first().is_some_and(|t| wide::<X>(t).is_some());
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),

@@ -158,7 +158,7 @@ impl<'a, X: RvXlen> Rule<'a> for AtomicRmw<X> {
 
     fn rewrite(&self, r: &llvm::AtomicRMWOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
-        let Some(Class::X(w)) = Class::of_xlen(rw.ssa().value(r.val).ty(), xlen) else { return false };
+        let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
         let Some(width) = Width::of(w, xlen) else { return false };
         let bin = r.bin_op;
         if !matches!(
@@ -269,7 +269,7 @@ impl<'a, X: RvXlen> Rule<'a> for CmpXchg<X> {
 
     fn rewrite(&self, r: &llvm::AtomicCmpXchgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
-        let Some(Class::X(w)) = Class::of_xlen(rw.ssa().value(r.val).ty(), xlen) else { return false };
+        let Some(Class::X(w)) = Class::of_xlen::<X>(rw.ssa().value(r.val).ty()) else { return false };
         let Some(width) = Width::of(w, xlen) else { return false };
         let Some(leaves) = agg::leaves_of(&r.res, xlen) else { return false };
         let (s_aq, s_rl) = bits(r.success_ordering);

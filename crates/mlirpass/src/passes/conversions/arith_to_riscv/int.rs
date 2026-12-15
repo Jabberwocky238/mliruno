@@ -35,8 +35,7 @@ enum Expand {
 
 /// 展开的二元运算：转换并替换 `op`；`i1` 与放不进寄存器的类型不做
 fn expand<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Expand, lhs: ValueId, rhs: ValueId) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 {
         return false;
     }
@@ -279,9 +278,8 @@ impl<'a, X: RvXlen> Rule<'a> for Select<X> {
 
 /// 整数位宽转换（含 `index`）：变宽时扩展（`signed` 为符号扩展），变窄时截断，等宽不用指令
 fn resize<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let from = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width);
-    let to = Class::of_xlen(res, xlen).and_then(Class::width);
+    let from = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width);
+    let to = Class::of_xlen::<X>(res).and_then(Class::width);
     match (from, to) {
         (Some(f), Some(t)) if f > t => truncate::<X>(rw, op, arg, res),
         (Some(_), Some(_)) => extend::<X>(rw, op, signed, arg, res),
@@ -424,7 +422,7 @@ impl<'a, X: RvXlen> Rule<'a> for AddUIExtended<X> {
     type Root = arith::AddUIExtended;
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of_xlen(rw.ssa().value(r.lhs).ty(), X::BITS).and_then(Class::width) else { return false };
+        let Some(w) = Class::of_xlen::<X>(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
             return false;
         }
@@ -446,7 +444,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
     type Root = arith::SubUIExtended;
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of_xlen(rw.ssa().value(r.lhs).ty(), X::BITS).and_then(Class::width) else { return false };
+        let Some(w) = Class::of_xlen::<X>(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         if w == 1 {
             return false;
         }
@@ -463,7 +461,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubUIExtended<X> {
 /// 其余（RV64 上 33..63 位）不做
 fn mul_extended<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, lhs: ValueId, rhs: ValueId) -> bool {
     let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 || (w != xlen && 2 * w > xlen) {
         return false;
     }

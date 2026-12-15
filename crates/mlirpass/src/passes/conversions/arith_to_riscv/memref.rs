@@ -23,17 +23,18 @@ use mlirformat::dialects::riscv::Lo12;
 
 use super::super::Cast;
 use super::super::llvm_to_riscv::{Class, Emit, fits12, frame_object, wide};
+use mlirformat::dialects::riscv::Xlen;
 use crate::behaviors::strides_and_offset;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 元素的字节数与寄存器类：`i1`、`i8` 为 1 字节；`index` 与 XLEN 等宽；放不进寄存器的为 `None`
-fn element(t: &Type<'_>, xlen: u32) -> Option<(u64, Class)> {
+fn element<X: Xlen>(t: &Type<'_>) -> Option<(u64, Class)> {
     let el = t.element_type();
     // 两倍 XLEN 宽的整数（RV32 的 `i64`）：一对寄存器，低半在低地址
-    if let Some(w) = wide(el, xlen) {
+    if let Some(w) = wide::<X>(el) {
         return Some((u64::from(w / 8), Class::X(w)));
     }
-    let c = Class::of_xlen(el, xlen)?;
+    let c = Class::of_xlen::<X>(el)?;
     let bytes = match (el, c) {
         (Type::Float(FloatKind::F32), _) => 4,
         (Type::Float(FloatKind::F64), _) => 8,
@@ -44,8 +45,8 @@ fn element(t: &Type<'_>, xlen: u32) -> Option<(u64, Class)> {
 }
 
 /// 元素放在一对寄存器里（见 [`element`]）
-const fn is_pair(c: Class, xlen: u32) -> bool {
-    matches!(c, Class::X(w) if w > xlen)
+const fn is_pair<X: Xlen>(c: Class) -> bool {
+    matches!(c, Class::X(w) if w > X::BITS)
 }
 
 /// 一对寄存器的两半在 `rs1 + off` 与其后一个字：返回（基址，低半偏移，高半偏移），偏移放不进 12 位时先加到基址上
@@ -138,12 +139,12 @@ impl<'a, X: RvXlen> Rule<'a> for Load<X> {
 
     fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
+        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element::<X>(&ty)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
         let Some(base) = e.get(r.memref) else { return false };
         let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
         let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
-        if is_pair(c, X::BITS) {
+        if is_pair::<X>(c) {
             let (rs1, lo, hi) = pair_offsets(&mut e, rs1, off);
             let a = e.v(&riscv::Lw { rs1, offset: lo, ..Default::default() });
             let b = e.v(&riscv::Lw { rs1, offset: hi, ..Default::default() });
@@ -176,9 +177,9 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
 
     fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.memref).ty().clone();
-        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
+        let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element::<X>(&ty)) else { return false };
         let mut e = Emit::<X>::new(rw, op);
-        if is_pair(c, X::BITS) {
+        if is_pair::<X>(c) {
             let (Some(base), Some((a, b))) = (e.get(r.memref), e.pair(r.value)) else { return false };
             let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
             let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
@@ -207,7 +208,6 @@ impl<'a, X: RvXlen> Rule<'a> for Store<X> {
 
 /// 入口块里静态大小的 `memref.alloca` 依次放进帧里（见 [`frame_object`]）；在规则之前做
 pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
-    let xlen = X::BITS;
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<memref::AllocaOp>()).collect();
@@ -217,7 +217,7 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
         if !a.dynamic_sizes.is_empty() || !a.symbol_operands.is_empty() || layout(&a.memref).is_none() {
             continue;
         }
-        let Some((bytes, _)) = element(&a.memref, xlen) else { continue };
+        let Some((bytes, _)) = element::<X>(&a.memref) else { continue };
         let Some(dims) = a.memref.dims() else { continue };
         let Some(count) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { continue };
         let align = match &a.alignment {
@@ -240,7 +240,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.source).ty().clone();
-        let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element(&ty, X::BITS)) else { return false };
+        let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element::<X>(&ty)) else { return false };
         if layout(&r.result).is_none() {
             return false;
         }
@@ -256,9 +256,8 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
 
 /// 源与结果的偏移都是静态时，结果地址 = 源地址 + (结果偏移 - 源偏移) × 元素字节数
 fn reoffset<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, to_offset: i64) -> bool {
-    let xlen = X::BITS;
     let ty = rw.ssa().value(source).ty().clone();
-    let (Some((_, from)), Some((bytes, _))) = (layout(&ty), element(&ty, xlen)) else { return false };
+    let (Some((_, from)), Some((bytes, _))) = (layout(&ty), element::<X>(&ty)) else { return false };
     if from == Dim::DYNAMIC || to_offset == Dim::DYNAMIC {
         return false;
     }
@@ -305,8 +304,7 @@ impl<'a, X: RvXlen> Rule<'a> for ExtractAlignedPointer<X> {
 
 /// 同一个地址：`cast`、`memory_space_cast`、`assume_alignment`
 fn same<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, source: ValueId, res: &Type<'_>) -> bool {
-    let xlen = X::BITS;
-    if Class::of_xlen(res, xlen).is_none() {
+    if Class::of_xlen::<X>(res).is_none() {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -365,7 +363,7 @@ impl<'a, X: RvXlen> Rule<'a> for GetGlobal<X> {
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.name else { return false };
         let Some(name) = path.last() else { return false };
-        let (Some((_, off)), Some((bytes, _))) = (layout(&r.result), element(&r.result, X::BITS)) else { return false };
+        let (Some((_, off)), Some((bytes, _))) = (layout(&r.result), element::<X>(&r.result)) else { return false };
         if off == Dim::DYNAMIC {
             return false;
         }

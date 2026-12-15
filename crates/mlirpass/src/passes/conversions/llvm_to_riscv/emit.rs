@@ -13,7 +13,7 @@
 
 use crate::passes::RvXlen;
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
-use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol};
+use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
 use super::super::Cast;
@@ -22,9 +22,6 @@ use crate::Rewriter;
 
 /// RV64 的寄存器宽
 pub(in super::super) const RV64: u32 = 64;
-
-/// RV32 的寄存器宽
-pub(in super::super) const RV32: u32 = 32;
 
 /// 寄存器类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,11 +39,12 @@ pub(in super::super) enum Class {
 impl Class {
     /// llvm 类型放在哪类寄存器；放不下（向量、聚合、`i128` …）为 `None`
     pub(super) fn of(t: &Type<'_>) -> Option<Self> {
-        Self::of_xlen(t, RV64)
+        Self::of_xlen::<mlirformat::dialects::riscv::Rv64>(t)
     }
 
-    /// 同 [`Class::of`]，寄存器宽 `xlen`（32 / 64）：`index`、指针占满，比 `xlen` 宽的整数放不下
-    pub(in super::super) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
+    /// 同 [`Class::of`]，寄存器宽 `X::BITS`（32 / 64）：`index`、指针占满，比 `xlen` 宽的整数放不下
+    pub(in super::super) fn of_xlen<X: Xlen>(t: &Type<'_>) -> Option<Self> {
+        let xlen = X::BITS;
         match t {
             Type::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
             Type::Index => Some(Self::X(xlen)),
@@ -66,10 +64,11 @@ impl Class {
     }
 
     /// 类型 `t` 的值占的各个寄存器：放得下的一个；两倍 XLEN 宽的整数两个（低半、高半，见 [`wide`]）
-    pub(in super::super) fn parts(t: &Type<'_>, xlen: u32) -> Option<alloc::vec::Vec<Self>> {
-        match Self::of_xlen(t, xlen) {
+    pub(in super::super) fn parts<X: Xlen>(t: &Type<'_>) -> Option<alloc::vec::Vec<Self>> {
+        let xlen = X::BITS;
+        match Self::of_xlen::<X>(t) {
             Some(c) => Some(alloc::vec![c]),
-            None => wide(t, xlen).map(|_| alloc::vec![Self::X(xlen), Self::X(xlen)]),
+            None => wide::<X>(t).map(|_| alloc::vec![Self::X(xlen), Self::X(xlen)]),
         }
     }
 
@@ -96,9 +95,9 @@ pub(in super::super) fn symbol_name(s: &str) -> alloc::string::String {
 }
 
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
-pub(in super::super) fn wide(t: &Type<'_>, xlen: u32) -> Option<u32> {
+pub(in super::super) fn wide<X: Xlen>(t: &Type<'_>) -> Option<u32> {
     match t {
-        Type::Integer { width, .. } if *width == 2 * xlen => Some(*width),
+        Type::Integer { width, .. } if *width == 2 * X::BITS => Some(*width),
         _ => None,
     }
 }
@@ -147,7 +146,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
 
     /// 类型 `t` 放在哪类寄存器（按本处的寄存器宽）
     pub(in super::super) fn class(&self, t: &Type<'_>) -> Option<Class> {
-        Class::of_xlen(t, X::BITS)
+        Class::of_xlen::<X>(t)
     }
 
     /// 插一条指令，返回它
@@ -188,7 +187,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
     /// 两倍 XLEN 宽的整数 `v`（见 [`wide`]）的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；
     /// 否则插一个一转二的转换（定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
     pub(in super::super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
-        wide(self.rw.ssa().value(v).ty(), X::BITS)?;
+        wide::<X>(self.rw.ssa().value(v).ty())?;
         if let Some(k) = self.const_wide(v) {
             let x = X::BITS;
             let (lo, hi) = (normalize128(k, x), normalize128(k >> x, x));
@@ -212,7 +211,7 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
         } else {
             return None;
         };
-        let w = wide(ssa.value(v).ty(), X::BITS)?;
+        let w = wide::<X>(ssa.value(v).ty())?;
         let mlircontext::Attribute::Int { lit, .. } = &value else { return None };
         let lit = lit.trim();
         let k = match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {

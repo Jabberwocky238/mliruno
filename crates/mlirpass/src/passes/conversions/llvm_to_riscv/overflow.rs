@@ -39,10 +39,10 @@ enum Ovf {
 /// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
 fn with_overflow<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
     let xlen = X::BITS;
-    if wide(rw.ssa().value(lhs).ty(), xlen).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
+    if wide::<X>(rw.ssa().value(lhs).ty()).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
         return with_overflow_wide::<X>(rw, op, k, lhs, rhs);
     }
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     if w == 1 {
         return false;
     }
@@ -191,7 +191,7 @@ impl<'a, X: RvXlen> Rule<'a> for SMulWide<X> {
     fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let xlen = X::BITS;
         let ty = rw.ssa().value(r.operand0).ty().clone();
-        if wide(&ty, xlen).is_none() {
+        if wide::<X>(&ty).is_none() {
             return false;
         }
         let res = rw.ssa().op(op).result(0);

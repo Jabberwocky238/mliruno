@@ -79,7 +79,7 @@ fn libm(name: &str, w: u32) -> String {
 
 /// 调 `name`（实参 `args`），结果的类型为 `res`，替换 `op`
 fn libcall<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, name: String, args: &[ValueId], res: &Type<'_>) -> bool {
-    let Some(rets) = Class::parts(res, X::BITS) else { return false };
+    let Some(rets) = Class::parts::<X>(res) else { return false };
     let Some(vals) = call(rw, op, cc, Ok(name), args, usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -166,12 +166,11 @@ impl<'a, X: RvXlen> Rule<'a> for FRem<X> {
 
 /// 符号位的整数运算：`keep` 为保留的位（其余清零）、`flip` 为异或的位，都只作用在（RV32 `f64` 的高半）最高位所在的那个字上
 fn sign_op<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, f: &dyn Fn(&mut Emit<'_, '_, '_, X>, ValueId, i64) -> ValueId) -> bool {
-    let xlen = X::BITS;
     let Some(w) = soft_width(rw, x) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     // 符号位的掩码（RV64 的 `i32` 按约定符号扩展：掩码也符号扩展）
     let sign = if w.min(X::BITS) == 32 { i64::from(i32::MIN) } else { i64::MIN };
-    if wide(e.rw.ssa().value(x).ty(), xlen).is_some() {
+    if wide::<X>(e.rw.ssa().value(x).ty()).is_some() {
         let Some((lo, hi)) = e.pair(x) else { return false };
         let hi = f(&mut e, hi, sign);
         e.replace_pair(op, lo, hi);
@@ -224,11 +223,10 @@ impl<'a, X: RvXlen> Rule<'a> for CopySign<X> {
     type Root = llvm::CopySignOp;
 
     fn rewrite(&self, r: &llvm::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let xlen = X::BITS;
         let b = r.b;
         let mut e = Emit::<X>::new(rw, op);
         // `b` 里有符号位的那个字
-        let sb = if wide(e.rw.ssa().value(b).ty(), xlen).is_some() { e.pair(b).map(|p| p.1) } else { e.get(b) };
+        let sb = if wide::<X>(e.rw.ssa().value(b).ty()).is_some() { e.pair(b).map(|p| p.1) } else { e.get(b) };
         let Some(sb) = sb else { return false };
         sign_op::<X>(e.rw, op, r.a, &|e, a, sign| {
             let k = e.li(sign);
@@ -371,7 +369,7 @@ fn from_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv<X>, signed:
     let mut e = Emit::<X>::new(rw, op);
     let Some(a) = e.get(arg) else { return false };
     let x = e.zext(a, iw);
-    let Some(rets) = Class::parts(res, X::BITS) else { return false };
+    let Some(rets) = Class::parts::<X>(res) else { return false };
     let Some(vals) = call(rw, op, cc, Ok(name), &[x], usize::MAX, &[rets]) else { return false };
     if vals.len() == 1 {
         Cast::replace(rw, op, &vals);
@@ -548,7 +546,7 @@ impl<'a, X: RvXlen> Rule<'a> for FMulAdd<X> {
     fn rewrite(&self, r: &llvm::FMulAddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(w) = soft_width(rw, r.a) else { return false };
         let cc = self.cc;
-        let Some(rets) = Class::parts(&r.res, X::BITS) else { return false };
+        let Some(rets) = Class::parts::<X>(&r.res) else { return false };
         let Some(prod) = call(rw, op, cc, Ok(alloc::format!("__mul{}3", kind(w))), &[r.a, r.b], usize::MAX, &[rets.clone()]) else { return false };
         // 积（一个或一对寄存器）作前几个实参
         let mut args = prod;

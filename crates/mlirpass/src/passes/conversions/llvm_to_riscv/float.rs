@@ -151,8 +151,7 @@ pub(super) fn fcmp_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, pr
 
 /// 整数转浮点：`signed` 为 `sitofp`
 pub(in super::super) fn int_to_fp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
     let fw = match Class::of(res) {
         Some(Class::F32) => FpWidth::F32,
         Some(Class::F64) => FpWidth::F64,
@@ -191,8 +190,7 @@ pub(super) fn cvt_to_fp<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, fw: FpWidth, wid
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 pub(in super::super) fn fp_to_int<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(res).and_then(Class::width) else { return false };
     let fw = match Class::of(rw.ssa().value(arg).ty()) {
         Some(Class::F32) => FpWidth::F32,
         Some(Class::F64) => FpWidth::F64,
@@ -255,18 +253,17 @@ impl<'a, X: RvXlen> Rule<'a> for Bitcast<X> {
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
 pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
     // `f64` 不能直接 fmv（RV32）：`i64` ↔ `f64` 经栈上的临时槽
     if !X::FMV_D {
         let from = rw.ssa().value(arg).ty().clone();
-        if wide(&from, xlen) == Some(64) && Class::of_xlen(res, xlen) == Some(Class::F64) {
+        if wide::<X>(&from) == Some(64) && Class::of_xlen::<X>(res) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
             let Some((lo, hi)) = e.pair(arg) else { return false };
             let v = pair_to_f64(&mut e, lo, hi);
             Cast::replace(e.rw, op, &[v]);
             return true;
         }
-        if wide(res, xlen) == Some(64) && Class::of_xlen(&from, xlen) == Some(Class::F64) {
+        if wide::<X>(res) == Some(64) && Class::of_xlen::<X>(&from) == Some(Class::F64) {
             let mut e = Emit::<X>::new(rw, op);
             let Some(x) = e.get(arg) else { return false };
             let (lo, hi) = f64_to_pair(&mut e, x);
@@ -274,7 +271,7 @@ pub(in super::super) fn bitcast<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, 
             return true;
         }
     }
-    let (Some(from), Some(to)) = (Class::of_xlen(rw.ssa().value(arg).ty(), xlen), Class::of_xlen(res, xlen)) else { return false };
+    let (Some(from), Some(to)) = (Class::of_xlen::<X>(rw.ssa().value(arg).ty()), Class::of_xlen::<X>(res)) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let Some(rs1) = e.get(arg) else { return false };
     // 整数 ⇄ 浮点、同类的位转换走公共的 Select；这里只剩放在通用寄存器里的半精度（同 `i16` 的位样式）
@@ -306,8 +303,7 @@ pub(in super::super) enum MinMax {
 
 /// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
 pub(in super::super) fn fmin_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen(res, xlen) else { return false };
+    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen::<X>(res) else { return false };
     let fw = if c == Class::F64 { FpWidth::F64 } else { FpWidth::F32 };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };

@@ -189,11 +189,10 @@ fn compare<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, p: ICmpPredicate, w: u32, a: 
 /// 整数比较（结果 0 / 1）：转换并替换 `op`；只给同一块里的 `cond_br` 用一次时不转（返回 `false`），留给
 /// `cond_br` 合成一条比较跳转
 pub(in super::super) fn icmp<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, p: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
-    let xlen = X::BITS;
     if fused_into_branch(rw, op).is_some() {
         return false;
     }
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
@@ -217,8 +216,7 @@ pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> 
 /// （`fmv.x.*`），选完再搬回。RV32 上 `f64` 搬不进通用寄存器，拆块用分支选（`bnez c` 跳到汇合块带 `t`，否则
 /// 落到中间块带 `f`）
 pub(in super::super) fn select<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, cond: ValueId, t: ValueId, f: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(class) = Class::of_xlen(res, xlen) else { return false };
+    let Some(class) = Class::of_xlen::<X>(res) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(c), Some(a), Some(b)) = (e.get(cond), e.get(t), e.get(f)) else { return false };
     let v = select_value(&mut e, class, c, a, b);
@@ -269,9 +267,8 @@ pub(super) fn select_branch<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, (rs1, rs2, c
 /// 整数扩展（`signed` 为符号扩展）：转换并替换 `op`。符号扩展：源已符号扩展，不用指令，`i1` 取负（0 / 1 →
 /// 0 / -1）；零扩展：`i1` 本来就是 0 / 1，更宽的零扩展后仍在目标位宽的正数范围里，符号扩展的约定不破
 pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(from) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
-    if Class::of_xlen(res, xlen).and_then(Class::width).is_none() {
+    let Some(from) = Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
+    if Class::of_xlen::<X>(res).and_then(Class::width).is_none() {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -287,9 +284,8 @@ pub(in super::super) fn extend<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, s
 
 /// 整数截断：转换并替换 `op`。截到 `i1` 取最低位，截到更窄的整数补符号扩展
 pub(in super::super) fn truncate<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let xlen = X::BITS;
-    let Some(to) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
-    if Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width).is_none() {
+    let Some(to) = Class::of_xlen::<X>(res).and_then(Class::width) else { return false };
+    if Class::of_xlen::<X>(rw.ssa().value(arg).ty()).and_then(Class::width).is_none() {
         return false;
     }
     let mut e = Emit::<X>::new(rw, op);
@@ -320,8 +316,7 @@ pub(in super::super) fn min_max_value<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, si
 
 /// 整数最小 / 最大：转换并替换 `op`
 fn min_max<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, max: bool, lhs: ValueId, rhs: ValueId) -> bool {
-    let xlen = X::BITS;
-    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let Some(w) = Class::of_xlen::<X>(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::<X>::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let v = min_max_value(&mut e, signed, max, w, a, b);

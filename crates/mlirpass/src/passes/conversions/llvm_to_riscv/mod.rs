@@ -198,7 +198,6 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
 /// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型。
 /// 结果降级成隐藏指针（见 `abi.rs`）时返回那个指针（虚拟寄存器里的拷贝）
 pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv<X>) -> Result<Option<ValueId>, PassError> {
-    let xlen = X::BITS;
     let region = ssa.op(f).region(0);
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
@@ -211,11 +210,11 @@ pub(super) fn block_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {
             let ty = b.ty(a);
-            if let Some(c) = Class::of_xlen(&ty, xlen) {
+            if let Some(c) = Class::of_xlen::<X>(&ty) {
                 b.retype_arg(a, c.virt());
                 continue;
             }
-            if wide(&ty, xlen).is_none() {
+            if wide::<X>(&ty).is_none() {
                 return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
             }
             let g: Type<'static> = Gpr::default().into();
@@ -302,7 +301,7 @@ fn entry_args<X: RvXlen>(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entr
     }
     for &a in &args {
         let ty = b.ty(a);
-        let Some(cs) = Class::parts(&ty, xlen) else {
+        let Some(cs) = Class::parts::<X>(&ty) else {
             return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器")));
         };
         classes.push(cs);
