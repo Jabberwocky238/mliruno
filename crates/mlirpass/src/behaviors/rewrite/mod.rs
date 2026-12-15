@@ -103,6 +103,43 @@ pub struct Rewriter<'s, 'a> {
     branch_map: Option<(OpId, Option<region_branch::BranchMap>)>,
     /// 转换开始前就有的 `builtin.unrealized_conversion_cast`（升序）：物化时不复用（同 MLIR：转换驱动只复用自己物化的）
     old_casts: &'s [OpId],
+    /// 驱动给的支配关系缓存（见 [`DomMemo`]）；没有时规则自己现算
+    dom_memo: Option<&'s DomMemo>,
+}
+
+/// 某个 region 的支配关系（块按 region 里的次序编号，只看从入口走得到的块）：先序区间 `[pre, post)`，a 支配 b ⇔
+/// `pre[a] <= pre[b] < post[a]`；不可达的块 `pre` 为 `usize::MAX`。`reach` 是从入口走得到的块数
+#[derive(Debug, Clone)]
+pub(crate) struct DomFacts {
+    pub(crate) region: RegionId,
+    pub(crate) index: mlircontext::IdMap<BlockId, usize>,
+    pub(crate) pre: Vec<usize>,
+    pub(crate) post: Vec<usize>,
+    pub(crate) reach: usize,
+}
+
+/// 两次改动 IR 之间共用的支配关系缓存：由重写驱动持有，凡是改了 IR（规则改写成功、折叠、删 op、区域化简……）就
+/// [`DomMemo::clear`]；规则在改 IR 之前查询（规则匹配不上时不改 IR），所以查到的总是当前 IR 的
+#[derive(Debug, Default)]
+pub(crate) struct DomMemo {
+    slot: core::cell::RefCell<Option<DomFacts>>,
+}
+
+impl DomMemo {
+    /// 作废
+    pub(crate) fn clear(&self) {
+        *self.slot.borrow_mut() = None;
+    }
+
+    /// region `r` 的支配关系：缓存的是这个 region 的就用，否则用 `make` 现算、存下
+    pub(crate) fn get(&self, r: RegionId, make: impl FnOnce() -> Option<DomFacts>) -> Option<core::cell::Ref<'_, DomFacts>> {
+        let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r);
+        if !hit {
+            let f = make()?;
+            *self.slot.borrow_mut() = Some(f);
+        }
+        core::cell::Ref::filter_map(self.slot.borrow(), Option::as_ref).ok()
+    }
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
@@ -115,7 +152,19 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             log: Vec::new(),
             branch_map: None,
             old_casts: &[],
+            dom_memo: None,
         }
+    }
+
+    /// 带上驱动的支配关系缓存（见 [`DomMemo`]）
+    pub(crate) fn with_dom_memo(mut self, m: &'s DomMemo) -> Self {
+        self.dom_memo = Some(m);
+        self
+    }
+
+    /// 驱动给的支配关系缓存
+    pub(crate) fn dom_memo(&self) -> Option<&'s DomMemo> {
+        self.dom_memo
     }
 
     /// 转换用：`old`（升序）是转换开始前就有的转换，物化时不复用

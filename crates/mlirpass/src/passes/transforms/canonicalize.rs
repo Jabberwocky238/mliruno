@@ -134,6 +134,7 @@ impl Pass for Canonicalize {
             skip,
             reachable: false,
             inert: Vec::new(),
+            dom: crate::behaviors::DomMemo::default(),
         };
         for _ in 0..self.max_iterations {
             let mut changed = d.iteration(ssa).map_err(|m| PassError::new(self.name(), m).at(op))?;
@@ -249,12 +250,15 @@ struct Driver<'p, 'a> {
     reachable: bool,
     /// 按 op 编号：0 未查，1 处理它什么也不会做（见 [`Driver::inert`]），2 可能有事
     inert: Vec<u8>,
+    /// 两次改动 IR 之间规则共用的支配关系（见 [`crate::behaviors::DomMemo`]）：每处改 IR 之后作废
+    dom: crate::behaviors::DomMemo,
 }
 
 impl<'a> Driver<'_, 'a> {
     /// 一轮；有改动返回 `true`。一轮里改动的次数超过 [`REWRITE_BUDGET`] 倍于开始时的 op 数（再加一个常数）时报错：
     /// 多半是两条规则互相改回去，任它跑会无限涨内存（变更日志、工作表）
     fn iteration(&mut self, ssa: &mut SsaCfg<'a>) -> Result<bool, alloc::string::String> {
+        self.dom.clear();
         self.work.clear();
         self.known.clear();
         let mut ops: Vec<OpId> = Vec::new();
@@ -289,6 +293,7 @@ impl<'a> Driver<'_, 'a> {
             }
             if self.dialects.trivially_dead(self.ctx, ssa, o) {
                 self.erase(ssa, o);
+                self.dom.clear();
                 changed = true;
                 continue;
             }
@@ -298,11 +303,14 @@ impl<'a> Driver<'_, 'a> {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {
                         self.work.push(o);
+                        self.dom.clear();
                         changed = true;
                         continue;
                     }
                     FoldOutcome::Replace(rs) => {
-                        if self.replace(ssa, o, rs) {
+                        let done = self.replace(ssa, o, rs);
+                        self.dom.clear();
+                        if done {
                             changed = true;
                             continue;
                         }
@@ -310,9 +318,10 @@ impl<'a> Driver<'_, 'a> {
                 }
             }
             let pass = self.pass;
-            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
+            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors).with_dom_memo(&self.dom);
             if pass.rules.apply(o, &mut rw) {
                 let log = rw.into_log();
+                self.dom.clear();
                 self.apply(ssa, log);
                 changed = true;
             }

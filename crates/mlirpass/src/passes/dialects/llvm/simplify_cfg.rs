@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Def, SsaCfg};
 
 use super::super::super::conversions::case_values;
-use crate::behaviors::uniform_block_args;
+use crate::behaviors::{uniform_block_args, DomFacts, DomMemo};
 use crate::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -358,28 +358,28 @@ fn reaches_users(ssa: &SsaCfg<'_>, succ: BlockId, defined: &[ValueId], dest: Blo
     false
 }
 
-fn thread_const(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_const(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     if let Some((Known::Const(c), t, f)) = thread(ssa, succ, operands) {
         return if c & 1 == 1 { t } else { f };
     }
-    thread_const_wide(ssa, succ, operands)
+    thread_const_wide(ssa, memo, succ, operands)
 }
 
 /// 同 [`thread_const`]，但块里可有 ptrtoint / sext / add / sub / and / or / select，块参数与结果可在块外用（改道后本块仍支配
 /// 那些用处，见 [`reaches_users`]）——Option<&T> 的空指针判别（sha1 的 iter_mut().enumerate()：到头时传空指针给下一块判空，
 /// 另一路还用这个指针）。只用于条件定为常量的线程化，且同 LLVM JumpThreading 不跨循环头：本块或新去向是循环头时不做
 /// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
-fn thread_const_wide(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
+fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let t = ssa.block(succ).last_op()?;
     let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
     let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
     // 循环头判断要从入口走一遍，放在便宜的检查之后（都是纯判断，先后不影响结果）
-    if loop_header(ssa, succ) {
+    if loop_header(ssa, memo, succ) {
         return None;
     }
     let (dest, ops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
-    if dest == succ || loop_header(ssa, dest) {
+    if dest == succ || loop_header(ssa, memo, dest) {
         return None;
     }
     let mapped = ops
@@ -407,7 +407,8 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
     let defined = pure_defs(ssa, succ, t)?;
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
     let (k, dest) = if c & 1 == 1 { (0, cb.true_dest) } else { (1, cb.false_dest) };
-    if dest == succ || cb.true_dest == cb.false_dest || ssa.block(dest).preds().len() != 1 || loop_header(ssa, succ) || loop_header(ssa, dest) {
+    let memo = rw.dom_memo();
+    if dest == succ || cb.true_dest == cb.false_dest || ssa.block(dest).preds().len() != 1 || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
         return None;
     }
     let args = ssa.block(succ).args().to_vec();
@@ -444,7 +445,7 @@ fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[Val
     if !rw.set_branch_operands(rw.behaviors().branch(), t, k, ops) {
         return None;
     }
-    thread_const_wide(rw.ssa(), succ, operands)
+    thread_const_wide(rw.ssa(), rw.dom_memo(), succ, operands)
 }
 
 /// 按边上已知的条件化简 select：`s = select c, x, y` 所在块以 `cond_br c` 结束时，`s` 的用处若只能从假边到达
@@ -628,7 +629,8 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     }
     let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
     let (dest, dops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
-    if dest == succ || loop_header(ssa, succ) || loop_header(ssa, dest) {
+    let memo = rw.dom_memo();
+    if dest == succ || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
         return None;
     }
     let r = ssa.block(succ).parent()?;
@@ -647,7 +649,7 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
 }
 
 /// `b` 是循环头：有回边进来，即某个前驱被 `b` 支配（从入口块出发、不经过 `b` 走不到它）；走太远判不了时当作是
-fn loop_header(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
+fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
     let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
     if preds.contains(&b) {
         return true;
@@ -655,6 +657,25 @@ fn loop_header(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
     let Some(entry) = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) else { return true };
     if entry == b {
         return !preds.is_empty();
+    }
+    // 有驱动给的支配关系缓存时按支配树算，结果同下面的遍历：不经过 b 从入口走得到的块 = 可达块去掉 b 的支配子树
+    // （b 不可达时就是全部可达块）；遍历超过上限返回真 ⇔ 这些块超过上限（遍历会走完它们，与次序无关）；
+    // 有前驱不在其中（不可达，或被 b 支配）→ 回边。大函数上省掉每次一遍从入口的遍历（regex parse_inner 的 instcombine）
+    if let Some(m) = memo
+        && let Some(r) = ssa.block(b).parent()
+        && let Some(f) = m.get(r, || dom_facts(ssa, r))
+        && let Some(&bi) = f.index.get(&b)
+    {
+        let b_reach = f.pre[bi] != usize::MAX;
+        let size = f.reach - if b_reach { f.post[bi] - f.pre[bi] } else { 0 };
+        if size > MAX_WALK * 4 {
+            return true;
+        }
+        let in_walk = |p: &BlockId| {
+            let Some(&pi) = f.index.get(p) else { return false };
+            f.pre[pi] != usize::MAX && !(b_reach && f.pre[bi] <= f.pre[pi] && f.pre[pi] < f.post[bi])
+        };
+        return preds.iter().any(|p| !in_walk(p));
     }
     // 不经过 b 从入口走得到的块
     let mut seen: HashSet<BlockId> = HashSet::new();
@@ -672,6 +693,41 @@ fn loop_header(ssa: &SsaCfg<'_>, b: BlockId) -> bool {
     }
     // 有前驱走不到 → 它被 b 支配 → 那条边是回边
     preds.iter().any(|p| !seen.contains(p))
+}
+
+/// region `r` 的支配关系（见 [`DomFacts`]）：块按 region 里的次序编号，后继取各块终结符的后继
+fn dom_facts(ssa: &SsaCfg<'_>, r: mlircontext::RegionId) -> Option<DomFacts> {
+    let blocks = ssa.region(r).blocks().to_vec();
+    if blocks.is_empty() {
+        return None;
+    }
+    let mut index = mlircontext::IdMap::default();
+    for (i, &b) in blocks.iter().enumerate() {
+        index.insert(b, i);
+    }
+    let succs: Vec<Vec<usize>> = blocks
+        .iter()
+        .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
+        .collect();
+    let dom = super::super::super::transforms::Dominators::new(&succs);
+    let children = dom.children();
+    let n = blocks.len();
+    let (mut pre, mut post) = (alloc::vec![usize::MAX; n], alloc::vec![0; n]);
+    let mut t = 0;
+    let mut stack = alloc::vec![(0usize, false)];
+    while let Some((v, done)) = stack.pop() {
+        if done {
+            post[v] = t;
+            continue;
+        }
+        pre[v] = t;
+        t += 1;
+        stack.push((v, true));
+        for &c in children[v].iter().rev() {
+            stack.push((c, false));
+        }
+    }
+    Some(DomFacts { region: r, index, pre, post, reach: t })
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
@@ -907,8 +963,9 @@ impl<'a> Rule<'a> for CondBr {
         let f = collapse(ssa, r.false_dest, &r.false_dest_operands);
         // 某条去向传常量、后继的条件因此确定：直接跳到后继的去向
         let parent = ssa.op(op).parent_block();
-        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(ssa, r.true_dest, &r.true_dest_operands)).flatten());
-        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, r.false_dest, &r.false_dest_operands)).flatten());
+        let memo = rw.dom_memo();
+        let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_const(ssa, memo, r.true_dest, &r.true_dest_operands)).flatten());
+        let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_const(ssa, memo, r.false_dest, &r.false_dest_operands)).flatten());
         let t = t.or_else(|| (Some(r.true_dest) != parent).then(|| thread_switch(ssa, r.true_dest, &r.true_dest_operands)).flatten());
         let f = f.or_else(|| (Some(r.false_dest) != parent).then(|| thread_switch(ssa, r.false_dest, &r.false_dest_operands)).flatten());
         // 去向用着后继的块参数挡住了改道：先转发再改道（一次只做一边）
@@ -1253,7 +1310,7 @@ impl<'a> Rule<'a> for Switch {
                 changed = true;
             }
             // 这条边传的常量定下了去向末尾 cond_br 的条件：直接接到 cond_br 的去向（同 cond_br 的线程化）
-            if let Some((d, ops)) = (Some(c.dest) != own).then(|| thread_const(ssa, c.dest, &c.operands)).flatten() {
+            if let Some((d, ops)) = (Some(c.dest) != own).then(|| thread_const(ssa, rw.dom_memo(), c.dest, &c.operands)).flatten() {
                 (c.dest, c.operands) = (d, ops);
                 changed = true;
             }
@@ -1266,7 +1323,7 @@ impl<'a> Rule<'a> for Switch {
             }
             None => (r.default_destination, r.default_operands.clone()),
         };
-        if let Some(x) = (Some(default.0) != own).then(|| thread_const(ssa, default.0, &default.1)).flatten() {
+        if let Some(x) = (Some(default.0) != own).then(|| thread_const(ssa, rw.dom_memo(), default.0, &default.1)).flatten() {
             default = x;
             changed = true;
         }

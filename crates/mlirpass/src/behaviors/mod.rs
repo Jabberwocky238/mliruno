@@ -29,7 +29,7 @@ pub(crate) use fold::strides_and_offset;
 pub(crate) use combine::Combiner;
 pub(crate) use partition::{PartitionTable, Partitioner, Sharding};
 pub use promote::{Access, Allocation, PromotableRegion, PromoteTable, SlotAccess};
-pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
+pub(crate) use rewrite::{BufferOrigin, Change, DomFacts, DomMemo, ExtractStridedMetadataConstants, concat_maps, groups_attr, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use rewrite::INLINE_ASM;
 pub(crate) use speculation::Speculation;
