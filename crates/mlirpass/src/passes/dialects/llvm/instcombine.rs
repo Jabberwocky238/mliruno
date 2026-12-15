@@ -33,7 +33,6 @@ struct Exp {
     icmpor: bool,
     xorfact: bool,
     chsel: bool,
-    udivsel: bool,
     edgerange: bool,
     truncpair: bool,
     gepsplit: bool,
@@ -48,7 +47,6 @@ impl Exp {
             icmpor: on("MLIRUNO_EXP_ICMPOR"),
             xorfact: on("MLIRUNO_EXP_XORFACT"),
             chsel: on("MLIRUNO_EXP_CHSEL"),
-            udivsel: on("MLIRUNO_EXP_UDIVSEL"),
             edgerange: on("MLIRUNO_EXP_EDGERANGE"),
             truncpair: on("MLIRUNO_EXP_TRUNCPAIR"),
             gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
@@ -1130,31 +1128,12 @@ impl<'a> Rule<'a> for AShr {
 }
 
 /// llvm.udiv
-struct UDiv {
-    x: Exp,
-}
+struct UDiv;
 
 impl<'a> Rule<'a> for UDiv {
     type Root = llvm::UDivOp;
 
     fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        // 验证中（MLIRUNO_EXP_UDIVSEL）：x / (x == 0 ? 1 : x) → zext(x != 0)（x ≠ 0 时商 1，x = 0 时 0 / 1 = 0）。
-        // 乘 1 的溢出检查写成 `(x·1) / x != 1` 后剩下的形状（serde_json 解析 key 时 String 的容量检查，每个 key 一次 udiv）
-        if self.x.udivsel
-            && let Some(w) = width(&r.res)
-            && let Some(sel) = rw.ssa().value(r.rhs).defining::<llvm::SelectOp>()
-            && let Some(c) = rw.ssa().value(sel.condition).defining::<llvm::ICmpOp>()
-            && (c.lhs == r.lhs && cint(rw.ssa(), c.rhs) == Some(0) || c.rhs == r.lhs && cint(rw.ssa(), c.lhs) == Some(0))
-            && match c.predicate {
-                ICmpPredicate::Eq => cint(rw.ssa(), sel.true_value) == Some(1) && sel.false_value == r.lhs,
-                ICmpPredicate::Ne => cint(rw.ssa(), sel.false_value) == Some(1) && sel.true_value == r.lhs,
-                _ => false,
-            }
-        {
-            let z = konst(rw, op, w, 0);
-            let nz = rw.create_value(&llvm::ICmpOp { lhs: r.lhs, rhs: z, predicate: ICmpPredicate::Ne, res: Type::int(1), ..Default::default() }, op);
-            return rw.replace_with(op, &llvm::ZExtOp { arg: nz, res: r.res.clone().into_static(), ..Default::default() });
-        }
         binary(rw, op, Bin::UDiv, r.lhs, r.rhs, &r.res)
     }
 }
@@ -2287,7 +2266,7 @@ impl<'a> Rule<'a> for ThreeWay {
 fn register(t: &mut RuleTable) {
     // 试验开关在登记时读一次（pass 建的时候），规则里不再每次调用都读环境变量
     let x = Exp::read();
-    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv { x }).add(SDiv).add(URem).add(SRem);
+    t.add(Add).add(Sub).add(Mul).add(And { x }).add(Or { x }).add(Xor { x }).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp { x }).add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
