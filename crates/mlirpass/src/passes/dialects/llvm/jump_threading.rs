@@ -26,6 +26,9 @@ use crate::{BranchTable, Pass, PassCx, PassError};
 /// 复制的合流块里纯运算的条数上限（同 LLVM `jump-threading-threshold` 的 6 条起步）
 const MAX_DUP: usize = 6;
 
+/// 按代价计（[`MAX_DUP`] 只计折不成常量的）时合流块运算总数的上限
+const MAX_DUP_TOTAL: usize = 32;
+
 /// 每个 region 至多做几次（每次改完重算 CFG）
 const MAX_THREADS: usize = 64;
 
@@ -61,6 +64,21 @@ fn cheap(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         || x.is::<llvm::ConstantOp>()
 }
 
+/// 两块穿透时还能复制的：纯运算，以及非 volatile、非原子的读写（沿两条互不相交的路径各执行一次，读写序列不变）
+fn dupable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    if cheap(ssa, o) {
+        return true;
+    }
+    let x = ssa.op(o);
+    if let Some(l) = x.get::<llvm::LoadOp>() {
+        return !l.volatile_ && l.ordering.is_none();
+    }
+    if let Some(st) = x.get::<llvm::StoreOp>() {
+        return !st.volatile_ && st.ordering.is_none();
+    }
+    false
+}
+
 /// 按位宽 `w` 符号扩展
 fn sext(v: u64, w: u32) -> i64 {
     if w >= 64 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) }
@@ -68,6 +86,11 @@ fn sext(v: u64, w: u32) -> i64 {
 
 /// 在 `env`（块参数 → 常量）下算 `v`；算不出返回 `None`。只看块 `b` 里的运算
 fn eval(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], b: mlircontext::BlockId, depth: u32) -> Option<u64> {
+    eval_in(ssa, v, env, &[b], depth)
+}
+
+/// 同 [`eval`]，运算可以在 `bs` 里任一块
+fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlircontext::BlockId], depth: u32) -> Option<u64> {
     if let Some(c) = cint(ssa, v) {
         return Some(c);
     }
@@ -78,11 +101,11 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], b: mlircontext::Bl
         return None;
     }
     let d = ssa.value(v).defining_op()?;
-    if ssa.op(d).parent_block() != Some(b) {
+    if !ssa.op(d).parent_block().is_some_and(|pb| bs.contains(&pb)) {
         return None;
     }
     let w = width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
-    let ev = |x: ValueId| eval(ssa, x, env, b, depth - 1);
+    let ev = |x: ValueId| eval_in(ssa, x, env, bs, depth - 1);
     let op = ssa.op(d);
     let r = if let Some(x) = op.get::<llvm::AddOp>() {
         ev(x.lhs)?.wrapping_add(ev(x.rhs)?)
@@ -167,9 +190,16 @@ impl JumpThreading {
                 continue;
             }
             let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| o != term).collect();
-            if ops.len() > MAX_DUP || !ops.iter().all(|&o| cheap(ssa, o)) {
+            // 试验中（开关 MLIRUNO_EXP_JTCOST）：复制上限只计代入常量后折不成常量的运算（同 LLVM 的代价估计扣掉会折掉的
+            // 指令），总数另设上限 MAX_DUP_TOTAL——hex decode 里 GenericShunt 的 Option<Result<u8>> 判别值合流块十来条运算，
+            // 判别值传常量时几乎全部折掉
+            let cost_mode = std::env::var_os("MLIRUNO_EXP_JTCOST").is_some();
+            let limit = if cost_mode { MAX_DUP_TOTAL } else { MAX_DUP };
+            // 两块穿透（cost_mode）时 B 里允许读写；单块穿透仍只认纯运算（见下面 eval 前的判断）
+            if ops.len() > limit || !ops.iter().all(|&o| if cost_mode { dupable(ssa, o) } else { cheap(ssa, o) }) {
                 continue;
             }
+            let b_pure = ops.iter().all(|&o| cheap(ssa, o));
             let args: Vec<ValueId> = ssa.block(b).args().to_vec();
             if args.is_empty() {
                 continue;
@@ -185,7 +215,24 @@ impl JumpThreading {
                 if env.is_empty() {
                     continue;
                 }
-                let Some(c) = eval(ssa, cb.condition, &env, b, 8) else { continue };
+                let Some(c) = eval(ssa, cb.condition, &env, b, 8) else {
+                    // 穿过两个块（同 LLVM threadThroughTwoBasicBlocks；开关 MLIRUNO_EXP_JTCOST）：B 的分支与块参数无关、一边是
+                    // 直接 unreachable 的块（越界 / 溢出的 panic），另一边 C 只有 B 一个前驱、C 的分支由 B 的块参数定——hex decode
+                    // 的判别值合流块后面先查一次 enumerate 计数溢出、再判判别值
+                    if cost_mode && self.thread_two(cx, ssa, r, &cfg, &headers, (p, pt, pi), b, &cb, &args, &pbr.dest_operands, &ops, &env) {
+                        return true;
+                    }
+                    continue;
+                };
+                if !b_pure {
+                    continue;
+                }
+                if cost_mode {
+                    let left = ops.iter().filter(|&&o| ssa.op(o).results().iter().any(|&v| eval(ssa, v, &env, b, 8).is_none())).count();
+                    if left > MAX_DUP {
+                        continue;
+                    }
+                }
                 let (s, t, s_ops) = if c & 1 == 1 { (cb.true_dest, cb.false_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.true_dest, cb.false_dest_operands.clone()) };
                 let Some(si) = cfg.index(s) else { continue };
                 if s == t || cfg.dominates(si, pi) {
@@ -197,6 +244,107 @@ impl JumpThreading {
             }
         }
         false
+    }
+
+    /// 两块穿透：见 [`Self::thread_one`] 里的说明；做了返回真
+    #[allow(clippy::too_many_arguments)]
+    fn thread_two(
+        &self,
+        cx: PassCx<'_>,
+        ssa: &mut SsaCfg<'_>,
+        r: RegionId,
+        cfg: &Cfg,
+        headers: &[usize],
+        (p, pt, pi): (BlockId, OpId, usize),
+        b: BlockId,
+        cb: &llvm::CondBrOp,
+        args: &[ValueId],
+        incoming: &[ValueId],
+        b_ops: &[OpId],
+        env: &[(ValueId, u64)],
+    ) -> bool {
+        let cold = |x: BlockId| ssa.block(x).last_op().is_some_and(|t| ssa.op(t).is::<llvm::UnreachableOp>()) && ssa.block(x).len() <= 3;
+        let (c, c_ops_in, cold_side) = if cold(cb.true_dest) && !cold(cb.false_dest) {
+            (cb.false_dest, &cb.false_dest_operands, true)
+        } else if cold(cb.false_dest) && !cold(cb.true_dest) {
+            (cb.true_dest, &cb.true_dest_operands, false)
+        } else {
+            return false;
+        };
+        let _ = cold_side;
+        let Some(ci) = cfg.index(c) else { return false };
+        if !c_ops_in.is_empty() || cfg.preds[ci] != [cfg.index(b).unwrap_or(usize::MAX)] || headers.contains(&ci) || c == b {
+            return false;
+        }
+        let Some(ct) = ssa.block(c).last_op() else { return false };
+        let Some(ccb) = ssa.op(ct).get::<llvm::CondBrOp>() else { return false };
+        let c_ops: Vec<OpId> = ssa.block(c).ops().filter(|&o| o != ct).collect();
+        if c_ops.len() + b_ops.len() > MAX_DUP_TOTAL || !c_ops.iter().all(|&o| dupable(ssa, o)) || ccb.true_dest == ccb.false_dest {
+            return false;
+        }
+        let Some(k) = eval_in(ssa, ccb.condition, env, &[b, c], 8) else { return false };
+        let left = b_ops.iter().chain(&c_ops).filter(|&&o| ssa.op(o).results().iter().any(|&v| eval_in(ssa, v, env, &[b, c], 8).is_none())).count();
+        if left > MAX_DUP {
+            return false;
+        }
+        let (s, s_ops) = if k & 1 == 1 { (ccb.true_dest, ccb.true_dest_operands.clone()) } else { (ccb.false_dest, ccb.false_dest_operands.clone()) };
+        // S 可以支配 P（S 是循环头、这条路回到循环开头：多出一条回边，SSA 修补照样处理环）
+        if s == c || s == b || cfg.index(s).is_none() {
+            return false;
+        }
+        let _ = pi;
+        // B、C 里定义、在两块外有用处的值
+        let outside = |ssa: &SsaCfg<'_>, defs: Vec<ValueId>| -> Vec<(ValueId, Vec<mlirformat::Use>)> {
+            defs.into_iter()
+                .map(|x| (x, ssa.value(x).uses().iter().filter(|u| { let q = block_in(ssa, u.op, r); q != Some(b) && q != Some(c) }).cloned().collect::<Vec<_>>()))
+                .filter(|(_, us)| !us.is_empty())
+                .collect()
+        };
+        let b_defs: Vec<ValueId> = args.iter().copied().chain(b_ops.iter().flat_map(|&o| ssa.op(o).results().to_vec())).collect();
+        let c_defs: Vec<ValueId> = c_ops.iter().flat_map(|&o| ssa.op(o).results().to_vec()).collect();
+        let (bo, co) = (outside(ssa, b_defs), outside(ssa, c_defs));
+        // 复制：nb = B 的运算 + B 的分支（C 一侧改到 nc），nc = C 的运算 + 直接跳 S
+        let nb = ssa.region_mut(r).add_block();
+        let nc = ssa.region_mut(r).add_block();
+        let mut map = Mapping::new();
+        for (&a, &v) in args.iter().zip(incoming) {
+            map.map_value(a, v);
+        }
+        for &o in b_ops {
+            let cl = ssa.op_mut(o).clone_op(&mut map);
+            ssa.op_mut(cl).insert(At::End(nb));
+        }
+        map.map_block(c, nc);
+        let bt = ssa.block(b).last_op().expect("B ends in cond_br");
+        let tcl = ssa.op_mut(bt).clone_op(&mut map);
+        ssa.op_mut(tcl).insert(At::End(nb));
+        for &o in &c_ops {
+            let cl = ssa.op_mut(o).clone_op(&mut map);
+            ssa.op_mut(cl).insert(At::End(nc));
+        }
+        let dest_operands: Vec<ValueId> = s_ops.iter().map(|&v| map.value(v)).collect();
+        Build::new(ssa, cx.dialects()).op(&llvm::BrOp { dest: s, dest_operands, ..Default::default() }, At::End(nc));
+        let h = self.branches.get(ssa.op(pt).data().name()).expect("llvm.br is a branch");
+        h.set_operands(ssa, pt, 0, Vec::new());
+        ssa.op_mut(pt).set_successor(0, nb);
+        let _ = p;
+        // SSA 修补
+        let Some(cfg2) = Cfg::new(ssa, r) else { return true };
+        for (defs, db, cb_) in [(bo, b, nb), (co, c, nc)] {
+            let (Some(di), Some(ni)) = (cfg2.index(db), cfg2.index(cb_)) else { continue };
+            for (x, uses) in defs {
+                let mut up = Updater { cfg: &cfg2, branches: &self.branches, b: di, nb: ni, x, xc: map.value(x), memo: IdMap::default() };
+                for u in uses {
+                    let Some(ub) = block_in(ssa, u.op, r).and_then(|q| cfg2.index(q)) else { continue };
+                    if Some(ub) == cfg2.index(nb) || Some(ub) == cfg2.index(nc) {
+                        continue;
+                    }
+                    let v = up.value_in(ssa, ub, 0);
+                    ssa.op_mut(u.op).set_operand(u.index as usize, v);
+                }
+            }
+        }
+        true
     }
 
     /// 改写：给 P 复制一份 B（块参数换成 P 传的值），末尾直接跳 S；P 改跳到复制的块。之后 B 里定义的每个值有两个定义
