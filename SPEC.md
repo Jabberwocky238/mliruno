@@ -1909,3 +1909,10 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - 前端（exts/rustc_codegen_mliruno，**1f**）：`invoke` / 清理块 / `landingpad`（`llvm.landingpad` + personality `rust_eh_personality`），catch_unwind 不再恒返回 0；`-Cpanic=abort` 时照旧不生成。
 - 后端 CFI（**73**）：寄存器分配 / 分配后按最终帧布局给出每个函数的 CFI（CFA 规则、被调者保存寄存器的存放位置、prologue/epilogue 处的变化），mlirtarget 写 ELF `.eh_frame`（CIE + FDE，带 LSDA 指针）和 `.gcc_except_table`（调用点表，照 LLVM 的 EHStreamer）；先 aarch64-linux，再 x86-64、riscv64。
 - 验收：19 个 crate 的测试 mliruno 侧与 LLVM 侧结果一致（含 should_panic）；产物在不 panic 的路径上逐字节不变或更快（`.eh_frame` 是只读数据，不进热路径）。统计在完成前把 should_panic 用例单列。
+
+### 12.23 代码质量待办（bc9850 清单，2026-12-15；全文见 bc9850 的 quality.md）
+
+- J23（用户 12-15 定）：同一族指令按宽度拆成多个 op 的，宽度做成 op 结构体的枚举参数（字段），不按 8/16/32/64 后缀拆 op；`scripts/x86/gen_simd.py` 生成的 369 族 1248 个 op 照此合并，顶层手写 `x86.adc_rr` 那种一 op 管四宽度的做法为准；汇编 / 机器码逐字节不变（mc 对拍）。待派（m5 判完后）。
+- J24：按地址宽 `_32/_64` 拆、格式相同的 12 对（invlpgb、vmrun、vmload、monitor[x]、clzero、invlpga、maskmovdqu）进类型参数 `X86<Bits..>`；J25：simd/ 里约 2188 个标量 / APX / 系统指令挪出；J26：顶层 alu/jump/mov/stack/ctrl 手写 Fields 影子结构体交宏生成；K27：gpu_type!/shape_type!/tosa_type!、any_of_tuple! 重复宏体去重。待派。
+- E16（用户派 bc9850）：支配树在 moremath 里实现成独立数据结构，替换各套；E15 块序号线性查找 → 1f / 73 / 43 / 5b；E17、F18/F19、G20 → 43（先出方案）；H21 → 5b；I22 单测稍后点名。
+- `src/main/uno-opt.rs` 帮助文本里 3 处"（regalloc2）"改 unoalloc（原主人 d7 已不在，随下一次改该文件的人顺手做）。
