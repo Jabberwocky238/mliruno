@@ -1450,7 +1450,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 源与目标是同一个物理寄存器的拷贝：使用者改用源，拷贝删掉（sp 的除外）
     /// 组元组的合并（同 LLVM 合并 REG_SEQUENCE）：组元组前拷进第 `i` 个单元的输入，只给这次拷贝用、在同一块里定义、
     /// 定义到拷贝之间没有调用也没人读写那个单元时，把定义直接改到那个单元上；拷贝成了自拷贝，由 [`Func::drop_self_copies`] 删掉。
-    /// 输入是读改写链（`ext` 起头、一串 `ins` 复用它）时整条链一起改：链上每个值都只给下一环用、同一块、原是虚拟寄存器
+    /// 输入是读改写链（`ext` 起头、一串 `ins` 复用它）时整条链一起改：链上每个值都只给下一环用、同一块、原是虚拟寄存器。
+    /// 输入本身（链尾）还有别的用处时（同一块里），查冲突的区间延到它最后一次被用，元组与拷贝的结果读这个单元不算冲突
+    /// （元组只被读，单元里一直是这个值）
     fn merge_tuple_inputs(&mut self, prog: &Prog, env: &MachineEnv) {
         let roles = self.isa.roles();
         let virt: BTreeSet<ValueId> = prog.virtual_defs().iter().copied().collect();
@@ -1473,7 +1475,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let mut head = None;
                 let mut v = p;
                 loop {
-                    let ok = ssa.value(v).uses().len() == 1 && virt.contains(&v) && matches!(self.isa.reg_of(ssa.value(v).ty()), Some((c, Some(_))) if c == base);
+                    let ok = (v == p || ssa.value(v).uses().len() == 1) && virt.contains(&v) && matches!(self.isa.reg_of(ssa.value(v).ty()), Some((c, Some(_))) if c == base);
                     let Some(d) = ssa.value(v).defining_op().filter(|&d| ok && ssa.op(d).parent_block() == Some(b)) else { break };
                     if roles.is_call(ssa, d) || self.isa.tuple_op(ssa, d).is_some() || chain.len() > 64 {
                         break;
@@ -1492,6 +1494,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 let unit = Loc::Reg(base.index() as u8, u);
                 let touches = |v: ValueId| {
                     !chain.contains(&v)
+                        && v != m
+                        && v != self.ssa().op(t).result(0)
                         && match self.isa.reg_of(ssa.value(v).ty()) {
                             Some((c, Some(n))) => pieces(env, c, Loc::Reg(c.index() as u8, n)).contains(&unit),
                             _ => false,
@@ -1502,6 +1506,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 if from >= to {
                     continue;
                 }
+                // 输入的其他用处：都在这一块里，区间延到最后一个
+                let Some(last) = ssa.value(p).uses().iter().map(|u| ops.iter().position(|&o| o == u.op)).collect::<Option<Vec<usize>>>().and_then(|v| v.into_iter().max()) else { continue };
+                let to = to.max(last);
                 let ok = ops[from..to].iter().all(|&o| (o == d || !roles.is_call(ssa, o)) && !ssa.op(o).operands().iter().chain(ssa.op(o).results()).any(|&v| touches(v)));
                 if !ok {
                     continue;
