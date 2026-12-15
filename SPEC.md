@@ -1910,7 +1910,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - 后端 CFI（**73**）：寄存器分配 / 分配后按最终帧布局给出每个函数的 CFI（CFA 规则、被调者保存寄存器的存放位置、prologue/epilogue 处的变化），mlirtarget 写 ELF `.eh_frame`（CIE + FDE，带 LSDA 指针）和 `.gcc_except_table`（调用点表，照 LLVM 的 EHStreamer）；先 aarch64-linux，再 x86-64、riscv64。
 - 验收：19 个 crate 的测试 mliruno 侧与 LLVM 侧结果一致（含 should_panic）；产物在不 panic 的路径上逐字节不变或更快（`.eh_frame` 是只读数据，不进热路径）。统计在完成前把 should_panic 用例单列。
 
-### 12.23 代码质量待办（bc9850 清单，2026-12-15；全文见 bc9850 的 quality.md）
+### 12.23 代码质量待办（bc9850 清单，2026-12-15；全文 A–P 节存于 ~/.cache/mliruno-share/quality.md）
 
 - J23（用户 12-15 定）：同一族指令按宽度拆成多个 op 的，宽度做成 op 结构体的枚举参数（字段），不按 8/16/32/64 后缀拆 op；`scripts/x86/gen_simd.py` 生成的 369 族 1248 个 op 照此合并，顶层手写 `x86.adc_rr` 那种一 op 管四宽度的做法为准；汇编 / 机器码逐字节不变（mc 对拍）。待派（m5 判完后）。
 - J24：按地址宽 `_32/_64` 拆、格式相同的 12 对（invlpgb、vmrun、vmload、monitor[x]、clzero、invlpga、maskmovdqu）进类型参数 `X86<Bits..>`；J25：simd/ 里约 2188 个标量 / APX / 系统指令挪出；J26：顶层 alu/jump/mov/stack/ctrl 手写 Fields 影子结构体交宏生成；K27：gpu_type!/shape_type!/tosa_type!、any_of_tuple! 重复宏体去重。待派。
