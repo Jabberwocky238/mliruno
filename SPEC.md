@@ -1713,7 +1713,7 @@ itoa 1.73×、ryu 1.72×、adler32 1.70×、libm 1.65×、deflate 1.36×、sha51
   - regex_lite dev 卡死（采样九成多在 loops.rs:150）：loops() 只走各循环自己的块，加循环嵌套树 nest()，remat 沿嵌套树找；
     licm 插前置块一轮插完（47fb4462b）。
   - hex（5b 读反汇编）：①解码 Result 的 4 字节槽 i32 / i8 混合读写 + 部分 memcpy → llvm-sroa 整数加宽（同 LLVM，6837840cd）；
-    剩 3 字节槽之间的 memcpy 链（要 i24 或合并复制链，待量）。②"两次的常量循环"实为 Result 判别值（前驱传 0 / -1，合流块
+    3 字节槽之间的 memcpy 链已消失（12-14 5b 复查：hexrt 选指令前无 memcpy / memmove，CPYFWD2 / SROA16 开关与否相同）。②"两次的常量循环"实为 Result 判别值（前驱传 0 / -1，合流块
     add / icmp / select 后 switch）→ 跳转线程认 switch 型后继（thread_switch，含 ptrtoint null；同处修好 43 的 sha1 取数据循环出口，ad592466e）。
   - 中端 SwitchToLookupTable：`llvm-switch-to-table`（f02a9abb6；1f 接进管线 bc93ade93）。循环展开门限放宽为直接 200 / 试展开 ≤600（42 定数，43 改，87a505239）。
 
