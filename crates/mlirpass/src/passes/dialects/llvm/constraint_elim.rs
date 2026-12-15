@@ -11,7 +11,8 @@
 //!   消元后按系数的最大公约数取整）。比较能证真或证假时换成 `i1` 常量。
 //! - 每个变量另加整数范围分析（`IntRanges`）给出的无符号上下界作事实。
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
+use core::cell::RefCell;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Traits, ValueId};
@@ -122,6 +123,26 @@ struct Decomp {
     cond: Vec<(Row, Lin)>,
 }
 
+/// 试验开关：循环不变式归纳（[`loop_invariants`]）及它用到的几处分解（有符号比较、trunc、cttz、带一个前提的不回绕事实）
+fn loopinv() -> bool {
+    std::env::var_os("MLIRUNO_EXP_LOOPINV").is_some()
+}
+
+/// select 是无符号 min（`Some(true)`）/ max（`Some(false)`）的形状（cmp::min / max）
+fn umin_umax(ssa: &SsaCfg<'_>, sel: &llvm::SelectOp) -> Option<bool> {
+    let c = ssa.value(sel.condition).defining::<llvm::ICmpOp>()?;
+    let (p, q) = (c.lhs, c.rhs);
+    let same = sel.true_value == p && sel.false_value == q;
+    let swapped = sel.true_value == q && sel.false_value == p;
+    match c.predicate {
+        ICmpPredicate::Ult | ICmpPredicate::Ule if same => Some(true),
+        ICmpPredicate::Ugt | ICmpPredicate::Uge if swapped => Some(true),
+        ICmpPredicate::Ugt | ICmpPredicate::Uge if same => Some(false),
+        ICmpPredicate::Ult | ICmpPredicate::Ule if swapped => Some(false),
+        _ => None,
+    }
+}
+
 fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     let plain = || Decomp { lin: Lin::var(v), ..Default::default() };
     if let Some(c) = cint(ssa, v) {
@@ -135,20 +156,11 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     // 无符号 min / max 形状的 select（cmp::min / max）：v ≤ p、v ≤ q（umin）或 v ≥ p、v ≥ q（umax）。deflate find_match 的
     // `max_match_len = min(258, x)`。试验中：开关 MLIRUNO_EXP_CONJ
     if let Some(sel) = op.get::<llvm::SelectOp>()
-        && std::env::var_os("MLIRUNO_EXP_CONJ").is_some()
+        && (std::env::var_os("MLIRUNO_EXP_CONJ").is_some() || loopinv())
         && let Some(c) = ssa.value(sel.condition).defining::<llvm::ICmpOp>()
     {
         let (p, q) = (c.lhs, c.rhs);
-        let same = sel.true_value == p && sel.false_value == q;
-        let swapped = sel.true_value == q && sel.false_value == p;
-        let min = match c.predicate {
-            ICmpPredicate::Ult | ICmpPredicate::Ule if same => Some(true),
-            ICmpPredicate::Ugt | ICmpPredicate::Uge if swapped => Some(true),
-            ICmpPredicate::Ugt | ICmpPredicate::Uge if same => Some(false),
-            ICmpPredicate::Ult | ICmpPredicate::Ule if swapped => Some(false),
-            _ => None,
-        };
-        if let Some(min) = min {
+        if let Some(min) = umin_umax(ssa, &sel) {
             let me = Lin::var(v);
             let mut facts: Vec<Row> = Vec::new();
             for x in [p, q] {
@@ -167,6 +179,29 @@ fn decompose(ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     if let Some(z) = op.get::<llvm::ZExtOp>() {
         return decompose(ssa, z.arg, depth - 1);
+    }
+    if loopinv() {
+        // cttz ≤ 位宽
+        if op.get::<llvm::CountTrailingZerosOp>().is_some()
+            && let Some(w) = width(ssa.value(v).ty())
+        {
+            return Decomp { lin: Lin::var(v), facts: alloc::vec![Lin::var(v).add(&Lin::konst(i128::from(w)), -1)], ..Default::default() };
+        }
+        // trunc：源值放得下（≤ 2^w − 1）时与源值相等——带前提的事实，证不出时 v 仍只是变量
+        if let Some(t) = op.get::<llvm::TruncOp>()
+            && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w < 64)
+        {
+            let d = decompose(ssa, t.arg, depth - 1);
+            if !d.needs.is_empty() {
+                return plain();
+            }
+            let me = Lin::var(v);
+            let need = Lin::konst((1i128 << w) - 1).add(&d.lin, -1);
+            let mut cond = d.cond;
+            cond.push((me.add(&d.lin, -1), need.clone()));
+            cond.push((d.lin.add(&me, -1), need));
+            return Decomp { lin: me, needs: Vec::new(), facts: d.facts, cond };
+        }
     }
     if let Some(s) = op.get::<llvm::LShrOp>() {
         if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 62) {
@@ -273,6 +308,16 @@ fn no_wrap(_: &SsaCfg<'_>, v: ValueId, lin: Lin, parts: [Decomp; 2]) -> Decomp {
     let me = Lin::var(v);
     // 子式自己带前提（如 add x, -c 要 x ≥ c）时这条事实不一定成立：不加（与原来一样只当变量，不引入新前提）
     if !a.needs.is_empty() || !b.needs.is_empty() {
+        // 只有一个前提时记成带前提的事实（前提成立时子式就是它的线性式）：find_match 的 probe_len = (p − pos) + tz / 8
+        if loopinv() && a.needs.len() + b.needs.len() == 1 {
+            let need = a.needs.iter().chain(&b.needs).next().cloned().unwrap_or_default();
+            let mut facts = a.facts;
+            facts.extend(b.facts);
+            let mut cond = a.cond;
+            cond.extend(b.cond);
+            cond.push((me.add(&lin, -1), need));
+            return Decomp { lin: me, needs: Vec::new(), facts, cond };
+        }
         return Decomp { lin: me, ..Default::default() };
     }
     let mut facts = a.facts;
@@ -315,7 +360,25 @@ fn infeasible(mut rows: Vec<Row>, rng: &IntRanges) -> bool {
         }
     }
     rows = rows.into_iter().map(tighten).collect();
-    for v in vars {
+    // 验证中（MLIRUNO_EXP_LOOPINV）：每步先消正负两边条数乘积最小的变量（固定按编号消时 compress_inner 的回边证明
+    // 动辄上千条、超上限放弃）
+    let greedy = loopinv();
+    let mut vars = vars;
+    while !vars.is_empty() {
+        let v = if greedy {
+            let cost = |v: &Var| {
+                let (p, n) = rows.iter().fold((0usize, 0usize), |(p, n), r| match r.coef.get(v).copied().unwrap_or(0) {
+                    c if c > 0 => (p + 1, n),
+                    c if c < 0 => (p, n + 1),
+                    _ => (p, n),
+                });
+                p * n
+            };
+            let at = (0..vars.len()).min_by_key(|&i| cost(&vars[i])).unwrap_or(0);
+            vars.remove(at)
+        } else {
+            vars.remove(0)
+        };
         let (mut pos, mut neg, mut rest): (Vec<Row>, Vec<Row>, Vec<Row>) = (Vec::new(), Vec::new(), Vec::new());
         for r in rows {
             match r.coef.get(&v).copied().unwrap_or(0) {
@@ -340,14 +403,39 @@ fn infeasible(mut rows: Vec<Row>, rng: &IntRanges) -> bool {
         if rest.len() > MAX_ROWS {
             return false;
         }
+        // 重复的行去掉
+        if greedy {
+            rest.sort_by(|a, b| (&a.coef, a.k).cmp(&(&b.coef, b.k)));
+            rest.dedup();
+        }
         rows = rest;
     }
     rows.iter().any(|r| r.coef.is_empty() && r.k > 0)
 }
 
+/// 与 `lin` 相关的事实：从 `lin` 的变量出发、经共有变量连到的（至多三层）；其余的事实对证 `lin` 没用（去掉事实只会证得少，不会错）
+fn relevant(facts: &[Row], lin: &Lin) -> Vec<Row> {
+    let mut seen: BTreeSet<Var> = lin.coef.keys().copied().collect();
+    let mut keep = alloc::vec![false; facts.len()];
+    for _ in 0..3 {
+        let mut grew = false;
+        for (i, r) in facts.iter().enumerate() {
+            if !keep[i] && (r.coef.is_empty() || r.coef.keys().any(|v| seen.contains(v))) {
+                keep[i] = true;
+                seen.extend(r.coef.keys().copied());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    facts.iter().zip(keep).filter(|(_, k)| *k).map(|(r, _)| r.clone()).collect()
+}
+
 /// 已知事实下能证出 `lin ≤ 0`
 fn proves(facts: &[Row], lin: &Lin, rng: &IntRanges) -> bool {
-    let mut rows = facts.to_vec();
+    let mut rows = if loopinv() { relevant(facts, lin) } else { facts.to_vec() };
     // 取反：lin ≥ 1，即 -lin + 1 ≤ 0
     rows.push(lin.scale(-1).add(&Lin::konst(1), 1));
     infeasible(rows, rng)
@@ -375,7 +463,10 @@ fn inverse(p: ICmpPredicate) -> Option<ICmpPredicate> {
         ICmpPredicate::Uge => ICmpPredicate::Ult,
         ICmpPredicate::Eq => ICmpPredicate::Ne,
         ICmpPredicate::Ne => ICmpPredicate::Eq,
-        _ => return None,
+        ICmpPredicate::Slt => ICmpPredicate::Sge,
+        ICmpPredicate::Sle => ICmpPredicate::Sgt,
+        ICmpPredicate::Sgt => ICmpPredicate::Sle,
+        ICmpPredicate::Sge => ICmpPredicate::Slt,
     })
 }
 
@@ -402,12 +493,27 @@ fn fact_rows(ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Option<(Vec<R
             return Some((rows, Vec::new(), Vec::new()));
         }
     }
+    // 有符号比较：两边都 ≤ 2^(w−1) − 1（非负）时同无符号比较——两条前提（验证中：MLIRUNO_EXP_LOOPINV）
+    let unsigned = |p: ICmpPredicate| match p {
+        ICmpPredicate::Slt => Some(ICmpPredicate::Ult),
+        ICmpPredicate::Sle => Some(ICmpPredicate::Ule),
+        ICmpPredicate::Sgt => Some(ICmpPredicate::Ugt),
+        ICmpPredicate::Sge => Some(ICmpPredicate::Uge),
+        _ => None,
+    };
+    let signed = if loopinv() { unsigned(pred).zip(width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)) } else { None };
+    let pred = signed.map_or(pred, |(u, _)| u);
     let (a, b) = (decompose(ssa, cmp.lhs, DEPTH), decompose(ssa, cmp.rhs, DEPTH));
     let mut rows = as_rows(pred, &a.lin, &b.lin)?;
     rows.extend(a.facts);
     rows.extend(b.facts);
     let mut needs = a.needs;
     needs.extend(b.needs);
+    if let Some((_, w)) = signed {
+        let smax = Lin::konst((1i128 << (w - 1)) - 1);
+        needs.push(smax.add(&a.lin, -1));
+        needs.push(smax.add(&b.lin, -1));
+    }
     let mut cond = a.cond;
     cond.extend(b.cond);
     Some((rows, needs, cond))
@@ -608,13 +714,225 @@ fn induction_facts(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges) -> Ve
 }
 
 /// 块 `b` 处成立的事实（含循环头的归纳事实，见 [`induction_facts`]）
-fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, true)
+fn facts_at(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, memo: &InvMemo) -> Vec<Row> {
+    facts_from(ssa, cfg, b, rng, if loopinv() { Ind::Full(memo) } else { Ind::Old }, None, &[])
 }
 
 /// 同 [`facts_at`]，不含归纳事实（证归纳事实的前提时用）
 fn facts_at_plain(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges) -> Vec<Row> {
-    facts_from(ssa, cfg, b, rng, false)
+    facts_from(ssa, cfg, b, rng, Ind::Off, None, &[])
+}
+
+/// 支配者里的循环头加什么归纳事实
+#[derive(Clone, Copy)]
+enum Ind<'m> {
+    /// 不加
+    Off,
+    /// [`induction_facts`]（开关关着时）
+    Old,
+    /// [`InvMemo`] 里回边处不用别的循环事实证出的那份
+    Shallow(&'m InvMemo),
+    /// [`InvMemo`] 里回边处用了别的循环 `Shallow` 事实证出的那份
+    Full(&'m InvMemo),
+}
+
+/// 每个循环头的归纳事实（[`induction_facts`] + [`loop_invariants`]），一个区域里只算一次
+#[derive(Default)]
+struct InvMemo {
+    full: RefCell<BTreeMap<usize, Vec<Row>>>,
+    shallow: RefCell<BTreeMap<usize, Vec<Row>>>,
+}
+
+impl InvMemo {
+    fn get(&self, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, full: bool) -> Vec<Row> {
+        let map = if full { &self.full } else { &self.shallow };
+        if let Some(r) = map.borrow().get(&h) {
+            return r.clone();
+        }
+        let mut r = induction_facts(ssa, cfg, h, rng);
+        r.extend(loop_invariants(ssa, cfg, h, rng, if full { Ind::Shallow(self) } else { Ind::Off }));
+        map.borrow_mut().insert(h, r.clone());
+        r
+    }
+}
+
+/// 候选不变式 `c`（`≤ 0`，含循环头参数）在头参数换成 `at` 后由 `known` 证得出：换进去的值先分解（附带事实、前提一并用）；
+/// 只含一个头参数、换进去的是 min（证下界）/ max（证上界）时两边各证一次
+fn holds_with(ssa: &SsaCfg<'_>, rng: &IntRanges, known: &[Row], c: &Row, args: &[ValueId], at: &[ValueId], split: u32) -> bool {
+    let present: Vec<usize> = (0..args.len()).filter(|&i| c.coef.contains_key(&args[i]) && at[i] != args[i]).collect();
+    if let [i] = present[..]
+        && split > 0
+        && let Some(sel) = ssa.value(at[i]).defining::<llvm::SelectOp>()
+        && let Some(min) = umin_umax(ssa, &sel)
+        && (c.coef[&args[i]] < 0) == min
+    {
+        let (mut t, mut f) = (at.to_vec(), at.to_vec());
+        t[i] = sel.true_value;
+        f[i] = sel.false_value;
+        return holds_with(ssa, rng, known, c, args, &t, split - 1) && holds_with(ssa, rng, known, c, args, &f, split - 1);
+    }
+    let mut known = known.to_vec();
+    let (mut conds, mut needs) = (Vec::new(), Vec::new());
+    // 同时代换：先取出各头参数的系数
+    let mut r = c.clone();
+    let coefs: Vec<(usize, i128)> = present.iter().map(|&i| (i, r.coef.remove(&args[i]).unwrap_or(0))).collect();
+    for (i, s) in coefs {
+        let d = decompose(ssa, at[i], DEPTH);
+        r = r.add(&d.lin.scale(s), 1);
+        known.extend(d.facts);
+        conds.extend(d.cond);
+        needs.extend(d.needs);
+    }
+    add_cond(&mut known, &conds, rng);
+    needs.iter().all(|n| proves(&known, &n.scale(-1), rng)) && proves(&known, &r, rng)
+}
+
+/// 循环头 `h` 的不变式（验证中：MLIRUNO_EXP_LOOPINV）：候选取自 ① 进来时成立的、只含进来的值与循环外的值的事实（把进来的值换成
+/// 头参数）② 每圈都经过的分支里头参数与循环外的值的比较（两个方向）③ 计数器 k（+1）与常量步长 d 的参数 a：a = a₀ + d·(k − k₀)
+/// （d > 0 也做：不回绕由归纳假设证）。进来那条边证得出、且假设全部候选在头部成立时每条回边上都证得出的留下（Houdini：
+/// 证不出的去掉再来，直到不变）。deflate find_match 的 match_len：进来 max(x, 1)、且 < max_match_len ≤ 258，回边上原样或
+/// min(max_match_len, probe_len)（证得出 < max_match_len 才回来）——1 ≤ match_len < max_match_len；probe_len 的上界由内层
+/// 循环的 p = p₀ + 8·k、k ≤ 窗口宽度给出
+fn loop_invariants(ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRanges, ind: Ind<'_>) -> Vec<Row> {
+    const MAX_CAND: usize = 32;
+    let hb = cfg.blocks[h];
+    let (outside, latches): (Vec<usize>, Vec<usize>) = cfg.preds[h].iter().copied().partition(|&p| !cfg.dominates(h, p));
+    let [p] = outside[..] else { return Vec::new() };
+    if latches.is_empty() {
+        return Vec::new();
+    }
+    let Some(entry) = edge_args(ssa, cfg.blocks[p], hb) else { return Vec::new() };
+    let args = ssa.block(hb).args().to_vec();
+    let backs: Option<Vec<Vec<ValueId>>> = latches.iter().map(|&l| edge_args(ssa, cfg.blocks[l], hb)).collect();
+    let Some(backs) = backs else { return Vec::new() };
+    if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
+        return Vec::new();
+    }
+    let int = |v: ValueId| width(ssa.value(v).ty()).is_some_and(|w| w <= 64);
+    let outside_val = |v: ValueId| ssa.value(v).block().and_then(|b| cfg.index(b)).is_none_or(|b| !cfg.dominates(h, b));
+    let val = |v: ValueId| cint(ssa, v).map_or(Lin::var(v), |c| Lin::konst(i128::from(c)));
+    // 进来时成立的事实
+    let mut at_p = facts_from(ssa, cfg, p, rng, Ind::Off, None, &[]);
+    if let Some(t) = ssa.block(cfg.blocks[p]).last_op()
+        && let Some(br) = ssa.op(t).get::<llvm::CondBrOp>()
+        && br.true_dest != br.false_dest
+    {
+        let mut cmps = Vec::new();
+        conjuncts(ssa, br.condition, br.true_dest == hb, &mut cmps, CONJ_DEPTH);
+        for (cmp, holds) in cmps {
+            if let Some((rows, needs, _)) = fact_rows(ssa, &cmp, holds)
+                && needs.is_empty()
+            {
+                at_p.extend(rows);
+            }
+        }
+    }
+    let mut cand: Vec<Row> = Vec::new();
+    let mut push = |r: Row| {
+        if r.coef.len() <= 3 && !r.coef.is_empty() && cand.len() < MAX_CAND && !cand.contains(&r) {
+            cand.push(r);
+        }
+    };
+    // ①
+    for i in 0..args.len() {
+        if !int(args[i]) {
+            continue;
+        }
+        let e = entry[i];
+        for r in &at_p {
+            let Some(&c) = r.coef.get(&e) else { continue };
+            if r.coef.keys().any(|&v| v != e && !outside_val(v)) {
+                continue;
+            }
+            let mut s = r.clone();
+            s.coef.remove(&e);
+            push(s.add(&Lin::var(args[i]).scale(c), 1));
+        }
+    }
+    // ②
+    for (bi, &blk) in cfg.blocks.iter().enumerate() {
+        if !cfg.dominates(h, bi) || !latches.iter().all(|&l| cfg.dominates(bi, l)) {
+            continue;
+        }
+        let Some(t) = ssa.block(blk).last_op() else { continue };
+        let Some(br) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
+        let mut cmps = Vec::new();
+        conjuncts(ssa, br.condition, true, &mut cmps, CONJ_DEPTH);
+        for (c, _) in cmps {
+            for (x, y) in [(c.lhs, c.rhs), (c.rhs, c.lhs)] {
+                let x = ssa.value(x).defining::<llvm::ZExtOp>().map_or(x, |z| z.arg);
+                let y = ssa.value(y).defining::<llvm::ZExtOp>().map_or(y, |z| z.arg);
+                if args.contains(&x)
+                    && int(x)
+                    && outside_val(y)
+                {
+                    push(Lin::var(x).add(&val(y), -1));
+                    push(val(y).add(&Lin::var(x), -1));
+                }
+            }
+        }
+    }
+    // ③
+    let step = |i: usize| -> Option<i128> {
+        let mut d = None;
+        for b in &backs {
+            let (x, c) = add_const(ssa, b[i])?;
+            if x != args[i] || d.is_some_and(|e| e != c) {
+                return None;
+            }
+            d = Some(c);
+        }
+        d
+    };
+    for k in 0..args.len() {
+        let Some(k0) = cint(ssa, entry[k]).filter(|_| int(args[k]) && step(k) == Some(1)) else { continue };
+        for j in 0..args.len() {
+            let Some(d) = step(j).filter(|&d| j != k && d != 0 && int(args[j])) else { continue };
+            let e = Lin::var(args[j]).add(&val(entry[j]), -1).add(&Lin::var(args[k]).scale(d), -1).add(&Lin::konst(d * i128::from(k0)), 1);
+            push(e.scale(-1));
+            push(e);
+        }
+    }
+    // 进来那条边
+    cand.retain(|c| holds_with(ssa, rng, &at_p, c, &args, &entry, 2));
+    // 回边（Houdini）
+    let mut stable = false;
+    for _ in 0..6 {
+        let before = cand.len();
+        for (li, &l) in latches.iter().enumerate() {
+            let known = facts_from(ssa, cfg, l, rng, ind, Some(h), &cand);
+            let cur = cand.clone();
+            cand.retain(|c| holds_with(ssa, rng, &known, c, &args, &backs[li], 2));
+            if cand.len() != cur.len() {
+                break;
+            }
+        }
+        if cand.len() == before {
+            stable = true;
+            break;
+        }
+    }
+    if !stable || cand.is_empty() {
+        return Vec::new();
+    }
+    // 候选里循环外的值的分解事实（进来时成立）
+    let mut out = cand.clone();
+    let vars: BTreeSet<ValueId> = cand.iter().flat_map(|r| r.coef.keys().copied()).filter(|v| !args.contains(v)).collect();
+    for v in vars {
+        let d = decompose(ssa, v, DEPTH);
+        if !d.needs.is_empty() {
+            continue;
+        }
+        let mut k = at_p.clone();
+        k.extend(d.facts.iter().cloned());
+        for (row, need) in &d.cond {
+            if proves(&k, &need.scale(-1), rng) {
+                out.push(row.clone());
+            }
+        }
+        out.extend(d.facts);
+    }
+    out
 }
 
 /// 块 `b` 处成立的事实：它和它的支配者里，只有一个前驱、由 `cond_br` 的一边进来的那些块带来的条件；
@@ -653,14 +971,19 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
     }
 }
 
-fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction: bool) -> Vec<Row> {
-    let mut base: Vec<Row> = Vec::new();
+fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, ind: Ind<'_>, skip: Option<usize>, extra: &[Row]) -> Vec<Row> {
+    let mut base: Vec<Row> = extra.to_vec();
     let mut guarded: Vec<(Vec<Row>, Vec<Lin>)> = Vec::new();
     let mut conds: Vec<(Row, Lin)> = Vec::new();
     let mut cur = Some(b);
     while let Some(x) = cur {
-        if induction && cfg.preds[x].len() > 1 {
-            base.extend(induction_facts(ssa, cfg, x, rng));
+        if cfg.preds[x].len() > 1 && skip != Some(x) {
+            match ind {
+                Ind::Off => {}
+                Ind::Old => base.extend(induction_facts(ssa, cfg, x, rng)),
+                Ind::Shallow(m) => base.extend(m.get(ssa, cfg, x, rng, false)),
+                Ind::Full(m) => base.extend(m.get(ssa, cfg, x, rng, true)),
+            }
         }
         if let [p] = cfg.preds[x][..] {
             if let Some(t) = ssa.block(cfg.blocks[p]).last_op() {
@@ -700,6 +1023,7 @@ fn facts_from(ssa: &SsaCfg<'_>, cfg: &Cfg, b: usize, rng: &IntRanges, induction:
 /// 能证出结果的比较
 fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
     let mut out = Vec::new();
+    let memo = InvMemo::default();
     for b in 0..cfg.blocks.len() {
         if !cfg.reachable(b) {
             continue;
@@ -708,7 +1032,7 @@ fn decide(ssa: &SsaCfg<'_>, cfg: &Cfg, rng: &IntRanges) -> Vec<(OpId, bool)> {
         if cmps.is_empty() {
             continue;
         }
-        let facts = facts_at(ssa, cfg, b, rng);
+        let facts = facts_at(ssa, cfg, b, rng, &memo);
         for (o, cmp) in cmps {
             for holds in [true, false] {
                 let Some((rows, needs, cond)) = fact_rows(ssa, &cmp, holds) else { break };
