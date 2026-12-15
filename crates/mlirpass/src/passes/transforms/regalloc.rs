@@ -459,6 +459,9 @@ struct Exp {
     /// `MLIRUNO_EXP_EDGESINK2`：EDGESINK 遇到后变址改写基址时也挪：`d = base + k` 挪过 `base' = base + c`（后变址）改成
     /// `d = base' + (k - c)`（sort 划分环的 x2 = x1 + 8 在 str x0, [x1], #16 之前算，回边上多一块拷贝 + 跳转）
     edge_arg_sink2: bool,
+    /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
+    /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
+    rebase_out: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -478,6 +481,7 @@ impl Exp {
             remat_reload: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
+            rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
             edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
@@ -1762,6 +1766,26 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 edges.entry(s).or_default().push((t, k));
             }
         }
+        // REBASE：块下标、后继、支配树
+        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let sv: Vec<Vec<usize>> = if self.exp.rebase_out {
+            blocks.iter().map(|&b| self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect()
+        } else {
+            Vec::new()
+        };
+        let dom = self.exp.rebase_out.then(|| Dominators::new(&sv));
+        let sdom = |a: usize, mut b: usize| -> bool {
+            let Some(dom) = &dom else { return false };
+            loop {
+                match dom.idom[b] {
+                    Some(p) if p != b => b = p,
+                    _ => return false,
+                }
+                if a == b {
+                    return true;
+                }
+            }
+        };
         for &h in &blocks[1..] {
             let Some(ins) = edges.get(&h) else { continue };
             for i in 0..self.ssa().block(h).args().len() {
@@ -1776,15 +1800,42 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
                     let Some(at) = ops.iter().position(|&o| o == d) else { continue };
+                    // 从 h 出发、不经 b 能走到的块：这些块里 p 可能已是新一圈的值、v 还是上一圈的
+                    let outside = |ub: BlockId| -> bool {
+                        let (Some(&bi), Some(&hi), Some(&ui)) = (index.get(&b), index.get(&h), index.get(&ub)) else { return false };
+                        if !sdom(bi, ui) {
+                            return false;
+                        }
+                        let mut seen = vec![false; sv.len()];
+                        let mut work = vec![hi];
+                        while let Some(x) = work.pop() {
+                            if x == bi || seen[x] {
+                                continue;
+                            }
+                            seen[x] = true;
+                            if x == ui {
+                                return false;
+                            }
+                            work.extend(sv[x].iter().copied());
+                        }
+                        true
+                    };
                     let mut later = Vec::new();
                     let mut ok = true;
                     for u in self.ssa().value(p).uses() {
                         if u.op == d {
                             continue;
                         }
+                        let same_ty = self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty());
                         match ops.iter().position(|&o| o == u.op) {
                             Some(j) if j < at => {}
-                            Some(_) if self.ssa().op(u.op).results().iter().all(|&r| self.ssa().value(r).ty() == self.ssa().value(p).ty()) => later.push(u.op),
+                            Some(_) if same_ty => later.push(u.op),
+                            None if self.exp.rebase_out
+                                && same_ty
+                                && self.ssa().op(u.op).parent_block().is_some_and(outside) =>
+                            {
+                                later.push(u.op)
+                            }
                             _ => {
                                 ok = false;
                                 break;
