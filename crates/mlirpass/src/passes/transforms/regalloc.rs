@@ -378,7 +378,6 @@ struct Parked {
     ra_slot: Option<i64>,
     tail_ok: bool,
     ra_store: Option<OpId>,
-    entry_hints: BTreeSet<ValueId>,
     exp: Exp,
 }
 
@@ -440,10 +439,6 @@ struct Exp {
     cmp_narrow: bool,
     /// `MLIRUNO_EXP_TAILDUP`：小的返回块复制进无条件跳转到它的前驱（[`Func::tail_dup_ret`]）
     tail_dup_ret: bool,
-    /// `MLIRUNO_EXP_ENTRYUNIFY`：入口参数的拷贝统一（[`Func::unify_entry_args`]）
-    entry_arg_unify: bool,
-    /// `MLIRUNO_EXP_CHAINHINT`：拷进固定寄存器的值在唯一前驱链上定义时也提示（`def_hints`）
-    chain_hint: bool,
     /// `MLIRUNO_EXP_ARGREDIR`：入口参数拷进虚拟寄存器、两者跨调用活着时，参数别处的用处改用拷贝（不加提示），
     /// 免得同一个值占两个寄存器跨环（[`Func::unify_entry_args`]）
     arg_redirect: bool,
@@ -463,8 +458,6 @@ impl Exp {
             frame_fold: on("MLIRUNO_EXP_FRAMEFOLD"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
             tail_dup_ret: on("MLIRUNO_EXP_TAILDUP"),
-            entry_arg_unify: on("MLIRUNO_EXP_ENTRYUNIFY"),
-            chain_hint: on("MLIRUNO_EXP_CHAINHINT"),
             arg_redirect: on("MLIRUNO_EXP_ARGREDIR"),
             fp_lr_pair: on("MLIRUNO_EXP_FPLR"),
             tuple_merge: on("MLIRUNO_EXP_TUPLEMERGE"),
@@ -490,8 +483,6 @@ struct Func<'s, 'a, 'i, I: Isa> {
     tail_ok: bool,
     /// 入口存返回地址的 op（[`Func::save_return_address`]）
     ra_store: Option<OpId>,
-    /// 入口参数拷贝里可以提示定义在参数寄存器的（不跨调用；[`Func::unify_entry_args`]）
-    entry_hints: BTreeSet<ValueId>,
     exp: Exp,
 }
 
@@ -499,13 +490,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, entry_hints: BTreeSet::new(), exp: Exp::read() }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, exp: Exp::read() }
     }
 
     /// 收尾时接回准备时的状态
     fn resume(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, isa: &'i I, branches: &'i BranchTable, p: Parked) -> Self {
-        let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp } = p;
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp }
+        let Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp } = p;
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }
     }
 
     fn ssa(&self) -> &SsaCfg<'a> {
@@ -524,7 +515,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         self.iv_rebase();
-        if self.exp.entry_arg_unify || self.exp.arg_redirect {
+        if self.exp.arg_redirect {
             self.unify_entry_args();
         }
         let regs = self.isa.regs(false);
@@ -549,11 +540,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry, fp.is_some());
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, &self.entry_hints, self.exp.chain_hint, self.exp.entry_arg_unify)?;
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>(&self.isa.tuples());
-        let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp, .. } = self;
-        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, entry_hints, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
+        let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
+        Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts }))
     }
 
     /// 收尾：按分配结果 `out` 改写、建帧
@@ -842,9 +833,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         live_in
     }
 
-    /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器时，参数在别处的用处（operand 寄存器可任意换的 op）改用拷贝：
-    /// 否则参数的每个用处都是"这里必须在那个寄存器"的约束，分配器只好把参数留在原寄存器、拷贝另放一个，入口多一条拷贝
-    /// （`MLIRUNO_EXP_ENTRYUNIFY`；拷贝的定义另由 def_hints 提示在参数的寄存器）
+    /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器、两者跨调用活着时，参数在别处的用处（operand 寄存器可任意换的 op）
+    /// 改用拷贝（`MLIRUNO_EXP_ARGREDIR`）：否则同一个值占两个寄存器跨环，参数那份在调用处溢出
     fn unify_entry_args(&mut self) {
         let roles = self.isa.roles();
         let Some(&entry) = self.ssa().region(self.region).blocks().first() else { return };
@@ -861,17 +851,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             // 拷贝跨调用活着时不提示：提示定义在参数的寄存器（调用者保存）会让它在调用处被拆开、溢出，不如原样拷进别的寄存器；
             // 但参数别处的用处仍改用拷贝（`arg_redirect`），不然参数与拷贝是同一个值、各占一个寄存器跨环，参数那份在调用处溢出
-            let crosses = self.crosses_call(r) || self.crosses_call(s);
-            if crosses && !self.exp.arg_redirect {
-                continue;
-            }
-            if !crosses && !self.exp.entry_arg_unify {
+            if !(self.crosses_call(r) || self.crosses_call(s)) {
                 continue;
             }
             // 入口块里拷贝之前的用处不动（拷贝还没定义）
-            if !crosses {
-                self.entry_hints.insert(r);
-            }
             let before: BTreeSet<OpId> = self.ssa().block(entry).ops().take_while(|&o| o != c).collect();
             let users: Vec<(OpId, usize)> = self.ssa().value(s).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             for (o, i) in users {

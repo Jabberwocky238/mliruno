@@ -85,7 +85,7 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
 }
 
 
-fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>, chain_hint: bool, entry_unify: bool) -> BTreeMap<ValueId, PReg> {
+fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut hints = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
@@ -99,32 +99,9 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 continue;
             }
             let Some(d) = ssa.value(s).defining_op() else { continue };
-            // 定义到拷贝之间的 op：同一块里，或（`MLIRUNO_EXP_CHAINHINT`）沿唯一前驱链往上找到定义所在的块
+            // 定义到拷贝之间的 op：同一块里
             let path: Vec<OpId> = if let Some(j) = ops[..i].iter().position(|&x| x == d) {
                 ops[j + 1..i].to_vec()
-            } else if chain_hint {
-                let mut path: Vec<OpId> = ops[..i].to_vec();
-                let mut cur = b;
-                let mut found = false;
-                for _ in 0..4 {
-                    let [u] = ssa.block(cur).preds()[..] else { break };
-                    let Some(pb) = ssa.op(u.op).parent_block() else { break };
-                    if pb == b {
-                        break;
-                    }
-                    let pops: Vec<OpId> = ssa.block(pb).ops().collect();
-                    if let Some(j) = pops.iter().position(|&x| x == d) {
-                        path.extend(pops[j + 1..].iter().copied());
-                        found = true;
-                        break;
-                    }
-                    path.extend(pops);
-                    cur = pb;
-                }
-                if !found {
-                    continue;
-                }
-                path
             } else {
                 continue;
             };
@@ -138,20 +115,6 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 continue;
             }
             hints.insert(s, PReg::new(usize::from(n), cr));
-        }
-    }
-    if entry_unify {
-        if let Some(&b) = ssa.region(region).blocks().first() {
-            for c in ssa.block(b).ops() {
-                let Some(s) = roles.copy_src(ssa, c) else { continue };
-                let [r] = ssa.op(c).results() else { continue };
-                let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
-                let (Some((cs, Some(n))), Some((cr, None))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
-                if cs != cr || !regs.allocatable(cs, n) || !super::machine::same_kind(st, rt) || hints.contains_key(r) || ssa.value(s).uses().len() != 1 || !entry_hints.contains(r) {
-                    continue;
-                }
-                hints.insert(*r, PReg::new(usize::from(n), cs));
-            }
         }
     }
     // 只看回边（逆后序里往回跳的边）：循环里每圈都过的拷贝才值得把值固定在那个寄存器里
@@ -227,11 +190,11 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, entry_hints: &BTreeSet<ValueId>, chain_hint: bool, entry_unify: bool) -> Result<Self, String> {
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let hints = def_hints(ssa, region, isa, regs, branches, entry_hints, chain_hint, entry_unify);
+        let hints = def_hints(ssa, region, isa, regs, branches);
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
