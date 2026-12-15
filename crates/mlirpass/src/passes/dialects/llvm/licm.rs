@@ -341,6 +341,27 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
                 _ => continue,
             };
             if uses.iter().any(|&u| u == b) {
+                // `first`：用处全在本块、与第一个用处之间隔着调用时挪到第一个用处前（不跨着调用活着）。json insert 搜索环的
+                // "下一个下标" k + 1 在回边块开头算、回边的 switch 在 memcmp 之后才用
+                if first && uses.iter().all(|&u| u == b) {
+                    let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
+                    let bb = cfg.blocks[b];
+                    if let Some(f) = ssa.block(bb).ops().find(|x| users.contains(x)) {
+                        let mut x = ssa.op(o).next();
+                        let mut call = false;
+                        while let Some(y) = x {
+                            if y == f {
+                                break;
+                            }
+                            call |= ssa.op(y).is::<llvm::CallOp>();
+                            x = ssa.op(y).next();
+                        }
+                        if call && ssa.op(o).is_before(f) {
+                            ssa.op_mut(o).move_to(At::Before(f));
+                            moved = true;
+                        }
+                    }
+                }
                 continue;
             }
             // 沉到 b 的一个后继 S：S 只有 b 一个前驱、支配所有用处（同 LLVM InstCombine tryToSinkInstruction；S 只有一个前驱，
