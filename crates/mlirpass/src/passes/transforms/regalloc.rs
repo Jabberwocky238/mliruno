@@ -303,7 +303,7 @@ impl State {
 /// 调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环外（唯一进入前驱末尾）算一次（[`Func::remat_offsets`]）；验证完再打开
 const REMAT_OFF_LOOP: bool = false;
 /// 分配前把只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]）；验证完再打开
-const EDGE_ARG_SINK: bool = false;
+const EDGE_ARG_SINK: bool = true;
 /// 帧地址作读写基址时直接折进帧指针基址的偏移（[`Func::remat_frame_addrs`]）；验证完再打开
 const FRAME_FOLD: bool = false;
 /// 比较符号扩展后的值改成比较扩展前的窄值、删掉扩展（[`Isa::narrow_ext_cmp`]）；验证完再打开
@@ -680,6 +680,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     // 块参数在本块里、定义之后还用到（去向是本块自己时才看得到；别的块的块参数在本块里没有用处）
                     let later = ops[at + 1..ops.len() - 1].iter().any(|&o| self.ssa().op(o).operands().contains(&p));
                     if !later {
+                        continue;
+                    }
+                    // 挪过的区间里有读改写同一个操作数的 op（如后变址存回基址）时不挪：定义的操作数活过它，分配器只好先拷一份
+                    let ins = self.ssa().op(d).operands().to_vec();
+                    let tied_over = ops[at + 1..ops.len() - 1].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
+                    if tied_over {
                         continue;
                     }
                     self.cx.ssa.op_mut(d).move_to(At::Before(t));
