@@ -94,6 +94,9 @@ fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
 /// 沿边传给块参数的值，块参数唯一的用处是拷进固定寄存器（如循环里累加值传给调用的参数寄存器）时，传过去的值也提示定义在那个寄存器
 /// （[`def_hints`]）；验证完再打开
 const EDGE_ARG_HINT: bool = true;
+/// 入口块把参数（定死寄存器）拷进虚拟寄存器时，参数的其余用处改用拷贝（`Func::unify_entry_args`），拷贝提示定义在参数的寄存器，
+/// 分配后成了同寄存器拷贝被删；验证完再打开
+pub(super) const ENTRY_ARG_UNIFY: bool = false;
 /// 拷进固定寄存器的值在唯一前驱链上的块里定义时也提示（[`def_hints`]，链上没人碰那个寄存器）；验证完再打开
 const CHAIN_HINT: bool = false;
 
@@ -150,6 +153,20 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
                 continue;
             }
             hints.insert(s, PReg::new(usize::from(n), cr));
+        }
+    }
+    if ENTRY_ARG_UNIFY {
+        for &b in ssa.region(region).blocks().first() {
+            for c in ssa.block(b).ops() {
+                let Some(s) = roles.copy_src(ssa, c) else { continue };
+                let [r] = ssa.op(c).results() else { continue };
+                let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
+                let (Some((cs, Some(n))), Some((cr, None))) = (isa.reg_of(st), isa.reg_of(rt)) else { continue };
+                if cs != cr || !regs.allocatable(cs, n) || !super::machine::same_kind(st, rt) || hints.contains_key(r) || ssa.value(s).uses().len() != 1 {
+                    continue;
+                }
+                hints.insert(*r, PReg::new(usize::from(n), cs));
+            }
         }
     }
     if EDGE_ARG_HINT {

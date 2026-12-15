@@ -375,6 +375,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if EDGE_ARG_SINK {
             self.sink_edge_args();
         }
+        if super::regalloc_prog::ENTRY_ARG_UNIFY {
+            self.unify_entry_args();
+        }
         if SPLIT_CALLS {
             self.split_around_calls();
         }
@@ -730,6 +733,34 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         continue;
                     }
                     self.cx.ssa.op_mut(d).move_to(At::Before(t));
+                }
+            }
+        }
+    }
+
+    /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器时，参数在别处的用处（operand 寄存器可任意换的 op）改用拷贝：
+    /// 否则参数的每个用处都是"这里必须在那个寄存器"的约束，分配器只好把参数留在原寄存器、拷贝另放一个，入口多一条拷贝
+    /// （[`regalloc_prog::ENTRY_ARG_UNIFY`]；拷贝的定义另由 def_hints 提示在参数的寄存器）
+    fn unify_entry_args(&mut self) {
+        let roles = self.isa.roles();
+        let Some(&entry) = self.ssa().region(self.region).blocks().first() else { return };
+        for c in self.ssa().block(entry).ops().collect::<Vec<_>>() {
+            let Some(s) = roles.copy_src(self.ssa(), c) else { continue };
+            let [r] = self.ssa().op(c).results() else { continue };
+            let r = *r;
+            if !matches!(self.ssa().value(s).def(), mlirformat::Def::Arg(b, _) if b == entry) {
+                continue;
+            }
+            let (Some((_, Some(_))), Some((_, None))) = (self.isa.reg_of(self.ssa().value(s).ty()), self.isa.reg_of(self.ssa().value(r).ty())) else { continue };
+            if !super::machine::same_kind(self.ssa().value(s).ty(), self.ssa().value(r).ty()) {
+                continue;
+            }
+            // 入口块里拷贝之前的用处不动（拷贝还没定义）
+            let before: BTreeSet<OpId> = self.ssa().block(entry).ops().take_while(|&o| o != c).collect();
+            let users: Vec<(OpId, usize)> = self.ssa().value(s).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+            for (o, i) in users {
+                if o != c && !before.contains(&o) && roles.plain_operands(self.ssa(), o) {
+                    self.cx.ssa.op_mut(o).set_operand(i, r);
                 }
             }
         }
