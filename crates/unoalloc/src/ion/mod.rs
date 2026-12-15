@@ -59,9 +59,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 s.ranges.btree.clear();
                 s.ranges
             }));
-        ctx.slots_by_class = core::array::from_fn(|_| SpillSlotList::default());
-        ctx.extra_spillslots_by_class = core::array::from_fn(|_| smallvec![]);
-        ctx.preferred_victim_by_class = [PReg::invalid(); 3];
+        let classes = env.num_classes();
+        ctx.slots_by_class.clear();
+        ctx.slots_by_class.resize_with(classes, SpillSlotList::default);
+        ctx.extra_spillslots_by_class.clear();
+        ctx.extra_spillslots_by_class.resize_with(classes, || smallvec![]);
+        ctx.preferred_victim_by_class.clear();
+        ctx.preferred_victim_by_class.resize(classes, PReg::invalid());
         ctx.multi_fixed_reg_fixups.clear();
         ctx.allocated_bundle_count = 0;
         ctx.debug_annotations.clear();

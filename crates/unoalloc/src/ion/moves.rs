@@ -854,30 +854,14 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             // moves between the classes are impossible. (We could
             // enhance ParallelMoves to understand register classes, but
             // this seems simpler.)
-            let mut int_moves: SmallVec<[InsertedMove; 8]> = smallvec![];
-            let mut float_moves: SmallVec<[InsertedMove; 8]> = smallvec![];
-            let mut vec_moves: SmallVec<[InsertedMove; 8]> = smallvec![];
-
+            let mut by_class: SmallVec<[SmallVec<[InsertedMove; 8]>; 4]> =
+                (0..self.env.num_classes()).map(|_| smallvec![]).collect();
             for m in moves {
-                match m.to_vreg.class() {
-                    RegClass::Int => {
-                        int_moves.push(m.clone());
-                    }
-                    RegClass::Float => {
-                        float_moves.push(m.clone());
-                    }
-                    // 第 3 步（机器描述 trait 化）改成按类的数组；眼下至多三类
-                    _ => {
-                        vec_moves.push(m.clone());
-                    }
-                }
+                by_class[m.to_vreg.class().index()].push(m.clone());
             }
 
-            for &(regclass, moves) in &[
-                (RegClass::Int, &int_moves),
-                (RegClass::Float, &float_moves),
-                (RegClass::Vector, &vec_moves),
-            ] {
+            for (k, moves) in by_class.iter().enumerate() {
+                let regclass = RegClass::new(k as u8);
                 // All moves in `moves` semantically happen in
                 // parallel. Let's resolve these to a sequence of moves
                 // that can be done one at a time.

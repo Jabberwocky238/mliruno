@@ -526,10 +526,11 @@ pub struct Ctx {
 
     pub(crate) spilled_bundles: Vec<LiveBundleIndex>,
     pub(crate) spillslots: Vec<SpillSlotData>,
-    pub(crate) slots_by_class: [SpillSlotList; 3],
+    /// 以下三项按类别编号（`Machine::num_classes` 项）
+    pub(crate) slots_by_class: Vec<SpillSlotList>,
 
-    pub(crate) extra_spillslots_by_class: [SmallVec<[Allocation; 2]>; 3],
-    pub(crate) preferred_victim_by_class: [PReg; 3],
+    pub(crate) extra_spillslots_by_class: Vec<SmallVec<[Allocation; 2]>>,
+    pub(crate) preferred_victim_by_class: Vec<PReg>,
 
     // When multiple fixed-register constraints are present on a
     // single VReg at a single program point (this can happen for,
