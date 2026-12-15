@@ -487,6 +487,34 @@ fn wide_uadd_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::UAd
     wide::done(e, op, lo, hi)
 }
 
+/// `usub.sat`（`i128`）：带借位减，借位出（高半相减借位，或减去低半的借位时再借位）时两半都取 0
+/// （rust-analyzer hir-ty 的 exec_intrinsic；同 [`wide_uadd_sat`]）
+fn wide_usub_sat<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, r: &llvm::USubSat) -> bool {
+    if !wide::wide_result::<E>(e.rw(), op) {
+        return false;
+    }
+    let Some(((a0, a1), (b0, b1))) = wide::operands(e, r.a, r.b) else { return false };
+    let lo_cc = wide::cc(e).2;
+    // 低半：a0 < b0 时借位
+    let lo = e.sub(a0, b0);
+    let f = e.cmp(a0, b0);
+    let c0 = e.setcc(f, lo_cc);
+    // 高半：a1 < b1 借位；再减低半的借位，h < c0 时又借位
+    let h = e.sub(a1, b1);
+    let f = e.cmp(a1, b1);
+    let c1 = e.setcc(f, lo_cc);
+    let hi = e.sub(h, c0);
+    let f = e.cmp(h, c0);
+    let c2 = e.setcc(f, lo_cc);
+    let c = e.or(c1, c2);
+    // 借位出：掩码 c - 1 为 0，两半清零；否则全 1，原样
+    let one = e.li(1);
+    let m = e.sub(c, one);
+    let lo = e.and(lo, m);
+    let hi = e.and(hi, m);
+    wide::done(e, op, lo, hi)
+}
+
 impl<'a> Select<'a> for llvm::UAddSat {
     fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
     where
@@ -506,6 +534,9 @@ impl<'a> Select<'a> for llvm::USubSat {
         'a: 's,
     {
         let r = self;
+        if wide_usub_sat(e, op, r) {
+            return true;
+        }
         saturate(e, op, r.a, r.b, false, false)
     }
 }
