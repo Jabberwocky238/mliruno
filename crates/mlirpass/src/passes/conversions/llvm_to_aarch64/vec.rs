@@ -1035,8 +1035,8 @@ impl<'a> Rule<'a> for VBitcastWide {
         if i128_(&ty) && v128(&r.res) {
             let Some(p) = e.parts(r.arg) else { return false };
             let [lo, hi] = p[..] else { return false };
-            let z = const128(&mut e, 0);
-            let a = insert(&mut e, z, lo, 64, false, false, 0);
+            // `fmov d, x` 把低 64 位放进去、高位清零，再插高 64 位
+            let a = e.v(&aarch64::FmovToFp { rn: lo, rd: Fpr { size: FpSize::D, num: None }, wide: true });
             let b = insert(&mut e, a, hi, 64, false, false, 1);
             Cast::replace(e.rw, op, &[b]);
             return true;
