@@ -1066,6 +1066,13 @@ fn speculable_arm(rw: &Rewriter<'_, '_>, arm: BlockId, here: BlockId) -> Option<
     // 回边：去向是包含本块的自然循环的头（去向支配本块；只看块的先后不可靠，见 deee9ba42）。只在按条数超额时才建 CFG 查
     let back_edge = || {
         let Some(r) = ssa.block(arm).parent() else { return false };
+        // 驱动给了支配关系缓存时用它（同 Cfg::dominates：两块都走得到、先序区间包含），不再每次建 CFG
+        if let Some(m) = rw.dom_memo()
+            && let Some(f) = m.get(r, || dom_facts(ssa, r))
+        {
+            let (Some(&d), Some(&h)) = (f.index.get(&br.dest), f.index.get(&here)) else { return false };
+            return f.pre[d] != usize::MAX && f.pre[h] != usize::MAX && f.pre[d] <= f.pre[h] && f.pre[h] < f.post[d];
+        }
         let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
         matches!((cfg.index(br.dest), cfg.index(here)), (Some(d), Some(h)) if cfg.dominates(d, h))
     };
