@@ -443,7 +443,7 @@ pub struct Env<'a, F: Function, M: Machine> {
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     fn new(func: &'a F, env: &'a M) -> Self {
         let class = |k: usize| RegClass::new(k as u8);
-        let regs: [PRegSet; 3] = core::array::from_fn(|k| env.preferred(class(k)) | env.non_preferred(class(k)));
+        let regs: [PRegSet; RegClass::MAX_CLASSES] = core::array::from_fn(|k| env.preferred(class(k)) | env.non_preferred(class(k)));
         let allocatable_regs = env.allocatable();
         let num_available_pregs: PartedByRegClass<i16> = PartedByRegClass {
             items: core::array::from_fn(|k| regs[k].len().try_into().unwrap()),
@@ -475,21 +475,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 func.num_vregs()
             ],
             preferred_victim: PartedByRegClass {
-                items: [
-                    regs[0].max_preg().unwrap_or(PReg::invalid()),
-                    regs[1].max_preg().unwrap_or(PReg::invalid()),
-                    regs[2].max_preg().unwrap_or(PReg::invalid()),
-                ],
+                items: core::array::from_fn(|k| regs[k].max_preg().unwrap_or(PReg::invalid())),
             },
             reused_input_to_reuse_op: vec![usize::MAX; max_operand_len as usize],
             init_available_pregs,
             init_num_available_pregs: num_available_pregs.clone(),
             num_any_reg_ops: PartedByExclusiveOperandPos {
-                items: [
-                    PartedByRegClass { items: [0; 3] },
-                    PartedByRegClass { items: [0; 3] },
-                    PartedByRegClass { items: [0; 3] },
-                ],
+                items: [PartedByRegClass { items: [0; RegClass::MAX_CLASSES] }; 3],
             },
             allocs,
             state: State {
@@ -510,7 +502,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 available_pregs: PartedByOperandPos {
                     items: [init_available_pregs, init_available_pregs],
                 },
-                lrus: Lrus::new(&regs[0], &regs[1], &regs[2]),
+                lrus: Lrus::new(&regs),
                 vreg_in_preg: vec![VReg::invalid(); PReg::NUM_INDEX],
                 stack: Stack::new(func, env),
                 vreg_allocs: vec![Allocation::none(); func.num_vregs()],
@@ -533,7 +525,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         debug_assert_eq!(
             self.num_any_reg_ops,
             PartedByExclusiveOperandPos {
-                items: [PartedByRegClass { items: [0; 3] }; 3]
+                items: [PartedByRegClass { items: [0; RegClass::MAX_CLASSES] }; 3]
             }
         );
     }
@@ -914,9 +906,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     fn process_branch(&mut self, block: Block, inst: Inst) -> Result<(), RegAllocError> {
         trace!("Processing branch instruction {inst:?} in block {block:?}");
 
-        let mut int_parallel_moves = ParallelMoves::new();
-        let mut float_parallel_moves = ParallelMoves::new();
-        let mut vec_parallel_moves = ParallelMoves::new();
+        let num_classes = self.stack.env.num_classes();
+        let mut parallel_moves_by_class: [_; RegClass::MAX_CLASSES] =
+            core::array::from_fn(|_| ParallelMoves::new());
 
         for (succ_idx, succ) in self.func.block_succs(block).iter().enumerate() {
             for (pos, vreg) in self
@@ -960,11 +952,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     )?;
                 }
                 self.vreg_allocs[vreg.vreg()] = vreg_spill;
-                let parallel_moves = match vreg.class() {
-                    RegClass::Int => &mut int_parallel_moves,
-                    RegClass::Float => &mut float_parallel_moves,
-                    _ => &mut vec_parallel_moves,
-                };
+                let parallel_moves = &mut parallel_moves_by_class[vreg.class().index()];
                 let from = Allocation::stack(self.vreg_spillslots[vreg.vreg()]);
                 let to = Allocation::stack(self.vreg_spillslots[succ_param_vreg.vreg()]);
                 trace!("Recording parallel move from {from} to {to}");
@@ -972,20 +960,15 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
         }
 
-        let resolved_int = int_parallel_moves.resolve();
-        let resolved_float = float_parallel_moves.resolve();
-        let resolved_vec = vec_parallel_moves.resolve();
         let mut scratch_regs = self.scratch_regs.clone();
         let mut num_spillslots = self.stack.num_spillslots;
         let mut avail_regs =
             self.available_pregs[OperandPos::Early] & self.available_pregs[OperandPos::Late];
 
         trace!("Resolving parallel moves");
-        for (resolved, class) in [
-            (resolved_int, RegClass::Int),
-            (resolved_float, RegClass::Float),
-            (resolved_vec, RegClass::Vector),
-        ] {
+        for (k, parallel_moves) in IntoIterator::into_iter(parallel_moves_by_class).enumerate().take(num_classes) {
+            let resolved = parallel_moves.resolve();
+            let class = RegClass::new(k as u8);
             let scratch_resolver = MoveAndScratchResolver {
                 find_free_reg: || {
                     if let Some(reg) = scratch_regs[class] {

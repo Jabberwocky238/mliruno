@@ -268,9 +268,11 @@ impl fmt::Debug for Lru {
     }
 }
 
+/// 按类别编号的表：定长 [`RegClass::MAX_CLASSES`] 项（位打包的上限），热路径上照旧是 `Copy`、不分配；
+/// 机器描述没登记的编号空着
 #[derive(Clone)]
 pub struct PartedByRegClass<T> {
-    pub items: [T; 3],
+    pub items: [T; RegClass::MAX_CLASSES],
 }
 
 impl<T: Copy> Copy for PartedByRegClass<T> {}
@@ -295,17 +297,14 @@ impl<T: PartialEq> PartialEq for PartedByRegClass<T> {
     }
 }
 
-/// Least-recently-used caches for register classes Int, Float, and Vector, respectively.
+/// 各类寄存器的最近最少使用表（按类别编号）
 pub type Lrus = PartedByRegClass<Lru>;
 
 impl Lrus {
-    pub fn new(int_regs: &PRegSet, float_regs: &PRegSet, vec_regs: &PRegSet) -> Self {
+    /// `regs[k]`：第 `k` 类可分配的寄存器
+    pub fn new(regs: &[PRegSet; RegClass::MAX_CLASSES]) -> Self {
         Self {
-            items: [
-                Lru::new(RegClass::Int, int_regs),
-                Lru::new(RegClass::Float, float_regs),
-                Lru::new(RegClass::Vector, vec_regs),
-            ],
+            items: core::array::from_fn(|k| Lru::new(RegClass::new(k as u8), &regs[k])),
         }
     }
 }
@@ -314,20 +313,20 @@ use core::fmt::{Debug, Display};
 
 impl<T: Display> Display for PartedByRegClass<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{{ int: {}, float: {}, vector: {} }}",
-            self.items[0], self.items[1], self.items[2]
-        )
+        write!(f, "{{")?;
+        for (k, x) in self.items.iter().enumerate() {
+            write!(f, " {:?}: {},", RegClass::new(k as u8), x)?;
+        }
+        write!(f, " }}")
     }
 }
 
 impl<T: Debug> Debug for PartedByRegClass<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{{ int: {:?}, float: {:?}, vector: {:?} }}",
-            self.items[0], self.items[1], self.items[2]
-        )
+        write!(f, "{{")?;
+        for (k, x) in self.items.iter().enumerate() {
+            write!(f, " {:?}: {:?},", RegClass::new(k as u8), x)?;
+        }
+        write!(f, " }}")
     }
 }
