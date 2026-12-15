@@ -320,6 +320,77 @@ impl<const L: u32> PropValue for RShift<L> {
     }
 }
 
+/// 成对存取的字节偏移：编码成按 `S` 字节缩放的 7 位有符号数（`ldp q, q, [x, #imm]` 的 `imm7 × 16`），即 `S` 的倍数、
+/// `-64 * S..=63 * S`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PairOff<const S: i64>(pub i64);
+
+impl<const S: i64> PairOff<S> {
+    /// 放得进编码
+    pub fn fits(v: i64) -> bool {
+        v % S == 0 && (-64..=63).contains(&(v / S))
+    }
+}
+
+impl<const S: i64> AsmValue for PairOff<S> {
+    fn asm_print(&self) -> Result<String, PrintError> {
+        Ok(format!("{}", self.0))
+    }
+
+    fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let v = p.int()?;
+        match i64::try_from(v) {
+            Ok(v) if Self::fits(v) => Ok(Self(v)),
+            _ => p.err(format!("{v} 不是 {S} 的倍数或不在 {}..={} 里", -64 * S, 63 * S)),
+        }
+    }
+}
+
+impl<const S: i64> McBits for PairOff<S> {
+    const SIGNED: bool = true;
+
+    fn to_bits(&self) -> Option<i64> {
+        Self::fits(self.0).then(|| self.0 / S)
+    }
+
+    fn from_bits(v: i64) -> Option<Self> {
+        let off = v * S;
+        Self::fits(off).then_some(Self(off))
+    }
+}
+
+impl<const S: i64> PropValue for PairOff<S> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
+        let v = <i64 as PropValue>::from_attr(a, spec)?;
+        if Self::fits(v) { Ok(Self(v)) } else { Err(()) }
+    }
+
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
+        self.0.to_attr(spec)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
+        let v = <i64 as PropValue>::parse(p, spec)?;
+        if Self::fits(v) { Ok(Self(v)) } else { p.err(format!("{v} 不是 {S} 的倍数或不在 {}..={} 里", -64 * S, 63 * S)) }
+    }
+
+    fn print(&self, spec: &Slot) -> String {
+        self.0.print(spec)
+    }
+
+    fn present(&self, spec: &Slot) -> bool {
+        self.0.present(spec)
+    }
+
+    fn absent(_: &Slot) -> Self {
+        Self(0)
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
+        <i64 as PropValue>::ahead(p, spec)
+    }
+}
+
 impl AsmCursor<'_> {
     /// 读一个整数（十进制或 `0x`，可带 `-`），不含前面的 `#`
     pub fn int(&mut self) -> Result<i128, ParseError> {

@@ -75,8 +75,14 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             }
         }
     }
-    let x = |d: &DataReg| matches!(d, DataReg::Gpr(g) if g.wide);
-    let fits = |k: i64| k % 8 == 0 && (-512..=504).contains(&k);
+    // 两个数据寄存器都是 64 位：8
+    let width = |a: &DataReg, b: &DataReg| match (a, b) {
+        (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
+        _ => None,
+    };
+    let fits = |k: i64, sz: i64| k % sz == 0 && (-64 * sz..=63 * sz).contains(&k);
+    // 两条 `ldr q` 也配成 `ldp q`（偏移差 16；同 LLVM 展开的 64 字节读）
+    let q = |d: &DataReg| matches!(d, DataReg::Fpr(f) if f.size == aarch64::FpSize::Q);
     for b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let mut i = 0;
@@ -85,13 +91,33 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             if let (Some(l1), Some(l2)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(o2).get::<aarch64::Ldr>())
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&l1.offset, &l2.offset)
                 && let (DataReg::Gpr(g1), DataReg::Gpr(g2)) = (l1.rt, l2.rt)
-                && x(&l1.rt) && x(&l2.rt) && !l1.unscaled && !l2.unscaled && l1.rn == l2.rn && g1.num != g2.num
-                && (*k2 == k1 + 8 || *k1 == k2 + 8)
+                && let Some(sz) = width(&l1.rt, &l2.rt)
+                && !l1.unscaled && !l2.unscaled && l1.rn == l2.rn && g1.num != g2.num
+                && (*k2 == k1 + sz || *k1 == k2 + sz)
             {
                 // 低地址的在前
-                let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 8 { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
-                if fits(k) {
+                let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + sz { (g1, g2, o1, o2, *k1) } else { (g2, g1, o2, o1, *k2) };
+                if fits(k, sz) {
                     let p = put(ssa, dialects, &aarch64::Ldp { rn: l1.rn, rt: lo, rt2: hi, offset: k }, o1);
+                    let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
+                    let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
+                    ssa.value_mut(a).replace_all_uses(r0);
+                    ssa.value_mut(c).replace_all_uses(r1);
+                    ssa.op_mut(o1).erase();
+                    ssa.op_mut(o2).erase();
+                    i += 2;
+                    continue;
+                }
+            }
+            if let (Some(l1), Some(l2)) = (ssa.op(o1).get::<aarch64::Ldr>(), ssa.op(o2).get::<aarch64::Ldr>())
+                && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&l1.offset, &l2.offset)
+                && let (DataReg::Fpr(f1), DataReg::Fpr(f2)) = (l1.rt, l2.rt)
+                && q(&l1.rt) && q(&l2.rt) && l1.rn == l2.rn && f1.num != f2.num
+                && (*k2 == k1 + 16 || *k1 == k2 + 16)
+            {
+                let (lo, hi, lo_op, hi_op, k) = if *k2 == k1 + 16 { (f1, f2, o1, o2, *k1) } else { (f2, f1, o2, o1, *k2) };
+                if mlirformat::PairOff::<16>::fits(k) {
+                    let p = put(ssa, dialects, &aarch64::LdpQ { rn: l1.rn, offset: mlirformat::PairOff::<16>(k), rt: lo, rt2: hi, ..Default::default() }, o1);
                     let (r0, r1) = (ssa.op(p).result(0), ssa.op(p).result(1));
                     let (a, c) = (ssa.op(lo_op).result(0), ssa.op(hi_op).result(0));
                     ssa.value_mut(a).replace_all_uses(r0);
@@ -104,12 +130,16 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
             }
             if let (Some(s1), Some(s2)) = (ssa.op(o1).get::<aarch64::Str>(), ssa.op(o2).get::<aarch64::Str>())
                 && let (Lo12::Imm(k1), Lo12::Imm(k2)) = (&s1.offset, &s2.offset)
-                && s1.kind == DataKind::X && s2.kind == DataKind::X && !s1.unscaled && !s2.unscaled && s1.rn == s2.rn
-                && (*k2 == k1 + 8 || *k1 == k2 + 8)
+                && let Some(sz) = match (s1.kind, s2.kind) {
+                    (DataKind::X, DataKind::X) => Some(8i64),
+                    _ => None,
+                }
+                && !s1.unscaled && !s2.unscaled && s1.rn == s2.rn
+                && (*k2 == k1 + sz || *k1 == k2 + sz)
             {
-                let (lo, hi, k) = if *k2 == k1 + 8 { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
-                if fits(k) {
-                    put(ssa, dialects, &aarch64::Stp { rt: lo, rt2: hi, wide: true, rn: s1.rn, offset: k }, o1);
+                let (lo, hi, k) = if *k2 == k1 + sz { (s1.data, s2.data, *k1) } else { (s2.data, s1.data, *k2) };
+                if fits(k, sz) {
+                    put(ssa, dialects, &aarch64::Stp { rt: lo, rt2: hi, wide: sz == 8, rn: s1.rn, offset: k }, o1);
                     ssa.op_mut(o1).erase();
                     ssa.op_mut(o2).erase();
                     i += 2;
@@ -121,10 +151,32 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
     }
 }
 
+/// `ldr` / `str` 的数据宽度（字节）
+fn access_bytes(kind: aarch64::DataKind) -> i64 {
+    use aarch64::{DataKind, FpSize};
+    match kind {
+        DataKind::W => 4,
+        DataKind::X => 8,
+        DataKind::Fp(FpSize::B) => 1,
+        DataKind::Fp(FpSize::H) => 2,
+        DataKind::Fp(FpSize::S) => 4,
+        DataKind::Fp(FpSize::D) => 8,
+        DataKind::Fp(FpSize::Q) => 16,
+    }
+}
+
 /// 分配之后的窥孔：`ldr rt, [rn]` 之后同一块里的 `add rn', rn, #k`（`sub` 取 `-k`），`rn'` 与 `rn` 同一个寄存器、
 /// `rn` 只给这两条用、`rt` 不占 `rn` 的寄存器、`-256 <= k <= 255`：合成后变址 `ldr rt, [rn], #k`（同 LLVM
 /// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
 fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+    use aarch64::{Ldr, LdpQ};
+    type QOff = mlirformat::PairOff<16>;
+    /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
+    #[derive(Clone)]
+    enum Load {
+        One(Ldr),
+        Pair(LdpQ),
+    }
     let mut blocks = Vec::new();
     let mut stack = vec![root];
     while let Some(o) = stack.pop() {
@@ -136,40 +188,126 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
         }
     }
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    // 试验开关（验证中，默认关）：中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
+    // 它们改读回写后的基址、偏移减 `k`（同 LLVM 的 `ldp q, q, [x, #-32]` 配后变址）
+    let mids_ok = std::env::var_os("MLIRUNO_EXP_QPOST").is_some();
+    let load = |ssa: &SsaCfg<'_>, o: OpId| -> Option<Load> {
+        if let Some(l) = ssa.op(o).get::<Ldr>() {
+            return Some(Load::One(l));
+        }
+        ssa.op(o).get::<LdpQ>().map(Load::Pair)
+    };
+    let base_of = |l: &Load| match l {
+        Load::One(l) => l.rn,
+        Load::Pair(p) => p.rn,
+    };
     for b in blocks {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for (i, &o) in ops.iter().enumerate() {
             if !ssa.op(o).exists() {
                 continue;
             }
-            let Some(l) = ssa.op(o).get::<aarch64::Ldr>() else { continue };
-            if l.unscaled || l.offset != Lo12::Imm(0) {
+            let Some(head) = load(ssa, o) else { continue };
+            let at_base = match &head {
+                Load::One(l) => !l.unscaled && l.offset == Lo12::Imm(0),
+                Load::Pair(p) => p.offset.0 == 0,
+            };
+            if !at_base {
                 continue;
             }
-            let uses: Vec<OpId> = ssa.value(l.rn).uses().iter().map(|u| u.op).collect();
-            let Some(&a) = ops[i + 1..].iter().find(|&&x| uses.contains(&x)) else { continue };
+            let rn = base_of(&head);
+            let uses: Vec<OpId> = ssa.value(rn).uses().iter().map(|u| u.op).collect();
+            let mut mids: Vec<OpId> = Vec::new();
+            let mut found = None;
+            for &x in &ops[i + 1..] {
+                if !uses.contains(&x) {
+                    continue;
+                }
+                let mid = load(ssa, x).is_some_and(|m| base_of(&m) == rn && !matches!(&m, Load::One(l) if !matches!(l.offset, Lo12::Imm(_))));
+                if mids_ok && mid {
+                    mids.push(x);
+                    continue;
+                }
+                found = Some(x);
+                break;
+            }
+            let Some(a) = found else { continue };
             let k = if let Some(x) = ssa.op(a).get::<aarch64::AddImm>() {
-                match (x.rn == l.rn, x.imm, x.lsl12) {
+                match (x.rn == rn, x.imm, x.lsl12) {
                     (true, Lo12::Imm(k), false) => Some((k, x.rd)),
                     _ => None,
                 }
             } else if let Some(x) = ssa.op(a).get::<aarch64::SubImm>() {
-                (x.rn == l.rn && !x.lsl12).then(|| (-i64::from(x.imm12), x.rd))
+                (x.rn == rn && !x.lsl12).then(|| (-i64::from(x.imm12), x.rd))
             } else {
                 None
             };
             let Some((k, wb)) = k else { continue };
-            let (r0, r1) = (ssa.op(o).result(0), ssa.op(a).result(0));
-            let base = num(ssa, l.rn);
-            if !(-256..=255).contains(&k) || base.is_none() || num(ssa, r1) != base || num(ssa, r0) == base && matches!(l.rt, DataReg::Gpr(_)) {
+            let r1 = ssa.op(a).result(0);
+            let base = num(ssa, rn);
+            let k_fits = match &head {
+                Load::One(_) => (-256..=255).contains(&k),
+                Load::Pair(_) => QOff::fits(k),
+            };
+            // `ldr` / `ldp` 的结果占了基址的寄存器时不行（`ldp q` 的结果是 q 寄存器）
+            let clobbers = match &head {
+                Load::One(l) => matches!(l.rt, DataReg::Gpr(_)) && num(ssa, ssa.op(o).result(0)) == base,
+                Load::Pair(_) => false,
+            };
+            if !k_fits || base.is_none() || num(ssa, r1) != base || clobbers {
                 continue;
             }
-            if uses.iter().any(|&u| u != o && u != a) {
+            if uses.iter().any(|&u| u != o && u != a && !mids.contains(&u)) {
                 continue;
             }
-            let p = put(ssa, dialects, &aarch64::LdrPost { rt: l.rt, rn: l.rn, wb, offset: k }, o);
-            let (n0, n1) = (ssa.op(p).result(0), ssa.op(p).result(1));
-            ssa.value_mut(r0).replace_all_uses(n0);
+            // 中间那几条改成相对回写后的基址：偏移减 `k` 后要放得下（`ldr`：非负时按宽度对齐、缩放 12 位，负的 -256..；
+            // `ldp q`：16 的倍数、-1024..=1008）
+            let moved: Option<Vec<(OpId, Load, i64)>> = mids
+                .iter()
+                .map(|&m| {
+                    let lm = load(ssa, m)?;
+                    let (off, fits): (i64, &dyn Fn(i64) -> bool) = match &lm {
+                        Load::One(l) => {
+                            let Lo12::Imm(off) = l.offset else { return None };
+                            let size = match l.rt {
+                                DataReg::Gpr(g) => if g.wide { 8 } else { 4 },
+                                DataReg::Fpr(f) => access_bytes(aarch64::DataKind::Fp(f.size)),
+                            };
+                            let unscaled = l.unscaled;
+                            (off, &move |t: i64| if t >= 0 { (t % size == 0 && t / size < 4096) || (t <= 255 && unscaled) } else { t >= -256 && !unscaled })
+                        }
+                        Load::Pair(p) => (p.offset.0, &|t: i64| QOff::fits(t)),
+                    };
+                    let t = off - k;
+                    // 结果不能占基址的寄存器（之后还要读回写后的基址）
+                    let ok = fits(t) && ssa.op(m).results().iter().all(|&r| num(ssa, r) != base);
+                    ok.then_some((m, lm, t))
+                })
+                .collect();
+            let Some(moved) = moved else { continue };
+            let p = match &head {
+                Load::One(l) => put(ssa, dialects, &aarch64::LdrPost { rt: l.rt, rn, wb, offset: k }, o),
+                Load::Pair(q) => put(ssa, dialects, &aarch64::LdpQPost { rn, offset: mlirformat::PairOff::<16>(k), rt: q.rt, rt2: q.rt2, wb: wb.into(), ..Default::default() }, o),
+            };
+            let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
+            let n1 = *news.last().unwrap_or(&r1);
+            // 新建再换掉（不用就地改：改失败时旧的还读改过的寄存器，会悄悄读错）
+            for (m, lm, t) in moved {
+                let q = match lm {
+                    Load::One(l) => put(ssa, dialects, &Ldr { rn: n1, offset: Lo12::Imm(t), ..l }, m),
+                    Load::Pair(x) => put(ssa, dialects, &LdpQ { rn: n1, offset: mlirformat::PairOff::<16>(t), ..x }, m),
+                };
+                let (olds, newr) = (ssa.op(m).results().to_vec(), ssa.op(q).results().to_vec());
+                for (x, y) in olds.into_iter().zip(newr) {
+                    ssa.value_mut(x).replace_all_uses(y);
+                }
+                ssa.op_mut(m).erase();
+            }
+            // 取到的值依次换成新的，回写的基址换成最后一个结果
+            let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
+            for (x, y) in olds.into_iter().zip(news.iter().copied()) {
+                ssa.value_mut(x).replace_all_uses(y);
+            }
             ssa.value_mut(r1).replace_all_uses(n1);
             ssa.op_mut(o).erase();
             ssa.op_mut(a).erase();

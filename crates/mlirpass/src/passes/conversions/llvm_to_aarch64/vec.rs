@@ -1523,6 +1523,13 @@ impl<T> VWidenHalf<T> {
     }
 }
 
+/// `op` 所在的块跳回自己（单块循环）
+fn in_self_loop(e: &Emit<'_, '_, '_>, op: OpId) -> bool {
+    let ssa = e.rw.ssa();
+    let Some(b) = ssa.op(op).parent_block() else { return false };
+    ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().contains(&b))
+}
+
 fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>) -> bool {
     let Some((r, false)) = lanes(res) else { return false };
     if is_mask(res) {
@@ -1548,6 +1555,26 @@ fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, r
     }
     let mut e = Emit::new(rw, op);
     let Some(rn) = e.get(sh.v1) else { return false };
+    // u8 → u32 两级半宽扩展（`ushll` 出的 8h 再取半）在单块循环里：`tbl` 一条，下标表（第 i 道取一个字节、其余字节越界
+    // 取 0）是常量、提到循环外（同 LLVM 的 optimizeExtendOrTruncateConversion：只在循环里这样做）
+    if l == 16 && !signed && in_self_loop(&e, op) {
+        let inner = {
+            let v = e.rw.ssa().value(rn);
+            v.defining::<aarch64::UshllV8b>().map(|u| (u.rn, false)).or_else(|| v.defining::<aarch64::Ushll2V16b>().map(|u| (u.rn, true)))
+        };
+        if let Some((src, inner_hi)) = inner {
+            let base = if inner_hi { 8 } else { 0 } + if hi { 4 } else { 0 };
+            let mut t = u128::MAX;
+            for i in 0..4u32 {
+                t &= !(0xffu128 << (32 * i));
+                t |= u128::from(base + i) << (32 * i);
+            }
+            let idx = const128(&mut e, t);
+            let v = e.v(&aarch64::Tbl1V { rn: src, rm: idx, rd: VB, ..Default::default() });
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+    }
     let w = match (l, hi, signed) {
         (8, false, false) => e.v(&aarch64::UshllV8b { rn, rd: aarch64::V8h::default(), ..Default::default() }),
         (16, false, false) => e.v(&aarch64::UshllV4h { rn, rd: aarch64::V4s::default(), ..Default::default() }),
