@@ -536,31 +536,110 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     continue;
                 }
                 let mut moved = 0;
-                for &(b, _) in &movers {
+                // 为腾出目标寄存器换到被挪段原寄存器上的别的段（重新着色时让干涉方换位）
+                let mut swapped: SmallVec<[LiveBundleIndex; 8]> = SmallVec::new();
+                for &(b, orig) in &movers {
                     self.unassign_bundle(b);
-                    if let super::process::AllocRegResult::Allocated(_) =
-                        self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(target.index()), None, &mut scratch)
-                    {
+                    let conflicts: SmallVec<[LiveBundleIndex; 4]> =
+                        match self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(target.index()), None, &mut scratch) {
+                            super::process::AllocRegResult::Allocated(_) => {
+                                moved += 1;
+                                continue;
+                            }
+                            super::process::AllocRegResult::Conflict(c, _) => {
+                                let mut c: SmallVec<[LiveBundleIndex; 4]> = c.iter().copied().collect();
+                                c.sort_unstable();
+                                c.dedup();
+                                c
+                            }
+                            _ => break,
+                        };
+                    if self.swap_into(b, target, orig, &conflicts, &members, &mut scratch) {
+                        swapped.extend(conflicts.iter().copied());
                         moved += 1;
                     } else {
                         break;
                     }
                 }
                 if moved == movers.len() {
-                    trace!("rejoin: spillset {} -> {:?}", groups[i - 1].0, target);
+                    trace!("rejoin: spillset {} -> {:?} (swapped {:?})", groups[i - 1].0, target, swapped);
                     break;
                 }
-                // 改不全：已改的从目标拆下，全部回原寄存器（原位置没被别人占，必成）
-                for (k, &(b, orig)) in movers.iter().enumerate() {
-                    if k < moved {
-                        self.unassign_bundle(b);
-                    }
+                // 改不全：已改的从目标拆下、换过来的段拆下放回目标，再全部回原寄存器（原位置都空着，必成）
+                for &(b, _) in &movers[..moved] {
+                    self.unassign_bundle(b);
+                }
+                swapped.sort_unstable();
+                swapped.dedup();
+                for &b in &swapped {
+                    self.unassign_bundle(b);
+                }
+                for &b in &swapped {
+                    let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(target.index()), None, &mut scratch);
+                    debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+                }
+                // 拆下过的只有前 moved 段与失败的那一段；之后的段还在原寄存器上
+                for &(b, orig) in &movers[..(moved + 1).min(movers.len())] {
                     let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(orig.index()), None, &mut scratch);
                     debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
                 }
             }
         }
         self.ctx.scratch_bundle = scratch;
+    }
+
+    /// 重新着色时让干涉方换位（同 LLVM tryHintRecoloring）：已拆下的 `b` 要去 `target`，那里被 `conflicts` 占着；它们都不是
+    /// 固定的、不是同组的段、自己不以 `target` 为提示、放得进 `b` 让出的 `orig` 时，把它们换到 `orig`、`b` 放进 `target`，
+    /// 返回 true。否则恢复原样（`conflicts` 留在 `target`，`b` 仍拆着）返回 false。regex search：%10 穿过内环，内环里的段
+    /// 先分到 x20，x26 后来给了一次读回的临时段，入环 / 出环各倒一次（约 4.2M 条）；临时段换到 x20 就一条都不用
+    fn swap_into(
+        &mut self,
+        b: LiveBundleIndex,
+        target: PReg,
+        orig: PReg,
+        conflicts: &[LiveBundleIndex],
+        members: &[LiveBundleIndex],
+        scratch: &mut super::LiveBundleVec,
+    ) -> bool {
+        let ok = conflicts.iter().all(|&c| {
+            let d = &self.ctx.bundles[c];
+            !d.cached_fixed()
+                && !members.contains(&c)
+                && self.ctx.spillsets[d.spillset].hint != target
+                && match self.compute_requirement(c) {
+                    Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => true,
+                    Ok(crate::ion::requirement::Requirement::Limit(l)) => orig.hw_enc() < l,
+                    _ => false,
+                }
+        });
+        if !ok {
+            return false;
+        }
+        for &c in conflicts {
+            self.unassign_bundle(c);
+        }
+        let mut placed = 0;
+        if matches!(self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(target.index()), None, scratch), super::process::AllocRegResult::Allocated(_)) {
+            for &c in conflicts {
+                if matches!(self.try_to_allocate_bundle_to_reg(c, PRegIndex::new(orig.index()), None, scratch), super::process::AllocRegResult::Allocated(_)) {
+                    placed += 1;
+                } else {
+                    break;
+                }
+            }
+            if placed == conflicts.len() {
+                return true;
+            }
+            for &c in &conflicts[..placed] {
+                self.unassign_bundle(c);
+            }
+            self.unassign_bundle(b);
+        }
+        for &c in conflicts {
+            let r = self.try_to_allocate_bundle_to_reg(c, PRegIndex::new(target.index()), None, scratch);
+            debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+        }
+        false
     }
 
     /// 把 `bundle` 从它的寄存器上拆下（不进队列）
