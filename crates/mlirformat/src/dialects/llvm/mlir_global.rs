@@ -46,8 +46,8 @@ impl<'a> IRParse<'a> for GlobalOp {
         } else {
             // 不带类型的数：MLIR 的 parseAttribute 给它缺省类型（f64、i64）
             let v = match p.attr()?.into_static() {
-                Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(Type::Float(mlircontext::FloatKind::F64)) },
-                Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
+                v @ Attribute::Float { ty: None, .. } => v.retyped(Some(Type::Float(mlircontext::FloatKind::F64))),
+                v @ Attribute::Int { ty: None, .. } => v.retyped(Some(Type::int(64))),
                 v => v,
             };
             p.expect(")")?;

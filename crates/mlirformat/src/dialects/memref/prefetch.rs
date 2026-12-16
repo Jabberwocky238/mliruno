@@ -60,7 +60,7 @@ impl<'a> IRParse<'a> for PrefetchOp {
 impl IRPrint for PrefetchOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let locality = match &self.locality_hint {
-            Attribute::Int { lit, .. } => lit.to_string(),
+            a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
             a => format!("{a}"),
         };
         let mut out = format!(

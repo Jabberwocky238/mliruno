@@ -231,8 +231,7 @@ fn parse_type_and_initial_value(p: &mut Cursor<'_, '_>) -> Result<(Type<'static>
     }
     let want = initializer_type(&ty);
     let a = match p.attr_bare()?.into_static() {
-        Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(want) },
-        Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(want) },
+        a @ (Attribute::Int { ty: None, .. } | Attribute::Float { ty: None, .. }) => a.retyped(Some(want)),
         Attribute::Builtin { name, body, ty: None } => {
             let a = Attribute::Builtin { name, body, ty: Some(want) };
             match mlircontext::Const::try_from(&a) {

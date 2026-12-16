@@ -55,7 +55,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
 impl IRPrint for WarpExecuteOnLane0Op {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let size = match &self.warp_size {
-            Attribute::Int { lit, .. } => String::from(&**lit),
+            a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
             a => format!("{a}"),
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));

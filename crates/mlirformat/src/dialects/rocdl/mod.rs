@@ -437,7 +437,7 @@ impl PropValue for CachePolicy {
 
     fn print(&self, _: &Slot) -> String {
         match &self.0 {
-            Attribute::Int { lit, .. } => String::from(&**lit),
+            a @ Attribute::Int { .. } => format!("{}", a.clone().untyped()),
             Attribute::Extended { ext, ty: None } if &*ext.name == "rocdl" => {
                 let body = ext.body.as_deref().unwrap_or("");
                 let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
