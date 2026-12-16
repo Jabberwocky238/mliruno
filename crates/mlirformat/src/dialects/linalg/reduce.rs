@@ -25,7 +25,7 @@ impl<'a> IRParse<'a> for Reduce {
         let values = p.list("]", |p| {
             let neg = p.eat("-");
             let n: u64 = p.number()?;
-            Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+            Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
         let mut r = Reduce { dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: tensor_results(&inits_ty), ..Default::default() };
         r.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

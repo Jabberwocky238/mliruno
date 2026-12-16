@@ -27,7 +27,7 @@ impl<'a> IRParse<'a> for Broadcast {
         let values = p.list("]", |p| {
             let neg = p.eat("-");
             let n: i64 = p.number()?;
-            Ok(Str::from(format!("{}", if neg { -n } else { n })))
+            Ok(if neg { -n } else { n })
         })?;
         let mut op = Broadcast {
             input: *input,
