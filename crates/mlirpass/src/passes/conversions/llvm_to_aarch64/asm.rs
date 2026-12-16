@@ -1,7 +1,6 @@
 //! `llvm.inline_asm` 的选指令规则。不是 pass。
 //!
-//! 约定（rustc 后端照此生成）：模板里的操作数已换成具体的物理寄存器名；约束是逗号分隔的列表，
-//! `={reg}` 依次是各结果所在的寄存器，`{reg}` 依次是各操作数要放进的寄存器，`~{reg}` 是另外改写的寄存器（只作记号）。
+//! 约定与公共部分（取模板与约束、拆约束、改写数字本地标签）见 [`AsmTemplate`]。
 //!
 //! 做法（同 LLVM：内联汇编对编译器不透明，集成汇编器出字节）：数字本地标签改名后，模板整段读入、编成机器码
 //! （[`Rewriter::assemble_asm`]，段内标签与跳转在段内解析），换成一个 [`aarch64::AsmBlob`]：各操作数拷进约束给的物理寄存器作它的读，
@@ -9,11 +8,10 @@
 //! 物理寄存器的值是寄存器分配的固定约束，所以与周围代码的冲突由寄存器分配处理；`svc` 的读写也就是约束给的这些。
 //! 不支持：模板读了约束没给的寄存器、引用段外符号、`i128` / 向量以外放不进一个寄存器的操作数。
 
-use crate::behaviors::IselExp;
-use alloc::string::String;
+use crate::behaviors::{AsmTemplate, IselExp};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Fpr, Gpr, Nzcv};
 use mlirformat::dialects::llvm;
 
@@ -41,119 +39,12 @@ fn reg_key(name: &str) -> Option<(bool, u8)> {
     }
 }
 
-/// 约束串拆成（结果的寄存器，操作数的寄存器）
-fn constraints(s: &str) -> Option<(Vec<(bool, u8)>, Vec<(bool, u8)>)> {
-    let (mut outs, mut ins) = (Vec::new(), Vec::new());
-    for c in s.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-        if c.starts_with('~') {
-            continue;
-        }
-        let (out, rest) = match c.strip_prefix('=') {
-            Some(r) => (true, r.trim_start_matches('&')),
-            None => (false, c),
-        };
-        let k = reg_key(rest.strip_prefix('{')?.strip_suffix('}')?)?;
-        if out { outs.push(k) } else { ins.push(k) }
-    }
-    Some((outs, ins))
-}
-
-/// MLIR 字符串字面量里的转义：`\n` `\t` `\\` `\"` 与两位十六进制 `\0A`
-fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some(a) if a.is_ascii_hexdigit() => {
-                let b = it.next_if(char::is_ascii_hexdigit);
-                let v = b.map_or(a.to_digit(16).unwrap_or(0), |b| a.to_digit(16).unwrap_or(0) * 16 + b.to_digit(16).unwrap_or(0));
-                out.push(char::from_u32(v).unwrap_or('?'));
-            }
-            Some(o) => out.push(o),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-fn text(a: &Attribute<'_>) -> Option<String> {
-    match a {
-        Attribute::Str { lit, .. } => Some(unescape(lit)),
-        _ => None,
-    }
-}
-
 /// 把 `x` 拷进类型 `ty` 所指的物理寄存器（通用寄存器总按 64 位拷）
 fn copy_in(e: &mut Emit<'_, '_, '_>, x: ValueId, r: DataReg) -> ValueId {
     match r {
         DataReg::Gpr(g) => e.mv_to(x, Gpr { wide: true, num: g.num }),
         DataReg::Fpr(f) => e.fmv_to(x, f),
     }
-}
-
-/// 模板里的数字本地标签（`2:`，引用 `2b` 往回找最近的、`2f` 往后找最近的）改成段内唯一的名字 `Lasm<n>_<k>`，
-/// 并去掉汇编器指示 `.arch_extension`（读入按方言注册的指令认，扩展无需开）
-fn local_labels(src: &str) -> Option<String> {
-    let lines: Vec<&str> = src.lines().collect();
-    // 各行开头的数字标签定义：（行号，标签号，冒号后的余下部分）
-    let mut defs: Vec<(usize, &str)> = Vec::new();
-    for (i, l) in lines.iter().enumerate() {
-        let t = l.trim_start();
-        let n = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if n > 0 && t[n..].starts_with(':') {
-            defs.push((i, &t[..n]));
-        }
-    }
-    let name = |k: usize| alloc::format!("Lasm{}_{k}", defs[k].1);
-    let mut out = String::with_capacity(src.len() + 16);
-    for (i, l) in lines.iter().enumerate() {
-        let t = l.trim_start();
-        if t.starts_with(".arch_extension") {
-            continue;
-        }
-        let mut body = t;
-        if let Some(k) = defs.iter().position(|&(j, _)| j == i) {
-            out.push_str(&name(k));
-            out.push_str(":\n");
-            body = t[defs[k].1.len() + 1..].trim_start();
-        }
-        // 引用：整词 `<数字>b` / `<数字>f`
-        let mut line = String::with_capacity(body.len());
-        let mut rest = body;
-        while !rest.is_empty() {
-            let w = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.').len();
-            if w == 0 {
-                let c = rest.chars().next()?;
-                line.push(c);
-                rest = &rest[c.len_utf8()..];
-                continue;
-            }
-            let word = &rest[..w];
-            rest = &rest[w..];
-            let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            let dir = word[digits..].chars().next();
-            if digits > 0 && digits + 1 == word.len() && matches!(dir, Some('b' | 'f')) {
-                let n = &word[..digits];
-                let k = if dir == Some('b') {
-                    defs.iter().rposition(|&(j, d)| j <= i && d == n)?
-                } else {
-                    defs.iter().position(|&(j, d)| j > i && d == n)?
-                };
-                line.push_str(&name(k));
-            } else {
-                line.push_str(word);
-            }
-        }
-        out.push_str(&line);
-        out.push('\n');
-    }
-    Some(out)
 }
 
 struct InlineAsm {
@@ -164,13 +55,8 @@ impl<'a> Rule<'a> for InlineAsm {
     type Root = llvm::InlineAsmOp;
 
     fn rewrite(&self, r: &llvm::InlineAsmOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(src), Some(cons)) = (text(&r.asm_string), text(&r.constraints)) else { return false };
-        let Some((outs, ins)) = constraints(&cons) else { return false };
-        if ins.len() != r.operands.len() || outs.len() != r.res.len() {
-            return false;
-        }
+        let Some(AsmTemplate { src, outs, ins }) = AsmTemplate::of(r, reg_key) else { return false };
         let Some(classes) = r.res.iter().map(|&t| Class::of(rw.ssa().interners().legacy_type(t))).collect::<Option<Vec<_>>>() else { return false };
-        let Some(src) = local_labels(&src) else { return false };
         // 整段编码：读不通、引用段外符号就不转换（留给"没能转换"报错）
         let Ok((code, live_in, written)) = rw.assemble_asm("aarch64", &src) else { return false };
         let mut e = Emit::new(rw, op, self.x);
