@@ -179,7 +179,7 @@ impl Em<'_, '_, '_> {
     }
 
     fn c64(&mut self, v: i64) -> ValueId {
-        self.put(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(64)), res: self.b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() })
+        self.put(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(64)), res: mlircontext::Ty::I64, ..Default::default() })
     }
 
     fn bc(&mut self, v: ValueId, res: Type<'static>) -> ValueId {

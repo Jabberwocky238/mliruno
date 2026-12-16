@@ -107,6 +107,7 @@ impl Pass for EliminateEmptyTensors {
                 if b.ssa().value(replacement).defining_op() == Some(e) {
                     continue;
                 }
+                let want_id = b.ssa().value(b.ssa().op(e).result(0)).ty_id();
                 let want = b.ssa().value(b.ssa().op(e).result(0)).ty().owned();
                 if b.ssa().value(replacement).ty() != &want {
                     if b.ssa().value(replacement).ty().element_type() != want.element_type() {
@@ -117,8 +118,7 @@ impl Pass for EliminateEmptyTensors {
                         Def::Arg(blk, _) => At::Start(blk),
                         Def::Forward => continue,
                     };
-                    let dest_ty = b.rw().ssa().interners().legacy_ty(&want);
-                    let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: dest_ty, ..Default::default() }, after);
+                    let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: want_id, ..Default::default() }, after);
                     replacement = b.ssa().op(c).result(0);
                 }
                 b.rw().set_operand(user, idx, replacement);

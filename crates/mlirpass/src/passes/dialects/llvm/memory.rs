@@ -125,7 +125,7 @@ impl<'a> Rule<'a> for HeapWriteOnly {
         }
         for (o, ne) in cmps {
             let res = rw.ssa().op(o).result(0);
-            let h_res = rw.ssa().interners().legacy_ty(&Type::int(1));
+            let h_res = mlircontext::Ty::I1;
             let k = rw.create_value(&llvm::ConstantOp { value: Attribute::Bool(ne), res: h_res, ..Default::default() }, o);
             rw.replace_all_uses(res, k);
             rw.erase(o);
@@ -753,14 +753,14 @@ impl<'a> Rule<'a> for LoadFromCopy {
         let addr = if off == 0 {
             src
         } else {
+            let res_id = rw.ssa().value(src).ty_id();
             let res = mlircontext::IntoStatic::into_static(rw.ssa().value(src).ty().clone());
-            let h_res = rw.ssa().interners().legacy_ty(&res);
             rw.create_value(
                 &llvm::GEPOp {
                     base: src,
                     raw_constant_indices: Attribute::dense_array(32, &[off]),
                     elem_type: Attribute::Type(Type::int(8)),
-                    res: h_res,
+                    res: res_id,
                     ..Default::default()
                 },
                 op,

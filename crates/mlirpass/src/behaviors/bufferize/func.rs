@@ -73,6 +73,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
             }
             let args = b.ssa().block(blk).args().to_vec();
             for v in args {
+                let tensor_id = b.ssa().value(v).ty_id();
                 let tensor = b.ssa().value(v).ty().owned();
                 if !BufferAnalysis::is_tensor(&tensor) {
                     continue;
@@ -84,8 +85,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 if uses.is_empty() {
                     continue;
                 }
-                let result_ty = b.rw().ssa().interners().legacy_ty(&tensor);
-                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, At::Start(blk));
+                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, At::Start(blk));
                 let t = b.ssa().op(t).result(0);
                 for (u, i) in uses {
                     b.rw().set_operand(u, i, t);

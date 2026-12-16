@@ -138,13 +138,14 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Type<'s
 
 /// 新建 `arith.select`
 fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: ValueId, false_value: ValueId, before: OpId) -> ValueId {
+    let result_id = rw.ssa().value(true_value).ty_id();
     let result = rw.ssa().value(true_value).ty().clone().into_static();
     let s = rw.create(
         &arith::Select {
             condition,
             true_value,
             false_value,
-            result: rw.ssa().interners().legacy_ty(&result),
+            result: result_id,
             ..Default::default()
         },
         before,
@@ -800,6 +801,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
         for (k, &init) in r.init_args.iter().enumerate().take(nres) {
             let res = rw.ssa().op(op).results()[k];
             let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
+            let src_ty_id = rw.ssa().value(c.source).ty_id();
             let src_ty = rw.ssa().value(c.source).ty().clone().into_static();
             if src_ty == *rw.ssa().interners().legacy_type(c.dest) || !super::bounds::preserves_static_information(rw.ssa().interners().legacy_type(c.dest), &src_ty) {
                 continue;
@@ -813,7 +815,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             // 新循环：第 k 个初值换成 cast 的源，属性照抄
             let mut n = r.clone();
             n.init_args[k] = c.source;
-            n.results[k] = rw.ssa().interners().legacy_ty(&src_ty);
+            n.results[k] = src_ty_id;
             let new_op = rw.create(&n, op);
             let nr = rw.ssa().op(new_op).region(0);
             let nb = rw.add_block(nr);
@@ -841,7 +843,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let cout = rw.create(
                 &tensor::CastOp {
                     source: yv,
-                    dest: rw.ssa().interners().legacy_ty(&src_ty),
+                    dest: src_ty_id,
                     ..Default::default()
                 },
                 y,

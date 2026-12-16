@@ -82,13 +82,14 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         let results = self.ssa().op(op).results().to_vec();
         let mut with = Vec::with_capacity(values.len());
         for (&r, &v) in results.iter().zip(values) {
+            let ty_id = self.ssa().value(r).ty_id();
             let ty = self.ssa().value(r).ty();
             if !BufferAnalysis::is_tensor(ty) {
                 with.push(v);
                 continue;
             }
             // 同上游：每个都插在紧接 `op` 之后，于是后面结果的 `to_tensor` 在前
-            let t = bufferization::ToTensorOp { buffer: v, result: self.ssa().interners().legacy_ty(ty), ..Default::default() };
+            let t = bufferization::ToTensorOp { buffer: v, result: ty_id, ..Default::default() };
             let n = self.rw.create_at(&t, At::After(op));
             with.push(self.ssa().op(n).result(0));
         }
@@ -151,11 +152,12 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
     /// 否则动态维按 `v` 的定义 op 推出（`tensor.empty` 直接取），推不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
     pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
+        let ty_id = self.ssa().value(v).ty_id();
         let ty = self.ssa().value(v).ty();
         if !mlircontext::TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
-        let mut t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(ty), ..Default::default() };
+        let mut t = bufferization::AllocTensorOp { result: ty_id, ..Default::default() };
         if copy {
             t.copy = Some(v);
         } else {

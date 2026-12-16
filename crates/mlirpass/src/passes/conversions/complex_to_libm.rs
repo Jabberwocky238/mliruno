@@ -69,6 +69,7 @@ impl Pass for ComplexToLibm {
         for o in ops {
             let Some((f, d)) = names(rw.ssa(), o) else { continue };
             let ssa = rw.ssa();
+            let res_id = ssa.value(ssa.op(o).result(0)).ty_id();
             let res = ssa.value(ssa.op(o).result(0)).ty().owned();
             let elem = match &res {
                 Type::Complex(e) => &**e,
@@ -92,7 +93,7 @@ impl Pass for ComplexToLibm {
                 let sig = FunctionType { inputs, results: vec![res.clone()] };
                 rw.create_at(&func::FuncOp { sym_name: String::from(name), function_type: Type::Function(alloc::boxed::Box::new(sig)), sym_visibility: Some(String::from("private")), ..Default::default() }, At::Start(top));
             }
-            let results = vec![rw.ssa().interners().legacy_ty(&res)];
+            let results = vec![res_id];
             let call = func::Call { callee: Attribute::SymbolRef(vec![Str::from(name)]), operands, results, ..Default::default() };
             rw.replace_with(o, &call);
         }

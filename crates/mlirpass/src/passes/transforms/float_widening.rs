@@ -162,6 +162,7 @@ impl Widening {
             let mut repl = Vec::with_capacity(olds.len());
             let mut at = At::After(new);
             for (&old, &n) in olds.iter().zip(&news) {
+                let old_ty_id = rw.ssa().value(old).ty_id();
                 let old_ty = rw.ssa().value(old).ty().clone().into_static();
                 let Some(to) = self.convert(&old_ty) else {
                     repl.push(n);
@@ -169,8 +170,7 @@ impl Widening {
                 };
                 let h_ty = rw.ssa().interners().legacy_ty(&to);
                 rw.set_result_type(new, n, h_ty);
-                let out_ty = rw.ssa().interners().legacy_ty(&old_ty);
-                let t = rw.create_at(&arith::TruncF { input: n, out: out_ty, fastmath: contract(), ..Default::default() }, at);
+                let t = rw.create_at(&arith::TruncF { input: n, out: old_ty_id, fastmath: contract(), ..Default::default() }, at);
                 at = At::After(t);
                 repl.push(rw.ssa().op(t).result(0));
             }

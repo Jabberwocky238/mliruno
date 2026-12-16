@@ -147,6 +147,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
     let n = offsets.len();
     let x0 = value_of(rw, offsets[n - 2], before);
     let y0 = value_of(rw, offsets[n - 1], before);
+    let data_ty_id = rw.ssa().value(data).ty_id();
     let data_ty = rw.ssa().value(data).ty().owned();
     let shape = data_ty.dims()?;
     let block = &new.shape;
@@ -173,7 +174,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
                 dest: data,
                 offsets: Attribute::int_array(&[dx, dy]),
                 strides: Attribute::int_array(&[1, 1]),
-                result: rw.ssa().interners().legacy_ty(&data_ty),
+                result: data_ty_id,
                 ..Default::default()
             };
             data = rw.create_value(&insert, before);

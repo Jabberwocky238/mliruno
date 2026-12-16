@@ -270,13 +270,14 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 merged.push(t);
                 continue;
             }
+            let result_id = rw.ssa().value(t).ty_id();
             let result = rw.ssa().value(t).ty().clone().into_static();
             let s = rw.create(
                 &arith::Select {
                     condition: r.condition,
                     true_value: t,
                     false_value: f,
-                    result: rw.ssa().interners().legacy_ty(&result),
+                    result: result_id,
                     ..Default::default()
                 },
                 op,
@@ -329,7 +330,7 @@ impl CondBranchTruthPropagation {
                 let n = rw.create(
                     &arith::Constant {
                         value: Const::int(ApInt::new(1, i128::from(value)), Type::I1).into(),
-                        result: rw.ssa().interners().legacy_ty(&Type::I1),
+                        result: mlircontext::Ty::I1,
                         ..Default::default()
                     },
                     op,

@@ -189,7 +189,7 @@ impl Conv {
     fn ofr(b: &mut Build<'_, '_>, x: &Ofr, to: &Type<'static>, at: At) -> ValueId {
         let v = match *x {
             Ofr::Value(v) => v,
-            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() }, at),
+            Ofr::Const(k) => b.value(&arith::Constant { value: Attribute::of_int(i128::from(k), Type::int(64)), result: mlircontext::Ty::I64, ..Default::default() }, at),
         };
         Self::cast_int(b, v, to, at)
     }
@@ -281,7 +281,7 @@ impl Conv {
                 let rank = m.dims()?.len();
                 let space = m.memory_space().map_or_else(String::new, |s| format!(", {s}"));
                 let base_ty = mlirformat::Cursor::fixed_type(&format!("memref<{}{space}>", m.elem()));
-                let meta = ExtractStridedMetadataOp { source: v, base_buffer: b.ssa.interners().legacy_ty(&base_ty), offset: b.ssa.interners().legacy_ty(&Type::Index), sizes: alloc::vec![b.ssa.interners().legacy_ty(&Type::Index); rank], strides: alloc::vec![b.ssa.interners().legacy_ty(&Type::Index); rank], ..Default::default() };
+                let meta = ExtractStridedMetadataOp { source: v, base_buffer: b.ssa.interners().legacy_ty(&base_ty), offset: mlircontext::Ty::INDEX, sizes: alloc::vec![mlircontext::Ty::INDEX; rank], strides: alloc::vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
                 let o = b.op(&meta, c.at);
                 c.at = At::After(o);
                 let (buf, offset) = (b.ssa.op(o).result(0), b.ssa.op(o).result(1));

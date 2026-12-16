@@ -90,13 +90,13 @@ impl Pass for IntRangeOptimizations {
 fn replace_with_constant(rw: &mut Rewriter<'_, '_>, ranges: &mut IntRanges, v: ValueId, at: At) -> bool {
     let Some(c) = known_constant(ranges, rw.ssa(), v) else { return false };
     let ssa = rw.ssa();
+    let ty_id = ssa.value(v).ty_id();
     let ty = ssa.value(v).ty().owned();
     let owner = ssa.value(v).defining_op().or_else(|| ssa.value(v).block().and_then(|b| ssa.block(b).parent_op()));
     let dialect = owner.map_or_else(|| String::from("arith"), |o| String::from(ssa.op(o).dialect()));
     let value = if ty.dims().is_some() { Attribute::from(Const::splat(Scalar::Int(c), ty.clone())) } else { Attribute::from(Const::scalar(Scalar::Int(c), ty.clone())) };
     let fold = rw.behaviors().fold();
-    let h = ssa.interners().legacy_ty(&ty);
-    let Some((name, st)) = fold.materialize(ssa, &dialect, &value, h).or_else(|| fold.materialize(ssa, "arith", &value, h)) else { return false };
+    let Some((name, st)) = fold.materialize(ssa, &dialect, &value, ty_id).or_else(|| fold.materialize(ssa, "arith", &value, ty_id)) else { return false };
     let k = rw.create_state(name, st, at);
     let n = rw.ssa().op(k).result(0);
     ranges.remove(n);

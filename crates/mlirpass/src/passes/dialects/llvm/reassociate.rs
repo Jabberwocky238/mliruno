@@ -176,6 +176,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         }
         let Some((k, a, b)) = kind_of(ssa, root) else { continue };
         let res = ssa.op(root).result(0);
+        let ty_id = ssa.value(res).ty_id();
         let ty: Type<'static> = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
         let Some(w) = ty.scalar_int_width() else { continue };
         // 展开叶子（保持原来从左到右的次序；加法链里的叶子带符号：sub 的右边取反）
@@ -250,7 +251,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         };
         let mut items: Vec<(ValueId, bool)> = rest;
         if let Some(c) = folded.filter(|&c| !(k == Kind::Add && ApInt::low_bits(c, w) == 0)) {
-            let cv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((ApInt::low_bits(c, w) as i64) as i128, ty.clone()), res: bld.ssa.interners().legacy_ty(&ty), ..Default::default() }, at);
+            let cv = bld.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((ApInt::low_bits(c, w) as i64) as i128, ty.clone()), res: ty_id, ..Default::default() }, at);
             // 常量秩最低、最先合进来（同 LLVM：秩高的最后加，常量在最里层）——sha1 每轮 K 先和 e + w 加好，
             // 依赖上一轮 a 的 rotl(a, 5) 最后一次加上，不再拖着 + K
             items.insert(items.len().min(1), (cv, false));

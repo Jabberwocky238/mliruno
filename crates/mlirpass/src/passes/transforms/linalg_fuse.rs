@@ -477,6 +477,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             if ge.uses(rw.ssa(), n + k) {
                 continue;
             }
+            let ty_id = rw.ssa().value(v).ty_id();
             let ty = rw.ssa().value(v).ty().owned();
             let Some(s) = TensorType::try_from(&ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
             // 稀疏张量留给稀疏化
@@ -496,8 +497,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
                     dynamic.push(rw.ssa().op(dm).result(0));
                 }
             }
-            let result_ty = rw.ssa().interners().legacy_ty(&ty);
-            let e = rw.create(&tensor::EmptyOp { dynamic_sizes: dynamic, result: result_ty, ..Default::default() }, op);
+            let e = rw.create(&tensor::EmptyOp { dynamic_sizes: dynamic, result: ty_id, ..Default::default() }, op);
             let ev = rw.ssa().op(e).result(0);
             rw.set_operand(op, n + k, ev);
             changed = true;
@@ -716,14 +716,14 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
         for (k, y) in yields.iter().enumerate() {
             let Some(a) = ge.args.iter().position(|x| x == y) else { return false };
             let v = ops[a];
+            let rty_id = rw.ssa().value(rw.ssa().op(op).results()[k]).ty_id();
             let rty = rw.ssa().value(rw.ssa().op(op).results()[k]).ty();
             if *rw.ssa().value(v).ty() != *rty {
                 // 动态维变静态：tensor.cast（稀疏转换还没做）
                 if rw.ssa().value(v).ty().shaped().is_some_and(|s| !s.extras.is_empty()) || rty.shaped().is_some_and(|s| !s.extras.is_empty()) {
                     return false;
                 }
-                let dest_ty = rw.ssa().interners().legacy_ty(rty);
-                let c = rw.create(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
+                let c = rw.create(&tensor::CastOp { source: v, dest: rty_id, ..Default::default() }, op);
                 out.push(rw.ssa().op(c).result(0));
             } else {
                 out.push(v);
@@ -737,6 +737,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
 /// 常量的转置（或复制）在编译期算出（`FoldConstantTranspose`）：一进一出、maps 是置换、函数体只交出输入参数
 fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, output: ValueId, maps: &[AffineMap], body: &[OpId], args: &[ValueId]) -> bool {
     let ssa = rw.ssa();
+    let out_ty_id = ssa.value(output).ty_id();
     let out_ty = ssa.value(output).ty().owned();
     let in_ty = ssa.value(input).ty();
     let (Some(out_dims), Some(in_dims)) = (out_ty.dims(), in_ty.dims()) else { return false };
@@ -793,8 +794,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
         out[dst] = values[src];
     }
     let folded = Const { ty: out_ty.clone(), values: out, elements: true };
-    let h_result = rw.ssa().interners().legacy_ty(&out_ty);
-    let k = rw.create(&arith::Constant { value: folded.into(), result: h_result, ..Default::default() }, op);
+    let k = rw.create(&arith::Constant { value: folded.into(), result: out_ty_id, ..Default::default() }, op);
     let v = rw.ssa().op(k).result(0);
     rw.replace(op, &[v]);
     true

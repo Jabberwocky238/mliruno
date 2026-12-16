@@ -684,7 +684,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let ptr_ty = ssa.value(slot).ty_id();
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
-        let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+        let h_res = mlircontext::Ty::I64;
         let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::int(64)), res: h_res, ..Default::default() }, here);
         for p in &mut parts {
             let len = p.end - p.start;
@@ -821,7 +821,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let (ours, _) = inside(&mut b, p, s, at);
                         let n = int64(&mut b, (e - s) as i64, at);
                         let byte = match val {
-                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }, at),
+                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: mlircontext::Ty::I8, ..Default::default() }, at),
                             Fill::Value(x) => *x,
                         };
                         b.op(&llvm::MemsetOp { dst: ours, val: byte, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
@@ -983,7 +983,7 @@ fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
 
 /// `i64` 常量
 fn int64(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: b.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: mlircontext::Ty::I64, ..Default::default() }, at)
 }
 
 /// 指针 `p` 加 `d` 字节

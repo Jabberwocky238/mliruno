@@ -147,9 +147,10 @@ impl<'a> Dropping<'_, '_, '_, 'a> {
                     continue;
                 };
                 let mut v = call.operands[j];
+                let expected_id = self.ssa().value(old).ty_id();
                 let expected = self.ssa().value(old).ty().owned();
                 if self.ssa().value(v).ty() != &expected {
-                    v = self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().interners().legacy_ty(&expected), ..Default::default() }, c);
+                    v = self.rw.create_value(&memref::CastOp { source: v, dest: expected_id, ..Default::default() }, c);
                 }
                 with.push(v);
             }

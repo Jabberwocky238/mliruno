@@ -100,8 +100,9 @@ impl<'a> Rule<'a> for ThreeWaySwitch {
             }
             let h_res = rw.ssa().interners().legacy_ty(&ty);
             let c = *c2.get_or_insert_with(|| rw.create_value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: pick_pred, res: h_res, ..Default::default() }, op));
+            let res_id = rw.ssa().value(va).ty_id();
             let res = rw.ssa().value(va).ty().clone().into_static();
-            args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }, op));
+            args.push(rw.create_value(&llvm::SelectOp { condition: c, true_value: va, false_value: vb, res: res_id, ..Default::default() }, op));
         }
         let n = llvm::CondBrOp { condition: c1, true_dest: lone.0, true_dest_operands: lone.1, false_dest: a.0, false_dest_operands: args, ..Default::default() };
         rw.create(&n, op);
@@ -1025,8 +1026,9 @@ impl<'a> Rule<'a> for CondBr {
                         merged.push(t);
                         continue;
                     }
+                    let res_id = rw.ssa().value(t).ty_id();
                     let res = rw.ssa().value(t).ty().clone().into_static();
-                    merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: t, false_value: f, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }, op));
+                    merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: t, false_value: f, res: res_id, ..Default::default() }, op));
                 }
                 return replace_with_br(rw, op, r.true_dest, merged);
             }
@@ -1258,8 +1260,9 @@ fn fold_arms(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp) -> bool {
             merged.push(a);
             continue;
         }
+        let res_id = rw.ssa().value(a).ty_id();
         let res = rw.ssa().value(a).ty().clone().into_static();
-        merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: a, false_value: b, res: rw.ssa().interners().legacy_ty(&res), ..Default::default() }, op));
+        merged.push(rw.create_value(&llvm::SelectOp { condition: r.condition, true_value: a, false_value: b, res: res_id, ..Default::default() }, op));
     }
     replace_with_br(rw, op, merge, merged)
 }
@@ -1433,9 +1436,9 @@ impl<'a> Rule<'a> for Switch {
         if let [c] = &kept[..]
             && !on_own_args(ssa, op, r.value)
         {
+            let ty_id = ssa.value(r.value).ty_id();
             let ty = ssa.value(r.value).ty().clone().into_static();
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
-            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: h_res, ..Default::default() }, op);
+            let k = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((c.value) as i128, ty.clone()), res: ty_id, ..Default::default() }, op);
             let h_res = mlircontext::Ty::I1;
             let cmp = rw.create_value(&llvm::ICmpOp { lhs: r.value, rhs: k, predicate: llvm::ICmpPredicate::Eq, res: h_res, ..Default::default() }, op);
             let n = llvm::CondBrOp { condition: cmp, branch_weights: make_weights(&[c.weight, dw]), true_dest: c.dest, true_dest_operands: c.operands.clone(), false_dest: default.0, false_dest_operands: default.1, ..Default::default() };

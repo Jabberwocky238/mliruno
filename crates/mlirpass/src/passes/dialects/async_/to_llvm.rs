@@ -378,7 +378,7 @@ impl<'c> Conv<'c> {
             let old = ssa.op(op).result(0);
             let v = if ssa.value(old).has_uses() {
                 // 结果原是 index：同上游的类型转换，接一个 unrealized_conversion_cast
-                let h1 = ssa.interners().legacy_ty(&Type::Index);
+                let h1 = mlircontext::Ty::INDEX;
                 self.b(ssa).value(&builtin::UnrealizedConversionCast { inputs: alloc::vec![r], outputs: alloc::vec![h1], ..Default::default() }, at)
             } else {
                 r
@@ -399,7 +399,7 @@ impl<'c> Conv<'c> {
     fn ref_count(&self, ssa: &mut SsaCfg<'_>, op: OpId, f: &str, operand: ValueId, count: &Attribute<'_>) {
         let at = At::Before(op);
         let n = count.as_i64().map_or(1, i128::from);
-        let h1 = ssa.interners().legacy_ty(&Type::int(64));
+        let h1 = mlircontext::Ty::I64;
         let c = self.b(ssa).value(&arith::Constant { value: Attribute::of_int(n, Type::int(64)), result: h1, ..Default::default() }, at);
         self.call(ssa, f, alloc::vec![operand, c], Vec::new(), at);
         ssa.op_mut(op).erase();

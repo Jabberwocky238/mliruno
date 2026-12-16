@@ -31,6 +31,7 @@ impl Pass for ReifyResultShapes {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for o in ops {
             let r = rw.ssa().op(o).result(0);
+            let old_id = rw.ssa().value(r).ty_id();
             let old = rw.ssa().value(r).ty().owned();
             let Some(dims) = old.dims() else { continue };
             let Some(shape) = Reifier::new(&mut rw, o).shape(r) else { continue };
@@ -45,8 +46,7 @@ impl Pass for ReifyResultShapes {
             let nr = rw.ssa().op(n).result(0);
             let h_ty = rw.ssa().interners().legacy_ty(&new_ty);
             rw.set_result_type(n, nr, h_ty);
-            let dest_ty = rw.ssa().interners().legacy_ty(&old);
-            let c = rw.create_value(&tensor::CastOp { source: nr, dest: dest_ty, ..Default::default() }, o);
+            let c = rw.create_value(&tensor::CastOp { source: nr, dest: old_id, ..Default::default() }, o);
             rw.replace(o, &[c]);
         }
         Ok(())

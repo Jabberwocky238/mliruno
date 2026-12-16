@@ -104,7 +104,7 @@ impl Annotator {
             }
         }
         let Some(file) = self.string(b, op, "", ".str.file", at) else { return ptr };
-        let h_res = b.ssa.interners().legacy_ty(&Type::int(32));
+        let h_res = mlircontext::Ty::I32;
         let line = b.value(&llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(32)), res: h_res, ..Default::default() }, at);
         let h_res = b.ssa.interners().legacy_ty(&ptr1());
         let null = b.value(&llvm::ZeroOp { res: h_res, ..Default::default() }, at);

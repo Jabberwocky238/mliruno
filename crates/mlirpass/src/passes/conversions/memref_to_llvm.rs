@@ -548,7 +548,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同 MLIR `promoteOneMemRefDescriptor`：`alloca`（个数为 `i64` 的 1）+ `store`
     fn promote_one(&mut self, v: ValueId) -> ValueId {
-        let h_res = self.b.ssa.interners().legacy_ty(&Type::int(64));
+        let h_res = mlircontext::Ty::I64;
         let one = self.b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: h_res, ..Default::default() }, self.at);
         self.promote(v, one)
     }

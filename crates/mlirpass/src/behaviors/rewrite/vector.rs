@@ -188,12 +188,11 @@ impl<'a> Rule<'a> for StridedSliceCreateMaskFolder {
         let Some((offsets, _)) = unit_slice(r) else { return false };
         let mut dims = mask.mask_dim_sizes.clone();
         for (d, &off) in dims.iter_mut().zip(&offsets) {
+            let ty_id = rw.ssa().value(*d).ty_id();
             let ty = rw.ssa().value(*d).ty().clone().into_static();
-            let h_result = rw.ssa().interners().legacy_ty(&ty);
-            let c = rw.create(&arith::Constant { value: Attribute::of_int(off.into(), ty.clone()), result: h_result, ..Default::default() }, op);
+            let c = rw.create(&arith::Constant { value: Attribute::of_int(off.into(), ty.clone()), result: ty_id, ..Default::default() }, op);
             let c = rw.ssa().op(c).result(0);
-            let result_ty = rw.ssa().interners().legacy_ty(&ty);
-            let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: result_ty, ..Default::default() }, op);
+            let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: ty_id, ..Default::default() }, op);
             *d = rw.ssa().op(s).result(0);
         }
         let result_ty = r.result;
@@ -355,6 +354,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
     type Root = vector::InsertStridedSliceOp;
 
     fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let dest_ty_id = rw.ssa().value(r.dest).ty_id();
         let dest_ty = rw.ssa().value(r.dest).ty().clone().into_static();
         let Some(dst_shape) = dest_ty.dims() else { return false };
         if VectorType::try_from(&dest_ty).is_ok_and(|v| v.is_scalable()) {
@@ -398,8 +398,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
             values.truncate(1);
         }
         let k = Const { ty: dest_ty.clone(), values, elements: true };
-        let h_result = rw.ssa().interners().legacy_ty(&dest_ty);
-        rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: h_result, ..Default::default() });
+        rw.replace_with(op, &arith::Constant { value: Attribute::from(k).into_static(), result: dest_ty_id, ..Default::default() });
         true
     }
 }
@@ -1215,6 +1214,7 @@ fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
 
 /// 按合并方式 `kind`（`#vector.kind<..>` 的名字）建 `lhs ⊕ rhs`；有遮罩时再 `select(mask, 结果, rhs)`（MLIR `makeArithReduction`）
 pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: ValueId, fastmath: Option<Attribute<'static>>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
+    let ty_id = rw.ssa().value(lhs).ty_id();
     let ty = rw.ssa().value(lhs).ty().clone().into_static();
     let float = matches!(ty.element_type(), Type::Float(_));
     let result = ty.clone();
@@ -1238,8 +1238,7 @@ pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: 
     };
     let v = rw.ssa().op(o).result(0);
     let Some(mask) = mask else { return Some(v) };
-    let result_ty = rw.ssa().interners().legacy_ty(&ty);
-    let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: result_ty, ..Default::default() }, before);
+    let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: ty_id, ..Default::default() }, before);
     Some(rw.ssa().op(s).result(0))
 }
 

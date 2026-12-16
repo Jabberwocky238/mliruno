@@ -361,23 +361,24 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
 
     /// `lhs ⊕ rhs`（MLIR `arith::getReductionOp`）
     fn combine(&mut self, k: Kind, lhs: ValueId, rhs: ValueId) -> ValueId {
+        let result_id = self.ssa().value(lhs).ty_id();
         let result = self.ssa().value(lhs).ty().owned();
         match k {
-            Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::AddI => self.put_value(&arith::AddI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MulI => self.put_value(&arith::MulI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::AndI => self.put_value(&arith::AndI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::OrI => self.put_value(&arith::OrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::XOrI => self.put_value(&arith::XOrI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MinimumF => self.put_value(&arith::MinimumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MaximumF => self.put_value(&arith::MaximumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MinNumF => self.put_value(&arith::MinNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MaxNumF => self.put_value(&arith::MaxNumF { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MinSI => self.put_value(&arith::MinSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MaxSI => self.put_value(&arith::MaxSI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MinUI => self.put_value(&arith::MinUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
-            Kind::MaxUI => self.put_value(&arith::MaxUI { lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }),
+            Kind::AddF => self.put_value(&arith::AddF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MulF => self.put_value(&arith::MulF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::AddI => self.put_value(&arith::AddI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MulI => self.put_value(&arith::MulI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::AndI => self.put_value(&arith::AndI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::OrI => self.put_value(&arith::OrI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::XOrI => self.put_value(&arith::XOrI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MinimumF => self.put_value(&arith::MinimumF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MaximumF => self.put_value(&arith::MaximumF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MinNumF => self.put_value(&arith::MinNumF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MaxNumF => self.put_value(&arith::MaxNumF { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MinSI => self.put_value(&arith::MinSI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MaxSI => self.put_value(&arith::MaxSI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MinUI => self.put_value(&arith::MinUI { lhs, rhs, result: result_id, ..Default::default() }),
+            Kind::MaxUI => self.put_value(&arith::MaxUI { lhs, rhs, result: result_id, ..Default::default() }),
         }
     }
 

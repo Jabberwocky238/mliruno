@@ -150,9 +150,9 @@ impl<'a> Bufferize<'a> for arith::Select {
                 f = b.cast(target, f, op);
             }
         }
+        let result_id = b.ssa().value(t).ty_id();
         let result = b.ssa().value(t).ty().owned();
-        let h = b.ssa().interners().legacy_ty(&result);
-        b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: h, ..Default::default() });
+        b.replace_with(op, &arith::Select { condition: self.condition, true_value: t, false_value: f, result: result_id, ..Default::default() });
         Ok(())
     }
 }

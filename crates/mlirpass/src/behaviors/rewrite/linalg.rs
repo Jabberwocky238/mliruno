@@ -544,11 +544,12 @@ fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
     let news = rw.ssa().op(new).results().to_vec();
     let mut out = Vec::new();
     for (o, n) in olds.into_iter().zip(news) {
+        let ot_id = rw.ssa().value(o).ty_id();
         let ot = rw.ssa().value(o).ty();
         if *rw.ssa().value(n).ty() == *ot {
             out.push(n);
         } else {
-            out.push(rw.create_value(&tensor::CastOp { source: n, dest: rw.ssa().interners().legacy_ty(ot), ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: n, dest: ot_id, ..Default::default() }, op));
         }
     }
     rw.replace(op, &out);

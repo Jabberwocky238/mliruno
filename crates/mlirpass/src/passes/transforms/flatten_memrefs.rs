@@ -82,7 +82,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let rank = shape.len();
     let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
     let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], ty.element_type().owned()), crate::LayoutMap::Identity, space);
-    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().interners().legacy_ty(&base), offset: rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
+    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().interners().legacy_ty(&base), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
     let md = rw.create(&md, op);
     let res = rw.ssa().op(md).results().to_vec();
     // 静态的用常量（上游 `getConstifiedMixed*`）

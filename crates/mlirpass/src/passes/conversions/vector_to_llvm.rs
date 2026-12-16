@@ -671,13 +671,13 @@ impl<'a> Rule<'a> for ScalableInsert {
     fn rewrite(&self, r: &vector::ScalableInsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.value_to_store, op);
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
+        let res_id = rw.ssa().value(dstvec).ty_id();
         let res = rw.ssa().value(dstvec).ty().clone().into_static();
         let pos = match &r.pos {
             Attribute::Int { .. } => Attribute::of_int(i128::from(r.pos.as_i64().unwrap_or(0)), Type::int(64)),
             a => a.clone(),
         };
-        let h_res = rw.ssa().interners().legacy_ty(&res);
-        Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res: h_res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res: res_id, ..Default::default() })
     }
 }
 
@@ -800,6 +800,7 @@ impl<'a> Rule<'a> for Deinterleave {
         if dims.len() != 1 {
             return false;
         }
+        let src_ty_id = rw.ssa().value(r.source).ty_id();
         let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
         let source = Cast::operand(rw, t, r.source, op);
         let res = t.convert(rw.ssa().interners().legacy_type(r.res1));
@@ -818,7 +819,7 @@ impl<'a> Rule<'a> for Deinterleave {
         let n = src_dims[0];
         let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
-        let poison = Cast::make(rw, op, &llvm::PoisonOp { res: rw.ssa().interners().legacy_ty(&src_ty), ..Default::default() });
+        let poison = Cast::make(rw, op, &llvm::PoisonOp { res: src_ty_id, ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&res);
         let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: mk(0), res: h_res, ..Default::default() });
         let h_res = rw.ssa().interners().legacy_ty(&res);
@@ -953,11 +954,11 @@ impl<'a> Rule<'a> for CreateMask {
         let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: h_res, ..Default::default() });
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
+        let bound_ty_id = rw.ssa().value(bound).ty_id();
         let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
         if self.force_32bit {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::of_int(2147483647, Type::Index), result: Ty::INDEX, ..Default::default() });
-            let h = rw.ssa().interners().legacy_ty(&bound_ty);
-            bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: h, ..Default::default() });
+            bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty_id, ..Default::default() });
         }
         // `getValueOrCreateCastToIndexLike`：类型不同时 `arith.index_cast`
         if bound_ty != idx_ty {
@@ -1428,6 +1429,7 @@ impl<'a> Rule<'a> for MaskedReduction {
         let v = red.vector;
         let acc = red.acc.first().copied();
         let mask = r.mask;
+        let vty_id = rw.ssa().value(v).ty_id();
         let vty = rw.ssa().value(v).ty().clone().into_static();
         let int = rw.ssa().interners().legacy_type(red.dest).int_width().is_some();
         let fm = fmf(&red.fastmath, false);
@@ -1443,9 +1445,8 @@ impl<'a> Rule<'a> for MaskedReduction {
                     _ => "3.40282347E+38",
                 };
                 let value = Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(vty.clone()) };
-                let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
-                let h_res = rw.ssa().interners().legacy_ty(&vty);
-                let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: h_res, ..Default::default() });
+                let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: vty_id, ..Default::default() });
+                let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: vty_id, ..Default::default() });
                 let red_v = if kind == "maximumf" {
                     let h_res = rw.ssa().interners().legacy_ty(&res);
                     Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res: h_res, ..Default::default() })

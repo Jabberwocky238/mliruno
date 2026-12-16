@@ -124,7 +124,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn shuffle(&mut self, v: ValueId, offset: ValueId, width: ValueId, at: OpId) -> (ValueId, ValueId) {
-        let s = gpu::ShuffleOp { value: v, offset, width, mode: ext("gpu", "<shuffle_mode xor>"), shuffle_result: self.rw.ssa().interners().legacy_ty(&self.value), valid: self.rw.ssa().interners().legacy_ty(&Type::int(1)), ..Default::default() };
+        let s = gpu::ShuffleOp { value: v, offset, width, mode: ext("gpu", "<shuffle_mode xor>"), shuffle_result: self.rw.ssa().interners().legacy_ty(&self.value), valid: mlircontext::Ty::I1, ..Default::default() };
         let o = self.rw.create(&s, at);
         (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1))
     }

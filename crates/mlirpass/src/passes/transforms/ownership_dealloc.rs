@@ -783,7 +783,7 @@ impl Dealloc<'_, '_, '_> {
                 src = self.result(c, 0);
                 rank = 0;
             }
-            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().interners().legacy_ty(&scalar), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
+            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().interners().legacy_ty(&scalar), offset: mlircontext::Ty::INDEX, sizes: vec![mlircontext::Ty::INDEX; rank], strides: vec![mlircontext::Ty::INDEX; rank], ..Default::default() };
             let md = self.rw.create_at(&md, at);
             memrefs.push(self.result(md, 0));
             conds.push(ind);

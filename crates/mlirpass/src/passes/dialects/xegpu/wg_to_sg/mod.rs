@@ -315,6 +315,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
         if uses.is_empty() {
             continue;
         }
+        let ty_id = rw.ssa().value(v).ty_id();
         let ty = rw.ssa().value(v).ty();
         let whole = if ps.len() == 1 && *rw.ssa().value(ps[0]).ty() == *ty {
             ps[0]
@@ -324,7 +325,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
                 Def::Arg(b, _) => At::Start(b),
                 Def::Forward => continue,
             };
-            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(ty)];
+            let h_outputs = alloc::vec![ty_id];
             let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: h_outputs, ..Default::default() }, at);
             rw.ssa().op(c).result(0)
         };

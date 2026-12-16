@@ -153,7 +153,7 @@ impl<'a> Fold<'a> for memref::DimOp {
         let rank = ssa.value(self.source).ty().shape().filter(|_| ranked(ssa.value(self.source).ty()))?.len();
         usize::try_from(index).ok().filter(|&i| i < rank)?;
         let source = cast_source(ssa, self.source)?;
-        Some(Self { source, result: ssa.interners().legacy_ty(&Type::Index), ..self.clone() })
+        Some(Self { source, result: mlircontext::Ty::INDEX, ..self.clone() })
     }
 }
 

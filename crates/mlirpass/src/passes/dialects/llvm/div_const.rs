@@ -558,11 +558,11 @@ impl Pass for DivByConstant {
                 ssa.op_mut(o).erase();
                 continue;
             }
-            let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+            let h_res = mlircontext::Ty::I64;
             let k64 = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: h_res, ..Default::default() }, at);
             let h_res = mlircontext::Ty::I64;
             let x64 = b.value(&llvm::ZExtOp { arg: xq, res: h_res, ..Default::default() }, at);
-            let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
+            let h_res = mlircontext::Ty::I64;
             let mc = b.value(&llvm::ConstantOp { value: Attribute::of_int(m as i128, Type::int(64)), res: h_res, ..Default::default() }, cat);
             let h_res = mlircontext::Ty::I64;
             let prod = b.value(&llvm::MulOp { lhs: x64, rhs: mc, res: h_res, ..Default::default() }, at);

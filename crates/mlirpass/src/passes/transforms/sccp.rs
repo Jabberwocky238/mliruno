@@ -514,12 +514,13 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, v: ValueId, at: BlockId) -> bool {
         let Some(Lat::Const(a, dialect)) = self.lat.get(&v) else { return false };
         let Some(ib) = self.insertion_block(ssa, at) else { return false };
+        let ty_id = ssa.value(v).ty_id();
         let ty = ssa.value(v).ty().clone();
         let made = self.made.entry(ib).or_default();
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
             None => {
-                let Some((name, mut st)) = self.b.fold().materialize(ssa, dialect, a, ssa.interners().legacy_ty(&ty)) else { return false };
+                let Some((name, mut st)) = self.b.fold().materialize(ssa, dialect, a, ty_id) else { return false };
                 let c = self.dialects.create_state(ssa, name, st, At::Start(ib));
                 if !self.ctx.has_trait(ssa.op(c).data(), Traits::CONSTANT_LIKE) || ssa.op(c).results().len() != 1 {
                     ssa.op_mut(c).erase();

@@ -1181,9 +1181,10 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     let iv = vargs[i][0];
                     let n = match step {
                         Step::Int(s) => {
+                            let ty_id = b.ssa.value(a).ty_id();
                             let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
                             let c = int_const(&mut b, &ty, s.wrapping_mul(k as i64), bt);
-                            b.value(&llvm::AddOp { lhs: iv, rhs: c, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, bt)
+                            b.value(&llvm::AddOp { lhs: iv, rhs: c, res: ty_id, ..Default::default() }, bt)
                         }
                         Step::Ptr(s) => byte_gep(&mut b, iv, s.wrapping_mul(k as i64), bt),
                     };
@@ -1208,6 +1209,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 Role::Ord(o, other) => {
                     // 按原来的圈序：第 q 套第 t 个子向量第 j 道是第 q·VF + t·L + j 圈
                     let mut acc = vargs[i][0];
+                    let ty_id = b.ssa.value(a).ty_id();
                     let ty = mlircontext::IntoStatic::into_static(b.ssa.value(a).ty().clone());
                     let w = lane_of(b.ssa, a).map_or(64, |(w, _)| w);
                     let (sub, l) = (self.sub(w), self.sub_lanes(w));
@@ -1215,8 +1217,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         let x = self.operand(&mut b, other, q, t, sub, &parts, &uni, bt);
                         for j in 0..l {
                             let pos = int_const(&mut b, &Type::int(64), j as i64, bt);
-                            let h_res = b.ssa.interners().legacy_ty(&ty);
-                            let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: h_res, ..Default::default() }, bt);
+                            let e = b.value(&llvm::ExtractElementOp { vector: x, position: pos, res: ty_id, ..Default::default() }, bt);
                             // 有序累加一步：照原来那条 fadd / fmul 建标量版（保留它的标志；累加器放左边，交换两边在 IEEE 下逐位相同）
                             acc = self.widen.widen(b.ssa, o, &[acc, e], ty.clone(), bt).expect("有序归约的 op 在表里");
                         }
@@ -1330,12 +1331,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let hi = b.value(&llvm::AddOp { lhs: lo, rhs: span, res: h_res, ..Default::default() }, at);
             Some((lo, hi))
         };
-        let h_res = b.ssa.interners().legacy_ty(&Type::int(1));
+        let h_res = mlircontext::Ty::I1;
         let mut ok = b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: h_res, ..Default::default() }, at);
         for &(st, m) in &self.checks {
             let (Some((l1, h1)), Some((l2, h2))) = (range(b, st), range(b, m)) else {
                 // 算不出就当重叠（不进向量循环）
-                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: b.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }, at);
+                return b.value(&llvm::ConstantOp { value: Attribute::Bool(false), res: mlircontext::Ty::I1, ..Default::default() }, at);
             };
             let h_res = mlircontext::Ty::I1;
             let c1 = b.value(&llvm::ICmpOp { predicate: ICmpPredicate::Ule, lhs: h1, rhs: l2, res: h_res, ..Default::default() }, at);
@@ -1378,7 +1379,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let down = s < 0 && matches!(self.exit.pred, P::Uge | P::Ugt);
             let pred = self.exit.pred;
             if up || down {
-                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: b.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() };
+                let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: mlircontext::Ty::I1, ..Default::default() };
                 let t = match b.ssa.const_u64(bi) {
                     Some(bc) if up => match bc.checked_sub(c) {
                         Some(t) => Some(int_const(b, &ty, t as i64, at)),
@@ -1533,6 +1534,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             uni.insert(res, n);
             return;
         }
+        let ty_id = b.ssa.value(res).ty_id();
         let ty = mlircontext::IntoStatic::into_static(b.ssa.value(res).ty().clone());
         let (w, _) = lane_of(b.ssa, res).unwrap_or((1, false));
         if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
@@ -1634,8 +1636,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
                         for j in 0..l as i64 {
                             let addr = byte_gep(b, a0, (t * l as i64 + j) * step, at);
-                            let h_res = b.ssa.interners().legacy_ty(&ty);
-                            let x = b.value(&llvm::LoadOp { addr, res: h_res, alignment: align(&ld.alignment, size), ..Default::default() }, at);
+                            let x = b.value(&llvm::LoadOp { addr, res: ty_id, alignment: align(&ld.alignment, size), ..Default::default() }, at);
                             let pos = int_const(b, &Type::int(64), j, at);
                             v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at);
                         }
@@ -1913,17 +1914,18 @@ fn red_op(kind: ReduceKind) -> VecOp {
 
 /// 累加器 `acc` 与 `x` 按道归约一步
 fn red_apply(b: &mut Build<'_, '_>, kind: ReduceKind, acc: ValueId, x: ValueId, at: At) -> ValueId {
+    let res_id = b.ssa.value(acc).ty_id();
     let res = mlircontext::IntoStatic::into_static(b.ssa.value(acc).ty().clone());
     match kind {
-        ReduceKind::Add => b.value(&llvm::AddOp { lhs: acc, rhs: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Mul => b.value(&llvm::MulOp { lhs: acc, rhs: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::And => b.value(&llvm::AndOp { lhs: acc, rhs: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Or => b.value(&llvm::OrOp { lhs: acc, rhs: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::Xor => b.value(&llvm::XOrOp { lhs: acc, rhs: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::SMax => b.value(&llvm::SMaxOp { a: acc, b: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::SMin => b.value(&llvm::SMinOp { a: acc, b: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::UMax => b.value(&llvm::UMaxOp { a: acc, b: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
-        ReduceKind::UMin => b.value(&llvm::UMinOp { a: acc, b: x, res: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at),
+        ReduceKind::Add => b.value(&llvm::AddOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::Mul => b.value(&llvm::MulOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::And => b.value(&llvm::AndOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::Or => b.value(&llvm::OrOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::Xor => b.value(&llvm::XOrOp { lhs: acc, rhs: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::SMax => b.value(&llvm::SMaxOp { a: acc, b: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::SMin => b.value(&llvm::SMinOp { a: acc, b: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::UMax => b.value(&llvm::UMaxOp { a: acc, b: x, res: res_id, ..Default::default() }, at),
+        ReduceKind::UMin => b.value(&llvm::UMinOp { a: acc, b: x, res: res_id, ..Default::default() }, at),
     }
 }
 

@@ -43,7 +43,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
     };
     let c = index::ConstantOp {
         value: mlircontext::Attribute::from(k).into_static(),
-        result: rw.ssa().interners().legacy_ty(&Type::Index),
+        result: mlircontext::Ty::INDEX,
         ..Default::default()
     };
     let o = rw.create(&c, before);

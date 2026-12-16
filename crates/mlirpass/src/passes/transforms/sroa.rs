@@ -446,9 +446,9 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
     for i in &info.used {
         let Some(ty) = slot.subs.get(i).cloned() else { continue };
         let o = if let Some(x) = ssa.op(a).get::<llvm::AllocaOp>() {
+            let res_id = ssa.value(slot.ptr).ty_id();
             let res = mlircontext::IntoStatic::into_static(ssa.value(slot.ptr).ty().clone());
-            let h_res = ssa.interners().legacy_ty(&res);
-            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res: h_res, ..Default::default() }, At::After(at))
+            Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res: res_id, ..Default::default() }, At::After(at))
         } else {
             let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
             let h1 = ssa.interners().legacy_ty(&mt);
@@ -550,9 +550,9 @@ fn memset_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         if let Some(&(ptr, _)) = subs.get(i) {
             let n = (len - covered).min(size);
             if let Some(m) = ssa.op(o).get::<llvm::MemsetOp>() {
+                let lt_id = ssa.value(m.len).ty_id();
                 let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-                let h1 = ssa.interners().legacy_ty(&lt);
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: h1, ..Default::default() }, At::Before(o));
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt.clone()), res: lt_id, ..Default::default() }, At::Before(o));
                 Build::new(ssa, cx.dialects()).op(&llvm::MemsetOp { dst: ptr, len: c, ..m.clone() }, At::Before(o));
             } else if let Some(m) = ssa.op(o).get::<llvm::MemsetInlineOp>() {
                 let lt = match &m.len {
@@ -578,14 +578,14 @@ fn memcpy_rewire(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, o: OpId, slot: &Slot, sub
         let (d, s) = if is_dst { (*sub, p) } else { (p, *sub) };
         let n = size_of(&MlirDefaultLayout, ty).unwrap_or(0);
         if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>() {
+            let lt_id = ssa.value(m.len).ty_id();
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let h_res = ssa.interners().legacy_ty(&lt);
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: h_res, ..Default::default() }, At::Before(o));
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemcpyOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemmoveOp>() {
+            let lt_id = ssa.value(m.len).ty_id();
             let lt = mlircontext::IntoStatic::into_static(ssa.value(m.len).ty().clone());
-            let h_res = ssa.interners().legacy_ty(&lt);
-            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: h_res, ..Default::default() }, At::Before(o));
+            let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(n), lt), res: lt_id, ..Default::default() }, At::Before(o));
             Build::new(ssa, cx.dialects()).op(&llvm::MemmoveOp { dst: d, src: s, len: c, ..m.clone() }, At::Before(o));
         } else if let Some(m) = ssa.op(o).get::<llvm::MemcpyInlineOp>() {
             let lt = match &m.len {

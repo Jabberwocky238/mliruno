@@ -981,6 +981,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             strides: mixed(&r.static_strides, &r.strides),
         };
         let Some((source, dest, s)) = insert_cast_fold(rw, op, r.source, r.dest, &s) else { return false };
+        let dest_ty_id = rw.ssa().value(dest).ty_id();
         let dest_ty = rw.ssa().value(dest).ty().clone().into_static();
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
@@ -995,7 +996,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                result: rw.ssa().interners().legacy_ty(&dest_ty),
+                result: dest_ty_id,
                 ..Default::default()
             },
             op,

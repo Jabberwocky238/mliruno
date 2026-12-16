@@ -210,6 +210,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut outs = Vec::new();
         let mut kept = Vec::new();
         for &r in &olds {
+            let ty_id = self.ssa().value(r).ty_id();
             let ty = self.ssa().value(r).ty().owned();
             if MemRefType::try_from(&ty).is_err() {
                 kept.push(r);
@@ -227,7 +228,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
             let memref_ty = self.rw.ssa().interners().legacy_ty(&alloc_ty);
             let mut out = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, memref: memref_ty, ..Default::default() }, c);
             if !Self::identity(&ty) {
-                out = self.rw.create_value(&memref::CastOp { source: out, dest: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, c);
+                out = self.rw.create_value(&memref::CastOp { source: out, dest: ty_id, ..Default::default() }, c);
             }
             self.rw.replace_all_uses(r, out);
             outs.push(out);

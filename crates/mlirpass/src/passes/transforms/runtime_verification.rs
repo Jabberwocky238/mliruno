@@ -377,7 +377,7 @@ impl Gen<'_, '_, '_> {
     // ------------------------------------------------------------ linalg
 
     fn icmp(&mut self, pred: IndexCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let o = self.rw.create_at(&idx::CmpOp { pred, lhs, rhs, result: self.rw.ssa().interners().legacy_ty(&Type::I1), ..Default::default() }, self.at);
+        let o = self.rw.create_at(&idx::CmpOp { pred, lhs, rhs, result: mlircontext::Ty::I1, ..Default::default() }, self.at);
         self.rw.ssa().op(o).result(0)
     }
 

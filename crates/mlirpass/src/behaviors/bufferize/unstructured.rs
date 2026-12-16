@@ -88,6 +88,7 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             types.push(if BufferAnalysis::is_tensor(&ty) { self.buffer_type(v)? } else { ty });
         }
         for (&v, ty) in args.iter().zip(&types) {
+            let tensor_id = self.ssa().value(v).ty_id();
             let tensor = self.ssa().value(v).ty().owned();
             if tensor == *ty {
                 continue;
@@ -98,8 +99,7 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             if uses.is_empty() {
                 continue;
             }
-            let result_ty = self.rw().ssa().interners().legacy_ty(&tensor);
-            let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, At::Start(blk));
+            let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor_id, ..Default::default() }, At::Start(blk));
             let t = self.ssa().op(t).result(0);
             for (u, i) in uses {
                 self.rw().set_operand(u, i, t);

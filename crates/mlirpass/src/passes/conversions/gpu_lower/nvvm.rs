@@ -206,7 +206,7 @@ impl<'a> Rule<'a> for Shuffle {
             Cast::replace(rw, op, &[v, p]);
         } else {
             // valid 没有用处：随便给个值顶上（不会被用到）
-            let f = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(1)), res: rw.ssa().interners().legacy_ty(&Type::int(1)), ..Default::default() });
+            let f = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(0.into(), Type::int(1)), res: mlircontext::Ty::I1, ..Default::default() });
             Cast::replace(rw, op, &[shfl, f]);
         }
         true

@@ -421,6 +421,7 @@ fn ctlz(b: &mut B<'_, '_, '_>, t: &Type<'static>, arg: ValueId) {
 /// 把 `o` 换成调用 `@name`；向量先逐元素拆开
 fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'static>) {
     let operands = rw.ssa().op(o).operands().to_vec();
+    let rty_id = rw.ssa().value(rw.ssa().op(o).results()[0]).ty_id();
     let rty = mlircontext::IntoStatic::into_static(rw.ssa().value(rw.ssa().op(o).results()[0]).ty().clone());
     let callee = Attribute::SymbolRef(vec![Str::from(String::from(name))]);
     let Some(shape) = rty.shaped().and_then(|s| s.shape.clone()) else {
@@ -435,8 +436,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
     let et = elem(&rty);
     let Some(z) = Scalar::zero(&et) else { return };
     let init = Const { ty: rty.clone(), values: vec![z], elements: true };
-    let h_result = rw.ssa().interners().legacy_ty(&rty);
-    let mut acc = rw.create_value(&arith::Constant { value: Attribute::from(init), result: h_result, ..Default::default() }, o);
+    let mut acc = rw.create_value(&arith::Constant { value: Attribute::from(init), result: rty_id, ..Default::default() }, o);
     let n: i64 = dims.iter().product();
     for lin in 0..n {
         let mut pos = vec![0i64; dims.len()];
@@ -454,7 +454,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
         let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
         let c = rw.create(&func::Call { callee: callee.clone(), operands: scalars, results: results_ty, ..Default::default() }, o);
         let s = rw.ssa().op(c).results()[0];
-        acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rw.ssa().interners().legacy_ty(&rty), ..Default::default() }, o);
+        acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rty_id, ..Default::default() }, o);
     }
     rw.replace(o, &[acc]);
 }

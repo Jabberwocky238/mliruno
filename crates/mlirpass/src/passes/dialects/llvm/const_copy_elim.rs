@@ -232,7 +232,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
         if !res.all(|r| r == first) {
             continue;
         }
-        let h1 = ssa.interners().legacy_ty(&Type::int(1));
+        let h1 = mlircontext::Ty::I1;
         let k1 = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(first), res: h1, ..Default::default() }, At::Before(o));
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(k1);

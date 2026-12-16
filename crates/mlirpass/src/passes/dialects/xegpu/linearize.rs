@@ -584,7 +584,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
         let mut result = g.pass_thru;
         for i in 0..shape[0] {
             let pos = Attribute::dense_i64(&[i]);
-            let result_ty = rw.ssa().interners().legacy_ty(&Type::int(1));
+            let result_ty = mlircontext::Ty::I1;
             let cond = rw.create_value(&vector::ExtractOp { source: g.mask, static_position: pos.clone(), result: result_ty, ..Default::default() }, op);
             let result_ty = Ty::INDEX;
             let index = rw.create_value(&vector::ExtractOp { source: index_vec, static_position: pos.clone(), result: result_ty, ..Default::default() }, op);
@@ -613,8 +613,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             let result_ty = rw.ssa().interners().legacy_ty(&elem);
             let e = rw.create_at(&vector::ExtractOp { source: ld, static_position: Attribute::dense_i64(&[0]), result: result_ty, ..Default::default() }, At::End(then_b));
             let e = rw.ssa().op(e).result(0);
-            let result_ty = res_ty;
-            let ins = rw.create_at(&vector::InsertOp { value_to_store: e, dest: result, static_position: pos, result: result_ty, ..Default::default() }, At::End(then_b));
+            let ins = rw.create_at(&vector::InsertOp { value_to_store: e, dest: result, static_position: pos, result: res_ty, ..Default::default() }, At::End(then_b));
             let ins = rw.ssa().op(ins).result(0);
             rw.create_at(&scf::YieldOp { results: vec![ins], ..Default::default() }, At::End(then_b));
             let else_b = rw.add_block(regions[1]);

@@ -330,7 +330,7 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
 
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         // 有常量操作数时先让常量折叠来
-        if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == rw.ssa().interners().legacy_ty(&Type::Index))) {
+        if rw.ssa().op(op).operands().iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().is_some_and(|c| c.result == mlircontext::Ty::INDEX)) {
             return false;
         }
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.source) else { return false };

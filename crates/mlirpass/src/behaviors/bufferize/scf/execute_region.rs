@@ -89,13 +89,13 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
         let mut at = At::After(new);
         let mut with = Vec::with_capacity(news.len());
         for (&o, &n) in olds.iter().zip(&news) {
+            let ty_id = b.ssa().value(o).ty_id();
             let ty = b.ssa().value(o).ty().owned();
             if !BufferAnalysis::is_tensor(&ty) {
                 with.push(n);
                 continue;
             }
-            let result_ty = b.rw().ssa().interners().legacy_ty(&ty);
-            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: result_ty, ..Default::default() }, at);
+            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: ty_id, ..Default::default() }, at);
             at = At::After(t);
             with.push(b.ssa().op(t).result(0));
         }
