@@ -11,5 +11,5 @@ pub struct CoroPromiseOp {
     pub align: ValueId,
     #[dtype(is = i1)]
     pub from: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

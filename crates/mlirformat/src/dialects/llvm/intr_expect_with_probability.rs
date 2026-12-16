@@ -10,5 +10,5 @@ pub struct ExpectWithProbabilityOp {
     pub expected: ValueId,
     #[attr(int = "f64")]
     pub prob: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

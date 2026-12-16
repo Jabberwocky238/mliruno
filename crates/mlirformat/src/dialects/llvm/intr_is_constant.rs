@@ -8,5 +8,5 @@ use super::*;
 pub struct IsConstantOp {
     pub val: ValueId,
     #[dtype(is = i1)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

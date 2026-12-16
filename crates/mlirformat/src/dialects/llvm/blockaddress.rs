@@ -8,5 +8,5 @@ use super::*;
 pub struct BlockAddressOp {
     #[attr(dialect = "llvm.blockaddress")]
     pub block_addr: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

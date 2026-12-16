@@ -343,7 +343,7 @@ impl<'a, X: RvXlen> Rule<'a> for VaArg<X> {
     type Root = llvm::VaArgOp;
 
     fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = Ty::of_xlen::<X::Ptr>(&r.res) else { return false };
+        let Some(ty) = Ty::of_xlen::<X::Ptr>(rw.ssa().interners().legacy_type(r.res)) else { return false };
         if is_aggregate(&ty) {
             return false;
         }

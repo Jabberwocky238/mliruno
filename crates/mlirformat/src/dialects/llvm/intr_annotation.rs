@@ -12,5 +12,5 @@ pub struct Annotation {
     pub file_name: ValueId,
     #[dtype(is = i32)]
     pub line: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

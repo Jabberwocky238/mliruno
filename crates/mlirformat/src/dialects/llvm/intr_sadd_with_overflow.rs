@@ -8,5 +8,5 @@ use super::*;
 pub struct SAddWithOverflowOp {
     pub operand0: ValueId,
     pub operand1: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -15,5 +15,5 @@ pub struct MatrixColumnMajorLoadOp {
     pub rows: Attribute<'static>,
     #[attr(int = "i32")]
     pub columns: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

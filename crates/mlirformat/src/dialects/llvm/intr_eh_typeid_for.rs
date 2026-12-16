@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct EhTypeidForOp {
     pub type_info: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

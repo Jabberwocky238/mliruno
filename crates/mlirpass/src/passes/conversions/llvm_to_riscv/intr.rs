@@ -159,8 +159,9 @@ impl<'a, X: RvXlen> Rule<'a> for Freeze<X> {
     type Root = llvm::FreezeOp;
 
     fn rewrite(&self, r: &llvm::FreezeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let pair = wide::<X>(rw.ssa().interners().legacy_type(r.res)).is_some();
         let mut e = Emit::<X>::new(rw, op);
-        if wide::<X>(&r.res).is_some() {
+        if pair {
             let Some((lo, hi)) = e.pair(r.val) else { return false };
             e.replace_pair(op, lo, hi);
             return true;

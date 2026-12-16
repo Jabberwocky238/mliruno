@@ -8,5 +8,5 @@ use super::*;
 pub struct PtrMaskOp {
     pub ptr: ValueId,
     pub mask: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

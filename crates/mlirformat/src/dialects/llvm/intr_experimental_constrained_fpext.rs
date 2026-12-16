@@ -9,5 +9,5 @@ pub struct ConstrainedFPExtIntr {
     pub arg_0: ValueId,
     #[name = "fpExceptionBehavior"]
     pub fp_exception_behavior: FPExceptionBehavior,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

@@ -8,5 +8,5 @@ use super::*;
 pub struct GetActiveLaneMaskOp {
     pub base: ValueId,
     pub n: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

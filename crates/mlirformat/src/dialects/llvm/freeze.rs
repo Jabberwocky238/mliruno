@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct FreezeOp {
     pub val: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

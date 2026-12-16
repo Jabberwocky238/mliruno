@@ -8,5 +8,5 @@ use super::*;
 pub struct ExpectOp {
     pub val: ValueId,
     pub expected: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

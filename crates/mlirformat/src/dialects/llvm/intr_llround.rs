@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct LlroundOp {
     pub val: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

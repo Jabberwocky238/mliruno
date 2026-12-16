@@ -11,5 +11,5 @@ pub struct VPMergeMinOp {
     pub false_val: ValueId,
     #[dtype(is = i32)]
     pub evl: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

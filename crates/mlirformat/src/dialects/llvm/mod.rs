@@ -3,7 +3,7 @@
 //! 别名规则：`genMnemonicAlias` 的那批 `#llvm.*` 属性按助记符取别名。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use mlircontext::Str;
