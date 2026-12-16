@@ -66,12 +66,18 @@ CHECKS = [
      [r"\.(sort_by|sort_unstable_by|sort_by_key|sort_by_cached_key|dedup_by|dedup_by_key|retain|retain_mut|binary_search_by|binary_search_by_key)\(\s*(move\s*)?\|"]),
     ("Q37", "只判 op 种类却整个物化：.get::<T>().is_some() / .is_none()（应改 is::<T>()）；只许变少", PASS_DIRS + TARGET_DIRS + RUSTC_DIRS,
      [r"\.get::<[^>]+>\(\)\s*\.\s*is_(some|none)\(\)"]),
+    ("H21", "用打印文本判断类型 / 属性（应改结构化查询）；只许变少。局限：先 let s = format!() 再下一行判断的两步写法搜不到", ["crates/mlirpass/src"],
+     ['(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))(\\.as_str\\(\\))?\\s*(==|!=|\\.(starts_with|ends_with|contains)\\()|match\\s+(alloc::)?(format!\\("\\{[a-z_.]*\\}"\\)|[a-z_.]+\\.to_string\\(\\))\\.as_str\\(\\)|matches!\\([^,]*(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))\\.as_str\\(\\)']),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
 # (编号, 文件相对路径)：确认不是旧写法的命中
 ALLOW = {
+    ("H21", "crates/mlirpass/src/passes/transforms/riscv_sched.rs"),  # 单测里断言错误文本，不是判类型
     ("U1", "crates/mlirpass/src/passes/dialects/llvm/constraint_elim.rs"),  # Lin::konst 是线性式构造器，不是常量小工具（统筹 12-15）
+    ("U1", "crates/mlirpass/src/passes/transforms/sccp.rs"),  # konst 查格里推出的常量，不是"定义它的是常量 op"
+    ("U1", "crates/mlirpass/src/passes/transforms/scf_for_peeling.rs"),  # 仿射合成后的常量
+    ("U1", "crates/mlirpass/src/behaviors/rewrite/tosa.rs"),  # fold 折出的元素常量
 }
 
 
