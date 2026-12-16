@@ -308,6 +308,27 @@ impl Attribute<'_> {
 }
 
 impl<'a> Attribute<'a> {
+    /// 换成类型 `ty`（`None` 为去掉类型）。整数 / 浮点常量按新类型规范化，不保留原文（如不带类型的 `1.5` 换成 `f64` 后
+    /// 写 `1.500000e+00`，`i1` 写成 `true` / `false`）；按新类型读不出时原文不动、只换类型。其余属性只换自带的类型。
+    /// 现在属性里存的是文本，按文本实现；常量改存数值后只改这里
+    pub fn retyped(self, ty: Option<Type<'a>>) -> Self {
+        let Some(ty) = ty else { return self.untyped() };
+        match self {
+            Self::Int { lit, .. } => match super::Scalar::parse(&lit, &ty) {
+                Some(v) => v.into_attr(ty),
+                None => Self::Int { lit, ty: Some(ty) },
+            },
+            Self::Float { lit, .. } => match super::Scalar::parse(&lit, &ty) {
+                Some(v) => v.into_attr(ty),
+                None => Self::Float { lit, ty: Some(ty) },
+            },
+            Self::Str { lit, .. } => Self::Str { lit, ty: Some(ty) },
+            Self::Builtin { name, body, .. } => Self::Builtin { name, body, ty: Some(ty) },
+            Self::Extended { ext, .. } => Self::Extended { ext, ty: Some(ty) },
+            other => other,
+        }
+    }
+
     pub fn untyped(self) -> Self {
         match self {
             Self::Int { lit, .. } => Self::Int { lit, ty: None },
