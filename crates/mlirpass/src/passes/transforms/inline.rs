@@ -416,12 +416,15 @@ fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
 }
 
 /// 调用（`func.call` / 直接的 `llvm.call`）的被调者名（只认扁平的 `@f`）
+/// （只按名字认调用 op、直接借 `callee` 属性，不 `get` 出整个调用结构体：`llvm.call` 属性多，调用图与 calls_in 对每个调用都查——
+/// 统筹采样 regex_lite release 的 inline 里 calls_in 累计 13%）
 fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
-    let callee = match ssa.op(o).get::<func::Call>() {
-        Some(c) => c.callee,
-        None => ssa.op(o).get::<llvm::CallOp>()?.callee?,
-    };
-    match callee {
+    let op = ssa.op(o);
+    if !(op.is::<func::Call>() || op.is::<llvm::CallOp>()) {
+        return None;
+    }
+    let d = op.data();
+    match d.prop("callee").or_else(|| d.attr("callee"))?.value.as_ref()? {
         Attribute::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
         _ => None,
     }
