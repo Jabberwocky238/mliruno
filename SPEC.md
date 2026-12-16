@@ -2016,7 +2016,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：U3d（43，53a467006 + 90ac765d7 一组：Attribute 加 int_value()，45 个文件 65 处 `.int().ok()` → `.int_value()`，U3d 65 → 0；53a467006 误带同事工作区 dialect_macro.rs 的 39 行删除，90ac765d7 恢复原样）。统筹要求：读接口第 3 步收尾时收敛为最少一组（int_at + as_i64 类），int() / int_value 等别名删除，不靠换名字归零。
   - 完成：pass 层 U3a/b/c 一批（43，b14e53e1b + a2aa958d8 一组：22 个文件读小整数改 Attribute::as_i64 + try_from；U2 109 → 81、U3a 8 → 6、U3b 42 → 30、U3c 29 → 15；a2aa958d8 补回被 5b safe_edit 还原到 HEAD 抹掉的三个 mem.rs 各 1 行）。留第 3 步：三个后端 const_int / const_wide（按位宽核对）、select wide u128、llvm_lower case_values、select/mem.rs DenseArray、index_to_llvm 截断改写、浮点几处。
   - 完成：mlirformat A、B（43，6fd6cbf7a，22 个文件：arith / index.constant 名字提示、affine.prefetch hint 改由 int_at(结果类型) 的有符号值生成（0x10 → c16、4294967295 : i32 → c-1_i32，与上游一致，unotest 名字差异待看）；寄存器号 / 步长 / 维度 / 标志改 as_i64 + try_from；U2 81 → 54、U3b 30 → 11、U3c 15 → 7）。留第 3 步：machine.rs 整数 PropValue 的 u64 读取（大于 i64::MAX 时需无符号读入口）。
-  - 进行中：剩余 U3（三个后端 const_int / const_wide、select wide / mem / float，先与 5b 对），然后第 3 步。
+  - 完成：后端选指令一批（43，d55e9a3fc，8 个文件：三个后端 const_int → int_at(i64).signed()、const_wide → int_at(i128).signed()；select wide u128 → int_at(i128)；GEP raw_constant_indices 与 case_values → dense_ints；parse_int 收为 llvm_lower 私有；U2 54 → 46、U3a 6 → 1、U3b 11 → 6、U3c 7 → 6）。剩余 U3：浮点 literal_bits 三处（f32 舍入路径需核对，等 5b）、index_to_llvm 截断改写、switch_table literal、complex / linalg_morph 浮点、case_values dense 原文（第 4 步再定白名单）。
+  - 进行中：第 3 步收敛读整数接口（U3e 170 → 0）。
 - **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容已定（无锁 CAS 表链、顺序 id、不拷贝），S0 按此修改中。
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
   - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
