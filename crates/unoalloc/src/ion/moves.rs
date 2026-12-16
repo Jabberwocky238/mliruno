@@ -291,6 +291,33 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef))
                 .map(|e| self.cfginfo.insn_block[e.range.from.inst().index()]);
             let mut slot_valid: Option<Allocation> = None;
+            // 溢出外提（LLVM InlineSpiller::hoistAllSpills）：值定义在寄存器里、之后有段落到栈上，且各处栈段起点的全局频率
+            // （块频率 × 4^循环层数，同溢出权重）之和高于定义块时，在定义之后（同块下一条指令前）存一次：槽从此装着本值，
+            // 之后的"寄存器 → 栈"一律省掉（同上，定义支配所有使用）。regex epsilon_closure：入口定义的不变量每次调用只存一次，
+            // 不再在每次走 capture（memcpy）块前重存
+            if let Some(db) = def_block {
+                let gf = |b: usize| (0..core::cmp::min(10, self.cfginfo.approx_loop_depth[b])).fold(self.cfginfo.block_freq[b], |a, _| a * 4.0);
+                let def_entry = self.vregs[vreg].ranges.iter().find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef)).copied();
+                let slot = self.vregs[vreg].ranges.iter().map(|e| self.get_alloc_for_range(e.index)).find(|a| a.is_stack());
+                if let (Some(d), Some(slot)) = (def_entry, slot) {
+                    let def_alloc = self.get_alloc_for_range(d.index);
+                    let store_freq: f32 = self.vregs[vreg]
+                        .ranges
+                        .iter()
+                        .filter(|e| !self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef) && self.get_alloc_for_range(e.index).is_stack())
+                        .map(|e| gf(self.cfginfo.insn_block[e.range.from.inst().index()].index()))
+                        .sum();
+                    let next = d.range.from.inst().next();
+                    if def_alloc.is_reg()
+                        && next.index() < self.func.num_insts()
+                        && self.cfginfo.insn_block[next.index()] == db
+                        && store_freq > gf(db.index())
+                    {
+                        inserted_moves.push(ProgPoint::before(next), InsertMovePrio::Regular, def_alloc, slot, self.vreg(vreg));
+                        slot_valid = Some(slot);
+                    }
+                }
+            }
             for range_idx in 0..self.vregs[vreg].ranges.len() {
                 let entry = self.vregs[vreg].ranges[range_idx];
                 let alloc = self.get_alloc_for_range(entry.index);
