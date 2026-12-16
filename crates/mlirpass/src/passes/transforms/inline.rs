@@ -136,15 +136,13 @@ pub struct Inline {
     table: InlineTable,
     /// 试验开关 MLIRUNO_EXP_BIGCALLER（见 [`BIG_CALLER`]），建 pass 时读一次
     big_caller: bool,
-    /// 试验开关 MLIRUNO_EXP_CYCLIC1：环里的被调者只剩一处引用时照常内联（见 should_inline），建 pass 时读一次
-    cyclic1: bool,
     /// 只内联 `alwaysinline` 的被调者（同 LLVM -O0 的 AlwaysInliner）：rustc 后端 `-Copt-level=0` 的短流水线用
     always_only: bool,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), cyclic1: std::env::var_os("MLIRUNO_EXP_CYCLIC1").is_some(), always_only: false }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream(), big_caller: std::env::var_os("MLIRUNO_EXP_BIGCALLER").is_some(), always_only: false }
     }
 }
 
@@ -815,10 +813,10 @@ impl Inline {
         // 被调者在互递归的环里（mliruno 扩展，有被调者上限时）：内联一次就把环往外展开一层，下一个调用又是环里的函数，
         // 一直展到调用者增长预算为止（同 LLVM 的内联历史防的情形）。regex_lite 的 Hir：drop_glue<Hir> → Hir::drop →
         // drop_glue<Vec<Hir>> → drop_glue<Hir>，凡是丢一个 Hir 的函数都长到 8–9 万条指令（LLVM 两三千）
-        // 验证中（MLIRUNO_EXP_CYCLIC1）：只剩这一处引用的不受这条限制（内联不复制代码，展不出指数；递归检查与内联历史照旧，
+        // 只剩这一处引用的不受这条限制（原试验开关 MLIRUNO_EXP_CYCLIC1，统筹第十三轮与 ODDCPY 一起转默认：json 0.928）（内联不复制代码，展不出指数；递归检查与内联历史照旧，
         // 环至多拆开一处）。serde_json 反序列化 deserialize_any → visit_seq / visit_map → next_element_seed / next_entry_seed →
         // Value::deserialize 成环、各只一处调用，LLVM 全并进 deserialize（73M），我们各自留成函数（合计 202M）
-        if self.callee_limit.is_some() && st.cyclic.contains(&target) && !(self.cyclic1 && st.uses(ssa, target) == Some(1)) {
+        if self.callee_limit.is_some() && st.cyclic.contains(&target) && st.uses(ssa, target) != Some(1) {
             return false;
         }
         // 被调者是调用的祖先
