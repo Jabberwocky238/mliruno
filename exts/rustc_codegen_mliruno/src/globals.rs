@@ -35,7 +35,8 @@ pub(crate) struct FnDecl {
     pub(crate) ret: Option<Type<'static>>,
 }
 
-pub(crate) struct Unit<'tcx> {
+/// `'tcx`：rustc 的数据（`Cx`、常量内存）；`'s`：生成的 IR（[`Built`]），与 `'tcx` 无关（IR 不借 `TyCtxt`）
+pub(crate) struct Unit<'tcx, 's> {
     cx: Cx<'tcx>,
     /// 外部函数声明：符号 → 形参与返回类型
     /// （`IntoDynSyncSend`：`Type` 不是 `DynSend`；包上它，各函数的局部 Unit 才能从并行翻译里交回，见 `codegen_cgu`）
@@ -43,7 +44,7 @@ pub(crate) struct Unit<'tcx> {
     /// 外部静态量声明：符号 → （字节数, 是否线程局部）
     static_decls: BTreeMap<String, (u64, bool)>,
     /// 全局量定义（CGU 的 Unit 才有：从模块派生的一部分，见 [`Built`]）
-    built: IntoDynSyncSend<Option<Built<'tcx>>>,
+    built: IntoDynSyncSend<Option<Built<'s>>>,
     /// 匿名内存（含虚表）→ 符号
     names: HashMap<AllocId, String>,
     /// 本 CGU 定义的符号（函数与静态量），组装时剔除同名声明
@@ -64,8 +65,8 @@ fn placeholder(s: &str) -> Option<usize> {
 /// 局部 Unit 里匿名内存的占位名 `__mliruno_ph<k>x`（`k` 是命名的先后；末尾的 `x` 使 `ph1x` 不是 `ph12x` 的一段）
 const PLACEHOLDER: &str = "__mliruno_ph";
 
-impl<'tcx> Unit<'tcx> {
-    pub(crate) fn new(cx: Cx<'tcx>, cgu: &str, globals: Built<'tcx>) -> Self {
+impl<'tcx, 's> Unit<'tcx, 's> {
+    pub(crate) fn new(cx: Cx<'tcx>, cgu: &str, globals: Built<'s>) -> Self {
         let prefix = Some(cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect());
         Unit {
             cx,
@@ -97,7 +98,7 @@ impl<'tcx> Unit<'tcx> {
 
     /// 并入一个函数的局部 Unit，并把函数 `f` 里引用的匿名内存的占位名换成 CGU 里的名字。按函数在 CGU 里的顺序调用：
     /// 匿名内存按函数里首次引用的先后在这里重新命名，与整个 CGU 串行翻译时的名字、顺序都相同
-    pub(crate) fn absorb(&mut self, local: Unit<'tcx>, f: &mut Built<'tcx>) {
+    pub(crate) fn absorb(&mut self, local: Unit<'tcx, 's>, f: &mut Built<'s>) {
         debug_assert!(local.prefix.is_none());
         let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
         for (sym, d) in local.decls.0 {
@@ -333,7 +334,7 @@ impl<'tcx> Unit<'tcx> {
     }
 
     /// 生成所有待生成的匿名内存（生成过程中可能又引出新的），返回全部全局量与声明的文本
-    pub(crate) fn finish(mut self, mut decls: Built<'tcx>) -> Result<(Built<'tcx>, Built<'tcx>, HashSet<String>), String> {
+    pub(crate) fn finish(mut self, mut decls: Built<'s>) -> Result<(Built<'s>, Built<'s>, HashSet<String>), String> {
         while let Some((name, _, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
             self.global(&name, alloc, constant, true, false)?;

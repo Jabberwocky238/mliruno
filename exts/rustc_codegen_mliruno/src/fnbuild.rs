@@ -88,7 +88,7 @@ struct FnB<'s, 'tcx, 'u> {
     instance: Instance<'tcx>,
     mir: &'tcx Body<'tcx>,
     /// 本函数的局部 Unit（函数声明记在这里；没覆盖时连同它一起丢掉）
-    unit: &'u mut Unit<'tcx>,
+    unit: &'u mut Unit<'tcx, 's>,
     ssa: SsaCfg<'s>,
     /// 函数体的 region
     region: RegionId,
@@ -122,7 +122,7 @@ struct FnB<'s, 'tcx, 'u> {
 /// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
 /// `indnoalias` / `move_arg`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
