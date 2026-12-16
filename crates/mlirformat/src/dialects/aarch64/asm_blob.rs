@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Type, ValueId};
+use mlircontext::{Attribute, Context, Ty, ValueId};
 
 use crate::mlir;
 
@@ -24,7 +24,7 @@ pub struct AsmBlob {
     /// 读的寄存器（物理寄存器的值）
     pub implicit: Vec<ValueId>,
     /// 写的寄存器（物理寄存器类型）
-    pub defs: Vec<Type<'static>>,
+    pub defs: Vec<Ty>,
 }
 
 /// 读写任意内存，且有序（同 volatile：不能删、不能挪、别的访存也不能越过它）：内联汇编对编译器不透明，

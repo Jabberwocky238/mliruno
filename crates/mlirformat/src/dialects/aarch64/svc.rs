@@ -7,7 +7,7 @@ use alloc::string::String;
 
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Type, ValueId};
+use mlircontext::{Context, Ty, ValueId};
 
 use super::system::{Fields, Form};
 use super::system::Kind;
@@ -26,7 +26,7 @@ pub struct Svc {
     /// 隐式读（系统调用号与参数所在的物理寄存器）
     pub implicit: Vec<ValueId>,
     /// 隐式写（返回值所在的物理寄存器；类型是物理寄存器）
-    pub defs: Vec<Type<'static>>,
+    pub defs: Vec<Ty>,
 }
 
 const FORM: Form = Form { op: "aarch64.svc", mnemonic: "svc", kind: Kind::Exception(0xD400_0001) };

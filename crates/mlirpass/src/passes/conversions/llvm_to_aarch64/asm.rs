@@ -209,6 +209,11 @@ impl<'a> Rule<'a> for InlineAsm {
             defs.push(if k.0 { Fpr { size: FpSize::Q, num: Some(k.1) }.into() } else { Gpr { wide: true, num: Some(k.1) }.into() });
         }
         defs.push(Nzcv.into());
+        // 结果类型存驻留句柄（T45 S3b）
+        let defs: Vec<mlircontext::Ty> = {
+            let itn = e.rw.ssa().interners();
+            defs.iter().map(|t| itn.legacy_ty(t)).collect()
+        };
         let blob = aarch64::AsmBlob { code: aarch64::AsmBlob::code_of(&code), implicit: given.iter().map(|&(_, x)| x).collect(), defs, ..Default::default() };
         let b = e.rw.create(&blob, op);
         let results = e.rw.ssa().op(b).results().to_vec();
