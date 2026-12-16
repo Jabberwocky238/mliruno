@@ -16,7 +16,7 @@ pub(super) fn table<T>() -> Arc<SdmTable>
 where
     T: for<'a> OpUNO<'a> + for<'a> MCParse<'a> + MCPrint + SdmSource,
 {
-    let mut d = X86::<Bits64> { ops: OpTable::new(), mode: PhantomData };
+    let mut d = X86::<Bits64> { ops: OpTable::new(), mode: PhantomData, codec: true };
     d.register_op::<T>();
     d.register_sdm::<T>();
     let mut ds = Dialects::new();

@@ -170,6 +170,8 @@ pub use xbegin::Xbegin;
 pub struct X86<M: X86Mode = Bits64> {
     ops: OpTable,
     mode: PhantomData<M>,
+    /// 登记机器码读写并解析编码串（[`X86::ir`] 不登记：只读写 IR 文字时不付解析五千多个编码串的钱）
+    codec: bool,
 }
 
 impl<M: X86Mode> Dialect for X86<M> {
@@ -210,6 +212,9 @@ impl<M: X86Mode> X86<M> {
     where
         T: for<'a> mlircontext::Op<'a> + for<'a> crate::MCParse<'a> + crate::MCPrint + sdm::SdmSource,
     {
+        if !self.codec {
+            return self;
+        }
         self.register_mc::<T>();
         let t = T::SDM_SRC.parse().unwrap_or_else(|e| panic!("{e}"));
         self.ops.set_sdm(<T as mlircontext::Op<'_>>::NAME, t);
@@ -280,8 +285,21 @@ impl<M: X86Mode> X86<M> {
 }
 
 impl<M: X86Mode> Default for X86<M> {
+    /// 全部 op，带汇编与机器码读写（解析各 op 的编码串）
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new(), mode: PhantomData };
+        Self::with_codec(true)
+    }
+}
+
+impl<M: X86Mode> X86<M> {
+    /// 全部 op，只为读写 IR 文字：SDM 形式的 op 不登记机器码读写、不解析编码串（注册快一个数量级）；它们的汇编
+    /// 打印也用不了。要出汇编 / 机器码用 [`Default::default`]
+    pub fn ir() -> Self {
+        Self::with_codec(false)
+    }
+
+    fn with_codec(codec: bool) -> Self {
+        let mut d = Self { ops: OpTable::new(), mode: PhantomData, codec };
         d.register_vector();
         generated::register(&mut d);
         M::mode_ops(&mut d);

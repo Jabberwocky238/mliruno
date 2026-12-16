@@ -1984,7 +1984,7 @@ pub(super) trait SdmSource {
     const SDM_SRC: SdmSrc;
 }
 
-const NO_TABLE: &str = "x86 编码表没有设上：SDM 形式的 op 须经注册的方言读写（分派时设表）";
+const NO_TABLE: &str = "x86 编码表没有设上：SDM 形式的 op 须经注册的方言读写（分派时设表），且方言要带编解码（X86::default()，不是 X86::ir()）";
 
 impl AsmPrinter {
     /// 当前 op 的编码表（注册时解析、分派时设上）
