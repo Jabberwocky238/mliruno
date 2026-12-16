@@ -14,7 +14,8 @@ use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
-    FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
+    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -650,15 +651,23 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let arg_attrs = (sret || any_attrs).then(|| Attribute::Array(params.iter().map(|p| Attribute::Dict(p.1.clone().unwrap_or_default())).collect()));
         let attrs = self.cx.tcx.codegen_instance_attrs(self.instance.def);
         let inline = attrs.inline;
+        let tcx = self.cx.tcx;
+        let catches = |d: &mir::BasicBlockData<'tcx>| match &d.terminator.kind {
+            TerminatorKind::Call { func, .. } => match *self.mono(func.ty(self.mir, tcx)).kind() {
+                ty::FnDef(def_id, _) => tcx.intrinsic(def_id).is_some_and(|i| i.name.as_str() == "catch_unwind"),
+                _ => false,
+            },
+            _ => false,
+        };
         let pads = self.unwind
             && self.mir.basic_blocks.iter_enumerated().any(|(bb, d)| {
                 reachable.contains(bb)
-                    && matches!(
+                    && (catches(d) || matches!(
                         &d.terminator.kind,
                         TerminatorKind::Call { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
                             | TerminatorKind::Drop { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
                             | TerminatorKind::Assert { unwind: mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_), .. }
-                    )
+                    ))
             });
         // 同 function.rs：有 eh_personality 语言项用它的符号，没有时用外部的 `rust_eh_personality`
         let personality_sym = pads.then(|| match self.cx.tcx.lang_items().eh_personality() {
@@ -1764,7 +1773,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let gargs = gargs.no_bound_vars().ok_or(Uncovered)?;
                 let inst = Instance::expect_resolve(tcx, self.cx.typing_env(), def_id, gargs, rustc_span::DUMMY_SP);
                 match inst.def {
-                    ty::InstanceKind::Intrinsic(_) => return Err(Uncovered),
+                    ty::InstanceKind::Intrinsic(_) => {
+                        if self.intrinsic(def_id, gargs, args, dest)? {
+                            return Ok(());
+                        }
+                        // 同 function.rs：自己不展开的、带缺省函数体的内建函数，调它的缺省体
+                        match tcx.intrinsic(def_id) {
+                            Some(i) if !i.must_be_overridden => Ok(tcx.symbol_name(Instance::new_raw(def_id, gargs)).name.to_string()),
+                            _ => return Err(Uncovered),
+                        }
+                    }
                     // 空的析构：不调用
                     ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => return Ok(()),
                     ty::InstanceKind::Virtual(_, idx) => {
@@ -1981,6 +1999,322 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Ok(())
     }
 
+    /// 内建函数的整数实参：（值, 类型, 位宽）
+    fn int_arg(&mut self, op: &Operand<'tcx>) -> C<(ValueId, Type<'static>, u32)> {
+        let l = self.layout(self.operand_ty(op));
+        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+        let t = self.imm_ty(s)?;
+        let Type::Integer { width, .. } = t else { return Err(Uncovered) };
+        Ok((self.imm(op)?, t, width))
+    }
+
+    /// 同 function.rs 的 `libcall`：调 C 库函数（返回指针，丢掉；不展开成 invoke）
+    fn libcall(&mut self, name: &'static str, args: &[(ValueId, Type<'static>)]) {
+        let tys: Vec<Type<'static>> = args.iter().map(|a| a.1.clone()).collect();
+        self.declare(name, &tys, Some(&build::ptr()));
+        let c = CallOp { callee_operands: args.iter().map(|a| a.0).collect(), callee: Some(sym_attr(name)), op_bundle_sizes: build::dense_array(32, &[]), result: vec![build::ptr()], ..Default::default() };
+        self.push(CallOp::NAME, c.state());
+    }
+
+    fn trap(&mut self) {
+        self.push(Trap::NAME, Trap::default().state());
+    }
+
+    /// 同 function.rs 的 `intrinsic`（原子、SIMD、size_of_val / align_of_val 还没覆盖）：认得的算出结果写进 `dest`，
+    /// 返回 `true`；不认得返回 `false`（调缺省函数体）
+    fn intrinsic(&mut self, def_id: rustc_span::def_id::DefId, gargs: ty::GenericArgs<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> C<bool> {
+        let tcx = self.cx.tcx;
+        let name = tcx.item_name(def_id);
+        let name = name.as_str();
+        let isz = self.cx.isize_ty();
+        let ptr = build::ptr();
+        let i32_ = Type::int(32);
+        let v = match name {
+            "rotate_left" | "rotate_right" | "unchecked_funnel_shl" | "unchecked_funnel_shr" if self.layout(self.operand_ty(&args[0].node)).size.bytes() <= 8 => {
+                let funnel = name.starts_with("unchecked_funnel");
+                let (a, t, _) = self.int_arg(&args[0].node)?;
+                let b = if funnel { self.int_arg(&args[1].node)?.0 } else { a };
+                let (n, nt, _) = self.int_arg(&args[if funnel { 2 } else { 1 }].node)?;
+                let n = self.int_resize(n, &nt, &t, false);
+                if matches!(name, "rotate_left" | "unchecked_funnel_shl") {
+                    self.val(FshlOp::NAME, FshlOp { a, b, c: n, res: t, ..Default::default() }.state())
+                } else {
+                    self.val(FshrOp::NAME, FshrOp { a, b, c: n, res: t, ..Default::default() }.state())
+                }
+            }
+            "rotate_left" | "rotate_right" => {
+                let (x, t, w) = self.int_arg(&args[0].node)?;
+                let (n, nt, _) = self.int_arg(&args[1].node)?;
+                let n = self.int_resize(n, &nt, &t, false);
+                let mask = self.int_const(&t, i128::from(w - 1));
+                let wc = self.int_const(&t, i128::from(w));
+                let a = self.bin(Bin::And, n, mask, t.clone());
+                let wn = self.bin(Bin::Sub, wc, n, t.clone());
+                let b = self.bin(Bin::And, wn, mask, t.clone());
+                let (first, second) = if name == "rotate_left" { (Bin::Shl, Bin::LShr) } else { (Bin::LShr, Bin::Shl) };
+                let p = self.bin(first, x, a, t.clone());
+                let q = self.bin(second, x, b, t.clone());
+                self.bin(Bin::Or, p, q, t)
+            }
+            "unchecked_funnel_shl" | "unchecked_funnel_shr" => {
+                let (a, t, w) = self.int_arg(&args[0].node)?;
+                let (b, _, _) = self.int_arg(&args[1].node)?;
+                let (n, nt, _) = self.int_arg(&args[2].node)?;
+                let n = self.int_resize(n, &nt, &t, false);
+                let one = self.int_const(&t, 1);
+                let wm1 = self.int_const(&t, i128::from(w - 1));
+                let rest = self.bin(Bin::Sub, wm1, n, t.clone());
+                let (main, other, near, far) = if name == "unchecked_funnel_shl" { (a, b, Bin::Shl, Bin::LShr) } else { (b, a, Bin::LShr, Bin::Shl) };
+                let p = self.bin(near, main, n, t.clone());
+                let q = self.bin(far, other, one, t.clone());
+                let q = self.bin(far, q, rest, t.clone());
+                self.bin(Bin::Or, p, q, t)
+            }
+            "ctpop" => {
+                let (x, t, w) = self.int_arg(&args[0].node)?;
+                let i64_ = Type::int(64);
+                let (v, vt) = if w > 64 {
+                    let lo = self.val(TruncOp::NAME, TruncOp { arg: x, res: i64_.clone(), ..Default::default() }.state());
+                    let sh = self.int_const(&t, 64);
+                    let hi = self.bin(Bin::LShr, x, sh, t.clone());
+                    let hi = self.val(TruncOp::NAME, TruncOp { arg: hi, res: i64_.clone(), ..Default::default() }.state());
+                    let a = self.val(CtPopOp::NAME, CtPopOp { in_: lo, res: i64_.clone(), ..Default::default() }.state());
+                    let b = self.val(CtPopOp::NAME, CtPopOp { in_: hi, res: i64_.clone(), ..Default::default() }.state());
+                    (self.bin(Bin::Add, a, b, i64_.clone()), i64_)
+                } else {
+                    (self.val(CtPopOp::NAME, CtPopOp { in_: x, res: t.clone(), ..Default::default() }.state()), t)
+                };
+                let (_, dl) = self.place(dest)?;
+                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered) };
+                let dt = self.imm_ty(ds)?;
+                self.int_resize(v, &vt, &dt, false)
+            }
+            "disjoint_bitor" => {
+                let (a, t, _) = self.int_arg(&args[0].node)?;
+                let (b, _, _) = self.int_arg(&args[1].node)?;
+                self.bin(Bin::Or, a, b, t)
+            }
+            "catch_unwind" => {
+                let f = self.imm(&args[0].node)?;
+                let data = self.imm(&args[1].node)?;
+                let call0 = |callee_operands: Vec<ValueId>| CallOp { callee_operands, op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
+                if !self.unwind {
+                    self.push(CallOp::NAME, call0(vec![f, data]).state());
+                    self.int_const(&i32_, 0)
+                } else {
+                    let catch = self.imm(&args[2].node)?;
+                    let null = self.val(ZeroOp::NAME, ZeroOp { res: ptr.clone(), ..Default::default() }.state());
+                    // 块次序同文本：^trycatch、^tryok、^tryjoin 依次紧接当前块
+                    let start = self.cur;
+                    let caught = self.split();
+                    self.cur = caught;
+                    let ok = self.split();
+                    self.cur = ok;
+                    let join = self.split();
+                    self.cur = start;
+                    let inv = InvokeOp { callee_operands: vec![f, data], op_bundle_sizes: build::dense_array(32, &[]), normal_dest: ok, unwind_dest: caught, ..Default::default() };
+                    self.push(InvokeOp::NAME, inv.state());
+                    self.cur = caught;
+                    let e = self.val(LandingpadOp::NAME, LandingpadOp { operand: vec![null], res: eh_ty(), ..Default::default() }.state());
+                    let exn = self.val(ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[0]), res: ptr.clone(), ..Default::default() }.state());
+                    self.push(CallOp::NAME, call0(vec![catch, data, exn]).state());
+                    let one = self.int_const(&i32_, 1);
+                    self.push(BrOp::NAME, BrOp { dest: join, dest_operands: vec![one], ..Default::default() }.state());
+                    self.cur = ok;
+                    let zero = self.int_const(&i32_, 0);
+                    self.push(BrOp::NAME, BrOp { dest: join, dest_operands: vec![zero], ..Default::default() }.state());
+                    let r = self.ssa.block_mut(join).insert_arg(0, i32_.clone(), None);
+                    self.cur = join;
+                    r
+                }
+            }
+            "likely" | "unlikely" => self.imm(&args[0].node)?,
+            "cold_path" | "assume" => return Ok(true),
+            "copy" | "copy_nonoverlapping" | "write_bytes" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let size = self.cx.size_of(pointee);
+                let count = self.imm(&args[2].node)?;
+                let k = self.int_const(&isz, i128::from(size));
+                let n = self.bin(Bin::Mul, count, k, isz.clone());
+                let a = self.imm(&args[0].node)?;
+                let b = self.imm(&args[1].node)?;
+                match name {
+                    "copy" => self.libcall("memmove", &[(b, ptr.clone()), (a, ptr), (n, isz)]),
+                    "copy_nonoverlapping" => self.memcpy_n(b, a, n),
+                    _ => {
+                        let v = self.int_resize(b, &Type::int(8), &i32_, false);
+                        self.libcall("memset", &[(a, ptr), (v, i32_), (n, isz)]);
+                    }
+                }
+                return Ok(true);
+            }
+            "typed_swap_nonoverlapping" => {
+                let l = self.layout(gargs.type_at(0));
+                let size = l.size.bytes();
+                let x = self.imm(&args[0].node)?;
+                let y = self.imm(&args[1].node)?;
+                if let Repr::Scalar(s) = self.repr(l) {
+                    let (a, b) = (self.load_scalar(x, s)?, self.load_scalar(y, s)?);
+                    self.store_scalar_in(self.cur, b, x, s)?;
+                    self.store_scalar_in(self.cur, a, y, s)?;
+                } else if size > 0 {
+                    let tmp = self.alloca_of(Type::int(8), size, l.align.bytes());
+                    self.memcpy(tmp, x, size);
+                    self.memcpy(x, y, size);
+                    self.memcpy(y, tmp, size);
+                }
+                return Ok(true);
+            }
+            "assert_inhabited" | "assert_zero_valid" | "assert_mem_uninitialized_valid" => {
+                if name == "assert_inhabited" && self.layout(gargs.type_at(0)).is_uninhabited() {
+                    self.trap();
+                }
+                return Ok(true);
+            }
+            "caller_location" => self.caller_location()?,
+            "black_box" => {
+                let v = self.operand(&args[0].node)?;
+                let (daddr, dl) = self.place(dest)?;
+                self.store(v, daddr, dl)?;
+                return Ok(true);
+            }
+            "abort_immediate" => {
+                self.trap();
+                return Ok(true);
+            }
+            "ptr_offset_from" | "ptr_offset_from_unsigned" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let size = self.cx.size_of(pointee);
+                let a = self.imm(&args[0].node)?;
+                let b = self.imm(&args[1].node)?;
+                let a = self.val(PtrToIntOp::NAME, PtrToIntOp { arg: a, res: isz.clone(), ..Default::default() }.state());
+                let b = self.val(PtrToIntOp::NAME, PtrToIntOp { arg: b, res: isz.clone(), ..Default::default() }.state());
+                let d = self.bin(Bin::Sub, a, b, isz.clone());
+                if size == 1 {
+                    d
+                } else {
+                    let k = self.int_const(&isz, i128::from(size));
+                    self.bin(if name == "ptr_offset_from" { Bin::SDiv } else { Bin::UDiv }, d, k, isz)
+                }
+            }
+            "arith_offset" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let size = self.cx.size_of(pointee);
+                let p = self.imm(&args[0].node)?;
+                let n = self.imm(&args[1].node)?;
+                self.gep_dyn(p, n, size, 0)
+            }
+            "raw_eq" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let size = self.layout(pointee).size.bytes();
+                if size == 0 {
+                    self.val(ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: Type::int(1), ..Default::default() }.state())
+                } else {
+                    let a = self.imm(&args[0].node)?;
+                    let b = self.imm(&args[1].node)?;
+                    let n = self.int_const(&isz, i128::from(size));
+                    let r = self.memcmp(a, b, n);
+                    let zero = self.int_const(&i32_, 0);
+                    self.icmp(ICmpPredicate::Eq, r, zero)
+                }
+            }
+            "compare_bytes" => {
+                let a = self.imm(&args[0].node)?;
+                let b = self.imm(&args[1].node)?;
+                let n = self.imm(&args[2].node)?;
+                self.memcmp(a, b, n)
+            }
+            "ctlz" | "ctlz_nonzero" | "cttz" | "cttz_nonzero" => {
+                let (x, t, _) = self.int_arg(&args[0].node)?;
+                let poison = Attribute::Bool(name.ends_with("_nonzero"));
+                let n = if name.starts_with("ctlz") {
+                    self.val(CountLeadingZerosOp::NAME, CountLeadingZerosOp { in_: x, is_zero_poison: poison, res: t.clone(), ..Default::default() }.state())
+                } else {
+                    self.val(CountTrailingZerosOp::NAME, CountTrailingZerosOp { in_: x, is_zero_poison: poison, res: t.clone(), ..Default::default() }.state())
+                };
+                self.int_resize(n, &t, &i32_, false)
+            }
+            "bswap" | "bitreverse" => {
+                let (x, t, w) = self.int_arg(&args[0].node)?;
+                if w == 8 && name == "bswap" {
+                    x
+                } else if name == "bswap" {
+                    self.val(ByteSwapOp::NAME, ByteSwapOp { in_: x, res: t, ..Default::default() }.state())
+                } else {
+                    self.val(BitReverseOp::NAME, BitReverseOp { in_: x, res: t, ..Default::default() }.state())
+                }
+            }
+            "saturating_add" | "saturating_sub" => {
+                let (a, t, _) = self.int_arg(&args[0].node)?;
+                let (b, _, _) = self.int_arg(&args[1].node)?;
+                let signed = self.operand_ty(&args[0].node).is_signed();
+                match (name == "saturating_add", signed) {
+                    (true, true) => self.val(SAddSat::NAME, SAddSat { a, b, res: t, ..Default::default() }.state()),
+                    (true, false) => self.val(UAddSat::NAME, UAddSat { a, b, res: t, ..Default::default() }.state()),
+                    (false, true) => self.val(SSubSat::NAME, SSubSat { a, b, res: t, ..Default::default() }.state()),
+                    (false, false) => self.val(USubSat::NAME, USubSat { a, b, res: t, ..Default::default() }.state()),
+                }
+            }
+            "exact_div" => {
+                let (a, t, _) = self.int_arg(&args[0].node)?;
+                let (b, _, _) = self.int_arg(&args[1].node)?;
+                self.bin(if self.operand_ty(&args[0].node).is_signed() { Bin::SDiv } else { Bin::UDiv }, a, b, t)
+            }
+            "volatile_load" | "unaligned_volatile_load" => {
+                let p = self.imm(&args[0].node)?;
+                let (daddr, dl) = self.place(dest)?;
+                let v = match self.repr(dl) {
+                    Repr::Scalar(s) => V::Imm(self.volatile_load(p, s)?),
+                    _ => self.load(Some(p), dl)?,
+                };
+                self.store(v, daddr, dl)?;
+                return Ok(true);
+            }
+            "volatile_store" | "unaligned_volatile_store" => {
+                let p = self.imm(&args[0].node)?;
+                let l = self.layout(self.operand_ty(&args[1].node));
+                let v = self.operand(&args[1].node)?;
+                match (v, self.repr(l)) {
+                    (V::Imm(x), Repr::Scalar(s)) => self.volatile_store(x, p, s)?,
+                    (v, _) => self.store(v, Some(p), l)?,
+                }
+                return Ok(true);
+            }
+            n if n.starts_with("atomic_") || n.starts_with("simd_") || n == "size_of_val" || n == "align_of_val" => return Err(Uncovered),
+            _ => return Ok(false),
+        };
+        let (daddr, dl) = self.place(dest)?;
+        self.store(V::Imm(v), daddr, dl)?;
+        Ok(true)
+    }
+
+    /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）
+    fn memcmp(&mut self, a: ValueId, b: ValueId, n: ValueId) -> ValueId {
+        let tys = [build::ptr(), build::ptr(), self.cx.isize_ty()];
+        self.declare("memcmp", &tys, Some(&Type::int(32)));
+        let c = CallOp { callee_operands: vec![a, b, n], callee: Some(sym_attr("memcmp")), op_bundle_sizes: build::dense_array(32, &[]), result: vec![Type::int(32)], ..Default::default() };
+        self.val(CallOp::NAME, c.state())
+    }
+
+    /// 同 function.rs 的 `volatile_load`
+    fn volatile_load(&mut self, addr: ValueId, s: Scalar) -> C<ValueId> {
+        let mt = self.mem_ty(s)?;
+        let v = self.val(LoadOp::NAME, LoadOp { addr, volatile_: true, res: mt, ..Default::default() }.state());
+        if matches!(s.primitive(), Primitive::Bool) {
+            Ok(self.val(TruncOp::NAME, TruncOp { arg: v, res: Type::int(1), ..Default::default() }.state()))
+        } else {
+            Ok(v)
+        }
+    }
+
+    /// 同 function.rs 的 `volatile_store`
+    fn volatile_store(&mut self, v: ValueId, addr: ValueId, s: Scalar) -> C<()> {
+        self.mem_ty(s)?;
+        let v = if matches!(s.primitive(), Primitive::Bool) { self.val(ZExtOp::NAME, ZExtOp { arg: v, res: Type::int(8), ..Default::default() }.state()) } else { v };
+        self.push(StoreOp::NAME, StoreOp { value: v, addr, volatile_: true, ..Default::default() }.state());
+        Ok(())
+    }
+
     /// 同 function.rs 的 `untuple`：元组值拆成各字段的值（rust-call 的实参）
     fn untuple(&mut self, v: V, l: TyAndLayout<'tcx>) -> C<Vec<(V, TyAndLayout<'tcx>)>> {
         let n = l.fields.count();
@@ -2021,11 +2355,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             let b = if t == Type::int(1) { self.val(ZExtOp::NAME, ZExtOp { arg: x, res: Type::int(8), ..Default::default() }.state()) } else { x };
             let b = self.int_resize(b, &Type::int(8), &Type::int(32), false);
             let k = self.int_const(&isz, i128::from(n));
-            // 同 libcall：memset（返回指针，丢掉；不展开成 invoke）
-            let tys = [build::ptr(), Type::int(32), isz];
-            self.declare("memset", &tys, Some(&build::ptr()));
-            let c = CallOp { callee_operands: vec![addr, b, k], callee: Some(sym_attr("memset")), op_bundle_sizes: build::dense_array(32, &[]), result: vec![build::ptr()], ..Default::default() };
-            self.push(CallOp::NAME, c.state());
+            self.libcall("memset", &[(addr, build::ptr()), (b, Type::int(32)), (k, isz)]);
             return Ok(());
         }
         if n <= 8 {
