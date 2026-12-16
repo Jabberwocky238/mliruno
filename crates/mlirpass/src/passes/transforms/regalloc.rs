@@ -395,17 +395,18 @@ struct Job {
     prog: Prog,
     env: MachineEnv,
     opts: RegallocOptions,
-    /// 不用大偏移临时寄存器的机器描述与栈上偏移上限（[`Isa::addr_scratch`]）
-    retry: Option<(MachineEnv, i64)>,
+    /// 不用大偏移临时寄存器的机器描述、栈上偏移上限、溢出区之下已占的字节（出参区等，[`Isa::addr_scratch`]）
+    retry: Option<(MachineEnv, i64, i64)>,
 }
 
 impl Job {
-    /// 跑分配器（纯计算，只读本函数的 [`Prog`]）。栈帧上界（已知栈帧 + 溢出槽 × 8 + 保存寄存器与对齐的余量）超过大偏移临时
-    /// 寄存器的偏移上限时，不用它重分一次：大偏移的读写要它现算地址
+    /// 跑分配器（纯计算，只读本函数的 [`Prog`]）。溢出槽与保存寄存器的偏移上界（溢出区之下已占的 + 溢出槽 × 8 + 保存寄存器
+    /// 与对齐的余量）超过大偏移临时寄存器的偏移上限时，不用它重分一次：大偏移的溢出读写要它现算地址。帧对象（大数组等）
+    /// 放在溢出区和保存区之上，按指针访问，不经这条路，不算
     fn allocate(&self) -> Result<Output, String> {
         let out = unoalloc::run(&self.prog, &self.env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"))?;
-        if let Some((env, limit)) = &self.retry
-            && self.frame + 8 * out.num_spillslots as i64 + 512 > *limit
+        if let Some((env, limit, below)) = &self.retry
+            && below + 8 * out.num_spillslots as i64 + 512 > *limit
         {
             return unoalloc::run(&self.prog, env, &self.opts).map_err(|e| format!("unoalloc：{e:?}"));
         }
@@ -611,7 +612,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm };
         let env = regs.env::<I>(&self.isa.tuples());
-        let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit));
+        let retry = self.isa.addr_scratch().map(|(c, n, limit)| (regs.without(c, n).env::<I>(&self.isa.tuples()), limit, self.used));
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
         Ok((Parked { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp }, Job { regs, entry, sp_in, frame, fp, prog, env, opts, retry }))
     }
