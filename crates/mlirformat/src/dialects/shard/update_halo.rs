@@ -14,5 +14,5 @@ pub struct UpdateHaloOp {
     pub halo_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "{}")]
     pub static_halo_sizes: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

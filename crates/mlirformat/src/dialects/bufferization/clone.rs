@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct CloneOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

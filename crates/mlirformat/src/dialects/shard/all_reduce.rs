@@ -14,7 +14,7 @@ pub struct AllReduceOp {
     pub input: ValueId,
     #[attr(dialect = "shard<partial", default = "sum")]
     pub reduction: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `AllReduceOp::getAsmResultNames`

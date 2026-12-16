@@ -11,7 +11,7 @@ pub struct ShardOp {
     pub src: ValueId,
     pub sharding: ValueId,
     pub annotate_for_users: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `ShardOp::getAsmResultNames`

@@ -8,5 +8,5 @@ use super::*;
 pub struct ToBufferOp {
     pub tensor: ValueId,
     pub read_only: bool,
-    pub buffer: Type<'static>,
+    pub buffer: Ty,
 }

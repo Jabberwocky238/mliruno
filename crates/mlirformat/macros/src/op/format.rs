@@ -624,7 +624,8 @@ impl Gen<'_> {
                     let arities = targets.iter().map(|t| t.arity.tokens());
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
                         let id = self.at(&t.ident);
-                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mliruno::context::IntoStatic::into_static));
+                        let conv = Self::conv(t);
+                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().map(#conv));
                         match t.arity {
                             Arity::Variadic => quote!(#id = #take.collect();),
                             Arity::Optional => quote!(#id = #take.next();),

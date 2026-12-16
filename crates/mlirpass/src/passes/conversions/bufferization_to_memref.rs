@@ -49,17 +49,18 @@ impl Pass for BufferizationToMemRef {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for c in clones {
             let Some(x) = rw.ssa().op(c).get::<bufferization::CloneOp>() else { continue };
+            let output = rw.ssa().interners().legacy_type(x.output).clone();
             let at = At::Before(c);
-            let Some(shape) = x.output.dims() else {
+            let Some(shape) = output.dims() else {
                 let alloc = unranked(&mut rw, &x, at);
                 rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
                 rw.replace(c, &[alloc]);
                 continue;
             };
-            let space = x.output.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-            let alloc_ty = BufferAnalysis::memref_of(&x.output, LayoutMap::Identity, space);
+            let space = output.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+            let alloc_ty = BufferAnalysis::memref_of(&output, LayoutMap::Identity, space);
             // 恒等布局的分配要能 cast 成结果类型（步长、偏移两边都静态时得相等），否则同上游转不了
-            let compatible = match (crate::behaviors::MemRefCast::strides_offset(&alloc_ty), crate::behaviors::MemRefCast::strides_offset(&x.output)) {
+            let compatible = match (crate::behaviors::MemRefCast::strides_offset(&alloc_ty), crate::behaviors::MemRefCast::strides_offset(&output)) {
                 (Some((sa, oa)), Some((sb, ob))) => {
                     let ok = |a: i64, b: i64| a == b || a == i64::MIN || b == i64::MIN;
                     ok(oa, ob) && sa.len() == sb.len() && sa.iter().zip(&sb).all(|(&a, &b)| ok(a, b))
@@ -80,8 +81,8 @@ impl Pass for BufferizationToMemRef {
             }
             let a = rw.create_at(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: alloc_ty.clone(), ..Default::default() }, at);
             let mut alloc = rw.ssa().op(a).result(0);
-            if alloc_ty != x.output {
-                let cast = rw.create_at(&memref::CastOp { source: alloc, dest: x.output.clone(), ..Default::default() }, at);
+            if alloc_ty != output {
+                let cast = rw.create_at(&memref::CastOp { source: alloc, dest: output.clone(), ..Default::default() }, at);
                 alloc = rw.ssa().op(cast).result(0);
             }
             rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
@@ -106,6 +107,7 @@ fn index(rw: &mut Rewriter<'_, '_>, k: i64, at: At) -> ValueId {
 
 /// 无秩的 clone：逐维取长度存进 `memref<?xindex>`、乘出总长，分配一维的再 `memref.reshape` 回去
 fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> ValueId {
+    let output = rw.ssa().interners().legacy_type(x.output).clone();
     let zero = index(rw, 0, at);
     let one = index(rw, 1, at);
     let r = rw.create_at(&memref::RankOp { memref: x.input, result: Type::Index, ..Default::default() }, at);
@@ -125,9 +127,9 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let m = rw.ssa().op(m).result(0);
     rw.create_at(&scf::YieldOp { results: vec![m], ..Default::default() }, end);
     let size = rw.ssa().op(f).result(0);
-    let flat = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], x.output.element_type().owned()), LayoutMap::Identity, None);
+    let flat = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], output.element_type().owned()), LayoutMap::Identity, None);
     let a = rw.create_at(&memref::AllocOp { dynamic_sizes: vec![size], memref: flat, ..Default::default() }, at);
     let a = rw.ssa().op(a).result(0);
-    let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: x.output.clone(), ..Default::default() }, at);
+    let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: output.clone(), ..Default::default() }, at);
     rw.ssa().op(re).result(0)
 }

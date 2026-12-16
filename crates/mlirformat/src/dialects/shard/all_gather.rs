@@ -14,7 +14,7 @@ pub struct AllGatherOp {
     pub input: ValueId,
     #[attr(int = "index")]
     pub gather_axis: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `AllGatherOp::getAsmResultNames`

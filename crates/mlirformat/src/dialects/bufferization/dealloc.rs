@@ -12,5 +12,5 @@ pub struct DeallocOp {
     pub conditions: Vec<ValueId>,
     pub retained: Vec<ValueId>,
     #[dtype(is = i1)]
-    pub updated_conditions: Vec<Type<'static>>,
+    pub updated_conditions: Vec<Ty>,
 }

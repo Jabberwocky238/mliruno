@@ -15,7 +15,7 @@ pub struct SendOp {
     #[attr(dense = "i64")]
     pub destination: Attribute<'static>,
     pub destination_dynamic: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `SendOp::getAsmResultNames`

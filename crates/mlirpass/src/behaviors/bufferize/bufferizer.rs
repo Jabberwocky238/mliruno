@@ -72,7 +72,8 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             Def::Arg(b, _) => At::Start(b),
             Def::Forward => return Err(BufferizeError::from("值还没有定义")),
         };
-        let op = self.rw.create_at(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, at);
+        let buffer_ty = self.rw.ssa().interners().legacy_ty(&buffer);
+        let op = self.rw.create_at(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, at);
         Ok(self.ssa().op(op).result(0))
     }
 
@@ -87,7 +88,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
                 continue;
             }
             // 同上游：每个都插在紧接 `op` 之后，于是后面结果的 `to_tensor` 在前
-            let t = bufferization::ToTensorOp { buffer: v, result: ty.owned(), ..Default::default() };
+            let t = bufferization::ToTensorOp { buffer: v, result: self.ssa().interners().legacy_ty(ty), ..Default::default() };
             let n = self.rw.create_at(&t, At::After(op));
             with.push(self.ssa().op(n).result(0));
         }
@@ -154,7 +155,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         if !mlircontext::TensorType::try_from(&ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
-        let mut t = bufferization::AllocTensorOp { result: ty, ..Default::default() };
+        let mut t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(&ty), ..Default::default() };
         if copy {
             t.copy = Some(v);
         } else {
@@ -174,7 +175,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         let ty = self.ssa().value(v).ty().owned();
         let buffer = self.buffer_type(v)?;
         let memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        let t = bufferization::AllocTensorOp { result: ty, dynamic_sizes: dynamic, memory_space, ..Default::default() };
+        let t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(&ty), dynamic_sizes: dynamic, memory_space, ..Default::default() };
         Ok(self.rw.create_value(&t, before))
     }
 

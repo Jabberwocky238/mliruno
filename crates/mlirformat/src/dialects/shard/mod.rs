@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
+use mlircontext::{Attribute, Context, IntoStatic, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

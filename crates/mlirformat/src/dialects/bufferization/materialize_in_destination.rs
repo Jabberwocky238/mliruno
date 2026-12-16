@@ -11,5 +11,5 @@ pub struct MaterializeInDestinationOp {
     pub dest: ValueId,
     pub restrict: bool,
     pub writable: bool,
-    pub result: Option<Type<'static>>,
+    pub result: Option<Ty>,
 }

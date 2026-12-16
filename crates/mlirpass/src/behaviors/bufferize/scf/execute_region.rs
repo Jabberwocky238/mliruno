@@ -93,7 +93,8 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
                 with.push(n);
                 continue;
             }
-            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: ty, ..Default::default() }, at);
+            let result_ty = b.rw().ssa().interners().legacy_ty(&ty);
+            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: n, result: result_ty, ..Default::default() }, at);
             at = At::After(t);
             with.push(b.ssa().op(t).result(0));
         }

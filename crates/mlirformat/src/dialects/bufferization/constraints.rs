@@ -3,15 +3,15 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{Context, OpId, ShapedKind, Ty, ValueId};
 
 use crate::{Constraint, SsaCfg};
 
 /// `bufferization.materialize_in_destination`：`MaterializeInDestinationOp::verify`
 pub struct MaterializeInDestination;
 
-impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Type<'static>>)> for MaterializeInDestination {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, restrict, writable, result): (&ValueId, &ValueId, &bool, &bool, &Option<Type<'static>>)) -> Result<(), String> {
+impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Ty>)> for MaterializeInDestination {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (source, dest, restrict, writable, result): (&ValueId, &ValueId, &bool, &bool, &Option<Ty>)) -> Result<(), String> {
         let dt = ssa.value(*dest).ty();
         let kind = dt.shaped().map(|s| s.kind);
         let (tensor, memref) = (kind == Some(ShapedKind::Tensor), kind == Some(ShapedKind::MemRef));
@@ -20,7 +20,7 @@ impl Constraint<(&ValueId, &ValueId, &bool, &bool, &Option<Type<'static>>)> for 
         }
         if tensor {
             let Some(r) = result else { return Err(String::from("tensor 'dest' implies exactly one tensor result")) };
-            if r != dt {
+            if ssa.interners().legacy_type(*r) != dt {
                 return Err(String::from("result and 'dest' types must match"));
             }
         }

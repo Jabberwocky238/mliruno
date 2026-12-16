@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Dim, OpId, Str, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, Dim, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{shard, tensor};
 use mlirformat::SsaCfg;
 
@@ -61,7 +61,7 @@ fn creator(p: &mut Partitioner<'_, '_>, op: OpId, res: &Type<'_>, dynamic: &[Val
                     let sharding = p.clone_mapped(def);
                     let sharding = p.ssa().op(sharding).result(0);
                     let symbol = Attribute::SymbolRef(vec![Str::from(grid_name.clone())]);
-                    let device = p.create(&shard::ProcessMultiIndexOp { grid: symbol, result: vec![Type::Index; grid.len()], ..Default::default() });
+                    let device = p.create(&shard::ProcessMultiIndexOp { grid: symbol, result: vec![Ty::INDEX; grid.len()], ..Default::default() });
                     let device: Vec<ValueId> = p.ssa().op(device).results().to_vec();
                     let sh = p.create(&shard::ShardShapeOp {
                         dims: Attribute::dense_i64(&old),
@@ -69,7 +69,7 @@ fn creator(p: &mut Partitioner<'_, '_>, op: OpId, res: &Type<'_>, dynamic: &[Val
                         sharding,
                         device: Attribute::dense_i64(&vec![Dim::DYNAMIC; device.len()]),
                         device_dynamic: device,
-                        result: vec![Type::Index; old.len()],
+                        result: vec![Ty::INDEX; old.len()],
                         ..Default::default()
                     });
                     shape = Some(sh);

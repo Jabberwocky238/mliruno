@@ -12,8 +12,8 @@ pub struct NeighborsLinearIndicesOp {
     pub device: Vec<ValueId>,
     #[attr(dense = "i16")]
     pub split_axes: Attribute<'static>,
-    pub neighbor_down: Type<'static>,
-    pub neighbor_up: Type<'static>,
+    pub neighbor_down: Ty,
+    pub neighbor_up: Ty,
 }
 
 /// MLIR 的 `NeighborsLinearIndicesOp::getAsmResultNames`

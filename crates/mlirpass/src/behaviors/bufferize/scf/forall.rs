@@ -88,7 +88,8 @@ impl<'a> Bufferize<'a> for scf::ForallOp {
         let mut at = At::Start(body);
         for (&v, &buffer) in args.iter().skip(rank).zip(&buffers) {
             let tensor = b.ssa().value(v).ty().owned();
-            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer, result: tensor, ..Default::default() }, at);
+            let result_ty = b.rw().ssa().interners().legacy_ty(&tensor);
+            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer, result: result_ty, ..Default::default() }, at);
             at = At::After(t);
             let t = b.ssa().op(t).result(0);
             b.rw().replace_all_uses(v, t);

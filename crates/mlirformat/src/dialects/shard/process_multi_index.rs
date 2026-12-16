@@ -11,7 +11,7 @@ pub struct ProcessMultiIndexOp {
     pub grid: Attribute<'static>,
     #[attr(dense = "i16", default = "array<i16>")]
     pub axes: Option<Attribute<'static>>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 /// MLIR 的 `ProcessMultiIndexOp::getAsmResultNames`

@@ -9,5 +9,5 @@ pub struct ToTensorOp {
     pub buffer: ValueId,
     pub restrict: bool,
     pub writable: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

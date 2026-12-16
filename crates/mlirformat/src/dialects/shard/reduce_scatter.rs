@@ -16,7 +16,7 @@ pub struct ReduceScatterOp {
     pub reduction: Option<Attribute<'static>>,
     #[attr(int = "index")]
     pub scatter_dim: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `ReduceScatterOp::getAsmResultNames`

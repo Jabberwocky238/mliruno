@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, OpId, RegionId, ShapedKind, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, cf, func, memref, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -793,7 +793,7 @@ impl Dealloc<'_, '_, '_> {
 
     fn dealloc_op(&mut self, memrefs: Vec<ValueId>, conditions: Vec<ValueId>, retained: Vec<ValueId>, at: At) -> OpId {
         let n = retained.len();
-        self.rw.create_at(&bufferization::DeallocOp { memrefs, conditions, retained, updated_conditions: vec![Type::I1; n], ..Default::default() }, at)
+        self.rw.create_at(&bufferization::DeallocOp { memrefs, conditions, retained, updated_conditions: vec![Ty::I1; n], ..Default::default() }, at)
     }
 
     /// 释放后记下各保留值的新所有权；给出它们
@@ -952,7 +952,8 @@ impl Dealloc<'_, '_, '_> {
             return (m, ind);
         }
         let ty = self.rw.ssa().value(m).ty().owned();
-        let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: ty, ..Default::default() }, at);
+        let output_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        let c = self.rw.create_at(&bufferization::CloneOp { input: m, output: output_ty, ..Default::default() }, at);
         let c = self.result(c, 0);
         let t = self.boolean(true, at);
         self.update(c, Ownership::Unique(t), None);
@@ -973,7 +974,8 @@ impl Dealloc<'_, '_, '_> {
         self.rw.create_at(&scf::YieldOp { results: vec![n], ..Default::default() }, At::End(then_b));
         let else_r = self.rw.ssa().op(i).region(1);
         let else_b = self.rw.add_block(else_r);
-        let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: ty, ..Default::default() }, At::End(else_b));
+        let output_ty = self.rw.ssa().interners().legacy_ty(&ty);
+        let c = self.rw.create_at(&bufferization::CloneOp { input: n, output: output_ty, ..Default::default() }, At::End(else_b));
         let c = self.result(c, 0);
         self.rw.create_at(&scf::YieldOp { results: vec![c], ..Default::default() }, At::End(else_b));
         let r = self.result(i, 0);

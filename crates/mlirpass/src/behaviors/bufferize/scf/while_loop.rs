@@ -76,7 +76,8 @@ impl WhileLoop {
             }
             let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
             b.rw().set_arg_type(v, ty.clone());
-            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, at);
+            let result_ty = b.rw().ssa().interners().legacy_ty(&tensor);
+            let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, at);
             at = At::After(t);
             let t = b.ssa().op(t).result(0);
             for (u, i) in uses {

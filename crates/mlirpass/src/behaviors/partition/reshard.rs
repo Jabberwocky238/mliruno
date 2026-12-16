@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Dim, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{shard, tensor};
 
 use super::{Partitioner, Sharding};
@@ -181,7 +181,7 @@ impl<'a> Partitioner<'_, 'a> {
             split_axes: axes_attr(&src.split_axes),
             halo_sizes,
             static_halo_sizes: Some(Attribute::dense_i64(th)),
-            result: out_ty,
+            result: self.ssa().interners().legacy_ty(&out_ty),
             ..Default::default()
         });
         Some((res, tgt.clone()))
@@ -219,7 +219,7 @@ impl<'a> Partitioner<'_, 'a> {
             input: cur,
             split_axis: index_attr(to_dim as i64),
             concat_axis: index_attr(dim as i64),
-            result: tensor_of(&shape, &elem),
+            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);
@@ -255,7 +255,7 @@ impl<'a> Partitioner<'_, 'a> {
             grid_axes: Some(Attribute::dense_array(16, &[axis])),
             input: cur,
             slice_axis: index_attr(dim as i64),
-            result: tensor_of(&shape, &elem),
+            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         Some((v, result))
@@ -293,7 +293,7 @@ impl<'a> Partitioner<'_, 'a> {
             grid_axes: Some(Attribute::dense_array(16, &unsplit)),
             input: cur,
             gather_axis: index_attr(dim as i64),
-            result: tensor_of(&shape, &elem),
+            result: self.ssa().interners().legacy_ty(&tensor_of(&shape, &elem)),
             ..Default::default()
         });
         let dest = result.shard_type(unsharded, grid);

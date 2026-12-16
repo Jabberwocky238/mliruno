@@ -16,7 +16,7 @@ pub struct AllToAllOp {
     pub split_axis: Attribute<'static>,
     #[attr(int = "index")]
     pub concat_axis: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `AllToAllOp::getAsmResultNames`

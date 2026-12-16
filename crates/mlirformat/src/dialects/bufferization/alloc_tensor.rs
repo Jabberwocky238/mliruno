@@ -12,5 +12,5 @@ pub struct AllocTensorOp {
     pub copy: Option<ValueId>,
     pub size_hint: Option<ValueId>,
     pub memory_space: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

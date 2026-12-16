@@ -15,7 +15,7 @@ pub struct ShardShapeOp {
     #[attr(dense = "i64")]
     pub device: Attribute<'static>,
     pub device_dynamic: Vec<ValueId>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 /// MLIR 的 `ShardShapeOp::getAsmResultNames`

@@ -9,7 +9,7 @@ use super::*;
 )]
 pub struct ProcessLinearIndexOp {
     pub grid: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `ProcessLinearIndexOp::getAsmResultNames`

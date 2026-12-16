@@ -9,5 +9,5 @@ use super::*;
 pub struct GetShardingOp {
     pub source: ValueId,
     #[dtype(stripped = "!shard.sharding")]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

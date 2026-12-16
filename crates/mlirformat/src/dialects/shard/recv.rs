@@ -15,7 +15,7 @@ pub struct RecvOp {
     #[attr(dense = "i64")]
     pub source: Option<Attribute<'static>>,
     pub source_dynamic: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `RecvOp::getAsmResultNames`

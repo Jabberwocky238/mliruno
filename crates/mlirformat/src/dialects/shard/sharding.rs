@@ -19,7 +19,7 @@ pub struct ShardingOp {
     #[dtype(is = i64)]
     pub dynamic_halo_sizes: Vec<ValueId>,
     #[dtype(stripped = "!shard.sharding")]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl ShardingOp {

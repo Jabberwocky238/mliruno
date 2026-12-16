@@ -14,7 +14,7 @@ pub struct AllSliceOp {
     pub input: ValueId,
     #[attr(int = "index")]
     pub slice_axis: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `AllSliceOp::getAsmResultNames`

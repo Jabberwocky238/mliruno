@@ -34,6 +34,6 @@ impl<'a> Fold<'a> for bufferization::CloneOp {
     /// 可并的 `memref.cast` 操作数换成 cast 的源（上游 `foldMemRefCast`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let input = MemRefCastFold { ssa }.source(self.input)?;
-        Some(Self { input, output: ssa.value(ssa.op(op).result(0)).ty().clone().into_static(), ..self.clone() })
+        Some(Self { input, output: ssa.interners().legacy_ty(ssa.value(ssa.op(op).result(0)).ty()), ..self.clone() })
     }
 }

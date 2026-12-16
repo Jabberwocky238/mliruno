@@ -106,7 +106,8 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 let t = b.allocate_tensor(self.src, true, op)?;
                 let shape = ViewTypes::shape_of(b.ssa().value(self.src).ty()).ok_or_else(|| BufferizeError::from(""))?;
                 let ty = ViewTypes::identity_of(&src_ty, &shape);
-                buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: ty.clone(), ..Default::default() }, op);
+                let buffer_ty = b.ssa().interners().legacy_ty(&ty);
+                buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: buffer_ty, ..Default::default() }, op);
                 ViewTypes::collapsed(&ty, &groups).ok_or_else(|| BufferizeError::from(""))?
             }
         };
@@ -374,6 +375,7 @@ impl<'a> Bufferize<'a> for tensor::ReshapeOp {
             let copy = b.allocate_tensor(self.source, true, op)?;
             let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
             let buffer = BufferAnalysis::memref_of(&src_ty, LayoutMap::Identity, space);
+            let buffer = b.ssa().interners().legacy_ty(&buffer);
             src = b.rw().create_value(&bufferization::ToBufferOp { tensor: copy, buffer, ..Default::default() }, op);
         }
         b.replace_with(op, &memref::ReshapeOp { source: src, shape, result, ..Default::default() });

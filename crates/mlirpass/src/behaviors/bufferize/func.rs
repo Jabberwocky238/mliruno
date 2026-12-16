@@ -83,7 +83,8 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                 if uses.is_empty() {
                     continue;
                 }
-                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, At::Start(blk));
+                let result_ty = b.rw().ssa().interners().legacy_ty(&tensor);
+                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, At::Start(blk));
                 let t = b.ssa().op(t).result(0);
                 for (u, i) in uses {
                     b.rw().set_operand(u, i, t);
@@ -101,7 +102,8 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                     continue;
                 }
                 let buffer = results.get(i).cloned().unwrap_or_default();
-                let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, ret);
+                let buffer_ty = b.rw().ssa().interners().legacy_ty(&buffer);
+                let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer: buffer_ty, ..Default::default() }, ret);
                 let tb = b.ssa().op(tb).result(0);
                 b.rw().set_operand(ret, i, tb);
             }

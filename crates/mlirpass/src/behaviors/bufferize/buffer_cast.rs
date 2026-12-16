@@ -43,7 +43,7 @@ impl BufferCast<'_, '_, '_> {
         let Some(tb) = self.rw.ssa().op(op).get::<bufferization::ToBufferOp>() else { return false };
         let Some(tt) = self.rw.ssa().value(tb.tensor).defining::<bufferization::ToTensorOp>() else { return false };
         let src = self.rw.ssa().value(tt.buffer).ty().owned();
-        let dest = tb.buffer.clone();
+        let dest = self.rw.ssa().interners().legacy_type(tb.buffer).clone();
         if src == dest {
             self.rw.replace(op, &[tt.buffer]);
             return true;

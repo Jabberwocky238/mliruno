@@ -2,7 +2,7 @@
 //! `BufferizationDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, Type, ValueId};
 
 use crate::mlir;
 #[allow(unused_imports)]

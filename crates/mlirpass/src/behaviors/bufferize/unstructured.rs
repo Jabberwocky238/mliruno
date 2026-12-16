@@ -97,7 +97,8 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
             if uses.is_empty() {
                 continue;
             }
-            let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, At::Start(blk));
+            let result_ty = self.rw().ssa().interners().legacy_ty(&tensor);
+            let t = self.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: result_ty, ..Default::default() }, At::Start(blk));
             let t = self.ssa().op(t).result(0);
             for (u, i) in uses {
                 self.rw().set_operand(u, i, t);
@@ -121,7 +122,8 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
                     Def::Arg(b, _) => At::Start(b),
                     Def::Forward => return Err(BufferizeError::from("")),
                 };
-                let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buf_ty.clone(), ..Default::default() }, at);
+                let buffer_ty = self.rw().ssa().interners().legacy_ty(&buf_ty);
+                let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buffer_ty, ..Default::default() }, at);
                 let mut y = self.ssa().op(tb).result(0);
                 if buf_ty != *ty {
                     let c = self.rw().create_at(&memref::CastOp { source: y, dest: ty.clone(), ..Default::default() }, At::After(tb));

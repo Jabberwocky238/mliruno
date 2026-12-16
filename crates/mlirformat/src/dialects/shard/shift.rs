@@ -17,7 +17,7 @@ pub struct ShiftOp {
     #[attr(int = "i64")]
     pub offset: Attribute<'static>,
     pub rotate: bool,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `ShiftOp::getAsmResultNames`

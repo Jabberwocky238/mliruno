@@ -12,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, Extended, IntoStatic, Op, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, Extended, IntoStatic, Op, OpId, RegionId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::linalg::{NamedParts, NamedStructured};
 use mlirformat::dialects::{arith, linalg, scf, shard, tensor};
 use mlirformat::{SsaCfg, Typed};
@@ -177,9 +177,9 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let axes_attr = Attribute::dense_array(16, reduction_axes);
     let n = reduction_axes.len();
     // 归约组里的线性进程号（上游 createProcessLinearIndex：本进程在这些网格轴上的下标按网格形状线性化）
-    let mi = p.create(&shard::ProcessMultiIndexOp { grid: symbol.clone(), axes: Some(axes_attr.clone()), result: vec![Type::Index; n], ..Default::default() });
+    let mi = p.create(&shard::ProcessMultiIndexOp { grid: symbol.clone(), axes: Some(axes_attr.clone()), result: vec![Ty::INDEX; n], ..Default::default() });
     let mi: Vec<ValueId> = p.ssa().op(mi).results().to_vec();
-    let shape = p.create(&shard::GridShapeOp { grid: symbol.clone(), axes: Some(axes_attr.clone()), result: vec![Type::Index; n], ..Default::default() });
+    let shape = p.create(&shard::GridShapeOp { grid: symbol.clone(), axes: Some(axes_attr.clone()), result: vec![Ty::INDEX; n], ..Default::default() });
     let shape: Vec<ValueId> = p.ssa().op(shape).results().to_vec();
     let mut linear = *mi.first().ok_or_else(|| String::from("no reduction grid axes"))?;
     for k in 1..n {
@@ -236,7 +236,7 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let mut out = Vec::with_capacity(results.len());
     for r in results {
         let ty = p.ssa().value(r).ty().clone().into_static();
-        let ar = p.create(&shard::AllReduceOp { grid: symbol.clone(), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: ty, ..Default::default() });
+        let ar = p.create(&shard::AllReduceOp { grid: symbol.clone(), grid_axes: Some(axes_attr.clone()), input: r, reduction: reduction.clone(), result: p.ssa().interners().legacy_ty(&ty), ..Default::default() });
         out.push(p.ssa().op(ar).result(0));
     }
     Ok(out)

@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::shard;
 
 use super::super::region_branch::Bound;
@@ -33,11 +33,11 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// `grid_axes` 为空（没写或空数组）且结果类型同输入：结果换成输入，删掉 `op`
-fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<&Attribute<'_>>, input: ValueId, result: &Type<'_>) -> bool {
+fn empty_grid_axes(rw: &mut Rewriter<'_, '_>, op: OpId, axes: Option<&Attribute<'_>>, input: ValueId, result: &Ty) -> bool {
     if axes.and_then(Attribute::ints).is_some_and(|v| !v.is_empty()) {
         return false;
     }
-    if rw.ssa().value(input).ty() != result {
+    if rw.ssa().value(input).ty() != rw.ssa().interners().legacy_type(*result) {
         return false;
     }
     rw.replace(op, &[input]);

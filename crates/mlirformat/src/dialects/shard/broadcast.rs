@@ -15,7 +15,7 @@ pub struct BroadcastOp {
     #[attr(dense = "i64")]
     pub root: Attribute<'static>,
     pub root_dynamic: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `BroadcastOp::getAsmResultNames`
