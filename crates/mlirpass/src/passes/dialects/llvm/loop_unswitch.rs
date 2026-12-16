@@ -11,11 +11,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Def, Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
-use super::instcombine::cint;
+
 use super::loops::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -181,7 +182,7 @@ fn invariant_branches(cx: PassCx<'_>, ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> 
     for &bi in &l.body {
         let Some(t) = ssa.block(cfg.blocks[bi]).last_op() else { continue };
         let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() else { continue };
-        if cb.true_dest == cb.false_dest || cint(ssa, cb.condition).is_some() {
+        if cb.true_dest == cb.false_dest || ssa.const_u64(cb.condition).is_some() {
             continue;
         }
         let Some(hoist) = invariant_cond(cx, ssa, cfg, l, cb.condition) else { continue };

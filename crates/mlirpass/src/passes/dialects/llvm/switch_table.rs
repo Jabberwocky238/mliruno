@@ -15,11 +15,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::{case_values, Build};
-use super::instcombine::{cint, mask, width};
+use super::instcombine::{mask, width};
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
@@ -62,7 +63,7 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
 fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
     let w = width(ssa.value(v).ty())?;
     let all = mask(u64::MAX, w);
-    if let Some(c) = cint(ssa, v) {
+    if let Some(c) = ssa.const_u64(v) {
         return Some(c);
     }
     if depth == 0 {
@@ -74,12 +75,12 @@ fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
     } else if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
         sub(z.arg)
     } else if let Some(r) = ssa.value(v).defining::<llvm::URemOp>() {
-        match cint(ssa, r.rhs) {
+        match ssa.const_u64(r.rhs) {
             Some(c) if c > 0 => sub(r.lhs).min(c - 1),
             _ => all,
         }
     } else if let Some(r) = ssa.value(v).defining::<llvm::LShrOp>() {
-        match cint(ssa, r.rhs) {
+        match ssa.const_u64(r.rhs) {
             Some(k) if k < u64::from(w) => sub(r.lhs) >> k,
             _ => all,
         }

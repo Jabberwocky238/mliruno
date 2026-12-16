@@ -20,11 +20,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdSet, IntoStatic, OpId, RegionId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, compare, mask, width};
+use super::instcombine::{compare, mask, width};
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
@@ -174,7 +175,7 @@ fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>],
     if let Some(i) = args.iter().position(|&a| a == v) {
         return env[i].map(|x| mask(x, w));
     }
-    if let Some(c) = cint(ssa, v) {
+    if let Some(c) = ssa.const_u64(v) {
         return Some(mask(c, w));
     }
     if depth == 0 {
@@ -235,7 +236,7 @@ fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId
         let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
         let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64) else { continue };
         // 初值：常量的参数有值，其余 None（用到就算不出）
-        let mut env: Vec<Option<u64>> = init.iter().map(|&v| cint(ssa, v)).collect();
+        let mut env: Vec<Option<u64>> = init.iter().map(|&v| ssa.const_u64(v)).collect();
         let mut ok = true;
         for t in 0..max {
             let (Some(a), Some(b)) = (sim_eval(ssa, cmp.lhs, args, &env, SIM_DEPTH), sim_eval(ssa, cmp.rhs, args, &env, SIM_DEPTH)) else {
@@ -442,11 +443,11 @@ impl LoopUnroll {
             if let Some(c) = pointer_counted(ssa, &cmp, args, init, next, !in_t) {
                 return Some(c);
             }
-            let Some(k) = cint(ssa, cmp.rhs) else { continue };
+            let Some(k) = ssa.const_u64(cmp.rhs) else { continue };
             for (j, &a) in args.iter().enumerate() {
                 let Some(off) = offset_from(ssa, cmp.lhs, a) else { continue };
                 let Some(w) = width(ssa.value(a).ty()) else { continue };
-                let Some(c0) = cint(ssa, init[j]) else { continue };
+                let Some(c0) = ssa.const_u64(init[j]) else { continue };
                 let Some(step) = offset_from(ssa, next[j], a).filter(|&s| s != 0) else { continue };
                 return Some(Counted { c0, step, w, pred: cmp.predicate, off, k, exit_on_true: !in_t, iv: Some(j) });
             }
@@ -711,7 +712,7 @@ impl LoopUnroll {
         // 入口处：m = (FACTOR-1)·st，溢出时取全 1（主循环不进）
         let at = At::Before(pt);
         let mut b = Build::new(ssa, dialects);
-        let m = match cint(b.ssa, st) {
+        let m = match b.ssa.const_u64(st) {
             Some(s) => {
                 let Some(m) = s.checked_mul(factor - 1).filter(|&m| m <= mask(u64::MAX, w)) else { return false };
                 k_of(&mut b, m, at)

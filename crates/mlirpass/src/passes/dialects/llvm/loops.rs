@@ -5,11 +5,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
 use moremath::DomTree;
-use super::instcombine::cint;
+
 use crate::alias::{gep_offset, LlvmLayout, P64};
 use crate::BranchTable;
 
@@ -191,9 +192,9 @@ pub(super) fn offset_from(ssa: &SsaCfg<'_>, v: ValueId, base: ValueId) -> Option
     }
     let a = ssa.value(v).defining::<llvm::AddOp>()?;
     if a.lhs == base {
-        cint(ssa, a.rhs)
+        ssa.const_u64(a.rhs)
     } else if a.rhs == base {
-        cint(ssa, a.lhs)
+        ssa.const_u64(a.lhs)
     } else {
         None
     }

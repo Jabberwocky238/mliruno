@@ -591,7 +591,7 @@ const JOIN_UP: usize = 32;
                                 let Some(&w) = qi.get(n as usize) else { break };
                                 v = w;
                             }
-                            let konst = super::instcombine::cint(ssa, v).map(|kv| (kv.wrapping_add(c) as i64).wrapping_mul(sz as i64));
+                            let konst = ssa.const_u64(v).map(|kv| (kv.wrapping_add(c) as i64).wrapping_mul(sz as i64));
                             let same = |a: ValueId| {
                                 if let Some(g2) = ssa.value(a).defining::<llvm::GEPOp>()
                                     && g2.base == base

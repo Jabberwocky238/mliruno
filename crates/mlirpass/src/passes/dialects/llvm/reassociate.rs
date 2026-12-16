@@ -13,11 +13,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{IdMap, OpId, RegionId, Traits, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, mask, width};
+use super::instcombine::{mask, width};
 use super::loops::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -133,7 +134,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 pos += 1;
                 pos
             } else {
-                x.operands().iter().map(|&v| if cint(ssa, v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
+                x.operands().iter().map(|&v| if ssa.const_u64(v).is_some() { 0 } else { rank.get(&v).copied().unwrap_or(1) }).max().unwrap_or(0).max(base) + 1
             };
             for &v in x.results() {
                 rank.insert(v, r);
@@ -142,7 +143,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         base = base.saturating_add(RANK_STEP);
     }
     let rank_of = |ssa: &SsaCfg<'_>, rank: &IdMap<ValueId, u32>, v: ValueId| -> u32 {
-        if cint(ssa, v).is_some() {
+        if ssa.const_u64(v).is_some() {
             return 0;
         }
         match rank.get(&v) {
@@ -202,8 +203,8 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             continue;
         }
         // 常量合成一个（加法按符号）
-        let consts: Vec<u64> = leaves.iter().filter_map(|&(v, neg)| cint(ssa, v).map(|c| if neg { c.wrapping_neg() } else { c })).collect();
-        let mut rest: Vec<(ValueId, bool)> = leaves.iter().copied().filter(|&(v, _)| cint(ssa, v).is_none()).collect();
+        let consts: Vec<u64> = leaves.iter().filter_map(|&(v, neg)| ssa.const_u64(v).map(|c| if neg { c.wrapping_neg() } else { c })).collect();
+        let mut rest: Vec<(ValueId, bool)> = leaves.iter().copied().filter(|&(v, _)| ssa.const_u64(v).is_none()).collect();
         // 没有正的非常数叶子（全是减项）：不动
         if !rest.iter().any(|&(_, neg)| !neg) {
             continue;
@@ -224,7 +225,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         }
         // 已经是这个次序、常量也不多于一个且在最里层（第二个叶子，instcombine 把 `C + x` 规范成 `x + C`）：不动
         // 常量在最里层（第二个叶子）
-        let const_ok = leaves.get(1).is_some_and(|&(v, _)| cint(ssa, v).is_some());
+        let const_ok = leaves.get(1).is_some_and(|&(v, _)| ssa.const_u64(v).is_some());
         let already = sorted == rest && consts.len() <= 1 && (consts.is_empty() || const_ok);
         if already {
             continue;

@@ -546,7 +546,7 @@ impl<'a> Rule<'a> for EdgeSelect {
         let inverted = if cb.condition == r.condition {
             false
         } else if ssa.value(cb.condition).defining::<llvm::XOrOp>().is_some_and(|x| {
-            (x.lhs == r.condition && super::instcombine::cint(ssa, x.rhs) == Some(1)) || (x.rhs == r.condition && super::instcombine::cint(ssa, x.lhs) == Some(1))
+            (x.lhs == r.condition && ssa.const_u64(x.rhs) == Some(1)) || (x.rhs == r.condition && ssa.const_u64(x.lhs) == Some(1))
         }) {
             true
         } else {
@@ -630,8 +630,8 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
             || x.is::<llvm::ZExtOp>()
             || x.is::<llvm::TruncOp>()
             || x.is::<llvm::ConstantOp>()
-            || x.get::<llvm::ShlOp>().is_some_and(|s| super::instcombine::cint(ssa, s.rhs).is_some())
-            || x.get::<llvm::LShrOp>().is_some_and(|s| super::instcombine::cint(ssa, s.rhs).is_some())
+            || x.get::<llvm::ShlOp>().is_some_and(|s| ssa.const_u64(s.rhs).is_some())
+            || x.get::<llvm::LShrOp>().is_some_and(|s| ssa.const_u64(s.rhs).is_some())
     };
     // side：true 时 T 是本块的真去向（成 and），false 时是假去向（成 or）
     for side in [true, false] {

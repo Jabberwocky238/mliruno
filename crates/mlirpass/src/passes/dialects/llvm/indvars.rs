@@ -19,11 +19,12 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, mask, width};
+use super::instcombine::{mask, width};
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -120,14 +121,14 @@ impl IndVarSimplify {
             // 滞后的形状（旋转之后）：b 回边上传 a + K（a 是另一个每圈加 C 的参数的旧值）、进入值 init_b = init_a + (K - C)：
             // b 恒等于 a + (K - C)。进入值按"同一个基值加常数"比
             let split = |v: ValueId| -> (Option<ValueId>, u64) {
-                if let Some(c) = cint(ssa, v) {
+                if let Some(c) = ssa.const_u64(v) {
                     return (None, c);
                 }
                 if let Some(a) = ssa.value(v).defining::<llvm::AddOp>() {
-                    if let Some(c) = cint(ssa, a.rhs) {
+                    if let Some(c) = ssa.const_u64(a.rhs) {
                         return (Some(a.lhs), c);
                     }
-                    if let Some(c) = cint(ssa, a.lhs) {
+                    if let Some(c) = ssa.const_u64(a.lhs) {
                         return (Some(a.rhs), c);
                     }
                 }
@@ -257,7 +258,7 @@ impl IndVarSimplify {
                     }
                     let d = if init[i] == init[j] {
                         D::Const(0)
-                    } else if let (Some(a), Some(b)) = (cint(ssa, init[i]), cint(ssa, init[j])) {
+                    } else if let (Some(a), Some(b)) = (ssa.const_u64(init[i]), ssa.const_u64(init[j])) {
                         D::Const(mask(b.wrapping_sub(a), wi))
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
@@ -322,7 +323,7 @@ impl IndVarSimplify {
                         return None;
                     }
                     let w = width(ssa.value(a).ty())?;
-                    let c0 = cint(ssa, init[k])?;
+                    let c0 = ssa.const_u64(init[k])?;
                     (offset_from(ssa, next[k], a) == Some(1)).then_some(())?;
                     let end = c0.checked_add(trip)?;
                     (end <= mask(u64::MAX, w)).then_some((a, end))
@@ -506,7 +507,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
             for o in ops {
                 let Some(c) = self.ssa.op(o).get::<llvm::ICmpOp>() else { continue };
                 let Some(w) = width(self.ssa.value(c.lhs).ty()) else { continue };
-                if cint(self.ssa, c.lhs).is_some() && cint(self.ssa, c.rhs).is_some() {
+                if self.ssa.const_u64(c.lhs).is_some() && self.ssa.const_u64(c.rhs).is_some() {
                     continue;
                 }
                 if let Some(k) = self.overflow_check(c.predicate, c.lhs, c.rhs, w) {
@@ -701,7 +702,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
                     continue;
                 };
                 let p = if holds { p } else { inverse(p) };
-                let o = if depth == 0 { cint(self.ssa, other).map_or(Range::full(w), Range::one) } else { self.range(other, x, depth - 1)? };
+                let o = if depth == 0 { self.ssa.const_u64(other).map_or(Range::full(w), Range::one) } else { self.range(other, x, depth - 1)? };
                 r = narrow(r, p, o, w)?;
             }
             d = self.cfg.idom(x);
@@ -712,7 +713,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
     /// 按定义算的范围（不看 `v` 自己的支配条件）
     fn base(&mut self, v: ValueId, b: usize, w: u32, depth: u32) -> Range {
         let full = Range::full(w);
-        if let Some(k) = cint(self.ssa, v) {
+        if let Some(k) = self.ssa.const_u64(v) {
             return Range::one(k);
         }
         let ssa = self.ssa;
@@ -743,24 +744,24 @@ impl<'s, 'a> Ranges<'s, 'a> {
             return if x.lo >= y.hi { Range { lo: x.lo - y.hi, hi: x.hi - y.lo } } else { full };
         }
         if let Some(a) = op.get::<llvm::AndOp>() {
-            let m = [a.lhs, a.rhs].iter().filter_map(|&x| cint(ssa, x)).min();
+            let m = [a.lhs, a.rhs].iter().filter_map(|&x| ssa.const_u64(x)).min();
             let x = self.range(a.lhs, b, depth).unwrap_or(full);
             let y = self.range(a.rhs, b, depth).unwrap_or(full);
             let hi = x.hi.min(y.hi).min(m.unwrap_or(max));
             return Range { lo: 0, hi };
         }
         if let Some(u) = op.get::<llvm::URemOp>() {
-            let Some(k) = cint(ssa, u.rhs).filter(|&k| k != 0) else { return full };
+            let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k != 0) else { return full };
             let x = self.range(u.lhs, b, depth).unwrap_or(full);
             return if x.hi < k { x } else { Range { lo: 0, hi: k - 1 } };
         }
         if let Some(u) = op.get::<llvm::UDivOp>() {
-            let Some(k) = cint(ssa, u.rhs).filter(|&k| k != 0) else { return full };
+            let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k != 0) else { return full };
             let x = self.range(u.lhs, b, depth).unwrap_or(full);
             return Range { lo: x.lo / k, hi: x.hi / k };
         }
         if let Some(u) = op.get::<llvm::LShrOp>() {
-            let Some(k) = cint(ssa, u.rhs).filter(|&k| k < u64::from(w)) else { return full };
+            let Some(k) = ssa.const_u64(u.rhs).filter(|&k| k < u64::from(w)) else { return full };
             let x = self.range(u.lhs, b, depth).unwrap_or(full);
             return Range { lo: x.lo >> k, hi: x.hi >> k };
         }
@@ -802,7 +803,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
         let mut acc_step: Option<u64> = None;
         for &l in &latches {
             let next = edge_operands(ssa, self.branches, self.cfg.blocks[l], hb)?.2.get(j).copied()?;
-            let c = ssa.value(next).defining::<llvm::AddOp>().and_then(|a| if a.lhs == v { cint(ssa, a.rhs) } else if a.rhs == v { cint(ssa, a.lhs) } else { None });
+            let c = ssa.value(next).defining::<llvm::AddOp>().and_then(|a| if a.lhs == v { ssa.const_u64(a.rhs) } else if a.rhs == v { ssa.const_u64(a.lhs) } else { None });
             let Some(c) = c else {
                 // 累加器：回边上的值比 v 最多大多少
                 let g = self.growth(next, v, hb, GROWTH_DEPTH)?;

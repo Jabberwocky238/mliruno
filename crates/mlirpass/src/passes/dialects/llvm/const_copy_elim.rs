@@ -21,11 +21,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::cint;
+
 use crate::alias::{agg, decompose, is_llvm_ptr, size_align, struct_layout, uses_of, Agg, LlvmLayout, UseKind, P64};
 use crate::{Pass, PassCx, PassError};
 
@@ -51,7 +52,7 @@ fn sym(a: &Attribute<'_>) -> Option<String> {
 /// alloca 的字节数（元素是 `i8`、个数是常量时）
 fn alloca_bytes(ssa: &SsaCfg<'_>, a: &llvm::AllocaOp) -> Option<u64> {
     matches!(&a.elem_type, Attribute::Type(t) if *t == Type::int(8)).then_some(())?;
-    cint(ssa, a.array_size)
+    ssa.const_u64(a.array_size)
 }
 
 /// 常量全局量 `g`（packed 结构体、初始化区域是从 `undef` / `zero` 起的 `insertvalue` 链）里是 `addressof @f` 的字段：
@@ -177,7 +178,7 @@ fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     }
     for &o in all {
         let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { continue };
-        let Some(rc) = cint(ssa, c.rhs) else { continue };
+        let Some(rc) = ssa.const_u64(c.rhs) else { continue };
         let Type::Integer { width: w, .. } = *ssa.value(c.lhs).ty() else { continue };
         // 左边：可选的 zext / sext，再是从表里按一个动态下标读的
         let (x, ext) = match (ssa.value(c.lhs).defining::<llvm::ZExtOp>(), ssa.value(c.lhs).defining::<llvm::SExtOp>()) {
@@ -270,7 +271,7 @@ impl Pass for ConstantCopyElim {
                 match u.kind {
                     UseKind::Copy { dst: true, other, len, volatile: false, moved: false, .. } if u.ptr == root => {
                         let src = ssa.value(other).defining::<llvm::AddressOfOp>().and_then(|g| sym(&g.global_name));
-                        let good = cint(ssa, len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
+                        let good = ssa.const_u64(len) == Some(size) && src.as_ref().is_some_and(|g| consts.contains(g));
                         let same = global.is_none() || matches!((&global, &src), (Some((g, _)), Some(n)) if g == n);
                         if !good || !same {
                             ok = false;

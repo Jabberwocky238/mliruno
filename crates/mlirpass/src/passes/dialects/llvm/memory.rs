@@ -19,6 +19,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::SsaCfg;
 
@@ -247,7 +248,7 @@ impl MemcpyForward {
             return false;
         }
         let ssa = rw.ssa();
-        let Some(n) = super::instcombine::cint(ssa, len0) else { return false };
+        let Some(n) = ssa.const_u64(len0) else { return false };
         if ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
             return false;
         }
@@ -276,7 +277,7 @@ impl MemcpyForward {
                 None => return false,
             },
         };
-        if m1.0 != t || m1.3 != Some(false) || super::instcombine::cint(ssa, m1.2) != Some(n) {
+        if m1.0 != t || m1.3 != Some(false) || ssa.const_u64(m1.2) != Some(n) {
             return false;
         }
         let src = m1.1;
@@ -462,7 +463,7 @@ fn unescaped(ssa: &SsaCfg<'_>, a: ValueId) -> bool {
 
 /// 能换成一次整数访问的长度
 fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
-    super::instcombine::cint(ssa, len).filter(|n| matches!(n, 1 | 2 | 4 | 8))
+    ssa.const_u64(len).filter(|n| matches!(n, 1 | 2 | 4 | 8))
 }
 
 /// 在 `op` 前建 `load iN src` + `store .., dst`
@@ -543,7 +544,7 @@ fn or_leaves(ssa: &SsaCfg<'_>, v: ValueId, out: &mut Vec<ValueId>) {
 /// 叶子 `zext(load i8 p) << s`（`s` 可为 0）：（读的 op，地址基址，偏移，移位）
 fn byte_leaf(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(OpId, ValueId, i64, u64)> {
     let (x, s) = match ssa.value(v).defining::<llvm::ShlOp>() {
-        Some(sh) => (sh.lhs, super::instcombine::cint(ssa, sh.rhs)?),
+        Some(sh) => (sh.lhs, ssa.const_u64(sh.rhs)?),
         None => (v, 0),
     };
     let z = ssa.value(x).defining::<llvm::ZExtOp>()?;
@@ -709,7 +710,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
             let Some(o) = at else { break };
             if let Some(m) = ssa.op(o).get::<llvm::MemcpyOp>()
                 && m.is_volatile.as_bool() == Some(false)
-                && let Some(n) = super::instcombine::cint(ssa, m.len)
+                && let Some(n) = ssa.const_u64(m.len)
             {
                 let (db, d_off) = alias::decompose(ssa, m.dst);
                 let off = lo - d_off;
@@ -851,7 +852,7 @@ fn split_addr(ssa: &SsaCfg<'_>, p: ValueId) -> (ValueId, Option<ValueId>, i64) {
         return (b, None, off);
     }
     let (gb, go) = alias::decompose(ssa, g.base);
-    let (x, c) = match ssa.value(d).defining::<llvm::AddOp>().and_then(|a| super::instcombine::cint(ssa, a.rhs).map(|c| (a.lhs, c as i64))) {
+    let (x, c) = match ssa.value(d).defining::<llvm::AddOp>().and_then(|a| ssa.const_u64(a.rhs).map(|c| (a.lhs, c as i64))) {
         Some((x, c)) => (x, c),
         None => (d, 0),
     };

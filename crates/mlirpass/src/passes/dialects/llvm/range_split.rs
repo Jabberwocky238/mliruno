@@ -16,11 +16,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, Mapping, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::cint;
+
 use super::loops::{loops, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -102,7 +103,7 @@ fn offset_of(ssa: &SsaCfg<'_>, x: ValueId, iv: ValueId) -> Option<u64> {
         return Some(0);
     }
     let a = ssa.value(x).defining::<llvm::AddOp>()?;
-    let k = if a.lhs == iv { cint(ssa, a.rhs)? } else if a.rhs == iv { cint(ssa, a.lhs)? } else { return None };
+    let k = if a.lhs == iv { ssa.const_u64(a.rhs)? } else if a.rhs == iv { ssa.const_u64(a.lhs)? } else { return None };
     // 当有符号数是负的就不认（那是减法）
     (k as i64 >= 0).then_some(k)
 }

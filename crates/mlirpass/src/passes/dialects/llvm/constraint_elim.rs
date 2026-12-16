@@ -16,11 +16,12 @@ use core::cell::RefCell;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, width};
+use super::instcombine::width;
 use super::loops::Cfg;
 use crate::behaviors::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
@@ -166,7 +167,7 @@ fn umin_umax(ssa: &SsaCfg<'_>, sel: &llvm::SelectOp) -> Option<bool> {
 
 fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     let plain = || Decomp { lin: Lin::var(v), ..Default::default() };
-    if let Some(c) = cint(ssa, v) {
+    if let Some(c) = ssa.const_u64(v) {
         return Decomp { lin: Lin::konst(i128::from(c)), ..Default::default() };
     }
     if depth == 0 {
@@ -224,7 +225,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         }
     }
     if let Some(s) = op.get::<llvm::LShrOp>() {
-        if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 62) {
+        if let Some(k) = ssa.const_u64(s.rhs).filter(|&k| k < 62) {
             let x = decompose(fl, ssa, s.lhs, depth - 1);
             let p = 1i128 << k;
             let h = Lin::var(v);
@@ -268,7 +269,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     // shl x, k：v ≤ 2^k·x；mul x, c（c ≥ 0 常量）：v ≤ c·x
     if let Some(s) = op.get::<llvm::ShlOp>() {
-        if let Some(k) = cint(ssa, s.rhs).filter(|&k| k < 40) {
+        if let Some(k) = ssa.const_u64(s.rhs).filter(|&k| k < 40) {
             let dx = decompose(fl, ssa, s.lhs, depth - 1);
             let lin = dx.lin.scale(1i128 << k);
             return no_wrap(fl, ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
@@ -277,7 +278,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     if let Some(m) = op.get::<llvm::MulOp>() {
         for (x, c) in [(m.lhs, m.rhs), (m.rhs, m.lhs)] {
-            if let Some(k) = cint(ssa, c).filter(|&k| k < 1 << 40) {
+            if let Some(k) = ssa.const_u64(c).filter(|&k| k < 1 << 40) {
                 let dx = decompose(fl, ssa, x, depth - 1);
                 let lin = dx.lin.scale(i128::from(k));
                 return no_wrap(fl, ssa, v, lin, [dx, Decomp { lin: Lin::konst(0), ..Default::default() }]);
@@ -300,7 +301,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     // usub.sat a, C（C 常量）：s 是变量，总有 s ≤ a、s ≥ a - C、s ≤ 2^w - 1 - C；a ≥ C 时 s ≤ a - C（base64 的
     // `while i <= len.saturating_sub(26)`：由此证出 i + 26 不回绕、i + 26 ≤ len，两处切片检查折掉）
     if let Some(u) = op.get::<llvm::USubSat>()
-        && let Some(c) = cint(ssa, u.b)
+        && let Some(c) = ssa.const_u64(u.b)
         && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
     {
         let da = decompose(fl, ssa, u.a, depth - 1);
@@ -498,7 +499,7 @@ fn fact_rows(fl: Flags, ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Op
     // 减出来回绕成很大的数，比较不成立（deflate find_match 的 `match_len as usize - 1 >= 258` 合进分支条件之后）
     if matches!(pred, ICmpPredicate::Ult | ICmpPredicate::Ule)
         && let Some(add) = ssa.value(cmp.lhs).defining::<llvm::AddOp>()
-        && let (Some(cm), Some(k)) = (cint(ssa, add.rhs), cint(ssa, cmp.rhs))
+        && let (Some(cm), Some(k)) = (ssa.const_u64(add.rhs), ssa.const_u64(cmp.rhs))
         && let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)
     {
         let modulus: i128 = 1i128 << w;
@@ -659,7 +660,7 @@ fn induction_facts(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRa
                 proves(fl, &facts, &Lin::var(args[i]).add(&Lin::konst((1i128 << w) - 2), -1), rng)
             })
     };
-    let counters: Vec<(usize, i128)> = (0..args.len()).filter(|&i| step(i) == Some(1) && no_wrap_inc(i)).filter_map(|i| cint(ssa, entry[i]).map(|c| (i, i128::from(c)))).collect();
+    let counters: Vec<(usize, i128)> = (0..args.len()).filter(|&i| step(i) == Some(1) && no_wrap_inc(i)).filter_map(|i| ssa.const_u64(entry[i]).map(|c| (i, i128::from(c)))).collect();
     for &(k, k0) in &counters {
         for j in 0..args.len() {
             if j == k {
@@ -841,7 +842,7 @@ fn loop_invariants(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRa
     }
     let int = |v: ValueId| width(ssa.value(v).ty()).is_some_and(|w| w <= 64);
     let outside_val = |v: ValueId| ssa.value(v).block().and_then(|b| cfg.index(b)).is_none_or(|b| !cfg.dominates(h, b));
-    let val = |v: ValueId| cint(ssa, v).map_or(Lin::var(v), |c| Lin::konst(i128::from(c)));
+    let val = |v: ValueId| ssa.const_u64(v).map_or(Lin::var(v), |c| Lin::konst(i128::from(c)));
     // 进来时成立的事实
     let mut at_p = facts_from(fl, ssa, cfg, p, rng, Ind::Off, None, &[]);
     if let Some(t) = ssa.block(cfg.blocks[p]).last_op()
@@ -916,7 +917,7 @@ fn loop_invariants(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRa
         d
     };
     for k in 0..args.len() {
-        let Some(k0) = cint(ssa, entry[k]).filter(|_| int(args[k]) && step(k) == Some(1)) else { continue };
+        let Some(k0) = ssa.const_u64(entry[k]).filter(|_| int(args[k]) && step(k) == Some(1)) else { continue };
         for j in 0..args.len() {
             let Some(d) = step(j).filter(|&d| j != k && d != 0 && int(args[j])) else { continue };
             let e = Lin::var(args[j]).add(&val(entry[j]), -1).add(&Lin::var(args[k]).scale(d), -1).add(&Lin::konst(d * i128::from(k0)), 1);
@@ -994,7 +995,7 @@ fn conjuncts(ssa: &SsaCfg<'_>, v: ValueId, holds: bool, out: &mut Vec<(llvm::ICm
             conjuncts(ssa, o.rhs, false, out, depth - 1);
         }
     } else if let Some(x) = op.get::<llvm::XOrOp>()
-        && super::instcombine::cint(ssa, x.rhs) == Some(1)
+        && ssa.const_u64(x.rhs) == Some(1)
         && super::instcombine::width(ssa.value(v).ty()) == Some(1)
     {
         conjuncts(ssa, x.lhs, !holds, out, depth - 1);

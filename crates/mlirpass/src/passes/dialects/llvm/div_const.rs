@@ -15,11 +15,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, IntoStatic, OpId, Str, Traits, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, width};
+use super::instcombine::width;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -53,19 +54,19 @@ fn upper_bound(ssa: &SsaCfg<'_>, known: &alloc::collections::BTreeMap<ValueId, u
     let w = width(ssa.value(v).ty())?;
     let up = |x: ValueId| upper_bound(ssa, known, x, depth - 1);
     let b = if let Some(u) = ssa.value(v).defining::<llvm::URemOp>() {
-        let c = cint(ssa, u.rhs).filter(|&c| c > 0)?;
+        let c = ssa.const_u64(u.rhs).filter(|&c| c > 0)?;
         Some(up(u.lhs).map_or(c - 1, |x| x.min(c - 1)))
     } else if let Some(u) = ssa.value(v).defining::<llvm::UDivOp>() {
-        let c = cint(ssa, u.rhs).filter(|&c| c > 0)?;
+        let c = ssa.const_u64(u.rhs).filter(|&c| c > 0)?;
         up(u.lhs).map(|x| x / c)
     } else if let Some(a) = ssa.value(v).defining::<llvm::AndOp>() {
-        cint(ssa, a.rhs).or_else(|| cint(ssa, a.lhs))
+        ssa.const_u64(a.rhs).or_else(|| ssa.const_u64(a.lhs))
     } else if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
         up(z.arg).or_else(|| width(ssa.value(z.arg).ty()).map(mask))
     } else if let Some(t) = ssa.value(v).defining::<llvm::TruncOp>() {
         up(t.arg).map(|x| x.min(mask(w)))
     } else if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
-        let c = cint(ssa, sh.rhs).filter(|&c| c < 64)?;
+        let c = ssa.const_u64(sh.rhs).filter(|&c| c < 64)?;
         Some(up(sh.lhs).unwrap_or(mask(w)) >> c)
     } else {
         None
@@ -247,10 +248,10 @@ impl DivByConstant {
         let sh = ssa.value(d).defining::<llvm::ShuffleVectorOp>()?;
         let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
         let Attribute::DenseArray { values, .. } = &sh.mask else { return None };
-        if !values.iter().all(|v| v.trim() == "0") || cint(ssa, ins.position) != Some(0) {
+        if !values.iter().all(|v| v.trim() == "0") || ssa.const_u64(ins.position) != Some(0) {
             return None;
         }
-        let dv = cint(ssa, ins.value)?;
+        let dv = ssa.const_u64(ins.value)?;
         if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
             return None;
         }
@@ -422,7 +423,7 @@ impl Pass for DivByConstant {
             let cat = At::Before(first);
             if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), true))) {
                 let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
-                let Some(dv) = cint(ssa, d) else { continue };
+                let Some(dv) = ssa.const_u64(d) else { continue };
                 let dv = sign_w(dv, w);
                 if dv.unsigned_abs() < 2 {
                     continue;
@@ -457,7 +458,7 @@ impl Pass for DivByConstant {
                 continue;
             }
             let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
-            let Some(dv) = cint(ssa, d) else { continue };
+            let Some(dv) = ssa.const_u64(d) else { continue };
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
             }
@@ -564,7 +565,7 @@ fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &all
     for o in zexts {
         let Some(z) = ssa.op(o).get::<llvm::ZExtOp>() else { continue };
         let Some(sh) = ssa.value(z.arg).defining::<llvm::ShlOp>() else { continue };
-        let (Some(w), Some(k)) = (width(ssa.value(z.arg).ty()), cint(ssa, sh.rhs)) else { continue };
+        let (Some(w), Some(k)) = (width(ssa.value(z.arg).ty()), ssa.const_u64(sh.rhs)) else { continue };
         if k >= u64::from(w) {
             continue;
         }

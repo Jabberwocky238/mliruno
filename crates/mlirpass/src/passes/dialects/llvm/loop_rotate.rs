@@ -17,6 +17,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, Mapping, SsaCfg, Use};
 
@@ -170,7 +171,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             let step_add = ssa
                 .value(q)
                 .defining::<llvm::AddOp>()
-                .filter(|a| a.lhs == p && super::instcombine::cint(ssa, a.rhs).is_some() && super::instcombine::width(ssa.value(q).ty()) == Some(64));
+                .filter(|a| a.lhs == p && ssa.const_u64(a.rhs).is_some() && super::instcombine::width(ssa.value(q).ty()) == Some(64));
             if step_gep.is_none() && step_add.is_none() {
                 continue;
             }
@@ -206,7 +207,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             b.value(&ng, at)
         } else {
             let a = b.ssa.value(q).defining::<llvm::AddOp>().expect("前面查过");
-            let Some(c) = super::instcombine::cint(b.ssa, a.rhs) else { continue };
+            let Some(c) = b.ssa.const_u64(a.rhs) else { continue };
             let ty = mlircontext::IntoStatic::into_static(b.ssa.value(q).ty().clone());
             let nc = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((-(c as i64)) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
             b.value(&llvm::AddOp { lhs: q, rhs: nc, res: ty, ..Default::default() }, at)
@@ -230,7 +231,7 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             if !matches!(ic.predicate, llvm::ICmpPredicate::Eq | llvm::ICmpPredicate::Ne) {
                 continue;
             }
-            let (p, c) = match (super::instcombine::cint(ssa, ic.lhs), super::instcombine::cint(ssa, ic.rhs)) {
+            let (p, c) = match (ssa.const_u64(ic.lhs), ssa.const_u64(ic.rhs)) {
                 (None, Some(c)) => (ic.lhs, c),
                 (Some(c), None) => (ic.rhs, c),
                 _ => continue,
@@ -248,12 +249,12 @@ fn cmp_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             }
             let k = if let Some(a) = ssa.op(other).get::<llvm::AddOp>() {
                 match (a.lhs == p, a.rhs == p) {
-                    (true, false) => super::instcombine::cint(ssa, a.rhs),
-                    (false, true) => super::instcombine::cint(ssa, a.lhs),
+                    (true, false) => ssa.const_u64(a.rhs),
+                    (false, true) => ssa.const_u64(a.lhs),
                     _ => None,
                 }
             } else if let Some(sb) = ssa.op(other).get::<llvm::SubOp>() {
-                if sb.lhs == p && sb.rhs != p { super::instcombine::cint(ssa, sb.rhs).map(|k| k.wrapping_neg()) } else { None }
+                if sb.lhs == p && sb.rhs != p { ssa.const_u64(sb.rhs).map(|k| k.wrapping_neg()) } else { None }
             } else {
                 None
             };
@@ -320,7 +321,7 @@ fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             mlirformat::Def::Forward => false,
         };
         // 每圈加 1 的头参数
-        let step1 = |k: usize| ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && super::instcombine::cint(ssa, a.rhs) == Some(1));
+        let step1 = |k: usize| ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && ssa.const_u64(a.rhs) == Some(1));
         // 读：（op，基址，gep 的元素类型，下标相对头参数 k 的常量偏移）
         let mut reads: Vec<(OpId, ValueId, llvm::GEPOp, usize, i64)> = Vec::new();
         for &o in &ops {
@@ -338,7 +339,7 @@ fn carry_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 (k, 0)
             } else if let Some(a) = ssa.value(idx).defining::<llvm::AddOp>()
                 && let Some(k) = args.iter().position(|&x| x == a.lhs)
-                && let Some(c) = super::instcombine::cint(ssa, a.rhs)
+                && let Some(c) = ssa.const_u64(a.rhs)
             {
                 (k, c as i64)
             } else {
@@ -411,8 +412,8 @@ fn single_case_switch(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         // 只会在边上多拷贝（inflate decompress +31）
         let counter = ssa.value(sw.value).defining_op().is_some_and(|d| {
             ssa.op(d).parent_block() == Some(b)
-                && (ssa.op(d).get::<llvm::AddOp>().is_some_and(|a| super::instcombine::cint(ssa, a.rhs).is_some())
-                    || ssa.op(d).get::<llvm::SubOp>().is_some_and(|a| super::instcombine::cint(ssa, a.rhs).is_some()))
+                && (ssa.op(d).get::<llvm::AddOp>().is_some_and(|a| ssa.const_u64(a.rhs).is_some())
+                    || ssa.op(d).get::<llvm::SubOp>().is_some_and(|a| ssa.const_u64(a.rhs).is_some()))
         });
         if !counter {
             continue;
@@ -618,7 +619,7 @@ fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             }
             let q = next[k];
             let Some(a) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
-            if a.lhs != i || super::instcombine::cint(ssa, a.rhs) != Some(1) {
+            if a.lhs != i || ssa.const_u64(a.rhs) != Some(1) {
                 continue;
             }
             let Some(q_op) = ssa.value(q).defining_op() else { continue };
@@ -784,7 +785,7 @@ fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 continue;
             }
             let step1 = |k: usize| {
-                ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && super::instcombine::cint(ssa, a.rhs) == Some(1))
+                ssa.value(next[k]).defining::<llvm::AddOp>().is_some_and(|a| a.lhs == args[k] && ssa.const_u64(a.rhs) == Some(1))
                     && super::instcombine::width(ssa.value(args[k]).ty()) == Some(64)
             };
             let ivs: Vec<usize> = (0..args.len()).filter(|&k| step1(k)).collect();
@@ -863,7 +864,7 @@ fn count_down_eq(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let i = args[k];
         let Some(add) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
         let Some(add_op) = ssa.value(q).defining_op() else { continue };
-        if add.lhs != i || super::instcombine::cint(ssa, add.rhs) != Some(1) || ssa.value(i).uses().len() != 1 {
+        if add.lhs != i || ssa.const_u64(add.rhs) != Some(1) || ssa.value(i).uses().len() != 1 {
             continue;
         }
         // q 只给判断与回边终结符用
@@ -944,7 +945,7 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         if ic.predicate != llvm::ICmpPredicate::Uge || super::instcombine::width(ssa.value(ic.lhs).ty()) != Some(64) {
             continue;
         }
-        let (q, Some(k)) = (ic.lhs, super::instcombine::cint(ssa, ic.rhs)) else { continue };
+        let (q, Some(k)) = (ic.lhs, ssa.const_u64(ic.rhs)) else { continue };
         if !k.is_power_of_two() || k < 2 {
             continue;
         }
@@ -956,7 +957,7 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let p = args[kk];
         let Some(add) = ssa.value(q).defining::<llvm::AddOp>() else { continue };
         let Some(add_op) = ssa.value(q).defining_op() else { continue };
-        if add.lhs != p || super::instcombine::cint(ssa, add.rhs) != Some(k.wrapping_neg()) || ssa.value(p).uses().len() != 1 {
+        if add.lhs != p || ssa.const_u64(add.rhs) != Some(k.wrapping_neg()) || ssa.value(p).uses().len() != 1 {
             continue;
         }
         // q 的用处：退出判断、回边实参，其余都在循环外
@@ -1001,8 +1002,8 @@ fn count_down_rem(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
                 if gc.true_dest == cur && gc.false_dest != cur
                     && let Some(c) = ssa.value(gc.condition).defining::<llvm::ICmpOp>()
                 {
-                    guarded = (c.predicate == llvm::ICmpPredicate::Uge && c.lhs == sv && super::instcombine::cint(ssa, c.rhs) == Some(k))
-                        || (c.predicate == llvm::ICmpPredicate::Ugt && c.lhs == sv && super::instcombine::cint(ssa, c.rhs) == Some(k - 1));
+                    guarded = (c.predicate == llvm::ICmpPredicate::Uge && c.lhs == sv && ssa.const_u64(c.rhs) == Some(k))
+                        || (c.predicate == llvm::ICmpPredicate::Ugt && c.lhs == sv && ssa.const_u64(c.rhs) == Some(k - 1));
                 }
                 break;
             }

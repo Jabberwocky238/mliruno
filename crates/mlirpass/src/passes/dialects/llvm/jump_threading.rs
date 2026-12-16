@@ -14,11 +14,12 @@
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, IdMap, OpId, RegionId, Traits, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, mask, width};
+use super::instcombine::{mask, width};
 use super::loops::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -107,7 +108,7 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], b: mlircontext::Bl
 
 /// 同 [`eval`]，运算可以在 `bs` 里任一块
 fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlircontext::BlockId], depth: u32) -> Option<u64> {
-    if let Some(c) = cint(ssa, v) {
+    if let Some(c) = ssa.const_u64(v) {
         return Some(c);
     }
     if let Some(&(_, c)) = env.iter().find(|(a, _)| *a == v) {
@@ -241,7 +242,7 @@ impl JumpThreading {
                 if incoming.len() != args.len() {
                     continue;
                 }
-                let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, cint(ssa, v)?))).collect();
+                let env: Vec<(ValueId, u64)> = args.iter().zip(&incoming).filter_map(|(&a, &v)| Some((a, ssa.const_u64(v)?))).collect();
                 let idc = if edge_mode { ident_cmp(ssa, cb.condition, &args, &incoming) } else { None };
                 if env.is_empty() && idc.is_none() {
                     continue;

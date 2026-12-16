@@ -20,6 +20,9 @@ pub trait ConstQuery {
 
     /// `index` 类型标量常量的值（按有符号）
     fn const_index(&self, v: ValueId) -> Option<i64>;
+
+    /// 整数类型（1..=64 位，不含 `index`）标量常量的值，低位零扩展成 `u64`（llvm 层 pass 常用的形式）
+    fn const_u64(&self, v: ValueId) -> Option<u64>;
 }
 
 impl ConstQuery for SsaCfg<'_> {
@@ -43,6 +46,13 @@ impl ConstQuery for SsaCfg<'_> {
 
     fn const_int(&self, v: ValueId) -> Option<ApInt> {
         self.const_attr(v)?.int_at(self.value(v).ty())
+    }
+
+    fn const_u64(&self, v: ValueId) -> Option<u64> {
+        if !matches!(self.value(v).ty(), Type::Integer { width: 1..=64, .. }) {
+            return None;
+        }
+        Some(self.const_int(v)?.bits() as u64)
     }
 
     fn const_index(&self, v: ValueId) -> Option<i64> {

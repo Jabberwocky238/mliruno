@@ -20,11 +20,12 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use mlircontext::{Attribute, BlockId, IdMap, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlirformat::ConstQuery;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{cint, mask, width};
+use super::instcombine::{mask, width};
 
 /// 值 `v` 的整数位宽
 fn wv(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
@@ -298,7 +299,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let mut terms: Vec<Vec<ValueId>> = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             let n = next[i];
-            let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| cint(ssa, if x.lhs == a { x.rhs } else { x.lhs })) {
+            let role = if let Some(c) = ssa.value(n).defining::<llvm::AddOp>().filter(|x| x.lhs == a || x.rhs == a).and_then(|x| ssa.const_u64(if x.lhs == a { x.rhs } else { x.lhs })) {
                 let w = wv(ssa, a)?;
                 let c = if w >= 64 { c as i64 } else { ((c << (64 - w)) as i64) >> (64 - w) };
                 Role::Iv(Step::Int(c))
@@ -772,7 +773,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
     fn const_trip(&self, ssa: &SsaCfg<'_>) -> Option<u64> {
         let Role::Iv(step) = self.roles[self.exit.iv] else { return None };
         let (from, to, s) = match step {
-            Step::Int(s) => (i128::from(cint(ssa, self.init[self.exit.iv])? as i64), i128::from(cint(ssa, self.exit.bound)? as i64), i128::from(s)),
+            Step::Int(s) => (i128::from(ssa.const_u64(self.init[self.exit.iv])? as i64), i128::from(ssa.const_u64(self.exit.bound)? as i64), i128::from(s)),
             Step::Ptr(s) => {
                 let (b0, o0) = crate::alias::decompose(ssa, self.init[self.exit.iv]);
                 let (b1, o1) = crate::alias::decompose(ssa, self.exit.bound);
@@ -812,13 +813,13 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                 if op.is::<llvm::ConstantOp>() {
                     self.order.push(o);
                     Cls::Uniform
-                } else if let Some(x) = op.get::<llvm::AddOp>().filter(|x| cint(ssa, x.lhs).is_some() || cint(ssa, x.rhs).is_some()) {
+                } else if let Some(x) = op.get::<llvm::AddOp>().filter(|x| ssa.const_u64(x.lhs).is_some() || ssa.const_u64(x.rhs).is_some()) {
                     // 整数归纳变量 + 常量（下标 i + 3）；不是的话按普通运算
-                    let (iv, k) = if cint(ssa, x.rhs).is_some() { (x.lhs, x.rhs) } else { (x.rhs, x.lhs) };
+                    let (iv, k) = if ssa.const_u64(x.rhs).is_some() { (x.lhs, x.rhs) } else { (x.rhs, x.lhs) };
                     match self.classify(ssa, r, iv, lanes)? {
                         Cls::Idx(i, c) => {
                             let w = wv(ssa, v)?;
-                            let k = cint(ssa, k)?;
+                            let k = ssa.const_u64(k)?;
                             let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
                             Cls::Idx(i, c.checked_add(k)?)
                         }
@@ -1228,7 +1229,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let pred = self.exit.pred;
             if up || down {
                 let fals = || llvm::ConstantOp { value: Attribute::Bool(false), res: Type::int(1), ..Default::default() };
-                let t = match cint(b.ssa, bi) {
+                let t = match b.ssa.const_u64(bi) {
                     Some(bc) if up => match bc.checked_sub(c) {
                         Some(t) => Some(int_const(b, &ty, t as i64, at)),
                         None => return b.value(&fals(), at),
