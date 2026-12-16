@@ -69,7 +69,7 @@ macro_rules! static_as_is {
     )*};
 }
 
-static_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
+static_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim);
 
 macro_rules! static_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
@@ -184,7 +184,7 @@ macro_rules! reborrow_as_is {
     )*};
 }
 
-reborrow_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
+reborrow_as_is!(u32, i64, bool, Signedness, FloatKind, ShapedKind, Dim);
 
 macro_rules! reborrow_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
@@ -262,7 +262,7 @@ impl Attribute<'_> {
             Attribute::Array(xs) => Attribute::Array(xs.iter().map(Attribute::owned).collect()),
             Attribute::Dict(d) => Attribute::Dict(d.iter().map(|n| NamedAttr { name: own(&n.name), value: n.value.as_ref().map(Attribute::owned) }).collect()),
             Attribute::SymbolRef(p) => Attribute::SymbolRef(p.iter().map(own).collect()),
-            Attribute::DenseArray { ty: t, values } => Attribute::DenseArray { ty: t.owned(), values: values.iter().map(own).collect() },
+            Attribute::DenseArray { ty: t, values } => Attribute::DenseArray { ty: t.owned(), values: values.clone() },
             Attribute::Builtin { name, body, ty: t } => Attribute::Builtin { name: own(name), body: own(body), ty: ty(t) },
             Attribute::Extended { ext, ty: t } => Attribute::Extended { ext: alloc::boxed::Box::new(ext.owned()), ty: ty(t) },
         }

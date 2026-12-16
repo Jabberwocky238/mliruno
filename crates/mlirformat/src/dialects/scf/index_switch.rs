@@ -31,7 +31,7 @@ impl<'a> IRParse<'a> for IndexSwitch {
         while p.eat_kw("case") {
             let neg = p.eat("-");
             let n: u64 = p.number()?;
-            values.push(mlircontext::Str::from(if neg { format!("-{n}") } else { format!("{n}") }));
+            values.push(if neg { (n as i64).wrapping_neg() } else { n as i64 });
             let r = p.region(ctx, ssa)?;
             p.close_region(ssa, r, "scf.yield");
             op.case_regions.push(r);

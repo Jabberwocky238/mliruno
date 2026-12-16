@@ -748,7 +748,7 @@ fn broadcast(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
             _ => return false,
         }
     }
-    let dims: Vec<Str<'static>> = (0..src.dims).filter(|d| !kept.contains(d)).map(|d| Str::from(format!("{d}"))).collect();
+    let dims: Vec<i64> = (0..src.dims).filter(|d| !kept.contains(d)).map(i64::from).collect();
     let b = linalg::Broadcast { input: g.inputs[0], init: g.outputs[0], dimensions: Attribute::DenseArray { ty: Type::int(64), values: dims.into() }, result: g.results.clone(), ..Default::default() };
     let new = place(cx, ssa, "broadcast", b.state(), g.op);
     move_body(ssa, g.region, new);
@@ -770,7 +770,7 @@ fn transpose(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
             perm[*d as usize] = i as i64;
         }
     }
-    let values: Vec<Str<'static>> = perm.iter().map(|p| Str::from(format!("{p}"))).collect();
+    let values: Vec<i64> = perm;
     let t = linalg::Transpose { input: g.inputs[0], init: g.outputs[0], permutation: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: g.results.clone(), ..Default::default() };
     let new = place(cx, ssa, "transpose", t.state(), g.op);
     move_body(ssa, g.region, new);

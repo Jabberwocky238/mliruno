@@ -1015,7 +1015,7 @@ impl<'a> Rule<'a> for VInsert {
 /// `shufflevector` 的掩码（`-1` 为不定，取 `None`）
 fn shuffle_mask(a: &Attribute<'_>) -> Option<Vec<Option<u32>>> {
     let Attribute::DenseArray { values, .. } = a else { return None };
-    values.iter().map(|s| s.trim().parse::<i64>().ok().map(|k| u32::try_from(k).ok())).collect()
+    Some(values.iter().map(|&k| u32::try_from(k).ok()).collect())
 }
 
 /// llvm.shufflevector（两个源与结果是同一种 128 位向量）

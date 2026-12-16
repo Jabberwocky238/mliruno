@@ -80,7 +80,7 @@ fn pointer_fields(ssa: &SsaCfg<'_>, g: OpId) -> Vec<(i64, String)> {
     while let Some(iv) = ssa.value(v).defining::<llvm::InsertValueOp>() {
         let Attribute::DenseArray { values, .. } = &iv.position else { return Vec::new() };
         let [i] = &values[..] else { return Vec::new() };
-        let Some(i) = i.parse::<usize>().ok().filter(|&i| i < fields.len()) else { return Vec::new() };
+        let Some(i) = usize::try_from(*i).ok().filter(|&i| i < fields.len()) else { return Vec::new() };
         if seen.insert(i) && is_llvm_ptr(&fields[i]) {
             if let Some(f) = ssa.value(iv.value).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) {
                 out.push((lay.offsets[i] as i64, f));

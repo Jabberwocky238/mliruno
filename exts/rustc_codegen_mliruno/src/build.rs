@@ -121,7 +121,7 @@ pub(crate) fn int_attr(n: i128, width: u32) -> Attribute<'static> {
 
 /// `array<iW: ..>`
 pub(crate) fn dense_array(width: u32, values: &[i128]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(width), values: values.iter().map(|v| Str::from(v.to_string())).collect() }
+    Attribute::DenseArray { ty: Type::int(width), values: values.iter().map(|&v| v as i64).collect() }
 }
 
 /// 字节 → `dense<[..]> : tensor<Nxi8>`

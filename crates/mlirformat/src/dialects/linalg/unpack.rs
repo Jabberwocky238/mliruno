@@ -31,14 +31,14 @@ fn dense(p: &mut Cursor<'_, '_>) -> Result<Attribute<'static>, ParseError> {
     let values = p.list("]", |p| {
         let neg = p.eat("-");
         let n: u64 = p.number()?;
-        Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+        Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
     })?;
     Ok(Attribute::DenseArray { ty: Type::int(64), values: values.into() })
 }
 
 fn dense_text(a: &Attribute<'_>) -> String {
     match a {
-        Attribute::DenseArray { values, .. } => format!("[{}]", values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", ")),
+        Attribute::DenseArray { values, .. } => format!("[{}]", values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", ")),
         a => format!("{a}"),
     }
 }

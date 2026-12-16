@@ -49,7 +49,7 @@ impl IRPrint for Broadcast {
 
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let values = match &self.dimensions {
-            Attribute::DenseArray { values, .. } => values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "),
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "),
             _ => String::new(),
         };
         let mut out = print_named(p, ssa, None, &[], &[], &[self.input], &[self.init], &[]);

@@ -34,7 +34,7 @@ fn sizes(ssa: &SsaCfg<'_>, op: OpId, part: Part, attr: &str, what: &str) -> Resu
     let Some(Attribute::DenseArray { values, .. }) = &a.value else {
         return Err(format!("requires dense i32 array attribute '{attr}'"));
     };
-    let vals: Vec<i64> = values.iter().filter_map(|v| v.parse::<i64>().ok()).collect();
+    let vals: Vec<i64> = values.to_vec();
     let groups = n.group_sizes(part).len();
     if vals.len() != groups {
         return Err(format!("'{attr}' attribute for specifying {what} segments must have {groups} elements, but got {}", vals.len()));

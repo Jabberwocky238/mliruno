@@ -52,7 +52,7 @@ pub(super) struct Lowered {
 
 fn ints(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
+        Attribute::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }

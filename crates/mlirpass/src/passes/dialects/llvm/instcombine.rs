@@ -839,7 +839,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
     fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Attribute::DenseArray { values, .. } = &r.mask else { return false };
-        if values.is_empty() || !values.iter().all(|v| v.trim() == "0") {
+        if values.is_empty() || !values.iter().all(|&v| v == 0) {
             return false;
         }
         let Some(ins) = ssa.value(r.v1).defining::<llvm::InsertElementOp>() else { return false };
@@ -855,7 +855,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
         if k >= lanes {
             return false;
         }
-        let mask = Attribute::DenseArray { ty: Type::int(32), values: values.iter().map(|_| Str::from(alloc::format!("{k}"))).collect::<Vec<_>>().into_boxed_slice() };
+        let mask = Attribute::DenseArray { ty: Type::int(32), values: values.iter().map(|_| k as i64).collect() };
         let v = ext.vector;
         rw.replace_with(op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: r.res.clone(), ..Default::default() })
     }
@@ -1917,7 +1917,7 @@ impl<'a> Rule<'a> for GepSplitConst {
             return false;
         }
         let ssa = rw.ssa();
-        let single_dynamic = matches!(&r.raw_constant_indices, Attribute::DenseArray { values, .. } if values.len() == 1 && values[0].trim().parse::<i64>() == Ok(DYNAMIC));
+        let single_dynamic = matches!(&r.raw_constant_indices, Attribute::DenseArray { values, .. } if values.len() == 1 && values[0] == DYNAMIC);
         let [idx] = r.dynamic_indices[..] else { return false };
         if !single_dynamic {
             return false;

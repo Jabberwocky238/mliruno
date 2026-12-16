@@ -235,7 +235,7 @@ fn vprintf(b: &mut Build<'_, '_>, md: &mut Module, t: &LlvmTypes, text: &str, ar
     let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::Index), res: i(64), ..Default::default() }, at);
     let buf = b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
     for (k, &v) in vals.iter().enumerate() {
-        let idx = Attribute::DenseArray { ty: i(32), values: vec![Str::from("0"), Str::from(format!("{k}"))].into() };
+        let idx = Attribute::DenseArray { ty: i(32), values: vec![0, k as i64].into() };
         let p = b.value(&llvm::GEPOp { base: buf, raw_constant_indices: idx, elem_type: Attribute::Type(st.clone()), res: ptr.clone(), ..Default::default() }, at);
         b.op(&llvm::StoreOp { value: v, addr: p, ..Default::default() }, at);
     }
@@ -259,7 +259,7 @@ fn decoded_len(raw: &str) -> usize {
 
 /// `getelementptr base[0, 0]`（元素类型 `!llvm.array<n x i8>`）
 fn gep0(b: &mut Build<'_, '_>, base: ValueId, n: usize, ptr: Type<'static>, at: At) -> ValueId {
-    let zero = Attribute::DenseArray { ty: i(32), values: vec![Str::from("0"), Str::from("0")].into() };
+    let zero = Attribute::DenseArray { ty: i(32), values: vec![0, 0].into() };
     let elem = Cursor::fixed_type(&format!("!llvm.array<{n} x i8>"));
     b.value(&llvm::GEPOp { base, raw_constant_indices: zero, elem_type: Attribute::Type(elem), res: ptr, ..Default::default() }, at)
 }

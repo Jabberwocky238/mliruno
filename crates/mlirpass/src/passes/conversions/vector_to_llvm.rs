@@ -324,7 +324,7 @@ fn rank(ty: &Type<'_>) -> Option<usize> {
 /// `DenseArray` 属性的各项
 fn dense_values(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
+        Attribute::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -697,7 +697,7 @@ impl<'a> Rule<'a> for Broadcast {
         let Some((dims, _)) = vshape(&r.vector) else { return false };
         let source = Cast::operand(rw, t, r.source, op);
         let llvm_ty = t.convert(&r.vector);
-        let zero_mask = |w: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..w).map(|_| Str::from("0")).collect::<Vec<_>>().into_boxed_slice() };
+        let zero_mask = |w: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..w).map(|_| 0).collect() };
         if dims.len() <= 1 {
             let poison = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
             let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
@@ -754,7 +754,7 @@ impl<'a> Rule<'a> for Interleave {
             return Cast::replace_with(rw, op, &llvm::VectorInterleave2Op { vec1, vec2, res, ..Default::default() });
         }
         let n = dims[0];
-        let mask: Vec<Str<'static>> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).map(|m| Str::from(alloc::format!("{m}"))).collect();
+        let mask: Vec<i64> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).collect();
         let mask = Attribute::DenseArray { ty: Type::int(32), values: mask.into_boxed_slice() };
         Cast::replace_with(rw, op, &llvm::ShuffleVectorOp { v1: vec1, v2: vec2, mask, res, ..Default::default() })
     }
@@ -782,7 +782,7 @@ impl<'a> Rule<'a> for Deinterleave {
         }
         let Some((src_dims, _)) = vshape(&src_ty) else { return false };
         let n = src_dims[0];
-        let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).map(|m| Str::from(alloc::format!("{m}"))).collect::<Vec<_>>().into_boxed_slice() };
+        let mk = |odd: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..n).filter(|i| i % 2 == odd).collect() };
         // 同 MLIR：poison 用原（未转换的）源类型；一维向量转换前后相同
         let poison = Cast::make(rw, op, &llvm::PoisonOp { res: src_ty, ..Default::default() });
         let even = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: source, v2: poison, mask: mk(0), res: res.clone(), ..Default::default() });

@@ -111,7 +111,7 @@ fn parse_dense(p: &mut Cursor<'_, '_>, el: &str) -> Result<Attribute<'static>, P
     let values = p.list("]", |p| {
         let neg = p.eat("-");
         let n: u64 = p.number()?;
-        Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+        Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
     })?;
     Ok(Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width }, values: values.into() })
 }
@@ -198,7 +198,7 @@ impl PropValue for Attribute<'static> {
         if spec.dense.is_some()
             && let Attribute::DenseArray { values, .. } = self
         {
-            return format!("[{}]", values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "));
+            return format!("[{}]", values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "));
         }
         if spec.symbol
             && let Attribute::Str { lit, .. } = self
@@ -607,11 +607,11 @@ impl<'a> Cursor<'_, 'a> {
             p.ws();
             if p.peek() == Some(b'%') {
                 dynamic.push(p.value(ssa)?);
-                return Ok(Str::from(format!("{DYNAMIC}")));
+                return Ok(DYNAMIC);
             }
             let neg = p.eat("-");
             let n: u64 = p.number()?;
-            Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+            Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
         Ok((dynamic, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 64 }, values: values.into() }))
     }
@@ -631,9 +631,9 @@ impl crate::Printer<'_> {
         let mut d = dynamic.iter();
         let parts: Vec<String> = values
             .iter()
-            .map(|v| match v.trim().parse::<i64>() {
-                Ok(DYNAMIC) => d.next().map_or_else(|| String::from("?"), |x| self.value(*x)),
-                _ => String::from(&**v),
+            .map(|&v| match v {
+                DYNAMIC => d.next().map_or_else(|| String::from("?"), |x| self.value(*x)),
+                v => format!("{v}"),
             })
             .collect();
         format!("{open}{}{close}", parts.join(", "))

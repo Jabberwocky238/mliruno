@@ -164,7 +164,7 @@ impl<'a> Operation<'a> {
         // 组数不多：放在栈上，不分配
         let sizes: SmallVec<[usize; 8]> = if variable > 1 {
             match segments {
-                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
+                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|&v| usize::try_from(v).ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
                 Some(_) => return None,
                 None if arities.iter().all(|a| *a != SlotArity::Optional) => {
                     let rest = n.checked_sub(arities.len() - variable)?;

@@ -120,7 +120,7 @@ fn subelements(t: &Type<'_>) -> Option<BTreeMap<Index, Type<'static>>> {
 /// `getelementptr` 的常量下标（有动态下标为 `None`）
 fn gep_indices(g: &llvm::GEPOp) -> Option<Vec<i64>> {
     let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
-    let v: Vec<i64> = values.iter().map(|x| x.trim().parse::<i64>().ok()).collect::<Option<_>>()?;
+    let v: Vec<i64> = values.to_vec();
     (!v.contains(&(i64::from(i32::MIN)))).then_some(v)
 }
 

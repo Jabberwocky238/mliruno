@@ -172,7 +172,13 @@ impl Display for Attribute<'_> {
                 Ok(())
             }
             Self::DenseArray { ty, values } if values.is_empty() => write!(f, "array<{ty}>"),
-            Self::DenseArray { ty, values } => write!(f, "array<{ty}: {}>", Sep(values, ", ")),
+            Self::DenseArray { ty, values } => {
+                write!(f, "array<{ty}: ")?;
+                for (i, &v) in values.iter().enumerate() {
+                    write!(f, "{}{}", if i > 0 { ", " } else { "" }, Attribute::dense_elem(ty, v))?;
+                }
+                f.write_str(">")
+            }
             Self::Builtin { name, body, ty } => write!(f, "{name}{body}{}", TySuffix(ty)),
             Self::Extended { ext, ty } => write!(f, "#{ext}{}", TySuffix(ty)),
         }

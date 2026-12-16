@@ -749,7 +749,7 @@ pub(crate) fn splat_scalar(ssa: &mlirformat::SsaCfg<'_>, v: ValueId) -> Option<V
     use crate::consts::ConstQuery;
     let sh = ssa.value(v).defining::<llvm::ShuffleVectorOp>()?;
     let mlircontext::Attribute::DenseArray { values, .. } = &sh.mask else { return None };
-    let ks: Vec<i64> = values.iter().map(|s| s.trim().parse::<i64>().ok()).collect::<Option<_>>()?;
+    let ks: Vec<i64> = values.to_vec();
     let &k = ks.iter().find(|&&k| k >= 0)?;
     if ks.iter().any(|&x| x >= 0 && x != k) {
         return None;

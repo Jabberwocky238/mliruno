@@ -139,7 +139,7 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         return seed(op.result(0));
     }
     op.get::<llvm::ShuffleVectorOp>().is_some_and(|s| {
-        seed(s.v1) && matches!(&s.mask, mlircontext::Attribute::DenseArray { values, .. } if values.iter().all(|m| m.trim() == "0"))
+        seed(s.v1) && matches!(&s.mask, mlircontext::Attribute::DenseArray { values, .. } if values.iter().all(|&m| m == 0))
     })
 }
 

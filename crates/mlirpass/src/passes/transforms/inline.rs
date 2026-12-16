@@ -1176,7 +1176,7 @@ fn cold_by_weights(ssa: &SsaCfg<'_>, call: OpId) -> bool {
         let t = u.op;
         if let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>() {
             let Some(mlircontext::Attribute::DenseArray { values, .. }) = &cb.branch_weights else { return false };
-            let ws: Vec<u64> = values.iter().filter_map(|v| v.trim().parse::<u64>().ok()).collect();
+            let ws: Vec<u64> = values.iter().filter_map(|&v| u64::try_from(v).ok()).collect();
             let [wt, wf] = ws[..] else { return false };
             let mine = if u.index == 0 { wt } else { wf };
             return (wt + wf) > 0 && mine * 16 <= wt + wf;

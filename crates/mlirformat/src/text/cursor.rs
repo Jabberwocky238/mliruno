@@ -761,7 +761,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 let values = if self.eat(":") {
                     self.list(">", |p| {
                         p.ws();
-                        p.nonempty("array element", |c| is_id(c) || matches!(c, b'-' | b'+')).map(Str::from)
+                        let lit = p.nonempty("array element", |c| is_id(c) || matches!(c, b'-' | b'+'))?;
+                        match Attribute::dense_elem_of(&ty, lit) {
+                            Some(v) => Ok(v),
+                            None => p.err(format!("bad `{ty}` array element `{lit}`")),
+                        }
                     })?
                 } else {
                     self.expect(">")?;

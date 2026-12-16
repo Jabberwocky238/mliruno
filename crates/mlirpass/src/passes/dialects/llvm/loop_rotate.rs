@@ -189,10 +189,7 @@ fn exit_uses_via_next(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let mut b = Build::new(ssa, cx.dialects());
         let prev = if let Some(g) = b.ssa.value(q).defining::<llvm::GEPOp>() {
             let mlircontext::Attribute::DenseArray { ty, values } = &g.raw_constant_indices else { continue };
-            let neg: Option<Vec<mlircontext::Str<'static>>> = values
-                .iter()
-                .map(|v| v.trim().parse::<i64>().ok().map(|k| mlircontext::Str::from(alloc::format!("{}", -k))))
-                .collect();
+            let neg: Option<Vec<i64>> = values.iter().map(|&k| k.checked_neg()).collect();
             let Some(neg) = neg else { continue };
             // 负偏移：去掉 nuw，只留 inbounds
             let flags = g.no_wrap_flags.as_ref().and_then(mlircontext::Attribute::as_i64);

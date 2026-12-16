@@ -184,8 +184,11 @@ impl<'a> Attribute<'a> {
     }
 
     #[inline]
-    pub fn dense_array<T: core::fmt::Display>(width: u32, v: &[T]) -> Attribute<'a> {
-        Attribute::DenseArray { ty: Type::int(width), values: v.iter().map(|x| Str::Owned(format!("{x}"))).collect() }
+    pub fn dense_array<T: Copy>(width: u32, v: &[T]) -> Attribute<'a>
+    where
+        i64: TryFrom<T>,
+    {
+        Attribute::DenseArray { ty: Type::int(width), values: v.iter().map(|&x| i64::try_from(x).unwrap_or(i64::MAX)).collect() }
     }
 
     #[inline]
@@ -194,7 +197,10 @@ impl<'a> Attribute<'a> {
     }
 
     #[inline]
-    pub fn dense_i32<T: core::fmt::Display>(v: &[T]) -> Attribute<'a> {
+    pub fn dense_i32<T: Copy>(v: &[T]) -> Attribute<'a>
+    where
+        i64: TryFrom<T>,
+    {
         Attribute::dense_array(32, v)
     }
 

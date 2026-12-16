@@ -28,10 +28,10 @@ impl Ofr {
         let mut statics = Vec::with_capacity(xs.len());
         for &x in xs {
             match x {
-                Ofr::C(c) => statics.push(Str::from(alloc::format!("{c}"))),
+                Ofr::C(c) => statics.push(c),
                 Ofr::V(v) => {
                     dynamic.push(v);
-                    statics.push(Str::from(alloc::format!("{}", Dim::DYNAMIC)));
+                    statics.push(Dim::DYNAMIC);
                 }
             }
         }

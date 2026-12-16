@@ -248,7 +248,7 @@ impl DivByConstant {
         let sh = ssa.value(d).defining::<llvm::ShuffleVectorOp>()?;
         let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
         let Attribute::DenseArray { values, .. } = &sh.mask else { return None };
-        if !values.iter().all(|v| v.trim() == "0") || ssa.const_u64(ins.position) != Some(0) {
+        if !values.iter().all(|&v| v == 0) || ssa.const_u64(ins.position) != Some(0) {
             return None;
         }
         let dv = ssa.const_u64(ins.value)?;

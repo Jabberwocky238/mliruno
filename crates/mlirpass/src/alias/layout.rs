@@ -245,7 +245,7 @@ pub(crate) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, l: &dyn DataLayout) 
     let mut off: i64 = 0;
     let mut cur: Type<'static> = mlircontext::IntoStatic::into_static(t.clone());
     for (i, v) in values.iter().enumerate() {
-        let mut k: i64 = v.trim().parse().ok()?;
+        let mut k: i64 = *v;
         if k == DYNAMIC {
             k = ssa.const_int(*dynamic.next()?)?.as_i64()?;
         }

@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for Shuffle {
         let values = p.list("]", |p| {
             let neg = p.eat("-");
             let n: u64 = p.number()?;
-            Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+            Ok(if neg { (n as i64).wrapping_neg() } else { n as i64 })
         })?;
         let n = values.len();
         op.mask = Attribute::DenseArray { ty: Type::int(64), values: values.into_boxed_slice() };
@@ -54,7 +54,7 @@ impl<'a> IRParse<'a> for Shuffle {
 impl IRPrint for Shuffle {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mask: Vec<String> = match &self.mask {
-            Attribute::DenseArray { values, .. } => values.iter().map(|v| String::from(&**v)).collect(),
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect(),
             _ => Vec::new(),
         };
         let mut out = format!(" {}, {} [{}]", p.value(self.v1), p.value(self.v2), mask.join(", "));

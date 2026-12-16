@@ -833,7 +833,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         Cls::Uniform => {
                             let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };
                             let ([k], [ix]) = (&values[..], &g.dynamic_indices[..]) else { return None };
-                            if k.trim().parse::<i64>().ok()? != i64::from(i32::MIN) {
+                            if *k != i64::from(i32::MIN) {
                                 return None;
                             }
                             let Cls::Idx(i, c) = self.classify(ssa, r, *ix, lanes)? else { return None };
@@ -1320,7 +1320,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let half = l / 2;
         let mut out = Vec::new();
         for h in 0..2 {
-            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..half).map(|k| Str::from(alloc::format!("{}", h * half + k))).collect::<Vec<_>>().into_boxed_slice() };
+            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..half).map(|k| (h * half + k) as i64).collect() };
             let part = b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: vector_ty(&et, half), ..Default::default() }, at);
             let x = if signed {
                 b.value(&llvm::SExtOp { arg: part, res: vector_ty(&wt, half), ..Default::default() }, at)
@@ -1394,7 +1394,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         let hi = byte_gep(b, start, l as i64 * size, at);
                         let v0 = b.value(&llvm::LoadOp { addr: start, res: vt.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
                         let v1 = b.value(&llvm::LoadOp { addr: hi, res: vt.clone(), alignment: align(&ld.alignment, size), ..Default::default() }, at);
-                        let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..l).map(|j| Str::from(alloc::format!("{}", k + 2 * j))).collect::<Vec<_>>().into_boxed_slice() };
+                        let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..l).map(|j| (k + 2 * j) as i64).collect() };
                         out.push(b.value(&llvm::ShuffleVectorOp { v1: v0, v2: v1, mask, res: vt.clone(), ..Default::default() }, at));
                     }
                 }
@@ -1524,7 +1524,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                     for t in 0..sn as usize {
                         let x = self.operand(b, operands[0], q, t, sn, parts, uni, at);
                         for h in 0..ln / lw {
-                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..lw).map(|k| Str::from(alloc::format!("{}", h * lw + k))).collect::<Vec<_>>().into_boxed_slice() };
+                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..lw).map(|k| (h * lw + k) as i64).collect() };
                             let part = b.value(&llvm::ShuffleVectorOp { v1: x, v2: x, mask, res: vector_ty(&nt, lw), ..Default::default() }, at);
                             out.push(self.widen.widen(b.ssa, o, &[part], vector_ty(&ty, lw), at).expect("分类时查过表"));
                         }
@@ -1541,7 +1541,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         let mut acc = halves[0];
                         let mut n = lw;
                         for &x in &halves[1..] {
-                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n + lw).map(|k| Str::from(alloc::format!("{k}"))).collect::<Vec<_>>().into_boxed_slice() };
+                            let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n + lw).map(|k| k as i64).collect() };
                             // 两边等长才拼得成：每次拼一个 lw 道的块（per = 2 时只拼一次）
                             if n != lw {
                                 break;
@@ -1818,7 +1818,7 @@ pub(super) fn splat(b: &mut Build<'_, '_>, s: ValueId, vt: &Type<'static>, at: A
     let zero = int_const(b, &Type::int(64), 0, at);
     let v = b.value(&llvm::InsertElementOp { vector: p, value: s, position: zero, res: vt.clone(), ..Default::default() }, at);
     let n = lanes_of(vt);
-    let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n).map(|_| Str::from("0")).collect::<Vec<_>>().into_boxed_slice() };
+    let mask = Attribute::DenseArray { ty: Type::int(32), values: (0..n).map(|_| 0).collect() };
     b.value(&llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: vt.clone(), ..Default::default() }, at)
 }
 

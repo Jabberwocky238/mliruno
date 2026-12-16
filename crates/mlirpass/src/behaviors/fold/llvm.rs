@@ -182,7 +182,7 @@ impl<'a> Fold<'a> for llvm::GEPOp {
                 None => dynamic.push(self.dynamic_indices[k - 1]),
             }
         }
-        let values = raw.iter().map(|p| Str::Owned(alloc::format!("{p}"))).collect();
+        let values = raw.into();
         changed.then(|| Self { dynamic_indices: dynamic, raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values }, ..self.clone() })
     }
 }

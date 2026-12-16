@@ -33,7 +33,7 @@ pub struct ForallOp {
 }
 
 fn filled(n: usize, v: i64) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: (0..n).map(|_| mlircontext::Str::from(format!("{v}"))).collect() }
+    Attribute::DenseArray { ty: Type::int(64), values: (0..n).map(|_| v).collect() }
 }
 
 /// 混合列表（静态值，`i64::MIN` 处依次取动态值）是否全为 `want`：动态值要是 `arith.constant want`

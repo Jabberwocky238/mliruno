@@ -114,7 +114,8 @@ ast! {
         Array(Vec<Attribute<'a>>),
         Dict(Vec<NamedAttr<'a>>),
         SymbolRef(Vec<Str<'a>>),
-        DenseArray { ty: Type<'a>, values: Box<[Str<'a>]> },
+        /// 元素按元素类型存数值：整数存值（无符号类型存无符号值，`i1` 的 true 为 1），浮点存位
+        DenseArray { ty: Type<'a>, values: Box<[i64]> },
         Builtin { name: Str<'a>, body: Str<'a>, ty: Option<Type<'a>> },
         Extended { ext: Box<Extended<'a>>, ty: Option<Type<'a>> },
     }

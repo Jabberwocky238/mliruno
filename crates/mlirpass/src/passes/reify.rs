@@ -173,7 +173,7 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         // 结果第 d 维是输入第 perms[d] 维
         if let Some(x) = o.get::<tosa::TransposeOp>() {
             let perms: Vec<i64> = match &x.perms {
-                Attribute::DenseArray { values, .. } => values.iter().map(|v| v.parse().ok()).collect::<Option<_>>()?,
+                Attribute::DenseArray { values, .. } => values.to_vec(),
                 other => other.ints()?,
             };
             let p = usize::try_from(*perms.get(d)?).ok()?;

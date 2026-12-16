@@ -56,7 +56,7 @@ impl IRPrint for Reduce {
         let mut out = short.map(|op| print_short(p, ssa, op)).unwrap_or_default();
         out.push_str(&print_named(p, ssa, None, &[], &[], &self.operands[..half], &self.operands[half..], &[]));
         let dims = match &self.dimensions {
-            Attribute::DenseArray { values, .. } => values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "),
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(", "),
             _ => String::new(),
         };
         out.push_str(&format!(" dimensions = [{dims}] "));

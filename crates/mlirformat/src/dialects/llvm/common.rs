@@ -145,13 +145,13 @@ pub(super) fn parse_position(p: &mut Cursor<'_, '_>) -> Result<Vec<i64>, ParseEr
 
 /// 位置属性 `array<iN: ..>`
 pub(super) fn position_attr(pos: &[i64], width: u32) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(width), values: pos.iter().map(|i| Str::Owned(alloc::format!("{i}"))).collect() }
+    Attribute::DenseArray { ty: Type::int(width), values: pos.into() }
 }
 
 /// 位置属性里的下标
 pub(super) fn position_of(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
+        Attribute::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }

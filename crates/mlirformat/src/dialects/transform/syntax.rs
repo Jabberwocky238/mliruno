@@ -264,7 +264,7 @@ pub(super) fn dense_i64(vs: &[i64]) -> Attribute<'static> {
 /// `array<iN: ..>`
 pub(super) fn dense(width: u32, vs: &[i64]) -> Attribute<'static> {
     let ty = Type::Integer { signedness: Signedness::Signless, width };
-    Attribute::DenseArray { ty, values: vs.iter().map(|v| Str::from(format!("{v}"))).collect::<Vec<_>>().into() }
+    Attribute::DenseArray { ty, values: vs.into() }
 }
 
 /// 整数数组属性的 custom 形式 `[1, 0]`（`width` 位）
@@ -295,13 +295,13 @@ pub(super) fn int_of(a: &Attribute<'_>) -> Option<i64> {
 /// `array<i1: ..>`
 pub(super) fn dense_i1(vs: &[bool]) -> Attribute<'static> {
     let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
-    Attribute::DenseArray { ty: i1, values: vs.iter().map(|v| Str::from(if *v { "true" } else { "false" })).collect::<Vec<_>>().into() }
+    Attribute::DenseArray { ty: i1, values: vs.iter().map(|&v| i64::from(v)).collect() }
 }
 
 /// `array<..>` 的整数元素；不是时为空
 pub(super) fn ints(a: Option<&Attribute<'_>>) -> Vec<i64> {
     match a {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.trim().parse().ok()).collect(),
+        Some(Attribute::DenseArray { values, .. }) => values.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -309,7 +309,7 @@ pub(super) fn ints(a: Option<&Attribute<'_>>) -> Vec<i64> {
 /// `array<i1: ..>` 的元素
 pub(super) fn bools(a: Option<&Attribute<'_>>) -> Vec<bool> {
     match a {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| matches!(v.trim(), "true" | "1")).collect(),
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|&v| v != 0).collect(),
         _ => Vec::new(),
     }
 }

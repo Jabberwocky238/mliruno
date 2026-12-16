@@ -24,10 +24,7 @@ impl Attribute<'_> {
     pub fn ints(&self) -> Option<Vec<i64>> {
         match self {
             Attribute::Array(xs) => xs.iter().map(Attribute::as_i64).collect(),
-            Attribute::DenseArray { ty, .. } => {
-                let bool_like = matches!(ty.int_width(), Some((1, _)));
-                self.dense_ints()?.into_iter().map(|x| if bool_like { Some(x.unsigned() as i64) } else { x.as_i64() }).collect()
-            }
+            Attribute::DenseArray { ty, values } => ty.int_width().is_some().then(|| values.to_vec()),
             _ => None,
         }
     }
@@ -49,13 +46,37 @@ impl Attribute<'_> {
     /// 整体为 `None`（不把读不出的元素当 0、也不丢掉它）
     pub fn dense_ints(&self) -> Option<Vec<ApInt>> {
         let Attribute::DenseArray { ty, values } = self else { return None };
-        values.iter().map(|v| Scalar::parse(v, ty)?.int()).collect()
+        let (w, _) = ty.int_width()?;
+        Some(values.iter().map(|&v| ApInt::new(w, i128::from(v))).collect())
     }
 
     /// 稠密数组各元素按元素类型读出的浮点值；规则同 [`Self::dense_ints`]
     pub fn dense_floats(&self) -> Option<Vec<ApFloat>> {
-        let Attribute::DenseArray { ty, values } = self else { return None };
-        values.iter().map(|v| Scalar::parse(v, ty)?.float()).collect()
+        let Attribute::DenseArray { ty: Type::Float(kind), values } = self else { return None };
+        Some(values.iter().map(|&v| ApFloat { kind: *kind, bits: v as u64 }).collect())
+    }
+}
+
+impl Attribute<'_> {
+    /// 稠密数组元素类型为 `ty` 时，元素原文 `lit`（`5`、`-1`、`0x10`、`true`、`1.5`）存成的数值；读不出为 `None`
+    pub fn dense_elem_of(ty: &Type<'_>, lit: &str) -> Option<i64> {
+        match (Scalar::parse(lit, ty)?, ty) {
+            (Scalar::Int(i), Type::Integer { signedness: crate::Signedness::Unsigned, .. }) => Some(i.unsigned() as i64),
+            (Scalar::Int(i), Type::Integer { width: 1, .. }) => Some(i.unsigned() as i64),
+            (Scalar::Int(i), _) => i.as_i64(),
+            (Scalar::Float(f), _) => Some(f.bits as i64),
+            _ => None,
+        }
+    }
+
+    /// 稠密数组元素类型为 `ty`、数值为 `v` 的元素的写法（`i1` 写 `true` / `false`，浮点同常量的写法）
+    pub fn dense_elem(ty: &Type<'_>, v: i64) -> String {
+        match ty {
+            Type::Integer { width: 1, .. } => String::from(if v != 0 { "true" } else { "false" }),
+            Type::Integer { signedness: crate::Signedness::Unsigned, .. } => format!("{}", v as u64),
+            Type::Float(kind) => Scalar::Float(ApFloat { kind: *kind, bits: v as u64 }).print(ty),
+            _ => format!("{v}"),
+        }
     }
 }
 

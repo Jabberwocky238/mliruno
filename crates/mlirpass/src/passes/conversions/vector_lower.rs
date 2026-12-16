@@ -85,7 +85,7 @@ fn product(d: &[i64]) -> i64 {
 /// `DenseArray` 属性的各项
 fn dense(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
+        Attribute::DenseArray { values, .. } => values.to_vec(),
         _ => Vec::new(),
     }
 }
