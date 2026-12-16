@@ -11,7 +11,7 @@ pub struct MatmulTBlockScaledOp {
     pub b_data: ValueId,
     pub b_scale: ValueId,
     pub block_size: BlockSize,
-    pub output_data: Type<'static>,
+    pub output_data: Ty,
 }
 
 impl<'a> IRParse<'a> for MatmulTBlockScaledOp {

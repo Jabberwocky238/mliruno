@@ -71,7 +71,7 @@ fn splat_const(rw: &mut Rewriter<'_, '_>, shape: &[i64], elem: &Type<'static>, a
         _ => return None,
     };
     let values = Attribute::from(Const::splat(s, Type::tensor(shape, attr_elem.clone()))).into_static();
-    Some(rw.create_value(&tosa::ConstOp { values, output: Type::tensor(shape, elem.clone()), ..Default::default() }, before))
+    Some(rw.create_value(&tosa::ConstOp { values, output: rw.ssa().interners().legacy_type(rw.ssa().interners().legacy_ty(&Type::tensor(shape, elem.clone()))).clone(), ..Default::default() }, before))
 }
 
 /// 一元素的填充值常量（`createPadConstTensor`）：类型取 `src` 的元素类型，值用其存储类型
@@ -82,12 +82,12 @@ fn pad_const(rw: &mut Rewriter<'_, '_>, src: ValueId, v: i64, before: OpId) -> O
 
 fn reshape(rw: &mut Rewriter<'_, '_>, v: ValueId, shape: &[i64], elem: &Type<'static>, before: OpId) -> ValueId {
     let s = tosa_const_shape(rw, shape, before);
-    rw.create_value(&tosa::ReshapeOp { input1: v, shape: s, output: Type::tensor(shape, elem.clone()), ..Default::default() }, before)
+    rw.create_value(&tosa::ReshapeOp { input1: v, shape: s, output: rw.ssa().interners().legacy_ty(&Type::tensor(shape, elem.clone())), ..Default::default() }, before)
 }
 
 fn reverse(rw: &mut Rewriter<'_, '_>, v: ValueId, axis: i64, before: OpId) -> ValueId {
     let output = rw.ty_of(v);
-    rw.create_value(&tosa::ReverseOp { input1: v, axis: Attribute::integer(i128::from(axis), Type::int(32)), output, ..Default::default() }, before)
+    rw.create_value(&tosa::ReverseOp { input1: v, axis: Attribute::integer(i128::from(axis), Type::int(32)), output: rw.ssa().interners().legacy_ty(&output), ..Default::default() }, before)
 }
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perms: &[i64], before: OpId) -> ValueId {
@@ -95,7 +95,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perms: &[i64], before: OpId)
     let shape = ty.dims().unwrap_or_default();
     let out: Vec<i64> = perms.iter().map(|&p| shape[p as usize]).collect();
     let output = Type::tensor(&out, ty.element_type().clone());
-    rw.create_value(&tosa::TransposeOp { input1: v, perms: Attribute::dense_i32(perms), output, ..Default::default() }, before)
+    rw.create_value(&tosa::TransposeOp { input1: v, perms: Attribute::dense_i32(perms), output: rw.ssa().interners().legacy_ty(&output), ..Default::default() }, before)
 }
 
 /// `tosa.pad`，结果形状按填充推出（动态维保持动态）
@@ -103,7 +103,7 @@ fn pad(rw: &mut Rewriter<'_, '_>, v: ValueId, padding: &[i64], value: ValueId, b
     let ty = rw.ty_of(v);
     let shape: Vec<i64> = ty.dims().unwrap_or_default().iter().enumerate().map(|(i, &d)| if d == DYNAMIC { d } else { d + padding[2 * i] + padding[2 * i + 1] }).collect();
     let p = tosa_const_shape(rw, padding, before);
-    rw.create_value(&tosa::PadOp { input1: v, padding: p, pad_const: value, output: Type::tensor(&shape, ty.element_type().clone()), ..Default::default() }, before)
+    rw.create_value(&tosa::PadOp { input1: v, padding: p, pad_const: value, output: rw.ssa().interners().legacy_ty(&Type::tensor(&shape, ty.element_type().clone())), ..Default::default() }, before)
 }
 
 fn ints(a: &Attribute<'_>) -> Option<Vec<i64>> {
@@ -124,7 +124,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
 
     fn rewrite(&self, r: &tosa::DepthwiseConv2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (in_ty, w_ty) = (rw.ty_of(r.input), rw.ty_of(r.weight));
-        let (Some(in_shape), Some(w_shape), Some(out_shape)) = (in_ty.dims(), w_ty.dims(), r.output.dims()) else { return false };
+        let (Some(in_shape), Some(w_shape), Some(out_shape)) = (in_ty.dims(), w_ty.dims(), rw.ssa().interners().legacy_type(r.output).dims()) else { return false };
         if !static_but_batch(&in_shape, &out_shape) || w_shape.contains(&DYNAMIC) || w_shape.len() != 4 {
             return false;
         }
@@ -132,7 +132,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
             return false;
         }
         let int_or_float = |t: &Type<'_>| matches!(t, Type::Integer { .. } | Type::Float(_));
-        let (in_e, w_e, res_e) = (in_ty.element_type().clone(), w_ty.element_type().clone(), r.output.element_type().clone());
+        let (in_e, w_e, res_e) = (in_ty.element_type().clone(), w_ty.element_type().clone(), rw.ssa().interners().legacy_type(r.output).element_type().clone());
         if !int_or_float(&in_e) || !int_or_float(&w_e) {
             return false;
         }
@@ -147,10 +147,10 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
         let mut input = reshape(rw, r.input, &in_shape5, &in_e, op);
         let mut weight = r.weight;
         if in_e != res_e {
-            input = rw.create_value(&tosa::CastOp { input, output: Type::tensor(&in_shape5, res_e.clone()), ..Default::default() }, op);
+            input = rw.create_value(&tosa::CastOp { input, output: rw.ssa().interners().legacy_ty(&Type::tensor(&in_shape5, res_e.clone())), ..Default::default() }, op);
         }
         if w_e != res_e {
-            weight = rw.create_value(&tosa::CastOp { input: weight, output: w_ty.with_element(res_e.clone()), ..Default::default() }, op);
+            weight = rw.create_value(&tosa::CastOp { input: weight, output: rw.ssa().interners().legacy_ty(&w_ty.with_element(res_e.clone())), ..Default::default() }, op);
         }
         let apply_zp = |rw: &mut Rewriter<'_, 'a>, v: ValueId, zp: i64| -> Option<ValueId> {
             if zp == 0 {
@@ -160,7 +160,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
             let e = ty.element_type().clone();
             let ones = vec![1i64; ty.dims()?.len()];
             let c = splat_const(rw, &ones, &e, &e, zp, op)?;
-            Some(rw.create_value(&tosa::SubOp { input1: v, input2: c, output: ty, ..Default::default() }, op))
+            Some(rw.create_value(&tosa::SubOp { input1: v, input2: c, output: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, op))
         };
         let (Some(i2), Some(w2)) = (apply_zp(rw, input, izp), apply_zp(rw, weight, wzp)) else { return false };
         (input, weight) = (i2, w2);
@@ -173,7 +173,7 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
             let cur = rw.ty_of(input).dims().unwrap_or_default();
             let shape: Vec<i64> = cur.iter().enumerate().map(|(i, &d)| if d == DYNAMIC { d } else { d + padding[2 * i] + padding[2 * i + 1] }).collect();
             let p = tosa_const_shape(rw, &padding, op);
-            input = rw.create_value(&tosa::PadOp { input1: input, padding: p, pad_const: zero, output: Type::tensor(&shape, in_e.clone()), ..Default::default() }, op);
+            input = rw.create_value(&tosa::PadOp { input1: input, padding: p, pad_const: zero, output: rw.ssa().interners().legacy_ty(&Type::tensor(&shape, in_e.clone())), ..Default::default() }, op);
         }
         let in_now = rw.ty_of(input);
         let d = in_now.dims().unwrap_or_default();
@@ -181,11 +181,12 @@ impl<'a> Rule<'a> for DepthwiseConv2dIsMul {
         let mul_ty = Type::tensor(&mul_shape, rw.ty_of(weight).element_type().clone());
         let Some((input, weight)) = tosa_equalize_ranks(rw, input, weight, op) else { return false };
         let Some(shift) = splat_const(rw, &[1], &Type::int(8), &Type::int(8), 0, op) else { return false };
-        let mul = rw.create_value(&tosa::MulOp { input1: input, input2: weight, shift, output: mul_ty, ..Default::default() }, op);
+        let output_ty = rw.ssa().interners().legacy_ty(&mul_ty);
+        let mul = rw.create_value(&tosa::MulOp { input1: input, input2: weight, shift, output: output_ty, ..Default::default() }, op);
         let out_e = in_now.element_type().clone();
         let out = reshape(rw, mul, &out_shape, &out_e, op);
         let Some((out, bias)) = tosa_equalize_ranks(rw, out, r.bias, op) else { return false };
-        rw.replace_with(op, &tosa::AddOp { input1: out, input2: bias, output: Type::tensor(&out_shape, out_e), ..Default::default() })
+        rw.replace_with(op, &tosa::AddOp { input1: out, input2: bias, output: rw.ssa().interners().legacy_ty(&Type::tensor(&out_shape, out_e)), ..Default::default() })
     }
 }
 
@@ -201,7 +202,7 @@ impl<'a> Rule<'a> for TransposeConvNonStrided {
         if stride.iter().any(|&s| s != 1) || out_pad.len() != 4 {
             return false;
         }
-        let (Some(i), Some(o), Some(w), Some(b)) = (rw.ty_of(r.input).dims(), r.output.dims(), rw.ty_of(r.weight).dims(), rw.ty_of(r.bias).dims()) else { return false };
+        let (Some(i), Some(o), Some(w), Some(b)) = (rw.ty_of(r.input).dims(), rw.ssa().interners().legacy_type(r.output).dims(), rw.ty_of(r.weight).dims(), rw.ty_of(r.bias).dims()) else { return false };
         if !static_but_batch(&i, &o) || w.contains(&DYNAMIC) || b.contains(&DYNAMIC) || w.len() != 4 {
             return false;
         }
@@ -238,11 +239,11 @@ impl<'a> Rule<'a> for TransposeConvStrided {
             return false;
         }
         let (in_ty, w_ty, b_ty) = (rw.ty_of(r.input), rw.ty_of(r.weight), rw.ty_of(r.bias));
-        let (Some(i), Some(o), Some(w), Some(b)) = (in_ty.dims(), r.output.dims(), w_ty.dims(), b_ty.dims()) else { return false };
+        let (Some(i), Some(o), Some(w), Some(b)) = (in_ty.dims(), rw.ssa().interners().legacy_type(r.output).dims(), w_ty.dims(), b_ty.dims()) else { return false };
         if !static_but_batch(&i, &o) || w.contains(&DYNAMIC) || b.contains(&DYNAMIC) || w.len() != 4 {
             return false;
         }
-        let (w_e, b_e, res_e) = (w_ty.element_type().clone(), b_ty.element_type().clone(), r.output.element_type().clone());
+        let (w_e, b_e, res_e) = (w_ty.element_type().clone(), b_ty.element_type().clone(), rw.ssa().interners().legacy_type(r.output).element_type().clone());
         let batch = i[0];
         let (oc, wh, ww, ic) = (w[0], w[1], w[2], w[3]);
         let (s0, s1) = (stride[0], stride[1]);
@@ -287,7 +288,7 @@ impl<'a> Rule<'a> for TransposeConvStrided {
             dilation: Attribute::dense_i64(&[1, 1]),
             acc_type: r.acc_type.clone(),
             local_bound: None,
-            output: conv_ty,
+            output: rw.ssa().interners().legacy_ty(&conv_ty),
             ..Default::default()
         };
         let mut conv = rw.create_value(&conv, op);
@@ -303,7 +304,8 @@ impl<'a> Rule<'a> for TransposeConvStrided {
         let size = [dims1[0], slice_h, slice_w, dims1[3]];
         let start = tosa_const_shape(rw, &begin, op);
         let size_v = tosa_const_shape(rw, &size, op);
-        let slice = rw.create_value(&tosa::SliceOp { input1: conv, start, size: size_v, output: Type::tensor(&size, res_e.clone()), ..Default::default() }, op);
+        let output_ty = rw.ssa().interners().legacy_ty(&Type::tensor(&size, res_e.clone()));
+        let slice = rw.create_value(&tosa::SliceOp { input1: conv, start, size: size_v, output: output_ty, ..Default::default() }, op);
         let mut result_padding = [0i64; 8];
         result_padding[2] = pad_top;
         result_padding[3] = o[1] - pad_top - slice_h;
@@ -312,6 +314,6 @@ impl<'a> Rule<'a> for TransposeConvStrided {
         let Some(zero) = pad_const(rw, slice, 0, op) else { return false };
         let result_pad = pad(rw, slice, &result_padding, zero, op);
         let Some((result_pad, bias)) = tosa_equalize_ranks(rw, result_pad, r.bias, op) else { return false };
-        rw.replace_with(op, &tosa::AddOp { input1: result_pad, input2: bias, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::AddOp { input1: result_pad, input2: bias, output: r.output, ..Default::default() })
     }
 }

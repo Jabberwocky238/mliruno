@@ -94,7 +94,7 @@ impl<'a> Rule<'a> for VariableReadToLoad {
 
     fn rewrite(&self, r: &tosa::VariableReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(name) = symbol_name(&r.name) else { return false };
-        let result = rw.ssa().interners().legacy_ty(&r.output1);
+        let result = r.output1;
         rw.replace_with(op, &ml_program::GlobalLoadOp { global: symbol_ref(name), result, ..Default::default() })
     }
 }

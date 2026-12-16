@@ -9,5 +9,5 @@ pub struct NegateOp {
     pub input1: ValueId,
     pub input1_zp: ValueId,
     pub output_zp: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

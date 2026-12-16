@@ -9,5 +9,5 @@ pub struct SliceShapeOp {
     pub input: ValueId,
     pub start: ValueId,
     pub size: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

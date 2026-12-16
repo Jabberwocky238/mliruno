@@ -8,5 +8,5 @@ use super::*;
 pub struct VariableReadOp {
     #[attr(symbol)]
     pub name: Attribute<'static>,
-    pub output1: Type<'static>,
+    pub output1: Ty,
 }

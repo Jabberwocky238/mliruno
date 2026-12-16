@@ -13,5 +13,5 @@ pub struct AvgPool2dAdaptiveOp {
     pub stride: ValueId,
     pub pad: ValueId,
     pub acc_type: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

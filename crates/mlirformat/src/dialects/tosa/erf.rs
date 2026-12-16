@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ErfOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

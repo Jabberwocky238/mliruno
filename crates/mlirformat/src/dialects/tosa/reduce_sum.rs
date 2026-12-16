@@ -8,5 +8,5 @@ use super::*;
 pub struct ReduceSumOp {
     pub input: ValueId,
     pub axis: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

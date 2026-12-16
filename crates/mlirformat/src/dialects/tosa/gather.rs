@@ -8,5 +8,5 @@ use super::*;
 pub struct GatherOp {
     pub values: ValueId,
     pub indices: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

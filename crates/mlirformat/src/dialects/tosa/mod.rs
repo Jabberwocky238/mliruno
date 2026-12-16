@@ -5,7 +5,7 @@
 //! （`rescale`、`resize`、`clamp` 等）在属性表里写裸关键字，见 `enum_form`；`tosa.const` 没有 custom 形式。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, Op, RegionId, Type, ValueId};
+use mlircontext::{Attribute, Context, IntoStatic, Op, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

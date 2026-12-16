@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ClzOp {
     pub input1: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

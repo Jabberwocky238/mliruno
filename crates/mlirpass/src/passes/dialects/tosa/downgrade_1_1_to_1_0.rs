@@ -61,7 +61,7 @@ fn to_i8(t: &Type<'_>) -> Type<'static> {
 }
 
 fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, to: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&tosa::CastOp { input: v, output: to, ..Default::default() }, before)
+    rw.create_value(&tosa::CastOp { input: v, output: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, before)
 }
 
 struct BoolFp32CastRewrite;
@@ -71,11 +71,11 @@ impl<'a> Rule<'a> for BoolFp32CastRewrite {
 
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let in_ty = rw.ty_of(r.input);
-        if !((is_f32(&in_ty) && is_i1(&r.output)) || (is_i1(&in_ty) && is_f32(&r.output))) {
+        if !((is_f32(&in_ty) && is_i1(rw.ssa().interners().legacy_type(r.output))) || (is_i1(&in_ty) && is_f32(rw.ssa().interners().legacy_type(r.output)))) {
             return false;
         }
-        let inner = cast(rw, r.input, to_i8(&r.output), op);
-        rw.replace_with(op, &tosa::CastOp { input: inner, output: r.output.clone(), ..Default::default() })
+        let inner = cast(rw, r.input, to_i8(rw.ssa().interners().legacy_type(r.output)), op);
+        rw.replace_with(op, &tosa::CastOp { input: inner, output: r.output, ..Default::default() })
     }
 }
 
@@ -90,8 +90,9 @@ impl<'a> Rule<'a> for BoolGatherRewrite {
             return false;
         }
         let values = cast(rw, r.values, to_i8(&values_ty), op);
-        let gather = rw.create_value(&tosa::GatherOp { values, indices: r.indices, output: to_i8(&r.output), ..Default::default() }, op);
-        rw.replace_with(op, &tosa::CastOp { input: gather, output: r.output.clone(), ..Default::default() })
+        let output_ty = rw.ssa().interners().legacy_ty(&to_i8(rw.ssa().interners().legacy_type(r.output)));
+        let gather = rw.create_value(&tosa::GatherOp { values, indices: r.indices, output: output_ty, ..Default::default() }, op);
+        rw.replace_with(op, &tosa::CastOp { input: gather, output: r.output, ..Default::default() })
     }
 }
 
@@ -108,8 +109,9 @@ impl<'a> Rule<'a> for BoolScatterRewrite {
         let input_ty = rw.ty_of(r.input);
         let values_in = cast(rw, r.values_in, to_i8(&values_ty), op);
         let input = cast(rw, r.input, to_i8(&input_ty), op);
-        let scatter = rw.create_value(&tosa::ScatterOp { values_in, indices: r.indices, input, values_out: to_i8(&r.values_out), ..Default::default() }, op);
-        rw.replace_with(op, &tosa::CastOp { input: scatter, output: r.values_out.clone(), ..Default::default() })
+        let values_out_ty = rw.ssa().interners().legacy_ty(&to_i8(rw.ssa().interners().legacy_type(r.values_out)));
+        let scatter = rw.create_value(&tosa::ScatterOp { values_in, indices: r.indices, input, values_out: values_out_ty, ..Default::default() }, op);
+        rw.replace_with(op, &tosa::CastOp { input: scatter, output: r.values_out, ..Default::default() })
     }
 }
 
@@ -137,7 +139,7 @@ impl<'a> Rule<'a> for MatMulTRewrite {
 
     fn rewrite(&self, r: &tosa::MatmulTOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (a_ty, b_ty) = (rw.ty_of(r.a), rw.ty_of(r.b));
-        if !matmul_types_ok(&tosa_storage(&a_ty), &tosa_storage(&b_ty), &tosa_storage(&r.output)) {
+        if !matmul_types_ok(&tosa_storage(&a_ty), &tosa_storage(&b_ty), &tosa_storage(rw.ssa().interners().legacy_type(r.output))) {
             return false;
         }
         let (Some(a), Some(b)) = (a_ty.dims(), b_ty.dims()) else { return false };
@@ -151,11 +153,12 @@ impl<'a> Rule<'a> for MatMulTRewrite {
         let (w, c) = (b[1], b[2]);
         let elem = b_ty.element_type().clone();
         let transposed = Type::tensor(&[d, c, w], elem.clone());
-        let mut mb = rw.create_value(&tosa::TransposeOp { input1: r.b, perms: mlircontext::Attribute::dense_i32(&[0, 2, 1]), output: transposed, ..Default::default() }, op);
+        let output_ty = rw.ssa().interners().legacy_ty(&transposed);
+        let mut mb = rw.create_value(&tosa::TransposeOp { input1: r.b, perms: mlircontext::Attribute::dense_i32(&[0, 2, 1]), output: output_ty, ..Default::default() }, op);
         if d == 1 && n != 1 {
             let multiples = tosa_const_shape(rw, &[n, 1, 1], op);
-            mb = rw.create_value(&tosa::TileOp { input1: mb, multiples, output: Type::tensor(&[n, c, w], elem), ..Default::default() }, op);
+            mb = rw.create_value(&tosa::TileOp { input1: mb, multiples, output: rw.ssa().interners().legacy_ty(&Type::tensor(&[n, c, w], elem)), ..Default::default() }, op);
         }
-        rw.replace_with(op, &tosa::MatmulOp { a: r.a, b: mb, a_zp: r.a_zp, b_zp: r.b_zp, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::MatmulOp { a: r.a, b: mb, a_zp: r.a_zp, b_zp: r.b_zp, output: r.output, ..Default::default() })
     }
 }

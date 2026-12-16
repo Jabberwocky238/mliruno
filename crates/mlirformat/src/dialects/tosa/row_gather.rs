@@ -9,5 +9,5 @@ pub struct RowGatherOp {
     pub values: ValueId,
     pub indices: ValueId,
     pub row_count: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

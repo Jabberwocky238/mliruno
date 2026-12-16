@@ -8,6 +8,6 @@ use super::*;
 pub struct Rfft2dOp {
     pub input_real: ValueId,
     pub local_bound: Option<Attribute<'static>>,
-    pub output_real: Type<'static>,
-    pub output_imag: Type<'static>,
+    pub output_real: Ty,
+    pub output_imag: Ty,
 }

@@ -105,7 +105,7 @@ pub(crate) fn tosa_equalize_ranks(rw: &mut Rewriter<'_, '_>, a: ValueId, b: Valu
     }
     let s = tosa_const_shape(rw, &shape, before);
     let lower = if sa.len() > sb.len() { b } else { a };
-    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: Type::tensor(&shape, low_ty.element_type().clone()), ..Default::default() }, before);
+    let r = rw.create_value(&tosa::ReshapeOp { input1: lower, shape: s, output: rw.ssa().interners().legacy_ty(&Type::tensor(&shape, low_ty.element_type().clone())), ..Default::default() }, before);
     Some(if sa.len() > sb.len() { (a, r) } else { (r, b) })
 }
 
@@ -220,7 +220,7 @@ impl<'a> Rule<'a> for AvgPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::AvgPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if ty != r.output || !matches!(ty.element_type(), Type::Float(_)) {
+        if ty != *rw.ssa().interners().legacy_type(r.output) || !matches!(ty.element_type(), Type::Float(_)) {
             return false;
         }
         if konst(rw, r.input_zp).is_none() || konst(rw, r.output_zp).is_none() {
@@ -241,11 +241,11 @@ impl<'a> Rule<'a> for MaxPool2dIsNoOp {
 
     fn rewrite(&self, r: &tosa::MaxPool2dOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ty_of(r.input);
-        if ty == r.output && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
+        if ty == *rw.ssa().interners().legacy_type(r.output) && all(&r.kernel, 1) && all(&r.stride, 1) && all(&r.pad, 0) && r.nan_mode == tosa::NanPropagationMode::PROPAGATE {
             rw.replace(op, &[r.input]);
             return true;
         }
-        let (Some(i), Some(o)) = (ty.dims(), r.output.dims()) else { return false };
+        let (Some(i), Some(o)) = (ty.dims(), rw.ssa().interners().legacy_type(r.output).dims()) else { return false };
         if i.contains(&DYNAMIC) || o.contains(&DYNAMIC) || i.len() < 3 || o.len() < 3 {
             return false;
         }
@@ -308,8 +308,9 @@ impl<'a> Rule<'a> for ConcatOptimization {
 
     fn rewrite(&self, r: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let [x] = *r.input1 else { return false };
-        if rw.ty_of(x) != r.output {
-            return rw.replace_with(op, &tensor::CastOp { source: x, dest: rw.ssa().interners().legacy_ty(&r.output), ..Default::default() });
+        let xt = rw.ssa().value(x).ty();
+        if *xt != *rw.ssa().interners().legacy_type(r.output) {
+            return rw.replace_with(op, &tensor::CastOp { source: x, dest: r.output, ..Default::default() });
         }
         rw.replace(op, &[x]);
         true
@@ -386,7 +387,7 @@ impl<'a> Rule<'a> for ConsolidateTransposeOptimization {
             return false;
         }
         let Some(p) = outer_p.iter().map(|&i| usize::try_from(i).ok().and_then(|i| inner_p.get(i).copied())).collect::<Option<Vec<i64>>>() else { return false };
-        rw.replace_with(op, &tosa::TransposeOp { input1: inner.input1, perms: Attribute::dense_i32(&p), output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::TransposeOp { input1: inner.input1, perms: Attribute::dense_i32(&p), output: r.output, ..Default::default() })
     }
 }
 
@@ -416,7 +417,7 @@ impl<'a> Rule<'a> for TransposeIsReshape {
         }
         let new_shape: Vec<i64> = p.iter().map(|&i| shape[i]).collect();
         let s = tosa_const_shape(rw, &new_shape, op);
-        rw.replace_with(op, &tosa::ReshapeOp { input1: r.input1, shape: s, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::ReshapeOp { input1: r.input1, shape: s, output: r.output, ..Default::default() })
     }
 }
 
@@ -500,7 +501,7 @@ impl<'a> Rule<'a> for ClampClampOptimization {
         let min_val = if al >= bl { r.min_val.clone() } else { inner.min_val.clone() };
         let max_val = if ah <= bh { r.max_val.clone() } else { inner.max_val.clone() };
         let nan_mode = if r.nan_mode != inner.nan_mode { IGNORE } else { r.nan_mode };
-        rw.replace_with(op, &tosa::ClampOp { input: inner.input, min_val, max_val, nan_mode, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::ClampOp { input: inner.input, min_val, max_val, nan_mode, output: r.output, ..Default::default() })
     }
 }
 
@@ -513,7 +514,7 @@ impl<'a> Rule<'a> for ConcatSliceOptimization {
 
     fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, concat)) = def_of(rw, r.input1).and_then(|d| rw.ssa().op(d).get::<tosa::ConcatOp>().map(|t| (d, t))) else { return false };
-        let Some(cs) = concat.output.dims() else { return false };
+        let Some(cs) = rw.ssa().interners().legacy_type(concat.output).dims() else { return false };
         if cs.contains(&DYNAMIC) {
             return false;
         }
@@ -530,7 +531,7 @@ impl<'a> Rule<'a> for ConcatSliceOptimization {
             if starts[axis] >= 0 && starts[axis] + sizes[axis] <= s[axis] {
                 let start = tosa_const_shape(rw, &starts, op);
                 let size = tosa_const_shape(rw, &sizes, op);
-                return rw.replace_with(op, &tosa::SliceOp { input1: x, start, size, output: r.output.clone(), ..Default::default() });
+                return rw.replace_with(op, &tosa::SliceOp { input1: x, start, size, output: r.output, ..Default::default() });
             }
             starts[axis] -= s[axis];
         }
@@ -549,7 +550,7 @@ impl<'a> Rule<'a> for PadSliceOptimization {
             return false;
         }
         let in_ty = rw.ty_of(pad.input1);
-        let (Some(shape), Some(_)) = (in_ty.dims(), pad.output.dims()) else { return false };
+        let (Some(shape), Some(_)) = (in_ty.dims(), rw.ssa().interners().legacy_type(pad.output).dims()) else { return false };
         let (Some(paddings), Some(starts), Some(sizes)) = (konst_ints(rw, pad.padding), konst_ints(rw, r.start), konst_ints(rw, r.size)) else { return false };
         let rank = shape.len();
         if paddings.len() != 2 * rank || starts.len() != rank || sizes.len() != rank {
@@ -590,9 +591,10 @@ impl<'a> Rule<'a> for PadSliceOptimization {
         }
         let padding = tosa_const_shape(rw, &new_pads, pad_op);
         let new_pad_ty = Type::tensor(&new_shape, in_ty.element_type().clone());
-        let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: new_pad_ty, ..Default::default() }, pad_op);
+        let output_ty = rw.ssa().interners().legacy_ty(&new_pad_ty);
+        let new_pad = rw.create_value(&tosa::PadOp { input1: pad.input1, padding, pad_const: pad.pad_const, output: output_ty, ..Default::default() }, pad_op);
         let start = tosa_const_shape(rw, &new_starts, op);
-        rw.replace_with(op, &tosa::SliceOp { input1: new_pad, start, size: r.size, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::SliceOp { input1: new_pad, start, size: r.size, output: r.output, ..Default::default() })
     }
 }
 
@@ -602,7 +604,7 @@ impl<'a> Rule<'a> for SliceDynamicSizeCanonicalization {
     type Root = tosa::SliceOp;
 
     fn rewrite(&self, r: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(out) = r.output.dims() else { return false };
+        let Some(out) = rw.ssa().interners().legacy_type(r.output).dims() else { return false };
         let Some(mut sizes) = konst_ints(rw, r.size) else { return false };
         let mut changed = false;
         for (i, s) in sizes.iter_mut().enumerate() {
@@ -652,7 +654,7 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        let (a, b, c) = (in_ty.element_type(), inner.output.element_type(), r.output.element_type());
+        let (a, b, c) = (in_ty.element_type(), rw.ssa().interners().legacy_type(inner.output).element_type(), rw.ssa().interners().legacy_type(r.output).element_type());
         let ok = |t: &Type<'_>| matches!(t, Type::Integer { .. }) || matches!(t, Type::Float(k) if float_semantics(*k).is_some());
         if !ok(a) || !ok(b) || !ok(c) {
             return false;
@@ -681,7 +683,7 @@ impl<'a> Rule<'a> for NonNarrowingCastsOptimization {
         if is_narrowing(a, b) {
             return false;
         }
-        rw.replace_with(op, &tosa::CastOp { input: inner.input, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::CastOp { input: inner.input, output: r.output, ..Default::default() })
     }
 }
 
@@ -697,10 +699,10 @@ impl<'a> Rule<'a> for CancellingBlockScaledCastsOptimization {
     fn rewrite(&self, r: &tosa::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, inner)) = def_of(rw, r.input).and_then(|d| rw.ssa().op(d).get::<tosa::CastOp>().map(|t| (d, t))) else { return false };
         let in_ty = rw.ty_of(inner.input);
-        if !is_block_scaled(in_ty.element_type()) || in_ty != r.output {
+        if !is_block_scaled(in_ty.element_type()) || in_ty != *rw.ssa().interners().legacy_type(r.output) {
             return false;
         }
-        if !matches!(inner.output.element_type(), Type::Float(FloatKind::F32)) {
+        if !matches!(rw.ssa().interners().legacy_type(inner.output).element_type(), Type::Float(FloatKind::F32)) {
             return false;
         }
         rw.replace(op, &[inner.input]);
@@ -715,7 +717,7 @@ impl<'a> Rule<'a> for CancellingCastToFromBlockScaledOptimization {
 
     fn rewrite(&self, r: &tosa::CastToBlockScaledOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, from)) = def_of(rw, r.input_data).and_then(|d| rw.ssa().op(d).get::<tosa::CastFromBlockScaledOp>().map(|t| (d, t))) else { return false };
-        if rw.ty_of(from.input_data) != r.output_data || rw.ty_of(from.input_scale) != r.output_scale {
+        if rw.ty_of(from.input_data) != *rw.ssa().interners().legacy_type(r.output_data) || rw.ty_of(from.input_scale) != *rw.ssa().interners().legacy_type(r.output_scale) {
             return false;
         }
         if from.block_size != r.block_size {
@@ -738,7 +740,7 @@ impl<'a> Rule<'a> for RowGatherToGather {
         if !k.is_splat() || k.at(0).int().map(|i| i.signed()) != Some(1) {
             return false;
         }
-        rw.replace_with(op, &tosa::GatherOp { values: r.values, indices: r.indices, output: r.output.clone(), ..Default::default() })
+        rw.replace_with(op, &tosa::GatherOp { values: r.values, indices: r.indices, output: r.output, ..Default::default() })
     }
 }
 
@@ -802,7 +804,7 @@ impl<'a> Rule<'a> for RemoveBroadcastTileFromBinaryElementwise {
             return false;
         }
         // tile 只展开静态的单位维
-        let (Some(i), Some(o)) = (rw.ty_of(r.input1).dims(), r.output.dims()) else { return false };
+        let (Some(i), Some(o)) = (rw.ty_of(r.input1).dims(), rw.ssa().interners().legacy_type(r.output).dims()) else { return false };
         let Some(m) = const_shape(rw, r.multiples) else { return false };
         for (k, &x) in m.iter().enumerate() {
             if x == 1 {

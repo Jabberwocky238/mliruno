@@ -11,7 +11,7 @@ pub struct WhileOp {
     pub input_list: Vec<ValueId>,
     pub cond_graph: RegionId,
     pub body_graph: RegionId,
-    pub output_list: Vec<Type<'static>>,
+    pub output_list: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for WhileOp {
@@ -30,7 +30,7 @@ impl<'a> IRParse<'a> for WhileOp {
             op.input_list.push(v);
             args.push((name, t.clone(), None));
         }
-        op.output_list = fty.results.iter().cloned().map(IntoStatic::into_static).collect();
+        op.output_list = fty.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         op.cond_graph = p.region_with_entry(ctx, ssa, args)?;
         p.expect_lit("do")?;
         op.body_graph = p.region(ctx, ssa)?;
@@ -45,7 +45,8 @@ impl IRPrint for WhileOp {
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
         let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value(*v).ty().clone()).collect();
         out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
-        match &self.output_list[..] {
+        let output_list: Vec<Type<'static>> = self.output_list.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
+        match &output_list[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
             ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
         }

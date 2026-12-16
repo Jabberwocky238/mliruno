@@ -8,8 +8,8 @@ use super::*;
 pub struct CastToBlockScaledOp {
     pub input_data: ValueId,
     pub block_size: BlockSize,
-    pub output_data: Type<'static>,
-    pub output_scale: Type<'static>,
+    pub output_data: Ty,
+    pub output_scale: Ty,
 }
 
 impl<'a> IRParse<'a> for CastToBlockScaledOp {

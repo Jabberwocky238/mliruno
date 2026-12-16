@@ -9,5 +9,5 @@ pub struct ScatterOp {
     pub values_in: ValueId,
     pub indices: ValueId,
     pub input: ValueId,
-    pub values_out: Type<'static>,
+    pub values_out: Ty,
 }

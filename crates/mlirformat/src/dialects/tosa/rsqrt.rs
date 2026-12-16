@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct RsqrtOp {
     pub input1: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

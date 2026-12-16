@@ -9,5 +9,5 @@ pub struct MulOp {
     pub input1: ValueId,
     pub input2: ValueId,
     pub shift: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

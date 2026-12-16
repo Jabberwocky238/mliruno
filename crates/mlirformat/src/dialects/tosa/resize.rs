@@ -11,7 +11,7 @@ pub struct ResizeOp {
     pub offset: ValueId,
     pub border: ValueId,
     pub mode: ResizeMode,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for ResizeOp {

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct SinOp {
     pub input1: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

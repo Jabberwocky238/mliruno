@@ -10,6 +10,6 @@ pub struct Fft2dOp {
     pub input_imag: ValueId,
     pub inverse: Attribute<'static>,
     pub local_bound: Option<Attribute<'static>>,
-    pub output_real: Type<'static>,
-    pub output_imag: Type<'static>,
+    pub output_real: Ty,
+    pub output_imag: Ty,
 }

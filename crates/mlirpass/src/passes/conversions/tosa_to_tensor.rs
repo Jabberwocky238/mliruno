@@ -296,7 +296,7 @@ impl<'a> Rule<'a> for Reshape {
         // 类型转换（MLIR `populateTosaTypeConversion`）：无符号整数元素换成无符号位的，两头用 unrealized_conversion_cast 接上
         let input = materialize(rw, r.input1, &signless(&input_ty), op);
         let input_ty = rw.ty_of(input);
-        let result_ty = signless(&r.output);
+        let result_ty = signless(rw.ssa().interners().legacy_type(r.output));
         let in_ty = reshape_input_type(&input_ty, &new_shape);
         let expanded_ty = reshape_expanded_type(&in_ty, &new_shape);
         let collapsed_ty = reshape_collapsed_type(&in_ty, &expanded_ty);
@@ -304,7 +304,8 @@ impl<'a> Rule<'a> for Reshape {
         let collapsed = collapse(rw, cast_input, &collapsed_ty, op);
         let expanded = expand(rw, collapsed, &expanded_ty, op);
         let result = cast(rw, expanded, &result_ty, op);
-        let result = materialize(rw, result, &r.output, op);
+        let h1 = rw.ssa().interners().legacy_type(r.output).clone();
+        let result = materialize(rw, result, &h1, op);
         rw.replace(op, &[result]);
         true
     }
@@ -319,7 +320,7 @@ impl<'a> Rule<'a> for Slice {
     type Root = tosa::SliceOp;
 
     fn rewrite(&self, s: &tosa::SliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(rank) = s.output.dims().map(|d| d.len()) else { return false };
+        let Some(rank) = rw.ssa().interners().legacy_type(s.output).dims().map(|d| d.len()) else { return false };
         let (Some(starts), Some(sizes)) = (const_shape(rw, s.start), const_shape(rw, s.size)) else { return false };
         let mut statics = Vec::new();
         let mut dynamic = Vec::new();
@@ -339,7 +340,7 @@ impl<'a> Rule<'a> for Slice {
             static_offsets: Attribute::dense_i64(&starts),
             static_sizes: Attribute::dense_i64(&statics),
             static_strides: Attribute::dense_i64(&vec![1; rank]),
-            result: rw.ssa().interners().legacy_ty(&s.output),
+            result: s.output,
             ..Default::default()
         };
         let new = rw.create_value(&slice, op);
@@ -395,7 +396,7 @@ impl<'a> Rule<'a> for Pad {
             high,
             static_low: Attribute::dense_i64(&vec![DYNAMIC; rank]),
             static_high: Attribute::dense_i64(&vec![DYNAMIC; rank]),
-            result: rw.ssa().interners().legacy_ty(&p.output),
+            result: p.output,
             ..Default::default()
         };
         let new = rw.create(&pad, op);
@@ -420,7 +421,7 @@ impl<'a> Rule<'a> for Concat {
     type Root = tosa::ConcatOp;
 
     fn rewrite(&self, c: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(result_shape) = c.output.dims() else { return false };
+        let Some(result_shape) = rw.ssa().interners().legacy_type(c.output).dims() else { return false };
         let Some(axis) = c.axis.as_i64() else { return false };
         let axis = axis as usize;
         let rank = result_shape.len();
@@ -447,7 +448,7 @@ impl<'a> Rule<'a> for Concat {
                 dynamic_sizes.push(sizes[i].value(rw, op));
             }
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&c.output);
+        let result_ty = c.output;
         let mut result = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: result_ty, ..Default::default() }, op);
         for (&arg, &offset) in c.input1.iter().zip(&offsets) {
             let arg_sizes = mixed_sizes(rw, arg, op);

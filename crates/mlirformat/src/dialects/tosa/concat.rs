@@ -8,5 +8,5 @@ use super::*;
 pub struct ConcatOp {
     pub input1: Vec<ValueId>,
     pub axis: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

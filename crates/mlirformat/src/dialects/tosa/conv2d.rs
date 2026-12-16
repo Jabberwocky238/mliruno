@@ -16,5 +16,5 @@ pub struct Conv2dOp {
     pub dilation: Attribute<'static>,
     pub acc_type: Attribute<'static>,
     pub local_bound: Option<Attribute<'static>>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

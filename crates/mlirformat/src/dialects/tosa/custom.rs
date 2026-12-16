@@ -10,5 +10,5 @@ pub struct CustomOp {
     pub domain_name: Attribute<'static>,
     pub implementation_attrs: Attribute<'static>,
     pub input_list: Vec<ValueId>,
-    pub output_list: Vec<Type<'static>>,
+    pub output_list: Vec<Ty>,
 }

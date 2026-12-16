@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct Log2CeilShapeOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

@@ -8,5 +8,5 @@ use super::*;
 pub struct ReverseOp {
     pub input1: ValueId,
     pub axis: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

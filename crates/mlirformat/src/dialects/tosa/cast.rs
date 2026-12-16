@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct CastOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

@@ -13,5 +13,5 @@ pub struct AvgPool2dOp {
     pub stride: Attribute<'static>,
     pub pad: Attribute<'static>,
     pub acc_type: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

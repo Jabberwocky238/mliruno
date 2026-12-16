@@ -9,5 +9,5 @@ pub struct PadOp {
     pub input1: ValueId,
     pub padding: ValueId,
     pub pad_const: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

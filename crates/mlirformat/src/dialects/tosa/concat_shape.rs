@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ConcatShapeOp {
     pub input: Vec<ValueId>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

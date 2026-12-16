@@ -8,5 +8,5 @@ use super::*;
 pub struct ReshapeOp {
     pub input1: ValueId,
     pub shape: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

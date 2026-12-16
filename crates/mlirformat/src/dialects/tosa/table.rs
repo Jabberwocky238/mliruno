@@ -8,5 +8,5 @@ use super::*;
 pub struct TableOp {
     pub input1: ValueId,
     pub table: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

@@ -15,5 +15,5 @@ pub struct TransposeConv2dOp {
     pub stride: Attribute<'static>,
     pub acc_type: Attribute<'static>,
     pub local_bound: Option<Attribute<'static>>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

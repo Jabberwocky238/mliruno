@@ -12,7 +12,7 @@ pub struct MaxPool2dAdaptiveOp {
     pub pad: ValueId,
     #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for MaxPool2dAdaptiveOp {

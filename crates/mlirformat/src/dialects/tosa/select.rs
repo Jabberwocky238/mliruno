@@ -9,5 +9,5 @@ pub struct SelectOp {
     pub input1: ValueId,
     pub input2: ValueId,
     pub input3: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

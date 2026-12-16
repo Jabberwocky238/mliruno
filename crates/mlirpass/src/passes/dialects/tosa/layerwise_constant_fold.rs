@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::tosa;
 use mlirformat::{Exec, SsaCfg};
 
@@ -91,12 +91,12 @@ impl<'a> Rule<'a> for FoldReciprocal {
         if !input.is_splat() && !one_use(rw, r.input1) {
             return false;
         }
-        if *rw.ssa().value(r.input1).ty() != r.output {
+        if *rw.ssa().value(r.input1).ty() != *rw.ssa().interners().legacy_type(r.output) {
             return false;
         }
         let Some(one) = ApFloat::from_f64(kind, 1.0) else { return false };
-        let Some(value) = input.map(r.output.clone(), |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
-        replace_with_const(rw, op, value, r.output.clone())
+        let Some(value) = input.map(rw.ssa().interners().legacy_type(r.output).clone(), |s| Some(Scalar::Float(one.div(s.float()?)))) else { return false };
+        replace_with_const(rw, op, value, rw.ssa().interners().legacy_type(r.output).clone())
     }
 }
 
@@ -107,8 +107,8 @@ impl<'a> Rule<'a> for FoldTranspose {
     type Root = tosa::TransposeOp;
 
     fn rewrite(&self, t: &tosa::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(out_shape) = t.output.static_shape() else { return false };
-        if !matches!(t.output.element_type(), Type::Integer { .. } | Type::Index | Type::Float(_)) {
+        let Some(out_shape) = rw.ssa().interners().legacy_type(t.output).static_shape() else { return false };
+        if !matches!(rw.ssa().interners().legacy_type(t.output).element_type(), Type::Integer { .. } | Type::Index | Type::Float(_)) {
             return false;
         }
         let Some(attr) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), t.input1) else { return false };
@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for FoldTranspose {
         let n: i64 = in_shape.iter().product();
         if input.is_splat() || n == 0 {
             let values = if n == 0 { Vec::new() } else { vec![input.at(0)] };
-            return replace_with_const(rw, op, dense(&t.output, values), t.output.clone());
+            return replace_with_const(rw, op, dense(rw.ssa().interners().legacy_type(t.output), values), rw.ssa().interners().legacy_type(t.output).clone());
         }
         // 输出的步长；输入第 d 维对应输出的第 inv[d] 维
         let rank = out_shape.len();
@@ -143,19 +143,20 @@ impl<'a> Rule<'a> for FoldTranspose {
             }
             out[dst as usize] = input.at(src as usize);
         }
-        replace_with_const(rw, op, dense(&t.output, out), t.output.clone())
+        let ty = rw.ssa().interners().legacy_type(t.output).clone();
+        replace_with_const(rw, op, dense(&ty, out), ty)
     }
 }
 
 /// 规约 op：输入、轴、两元素合一
 trait Reduction {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>);
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty);
     fn combine(a: ApInt, b: ApInt) -> ApInt;
 }
 
 impl Reduction for tosa::ReduceAllOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.and(b)
@@ -163,8 +164,8 @@ impl Reduction for tosa::ReduceAllOp {
 }
 
 impl Reduction for tosa::ReduceAnyOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.or(b)
@@ -172,8 +173,8 @@ impl Reduction for tosa::ReduceAnyOp {
 }
 
 impl Reduction for tosa::ReduceMaxOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         if a.scmp(b).is_ge() { a } else { b }
@@ -181,8 +182,8 @@ impl Reduction for tosa::ReduceMaxOp {
 }
 
 impl Reduction for tosa::ReduceMinOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         if a.scmp(b).is_le() { a } else { b }
@@ -190,8 +191,8 @@ impl Reduction for tosa::ReduceMinOp {
 }
 
 impl Reduction for tosa::ReduceProductOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.mul(b)
@@ -199,8 +200,8 @@ impl Reduction for tosa::ReduceProductOp {
 }
 
 impl Reduction for tosa::ReduceSumOp {
-    fn parts(&self) -> (ValueId, &Attribute<'static>, &Type<'static>) {
-        (self.input, &self.axis, &self.output)
+    fn parts(&self) -> (ValueId, &Attribute<'static>, Ty) {
+        (self.input, &self.axis, self.output)
     }
     fn combine(a: ApInt, b: ApInt) -> ApInt {
         a.add(b)
@@ -224,6 +225,7 @@ impl<'a, T: Reduction + mlircontext::Op<'a> + 'static> Rule<'a> for Reduce<T> {
 
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let (input, axis, output) = r.parts();
+        let output = &rw.ssa().interners().legacy_type(output).clone();
         let Some(c) = rw.ssa().value(input).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>()) else { return false };
         if !one_use(rw, input) && !self.aggressive {
             return false;

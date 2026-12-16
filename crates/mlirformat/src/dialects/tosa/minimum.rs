@@ -10,7 +10,7 @@ pub struct MinimumOp {
     pub input2: ValueId,
     #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for MinimumOp {

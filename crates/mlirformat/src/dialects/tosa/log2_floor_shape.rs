@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct Log2FloorShapeOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

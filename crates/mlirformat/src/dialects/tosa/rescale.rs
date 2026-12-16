@@ -16,7 +16,7 @@ pub struct RescaleOp {
     pub per_channel: Attribute<'static>,
     pub input_unsigned: Attribute<'static>,
     pub output_unsigned: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for RescaleOp {

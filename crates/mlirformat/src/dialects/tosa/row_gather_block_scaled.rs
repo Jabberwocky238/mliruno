@@ -10,5 +10,5 @@ pub struct RowGatherBlockScaledOp {
     pub indices: ValueId,
     pub row_count: ValueId,
     pub block_size: Attribute<'static>,
-    pub output: Vec<Type<'static>>,
+    pub output: Vec<Ty>,
 }

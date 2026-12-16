@@ -9,5 +9,5 @@ pub struct ArithmeticRightShiftOp {
     pub input1: ValueId,
     pub input2: ValueId,
     pub round: Attribute<'static>,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

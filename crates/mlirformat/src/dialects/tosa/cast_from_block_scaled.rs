@@ -9,7 +9,7 @@ pub struct CastFromBlockScaledOp {
     pub input_data: ValueId,
     pub input_scale: ValueId,
     pub block_size: BlockSize,
-    pub output_data: Type<'static>,
+    pub output_data: Ty,
 }
 
 impl<'a> IRParse<'a> for CastFromBlockScaledOp {

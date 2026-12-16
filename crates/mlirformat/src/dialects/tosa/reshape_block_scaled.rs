@@ -9,5 +9,5 @@ pub struct ReshapeBlockScaledOp {
     pub input: Vec<ValueId>,
     pub new_value_shape: ValueId,
     pub block_size: Attribute<'static>,
-    pub output: Vec<Type<'static>>,
+    pub output: Vec<Ty>,
 }

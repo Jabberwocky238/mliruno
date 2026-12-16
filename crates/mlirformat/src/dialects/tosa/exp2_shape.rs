@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct Exp2ShapeOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

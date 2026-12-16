@@ -10,5 +10,5 @@ pub struct MatmulOp {
     pub b: ValueId,
     pub a_zp: ValueId,
     pub b_zp: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

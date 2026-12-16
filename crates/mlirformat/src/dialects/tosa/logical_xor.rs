@@ -8,5 +8,5 @@ use super::*;
 pub struct LogicalXorOp {
     pub input1: ValueId,
     pub input2: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

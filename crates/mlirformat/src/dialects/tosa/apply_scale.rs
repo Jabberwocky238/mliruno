@@ -10,7 +10,7 @@ pub struct ApplyScaleOp {
     pub multiplier: ValueId,
     pub shift: ValueId,
     pub rounding_mode: RoundingMode,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for ApplyScaleOp {

@@ -8,5 +8,5 @@ use super::*;
 pub struct TileOp {
     pub input1: ValueId,
     pub multiples: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

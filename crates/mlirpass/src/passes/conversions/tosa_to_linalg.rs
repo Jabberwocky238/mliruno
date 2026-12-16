@@ -256,7 +256,7 @@ fn empty(rw: &mut Rewriter<'_, '_>, result: Type<'static>, dynamic_sizes: Vec<Va
 // ---------------------------------------------------------------- resize
 
 fn image_dims(rw: &Rewriter<'_, '_>, r: &tosa::ResizeOp) -> Option<(Vec<i64>, Vec<i64>)> {
-    let (i, o) = (rw.ty_of(r.input).dims()?, r.output.dims()?);
+    let (i, o) = (rw.ty_of(r.input).dims()?, rw.ssa().interners().legacy_type(r.output).dims()?);
     (i.len() == 4 && o.len() == 4).then_some((i, o))
 }
 
@@ -275,9 +275,10 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
         if (ih != 1 || oh == 1) && (iw != 1 || ow == 1) {
             return false;
         }
-        let elem = r.output.element_type().clone();
+        let elem = rw.ssa().interners().legacy_type(r.output).element_type().clone();
         let resize_shape = [batch, if ih == 1 { 1 } else { oh }, if iw == 1 { 1 } else { ow }, channels];
-        let resize = rw.create_value(&tosa::ResizeOp { output: Type::tensor(&resize_shape, elem.clone()), ..r.clone() }, op);
+        let output_ty = rw.ssa().interners().legacy_ty(&Type::tensor(&resize_shape, elem.clone()));
+        let resize = rw.create_value(&tosa::ResizeOp { output: output_ty, ..r.clone() }, op);
         // 合掉单位维
         let mut groups: Vec<Vec<usize>> = vec![vec![0, 1]];
         if ih != 1 {
@@ -305,7 +306,7 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
         if i[3] == DYNAMIC {
             dyn_sizes.push(dim(rw, r.input, 3, op));
         }
-        let init = empty(rw, r.output.clone(), dyn_sizes, op);
+        let init = empty(rw, rw.ssa().interners().legacy_type(r.output).clone(), dyn_sizes, op);
         let mut in_exprs = vec![AffineExpr::Dim(0)];
         if ih != 1 {
             in_exprs.push(AffineExpr::Dim(1));
@@ -319,7 +320,7 @@ impl<'a> Rule<'a> for MaterializeResizeBroadcast {
             outputs: vec![init],
             indexing_maps: maps(&[AffineMap { dims: 4, syms: 0, results: in_exprs }, identity(4)]),
             iterator_types: parallel(4),
-            result_tensors: vec![rw.ssa().interners().legacy_ty(&r.output)],
+            result_tensors: vec![r.output],
             ..Default::default()
         };
         let Some(v) = generic(rw, g, &[elem.clone(), elem], op, |_, args| Some(args[0])) else { return false };
@@ -339,14 +340,14 @@ impl<'a> Rule<'a> for ResizeUnary {
             return false;
         }
         let in_ty = rw.ty_of(r.input);
-        if in_ty == r.output {
+        if in_ty == *rw.ssa().interners().legacy_type(r.output) {
             rw.replace(op, &[r.input]);
             return true;
         }
         let Some(scale) = const_shape(rw, r.scale) else { return false };
         let bilinear = r.mode == tosa::ResizeMode::BILINEAR;
         let groups = vec![vec![0], vec![1, 2, 3]];
-        let (in_e, out_e) = (in_ty.element_type().clone(), r.output.element_type().clone());
+        let (in_e, out_e) = (in_ty.element_type().clone(), rw.ssa().interners().legacy_type(r.output).element_type().clone());
         let collapsed = collapse(rw, r.input, &groups, Type::tensor(&[i[0], i[3]], in_e.clone()), op);
         let mut dyn_sizes = Vec::new();
         if i[0] == DYNAMIC {
@@ -382,7 +383,8 @@ impl<'a> Rule<'a> for ResizeUnary {
             Some(v)
         };
         let Some(v) = generic(rw, g, &[in_ty.element_type().clone(), out_e], op, body) else { return false };
-        let e = expand(rw, v, &groups, &r.output, op);
+        let h2 = rw.ssa().interners().legacy_type(r.output).clone();
+        let e = expand(rw, v, &groups, &h2, op);
         rw.replace(op, &[e]);
         true
     }
@@ -395,10 +397,11 @@ impl<'a> Rule<'a> for GenericResize {
 
     fn rewrite(&self, r: &tosa::ResizeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((i, _)) = image_dims(rw, r) else { return false };
-        let res_e = r.output.element_type().clone();
+        let res_e = rw.ssa().interners().legacy_type(r.output).element_type().clone();
         let float_mode = matches!(res_e, Type::Float(_));
         let (image_h, image_w) = (i[1], i[2]);
-        let Some(dyn_sizes) = dynamic_batch(rw, &[r.input], &r.output, op) else { return false };
+        let h1 = rw.ssa().interners().legacy_type(r.output).clone();
+        let Some(dyn_sizes) = dynamic_batch(rw, &[r.input], &h1, op) else { return false };
         if !supported_mode(r) {
             return false;
         }
@@ -406,13 +409,13 @@ impl<'a> Rule<'a> for GenericResize {
         if scale.len() != 4 || offset.len() != 2 || border.len() != 2 {
             return false;
         }
-        let init = empty(rw, r.output.clone(), dyn_sizes, op);
+        let init = empty(rw, rw.ssa().interners().legacy_type(r.output).clone(), dyn_sizes, op);
         let g = linalg::Generic {
             inputs: Vec::new(),
             outputs: vec![init],
             indexing_maps: maps(&[identity(4)]),
             iterator_types: parallel(4),
-            result_tensors: vec![rw.ssa().interners().legacy_ty(&r.output)],
+            result_tensors: vec![r.output],
             ..Default::default()
         };
         let input = r.input;

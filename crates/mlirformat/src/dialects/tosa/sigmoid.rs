@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct SigmoidOp {
     pub input: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

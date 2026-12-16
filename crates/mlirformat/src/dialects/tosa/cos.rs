@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct CosOp {
     pub input1: ValueId,
-    pub output: Type<'static>,
+    pub output: Ty,
 }

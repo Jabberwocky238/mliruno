@@ -15,7 +15,7 @@ pub struct Conv2dBlockScaledOp {
     pub stride: ValueId,
     pub dilation: ValueId,
     pub block_size: BlockSize,
-    pub output: Type<'static>,
+    pub output: Ty,
 }
 
 impl<'a> IRParse<'a> for Conv2dBlockScaledOp {

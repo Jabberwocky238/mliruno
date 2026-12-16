@@ -13,7 +13,7 @@ pub struct IfOp {
     pub input_list: Vec<ValueId>,
     pub then_graph: RegionId,
     pub else_graph: RegionId,
-    pub output_list: Vec<Type<'static>>,
+    pub output_list: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for IfOp {
@@ -36,9 +36,9 @@ impl<'a> IRParse<'a> for IfOp {
                 p.typed(ssa, v, t.clone());
                 op.input_list.push(v);
             }
-            op.output_list = fty.results.into_iter().map(IntoStatic::into_static).collect();
+            op.output_list = fty.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         } else if p.eat("->") {
-            op.output_list = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.output_list = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         op.then_graph = p.region(ctx, ssa)?;
         op.else_graph = if p.eat_kw("else") { p.region(ctx, ssa)? } else { p.empty_region(ssa) };
@@ -57,7 +57,8 @@ impl IRPrint for IfOp {
             let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value(*v).ty().clone()).collect();
             out.push_str(&format!(" ({})", mlircontext::Type::join(&ins)));
         }
-        match &self.output_list[..] {
+        let output_list: Vec<Type<'static>> = self.output_list.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
+        match &output_list[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!(" -> {t}")),
             ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
         }
