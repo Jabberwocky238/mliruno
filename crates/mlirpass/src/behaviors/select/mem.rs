@@ -9,7 +9,7 @@ use mlirformat::dialects::llvm;
 
 use super::{Isel, IselTarget, Select, SelectRule};
 use crate::RuleTable;
-use crate::passes::{LlvmTy as Ty, parse_int};
+use crate::passes::LlvmTy as Ty;
 
 /// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
 const DYNAMIC: i64 = i32::MIN as i64;
@@ -23,8 +23,7 @@ impl<'a> Select<'a> for llvm::GEPOp {
         let r = self;
         let Attribute::Type(t) = &r.elem_type else { return false };
         let Some(elem) = E::layout_ty(t) else { return false };
-        let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
-        let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
+        let Some(raw) = r.raw_constant_indices.dense_ints().and_then(|xs| xs.into_iter().map(|x| x.as_i64()).collect::<Option<Vec<i64>>>()) else { return false };
 
         // 常量偏移，以及（动态下标，元素大小）
         let mut off: i64 = 0;

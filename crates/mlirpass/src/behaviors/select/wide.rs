@@ -101,12 +101,12 @@ fn hi_zero_at<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, v: ValueId, de
     // 逻辑右移至少 xlen 位：高半是 0（u128 的 `x >> 64`）
     if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
         return ssa.value(sh.rhs).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-            mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u128>().is_ok_and(|k| k >= u128::from(xlen) && k < 2 * u128::from(xlen)),
+            a @ mlircontext::Attribute::Int { .. } => a.int_at(&mlircontext::Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >= u128::from(xlen) && k.unsigned() < 2 * u128::from(xlen)),
             _ => false,
         });
     }
     ssa.value(v).defining::<llvm::ConstantOp>().is_some_and(|c| match &c.value {
-        mlircontext::Attribute::Int { lit, .. } => lit.trim().parse::<u128>().is_ok_and(|k| k >> xlen == 0),
+        a @ mlircontext::Attribute::Int { .. } => a.int_at(&mlircontext::Type::int(128)).is_some_and(|k| k.signed() >= 0 && k.unsigned() >> xlen == 0),
         _ => false,
     })
 }

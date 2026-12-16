@@ -236,8 +236,8 @@ pub(crate) const fn normalize(v: i64, w: u32) -> i64 {
     }
 }
 
-/// 整数常量的原文（`42`、`-1`、`0x10`）
-pub(crate) fn parse_int(lit: &str) -> Option<i64> {
+/// `dense<..>` 原文里的一个整数（`42`、`-1`、`0x10`）
+fn parse_int(lit: &str) -> Option<i64> {
     let lit = lit.trim();
     let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
     let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
@@ -411,7 +411,7 @@ pub(crate) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
     }
     let body = match a {
         Attribute::Builtin { body, .. } => &**body,
-        Attribute::DenseArray { values, .. } => return values.iter().map(|v| parse_int(v)).collect(),
+        Attribute::DenseArray { .. } => return a.dense_ints()?.into_iter().map(|x| x.as_i64()).collect(),
         _ => return None,
     };
     body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

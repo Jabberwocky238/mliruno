@@ -20,7 +20,7 @@ use mlirformat::At;
 use super::ctrl::emit_call;
 use mlirformat::dialects::llvm::ICmpPredicate;
 use super::super::Cast;
-use super::super::llvm_lower::{Ty, normalize, parse_int};
+use super::super::llvm_lower::{Ty, normalize};
 use crate::Rewriter;
 
 /// 64 位虚拟通用寄存器
@@ -356,14 +356,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         if !is_wide(&c.res) {
             return None;
         }
-        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
-        let lit = lit.trim();
-        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
-        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-            Some(h) => u128::from_str_radix(h, 16).ok()?,
-            None => body.parse::<u128>().ok()?,
-        };
-        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
+        if !matches!(c.value, mlircontext::Attribute::Int { .. }) {
+            return None;
+        }
+        // 按 128 位读（负数、超出 i128 的无符号写法都按 2^128 回绕）
+        Some(c.value.int_at(&mlircontext::Type::int(128))?.signed())
     }
 
     fn zero(&mut self) -> ValueId {
@@ -634,11 +631,8 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     fn const_int(&self, v: ValueId) -> Option<i64> {
         let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
         let w = Class::of(&c.res)?.width()?;
-        let raw = match &c.value {
-            mlircontext::Attribute::Int { lit, .. } => parse_int(lit)?,
-            mlircontext::Attribute::Bool(b) => i64::from(*b),
-            _ => return None,
-        };
+        // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
+        let raw = c.value.int_at(&mlircontext::Type::int(64))?.signed() as i64;
         Some(normalize(raw, w))
     }
 

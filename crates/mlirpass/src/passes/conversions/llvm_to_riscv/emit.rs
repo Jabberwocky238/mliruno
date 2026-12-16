@@ -17,7 +17,7 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol, Xlen};
 use mlirformat::dialects::{arith, index, llvm};
 
 use super::super::Cast;
-use super::super::llvm_lower::{normalize, parse_int};
+use super::super::llvm_lower::normalize;
 use crate::Rewriter;
 
 /// 寄存器类
@@ -209,15 +209,10 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             return None;
         };
         let w = wide::<X>(ssa.value(v).ty())?;
-        let mlircontext::Attribute::Int { lit, .. } = &value else { return None };
-        let lit = lit.trim();
-        let k = match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
-            Some(h) => u128::from_str_radix(h, 16).ok()? as i128,
-            None => match lit.strip_prefix('-') {
-                Some(d) => (d.parse::<u128>().ok()? as i128).wrapping_neg(),
-                None => lit.parse::<u128>().ok()? as i128,
-            },
-        };
+        if !matches!(value, mlircontext::Attribute::Int { .. }) {
+            return None;
+        }
+        let k = value.int_at(&mlircontext::Type::int(128))?.signed();
         Some(if w >= 128 { k } else { (k << (128 - w)) >> (128 - w) })
     }
 
@@ -250,11 +245,8 @@ impl<'r, 's, 'a, X: RvXlen> Emit<'r, 's, 'a, X> {
             return None;
         };
         let w = self.class(&ty)?.width()?;
-        let raw = match &value {
-            mlircontext::Attribute::Int { lit, .. } => parse_int(lit)?,
-            mlircontext::Attribute::Bool(b) => i64::from(*b),
-            _ => return None,
-        };
+        // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
+        let raw = value.int_at(&mlircontext::Type::int(64))?.signed() as i64;
         Some(normalize(raw, w))
     }
 

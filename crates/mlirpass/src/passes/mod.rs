@@ -12,7 +12,7 @@ mod memref_view;
 mod reify;
 mod riscv_xlen;
 pub(crate) use conversions::LlvmTy;
-pub(crate) use conversions::{case_values, case_values_wide, normalize, parse_int};
+pub(crate) use conversions::{case_values, case_values_wide, normalize};
 pub(crate) use reify::Reifier;
 pub(crate) use riscv_xlen::RvXlen;
 pub(crate) use affine_apply::{ComposedApply, MapComposer, Ofr};
