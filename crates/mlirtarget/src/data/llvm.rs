@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
 use mlirformat::{SsaCfg, Symbol};
-use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, ReturnOp};
+use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, LlvmType, ReturnOp};
 
 use super::{DataReloc, Global, GlobalData, Init, encode_dense};
 use crate::{Layout, TargetError};
@@ -22,10 +22,10 @@ use crate::{Layout, TargetError};
 impl<'a> GlobalData<'a> for GlobalOp {
     fn global(&self, ssa: &SsaCfg<'a>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
         let err = |why: &str| TargetError::new(format!("llvm.mlir.global @{}：{why}", self.sym_name));
-        let ty = self.global_type.to_string();
-        let size = size_of(&ty, layout).ok_or_else(|| err(&format!("不支持的类型 {ty}")))?;
+        let ty = &self.global_type;
+        let size = size_of(ty, layout).ok_or_else(|| err(&format!("不支持的类型 {ty}")))?;
         let init = if let Some(v) = &self.value {
-            let bytes = value_bytes(v, &ty, layout).map_err(|e| err(&e))?;
+            let bytes = value_bytes(v, ty, layout).map_err(|e| err(&e))?;
             if bytes.len() as u64 != size {
                 return Err(err(&format!("初值 {} 字节，类型 {size} 字节", bytes.len())));
             }
@@ -35,7 +35,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
             let &[v] = ret.arg.as_slice() else { return Err(err("llvm.return 应返回一个值")) };
             let mut bytes = vec![0u8; size as usize];
             let mut relocs = Vec::new();
-            eval(ssa, v, &ty, 0, &mut bytes, &mut relocs, layout).map_err(|e| err(&e))?;
+            eval(ssa, v, ty, 0, &mut bytes, &mut relocs, layout).map_err(|e| err(&e))?;
             Init::Bytes { bytes, relocs }
         } else {
             Init::External
@@ -60,8 +60,8 @@ impl<'a> GlobalData<'a> for GlobalOp {
     }
 }
 
-/// 初值属性 `a`（类型的文字为 `ty`）编码成字节：标量按类型的大小，字符串按字节（`\XX` 转义），其余是 `dense`
-fn value_bytes(a: &Attribute<'_>, ty: &str, layout: &Layout) -> Result<Vec<u8>, String> {
+/// 初值属性 `a`（类型为 `ty`）编码成字节：标量按类型的大小，字符串按字节（`\XX` 转义），其余是 `dense`
+fn value_bytes(a: &Attribute<'_>, ty: &Type<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
     let size = || size_of(ty, layout).map(|n| n as usize).ok_or_else(|| format!("不支持的类型 {ty}"));
     let order = |mut b: Vec<u8>| {
         if layout.big_endian {
@@ -134,8 +134,8 @@ fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
     encode_dense(a, &s.elem, count, layout).map_err(|e| e.to_string())
 }
 
-/// 把值 `v`（类型的文字为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`
-fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
+/// 把值 `v`（类型为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`
+fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &Type<'_>, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
     let Some(op) = ssa.value(v).defining_op() else { return Err("初值用到块参数".into()) };
     match ssa.op(op).name() {
         "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
@@ -164,8 +164,7 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
         // 整数当地址：就是那个整数，按指针宽编码
         "llvm.inttoptr" => {
             let x = ssa.op(op).operand(0);
-            let int = ssa.value(x).ty().to_string();
-            let int = int.strip_prefix("!llvm.").unwrap_or(&int);
+            let int = ssa.value(x).ty();
             let n = size_of(int, layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
             let w = layout.ptr_bytes as usize;
             let mut tmp = vec![0u8; n.max(w)];
@@ -177,109 +176,67 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
     }
 }
 
-/// llvm 类型（文字）的字节数：整数、浮点、指针、数组、结构体（有名字的也认；不是 packed 时按自然对齐补齐）。嵌在别的 llvm 类型里的类型不带 `!llvm.`
-/// 前缀（`!llvm.array<4 x array<5 x i16>>`），两种写法都认
-fn size_of(ty: &str, layout: &Layout) -> Option<u64> {
-    let ty = ty.trim();
-    match ty.strip_prefix("!llvm.").unwrap_or(ty) {
-        "ptr" => return Some(u64::from(layout.ptr_bytes)),
-        "f16" | "bf16" => return Some(2),
-        "f32" => return Some(4),
-        "f64" => return Some(8),
+/// llvm 类型的字节数：整数、浮点、指针、数组、结构体（有名字的也认；不是 packed 时按自然对齐补齐）
+fn size_of(ty: &Type<'_>, layout: &Layout) -> Option<u64> {
+    match ty {
+        Type::Integer { width, .. } => return Some(u64::from(*width).div_ceil(8).max(1)),
+        Type::Float(FloatKind::F16 | FloatKind::BF16) => return Some(2),
+        Type::Float(FloatKind::F32) => return Some(4),
+        Type::Float(FloatKind::F64) => return Some(8),
+        _ if ty.llvm_ptr_space().is_some() => return Some(u64::from(layout.ptr_bytes)),
         _ => {}
     }
-    if let Some(w) = ty.strip_prefix('i').and_then(|w| w.parse::<u64>().ok()) {
-        return Some(w.div_ceil(8).max(1));
+    if let Some(n) = ty.llvm_array_len() {
+        return Some(n * size_of(&ty.llvm_array_elem()?, layout)?);
     }
-    if let Some((n, elem)) = array(ty) {
-        return Some(n * size_of(elem, layout)?);
-    }
-    let (packed, fields) = structure(ty)?;
+    let s = ty.llvm_struct_fields()?;
     let mut off = 0u64;
-    for f in &fields {
-        off = off.next_multiple_of(if packed { 1 } else { align_of(f, layout)? }) + size_of(f, layout)?;
+    for f in s.fields.as_ref()? {
+        off = off.next_multiple_of(if s.packed { 1 } else { align_of(f, layout)? }) + size_of(f, layout)?;
     }
-    Some(off.next_multiple_of(if packed { 1 } else { align_of(ty, layout)? }))
+    Some(off.next_multiple_of(if s.packed { 1 } else { align_of(ty, layout)? }))
 }
 
 /// llvm 类型的对齐（同 LLVM 的 RISC-V 数据布局：整数、浮点按自身大小取 2 的幂，最多 16；指针按指针宽）
-fn align_of(ty: &str, layout: &Layout) -> Option<u64> {
-    let ty = ty.trim();
-    let bare = ty.strip_prefix("!llvm.").unwrap_or(ty);
-    if bare == "ptr" || bare.starts_with("ptr<") {
+fn align_of(ty: &Type<'_>, layout: &Layout) -> Option<u64> {
+    if ty.llvm_ptr_space().is_some() {
         return Some(u64::from(layout.ptr_bytes));
     }
-    if let Some((_, elem)) = array(ty) {
-        return align_of(elem, layout);
+    if ty.llvm_array_len().is_some() {
+        return align_of(&ty.llvm_array_elem()?, layout);
     }
-    if let Some((packed, fields)) = structure(ty) {
-        if packed {
+    if let Some(s) = ty.llvm_struct_fields() {
+        if s.packed {
             return Some(1);
         }
-        return fields.iter().map(|f| align_of(f, layout)).try_fold(1, |a, b| Some(a.max(b?)));
+        return s.fields?.iter().map(|f| align_of(f, layout)).try_fold(1, |a, b| Some(a.max(b?)));
     }
     Some(size_of(ty, layout)?.next_power_of_two().min(16))
 }
 
-/// `!llvm.array<N x T>` → (N, T)
-fn array(ty: &str) -> Option<(u64, &str)> {
-    let ty = ty.trim();
-    let body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("array<")?.strip_suffix('>')?;
-    let (n, elem) = body.split_once(" x ")?;
-    Some((n.trim().parse().ok()?, elem.trim()))
-}
-
-/// `!llvm.struct<["名字", ][packed ](A, B, ..)>` → （是否 packed，各字段）
-fn structure(ty: &str) -> Option<(bool, Vec<&str>)> {
-    let ty = ty.trim();
-    let mut body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("struct<")?.strip_suffix('>')?.trim_start();
-    // 有名字的结构体
-    if let Some(rest) = body.strip_prefix('"') {
-        body = rest[rest.find('"')? + 1..].trim_start().strip_prefix(',')?.trim_start();
-    }
-    let packed = body.starts_with("packed");
-    let body = body.strip_prefix("packed").unwrap_or(body).trim_start().strip_prefix('(')?.strip_suffix(')')?;
-    let mut out = Vec::new();
-    let (mut depth, mut start) = (0i32, 0usize);
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(body[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if !body.trim().is_empty() {
-        out.push(body[start..].trim());
-    }
-    Some((packed, out))
-}
-
 /// 聚合类型 `ty` 里按 `pos` 走到的字段：（偏移，字段类型）
-fn field_at(ty: &str, pos: &[i64], layout: &Layout) -> Option<(u64, String)> {
-    let mut ty = String::from(ty);
+fn field_at(ty: &Type<'_>, pos: &[i64], layout: &Layout) -> Option<(u64, Type<'static>)> {
+    let mut ty = ty.to_static();
     let mut off = 0u64;
     for &p in pos {
         let p = usize::try_from(p).ok()?;
-        let next = if let Some((_, elem)) = array(&ty) {
-            off += p as u64 * size_of(elem, layout)?;
-            String::from(elem)
+        let next = if ty.llvm_array_len().is_some() {
+            let elem = ty.llvm_array_elem()?;
+            off += p as u64 * size_of(&elem, layout)?;
+            elem
         } else {
-            let (packed, fields) = structure(&ty)?;
-            let field = *fields.get(p)?;
+            let s = ty.llvm_struct_fields()?;
+            let fields = s.fields?;
             let mut at = 0u64;
             for (i, f) in fields.iter().enumerate() {
-                at = at.next_multiple_of(if packed { 1 } else { align_of(f, layout)? });
+                at = at.next_multiple_of(if s.packed { 1 } else { align_of(f, layout)? });
                 if i == p {
                     break;
                 }
                 at += size_of(f, layout)?;
             }
             off += at;
-            String::from(field)
+            fields.into_iter().nth(p)?
         };
         ty = next;
     }
