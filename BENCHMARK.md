@@ -10,7 +10,7 @@ Measured in the night of 2026-12-15 to 16; the parts use different commits, name
 
 | result | |
 | --- | --- |
-| Generated code (aarch64, release) | About the same as LLVM: geometric mean **0.964** over 57 items (below 1 is faster); the worst, regex, is 54% slower |
+| Generated code (aarch64, release) | About the same as LLVM: geometric mean **0.96–0.99** over 57 items (two sessions; below 1 is faster); the worst, regex, is 54% slower |
 | Time to compile 21 crates | **1.03×** that of LLVM in release, **1.1–1.3×** in debug |
 | Speed of debug code | twice as fast as LLVM's debug code (geometric mean 0.48) |
 | uno-opt on 41 MiB of input | **3–9×** faster than mlir-opt; on a small 0.5 MiB input it is 5–30% slower |
@@ -30,7 +30,9 @@ mliruno commit `7c2f45a46`, target aarch64-unknown-linux-gnu, `--release`.
 - 21 items are hot spots of real crates (regex-lite, serde_json, miniz_oxide, sha2, hashbrown, libm, ryu and others); 36 are small operations
   (`op_*`), each testing one kind of computation.
 - Both sides run in turn for 8 rounds; the minimum counts. All 57 items compute the same result as LLVM.
-- Noise: the same binary run twice (measured on the previous version, `d30937e51`) differs by 0.04% in the geometric mean; single items mostly by under 2%, a few by up to 5%.
+- Noise: the same binary run twice (measured on the previous version, `d30937e51`) differs by 0.04% in the geometric mean; single items mostly by under 2%, a few by up to 5%. **Sessions differ more**: in another session the same two binaries gave a
+  geometric mean of 0.985 instead of 0.964. Against LLVM the overall figure is therefore only good to about 2%; to compare two versions, use runs that
+  alternate within one session.
 
 Ratio = mliruno ÷ LLVM, **below 1 means mliruno is faster**. Geometric means: crate kernels 1.070, small operations 0.908, all 0.964.
 
