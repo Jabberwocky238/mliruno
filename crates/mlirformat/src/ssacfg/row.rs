@@ -15,8 +15,43 @@ pub(super) struct Row<T> {
 #[derive(Debug, Clone)]
 enum Store<T> {
     Dense { base: u32, items: Vec<Option<T>> },
-    /// 按下标升序；取走的项留 `None`（不挪动其后的项）
-    Sparse(Vec<(u32, Option<T>)>),
+    /// 按下标升序；取走的项留 `None`（不挪动其后的项）。`pages` 是按下标查位置的页表（见 [`Pages`]）
+    Sparse { items: Vec<(u32, Option<T>)>, pages: Pages },
+}
+
+/// 稀疏行的页表：下标从 `base` 起每 64 个一页，每页记（页里第一项在 `items` 里的位置，页里哪些下标有项的位图）。
+/// 查位置 = 页的起点 + 位图里比它低的位数：两次取数加一次 popcount，O(1)。页表大小是跨度 / 64，比稠密行小 64 倍，
+/// 借出时仍按项数量级分配。编译速度：按函数的 pass 都在借出的子 IR 上跑，别段的 op 落在稀疏行，原来每次按 id 取 op 都
+/// 二分上千项（统筹采样：regex_lite release instcombine 里 Slab<OpId, OpNode>::get 自身 20%；试过插值查找更慢，已撤）
+#[derive(Debug, Clone, Default)]
+struct Pages {
+    base: u32,
+    dir: Vec<(u32, u64)>,
+}
+
+impl Pages {
+    /// 由按下标升序的项建页表
+    fn build<T>(items: &[(u32, Option<T>)]) -> Self {
+        let (Some(&(lo, _)), Some(&(hi, _))) = (items.first(), items.last()) else { return Self::default() };
+        let mut dir = alloc::vec![(0u32, 0u64); ((hi - lo) >> 6) as usize + 1];
+        for (k, &(i, _)) in items.iter().enumerate() {
+            let (p, b) = (((i - lo) >> 6) as usize, (i - lo) & 63);
+            if dir[p].1 == 0 {
+                dir[p].0 = k as u32;
+            }
+            dir[p].1 |= 1 << b;
+        }
+        Self { base: lo, dir }
+    }
+
+    /// 下标 `i` 在 `items` 里的位置（同按下标二分查找的结果）
+    #[inline]
+    fn find(&self, i: u32) -> Option<usize> {
+        let off = i.checked_sub(self.base)?;
+        let &(start, bits) = self.dir.get((off >> 6) as usize)?;
+        let bit = 1u64 << (off & 63);
+        (bits & bit != 0).then(|| start as usize + (bits & (bit - 1)).count_ones() as usize)
+    }
 }
 
 /// 跨度不超过 `2 × 项数 + DENSE_SLACK` 时用稠密行
@@ -33,7 +68,9 @@ impl<T> Row<T> {
         let (Some(&(lo, _)), Some(&(hi, _))) = (items.first(), items.last()) else { return Self::new(seg) };
         let span = (hi - lo) as usize + 1;
         if span > 2 * items.len() + DENSE_SLACK {
-            return Self { seg, store: Store::Sparse(items.into_iter().map(|(i, v)| (i, Some(v))).collect()) };
+            let items: Vec<(u32, Option<T>)> = items.into_iter().map(|(i, v)| (i, Some(v))).collect();
+            let pages = Pages::build(&items);
+            return Self { seg, store: Store::Sparse { items, pages } };
         }
         let mut dense: Vec<Option<T>> = Vec::with_capacity(span);
         dense.resize_with(span, || None);
@@ -47,7 +84,7 @@ impl<T> Row<T> {
     pub(super) fn get(&self, i: u32) -> Option<&T> {
         match &self.store {
             Store::Dense { base, items } => items.get(i.checked_sub(*base)? as usize)?.as_ref(),
-            Store::Sparse(v) => sparse_find(v, i).and_then(|at| v[at].1.as_ref()),
+            Store::Sparse { items, pages } => pages.find(i).and_then(|at| items[at].1.as_ref()),
         }
     }
 
@@ -55,8 +92,8 @@ impl<T> Row<T> {
     pub(super) fn get_mut(&mut self, i: u32) -> Option<&mut T> {
         match &mut self.store {
             Store::Dense { base, items } => items.get_mut(i.checked_sub(*base)? as usize)?.as_mut(),
-            Store::Sparse(v) => match sparse_find(v, i) {
-                Some(at) => v[at].1.as_mut(),
+            Store::Sparse { items, pages } => match pages.find(i) {
+                Some(at) => items[at].1.as_mut(),
                 None => None,
             },
         }
@@ -66,8 +103,8 @@ impl<T> Row<T> {
     pub(super) fn take(&mut self, i: u32) -> Option<T> {
         match &mut self.store {
             Store::Dense { base, items } => items.get_mut(i.checked_sub(*base)? as usize)?.take(),
-            Store::Sparse(v) => match sparse_find(v, i) {
-                Some(at) => v[at].1.take(),
+            Store::Sparse { items, pages } => match pages.find(i) {
+                Some(at) => items[at].1.take(),
                 None => None,
             },
         }
@@ -90,9 +127,14 @@ impl<T> Row<T> {
                 }
                 items[at] = Some(x);
             }
-            Store::Sparse(v) => match v.binary_search_by_key(&i, |(k, _)| *k) {
-                Ok(at) => v[at].1 = Some(x),
-                Err(at) => v.insert(at, (i, Some(x))),
+            // 新下标插进去后其后各项的位置都变了：重建页表（稀疏行只在借出的子 IR 里放别段的项，很少再插新下标）
+            Store::Sparse { items, pages } => match pages.find(i) {
+                Some(at) => items[at].1 = Some(x),
+                None => {
+                    let at = items.partition_point(|(k, _)| *k < i);
+                    items.insert(at, (i, Some(x)));
+                    *pages = Pages::build(items);
+                }
             },
         }
     }
@@ -102,7 +144,7 @@ impl<T> Row<T> {
     pub(super) fn next(&self) -> u32 {
         match &self.store {
             Store::Dense { base, items } => base + items.len() as u32,
-            Store::Sparse(v) => v.last().map_or(0, |(k, _)| k + 1),
+            Store::Sparse { items, .. } => items.last().map_or(0, |(k, _)| k + 1),
         }
     }
 
@@ -117,7 +159,7 @@ impl<T> Row<T> {
     pub(super) fn is_vacant(&self) -> bool {
         match &self.store {
             Store::Dense { items, .. } => items.iter().all(Option::is_none),
-            Store::Sparse(v) => v.iter().all(|(_, x)| x.is_none()),
+            Store::Sparse { items, .. } => items.iter().all(|(_, x)| x.is_none()),
         }
     }
 
@@ -125,7 +167,7 @@ impl<T> Row<T> {
     pub(super) fn entries(&self) -> impl Iterator<Item = (u32, &T)> {
         let (dense, sparse) = match &self.store {
             Store::Dense { base, items } => (Some((*base, items)), None),
-            Store::Sparse(v) => (None, Some(v)),
+            Store::Sparse { items, .. } => (None, Some(items)),
         };
         let d = dense.into_iter().flat_map(|(base, items)| items.iter().enumerate().filter_map(move |(i, x)| Some((base + i as u32, x.as_ref()?))));
         let s = sparse.into_iter().flat_map(|v| v.iter().filter_map(|(k, x)| Some((*k, x.as_ref()?))));
@@ -136,7 +178,7 @@ impl<T> Row<T> {
     pub(super) fn into_entries(self) -> impl Iterator<Item = (u32, T)> {
         let (dense, sparse) = match self.store {
             Store::Dense { base, items } => (Some((base, items)), None),
-            Store::Sparse(v) => (None, Some(v)),
+            Store::Sparse { items, .. } => (None, Some(items)),
         };
         let d = dense.into_iter().flat_map(|(base, items)| items.into_iter().enumerate().filter_map(move |(i, x)| Some((base + i as u32, x?))));
         let s = sparse.into_iter().flat_map(|v| v.into_iter().filter_map(|(k, x)| Some((k, x?))));
@@ -144,57 +186,14 @@ impl<T> Row<T> {
     }
 }
 
-/// 稀疏行里下标 `i` 的位置（同 `binary_search_by_key(&i, ..).ok()`，结果一样）。先按插值估位置（行里的下标升序，借出的函数
-/// 的 op 在模块段的大跨度里大致均匀地散开），从估计点向一侧倍增步长夹住 `i`，再在这一小段里二分：大致均匀时几步就到，
-/// 不均匀时最坏也只比二分多一倍。编译速度：每个 pass 都在借出的子 IR 上按 id 取 op，原来每次都对上千项二分
-/// （统筹采样：regex_lite release 的 instcombine 里 `Slab<OpId, OpNode>::get` 自身 20%）
-#[inline]
-fn sparse_find<T>(v: &[(u32, Option<T>)], i: u32) -> Option<usize> {
-    let n = v.len();
-    let (&(lo, _), &(hi, _)) = (v.first()?, v.last()?);
-    if i < lo || i > hi {
-        return None;
-    }
-    let guess = if hi == lo { 0 } else { ((u64::from(i - lo) * (n as u64 - 1)) / u64::from(hi - lo)) as usize };
-    let at = v[guess].0;
-    if at == i {
-        return Some(guess);
-    }
-    // 夹住 i 的区间 [a, b)
-    let (a, b) = if at < i {
-        let mut step = 1;
-        let mut a = guess + 1;
-        loop {
-            let b = (guess + 1 + step).min(n);
-            if b == n || v[b - 1].0 >= i {
-                break (a, b);
-            }
-            a = b;
-            step *= 2;
-        }
-    } else {
-        let mut step = 1;
-        let mut b = guess;
-        loop {
-            let a = guess.saturating_sub(step);
-            if a == 0 || v[a].0 <= i {
-                break (a, b);
-            }
-            b = a;
-            step *= 2;
-        }
-    };
-    v[a..b].binary_search_by_key(&i, |(k, _)| *k).ok().map(|k| a + k)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::sparse_find;
+    use super::Pages;
     use alloc::vec::Vec;
 
-    /// 与二分查找逐个对：均匀、成团、单项、两端，包括行里有的下标与夹在中间 / 两端之外的下标
+    /// 页表查找与二分查找逐个对：均匀、成团、单项、两端，包括行里有的下标与夹在中间 / 两端之外的下标
     #[test]
-    fn sparse_find_matches_binary_search() {
+    fn pages_find_matches_binary_search() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = || {
             seed ^= seed << 13;
@@ -215,8 +214,9 @@ mod tests {
             let v: Vec<(u32, Option<()>)> = keys.iter().map(|&k| (k, Some(()))).collect();
             let hi = *keys.last().unwrap();
             let probes: Vec<u32> = keys.iter().flat_map(|&k| [k.saturating_sub(1), k, k + 1]).chain([0, hi + 7]).collect();
+            let pages = Pages::build(&v);
             for i in probes {
-                assert_eq!(sparse_find(&v, i), v.binary_search_by_key(&i, |(k, _)| *k).ok(), "keys {:?}… i={i}", &keys[..keys.len().min(5)]);
+                assert_eq!(pages.find(i), v.binary_search_by_key(&i, |(k, _)| *k).ok(), "keys {:?}… i={i}", &keys[..keys.len().min(5)]);
             }
         }
     }
