@@ -51,6 +51,8 @@ struct Exp {
     signrange: bool,
     /// MLIRUNO_EXP_SELIDENT：`select(x == K, K, x)` → `x`（见 [`Select`]）
     selident: bool,
+    /// MLIRUNO_EXP_INSSPLAT（见 [`InsertChainSplat`]）
+    inssplat: bool,
 }
 
 impl Exp {
@@ -74,6 +76,7 @@ impl Exp {
             nonnull: on("MLIRUNO_EXP_NONNULL"),
             signrange: on("MLIRUNO_EXP_SIGNRANGE"),
             selident: on("MLIRUNO_EXP_SELIDENT"),
+            inssplat: on("MLIRUNO_EXP_INSSPLAT"),
         }
     }
 }
@@ -880,6 +883,48 @@ impl<'a> Rule<'a> for SplatOfExtract {
         let mask = Attribute::DenseArray { ty: Type::int(32), values: values.iter().map(|_| k as i64).collect() };
         let v = ext.vector;
         rw.replace_with(op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask, res: r.res, ..Default::default() })
+    }
+}
+
+/// 试验开关（验证中，默认关，MLIRUNO_EXP_INSSPLAT）：同一个标量逐道填满整个向量的 insertelement 链（每一环只给下一环用）
+/// 换成放进第 0 道再全 0 掩码铺满（同 LLVM InstCombine 的 foldInsSequenceIntoSplat），选指令出一条 `dup`。zmij 的
+/// `vdupq_n_*` 原来逐道 `mov v.b[k], w` 十六条
+struct InsertChainSplat;
+
+impl<'a> Rule<'a> for InsertChainSplat {
+    type Root = llvm::InsertElementOp;
+
+    fn rewrite(&self, r: &llvm::InsertElementOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let res = ssa.op(op).result(0);
+        // 链尾：结果不再被另一环当向量用
+        if ssa.value(res).uses().iter().any(|u| ssa.op(u.op).get::<llvm::InsertElementOp>().is_some_and(|i| i.vector == res)) {
+            return false;
+        }
+        let Some(n) = crate::alias::fixed_vector(ssa.interners().legacy_type(r.res)).map(|(n, _)| n as usize) else { return false };
+        if n < 2 {
+            return false;
+        }
+        let mut seen = alloc::vec![false; n];
+        let mut cur = r.clone();
+        loop {
+            let Some(k) = ssa.const_u64(cur.position).map(|k| k as usize).filter(|&k| k < n) else { return false };
+            seen[k] = true;
+            let Some(prev) = ssa.value(cur.vector).defining::<llvm::InsertElementOp>() else { break };
+            if prev.value != r.value || ssa.value(cur.vector).uses().len() != 1 {
+                break;
+            }
+            cur = prev;
+        }
+        if !seen.iter().all(|&b| b) {
+            return false;
+        }
+        let Some(pw) = ssa.value(r.position).ty().scalar_int_width() else { return false };
+        let base = cur.vector;
+        let z = rw.llvm_const_bits(pw, 0, At::Before(op));
+        let ins = rw.create_value(&llvm::InsertElementOp { vector: base, value: r.value, position: z, res: r.res, ..Default::default() }, op);
+        let mask = Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![0i64; n].into_boxed_slice() };
+        rw.replace_with(op, &llvm::ShuffleVectorOp { v1: ins, v2: ins, mask, res: r.res, ..Default::default() })
     }
 }
 
@@ -2724,6 +2769,9 @@ fn register(t: &mut RuleTable, x: Exp) {
     t.add(GepNull { x }).add(ThreeWay).add(MinMaxCmp).add(Select { x }).add(ZExt { x }).add(SExt).add(Trunc { x }).add(Gep).add(Bitcast).add(PtrToInt).add(IntToPtr).add(FunnelShift);
     t.add(GepSplitConst { x });
     t.add(SplatOfExtract);
+    if x.inssplat {
+        t.add(InsertChainSplat);
+    }
     super::simplify_cfg::register(t);
     super::memory::register(t);
 }
