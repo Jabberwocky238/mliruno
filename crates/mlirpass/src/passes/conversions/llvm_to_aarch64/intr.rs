@@ -4,6 +4,8 @@
 //! - `fabs`：`fabs`；`maxnum` / `minnum`：`fmaxnm` / `fminnm`。
 //! - `llvm.aarch64.neon.pmull64(i64, i64)`：两个源各 `fmov d, x` 后 `pmull`；结果是 `vector<16xi8>`（同 LLVM）就是那个 q 寄存器，
 //!   是 `i128` 时低半 `fmov x, d`、高半 `ext #8` 后 `fmov x, d`，放一对 `x`。
+//! - `llvm.aarch64.neon.{sqdmulh,umaxp,tbl1}.<向量类型>(a, b)`：一条 `sqdmulh` / `umaxp` / `tbl`（排列取结果类型；64 位向量
+//!   放在寄存器低半，用 `.4h` / `.2s` / `.8b` 排列）。
 
 use crate::behaviors::IselExp;
 use mlircontext::{OpId, ValueId};
@@ -221,7 +223,53 @@ impl<'a> Rule<'a> for Crc32 {
     }
 }
 
+/// `llvm.call_intrinsic "llvm.aarch64.neon.<名>.<向量类型>"(a, b)` 直接对到一条向量指令（同 LLVM；rustc 后端的 stdarch
+/// 内建按 `link_name` 交下来，不逐道展开）：`sqdmulh`（`h` / `s` 道）、`umaxp`（无 `d` 道）、`tbl1`（表 `16b`，下标与结果
+/// `16b` / `8b`）。排列取结果类型：128 位为 `Q`，64 位向量放在寄存器低半
+struct NeonBinary {
+    x: IselExp,
+}
+
+impl<'a> Rule<'a> for NeonBinary {
+    type Root = llvm::CallIntrinsicOp;
+
+    fn rewrite(&self, r: &llvm::CallIntrinsicOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mlircontext::Attribute::Str { lit, .. } = &r.intrin else { return false };
+        let Some(rest) = lit.strip_prefix("llvm.aarch64.neon.") else { return false };
+        let Some((name, _)) = rest.split_once('.') else { return false };
+        let name = alloc::string::String::from(name);
+        let (&[a, b], &[res]) = (r.args.as_slice(), r.results.as_slice()) else { return false };
+        let res = rw.ssa().interners().legacy_type(res);
+        let Some(Class::V { lane, float: false, bits }) = Class::of(&res) else { return false };
+        let q = match bits {
+            128 => true,
+            64 => false,
+            _ => return false,
+        };
+        let Some(size) = aarch64::VSize::from_bits(lane) else { return false };
+        let rd = aarch64::VReg { q, size, num: None };
+        let ok = match name.as_str() {
+            "sqdmulh" => matches!(lane, 16 | 32),
+            "umaxp" => lane != 64,
+            "tbl1" => lane == 8,
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+        let mut e = Emit::new(rw, op, self.x);
+        let (Some(rn), Some(rm)) = (e.get(a), e.get(b)) else { return false };
+        let v = match name.as_str() {
+            "sqdmulh" => e.v(&aarch64::SqdmulhV { rn, rm, rd, ..Default::default() }),
+            "umaxp" => e.v(&aarch64::UmaxpV { rn, rm, rd, ..Default::default() }),
+            _ => e.v(&aarch64::Tbl1V { rn, rm, rd: aarch64::VBytes { q, num: None }, ..Default::default() }),
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 pub(super) fn register(t: &mut RuleTable, x: IselExp) {
     t.add(FAbs { x }).add(FAbsBits { x }).add(MaxNum { x }).add(MinNum { x });
-    t.add(Pmull64 { x }).add(Crc32 { x });
+    t.add(Pmull64 { x }).add(Crc32 { x }).add(NeonBinary { x });
 }
