@@ -47,6 +47,8 @@ struct Exp {
     gepsplit: bool,
     signbit: bool,
     nonnull: bool,
+    /// MLIRUNO_EXP_SIGNRANGE（见 [`sign_range_pair`]）
+    signrange: bool,
 }
 
 impl Exp {
@@ -68,6 +70,7 @@ impl Exp {
             gepsplit: on("MLIRUNO_EXP_GEPSPLIT"),
             signbit: on("MLIRUNO_EXP_SIGNBIT"),
             nonnull: on("MLIRUNO_EXP_NONNULL"),
+            signrange: on("MLIRUNO_EXP_SIGNRANGE"),
         }
     }
 }
@@ -470,6 +473,12 @@ impl<'a> Rule<'a> for And {
         }
         if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, true, self.x.icmprange) {
             return to_value(rw, op, v);
+        }
+        if self.x.signrange
+            && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, true)
+        {
+            let rhs = rw.llvm_const_bits(w, k, At::Before(op));
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Sge, res: Type::int(1), ..Default::default() });
         }
         // 两边是同一个比较（同谓词、同操作数的两条 icmp）：取一边
         if let (Some(a), Some(b)) = (rw.ssa().value(r.lhs).defining::<llvm::ICmpOp>(), rw.ssa().value(r.rhs).defining::<llvm::ICmpOp>())
@@ -918,6 +927,12 @@ impl<'a> Rule<'a> for Or {
         if let Some(v) = bound_pair(rw.ssa(), r.lhs, r.rhs, false, self.x.icmprange) {
             return to_value(rw, op, v);
         }
+        if self.x.signrange
+            && let Some((x, k, w)) = sign_range_pair(rw.ssa(), r.lhs, r.rhs, false)
+        {
+            let rhs = rw.llvm_const_bits(w, k, At::Before(op));
+            return rw.replace_with(op, &llvm::ICmpOp { lhs: x, rhs, predicate: ICmpPredicate::Slt, res: Type::int(1), ..Default::default() });
+        }
         binary(rw, op, Bin::Or, r.lhs, r.rhs, &r.res)
     }
 }
@@ -972,6 +987,40 @@ fn bound_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool, on: bool) -> 
     // 上界：与取小的、或取大的；下界反过来
     let keep_a = if ua == and { ka <= kb } else { ka >= kb };
     Some(if keep_a { a } else { b })
+}
+
+/// 同一个 x 的无符号界与符号判断（试验中：开关 MLIRUNO_EXP_SIGNRANGE），0 < K < 2^(w−1)：或 `x <u K || x 为负` → `x <s K`，
+/// 与（`and`）`x >=u K && x 非负` → `x >=s K`；返回 (x, K, 位宽)。libm 的 log / log10 / log1p 入口判特殊值：
+/// `hx < 0x00100000 || (hx >> 31) != 0`（同 LLVM InstCombine 的 icmp 范围合并）
+fn sign_range_pair(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId, and: bool) -> Option<(ValueId, u64, u32)> {
+    use ICmpPredicate as P;
+    let cmp = |v: ValueId| {
+        let c = ssa.value(v).defining::<llvm::ICmpOp>()?;
+        let k = ssa.const_u64(c.rhs)?;
+        Some((c.predicate, c.lhs, k))
+    };
+    let bound = |v: ValueId| {
+        let (p, x, k) = cmp(v)?;
+        match (p, and) {
+            (P::Ult, false) | (P::Uge, true) => Some((x, k)),
+            (P::Ule, false) | (P::Ugt, true) => Some((x, k.checked_add(1)?)),
+            _ => None,
+        }
+    };
+    // 或要"x 为负"，与要"x 非负"
+    let sign = |v: ValueId| {
+        let (p, x, k) = cmp(v)?;
+        match (p, and, k) {
+            (P::Slt, false, 0) | (P::Sge, true, 0) => Some(x),
+            (P::Ne | P::Ugt, false, 0) | (P::Eq, true, 0) => sign_bit_of(ssa, x),
+            _ => None,
+        }
+    };
+    [(a, b), (b, a)].into_iter().find_map(|(p, q)| {
+        let ((x, k), y) = (bound(p)?, sign(q)?);
+        let w = ssa.value(x).ty().scalar_int_width().filter(|w| (2..=64).contains(w))?;
+        (x == y && k > 0 && k < 1u64 << (w - 1)).then_some((x, k, w))
+    })
 }
 
 /// llvm.xor：另有 `xor (icmp ..), true` → 取反谓词
@@ -3105,6 +3154,34 @@ llvm.func @f(%n: i64) {
 "#;
         let got = run_with(&["MLIRUNO_EXP_SIGNBIT"], src);
         assert!(got.contains(r#"llvm.icmp "slt" %arg0"#) && !got.contains("llvm.zext") && !got.contains(r#"icmp "ne""#), "{got}");
+    }
+
+    /// libm log1p 入口：`hx <u K || (hx >> 31) != 0` → `hx <s K`；反过来的与 → `hx >=s K`；K 的最高位为 1 时不能合
+    #[test]
+    fn sign_and_unsigned_bound() {
+        let f = |k: i64, bound: &str, sign: &str, join: &str| {
+            alloc::format!(
+                r#"llvm.func @f(%x: i32) -> i1 {{
+  %k = llvm.mlir.constant({k} : i32) : i32
+  %c31 = llvm.mlir.constant(31 : i32) : i32
+  %z = llvm.mlir.constant(0 : i32) : i32
+  %a = llvm.icmp "{bound}" %x, %k : i32
+  %s = llvm.lshr %x, %c31 : i32
+  %b = llvm.icmp "{sign}" %s, %z : i32
+  %r = llvm.{join} %a, %b : i1
+  llvm.return %r : i1
+}}
+"#
+            )
+        };
+        let on = |src: &str| run_with(&["MLIRUNO_EXP_SIGNRANGE"], src);
+        let or = on(&f(0x3fda_827a, "ult", "ne", "or"));
+        assert!(or.contains(r#"llvm.icmp "slt" %arg0"#) && !or.contains("llvm.or") && !or.contains("llvm.lshr"), "{or}");
+        let and = on(&f(0x3fda_827a, "uge", "eq", "and"));
+        assert!(and.contains(r#"llvm.icmp "sge" %arg0"#) || and.contains(r#"llvm.icmp "sgt" %arg0"#), "{and}");
+        assert!(!and.contains("llvm.and") && !and.contains("llvm.lshr"), "{and}");
+        let high = on(&f(-5, "ult", "ne", "or"));
+        assert!(high.contains("llvm.or"), "{high}");
     }
 
     /// xxh64 的形状：进来的边有 `len >=u 32`、回边有 `!(rem - 32 <u 32)`，头里 `rem <u 32` 恒假；进来的边没有守卫时不折
