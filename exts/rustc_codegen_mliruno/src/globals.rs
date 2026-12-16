@@ -204,7 +204,9 @@ impl<'tcx> Unit<'tcx> {
             .cx
             .lower_sig(abi.args.iter().map(|a| a.layout), abi.ret.layout)
             .ok_or_else(|| format!("`{instance}` 的签名"))?;
-        self.decls.insert(sym.clone(), func_decl(&sym, &params, ret.as_deref()));
+        // R39 过渡：声明还是文本（与调用一起改成建 op）
+        let params: Vec<String> = params.iter().map(ToString::to_string).collect();
+        self.decls.insert(sym.clone(), func_decl(&sym, &params, ret.map(|t| t.to_string()).as_deref()));
         Ok(sym)
     }
 

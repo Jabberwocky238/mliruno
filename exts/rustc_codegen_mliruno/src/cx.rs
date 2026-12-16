@@ -6,6 +6,10 @@ use rustc_middle::ty::layout::{HasTyCtxt, HasTypingEnv, LayoutError, LayoutOf, L
 use rustc_middle::ty::{Ty, TyCtxt, TypingEnv};
 use rustc_span::Span;
 
+use mliruno::context::{FloatKind, Type};
+
+use crate::build;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Cx<'tcx> {
     pub(crate) tcx: TyCtxt<'tcx>,
@@ -37,29 +41,29 @@ impl HasDataLayout for Cx<'_> {
 
 impl Cx<'_> {
     /// 指针宽度的整数类型（`usize` / `isize`）
-    pub(crate) fn isize_ty(&self) -> String {
-        format!("i{}", self.tcx.data_layout.pointer_size().bits())
+    pub(crate) fn isize_ty(&self) -> Type<'static> {
+        Type::int(self.tcx.data_layout.pointer_size().bits() as u32)
     }
 
     /// 标量作为 SSA 值时的 llvm 类型：bool 是 `i1`
-    pub(crate) fn imm_ty(&self, s: Scalar) -> Option<String> {
+    pub(crate) fn imm_ty(&self, s: Scalar) -> Option<Type<'static>> {
         Some(match s.primitive() {
-            Primitive::Bool => "i1".into(),
-            Primitive::Int(i, _) => format!("i{}", i.size().bits()),
-            Primitive::Float(Float::F16) => "f16".into(),
-            Primitive::Float(Float::F16B) => "bf16".into(),
-            Primitive::Float(Float::F32) => "f32".into(),
-            Primitive::Float(Float::F64) => "f64".into(),
-            Primitive::Float(Float::F128) => "f128".into(),
+            Primitive::Bool => Type::int(1),
+            Primitive::Int(i, _) => Type::int(i.size().bits() as u32),
+            Primitive::Float(Float::F16) => Type::Float(FloatKind::F16),
+            Primitive::Float(Float::F16B) => Type::Float(FloatKind::BF16),
+            Primitive::Float(Float::F32) => Type::Float(FloatKind::F32),
+            Primitive::Float(Float::F64) => Type::Float(FloatKind::F64),
+            Primitive::Float(Float::F128) => Type::Float(FloatKind::F128),
             Primitive::Float(_) => return None,
-            Primitive::Pointer(_) => "!llvm.ptr".into(),
+            Primitive::Pointer(_) => build::ptr(),
         })
     }
 
     /// 标量在内存里的 llvm 类型：bool 占一个字节，是 `i8`
-    pub(crate) fn mem_ty(&self, s: Scalar) -> Option<String> {
+    pub(crate) fn mem_ty(&self, s: Scalar) -> Option<Type<'static>> {
         match s.primitive() {
-            Primitive::Bool => Some("i8".into()),
+            Primitive::Bool => Some(Type::int(8)),
             _ => self.imm_ty(s),
         }
     }
@@ -75,7 +79,7 @@ impl<'tcx> Cx<'tcx> {
         &self,
         args: impl Iterator<Item = TyAndLayout<'tcx>>,
         ret: TyAndLayout<'tcx>,
-    ) -> Option<(Vec<String>, Option<String>)> {
+    ) -> Option<(Vec<Type<'static>>, Option<Type<'static>>)> {
         let mut params = Vec::new();
         let ret = if ret.is_zst() {
             None
@@ -83,10 +87,10 @@ impl<'tcx> Cx<'tcx> {
             match ret.backend_repr {
                 BackendRepr::Scalar(s) => Some(self.imm_ty(s)?),
                 BackendRepr::ScalarPair { a, b, .. } => {
-                    Some(format!("!llvm.struct<({}, {})>", self.imm_ty(a)?, self.imm_ty(b)?))
+                    Some(build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?))
                 }
                 _ => {
-                    params.push("!llvm.ptr".to_string());
+                    params.push(build::ptr());
                     None
                 }
             }
@@ -101,7 +105,7 @@ impl<'tcx> Cx<'tcx> {
                     params.push(self.imm_ty(a)?);
                     params.push(self.imm_ty(b)?);
                 }
-                _ => params.push("!llvm.ptr".to_string()),
+                _ => params.push(build::ptr()),
             }
         }
         Some((params, ret))

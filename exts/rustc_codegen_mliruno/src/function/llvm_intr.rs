@@ -39,7 +39,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let Some(daddr) = dpv.addr.clone() else { return Ok(()) };
                 let (ft, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
                 let (ssz, dsz) = (s.size(&self.cx).bytes(), ds.size(&self.cx).bytes());
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
                     let k = self.int_const(&isz, i as i128);
@@ -171,7 +171,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     return self.unsupported("SIMD 向量不在内存里");
                 };
                 let Some(daddr) = dpv.addr.clone() else { return Ok(()) };
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let (k15, k16, zero) = (self.int_const("i8", 15), self.int_const("i8", 16), self.int_const("i8", 0));
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {

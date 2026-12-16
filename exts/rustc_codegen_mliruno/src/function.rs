@@ -531,15 +531,16 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     fn imm_ty(&self, s: Scalar) -> R<String> {
+        // R39 过渡：函数体还是手拼文本，类型在这里转成文字；各段改成建 op 时直接用 Type
         match self.cx.imm_ty(s) {
-            Some(t) => Ok(t),
+            Some(t) => Ok(t.to_string()),
             None => self.unsupported("x87 浮点类型"),
         }
     }
 
     fn mem_ty(&self, s: Scalar) -> R<String> {
         match self.cx.mem_ty(s) {
-            Some(t) => Ok(t),
+            Some(t) => Ok(t.to_string()),
             None => self.unsupported("x87 浮点类型"),
         }
     }
@@ -565,7 +566,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     fn alloca_of(&mut self, elem: &str, count: u64, align: u64) -> String {
         let n = self.fresh();
         let p = self.fresh();
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let _ = writeln!(self.entry, "  {n} = llvm.mlir.constant({count} : {isz}) : {isz}");
         let _ = writeln!(
             self.entry,
@@ -582,7 +583,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// 局部变量的内存：标量布局的按它在内存里的类型分配一个元素（mem2reg 能把它提升成 SSA 值），其余按字节
     fn alloca_local(&mut self, local: Local, l: TyAndLayout<'tcx>) -> String {
         let p = match self.repr(l) {
-            Repr::Scalar(s) if let Some(t) = self.cx.mem_ty(s) => self.alloca_of(&t, 1, l.align.bytes()),
+            Repr::Scalar(s) if let Some(t) = self.cx.mem_ty(s) => self.alloca_of(&t.to_string(), 1, l.align.bytes()),
             _ => self.alloca(l.size.bytes().max(1), l.align.bytes()),
         };
         self.locals[local.as_usize()] = Some(p.clone());
@@ -662,7 +663,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if size == 0 {
             return;
         }
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let n = self.int_const(&isz, size as i128);
         self.memcpy_n(dst, src, &n);
     }
@@ -671,7 +672,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// 按内建认得它，选指令把常量长度的小复制展开成读写、其余下降成库调用 `memcpy`。原来直接发库调用，中端看不透：
     /// serde_json 的 BTreeMap<String, Value>::insert 每搬一个 32 字节的 Value 都是一次 bl memcpy（45 次，LLVM 0 次）
     fn memcpy_n(&mut self, dst: &str, src: &str, n: &str) {
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         self.emit_void(format!("\"llvm.intr.memcpy\"({dst}, {src}, {n}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, {isz}) -> ()"));
     }
 
@@ -758,7 +759,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let dyn_align = unsized_tail && !matches!(fl.ty.kind(), ty::Slice(_) | ty::Str) && !matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed());
                 let addr = match (pv.addr, &pv.meta) {
                     (Some(a), Some(meta)) if dyn_align => {
-                        let isz = self.cx.isize_ty();
+                        let isz = self.cx.isize_ty().to_string();
                         let (_, align) = self.size_and_align_of_dst(fl, meta)?;
                         let k = self.int_const(&isz, off as i128);
                         let one = self.int_const(&isz, 1);
@@ -781,13 +782,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.index(pv, l, &idx)?
             }
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let idx = self.int_const(&isz, offset as i128);
                 self.index(pv, l, &idx)?
             }
             // 倒数第 offset 个：长度 - offset
             ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let len = self.len_of(&pv, l)?;
                 let k = self.int_const(&isz, offset as i128);
                 let idx = self.emit(format!("llvm.sub {len}, {k} : {isz}"));
@@ -795,7 +796,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             }
             // 数组的 [from..to]（定长）；切片的 [from..len - to]（长度另算）
             ProjectionElem::Subslice { from, to, from_end } => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let meta = if from_end {
                     let len = self.len_of(&pv, l)?;
                     let k = self.int_const(&isz, (from + to) as i128);
@@ -818,7 +819,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             (ty::Slice(_), Some(m)) => Ok(m.clone()),
             (ty::Array(_, n), _) => {
                 let n = self.mono(*n).try_to_target_usize(self.cx.tcx).expect("单态化后数组长度已知");
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 Ok(self.int_const(&isz, n as i128))
             }
             _ => self.unsupported(format!("`{}` 的长度", l.ty)),
@@ -835,7 +836,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             return Ok(());
         }
         let v = self.operand(op)?;
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let esz = el.size.bytes();
         if let (Val::Imm(x), Repr::Scalar(s), 1) = (&v, self.repr(el), esz) {
             let t = self.imm_ty(s)?;
@@ -881,7 +882,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if esz == 0 {
             return Ok(PlaceVal { addr: Some(addr), meta: None });
         }
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let a = self.emit(gep_dyn(&addr, idx, &isz, esz, GEP_INBOUNDS_NUW));
         Ok(PlaceVal { addr: Some(a), meta: None })
     }
@@ -912,7 +913,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let pointee = self.operand_ty(&c.dst).builtin_deref(true).expect("copy_nonoverlapping 的目标是指针");
                     let size = self.cx.size_of(pointee);
                     let (dst, src, count) = (self.imm(&c.dst)?, self.imm(&c.src)?, self.imm(&c.count)?);
-                    let isz = self.cx.isize_ty();
+                    let isz = self.cx.isize_ty().to_string();
                     let k = self.int_const(&isz, size as i128);
                     let n = self.emit(format!("llvm.mul {count}, {k} : {isz}"));
                     self.memcpy_n(&dst, &src, &n);
@@ -1128,7 +1129,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             }
             Primitive::Pointer(_) if bits == 0 => self.emit("llvm.mlir.zero : !llvm.ptr".into()),
             Primitive::Pointer(_) => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let n = self.int_const(&isz, bits as i128);
                 self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr"))
             }
@@ -1157,7 +1158,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     Some(a) => a,
                     // ZST 的地址：任意非空且对齐的指针即可
                     None => {
-                        let isz = self.cx.isize_ty();
+                        let isz = self.cx.isize_ty().to_string();
                         let n = self.int_const(&isz, dest.align.bytes().max(1) as i128);
                         self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr"))
                     }
@@ -1293,7 +1294,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     ty::RawPtr(p, _) | ty::Ref(_, p, _) => self.layout(*p),
                     _ => return self.unsupported("对非指针做 offset"),
                 };
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let esz = pointee.size.bytes();
                 let flags = if self.operand_ty(b).is_signed() { GEP_INBOUNDS } else { GEP_INBOUNDS_NUW };
                 self.emit(gep_dyn(&x, &y, &isz, esz, flags))
@@ -1568,7 +1569,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let meta = match (src.kind(), dst.kind()) {
                     (ty::Array(_, len), ty::Slice(_)) => {
                         let Some(n) = len.try_to_target_usize(tcx) else { return self.unsupported("数组长度不是常量") };
-                        let isz = self.cx.isize_ty();
+                        let isz = self.cx.isize_ty().to_string();
                         self.int_const(&isz, n as i128)
                     }
                     (ty::Dynamic(a, _), ty::Dynamic(b, _)) => {
@@ -1656,7 +1657,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
                         // 指针型 niche（如 `Option<&T>` 的空指针）按指针宽度的整数比较
                         let (t, tt, tag) = if tt == "!llvm.ptr" {
-                            let isz = self.cx.isize_ty();
+                            let isz = self.cx.isize_ty().to_string();
                             let ti = self.emit(format!("llvm.ptrtoint {t} : !llvm.ptr to {isz}"));
                             let int = Scalar::Initialized {
                                 value: Primitive::Int(self.cx.tcx.data_layout.ptr_sized_integer(), false),
@@ -1777,7 +1778,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     let (pv, _) = self.place(*place)?;
                     let (args, tys) = match (pv.addr, pv.meta) {
                         (Some(a), Some(m)) => {
-                            let isz = self.cx.isize_ty();
+                            let isz = self.cx.isize_ty().to_string();
                             (vec![a, m], vec!["!llvm.ptr".to_string(), isz])
                         }
                         (Some(a), None) => (vec![a], vec!["!llvm.ptr".to_string()]),
@@ -1864,7 +1865,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 Ok(self.gep(&base, off))
             }
             Ok(Target::Dangling(align)) => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let n = self.int_const(&isz, (align.max(1) + off) as i128);
                 Ok(self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr")))
             }
@@ -1994,7 +1995,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             "copy" | "copy_nonoverlapping" | "write_bytes" => {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
                 let size = self.cx.size_of(pointee);
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let count = self.imm(&args[2].node)?;
                 let k = self.int_const(&isz, size as i128);
                 let n = self.emit(format!("llvm.mul {count}, {k} : {isz}"));
@@ -2053,7 +2054,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             "ptr_offset_from" | "ptr_offset_from_unsigned" => {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
                 let size = self.cx.size_of(pointee);
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
                 let a = self.emit(format!("llvm.ptrtoint {a} : !llvm.ptr to {isz}"));
@@ -2071,7 +2072,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             "arith_offset" => {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
                 let size = self.cx.size_of(pointee);
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let p = self.imm(&args[0].node)?;
                 let n = self.imm(&args[1].node)?;
                 self.emit(gep_dyn(&p, &n, &isz, size, GEP_NONE))
@@ -2088,7 +2089,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 if size == 0 {
                     self.emit("llvm.mlir.constant(true) : i1".into())
                 } else {
-                    let isz = self.cx.isize_ty();
+                    let isz = self.cx.isize_ty().to_string();
                     let a = self.imm(&args[0].node)?;
                     let b = self.imm(&args[1].node)?;
                     let n = self.int_const(&isz, size as i128);
@@ -2100,7 +2101,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
             }
             "compare_bytes" => {
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
                 let n = self.imm(&args[2].node)?;
@@ -2170,7 +2171,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     /// `size_of_val` / `align_of_val`：定长类型是常量；切片、`str` 按长度；trait 对象查虚表（第 1、2 项）
     fn size_or_align_of_val(&mut self, pointee: Ty<'tcx>, ptr: &Operand<'tcx>, size: bool) -> R<String> {
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let l = self.layout(pointee);
         if l.is_sized() {
             let v = if size { l.size.bytes() } else { l.align.bytes() };
@@ -2184,7 +2185,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// 不定长类型（元数据 `meta`）的（大小，对齐），同 rustc_codegen_ssa 的 `size_and_align_of_dst`：
     /// 切片 / str 按元素个数，trait 对象读虚表，结构体 / 元组是定长前缀加不定长的末字段（按两者较大的对齐向上取整）
     fn size_and_align_of_dst(&mut self, l: TyAndLayout<'tcx>, meta: &str) -> R<(String, String)> {
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         match l.ty.kind() {
             ty::Slice(_) | ty::Str => {
                 let elem = match l.ty.kind() {
@@ -2333,7 +2334,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             let Repr::Scalar(ks) = me.repr(me.layout(me.operand_ty(op))) else { return me.unsupported("SIMD 下标不是标量") };
             let kt = me.imm_ty(ks)?;
             let k = me.imm(op)?;
-            let isz = me.cx.isize_ty();
+            let isz = me.cx.isize_ty().to_string();
             Ok(me.int_resize(&k, &kt, &isz, false))
         };
         match name {
@@ -2341,7 +2342,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             "simd_extract" | "simd_extract_dyn" => {
                 let (a, _, s, _) = any_vector(self, &args[0].node)?;
                 let k = index(self, &args[1].node)?;
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let at = self.emit(gep_dyn(&a, &k, &isz, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW));
                 let v = self.load_scalar(&at, s)?;
                 self.store(Val::Imm(v), daddr.as_deref(), dl)?;
@@ -2358,7 +2359,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 out(self, vals)?;
                 let Some(d) = daddr.as_deref() else { return Ok(true) };
                 let k = index(self, &args[1].node)?;
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let at = self.emit(gep_dyn(d, &k, &isz, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW));
                 self.store_scalar(&x, &at, s)?;
                 Ok(true)
@@ -2709,7 +2710,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 let Val::Mem(idx) = self.operand(&args[2].node)? else { return self.unsupported("simd_shuffle 的下标不在内存里") };
                 let (m, _) = dl.ty.simd_size_and_type(tcx);
-                let isz = self.cx.isize_ty();
+                let isz = self.cx.isize_ty().to_string();
                 let sz = s.size(&self.cx).bytes();
                 let nn = self.int_const(&isz, i128::from(n));
                 let mut vals = Vec::with_capacity(m as usize);
@@ -2803,7 +2804,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 };
                 // 指针的算术 / 位运算原子操作（AtomicPtr::fetch_sub / fetch_and …）：按指针宽度的整数做，结果再转回指针
                 if t == "!llvm.ptr" && op != "xchg" {
-                    let isz = self.cx.isize_ty();
+                    let isz = self.cx.isize_ty().to_string();
                     let mut v = self.imm(&args[1].node)?;
                     if self.operand_ty(&args[1].node).is_any_ptr() {
                         v = self.emit(format!("llvm.ptrtoint {v} : !llvm.ptr to {isz}"));
@@ -2844,7 +2845,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     fn assert_failed(&mut self, msg: &mir::AssertMessage<'tcx>) -> R<()> {
         use rustc_attr_ir::LangItem;
         use rustc_middle::mir::AssertKind;
-        let isz = self.cx.isize_ty();
+        let isz = self.cx.isize_ty().to_string();
         let loc = self.caller_location()?;
         let ptr = "!llvm.ptr".to_string();
         let (item, vals, tys) = match msg {

@@ -82,6 +82,11 @@ pub(crate) fn packed(elems: &[Type<'_>]) -> Type<'static> {
     llvm_type("llvm.struct", Some(format!("<packed ({})>", fields.join(", "))))
 }
 
+/// 标量对 `!llvm.struct<(a, b)>`
+pub(crate) fn pair(a: &Type<'_>, b: &Type<'_>) -> Type<'static> {
+    llvm_type("llvm.struct", Some(format!("<({a}, {b})>")))
+}
+
 /// 函数类型 `!llvm.func<ret (params)>`，没有返回值是 `void`
 pub(crate) fn func_type(params: &[Type<'_>], ret: Option<&Type<'_>>) -> Type<'static> {
     let params: Vec<String> = params.iter().map(ToString::to_string).collect();
