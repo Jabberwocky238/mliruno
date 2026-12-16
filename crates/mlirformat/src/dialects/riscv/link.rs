@@ -170,9 +170,9 @@ impl Form {
                 return Err(());
             }
             f.rs1 = rs1;
-            f.offset = Lo12::from_op(op, "offset", pair.first().copied())?;
+            f.offset = Lo12::from_op(op, itn, "offset", pair.first().copied())?;
         } else {
-            f.target = PcRel::from_attrs(op)?;
+            f.target = PcRel::from_attrs(op, itn)?;
             if self.pseudo() && !matches!(f.target, PcRel::Symbol(_)) {
                 return Err(());
             }

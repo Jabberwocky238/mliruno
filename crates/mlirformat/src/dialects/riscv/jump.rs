@@ -143,7 +143,7 @@ impl Form {
         s
     }
 
-    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.results().is_empty() {
             return Err(());
         }
@@ -160,7 +160,7 @@ impl Form {
                 let &[rs2] = op.operand_group(1) else { return Err(()) };
                 f.rs2 = rs2;
             }
-            f.cond = self.cond_ok(op.int_attr("cond").ok_or(())?).ok_or(())?;
+            f.cond = self.cond_ok(op.int_attr(itn, "cond").ok_or(())?).ok_or(())?;
         }
         f.dest = op.successors()[0];
         f.dest_args = op.operand_group(src).to_vec();

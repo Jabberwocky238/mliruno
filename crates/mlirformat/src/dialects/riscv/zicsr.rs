@@ -131,8 +131,8 @@ impl Form {
             return Err(());
         }
         let (rd, frm) = rd_frm(op.result_types(), itn)?;
-        let uimm = if self.imm() { op.int_attr("uimm").ok_or(())? } else { 0 };
-        let (csr, uimm) = self.checked(op.int_attr("csr").ok_or(())?, uimm).ok_or(())?;
+        let uimm = if self.imm() { op.int_attr(itn, "uimm").ok_or(())? } else { 0 };
+        let (csr, uimm) = self.checked(op.int_attr(itn, "csr").ok_or(())?, uimm).ok_or(())?;
         match (op.operands(), self.imm()) {
             (&[], true) => Ok(Fields { rd, csr, uimm, frm, ..Fields::default() }),
             (&[rs1], false) => Ok(Fields { rs1, rd, csr, uimm, frm }),

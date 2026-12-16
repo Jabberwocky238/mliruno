@@ -99,8 +99,8 @@ impl Form {
         let f = Fields {
             rd_in,
             rd,
-            imm16: u16::try_from(op.int_attr("imm16").ok_or(())?).map_err(|_| ())?,
-            hw: u8::try_from(op.int_attr("hw").ok_or(())?).map_err(|_| ())?,
+            imm16: u16::try_from(op.int_attr(itn, "imm16").ok_or(())?).map_err(|_| ())?,
+            hw: u8::try_from(op.int_attr(itn, "hw").ok_or(())?).map_err(|_| ())?,
         };
         self.check(&f).map_err(|_| ())?;
         Ok(f)

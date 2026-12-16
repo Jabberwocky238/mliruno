@@ -11,11 +11,11 @@ use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 开关属性 `name`：有（单元值或 `true`）为真，没有为假
-pub(super) fn flag_attr(op: &Operation<'_>, name: &str) -> Result<bool, ()> {
-    match op.attr(name).map(|a| a.value.as_ref()) {
-        None | Some(Some(Attribute::Bool(false))) => Ok(false),
-        Some(None | Some(Attribute::Unit | Attribute::Bool(true))) => Ok(true),
-        Some(Some(_)) => Err(()),
+pub(super) fn flag_attr(op: &Operation<'_>, itn: &Interners, name: &str) -> Result<bool, ()> {
+    match op.attr(itn, name) {
+        None | Some(Attribute::Bool(false)) => Ok(false),
+        Some(Attribute::Unit | Attribute::Bool(true)) => Ok(true),
+        Some(_) => Err(()),
     }
 }
 

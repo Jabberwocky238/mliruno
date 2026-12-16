@@ -163,7 +163,7 @@ pub struct MemoMaps;
 
 impl Constraint<(&Vec<ValueId>, &Vec<ValueId>)> for MemoMaps {
     fn check(_: &Context, ssa: &SsaCfg<'_>, op: OpId, (ins, outs): (&Vec<ValueId>, &Vec<ValueId>)) -> Result<(), String> {
-        let Some(maps) = ssa.op(op).data().attr("linalg.memoized_indexing_maps").and_then(|a| a.value.as_ref()).and_then(NamedParts::maps_of) else { return Ok(()) };
+        let Some(maps) = ssa.op(op).data().attr(ssa.interners(), "linalg.memoized_indexing_maps").and_then(NamedParts::maps_of) else { return Ok(()) };
         let operands: Vec<ValueId> = ins.iter().chain(outs).copied().collect();
         check_maps(ssa, &operands, &maps)
     }

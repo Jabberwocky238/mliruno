@@ -66,7 +66,7 @@ impl<'a> Op<'a> for Invoke {
         s
     }
 
-    fn from_op(op: &Operation<'a>, _: &Interners) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 5 || op.group_sizes(Part::Results).len() != 1 {
             return Err(());
         }
@@ -76,7 +76,7 @@ impl<'a> Op<'a> for Invoke {
             _ => Err(()),
         };
         let (rn, rsp) = (one(0)?, one(1)?);
-        let callee = match (rn, op.attr("symbol").and_then(|a| a.value.as_ref())) {
+        let callee = match (rn, op.attr(itn, "symbol")) {
             (Some(_), _) => String::new(),
             (None, Some(Attribute::SymbolRef(s))) if s.len() == 1 => s[0].to_string(),
             _ => return Err(()),

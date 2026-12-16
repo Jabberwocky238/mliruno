@@ -50,7 +50,7 @@ impl<'a> Op<'a> for TailB {
         if !defs.is_empty() {
             return Err(());
         }
-        let callee = PcRel::from_attrs(op)?;
+        let callee = PcRel::from_attrs(op, itn)?;
         Ok(Self { callee, implicit_uses: uses })
     }
 }

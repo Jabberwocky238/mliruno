@@ -352,11 +352,11 @@ impl Form {
         }
         let mut attrs = [None; 4];
         for (i, n) in Self::NAMES.iter().enumerate() {
-            if op.attr(n).is_some() {
-                attrs[i] = Some(i128::from(op.int_attr(n).ok_or(())?));
+            if op.attr(itn, n).is_some() {
+                attrs[i] = Some(i128::from(op.int_attr(itn, n).ok_or(())?));
             }
         }
-        let symbol = Symbol::from_attrs(op)?;
+        let symbol = Symbol::from_attrs(op, itn)?;
         self.assemble(op.operands(), symbol, attrs, op.result_types(), itn).map_err(|_| ())
     }
 

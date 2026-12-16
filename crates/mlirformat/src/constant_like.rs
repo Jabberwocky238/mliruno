@@ -88,5 +88,5 @@ fn const_attr_ref<'s, 'a>(ssa: &'s SsaCfg<'a>, v: ValueId) -> Option<&'s Attribu
         return None;
     }
     let d = op.data();
-    d.prop("value").or_else(|| d.attr("value"))?.value.as_ref()
+    d.prop_or_attr(ssa.interners(), "value")
 }

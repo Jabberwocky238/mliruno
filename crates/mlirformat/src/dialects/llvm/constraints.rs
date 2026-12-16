@@ -697,7 +697,7 @@ impl Constraint<(&Type<'static>,)> for Zero {
 /// 所在模块的数据布局里地址空间 0 指针的下标位宽（`!llvm.ptr` 的 `dense<[大小, abi, pref(, 下标)]>`）；缺省 64
 fn ptr_index_bits(ssa: &SsaCfg<'_>, op: OpId) -> u32 {
     let Some(m) = ssa.op(op).ancestors().find(|&o| ssa.op(o).is::<crate::dialects::builtin::ModuleOp>()) else { return 64 };
-    let Some(spec) = ssa.op(m).data().attr("dlti.dl_spec").and_then(|a| a.value.as_ref()) else { return 64 };
+    let Some(spec) = ssa.op(m).data().attr(ssa.interners(), "dlti.dl_spec") else { return 64 };
     let text = spec.to_string();
     // 两种写法：`#dlti.dl_entry<!llvm.ptr, dense<[..]>>` 与 `#dlti.dl_spec<!llvm.ptr = dense<[..]>>`（地址空间 0，即后面不跟 `<`）
     let Some(i) = text.match_indices("!llvm.ptr").map(|(i, _)| i + "!llvm.ptr".len()).find(|&i| text[i..].trim_start().starts_with([',', '='])) else { return 64 };

@@ -267,7 +267,7 @@ impl<'s, 'a> Solver<'s, 'a> {
     fn callee(&mut self, call: OpId) -> Option<OpId> {
         let ssa = self.ssa;
         let o = ssa.op(call).data();
-        let Some(Attribute::SymbolRef(path)) = o.prop("callee").or_else(|| o.attr("callee")).and_then(|a| a.value.as_ref()) else { return None };
+        let Some(Attribute::SymbolRef(path)) = o.prop_or_attr(ssa.interners(), "callee") else { return None };
         let [name] = path.as_slice() else { return None };
         let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, name)?;
         let body = ssa.op(f).regions().first().is_some_and(|&r| !ssa.region(r).blocks().is_empty());

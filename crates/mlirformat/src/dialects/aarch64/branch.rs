@@ -249,7 +249,7 @@ impl Form {
         s
     }
 
-    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.results().is_empty() {
             return Err(());
         }
@@ -270,7 +270,7 @@ impl Form {
             f.fall_args = op.operand_group(src + 1).to_vec();
         }
         if let Some((k, _)) = self.attr(&f) {
-            self.set_attr(&mut f, op.int_attr(k).ok_or(())?.into()).map_err(|_| ())?;
+            self.set_attr(&mut f, op.int_attr(itn, k).ok_or(())?.into()).map_err(|_| ())?;
         }
         Ok(f)
     }

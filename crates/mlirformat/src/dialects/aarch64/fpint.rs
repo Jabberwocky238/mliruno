@@ -133,7 +133,7 @@ impl Form {
         }
         let &[rn] = op.operands() else { return Err(()) };
         let rd = gpr_result(op.result_types(), false, itn)?;
-        let attrs = self.attr_names().iter().map(|n| op.int_attr(n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
+        let attrs = self.attr_names().iter().map(|n| op.int_attr(itn, n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
         self.assemble(rn, rd, &attrs).map_err(|_| ())
     }
 

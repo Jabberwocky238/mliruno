@@ -76,7 +76,7 @@ impl<'a> Op<'a> for Invoke {
             .iter()
             .map(|&t| AnyReg::try_from(itn.legacy_type(t)))
             .collect::<Result<Vec<_>, _>>()?;
-        let callee = if rn.is_some() { Symbol::default() } else { Symbol::from_attrs(op)?.ok_or(())? };
+        let callee = if rn.is_some() { Symbol::default() } else { Symbol::from_attrs(op, itn)?.ok_or(())? };
         Ok(Self {
             callee,
             rn,

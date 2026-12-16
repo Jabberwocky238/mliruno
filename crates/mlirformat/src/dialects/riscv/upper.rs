@@ -66,9 +66,9 @@ impl Form {
         if &**op.name() != self.op || !op.operands().is_empty() {
             return Err(());
         }
-        let imm = match Symbol::from_attrs(op)? {
+        let imm = match Symbol::from_attrs(op, itn)? {
             Some(s) => Hi20::Symbol(s),
-            None => Hi20::Imm(op.int_attr("imm").ok_or(())?),
+            None => Hi20::Imm(op.int_attr(itn, "imm").ok_or(())?),
         };
         Ok(Fields { rd: gpr_result(op.result_types(), itn)?, imm })
     }

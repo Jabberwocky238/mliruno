@@ -100,11 +100,11 @@ impl Form {
         if &**op.name() != self.op || op.operands().len() != usize::from(self.srcs) {
             return Err(());
         }
-        let rm = match (self.rm, op.attr("rm")) {
+        let rm = match (self.rm, op.attr(itn, "rm")) {
             (None, None) => 0,
             (None, Some(_)) => return Err(()),
             (Some(d), None) => d,
-            (Some(_), Some(_)) => u8::try_from(op.int_attr("rm").ok_or(())?).ok().filter(|r| valid_rm(*r)).ok_or(())?,
+            (Some(_), Some(_)) => u8::try_from(op.int_attr(itn, "rm").ok_or(())?).ok().filter(|r| valid_rm(*r)).ok_or(())?,
         };
         let mut rs = [ValueId::default(); 3];
         rs[..op.operands().len()].copy_from_slice(op.operands());

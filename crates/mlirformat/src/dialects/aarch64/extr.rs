@@ -73,7 +73,7 @@ impl<'a> Op<'a> for Extr {
             rn,
             rm,
             rd,
-            lsb: u8::try_from(op.int_attr("lsb").ok_or(())?).map_err(|_| ())?,
+            lsb: u8::try_from(op.int_attr(itn, "lsb").ok_or(())?).map_err(|_| ())?,
         };
         t.check().map_err(|_| ())?;
         Ok(t)

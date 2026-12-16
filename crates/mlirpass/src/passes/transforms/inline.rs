@@ -426,7 +426,7 @@ fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
         return None;
     }
     let d = op.data();
-    match d.prop("callee").or_else(|| d.attr("callee"))?.value.as_ref()? {
+    match d.prop_or_attr(ssa.interners(), "callee")? {
         Attribute::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
         _ => None,
     }
@@ -1285,7 +1285,7 @@ fn alias_info(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Option<Attribute<'static>>, 
     let is_load = op.is::<llvm::LoadOp>();
     if is_load || op.is::<llvm::StoreOp>() {
         let d = op.data();
-        let scope = |name: &str| d.prop(name).or_else(|| d.attr(name)).and_then(|a| a.value.clone()).map(mlircontext::IntoStatic::into_static);
+        let scope = |name: &str| d.prop_or_attr(ssa.interners(), name).map(|a| mlircontext::IntoStatic::into_static(a.clone()));
         let addr = *op.operands().get(if is_load { 0 } else { 1 })?;
         return Some((scope("alias_scopes"), scope("noalias_scopes"), alloc::vec![addr]));
     }

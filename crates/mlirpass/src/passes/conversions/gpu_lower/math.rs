@@ -229,8 +229,8 @@ fn has_afn(a: &Attribute<'_>) -> bool {
 /// op 的 fastmath 含 `afn` 或 `fast`
 fn approx(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let d = ssa.op(o).data();
-    let a = d.prop("fastmath").or_else(|| d.attr("fastmath"));
-    a.and_then(|a| a.value.as_ref()).is_some_and(has_afn)
+    let a = d.prop_or_attr(ssa.interners(), "fastmath");
+    a.is_some_and(has_afn)
 }
 
 fn is_func(ssa: &SsaCfg<'_>, o: OpId) -> bool {
@@ -343,8 +343,8 @@ fn mangle(t: &Type<'_>) -> String {
 /// fastmath 属性（`#arith.fastmath<..>`）
 fn fastmath(ssa: &SsaCfg<'_>, o: OpId) -> Option<Attribute<'static>> {
     let d = ssa.op(o).data();
-    let a = d.prop("fastmath").or_else(|| d.attr("fastmath"))?;
-    a.value.as_ref().map(|v| v.clone().into_static())
+    let a = d.prop_or_attr(ssa.interners(), "fastmath")?;
+    Some(a.clone().into_static())
 }
 
 /// xevm：fastmath 含 `afn` 的 math（及 `convert_arith` 时的 `arith.divf`）→ 调 `__spirv_ocl_native_*`

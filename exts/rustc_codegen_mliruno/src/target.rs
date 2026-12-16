@@ -250,8 +250,6 @@ impl Machine {
             None => pm,
         };
         let pm = pm.add(mliruno::pass::SwitchToTable::new()).add(ScalarReplacementOfAggregates::<P>::new()).add(Mem2Reg::new()).add(InstCombine::new());
-        // 试验中（MLIRUNO_EXP_CLOAD，默认关）：小 memcpy 变成读写以后，常量全局量常量偏移处的读折成常量（serde_json 写 `"` / `null`）
-        let pm = if std::env::var_os("MLIRUNO_EXP_CLOAD").is_some() { pm.add(ConstantCopyElim::loads_only()) } else { pm };
         // 试验中（MLIRUNO_EXP_JT2）：SROA / mem2reg 把栈上的枚举拆成块参数以后再穿透一次（同 LLVM 跑两遍 JumpThreading）：
         // HashMap::entry 的 RustcEntry 合流后按判别值再分 Occupied / Vacant，前一次穿透时它还在栈上
         // 试验中（MLIRUNO_EXP_FA2）：再推一次指针参数不被捕获——前一次（内联之后）闭包环境还在栈上，参数存进去算捕获，
@@ -385,7 +383,7 @@ impl Machine {
             // 出错的 op 所在的函数（沿父 op 找带 `sym_name` 的）
             let mut at = e.op();
             while let Some(o) = at {
-                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr("sym_name") {
+                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr(ssa.interners(), "sym_name") {
                     return format!("{e}（在函数 `{lit}` 里{dumped}）");
                 }
                 at = ssa.op(o).parent_op();

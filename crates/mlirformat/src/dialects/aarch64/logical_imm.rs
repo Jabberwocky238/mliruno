@@ -151,7 +151,7 @@ impl Form {
         let f = Fields {
             rn,
             rd,
-            imm: op.int_attr("imm").ok_or(())? as u64,
+            imm: op.int_attr(itn, "imm").ok_or(())? as u64,
         };
         self.check(&f).map_err(|_| ())?;
         Ok(f)

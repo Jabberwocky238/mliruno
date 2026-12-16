@@ -86,14 +86,14 @@ impl Form {
         OperationState { attrs, ..OperationState::default() }
     }
 
-    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() || !op.results().is_empty() {
             return Err(());
         }
         if !self.fence {
             return Ok(Fields::default());
         }
-        let get = |k| u8::try_from(op.int_attr(k).ok_or(())?).ok().filter(|v| *v < 16).ok_or(());
+        let get = |k| u8::try_from(op.int_attr(itn, k).ok_or(())?).ok().filter(|v| *v < 16).ok_or(());
         Ok(Fields { pred: get("pred")?, succ: get("succ")? })
     }
 

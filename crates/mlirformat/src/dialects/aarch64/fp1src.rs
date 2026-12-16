@@ -136,7 +136,7 @@ impl Form {
         }
         let &[rn] = op.operands() else { return Err(()) };
         let rd = fpr_result(op.result_types(), itn)?;
-        let attrs = self.attr_names().iter().map(|n| op.int_attr(n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
+        let attrs = self.attr_names().iter().map(|n| op.int_attr(itn, n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
         let (from, round) = self.parse_attrs(rd, &attrs).map_err(|_| ())?;
         let f = Fields { rn, rd, from, round };
         self.check(&f).map_err(|_| ())?;

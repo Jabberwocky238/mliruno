@@ -195,8 +195,8 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let sf = if self.has_sf() { Some(i128::from(op.int_attr("sf").ok_or(())?)) } else { None };
-        self.assemble(op.operands(), sf, op.int_attr("offset").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
+        let sf = if self.has_sf() { Some(i128::from(op.int_attr(itn, "sf").ok_or(())?)) } else { None };
+        self.assemble(op.operands(), sf, op.int_attr(itn, "offset").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {

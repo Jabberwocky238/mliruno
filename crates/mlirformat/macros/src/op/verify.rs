@@ -254,7 +254,7 @@ pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
         let (ty, sp) = (&f.ty, super::spec(f));
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         quote! {
-            if let ::core::option::Option::Some(__a) = op.prop(#name).and_then(|p| p.value.as_ref()) {
+            if let ::core::option::Option::Some(__a) = op.prop(itn, #name).filter(|a| !::core::matches!(a, ::mliruno::context::Attribute::Unit)) {
                 if <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(__a), &#sp).is_err() {
                     return ::core::result::Result::Err(::std::format!("Invalid attribute `{}` in property conversion: {}", #name, __a));
                 }

@@ -70,7 +70,7 @@ impl Form {
             return Err(());
         }
         let rd = fpr_result(op.result_types(), itn)?;
-        let imm8 = u8::try_from(op.int_attr("imm8").ok_or(())?).map_err(|_| ())?;
+        let imm8 = u8::try_from(op.int_attr(itn, "imm8").ok_or(())?).map_err(|_| ())?;
         let f = Fields { rd, imm8 };
         check(&f).map_err(|_| ())?;
         Ok(f)

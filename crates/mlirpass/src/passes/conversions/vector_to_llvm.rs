@@ -228,8 +228,8 @@ fn symbol_names(ssa: &SsaCfg<'_>, top: mlircontext::BlockId) -> Vec<String> {
     ssa.block(top).ops()
         .filter_map(|o| {
             let op = ssa.op(o).data();
-            match &op.prop("sym_name").or_else(|| op.attr("sym_name"))?.value {
-                Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
+            match op.prop_or_attr(ssa.interners(), "sym_name")? {
+                Attribute::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,
             }
         })

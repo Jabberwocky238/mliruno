@@ -36,13 +36,13 @@ impl<'a> Op<'a> for LandingPad {
         OperationState { attrs, ..OperationState::default() }
     }
 
-    fn from_op(op: &Operation<'a>, _itn: &Interners) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.results().is_empty() {
             return Err(());
         }
-        let Some(Attribute::SymbolRef(s)) = op.attr("personality").and_then(|a| a.value.as_ref()) else { return Err(()) };
+        let Some(Attribute::SymbolRef(s)) = op.attr(itn, "personality") else { return Err(()) };
         let [name] = &s[..] else { return Err(()) };
-        Ok(Self { personality: name.to_string(), catch_all: op.attr("catch_all").is_some() })
+        Ok(Self { personality: name.to_string(), catch_all: op.attr(itn, "catch_all").is_some() })
     }
 }
 

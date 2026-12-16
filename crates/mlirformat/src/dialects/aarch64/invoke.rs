@@ -81,7 +81,7 @@ impl<'a> Op<'a> for Invoke {
             .iter()
             .map(|&t| DataReg::try_from(itn.legacy_type(t)).ok().filter(|r| r.num().is_some()).ok_or(()))
             .collect::<Result<Vec<_>, _>>()?;
-        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op)? };
+        let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op, itn)? };
         Ok(Self {
             callee,
             rn,

@@ -38,7 +38,7 @@ impl<'b> Speculation<'b> {
             "arith.divsi" | "arith.ceildivsi" | "llvm.sdiv" => constant(1).is_some_and(|n| n != 0 && n != -1),
             "arith.remsi" => constant(1).is_some_and(|n| n != 0),
             // 步长为 1 的循环一定会结束：可递归推测
-            "affine.for" => op.prop("step").and_then(|a| a.value.as_ref()).and_then(int_of) == Some(1) && self.region_speculatable(ctx, ssa, o),
+            "affine.for" => op.prop(ssa.interners(), "step").and_then(int_of) == Some(1) && self.region_speculatable(ctx, ssa, o),
             "scf.for" => constant(2) == Some(1) && self.region_speculatable(ctx, ssa, o),
             // 下标是常量且小于有秩源的秩
             "memref.dim" | "tensor.dim" => {

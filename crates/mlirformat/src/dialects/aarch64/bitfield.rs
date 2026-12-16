@@ -104,7 +104,7 @@ impl Form {
             _ => return Err(()),
         };
         let rd = gpr_result(op.result_types(), false, itn)?;
-        let num = |k| op.int_attr(k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
+        let num = |k| op.int_attr(itn, k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
         let f = Fields {
             rd_in,
             rn,

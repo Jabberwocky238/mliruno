@@ -109,11 +109,11 @@ impl Form {
             }
             _ => return Err(()),
         };
-        let imm = match Symbol::from_attrs(op)? {
+        let imm = match Symbol::from_attrs(op, itn)? {
             Some(s) => Lo12::Symbol(s),
-            None => Lo12::Imm(op.int_attr("imm").ok_or(())?),
+            None => Lo12::Imm(op.int_attr(itn, "imm").ok_or(())?),
         };
-        let f = Fields { rn, rd, imm, lsl12: flag_attr(op, "lsl12")? };
+        let f = Fields { rn, rd, imm, lsl12: flag_attr(op, itn, "lsl12")? };
         self.imm12(&f).map_err(|_| ())?;
         Ok(f)
     }

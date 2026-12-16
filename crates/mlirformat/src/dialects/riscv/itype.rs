@@ -94,7 +94,7 @@ impl Form {
             [rs1, pair] => (rs1, Some(pair)),
             _ => return Err(()),
         };
-        let imm = Lo12::from_op(op, "imm", pair)?;
+        let imm = Lo12::from_op(op, itn, "imm", pair)?;
         Ok(Fields { rs1, rd: gpr_result(op.result_types(), itn)?, imm })
     }
 

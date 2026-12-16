@@ -48,10 +48,10 @@ impl Symbol {
     }
 
     /// 从属性取回；没有 `symbol` 属性时为 `None`
-    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Option<Self>, ()> {
-        match op.attr("symbol").and_then(|a| a.value.as_ref()) {
+    pub(super) fn from_attrs(op: &Operation<'_>, itn: &mlircontext::Interners) -> Result<Option<Self>, ()> {
+        match op.attr(itn, "symbol") {
             Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr("addend").is_some() { op.int_attr("addend").ok_or(())? } else { 0 };
+                let addend = if op.attr(itn, "addend").is_some() { op.int_attr(itn, "addend").ok_or(())? } else { 0 };
                 Ok(Some(Self { name: s[0].to_string(), addend }))
             }
             Some(_) => Err(()),
@@ -157,11 +157,11 @@ impl Lo12 {
     }
 
     /// 从 op 取回：`pair` 为多出的那个 operand（有则是 `%pcrel_lo`）
-    pub(super) fn from_op(op: &Operation<'_>, imm_name: &str, pair: Option<ValueId>) -> Result<Self, ()> {
-        Ok(match (pair, Symbol::from_attrs(op)?) {
+    pub(super) fn from_op(op: &Operation<'_>, itn: &mlircontext::Interners, imm_name: &str, pair: Option<ValueId>) -> Result<Self, ()> {
+        Ok(match (pair, Symbol::from_attrs(op, itn)?) {
             (Some(v), None) => Self::PcrelLo(v),
             (None, Some(s)) => Self::Symbol(s),
-            (None, None) => Self::Imm(op.int_attr(imm_name).ok_or(())?),
+            (None, None) => Self::Imm(op.int_attr(itn, imm_name).ok_or(())?),
             (Some(_), Some(_)) => return Err(()),
         })
     }
@@ -305,10 +305,10 @@ impl PcRel {
         }
     }
 
-    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Self, ()> {
-        match Symbol::from_attrs(op)? {
+    pub(super) fn from_attrs(op: &Operation<'_>, itn: &mlircontext::Interners) -> Result<Self, ()> {
+        match Symbol::from_attrs(op, itn)? {
             Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(op.int_attr("offset").ok_or(())?)),
+            None => Ok(Self::Offset(op.int_attr(itn, "offset").ok_or(())?)),
         }
     }
 

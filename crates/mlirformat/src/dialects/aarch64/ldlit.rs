@@ -91,9 +91,9 @@ impl Form {
         if &**op.name() != self.op || !op.operands().is_empty() {
             return Err(());
         }
-        let mut f = Fields { target: PcRel::from_attrs(op)?, ..Fields::default() };
+        let mut f = Fields { target: PcRel::from_attrs(op, itn)?, ..Fields::default() };
         match (self.kind, op.result_types()) {
-            (Kind::Prfm, []) => f.prfop = u8::try_from(op.int_attr("prfop").ok_or(())?).map_err(|_| ())?,
+            (Kind::Prfm, []) => f.prfop = u8::try_from(op.int_attr(itn, "prfop").ok_or(())?).map_err(|_| ())?,
             (Kind::Ldr | Kind::Ldrsw, [t]) => f.rt = Gpr::try_from(itn.legacy_type(*t))?,
             _ => return Err(()),
         }

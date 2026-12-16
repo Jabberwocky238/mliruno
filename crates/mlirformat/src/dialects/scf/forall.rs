@@ -46,7 +46,7 @@ fn all_const(ssa: &SsaCfg<'_>, statics: &Attribute<'_>, dynamic: &[ValueId], wan
         let Some(x) = d.next() else { return false };
         let Some(o) = ssa.value(*x).defining_op() else { return false };
         let op = ssa.op(o).data();
-        let value = op.prop("value").and_then(|a| a.value.clone());
+        let value = op.prop(ssa.interners(), "value").cloned();
         ssa.op(o).is::<crate::dialects::arith::Constant>() && matches!(value, Some(ref a @ Attribute::Int { .. }) if a.as_i64() == Some(want))
     })
 }

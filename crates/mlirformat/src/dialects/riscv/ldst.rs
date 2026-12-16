@@ -129,7 +129,7 @@ impl Form {
             1 => (&op.operands()[..n], op.operands().last().copied()),
             _ => return Err(()),
         };
-        let offset = Lo12::from_op(op, "offset", pair)?;
+        let offset = Lo12::from_op(op, itn, "offset", pair)?;
         if self.store {
             let &[data, rs1] = operands else { return Err(()) };
             if !op.results().is_empty() {

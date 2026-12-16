@@ -723,7 +723,7 @@ impl Constraint<(&Type<'static>, &RegionId)> for NamedSequence {
     fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, (function_type, body): (&Type<'static>, &RegionId)) -> Result<(), String> {
         if let Some(p) = ssa.op(op).parent_op()
             && ssa.op(p).name() == "builtin.module"
-            && ssa.op(p).data().prop_or_attr("transform.with_named_sequence").is_none()
+            && ssa.op(p).data().prop_or_attr(ssa.interners(), "transform.with_named_sequence").is_none()
         {
             return Err(String::from("expects the parent symbol table to have the 'transform.with_named_sequence' attribute"));
         }

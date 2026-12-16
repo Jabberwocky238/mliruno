@@ -158,10 +158,10 @@ impl Form {
         }
         let mut attrs = Vec::new();
         if self.has_sf() {
-            attrs.push(op.int_attr("sf").ok_or(())?.into());
+            attrs.push(op.int_attr(itn, "sf").ok_or(())?.into());
         }
-        attrs.push(op.int_attr("option").ok_or(())?.into());
-        attrs.push(op.int_attr("shift").ok_or(())?.into());
+        attrs.push(op.int_attr(itn, "option").ok_or(())?.into());
+        attrs.push(op.int_attr(itn, "shift").ok_or(())?.into());
         self.assemble(op.operands(), &attrs, op.result_types(), itn).map_err(|_| ())
     }
 

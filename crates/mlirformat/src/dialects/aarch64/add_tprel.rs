@@ -56,8 +56,8 @@ impl<'a> Op<'a> for AddTprel {
             return Err(());
         }
         let (&[rn], [rd]) = (op.operands(), op.result_types()) else { return Err(()) };
-        let sym = Symbol::from_attrs(op)?.ok_or(())?;
-        let f = Self { rn, rd: Gpr::try_from(itn.legacy_type(*rd))?, sym, hi: flag_attr(op, "hi")? };
+        let sym = Symbol::from_attrs(op, itn)?.ok_or(())?;
+        let f = Self { rn, rd: Gpr::try_from(itn.legacy_type(*rd))?, sym, hi: flag_attr(op, itn, "hi")? };
         f.check().map_err(|_| ())?;
         Ok(f)
     }

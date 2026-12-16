@@ -56,7 +56,7 @@ impl<'a> Op<'a> for Bl {
         if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) || op.group_range(mlircontext::Part::Results, 0).len() != 1 {
             return Err(());
         }
-        let callee = PcRel::from_attrs(op)?;
+        let callee = PcRel::from_attrs(op, itn)?;
         Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
     }
 }

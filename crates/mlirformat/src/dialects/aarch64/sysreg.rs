@@ -156,7 +156,7 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        self.assemble(op.operands(), op.int_attr("sysreg").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
+        self.assemble(op.operands(), op.int_attr(itn, "sysreg").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {

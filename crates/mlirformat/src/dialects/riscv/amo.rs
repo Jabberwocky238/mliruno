@@ -96,9 +96,9 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let flag = |n: &str| match op.attr(n) {
+        let flag = |n: &str| match op.attr(itn, n) {
             None => Ok(false),
-            Some(_) => match op.int_attr(n).ok_or(())? {
+            Some(_) => match op.int_attr(itn, n).ok_or(())? {
                 0 => Ok(false),
                 1 => Ok(true),
                 _ => Err(()),

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, ValueId};
+use crate::{Attribute, BlockId, Interners, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -131,9 +131,33 @@ impl<'a> Operation<'a> {
         &self.props
     }
 
-    /// properties 中名为 `name` 的一项
-    pub fn prop(&self, name: &str) -> Option<&NamedAttr<'a>> {
-        self.props.iter().find(|a| *a.name == *name)
+    /// properties 里名为 `name` 的属性（unit 属性得 `Attribute::Unit`）。`itn` 是建这份 IR 的驻留表：S5b-2 起属性存
+    /// 句柄、从它取；热路径别按名字读，按槽位序号或预先拿到的 `Sym` 读
+    pub fn prop<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
+        let _ = itn;
+        self.props.iter().find(|a| *a.name == *name).map(|a| a.value.as_ref().unwrap_or(Self::UNIT))
+    }
+
+    /// properties 的各项（名字、值；unit 属性得 `Attribute::Unit`），按存的次序
+    pub fn prop_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
+        let _ = itn;
+        self.props.iter().map(|a| (&*a.name, a.value.as_ref().unwrap_or(Self::UNIT)))
+    }
+
+    /// 可丢弃属性的各项（名字、值；unit 属性得 `Attribute::Unit`），按写入次序
+    pub fn attr_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
+        let _ = itn;
+        self.attrs().iter().map(|a| (&*a.name, a.value.as_ref().unwrap_or(Self::UNIT)))
+    }
+
+    /// 有没有名为 `name` 的可丢弃属性
+    pub fn has_attr(&self, itn: &Interners, name: &str) -> bool {
+        self.attr(itn, name).is_some()
+    }
+
+    /// properties 与可丢弃属性都相同（CSE、去重函数等比较 op 时用；S5b-2 起比句柄）
+    pub fn same_attrs(&self, o: &Self) -> bool {
+        self.props == o.props && self.attrs() == o.attrs()
     }
 
     #[inline]
@@ -143,17 +167,12 @@ impl<'a> Operation<'a> {
 
     /// 属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
     #[inline]
-    pub fn prop_or_attr(&self, name: &str) -> Option<Attribute<'a>> {
-        let a = self.prop(name).or_else(|| self.attr(name))?;
-        Some(a.value.clone().unwrap_or(Attribute::Unit))
+    pub fn prop_or_attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
+        self.prop(itn, name).or_else(|| self.attr(itn, name))
     }
 
-    /// 同 [`prop_or_attr`](Self::prop_or_attr)，但借用不克隆；unit 属性得 `unit`（调用方给一个 `Attribute::Unit`）
-    #[inline]
-    pub fn prop_or_attr_ref<'s>(&'s self, name: &str, unit: &'s Attribute<'a>) -> Option<&'s Attribute<'a>> {
-        let a = self.prop(name).or_else(|| self.attr(name))?;
-        Some(a.value.as_ref().unwrap_or(unit))
-    }
+    /// unit 属性的值
+    const UNIT: &'static Attribute<'static> = &Attribute::Unit;
 
     /// 把 `n` 个值按各组个数（[`SlotArity`]）分成区间；多于一个可变组时按 `segments`
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
@@ -228,19 +247,20 @@ impl<'a> Operation<'a> {
             Part::Regions => self.regions().len(),
         };
         let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
-        let unit = Attribute::Unit;
-        Self::split_groups(n, &arities, self.prop_or_attr_ref(segments, &unit))
+        let named = self.props.iter().chain(self.attrs()).find(|a| *a.name == *segments);
+        Self::split_groups(n, &arities, named.map(|a| a.value.as_ref().unwrap_or(Self::UNIT)))
     }
 
-    #[inline]
-    pub fn attr(&self, name: &str) -> Option<&NamedAttr<'a>> {
-        self.attrs().iter().find(|a| *a.name == *name)
+    /// 可丢弃属性里名为 `name` 的（unit 属性得 `Attribute::Unit`）；同 [`prop`](Self::prop)
+    pub fn attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
+        let _ = itn;
+        self.attrs().iter().find(|a| *a.name == *name).map(|a| a.value.as_ref().unwrap_or(Self::UNIT))
     }
 
-    /// 整数属性 `name` 的值（放得进 `i64` 时）
+    /// 整数可丢弃属性 `name` 的值（放得进 `i64` 时）
     #[inline]
-    pub fn int_attr(&self, name: &str) -> Option<i64> {
-        self.attr(name)?.value.as_ref()?.as_i64()
+    pub fn int_attr(&self, itn: &Interners, name: &str) -> Option<i64> {
+        self.attr(itn, name)?.as_i64()
     }
 
     #[inline]

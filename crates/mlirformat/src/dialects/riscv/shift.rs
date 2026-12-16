@@ -75,7 +75,7 @@ impl Form {
             return Err(());
         }
         let &[rs1] = op.operands() else { return Err(()) };
-        let shamt = u8::try_from(op.int_attr("shamt").ok_or(())?).ok().filter(|s| *s < self.limit()).ok_or(())?;
+        let shamt = u8::try_from(op.int_attr(itn, "shamt").ok_or(())?).ok().filter(|s| *s < self.limit()).ok_or(())?;
         Ok(Fields { rs1, rd: gpr_result(op.result_types(), itn)?, shamt })
     }
 

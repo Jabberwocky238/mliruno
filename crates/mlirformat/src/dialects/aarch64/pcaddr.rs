@@ -82,7 +82,7 @@ impl Form {
             return Err(());
         }
         let [t] = op.result_types() else { return Err(()) };
-        let f = Fields { rd: Gpr::try_from(itn.legacy_type(*t))?, target: PcRel::from_attrs(op)? };
+        let f = Fields { rd: Gpr::try_from(itn.legacy_type(*t))?, target: PcRel::from_attrs(op, itn)? };
         self.check(&f).map_err(|_| ())?;
         Ok(f)
     }

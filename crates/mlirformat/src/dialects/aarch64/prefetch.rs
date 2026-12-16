@@ -214,17 +214,17 @@ impl Form {
         s
     }
 
-    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.results().is_empty() {
             return Err(());
         }
         let mut a = [None; 5];
         for (i, k) in NAMES.iter().enumerate() {
-            if op.attr(k).is_some() {
-                a[i] = Some(i128::from(op.int_attr(k).ok_or(())?));
+            if op.attr(itn, k).is_some() {
+                a[i] = Some(i128::from(op.int_attr(itn, k).ok_or(())?));
             }
         }
-        self.assemble(op.operands(), Symbol::from_attrs(op)?, &a).map_err(|_| ())
+        self.assemble(op.operands(), Symbol::from_attrs(op, itn)?, &a).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {

@@ -254,7 +254,7 @@ impl MemItem {
         let data = ssa.op(op).data();
         let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
-        let raw = |k: u8| data.prop_or_attr_ref(slot(k).name, &unit);
+        let raw = |k: u8| data.prop_or_attr(ssa.interners(), slot(k).name);
         let cond = |k: u8| -> Option<bool> {
             let s = slot(k);
             Some(match (s.rust, s.arity) {
@@ -320,7 +320,7 @@ impl MemItem {
         let data = ssa.op(op).data();
         let unit = Attribute::Unit;
         let slot = |k: u8| &slots[usize::from(k)];
-        let raw = |k: u8| data.prop_or_attr_ref(slot(k).name, &unit);
+        let raw = |k: u8| data.prop_or_attr(ssa.interners(), slot(k).name);
         // 条件字段"成立"：按字段类型读出的值（`bool` 为真、`Option` 为 `Some`、`Attribute` 为 `i1` 真）
         let cond = |k: u8| -> Option<bool> {
             let s = slot(k);

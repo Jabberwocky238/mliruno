@@ -73,7 +73,7 @@ fn calls_named(c: &llvm::CallOp, suffix: &str) -> bool {
 /// `libc_args` 认名字那一半的必要条件）
 fn callee_named(ssa: &SsaCfg<'_>, op: OpId, f: impl Fn(&str) -> bool) -> bool {
     let d = ssa.op(op).data();
-    match d.prop("callee").or_else(|| d.attr("callee")).and_then(|a| a.value.as_ref()) {
+    match d.prop_or_attr(ssa.interners(), "callee") {
         Some(Attribute::SymbolRef(path)) if path.len() == 1 => f(&path[0]),
         _ => false,
     }

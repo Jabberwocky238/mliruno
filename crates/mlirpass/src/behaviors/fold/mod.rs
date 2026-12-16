@@ -384,7 +384,7 @@ impl FoldTable {
             return None;
         }
         let h = self.folds.get(o.name())?;
-        if let Some(v) = o.prop("value").or_else(|| o.attr("value")).and_then(|a| a.value.as_ref()) {
+        if let Some(v) = o.prop_or_attr(ssa.interners(), "value") {
             return Some(Cow::Borrowed(v));
         }
         match h.fold_alone(ssa, op)?.as_mut_slice() {
