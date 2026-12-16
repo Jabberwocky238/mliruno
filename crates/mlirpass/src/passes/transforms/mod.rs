@@ -87,12 +87,14 @@ mod symbol_dce;
 mod test_simplify_regions;
 mod verifier;
 mod x86_regalloc;
+mod x86_sched;
 
 pub use normalize_memrefs::NormalizeMemRefs;
 pub use flatten_memrefs::FlattenMemRefs;
 pub use fold_tensor_subset_ops::FoldTensorSubsetOps;
 pub use aarch64_regalloc::Aarch64RegAlloc;
 pub use x86_regalloc::X86RegAlloc;
+pub use x86_sched::X86Sched;
 pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;
 pub use trivial_dce::TrivialDeadCodeElimination;
