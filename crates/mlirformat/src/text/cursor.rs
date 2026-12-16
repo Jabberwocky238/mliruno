@@ -1043,7 +1043,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         for (v, t) in operands.iter().zip(&ty.inputs) {
             self.typed(ssa, *v, t.clone());
         }
-        let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
+        let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results_ty(ty.results.iter().map(|t| ssa.interners().legacy_ty(t))).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
         // 读进来是每类一组；经结构体整理成它的分组
         let Some(st) = (entry.ir.restate)(ssa.op(id).data(), ssa.interners()) else {

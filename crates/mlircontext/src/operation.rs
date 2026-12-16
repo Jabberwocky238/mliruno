@@ -479,6 +479,15 @@ impl<'a> OperationState<'a> {
         self
     }
 
+    /// A group of results, by their interned handles
+    #[inline]
+    pub fn results_ty(mut self, ts: impl IntoIterator<Item = Ty>) -> Self {
+        let n = self.results.len();
+        self.results.extend(ts.into_iter().map(ResultTy::Ty));
+        self.result_groups.push((self.results.len() - n) as u32);
+        self
+    }
+
     #[inline]
     pub fn successor(mut self, b: BlockId) -> Self {
         self.successors.push(b);
