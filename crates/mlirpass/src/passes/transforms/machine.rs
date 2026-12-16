@@ -498,6 +498,295 @@ pub(super) fn redundant_slot_stores(
     }
 }
 
+/// 分配后把"读栈槽进寄存器 R"改成直接用寄存器 V 里已有的同一个值（试验开关 `MLIRUNO_EXP_SLOTFWD`，默认关，由调用方判断）。
+/// 分配在拆分处把值存进槽，后继块里又读回别的寄存器，而原来的寄存器一直没被改写（regex epsilon_closure 的热环：
+/// `stur w23, [x29, #-4]` 之后两次 `ldur w17 / w2, [x29, #-4]`，x23 还活着）；unoalloc 的多余搬运消除只在块内，跨块就丢了。
+///
+/// 前向必然数据流（块入口取各前驱的交）：事实 = 槽 k 装着值 v，且 v 的寄存器从那以后没被改写。写槽 / 读槽产生事实；写与 k
+/// 重叠的槽、改写 v 的寄存器、调用、访存不明的 op 让事实作废。读槽 `r ← [k]` 遇到事实 `(k, v)`（同宽同种寄存器）时：
+/// - `r` 与 `v` 同一个寄存器：这次读是空操作，删掉，`r` 的用处改用 `v`；
+/// - 否则 `r` 的每个用处（[`Roles::plain_operands`]、非 tied，与读同块或经单前驱链可达，路上没有调用、没改写 v 的寄存器）
+///   改读 `v`；全部改完且分配后的物理寄存器活跃性说 R 在这次读之后已死（值也可能不经 SSA、经物理寄存器流到汇合块），
+///   删掉这次读。
+///
+/// `phys`：值的物理寄存器（sp / 零寄存器给 `None`）；`is_sp`：栈槽基址
+pub(super) fn forward_slot_reloads(
+    ssa: &mut SsaCfg<'_>,
+    region: RegionId,
+    roles: &Roles,
+    dialects: &Dialects,
+    ctx: &Context,
+    is_sp: impl Fn(&Type<'_>) -> bool,
+    phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
+) {
+    let reg = |ssa: &SsaCfg<'_>, v: ValueId| phys(ssa.value(v).ty());
+    let blocks = ssa.region(region).blocks().to_vec();
+    let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    let preds: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block().and_then(|p| index.get(&p).copied())).collect()).collect();
+    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
+        let acc = dialects.mem_access(ctx, ssa, o)?;
+        let [a] = acc.as_slice() else { return None };
+        let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
+        if a.ordered || !is_sp(ssa.value(base).ty()) {
+            return None;
+        }
+        match a.kind {
+            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, a.offset, *n), true)),
+            AccessKind::Write => Some(((base, a.offset, *n), false)),
+            _ => None,
+        }
+    };
+    let overlaps = |x: &(ValueId, i64, u64), y: &(ValueId, i64, u64)| x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64;
+    // 改写了寄存器 p：装在 p 里的事实作废
+    let kill_reg = |ssa: &SsaCfg<'_>, st: &mut Slots, p: (RegClass, u8)| st.retain(|&(_, w)| reg(ssa, w) != Some(p));
+    // 一个块从入口状态走到出口；`hits` 收集（读槽 op，事实里的值）
+    let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, hits: &mut Vec<(OpId, ValueId)>| -> Slots {
+        for &a in ssa.block(b).args() {
+            if let Some(p) = reg(ssa, a) {
+                kill_reg(ssa, &mut st, p);
+            }
+        }
+        for o in ssa.block(b).ops() {
+            if roles.is_call(ssa, o) {
+                st.clear();
+                continue;
+            }
+            let slot = slot_of(ssa, o);
+            if let Some((k, true)) = slot {
+                let r = ssa.op(o).result(0);
+                if let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && same_kind(ssa.value(v).ty(), ssa.value(r).ty()) && reg(ssa, v).is_some_and(|p| Some(p.0) == reg(ssa, r).map(|q| q.0))) {
+                    hits.push((o, v));
+                }
+            }
+            for &r in ssa.op(o).results() {
+                if let Some(p) = reg(ssa, r) {
+                    kill_reg(ssa, &mut st, p);
+                }
+            }
+            match slot {
+                Some((k, true)) => {
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    let r = ssa.op(o).result(0);
+                    if reg(ssa, r).is_some() {
+                        st.push((k, r));
+                    }
+                }
+                Some((k, false)) => {
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    if let Some(v) = roles.stored_value(ssa, o)
+                        && reg(ssa, v).is_some()
+                    {
+                        st.push((k, v));
+                    }
+                }
+                None => match dialects.mem_access(ctx, ssa, o) {
+                    None => st.clear(),
+                    Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
+                    _ => {}
+                },
+            }
+        }
+        st
+    };
+    let entry_of = |out: &[Option<Slots>], i: usize| -> Option<Slots> {
+        if i == 0 || preds[i].is_empty() {
+            return Some(Vec::new());
+        }
+        let mut it = preds[i].iter().filter_map(|&p| out[p].as_ref());
+        let mut st = it.next()?.clone();
+        for o in it {
+            st.retain(|e| o.contains(e));
+        }
+        Some(st)
+    };
+    let mut out: Vec<Option<Slots>> = vec![None; blocks.len()];
+    let mut converged = false;
+    for _ in 0..64 {
+        let mut changed = false;
+        for (i, &b) in blocks.iter().enumerate() {
+            let Some(entry) = entry_of(&out, i) else { continue };
+            let st = walk(ssa, b, entry, &mut Vec::new());
+            if out[i].as_ref() != Some(&st) {
+                out[i] = Some(st);
+                changed = true;
+            }
+        }
+        if !changed {
+            converged = true;
+            break;
+        }
+    }
+    if !converged || out.iter().any(Option::is_none) {
+        return;
+    }
+    // 交运算里没算的前驱当全集：收敛后各块入口须按全部前驱重算（上面已收敛，`out` 全有）
+    let mut hits = Vec::new();
+    for (i, &b) in blocks.iter().enumerate() {
+        let entry = entry_of(&out, i).unwrap_or_default();
+        let _ = walk(ssa, b, entry, &mut hits);
+    }
+    // 从 `o` 到 `u`（与 `o` 同块且在它之后，或所在块经单前驱链回到 `o` 的块）一路上 `p` 没被改写、没有调用
+    let intact = |ssa: &SsaCfg<'_>, o: OpId, u: OpId, p: (RegClass, u8)| -> bool {
+        let bad = |x: OpId| roles.is_call(ssa, x) || ssa.op(x).results().iter().any(|&r| reg(ssa, r) == Some(p));
+        // 从 `from` 起到 `to`（不含；`None` 为块尾）没有坏 op；`to` 不在这一段里给 `false`
+        let clean = |from: Option<OpId>, to: Option<OpId>| -> bool {
+            let mut x = from;
+            while x != to {
+                let Some(z) = x else { return false };
+                if bad(z) {
+                    return false;
+                }
+                x = ssa.op(z).next();
+            }
+            true
+        };
+        let (Some(bo), Some(mut cur)) = (ssa.op(o).parent_block(), ssa.op(u).parent_block()) else { return false };
+        if bo == cur && clean(ssa.op(o).next(), Some(u)) {
+            return true;
+        }
+        if !clean(ssa.block(cur).first_op(), Some(u)) {
+            return false;
+        }
+        for _ in 0..8 {
+            if ssa.block(cur).args().iter().any(|&a| reg(ssa, a) == Some(p)) {
+                return false;
+            }
+            let [pu] = ssa.block(cur).preds() else { return false };
+            let Some(pb) = ssa.op(pu.op).parent_block() else { return false };
+            if pb == bo {
+                return clean(ssa.op(o).next(), None);
+            }
+            if !clean(ssa.block(pb).first_op(), None) {
+                return false;
+            }
+            cur = pb;
+        }
+        false
+    };
+    let mut erase: Vec<(OpId, ValueId)> = Vec::new();
+    let mut maybe: Vec<OpId> = Vec::new();
+    for (o, v) in hits {
+        let r = ssa.op(o).result(0);
+        let (Some(pr), Some(pv)) = (reg(ssa, r), reg(ssa, v)) else { continue };
+        if pr == pv {
+            erase.push((o, v));
+            continue;
+        }
+        let uses: Vec<(OpId, usize)> = ssa.value(r).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+        let mut all = true;
+        for (u, i) in uses {
+            if roles.plain_operands(ssa, u) && roles.tied(ssa, u) != Some(i) && intact(ssa, o, u, pv) {
+                ssa.op_mut(u).set_operand(i, v);
+            } else {
+                all = false;
+            }
+        }
+        if all {
+            maybe.push(o);
+        }
+    }
+    for (o, v) in erase {
+        let r = ssa.op(o).result(0);
+        ssa.value_mut(r).replace_all_uses(v);
+        ssa.op_mut(o).erase();
+    }
+    if maybe.is_empty() {
+        return;
+    }
+    // 物理寄存器活跃性（不看 SSA 名字）：块出口活跃 = 各后继入口之并；返回处只有它读的活跃，没有后继又不是返回的终结符
+    // （尾调用等）处一切都活跃（`None`）
+    type Live = Option<Vec<(RegClass, u8)>>;
+    let succs: Vec<Vec<usize>> = blocks.iter().map(|&b| ssa.block(b).last_op().map(|t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect();
+    let add = |l: &mut Live, p: (RegClass, u8)| {
+        if let Some(v) = l
+            && !v.contains(&p)
+        {
+            v.push(p);
+        }
+    };
+    // 从块出口往回走到 `stop`（不含）之后，给出 `stop` 之后的活跃集；`stop = None` 走完整块给入口
+    let back = |ssa: &SsaCfg<'_>, b: BlockId, mut l: Live, stop: Option<OpId>| -> Live {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for &x in ops.iter().rev() {
+            if Some(x) == stop {
+                return l;
+            }
+            for &r in ssa.op(x).results() {
+                if let (Some(v), Some(p)) = (l.as_mut(), reg(ssa, r)) {
+                    v.retain(|&q| q != p);
+                }
+            }
+            for &a in ssa.op(x).operands() {
+                if let Some(p) = reg(ssa, a) {
+                    add(&mut l, p);
+                }
+            }
+        }
+        for &a in ssa.block(b).args() {
+            if let (Some(v), Some(p)) = (l.as_mut(), reg(ssa, a)) {
+                v.retain(|&q| q != p);
+            }
+        }
+        l
+    };
+    let exit_of = |ins: &[Live], i: usize| -> Live {
+        let b = blocks[i];
+        if succs[i].is_empty() {
+            let last = ssa.block(b).last_op();
+            return if last.is_some_and(|t| roles.is_ret(ssa, t)) { Some(Vec::new()) } else { None };
+        }
+        let mut l: Live = Some(Vec::new());
+        for &s in &succs[i] {
+            match &ins[s] {
+                None => return None,
+                Some(v) => {
+                    for &p in v {
+                        add(&mut l, p);
+                    }
+                }
+            }
+        }
+        l
+    };
+    let mut ins: Vec<Live> = vec![Some(Vec::new()); blocks.len()];
+    let mut stable = false;
+    for _ in 0..128 {
+        let mut changed = false;
+        for i in (0..blocks.len()).rev() {
+            let l = back(ssa, blocks[i], exit_of(&ins, i), None);
+            let grew = match (&ins[i], &l) {
+                (Some(a), Some(b)) => b.iter().any(|p| !a.contains(p)) || a.len() != b.len(),
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if grew {
+                ins[i] = l;
+                changed = true;
+            }
+        }
+        if !changed {
+            stable = true;
+            break;
+        }
+    }
+    if !stable {
+        return;
+    }
+    // 各次读之后结果寄存器已死（按未改的 IR 一起算：删掉的都是之后不再被读的写，互不影响）
+    let dead: Vec<OpId> = maybe
+        .into_iter()
+        .filter(|&o| {
+            let r = ssa.op(o).result(0);
+            let (Some(b), Some(pr)) = (ssa.op(o).parent_block(), reg(ssa, r)) else { return false };
+            let Some(i) = index.get(&b).copied() else { return false };
+            !ssa.value(r).has_uses() && back(ssa, b, exit_of(&ins, i), Some(o)).is_some_and(|v| !v.contains(&pr))
+        })
+        .collect();
+    for o in dead {
+        ssa.op_mut(o).erase();
+    }
+}
+
 /// 分配后删掉死的写栈槽（试验开关 `MLIRUNO_EXP_DEADSLOT`，默认关，由调用方判断）：写进槽的值在任何路径上都不会再被读
 /// （下一次读之前槽已被整个改写，或走到返回）。寄存器分配复用溢出槽时，一个值溢出进去、却在寄存器里用完了，
 /// 这条写就白做了（sha512 的展开轮里 253 条写溢出槽有 130 条这样）。

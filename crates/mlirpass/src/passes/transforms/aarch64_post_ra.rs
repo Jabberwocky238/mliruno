@@ -23,10 +23,11 @@ pub struct Aarch64PostRa {
     fl: Flags,
 }
 
-/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPSKIP / QPOST
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / SLOTFWD / LDPSKIP / QPOST
 #[derive(Clone, Copy)]
 struct Flags {
     deadslot: bool,
+    slotfwd: bool,
     ldpskip: bool,
     qpost: bool,
 }
@@ -34,7 +35,7 @@ struct Flags {
 impl Default for Aarch64PostRa {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), slotfwd: on("MLIRUNO_EXP_SLOTFWD"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
     }
 }
 
@@ -64,8 +65,16 @@ impl Pass for Aarch64PostRa {
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp);
+            // 试验开关 MLIRUNO_EXP_SLOTFWD（默认关）：读回栈槽改用寄存器里已有的同一个值（跨块）；读回删掉后存进槽的那次写
+            // 多半也死了，连带删死的写栈槽
+            if self.fl.slotfwd {
+                machine::forward_slot_reloads(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), |t| match reg_of(t) {
+                    Some((c, Some(n))) if (c, n) != (unoalloc::RegClass::Int, 31) => Some((c, n)),
+                    _ => None,
+                });
+            }
             // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
-            if self.fl.deadslot {
+            if self.fl.deadslot || self.fl.slotfwd {
                 machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
             }
         }
