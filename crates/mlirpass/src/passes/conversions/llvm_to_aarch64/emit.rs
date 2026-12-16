@@ -587,6 +587,17 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
         self.v(&aarch64::AddShift { rn: a, rm: b, rd: XV, shift: 0, amount: sh })
     }
 
+    /// `a - (b << sh)`；`b` 是扩展来的、`sh` 不超过 4 时用带扩展的形式 `sub x, x, w, sxtw #sh`（同 LLVM）
+    pub(super) fn sub_lsl(&mut self, a: ValueId, b: ValueId, sh: u8) -> ValueId {
+        if sh <= 4
+            && !self.is_zero_reg(a)
+            && let Some((src, option)) = self.ext_src(b)
+        {
+            return self.v(&aarch64::SubExt { rn: a, rm: src, rd: XV, option, amount: sh });
+        }
+        self.v(&aarch64::SubShift { rn: a, rm: b, rd: XV, shift: 0, amount: sh })
+    }
+
     /// `v` 是从低 8 / 16 / 32 位扩展到 64 位的（`ubfm` / `sbfm x, x, #0, #7|15|31`，即 uxtb … sxtw）时的
     /// （源，带扩展形式的 option）：`add` / `sub` / 寄存器偏移的取数存数直接读源
     pub(super) fn ext_src(&self, v: ValueId) -> Option<(ValueId, u8)> {
@@ -1624,6 +1635,8 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         };
         Some(match scale {
             s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
+            // 负的 2 的幂（倒着走的指针 `p - i * 16`）：`sub x, base, x, lsl #4`（同 LLVM），不装常量再乘
+            s if s < 0 && s.unsigned_abs().is_power_of_two() && s.unsigned_abs() < 1 << 6 => e.sub_lsl(acc, x, s.unsigned_abs().trailing_zeros() as u8),
             s => {
                 let k = e.li(s);
                 let z = e.mul(x, k);
