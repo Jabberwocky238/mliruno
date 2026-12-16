@@ -12,7 +12,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
+use mlircontext::{Attribute, Dim, FloatKind, OpId, Type, ValueId};
 use mlirformat::{SsaCfg, Symbol};
 use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, ReturnOp};
 
@@ -41,7 +41,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
             Init::External
         };
         let align = match &self.alignment {
-            Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| err("坏的 alignment"))?,
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
             _ => 1,
         };
         let section = match &self.section {
@@ -70,26 +70,26 @@ fn value_bytes(a: &Attribute<'_>, ty: &str, layout: &Layout) -> Result<Vec<u8>, 
         b
     };
     match a {
-        Attribute::Int { lit, .. } => {
-            let x: i128 = match lit.strip_prefix("0x") {
-                Some(h) => u128::from_str_radix(h, 16).map(|u| u as i128),
-                None => lit.parse(),
-            }
-            .map_err(|_| format!("坏的整数 {lit}"))?;
-            Ok(order(x.to_le_bytes()[..size()?].to_vec()))
+        // 整数（含浮点类型的 0x 位型写法）：按初值的字节数读成整数（截到位宽），低位字节就是初值
+        Attribute::Int { .. } => {
+            let n = size()?;
+            let w = u32::try_from(n * 8).map_err(|_| format!("不支持的类型 {ty}"))?;
+            let x = a.int_at(&Type::int(w)).ok_or_else(|| format!("坏的整数 {a}"))?.signed();
+            Ok(order(x.to_le_bytes()[..n].to_vec()))
         }
         Attribute::Bool(b) => Ok(order({
             let mut v = vec![0u8; size()?];
             v[0] = u8::from(*b);
             v
         })),
-        Attribute::Float { lit, .. } => {
-            let bits: u64 = match (lit.strip_prefix("0x"), size()?) {
-                (Some(h), _) => u64::from_str_radix(h, 16).map_err(|_| format!("坏的浮点 {lit}"))?,
-                (None, 4) => u64::from(lit.parse::<f32>().map_err(|_| format!("坏的浮点 {lit}"))?.to_bits()),
-                (None, 8) => lit.parse::<f64>().map_err(|_| format!("坏的浮点 {lit}"))?.to_bits(),
-                (None, n) => return Err(format!("{n} 字节的浮点初值不支持")),
+        Attribute::Float { .. } => {
+            let kind = match size()? {
+                2 => FloatKind::F16,
+                4 => FloatKind::F32,
+                8 => FloatKind::F64,
+                n => return Err(format!("{n} 字节的浮点初值不支持")),
             };
+            let bits = a.float_at(&Type::Float(kind)).ok_or_else(|| format!("坏的浮点 {a}"))?.bits;
             Ok(order(bits.to_le_bytes()[..size()?].to_vec()))
         }
         Attribute::Str { lit, .. } => unescape(lit),

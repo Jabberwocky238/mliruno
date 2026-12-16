@@ -30,7 +30,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
         let elem = elem_size(&s.elem, layout).ok_or_else(|| err(&format!("不支持的元素类型 {}", s.elem)))?;
         let size = count * elem;
         let align = match &self.alignment {
-            Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| err("坏的 alignment"))?,
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).ok_or_else(|| err("坏的 alignment"))?,
             Some(_) => return Err(err("坏的 alignment")),
             None if size > 16 => 16,
             None => elem,
