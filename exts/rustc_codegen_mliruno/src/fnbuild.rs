@@ -130,8 +130,6 @@ struct FnB<'s, 'tcx, 'u> {
     move_arg: bool,
     /// 试验开关 MLIRUNO_EXP_NEONINTR（见 [`FnB::neon_call`]）
     neon_intr: bool,
-    /// 试验开关 MLIRUNO_EXP_UNINITCONST（见 [`FnB::all_uninit`]）
-    uninit_const: bool,
     /// 试验开关 MLIRUNO_EXP_PTRATTR（见 [`FnB::pointee_attrs`]）
     ptr_attr: bool,
     /// 入口块（alloca 与形参落地）
@@ -145,10 +143,10 @@ struct FnB<'s, 'tcx, 'u> {
 }
 
 /// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
-/// `indnoalias` / `move_arg` / `neon_intr` / `uninit_const`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG / MLIRUNO_EXP_NEONINTR /
-/// MLIRUNO_EXP_UNINITCONST（建 CGU 时读一次）。
+/// `indnoalias` / `move_arg` / `neon_intr` / `ptr_attr`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG / MLIRUNO_EXP_NEONINTR /
+/// MLIRUNO_EXP_PTRATTR（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool, uninit_const: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
@@ -171,7 +169,6 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         indnoalias,
         move_arg,
         neon_intr,
-        uninit_const,
         ptr_attr,
         entry: BlockId::default(),
         blocks: Vec::new(),
@@ -1016,23 +1013,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let m = self.scalar_const(b, u128::from(meta))?;
                 Ok(V::Pair(p, m))
             }
-            (K::Indirect { alloc_id, offset }, Repr::Mem) if self.uninit_const && self.all_uninit(alloc_id, offset, l.size) => {
-                Ok(V::Mem(self.alloca_of(Type::int(8), l.size.bytes().max(1), l.align.bytes())))
-            }
             (K::Indirect { alloc_id, offset }, Repr::Mem) => Ok(V::Mem(self.global_ptr(alloc_id, offset.bytes())?)),
             _ => Err(Uncovered::any()),
         }
-    }
-
-    /// 试验开关（验证中，默认关，MLIRUNO_EXP_UNINITCONST）：全局分配 `id` 里 `[off, off + size)` 一个字节都没初始化
-    /// （`[MaybeUninit<u8>; N]::uninit()` 一类）。这样的按内存传的常量换成一个没写过的栈槽：原来生成全 0 的常量全局量、每次
-    /// `memcpy` 过去（serde_json 每写一个整数的 `itoa::Buffer::new()` 拷 40 字节），换了以后中端"从没写过的对象复制"规则删掉复制、
-    /// 栈槽随之删掉（同 cg_llvm：undef 常量不拷）
-    fn all_uninit(&self, id: rustc_middle::mir::interpret::AllocId, off: Size, size: Size) -> bool {
-        use rustc_middle::mir::interpret::{GlobalAlloc, InitChunk, alloc_range};
-        let GlobalAlloc::Memory(a) = self.cx.tcx.global_alloc(id) else { return false };
-        let a = a.inner();
-        off + size <= a.size() && a.init_mask().range_as_init_chunks(alloc_range(off, size)).all(|c| matches!(c, InitChunk::Uninit(_)))
     }
 
     /// 同 function.rs 的 `alloc_scalar`：全局分配里的一个标量
