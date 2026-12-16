@@ -715,13 +715,34 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
     let mut prop_names = Vec::new();
     let prop_inits: Vec<TokenStream> = s
         .props()
-        .map(|f| {
+        .enumerate()
+        .map(|(k, f)| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as ::mliruno::format::PropValue>::from_attr(op.prop_or_attr_ref(#name, &__unit), &#sp)?)
+            quote!(#id: <#ty as ::mliruno::format::PropValue>::from_attr(__props[#k], &#sp)?)
         })
         .collect();
+    // 属性只扫一遍、按名字分派到各字段（同 `prop_or_attr_ref`：先 properties 后可丢弃属性，同名取第一个）；
+    // 原来每个字段各线性找一遍，`get::<T>()` 是热路径
+    let n_props = prop_names.len();
+    let props_scan = if n_props == 0 {
+        quote!()
+    } else {
+        let ks = 0..n_props;
+        quote! {
+            let mut __props: [::core::option::Option<&::mliruno::context::Attribute<'a>>; #n_props] = [::core::option::Option::None; #n_props];
+            for __a in op.props().iter().chain(op.attrs()) {
+                let __k = match &*__a.name {
+                    #(#prop_names => #ks,)*
+                    _ => continue,
+                };
+                if __props[__k].is_none() {
+                    __props[__k] = ::core::option::Option::Some(__a.value.as_ref().unwrap_or(&__unit));
+                }
+            }
+        }
+    };
     // 每个 op 只留一份：注册表的各包装（accepts / restate / verify / print …）与 `get::<T>()` 都转调它，不各内联一份（编译时间，X 节 47–49）
     Ok(quote! {
             #[inline(never)]
@@ -732,6 +753,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 }
                 // unit 属性借用它，不必逐个克隆属性
                 let __unit = ::mliruno::context::Attribute::Unit;
+                #props_scan
                 #op_setup
                 #res_setup
                 #reg_setup
