@@ -23,8 +23,8 @@ pub(super) struct Folded {
 }
 
 fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
-    let t = rw.ssa().value(v).ty().clone().into_static();
-    Some(MemRefType::try_from(&t).ok()?.shape()?.len())
+    let t = rw.ssa().value(v).ty();
+    Some(MemRefType::try_from(t).ok()?.shape()?.len())
 }
 
 /// 末尾 `n` 组都只有一维（上游 `hasTrivialReassociationSuffix`）

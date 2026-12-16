@@ -1403,14 +1403,14 @@ impl Isa for Aarch64 {
     }
 
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let t = cx.ssa.value(src).ty().clone().into_static();
-        if let Ok(f) = Fpr::try_from(&t) {
+        let t = cx.ssa.value(src).ty();
+        if let Ok(f) = Fpr::try_from(t) {
             if f.size == FpSize::Q {
                 return cx.val(c, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
             }
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
-        let wide = Gpr::try_from(&t).map_or(true, |g| g.wide);
+        let wide = Gpr::try_from(t).map_or(true, |g| g.wide);
         cx.val(c, &aarch64::AddImm { rn: src, rd: Gpr { wide, num: Some(dst) }, imm: Lo12::Imm(0), lsl12: false })
     }
 

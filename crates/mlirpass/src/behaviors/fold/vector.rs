@@ -1021,8 +1021,8 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let vty = ssa.value(self.value_to_store).ty().clone();
-        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &vty) {
+        let vty = ssa.value(self.value_to_store).ty();
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, vty) {
             return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
         }
         let base = super::memref::cast_source(ssa, self.base)?;

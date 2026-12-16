@@ -302,7 +302,7 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
         if !(a || b || c) {
             return false;
         }
-        let src = rw.ssa().value(r.source).ty().clone().into_static();
+        let src = rw.ssa().value(r.source).ty();
         let Some(shape) = src.shape().map(<[Dim]>::to_vec) else { return false };
         // 上游 `verifyInBoundsSlice`：静态切片要落在源形状之内
         for (i, d) in shape.iter().enumerate() {
@@ -317,7 +317,7 @@ impl<'a> Rule<'a> for SubViewConstantArgumentFolder {
                 return false;
             }
         }
-        let Some(ty) = SubViewType::infer(rw.ssa(), &src, r, [&offsets, &sizes, &strides]) else { return false };
+        let Some(ty) = SubViewType::infer(rw.ssa(), src, r, [&offsets, &sizes, &strides]) else { return false };
         SubViewType::replace(rw, op, r, r.source, [&offsets, &sizes, &strides], ty);
         true
     }
@@ -334,9 +334,9 @@ impl<'a> Rule<'a> for SubViewOpMemRefCastFolder {
             return false;
         }
         let Some(source) = cast_foldable_into_consumer(rw.ssa(), r.source) else { return false };
-        let src = rw.ssa().value(source).ty().clone().into_static();
+        let src = rw.ssa().value(source).ty();
         let (offsets, sizes, strides) = (mixed(&r.static_offsets, &r.offsets), mixed(&r.static_sizes, &r.sizes), mixed(&r.static_strides, &r.strides));
-        let Some(ty) = SubViewType::infer(rw.ssa(), &src, r, [&offsets, &sizes, &strides]) else { return false };
+        let Some(ty) = SubViewType::infer(rw.ssa(), src, r, [&offsets, &sizes, &strides]) else { return false };
         let result_ty = rw.ssa().interners().legacy_ty(&ty);
         let n = rw.create_value(&memref::SubViewOp { source, result: result_ty, ..r.clone() }, op);
         // 同类型的 cast 会被折掉，不建
@@ -354,7 +354,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
 
     /// 秩不变、偏移全 0、步长全 1、大小等于源的静态形状
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src = rw.ssa().value(r.source).ty().clone().into_static();
+        let src = rw.ssa().value(r.source).ty();
         let (Some(ss), Some(rs)) = (src.shape(), rw.ssa().interners().legacy_type(r.result).shape()) else { return false };
         if ss.len() != rs.len() {
             return false;
@@ -368,7 +368,7 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
             return false;
         }
         let dest_ty = r.result;
-        let v = if src == *rw.ssa().interners().legacy_type(r.result) { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if *src == *rw.ssa().interners().legacy_type(r.result) { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }

@@ -109,12 +109,12 @@ fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, to: Type<'static>) -
 
 /// 值拆成若干 `dst`（MLIR `decomposeValueImpl`）：聚合逐成员拆，指针等不定长的原样，数值按位宽 zext / 拆向量
 fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'static>, out: &mut Vec<ValueId>) {
-    let st = rw.ssa().value(src).ty().owned();
-    if st == *dst {
+    let st = rw.ssa().value(src).ty();
+    if *st == *dst {
         out.push(src);
         return;
     }
-    if let Some(ms) = members(&st) {
+    if let Some(ms) = members(st) {
         for (i, m) in ms.into_iter().enumerate() {
             let h_res = rw.ssa().interners().legacy_ty(&m);
             let e = Cast::make(rw, op, &llvm::ExtractValueOp { container: src, position: Attribute::dense_i64(&[i as i64]), res: h_res, ..Default::default() });
@@ -122,18 +122,18 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
         }
         return;
     }
-    if !plain(&st) {
+    if !plain(st) {
         out.push(src);
         return;
     }
-    let (sb, db) = (width(&st).unwrap_or(0), width(dst).unwrap_or(32));
+    let (sb, db) = (width(st).unwrap_or(0), width(dst).unwrap_or(32));
     if sb == db {
         out.push(bitcast(rw, op, src, dst.clone()));
         return;
     }
     let mut src = src;
     if db > sb {
-        if st != Type::int(sb) {
+        if *st != Type::int(sb) {
             src = bitcast(rw, op, src, Type::int(sb));
         }
         let h_res = rw.ssa().interners().legacy_ty(&Type::int(db));
@@ -142,7 +142,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     }
     let n = sb.div_ceil(db);
     if n * db != sb {
-        if st != Type::int(sb) {
+        if *st != Type::int(sb) {
             src = bitcast(rw, op, src, Type::int(sb));
         }
         let h_res = rw.ssa().interners().legacy_ty(&Type::int(n * db));

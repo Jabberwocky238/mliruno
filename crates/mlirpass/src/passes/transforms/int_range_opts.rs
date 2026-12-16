@@ -210,8 +210,8 @@ fn narrow_type(t: &Type<'_>, w: u32) -> Type<'static> {
 
 /// 插截断 / 扩展（上游 `doCast`）
 fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: &Type<'static>, kind: CastKind, at: At) -> ValueId {
-    let st = rw.ssa().value(src).ty().owned();
-    if st == *dst {
+    let st = rw.ssa().value(src).ty();
+    if *st == *dst {
         return src;
     }
     let index = matches!(st.element_type(), Type::Index) || matches!(dst.element_type(), Type::Index);
@@ -221,7 +221,7 @@ fn do_cast(rw: &mut Rewriter<'_, '_>, src: ValueId, dst: &Type<'static>, kind: C
         } else {
             rw.create_at(&arith::IndexCastUI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
         }
-    } else if ConstantIntRanges::storage_width(dst) < ConstantIntRanges::storage_width(&st) {
+    } else if ConstantIntRanges::storage_width(dst) < ConstantIntRanges::storage_width(st) {
         rw.create_at(&arith::TruncI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
     } else if kind == CastKind::Signed {
         rw.create_at(&arith::ExtSI { input: src, out: rw.ssa().interners().legacy_ty(&dst), ..Default::default() }, at)
@@ -351,15 +351,15 @@ impl IntRangeNarrowing {
         let Some(x) = rw.ssa().op(o).get::<arith::CmpI>() else { return false };
         let Some(rs) = Self::collect(ranges, &[x.lhs, x.rhs]) else { return false };
         let signed = matches!(x.predicate, CmpIPredicate::sge | CmpIPredicate::sgt | CmpIPredicate::sle | CmpIPredicate::slt);
-        let src = rw.ssa().value(x.lhs).ty().owned();
+        let src = rw.ssa().value(x.lhs).ty();
         for &w in &self.widths {
             let (lk, rk) = (CastKind::of(&rs[0], w), CastKind::of(&rs[1], w));
             let kind = lk.merge(rk).merge(if signed { CastKind::Signed } else { CastKind::Both });
             if kind == CastKind::None {
                 continue;
             }
-            let target = narrow_type(&src, w);
-            if target == src {
+            let target = narrow_type(src, w);
+            if target == *src {
                 continue;
             }
             let at = At::Before(o);

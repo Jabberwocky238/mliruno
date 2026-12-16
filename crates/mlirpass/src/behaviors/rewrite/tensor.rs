@@ -186,10 +186,10 @@ fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_t
     if !s.fold(rw, true) || !s.in_bounds(&tensor_shape(dest_ty)?) {
         return None;
     }
-    let src_ty = rw.ssa().value(source).ty().clone().into_static();
-    let rank = tensor_shape(&src_ty)?.len();
+    let src_ty = rw.ssa().value(source).ty();
+    let rank = tensor_shape(src_ty)?.len();
     let ty = canonical_source_type(rank, dest_ty, &s.static_sizes())?;
-    Some(if ty != src_ty { rw.create_value(&tensor::CastOp { source, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, cast_before) } else { source })
+    Some(if ty != *src_ty { rw.create_value(&tensor::CastOp { source, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, cast_before) } else { source })
 }
 
 /// `tensor.insert_slice` 的常量参数并进静态数组
@@ -362,8 +362,8 @@ impl<'a> Rule<'a> for ChainedTensorCast {
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
-        let src_ty = rw.ssa().value(inner.source).ty().clone().into_static();
-        let (Some(src), Some(mid), Some(res)) = (ranked_or_not(&src_ty), ranked_or_not(rw.ssa().interners().legacy_type(inner.dest)), ranked_or_not(rw.ssa().interners().legacy_type(r.dest))) else {
+        let src_ty = rw.ssa().value(inner.source).ty();
+        let (Some(src), Some(mid), Some(res)) = (ranked_or_not(src_ty), ranked_or_not(rw.ssa().interners().legacy_type(inner.dest)), ranked_or_not(rw.ssa().interners().legacy_type(r.dest))) else {
             return false;
         };
         if src_ty.element_type() != rw.ssa().interners().legacy_type(inner.dest).element_type() || rw.ssa().interners().legacy_type(inner.dest).element_type() != rw.ssa().interners().legacy_type(r.dest).element_type() {
@@ -438,11 +438,11 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
         let Some(slice) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ExtractSliceOp>()) else {
             return false;
         };
-        let source_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        let (Some(res), Some(src)) = (tensor_shape(rw.ssa().interners().legacy_type(r.dest)), tensor_shape(&source_ty)) else {
+        let source_ty = rw.ssa().value(r.source).ty();
+        let (Some(res), Some(src)) = (tensor_shape(rw.ssa().interners().legacy_type(r.dest)), tensor_shape(source_ty)) else {
             return false;
         };
-        if !preserves_static_information(&source_ty, rw.ssa().interners().legacy_type(r.dest)) || res == src {
+        if !preserves_static_information(source_ty, rw.ssa().interners().legacy_type(r.dest)) || res == src {
             return false;
         }
         let mut sizes = mixed(&slice.static_sizes, &slice.sizes);
@@ -648,8 +648,8 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
     type Root = tensor::CastOp;
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let source_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        if !preserves_static_information(&source_ty, rw.ssa().interners().legacy_type(r.dest)) {
+        let source_ty = rw.ssa().value(r.source).ty();
+        if !preserves_static_information(source_ty, rw.ssa().interners().legacy_type(r.dest)) {
             return false;
         }
         let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
@@ -761,8 +761,8 @@ impl<'a> Rule<'a> for InferConcatOperandTypes {
         for (i, (&x, s)) in r.inputs.iter().zip(&shapes).enumerate() {
             shape[dim] = s[dim];
             let ty = Type::tensor(&shape, elem.clone());
-            let operand_ty = rw.ssa().value(x).ty().clone().into_static();
-            if preserves_static_information(&ty, &operand_ty) {
+            let operand_ty = rw.ssa().value(x).ty();
+            if preserves_static_information(&ty, operand_ty) {
                 continue;
             }
             let dest_ty = rw.ssa().interners().legacy_ty(&ty);

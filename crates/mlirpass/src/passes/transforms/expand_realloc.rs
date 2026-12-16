@@ -88,8 +88,8 @@ impl Expansion<'_, '_, '_> {
             Some(_) => Some(None),
             None => None,
         };
-        let src_ty = self.rw.ssa().value(r.source).ty().clone().into_static();
-        let (Some(in_size), Some(out_size)) = (dim0(&src_ty), dim0(self.rw.ssa().interners().legacy_type(r.result))) else {
+        let src_ty = self.rw.ssa().value(r.source).ty();
+        let (Some(in_size), Some(out_size)) = (dim0(src_ty), dim0(self.rw.ssa().interners().legacy_type(r.result))) else {
             return Err(String::from("'memref.realloc' 的源与结果须是一维 memref"));
         };
         // 旧大小：静态的建常量，动态的取 `memref.dim`

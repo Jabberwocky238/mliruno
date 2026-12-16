@@ -205,9 +205,9 @@ impl<'c> Conv<'c> {
 
     /// 走 LLVM 类型转换器的操作数（上游 `ConvertOpToLLVMPattern` 的 adaptor）：类型要变时接 `unrealized_conversion_cast`
     fn llvm_operand(&self, ssa: &mut SsaCfg<'_>, v: ValueId, at: At) -> ValueId {
-        let ty = ssa.value(v).ty().clone().into_static();
-        let conv = self.types.convert(&ty);
-        if conv == ty {
+        let ty = ssa.value(v).ty();
+        let conv = self.types.convert(ty);
+        if conv == *ty {
             return v;
         }
         let h2 = ssa.interners().legacy_ty(&conv);

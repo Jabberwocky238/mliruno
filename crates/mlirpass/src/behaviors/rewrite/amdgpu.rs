@@ -256,7 +256,7 @@ impl<'a> Rule<'a> for PackScales {
             }
             let Some(ext) = ssa.value(ins.value_to_store).defining::<vector::ExtractOp>() else { return false };
             let src = ext.source;
-            let src_ty = ssa.value(src).ty().owned();
+            let src_ty = ssa.value(src).ty();
             let Some(shape) = src_ty.dims() else { return false };
             if shape.contains(&Dim::DYNAMIC) {
                 return false;

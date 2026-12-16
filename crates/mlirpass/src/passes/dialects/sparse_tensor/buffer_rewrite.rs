@@ -73,9 +73,9 @@ fn value_at(rw: &mut Rewriter<'_, '_>, t: &impl for<'b> mlircontext::Op<'b>, at:
 /// `buffer[offset .. offset + size]` 的一维子视图（偏移、大小、步长都按值给，同上游）
 fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: ValueId, at: At) -> Option<ValueId> {
     let one = index(rw, 1, at);
-    let src = rw.ssa().value(buffer).ty().owned();
+    let src = rw.ssa().value(buffer).ty();
     let d = i64::MIN;
-    let result = ViewTypes::subview(&src, &[d], &[d], &[d], &[d])?;
+    let result = ViewTypes::subview(src, &[d], &[d], &[d], &[d])?;
     let dynamic = Attribute::dense_i64(&[d]);
     let v = memref::SubViewOp {
         source: buffer,

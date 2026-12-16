@@ -62,9 +62,9 @@ enum Split {
 
 /// 循环迭代参数的拆法
 fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> Option<Split> {
-    let ty = ssa.value(arg).ty().owned();
+    let ty = ssa.value(arg).ty();
     let layout = ls.value(ssa, arg).or_else(|| ls.value(ssa, res));
-    if let Some(td) = TensorDesc::of(&ty) {
+    if let Some(td) = TensorDesc::of(ty) {
         let l = td.layout.clone()?;
         let inst = l.inst_data();
         if inst.is_empty() || !l.for_subgroup() {
@@ -75,7 +75,7 @@ fn split_of(ssa: &SsaCfg<'_>, ls: &mut Layouts, arg: ValueId, res: ValueId) -> O
         d.layout = l.drop_inst_data();
         return Some(Split::Desc(d.ty()));
     }
-    let dims = fixed_dims(&ty)?;
+    let dims = fixed_dims(ty)?;
     let l = layout.filter(Layout::for_subgroup)?;
     let inst = l.inst_data();
     (!inst.is_empty() && inst != dims && inst.len() == dims.len() && dims.iter().zip(&inst).all(|(d, t)| *t > 0 && d % t == 0)).then_some(Split::Vector(inst))

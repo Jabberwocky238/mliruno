@@ -295,8 +295,8 @@ pub fn trivially_shardable(p: &mut Partitioner<'_, '_>, op: OpId, result_shardin
     let c = p.clone_mapped(op);
     let n = p.ssa().op(c).results().len();
     for (i, s) in result_shardings.iter().enumerate().take(n) {
-        let ty = p.ssa().value(p.ssa().op(op).result(i)).ty().clone();
-        let new = p.shard_type(&ty, s);
+        let ty = p.ssa().value(p.ssa().op(op).result(i)).ty();
+        let new = p.shard_type(ty, s);
         let h_ty = p.ssa().interners().legacy_ty(&new);
         p.set_result_type(c, i, h_ty);
     }

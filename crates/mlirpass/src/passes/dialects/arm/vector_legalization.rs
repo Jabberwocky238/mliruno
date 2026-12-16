@@ -438,7 +438,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
         let store_row = at.add(slice_idx, w.indices[0]);
         let store_col = at.add(tile_col, w.indices[1]);
         let slice_mask = mask.map(|m| {
-            let mty = at.rw.ssa().value(m).ty().clone().into_static();
+            let mty = at.rw.ssa().value(m).ty();
             let row_ty = Type::vector(&mty.dims().map_or(vec![], |d| d[1..].to_vec()), &[true], Type::I1);
             let e = vector::ExtractOp { source: m, dynamic_position: vec![slice_idx], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: at.rw.ssa().interners().legacy_ty(&row_ty), ..Default::default() };
             let sm = at.rw.create_value(&e, y);
@@ -532,8 +532,8 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
     type Root = vector::TransposeOp;
 
     fn rewrite(&self, t: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = rw.ssa().value(t.vector).ty().clone().into_static();
-        if legal_vector(&src_ty) || !legal_vector(rw.ssa().interners().legacy_type(t.result)) {
+        let src_ty = rw.ssa().value(t.vector).ty();
+        if legal_vector(src_ty) || !legal_vector(rw.ssa().interners().legacy_type(t.result)) {
             return false;
         }
         let ext = ext_of(rw.ssa(), t.vector);
@@ -577,7 +577,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         };
         let sub = at.rw.create_value(&sub, op);
         let mask = read.mask.first().map(|&m| {
-            let mty = at.rw.ssa().value(m).ty().clone().into_static();
+            let mty = at.rw.ssa().value(m).ty();
             let ms = mty.shape().map(<[Dim]>::to_vec).unwrap_or_default();
             let pd: Vec<i64> = perm.iter().map(|&p| match ms[p] { Dim::Static(n) | Dim::Scalable(n) => n, Dim::Dynamic => Dim::DYNAMIC }).collect();
             let ps: Vec<bool> = perm.iter().map(|&p| matches!(ms[p], Dim::Scalable(_))).collect();
@@ -626,9 +626,9 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
             return false;
         }
         let Some(t) = rw.ssa().value(w.value_to_store).defining::<vector::TransposeOp>() else { return false };
-        let src_ty = rw.ssa().value(t.vector).ty().clone().into_static();
+        let src_ty = rw.ssa().value(t.vector).ty();
         let (Some(src), Some(res)) = (src_ty.shape().map(<[Dim]>::to_vec), rw.ssa().interners().legacy_type(t.result).shape().map(<[Dim]>::to_vec)) else { return false };
-        if res.len() != 2 || !legal_vector(&src_ty) || legal_vector(rw.ssa().interners().legacy_type(t.result)) {
+        if res.len() != 2 || !legal_vector(src_ty) || legal_vector(rw.ssa().interners().legacy_type(t.result)) {
             return false;
         }
         let elem = rw.ssa().interners().legacy_type(t.result).element_type().clone().into_static();
@@ -715,7 +715,7 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
     type Root = vector::TransferReadOp;
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let base_ty = rw.ssa().value(r.base).ty().clone();
+        let base_ty = rw.ssa().value(r.base).ty();
         if base_ty.shaped().is_none_or(|s| s.kind != mlircontext::ShapedKind::MemRef) {
             return false;
         }

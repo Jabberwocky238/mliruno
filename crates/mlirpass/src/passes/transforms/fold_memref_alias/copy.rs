@@ -55,8 +55,8 @@ impl<'a> IndexedCopy<'a> for amdgpu::GatherToLDSOp {
     }
     /// 源在 fat_raw_buffer 地址空间时下标可能越界（越界读返回 0）
     fn inbounds(&self, rw: &Rewriter<'_, '_>) -> [bool; 2] {
-        let t = rw.ssa().value(self.src).ty().clone().into_static();
-        let fat = MemRefType::try_from(&t).ok().and_then(|m| m.memory_space().map(|a| alloc::format!("{a}"))).is_some_and(|s| s.contains("fat_raw_buffer"));
+        let t = rw.ssa().value(self.src).ty();
+        let fat = MemRefType::try_from(t).ok().and_then(|m| m.memory_space().map(|a| alloc::format!("{a}"))).is_some_and(|s| s.contains("fat_raw_buffer"));
         [!fat, true]
     }
     fn moved(&self, _: &Rewriter<'_, '_>, [s, d]: [Side; 2]) -> Self {
@@ -95,8 +95,8 @@ impl<'a> IndexedCopy<'a> for amdgpu::MakeGatherDmaBaseOp {
 }
 
 fn rank(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<usize> {
-    let t = rw.ssa().value(v).ty().clone().into_static();
-    Some(MemRefType::try_from(&t).ok()?.shape()?.len())
+    let t = rw.ssa().value(v).ty();
+    Some(MemRefType::try_from(t).ok()?.shape()?.len())
 }
 
 /// `memref.dma_start` 的操作数是一整组：

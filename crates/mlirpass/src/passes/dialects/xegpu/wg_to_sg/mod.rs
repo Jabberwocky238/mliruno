@@ -315,8 +315,8 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
         if uses.is_empty() {
             continue;
         }
-        let ty = rw.ssa().value(v).ty().owned();
-        let whole = if ps.len() == 1 && *rw.ssa().value(ps[0]).ty() == ty {
+        let ty = rw.ssa().value(v).ty();
+        let whole = if ps.len() == 1 && *rw.ssa().value(ps[0]).ty() == *ty {
             ps[0]
         } else {
             let at = match rw.ssa().value(ps[ps.len() - 1]).def() {
@@ -324,7 +324,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
                 Def::Arg(b, _) => At::Start(b),
                 Def::Forward => continue,
             };
-            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(&ty)];
+            let h_outputs = alloc::vec![rw.ssa().interners().legacy_ty(ty)];
             let c = rw.create_at(&builtin::UnrealizedConversionCast { inputs: ps.clone(), outputs: h_outputs, ..Default::default() }, at);
             rw.ssa().op(c).result(0)
         };

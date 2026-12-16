@@ -69,8 +69,8 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
         let Some(em) = rw.ssa().op(def).get::<memref::ExtractStridedMetadataOp>() else { return false };
         let results: Vec<Bound> = rw.ssa().op(def).results().iter().map(|&v| Bound::Value(v)).collect();
         let rank = em.sizes.len();
-        let src_ty = rw.ssa().value(em.source).ty().clone().into_static();
-        let Some(meta) = Constified::of(rw, &src_ty, results[1], &results[2..2 + rank], &results[2 + rank..]) else { return false };
+        let src_ty = rw.ssa().value(em.source).ty();
+        let Some(meta) = Constified::of(rw, src_ty, results[1], &results[2..2 + rank], &results[2 + rank..]) else { return false };
         let offsets = mixed(&r.static_offsets, &r.offsets);
         let Some(&offset) = offsets.first() else { return false };
         let Some(cast) = Constified::of(rw, rw.ssa().interners().legacy_type(r.result), offset, &mixed(&r.static_sizes, &r.sizes), &mixed(&r.static_strides, &r.strides)) else { return false };
@@ -80,7 +80,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
             return true;
         }
         let dest_ty = r.result;
-        let v = if src_ty == *rw.ssa().interners().legacy_type(r.result) { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
+        let v = if *src_ty == *rw.ssa().interners().legacy_type(r.result) { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -139,8 +139,8 @@ impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
         let results = rw.ssa().op(op).results().to_vec();
         let rank = r.sizes.len();
         let as_bounds: Vec<Bound> = results.iter().map(|&v| Bound::Value(v)).collect();
-        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        let Some(c) = Constified::of(rw, &src_ty, as_bounds[1], &as_bounds[2..2 + rank], &as_bounds[2 + rank..]) else { return false };
+        let src_ty = rw.ssa().value(r.source).ty();
+        let Some(c) = Constified::of(rw, src_ty, as_bounds[1], &as_bounds[2..2 + rank], &as_bounds[2 + rank..]) else { return false };
         let mut changed = false;
         for (&v, b) in results[1..].iter().zip(core::iter::once(c.offset).chain(c.sizes).chain(c.strides)) {
             // 没有用处的不物化常量，免得驱动来回改

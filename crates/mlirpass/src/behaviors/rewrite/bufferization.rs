@@ -205,9 +205,9 @@ impl<'a> Rule<'a> for SimplifyClones {
             rw.erase(op);
             return true;
         }
-        let src_ty = rw.ssa().value(r.input).ty().clone().into_static();
+        let src_ty = rw.ssa().value(r.input).ty();
         let output = rw.ssa().interners().legacy_type(r.output).clone();
-        if src_ty != output && !MemRefCast::compatible(&src_ty, &output) {
+        if *src_ty != output && !MemRefCast::compatible(src_ty, &output) {
             return false;
         }
         let fx = Effects { rw };
@@ -241,7 +241,7 @@ impl<'a> Rule<'a> for SimplifyClones {
             pos = ssa.op(p).next();
         }
         let dest_ty = rw.ssa().interners().legacy_ty(&output);
-        let source = if src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: dest_ty, ..Default::default() }, op) } else { r.input };
+        let source = if *src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: dest_ty, ..Default::default() }, op) } else { r.input };
         rw.replace(op, &[source]);
         rw.erase(redundant);
         true
@@ -298,7 +298,7 @@ impl<'a> Rule<'a> for ToBufferOfCast {
 
     fn rewrite(&self, r: &bufferization::ToBufferOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.tensor).defining::<tensor::CastOp>() else { return false };
-        let src = rw.ssa().value(c.source).ty().clone().into_static();
+        let src = rw.ssa().value(c.source).ty();
         let Some(shape) = src.shape().map(<[Dim]>::to_vec) else { return false };
         let buffer = rw.ssa().interners().legacy_type(r.buffer).clone();
         if MemRefType::try_from(&buffer).is_err() {

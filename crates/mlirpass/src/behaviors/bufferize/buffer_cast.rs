@@ -18,11 +18,11 @@ pub(crate) struct BufferCast<'r, 's, 'a> {
 impl BufferCast<'_, '_, '_> {
     /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）
     pub(crate) fn cast_or_realloc(&mut self, v: ValueId, dest: Type<'static>, before: OpId) -> Option<ValueId> {
-        let src = self.rw.ssa().value(v).ty().owned();
+        let src = self.rw.ssa().value(v).ty();
         if src.element_type() != dest.element_type() || src.shape().map(<[_]>::len) != dest.shape().map(<[_]>::len) {
             return None;
         }
-        if MemRefCast::compatible(&src, &dest) && MemRefCast::guaranteed(&src, &dest) {
+        if MemRefCast::compatible(src, &dest) && MemRefCast::guaranteed(src, &dest) {
             return Some(self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, before));
         }
         let mut dynamic = Vec::new();
@@ -43,20 +43,20 @@ impl BufferCast<'_, '_, '_> {
     pub(crate) fn fold_to_buffer(&mut self, op: OpId) -> bool {
         let Some(tb) = self.rw.ssa().op(op).get::<bufferization::ToBufferOp>() else { return false };
         let Some(tt) = self.rw.ssa().value(tb.tensor).defining::<bufferization::ToTensorOp>() else { return false };
-        let src = self.rw.ssa().value(tt.buffer).ty().owned();
+        let src = self.rw.ssa().value(tt.buffer).ty();
         let dest = self.rw.ssa().interners().legacy_type(tb.buffer).clone();
-        if src == dest {
+        if *src == dest {
             self.rw.replace(op, &[tt.buffer]);
             return true;
         }
         let ranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| m.has_rank());
         let unranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| !m.has_rank());
-        let replacement = if ranked(&src) && ranked(&dest) {
+        let replacement = if ranked(src) && ranked(&dest) {
             match self.cast_or_realloc(tt.buffer, dest, op) {
                 Some(v) => v,
                 None => return false,
             }
-        } else if unranked(&src) && ranked(&dest) {
+        } else if unranked(src) && ranked(&dest) {
             return false;
         } else {
             self.rw.create_value(&memref::CastOp { source: tt.buffer, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, op)

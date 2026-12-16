@@ -827,9 +827,9 @@ impl<'a> Rule<'a> for Bitcast {
 /// `index_cast` / `index_castui`：转换后按位宽比较，宽了扩展、窄了截断、一样直接用
 /// memref 之间的转换（`index_cast` / `bitcast`）：两边转成同一个描述符就是原值（同 MLIR：转换后类型相同则直接替换）
 fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, op: OpId) -> bool {
-    let in_ty = rw.ssa().value(input).ty().clone();
+    let in_ty = rw.ssa().value(input).ty();
     let is_memref = |ty: &Type<'_>| MemRefType::try_from(ty).is_ok();
-    if !is_memref(&in_ty) || !is_memref(out) || t.convert(&in_ty) != t.convert(out) {
+    if !is_memref(in_ty) || !is_memref(out) || t.convert(in_ty) != t.convert(out) {
         return false;
     }
     let v = Cast::operand(rw, t, input, op);
@@ -971,8 +971,8 @@ impl<'a> Rule<'a> for Select {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let cond_ty = rw.ssa().value(r.condition).ty().clone();
-        if !self.0.direct(&cond_ty) {
+        let cond_ty = rw.ssa().value(r.condition).ty();
+        if !self.0.direct(cond_ty) {
             return false;
         }
         let result = rw.ssa().interners().legacy_type(r.result).clone();

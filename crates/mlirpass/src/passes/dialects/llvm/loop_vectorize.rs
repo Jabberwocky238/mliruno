@@ -1460,8 +1460,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             return p[q * n + t];
         }
         let s = uni.get(&v).copied().unwrap_or(v);
-        let ty = mlircontext::IntoStatic::into_static(b.ssa.value(s).ty().clone());
-        let vt = vector_ty(&ty, self.vf / sub);
+        let ty = b.ssa.value(s).ty();
+        let vt = vector_ty(ty, self.vf / sub);
         splat(b, s, &vt, at)
     }
 

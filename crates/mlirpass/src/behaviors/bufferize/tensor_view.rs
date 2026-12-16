@@ -142,10 +142,10 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let buffer = b.buffer(self.src)?;
-        let src_ty = b.ssa().value(buffer).ty().owned();
+        let src_ty = b.ssa().value(buffer).ty();
         let groups = ViewTypes::groups(&self.reassociation).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(b.ssa().interners().legacy_type(self.result)).ok_or_else(|| BufferizeError::from(""))?;
-        let result = ViewTypes::expanded(&src_ty, &shape, &groups).ok_or_else(|| BufferizeError::from(""))?;
+        let result = ViewTypes::expanded(src_ty, &shape, &groups).ok_or_else(|| BufferizeError::from(""))?;
         let e = memref::ExpandShapeOp {
             src: buffer,
             output_shape: self.output_shape.clone(),
@@ -234,10 +234,10 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let dest = b.buffer(self.dest)?;
-        let dest_ty = b.ssa().value(dest).ty().owned();
+        let dest_ty = b.ssa().value(dest).ty();
         let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
-        let result = ViewTypes::subview(&dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
+        let result = ViewTypes::subview(dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
         let v = memref::SubViewOp {
             source: dest,
             offsets: self.offsets.clone(),
@@ -300,10 +300,10 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
         let at = b.ssa().op(op).parent_op().ok_or_else(|| BufferizeError::from("'tensor.parallel_insert_slice' 不在 scf.forall.in_parallel 里"))?;
         let dest = b.buffer(self.dest)?;
         let src = b.buffer(self.source)?;
-        let dest_ty = b.ssa().value(dest).ty().owned();
+        let dest_ty = b.ssa().value(dest).ty();
         let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(|| BufferizeError::from(""))?;
         let shape = ViewTypes::shape_of(b.ssa().value(self.source).ty()).ok_or_else(|| BufferizeError::from(""))?;
-        let result = ViewTypes::subview(&dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
+        let result = ViewTypes::subview(dest_ty, &o, &s, &st, &shape).ok_or_else(|| BufferizeError::from(""))?;
         let v = memref::SubViewOp {
             source: dest,
             offsets: self.offsets.clone(),

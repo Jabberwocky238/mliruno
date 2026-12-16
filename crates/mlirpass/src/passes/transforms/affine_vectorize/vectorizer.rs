@@ -405,12 +405,12 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             }
         } else {
             for (r, &v) in reds.iter().zip(&f.inits) {
-                let ty = self.ssa().value(v).ty().owned();
-                if !Analysis::valid_elem(&ty) {
+                let ty = self.ssa().value(v).ty();
+                if !Analysis::valid_elem(ty) {
                     return false;
                 }
-                let vty = self.vec_type(&ty);
-                let Some(value) = Self::identity_const(r.kind, &ty, Some(&vty)) else { return false };
+                let vty = self.vec_type(ty);
+                let Some(value) = Self::identity_const(r.kind, ty, Some(&vty)) else { return false };
                 inits.push(self.put_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() }));
             }
         }

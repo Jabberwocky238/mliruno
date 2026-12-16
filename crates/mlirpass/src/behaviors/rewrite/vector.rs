@@ -280,9 +280,9 @@ impl<'a> Rule<'a> for ContiguousExtractStridedSliceToExtract {
 
     fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((offsets, sizes)) = unit_slice(r) else { return false };
-        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
+        let src_ty = rw.ssa().value(r.source).ty();
         let Some(shape) = src_ty.dims() else { return false };
-        if VectorType::try_from(&src_ty).is_ok_and(|v| v.is_scalable()) || shape.is_empty() {
+        if VectorType::try_from(src_ty).is_ok_and(|v| v.is_scalable()) || shape.is_empty() {
             return false;
         }
         let mut n = sizes.len();
@@ -898,7 +898,7 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
     type Root = vector::ShapeCastOp;
 
     fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
+        let src_ty = rw.ssa().value(r.source).ty();
         let (Some(src), Some(res)) = (src_ty.shape(), rw.ssa().interners().legacy_type(r.result).shape()) else { return false };
         let mut keep = src.len();
         while keep > 0 && src[keep - 1] == Dim::Static(1) {
@@ -1060,7 +1060,7 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
         }
         let mut elements = alloc::vec![ValueId::default(); n as usize];
         for &(begin, size, v) in pending.iter().rev() {
-            let ty = rw.ssa().value(v).ty().clone().into_static();
+            let ty = rw.ssa().value(v).ty();
             if ty.shaped().is_none() {
                 elements[begin as usize] = v;
                 continue;
@@ -1147,7 +1147,7 @@ impl<'a> Rule<'a> for FromElementsToShapeCast {
             }
         }
         let Some(source) = source else { return false };
-        let src_ty = rw.ssa().value(source).ty().clone().into_static();
+        let src_ty = rw.ssa().value(source).ty();
         // `createOrFold`：位置为空时 extract 就是源本身
         let extracted = if combined.is_empty() {
             source
@@ -1173,7 +1173,7 @@ impl<'a> Rule<'a> for ToElementsOfBroadcast {
 
     fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<vector::BroadcastOp>() else { return false };
-        let src_ty = rw.ssa().value(b.source).ty().clone().into_static();
+        let src_ty = rw.ssa().value(b.source).ty();
         let (Some(src), Some(dst)) = (src_ty.dims(), rw.ssa().interners().legacy_type(b.vector).dims()) else { return false };
         let count: i64 = src.iter().product();
         let elements_ty: Vec<Ty> = (&alloc::vec![src_ty.element_type().clone(); count as usize]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
@@ -1206,7 +1206,7 @@ pub(crate) fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)
 
 /// 在 `before` 前建 `extract v[0, ..]`（取第一个元素，MLIR 只给源的 `ExtractOp::build`）
 fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
-    let ty = rw.ssa().value(v).ty().clone().into_static();
+    let ty = rw.ssa().value(v).ty();
     let rank = ty.dims().map_or(0, |d| d.len());
     let result_ty = rw.ssa().interners().legacy_ty(&ty.element_type());
     let e = rw.create(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&alloc::vec![0; rank]), result: result_ty, ..Default::default() }, before);
@@ -1592,21 +1592,21 @@ impl<'a> Rule<'a> for FoldWaw {
     type Root = vector::TransferWriteOp;
 
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let base_ty = rw.ssa().value(r.base).ty().clone().into_static();
-        if TensorType::try_from(&base_ty).is_err() {
+        let base_ty = rw.ssa().value(r.base).ty();
+        if TensorType::try_from(base_ty).is_err() {
             return false;
         }
-        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
+        let vty = rw.ssa().value(r.value_to_store).ty();
         let (mut modify, mut modify_op) = (r.clone(), op);
         let mut cur = r.base;
         while let Some(d) = rw.ssa().value(cur).defining_op() {
             let Some(w) = rw.ssa().op(d).get::<vector::TransferWriteOp>() else { break };
-            if w.indices == r.indices && w.mask == r.mask && *rw.ssa().value(w.value_to_store).ty() == vty && w.permutation_map == r.permutation_map {
+            if w.indices == r.indices && w.mask == r.mask && *rw.ssa().value(w.value_to_store).ty() == *vty && w.permutation_map == r.permutation_map {
                 modify.base = w.base;
                 rw.update(modify_op, &modify);
                 return true;
             }
-            if *rw.ssa().value(w.value_to_store).ty() != vty || !disjoint_constant_indices(rw, &w.indices, &r.indices, &vty, &base_ty) || rw.ssa().value(cur).uses().len() != 1 {
+            if *rw.ssa().value(w.value_to_store).ty() != *vty || !disjoint_constant_indices(rw, &w.indices, &r.indices, vty, base_ty) || rw.ssa().value(cur).uses().len() != 1 {
                 break;
             }
             (modify, modify_op) = (w.clone(), d);

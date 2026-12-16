@@ -404,8 +404,8 @@ fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mt
 
 /// memref `mem` 在 `indices` 处的元素地址（MLIR `getStridedElementPtr`，操作数先转成描述符 / index），`nw` 是 gep 的 no-wrap 位
 pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> Option<ValueId> {
-    let mty = rw.ssa().value(mem).ty().clone().into_static();
-    let lay = Layout::of(types, &mty)?;
+    let mty = rw.ssa().value(mem).ty();
+    let lay = Layout::of(types, mty)?;
     let desc = Cast::operand(rw, types, mem, op);
     let idx: Vec<_> = indices.iter().map(|&i| Cast::operand(rw, types, i, op)).collect();
     Some(strided_ptr(rw, types, &lay, desc, &idx, nw, op))
@@ -878,8 +878,8 @@ impl<'a> Rule<'a> for TypeCast {
     type Root = vector::TypeCastOp;
     fn rewrite(&self, r: &vector::TypeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let src_ty = rw.ssa().value(r.memref).ty().clone().into_static();
-        let (Some(src), Some(dst)) = (Layout::of(t, &src_ty), Layout::of(t, rw.ssa().interners().legacy_type(r.result))) else { return false };
+        let src_ty = rw.ssa().value(r.memref).ty();
+        let (Some(src), Some(dst)) = (Layout::of(t, src_ty), Layout::of(t, rw.ssa().interners().legacy_type(r.result))) else { return false };
         if src.sizes.iter().any(Option::is_none) || dst.sizes.iter().any(Option::is_none) {
             return false;
         }
@@ -979,9 +979,9 @@ impl<'a> Rule<'a> for Load {
         if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), &mty, self.1.use_vector_alignment) else { return false };
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let nw = if self.1.enable_gep_inbounds_nuw { 7 } else { 0 };
         let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
@@ -998,13 +998,13 @@ impl<'a> Rule<'a> for Store {
     type Root = vector::StoreOp;
     fn rewrite(&self, r: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
-        if rank(&vty).is_none_or(|n| n > 1) {
+        let vty = rw.ssa().value(r.value_to_store).ty();
+        if rank(vty).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(align) = alignment(t, &r.alignment, &vty, &mty, self.1.use_vector_alignment) else { return false };
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(align) = alignment(t, &r.alignment, vty, mty, self.1.use_vector_alignment) else { return false };
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let nw = if self.1.enable_gep_inbounds_nuw { 7 } else { 0 };
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let base = Cast::operand(rw, t, r.base, op);
@@ -1025,9 +1025,9 @@ impl<'a> Rule<'a> for MaskedLoad {
         if rank(rw.ssa().interners().legacy_type(r.result)).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), &mty, self.1.use_vector_alignment) else { return false };
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
@@ -1044,13 +1044,13 @@ impl<'a> Rule<'a> for MaskedStore {
     type Root = vector::MaskedStoreOp;
     fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
-        if rank(&vty).is_none_or(|n| n > 1) {
+        let vty = rw.ssa().value(r.value_to_store).ty();
+        if rank(vty).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(align) = alignment(t, &r.alignment, &vty, &mty, self.1.use_vector_alignment) else { return false };
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(align) = alignment(t, &r.alignment, vty, mty, self.1.use_vector_alignment) else { return false };
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let mask = Cast::operand(rw, t, r.mask, op);
@@ -1078,12 +1078,12 @@ impl<'a> Rule<'a> for Gather {
     type Root = vector::GatherOp;
     fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(lay) = memref_layout(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(lay) = memref_layout(t, mty) else { return false };
         if rank(rw.ssa().interners().legacy_type(r.result)) != Some(1) {
             return false;
         }
-        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), &mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, rw.ssa().interners().legacy_type(r.result), mty, self.1.use_vector_alignment) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let offs: Vec<ValueId> = r.offsets.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let indices = Cast::operand(rw, t, r.indices, op);
@@ -1103,13 +1103,13 @@ impl<'a> Rule<'a> for Scatter {
     type Root = vector::ScatterOp;
     fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(lay) = memref_layout(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(lay) = memref_layout(t, mty) else { return false };
         let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
         if rank(&vty) != Some(1) {
             return false;
         }
-        let Some(align) = alignment(t, &r.alignment, &vty, &mty, self.1.use_vector_alignment) else { return false };
+        let Some(align) = alignment(t, &r.alignment, &vty, mty, self.1.use_vector_alignment) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let offs: Vec<ValueId> = r.offsets.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let indices = Cast::operand(rw, t, r.indices, op);
@@ -1146,8 +1146,8 @@ impl<'a> Rule<'a> for ExpandLoad {
     type Root = vector::ExpandLoadOp;
     fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let vty = t.convert(rw.ssa().interners().legacy_type(r.result));
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
@@ -1165,8 +1165,8 @@ impl<'a> Rule<'a> for CompressStore {
     type Root = vector::CompressStoreOp;
     fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Some(lay) = Layout::of(t, &mty) else { return false };
+        let mty = rw.ssa().value(r.base).ty();
+        let Some(lay) = Layout::of(t, mty) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let mask = Cast::operand(rw, t, r.mask, op);

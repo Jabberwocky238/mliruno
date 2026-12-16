@@ -160,9 +160,9 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         for o in ssa.block(cfg.blocks[bi]).ops() {
             let Some((k, _, _)) = kind_of(ssa, o) else { continue };
             let res = ssa.op(o).result(0);
-            let ty = ssa.value(res).ty().clone();
+            let ty = ssa.value(res).ty();
             let used_by_same = match ssa.value(res).uses() {
-                [u] => kind_of(ssa, u.op).is_some_and(|(ku, _, _)| ku == k) && *ssa.value(ssa.op(u.op).result(0)).ty() == ty,
+                [u] => kind_of(ssa, u.op).is_some_and(|(ku, _, _)| ku == k) && *ssa.value(ssa.op(u.op).result(0)).ty() == *ty,
                 _ => false,
             };
             if !used_by_same {

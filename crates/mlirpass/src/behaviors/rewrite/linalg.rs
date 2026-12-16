@@ -282,7 +282,7 @@ impl<'a> Rule<'a> for SwapTransposeWithBroadcast {
             }
         }
         let result_dims: Vec<i64> = dims.iter().map(|&d| invert.get(d as usize).copied().unwrap_or(0)).collect();
-        let in_ty = rw.ssa().value(b.input).ty().clone().into_static();
+        let in_ty = rw.ssa().value(b.input).ty();
         let Some(shape) = in_ty.shape().map(<[Dim]>::to_vec) else { return false };
         let elem = in_ty.element_type().clone();
         // tensor.empty 的形状：输入各维（动态维依次取 tensor.dim）按新排列重排
@@ -383,11 +383,11 @@ fn erase_identity(rw: &mut Rewriter<'_, '_>, op: OpId, region: mlircontext::Regi
     for (v, &res) in y.values.iter().zip(results) {
         let Some(n) = arg_no(*v) else { return false };
         let Some(&x) = operands.get(n) else { return false };
-        let xt = rw.ssa().value(x).ty().clone().into_static();
+        let xt = rw.ssa().value(x).ty();
         let ty = rw.ssa().interners().legacy_type(res);
-        if xt == *ty {
+        if *xt == *ty {
             out.push(x);
-        } else if xt.shape().map(<[Dim]>::len) == ty.shape().map(<[Dim]>::len) && xt.element_type() == ty.element_type() && is_tensor(&xt) {
+        } else if xt.shape().map(<[Dim]>::len) == ty.shape().map(<[Dim]>::len) && xt.element_type() == ty.element_type() && is_tensor(xt) {
             out.push(rw.create_value(&tensor::CastOp { source: x, dest: res, ..Default::default() }, op));
         } else {
             return false;
@@ -544,11 +544,11 @@ fn replace_casting_back(rw: &mut Rewriter<'_, '_>, op: OpId, new: OpId) {
     let news = rw.ssa().op(new).results().to_vec();
     let mut out = Vec::new();
     for (o, n) in olds.into_iter().zip(news) {
-        let ot = rw.ssa().value(o).ty().clone().into_static();
-        if *rw.ssa().value(n).ty() == ot {
+        let ot = rw.ssa().value(o).ty();
+        if *rw.ssa().value(n).ty() == *ot {
             out.push(n);
         } else {
-            out.push(rw.create_value(&tensor::CastOp { source: n, dest: rw.ssa().interners().legacy_ty(&ot), ..Default::default() }, op));
+            out.push(rw.create_value(&tensor::CastOp { source: n, dest: rw.ssa().interners().legacy_ty(ot), ..Default::default() }, op));
         }
     }
     rw.replace(op, &out);

@@ -137,8 +137,8 @@ fn set_indices(rw: &mut Rewriter<'_, '_>, o: OpId, idx: Vec<ValueId>) {
 
 /// MLIR `optimizeSharedMemoryReadsAndWrites`；不能做时为 `false`
 fn optimize(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, root: OpId, mem: ValueId) -> bool {
-    let ty = rw.ssa().value(mem).ty().owned();
-    if !shared(&ty) {
+    let ty = rw.ssa().value(mem).ty();
+    if !shared(ty) {
         return false;
     }
     let Some(dims) = ty.dims() else { return false };

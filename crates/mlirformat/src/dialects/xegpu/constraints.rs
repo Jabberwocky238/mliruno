@@ -419,8 +419,8 @@ impl Constraint<(&ValueId, &ValueId, &ValueId, &ValueId, &Option<Attribute<'stat
         _: OpId,
         (value, dest, offsets, mask, chunk, l1, l2, l3, layout, cont): (&ValueId, &ValueId, &ValueId, &ValueId, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>, &Option<Attribute<'static>>),
     ) -> Result<(), crate::VerifyMsg> {
-        let v = ssa.value(*value).ty().clone();
-        gather(ssa, *dest, *offsets, *mask, &v, chunk, (l1, l2, l3), false, layout, cont)
+        let v = ssa.value(*value).ty();
+        gather(ssa, *dest, *offsets, *mask, v, chunk, (l1, l2, l3), false, layout, cont)
     }
 }
 

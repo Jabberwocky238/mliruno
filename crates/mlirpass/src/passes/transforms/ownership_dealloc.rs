@@ -771,7 +771,7 @@ impl Dealloc<'_, '_, '_> {
                     None => e,
                 });
             };
-            let ty = self.rw.ssa().value(m).ty().owned();
+            let ty = self.rw.ssa().value(m).ty();
             let elem = ty.element_type().owned();
             let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
             let scalar = BufferAnalysis::memref_of(&Type::tensor(&[], elem), LayoutMap::Identity, space);

@@ -1398,7 +1398,7 @@ impl<'a> Rule<'a> for ICmpSignBit {
             && rw.ssa().const_u64(r.rhs) == Some(0)
             && let Some(x) = sign_bit_of(rw.ssa(), r.lhs)
         {
-            let ty = rw.ssa().value(x).ty().clone().into_static();
+            let ty = rw.ssa().value(x).ty();
             let w = ty.scalar_int_width().unwrap_or(64);
             let z = rw.llvm_const_bits(w, 0, At::Before(op));
             let predicate = if r.predicate == ICmpPredicate::Ne { ICmpPredicate::Slt } else { ICmpPredicate::Sge };

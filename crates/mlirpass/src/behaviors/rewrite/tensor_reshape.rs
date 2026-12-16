@@ -270,11 +270,11 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.src).defining::<tensor::ExpandShapeOp>() else { return false };
-        let src_ty = rw.ssa().value(e.src).ty().clone().into_static();
-        if src_ty == rw.ssa().interners().legacy_type(r.result).clone() {
+        let src_ty = rw.ssa().value(e.src).ty();
+        if *src_ty == *rw.ssa().interners().legacy_type(r.result) {
             return false;
         }
-        let (Some(src), Some(res), Some(eg), Some(cg)) = (tensor_shape(&src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&e.reassociation), groups(&r.reassociation)) else {
+        let (Some(src), Some(res), Some(eg), Some(cg)) = (tensor_shape(src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&e.reassociation), groups(&r.reassociation)) else {
             return false;
         };
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
@@ -343,8 +343,8 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.src).defining::<tensor::CollapseShapeOp>() else { return false };
-        let src_ty = rw.ssa().value(c.src).ty().clone().into_static();
-        let (Some(src), Some(res), Some(cg), Some(eg)) = (tensor_shape(&src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&c.reassociation), groups(&r.reassociation)) else {
+        let src_ty = rw.ssa().value(c.src).ty();
+        let (Some(src), Some(res), Some(cg), Some(eg)) = (tensor_shape(src_ty), tensor_shape(rw.ssa().interners().legacy_type(r.result)), groups(&c.reassociation), groups(&r.reassociation)) else {
             return false;
         };
         if src.len() == res.len() {

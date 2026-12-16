@@ -273,8 +273,8 @@ impl<'a> Rule<'a> for TransposeLoads {
         strides[k] = Ofr::V(divide(rw, v, inner, op));
         // 静态形状的 memref 取基址
         let mut source = c.source;
-        let src_ty = rw.ssa().value(source).ty().owned();
-        if MemRefType::try_from(&src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
+        let src_ty = rw.ssa().value(source).ty();
+        if MemRefType::try_from(src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
             let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Ty::INDEX, ..Default::default() }, op);
             source = rw.create_value(&arith::IndexCast { input: p, out: mlircontext::Ty::I64, ..Default::default() }, op);
         }

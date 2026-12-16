@@ -152,21 +152,21 @@ impl Layouts {
     }
 
     fn compute(&mut self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Layout> {
-        let ty = ssa.value(v).ty().clone();
+        let ty = ssa.value(v).ty();
         match ssa.value(v).def() {
             Def::Result(op, i) => {
                 if let Some(l) = anchor_result(ssa, op) {
                     return if i == 0 { l } else { None };
                 }
-                self.from_uses(ssa, v).or_else(|| tdesc_layout(&ty))
+                self.from_uses(ssa, v).or_else(|| tdesc_layout(ty))
             }
             Def::Arg(b, i) => {
                 let parent = ssa.block(b).parent_op();
                 let looped = parent.is_some_and(|p| ssa.op(p).is::<scf::For>());
                 if (looped && i > 0) || parent.is_some_and(|p| ssa.op(p).is::<scf::While>()) {
-                    return self.from_uses(ssa, v).or_else(|| tdesc_layout(&ty));
+                    return self.from_uses(ssa, v).or_else(|| tdesc_layout(ty));
                 }
-                tdesc_layout(&ty)
+                tdesc_layout(ty)
             }
             Def::Forward => None,
         }
@@ -185,8 +185,8 @@ impl Layouts {
         }
         let r = ssa.op(op);
         let v = r.operand(idx);
-        let ty = ssa.value(v).ty().clone();
-        if !is_vector(&ty) && TensorDesc::of(&ty).is_none() {
+        let ty = ssa.value(v).ty();
+        if !is_vector(ty) && TensorDesc::of(ty).is_none() {
             return None;
         }
         // `scf.while` 的初值：取前块对应参数的布局
@@ -240,13 +240,13 @@ impl Layouts {
         }
         // 普通 op：只推向量操作数，从唯一结果的布局推回来（MLIR `inferSourceLayoutFromResultForNonAnchorOp`）
         let single = r.results().len() == 1 || r.is::<vector::DeinterleaveOp>();
-        if !is_vector(&ty) || !single || !r.regions().is_empty() {
+        if !is_vector(ty) || !single || !r.regions().is_empty() {
             return None;
         }
         let res = r.result(0);
-        let res_ty = ssa.value(res).ty().clone();
+        let res_ty = ssa.value(res).ty();
         let l = self.value(ssa, res)?;
-        infer_source(ssa, op, idx, l, &res_ty, &ty)
+        infer_source(ssa, op, idx, l, res_ty, ty)
     }
 }
 

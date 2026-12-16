@@ -151,11 +151,11 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
     /// 否则动态维按 `v` 的定义 op 推出（`tensor.empty` 直接取），推不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
     pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
-        let ty = self.ssa().value(v).ty().owned();
-        if !mlircontext::TensorType::try_from(&ty).is_ok_and(|t| t.has_rank()) {
+        let ty = self.ssa().value(v).ty();
+        if !mlircontext::TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
             return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
-        let mut t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(&ty), ..Default::default() };
+        let mut t = bufferization::AllocTensorOp { result: self.ssa().interners().legacy_ty(ty), ..Default::default() };
         if copy {
             t.copy = Some(v);
         } else {

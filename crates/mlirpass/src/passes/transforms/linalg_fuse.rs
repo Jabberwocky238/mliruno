@@ -716,13 +716,13 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
         for (k, y) in yields.iter().enumerate() {
             let Some(a) = ge.args.iter().position(|x| x == y) else { return false };
             let v = ops[a];
-            let rty = rw.ssa().value(rw.ssa().op(op).results()[k]).ty().owned();
-            if *rw.ssa().value(v).ty() != rty {
+            let rty = rw.ssa().value(rw.ssa().op(op).results()[k]).ty();
+            if *rw.ssa().value(v).ty() != *rty {
                 // 动态维变静态：tensor.cast（稀疏转换还没做）
                 if rw.ssa().value(v).ty().shaped().is_some_and(|s| !s.extras.is_empty()) || rty.shaped().is_some_and(|s| !s.extras.is_empty()) {
                     return false;
                 }
-                let dest_ty = rw.ssa().interners().legacy_ty(&rty);
+                let dest_ty = rw.ssa().interners().legacy_ty(rty);
                 let c = rw.create(&tensor::CastOp { source: v, dest: dest_ty, ..Default::default() }, op);
                 out.push(rw.ssa().op(c).result(0));
             } else {
@@ -738,7 +738,7 @@ impl<'a> Rule<'a> for EraseIdentityGeneric {
 fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, output: ValueId, maps: &[AffineMap], body: &[OpId], args: &[ValueId]) -> bool {
     let ssa = rw.ssa();
     let out_ty = ssa.value(output).ty().owned();
-    let in_ty = ssa.value(input).ty().owned();
+    let in_ty = ssa.value(input).ty();
     let (Some(out_dims), Some(in_dims)) = (out_ty.dims(), in_ty.dims()) else { return false };
     if out_dims.iter().chain(&in_dims).any(|&d| d < 0) || TensorType::try_from(&out_ty).is_err() {
         return false;

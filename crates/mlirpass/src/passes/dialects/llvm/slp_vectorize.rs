@@ -278,13 +278,13 @@ impl<'w, T: IselTarget> Tree<'w, T> {
         }
         let v = match &self.nodes[i] {
             Node::Splat(s) => {
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(*s).ty().clone());
-                let vt = vector_ty(&ty, self.vf);
+                let ty = b.ssa.value(*s).ty();
+                let vt = vector_ty(ty, self.vf);
                 splat(b, *s, &vt, at)
             }
             Node::Gather(vs) => {
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(vs[0]).ty().clone());
-                let vt = vector_ty(&ty, vs.len() as u64);
+                let ty = b.ssa.value(vs[0]).ty();
+                let vt = vector_ty(ty, vs.len() as u64);
                 let h_res = b.ssa.interners().legacy_ty(&vt);
                 let mut v = b.value(&llvm::PoisonOp { res: h_res, ..Default::default() }, at);
                 for (j, &x) in vs.iter().enumerate() {
@@ -298,16 +298,16 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 // 放在最后一道读的位置（挪动的区间已查过没有可能重叠的写）
                 let last = *lanes.iter().max_by_key(|&&o| position(b.ssa, o)).expect("非空");
                 let l0 = b.ssa.op(lanes[0]).get::<llvm::LoadOp>().expect("读");
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
-                let vt = vector_ty(&ty, lanes.len() as u64);
+                let ty = b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty();
+                let vt = vector_ty(ty, lanes.len() as u64);
                 let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::of_int((w / 8) as i128, Type::int(64))));
                 b.value(&llvm::LoadOp { addr: l0.addr, res: b.ssa.interners().legacy_ty(&vt), alignment: align, ..Default::default() }, At::Before(last))
             }
             Node::Phi(_) => unreachable!("块参数组的向量值建树前就填好"),
             Node::Cast { lanes, kid } => {
                 let x = self.emit(b, *kid, at, done);
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
-                let vt = vector_ty(&ty, lanes.len() as u64);
+                let ty = b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty();
+                let vt = vector_ty(ty, lanes.len() as u64);
                 if b.ssa.op(lanes[0]).is::<llvm::ZExtOp>() {
                     b.value(&llvm::ZExtOp { arg: x, res: b.ssa.interners().legacy_ty(&vt), ..Default::default() }, at)
                 } else {
@@ -316,8 +316,8 @@ impl<'w, T: IselTarget> Tree<'w, T> {
             }
             Node::Op { lanes, kids } => {
                 let xs: Vec<ValueId> = kids.iter().map(|&k| self.emit(b, k, at, done)).collect();
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
-                let vt = vector_ty(&ty, lanes.len() as u64);
+                let ty = b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty();
+                let vt = vector_ty(ty, lanes.len() as u64);
                 self.widen.widen(b.ssa, lanes[0], &xs, vt, at).expect("建树时查过表")
             }
         };

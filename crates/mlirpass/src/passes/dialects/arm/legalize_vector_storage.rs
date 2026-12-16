@@ -97,8 +97,8 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         if k < 2 {
             return false;
         }
-        let mem_ty = rw.ssa().value(r.base).ty().clone().into_static();
-        let Ok(m) = MemRefType::try_from(&mem_ty) else { return false };
+        let mem_ty = rw.ssa().value(r.base).ty();
+        let Ok(m) = MemRefType::try_from(mem_ty) else { return false };
         if m.layout().is_some_and(|l| !AffineMap::try_from(l).is_ok_and(|a| a.is_identity())) {
             return false;
         }
@@ -121,7 +121,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         let inner = mshape[keep..].iter().try_fold(1i64, |acc, d| if let Dim::Static(n) = d { Some(acc * n) } else { None });
         let mut cshape = mshape[..keep].to_vec();
         cshape.push(inner.map_or(Dim::Dynamic, Dim::Static));
-        let collapsed_ty = with_shape(&mem_ty, cshape);
+        let collapsed_ty = with_shape(mem_ty, cshape);
         let result_ty = rw.ssa().interners().legacy_ty(&collapsed_ty);
         let src = rw.create_value(&memref::CollapseShapeOp { src: r.base, reassociation: groups_attr(&groups), result: result_ty, ..Default::default() }, op);
         // 向量：可伸缩维乘上后面的定长维

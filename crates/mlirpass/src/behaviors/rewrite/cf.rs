@@ -492,8 +492,8 @@ fn replace_with_switch(rw: &mut Rewriter<'_, '_>, root: OpId, s: &cf::Switch) ->
 
 /// 按已知的分支值跳转（MLIR 的 `foldSwitch`）
 fn fold_switch(rw: &mut Rewriter<'_, '_>, op: OpId, r: &cf::Switch, bits: Option<u128>) -> bool {
-    let ty = rw.ssa().value(r.flag).ty().clone();
-    match cases(r).into_iter().find(|c| bits.is_some() && case_bits(&c.value, &ty) == bits) {
+    let ty = rw.ssa().value(r.flag).ty();
+    match cases(r).into_iter().find(|c| bits.is_some() && case_bits(&c.value, ty) == bits) {
         Some(c) => replace_with_br(rw, op, c.dest, c.operands),
         None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
     }
@@ -590,10 +590,10 @@ impl<'a> Rule<'a> for SwitchFromSwitchOnSameCondition {
         if p.flag != r.flag || p.default_destination == current {
             return false;
         }
-        let ty = ssa.value(r.flag).ty().clone();
+        let ty = ssa.value(r.flag).ty();
         match cases(&p).into_iter().find(|c| c.dest == current) {
             Some(c) => {
-                let bits = case_bits(&c.value, &ty);
+                let bits = case_bits(&c.value, ty);
                 fold_switch(rw, op, r, bits)
             }
             None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
@@ -615,11 +615,11 @@ impl<'a> Rule<'a> for SwitchFromDefaultSwitchOnSameCondition {
         if p.flag != r.flag || p.default_destination != current {
             return false;
         }
-        let ty = ssa.value(r.flag).ty().clone();
-        let remove: HashSet<Option<u128>> = cases(&p).iter().filter(|c| c.dest != current).map(|c| case_bits(&c.value, &ty)).collect();
+        let ty = ssa.value(r.flag).ty();
+        let remove: HashSet<Option<u128>> = cases(&p).iter().filter(|c| c.dest != current).map(|c| case_bits(&c.value, ty)).collect();
         let all = cases(r);
         let n = all.len();
-        let kept: Vec<Case> = all.into_iter().filter(|c| !remove.contains(&case_bits(&c.value, &ty))).collect();
+        let kept: Vec<Case> = all.into_iter().filter(|c| !remove.contains(&case_bits(&c.value, ty))).collect();
         if kept.len() == n {
             return false;
         }

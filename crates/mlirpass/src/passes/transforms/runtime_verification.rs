@@ -211,7 +211,7 @@ impl Gen<'_, '_, '_> {
         let rank = self.rw.ssa().value(x.source).ty().dims().map_or(0, |d| d.len());
         let zero = self.index(0);
         let one = self.index(1);
-        let src_ty = self.rw.ssa().value(x.source).ty().owned();
+        let src_ty = self.rw.ssa().value(x.source).ty();
         let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], src_ty.element_type().owned()), crate::LayoutMap::Identity, space);
         let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: Ty::INDEX, sizes: vec![Ty::INDEX; rank], strides: vec![Ty::INDEX; rank], ..Default::default() };
@@ -328,7 +328,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn cast(&mut self, x: &memref::CastOp) {
-        let src_ty = self.rw.ssa().value(x.source).ty().owned();
+        let src_ty = self.rw.ssa().value(x.source).ty();
         let Some(rdims) = self.rw.ssa().interners().legacy_type(x.dest).dims() else { return };
         let sdims = src_ty.dims();
         if sdims.is_none() {

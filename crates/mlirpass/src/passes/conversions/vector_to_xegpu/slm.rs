@@ -40,11 +40,11 @@ pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) 
                 continue;
             }
             for r in results {
-                let ty = ssa.value(r).ty().owned();
-                if shared_memory(&ty) {
+                let ty = ssa.value(r).ty();
+                if shared_memory(ty) {
                     continue;
                 }
-                let Some(t) = in_slm(&ty) else { continue };
+                let Some(t) = in_slm(ty) else { continue };
                 let h_ty = ssa.interners().legacy_ty(&t);
                 ssa.value_mut(r).set_ty(h_ty);
                 work.push(r);
