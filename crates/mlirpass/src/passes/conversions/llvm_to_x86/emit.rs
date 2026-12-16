@@ -457,6 +457,19 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        // 一边是装出的常数（32 位有符号放得下）：`imul r, r, imm32`（同 LLVM），常数不占寄存器——kern::ops::div32_const 的
+        // 魔数、除数原来各占一个寄存器，环里放不下就溢出到栈、每次 `mov rax, [rsp]` 读回来再乘
+        let konst = |e: &Self, v: ValueId| {
+            e.rw.ssa().value(v).defining::<x86::MovRi>().filter(|m| m.old.is_none()).map(|m| m.imm).filter(|&k| i32::try_from(k).is_ok())
+        };
+        let (x, k) = match (konst(self, b), konst(self, a)) {
+            (Some(k), _) => (a, Some(k)),
+            (None, Some(k)) => (b, Some(k)),
+            _ => (a, None),
+        };
+        if let Some(imm) = k {
+            return self.v(&x86::ImulRri { src2: x, imm, width: self.width(), dst: self.rd(), ..Default::default() });
+        }
         self.v(&x86::ImulRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
