@@ -149,6 +149,18 @@ impl ElfSection {
 }
 
 impl ElfSymbol {
+    /// 符号名
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// `st_value`
+    #[inline]
+    pub fn value(&self) -> u64 {
+        self.value
+    }
+
     /// 在本文件里有定义
     pub fn defined(&self) -> bool {
         self.shndx != SHN_UNDEF
