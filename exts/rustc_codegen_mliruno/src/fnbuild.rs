@@ -2685,6 +2685,50 @@ or rax, rdx"), ty: None },
                 }
                 Ok(())
             }
+            // `pclmulqdq`：立即数第 0 位选 a 的哪一半、第 4 位选 b 的哪一半，64 × 64 位无进位乘成 128 位（低、高两道）。
+            // 逐位展开：b 的第 i 位为 1 时低半异或 a << i、高半异或 a >> (64 - i)（立即数是常量，选半的 select 会被折掉）
+            "x86.pclmulqdq" if name == "x86.pclmulqdq" => {
+                let (n, s, daddr) = simd_dest(self)?;
+                if n != 2 {
+                    return Err(Uncovered::any());
+                }
+                let (a, b) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let (imm, it, _) = self.int_arg(&args[2].node)?;
+                let i64_ = Type::int(64);
+                let (k1, k16, kz) = (self.int_const(&it, 1), self.int_const(&it, 16), self.int_const(&it, 0));
+                let (m1, m16) = (self.bin(Bin::And, imm, k1, it.clone()), self.bin(Bin::And, imm, k16, it.clone()));
+                let (sa, sb) = (self.icmp(P::Ne, m1, kz), self.icmp(P::Ne, m16, kz));
+                let half = |me: &mut Self, p: ValueId, sel: ValueId| -> C<ValueId> {
+                    let (p0, p1) = (me.gep_in(me.cur, p, 0), me.gep_in(me.cur, p, 1));
+                    let (v0, v1) = (me.load_scalar(p0, s)?, me.load_scalar(p1, s)?);
+                    Ok(me.select(sel, v1, v0, i64_.clone()))
+                };
+                let x = half(self, a, sa)?;
+                let y = half(self, b, sb)?;
+                let (one, zero) = (self.int_const(&i64_, 1), self.int_const(&i64_, 0));
+                let (mut lo, mut hi) = (zero, zero);
+                for i in 0..64i128 {
+                    let ki = self.int_const(&i64_, i);
+                    let yi = self.bin(Bin::LShr, y, ki, i64_.clone());
+                    let bit = self.bin(Bin::And, yi, one, i64_.clone());
+                    let mask = self.bin(Bin::Sub, zero, bit, i64_.clone());
+                    let xl = self.bin(Bin::Shl, x, ki, i64_.clone());
+                    let xl = self.bin(Bin::And, xl, mask, i64_.clone());
+                    lo = self.bin(Bin::Xor, lo, xl, i64_.clone());
+                    if i > 0 {
+                        let kr = self.int_const(&i64_, 64 - i);
+                        let xh = self.bin(Bin::LShr, x, kr, i64_.clone());
+                        let xh = self.bin(Bin::And, xh, mask, i64_.clone());
+                        hi = self.bin(Bin::Xor, hi, xh, i64_.clone());
+                    }
+                }
+                for (i, v) in [lo, hi].into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
             _ => Err(Uncovered::what(format!("LLVM 内建函数 `llvm.{name}`"))),
         }
     }
@@ -3390,6 +3434,14 @@ or rax, rdx"), ty: None },
                         self.vstore(r, d, m, s);
                     }
                     return Ok(true);
+                }
+                // 下标是编译期常量（`_mm256_set_m128` 这类 128 → 256 位的拼接）：逐道直接取 a / b 的那一道
+                if let Some(idx) = self.const_u32s(&args[2].node) {
+                    let mut vals = Vec::with_capacity(idx.len());
+                    for k in idx.into_iter().map(u64::from) {
+                        vals.push(if k < n { self.lane(a, s, k)? } else { self.lane(b, s, k - n)? });
+                    }
+                    return out(self, vals);
                 }
                 let V::Mem(idx) = self.operand(&args[2].node)? else { return Err(Uncovered::any()) };
                 let isz = self.cx.isize_ty();
