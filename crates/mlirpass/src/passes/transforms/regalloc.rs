@@ -1040,7 +1040,13 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 // 让本来能删掉的空边块留下来，回边多一条 `b`（cg-r23 regstat：kern::ops 的计数环各多 8 条 `b`）
                 let succs: Vec<BlockId> = block_ops.last().map(|&t| self.ssa().op(t).successors().to_vec()).unwrap_or_default();
                 let live_elsewhere = ins.iter().any(|&x| succs.iter().any(|&s| s != e && self.live_into(x, s)));
-                if tied || !live_elsewhere {
+                // 常量（没有操作数）照旧沉：只给这条边用，留在前驱里每次都要装（BTreeMap insert 查找环里每圈 `mov x1, #1`，
+                // 只给出口边当实参，80f524389 之后沉不下去，cg-r24 多 2.4M 条）
+                // 回边（目标排在前驱之前或就是它）上的常量不沉：边块会留下来，回边每圈多一条 `b`
+                let order = self.ssa().region(self.region).blocks();
+                let pos = |x: BlockId| order.iter().position(|&y| y == x);
+                let back = self.ssa().op(j).successors().first().is_some_and(|&t| pos(t) <= pos(d_block));
+                if tied || !(live_elsewhere || (ins.is_empty() && !back)) {
                     continue;
                 }
                 self.cx.ssa.op_mut(d).move_to(At::Before(j));
