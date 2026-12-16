@@ -89,7 +89,7 @@ fn darwin_calls() {
     let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").unwrap();
     let body = ssa.region(ssa.op(module).region(0)).blocks()[0];
     let b = ObjectBuilder::new();
-    let obj = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body });
+    let obj = ElfObject::new(ElfWriter::new(Aarch64::new()), &b, Module::new(&ds, &ctx, &ssa, body));
     let mut jit = JitEngine::new(Aarch64::new()).unwrap();
     let resolve = |n: &str| match n {
         "host_many" => Some(host_many as *const () as u64),
