@@ -589,6 +589,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.remat();
         self.save_return_address(&regs, entry);
         self.split_edges()?;
+        self.remat_edge_consts();
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
@@ -1710,6 +1711,45 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     /// 在 `at` 前重做 `d` 那条常量链，返回新值
+    /// 照 LLVM RegisterCoalescer 的 `reMaterializeDef`（笔记 ~/.cache/mliruno-share/llvm-study/backend-coalescer.md）：跳转实参
+    /// 是只装常量的值（[`MachineOp::remat`]）、而这个值另有别的用处时，在这条边的跳转前单独重装一份给它。共用的常量和
+    /// 各个块参数都重叠，分配器合并不了，只能在边上从常量寄存器逐个拷（kern::ops::bounds 16 个向量累加器的初值
+    /// `fmov dN, d0`、matmul4 展开的初始化各出口 136 条 `fmov sN, s16`，LLVM 是每处 `movi`）；独用的那份定义紧挨跳转，
+    /// 和块参数不重叠，合进同一个寄存器，重装就是装进块参数的寄存器。在拆关键边之后做：带实参的边都已只有一个去向
+    fn remat_edge_consts(&mut self) {
+        let roles = self.isa.roles();
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let Some(t) = self.ssa().block(b).ops().last() else { continue };
+            let n = self.ssa().op(t).successors().len();
+            for k in 0..n {
+                let Some(args) = self.branches.operands(self.ssa(), t, k) else { continue };
+                let mut new = args.clone();
+                let mut changed = false;
+                for (i, &v) in args.iter().enumerate() {
+                    let Some(d) = self.ssa().value(v).defining_op() else { continue };
+                    // 只重装一条就装得出的（没有 operand；同 LLVM 只在重算"和搬运一样便宜"时做）：`movz`+`fmov` 这类链重装
+                    // 每条边要两条以上，比原来一条搬运还多
+                    if !roles.remat(self.ssa(), d) || !self.ssa().op(d).operands().is_empty() || self.ssa().value(v).uses().len() < 2 {
+                        continue;
+                    }
+                    new[i] = self.remat_before(d, t);
+                    changed = true;
+                }
+                if changed {
+                    self.branches.set_operands(&mut self.cx.ssa, t, k, new);
+                }
+            }
+        }
+        // 重装之后原来的常量可能没人用了：删掉（链从尾往头删）
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
+                if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
+                    self.cx.ssa.op_mut(o).erase();
+                }
+            }
+        }
+    }
+
     fn remat_before(&mut self, d: OpId, at: OpId) -> ValueId {
         let mut map = Mapping::new();
         for x in self.ssa().op(d).operands().to_vec() {
