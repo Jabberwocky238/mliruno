@@ -16,7 +16,7 @@ use std::io::SeekFrom;
 use mlirformat::Exec;
 
 use super::{ElfArch, ElfReloc};
-use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolKind};
+use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolId, SymbolKind};
 use crate::{Module, ObjectBuilder, TargetEmitter, TargetError};
 
 const SHT_PROGBITS: u32 = 1;
@@ -285,7 +285,7 @@ fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u
 
         // COMDAT 节组：GRP_COMDAT，再是成员（及其重定位节）的节头下标；sh_info 是签名符号
         for (sig, members) in &obj.comdats {
-            let id = obj.symbols.iter().position(|s| s.name == *sig && s.section.is_some()).ok_or_else(|| TargetError::new(alloc::format!("COMDAT 节组的签名 {sig} 没有定义")))?;
+            let id = obj.find(sig).map(SymbolId::index).filter(|&i| obj.symbols[i].section.is_some()).ok_or_else(|| TargetError::new(alloc::format!("COMDAT 节组的签名 {sig} 没有定义")))?;
             let mut b = Vec::new();
             enc.u32(&mut b, GRP_COMDAT);
             for m in members {

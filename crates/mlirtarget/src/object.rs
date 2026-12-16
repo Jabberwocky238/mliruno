@@ -281,7 +281,8 @@ impl Object {
         true
     }
 
-    fn find(&self, name: &str) -> Option<SymbolId> {
+    /// 名为 `name` 的符号（按名哈希查）
+    pub(crate) fn find(&self, name: &str) -> Option<SymbolId> {
         self.symbol_names.get(name).copied().map(SymbolId)
     }
 
