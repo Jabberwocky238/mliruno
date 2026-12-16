@@ -104,7 +104,7 @@ struct X86 {
 impl X86 {
     fn new() -> Self {
         let mut roles = Roles::default();
-        roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::LeaRm>();
+        roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::LeaRm>().add::<x86::MovRi>();
         roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>().add::<x86::Invoke>();
         roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
         roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
@@ -122,6 +122,14 @@ impl<'a> MachineOp<'a> for x86::MovRr {
 }
 
 /// `movaps` 是拷贝
+/// 装立即数（`mov r, imm` / `movabs`）：可在用处重做（同 aarch64 的 movz / movn）。写 8 / 16 位、要并入旧值的不算。
+/// 原来 x86 没有可重做的常量：bitcount 里 `mov rsi, 0` 溢出到栈再逐个读出，movabs 掩码跨调用占被调用者保存寄存器
+impl<'a> MachineOp<'a> for x86::MovRi {
+    fn remat(&self) -> bool {
+        self.old.is_none()
+    }
+}
+
 impl<'a> MachineOp<'a> for x86::MovapsRr {
     fn copy_src(&self) -> Option<ValueId> {
         Some(self.src1)
