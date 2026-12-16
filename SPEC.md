@@ -1146,6 +1146,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
     - 建 op、改类型、加块参数都传句柄；不再新增 `.ty().clone()`。
     - `set_ty` / `add_arg` / `insert_arg` / `forward` / `set_result_type` / `set_arg_type` 只收 `Ty`（7724f286b）。
 - S5 属性驻留（定稿 2026-12-16，6e0c4d 做）：
+  - 现状（2026-12-16 06:30）：S5a（驻留表、groups 编译期算好）、S5b（properties 按槽位存值、名字按 kind 查、通用格式有序打印）完成；宏给每个字段生成 `<字段>_of` 单字段读取，别名层 / simplify_cfg / inline 已改用。S5c / S5d 暂缓：属性相关只剩编译时间约 3–4%，而 Load / Store / GEP / Call / LLVMFuncOp 字段改 `Attr` 要动上千处。
   - 动机（rel-prof-1216d，单线程 regex_lite）：`PropValue::from_attr` 累计 7.8%、`Operation::groups` 4.7%、`Operation::prop` 2.5% + memcmp 2.1%（按名字找属性）、别名层为读一两个字段整个 `get::<GEPOp>()` 约 6%；`Type::clone` 自身只剩 0.6%，S4 剩下的 U6 改为碰到再改。
   - 存储：
     - `Attr(u32)` 句柄已有；`Interners` 加一张属性表（同类型表：先以结构化 `Attribute<'static>` 驻留，`legacy_attr(Attr) -> &Attribute`、`legacy_attr_id(&Attribute) -> Attr`）。`Attribute` 只派生了 `PartialEq`：浮点已存位（`FloatBits`），补派生 `Eq` / `Hash`（或手写按位的哈希），NaN 按位相等，与驻留的"相等 ⇔ 同句柄"一致。
