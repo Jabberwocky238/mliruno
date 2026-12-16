@@ -159,7 +159,7 @@ impl<'a> Rule<'a> for Barrier {
                     rw.create(&nvvm::BarrierOp::default(), op);
                 }
                 "subgroup" => {
-                    let mask = rw.llvm_const_bits(32, (-1) as u64, At::Before(op));
+                    let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
                     rw.create(&nvvm::SyncWarpOp { mask, ..Default::default() }, op);
                 }
                 _ => return false,
@@ -179,7 +179,7 @@ impl<'a> Rule<'a> for Shuffle {
         let ty = r.shuffle_result.clone();
         let none = OverflowFlags::NONE;
         let one = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
-        let minus1 = rw.llvm_const_bits(32, (-1) as u64, At::Before(op));
+        let minus1 = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let thirty_two = rw.llvm_const_bits(32, (32) as u64, At::Before(op));
         let lead = Cast::make(rw, op, &llvm::SubOp { lhs: thirty_two, rhs: r.width, overflow_flags: none, res: I32, ..Default::default() });
         let mask = Cast::make(rw, op, &llvm::LShrOp { lhs: minus1, rhs: lead, res: I32, ..Default::default() });
@@ -218,7 +218,7 @@ impl<'a> Rule<'a> for Ballot {
             Type::Integer { width: 64, .. } => true,
             _ => return false,
         };
-        let mask = rw.llvm_const_bits(32, (-1) as u64, At::Before(op));
+        let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: I32, ..Default::default() });
         let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result.clone(), ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);

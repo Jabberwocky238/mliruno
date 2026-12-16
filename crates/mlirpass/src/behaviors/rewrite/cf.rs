@@ -16,13 +16,14 @@ use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(AssertTrue);
-    t.add(BrCanonicalize { devirt: std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some() });
+    let devirt = std::env::var_os("MLIRUNO_EXP_DEVIRT").is_some();
+    t.add(BrCanonicalize { devirt });
     t.add(ConstCondBranch)
         .add(PassThroughCondBranch)
         .add(CondBranchIdenticalSuccessors)
         .add(CondBranchFromCondBranchOnSameCondition);
-    t.add(CondBranchTruthPropagation).add(DropUnreachableCondBranch).add(UniformBlockArgumentsCondBr);
-    t.add(UniformBlockArgumentsSwitch).add(SwitchWithOnlyDefault).add(DropSwitchCasesThatMatchDefault).add(ConstSwitchValue);
+    t.add(CondBranchTruthPropagation).add(DropUnreachableCondBranch).add(UniformBlockArgumentsCondBr { devirt });
+    t.add(UniformBlockArgumentsSwitch { devirt }).add(SwitchWithOnlyDefault).add(DropSwitchCasesThatMatchDefault).add(ConstSwitchValue);
     t.add(PassThroughSwitch).add(SwitchFromSwitchOnSameCondition).add(SwitchFromDefaultSwitchOnSameCondition);
 }
 
@@ -371,33 +372,37 @@ impl<'a> Rule<'a> for DropUnreachableCondBranch {
 }
 
 /// 各后继里统一的块参数换成传入的值（`SimplifyUniformBlockArguments`）
-fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId, devirt: bool) -> bool {
     let mut changed = false;
     for s in rw.ssa().op(op).successors().to_vec() {
-        changed |= uniform_block_args(rw, s);
+        changed |= uniform_block_args(rw, s, devirt);
     }
     changed
 }
 
-struct UniformBlockArgumentsCondBr;
+struct UniformBlockArgumentsCondBr {
+    devirt: bool,
+}
 
 impl<'a> Rule<'a> for UniformBlockArgumentsCondBr {
     type Root = cf::CondBr;
 
     fn rewrite(&self, _: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        uniform_successors(rw, op)
+        uniform_successors(rw, op, self.devirt)
     }
 }
 
 // ---- cf.switch ----
 
-struct UniformBlockArgumentsSwitch;
+struct UniformBlockArgumentsSwitch {
+    devirt: bool,
+}
 
 impl<'a> Rule<'a> for UniformBlockArgumentsSwitch {
     type Root = cf::Switch;
 
     fn rewrite(&self, _: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        uniform_successors(rw, op)
+        uniform_successors(rw, op, self.devirt)
     }
 }
 
