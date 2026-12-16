@@ -690,7 +690,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let tcx = self.cx.tcx;
         let catches = |d: &mir::BasicBlockData<'tcx>| match &d.terminator.kind {
             TerminatorKind::Call { func, .. } => match *self.mono(func.ty(self.mir, tcx)).kind() {
-                ty::FnDef(def_id, _) => tcx.intrinsic(def_id).is_some_and(|i| i.name.as_str() == "catch_unwind"),
+                ty::FnDef(def_id, _) => tcx.intrinsic(def_id).is_some() && tcx.item_name(def_id).as_str() == "catch_unwind",
                 _ => false,
             },
             _ => false,
@@ -1782,7 +1782,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn c_vec_ty(&self, l: TyAndLayout<'tcx>) -> C<Type<'static>> {
         let BackendRepr::SimdVector { element, count } = l.backend_repr else { return Err(Uncovered) };
         let t = self.imm_ty(element)?;
-        Ok(Type::vector(&[count as i64], &[false], t))
+        Ok(Type::vector(&[count.as_u64() as i64], &[false], t))
     }
 
     /// 紧接着当前块插一个新块（文本路径里写在当前位置的标签：`^cont` / `^assert` / `^dropcall`）
