@@ -14,7 +14,7 @@ use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AllocaOp, AndOp, BrOp, CondBrOp, ConstantOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, LLVMFuncOp, LShrOp, LifetimeEndOp,
-    LifetimeStartOp, LoadOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
+    LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
 };
 use mliruno::format::{At, SsaCfg};
@@ -36,6 +36,16 @@ enum V {
     Pair(ValueId, ValueId),
     Mem(ValueId),
 }
+
+/// 一个位置：地址（ZST 可以没有）与不定长类型的元数据（同 function.rs 的 `PlaceVal`）
+#[derive(Clone, Copy)]
+struct Pv {
+    addr: Option<ValueId>,
+    meta: Option<ValueId>,
+}
+
+/// gep 的 `inbounds nuw`（同 function.rs 的 `GEP_INBOUNDS_NUW`）
+const GEP_INBOUNDS_NUW: i128 = 7;
 
 /// 布局的表示方式（同 function.rs 的 `Repr`）
 #[derive(Clone, Copy)]
@@ -143,9 +153,6 @@ impl<'s, 'tcx> FnB<'s, 'tcx> {
                 StatementKind::Assign(a) => {
                     let (dest, rv) = &**a;
                     self.plain(*dest)?;
-                    if let Repr::Mem = self.repr(self.layout(self.local_ty(dest.local))) {
-                        return Err(Uncovered);
-                    }
                     self.covered_rvalue(rv)?;
                 }
                 StatementKind::Intrinsic(i) if matches!(&**i, mir::NonDivergingIntrinsic::Assume(_)) => {}
@@ -171,14 +178,15 @@ impl<'s, 'tcx> FnB<'s, 'tcx> {
         }
     }
 
-    /// 没有投影的局部变量（投影还没覆盖）
-    fn plain(&self, p: Place<'tcx>) -> C<()> {
-        if p.projection.is_empty() { Ok(()) } else { Err(Uncovered) }
+    /// 位置：投影在翻译时逐个判断（没覆盖的那种投影返回 [`Uncovered`]）
+    fn plain(&self, _p: Place<'tcx>) -> C<()> {
+        Ok(())
     }
 
     fn covered_rvalue(&self, rv: &Rvalue<'tcx>) -> C<()> {
         match rv {
             Rvalue::Use(op, _) => self.covered_operand(op),
+            Rvalue::CopyForDeref(p) => self.plain(*p),
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => self.plain(*p),
             Rvalue::BinaryOp(op, ab) => {
                 self.covered_operand(&ab.0)?;
@@ -345,17 +353,146 @@ impl<'s, 'tcx> FnB<'s, 'tcx> {
                 let hi = self.gep_in(self.cur, addr, off.bytes());
                 self.store_scalar_in(self.cur, y, hi, b)
             }
-            // 内存到内存的复制（memcpy）还没覆盖：覆盖检查里只放行标量的操作数，走不到这里
+            (V::Mem(src), _) => {
+                self.memcpy(addr, src, l.size.bytes());
+                Ok(())
+            }
             _ => Err(Uncovered),
         }
     }
 
-    /// 没有投影的局部变量的地址（ZST 没有地址；同 function.rs 的 `place`）
+    /// 同 function.rs 的 `place`：ZST 没有地址
     fn place(&mut self, p: Place<'tcx>) -> C<(Option<ValueId>, TyAndLayout<'tcx>)> {
-        self.plain(p)?;
-        let l = self.layout(self.local_ty(p.local));
-        let addr = if l.is_zst() { None } else { self.locals[p.local.as_usize()] };
-        Ok((addr, l))
+        let (pv, l) = self.place_addr(p)?;
+        Ok((if l.is_zst() { None } else { pv.addr }, l))
+    }
+
+    /// 同 function.rs 的 `place_addr`：位置的地址与元数据，ZST 也保留地址
+    fn place_addr(&mut self, place: Place<'tcx>) -> C<(Pv, TyAndLayout<'tcx>)> {
+        let mut pty = mir::PlaceTy::from_ty(self.local_ty(place.local));
+        let mut pv = Pv { addr: self.locals[place.local.as_usize()], meta: None };
+        for elem in place.projection {
+            let l = self.place_layout(pty);
+            pv = self.project(pv, l, elem)?;
+            let next = pty.projection_ty(self.cx.tcx, elem);
+            pty = mir::PlaceTy { ty: self.mono(next.ty), variant_index: next.variant_index };
+        }
+        Ok((pv, self.place_layout(pty)))
+    }
+
+    fn place_layout(&self, pty: mir::PlaceTy<'tcx>) -> TyAndLayout<'tcx> {
+        let l = self.layout(pty.ty);
+        match pty.variant_index {
+            Some(v) => l.for_variant(&self.cx, v),
+            None => l,
+        }
+    }
+
+    /// 同 function.rs 的 `project`（尾里有 trait 对象、偏移要按运行时对齐取整的字段还没覆盖）
+    fn project(&mut self, pv: Pv, l: TyAndLayout<'tcx>, elem: mir::PlaceElem<'tcx>) -> C<Pv> {
+        use mir::ProjectionElem as E;
+        Ok(match elem {
+            E::Deref => match self.load(pv.addr, l)? {
+                V::Imm(p) => Pv { addr: Some(p), meta: None },
+                V::Pair(p, m) => Pv { addr: Some(p), meta: Some(m) },
+                _ => return Err(Uncovered),
+            },
+            E::Field(f, fty) => {
+                let off = l.fields.offset(f.as_usize()).bytes();
+                let fl = self.layout(self.mono(fty));
+                let unsized_tail = !fl.is_sized();
+                let dyn_align = unsized_tail && !matches!(fl.ty.kind(), ty::Slice(_) | ty::Str) && !matches!(l.ty.kind(), ty::Adt(d, _) if d.repr().packed());
+                if dyn_align && pv.addr.is_some() && pv.meta.is_some() {
+                    return Err(Uncovered);
+                }
+                let addr = pv.addr.map(|a| self.gep_in(self.cur, a, off));
+                Pv { addr, meta: if unsized_tail { pv.meta } else { None } }
+            }
+            E::Index(i) => {
+                let il = self.layout(self.local_ty(i));
+                let V::Imm(idx) = self.load(self.locals[i.as_usize()], il)? else { return Err(Uncovered) };
+                self.index(pv, l, idx)?
+            }
+            E::ConstantIndex { offset, from_end: false, .. } => {
+                let isz = self.cx.isize_ty();
+                let idx = self.int_const(&isz, i128::from(offset));
+                self.index(pv, l, idx)?
+            }
+            E::ConstantIndex { offset, from_end: true, .. } => {
+                let isz = self.cx.isize_ty();
+                let len = self.len_of(&pv, l)?;
+                let k = self.int_const(&isz, i128::from(offset));
+                let idx = self.bin(Bin::Sub, len, k, isz);
+                self.index(pv, l, idx)?
+            }
+            E::Subslice { from, to, from_end } => {
+                let isz = self.cx.isize_ty();
+                let meta = if from_end {
+                    let len = self.len_of(&pv, l)?;
+                    let k = self.int_const(&isz, i128::from(from + to));
+                    Some(self.bin(Bin::Sub, len, k, isz.clone()))
+                } else {
+                    None
+                };
+                let idx = self.int_const(&isz, i128::from(from));
+                let p = self.index(pv, l, idx)?;
+                Pv { addr: p.addr, meta }
+            }
+            E::Downcast(..) | E::OpaqueCast(_) | E::UnwrapUnsafeBinder(_) => pv,
+            _ => return Err(Uncovered),
+        })
+    }
+
+    /// 同 function.rs 的 `len_of`
+    fn len_of(&mut self, pv: &Pv, l: TyAndLayout<'tcx>) -> C<ValueId> {
+        match (l.ty.kind(), pv.meta) {
+            (ty::Slice(_), Some(m)) => Ok(m),
+            (ty::Array(_, n), _) => {
+                let n = self.mono(*n).try_to_target_usize(self.cx.tcx).expect("单态化后数组长度已知");
+                let isz = self.cx.isize_ty();
+                Ok(self.int_const(&isz, i128::from(n)))
+            }
+            _ => Err(Uncovered),
+        }
+    }
+
+    /// 同 function.rs 的 `index`
+    fn index(&mut self, pv: Pv, l: TyAndLayout<'tcx>, idx: ValueId) -> C<Pv> {
+        let elem = match l.ty.kind() {
+            ty::Array(e, _) | ty::Slice(e) => self.layout(*e),
+            _ => return Err(Uncovered),
+        };
+        let Some(addr) = pv.addr else { return Ok(Pv { addr: None, meta: None }) };
+        let esz = elem.size.bytes();
+        if esz == 0 {
+            return Ok(Pv { addr: Some(addr), meta: None });
+        }
+        Ok(Pv { addr: Some(self.gep_dyn(addr, idx, esz, GEP_INBOUNDS_NUW)), meta: None })
+    }
+
+    /// 同 function.rs 的 `gep_dyn`：动态下标（`rawConstantIndices` 里 i32::MIN 占位）
+    fn gep_dyn(&mut self, addr: ValueId, idx: ValueId, esz: u64, flags: i128) -> ValueId {
+        let g = mliruno::format::dialects::llvm::GEPOp {
+            base: addr,
+            dynamic_indices: vec![idx],
+            raw_constant_indices: build::dense_array(32, &[i128::from(i32::MIN)]),
+            elem_type: Attribute::Type(build::bytes(esz as usize)),
+            no_wrap_flags: Some(build::int_attr(flags, 32)),
+            res: build::ptr(),
+            ..Default::default()
+        };
+        self.val(mliruno::format::dialects::llvm::GEPOp::NAME, g.state())
+    }
+
+    /// 同 function.rs 的 `memcpy`
+    fn memcpy(&mut self, dst: ValueId, src: ValueId, size: u64) {
+        if size == 0 {
+            return;
+        }
+        let isz = self.cx.isize_ty();
+        let n = self.int_const(&isz, i128::from(size));
+        let m = MemcpyOp { dst, src, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
+        self.push(MemcpyOp::NAME, m.state());
     }
 
     // ---------- 函数 ----------
@@ -586,10 +723,13 @@ impl<'s, 'tcx> FnB<'s, 'tcx> {
     fn rvalue(&mut self, rv: &Rvalue<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
         match rv {
             Rvalue::Use(op, _) => self.operand(op),
+            Rvalue::CopyForDeref(p) => {
+                let (addr, l) = self.place(*p)?;
+                self.load(addr, l)
+            }
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => {
-                self.plain(*p)?;
-                // 同 `place_addr`：ZST 也用局部变量的地址（有的话）
-                let addr = match self.locals[p.local.as_usize()] {
+                let (pv, _) = self.place_addr(*p)?;
+                let addr = match pv.addr {
                     Some(a) => a,
                     None => {
                         let isz = self.cx.isize_ty();
@@ -597,7 +737,10 @@ impl<'s, 'tcx> FnB<'s, 'tcx> {
                         self.val(IntToPtrOp::NAME, IntToPtrOp { arg: n, res: build::ptr(), ..Default::default() }.state())
                     }
                 };
-                Ok(V::Imm(addr))
+                Ok(match pv.meta {
+                    Some(m) => V::Pair(addr, m),
+                    None => V::Imm(addr),
+                })
             }
             Rvalue::BinaryOp(op, ab) => self.binary(*op, &ab.0, &ab.1, dest),
             _ => Err(Uncovered),
