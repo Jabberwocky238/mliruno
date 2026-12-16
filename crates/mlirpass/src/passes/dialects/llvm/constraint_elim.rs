@@ -1097,7 +1097,7 @@ mod tests {
     /// base64 编码：入口 len > 26（instcombine 把 usub.sat(len, 26) > 0 改成这样），循环 i ≤ usub.sat(len, 26)：切片 [i..i+26]
     /// 的两处检查（i > i + 26 回绕、len ≥ i + 26）都证得出
     #[test]
-    fn saturating_sub_bound(fl: Flags, ) {
+    fn saturating_sub_bound() {
         let got = run(r#"llvm.func @g(i64)
 llvm.func @f(%len: i64) {
   %c26 = llvm.mlir.constant(26 : i64) : i64
@@ -1146,7 +1146,7 @@ llvm.func @f(%len: i64) {
     /// crc32fast update_fast_16：外层 while len >= 64，里层 for _ in 0..4 { 读 block[3]（len > 3）; len -= 16（len > 15） }：
     /// 里层循环头的归纳事实 len = len0 − 16·k、len0 ≥ 64、k < 4 推出 len ≥ 16，两处越界检查都折成真
     #[test]
-    fn induction_len_minus_16k(fl: Flags, ) {
+    fn induction_len_minus_16k() {
         let src = r#"llvm.func @p()
 llvm.func @f(%n: i64) -> i64 {
   %c0 = llvm.mlir.constant(0 : i64) : i64
@@ -1185,7 +1185,7 @@ llvm.func @f(%n: i64) -> i64 {
     }
 
     #[test]
-    fn reverse_bounds(fl: Flags, ) {
+    fn reverse_bounds() {
         let src = r#"llvm.func @f(%n: i64, %m: i64) -> i64 {
   %c0 = llvm.mlir.constant(0 : i64) : i64
   %c1 = llvm.mlir.constant(1 : i64) : i64
@@ -1216,7 +1216,7 @@ llvm.func @f(%n: i64) -> i64 {
 
     /// 没有支配条件：`and a, 15` 的范围是 [0, 15]（整数范围分析），`x < 16` 折成真、`x > 15` 折成假
     #[test]
-    fn range_facts(fl: Flags, ) {
+    fn range_facts() {
         let src = r#"llvm.func @f(%a: i64) -> i1 {
   %c15 = llvm.mlir.constant(15 : i64) : i64
   %c16 = llvm.mlir.constant(16 : i64) : i64
@@ -1233,7 +1233,7 @@ llvm.func @f(%n: i64) -> i64 {
 
     /// sha1 取数据的下标：由 `i < 16` 推出 `4i + 3 < 64`（shl / add 的值 ≤ 线性式，回绕只会变小）；`4i + 3 < 63` 推不出，留下
     #[test]
-    fn scaled_index(fl: Flags, ) {
+    fn scaled_index() {
         let src = r#"llvm.func @f(%i: i64) -> i1 {
   %c2 = llvm.mlir.constant(2 : i64) : i64
   %c3 = llvm.mlir.constant(3 : i64) : i64

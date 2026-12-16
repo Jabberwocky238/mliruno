@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::{gpu, llvm, rocdl};
+use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::OverflowFlags;
 
 use super::super::{Cast, LlvmTypes};

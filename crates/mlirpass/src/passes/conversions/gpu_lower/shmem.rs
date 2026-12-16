@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Extended, OpId, Str, Type};
 use mlirformat::dialects::{builtin, gpu, llvm};
+use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::{At, Cursor, SsaCfg};
 
 use super::super::{Build, FuncToLlvm, LlvmTypes};

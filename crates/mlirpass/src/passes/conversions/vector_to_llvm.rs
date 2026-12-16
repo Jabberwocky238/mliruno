@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, vector};
+use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::{Exec, OverflowFlags, SsaCfg};
 
 use super::positions;

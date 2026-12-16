@@ -205,15 +205,6 @@ impl<'a> Const<'a> {
         self.values.first()?.int()
     }
 
-    /// 标量（不是 dense / splat）整数或 index 常量放得进 `i64` 时的值（按有符号）
-    #[inline]
-    pub fn scalar_i64(&self) -> Option<i64> {
-        if self.elements {
-            return None;
-        }
-        i64::try_from(self.values.first()?.int()?.signed()).ok()
-    }
-
     /// index 标量常量的值（扩成 64 位）
     #[inline]
     pub fn scalar_index(&self) -> Option<ApInt> {
