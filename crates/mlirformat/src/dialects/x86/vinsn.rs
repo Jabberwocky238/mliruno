@@ -69,6 +69,76 @@ pub(super) struct Flags {
     pub(super) kwb: bool,
 }
 
+/// 按宽度合并的 op（`x86.div_r` 一 op 管 8 / 16 / 32 / 64 位）的操作宽度属性 `width`：通用寄存器 / 内存操作数的位宽。
+/// 各宽度的角色、隐式读写不同（8 / 16 位结果是部分写、`div` 8 位读写 `ax` 而 32 位是 `edx:eax`），按它选；
+/// 读入时由匹配上的行定
+#[cfg(mliruno_j23)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpWidth {
+    #[default]
+    W8,
+    W16,
+    W32,
+    W64,
+}
+
+#[cfg(mliruno_j23)]
+impl OpWidth {
+    /// 位数
+    pub fn bits(self) -> u8 {
+        match self {
+            Self::W8 => 8,
+            Self::W16 => 16,
+            Self::W32 => 32,
+            Self::W64 => 64,
+        }
+    }
+
+    /// 位数为 `b` 的宽度
+    pub fn of_bits(b: u8) -> Option<Self> {
+        match b {
+            8 => Some(Self::W8),
+            16 => Some(Self::W16),
+            32 => Some(Self::W32),
+            64 => Some(Self::W64),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(mliruno_j23)]
+impl crate::PropValue for OpWidth {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        u8::from_attr(a, spec).ok().and_then(Self::of_bits).ok_or(())
+    }
+
+    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        self.bits().to_attr(spec)
+    }
+
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
+        let at = p.pos();
+        let b = u8::parse(p, spec)?;
+        Self::of_bits(b).ok_or_else(|| ParseError::new(at, format!("宽度只能是 8 / 16 / 32 / 64，不是 {b}")))
+    }
+
+    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
+        self.bits().print(spec)
+    }
+
+    fn present(&self, _: &mlircontext::Slot) -> bool {
+        true
+    }
+
+    fn absent(_: &mlircontext::Slot) -> Self {
+        Self::W8
+    }
+
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
+        u8::ahead(p, spec)
+    }
+}
+
 /// op 字段收拢后的样子（不用的为缺省）
 #[derive(Debug, Clone, Default)]
 pub(super) struct Vals {

@@ -2,6 +2,7 @@
 //!
 //! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；不同宽度、VEX / EVEX、
 //! 掩码与舍入是同一 op 的不同行 / 属性。编码与汇编都由宏按 SDM 写法生成（`sdm.rs`），字段转换见 `vinsn.rs`。
+#![allow(unexpected_cfgs)]
 
 mod aaa;
 mod aad;
@@ -16,25 +17,55 @@ mod adc_evex_mr;
 mod adc_evex_ri;
 mod adc_evex_rm;
 mod adc_evex_rr;
+#[cfg(mliruno_j23)]
+mod adc_rmi;
+#[cfg(not(mliruno_j23))]
 mod adc_rmi16;
+#[cfg(not(mliruno_j23))]
 mod adc_rmi32;
+#[cfg(not(mliruno_j23))]
 mod adc_rmi64;
+#[cfg(not(mliruno_j23))]
 mod adc_rmi8;
+#[cfg(mliruno_j23)]
+mod adc_rmr;
+#[cfg(not(mliruno_j23))]
 mod adc_rmr16;
+#[cfg(not(mliruno_j23))]
 mod adc_rmr32;
+#[cfg(not(mliruno_j23))]
 mod adc_rmr64;
+#[cfg(not(mliruno_j23))]
 mod adc_rmr8;
+#[cfg(mliruno_j23)]
+mod adc_rri;
+#[cfg(not(mliruno_j23))]
 mod adc_rri16;
+#[cfg(not(mliruno_j23))]
 mod adc_rri32;
+#[cfg(not(mliruno_j23))]
 mod adc_rri64;
+#[cfg(not(mliruno_j23))]
 mod adc_rri8;
+#[cfg(mliruno_j23)]
+mod adc_rrm;
+#[cfg(not(mliruno_j23))]
 mod adc_rrm16;
+#[cfg(not(mliruno_j23))]
 mod adc_rrm32;
+#[cfg(not(mliruno_j23))]
 mod adc_rrm64;
+#[cfg(not(mliruno_j23))]
 mod adc_rrm8;
+#[cfg(mliruno_j23)]
+mod adc_rrr;
+#[cfg(not(mliruno_j23))]
 mod adc_rrr16;
+#[cfg(not(mliruno_j23))]
 mod adc_rrr32;
+#[cfg(not(mliruno_j23))]
 mod adc_rrr64;
+#[cfg(not(mliruno_j23))]
 mod adc_rrr8;
 mod adcx_rm;
 mod adcx_rr;
@@ -49,46 +80,106 @@ mod add_nf_mi;
 mod add_nf_mr;
 mod add_nf_ri;
 mod add_nf_rm;
+#[cfg(mliruno_j23)]
+mod add_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod add_nf_rmr;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmr16;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmr32;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmr64;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rmr8;
 mod add_nf_rr;
+#[cfg(mliruno_j23)]
+mod add_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rri8;
+#[cfg(mliruno_j23)]
+mod add_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrm64;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrm8;
+#[cfg(mliruno_j23)]
+mod add_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrr64;
+#[cfg(not(mliruno_j23))]
 mod add_nf_rrr8;
+#[cfg(mliruno_j23)]
+mod add_rmi;
+#[cfg(not(mliruno_j23))]
 mod add_rmi16;
+#[cfg(not(mliruno_j23))]
 mod add_rmi32;
+#[cfg(not(mliruno_j23))]
 mod add_rmi64;
+#[cfg(not(mliruno_j23))]
 mod add_rmi8;
+#[cfg(mliruno_j23)]
+mod add_rmr;
+#[cfg(not(mliruno_j23))]
 mod add_rmr16;
+#[cfg(not(mliruno_j23))]
 mod add_rmr32;
+#[cfg(not(mliruno_j23))]
 mod add_rmr64;
+#[cfg(not(mliruno_j23))]
 mod add_rmr8;
+#[cfg(mliruno_j23)]
+mod add_rri;
+#[cfg(not(mliruno_j23))]
 mod add_rri16;
+#[cfg(not(mliruno_j23))]
 mod add_rri32;
+#[cfg(not(mliruno_j23))]
 mod add_rri64;
+#[cfg(not(mliruno_j23))]
 mod add_rri8;
+#[cfg(mliruno_j23)]
+mod add_rrm;
+#[cfg(not(mliruno_j23))]
 mod add_rrm16;
+#[cfg(not(mliruno_j23))]
 mod add_rrm32;
+#[cfg(not(mliruno_j23))]
 mod add_rrm64;
+#[cfg(not(mliruno_j23))]
 mod add_rrm8;
+#[cfg(mliruno_j23)]
+mod add_rrr;
+#[cfg(not(mliruno_j23))]
 mod add_rrr16;
+#[cfg(not(mliruno_j23))]
 mod add_rrr32;
+#[cfg(not(mliruno_j23))]
 mod add_rrr64;
+#[cfg(not(mliruno_j23))]
 mod add_rrr8;
 mod addpd_rm;
 mod addpd_rr;
@@ -131,46 +222,106 @@ mod and_nf_mi;
 mod and_nf_mr;
 mod and_nf_ri;
 mod and_nf_rm;
+#[cfg(mliruno_j23)]
+mod and_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod and_nf_rmr;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmr16;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmr32;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmr64;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rmr8;
 mod and_nf_rr;
+#[cfg(mliruno_j23)]
+mod and_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rri8;
+#[cfg(mliruno_j23)]
+mod and_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrm64;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrm8;
+#[cfg(mliruno_j23)]
+mod and_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrr64;
+#[cfg(not(mliruno_j23))]
 mod and_nf_rrr8;
+#[cfg(mliruno_j23)]
+mod and_rmi;
+#[cfg(not(mliruno_j23))]
 mod and_rmi16;
+#[cfg(not(mliruno_j23))]
 mod and_rmi32;
+#[cfg(not(mliruno_j23))]
 mod and_rmi64;
+#[cfg(not(mliruno_j23))]
 mod and_rmi8;
+#[cfg(mliruno_j23)]
+mod and_rmr;
+#[cfg(not(mliruno_j23))]
 mod and_rmr16;
+#[cfg(not(mliruno_j23))]
 mod and_rmr32;
+#[cfg(not(mliruno_j23))]
 mod and_rmr64;
+#[cfg(not(mliruno_j23))]
 mod and_rmr8;
+#[cfg(mliruno_j23)]
+mod and_rri;
+#[cfg(not(mliruno_j23))]
 mod and_rri16;
+#[cfg(not(mliruno_j23))]
 mod and_rri32;
+#[cfg(not(mliruno_j23))]
 mod and_rri64;
+#[cfg(not(mliruno_j23))]
 mod and_rri8;
+#[cfg(mliruno_j23)]
+mod and_rrm;
+#[cfg(not(mliruno_j23))]
 mod and_rrm16;
+#[cfg(not(mliruno_j23))]
 mod and_rrm32;
+#[cfg(not(mliruno_j23))]
 mod and_rrm64;
+#[cfg(not(mliruno_j23))]
 mod and_rrm8;
+#[cfg(mliruno_j23)]
+mod and_rrr;
+#[cfg(not(mliruno_j23))]
 mod and_rrr16;
+#[cfg(not(mliruno_j23))]
 mod and_rrr32;
+#[cfg(not(mliruno_j23))]
 mod and_rrr64;
+#[cfg(not(mliruno_j23))]
 mod and_rrr8;
 mod andn_nf_rrm;
 mod andn_nf_rrr;
@@ -228,7 +379,11 @@ mod blsr_nf_rm;
 mod blsr_nf_rr;
 mod blsr_rm;
 mod blsr_rr;
+#[cfg(mliruno_j23)]
+mod bound_rm;
+#[cfg(not(mliruno_j23))]
 mod bound_rm16;
+#[cfg(not(mliruno_j23))]
 mod bound_rm32;
 mod bsf_rm;
 mod bsf_rr;
@@ -345,212 +500,532 @@ mod ccmpt_rr;
 mod cdq;
 mod cdqe;
 mod cfcmova_mr;
+#[cfg(mliruno_j23)]
+mod cfcmova_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmova_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmova_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmova_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmova_rrr64;
 mod cfcmovae_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovae_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovae_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovae_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovae_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovae_rrr64;
 mod cfcmovb_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovb_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovb_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovb_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovb_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovb_rrr64;
 mod cfcmovbe_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovbe_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovbe_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovbe_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovbe_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovbe_rrr64;
 mod cfcmove_mr;
+#[cfg(mliruno_j23)]
+mod cfcmove_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmove_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmove_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmove_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmove_rrr64;
 mod cfcmovg_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovg_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovg_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovg_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovg_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovg_rrr64;
 mod cfcmovge_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovge_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovge_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovge_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovge_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovge_rrr64;
 mod cfcmovl_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovl_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovl_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovl_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovl_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovl_rrr64;
 mod cfcmovle_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovle_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovle_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovle_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovle_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovle_rrr64;
 mod cfcmovne_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovne_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovne_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovne_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovne_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovne_rrr64;
 mod cfcmovno_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovno_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovno_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovno_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovno_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovno_rrr64;
 mod cfcmovnp_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovnp_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovnp_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovnp_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovnp_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovnp_rrr64;
 mod cfcmovns_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovns_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovns_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovns_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovns_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovns_rrr64;
 mod cfcmovo_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovo_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovo_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovo_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovo_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovo_rrr64;
 mod cfcmovp_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovp_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovp_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovp_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovp_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovp_rrr64;
 mod cfcmovs_mr;
+#[cfg(mliruno_j23)]
+mod cfcmovs_rm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rm64;
+#[cfg(mliruno_j23)]
+mod cfcmovs_rr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rr64;
+#[cfg(mliruno_j23)]
+mod cfcmovs_rrm;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrm64;
+#[cfg(mliruno_j23)]
+mod cfcmovs_rrr;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cfcmovs_rrr64;
 mod clac;
 mod clc;
@@ -569,131 +1044,291 @@ mod clzero_64;
 mod cmc;
 mod cmova_rm;
 mod cmova_rr;
+#[cfg(mliruno_j23)]
+mod cmova_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrm64;
+#[cfg(mliruno_j23)]
+mod cmova_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmova_rrr64;
 mod cmovae_rm;
 mod cmovae_rr;
+#[cfg(mliruno_j23)]
+mod cmovae_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovae_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovae_rrr64;
 mod cmovb_rm;
 mod cmovb_rr;
+#[cfg(mliruno_j23)]
+mod cmovb_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovb_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovb_rrr64;
 mod cmovbe_rm;
 mod cmovbe_rr;
+#[cfg(mliruno_j23)]
+mod cmovbe_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovbe_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovbe_rrr64;
 mod cmove_rm;
 mod cmove_rr;
+#[cfg(mliruno_j23)]
+mod cmove_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrm64;
+#[cfg(mliruno_j23)]
+mod cmove_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmove_rrr64;
 mod cmovg_rm;
 mod cmovg_rr;
+#[cfg(mliruno_j23)]
+mod cmovg_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovg_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovg_rrr64;
 mod cmovge_rm;
 mod cmovge_rr;
+#[cfg(mliruno_j23)]
+mod cmovge_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovge_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovge_rrr64;
 mod cmovl_rm;
 mod cmovl_rr;
+#[cfg(mliruno_j23)]
+mod cmovl_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovl_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovl_rrr64;
 mod cmovle_rm;
 mod cmovle_rr;
+#[cfg(mliruno_j23)]
+mod cmovle_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovle_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovle_rrr64;
 mod cmovne_rm;
 mod cmovne_rr;
+#[cfg(mliruno_j23)]
+mod cmovne_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovne_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovne_rrr64;
 mod cmovno_rm;
 mod cmovno_rr;
+#[cfg(mliruno_j23)]
+mod cmovno_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovno_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovno_rrr64;
 mod cmovnp_rm;
 mod cmovnp_rr;
+#[cfg(mliruno_j23)]
+mod cmovnp_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovnp_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovnp_rrr64;
 mod cmovns_rm;
 mod cmovns_rr;
+#[cfg(mliruno_j23)]
+mod cmovns_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovns_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovns_rrr64;
 mod cmovo_rm;
 mod cmovo_rr;
+#[cfg(mliruno_j23)]
+mod cmovo_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovo_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovo_rrr64;
 mod cmovp_rm;
 mod cmovp_rr;
+#[cfg(mliruno_j23)]
+mod cmovp_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovp_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovp_rrr64;
 mod cmovs_rm;
 mod cmovs_rr;
+#[cfg(mliruno_j23)]
+mod cmovs_rrm;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrm16;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrm32;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrm64;
+#[cfg(mliruno_j23)]
+mod cmovs_rrr;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrr16;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrr32;
+#[cfg(not(mliruno_j23))]
 mod cmovs_rrr64;
 mod cmpaexadd_mrr;
 mod cmpaxadd_mrr;
@@ -725,13 +1360,25 @@ mod cmpsw_qq;
 mod cmpsxadd_mrr;
 mod cmpxchg16b_m;
 mod cmpxchg8b_m;
+#[cfg(mliruno_j23)]
+mod cmpxchg_mr;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_mr16;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_mr32;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_mr64;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_mr8;
+#[cfg(mliruno_j23)]
+mod cmpxchg_rr;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_rr16;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_rr32;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_rr64;
+#[cfg(not(mliruno_j23))]
 mod cmpxchg_rr8;
 mod comisd_rm;
 mod comisd_rr;
@@ -858,46 +1505,106 @@ mod dec_evex_r;
 mod dec_m;
 mod dec_nf_m;
 mod dec_nf_r;
+#[cfg(mliruno_j23)]
+mod dec_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rm8;
+#[cfg(mliruno_j23)]
+mod dec_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rr64;
+#[cfg(not(mliruno_j23))]
 mod dec_nf_rr8;
 mod dec_r;
+#[cfg(mliruno_j23)]
+mod dec_rm;
+#[cfg(not(mliruno_j23))]
 mod dec_rm16;
+#[cfg(not(mliruno_j23))]
 mod dec_rm32;
+#[cfg(not(mliruno_j23))]
 mod dec_rm64;
+#[cfg(not(mliruno_j23))]
 mod dec_rm8;
+#[cfg(mliruno_j23)]
+mod dec_rr;
+#[cfg(not(mliruno_j23))]
 mod dec_rr16;
+#[cfg(not(mliruno_j23))]
 mod dec_rr32;
+#[cfg(not(mliruno_j23))]
 mod dec_rr64;
+#[cfg(not(mliruno_j23))]
 mod dec_rr8;
+#[cfg(mliruno_j23)]
+mod div_evex_m;
+#[cfg(not(mliruno_j23))]
 mod div_evex_m16;
+#[cfg(not(mliruno_j23))]
 mod div_evex_m32;
+#[cfg(not(mliruno_j23))]
 mod div_evex_m64;
+#[cfg(not(mliruno_j23))]
 mod div_evex_m8;
+#[cfg(mliruno_j23)]
+mod div_evex_r;
+#[cfg(not(mliruno_j23))]
 mod div_evex_r16;
+#[cfg(not(mliruno_j23))]
 mod div_evex_r32;
+#[cfg(not(mliruno_j23))]
 mod div_evex_r64;
+#[cfg(not(mliruno_j23))]
 mod div_evex_r8;
+#[cfg(mliruno_j23)]
+mod div_m;
+#[cfg(not(mliruno_j23))]
 mod div_m16;
+#[cfg(not(mliruno_j23))]
 mod div_m32;
+#[cfg(not(mliruno_j23))]
 mod div_m64;
+#[cfg(not(mliruno_j23))]
 mod div_m8;
+#[cfg(mliruno_j23)]
+mod div_nf_m;
+#[cfg(not(mliruno_j23))]
 mod div_nf_m16;
+#[cfg(not(mliruno_j23))]
 mod div_nf_m32;
+#[cfg(not(mliruno_j23))]
 mod div_nf_m64;
+#[cfg(not(mliruno_j23))]
 mod div_nf_m8;
+#[cfg(mliruno_j23)]
+mod div_nf_r;
+#[cfg(not(mliruno_j23))]
 mod div_nf_r16;
+#[cfg(not(mliruno_j23))]
 mod div_nf_r32;
+#[cfg(not(mliruno_j23))]
 mod div_nf_r64;
+#[cfg(not(mliruno_j23))]
 mod div_nf_r8;
+#[cfg(mliruno_j23)]
+mod div_r;
+#[cfg(not(mliruno_j23))]
 mod div_r16;
+#[cfg(not(mliruno_j23))]
 mod div_r32;
+#[cfg(not(mliruno_j23))]
 mod div_r64;
+#[cfg(not(mliruno_j23))]
 mod div_r8;
 mod divpd_rm;
 mod divpd_rr;
@@ -1053,29 +1760,65 @@ mod hsubpd_rr;
 mod hsubps_rm;
 mod hsubps_rr;
 mod ibhf;
+#[cfg(mliruno_j23)]
+mod idiv_evex_m;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_m16;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_m32;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_m64;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_m8;
+#[cfg(mliruno_j23)]
+mod idiv_evex_r;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_r16;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_r32;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_r64;
+#[cfg(not(mliruno_j23))]
 mod idiv_evex_r8;
+#[cfg(mliruno_j23)]
+mod idiv_m;
+#[cfg(not(mliruno_j23))]
 mod idiv_m16;
+#[cfg(not(mliruno_j23))]
 mod idiv_m32;
+#[cfg(not(mliruno_j23))]
 mod idiv_m64;
+#[cfg(not(mliruno_j23))]
 mod idiv_m8;
+#[cfg(mliruno_j23)]
+mod idiv_nf_m;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_m16;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_m32;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_m64;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_m8;
+#[cfg(mliruno_j23)]
+mod idiv_nf_r;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_r16;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_r32;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_r64;
+#[cfg(not(mliruno_j23))]
 mod idiv_nf_r8;
+#[cfg(mliruno_j23)]
+mod idiv_r;
+#[cfg(not(mliruno_j23))]
 mod idiv_r16;
+#[cfg(not(mliruno_j23))]
 mod idiv_r32;
+#[cfg(not(mliruno_j23))]
 mod idiv_r64;
+#[cfg(not(mliruno_j23))]
 mod idiv_r8;
 mod imul_evex_m16;
 mod imul_evex_m32;
@@ -1086,12 +1829,22 @@ mod imul_evex_r32;
 mod imul_evex_r64;
 mod imul_evex_r8;
 mod imul_evex_rm;
+#[cfg(mliruno_j23)]
+mod imul_evex_rmi;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rmi16;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rmi32;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rmi64;
 mod imul_evex_rr;
+#[cfg(mliruno_j23)]
+mod imul_evex_rri;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rri16;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rri32;
+#[cfg(not(mliruno_j23))]
 mod imul_evex_rri64;
 mod imul_m16;
 mod imul_m32;
@@ -1106,70 +1859,154 @@ mod imul_nf_r32;
 mod imul_nf_r64;
 mod imul_nf_r8;
 mod imul_nf_rm;
+#[cfg(mliruno_j23)]
+mod imul_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rmi64;
 mod imul_nf_rr;
+#[cfg(mliruno_j23)]
+mod imul_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rri64;
+#[cfg(mliruno_j23)]
+mod imul_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrm64;
+#[cfg(mliruno_j23)]
+mod imul_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod imul_nf_rrr64;
 mod imul_r16;
 mod imul_r32;
 mod imul_r64;
 mod imul_r8;
 mod imul_rm;
+#[cfg(mliruno_j23)]
+mod imul_rmi;
+#[cfg(not(mliruno_j23))]
 mod imul_rmi16;
+#[cfg(not(mliruno_j23))]
 mod imul_rmi32;
+#[cfg(not(mliruno_j23))]
 mod imul_rmi64;
 mod imul_rr;
+#[cfg(mliruno_j23)]
+mod imul_rri;
+#[cfg(not(mliruno_j23))]
 mod imul_rri16;
+#[cfg(not(mliruno_j23))]
 mod imul_rri32;
+#[cfg(not(mliruno_j23))]
 mod imul_rri64;
+#[cfg(mliruno_j23)]
+mod imul_rrm;
+#[cfg(not(mliruno_j23))]
 mod imul_rrm16;
+#[cfg(not(mliruno_j23))]
 mod imul_rrm32;
+#[cfg(not(mliruno_j23))]
 mod imul_rrm64;
+#[cfg(mliruno_j23)]
+mod imul_rrr;
+#[cfg(not(mliruno_j23))]
 mod imul_rrr16;
+#[cfg(not(mliruno_j23))]
 mod imul_rrr32;
+#[cfg(not(mliruno_j23))]
 mod imul_rrr64;
+#[cfg(mliruno_j23)]
+mod imulzu_rmi;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rmi16;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rmi32;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rmi64;
+#[cfg(mliruno_j23)]
+mod imulzu_rri;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rri16;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rri32;
+#[cfg(not(mliruno_j23))]
 mod imulzu_rri64;
+#[cfg(mliruno_j23)]
+mod in_ff;
+#[cfg(not(mliruno_j23))]
 mod in_ff16;
+#[cfg(not(mliruno_j23))]
 mod in_ff32;
+#[cfg(not(mliruno_j23))]
 mod in_ff8;
+#[cfg(mliruno_j23)]
+mod in_fi;
+#[cfg(not(mliruno_j23))]
 mod in_fi16;
+#[cfg(not(mliruno_j23))]
 mod in_fi32;
+#[cfg(not(mliruno_j23))]
 mod in_fi8;
 mod inc_evex_m;
 mod inc_evex_r;
 mod inc_m;
 mod inc_nf_m;
 mod inc_nf_r;
+#[cfg(mliruno_j23)]
+mod inc_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rm8;
+#[cfg(mliruno_j23)]
+mod inc_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rr64;
+#[cfg(not(mliruno_j23))]
 mod inc_nf_rr8;
 mod inc_r;
+#[cfg(mliruno_j23)]
+mod inc_rm;
+#[cfg(not(mliruno_j23))]
 mod inc_rm16;
+#[cfg(not(mliruno_j23))]
 mod inc_rm32;
+#[cfg(not(mliruno_j23))]
 mod inc_rm64;
+#[cfg(not(mliruno_j23))]
 mod inc_rm8;
+#[cfg(mliruno_j23)]
+mod inc_rr;
+#[cfg(not(mliruno_j23))]
 mod inc_rr16;
+#[cfg(not(mliruno_j23))]
 mod inc_rr32;
+#[cfg(not(mliruno_j23))]
 mod inc_rr64;
+#[cfg(not(mliruno_j23))]
 mod inc_rr8;
 mod incsspd_r;
 mod incsspq_r;
@@ -1269,35 +2106,67 @@ mod kxord_rrr;
 mod kxorq_rrr;
 mod kxorw_rrr;
 mod lahf;
+#[cfg(mliruno_j23)]
+mod lar_rm;
+#[cfg(not(mliruno_j23))]
 mod lar_rm16;
+#[cfg(not(mliruno_j23))]
 mod lar_rm32;
+#[cfg(not(mliruno_j23))]
 mod lar_rm64;
+#[cfg(mliruno_j23)]
+mod lar_rr;
+#[cfg(not(mliruno_j23))]
 mod lar_rr16;
+#[cfg(not(mliruno_j23))]
 mod lar_rr32;
+#[cfg(not(mliruno_j23))]
 mod lar_rr64;
 mod lcall_ii;
 mod lcall_m32;
 mod lcall_m64;
 mod lddqu_rm;
 mod ldmxcsr_m;
+#[cfg(mliruno_j23)]
+mod lds_rm;
+#[cfg(not(mliruno_j23))]
 mod lds_rm16;
+#[cfg(not(mliruno_j23))]
 mod lds_rm32;
 mod ldtilecfg_m;
+#[cfg(mliruno_j23)]
+mod lea_rm;
+#[cfg(not(mliruno_j23))]
 mod lea_rm16;
+#[cfg(not(mliruno_j23))]
 mod lea_rm32;
 mod leave_32;
 mod leave_64;
+#[cfg(mliruno_j23)]
+mod les_rm;
+#[cfg(not(mliruno_j23))]
 mod les_rm16;
+#[cfg(not(mliruno_j23))]
 mod les_rm32;
 mod lfence;
+#[cfg(mliruno_j23)]
+mod lfs_rm;
+#[cfg(not(mliruno_j23))]
 mod lfs_rm16;
+#[cfg(not(mliruno_j23))]
 mod lfs_rm32;
+#[cfg(not(mliruno_j23))]
 mod lfs_rm64;
 mod lgdt_m;
 mod lgdtd_m;
 mod lgdtw_m;
+#[cfg(mliruno_j23)]
+mod lgs_rm;
+#[cfg(not(mliruno_j23))]
 mod lgs_rm16;
+#[cfg(not(mliruno_j23))]
 mod lgs_rm32;
+#[cfg(not(mliruno_j23))]
 mod lgs_rm64;
 mod lidt_m;
 mod lidtd_m;
@@ -1316,14 +2185,29 @@ mod lodsb_fq;
 mod lodsd_fq;
 mod lodsq_fq;
 mod lodsw_fq;
+#[cfg(mliruno_j23)]
+mod lsl_rm;
+#[cfg(not(mliruno_j23))]
 mod lsl_rm16;
+#[cfg(not(mliruno_j23))]
 mod lsl_rm32;
+#[cfg(not(mliruno_j23))]
 mod lsl_rm64;
+#[cfg(mliruno_j23)]
+mod lsl_rr;
+#[cfg(not(mliruno_j23))]
 mod lsl_rr16;
+#[cfg(not(mliruno_j23))]
 mod lsl_rr32;
+#[cfg(not(mliruno_j23))]
 mod lsl_rr64;
+#[cfg(mliruno_j23)]
+mod lss_rm;
+#[cfg(not(mliruno_j23))]
 mod lss_rm16;
+#[cfg(not(mliruno_j23))]
 mod lss_rm32;
+#[cfg(not(mliruno_j23))]
 mod lss_rm64;
 mod ltr_m;
 mod ltr_r;
@@ -1331,23 +2215,53 @@ mod lwpins_rmi;
 mod lwpins_rri;
 mod lwpval_rmi;
 mod lwpval_rri;
+#[cfg(mliruno_j23)]
+mod lzcnt_evex_rm;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rm16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rm32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rm64;
+#[cfg(mliruno_j23)]
+mod lzcnt_evex_rr;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rr16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rr32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_evex_rr64;
+#[cfg(mliruno_j23)]
+mod lzcnt_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rm64;
+#[cfg(mliruno_j23)]
+mod lzcnt_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_nf_rr64;
+#[cfg(mliruno_j23)]
+mod lzcnt_rm;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rm16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rm32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rm64;
+#[cfg(mliruno_j23)]
+mod lzcnt_rr;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rr16;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rr32;
+#[cfg(not(mliruno_j23))]
 mod lzcnt_rr64;
 mod maskmovdqu_rr32;
 mod maskmovdqu_rr64;
@@ -1377,11 +2291,21 @@ mod monitorx_64;
 mod montmul;
 mod mov_cr;
 mod mov_dr;
+#[cfg(mliruno_j23)]
+mod mov_fm;
+#[cfg(not(mliruno_j23))]
 mod mov_fm16;
+#[cfg(not(mliruno_j23))]
 mod mov_fm32;
+#[cfg(not(mliruno_j23))]
 mod mov_fm8;
+#[cfg(mliruno_j23)]
+mod mov_mf;
+#[cfg(not(mliruno_j23))]
 mod mov_mf16;
+#[cfg(not(mliruno_j23))]
 mod mov_mf32;
+#[cfg(not(mliruno_j23))]
 mod mov_mf8;
 mod mov_my;
 mod mov_rc;
@@ -1391,13 +2315,25 @@ mod mov_ry32;
 mod mov_ry64;
 mod mov_ym;
 mod mov_yr;
+#[cfg(mliruno_j23)]
+mod movabs_fm;
+#[cfg(not(mliruno_j23))]
 mod movabs_fm16;
+#[cfg(not(mliruno_j23))]
 mod movabs_fm32;
+#[cfg(not(mliruno_j23))]
 mod movabs_fm64;
+#[cfg(not(mliruno_j23))]
 mod movabs_fm8;
+#[cfg(mliruno_j23)]
+mod movabs_mf;
+#[cfg(not(mliruno_j23))]
 mod movabs_mf16;
+#[cfg(not(mliruno_j23))]
 mod movabs_mf32;
+#[cfg(not(mliruno_j23))]
 mod movabs_mf64;
+#[cfg(not(mliruno_j23))]
 mod movabs_mf8;
 mod movabs_ri;
 mod movapd_mr;
@@ -1407,11 +2343,21 @@ mod movaps_mr;
 mod movaps_rm;
 mod movaps_rr;
 mod movbe_mr;
+#[cfg(mliruno_j23)]
+mod movbe_rm;
+#[cfg(not(mliruno_j23))]
 mod movbe_rm16;
+#[cfg(not(mliruno_j23))]
 mod movbe_rm32;
+#[cfg(not(mliruno_j23))]
 mod movbe_rm64;
+#[cfg(mliruno_j23)]
+mod movbe_rr;
+#[cfg(not(mliruno_j23))]
 mod movbe_rr16;
+#[cfg(not(mliruno_j23))]
 mod movbe_rr32;
+#[cfg(not(mliruno_j23))]
 mod movbe_rr64;
 mod movd_gr;
 mod movd_gx;
@@ -1463,9 +2409,15 @@ mod movq_rr;
 mod movq_xg;
 mod movq_xm;
 mod movq_xx;
+#[cfg(mliruno_j23)]
+mod movrs_rm;
+#[cfg(not(mliruno_j23))]
 mod movrs_rm16;
+#[cfg(not(mliruno_j23))]
 mod movrs_rm32;
+#[cfg(not(mliruno_j23))]
 mod movrs_rm64;
+#[cfg(not(mliruno_j23))]
 mod movrs_rm8;
 mod movsb_qq;
 mod movsd_mr;
@@ -1481,11 +2433,21 @@ mod movss_mr;
 mod movss_rm;
 mod movss_rr;
 mod movsw_qq;
+#[cfg(mliruno_j23)]
+mod movsx_rm;
+#[cfg(not(mliruno_j23))]
 mod movsx_rm16;
+#[cfg(not(mliruno_j23))]
 mod movsx_rm32;
+#[cfg(not(mliruno_j23))]
 mod movsx_rm64;
+#[cfg(mliruno_j23)]
+mod movsx_rr;
+#[cfg(not(mliruno_j23))]
 mod movsx_rr16;
+#[cfg(not(mliruno_j23))]
 mod movsx_rr32;
+#[cfg(not(mliruno_j23))]
 mod movsx_rr64;
 mod movsxd_rm;
 mod movsxd_rr;
@@ -1495,11 +2457,21 @@ mod movupd_rr;
 mod movups_mr;
 mod movups_rm;
 mod movups_rr;
+#[cfg(mliruno_j23)]
+mod movzx_rm;
+#[cfg(not(mliruno_j23))]
 mod movzx_rm16;
+#[cfg(not(mliruno_j23))]
 mod movzx_rm32;
+#[cfg(not(mliruno_j23))]
 mod movzx_rm64;
+#[cfg(mliruno_j23)]
+mod movzx_rr;
+#[cfg(not(mliruno_j23))]
 mod movzx_rr16;
+#[cfg(not(mliruno_j23))]
 mod movzx_rr32;
+#[cfg(not(mliruno_j23))]
 mod movzx_rr64;
 mod mpsadbw_rmi;
 mod mpsadbw_rri;
@@ -1535,9 +2507,17 @@ mod mulsd_rm;
 mod mulsd_rr;
 mod mulss_rm;
 mod mulss_rr;
+#[cfg(mliruno_j23)]
+mod mulx_rrm;
+#[cfg(not(mliruno_j23))]
 mod mulx_rrm32;
+#[cfg(not(mliruno_j23))]
 mod mulx_rrm64;
+#[cfg(mliruno_j23)]
+mod mulx_rrr;
+#[cfg(not(mliruno_j23))]
 mod mulx_rrr32;
+#[cfg(not(mliruno_j23))]
 mod mulx_rrr64;
 mod mwait;
 mod mwaitx;
@@ -1546,22 +2526,46 @@ mod neg_evex_r;
 mod neg_m;
 mod neg_nf_m;
 mod neg_nf_r;
+#[cfg(mliruno_j23)]
+mod neg_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rm8;
+#[cfg(mliruno_j23)]
+mod neg_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rr64;
+#[cfg(not(mliruno_j23))]
 mod neg_nf_rr8;
 mod neg_r;
+#[cfg(mliruno_j23)]
+mod neg_rm;
+#[cfg(not(mliruno_j23))]
 mod neg_rm16;
+#[cfg(not(mliruno_j23))]
 mod neg_rm32;
+#[cfg(not(mliruno_j23))]
 mod neg_rm64;
+#[cfg(not(mliruno_j23))]
 mod neg_rm8;
+#[cfg(mliruno_j23)]
+mod neg_rr;
+#[cfg(not(mliruno_j23))]
 mod neg_rr16;
+#[cfg(not(mliruno_j23))]
 mod neg_rr32;
+#[cfg(not(mliruno_j23))]
 mod neg_rr64;
+#[cfg(not(mliruno_j23))]
 mod neg_rr8;
 mod nop_m;
 mod nop_r;
@@ -1569,13 +2573,25 @@ mod not_evex_m;
 mod not_evex_r;
 mod not_m;
 mod not_r;
+#[cfg(mliruno_j23)]
+mod not_rm;
+#[cfg(not(mliruno_j23))]
 mod not_rm16;
+#[cfg(not(mliruno_j23))]
 mod not_rm32;
+#[cfg(not(mliruno_j23))]
 mod not_rm64;
+#[cfg(not(mliruno_j23))]
 mod not_rm8;
+#[cfg(mliruno_j23)]
+mod not_rr;
+#[cfg(not(mliruno_j23))]
 mod not_rr16;
+#[cfg(not(mliruno_j23))]
 mod not_rr32;
+#[cfg(not(mliruno_j23))]
 mod not_rr64;
+#[cfg(not(mliruno_j23))]
 mod not_rr8;
 mod or_evex_mi;
 mod or_evex_mr;
@@ -1586,56 +2602,126 @@ mod or_nf_mi;
 mod or_nf_mr;
 mod or_nf_ri;
 mod or_nf_rm;
+#[cfg(mliruno_j23)]
+mod or_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod or_nf_rmr;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmr16;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmr32;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmr64;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rmr8;
 mod or_nf_rr;
+#[cfg(mliruno_j23)]
+mod or_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rri8;
+#[cfg(mliruno_j23)]
+mod or_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrm64;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrm8;
+#[cfg(mliruno_j23)]
+mod or_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrr64;
+#[cfg(not(mliruno_j23))]
 mod or_nf_rrr8;
+#[cfg(mliruno_j23)]
+mod or_rmi;
+#[cfg(not(mliruno_j23))]
 mod or_rmi16;
+#[cfg(not(mliruno_j23))]
 mod or_rmi32;
+#[cfg(not(mliruno_j23))]
 mod or_rmi64;
+#[cfg(not(mliruno_j23))]
 mod or_rmi8;
+#[cfg(mliruno_j23)]
+mod or_rmr;
+#[cfg(not(mliruno_j23))]
 mod or_rmr16;
+#[cfg(not(mliruno_j23))]
 mod or_rmr32;
+#[cfg(not(mliruno_j23))]
 mod or_rmr64;
+#[cfg(not(mliruno_j23))]
 mod or_rmr8;
+#[cfg(mliruno_j23)]
+mod or_rri;
+#[cfg(not(mliruno_j23))]
 mod or_rri16;
+#[cfg(not(mliruno_j23))]
 mod or_rri32;
+#[cfg(not(mliruno_j23))]
 mod or_rri64;
+#[cfg(not(mliruno_j23))]
 mod or_rri8;
+#[cfg(mliruno_j23)]
+mod or_rrm;
+#[cfg(not(mliruno_j23))]
 mod or_rrm16;
+#[cfg(not(mliruno_j23))]
 mod or_rrm32;
+#[cfg(not(mliruno_j23))]
 mod or_rrm64;
+#[cfg(not(mliruno_j23))]
 mod or_rrm8;
+#[cfg(mliruno_j23)]
+mod or_rrr;
+#[cfg(not(mliruno_j23))]
 mod or_rrr16;
+#[cfg(not(mliruno_j23))]
 mod or_rrr32;
+#[cfg(not(mliruno_j23))]
 mod or_rrr64;
+#[cfg(not(mliruno_j23))]
 mod or_rrr8;
 mod orpd_rm;
 mod orpd_rr;
 mod orps_rm;
 mod orps_rr;
+#[cfg(mliruno_j23)]
+mod out_ff;
+#[cfg(not(mliruno_j23))]
 mod out_ff16;
+#[cfg(not(mliruno_j23))]
 mod out_ff32;
+#[cfg(not(mliruno_j23))]
 mod out_ff8;
+#[cfg(mliruno_j23)]
+mod out_if;
+#[cfg(not(mliruno_j23))]
 mod out_if16;
+#[cfg(not(mliruno_j23))]
 mod out_if32;
+#[cfg(not(mliruno_j23))]
 mod out_if8;
 mod outsb_fq;
 mod outsd_fq;
@@ -1955,30 +3041,69 @@ mod pmuludq_xx;
 mod pop2_rr;
 mod pop2p_rr;
 mod pop_f;
+#[cfg(mliruno_j23)]
+mod pop_m;
+#[cfg(not(mliruno_j23))]
 mod pop_m16;
+#[cfg(not(mliruno_j23))]
 mod pop_m32;
+#[cfg(not(mliruno_j23))]
 mod pop_m64;
+#[cfg(mliruno_j23)]
+mod pop_r;
+#[cfg(not(mliruno_j23))]
 mod pop_r16;
+#[cfg(not(mliruno_j23))]
 mod pop_r32;
 mod popal;
 mod popaw;
+#[cfg(mliruno_j23)]
+mod popcnt_evex_rm;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rm16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rm32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rm64;
+#[cfg(mliruno_j23)]
+mod popcnt_evex_rr;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rr16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rr32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_evex_rr64;
+#[cfg(mliruno_j23)]
+mod popcnt_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rm64;
+#[cfg(mliruno_j23)]
+mod popcnt_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_nf_rr64;
+#[cfg(mliruno_j23)]
+mod popcnt_rm;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rm16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rm32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rm64;
+#[cfg(mliruno_j23)]
+mod popcnt_rr;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rr16;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rr32;
+#[cfg(not(mliruno_j23))]
 mod popcnt_rr64;
 mod popf;
 mod popfd;
@@ -2148,8 +3273,13 @@ mod push2p_rr;
 mod push_f;
 mod push_i32;
 mod push_i64;
+#[cfg(mliruno_j23)]
+mod push_m;
+#[cfg(not(mliruno_j23))]
 mod push_m16;
+#[cfg(not(mliruno_j23))]
 mod push_m32;
+#[cfg(not(mliruno_j23))]
 mod push_m64;
 mod push_r;
 mod pushal;
@@ -2176,28 +3306,63 @@ mod rcl_mi;
 mod rcl_r;
 mod rcl_rf;
 mod rcl_ri;
+#[cfg(mliruno_j23)]
+mod rcl_rm;
+#[cfg(not(mliruno_j23))]
 mod rcl_rm16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rm32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rm64;
+#[cfg(not(mliruno_j23))]
 mod rcl_rm8;
+#[cfg(mliruno_j23)]
+mod rcl_rmf;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmf16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmf32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmf64;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmf8;
+#[cfg(mliruno_j23)]
+mod rcl_rmi;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmi16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmi32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmi64;
+#[cfg(not(mliruno_j23))]
 mod rcl_rmi8;
+#[cfg(mliruno_j23)]
+mod rcl_rr;
+#[cfg(not(mliruno_j23))]
 mod rcl_rr16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rr32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rr64;
+#[cfg(mliruno_j23)]
+mod rcl_rrf;
+#[cfg(not(mliruno_j23))]
 mod rcl_rrf16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rrf32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rrf64;
+#[cfg(not(mliruno_j23))]
 mod rcl_rrf8;
+#[cfg(mliruno_j23)]
+mod rcl_rri;
+#[cfg(not(mliruno_j23))]
 mod rcl_rri16;
+#[cfg(not(mliruno_j23))]
 mod rcl_rri32;
+#[cfg(not(mliruno_j23))]
 mod rcl_rri64;
+#[cfg(not(mliruno_j23))]
 mod rcl_rri8;
 mod rcpps_rm;
 mod rcpps_rr;
@@ -2215,28 +3380,63 @@ mod rcr_mi;
 mod rcr_r;
 mod rcr_rf;
 mod rcr_ri;
+#[cfg(mliruno_j23)]
+mod rcr_rm;
+#[cfg(not(mliruno_j23))]
 mod rcr_rm16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rm32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rm64;
+#[cfg(not(mliruno_j23))]
 mod rcr_rm8;
+#[cfg(mliruno_j23)]
+mod rcr_rmf;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmf16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmf32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmf64;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmf8;
+#[cfg(mliruno_j23)]
+mod rcr_rmi;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmi16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmi32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmi64;
+#[cfg(not(mliruno_j23))]
 mod rcr_rmi8;
+#[cfg(mliruno_j23)]
+mod rcr_rr;
+#[cfg(not(mliruno_j23))]
 mod rcr_rr16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rr32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rr64;
+#[cfg(mliruno_j23)]
+mod rcr_rrf;
+#[cfg(not(mliruno_j23))]
 mod rcr_rrf16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rrf32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rrf64;
+#[cfg(not(mliruno_j23))]
 mod rcr_rrf8;
+#[cfg(mliruno_j23)]
+mod rcr_rri;
+#[cfg(not(mliruno_j23))]
 mod rcr_rri16;
+#[cfg(not(mliruno_j23))]
 mod rcr_rri32;
+#[cfg(not(mliruno_j23))]
 mod rcr_rri64;
+#[cfg(not(mliruno_j23))]
 mod rcr_rri8;
 mod rdfsbase_r;
 mod rdgsbase_r;
@@ -2247,11 +3447,21 @@ mod rdpid_r;
 mod rdpkru;
 mod rdpmc;
 mod rdpru;
+#[cfg(mliruno_j23)]
+mod rdrand_r;
+#[cfg(not(mliruno_j23))]
 mod rdrand_r16;
+#[cfg(not(mliruno_j23))]
 mod rdrand_r32;
+#[cfg(not(mliruno_j23))]
 mod rdrand_r64;
+#[cfg(mliruno_j23)]
+mod rdseed_r;
+#[cfg(not(mliruno_j23))]
 mod rdseed_r16;
+#[cfg(not(mliruno_j23))]
 mod rdseed_r32;
+#[cfg(not(mliruno_j23))]
 mod rdseed_r64;
 mod rdsspd_r;
 mod rdsspq_r;
@@ -2281,54 +3491,124 @@ mod rol_nf_mi;
 mod rol_nf_r;
 mod rol_nf_rf;
 mod rol_nf_ri;
+#[cfg(mliruno_j23)]
+mod rol_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rm8;
+#[cfg(mliruno_j23)]
+mod rol_nf_rmf;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmf16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmf32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmf64;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmf8;
+#[cfg(mliruno_j23)]
+mod rol_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod rol_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rr64;
+#[cfg(mliruno_j23)]
+mod rol_nf_rrf;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rrf16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rrf32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rrf64;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rrf8;
+#[cfg(mliruno_j23)]
+mod rol_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod rol_nf_rri8;
 mod rol_r;
 mod rol_rf;
 mod rol_ri;
+#[cfg(mliruno_j23)]
+mod rol_rm;
+#[cfg(not(mliruno_j23))]
 mod rol_rm16;
+#[cfg(not(mliruno_j23))]
 mod rol_rm32;
+#[cfg(not(mliruno_j23))]
 mod rol_rm64;
+#[cfg(not(mliruno_j23))]
 mod rol_rm8;
+#[cfg(mliruno_j23)]
+mod rol_rmf;
+#[cfg(not(mliruno_j23))]
 mod rol_rmf16;
+#[cfg(not(mliruno_j23))]
 mod rol_rmf32;
+#[cfg(not(mliruno_j23))]
 mod rol_rmf64;
+#[cfg(not(mliruno_j23))]
 mod rol_rmf8;
+#[cfg(mliruno_j23)]
+mod rol_rmi;
+#[cfg(not(mliruno_j23))]
 mod rol_rmi16;
+#[cfg(not(mliruno_j23))]
 mod rol_rmi32;
+#[cfg(not(mliruno_j23))]
 mod rol_rmi64;
+#[cfg(not(mliruno_j23))]
 mod rol_rmi8;
+#[cfg(mliruno_j23)]
+mod rol_rr;
+#[cfg(not(mliruno_j23))]
 mod rol_rr16;
+#[cfg(not(mliruno_j23))]
 mod rol_rr32;
+#[cfg(not(mliruno_j23))]
 mod rol_rr64;
+#[cfg(mliruno_j23)]
+mod rol_rrf;
+#[cfg(not(mliruno_j23))]
 mod rol_rrf16;
+#[cfg(not(mliruno_j23))]
 mod rol_rrf32;
+#[cfg(not(mliruno_j23))]
 mod rol_rrf64;
+#[cfg(not(mliruno_j23))]
 mod rol_rrf8;
+#[cfg(mliruno_j23)]
+mod rol_rri;
+#[cfg(not(mliruno_j23))]
 mod rol_rri16;
+#[cfg(not(mliruno_j23))]
 mod rol_rri32;
+#[cfg(not(mliruno_j23))]
 mod rol_rri64;
+#[cfg(not(mliruno_j23))]
 mod rol_rri8;
 mod ror_evex_m;
 mod ror_evex_mf;
@@ -2345,54 +3625,124 @@ mod ror_nf_mi;
 mod ror_nf_r;
 mod ror_nf_rf;
 mod ror_nf_ri;
+#[cfg(mliruno_j23)]
+mod ror_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rm8;
+#[cfg(mliruno_j23)]
+mod ror_nf_rmf;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmf16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmf32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmf64;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmf8;
+#[cfg(mliruno_j23)]
+mod ror_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod ror_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rr64;
+#[cfg(mliruno_j23)]
+mod ror_nf_rrf;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rrf16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rrf32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rrf64;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rrf8;
+#[cfg(mliruno_j23)]
+mod ror_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod ror_nf_rri8;
 mod ror_r;
 mod ror_rf;
 mod ror_ri;
+#[cfg(mliruno_j23)]
+mod ror_rm;
+#[cfg(not(mliruno_j23))]
 mod ror_rm16;
+#[cfg(not(mliruno_j23))]
 mod ror_rm32;
+#[cfg(not(mliruno_j23))]
 mod ror_rm64;
+#[cfg(not(mliruno_j23))]
 mod ror_rm8;
+#[cfg(mliruno_j23)]
+mod ror_rmf;
+#[cfg(not(mliruno_j23))]
 mod ror_rmf16;
+#[cfg(not(mliruno_j23))]
 mod ror_rmf32;
+#[cfg(not(mliruno_j23))]
 mod ror_rmf64;
+#[cfg(not(mliruno_j23))]
 mod ror_rmf8;
+#[cfg(mliruno_j23)]
+mod ror_rmi;
+#[cfg(not(mliruno_j23))]
 mod ror_rmi16;
+#[cfg(not(mliruno_j23))]
 mod ror_rmi32;
+#[cfg(not(mliruno_j23))]
 mod ror_rmi64;
+#[cfg(not(mliruno_j23))]
 mod ror_rmi8;
+#[cfg(mliruno_j23)]
+mod ror_rr;
+#[cfg(not(mliruno_j23))]
 mod ror_rr16;
+#[cfg(not(mliruno_j23))]
 mod ror_rr32;
+#[cfg(not(mliruno_j23))]
 mod ror_rr64;
+#[cfg(mliruno_j23)]
+mod ror_rrf;
+#[cfg(not(mliruno_j23))]
 mod ror_rrf16;
+#[cfg(not(mliruno_j23))]
 mod ror_rrf32;
+#[cfg(not(mliruno_j23))]
 mod ror_rrf64;
+#[cfg(not(mliruno_j23))]
 mod ror_rrf8;
+#[cfg(mliruno_j23)]
+mod ror_rri;
+#[cfg(not(mliruno_j23))]
 mod ror_rri16;
+#[cfg(not(mliruno_j23))]
 mod ror_rri32;
+#[cfg(not(mliruno_j23))]
 mod ror_rri64;
+#[cfg(not(mliruno_j23))]
 mod ror_rri8;
 mod rorx_rmi;
 mod rorx_rri;
@@ -2427,54 +3777,124 @@ mod sar_nf_mi;
 mod sar_nf_r;
 mod sar_nf_rf;
 mod sar_nf_ri;
+#[cfg(mliruno_j23)]
+mod sar_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rm8;
+#[cfg(mliruno_j23)]
+mod sar_nf_rmf;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmf16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmf32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmf64;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmf8;
+#[cfg(mliruno_j23)]
+mod sar_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod sar_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rr64;
+#[cfg(mliruno_j23)]
+mod sar_nf_rrf;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rrf16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rrf32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rrf64;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rrf8;
+#[cfg(mliruno_j23)]
+mod sar_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod sar_nf_rri8;
 mod sar_r;
 mod sar_rf;
 mod sar_ri;
+#[cfg(mliruno_j23)]
+mod sar_rm;
+#[cfg(not(mliruno_j23))]
 mod sar_rm16;
+#[cfg(not(mliruno_j23))]
 mod sar_rm32;
+#[cfg(not(mliruno_j23))]
 mod sar_rm64;
+#[cfg(not(mliruno_j23))]
 mod sar_rm8;
+#[cfg(mliruno_j23)]
+mod sar_rmf;
+#[cfg(not(mliruno_j23))]
 mod sar_rmf16;
+#[cfg(not(mliruno_j23))]
 mod sar_rmf32;
+#[cfg(not(mliruno_j23))]
 mod sar_rmf64;
+#[cfg(not(mliruno_j23))]
 mod sar_rmf8;
+#[cfg(mliruno_j23)]
+mod sar_rmi;
+#[cfg(not(mliruno_j23))]
 mod sar_rmi16;
+#[cfg(not(mliruno_j23))]
 mod sar_rmi32;
+#[cfg(not(mliruno_j23))]
 mod sar_rmi64;
+#[cfg(not(mliruno_j23))]
 mod sar_rmi8;
+#[cfg(mliruno_j23)]
+mod sar_rr;
+#[cfg(not(mliruno_j23))]
 mod sar_rr16;
+#[cfg(not(mliruno_j23))]
 mod sar_rr32;
+#[cfg(not(mliruno_j23))]
 mod sar_rr64;
+#[cfg(mliruno_j23)]
+mod sar_rrf;
+#[cfg(not(mliruno_j23))]
 mod sar_rrf16;
+#[cfg(not(mliruno_j23))]
 mod sar_rrf32;
+#[cfg(not(mliruno_j23))]
 mod sar_rrf64;
+#[cfg(not(mliruno_j23))]
 mod sar_rrf8;
+#[cfg(mliruno_j23)]
+mod sar_rri;
+#[cfg(not(mliruno_j23))]
 mod sar_rri16;
+#[cfg(not(mliruno_j23))]
 mod sar_rri32;
+#[cfg(not(mliruno_j23))]
 mod sar_rri64;
+#[cfg(not(mliruno_j23))]
 mod sar_rri8;
 mod sarx_rmr;
 mod sarx_rrr;
@@ -2484,25 +3904,55 @@ mod sbb_evex_mr;
 mod sbb_evex_ri;
 mod sbb_evex_rm;
 mod sbb_evex_rr;
+#[cfg(mliruno_j23)]
+mod sbb_rmi;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmi16;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmi32;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmi64;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmi8;
+#[cfg(mliruno_j23)]
+mod sbb_rmr;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmr16;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmr32;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmr64;
+#[cfg(not(mliruno_j23))]
 mod sbb_rmr8;
+#[cfg(mliruno_j23)]
+mod sbb_rri;
+#[cfg(not(mliruno_j23))]
 mod sbb_rri16;
+#[cfg(not(mliruno_j23))]
 mod sbb_rri32;
+#[cfg(not(mliruno_j23))]
 mod sbb_rri64;
+#[cfg(not(mliruno_j23))]
 mod sbb_rri8;
+#[cfg(mliruno_j23)]
+mod sbb_rrm;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrm16;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrm32;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrm64;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrm8;
+#[cfg(mliruno_j23)]
+mod sbb_rrr;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrr16;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrr32;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrr64;
+#[cfg(not(mliruno_j23))]
 mod sbb_rrr8;
 mod scasb_fq;
 mod scasd_fq;
@@ -2643,54 +4093,124 @@ mod shl_nf_mi;
 mod shl_nf_r;
 mod shl_nf_rf;
 mod shl_nf_ri;
+#[cfg(mliruno_j23)]
+mod shl_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rm8;
+#[cfg(mliruno_j23)]
+mod shl_nf_rmf;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmf16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmf32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmf64;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmf8;
+#[cfg(mliruno_j23)]
+mod shl_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod shl_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rr64;
+#[cfg(mliruno_j23)]
+mod shl_nf_rrf;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rrf16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rrf32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rrf64;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rrf8;
+#[cfg(mliruno_j23)]
+mod shl_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod shl_nf_rri8;
 mod shl_r;
 mod shl_rf;
 mod shl_ri;
+#[cfg(mliruno_j23)]
+mod shl_rm;
+#[cfg(not(mliruno_j23))]
 mod shl_rm16;
+#[cfg(not(mliruno_j23))]
 mod shl_rm32;
+#[cfg(not(mliruno_j23))]
 mod shl_rm64;
+#[cfg(not(mliruno_j23))]
 mod shl_rm8;
+#[cfg(mliruno_j23)]
+mod shl_rmf;
+#[cfg(not(mliruno_j23))]
 mod shl_rmf16;
+#[cfg(not(mliruno_j23))]
 mod shl_rmf32;
+#[cfg(not(mliruno_j23))]
 mod shl_rmf64;
+#[cfg(not(mliruno_j23))]
 mod shl_rmf8;
+#[cfg(mliruno_j23)]
+mod shl_rmi;
+#[cfg(not(mliruno_j23))]
 mod shl_rmi16;
+#[cfg(not(mliruno_j23))]
 mod shl_rmi32;
+#[cfg(not(mliruno_j23))]
 mod shl_rmi64;
+#[cfg(not(mliruno_j23))]
 mod shl_rmi8;
+#[cfg(mliruno_j23)]
+mod shl_rr;
+#[cfg(not(mliruno_j23))]
 mod shl_rr16;
+#[cfg(not(mliruno_j23))]
 mod shl_rr32;
+#[cfg(not(mliruno_j23))]
 mod shl_rr64;
+#[cfg(mliruno_j23)]
+mod shl_rrf;
+#[cfg(not(mliruno_j23))]
 mod shl_rrf16;
+#[cfg(not(mliruno_j23))]
 mod shl_rrf32;
+#[cfg(not(mliruno_j23))]
 mod shl_rrf64;
+#[cfg(not(mliruno_j23))]
 mod shl_rrf8;
+#[cfg(mliruno_j23)]
+mod shl_rri;
+#[cfg(not(mliruno_j23))]
 mod shl_rri16;
+#[cfg(not(mliruno_j23))]
 mod shl_rri32;
+#[cfg(not(mliruno_j23))]
 mod shl_rri64;
+#[cfg(not(mliruno_j23))]
 mod shl_rri8;
 mod shld_evex_mrf;
 mod shld_evex_mri;
@@ -2700,33 +4220,73 @@ mod shld_mrf;
 mod shld_mri;
 mod shld_nf_mrf;
 mod shld_nf_mri;
+#[cfg(mliruno_j23)]
+mod shld_nf_rmrf;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmrf16;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmrf32;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmrf64;
+#[cfg(mliruno_j23)]
+mod shld_nf_rmri;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmri16;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmri32;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rmri64;
 mod shld_nf_rrf;
 mod shld_nf_rri;
+#[cfg(mliruno_j23)]
+mod shld_nf_rrrf;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrrf16;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrrf32;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrrf64;
+#[cfg(mliruno_j23)]
+mod shld_nf_rrri;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrri16;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrri32;
+#[cfg(not(mliruno_j23))]
 mod shld_nf_rrri64;
+#[cfg(mliruno_j23)]
+mod shld_rmrf;
+#[cfg(not(mliruno_j23))]
 mod shld_rmrf16;
+#[cfg(not(mliruno_j23))]
 mod shld_rmrf32;
+#[cfg(not(mliruno_j23))]
 mod shld_rmrf64;
+#[cfg(mliruno_j23)]
+mod shld_rmri;
+#[cfg(not(mliruno_j23))]
 mod shld_rmri16;
+#[cfg(not(mliruno_j23))]
 mod shld_rmri32;
+#[cfg(not(mliruno_j23))]
 mod shld_rmri64;
 mod shld_rrf;
 mod shld_rri;
+#[cfg(mliruno_j23)]
+mod shld_rrrf;
+#[cfg(not(mliruno_j23))]
 mod shld_rrrf16;
+#[cfg(not(mliruno_j23))]
 mod shld_rrrf32;
+#[cfg(not(mliruno_j23))]
 mod shld_rrrf64;
+#[cfg(mliruno_j23)]
+mod shld_rrri;
+#[cfg(not(mliruno_j23))]
 mod shld_rrri16;
+#[cfg(not(mliruno_j23))]
 mod shld_rrri32;
+#[cfg(not(mliruno_j23))]
 mod shld_rrri64;
 mod shlx_rmr;
 mod shlx_rrr;
@@ -2745,54 +4305,124 @@ mod shr_nf_mi;
 mod shr_nf_r;
 mod shr_nf_rf;
 mod shr_nf_ri;
+#[cfg(mliruno_j23)]
+mod shr_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rm64;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rm8;
+#[cfg(mliruno_j23)]
+mod shr_nf_rmf;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmf16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmf32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmf64;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmf8;
+#[cfg(mliruno_j23)]
+mod shr_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod shr_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rr64;
+#[cfg(mliruno_j23)]
+mod shr_nf_rrf;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rrf16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rrf32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rrf64;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rrf8;
+#[cfg(mliruno_j23)]
+mod shr_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod shr_nf_rri8;
 mod shr_r;
 mod shr_rf;
 mod shr_ri;
+#[cfg(mliruno_j23)]
+mod shr_rm;
+#[cfg(not(mliruno_j23))]
 mod shr_rm16;
+#[cfg(not(mliruno_j23))]
 mod shr_rm32;
+#[cfg(not(mliruno_j23))]
 mod shr_rm64;
+#[cfg(not(mliruno_j23))]
 mod shr_rm8;
+#[cfg(mliruno_j23)]
+mod shr_rmf;
+#[cfg(not(mliruno_j23))]
 mod shr_rmf16;
+#[cfg(not(mliruno_j23))]
 mod shr_rmf32;
+#[cfg(not(mliruno_j23))]
 mod shr_rmf64;
+#[cfg(not(mliruno_j23))]
 mod shr_rmf8;
+#[cfg(mliruno_j23)]
+mod shr_rmi;
+#[cfg(not(mliruno_j23))]
 mod shr_rmi16;
+#[cfg(not(mliruno_j23))]
 mod shr_rmi32;
+#[cfg(not(mliruno_j23))]
 mod shr_rmi64;
+#[cfg(not(mliruno_j23))]
 mod shr_rmi8;
+#[cfg(mliruno_j23)]
+mod shr_rr;
+#[cfg(not(mliruno_j23))]
 mod shr_rr16;
+#[cfg(not(mliruno_j23))]
 mod shr_rr32;
+#[cfg(not(mliruno_j23))]
 mod shr_rr64;
+#[cfg(mliruno_j23)]
+mod shr_rrf;
+#[cfg(not(mliruno_j23))]
 mod shr_rrf16;
+#[cfg(not(mliruno_j23))]
 mod shr_rrf32;
+#[cfg(not(mliruno_j23))]
 mod shr_rrf64;
+#[cfg(not(mliruno_j23))]
 mod shr_rrf8;
+#[cfg(mliruno_j23)]
+mod shr_rri;
+#[cfg(not(mliruno_j23))]
 mod shr_rri16;
+#[cfg(not(mliruno_j23))]
 mod shr_rri32;
+#[cfg(not(mliruno_j23))]
 mod shr_rri64;
+#[cfg(not(mliruno_j23))]
 mod shr_rri8;
 mod shrd_evex_mrf;
 mod shrd_evex_mri;
@@ -2802,33 +4432,73 @@ mod shrd_mrf;
 mod shrd_mri;
 mod shrd_nf_mrf;
 mod shrd_nf_mri;
+#[cfg(mliruno_j23)]
+mod shrd_nf_rmrf;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmrf16;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmrf32;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmrf64;
+#[cfg(mliruno_j23)]
+mod shrd_nf_rmri;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmri16;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmri32;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rmri64;
 mod shrd_nf_rrf;
 mod shrd_nf_rri;
+#[cfg(mliruno_j23)]
+mod shrd_nf_rrrf;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrrf16;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrrf32;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrrf64;
+#[cfg(mliruno_j23)]
+mod shrd_nf_rrri;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrri16;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrri32;
+#[cfg(not(mliruno_j23))]
 mod shrd_nf_rrri64;
+#[cfg(mliruno_j23)]
+mod shrd_rmrf;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmrf16;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmrf32;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmrf64;
+#[cfg(mliruno_j23)]
+mod shrd_rmri;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmri16;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmri32;
+#[cfg(not(mliruno_j23))]
 mod shrd_rmri64;
 mod shrd_rrf;
 mod shrd_rri;
+#[cfg(mliruno_j23)]
+mod shrd_rrrf;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrrf16;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrrf32;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrrf64;
+#[cfg(mliruno_j23)]
+mod shrd_rrri;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrri16;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrri32;
+#[cfg(not(mliruno_j23))]
 mod shrd_rrri64;
 mod shrx_rmr;
 mod shrx_rrr;
@@ -2841,13 +4511,23 @@ mod sidtd_m;
 mod sidtw_m;
 mod skinit;
 mod sldt_m;
+#[cfg(mliruno_j23)]
+mod sldt_r;
+#[cfg(not(mliruno_j23))]
 mod sldt_r16;
+#[cfg(not(mliruno_j23))]
 mod sldt_r32;
+#[cfg(not(mliruno_j23))]
 mod sldt_r64;
 mod slwpcb_r;
 mod smsw_m;
+#[cfg(mliruno_j23)]
+mod smsw_r;
+#[cfg(not(mliruno_j23))]
 mod smsw_r16;
+#[cfg(not(mliruno_j23))]
 mod smsw_r32;
+#[cfg(not(mliruno_j23))]
 mod smsw_r64;
 mod sqrtpd_rm;
 mod sqrtpd_rr;
@@ -2868,8 +4548,13 @@ mod stosd_qf;
 mod stosq_qf;
 mod stosw_qf;
 mod str_m;
+#[cfg(mliruno_j23)]
+mod str_r;
+#[cfg(not(mliruno_j23))]
 mod str_r16;
+#[cfg(not(mliruno_j23))]
 mod str_r32;
+#[cfg(not(mliruno_j23))]
 mod str_r64;
 mod sttilecfg_m;
 mod stui;
@@ -2882,46 +4567,106 @@ mod sub_nf_mi;
 mod sub_nf_mr;
 mod sub_nf_ri;
 mod sub_nf_rm;
+#[cfg(mliruno_j23)]
+mod sub_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod sub_nf_rmr;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmr16;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmr32;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmr64;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rmr8;
 mod sub_nf_rr;
+#[cfg(mliruno_j23)]
+mod sub_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rri8;
+#[cfg(mliruno_j23)]
+mod sub_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrm64;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrm8;
+#[cfg(mliruno_j23)]
+mod sub_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrr64;
+#[cfg(not(mliruno_j23))]
 mod sub_nf_rrr8;
+#[cfg(mliruno_j23)]
+mod sub_rmi;
+#[cfg(not(mliruno_j23))]
 mod sub_rmi16;
+#[cfg(not(mliruno_j23))]
 mod sub_rmi32;
+#[cfg(not(mliruno_j23))]
 mod sub_rmi64;
+#[cfg(not(mliruno_j23))]
 mod sub_rmi8;
+#[cfg(mliruno_j23)]
+mod sub_rmr;
+#[cfg(not(mliruno_j23))]
 mod sub_rmr16;
+#[cfg(not(mliruno_j23))]
 mod sub_rmr32;
+#[cfg(not(mliruno_j23))]
 mod sub_rmr64;
+#[cfg(not(mliruno_j23))]
 mod sub_rmr8;
+#[cfg(mliruno_j23)]
+mod sub_rri;
+#[cfg(not(mliruno_j23))]
 mod sub_rri16;
+#[cfg(not(mliruno_j23))]
 mod sub_rri32;
+#[cfg(not(mliruno_j23))]
 mod sub_rri64;
+#[cfg(not(mliruno_j23))]
 mod sub_rri8;
+#[cfg(mliruno_j23)]
+mod sub_rrm;
+#[cfg(not(mliruno_j23))]
 mod sub_rrm16;
+#[cfg(not(mliruno_j23))]
 mod sub_rrm32;
+#[cfg(not(mliruno_j23))]
 mod sub_rrm64;
+#[cfg(not(mliruno_j23))]
 mod sub_rrm8;
+#[cfg(mliruno_j23)]
+mod sub_rrr;
+#[cfg(not(mliruno_j23))]
 mod sub_rrr16;
+#[cfg(not(mliruno_j23))]
 mod sub_rrr32;
+#[cfg(not(mliruno_j23))]
 mod sub_rrr64;
+#[cfg(not(mliruno_j23))]
 mod sub_rrr8;
 mod subpd_rm;
 mod subpd_rr;
@@ -2968,23 +4713,53 @@ mod tilemovrow_rrr;
 mod tilestored_mr;
 mod tlbsync;
 mod tpause_r;
+#[cfg(mliruno_j23)]
+mod tzcnt_evex_rm;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rm16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rm32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rm64;
+#[cfg(mliruno_j23)]
+mod tzcnt_evex_rr;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rr16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rr32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_evex_rr64;
+#[cfg(mliruno_j23)]
+mod tzcnt_nf_rm;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rm16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rm32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rm64;
+#[cfg(mliruno_j23)]
+mod tzcnt_nf_rr;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rr16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rr32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_nf_rr64;
+#[cfg(mliruno_j23)]
+mod tzcnt_rm;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rm16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rm32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rm64;
+#[cfg(mliruno_j23)]
+mod tzcnt_rr;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rr16;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rr32;
+#[cfg(not(mliruno_j23))]
 mod tzcnt_rr64;
 mod tzmsk_rm;
 mod tzmsk_rr;
@@ -4938,8 +6713,13 @@ mod wrussq_mr;
 mod xabort_i;
 mod xadd_mr;
 mod xadd_rr;
+#[cfg(mliruno_j23)]
+mod xchg_fr;
+#[cfg(not(mliruno_j23))]
 mod xchg_fr16;
+#[cfg(not(mliruno_j23))]
 mod xchg_fr32;
+#[cfg(not(mliruno_j23))]
 mod xchg_fr64;
 mod xchg_mr;
 mod xchg_rr;
@@ -4960,46 +6740,106 @@ mod xor_nf_mi;
 mod xor_nf_mr;
 mod xor_nf_ri;
 mod xor_nf_rm;
+#[cfg(mliruno_j23)]
+mod xor_nf_rmi;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmi16;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmi32;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmi64;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmi8;
+#[cfg(mliruno_j23)]
+mod xor_nf_rmr;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmr16;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmr32;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmr64;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rmr8;
 mod xor_nf_rr;
+#[cfg(mliruno_j23)]
+mod xor_nf_rri;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rri16;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rri32;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rri64;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rri8;
+#[cfg(mliruno_j23)]
+mod xor_nf_rrm;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrm16;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrm32;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrm64;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrm8;
+#[cfg(mliruno_j23)]
+mod xor_nf_rrr;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrr16;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrr32;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrr64;
+#[cfg(not(mliruno_j23))]
 mod xor_nf_rrr8;
+#[cfg(mliruno_j23)]
+mod xor_rmi;
+#[cfg(not(mliruno_j23))]
 mod xor_rmi16;
+#[cfg(not(mliruno_j23))]
 mod xor_rmi32;
+#[cfg(not(mliruno_j23))]
 mod xor_rmi64;
+#[cfg(not(mliruno_j23))]
 mod xor_rmi8;
+#[cfg(mliruno_j23)]
+mod xor_rmr;
+#[cfg(not(mliruno_j23))]
 mod xor_rmr16;
+#[cfg(not(mliruno_j23))]
 mod xor_rmr32;
+#[cfg(not(mliruno_j23))]
 mod xor_rmr64;
+#[cfg(not(mliruno_j23))]
 mod xor_rmr8;
+#[cfg(mliruno_j23)]
+mod xor_rri;
+#[cfg(not(mliruno_j23))]
 mod xor_rri16;
+#[cfg(not(mliruno_j23))]
 mod xor_rri32;
+#[cfg(not(mliruno_j23))]
 mod xor_rri64;
+#[cfg(not(mliruno_j23))]
 mod xor_rri8;
+#[cfg(mliruno_j23)]
+mod xor_rrm;
+#[cfg(not(mliruno_j23))]
 mod xor_rrm16;
+#[cfg(not(mliruno_j23))]
 mod xor_rrm32;
+#[cfg(not(mliruno_j23))]
 mod xor_rrm64;
+#[cfg(not(mliruno_j23))]
 mod xor_rrm8;
+#[cfg(mliruno_j23)]
+mod xor_rrr;
+#[cfg(not(mliruno_j23))]
 mod xor_rrr16;
+#[cfg(not(mliruno_j23))]
 mod xor_rrr32;
+#[cfg(not(mliruno_j23))]
 mod xor_rrr64;
+#[cfg(not(mliruno_j23))]
 mod xor_rrr8;
 mod xorpd_rm;
 mod xorpd_rr;
@@ -5038,25 +6878,55 @@ pub use adc_evex_mr::AdcEvexMr;
 pub use adc_evex_ri::AdcEvexRi;
 pub use adc_evex_rm::AdcEvexRm;
 pub use adc_evex_rr::AdcEvexRr;
+#[cfg(mliruno_j23)]
+pub use adc_rmi::AdcRmi;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmi16::AdcRmi16;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmi32::AdcRmi32;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmi64::AdcRmi64;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmi8::AdcRmi8;
+#[cfg(mliruno_j23)]
+pub use adc_rmr::AdcRmr;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmr16::AdcRmr16;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmr32::AdcRmr32;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmr64::AdcRmr64;
+#[cfg(not(mliruno_j23))]
 pub use adc_rmr8::AdcRmr8;
+#[cfg(mliruno_j23)]
+pub use adc_rri::AdcRri;
+#[cfg(not(mliruno_j23))]
 pub use adc_rri16::AdcRri16;
+#[cfg(not(mliruno_j23))]
 pub use adc_rri32::AdcRri32;
+#[cfg(not(mliruno_j23))]
 pub use adc_rri64::AdcRri64;
+#[cfg(not(mliruno_j23))]
 pub use adc_rri8::AdcRri8;
+#[cfg(mliruno_j23)]
+pub use adc_rrm::AdcRrm;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrm16::AdcRrm16;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrm32::AdcRrm32;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrm64::AdcRrm64;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrm8::AdcRrm8;
+#[cfg(mliruno_j23)]
+pub use adc_rrr::AdcRrr;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrr16::AdcRrr16;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrr32::AdcRrr32;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrr64::AdcRrr64;
+#[cfg(not(mliruno_j23))]
 pub use adc_rrr8::AdcRrr8;
 pub use adcx_rm::AdcxRm;
 pub use adcx_rr::AdcxRr;
@@ -5071,46 +6941,106 @@ pub use add_nf_mi::AddNfMi;
 pub use add_nf_mr::AddNfMr;
 pub use add_nf_ri::AddNfRi;
 pub use add_nf_rm::AddNfRm;
+#[cfg(mliruno_j23)]
+pub use add_nf_rmi::AddNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmi16::AddNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmi32::AddNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmi64::AddNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmi8::AddNfRmi8;
+#[cfg(mliruno_j23)]
+pub use add_nf_rmr::AddNfRmr;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmr16::AddNfRmr16;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmr32::AddNfRmr32;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmr64::AddNfRmr64;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rmr8::AddNfRmr8;
 pub use add_nf_rr::AddNfRr;
+#[cfg(mliruno_j23)]
+pub use add_nf_rri::AddNfRri;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rri16::AddNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rri32::AddNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rri64::AddNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rri8::AddNfRri8;
+#[cfg(mliruno_j23)]
+pub use add_nf_rrm::AddNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrm16::AddNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrm32::AddNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrm64::AddNfRrm64;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrm8::AddNfRrm8;
+#[cfg(mliruno_j23)]
+pub use add_nf_rrr::AddNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrr16::AddNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrr32::AddNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrr64::AddNfRrr64;
+#[cfg(not(mliruno_j23))]
 pub use add_nf_rrr8::AddNfRrr8;
+#[cfg(mliruno_j23)]
+pub use add_rmi::AddRmi;
+#[cfg(not(mliruno_j23))]
 pub use add_rmi16::AddRmi16;
+#[cfg(not(mliruno_j23))]
 pub use add_rmi32::AddRmi32;
+#[cfg(not(mliruno_j23))]
 pub use add_rmi64::AddRmi64;
+#[cfg(not(mliruno_j23))]
 pub use add_rmi8::AddRmi8;
+#[cfg(mliruno_j23)]
+pub use add_rmr::AddRmr;
+#[cfg(not(mliruno_j23))]
 pub use add_rmr16::AddRmr16;
+#[cfg(not(mliruno_j23))]
 pub use add_rmr32::AddRmr32;
+#[cfg(not(mliruno_j23))]
 pub use add_rmr64::AddRmr64;
+#[cfg(not(mliruno_j23))]
 pub use add_rmr8::AddRmr8;
+#[cfg(mliruno_j23)]
+pub use add_rri::AddRri;
+#[cfg(not(mliruno_j23))]
 pub use add_rri16::AddRri16;
+#[cfg(not(mliruno_j23))]
 pub use add_rri32::AddRri32;
+#[cfg(not(mliruno_j23))]
 pub use add_rri64::AddRri64;
+#[cfg(not(mliruno_j23))]
 pub use add_rri8::AddRri8;
+#[cfg(mliruno_j23)]
+pub use add_rrm::AddRrm;
+#[cfg(not(mliruno_j23))]
 pub use add_rrm16::AddRrm16;
+#[cfg(not(mliruno_j23))]
 pub use add_rrm32::AddRrm32;
+#[cfg(not(mliruno_j23))]
 pub use add_rrm64::AddRrm64;
+#[cfg(not(mliruno_j23))]
 pub use add_rrm8::AddRrm8;
+#[cfg(mliruno_j23)]
+pub use add_rrr::AddRrr;
+#[cfg(not(mliruno_j23))]
 pub use add_rrr16::AddRrr16;
+#[cfg(not(mliruno_j23))]
 pub use add_rrr32::AddRrr32;
+#[cfg(not(mliruno_j23))]
 pub use add_rrr64::AddRrr64;
+#[cfg(not(mliruno_j23))]
 pub use add_rrr8::AddRrr8;
 pub use addpd_rm::AddpdRm;
 pub use addpd_rr::AddpdRr;
@@ -5153,46 +7083,106 @@ pub use and_nf_mi::AndNfMi;
 pub use and_nf_mr::AndNfMr;
 pub use and_nf_ri::AndNfRi;
 pub use and_nf_rm::AndNfRm;
+#[cfg(mliruno_j23)]
+pub use and_nf_rmi::AndNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmi16::AndNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmi32::AndNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmi64::AndNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmi8::AndNfRmi8;
+#[cfg(mliruno_j23)]
+pub use and_nf_rmr::AndNfRmr;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmr16::AndNfRmr16;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmr32::AndNfRmr32;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmr64::AndNfRmr64;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rmr8::AndNfRmr8;
 pub use and_nf_rr::AndNfRr;
+#[cfg(mliruno_j23)]
+pub use and_nf_rri::AndNfRri;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rri16::AndNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rri32::AndNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rri64::AndNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rri8::AndNfRri8;
+#[cfg(mliruno_j23)]
+pub use and_nf_rrm::AndNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrm16::AndNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrm32::AndNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrm64::AndNfRrm64;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrm8::AndNfRrm8;
+#[cfg(mliruno_j23)]
+pub use and_nf_rrr::AndNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrr16::AndNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrr32::AndNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrr64::AndNfRrr64;
+#[cfg(not(mliruno_j23))]
 pub use and_nf_rrr8::AndNfRrr8;
+#[cfg(mliruno_j23)]
+pub use and_rmi::AndRmi;
+#[cfg(not(mliruno_j23))]
 pub use and_rmi16::AndRmi16;
+#[cfg(not(mliruno_j23))]
 pub use and_rmi32::AndRmi32;
+#[cfg(not(mliruno_j23))]
 pub use and_rmi64::AndRmi64;
+#[cfg(not(mliruno_j23))]
 pub use and_rmi8::AndRmi8;
+#[cfg(mliruno_j23)]
+pub use and_rmr::AndRmr;
+#[cfg(not(mliruno_j23))]
 pub use and_rmr16::AndRmr16;
+#[cfg(not(mliruno_j23))]
 pub use and_rmr32::AndRmr32;
+#[cfg(not(mliruno_j23))]
 pub use and_rmr64::AndRmr64;
+#[cfg(not(mliruno_j23))]
 pub use and_rmr8::AndRmr8;
+#[cfg(mliruno_j23)]
+pub use and_rri::AndRri;
+#[cfg(not(mliruno_j23))]
 pub use and_rri16::AndRri16;
+#[cfg(not(mliruno_j23))]
 pub use and_rri32::AndRri32;
+#[cfg(not(mliruno_j23))]
 pub use and_rri64::AndRri64;
+#[cfg(not(mliruno_j23))]
 pub use and_rri8::AndRri8;
+#[cfg(mliruno_j23)]
+pub use and_rrm::AndRrm;
+#[cfg(not(mliruno_j23))]
 pub use and_rrm16::AndRrm16;
+#[cfg(not(mliruno_j23))]
 pub use and_rrm32::AndRrm32;
+#[cfg(not(mliruno_j23))]
 pub use and_rrm64::AndRrm64;
+#[cfg(not(mliruno_j23))]
 pub use and_rrm8::AndRrm8;
+#[cfg(mliruno_j23)]
+pub use and_rrr::AndRrr;
+#[cfg(not(mliruno_j23))]
 pub use and_rrr16::AndRrr16;
+#[cfg(not(mliruno_j23))]
 pub use and_rrr32::AndRrr32;
+#[cfg(not(mliruno_j23))]
 pub use and_rrr64::AndRrr64;
+#[cfg(not(mliruno_j23))]
 pub use and_rrr8::AndRrr8;
 pub use andn_nf_rrm::AndnNfRrm;
 pub use andn_nf_rrr::AndnNfRrr;
@@ -5250,7 +7240,11 @@ pub use blsr_nf_rm::BlsrNfRm;
 pub use blsr_nf_rr::BlsrNfRr;
 pub use blsr_rm::BlsrRm;
 pub use blsr_rr::BlsrRr;
+#[cfg(mliruno_j23)]
+pub use bound_rm::BoundRm;
+#[cfg(not(mliruno_j23))]
 pub use bound_rm16::BoundRm16;
+#[cfg(not(mliruno_j23))]
 pub use bound_rm32::BoundRm32;
 pub use bsf_rm::BsfRm;
 pub use bsf_rr::BsfRr;
@@ -5367,212 +7361,532 @@ pub use ccmpt_rr::CcmptRr;
 pub use cdq::Cdq;
 pub use cdqe::Cdqe;
 pub use cfcmova_mr::CfcmovaMr;
+#[cfg(mliruno_j23)]
+pub use cfcmova_rm::CfcmovaRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rm16::CfcmovaRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rm32::CfcmovaRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rm64::CfcmovaRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmova_rr::CfcmovaRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rr16::CfcmovaRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rr32::CfcmovaRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rr64::CfcmovaRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmova_rrm::CfcmovaRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrm16::CfcmovaRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrm32::CfcmovaRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrm64::CfcmovaRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmova_rrr::CfcmovaRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrr16::CfcmovaRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrr32::CfcmovaRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmova_rrr64::CfcmovaRrr64;
 pub use cfcmovae_mr::CfcmovaeMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovae_rm::CfcmovaeRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rm16::CfcmovaeRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rm32::CfcmovaeRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rm64::CfcmovaeRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovae_rr::CfcmovaeRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rr16::CfcmovaeRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rr32::CfcmovaeRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rr64::CfcmovaeRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovae_rrm::CfcmovaeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrm16::CfcmovaeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrm32::CfcmovaeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrm64::CfcmovaeRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovae_rrr::CfcmovaeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrr16::CfcmovaeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrr32::CfcmovaeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovae_rrr64::CfcmovaeRrr64;
 pub use cfcmovb_mr::CfcmovbMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovb_rm::CfcmovbRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rm16::CfcmovbRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rm32::CfcmovbRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rm64::CfcmovbRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovb_rr::CfcmovbRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rr16::CfcmovbRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rr32::CfcmovbRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rr64::CfcmovbRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovb_rrm::CfcmovbRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrm16::CfcmovbRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrm32::CfcmovbRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrm64::CfcmovbRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovb_rrr::CfcmovbRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrr16::CfcmovbRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrr32::CfcmovbRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovb_rrr64::CfcmovbRrr64;
 pub use cfcmovbe_mr::CfcmovbeMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovbe_rm::CfcmovbeRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rm16::CfcmovbeRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rm32::CfcmovbeRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rm64::CfcmovbeRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovbe_rr::CfcmovbeRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rr16::CfcmovbeRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rr32::CfcmovbeRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rr64::CfcmovbeRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovbe_rrm::CfcmovbeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrm16::CfcmovbeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrm32::CfcmovbeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrm64::CfcmovbeRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovbe_rrr::CfcmovbeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrr16::CfcmovbeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrr32::CfcmovbeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovbe_rrr64::CfcmovbeRrr64;
 pub use cfcmove_mr::CfcmoveMr;
+#[cfg(mliruno_j23)]
+pub use cfcmove_rm::CfcmoveRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rm16::CfcmoveRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rm32::CfcmoveRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rm64::CfcmoveRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmove_rr::CfcmoveRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rr16::CfcmoveRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rr32::CfcmoveRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rr64::CfcmoveRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmove_rrm::CfcmoveRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrm16::CfcmoveRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrm32::CfcmoveRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrm64::CfcmoveRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmove_rrr::CfcmoveRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrr16::CfcmoveRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrr32::CfcmoveRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmove_rrr64::CfcmoveRrr64;
 pub use cfcmovg_mr::CfcmovgMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovg_rm::CfcmovgRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rm16::CfcmovgRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rm32::CfcmovgRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rm64::CfcmovgRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovg_rr::CfcmovgRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rr16::CfcmovgRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rr32::CfcmovgRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rr64::CfcmovgRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovg_rrm::CfcmovgRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrm16::CfcmovgRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrm32::CfcmovgRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrm64::CfcmovgRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovg_rrr::CfcmovgRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrr16::CfcmovgRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrr32::CfcmovgRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovg_rrr64::CfcmovgRrr64;
 pub use cfcmovge_mr::CfcmovgeMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovge_rm::CfcmovgeRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rm16::CfcmovgeRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rm32::CfcmovgeRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rm64::CfcmovgeRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovge_rr::CfcmovgeRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rr16::CfcmovgeRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rr32::CfcmovgeRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rr64::CfcmovgeRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovge_rrm::CfcmovgeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrm16::CfcmovgeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrm32::CfcmovgeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrm64::CfcmovgeRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovge_rrr::CfcmovgeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrr16::CfcmovgeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrr32::CfcmovgeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovge_rrr64::CfcmovgeRrr64;
 pub use cfcmovl_mr::CfcmovlMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovl_rm::CfcmovlRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rm16::CfcmovlRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rm32::CfcmovlRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rm64::CfcmovlRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovl_rr::CfcmovlRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rr16::CfcmovlRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rr32::CfcmovlRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rr64::CfcmovlRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovl_rrm::CfcmovlRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrm16::CfcmovlRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrm32::CfcmovlRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrm64::CfcmovlRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovl_rrr::CfcmovlRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrr16::CfcmovlRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrr32::CfcmovlRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovl_rrr64::CfcmovlRrr64;
 pub use cfcmovle_mr::CfcmovleMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovle_rm::CfcmovleRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rm16::CfcmovleRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rm32::CfcmovleRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rm64::CfcmovleRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovle_rr::CfcmovleRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rr16::CfcmovleRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rr32::CfcmovleRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rr64::CfcmovleRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovle_rrm::CfcmovleRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrm16::CfcmovleRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrm32::CfcmovleRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrm64::CfcmovleRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovle_rrr::CfcmovleRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrr16::CfcmovleRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrr32::CfcmovleRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovle_rrr64::CfcmovleRrr64;
 pub use cfcmovne_mr::CfcmovneMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovne_rm::CfcmovneRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rm16::CfcmovneRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rm32::CfcmovneRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rm64::CfcmovneRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovne_rr::CfcmovneRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rr16::CfcmovneRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rr32::CfcmovneRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rr64::CfcmovneRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovne_rrm::CfcmovneRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrm16::CfcmovneRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrm32::CfcmovneRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrm64::CfcmovneRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovne_rrr::CfcmovneRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrr16::CfcmovneRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrr32::CfcmovneRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovne_rrr64::CfcmovneRrr64;
 pub use cfcmovno_mr::CfcmovnoMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovno_rm::CfcmovnoRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rm16::CfcmovnoRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rm32::CfcmovnoRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rm64::CfcmovnoRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovno_rr::CfcmovnoRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rr16::CfcmovnoRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rr32::CfcmovnoRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rr64::CfcmovnoRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovno_rrm::CfcmovnoRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrm16::CfcmovnoRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrm32::CfcmovnoRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrm64::CfcmovnoRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovno_rrr::CfcmovnoRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrr16::CfcmovnoRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrr32::CfcmovnoRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovno_rrr64::CfcmovnoRrr64;
 pub use cfcmovnp_mr::CfcmovnpMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovnp_rm::CfcmovnpRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rm16::CfcmovnpRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rm32::CfcmovnpRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rm64::CfcmovnpRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovnp_rr::CfcmovnpRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rr16::CfcmovnpRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rr32::CfcmovnpRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rr64::CfcmovnpRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovnp_rrm::CfcmovnpRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrm16::CfcmovnpRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrm32::CfcmovnpRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrm64::CfcmovnpRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovnp_rrr::CfcmovnpRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrr16::CfcmovnpRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrr32::CfcmovnpRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovnp_rrr64::CfcmovnpRrr64;
 pub use cfcmovns_mr::CfcmovnsMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovns_rm::CfcmovnsRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rm16::CfcmovnsRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rm32::CfcmovnsRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rm64::CfcmovnsRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovns_rr::CfcmovnsRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rr16::CfcmovnsRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rr32::CfcmovnsRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rr64::CfcmovnsRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovns_rrm::CfcmovnsRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrm16::CfcmovnsRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrm32::CfcmovnsRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrm64::CfcmovnsRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovns_rrr::CfcmovnsRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrr16::CfcmovnsRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrr32::CfcmovnsRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovns_rrr64::CfcmovnsRrr64;
 pub use cfcmovo_mr::CfcmovoMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovo_rm::CfcmovoRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rm16::CfcmovoRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rm32::CfcmovoRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rm64::CfcmovoRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovo_rr::CfcmovoRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rr16::CfcmovoRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rr32::CfcmovoRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rr64::CfcmovoRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovo_rrm::CfcmovoRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrm16::CfcmovoRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrm32::CfcmovoRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrm64::CfcmovoRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovo_rrr::CfcmovoRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrr16::CfcmovoRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrr32::CfcmovoRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovo_rrr64::CfcmovoRrr64;
 pub use cfcmovp_mr::CfcmovpMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovp_rm::CfcmovpRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rm16::CfcmovpRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rm32::CfcmovpRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rm64::CfcmovpRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovp_rr::CfcmovpRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rr16::CfcmovpRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rr32::CfcmovpRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rr64::CfcmovpRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovp_rrm::CfcmovpRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrm16::CfcmovpRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrm32::CfcmovpRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrm64::CfcmovpRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovp_rrr::CfcmovpRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrr16::CfcmovpRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrr32::CfcmovpRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovp_rrr64::CfcmovpRrr64;
 pub use cfcmovs_mr::CfcmovsMr;
+#[cfg(mliruno_j23)]
+pub use cfcmovs_rm::CfcmovsRm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rm16::CfcmovsRm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rm32::CfcmovsRm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rm64::CfcmovsRm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovs_rr::CfcmovsRr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rr16::CfcmovsRr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rr32::CfcmovsRr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rr64::CfcmovsRr64;
+#[cfg(mliruno_j23)]
+pub use cfcmovs_rrm::CfcmovsRrm;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrm16::CfcmovsRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrm32::CfcmovsRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrm64::CfcmovsRrm64;
+#[cfg(mliruno_j23)]
+pub use cfcmovs_rrr::CfcmovsRrr;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrr16::CfcmovsRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrr32::CfcmovsRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cfcmovs_rrr64::CfcmovsRrr64;
 pub use clac::Clac;
 pub use clc::Clc;
@@ -5591,131 +7905,291 @@ pub use clzero_64::Clzero64;
 pub use cmc::Cmc;
 pub use cmova_rm::CmovaRm;
 pub use cmova_rr::CmovaRr;
+#[cfg(mliruno_j23)]
+pub use cmova_rrm::CmovaRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrm16::CmovaRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrm32::CmovaRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrm64::CmovaRrm64;
+#[cfg(mliruno_j23)]
+pub use cmova_rrr::CmovaRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrr16::CmovaRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrr32::CmovaRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmova_rrr64::CmovaRrr64;
 pub use cmovae_rm::CmovaeRm;
 pub use cmovae_rr::CmovaeRr;
+#[cfg(mliruno_j23)]
+pub use cmovae_rrm::CmovaeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrm16::CmovaeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrm32::CmovaeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrm64::CmovaeRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovae_rrr::CmovaeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrr16::CmovaeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrr32::CmovaeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovae_rrr64::CmovaeRrr64;
 pub use cmovb_rm::CmovbRm;
 pub use cmovb_rr::CmovbRr;
+#[cfg(mliruno_j23)]
+pub use cmovb_rrm::CmovbRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrm16::CmovbRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrm32::CmovbRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrm64::CmovbRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovb_rrr::CmovbRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrr16::CmovbRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrr32::CmovbRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovb_rrr64::CmovbRrr64;
 pub use cmovbe_rm::CmovbeRm;
 pub use cmovbe_rr::CmovbeRr;
+#[cfg(mliruno_j23)]
+pub use cmovbe_rrm::CmovbeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrm16::CmovbeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrm32::CmovbeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrm64::CmovbeRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovbe_rrr::CmovbeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrr16::CmovbeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrr32::CmovbeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovbe_rrr64::CmovbeRrr64;
 pub use cmove_rm::CmoveRm;
 pub use cmove_rr::CmoveRr;
+#[cfg(mliruno_j23)]
+pub use cmove_rrm::CmoveRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrm16::CmoveRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrm32::CmoveRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrm64::CmoveRrm64;
+#[cfg(mliruno_j23)]
+pub use cmove_rrr::CmoveRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrr16::CmoveRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrr32::CmoveRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmove_rrr64::CmoveRrr64;
 pub use cmovg_rm::CmovgRm;
 pub use cmovg_rr::CmovgRr;
+#[cfg(mliruno_j23)]
+pub use cmovg_rrm::CmovgRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrm16::CmovgRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrm32::CmovgRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrm64::CmovgRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovg_rrr::CmovgRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrr16::CmovgRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrr32::CmovgRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovg_rrr64::CmovgRrr64;
 pub use cmovge_rm::CmovgeRm;
 pub use cmovge_rr::CmovgeRr;
+#[cfg(mliruno_j23)]
+pub use cmovge_rrm::CmovgeRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrm16::CmovgeRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrm32::CmovgeRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrm64::CmovgeRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovge_rrr::CmovgeRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrr16::CmovgeRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrr32::CmovgeRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovge_rrr64::CmovgeRrr64;
 pub use cmovl_rm::CmovlRm;
 pub use cmovl_rr::CmovlRr;
+#[cfg(mliruno_j23)]
+pub use cmovl_rrm::CmovlRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrm16::CmovlRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrm32::CmovlRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrm64::CmovlRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovl_rrr::CmovlRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrr16::CmovlRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrr32::CmovlRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovl_rrr64::CmovlRrr64;
 pub use cmovle_rm::CmovleRm;
 pub use cmovle_rr::CmovleRr;
+#[cfg(mliruno_j23)]
+pub use cmovle_rrm::CmovleRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrm16::CmovleRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrm32::CmovleRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrm64::CmovleRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovle_rrr::CmovleRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrr16::CmovleRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrr32::CmovleRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovle_rrr64::CmovleRrr64;
 pub use cmovne_rm::CmovneRm;
 pub use cmovne_rr::CmovneRr;
+#[cfg(mliruno_j23)]
+pub use cmovne_rrm::CmovneRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrm16::CmovneRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrm32::CmovneRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrm64::CmovneRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovne_rrr::CmovneRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrr16::CmovneRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrr32::CmovneRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovne_rrr64::CmovneRrr64;
 pub use cmovno_rm::CmovnoRm;
 pub use cmovno_rr::CmovnoRr;
+#[cfg(mliruno_j23)]
+pub use cmovno_rrm::CmovnoRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrm16::CmovnoRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrm32::CmovnoRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrm64::CmovnoRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovno_rrr::CmovnoRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrr16::CmovnoRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrr32::CmovnoRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovno_rrr64::CmovnoRrr64;
 pub use cmovnp_rm::CmovnpRm;
 pub use cmovnp_rr::CmovnpRr;
+#[cfg(mliruno_j23)]
+pub use cmovnp_rrm::CmovnpRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrm16::CmovnpRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrm32::CmovnpRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrm64::CmovnpRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovnp_rrr::CmovnpRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrr16::CmovnpRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrr32::CmovnpRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovnp_rrr64::CmovnpRrr64;
 pub use cmovns_rm::CmovnsRm;
 pub use cmovns_rr::CmovnsRr;
+#[cfg(mliruno_j23)]
+pub use cmovns_rrm::CmovnsRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrm16::CmovnsRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrm32::CmovnsRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrm64::CmovnsRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovns_rrr::CmovnsRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrr16::CmovnsRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrr32::CmovnsRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovns_rrr64::CmovnsRrr64;
 pub use cmovo_rm::CmovoRm;
 pub use cmovo_rr::CmovoRr;
+#[cfg(mliruno_j23)]
+pub use cmovo_rrm::CmovoRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrm16::CmovoRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrm32::CmovoRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrm64::CmovoRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovo_rrr::CmovoRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrr16::CmovoRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrr32::CmovoRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovo_rrr64::CmovoRrr64;
 pub use cmovp_rm::CmovpRm;
 pub use cmovp_rr::CmovpRr;
+#[cfg(mliruno_j23)]
+pub use cmovp_rrm::CmovpRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrm16::CmovpRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrm32::CmovpRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrm64::CmovpRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovp_rrr::CmovpRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrr16::CmovpRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrr32::CmovpRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovp_rrr64::CmovpRrr64;
 pub use cmovs_rm::CmovsRm;
 pub use cmovs_rr::CmovsRr;
+#[cfg(mliruno_j23)]
+pub use cmovs_rrm::CmovsRrm;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrm16::CmovsRrm16;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrm32::CmovsRrm32;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrm64::CmovsRrm64;
+#[cfg(mliruno_j23)]
+pub use cmovs_rrr::CmovsRrr;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrr16::CmovsRrr16;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrr32::CmovsRrr32;
+#[cfg(not(mliruno_j23))]
 pub use cmovs_rrr64::CmovsRrr64;
 pub use cmpaexadd_mrr::CmpaexaddMrr;
 pub use cmpaxadd_mrr::CmpaxaddMrr;
@@ -5747,13 +8221,25 @@ pub use cmpsw_qq::CmpswQq;
 pub use cmpsxadd_mrr::CmpsxaddMrr;
 pub use cmpxchg16b_m::Cmpxchg16bM;
 pub use cmpxchg8b_m::Cmpxchg8bM;
+#[cfg(mliruno_j23)]
+pub use cmpxchg_mr::CmpxchgMr;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_mr16::CmpxchgMr16;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_mr32::CmpxchgMr32;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_mr64::CmpxchgMr64;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_mr8::CmpxchgMr8;
+#[cfg(mliruno_j23)]
+pub use cmpxchg_rr::CmpxchgRr;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_rr16::CmpxchgRr16;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_rr32::CmpxchgRr32;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_rr64::CmpxchgRr64;
+#[cfg(not(mliruno_j23))]
 pub use cmpxchg_rr8::CmpxchgRr8;
 pub use comisd_rm::ComisdRm;
 pub use comisd_rr::ComisdRr;
@@ -5880,46 +8366,106 @@ pub use dec_evex_r::DecEvexR;
 pub use dec_m::DecM;
 pub use dec_nf_m::DecNfM;
 pub use dec_nf_r::DecNfR;
+#[cfg(mliruno_j23)]
+pub use dec_nf_rm::DecNfRm;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rm16::DecNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rm32::DecNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rm64::DecNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rm8::DecNfRm8;
+#[cfg(mliruno_j23)]
+pub use dec_nf_rr::DecNfRr;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rr16::DecNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rr32::DecNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rr64::DecNfRr64;
+#[cfg(not(mliruno_j23))]
 pub use dec_nf_rr8::DecNfRr8;
 pub use dec_r::DecR;
+#[cfg(mliruno_j23)]
+pub use dec_rm::DecRm;
+#[cfg(not(mliruno_j23))]
 pub use dec_rm16::DecRm16;
+#[cfg(not(mliruno_j23))]
 pub use dec_rm32::DecRm32;
+#[cfg(not(mliruno_j23))]
 pub use dec_rm64::DecRm64;
+#[cfg(not(mliruno_j23))]
 pub use dec_rm8::DecRm8;
+#[cfg(mliruno_j23)]
+pub use dec_rr::DecRr;
+#[cfg(not(mliruno_j23))]
 pub use dec_rr16::DecRr16;
+#[cfg(not(mliruno_j23))]
 pub use dec_rr32::DecRr32;
+#[cfg(not(mliruno_j23))]
 pub use dec_rr64::DecRr64;
+#[cfg(not(mliruno_j23))]
 pub use dec_rr8::DecRr8;
+#[cfg(mliruno_j23)]
+pub use div_evex_m::DivEvexM;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_m16::DivEvexM16;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_m32::DivEvexM32;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_m64::DivEvexM64;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_m8::DivEvexM8;
+#[cfg(mliruno_j23)]
+pub use div_evex_r::DivEvexR;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_r16::DivEvexR16;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_r32::DivEvexR32;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_r64::DivEvexR64;
+#[cfg(not(mliruno_j23))]
 pub use div_evex_r8::DivEvexR8;
+#[cfg(mliruno_j23)]
+pub use div_m::DivM;
+#[cfg(not(mliruno_j23))]
 pub use div_m16::DivM16;
+#[cfg(not(mliruno_j23))]
 pub use div_m32::DivM32;
+#[cfg(not(mliruno_j23))]
 pub use div_m64::DivM64;
+#[cfg(not(mliruno_j23))]
 pub use div_m8::DivM8;
+#[cfg(mliruno_j23)]
+pub use div_nf_m::DivNfM;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_m16::DivNfM16;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_m32::DivNfM32;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_m64::DivNfM64;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_m8::DivNfM8;
+#[cfg(mliruno_j23)]
+pub use div_nf_r::DivNfR;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_r16::DivNfR16;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_r32::DivNfR32;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_r64::DivNfR64;
+#[cfg(not(mliruno_j23))]
 pub use div_nf_r8::DivNfR8;
+#[cfg(mliruno_j23)]
+pub use div_r::DivR;
+#[cfg(not(mliruno_j23))]
 pub use div_r16::DivR16;
+#[cfg(not(mliruno_j23))]
 pub use div_r32::DivR32;
+#[cfg(not(mliruno_j23))]
 pub use div_r64::DivR64;
+#[cfg(not(mliruno_j23))]
 pub use div_r8::DivR8;
 pub use divpd_rm::DivpdRm;
 pub use divpd_rr::DivpdRr;
@@ -6075,29 +8621,65 @@ pub use hsubpd_rr::HsubpdRr;
 pub use hsubps_rm::HsubpsRm;
 pub use hsubps_rr::HsubpsRr;
 pub use ibhf::Ibhf;
+#[cfg(mliruno_j23)]
+pub use idiv_evex_m::IdivEvexM;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_m16::IdivEvexM16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_m32::IdivEvexM32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_m64::IdivEvexM64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_m8::IdivEvexM8;
+#[cfg(mliruno_j23)]
+pub use idiv_evex_r::IdivEvexR;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_r16::IdivEvexR16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_r32::IdivEvexR32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_r64::IdivEvexR64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_evex_r8::IdivEvexR8;
+#[cfg(mliruno_j23)]
+pub use idiv_m::IdivM;
+#[cfg(not(mliruno_j23))]
 pub use idiv_m16::IdivM16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_m32::IdivM32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_m64::IdivM64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_m8::IdivM8;
+#[cfg(mliruno_j23)]
+pub use idiv_nf_m::IdivNfM;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_m16::IdivNfM16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_m32::IdivNfM32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_m64::IdivNfM64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_m8::IdivNfM8;
+#[cfg(mliruno_j23)]
+pub use idiv_nf_r::IdivNfR;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_r16::IdivNfR16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_r32::IdivNfR32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_r64::IdivNfR64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_nf_r8::IdivNfR8;
+#[cfg(mliruno_j23)]
+pub use idiv_r::IdivR;
+#[cfg(not(mliruno_j23))]
 pub use idiv_r16::IdivR16;
+#[cfg(not(mliruno_j23))]
 pub use idiv_r32::IdivR32;
+#[cfg(not(mliruno_j23))]
 pub use idiv_r64::IdivR64;
+#[cfg(not(mliruno_j23))]
 pub use idiv_r8::IdivR8;
 pub use imul_evex_m16::ImulEvexM16;
 pub use imul_evex_m32::ImulEvexM32;
@@ -6108,12 +8690,22 @@ pub use imul_evex_r32::ImulEvexR32;
 pub use imul_evex_r64::ImulEvexR64;
 pub use imul_evex_r8::ImulEvexR8;
 pub use imul_evex_rm::ImulEvexRm;
+#[cfg(mliruno_j23)]
+pub use imul_evex_rmi::ImulEvexRmi;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rmi16::ImulEvexRmi16;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rmi32::ImulEvexRmi32;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rmi64::ImulEvexRmi64;
 pub use imul_evex_rr::ImulEvexRr;
+#[cfg(mliruno_j23)]
+pub use imul_evex_rri::ImulEvexRri;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rri16::ImulEvexRri16;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rri32::ImulEvexRri32;
+#[cfg(not(mliruno_j23))]
 pub use imul_evex_rri64::ImulEvexRri64;
 pub use imul_m16::ImulM16;
 pub use imul_m32::ImulM32;
@@ -6128,70 +8720,154 @@ pub use imul_nf_r32::ImulNfR32;
 pub use imul_nf_r64::ImulNfR64;
 pub use imul_nf_r8::ImulNfR8;
 pub use imul_nf_rm::ImulNfRm;
+#[cfg(mliruno_j23)]
+pub use imul_nf_rmi::ImulNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rmi16::ImulNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rmi32::ImulNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rmi64::ImulNfRmi64;
 pub use imul_nf_rr::ImulNfRr;
+#[cfg(mliruno_j23)]
+pub use imul_nf_rri::ImulNfRri;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rri16::ImulNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rri32::ImulNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rri64::ImulNfRri64;
+#[cfg(mliruno_j23)]
+pub use imul_nf_rrm::ImulNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrm16::ImulNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrm32::ImulNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrm64::ImulNfRrm64;
+#[cfg(mliruno_j23)]
+pub use imul_nf_rrr::ImulNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrr16::ImulNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrr32::ImulNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use imul_nf_rrr64::ImulNfRrr64;
 pub use imul_r16::ImulR16;
 pub use imul_r32::ImulR32;
 pub use imul_r64::ImulR64;
 pub use imul_r8::ImulR8;
 pub use imul_rm::ImulRm;
+#[cfg(mliruno_j23)]
+pub use imul_rmi::ImulRmi;
+#[cfg(not(mliruno_j23))]
 pub use imul_rmi16::ImulRmi16;
+#[cfg(not(mliruno_j23))]
 pub use imul_rmi32::ImulRmi32;
+#[cfg(not(mliruno_j23))]
 pub use imul_rmi64::ImulRmi64;
 pub use imul_rr::ImulRr;
+#[cfg(mliruno_j23)]
+pub use imul_rri::ImulRri;
+#[cfg(not(mliruno_j23))]
 pub use imul_rri16::ImulRri16;
+#[cfg(not(mliruno_j23))]
 pub use imul_rri32::ImulRri32;
+#[cfg(not(mliruno_j23))]
 pub use imul_rri64::ImulRri64;
+#[cfg(mliruno_j23)]
+pub use imul_rrm::ImulRrm;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrm16::ImulRrm16;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrm32::ImulRrm32;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrm64::ImulRrm64;
+#[cfg(mliruno_j23)]
+pub use imul_rrr::ImulRrr;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrr16::ImulRrr16;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrr32::ImulRrr32;
+#[cfg(not(mliruno_j23))]
 pub use imul_rrr64::ImulRrr64;
+#[cfg(mliruno_j23)]
+pub use imulzu_rmi::ImulzuRmi;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rmi16::ImulzuRmi16;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rmi32::ImulzuRmi32;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rmi64::ImulzuRmi64;
+#[cfg(mliruno_j23)]
+pub use imulzu_rri::ImulzuRri;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rri16::ImulzuRri16;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rri32::ImulzuRri32;
+#[cfg(not(mliruno_j23))]
 pub use imulzu_rri64::ImulzuRri64;
+#[cfg(mliruno_j23)]
+pub use in_ff::InFf;
+#[cfg(not(mliruno_j23))]
 pub use in_ff16::InFf16;
+#[cfg(not(mliruno_j23))]
 pub use in_ff32::InFf32;
+#[cfg(not(mliruno_j23))]
 pub use in_ff8::InFf8;
+#[cfg(mliruno_j23)]
+pub use in_fi::InFi;
+#[cfg(not(mliruno_j23))]
 pub use in_fi16::InFi16;
+#[cfg(not(mliruno_j23))]
 pub use in_fi32::InFi32;
+#[cfg(not(mliruno_j23))]
 pub use in_fi8::InFi8;
 pub use inc_evex_m::IncEvexM;
 pub use inc_evex_r::IncEvexR;
 pub use inc_m::IncM;
 pub use inc_nf_m::IncNfM;
 pub use inc_nf_r::IncNfR;
+#[cfg(mliruno_j23)]
+pub use inc_nf_rm::IncNfRm;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rm16::IncNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rm32::IncNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rm64::IncNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rm8::IncNfRm8;
+#[cfg(mliruno_j23)]
+pub use inc_nf_rr::IncNfRr;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rr16::IncNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rr32::IncNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rr64::IncNfRr64;
+#[cfg(not(mliruno_j23))]
 pub use inc_nf_rr8::IncNfRr8;
 pub use inc_r::IncR;
+#[cfg(mliruno_j23)]
+pub use inc_rm::IncRm;
+#[cfg(not(mliruno_j23))]
 pub use inc_rm16::IncRm16;
+#[cfg(not(mliruno_j23))]
 pub use inc_rm32::IncRm32;
+#[cfg(not(mliruno_j23))]
 pub use inc_rm64::IncRm64;
+#[cfg(not(mliruno_j23))]
 pub use inc_rm8::IncRm8;
+#[cfg(mliruno_j23)]
+pub use inc_rr::IncRr;
+#[cfg(not(mliruno_j23))]
 pub use inc_rr16::IncRr16;
+#[cfg(not(mliruno_j23))]
 pub use inc_rr32::IncRr32;
+#[cfg(not(mliruno_j23))]
 pub use inc_rr64::IncRr64;
+#[cfg(not(mliruno_j23))]
 pub use inc_rr8::IncRr8;
 pub use incsspd_r::IncsspdR;
 pub use incsspq_r::IncsspqR;
@@ -6291,35 +8967,67 @@ pub use kxord_rrr::KxordRrr;
 pub use kxorq_rrr::KxorqRrr;
 pub use kxorw_rrr::KxorwRrr;
 pub use lahf::Lahf;
+#[cfg(mliruno_j23)]
+pub use lar_rm::LarRm;
+#[cfg(not(mliruno_j23))]
 pub use lar_rm16::LarRm16;
+#[cfg(not(mliruno_j23))]
 pub use lar_rm32::LarRm32;
+#[cfg(not(mliruno_j23))]
 pub use lar_rm64::LarRm64;
+#[cfg(mliruno_j23)]
+pub use lar_rr::LarRr;
+#[cfg(not(mliruno_j23))]
 pub use lar_rr16::LarRr16;
+#[cfg(not(mliruno_j23))]
 pub use lar_rr32::LarRr32;
+#[cfg(not(mliruno_j23))]
 pub use lar_rr64::LarRr64;
 pub use lcall_ii::LcallIi;
 pub use lcall_m32::LcallM32;
 pub use lcall_m64::LcallM64;
 pub use lddqu_rm::LddquRm;
 pub use ldmxcsr_m::LdmxcsrM;
+#[cfg(mliruno_j23)]
+pub use lds_rm::LdsRm;
+#[cfg(not(mliruno_j23))]
 pub use lds_rm16::LdsRm16;
+#[cfg(not(mliruno_j23))]
 pub use lds_rm32::LdsRm32;
 pub use ldtilecfg_m::LdtilecfgM;
+#[cfg(mliruno_j23)]
+pub use lea_rm::LeaRm;
+#[cfg(not(mliruno_j23))]
 pub use lea_rm16::LeaRm16;
+#[cfg(not(mliruno_j23))]
 pub use lea_rm32::LeaRm32;
 pub use leave_32::Leave32;
 pub use leave_64::Leave64;
+#[cfg(mliruno_j23)]
+pub use les_rm::LesRm;
+#[cfg(not(mliruno_j23))]
 pub use les_rm16::LesRm16;
+#[cfg(not(mliruno_j23))]
 pub use les_rm32::LesRm32;
 pub use lfence::Lfence;
+#[cfg(mliruno_j23)]
+pub use lfs_rm::LfsRm;
+#[cfg(not(mliruno_j23))]
 pub use lfs_rm16::LfsRm16;
+#[cfg(not(mliruno_j23))]
 pub use lfs_rm32::LfsRm32;
+#[cfg(not(mliruno_j23))]
 pub use lfs_rm64::LfsRm64;
 pub use lgdt_m::LgdtM;
 pub use lgdtd_m::LgdtdM;
 pub use lgdtw_m::LgdtwM;
+#[cfg(mliruno_j23)]
+pub use lgs_rm::LgsRm;
+#[cfg(not(mliruno_j23))]
 pub use lgs_rm16::LgsRm16;
+#[cfg(not(mliruno_j23))]
 pub use lgs_rm32::LgsRm32;
+#[cfg(not(mliruno_j23))]
 pub use lgs_rm64::LgsRm64;
 pub use lidt_m::LidtM;
 pub use lidtd_m::LidtdM;
@@ -6338,14 +9046,29 @@ pub use lodsb_fq::LodsbFq;
 pub use lodsd_fq::LodsdFq;
 pub use lodsq_fq::LodsqFq;
 pub use lodsw_fq::LodswFq;
+#[cfg(mliruno_j23)]
+pub use lsl_rm::LslRm;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rm16::LslRm16;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rm32::LslRm32;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rm64::LslRm64;
+#[cfg(mliruno_j23)]
+pub use lsl_rr::LslRr;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rr16::LslRr16;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rr32::LslRr32;
+#[cfg(not(mliruno_j23))]
 pub use lsl_rr64::LslRr64;
+#[cfg(mliruno_j23)]
+pub use lss_rm::LssRm;
+#[cfg(not(mliruno_j23))]
 pub use lss_rm16::LssRm16;
+#[cfg(not(mliruno_j23))]
 pub use lss_rm32::LssRm32;
+#[cfg(not(mliruno_j23))]
 pub use lss_rm64::LssRm64;
 pub use ltr_m::LtrM;
 pub use ltr_r::LtrR;
@@ -6353,23 +9076,53 @@ pub use lwpins_rmi::LwpinsRmi;
 pub use lwpins_rri::LwpinsRri;
 pub use lwpval_rmi::LwpvalRmi;
 pub use lwpval_rri::LwpvalRri;
+#[cfg(mliruno_j23)]
+pub use lzcnt_evex_rm::LzcntEvexRm;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rm16::LzcntEvexRm16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rm32::LzcntEvexRm32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rm64::LzcntEvexRm64;
+#[cfg(mliruno_j23)]
+pub use lzcnt_evex_rr::LzcntEvexRr;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rr16::LzcntEvexRr16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rr32::LzcntEvexRr32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_evex_rr64::LzcntEvexRr64;
+#[cfg(mliruno_j23)]
+pub use lzcnt_nf_rm::LzcntNfRm;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rm16::LzcntNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rm32::LzcntNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rm64::LzcntNfRm64;
+#[cfg(mliruno_j23)]
+pub use lzcnt_nf_rr::LzcntNfRr;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rr16::LzcntNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rr32::LzcntNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_nf_rr64::LzcntNfRr64;
+#[cfg(mliruno_j23)]
+pub use lzcnt_rm::LzcntRm;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rm16::LzcntRm16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rm32::LzcntRm32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rm64::LzcntRm64;
+#[cfg(mliruno_j23)]
+pub use lzcnt_rr::LzcntRr;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rr16::LzcntRr16;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rr32::LzcntRr32;
+#[cfg(not(mliruno_j23))]
 pub use lzcnt_rr64::LzcntRr64;
 pub use maskmovdqu_rr32::MaskmovdquRr32;
 pub use maskmovdqu_rr64::MaskmovdquRr64;
@@ -6399,11 +9152,21 @@ pub use monitorx_64::Monitorx64;
 pub use montmul::Montmul;
 pub use mov_cr::MovCr;
 pub use mov_dr::MovDr;
+#[cfg(mliruno_j23)]
+pub use mov_fm::MovFm;
+#[cfg(not(mliruno_j23))]
 pub use mov_fm16::MovFm16;
+#[cfg(not(mliruno_j23))]
 pub use mov_fm32::MovFm32;
+#[cfg(not(mliruno_j23))]
 pub use mov_fm8::MovFm8;
+#[cfg(mliruno_j23)]
+pub use mov_mf::MovMf;
+#[cfg(not(mliruno_j23))]
 pub use mov_mf16::MovMf16;
+#[cfg(not(mliruno_j23))]
 pub use mov_mf32::MovMf32;
+#[cfg(not(mliruno_j23))]
 pub use mov_mf8::MovMf8;
 pub use mov_my::MovMy;
 pub use mov_rc::MovRc;
@@ -6413,13 +9176,25 @@ pub use mov_ry32::MovRy32;
 pub use mov_ry64::MovRy64;
 pub use mov_ym::MovYm;
 pub use mov_yr::MovYr;
+#[cfg(mliruno_j23)]
+pub use movabs_fm::MovabsFm;
+#[cfg(not(mliruno_j23))]
 pub use movabs_fm16::MovabsFm16;
+#[cfg(not(mliruno_j23))]
 pub use movabs_fm32::MovabsFm32;
+#[cfg(not(mliruno_j23))]
 pub use movabs_fm64::MovabsFm64;
+#[cfg(not(mliruno_j23))]
 pub use movabs_fm8::MovabsFm8;
+#[cfg(mliruno_j23)]
+pub use movabs_mf::MovabsMf;
+#[cfg(not(mliruno_j23))]
 pub use movabs_mf16::MovabsMf16;
+#[cfg(not(mliruno_j23))]
 pub use movabs_mf32::MovabsMf32;
+#[cfg(not(mliruno_j23))]
 pub use movabs_mf64::MovabsMf64;
+#[cfg(not(mliruno_j23))]
 pub use movabs_mf8::MovabsMf8;
 pub use movabs_ri::MovabsRi;
 pub use movapd_mr::MovapdMr;
@@ -6429,11 +9204,21 @@ pub use movaps_mr::MovapsMr;
 pub use movaps_rm::MovapsRm;
 pub use movaps_rr::MovapsRr;
 pub use movbe_mr::MovbeMr;
+#[cfg(mliruno_j23)]
+pub use movbe_rm::MovbeRm;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rm16::MovbeRm16;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rm32::MovbeRm32;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rm64::MovbeRm64;
+#[cfg(mliruno_j23)]
+pub use movbe_rr::MovbeRr;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rr16::MovbeRr16;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rr32::MovbeRr32;
+#[cfg(not(mliruno_j23))]
 pub use movbe_rr64::MovbeRr64;
 pub use movd_gr::MovdGr;
 pub use movd_gx::MovdGx;
@@ -6485,9 +9270,15 @@ pub use movq_rr::MovqRr;
 pub use movq_xg::MovqXg;
 pub use movq_xm::MovqXm;
 pub use movq_xx::MovqXx;
+#[cfg(mliruno_j23)]
+pub use movrs_rm::MovrsRm;
+#[cfg(not(mliruno_j23))]
 pub use movrs_rm16::MovrsRm16;
+#[cfg(not(mliruno_j23))]
 pub use movrs_rm32::MovrsRm32;
+#[cfg(not(mliruno_j23))]
 pub use movrs_rm64::MovrsRm64;
+#[cfg(not(mliruno_j23))]
 pub use movrs_rm8::MovrsRm8;
 pub use movsb_qq::MovsbQq;
 pub use movsd_mr::MovsdMr;
@@ -6503,11 +9294,21 @@ pub use movss_mr::MovssMr;
 pub use movss_rm::MovssRm;
 pub use movss_rr::MovssRr;
 pub use movsw_qq::MovswQq;
+#[cfg(mliruno_j23)]
+pub use movsx_rm::MovsxRm;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rm16::MovsxRm16;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rm32::MovsxRm32;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rm64::MovsxRm64;
+#[cfg(mliruno_j23)]
+pub use movsx_rr::MovsxRr;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rr16::MovsxRr16;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rr32::MovsxRr32;
+#[cfg(not(mliruno_j23))]
 pub use movsx_rr64::MovsxRr64;
 pub use movsxd_rm::MovsxdRm;
 pub use movsxd_rr::MovsxdRr;
@@ -6517,11 +9318,21 @@ pub use movupd_rr::MovupdRr;
 pub use movups_mr::MovupsMr;
 pub use movups_rm::MovupsRm;
 pub use movups_rr::MovupsRr;
+#[cfg(mliruno_j23)]
+pub use movzx_rm::MovzxRm;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rm16::MovzxRm16;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rm32::MovzxRm32;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rm64::MovzxRm64;
+#[cfg(mliruno_j23)]
+pub use movzx_rr::MovzxRr;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rr16::MovzxRr16;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rr32::MovzxRr32;
+#[cfg(not(mliruno_j23))]
 pub use movzx_rr64::MovzxRr64;
 pub use mpsadbw_rmi::MpsadbwRmi;
 pub use mpsadbw_rri::MpsadbwRri;
@@ -6557,9 +9368,17 @@ pub use mulsd_rm::MulsdRm;
 pub use mulsd_rr::MulsdRr;
 pub use mulss_rm::MulssRm;
 pub use mulss_rr::MulssRr;
+#[cfg(mliruno_j23)]
+pub use mulx_rrm::MulxRrm;
+#[cfg(not(mliruno_j23))]
 pub use mulx_rrm32::MulxRrm32;
+#[cfg(not(mliruno_j23))]
 pub use mulx_rrm64::MulxRrm64;
+#[cfg(mliruno_j23)]
+pub use mulx_rrr::MulxRrr;
+#[cfg(not(mliruno_j23))]
 pub use mulx_rrr32::MulxRrr32;
+#[cfg(not(mliruno_j23))]
 pub use mulx_rrr64::MulxRrr64;
 pub use mwait::Mwait;
 pub use mwaitx::Mwaitx;
@@ -6568,22 +9387,46 @@ pub use neg_evex_r::NegEvexR;
 pub use neg_m::NegM;
 pub use neg_nf_m::NegNfM;
 pub use neg_nf_r::NegNfR;
+#[cfg(mliruno_j23)]
+pub use neg_nf_rm::NegNfRm;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rm16::NegNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rm32::NegNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rm64::NegNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rm8::NegNfRm8;
+#[cfg(mliruno_j23)]
+pub use neg_nf_rr::NegNfRr;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rr16::NegNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rr32::NegNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rr64::NegNfRr64;
+#[cfg(not(mliruno_j23))]
 pub use neg_nf_rr8::NegNfRr8;
 pub use neg_r::NegR;
+#[cfg(mliruno_j23)]
+pub use neg_rm::NegRm;
+#[cfg(not(mliruno_j23))]
 pub use neg_rm16::NegRm16;
+#[cfg(not(mliruno_j23))]
 pub use neg_rm32::NegRm32;
+#[cfg(not(mliruno_j23))]
 pub use neg_rm64::NegRm64;
+#[cfg(not(mliruno_j23))]
 pub use neg_rm8::NegRm8;
+#[cfg(mliruno_j23)]
+pub use neg_rr::NegRr;
+#[cfg(not(mliruno_j23))]
 pub use neg_rr16::NegRr16;
+#[cfg(not(mliruno_j23))]
 pub use neg_rr32::NegRr32;
+#[cfg(not(mliruno_j23))]
 pub use neg_rr64::NegRr64;
+#[cfg(not(mliruno_j23))]
 pub use neg_rr8::NegRr8;
 pub use nop_m::NopM;
 pub use nop_r::NopR;
@@ -6591,13 +9434,25 @@ pub use not_evex_m::NotEvexM;
 pub use not_evex_r::NotEvexR;
 pub use not_m::NotM;
 pub use not_r::NotR;
+#[cfg(mliruno_j23)]
+pub use not_rm::NotRm;
+#[cfg(not(mliruno_j23))]
 pub use not_rm16::NotRm16;
+#[cfg(not(mliruno_j23))]
 pub use not_rm32::NotRm32;
+#[cfg(not(mliruno_j23))]
 pub use not_rm64::NotRm64;
+#[cfg(not(mliruno_j23))]
 pub use not_rm8::NotRm8;
+#[cfg(mliruno_j23)]
+pub use not_rr::NotRr;
+#[cfg(not(mliruno_j23))]
 pub use not_rr16::NotRr16;
+#[cfg(not(mliruno_j23))]
 pub use not_rr32::NotRr32;
+#[cfg(not(mliruno_j23))]
 pub use not_rr64::NotRr64;
+#[cfg(not(mliruno_j23))]
 pub use not_rr8::NotRr8;
 pub use or_evex_mi::OrEvexMi;
 pub use or_evex_mr::OrEvexMr;
@@ -6608,56 +9463,126 @@ pub use or_nf_mi::OrNfMi;
 pub use or_nf_mr::OrNfMr;
 pub use or_nf_ri::OrNfRi;
 pub use or_nf_rm::OrNfRm;
+#[cfg(mliruno_j23)]
+pub use or_nf_rmi::OrNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmi16::OrNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmi32::OrNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmi64::OrNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmi8::OrNfRmi8;
+#[cfg(mliruno_j23)]
+pub use or_nf_rmr::OrNfRmr;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmr16::OrNfRmr16;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmr32::OrNfRmr32;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmr64::OrNfRmr64;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rmr8::OrNfRmr8;
 pub use or_nf_rr::OrNfRr;
+#[cfg(mliruno_j23)]
+pub use or_nf_rri::OrNfRri;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rri16::OrNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rri32::OrNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rri64::OrNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rri8::OrNfRri8;
+#[cfg(mliruno_j23)]
+pub use or_nf_rrm::OrNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrm16::OrNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrm32::OrNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrm64::OrNfRrm64;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrm8::OrNfRrm8;
+#[cfg(mliruno_j23)]
+pub use or_nf_rrr::OrNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrr16::OrNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrr32::OrNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrr64::OrNfRrr64;
+#[cfg(not(mliruno_j23))]
 pub use or_nf_rrr8::OrNfRrr8;
+#[cfg(mliruno_j23)]
+pub use or_rmi::OrRmi;
+#[cfg(not(mliruno_j23))]
 pub use or_rmi16::OrRmi16;
+#[cfg(not(mliruno_j23))]
 pub use or_rmi32::OrRmi32;
+#[cfg(not(mliruno_j23))]
 pub use or_rmi64::OrRmi64;
+#[cfg(not(mliruno_j23))]
 pub use or_rmi8::OrRmi8;
+#[cfg(mliruno_j23)]
+pub use or_rmr::OrRmr;
+#[cfg(not(mliruno_j23))]
 pub use or_rmr16::OrRmr16;
+#[cfg(not(mliruno_j23))]
 pub use or_rmr32::OrRmr32;
+#[cfg(not(mliruno_j23))]
 pub use or_rmr64::OrRmr64;
+#[cfg(not(mliruno_j23))]
 pub use or_rmr8::OrRmr8;
+#[cfg(mliruno_j23)]
+pub use or_rri::OrRri;
+#[cfg(not(mliruno_j23))]
 pub use or_rri16::OrRri16;
+#[cfg(not(mliruno_j23))]
 pub use or_rri32::OrRri32;
+#[cfg(not(mliruno_j23))]
 pub use or_rri64::OrRri64;
+#[cfg(not(mliruno_j23))]
 pub use or_rri8::OrRri8;
+#[cfg(mliruno_j23)]
+pub use or_rrm::OrRrm;
+#[cfg(not(mliruno_j23))]
 pub use or_rrm16::OrRrm16;
+#[cfg(not(mliruno_j23))]
 pub use or_rrm32::OrRrm32;
+#[cfg(not(mliruno_j23))]
 pub use or_rrm64::OrRrm64;
+#[cfg(not(mliruno_j23))]
 pub use or_rrm8::OrRrm8;
+#[cfg(mliruno_j23)]
+pub use or_rrr::OrRrr;
+#[cfg(not(mliruno_j23))]
 pub use or_rrr16::OrRrr16;
+#[cfg(not(mliruno_j23))]
 pub use or_rrr32::OrRrr32;
+#[cfg(not(mliruno_j23))]
 pub use or_rrr64::OrRrr64;
+#[cfg(not(mliruno_j23))]
 pub use or_rrr8::OrRrr8;
 pub use orpd_rm::OrpdRm;
 pub use orpd_rr::OrpdRr;
 pub use orps_rm::OrpsRm;
 pub use orps_rr::OrpsRr;
+#[cfg(mliruno_j23)]
+pub use out_ff::OutFf;
+#[cfg(not(mliruno_j23))]
 pub use out_ff16::OutFf16;
+#[cfg(not(mliruno_j23))]
 pub use out_ff32::OutFf32;
+#[cfg(not(mliruno_j23))]
 pub use out_ff8::OutFf8;
+#[cfg(mliruno_j23)]
+pub use out_if::OutIf;
+#[cfg(not(mliruno_j23))]
 pub use out_if16::OutIf16;
+#[cfg(not(mliruno_j23))]
 pub use out_if32::OutIf32;
+#[cfg(not(mliruno_j23))]
 pub use out_if8::OutIf8;
 pub use outsb_fq::OutsbFq;
 pub use outsd_fq::OutsdFq;
@@ -6977,30 +9902,69 @@ pub use pmuludq_xx::PmuludqXx;
 pub use pop2_rr::Pop2Rr;
 pub use pop2p_rr::Pop2pRr;
 pub use pop_f::PopF;
+#[cfg(mliruno_j23)]
+pub use pop_m::PopM;
+#[cfg(not(mliruno_j23))]
 pub use pop_m16::PopM16;
+#[cfg(not(mliruno_j23))]
 pub use pop_m32::PopM32;
+#[cfg(not(mliruno_j23))]
 pub use pop_m64::PopM64;
+#[cfg(mliruno_j23)]
+pub use pop_r::PopR;
+#[cfg(not(mliruno_j23))]
 pub use pop_r16::PopR16;
+#[cfg(not(mliruno_j23))]
 pub use pop_r32::PopR32;
 pub use popal::Popal;
 pub use popaw::Popaw;
+#[cfg(mliruno_j23)]
+pub use popcnt_evex_rm::PopcntEvexRm;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rm16::PopcntEvexRm16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rm32::PopcntEvexRm32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rm64::PopcntEvexRm64;
+#[cfg(mliruno_j23)]
+pub use popcnt_evex_rr::PopcntEvexRr;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rr16::PopcntEvexRr16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rr32::PopcntEvexRr32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_evex_rr64::PopcntEvexRr64;
+#[cfg(mliruno_j23)]
+pub use popcnt_nf_rm::PopcntNfRm;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rm16::PopcntNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rm32::PopcntNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rm64::PopcntNfRm64;
+#[cfg(mliruno_j23)]
+pub use popcnt_nf_rr::PopcntNfRr;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rr16::PopcntNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rr32::PopcntNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_nf_rr64::PopcntNfRr64;
+#[cfg(mliruno_j23)]
+pub use popcnt_rm::PopcntRm;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rm16::PopcntRm16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rm32::PopcntRm32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rm64::PopcntRm64;
+#[cfg(mliruno_j23)]
+pub use popcnt_rr::PopcntRr;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rr16::PopcntRr16;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rr32::PopcntRr32;
+#[cfg(not(mliruno_j23))]
 pub use popcnt_rr64::PopcntRr64;
 pub use popf::Popf;
 pub use popfd::Popfd;
@@ -7170,8 +10134,13 @@ pub use push2p_rr::Push2pRr;
 pub use push_f::PushF;
 pub use push_i32::PushI32;
 pub use push_i64::PushI64;
+#[cfg(mliruno_j23)]
+pub use push_m::PushM;
+#[cfg(not(mliruno_j23))]
 pub use push_m16::PushM16;
+#[cfg(not(mliruno_j23))]
 pub use push_m32::PushM32;
+#[cfg(not(mliruno_j23))]
 pub use push_m64::PushM64;
 pub use push_r::PushR;
 pub use pushal::Pushal;
@@ -7198,28 +10167,63 @@ pub use rcl_mi::RclMi;
 pub use rcl_r::RclR;
 pub use rcl_rf::RclRf;
 pub use rcl_ri::RclRi;
+#[cfg(mliruno_j23)]
+pub use rcl_rm::RclRm;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rm16::RclRm16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rm32::RclRm32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rm64::RclRm64;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rm8::RclRm8;
+#[cfg(mliruno_j23)]
+pub use rcl_rmf::RclRmf;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmf16::RclRmf16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmf32::RclRmf32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmf64::RclRmf64;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmf8::RclRmf8;
+#[cfg(mliruno_j23)]
+pub use rcl_rmi::RclRmi;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmi16::RclRmi16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmi32::RclRmi32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmi64::RclRmi64;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rmi8::RclRmi8;
+#[cfg(mliruno_j23)]
+pub use rcl_rr::RclRr;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rr16::RclRr16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rr32::RclRr32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rr64::RclRr64;
+#[cfg(mliruno_j23)]
+pub use rcl_rrf::RclRrf;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rrf16::RclRrf16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rrf32::RclRrf32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rrf64::RclRrf64;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rrf8::RclRrf8;
+#[cfg(mliruno_j23)]
+pub use rcl_rri::RclRri;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rri16::RclRri16;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rri32::RclRri32;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rri64::RclRri64;
+#[cfg(not(mliruno_j23))]
 pub use rcl_rri8::RclRri8;
 pub use rcpps_rm::RcppsRm;
 pub use rcpps_rr::RcppsRr;
@@ -7237,28 +10241,63 @@ pub use rcr_mi::RcrMi;
 pub use rcr_r::RcrR;
 pub use rcr_rf::RcrRf;
 pub use rcr_ri::RcrRi;
+#[cfg(mliruno_j23)]
+pub use rcr_rm::RcrRm;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rm16::RcrRm16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rm32::RcrRm32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rm64::RcrRm64;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rm8::RcrRm8;
+#[cfg(mliruno_j23)]
+pub use rcr_rmf::RcrRmf;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmf16::RcrRmf16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmf32::RcrRmf32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmf64::RcrRmf64;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmf8::RcrRmf8;
+#[cfg(mliruno_j23)]
+pub use rcr_rmi::RcrRmi;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmi16::RcrRmi16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmi32::RcrRmi32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmi64::RcrRmi64;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rmi8::RcrRmi8;
+#[cfg(mliruno_j23)]
+pub use rcr_rr::RcrRr;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rr16::RcrRr16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rr32::RcrRr32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rr64::RcrRr64;
+#[cfg(mliruno_j23)]
+pub use rcr_rrf::RcrRrf;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rrf16::RcrRrf16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rrf32::RcrRrf32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rrf64::RcrRrf64;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rrf8::RcrRrf8;
+#[cfg(mliruno_j23)]
+pub use rcr_rri::RcrRri;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rri16::RcrRri16;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rri32::RcrRri32;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rri64::RcrRri64;
+#[cfg(not(mliruno_j23))]
 pub use rcr_rri8::RcrRri8;
 pub use rdfsbase_r::RdfsbaseR;
 pub use rdgsbase_r::RdgsbaseR;
@@ -7269,11 +10308,21 @@ pub use rdpid_r::RdpidR;
 pub use rdpkru::Rdpkru;
 pub use rdpmc::Rdpmc;
 pub use rdpru::Rdpru;
+#[cfg(mliruno_j23)]
+pub use rdrand_r::RdrandR;
+#[cfg(not(mliruno_j23))]
 pub use rdrand_r16::RdrandR16;
+#[cfg(not(mliruno_j23))]
 pub use rdrand_r32::RdrandR32;
+#[cfg(not(mliruno_j23))]
 pub use rdrand_r64::RdrandR64;
+#[cfg(mliruno_j23)]
+pub use rdseed_r::RdseedR;
+#[cfg(not(mliruno_j23))]
 pub use rdseed_r16::RdseedR16;
+#[cfg(not(mliruno_j23))]
 pub use rdseed_r32::RdseedR32;
+#[cfg(not(mliruno_j23))]
 pub use rdseed_r64::RdseedR64;
 pub use rdsspd_r::RdsspdR;
 pub use rdsspq_r::RdsspqR;
@@ -7303,54 +10352,124 @@ pub use rol_nf_mi::RolNfMi;
 pub use rol_nf_r::RolNfR;
 pub use rol_nf_rf::RolNfRf;
 pub use rol_nf_ri::RolNfRi;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rm::RolNfRm;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rm16::RolNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rm32::RolNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rm64::RolNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rm8::RolNfRm8;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rmf::RolNfRmf;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmf16::RolNfRmf16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmf32::RolNfRmf32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmf64::RolNfRmf64;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmf8::RolNfRmf8;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rmi::RolNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmi16::RolNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmi32::RolNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmi64::RolNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rmi8::RolNfRmi8;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rr::RolNfRr;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rr16::RolNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rr32::RolNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rr64::RolNfRr64;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rrf::RolNfRrf;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rrf16::RolNfRrf16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rrf32::RolNfRrf32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rrf64::RolNfRrf64;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rrf8::RolNfRrf8;
+#[cfg(mliruno_j23)]
+pub use rol_nf_rri::RolNfRri;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rri16::RolNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rri32::RolNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rri64::RolNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use rol_nf_rri8::RolNfRri8;
 pub use rol_r::RolR;
 pub use rol_rf::RolRf;
 pub use rol_ri::RolRi;
+#[cfg(mliruno_j23)]
+pub use rol_rm::RolRm;
+#[cfg(not(mliruno_j23))]
 pub use rol_rm16::RolRm16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rm32::RolRm32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rm64::RolRm64;
+#[cfg(not(mliruno_j23))]
 pub use rol_rm8::RolRm8;
+#[cfg(mliruno_j23)]
+pub use rol_rmf::RolRmf;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmf16::RolRmf16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmf32::RolRmf32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmf64::RolRmf64;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmf8::RolRmf8;
+#[cfg(mliruno_j23)]
+pub use rol_rmi::RolRmi;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmi16::RolRmi16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmi32::RolRmi32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmi64::RolRmi64;
+#[cfg(not(mliruno_j23))]
 pub use rol_rmi8::RolRmi8;
+#[cfg(mliruno_j23)]
+pub use rol_rr::RolRr;
+#[cfg(not(mliruno_j23))]
 pub use rol_rr16::RolRr16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rr32::RolRr32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rr64::RolRr64;
+#[cfg(mliruno_j23)]
+pub use rol_rrf::RolRrf;
+#[cfg(not(mliruno_j23))]
 pub use rol_rrf16::RolRrf16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rrf32::RolRrf32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rrf64::RolRrf64;
+#[cfg(not(mliruno_j23))]
 pub use rol_rrf8::RolRrf8;
+#[cfg(mliruno_j23)]
+pub use rol_rri::RolRri;
+#[cfg(not(mliruno_j23))]
 pub use rol_rri16::RolRri16;
+#[cfg(not(mliruno_j23))]
 pub use rol_rri32::RolRri32;
+#[cfg(not(mliruno_j23))]
 pub use rol_rri64::RolRri64;
+#[cfg(not(mliruno_j23))]
 pub use rol_rri8::RolRri8;
 pub use ror_evex_m::RorEvexM;
 pub use ror_evex_mf::RorEvexMf;
@@ -7367,54 +10486,124 @@ pub use ror_nf_mi::RorNfMi;
 pub use ror_nf_r::RorNfR;
 pub use ror_nf_rf::RorNfRf;
 pub use ror_nf_ri::RorNfRi;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rm::RorNfRm;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rm16::RorNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rm32::RorNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rm64::RorNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rm8::RorNfRm8;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rmf::RorNfRmf;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmf16::RorNfRmf16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmf32::RorNfRmf32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmf64::RorNfRmf64;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmf8::RorNfRmf8;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rmi::RorNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmi16::RorNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmi32::RorNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmi64::RorNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rmi8::RorNfRmi8;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rr::RorNfRr;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rr16::RorNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rr32::RorNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rr64::RorNfRr64;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rrf::RorNfRrf;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rrf16::RorNfRrf16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rrf32::RorNfRrf32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rrf64::RorNfRrf64;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rrf8::RorNfRrf8;
+#[cfg(mliruno_j23)]
+pub use ror_nf_rri::RorNfRri;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rri16::RorNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rri32::RorNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rri64::RorNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use ror_nf_rri8::RorNfRri8;
 pub use ror_r::RorR;
 pub use ror_rf::RorRf;
 pub use ror_ri::RorRi;
+#[cfg(mliruno_j23)]
+pub use ror_rm::RorRm;
+#[cfg(not(mliruno_j23))]
 pub use ror_rm16::RorRm16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rm32::RorRm32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rm64::RorRm64;
+#[cfg(not(mliruno_j23))]
 pub use ror_rm8::RorRm8;
+#[cfg(mliruno_j23)]
+pub use ror_rmf::RorRmf;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmf16::RorRmf16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmf32::RorRmf32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmf64::RorRmf64;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmf8::RorRmf8;
+#[cfg(mliruno_j23)]
+pub use ror_rmi::RorRmi;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmi16::RorRmi16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmi32::RorRmi32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmi64::RorRmi64;
+#[cfg(not(mliruno_j23))]
 pub use ror_rmi8::RorRmi8;
+#[cfg(mliruno_j23)]
+pub use ror_rr::RorRr;
+#[cfg(not(mliruno_j23))]
 pub use ror_rr16::RorRr16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rr32::RorRr32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rr64::RorRr64;
+#[cfg(mliruno_j23)]
+pub use ror_rrf::RorRrf;
+#[cfg(not(mliruno_j23))]
 pub use ror_rrf16::RorRrf16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rrf32::RorRrf32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rrf64::RorRrf64;
+#[cfg(not(mliruno_j23))]
 pub use ror_rrf8::RorRrf8;
+#[cfg(mliruno_j23)]
+pub use ror_rri::RorRri;
+#[cfg(not(mliruno_j23))]
 pub use ror_rri16::RorRri16;
+#[cfg(not(mliruno_j23))]
 pub use ror_rri32::RorRri32;
+#[cfg(not(mliruno_j23))]
 pub use ror_rri64::RorRri64;
+#[cfg(not(mliruno_j23))]
 pub use ror_rri8::RorRri8;
 pub use rorx_rmi::RorxRmi;
 pub use rorx_rri::RorxRri;
@@ -7449,54 +10638,124 @@ pub use sar_nf_mi::SarNfMi;
 pub use sar_nf_r::SarNfR;
 pub use sar_nf_rf::SarNfRf;
 pub use sar_nf_ri::SarNfRi;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rm::SarNfRm;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rm16::SarNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rm32::SarNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rm64::SarNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rm8::SarNfRm8;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rmf::SarNfRmf;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmf16::SarNfRmf16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmf32::SarNfRmf32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmf64::SarNfRmf64;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmf8::SarNfRmf8;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rmi::SarNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmi16::SarNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmi32::SarNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmi64::SarNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rmi8::SarNfRmi8;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rr::SarNfRr;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rr16::SarNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rr32::SarNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rr64::SarNfRr64;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rrf::SarNfRrf;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rrf16::SarNfRrf16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rrf32::SarNfRrf32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rrf64::SarNfRrf64;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rrf8::SarNfRrf8;
+#[cfg(mliruno_j23)]
+pub use sar_nf_rri::SarNfRri;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rri16::SarNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rri32::SarNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rri64::SarNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use sar_nf_rri8::SarNfRri8;
 pub use sar_r::SarR;
 pub use sar_rf::SarRf;
 pub use sar_ri::SarRi;
+#[cfg(mliruno_j23)]
+pub use sar_rm::SarRm;
+#[cfg(not(mliruno_j23))]
 pub use sar_rm16::SarRm16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rm32::SarRm32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rm64::SarRm64;
+#[cfg(not(mliruno_j23))]
 pub use sar_rm8::SarRm8;
+#[cfg(mliruno_j23)]
+pub use sar_rmf::SarRmf;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmf16::SarRmf16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmf32::SarRmf32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmf64::SarRmf64;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmf8::SarRmf8;
+#[cfg(mliruno_j23)]
+pub use sar_rmi::SarRmi;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmi16::SarRmi16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmi32::SarRmi32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmi64::SarRmi64;
+#[cfg(not(mliruno_j23))]
 pub use sar_rmi8::SarRmi8;
+#[cfg(mliruno_j23)]
+pub use sar_rr::SarRr;
+#[cfg(not(mliruno_j23))]
 pub use sar_rr16::SarRr16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rr32::SarRr32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rr64::SarRr64;
+#[cfg(mliruno_j23)]
+pub use sar_rrf::SarRrf;
+#[cfg(not(mliruno_j23))]
 pub use sar_rrf16::SarRrf16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rrf32::SarRrf32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rrf64::SarRrf64;
+#[cfg(not(mliruno_j23))]
 pub use sar_rrf8::SarRrf8;
+#[cfg(mliruno_j23)]
+pub use sar_rri::SarRri;
+#[cfg(not(mliruno_j23))]
 pub use sar_rri16::SarRri16;
+#[cfg(not(mliruno_j23))]
 pub use sar_rri32::SarRri32;
+#[cfg(not(mliruno_j23))]
 pub use sar_rri64::SarRri64;
+#[cfg(not(mliruno_j23))]
 pub use sar_rri8::SarRri8;
 pub use sarx_rmr::SarxRmr;
 pub use sarx_rrr::SarxRrr;
@@ -7506,25 +10765,55 @@ pub use sbb_evex_mr::SbbEvexMr;
 pub use sbb_evex_ri::SbbEvexRi;
 pub use sbb_evex_rm::SbbEvexRm;
 pub use sbb_evex_rr::SbbEvexRr;
+#[cfg(mliruno_j23)]
+pub use sbb_rmi::SbbRmi;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmi16::SbbRmi16;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmi32::SbbRmi32;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmi64::SbbRmi64;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmi8::SbbRmi8;
+#[cfg(mliruno_j23)]
+pub use sbb_rmr::SbbRmr;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmr16::SbbRmr16;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmr32::SbbRmr32;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmr64::SbbRmr64;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rmr8::SbbRmr8;
+#[cfg(mliruno_j23)]
+pub use sbb_rri::SbbRri;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rri16::SbbRri16;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rri32::SbbRri32;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rri64::SbbRri64;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rri8::SbbRri8;
+#[cfg(mliruno_j23)]
+pub use sbb_rrm::SbbRrm;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrm16::SbbRrm16;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrm32::SbbRrm32;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrm64::SbbRrm64;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrm8::SbbRrm8;
+#[cfg(mliruno_j23)]
+pub use sbb_rrr::SbbRrr;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrr16::SbbRrr16;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrr32::SbbRrr32;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrr64::SbbRrr64;
+#[cfg(not(mliruno_j23))]
 pub use sbb_rrr8::SbbRrr8;
 pub use scasb_fq::ScasbFq;
 pub use scasd_fq::ScasdFq;
@@ -7665,54 +10954,124 @@ pub use shl_nf_mi::ShlNfMi;
 pub use shl_nf_r::ShlNfR;
 pub use shl_nf_rf::ShlNfRf;
 pub use shl_nf_ri::ShlNfRi;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rm::ShlNfRm;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rm16::ShlNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rm32::ShlNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rm64::ShlNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rm8::ShlNfRm8;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rmf::ShlNfRmf;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmf16::ShlNfRmf16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmf32::ShlNfRmf32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmf64::ShlNfRmf64;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmf8::ShlNfRmf8;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rmi::ShlNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmi16::ShlNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmi32::ShlNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmi64::ShlNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rmi8::ShlNfRmi8;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rr::ShlNfRr;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rr16::ShlNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rr32::ShlNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rr64::ShlNfRr64;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rrf::ShlNfRrf;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rrf16::ShlNfRrf16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rrf32::ShlNfRrf32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rrf64::ShlNfRrf64;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rrf8::ShlNfRrf8;
+#[cfg(mliruno_j23)]
+pub use shl_nf_rri::ShlNfRri;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rri16::ShlNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rri32::ShlNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rri64::ShlNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use shl_nf_rri8::ShlNfRri8;
 pub use shl_r::ShlR;
 pub use shl_rf::ShlRf;
 pub use shl_ri::ShlRi;
+#[cfg(mliruno_j23)]
+pub use shl_rm::ShlRm;
+#[cfg(not(mliruno_j23))]
 pub use shl_rm16::ShlRm16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rm32::ShlRm32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rm64::ShlRm64;
+#[cfg(not(mliruno_j23))]
 pub use shl_rm8::ShlRm8;
+#[cfg(mliruno_j23)]
+pub use shl_rmf::ShlRmf;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmf16::ShlRmf16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmf32::ShlRmf32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmf64::ShlRmf64;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmf8::ShlRmf8;
+#[cfg(mliruno_j23)]
+pub use shl_rmi::ShlRmi;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmi16::ShlRmi16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmi32::ShlRmi32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmi64::ShlRmi64;
+#[cfg(not(mliruno_j23))]
 pub use shl_rmi8::ShlRmi8;
+#[cfg(mliruno_j23)]
+pub use shl_rr::ShlRr;
+#[cfg(not(mliruno_j23))]
 pub use shl_rr16::ShlRr16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rr32::ShlRr32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rr64::ShlRr64;
+#[cfg(mliruno_j23)]
+pub use shl_rrf::ShlRrf;
+#[cfg(not(mliruno_j23))]
 pub use shl_rrf16::ShlRrf16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rrf32::ShlRrf32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rrf64::ShlRrf64;
+#[cfg(not(mliruno_j23))]
 pub use shl_rrf8::ShlRrf8;
+#[cfg(mliruno_j23)]
+pub use shl_rri::ShlRri;
+#[cfg(not(mliruno_j23))]
 pub use shl_rri16::ShlRri16;
+#[cfg(not(mliruno_j23))]
 pub use shl_rri32::ShlRri32;
+#[cfg(not(mliruno_j23))]
 pub use shl_rri64::ShlRri64;
+#[cfg(not(mliruno_j23))]
 pub use shl_rri8::ShlRri8;
 pub use shld_evex_mrf::ShldEvexMrf;
 pub use shld_evex_mri::ShldEvexMri;
@@ -7722,33 +11081,73 @@ pub use shld_mrf::ShldMrf;
 pub use shld_mri::ShldMri;
 pub use shld_nf_mrf::ShldNfMrf;
 pub use shld_nf_mri::ShldNfMri;
+#[cfg(mliruno_j23)]
+pub use shld_nf_rmrf::ShldNfRmrf;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmrf16::ShldNfRmrf16;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmrf32::ShldNfRmrf32;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmrf64::ShldNfRmrf64;
+#[cfg(mliruno_j23)]
+pub use shld_nf_rmri::ShldNfRmri;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmri16::ShldNfRmri16;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmri32::ShldNfRmri32;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rmri64::ShldNfRmri64;
 pub use shld_nf_rrf::ShldNfRrf;
 pub use shld_nf_rri::ShldNfRri;
+#[cfg(mliruno_j23)]
+pub use shld_nf_rrrf::ShldNfRrrf;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrrf16::ShldNfRrrf16;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrrf32::ShldNfRrrf32;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrrf64::ShldNfRrrf64;
+#[cfg(mliruno_j23)]
+pub use shld_nf_rrri::ShldNfRrri;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrri16::ShldNfRrri16;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrri32::ShldNfRrri32;
+#[cfg(not(mliruno_j23))]
 pub use shld_nf_rrri64::ShldNfRrri64;
+#[cfg(mliruno_j23)]
+pub use shld_rmrf::ShldRmrf;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmrf16::ShldRmrf16;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmrf32::ShldRmrf32;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmrf64::ShldRmrf64;
+#[cfg(mliruno_j23)]
+pub use shld_rmri::ShldRmri;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmri16::ShldRmri16;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmri32::ShldRmri32;
+#[cfg(not(mliruno_j23))]
 pub use shld_rmri64::ShldRmri64;
 pub use shld_rrf::ShldRrf;
 pub use shld_rri::ShldRri;
+#[cfg(mliruno_j23)]
+pub use shld_rrrf::ShldRrrf;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrrf16::ShldRrrf16;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrrf32::ShldRrrf32;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrrf64::ShldRrrf64;
+#[cfg(mliruno_j23)]
+pub use shld_rrri::ShldRrri;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrri16::ShldRrri16;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrri32::ShldRrri32;
+#[cfg(not(mliruno_j23))]
 pub use shld_rrri64::ShldRrri64;
 pub use shlx_rmr::ShlxRmr;
 pub use shlx_rrr::ShlxRrr;
@@ -7767,54 +11166,124 @@ pub use shr_nf_mi::ShrNfMi;
 pub use shr_nf_r::ShrNfR;
 pub use shr_nf_rf::ShrNfRf;
 pub use shr_nf_ri::ShrNfRi;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rm::ShrNfRm;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rm16::ShrNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rm32::ShrNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rm64::ShrNfRm64;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rm8::ShrNfRm8;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rmf::ShrNfRmf;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmf16::ShrNfRmf16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmf32::ShrNfRmf32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmf64::ShrNfRmf64;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmf8::ShrNfRmf8;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rmi::ShrNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmi16::ShrNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmi32::ShrNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmi64::ShrNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rmi8::ShrNfRmi8;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rr::ShrNfRr;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rr16::ShrNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rr32::ShrNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rr64::ShrNfRr64;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rrf::ShrNfRrf;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rrf16::ShrNfRrf16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rrf32::ShrNfRrf32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rrf64::ShrNfRrf64;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rrf8::ShrNfRrf8;
+#[cfg(mliruno_j23)]
+pub use shr_nf_rri::ShrNfRri;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rri16::ShrNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rri32::ShrNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rri64::ShrNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use shr_nf_rri8::ShrNfRri8;
 pub use shr_r::ShrR;
 pub use shr_rf::ShrRf;
 pub use shr_ri::ShrRi;
+#[cfg(mliruno_j23)]
+pub use shr_rm::ShrRm;
+#[cfg(not(mliruno_j23))]
 pub use shr_rm16::ShrRm16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rm32::ShrRm32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rm64::ShrRm64;
+#[cfg(not(mliruno_j23))]
 pub use shr_rm8::ShrRm8;
+#[cfg(mliruno_j23)]
+pub use shr_rmf::ShrRmf;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmf16::ShrRmf16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmf32::ShrRmf32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmf64::ShrRmf64;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmf8::ShrRmf8;
+#[cfg(mliruno_j23)]
+pub use shr_rmi::ShrRmi;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmi16::ShrRmi16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmi32::ShrRmi32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmi64::ShrRmi64;
+#[cfg(not(mliruno_j23))]
 pub use shr_rmi8::ShrRmi8;
+#[cfg(mliruno_j23)]
+pub use shr_rr::ShrRr;
+#[cfg(not(mliruno_j23))]
 pub use shr_rr16::ShrRr16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rr32::ShrRr32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rr64::ShrRr64;
+#[cfg(mliruno_j23)]
+pub use shr_rrf::ShrRrf;
+#[cfg(not(mliruno_j23))]
 pub use shr_rrf16::ShrRrf16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rrf32::ShrRrf32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rrf64::ShrRrf64;
+#[cfg(not(mliruno_j23))]
 pub use shr_rrf8::ShrRrf8;
+#[cfg(mliruno_j23)]
+pub use shr_rri::ShrRri;
+#[cfg(not(mliruno_j23))]
 pub use shr_rri16::ShrRri16;
+#[cfg(not(mliruno_j23))]
 pub use shr_rri32::ShrRri32;
+#[cfg(not(mliruno_j23))]
 pub use shr_rri64::ShrRri64;
+#[cfg(not(mliruno_j23))]
 pub use shr_rri8::ShrRri8;
 pub use shrd_evex_mrf::ShrdEvexMrf;
 pub use shrd_evex_mri::ShrdEvexMri;
@@ -7824,33 +11293,73 @@ pub use shrd_mrf::ShrdMrf;
 pub use shrd_mri::ShrdMri;
 pub use shrd_nf_mrf::ShrdNfMrf;
 pub use shrd_nf_mri::ShrdNfMri;
+#[cfg(mliruno_j23)]
+pub use shrd_nf_rmrf::ShrdNfRmrf;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmrf16::ShrdNfRmrf16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmrf32::ShrdNfRmrf32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmrf64::ShrdNfRmrf64;
+#[cfg(mliruno_j23)]
+pub use shrd_nf_rmri::ShrdNfRmri;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmri16::ShrdNfRmri16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmri32::ShrdNfRmri32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rmri64::ShrdNfRmri64;
 pub use shrd_nf_rrf::ShrdNfRrf;
 pub use shrd_nf_rri::ShrdNfRri;
+#[cfg(mliruno_j23)]
+pub use shrd_nf_rrrf::ShrdNfRrrf;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrrf16::ShrdNfRrrf16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrrf32::ShrdNfRrrf32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrrf64::ShrdNfRrrf64;
+#[cfg(mliruno_j23)]
+pub use shrd_nf_rrri::ShrdNfRrri;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrri16::ShrdNfRrri16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrri32::ShrdNfRrri32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_nf_rrri64::ShrdNfRrri64;
+#[cfg(mliruno_j23)]
+pub use shrd_rmrf::ShrdRmrf;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmrf16::ShrdRmrf16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmrf32::ShrdRmrf32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmrf64::ShrdRmrf64;
+#[cfg(mliruno_j23)]
+pub use shrd_rmri::ShrdRmri;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmri16::ShrdRmri16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmri32::ShrdRmri32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rmri64::ShrdRmri64;
 pub use shrd_rrf::ShrdRrf;
 pub use shrd_rri::ShrdRri;
+#[cfg(mliruno_j23)]
+pub use shrd_rrrf::ShrdRrrf;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrrf16::ShrdRrrf16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrrf32::ShrdRrrf32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrrf64::ShrdRrrf64;
+#[cfg(mliruno_j23)]
+pub use shrd_rrri::ShrdRrri;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrri16::ShrdRrri16;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrri32::ShrdRrri32;
+#[cfg(not(mliruno_j23))]
 pub use shrd_rrri64::ShrdRrri64;
 pub use shrx_rmr::ShrxRmr;
 pub use shrx_rrr::ShrxRrr;
@@ -7863,13 +11372,23 @@ pub use sidtd_m::SidtdM;
 pub use sidtw_m::SidtwM;
 pub use skinit::Skinit;
 pub use sldt_m::SldtM;
+#[cfg(mliruno_j23)]
+pub use sldt_r::SldtR;
+#[cfg(not(mliruno_j23))]
 pub use sldt_r16::SldtR16;
+#[cfg(not(mliruno_j23))]
 pub use sldt_r32::SldtR32;
+#[cfg(not(mliruno_j23))]
 pub use sldt_r64::SldtR64;
 pub use slwpcb_r::SlwpcbR;
 pub use smsw_m::SmswM;
+#[cfg(mliruno_j23)]
+pub use smsw_r::SmswR;
+#[cfg(not(mliruno_j23))]
 pub use smsw_r16::SmswR16;
+#[cfg(not(mliruno_j23))]
 pub use smsw_r32::SmswR32;
+#[cfg(not(mliruno_j23))]
 pub use smsw_r64::SmswR64;
 pub use sqrtpd_rm::SqrtpdRm;
 pub use sqrtpd_rr::SqrtpdRr;
@@ -7890,8 +11409,13 @@ pub use stosd_qf::StosdQf;
 pub use stosq_qf::StosqQf;
 pub use stosw_qf::StoswQf;
 pub use str_m::StrM;
+#[cfg(mliruno_j23)]
+pub use str_r::StrR;
+#[cfg(not(mliruno_j23))]
 pub use str_r16::StrR16;
+#[cfg(not(mliruno_j23))]
 pub use str_r32::StrR32;
+#[cfg(not(mliruno_j23))]
 pub use str_r64::StrR64;
 pub use sttilecfg_m::SttilecfgM;
 pub use stui::Stui;
@@ -7904,46 +11428,106 @@ pub use sub_nf_mi::SubNfMi;
 pub use sub_nf_mr::SubNfMr;
 pub use sub_nf_ri::SubNfRi;
 pub use sub_nf_rm::SubNfRm;
+#[cfg(mliruno_j23)]
+pub use sub_nf_rmi::SubNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmi16::SubNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmi32::SubNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmi64::SubNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmi8::SubNfRmi8;
+#[cfg(mliruno_j23)]
+pub use sub_nf_rmr::SubNfRmr;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmr16::SubNfRmr16;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmr32::SubNfRmr32;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmr64::SubNfRmr64;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rmr8::SubNfRmr8;
 pub use sub_nf_rr::SubNfRr;
+#[cfg(mliruno_j23)]
+pub use sub_nf_rri::SubNfRri;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rri16::SubNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rri32::SubNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rri64::SubNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rri8::SubNfRri8;
+#[cfg(mliruno_j23)]
+pub use sub_nf_rrm::SubNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrm16::SubNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrm32::SubNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrm64::SubNfRrm64;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrm8::SubNfRrm8;
+#[cfg(mliruno_j23)]
+pub use sub_nf_rrr::SubNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrr16::SubNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrr32::SubNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrr64::SubNfRrr64;
+#[cfg(not(mliruno_j23))]
 pub use sub_nf_rrr8::SubNfRrr8;
+#[cfg(mliruno_j23)]
+pub use sub_rmi::SubRmi;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmi16::SubRmi16;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmi32::SubRmi32;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmi64::SubRmi64;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmi8::SubRmi8;
+#[cfg(mliruno_j23)]
+pub use sub_rmr::SubRmr;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmr16::SubRmr16;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmr32::SubRmr32;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmr64::SubRmr64;
+#[cfg(not(mliruno_j23))]
 pub use sub_rmr8::SubRmr8;
+#[cfg(mliruno_j23)]
+pub use sub_rri::SubRri;
+#[cfg(not(mliruno_j23))]
 pub use sub_rri16::SubRri16;
+#[cfg(not(mliruno_j23))]
 pub use sub_rri32::SubRri32;
+#[cfg(not(mliruno_j23))]
 pub use sub_rri64::SubRri64;
+#[cfg(not(mliruno_j23))]
 pub use sub_rri8::SubRri8;
+#[cfg(mliruno_j23)]
+pub use sub_rrm::SubRrm;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrm16::SubRrm16;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrm32::SubRrm32;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrm64::SubRrm64;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrm8::SubRrm8;
+#[cfg(mliruno_j23)]
+pub use sub_rrr::SubRrr;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrr16::SubRrr16;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrr32::SubRrr32;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrr64::SubRrr64;
+#[cfg(not(mliruno_j23))]
 pub use sub_rrr8::SubRrr8;
 pub use subpd_rm::SubpdRm;
 pub use subpd_rr::SubpdRr;
@@ -7990,23 +11574,53 @@ pub use tilemovrow_rrr::TilemovrowRrr;
 pub use tilestored_mr::TilestoredMr;
 pub use tlbsync::Tlbsync;
 pub use tpause_r::TpauseR;
+#[cfg(mliruno_j23)]
+pub use tzcnt_evex_rm::TzcntEvexRm;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rm16::TzcntEvexRm16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rm32::TzcntEvexRm32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rm64::TzcntEvexRm64;
+#[cfg(mliruno_j23)]
+pub use tzcnt_evex_rr::TzcntEvexRr;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rr16::TzcntEvexRr16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rr32::TzcntEvexRr32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_evex_rr64::TzcntEvexRr64;
+#[cfg(mliruno_j23)]
+pub use tzcnt_nf_rm::TzcntNfRm;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rm16::TzcntNfRm16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rm32::TzcntNfRm32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rm64::TzcntNfRm64;
+#[cfg(mliruno_j23)]
+pub use tzcnt_nf_rr::TzcntNfRr;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rr16::TzcntNfRr16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rr32::TzcntNfRr32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_nf_rr64::TzcntNfRr64;
+#[cfg(mliruno_j23)]
+pub use tzcnt_rm::TzcntRm;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rm16::TzcntRm16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rm32::TzcntRm32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rm64::TzcntRm64;
+#[cfg(mliruno_j23)]
+pub use tzcnt_rr::TzcntRr;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rr16::TzcntRr16;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rr32::TzcntRr32;
+#[cfg(not(mliruno_j23))]
 pub use tzcnt_rr64::TzcntRr64;
 pub use tzmsk_rm::TzmskRm;
 pub use tzmsk_rr::TzmskRr;
@@ -9960,8 +13574,13 @@ pub use wrussq_mr::WrussqMr;
 pub use xabort_i::XabortI;
 pub use xadd_mr::XaddMr;
 pub use xadd_rr::XaddRr;
+#[cfg(mliruno_j23)]
+pub use xchg_fr::XchgFr;
+#[cfg(not(mliruno_j23))]
 pub use xchg_fr16::XchgFr16;
+#[cfg(not(mliruno_j23))]
 pub use xchg_fr32::XchgFr32;
+#[cfg(not(mliruno_j23))]
 pub use xchg_fr64::XchgFr64;
 pub use xchg_mr::XchgMr;
 pub use xchg_rr::XchgRr;
@@ -9982,46 +13601,106 @@ pub use xor_nf_mi::XorNfMi;
 pub use xor_nf_mr::XorNfMr;
 pub use xor_nf_ri::XorNfRi;
 pub use xor_nf_rm::XorNfRm;
+#[cfg(mliruno_j23)]
+pub use xor_nf_rmi::XorNfRmi;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmi16::XorNfRmi16;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmi32::XorNfRmi32;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmi64::XorNfRmi64;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmi8::XorNfRmi8;
+#[cfg(mliruno_j23)]
+pub use xor_nf_rmr::XorNfRmr;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmr16::XorNfRmr16;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmr32::XorNfRmr32;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmr64::XorNfRmr64;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rmr8::XorNfRmr8;
 pub use xor_nf_rr::XorNfRr;
+#[cfg(mliruno_j23)]
+pub use xor_nf_rri::XorNfRri;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rri16::XorNfRri16;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rri32::XorNfRri32;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rri64::XorNfRri64;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rri8::XorNfRri8;
+#[cfg(mliruno_j23)]
+pub use xor_nf_rrm::XorNfRrm;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrm16::XorNfRrm16;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrm32::XorNfRrm32;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrm64::XorNfRrm64;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrm8::XorNfRrm8;
+#[cfg(mliruno_j23)]
+pub use xor_nf_rrr::XorNfRrr;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrr16::XorNfRrr16;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrr32::XorNfRrr32;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrr64::XorNfRrr64;
+#[cfg(not(mliruno_j23))]
 pub use xor_nf_rrr8::XorNfRrr8;
+#[cfg(mliruno_j23)]
+pub use xor_rmi::XorRmi;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmi16::XorRmi16;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmi32::XorRmi32;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmi64::XorRmi64;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmi8::XorRmi8;
+#[cfg(mliruno_j23)]
+pub use xor_rmr::XorRmr;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmr16::XorRmr16;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmr32::XorRmr32;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmr64::XorRmr64;
+#[cfg(not(mliruno_j23))]
 pub use xor_rmr8::XorRmr8;
+#[cfg(mliruno_j23)]
+pub use xor_rri::XorRri;
+#[cfg(not(mliruno_j23))]
 pub use xor_rri16::XorRri16;
+#[cfg(not(mliruno_j23))]
 pub use xor_rri32::XorRri32;
+#[cfg(not(mliruno_j23))]
 pub use xor_rri64::XorRri64;
+#[cfg(not(mliruno_j23))]
 pub use xor_rri8::XorRri8;
+#[cfg(mliruno_j23)]
+pub use xor_rrm::XorRrm;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrm16::XorRrm16;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrm32::XorRrm32;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrm64::XorRrm64;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrm8::XorRrm8;
+#[cfg(mliruno_j23)]
+pub use xor_rrr::XorRrr;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrr16::XorRrr16;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrr32::XorRrr32;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrr64::XorRrr64;
+#[cfg(not(mliruno_j23))]
 pub use xor_rrr8::XorRrr8;
 pub use xorpd_rm::XorpdRm;
 pub use xorpd_rr::XorpdRr;
@@ -10053,6 +13732,7 @@ use super::{X86, X86Mode};
 use crate::Dialect;
 
 /// 注册全部向量机器 op
+#[cfg(not(mliruno_j23))]
 pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Aaa>();
     d.register_asm::<Aaa>();
@@ -25048,6 +28728,12608 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<XorRrr8>();
     d.register_asm::<XorRrr8>();
     d.register_mc::<XorRrr8>();
+    d.register_op::<XorpdRm>();
+    d.register_asm::<XorpdRm>();
+    d.register_mc::<XorpdRm>();
+    d.register_op::<XorpdRr>();
+    d.register_asm::<XorpdRr>();
+    d.register_mc::<XorpdRr>();
+    d.register_op::<XorpsRm>();
+    d.register_asm::<XorpsRm>();
+    d.register_mc::<XorpsRm>();
+    d.register_op::<XorpsRr>();
+    d.register_asm::<XorpsRr>();
+    d.register_mc::<XorpsRr>();
+    d.register_op::<Xresldtrk>();
+    d.register_asm::<Xresldtrk>();
+    d.register_mc::<Xresldtrk>();
+    d.register_op::<Xrstor64M>();
+    d.register_asm::<Xrstor64M>();
+    d.register_mc::<Xrstor64M>();
+    d.register_op::<XrstorM>();
+    d.register_asm::<XrstorM>();
+    d.register_mc::<XrstorM>();
+    d.register_op::<Xrstors64M>();
+    d.register_asm::<Xrstors64M>();
+    d.register_mc::<Xrstors64M>();
+    d.register_op::<XrstorsM>();
+    d.register_asm::<XrstorsM>();
+    d.register_mc::<XrstorsM>();
+    d.register_op::<Xsave64M>();
+    d.register_asm::<Xsave64M>();
+    d.register_mc::<Xsave64M>();
+    d.register_op::<XsaveM>();
+    d.register_asm::<XsaveM>();
+    d.register_mc::<XsaveM>();
+    d.register_op::<Xsavec64M>();
+    d.register_asm::<Xsavec64M>();
+    d.register_mc::<Xsavec64M>();
+    d.register_op::<XsavecM>();
+    d.register_asm::<XsavecM>();
+    d.register_mc::<XsavecM>();
+    d.register_op::<Xsaveopt64M>();
+    d.register_asm::<Xsaveopt64M>();
+    d.register_mc::<Xsaveopt64M>();
+    d.register_op::<XsaveoptM>();
+    d.register_asm::<XsaveoptM>();
+    d.register_mc::<XsaveoptM>();
+    d.register_op::<Xsaves64M>();
+    d.register_asm::<Xsaves64M>();
+    d.register_mc::<Xsaves64M>();
+    d.register_op::<XsavesM>();
+    d.register_asm::<XsavesM>();
+    d.register_mc::<XsavesM>();
+    d.register_op::<Xsetbv>();
+    d.register_asm::<Xsetbv>();
+    d.register_mc::<Xsetbv>();
+    d.register_op::<Xsha1>();
+    d.register_asm::<Xsha1>();
+    d.register_mc::<Xsha1>();
+    d.register_op::<Xsha256>();
+    d.register_asm::<Xsha256>();
+    d.register_mc::<Xsha256>();
+    d.register_op::<Xstore>();
+    d.register_asm::<Xstore>();
+    d.register_mc::<Xstore>();
+    d.register_op::<Xsusldtrk>();
+    d.register_asm::<Xsusldtrk>();
+    d.register_mc::<Xsusldtrk>();
+    d.register_op::<Xtest>();
+    d.register_asm::<Xtest>();
+    d.register_mc::<Xtest>();
+}
+
+/// 注册全部向量机器 op（J23 合并宽度版，诊断编译时间用）
+#[cfg(mliruno_j23)]
+pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<Aaa>();
+    d.register_asm::<Aaa>();
+    d.register_mc::<Aaa>();
+    d.register_op::<Aad>();
+    d.register_asm::<Aad>();
+    d.register_mc::<Aad>();
+    d.register_op::<AadI>();
+    d.register_asm::<AadI>();
+    d.register_mc::<AadI>();
+    d.register_op::<AaddMr>();
+    d.register_asm::<AaddMr>();
+    d.register_mc::<AaddMr>();
+    d.register_op::<Aam>();
+    d.register_asm::<Aam>();
+    d.register_mc::<Aam>();
+    d.register_op::<AamI>();
+    d.register_asm::<AamI>();
+    d.register_mc::<AamI>();
+    d.register_op::<AandMr>();
+    d.register_asm::<AandMr>();
+    d.register_mc::<AandMr>();
+    d.register_op::<Aas>();
+    d.register_asm::<Aas>();
+    d.register_mc::<Aas>();
+    d.register_op::<AdcEvexMi>();
+    d.register_asm::<AdcEvexMi>();
+    d.register_mc::<AdcEvexMi>();
+    d.register_op::<AdcEvexMr>();
+    d.register_asm::<AdcEvexMr>();
+    d.register_mc::<AdcEvexMr>();
+    d.register_op::<AdcEvexRi>();
+    d.register_asm::<AdcEvexRi>();
+    d.register_mc::<AdcEvexRi>();
+    d.register_op::<AdcEvexRm>();
+    d.register_asm::<AdcEvexRm>();
+    d.register_mc::<AdcEvexRm>();
+    d.register_op::<AdcEvexRr>();
+    d.register_asm::<AdcEvexRr>();
+    d.register_mc::<AdcEvexRr>();
+    d.register_op::<AdcRmi>();
+    d.register_asm::<AdcRmi>();
+    d.register_mc::<AdcRmi>();
+    d.register_op::<AdcRmr>();
+    d.register_asm::<AdcRmr>();
+    d.register_mc::<AdcRmr>();
+    d.register_op::<AdcRri>();
+    d.register_asm::<AdcRri>();
+    d.register_mc::<AdcRri>();
+    d.register_op::<AdcRrm>();
+    d.register_asm::<AdcRrm>();
+    d.register_mc::<AdcRrm>();
+    d.register_op::<AdcRrr>();
+    d.register_asm::<AdcRrr>();
+    d.register_mc::<AdcRrr>();
+    d.register_op::<AdcxRm>();
+    d.register_asm::<AdcxRm>();
+    d.register_mc::<AdcxRm>();
+    d.register_op::<AdcxRr>();
+    d.register_asm::<AdcxRr>();
+    d.register_mc::<AdcxRr>();
+    d.register_op::<AdcxRrm>();
+    d.register_asm::<AdcxRrm>();
+    d.register_mc::<AdcxRrm>();
+    d.register_op::<AdcxRrr>();
+    d.register_asm::<AdcxRrr>();
+    d.register_mc::<AdcxRrr>();
+    d.register_op::<AddEvexMi>();
+    d.register_asm::<AddEvexMi>();
+    d.register_mc::<AddEvexMi>();
+    d.register_op::<AddEvexMr>();
+    d.register_asm::<AddEvexMr>();
+    d.register_mc::<AddEvexMr>();
+    d.register_op::<AddEvexRi>();
+    d.register_asm::<AddEvexRi>();
+    d.register_mc::<AddEvexRi>();
+    d.register_op::<AddEvexRm>();
+    d.register_asm::<AddEvexRm>();
+    d.register_mc::<AddEvexRm>();
+    d.register_op::<AddEvexRr>();
+    d.register_asm::<AddEvexRr>();
+    d.register_mc::<AddEvexRr>();
+    d.register_op::<AddNfMi>();
+    d.register_asm::<AddNfMi>();
+    d.register_mc::<AddNfMi>();
+    d.register_op::<AddNfMr>();
+    d.register_asm::<AddNfMr>();
+    d.register_mc::<AddNfMr>();
+    d.register_op::<AddNfRi>();
+    d.register_asm::<AddNfRi>();
+    d.register_mc::<AddNfRi>();
+    d.register_op::<AddNfRm>();
+    d.register_asm::<AddNfRm>();
+    d.register_mc::<AddNfRm>();
+    d.register_op::<AddNfRmi>();
+    d.register_asm::<AddNfRmi>();
+    d.register_mc::<AddNfRmi>();
+    d.register_op::<AddNfRmr>();
+    d.register_asm::<AddNfRmr>();
+    d.register_mc::<AddNfRmr>();
+    d.register_op::<AddNfRr>();
+    d.register_asm::<AddNfRr>();
+    d.register_mc::<AddNfRr>();
+    d.register_op::<AddNfRri>();
+    d.register_asm::<AddNfRri>();
+    d.register_mc::<AddNfRri>();
+    d.register_op::<AddNfRrm>();
+    d.register_asm::<AddNfRrm>();
+    d.register_mc::<AddNfRrm>();
+    d.register_op::<AddNfRrr>();
+    d.register_asm::<AddNfRrr>();
+    d.register_mc::<AddNfRrr>();
+    d.register_op::<AddRmi>();
+    d.register_asm::<AddRmi>();
+    d.register_mc::<AddRmi>();
+    d.register_op::<AddRmr>();
+    d.register_asm::<AddRmr>();
+    d.register_mc::<AddRmr>();
+    d.register_op::<AddRri>();
+    d.register_asm::<AddRri>();
+    d.register_mc::<AddRri>();
+    d.register_op::<AddRrm>();
+    d.register_asm::<AddRrm>();
+    d.register_mc::<AddRrm>();
+    d.register_op::<AddRrr>();
+    d.register_asm::<AddRrr>();
+    d.register_mc::<AddRrr>();
+    d.register_op::<AddpdRm>();
+    d.register_asm::<AddpdRm>();
+    d.register_mc::<AddpdRm>();
+    d.register_op::<AddpdRr>();
+    d.register_asm::<AddpdRr>();
+    d.register_mc::<AddpdRr>();
+    d.register_op::<AddpsRm>();
+    d.register_asm::<AddpsRm>();
+    d.register_mc::<AddpsRm>();
+    d.register_op::<AddpsRr>();
+    d.register_asm::<AddpsRr>();
+    d.register_mc::<AddpsRr>();
+    d.register_op::<AddsdRm>();
+    d.register_asm::<AddsdRm>();
+    d.register_mc::<AddsdRm>();
+    d.register_op::<AddsdRr>();
+    d.register_asm::<AddsdRr>();
+    d.register_mc::<AddsdRr>();
+    d.register_op::<AddssRm>();
+    d.register_asm::<AddssRm>();
+    d.register_mc::<AddssRm>();
+    d.register_op::<AddssRr>();
+    d.register_asm::<AddssRr>();
+    d.register_mc::<AddssRr>();
+    d.register_op::<AddsubpdRm>();
+    d.register_asm::<AddsubpdRm>();
+    d.register_mc::<AddsubpdRm>();
+    d.register_op::<AddsubpdRr>();
+    d.register_asm::<AddsubpdRr>();
+    d.register_mc::<AddsubpdRr>();
+    d.register_op::<AddsubpsRm>();
+    d.register_asm::<AddsubpsRm>();
+    d.register_mc::<AddsubpsRm>();
+    d.register_op::<AddsubpsRr>();
+    d.register_asm::<AddsubpsRr>();
+    d.register_mc::<AddsubpsRr>();
+    d.register_op::<AdoxRm>();
+    d.register_asm::<AdoxRm>();
+    d.register_mc::<AdoxRm>();
+    d.register_op::<AdoxRr>();
+    d.register_asm::<AdoxRr>();
+    d.register_mc::<AdoxRr>();
+    d.register_op::<AdoxRrm>();
+    d.register_asm::<AdoxRrm>();
+    d.register_mc::<AdoxRrm>();
+    d.register_op::<AdoxRrr>();
+    d.register_asm::<AdoxRrr>();
+    d.register_mc::<AdoxRrr>();
+    d.register_op::<Aesdec128klRm>();
+    d.register_asm::<Aesdec128klRm>();
+    d.register_mc::<Aesdec128klRm>();
+    d.register_op::<Aesdec256klRm>();
+    d.register_asm::<Aesdec256klRm>();
+    d.register_mc::<Aesdec256klRm>();
+    d.register_op::<AesdecRm>();
+    d.register_asm::<AesdecRm>();
+    d.register_mc::<AesdecRm>();
+    d.register_op::<AesdecRr>();
+    d.register_asm::<AesdecRr>();
+    d.register_mc::<AesdecRr>();
+    d.register_op::<AesdeclastRm>();
+    d.register_asm::<AesdeclastRm>();
+    d.register_mc::<AesdeclastRm>();
+    d.register_op::<AesdeclastRr>();
+    d.register_asm::<AesdeclastRr>();
+    d.register_mc::<AesdeclastRr>();
+    d.register_op::<Aesenc128klRm>();
+    d.register_asm::<Aesenc128klRm>();
+    d.register_mc::<Aesenc128klRm>();
+    d.register_op::<Aesenc256klRm>();
+    d.register_asm::<Aesenc256klRm>();
+    d.register_mc::<Aesenc256klRm>();
+    d.register_op::<AesencRm>();
+    d.register_asm::<AesencRm>();
+    d.register_mc::<AesencRm>();
+    d.register_op::<AesencRr>();
+    d.register_asm::<AesencRr>();
+    d.register_mc::<AesencRr>();
+    d.register_op::<AesenclastRm>();
+    d.register_asm::<AesenclastRm>();
+    d.register_mc::<AesenclastRm>();
+    d.register_op::<AesenclastRr>();
+    d.register_asm::<AesenclastRr>();
+    d.register_mc::<AesenclastRr>();
+    d.register_op::<AesimcRm>();
+    d.register_asm::<AesimcRm>();
+    d.register_mc::<AesimcRm>();
+    d.register_op::<AesimcRr>();
+    d.register_asm::<AesimcRr>();
+    d.register_mc::<AesimcRr>();
+    d.register_op::<AeskeygenassistRmi>();
+    d.register_asm::<AeskeygenassistRmi>();
+    d.register_mc::<AeskeygenassistRmi>();
+    d.register_op::<AeskeygenassistRri>();
+    d.register_asm::<AeskeygenassistRri>();
+    d.register_mc::<AeskeygenassistRri>();
+    d.register_op::<AndEvexMi>();
+    d.register_asm::<AndEvexMi>();
+    d.register_mc::<AndEvexMi>();
+    d.register_op::<AndEvexMr>();
+    d.register_asm::<AndEvexMr>();
+    d.register_mc::<AndEvexMr>();
+    d.register_op::<AndEvexRi>();
+    d.register_asm::<AndEvexRi>();
+    d.register_mc::<AndEvexRi>();
+    d.register_op::<AndEvexRm>();
+    d.register_asm::<AndEvexRm>();
+    d.register_mc::<AndEvexRm>();
+    d.register_op::<AndEvexRr>();
+    d.register_asm::<AndEvexRr>();
+    d.register_mc::<AndEvexRr>();
+    d.register_op::<AndNfMi>();
+    d.register_asm::<AndNfMi>();
+    d.register_mc::<AndNfMi>();
+    d.register_op::<AndNfMr>();
+    d.register_asm::<AndNfMr>();
+    d.register_mc::<AndNfMr>();
+    d.register_op::<AndNfRi>();
+    d.register_asm::<AndNfRi>();
+    d.register_mc::<AndNfRi>();
+    d.register_op::<AndNfRm>();
+    d.register_asm::<AndNfRm>();
+    d.register_mc::<AndNfRm>();
+    d.register_op::<AndNfRmi>();
+    d.register_asm::<AndNfRmi>();
+    d.register_mc::<AndNfRmi>();
+    d.register_op::<AndNfRmr>();
+    d.register_asm::<AndNfRmr>();
+    d.register_mc::<AndNfRmr>();
+    d.register_op::<AndNfRr>();
+    d.register_asm::<AndNfRr>();
+    d.register_mc::<AndNfRr>();
+    d.register_op::<AndNfRri>();
+    d.register_asm::<AndNfRri>();
+    d.register_mc::<AndNfRri>();
+    d.register_op::<AndNfRrm>();
+    d.register_asm::<AndNfRrm>();
+    d.register_mc::<AndNfRrm>();
+    d.register_op::<AndNfRrr>();
+    d.register_asm::<AndNfRrr>();
+    d.register_mc::<AndNfRrr>();
+    d.register_op::<AndRmi>();
+    d.register_asm::<AndRmi>();
+    d.register_mc::<AndRmi>();
+    d.register_op::<AndRmr>();
+    d.register_asm::<AndRmr>();
+    d.register_mc::<AndRmr>();
+    d.register_op::<AndRri>();
+    d.register_asm::<AndRri>();
+    d.register_mc::<AndRri>();
+    d.register_op::<AndRrm>();
+    d.register_asm::<AndRrm>();
+    d.register_mc::<AndRrm>();
+    d.register_op::<AndRrr>();
+    d.register_asm::<AndRrr>();
+    d.register_mc::<AndRrr>();
+    d.register_op::<AndnNfRrm>();
+    d.register_asm::<AndnNfRrm>();
+    d.register_mc::<AndnNfRrm>();
+    d.register_op::<AndnNfRrr>();
+    d.register_asm::<AndnNfRrr>();
+    d.register_mc::<AndnNfRrr>();
+    d.register_op::<AndnRrm>();
+    d.register_asm::<AndnRrm>();
+    d.register_mc::<AndnRrm>();
+    d.register_op::<AndnRrr>();
+    d.register_asm::<AndnRrr>();
+    d.register_mc::<AndnRrr>();
+    d.register_op::<AndnpdRm>();
+    d.register_asm::<AndnpdRm>();
+    d.register_mc::<AndnpdRm>();
+    d.register_op::<AndnpdRr>();
+    d.register_asm::<AndnpdRr>();
+    d.register_mc::<AndnpdRr>();
+    d.register_op::<AndnpsRm>();
+    d.register_asm::<AndnpsRm>();
+    d.register_mc::<AndnpsRm>();
+    d.register_op::<AndnpsRr>();
+    d.register_asm::<AndnpsRr>();
+    d.register_mc::<AndnpsRr>();
+    d.register_op::<AndpdRm>();
+    d.register_asm::<AndpdRm>();
+    d.register_mc::<AndpdRm>();
+    d.register_op::<AndpdRr>();
+    d.register_asm::<AndpdRr>();
+    d.register_mc::<AndpdRr>();
+    d.register_op::<AndpsRm>();
+    d.register_asm::<AndpsRm>();
+    d.register_mc::<AndpsRm>();
+    d.register_op::<AndpsRr>();
+    d.register_asm::<AndpsRr>();
+    d.register_mc::<AndpsRr>();
+    d.register_op::<AorMr>();
+    d.register_asm::<AorMr>();
+    d.register_mc::<AorMr>();
+    d.register_op::<ArplMr>();
+    d.register_asm::<ArplMr>();
+    d.register_mc::<ArplMr>();
+    d.register_op::<ArplRr>();
+    d.register_asm::<ArplRr>();
+    d.register_mc::<ArplRr>();
+    d.register_op::<AxorMr>();
+    d.register_asm::<AxorMr>();
+    d.register_mc::<AxorMr>();
+    d.register_op::<BextrNfRmr>();
+    d.register_asm::<BextrNfRmr>();
+    d.register_mc::<BextrNfRmr>();
+    d.register_op::<BextrNfRrr>();
+    d.register_asm::<BextrNfRrr>();
+    d.register_mc::<BextrNfRrr>();
+    d.register_op::<BextrRmi>();
+    d.register_asm::<BextrRmi>();
+    d.register_mc::<BextrRmi>();
+    d.register_op::<BextrRmr>();
+    d.register_asm::<BextrRmr>();
+    d.register_mc::<BextrRmr>();
+    d.register_op::<BextrRri>();
+    d.register_asm::<BextrRri>();
+    d.register_mc::<BextrRri>();
+    d.register_op::<BextrRrr>();
+    d.register_asm::<BextrRrr>();
+    d.register_mc::<BextrRrr>();
+    d.register_op::<BlcfillRm>();
+    d.register_asm::<BlcfillRm>();
+    d.register_mc::<BlcfillRm>();
+    d.register_op::<BlcfillRr>();
+    d.register_asm::<BlcfillRr>();
+    d.register_mc::<BlcfillRr>();
+    d.register_op::<BlciRm>();
+    d.register_asm::<BlciRm>();
+    d.register_mc::<BlciRm>();
+    d.register_op::<BlciRr>();
+    d.register_asm::<BlciRr>();
+    d.register_mc::<BlciRr>();
+    d.register_op::<BlcicRm>();
+    d.register_asm::<BlcicRm>();
+    d.register_mc::<BlcicRm>();
+    d.register_op::<BlcicRr>();
+    d.register_asm::<BlcicRr>();
+    d.register_mc::<BlcicRr>();
+    d.register_op::<BlcmskRm>();
+    d.register_asm::<BlcmskRm>();
+    d.register_mc::<BlcmskRm>();
+    d.register_op::<BlcmskRr>();
+    d.register_asm::<BlcmskRr>();
+    d.register_mc::<BlcmskRr>();
+    d.register_op::<BlcsRm>();
+    d.register_asm::<BlcsRm>();
+    d.register_mc::<BlcsRm>();
+    d.register_op::<BlcsRr>();
+    d.register_asm::<BlcsRr>();
+    d.register_mc::<BlcsRr>();
+    d.register_op::<BlendpdRmi>();
+    d.register_asm::<BlendpdRmi>();
+    d.register_mc::<BlendpdRmi>();
+    d.register_op::<BlendpdRri>();
+    d.register_asm::<BlendpdRri>();
+    d.register_mc::<BlendpdRri>();
+    d.register_op::<BlendpsRmi>();
+    d.register_asm::<BlendpsRmi>();
+    d.register_mc::<BlendpsRmi>();
+    d.register_op::<BlendpsRri>();
+    d.register_asm::<BlendpsRri>();
+    d.register_mc::<BlendpsRri>();
+    d.register_op::<BlendvpdRmf>();
+    d.register_asm::<BlendvpdRmf>();
+    d.register_mc::<BlendvpdRmf>();
+    d.register_op::<BlendvpdRrf>();
+    d.register_asm::<BlendvpdRrf>();
+    d.register_mc::<BlendvpdRrf>();
+    d.register_op::<BlendvpsRmf>();
+    d.register_asm::<BlendvpsRmf>();
+    d.register_mc::<BlendvpsRmf>();
+    d.register_op::<BlendvpsRrf>();
+    d.register_asm::<BlendvpsRrf>();
+    d.register_mc::<BlendvpsRrf>();
+    d.register_op::<BlsfillRm>();
+    d.register_asm::<BlsfillRm>();
+    d.register_mc::<BlsfillRm>();
+    d.register_op::<BlsfillRr>();
+    d.register_asm::<BlsfillRr>();
+    d.register_mc::<BlsfillRr>();
+    d.register_op::<BlsiNfRm>();
+    d.register_asm::<BlsiNfRm>();
+    d.register_mc::<BlsiNfRm>();
+    d.register_op::<BlsiNfRr>();
+    d.register_asm::<BlsiNfRr>();
+    d.register_mc::<BlsiNfRr>();
+    d.register_op::<BlsiRm>();
+    d.register_asm::<BlsiRm>();
+    d.register_mc::<BlsiRm>();
+    d.register_op::<BlsiRr>();
+    d.register_asm::<BlsiRr>();
+    d.register_mc::<BlsiRr>();
+    d.register_op::<BlsicRm>();
+    d.register_asm::<BlsicRm>();
+    d.register_mc::<BlsicRm>();
+    d.register_op::<BlsicRr>();
+    d.register_asm::<BlsicRr>();
+    d.register_mc::<BlsicRr>();
+    d.register_op::<BlsmskNfRm>();
+    d.register_asm::<BlsmskNfRm>();
+    d.register_mc::<BlsmskNfRm>();
+    d.register_op::<BlsmskNfRr>();
+    d.register_asm::<BlsmskNfRr>();
+    d.register_mc::<BlsmskNfRr>();
+    d.register_op::<BlsmskRm>();
+    d.register_asm::<BlsmskRm>();
+    d.register_mc::<BlsmskRm>();
+    d.register_op::<BlsmskRr>();
+    d.register_asm::<BlsmskRr>();
+    d.register_mc::<BlsmskRr>();
+    d.register_op::<BlsrNfRm>();
+    d.register_asm::<BlsrNfRm>();
+    d.register_mc::<BlsrNfRm>();
+    d.register_op::<BlsrNfRr>();
+    d.register_asm::<BlsrNfRr>();
+    d.register_mc::<BlsrNfRr>();
+    d.register_op::<BlsrRm>();
+    d.register_asm::<BlsrRm>();
+    d.register_mc::<BlsrRm>();
+    d.register_op::<BlsrRr>();
+    d.register_asm::<BlsrRr>();
+    d.register_mc::<BlsrRr>();
+    d.register_op::<BoundRm>();
+    d.register_asm::<BoundRm>();
+    d.register_mc::<BoundRm>();
+    d.register_op::<BsfRm>();
+    d.register_asm::<BsfRm>();
+    d.register_mc::<BsfRm>();
+    d.register_op::<BsfRr>();
+    d.register_asm::<BsfRr>();
+    d.register_mc::<BsfRr>();
+    d.register_op::<BsrRm>();
+    d.register_asm::<BsrRm>();
+    d.register_mc::<BsrRm>();
+    d.register_op::<BsrRr>();
+    d.register_asm::<BsrRr>();
+    d.register_mc::<BsrRr>();
+    d.register_op::<BswapR>();
+    d.register_asm::<BswapR>();
+    d.register_mc::<BswapR>();
+    d.register_op::<BtMi>();
+    d.register_asm::<BtMi>();
+    d.register_mc::<BtMi>();
+    d.register_op::<BtMr>();
+    d.register_asm::<BtMr>();
+    d.register_mc::<BtMr>();
+    d.register_op::<BtRi>();
+    d.register_asm::<BtRi>();
+    d.register_mc::<BtRi>();
+    d.register_op::<BtRr>();
+    d.register_asm::<BtRr>();
+    d.register_mc::<BtRr>();
+    d.register_op::<BtcMi>();
+    d.register_asm::<BtcMi>();
+    d.register_mc::<BtcMi>();
+    d.register_op::<BtcMr>();
+    d.register_asm::<BtcMr>();
+    d.register_mc::<BtcMr>();
+    d.register_op::<BtcRi>();
+    d.register_asm::<BtcRi>();
+    d.register_mc::<BtcRi>();
+    d.register_op::<BtcRr>();
+    d.register_asm::<BtcRr>();
+    d.register_mc::<BtcRr>();
+    d.register_op::<BtrMi>();
+    d.register_asm::<BtrMi>();
+    d.register_mc::<BtrMi>();
+    d.register_op::<BtrMr>();
+    d.register_asm::<BtrMr>();
+    d.register_mc::<BtrMr>();
+    d.register_op::<BtrRi>();
+    d.register_asm::<BtrRi>();
+    d.register_mc::<BtrRi>();
+    d.register_op::<BtrRr>();
+    d.register_asm::<BtrRr>();
+    d.register_mc::<BtrRr>();
+    d.register_op::<BtsMi>();
+    d.register_asm::<BtsMi>();
+    d.register_mc::<BtsMi>();
+    d.register_op::<BtsMr>();
+    d.register_asm::<BtsMr>();
+    d.register_mc::<BtsMr>();
+    d.register_op::<BtsRi>();
+    d.register_asm::<BtsRi>();
+    d.register_mc::<BtsRi>();
+    d.register_op::<BtsRr>();
+    d.register_asm::<BtsRr>();
+    d.register_mc::<BtsRr>();
+    d.register_op::<BzhiNfRmr>();
+    d.register_asm::<BzhiNfRmr>();
+    d.register_mc::<BzhiNfRmr>();
+    d.register_op::<BzhiNfRrr>();
+    d.register_asm::<BzhiNfRrr>();
+    d.register_mc::<BzhiNfRrr>();
+    d.register_op::<BzhiRmr>();
+    d.register_asm::<BzhiRmr>();
+    d.register_mc::<BzhiRmr>();
+    d.register_op::<BzhiRrr>();
+    d.register_asm::<BzhiRrr>();
+    d.register_mc::<BzhiRrr>();
+    d.register_op::<CallM16>();
+    d.register_asm::<CallM16>();
+    d.register_mc::<CallM16>();
+    d.register_op::<CallM32>();
+    d.register_asm::<CallM32>();
+    d.register_mc::<CallM32>();
+    d.register_op::<CallM64>();
+    d.register_asm::<CallM64>();
+    d.register_mc::<CallM64>();
+    d.register_op::<CallR16>();
+    d.register_asm::<CallR16>();
+    d.register_mc::<CallR16>();
+    d.register_op::<CallR32>();
+    d.register_asm::<CallR32>();
+    d.register_mc::<CallR32>();
+    d.register_op::<CallR64>();
+    d.register_asm::<CallR64>();
+    d.register_mc::<CallR64>();
+    d.register_op::<Cbw>();
+    d.register_asm::<Cbw>();
+    d.register_mc::<Cbw>();
+    d.register_op::<CcmpaMi>();
+    d.register_asm::<CcmpaMi>();
+    d.register_mc::<CcmpaMi>();
+    d.register_op::<CcmpaMr>();
+    d.register_asm::<CcmpaMr>();
+    d.register_mc::<CcmpaMr>();
+    d.register_op::<CcmpaRi>();
+    d.register_asm::<CcmpaRi>();
+    d.register_mc::<CcmpaRi>();
+    d.register_op::<CcmpaRm>();
+    d.register_asm::<CcmpaRm>();
+    d.register_mc::<CcmpaRm>();
+    d.register_op::<CcmpaRr>();
+    d.register_asm::<CcmpaRr>();
+    d.register_mc::<CcmpaRr>();
+    d.register_op::<CcmpaeMi>();
+    d.register_asm::<CcmpaeMi>();
+    d.register_mc::<CcmpaeMi>();
+    d.register_op::<CcmpaeMr>();
+    d.register_asm::<CcmpaeMr>();
+    d.register_mc::<CcmpaeMr>();
+    d.register_op::<CcmpaeRi>();
+    d.register_asm::<CcmpaeRi>();
+    d.register_mc::<CcmpaeRi>();
+    d.register_op::<CcmpaeRm>();
+    d.register_asm::<CcmpaeRm>();
+    d.register_mc::<CcmpaeRm>();
+    d.register_op::<CcmpaeRr>();
+    d.register_asm::<CcmpaeRr>();
+    d.register_mc::<CcmpaeRr>();
+    d.register_op::<CcmpbMi>();
+    d.register_asm::<CcmpbMi>();
+    d.register_mc::<CcmpbMi>();
+    d.register_op::<CcmpbMr>();
+    d.register_asm::<CcmpbMr>();
+    d.register_mc::<CcmpbMr>();
+    d.register_op::<CcmpbRi>();
+    d.register_asm::<CcmpbRi>();
+    d.register_mc::<CcmpbRi>();
+    d.register_op::<CcmpbRm>();
+    d.register_asm::<CcmpbRm>();
+    d.register_mc::<CcmpbRm>();
+    d.register_op::<CcmpbRr>();
+    d.register_asm::<CcmpbRr>();
+    d.register_mc::<CcmpbRr>();
+    d.register_op::<CcmpbeMi>();
+    d.register_asm::<CcmpbeMi>();
+    d.register_mc::<CcmpbeMi>();
+    d.register_op::<CcmpbeMr>();
+    d.register_asm::<CcmpbeMr>();
+    d.register_mc::<CcmpbeMr>();
+    d.register_op::<CcmpbeRi>();
+    d.register_asm::<CcmpbeRi>();
+    d.register_mc::<CcmpbeRi>();
+    d.register_op::<CcmpbeRm>();
+    d.register_asm::<CcmpbeRm>();
+    d.register_mc::<CcmpbeRm>();
+    d.register_op::<CcmpbeRr>();
+    d.register_asm::<CcmpbeRr>();
+    d.register_mc::<CcmpbeRr>();
+    d.register_op::<CcmpeMi>();
+    d.register_asm::<CcmpeMi>();
+    d.register_mc::<CcmpeMi>();
+    d.register_op::<CcmpeMr>();
+    d.register_asm::<CcmpeMr>();
+    d.register_mc::<CcmpeMr>();
+    d.register_op::<CcmpeRi>();
+    d.register_asm::<CcmpeRi>();
+    d.register_mc::<CcmpeRi>();
+    d.register_op::<CcmpeRm>();
+    d.register_asm::<CcmpeRm>();
+    d.register_mc::<CcmpeRm>();
+    d.register_op::<CcmpeRr>();
+    d.register_asm::<CcmpeRr>();
+    d.register_mc::<CcmpeRr>();
+    d.register_op::<CcmpfMi>();
+    d.register_asm::<CcmpfMi>();
+    d.register_mc::<CcmpfMi>();
+    d.register_op::<CcmpfMr>();
+    d.register_asm::<CcmpfMr>();
+    d.register_mc::<CcmpfMr>();
+    d.register_op::<CcmpfRi>();
+    d.register_asm::<CcmpfRi>();
+    d.register_mc::<CcmpfRi>();
+    d.register_op::<CcmpfRm>();
+    d.register_asm::<CcmpfRm>();
+    d.register_mc::<CcmpfRm>();
+    d.register_op::<CcmpfRr>();
+    d.register_asm::<CcmpfRr>();
+    d.register_mc::<CcmpfRr>();
+    d.register_op::<CcmpgMi>();
+    d.register_asm::<CcmpgMi>();
+    d.register_mc::<CcmpgMi>();
+    d.register_op::<CcmpgMr>();
+    d.register_asm::<CcmpgMr>();
+    d.register_mc::<CcmpgMr>();
+    d.register_op::<CcmpgRi>();
+    d.register_asm::<CcmpgRi>();
+    d.register_mc::<CcmpgRi>();
+    d.register_op::<CcmpgRm>();
+    d.register_asm::<CcmpgRm>();
+    d.register_mc::<CcmpgRm>();
+    d.register_op::<CcmpgRr>();
+    d.register_asm::<CcmpgRr>();
+    d.register_mc::<CcmpgRr>();
+    d.register_op::<CcmpgeMi>();
+    d.register_asm::<CcmpgeMi>();
+    d.register_mc::<CcmpgeMi>();
+    d.register_op::<CcmpgeMr>();
+    d.register_asm::<CcmpgeMr>();
+    d.register_mc::<CcmpgeMr>();
+    d.register_op::<CcmpgeRi>();
+    d.register_asm::<CcmpgeRi>();
+    d.register_mc::<CcmpgeRi>();
+    d.register_op::<CcmpgeRm>();
+    d.register_asm::<CcmpgeRm>();
+    d.register_mc::<CcmpgeRm>();
+    d.register_op::<CcmpgeRr>();
+    d.register_asm::<CcmpgeRr>();
+    d.register_mc::<CcmpgeRr>();
+    d.register_op::<CcmplMi>();
+    d.register_asm::<CcmplMi>();
+    d.register_mc::<CcmplMi>();
+    d.register_op::<CcmplMr>();
+    d.register_asm::<CcmplMr>();
+    d.register_mc::<CcmplMr>();
+    d.register_op::<CcmplRi>();
+    d.register_asm::<CcmplRi>();
+    d.register_mc::<CcmplRi>();
+    d.register_op::<CcmplRm>();
+    d.register_asm::<CcmplRm>();
+    d.register_mc::<CcmplRm>();
+    d.register_op::<CcmplRr>();
+    d.register_asm::<CcmplRr>();
+    d.register_mc::<CcmplRr>();
+    d.register_op::<CcmpleMi>();
+    d.register_asm::<CcmpleMi>();
+    d.register_mc::<CcmpleMi>();
+    d.register_op::<CcmpleMr>();
+    d.register_asm::<CcmpleMr>();
+    d.register_mc::<CcmpleMr>();
+    d.register_op::<CcmpleRi>();
+    d.register_asm::<CcmpleRi>();
+    d.register_mc::<CcmpleRi>();
+    d.register_op::<CcmpleRm>();
+    d.register_asm::<CcmpleRm>();
+    d.register_mc::<CcmpleRm>();
+    d.register_op::<CcmpleRr>();
+    d.register_asm::<CcmpleRr>();
+    d.register_mc::<CcmpleRr>();
+    d.register_op::<CcmpneMi>();
+    d.register_asm::<CcmpneMi>();
+    d.register_mc::<CcmpneMi>();
+    d.register_op::<CcmpneMr>();
+    d.register_asm::<CcmpneMr>();
+    d.register_mc::<CcmpneMr>();
+    d.register_op::<CcmpneRi>();
+    d.register_asm::<CcmpneRi>();
+    d.register_mc::<CcmpneRi>();
+    d.register_op::<CcmpneRm>();
+    d.register_asm::<CcmpneRm>();
+    d.register_mc::<CcmpneRm>();
+    d.register_op::<CcmpneRr>();
+    d.register_asm::<CcmpneRr>();
+    d.register_mc::<CcmpneRr>();
+    d.register_op::<CcmpnoMi>();
+    d.register_asm::<CcmpnoMi>();
+    d.register_mc::<CcmpnoMi>();
+    d.register_op::<CcmpnoMr>();
+    d.register_asm::<CcmpnoMr>();
+    d.register_mc::<CcmpnoMr>();
+    d.register_op::<CcmpnoRi>();
+    d.register_asm::<CcmpnoRi>();
+    d.register_mc::<CcmpnoRi>();
+    d.register_op::<CcmpnoRm>();
+    d.register_asm::<CcmpnoRm>();
+    d.register_mc::<CcmpnoRm>();
+    d.register_op::<CcmpnoRr>();
+    d.register_asm::<CcmpnoRr>();
+    d.register_mc::<CcmpnoRr>();
+    d.register_op::<CcmpnsMi>();
+    d.register_asm::<CcmpnsMi>();
+    d.register_mc::<CcmpnsMi>();
+    d.register_op::<CcmpnsMr>();
+    d.register_asm::<CcmpnsMr>();
+    d.register_mc::<CcmpnsMr>();
+    d.register_op::<CcmpnsRi>();
+    d.register_asm::<CcmpnsRi>();
+    d.register_mc::<CcmpnsRi>();
+    d.register_op::<CcmpnsRm>();
+    d.register_asm::<CcmpnsRm>();
+    d.register_mc::<CcmpnsRm>();
+    d.register_op::<CcmpnsRr>();
+    d.register_asm::<CcmpnsRr>();
+    d.register_mc::<CcmpnsRr>();
+    d.register_op::<CcmpoMi>();
+    d.register_asm::<CcmpoMi>();
+    d.register_mc::<CcmpoMi>();
+    d.register_op::<CcmpoMr>();
+    d.register_asm::<CcmpoMr>();
+    d.register_mc::<CcmpoMr>();
+    d.register_op::<CcmpoRi>();
+    d.register_asm::<CcmpoRi>();
+    d.register_mc::<CcmpoRi>();
+    d.register_op::<CcmpoRm>();
+    d.register_asm::<CcmpoRm>();
+    d.register_mc::<CcmpoRm>();
+    d.register_op::<CcmpoRr>();
+    d.register_asm::<CcmpoRr>();
+    d.register_mc::<CcmpoRr>();
+    d.register_op::<CcmpsMi>();
+    d.register_asm::<CcmpsMi>();
+    d.register_mc::<CcmpsMi>();
+    d.register_op::<CcmpsMr>();
+    d.register_asm::<CcmpsMr>();
+    d.register_mc::<CcmpsMr>();
+    d.register_op::<CcmpsRi>();
+    d.register_asm::<CcmpsRi>();
+    d.register_mc::<CcmpsRi>();
+    d.register_op::<CcmpsRm>();
+    d.register_asm::<CcmpsRm>();
+    d.register_mc::<CcmpsRm>();
+    d.register_op::<CcmpsRr>();
+    d.register_asm::<CcmpsRr>();
+    d.register_mc::<CcmpsRr>();
+    d.register_op::<CcmptMi>();
+    d.register_asm::<CcmptMi>();
+    d.register_mc::<CcmptMi>();
+    d.register_op::<CcmptMr>();
+    d.register_asm::<CcmptMr>();
+    d.register_mc::<CcmptMr>();
+    d.register_op::<CcmptRi>();
+    d.register_asm::<CcmptRi>();
+    d.register_mc::<CcmptRi>();
+    d.register_op::<CcmptRm>();
+    d.register_asm::<CcmptRm>();
+    d.register_mc::<CcmptRm>();
+    d.register_op::<CcmptRr>();
+    d.register_asm::<CcmptRr>();
+    d.register_mc::<CcmptRr>();
+    d.register_op::<Cdq>();
+    d.register_asm::<Cdq>();
+    d.register_mc::<Cdq>();
+    d.register_op::<Cdqe>();
+    d.register_asm::<Cdqe>();
+    d.register_mc::<Cdqe>();
+    d.register_op::<CfcmovaMr>();
+    d.register_asm::<CfcmovaMr>();
+    d.register_mc::<CfcmovaMr>();
+    d.register_op::<CfcmovaRm>();
+    d.register_asm::<CfcmovaRm>();
+    d.register_mc::<CfcmovaRm>();
+    d.register_op::<CfcmovaRr>();
+    d.register_asm::<CfcmovaRr>();
+    d.register_mc::<CfcmovaRr>();
+    d.register_op::<CfcmovaRrm>();
+    d.register_asm::<CfcmovaRrm>();
+    d.register_mc::<CfcmovaRrm>();
+    d.register_op::<CfcmovaRrr>();
+    d.register_asm::<CfcmovaRrr>();
+    d.register_mc::<CfcmovaRrr>();
+    d.register_op::<CfcmovaeMr>();
+    d.register_asm::<CfcmovaeMr>();
+    d.register_mc::<CfcmovaeMr>();
+    d.register_op::<CfcmovaeRm>();
+    d.register_asm::<CfcmovaeRm>();
+    d.register_mc::<CfcmovaeRm>();
+    d.register_op::<CfcmovaeRr>();
+    d.register_asm::<CfcmovaeRr>();
+    d.register_mc::<CfcmovaeRr>();
+    d.register_op::<CfcmovaeRrm>();
+    d.register_asm::<CfcmovaeRrm>();
+    d.register_mc::<CfcmovaeRrm>();
+    d.register_op::<CfcmovaeRrr>();
+    d.register_asm::<CfcmovaeRrr>();
+    d.register_mc::<CfcmovaeRrr>();
+    d.register_op::<CfcmovbMr>();
+    d.register_asm::<CfcmovbMr>();
+    d.register_mc::<CfcmovbMr>();
+    d.register_op::<CfcmovbRm>();
+    d.register_asm::<CfcmovbRm>();
+    d.register_mc::<CfcmovbRm>();
+    d.register_op::<CfcmovbRr>();
+    d.register_asm::<CfcmovbRr>();
+    d.register_mc::<CfcmovbRr>();
+    d.register_op::<CfcmovbRrm>();
+    d.register_asm::<CfcmovbRrm>();
+    d.register_mc::<CfcmovbRrm>();
+    d.register_op::<CfcmovbRrr>();
+    d.register_asm::<CfcmovbRrr>();
+    d.register_mc::<CfcmovbRrr>();
+    d.register_op::<CfcmovbeMr>();
+    d.register_asm::<CfcmovbeMr>();
+    d.register_mc::<CfcmovbeMr>();
+    d.register_op::<CfcmovbeRm>();
+    d.register_asm::<CfcmovbeRm>();
+    d.register_mc::<CfcmovbeRm>();
+    d.register_op::<CfcmovbeRr>();
+    d.register_asm::<CfcmovbeRr>();
+    d.register_mc::<CfcmovbeRr>();
+    d.register_op::<CfcmovbeRrm>();
+    d.register_asm::<CfcmovbeRrm>();
+    d.register_mc::<CfcmovbeRrm>();
+    d.register_op::<CfcmovbeRrr>();
+    d.register_asm::<CfcmovbeRrr>();
+    d.register_mc::<CfcmovbeRrr>();
+    d.register_op::<CfcmoveMr>();
+    d.register_asm::<CfcmoveMr>();
+    d.register_mc::<CfcmoveMr>();
+    d.register_op::<CfcmoveRm>();
+    d.register_asm::<CfcmoveRm>();
+    d.register_mc::<CfcmoveRm>();
+    d.register_op::<CfcmoveRr>();
+    d.register_asm::<CfcmoveRr>();
+    d.register_mc::<CfcmoveRr>();
+    d.register_op::<CfcmoveRrm>();
+    d.register_asm::<CfcmoveRrm>();
+    d.register_mc::<CfcmoveRrm>();
+    d.register_op::<CfcmoveRrr>();
+    d.register_asm::<CfcmoveRrr>();
+    d.register_mc::<CfcmoveRrr>();
+    d.register_op::<CfcmovgMr>();
+    d.register_asm::<CfcmovgMr>();
+    d.register_mc::<CfcmovgMr>();
+    d.register_op::<CfcmovgRm>();
+    d.register_asm::<CfcmovgRm>();
+    d.register_mc::<CfcmovgRm>();
+    d.register_op::<CfcmovgRr>();
+    d.register_asm::<CfcmovgRr>();
+    d.register_mc::<CfcmovgRr>();
+    d.register_op::<CfcmovgRrm>();
+    d.register_asm::<CfcmovgRrm>();
+    d.register_mc::<CfcmovgRrm>();
+    d.register_op::<CfcmovgRrr>();
+    d.register_asm::<CfcmovgRrr>();
+    d.register_mc::<CfcmovgRrr>();
+    d.register_op::<CfcmovgeMr>();
+    d.register_asm::<CfcmovgeMr>();
+    d.register_mc::<CfcmovgeMr>();
+    d.register_op::<CfcmovgeRm>();
+    d.register_asm::<CfcmovgeRm>();
+    d.register_mc::<CfcmovgeRm>();
+    d.register_op::<CfcmovgeRr>();
+    d.register_asm::<CfcmovgeRr>();
+    d.register_mc::<CfcmovgeRr>();
+    d.register_op::<CfcmovgeRrm>();
+    d.register_asm::<CfcmovgeRrm>();
+    d.register_mc::<CfcmovgeRrm>();
+    d.register_op::<CfcmovgeRrr>();
+    d.register_asm::<CfcmovgeRrr>();
+    d.register_mc::<CfcmovgeRrr>();
+    d.register_op::<CfcmovlMr>();
+    d.register_asm::<CfcmovlMr>();
+    d.register_mc::<CfcmovlMr>();
+    d.register_op::<CfcmovlRm>();
+    d.register_asm::<CfcmovlRm>();
+    d.register_mc::<CfcmovlRm>();
+    d.register_op::<CfcmovlRr>();
+    d.register_asm::<CfcmovlRr>();
+    d.register_mc::<CfcmovlRr>();
+    d.register_op::<CfcmovlRrm>();
+    d.register_asm::<CfcmovlRrm>();
+    d.register_mc::<CfcmovlRrm>();
+    d.register_op::<CfcmovlRrr>();
+    d.register_asm::<CfcmovlRrr>();
+    d.register_mc::<CfcmovlRrr>();
+    d.register_op::<CfcmovleMr>();
+    d.register_asm::<CfcmovleMr>();
+    d.register_mc::<CfcmovleMr>();
+    d.register_op::<CfcmovleRm>();
+    d.register_asm::<CfcmovleRm>();
+    d.register_mc::<CfcmovleRm>();
+    d.register_op::<CfcmovleRr>();
+    d.register_asm::<CfcmovleRr>();
+    d.register_mc::<CfcmovleRr>();
+    d.register_op::<CfcmovleRrm>();
+    d.register_asm::<CfcmovleRrm>();
+    d.register_mc::<CfcmovleRrm>();
+    d.register_op::<CfcmovleRrr>();
+    d.register_asm::<CfcmovleRrr>();
+    d.register_mc::<CfcmovleRrr>();
+    d.register_op::<CfcmovneMr>();
+    d.register_asm::<CfcmovneMr>();
+    d.register_mc::<CfcmovneMr>();
+    d.register_op::<CfcmovneRm>();
+    d.register_asm::<CfcmovneRm>();
+    d.register_mc::<CfcmovneRm>();
+    d.register_op::<CfcmovneRr>();
+    d.register_asm::<CfcmovneRr>();
+    d.register_mc::<CfcmovneRr>();
+    d.register_op::<CfcmovneRrm>();
+    d.register_asm::<CfcmovneRrm>();
+    d.register_mc::<CfcmovneRrm>();
+    d.register_op::<CfcmovneRrr>();
+    d.register_asm::<CfcmovneRrr>();
+    d.register_mc::<CfcmovneRrr>();
+    d.register_op::<CfcmovnoMr>();
+    d.register_asm::<CfcmovnoMr>();
+    d.register_mc::<CfcmovnoMr>();
+    d.register_op::<CfcmovnoRm>();
+    d.register_asm::<CfcmovnoRm>();
+    d.register_mc::<CfcmovnoRm>();
+    d.register_op::<CfcmovnoRr>();
+    d.register_asm::<CfcmovnoRr>();
+    d.register_mc::<CfcmovnoRr>();
+    d.register_op::<CfcmovnoRrm>();
+    d.register_asm::<CfcmovnoRrm>();
+    d.register_mc::<CfcmovnoRrm>();
+    d.register_op::<CfcmovnoRrr>();
+    d.register_asm::<CfcmovnoRrr>();
+    d.register_mc::<CfcmovnoRrr>();
+    d.register_op::<CfcmovnpMr>();
+    d.register_asm::<CfcmovnpMr>();
+    d.register_mc::<CfcmovnpMr>();
+    d.register_op::<CfcmovnpRm>();
+    d.register_asm::<CfcmovnpRm>();
+    d.register_mc::<CfcmovnpRm>();
+    d.register_op::<CfcmovnpRr>();
+    d.register_asm::<CfcmovnpRr>();
+    d.register_mc::<CfcmovnpRr>();
+    d.register_op::<CfcmovnpRrm>();
+    d.register_asm::<CfcmovnpRrm>();
+    d.register_mc::<CfcmovnpRrm>();
+    d.register_op::<CfcmovnpRrr>();
+    d.register_asm::<CfcmovnpRrr>();
+    d.register_mc::<CfcmovnpRrr>();
+    d.register_op::<CfcmovnsMr>();
+    d.register_asm::<CfcmovnsMr>();
+    d.register_mc::<CfcmovnsMr>();
+    d.register_op::<CfcmovnsRm>();
+    d.register_asm::<CfcmovnsRm>();
+    d.register_mc::<CfcmovnsRm>();
+    d.register_op::<CfcmovnsRr>();
+    d.register_asm::<CfcmovnsRr>();
+    d.register_mc::<CfcmovnsRr>();
+    d.register_op::<CfcmovnsRrm>();
+    d.register_asm::<CfcmovnsRrm>();
+    d.register_mc::<CfcmovnsRrm>();
+    d.register_op::<CfcmovnsRrr>();
+    d.register_asm::<CfcmovnsRrr>();
+    d.register_mc::<CfcmovnsRrr>();
+    d.register_op::<CfcmovoMr>();
+    d.register_asm::<CfcmovoMr>();
+    d.register_mc::<CfcmovoMr>();
+    d.register_op::<CfcmovoRm>();
+    d.register_asm::<CfcmovoRm>();
+    d.register_mc::<CfcmovoRm>();
+    d.register_op::<CfcmovoRr>();
+    d.register_asm::<CfcmovoRr>();
+    d.register_mc::<CfcmovoRr>();
+    d.register_op::<CfcmovoRrm>();
+    d.register_asm::<CfcmovoRrm>();
+    d.register_mc::<CfcmovoRrm>();
+    d.register_op::<CfcmovoRrr>();
+    d.register_asm::<CfcmovoRrr>();
+    d.register_mc::<CfcmovoRrr>();
+    d.register_op::<CfcmovpMr>();
+    d.register_asm::<CfcmovpMr>();
+    d.register_mc::<CfcmovpMr>();
+    d.register_op::<CfcmovpRm>();
+    d.register_asm::<CfcmovpRm>();
+    d.register_mc::<CfcmovpRm>();
+    d.register_op::<CfcmovpRr>();
+    d.register_asm::<CfcmovpRr>();
+    d.register_mc::<CfcmovpRr>();
+    d.register_op::<CfcmovpRrm>();
+    d.register_asm::<CfcmovpRrm>();
+    d.register_mc::<CfcmovpRrm>();
+    d.register_op::<CfcmovpRrr>();
+    d.register_asm::<CfcmovpRrr>();
+    d.register_mc::<CfcmovpRrr>();
+    d.register_op::<CfcmovsMr>();
+    d.register_asm::<CfcmovsMr>();
+    d.register_mc::<CfcmovsMr>();
+    d.register_op::<CfcmovsRm>();
+    d.register_asm::<CfcmovsRm>();
+    d.register_mc::<CfcmovsRm>();
+    d.register_op::<CfcmovsRr>();
+    d.register_asm::<CfcmovsRr>();
+    d.register_mc::<CfcmovsRr>();
+    d.register_op::<CfcmovsRrm>();
+    d.register_asm::<CfcmovsRrm>();
+    d.register_mc::<CfcmovsRrm>();
+    d.register_op::<CfcmovsRrr>();
+    d.register_asm::<CfcmovsRrr>();
+    d.register_mc::<CfcmovsRrr>();
+    d.register_op::<Clac>();
+    d.register_asm::<Clac>();
+    d.register_mc::<Clac>();
+    d.register_op::<Clc>();
+    d.register_asm::<Clc>();
+    d.register_mc::<Clc>();
+    d.register_op::<Cld>();
+    d.register_asm::<Cld>();
+    d.register_mc::<Cld>();
+    d.register_op::<CldemoteM>();
+    d.register_asm::<CldemoteM>();
+    d.register_mc::<CldemoteM>();
+    d.register_op::<ClflushM>();
+    d.register_asm::<ClflushM>();
+    d.register_mc::<ClflushM>();
+    d.register_op::<ClflushoptM>();
+    d.register_asm::<ClflushoptM>();
+    d.register_mc::<ClflushoptM>();
+    d.register_op::<Clgi>();
+    d.register_asm::<Clgi>();
+    d.register_mc::<Clgi>();
+    d.register_op::<Cli>();
+    d.register_asm::<Cli>();
+    d.register_mc::<Cli>();
+    d.register_op::<ClrssbsyM>();
+    d.register_asm::<ClrssbsyM>();
+    d.register_mc::<ClrssbsyM>();
+    d.register_op::<Clts>();
+    d.register_asm::<Clts>();
+    d.register_mc::<Clts>();
+    d.register_op::<Clui>();
+    d.register_asm::<Clui>();
+    d.register_mc::<Clui>();
+    d.register_op::<ClwbM>();
+    d.register_asm::<ClwbM>();
+    d.register_mc::<ClwbM>();
+    d.register_op::<Clzero32>();
+    d.register_asm::<Clzero32>();
+    d.register_mc::<Clzero32>();
+    d.register_op::<Clzero64>();
+    d.register_asm::<Clzero64>();
+    d.register_mc::<Clzero64>();
+    d.register_op::<Cmc>();
+    d.register_asm::<Cmc>();
+    d.register_mc::<Cmc>();
+    d.register_op::<CmovaRm>();
+    d.register_asm::<CmovaRm>();
+    d.register_mc::<CmovaRm>();
+    d.register_op::<CmovaRr>();
+    d.register_asm::<CmovaRr>();
+    d.register_mc::<CmovaRr>();
+    d.register_op::<CmovaRrm>();
+    d.register_asm::<CmovaRrm>();
+    d.register_mc::<CmovaRrm>();
+    d.register_op::<CmovaRrr>();
+    d.register_asm::<CmovaRrr>();
+    d.register_mc::<CmovaRrr>();
+    d.register_op::<CmovaeRm>();
+    d.register_asm::<CmovaeRm>();
+    d.register_mc::<CmovaeRm>();
+    d.register_op::<CmovaeRr>();
+    d.register_asm::<CmovaeRr>();
+    d.register_mc::<CmovaeRr>();
+    d.register_op::<CmovaeRrm>();
+    d.register_asm::<CmovaeRrm>();
+    d.register_mc::<CmovaeRrm>();
+    d.register_op::<CmovaeRrr>();
+    d.register_asm::<CmovaeRrr>();
+    d.register_mc::<CmovaeRrr>();
+    d.register_op::<CmovbRm>();
+    d.register_asm::<CmovbRm>();
+    d.register_mc::<CmovbRm>();
+    d.register_op::<CmovbRr>();
+    d.register_asm::<CmovbRr>();
+    d.register_mc::<CmovbRr>();
+    d.register_op::<CmovbRrm>();
+    d.register_asm::<CmovbRrm>();
+    d.register_mc::<CmovbRrm>();
+    d.register_op::<CmovbRrr>();
+    d.register_asm::<CmovbRrr>();
+    d.register_mc::<CmovbRrr>();
+    d.register_op::<CmovbeRm>();
+    d.register_asm::<CmovbeRm>();
+    d.register_mc::<CmovbeRm>();
+    d.register_op::<CmovbeRr>();
+    d.register_asm::<CmovbeRr>();
+    d.register_mc::<CmovbeRr>();
+    d.register_op::<CmovbeRrm>();
+    d.register_asm::<CmovbeRrm>();
+    d.register_mc::<CmovbeRrm>();
+    d.register_op::<CmovbeRrr>();
+    d.register_asm::<CmovbeRrr>();
+    d.register_mc::<CmovbeRrr>();
+    d.register_op::<CmoveRm>();
+    d.register_asm::<CmoveRm>();
+    d.register_mc::<CmoveRm>();
+    d.register_op::<CmoveRr>();
+    d.register_asm::<CmoveRr>();
+    d.register_mc::<CmoveRr>();
+    d.register_op::<CmoveRrm>();
+    d.register_asm::<CmoveRrm>();
+    d.register_mc::<CmoveRrm>();
+    d.register_op::<CmoveRrr>();
+    d.register_asm::<CmoveRrr>();
+    d.register_mc::<CmoveRrr>();
+    d.register_op::<CmovgRm>();
+    d.register_asm::<CmovgRm>();
+    d.register_mc::<CmovgRm>();
+    d.register_op::<CmovgRr>();
+    d.register_asm::<CmovgRr>();
+    d.register_mc::<CmovgRr>();
+    d.register_op::<CmovgRrm>();
+    d.register_asm::<CmovgRrm>();
+    d.register_mc::<CmovgRrm>();
+    d.register_op::<CmovgRrr>();
+    d.register_asm::<CmovgRrr>();
+    d.register_mc::<CmovgRrr>();
+    d.register_op::<CmovgeRm>();
+    d.register_asm::<CmovgeRm>();
+    d.register_mc::<CmovgeRm>();
+    d.register_op::<CmovgeRr>();
+    d.register_asm::<CmovgeRr>();
+    d.register_mc::<CmovgeRr>();
+    d.register_op::<CmovgeRrm>();
+    d.register_asm::<CmovgeRrm>();
+    d.register_mc::<CmovgeRrm>();
+    d.register_op::<CmovgeRrr>();
+    d.register_asm::<CmovgeRrr>();
+    d.register_mc::<CmovgeRrr>();
+    d.register_op::<CmovlRm>();
+    d.register_asm::<CmovlRm>();
+    d.register_mc::<CmovlRm>();
+    d.register_op::<CmovlRr>();
+    d.register_asm::<CmovlRr>();
+    d.register_mc::<CmovlRr>();
+    d.register_op::<CmovlRrm>();
+    d.register_asm::<CmovlRrm>();
+    d.register_mc::<CmovlRrm>();
+    d.register_op::<CmovlRrr>();
+    d.register_asm::<CmovlRrr>();
+    d.register_mc::<CmovlRrr>();
+    d.register_op::<CmovleRm>();
+    d.register_asm::<CmovleRm>();
+    d.register_mc::<CmovleRm>();
+    d.register_op::<CmovleRr>();
+    d.register_asm::<CmovleRr>();
+    d.register_mc::<CmovleRr>();
+    d.register_op::<CmovleRrm>();
+    d.register_asm::<CmovleRrm>();
+    d.register_mc::<CmovleRrm>();
+    d.register_op::<CmovleRrr>();
+    d.register_asm::<CmovleRrr>();
+    d.register_mc::<CmovleRrr>();
+    d.register_op::<CmovneRm>();
+    d.register_asm::<CmovneRm>();
+    d.register_mc::<CmovneRm>();
+    d.register_op::<CmovneRr>();
+    d.register_asm::<CmovneRr>();
+    d.register_mc::<CmovneRr>();
+    d.register_op::<CmovneRrm>();
+    d.register_asm::<CmovneRrm>();
+    d.register_mc::<CmovneRrm>();
+    d.register_op::<CmovneRrr>();
+    d.register_asm::<CmovneRrr>();
+    d.register_mc::<CmovneRrr>();
+    d.register_op::<CmovnoRm>();
+    d.register_asm::<CmovnoRm>();
+    d.register_mc::<CmovnoRm>();
+    d.register_op::<CmovnoRr>();
+    d.register_asm::<CmovnoRr>();
+    d.register_mc::<CmovnoRr>();
+    d.register_op::<CmovnoRrm>();
+    d.register_asm::<CmovnoRrm>();
+    d.register_mc::<CmovnoRrm>();
+    d.register_op::<CmovnoRrr>();
+    d.register_asm::<CmovnoRrr>();
+    d.register_mc::<CmovnoRrr>();
+    d.register_op::<CmovnpRm>();
+    d.register_asm::<CmovnpRm>();
+    d.register_mc::<CmovnpRm>();
+    d.register_op::<CmovnpRr>();
+    d.register_asm::<CmovnpRr>();
+    d.register_mc::<CmovnpRr>();
+    d.register_op::<CmovnpRrm>();
+    d.register_asm::<CmovnpRrm>();
+    d.register_mc::<CmovnpRrm>();
+    d.register_op::<CmovnpRrr>();
+    d.register_asm::<CmovnpRrr>();
+    d.register_mc::<CmovnpRrr>();
+    d.register_op::<CmovnsRm>();
+    d.register_asm::<CmovnsRm>();
+    d.register_mc::<CmovnsRm>();
+    d.register_op::<CmovnsRr>();
+    d.register_asm::<CmovnsRr>();
+    d.register_mc::<CmovnsRr>();
+    d.register_op::<CmovnsRrm>();
+    d.register_asm::<CmovnsRrm>();
+    d.register_mc::<CmovnsRrm>();
+    d.register_op::<CmovnsRrr>();
+    d.register_asm::<CmovnsRrr>();
+    d.register_mc::<CmovnsRrr>();
+    d.register_op::<CmovoRm>();
+    d.register_asm::<CmovoRm>();
+    d.register_mc::<CmovoRm>();
+    d.register_op::<CmovoRr>();
+    d.register_asm::<CmovoRr>();
+    d.register_mc::<CmovoRr>();
+    d.register_op::<CmovoRrm>();
+    d.register_asm::<CmovoRrm>();
+    d.register_mc::<CmovoRrm>();
+    d.register_op::<CmovoRrr>();
+    d.register_asm::<CmovoRrr>();
+    d.register_mc::<CmovoRrr>();
+    d.register_op::<CmovpRm>();
+    d.register_asm::<CmovpRm>();
+    d.register_mc::<CmovpRm>();
+    d.register_op::<CmovpRr>();
+    d.register_asm::<CmovpRr>();
+    d.register_mc::<CmovpRr>();
+    d.register_op::<CmovpRrm>();
+    d.register_asm::<CmovpRrm>();
+    d.register_mc::<CmovpRrm>();
+    d.register_op::<CmovpRrr>();
+    d.register_asm::<CmovpRrr>();
+    d.register_mc::<CmovpRrr>();
+    d.register_op::<CmovsRm>();
+    d.register_asm::<CmovsRm>();
+    d.register_mc::<CmovsRm>();
+    d.register_op::<CmovsRr>();
+    d.register_asm::<CmovsRr>();
+    d.register_mc::<CmovsRr>();
+    d.register_op::<CmovsRrm>();
+    d.register_asm::<CmovsRrm>();
+    d.register_mc::<CmovsRrm>();
+    d.register_op::<CmovsRrr>();
+    d.register_asm::<CmovsRrr>();
+    d.register_mc::<CmovsRrr>();
+    d.register_op::<CmpaexaddMrr>();
+    d.register_asm::<CmpaexaddMrr>();
+    d.register_mc::<CmpaexaddMrr>();
+    d.register_op::<CmpaxaddMrr>();
+    d.register_asm::<CmpaxaddMrr>();
+    d.register_mc::<CmpaxaddMrr>();
+    d.register_op::<CmpbexaddMrr>();
+    d.register_asm::<CmpbexaddMrr>();
+    d.register_mc::<CmpbexaddMrr>();
+    d.register_op::<CmpbxaddMrr>();
+    d.register_asm::<CmpbxaddMrr>();
+    d.register_mc::<CmpbxaddMrr>();
+    d.register_op::<CmpexaddMrr>();
+    d.register_asm::<CmpexaddMrr>();
+    d.register_mc::<CmpexaddMrr>();
+    d.register_op::<CmpgexaddMrr>();
+    d.register_asm::<CmpgexaddMrr>();
+    d.register_mc::<CmpgexaddMrr>();
+    d.register_op::<CmpgxaddMrr>();
+    d.register_asm::<CmpgxaddMrr>();
+    d.register_mc::<CmpgxaddMrr>();
+    d.register_op::<CmplexaddMrr>();
+    d.register_asm::<CmplexaddMrr>();
+    d.register_mc::<CmplexaddMrr>();
+    d.register_op::<CmplxaddMrr>();
+    d.register_asm::<CmplxaddMrr>();
+    d.register_mc::<CmplxaddMrr>();
+    d.register_op::<CmpnexaddMrr>();
+    d.register_asm::<CmpnexaddMrr>();
+    d.register_mc::<CmpnexaddMrr>();
+    d.register_op::<CmpnoxaddMrr>();
+    d.register_asm::<CmpnoxaddMrr>();
+    d.register_mc::<CmpnoxaddMrr>();
+    d.register_op::<CmpnpxaddMrr>();
+    d.register_asm::<CmpnpxaddMrr>();
+    d.register_mc::<CmpnpxaddMrr>();
+    d.register_op::<CmpnsxaddMrr>();
+    d.register_asm::<CmpnsxaddMrr>();
+    d.register_mc::<CmpnsxaddMrr>();
+    d.register_op::<CmpoxaddMrr>();
+    d.register_asm::<CmpoxaddMrr>();
+    d.register_mc::<CmpoxaddMrr>();
+    d.register_op::<CmppdRmi>();
+    d.register_asm::<CmppdRmi>();
+    d.register_mc::<CmppdRmi>();
+    d.register_op::<CmppdRri>();
+    d.register_asm::<CmppdRri>();
+    d.register_mc::<CmppdRri>();
+    d.register_op::<CmppsRmi>();
+    d.register_asm::<CmppsRmi>();
+    d.register_mc::<CmppsRmi>();
+    d.register_op::<CmppsRri>();
+    d.register_asm::<CmppsRri>();
+    d.register_mc::<CmppsRri>();
+    d.register_op::<CmppxaddMrr>();
+    d.register_asm::<CmppxaddMrr>();
+    d.register_mc::<CmppxaddMrr>();
+    d.register_op::<CmpsbQq>();
+    d.register_asm::<CmpsbQq>();
+    d.register_mc::<CmpsbQq>();
+    d.register_op::<CmpsdQq>();
+    d.register_asm::<CmpsdQq>();
+    d.register_mc::<CmpsdQq>();
+    d.register_op::<CmpsdRmi>();
+    d.register_asm::<CmpsdRmi>();
+    d.register_mc::<CmpsdRmi>();
+    d.register_op::<CmpsdRri>();
+    d.register_asm::<CmpsdRri>();
+    d.register_mc::<CmpsdRri>();
+    d.register_op::<CmpsqQq>();
+    d.register_asm::<CmpsqQq>();
+    d.register_mc::<CmpsqQq>();
+    d.register_op::<CmpssRmi>();
+    d.register_asm::<CmpssRmi>();
+    d.register_mc::<CmpssRmi>();
+    d.register_op::<CmpssRri>();
+    d.register_asm::<CmpssRri>();
+    d.register_mc::<CmpssRri>();
+    d.register_op::<CmpswQq>();
+    d.register_asm::<CmpswQq>();
+    d.register_mc::<CmpswQq>();
+    d.register_op::<CmpsxaddMrr>();
+    d.register_asm::<CmpsxaddMrr>();
+    d.register_mc::<CmpsxaddMrr>();
+    d.register_op::<Cmpxchg16bM>();
+    d.register_asm::<Cmpxchg16bM>();
+    d.register_mc::<Cmpxchg16bM>();
+    d.register_op::<Cmpxchg8bM>();
+    d.register_asm::<Cmpxchg8bM>();
+    d.register_mc::<Cmpxchg8bM>();
+    d.register_op::<CmpxchgMr>();
+    d.register_asm::<CmpxchgMr>();
+    d.register_mc::<CmpxchgMr>();
+    d.register_op::<CmpxchgRr>();
+    d.register_asm::<CmpxchgRr>();
+    d.register_mc::<CmpxchgRr>();
+    d.register_op::<ComisdRm>();
+    d.register_asm::<ComisdRm>();
+    d.register_mc::<ComisdRm>();
+    d.register_op::<ComisdRr>();
+    d.register_asm::<ComisdRr>();
+    d.register_mc::<ComisdRr>();
+    d.register_op::<ComissRm>();
+    d.register_asm::<ComissRm>();
+    d.register_mc::<ComissRm>();
+    d.register_op::<ComissRr>();
+    d.register_asm::<ComissRr>();
+    d.register_mc::<ComissRr>();
+    d.register_op::<Cpuid>();
+    d.register_asm::<Cpuid>();
+    d.register_mc::<Cpuid>();
+    d.register_op::<Cqo>();
+    d.register_asm::<Cqo>();
+    d.register_mc::<Cqo>();
+    d.register_op::<Crc32Rm>();
+    d.register_asm::<Crc32Rm>();
+    d.register_mc::<Crc32Rm>();
+    d.register_op::<Crc32Rr>();
+    d.register_asm::<Crc32Rr>();
+    d.register_mc::<Crc32Rr>();
+    d.register_op::<CtestaMi>();
+    d.register_asm::<CtestaMi>();
+    d.register_mc::<CtestaMi>();
+    d.register_op::<CtestaMr>();
+    d.register_asm::<CtestaMr>();
+    d.register_mc::<CtestaMr>();
+    d.register_op::<CtestaRi>();
+    d.register_asm::<CtestaRi>();
+    d.register_mc::<CtestaRi>();
+    d.register_op::<CtestaRr>();
+    d.register_asm::<CtestaRr>();
+    d.register_mc::<CtestaRr>();
+    d.register_op::<CtestaeMi>();
+    d.register_asm::<CtestaeMi>();
+    d.register_mc::<CtestaeMi>();
+    d.register_op::<CtestaeMr>();
+    d.register_asm::<CtestaeMr>();
+    d.register_mc::<CtestaeMr>();
+    d.register_op::<CtestaeRi>();
+    d.register_asm::<CtestaeRi>();
+    d.register_mc::<CtestaeRi>();
+    d.register_op::<CtestaeRr>();
+    d.register_asm::<CtestaeRr>();
+    d.register_mc::<CtestaeRr>();
+    d.register_op::<CtestbMi>();
+    d.register_asm::<CtestbMi>();
+    d.register_mc::<CtestbMi>();
+    d.register_op::<CtestbMr>();
+    d.register_asm::<CtestbMr>();
+    d.register_mc::<CtestbMr>();
+    d.register_op::<CtestbRi>();
+    d.register_asm::<CtestbRi>();
+    d.register_mc::<CtestbRi>();
+    d.register_op::<CtestbRr>();
+    d.register_asm::<CtestbRr>();
+    d.register_mc::<CtestbRr>();
+    d.register_op::<CtestbeMi>();
+    d.register_asm::<CtestbeMi>();
+    d.register_mc::<CtestbeMi>();
+    d.register_op::<CtestbeMr>();
+    d.register_asm::<CtestbeMr>();
+    d.register_mc::<CtestbeMr>();
+    d.register_op::<CtestbeRi>();
+    d.register_asm::<CtestbeRi>();
+    d.register_mc::<CtestbeRi>();
+    d.register_op::<CtestbeRr>();
+    d.register_asm::<CtestbeRr>();
+    d.register_mc::<CtestbeRr>();
+    d.register_op::<CtesteMi>();
+    d.register_asm::<CtesteMi>();
+    d.register_mc::<CtesteMi>();
+    d.register_op::<CtesteMr>();
+    d.register_asm::<CtesteMr>();
+    d.register_mc::<CtesteMr>();
+    d.register_op::<CtesteRi>();
+    d.register_asm::<CtesteRi>();
+    d.register_mc::<CtesteRi>();
+    d.register_op::<CtesteRr>();
+    d.register_asm::<CtesteRr>();
+    d.register_mc::<CtesteRr>();
+    d.register_op::<CtestfMi>();
+    d.register_asm::<CtestfMi>();
+    d.register_mc::<CtestfMi>();
+    d.register_op::<CtestfMr>();
+    d.register_asm::<CtestfMr>();
+    d.register_mc::<CtestfMr>();
+    d.register_op::<CtestfRi>();
+    d.register_asm::<CtestfRi>();
+    d.register_mc::<CtestfRi>();
+    d.register_op::<CtestfRr>();
+    d.register_asm::<CtestfRr>();
+    d.register_mc::<CtestfRr>();
+    d.register_op::<CtestgMi>();
+    d.register_asm::<CtestgMi>();
+    d.register_mc::<CtestgMi>();
+    d.register_op::<CtestgMr>();
+    d.register_asm::<CtestgMr>();
+    d.register_mc::<CtestgMr>();
+    d.register_op::<CtestgRi>();
+    d.register_asm::<CtestgRi>();
+    d.register_mc::<CtestgRi>();
+    d.register_op::<CtestgRr>();
+    d.register_asm::<CtestgRr>();
+    d.register_mc::<CtestgRr>();
+    d.register_op::<CtestgeMi>();
+    d.register_asm::<CtestgeMi>();
+    d.register_mc::<CtestgeMi>();
+    d.register_op::<CtestgeMr>();
+    d.register_asm::<CtestgeMr>();
+    d.register_mc::<CtestgeMr>();
+    d.register_op::<CtestgeRi>();
+    d.register_asm::<CtestgeRi>();
+    d.register_mc::<CtestgeRi>();
+    d.register_op::<CtestgeRr>();
+    d.register_asm::<CtestgeRr>();
+    d.register_mc::<CtestgeRr>();
+    d.register_op::<CtestlMi>();
+    d.register_asm::<CtestlMi>();
+    d.register_mc::<CtestlMi>();
+    d.register_op::<CtestlMr>();
+    d.register_asm::<CtestlMr>();
+    d.register_mc::<CtestlMr>();
+    d.register_op::<CtestlRi>();
+    d.register_asm::<CtestlRi>();
+    d.register_mc::<CtestlRi>();
+    d.register_op::<CtestlRr>();
+    d.register_asm::<CtestlRr>();
+    d.register_mc::<CtestlRr>();
+    d.register_op::<CtestleMi>();
+    d.register_asm::<CtestleMi>();
+    d.register_mc::<CtestleMi>();
+    d.register_op::<CtestleMr>();
+    d.register_asm::<CtestleMr>();
+    d.register_mc::<CtestleMr>();
+    d.register_op::<CtestleRi>();
+    d.register_asm::<CtestleRi>();
+    d.register_mc::<CtestleRi>();
+    d.register_op::<CtestleRr>();
+    d.register_asm::<CtestleRr>();
+    d.register_mc::<CtestleRr>();
+    d.register_op::<CtestneMi>();
+    d.register_asm::<CtestneMi>();
+    d.register_mc::<CtestneMi>();
+    d.register_op::<CtestneMr>();
+    d.register_asm::<CtestneMr>();
+    d.register_mc::<CtestneMr>();
+    d.register_op::<CtestneRi>();
+    d.register_asm::<CtestneRi>();
+    d.register_mc::<CtestneRi>();
+    d.register_op::<CtestneRr>();
+    d.register_asm::<CtestneRr>();
+    d.register_mc::<CtestneRr>();
+    d.register_op::<CtestnoMi>();
+    d.register_asm::<CtestnoMi>();
+    d.register_mc::<CtestnoMi>();
+    d.register_op::<CtestnoMr>();
+    d.register_asm::<CtestnoMr>();
+    d.register_mc::<CtestnoMr>();
+    d.register_op::<CtestnoRi>();
+    d.register_asm::<CtestnoRi>();
+    d.register_mc::<CtestnoRi>();
+    d.register_op::<CtestnoRr>();
+    d.register_asm::<CtestnoRr>();
+    d.register_mc::<CtestnoRr>();
+    d.register_op::<CtestnsMi>();
+    d.register_asm::<CtestnsMi>();
+    d.register_mc::<CtestnsMi>();
+    d.register_op::<CtestnsMr>();
+    d.register_asm::<CtestnsMr>();
+    d.register_mc::<CtestnsMr>();
+    d.register_op::<CtestnsRi>();
+    d.register_asm::<CtestnsRi>();
+    d.register_mc::<CtestnsRi>();
+    d.register_op::<CtestnsRr>();
+    d.register_asm::<CtestnsRr>();
+    d.register_mc::<CtestnsRr>();
+    d.register_op::<CtestoMi>();
+    d.register_asm::<CtestoMi>();
+    d.register_mc::<CtestoMi>();
+    d.register_op::<CtestoMr>();
+    d.register_asm::<CtestoMr>();
+    d.register_mc::<CtestoMr>();
+    d.register_op::<CtestoRi>();
+    d.register_asm::<CtestoRi>();
+    d.register_mc::<CtestoRi>();
+    d.register_op::<CtestoRr>();
+    d.register_asm::<CtestoRr>();
+    d.register_mc::<CtestoRr>();
+    d.register_op::<CtestsMi>();
+    d.register_asm::<CtestsMi>();
+    d.register_mc::<CtestsMi>();
+    d.register_op::<CtestsMr>();
+    d.register_asm::<CtestsMr>();
+    d.register_mc::<CtestsMr>();
+    d.register_op::<CtestsRi>();
+    d.register_asm::<CtestsRi>();
+    d.register_mc::<CtestsRi>();
+    d.register_op::<CtestsRr>();
+    d.register_asm::<CtestsRr>();
+    d.register_mc::<CtestsRr>();
+    d.register_op::<CtesttMi>();
+    d.register_asm::<CtesttMi>();
+    d.register_mc::<CtesttMi>();
+    d.register_op::<CtesttMr>();
+    d.register_asm::<CtesttMr>();
+    d.register_mc::<CtesttMr>();
+    d.register_op::<CtesttRi>();
+    d.register_asm::<CtesttRi>();
+    d.register_mc::<CtesttRi>();
+    d.register_op::<CtesttRr>();
+    d.register_asm::<CtesttRr>();
+    d.register_mc::<CtesttRr>();
+    d.register_op::<Cvtdq2pdRm>();
+    d.register_asm::<Cvtdq2pdRm>();
+    d.register_mc::<Cvtdq2pdRm>();
+    d.register_op::<Cvtdq2pdRr>();
+    d.register_asm::<Cvtdq2pdRr>();
+    d.register_mc::<Cvtdq2pdRr>();
+    d.register_op::<Cvtdq2psRm>();
+    d.register_asm::<Cvtdq2psRm>();
+    d.register_mc::<Cvtdq2psRm>();
+    d.register_op::<Cvtdq2psRr>();
+    d.register_asm::<Cvtdq2psRr>();
+    d.register_mc::<Cvtdq2psRr>();
+    d.register_op::<Cvtpd2dqRm>();
+    d.register_asm::<Cvtpd2dqRm>();
+    d.register_mc::<Cvtpd2dqRm>();
+    d.register_op::<Cvtpd2dqRr>();
+    d.register_asm::<Cvtpd2dqRr>();
+    d.register_mc::<Cvtpd2dqRr>();
+    d.register_op::<Cvtpd2piRm>();
+    d.register_asm::<Cvtpd2piRm>();
+    d.register_mc::<Cvtpd2piRm>();
+    d.register_op::<Cvtpd2piRr>();
+    d.register_asm::<Cvtpd2piRr>();
+    d.register_mc::<Cvtpd2piRr>();
+    d.register_op::<Cvtpd2psRm>();
+    d.register_asm::<Cvtpd2psRm>();
+    d.register_mc::<Cvtpd2psRm>();
+    d.register_op::<Cvtpd2psRr>();
+    d.register_asm::<Cvtpd2psRr>();
+    d.register_mc::<Cvtpd2psRr>();
+    d.register_op::<Cvtpi2pdRm>();
+    d.register_asm::<Cvtpi2pdRm>();
+    d.register_mc::<Cvtpi2pdRm>();
+    d.register_op::<Cvtpi2pdRr>();
+    d.register_asm::<Cvtpi2pdRr>();
+    d.register_mc::<Cvtpi2pdRr>();
+    d.register_op::<Cvtpi2psRm>();
+    d.register_asm::<Cvtpi2psRm>();
+    d.register_mc::<Cvtpi2psRm>();
+    d.register_op::<Cvtpi2psRr>();
+    d.register_asm::<Cvtpi2psRr>();
+    d.register_mc::<Cvtpi2psRr>();
+    d.register_op::<Cvtps2dqRm>();
+    d.register_asm::<Cvtps2dqRm>();
+    d.register_mc::<Cvtps2dqRm>();
+    d.register_op::<Cvtps2dqRr>();
+    d.register_asm::<Cvtps2dqRr>();
+    d.register_mc::<Cvtps2dqRr>();
+    d.register_op::<Cvtps2pdRm>();
+    d.register_asm::<Cvtps2pdRm>();
+    d.register_mc::<Cvtps2pdRm>();
+    d.register_op::<Cvtps2pdRr>();
+    d.register_asm::<Cvtps2pdRr>();
+    d.register_mc::<Cvtps2pdRr>();
+    d.register_op::<Cvtps2piRm>();
+    d.register_asm::<Cvtps2piRm>();
+    d.register_mc::<Cvtps2piRm>();
+    d.register_op::<Cvtps2piRr>();
+    d.register_asm::<Cvtps2piRr>();
+    d.register_mc::<Cvtps2piRr>();
+    d.register_op::<Cvtsd2siRm>();
+    d.register_asm::<Cvtsd2siRm>();
+    d.register_mc::<Cvtsd2siRm>();
+    d.register_op::<Cvtsd2siRr>();
+    d.register_asm::<Cvtsd2siRr>();
+    d.register_mc::<Cvtsd2siRr>();
+    d.register_op::<Cvtsd2ssRm>();
+    d.register_asm::<Cvtsd2ssRm>();
+    d.register_mc::<Cvtsd2ssRm>();
+    d.register_op::<Cvtsd2ssRr>();
+    d.register_asm::<Cvtsd2ssRr>();
+    d.register_mc::<Cvtsd2ssRr>();
+    d.register_op::<Cvtsi2sdRm>();
+    d.register_asm::<Cvtsi2sdRm>();
+    d.register_mc::<Cvtsi2sdRm>();
+    d.register_op::<Cvtsi2sdRr>();
+    d.register_asm::<Cvtsi2sdRr>();
+    d.register_mc::<Cvtsi2sdRr>();
+    d.register_op::<Cvtsi2ssRm>();
+    d.register_asm::<Cvtsi2ssRm>();
+    d.register_mc::<Cvtsi2ssRm>();
+    d.register_op::<Cvtsi2ssRr>();
+    d.register_asm::<Cvtsi2ssRr>();
+    d.register_mc::<Cvtsi2ssRr>();
+    d.register_op::<Cvtss2sdRm>();
+    d.register_asm::<Cvtss2sdRm>();
+    d.register_mc::<Cvtss2sdRm>();
+    d.register_op::<Cvtss2sdRr>();
+    d.register_asm::<Cvtss2sdRr>();
+    d.register_mc::<Cvtss2sdRr>();
+    d.register_op::<Cvtss2siRm>();
+    d.register_asm::<Cvtss2siRm>();
+    d.register_mc::<Cvtss2siRm>();
+    d.register_op::<Cvtss2siRr>();
+    d.register_asm::<Cvtss2siRr>();
+    d.register_mc::<Cvtss2siRr>();
+    d.register_op::<Cvttpd2dqRm>();
+    d.register_asm::<Cvttpd2dqRm>();
+    d.register_mc::<Cvttpd2dqRm>();
+    d.register_op::<Cvttpd2dqRr>();
+    d.register_asm::<Cvttpd2dqRr>();
+    d.register_mc::<Cvttpd2dqRr>();
+    d.register_op::<Cvttpd2piRm>();
+    d.register_asm::<Cvttpd2piRm>();
+    d.register_mc::<Cvttpd2piRm>();
+    d.register_op::<Cvttpd2piRr>();
+    d.register_asm::<Cvttpd2piRr>();
+    d.register_mc::<Cvttpd2piRr>();
+    d.register_op::<Cvttps2dqRm>();
+    d.register_asm::<Cvttps2dqRm>();
+    d.register_mc::<Cvttps2dqRm>();
+    d.register_op::<Cvttps2dqRr>();
+    d.register_asm::<Cvttps2dqRr>();
+    d.register_mc::<Cvttps2dqRr>();
+    d.register_op::<Cvttps2piRm>();
+    d.register_asm::<Cvttps2piRm>();
+    d.register_mc::<Cvttps2piRm>();
+    d.register_op::<Cvttps2piRr>();
+    d.register_asm::<Cvttps2piRr>();
+    d.register_mc::<Cvttps2piRr>();
+    d.register_op::<Cvttsd2siRm>();
+    d.register_asm::<Cvttsd2siRm>();
+    d.register_mc::<Cvttsd2siRm>();
+    d.register_op::<Cvttsd2siRr>();
+    d.register_asm::<Cvttsd2siRr>();
+    d.register_mc::<Cvttsd2siRr>();
+    d.register_op::<Cvttss2siRm>();
+    d.register_asm::<Cvttss2siRm>();
+    d.register_mc::<Cvttss2siRm>();
+    d.register_op::<Cvttss2siRr>();
+    d.register_asm::<Cvttss2siRr>();
+    d.register_mc::<Cvttss2siRr>();
+    d.register_op::<Cwd>();
+    d.register_asm::<Cwd>();
+    d.register_mc::<Cwd>();
+    d.register_op::<Cwde>();
+    d.register_asm::<Cwde>();
+    d.register_mc::<Cwde>();
+    d.register_op::<Daa>();
+    d.register_asm::<Daa>();
+    d.register_mc::<Daa>();
+    d.register_op::<Das>();
+    d.register_asm::<Das>();
+    d.register_mc::<Das>();
+    d.register_op::<DecEvexM>();
+    d.register_asm::<DecEvexM>();
+    d.register_mc::<DecEvexM>();
+    d.register_op::<DecEvexR>();
+    d.register_asm::<DecEvexR>();
+    d.register_mc::<DecEvexR>();
+    d.register_op::<DecM>();
+    d.register_asm::<DecM>();
+    d.register_mc::<DecM>();
+    d.register_op::<DecNfM>();
+    d.register_asm::<DecNfM>();
+    d.register_mc::<DecNfM>();
+    d.register_op::<DecNfR>();
+    d.register_asm::<DecNfR>();
+    d.register_mc::<DecNfR>();
+    d.register_op::<DecNfRm>();
+    d.register_asm::<DecNfRm>();
+    d.register_mc::<DecNfRm>();
+    d.register_op::<DecNfRr>();
+    d.register_asm::<DecNfRr>();
+    d.register_mc::<DecNfRr>();
+    d.register_op::<DecR>();
+    d.register_asm::<DecR>();
+    d.register_mc::<DecR>();
+    d.register_op::<DecRm>();
+    d.register_asm::<DecRm>();
+    d.register_mc::<DecRm>();
+    d.register_op::<DecRr>();
+    d.register_asm::<DecRr>();
+    d.register_mc::<DecRr>();
+    d.register_op::<DivEvexM>();
+    d.register_asm::<DivEvexM>();
+    d.register_mc::<DivEvexM>();
+    d.register_op::<DivEvexR>();
+    d.register_asm::<DivEvexR>();
+    d.register_mc::<DivEvexR>();
+    d.register_op::<DivM>();
+    d.register_asm::<DivM>();
+    d.register_mc::<DivM>();
+    d.register_op::<DivNfM>();
+    d.register_asm::<DivNfM>();
+    d.register_mc::<DivNfM>();
+    d.register_op::<DivNfR>();
+    d.register_asm::<DivNfR>();
+    d.register_mc::<DivNfR>();
+    d.register_op::<DivR>();
+    d.register_asm::<DivR>();
+    d.register_mc::<DivR>();
+    d.register_op::<DivpdRm>();
+    d.register_asm::<DivpdRm>();
+    d.register_mc::<DivpdRm>();
+    d.register_op::<DivpdRr>();
+    d.register_asm::<DivpdRr>();
+    d.register_mc::<DivpdRr>();
+    d.register_op::<DivpsRm>();
+    d.register_asm::<DivpsRm>();
+    d.register_mc::<DivpsRm>();
+    d.register_op::<DivpsRr>();
+    d.register_asm::<DivpsRr>();
+    d.register_mc::<DivpsRr>();
+    d.register_op::<DivsdRm>();
+    d.register_asm::<DivsdRm>();
+    d.register_mc::<DivsdRm>();
+    d.register_op::<DivsdRr>();
+    d.register_asm::<DivsdRr>();
+    d.register_mc::<DivsdRr>();
+    d.register_op::<DivssRm>();
+    d.register_asm::<DivssRm>();
+    d.register_mc::<DivssRm>();
+    d.register_op::<DivssRr>();
+    d.register_asm::<DivssRr>();
+    d.register_mc::<DivssRr>();
+    d.register_op::<DppdRmi>();
+    d.register_asm::<DppdRmi>();
+    d.register_mc::<DppdRmi>();
+    d.register_op::<DppdRri>();
+    d.register_asm::<DppdRri>();
+    d.register_mc::<DppdRri>();
+    d.register_op::<DppsRmi>();
+    d.register_asm::<DppsRmi>();
+    d.register_mc::<DppsRmi>();
+    d.register_op::<DppsRri>();
+    d.register_asm::<DppsRri>();
+    d.register_mc::<DppsRri>();
+    d.register_op::<Emms>();
+    d.register_asm::<Emms>();
+    d.register_mc::<Emms>();
+    d.register_op::<Encls>();
+    d.register_asm::<Encls>();
+    d.register_mc::<Encls>();
+    d.register_op::<Enclu>();
+    d.register_asm::<Enclu>();
+    d.register_mc::<Enclu>();
+    d.register_op::<Enclv>();
+    d.register_asm::<Enclv>();
+    d.register_mc::<Enclv>();
+    d.register_op::<Endbr32>();
+    d.register_asm::<Endbr32>();
+    d.register_mc::<Endbr32>();
+    d.register_op::<Endbr64>();
+    d.register_asm::<Endbr64>();
+    d.register_mc::<Endbr64>();
+    d.register_op::<EnqcmdRm>();
+    d.register_asm::<EnqcmdRm>();
+    d.register_mc::<EnqcmdRm>();
+    d.register_op::<EnqcmdsRm>();
+    d.register_asm::<EnqcmdsRm>();
+    d.register_mc::<EnqcmdsRm>();
+    d.register_op::<EnterIi>();
+    d.register_asm::<EnterIi>();
+    d.register_mc::<EnterIi>();
+    d.register_op::<Erets>();
+    d.register_asm::<Erets>();
+    d.register_mc::<Erets>();
+    d.register_op::<Eretu>();
+    d.register_asm::<Eretu>();
+    d.register_mc::<Eretu>();
+    d.register_op::<ExtractpsMri>();
+    d.register_asm::<ExtractpsMri>();
+    d.register_mc::<ExtractpsMri>();
+    d.register_op::<ExtractpsRri>();
+    d.register_asm::<ExtractpsRri>();
+    d.register_mc::<ExtractpsRri>();
+    d.register_op::<ExtrqRii>();
+    d.register_asm::<ExtrqRii>();
+    d.register_mc::<ExtrqRii>();
+    d.register_op::<ExtrqRr>();
+    d.register_asm::<ExtrqRr>();
+    d.register_mc::<ExtrqRr>();
+    d.register_op::<F2xm1>();
+    d.register_asm::<F2xm1>();
+    d.register_mc::<F2xm1>();
+    d.register_op::<Fabs>();
+    d.register_asm::<Fabs>();
+    d.register_mc::<Fabs>();
+    d.register_op::<FaddFs>();
+    d.register_asm::<FaddFs>();
+    d.register_mc::<FaddFs>();
+    d.register_op::<FaddM>();
+    d.register_asm::<FaddM>();
+    d.register_mc::<FaddM>();
+    d.register_op::<FaddSf>();
+    d.register_asm::<FaddSf>();
+    d.register_mc::<FaddSf>();
+    d.register_op::<FaddpSf>();
+    d.register_asm::<FaddpSf>();
+    d.register_mc::<FaddpSf>();
+    d.register_op::<FbldM>();
+    d.register_asm::<FbldM>();
+    d.register_mc::<FbldM>();
+    d.register_op::<FbstpM>();
+    d.register_asm::<FbstpM>();
+    d.register_mc::<FbstpM>();
+    d.register_op::<Fchs>();
+    d.register_asm::<Fchs>();
+    d.register_mc::<Fchs>();
+    d.register_op::<FcmovbFs>();
+    d.register_asm::<FcmovbFs>();
+    d.register_mc::<FcmovbFs>();
+    d.register_op::<FcmovbeFs>();
+    d.register_asm::<FcmovbeFs>();
+    d.register_mc::<FcmovbeFs>();
+    d.register_op::<FcmoveFs>();
+    d.register_asm::<FcmoveFs>();
+    d.register_mc::<FcmoveFs>();
+    d.register_op::<FcmovnbFs>();
+    d.register_asm::<FcmovnbFs>();
+    d.register_mc::<FcmovnbFs>();
+    d.register_op::<FcmovnbeFs>();
+    d.register_asm::<FcmovnbeFs>();
+    d.register_mc::<FcmovnbeFs>();
+    d.register_op::<FcmovneFs>();
+    d.register_asm::<FcmovneFs>();
+    d.register_mc::<FcmovneFs>();
+    d.register_op::<FcmovnuFs>();
+    d.register_asm::<FcmovnuFs>();
+    d.register_mc::<FcmovnuFs>();
+    d.register_op::<FcmovuFs>();
+    d.register_asm::<FcmovuFs>();
+    d.register_mc::<FcmovuFs>();
+    d.register_op::<FcomM>();
+    d.register_asm::<FcomM>();
+    d.register_mc::<FcomM>();
+    d.register_op::<FcomS>();
+    d.register_asm::<FcomS>();
+    d.register_mc::<FcomS>();
+    d.register_op::<FcomiFs>();
+    d.register_asm::<FcomiFs>();
+    d.register_mc::<FcomiFs>();
+    d.register_op::<FcompM>();
+    d.register_asm::<FcompM>();
+    d.register_mc::<FcompM>();
+    d.register_op::<FcompS>();
+    d.register_asm::<FcompS>();
+    d.register_mc::<FcompS>();
+    d.register_op::<FcompiFs>();
+    d.register_asm::<FcompiFs>();
+    d.register_mc::<FcompiFs>();
+    d.register_op::<Fcompp>();
+    d.register_asm::<Fcompp>();
+    d.register_mc::<Fcompp>();
+    d.register_op::<Fcos>();
+    d.register_asm::<Fcos>();
+    d.register_mc::<Fcos>();
+    d.register_op::<Fdecstp>();
+    d.register_asm::<Fdecstp>();
+    d.register_mc::<Fdecstp>();
+    d.register_op::<FdivFs>();
+    d.register_asm::<FdivFs>();
+    d.register_mc::<FdivFs>();
+    d.register_op::<FdivM>();
+    d.register_asm::<FdivM>();
+    d.register_mc::<FdivM>();
+    d.register_op::<FdivSf>();
+    d.register_asm::<FdivSf>();
+    d.register_mc::<FdivSf>();
+    d.register_op::<FdivpSf>();
+    d.register_asm::<FdivpSf>();
+    d.register_mc::<FdivpSf>();
+    d.register_op::<FdivrFs>();
+    d.register_asm::<FdivrFs>();
+    d.register_mc::<FdivrFs>();
+    d.register_op::<FdivrM>();
+    d.register_asm::<FdivrM>();
+    d.register_mc::<FdivrM>();
+    d.register_op::<FdivrSf>();
+    d.register_asm::<FdivrSf>();
+    d.register_mc::<FdivrSf>();
+    d.register_op::<FdivrpSf>();
+    d.register_asm::<FdivrpSf>();
+    d.register_mc::<FdivrpSf>();
+    d.register_op::<Femms>();
+    d.register_asm::<Femms>();
+    d.register_mc::<Femms>();
+    d.register_op::<FfreeS>();
+    d.register_asm::<FfreeS>();
+    d.register_mc::<FfreeS>();
+    d.register_op::<FfreepS>();
+    d.register_asm::<FfreepS>();
+    d.register_mc::<FfreepS>();
+    d.register_op::<FiaddM>();
+    d.register_asm::<FiaddM>();
+    d.register_mc::<FiaddM>();
+    d.register_op::<FicomM>();
+    d.register_asm::<FicomM>();
+    d.register_mc::<FicomM>();
+    d.register_op::<FicompM>();
+    d.register_asm::<FicompM>();
+    d.register_mc::<FicompM>();
+    d.register_op::<FidivM>();
+    d.register_asm::<FidivM>();
+    d.register_mc::<FidivM>();
+    d.register_op::<FidivrM>();
+    d.register_asm::<FidivrM>();
+    d.register_mc::<FidivrM>();
+    d.register_op::<FildM>();
+    d.register_asm::<FildM>();
+    d.register_mc::<FildM>();
+    d.register_op::<FimulM>();
+    d.register_asm::<FimulM>();
+    d.register_mc::<FimulM>();
+    d.register_op::<Fincstp>();
+    d.register_asm::<Fincstp>();
+    d.register_mc::<Fincstp>();
+    d.register_op::<FistM>();
+    d.register_asm::<FistM>();
+    d.register_mc::<FistM>();
+    d.register_op::<FistpM>();
+    d.register_asm::<FistpM>();
+    d.register_mc::<FistpM>();
+    d.register_op::<FisttpM>();
+    d.register_asm::<FisttpM>();
+    d.register_mc::<FisttpM>();
+    d.register_op::<FisubM>();
+    d.register_asm::<FisubM>();
+    d.register_mc::<FisubM>();
+    d.register_op::<FisubrM>();
+    d.register_asm::<FisubrM>();
+    d.register_mc::<FisubrM>();
+    d.register_op::<Fld1>();
+    d.register_asm::<Fld1>();
+    d.register_mc::<Fld1>();
+    d.register_op::<FldM>();
+    d.register_asm::<FldM>();
+    d.register_mc::<FldM>();
+    d.register_op::<FldS>();
+    d.register_asm::<FldS>();
+    d.register_mc::<FldS>();
+    d.register_op::<FldcwM>();
+    d.register_asm::<FldcwM>();
+    d.register_mc::<FldcwM>();
+    d.register_op::<FldenvM>();
+    d.register_asm::<FldenvM>();
+    d.register_mc::<FldenvM>();
+    d.register_op::<Fldl2e>();
+    d.register_asm::<Fldl2e>();
+    d.register_mc::<Fldl2e>();
+    d.register_op::<Fldl2t>();
+    d.register_asm::<Fldl2t>();
+    d.register_mc::<Fldl2t>();
+    d.register_op::<Fldlg2>();
+    d.register_asm::<Fldlg2>();
+    d.register_mc::<Fldlg2>();
+    d.register_op::<Fldln2>();
+    d.register_asm::<Fldln2>();
+    d.register_mc::<Fldln2>();
+    d.register_op::<Fldpi>();
+    d.register_asm::<Fldpi>();
+    d.register_mc::<Fldpi>();
+    d.register_op::<Fldz>();
+    d.register_asm::<Fldz>();
+    d.register_mc::<Fldz>();
+    d.register_op::<FmulFs>();
+    d.register_asm::<FmulFs>();
+    d.register_mc::<FmulFs>();
+    d.register_op::<FmulM>();
+    d.register_asm::<FmulM>();
+    d.register_mc::<FmulM>();
+    d.register_op::<FmulSf>();
+    d.register_asm::<FmulSf>();
+    d.register_mc::<FmulSf>();
+    d.register_op::<FmulpSf>();
+    d.register_asm::<FmulpSf>();
+    d.register_mc::<FmulpSf>();
+    d.register_op::<Fnclex>();
+    d.register_asm::<Fnclex>();
+    d.register_mc::<Fnclex>();
+    d.register_op::<Fninit>();
+    d.register_asm::<Fninit>();
+    d.register_mc::<Fninit>();
+    d.register_op::<Fnop>();
+    d.register_asm::<Fnop>();
+    d.register_mc::<Fnop>();
+    d.register_op::<FnsaveM>();
+    d.register_asm::<FnsaveM>();
+    d.register_mc::<FnsaveM>();
+    d.register_op::<FnstcwM>();
+    d.register_asm::<FnstcwM>();
+    d.register_mc::<FnstcwM>();
+    d.register_op::<FnstenvM>();
+    d.register_asm::<FnstenvM>();
+    d.register_mc::<FnstenvM>();
+    d.register_op::<FnstswF>();
+    d.register_asm::<FnstswF>();
+    d.register_mc::<FnstswF>();
+    d.register_op::<FnstswM>();
+    d.register_asm::<FnstswM>();
+    d.register_mc::<FnstswM>();
+    d.register_op::<Fpatan>();
+    d.register_asm::<Fpatan>();
+    d.register_mc::<Fpatan>();
+    d.register_op::<Fprem>();
+    d.register_asm::<Fprem>();
+    d.register_mc::<Fprem>();
+    d.register_op::<Fprem1>();
+    d.register_asm::<Fprem1>();
+    d.register_mc::<Fprem1>();
+    d.register_op::<Fptan>();
+    d.register_asm::<Fptan>();
+    d.register_mc::<Fptan>();
+    d.register_op::<Frndint>();
+    d.register_asm::<Frndint>();
+    d.register_mc::<Frndint>();
+    d.register_op::<FrstorM>();
+    d.register_asm::<FrstorM>();
+    d.register_mc::<FrstorM>();
+    d.register_op::<Fscale>();
+    d.register_asm::<Fscale>();
+    d.register_mc::<Fscale>();
+    d.register_op::<Fsin>();
+    d.register_asm::<Fsin>();
+    d.register_mc::<Fsin>();
+    d.register_op::<Fsincos>();
+    d.register_asm::<Fsincos>();
+    d.register_mc::<Fsincos>();
+    d.register_op::<Fsqrt>();
+    d.register_asm::<Fsqrt>();
+    d.register_mc::<Fsqrt>();
+    d.register_op::<FstM>();
+    d.register_asm::<FstM>();
+    d.register_mc::<FstM>();
+    d.register_op::<FstS>();
+    d.register_asm::<FstS>();
+    d.register_mc::<FstS>();
+    d.register_op::<FstpM>();
+    d.register_asm::<FstpM>();
+    d.register_mc::<FstpM>();
+    d.register_op::<FstpS>();
+    d.register_asm::<FstpS>();
+    d.register_mc::<FstpS>();
+    d.register_op::<FsubFs>();
+    d.register_asm::<FsubFs>();
+    d.register_mc::<FsubFs>();
+    d.register_op::<FsubM>();
+    d.register_asm::<FsubM>();
+    d.register_mc::<FsubM>();
+    d.register_op::<FsubSf>();
+    d.register_asm::<FsubSf>();
+    d.register_mc::<FsubSf>();
+    d.register_op::<FsubpSf>();
+    d.register_asm::<FsubpSf>();
+    d.register_mc::<FsubpSf>();
+    d.register_op::<FsubrFs>();
+    d.register_asm::<FsubrFs>();
+    d.register_mc::<FsubrFs>();
+    d.register_op::<FsubrM>();
+    d.register_asm::<FsubrM>();
+    d.register_mc::<FsubrM>();
+    d.register_op::<FsubrSf>();
+    d.register_asm::<FsubrSf>();
+    d.register_mc::<FsubrSf>();
+    d.register_op::<FsubrpSf>();
+    d.register_asm::<FsubrpSf>();
+    d.register_mc::<FsubrpSf>();
+    d.register_op::<Ftst>();
+    d.register_asm::<Ftst>();
+    d.register_mc::<Ftst>();
+    d.register_op::<FucomS>();
+    d.register_asm::<FucomS>();
+    d.register_mc::<FucomS>();
+    d.register_op::<FucomiFs>();
+    d.register_asm::<FucomiFs>();
+    d.register_mc::<FucomiFs>();
+    d.register_op::<FucompS>();
+    d.register_asm::<FucompS>();
+    d.register_mc::<FucompS>();
+    d.register_op::<FucompiFs>();
+    d.register_asm::<FucompiFs>();
+    d.register_mc::<FucompiFs>();
+    d.register_op::<Fucompp>();
+    d.register_asm::<Fucompp>();
+    d.register_mc::<Fucompp>();
+    d.register_op::<Fxam>();
+    d.register_asm::<Fxam>();
+    d.register_mc::<Fxam>();
+    d.register_op::<FxchS>();
+    d.register_asm::<FxchS>();
+    d.register_mc::<FxchS>();
+    d.register_op::<Fxrstor64M>();
+    d.register_asm::<Fxrstor64M>();
+    d.register_mc::<Fxrstor64M>();
+    d.register_op::<FxrstorM>();
+    d.register_asm::<FxrstorM>();
+    d.register_mc::<FxrstorM>();
+    d.register_op::<Fxsave64M>();
+    d.register_asm::<Fxsave64M>();
+    d.register_mc::<Fxsave64M>();
+    d.register_op::<FxsaveM>();
+    d.register_asm::<FxsaveM>();
+    d.register_mc::<FxsaveM>();
+    d.register_op::<Fxtract>();
+    d.register_asm::<Fxtract>();
+    d.register_mc::<Fxtract>();
+    d.register_op::<Fyl2x>();
+    d.register_asm::<Fyl2x>();
+    d.register_mc::<Fyl2x>();
+    d.register_op::<Fyl2xp1>();
+    d.register_asm::<Fyl2xp1>();
+    d.register_mc::<Fyl2xp1>();
+    d.register_op::<Getsec>();
+    d.register_asm::<Getsec>();
+    d.register_mc::<Getsec>();
+    d.register_op::<Gf2p8affineinvqbRmi>();
+    d.register_asm::<Gf2p8affineinvqbRmi>();
+    d.register_mc::<Gf2p8affineinvqbRmi>();
+    d.register_op::<Gf2p8affineinvqbRri>();
+    d.register_asm::<Gf2p8affineinvqbRri>();
+    d.register_mc::<Gf2p8affineinvqbRri>();
+    d.register_op::<Gf2p8affineqbRmi>();
+    d.register_asm::<Gf2p8affineqbRmi>();
+    d.register_mc::<Gf2p8affineqbRmi>();
+    d.register_op::<Gf2p8affineqbRri>();
+    d.register_asm::<Gf2p8affineqbRri>();
+    d.register_mc::<Gf2p8affineqbRri>();
+    d.register_op::<Gf2p8mulbRm>();
+    d.register_asm::<Gf2p8mulbRm>();
+    d.register_mc::<Gf2p8mulbRm>();
+    d.register_op::<Gf2p8mulbRr>();
+    d.register_asm::<Gf2p8mulbRr>();
+    d.register_mc::<Gf2p8mulbRr>();
+    d.register_op::<HaddpdRm>();
+    d.register_asm::<HaddpdRm>();
+    d.register_mc::<HaddpdRm>();
+    d.register_op::<HaddpdRr>();
+    d.register_asm::<HaddpdRr>();
+    d.register_mc::<HaddpdRr>();
+    d.register_op::<HaddpsRm>();
+    d.register_asm::<HaddpsRm>();
+    d.register_mc::<HaddpsRm>();
+    d.register_op::<HaddpsRr>();
+    d.register_asm::<HaddpsRr>();
+    d.register_mc::<HaddpsRr>();
+    d.register_op::<HresetI>();
+    d.register_asm::<HresetI>();
+    d.register_mc::<HresetI>();
+    d.register_op::<HsubpdRm>();
+    d.register_asm::<HsubpdRm>();
+    d.register_mc::<HsubpdRm>();
+    d.register_op::<HsubpdRr>();
+    d.register_asm::<HsubpdRr>();
+    d.register_mc::<HsubpdRr>();
+    d.register_op::<HsubpsRm>();
+    d.register_asm::<HsubpsRm>();
+    d.register_mc::<HsubpsRm>();
+    d.register_op::<HsubpsRr>();
+    d.register_asm::<HsubpsRr>();
+    d.register_mc::<HsubpsRr>();
+    d.register_op::<Ibhf>();
+    d.register_asm::<Ibhf>();
+    d.register_mc::<Ibhf>();
+    d.register_op::<IdivEvexM>();
+    d.register_asm::<IdivEvexM>();
+    d.register_mc::<IdivEvexM>();
+    d.register_op::<IdivEvexR>();
+    d.register_asm::<IdivEvexR>();
+    d.register_mc::<IdivEvexR>();
+    d.register_op::<IdivM>();
+    d.register_asm::<IdivM>();
+    d.register_mc::<IdivM>();
+    d.register_op::<IdivNfM>();
+    d.register_asm::<IdivNfM>();
+    d.register_mc::<IdivNfM>();
+    d.register_op::<IdivNfR>();
+    d.register_asm::<IdivNfR>();
+    d.register_mc::<IdivNfR>();
+    d.register_op::<IdivR>();
+    d.register_asm::<IdivR>();
+    d.register_mc::<IdivR>();
+    d.register_op::<ImulEvexM16>();
+    d.register_asm::<ImulEvexM16>();
+    d.register_mc::<ImulEvexM16>();
+    d.register_op::<ImulEvexM32>();
+    d.register_asm::<ImulEvexM32>();
+    d.register_mc::<ImulEvexM32>();
+    d.register_op::<ImulEvexM64>();
+    d.register_asm::<ImulEvexM64>();
+    d.register_mc::<ImulEvexM64>();
+    d.register_op::<ImulEvexM8>();
+    d.register_asm::<ImulEvexM8>();
+    d.register_mc::<ImulEvexM8>();
+    d.register_op::<ImulEvexR16>();
+    d.register_asm::<ImulEvexR16>();
+    d.register_mc::<ImulEvexR16>();
+    d.register_op::<ImulEvexR32>();
+    d.register_asm::<ImulEvexR32>();
+    d.register_mc::<ImulEvexR32>();
+    d.register_op::<ImulEvexR64>();
+    d.register_asm::<ImulEvexR64>();
+    d.register_mc::<ImulEvexR64>();
+    d.register_op::<ImulEvexR8>();
+    d.register_asm::<ImulEvexR8>();
+    d.register_mc::<ImulEvexR8>();
+    d.register_op::<ImulEvexRm>();
+    d.register_asm::<ImulEvexRm>();
+    d.register_mc::<ImulEvexRm>();
+    d.register_op::<ImulEvexRmi>();
+    d.register_asm::<ImulEvexRmi>();
+    d.register_mc::<ImulEvexRmi>();
+    d.register_op::<ImulEvexRr>();
+    d.register_asm::<ImulEvexRr>();
+    d.register_mc::<ImulEvexRr>();
+    d.register_op::<ImulEvexRri>();
+    d.register_asm::<ImulEvexRri>();
+    d.register_mc::<ImulEvexRri>();
+    d.register_op::<ImulM16>();
+    d.register_asm::<ImulM16>();
+    d.register_mc::<ImulM16>();
+    d.register_op::<ImulM32>();
+    d.register_asm::<ImulM32>();
+    d.register_mc::<ImulM32>();
+    d.register_op::<ImulM64>();
+    d.register_asm::<ImulM64>();
+    d.register_mc::<ImulM64>();
+    d.register_op::<ImulM8>();
+    d.register_asm::<ImulM8>();
+    d.register_mc::<ImulM8>();
+    d.register_op::<ImulNfM16>();
+    d.register_asm::<ImulNfM16>();
+    d.register_mc::<ImulNfM16>();
+    d.register_op::<ImulNfM32>();
+    d.register_asm::<ImulNfM32>();
+    d.register_mc::<ImulNfM32>();
+    d.register_op::<ImulNfM64>();
+    d.register_asm::<ImulNfM64>();
+    d.register_mc::<ImulNfM64>();
+    d.register_op::<ImulNfM8>();
+    d.register_asm::<ImulNfM8>();
+    d.register_mc::<ImulNfM8>();
+    d.register_op::<ImulNfR16>();
+    d.register_asm::<ImulNfR16>();
+    d.register_mc::<ImulNfR16>();
+    d.register_op::<ImulNfR32>();
+    d.register_asm::<ImulNfR32>();
+    d.register_mc::<ImulNfR32>();
+    d.register_op::<ImulNfR64>();
+    d.register_asm::<ImulNfR64>();
+    d.register_mc::<ImulNfR64>();
+    d.register_op::<ImulNfR8>();
+    d.register_asm::<ImulNfR8>();
+    d.register_mc::<ImulNfR8>();
+    d.register_op::<ImulNfRm>();
+    d.register_asm::<ImulNfRm>();
+    d.register_mc::<ImulNfRm>();
+    d.register_op::<ImulNfRmi>();
+    d.register_asm::<ImulNfRmi>();
+    d.register_mc::<ImulNfRmi>();
+    d.register_op::<ImulNfRr>();
+    d.register_asm::<ImulNfRr>();
+    d.register_mc::<ImulNfRr>();
+    d.register_op::<ImulNfRri>();
+    d.register_asm::<ImulNfRri>();
+    d.register_mc::<ImulNfRri>();
+    d.register_op::<ImulNfRrm>();
+    d.register_asm::<ImulNfRrm>();
+    d.register_mc::<ImulNfRrm>();
+    d.register_op::<ImulNfRrr>();
+    d.register_asm::<ImulNfRrr>();
+    d.register_mc::<ImulNfRrr>();
+    d.register_op::<ImulR16>();
+    d.register_asm::<ImulR16>();
+    d.register_mc::<ImulR16>();
+    d.register_op::<ImulR32>();
+    d.register_asm::<ImulR32>();
+    d.register_mc::<ImulR32>();
+    d.register_op::<ImulR64>();
+    d.register_asm::<ImulR64>();
+    d.register_mc::<ImulR64>();
+    d.register_op::<ImulR8>();
+    d.register_asm::<ImulR8>();
+    d.register_mc::<ImulR8>();
+    d.register_op::<ImulRm>();
+    d.register_asm::<ImulRm>();
+    d.register_mc::<ImulRm>();
+    d.register_op::<ImulRmi>();
+    d.register_asm::<ImulRmi>();
+    d.register_mc::<ImulRmi>();
+    d.register_op::<ImulRr>();
+    d.register_asm::<ImulRr>();
+    d.register_mc::<ImulRr>();
+    d.register_op::<ImulRri>();
+    d.register_asm::<ImulRri>();
+    d.register_mc::<ImulRri>();
+    d.register_op::<ImulRrm>();
+    d.register_asm::<ImulRrm>();
+    d.register_mc::<ImulRrm>();
+    d.register_op::<ImulRrr>();
+    d.register_asm::<ImulRrr>();
+    d.register_mc::<ImulRrr>();
+    d.register_op::<ImulzuRmi>();
+    d.register_asm::<ImulzuRmi>();
+    d.register_mc::<ImulzuRmi>();
+    d.register_op::<ImulzuRri>();
+    d.register_asm::<ImulzuRri>();
+    d.register_mc::<ImulzuRri>();
+    d.register_op::<InFf>();
+    d.register_asm::<InFf>();
+    d.register_mc::<InFf>();
+    d.register_op::<InFi>();
+    d.register_asm::<InFi>();
+    d.register_mc::<InFi>();
+    d.register_op::<IncEvexM>();
+    d.register_asm::<IncEvexM>();
+    d.register_mc::<IncEvexM>();
+    d.register_op::<IncEvexR>();
+    d.register_asm::<IncEvexR>();
+    d.register_mc::<IncEvexR>();
+    d.register_op::<IncM>();
+    d.register_asm::<IncM>();
+    d.register_mc::<IncM>();
+    d.register_op::<IncNfM>();
+    d.register_asm::<IncNfM>();
+    d.register_mc::<IncNfM>();
+    d.register_op::<IncNfR>();
+    d.register_asm::<IncNfR>();
+    d.register_mc::<IncNfR>();
+    d.register_op::<IncNfRm>();
+    d.register_asm::<IncNfRm>();
+    d.register_mc::<IncNfRm>();
+    d.register_op::<IncNfRr>();
+    d.register_asm::<IncNfRr>();
+    d.register_mc::<IncNfRr>();
+    d.register_op::<IncR>();
+    d.register_asm::<IncR>();
+    d.register_mc::<IncR>();
+    d.register_op::<IncRm>();
+    d.register_asm::<IncRm>();
+    d.register_mc::<IncRm>();
+    d.register_op::<IncRr>();
+    d.register_asm::<IncRr>();
+    d.register_mc::<IncRr>();
+    d.register_op::<IncsspdR>();
+    d.register_asm::<IncsspdR>();
+    d.register_mc::<IncsspdR>();
+    d.register_op::<IncsspqR>();
+    d.register_asm::<IncsspqR>();
+    d.register_mc::<IncsspqR>();
+    d.register_op::<InsbQf>();
+    d.register_asm::<InsbQf>();
+    d.register_mc::<InsbQf>();
+    d.register_op::<InsdQf>();
+    d.register_asm::<InsdQf>();
+    d.register_mc::<InsdQf>();
+    d.register_op::<InsertpsRmi>();
+    d.register_asm::<InsertpsRmi>();
+    d.register_mc::<InsertpsRmi>();
+    d.register_op::<InsertpsRri>();
+    d.register_asm::<InsertpsRri>();
+    d.register_mc::<InsertpsRri>();
+    d.register_op::<InsertqRr>();
+    d.register_asm::<InsertqRr>();
+    d.register_mc::<InsertqRr>();
+    d.register_op::<InsertqRrii>();
+    d.register_asm::<InsertqRrii>();
+    d.register_mc::<InsertqRrii>();
+    d.register_op::<InswQf>();
+    d.register_asm::<InswQf>();
+    d.register_mc::<InswQf>();
+    d.register_op::<IntI>();
+    d.register_asm::<IntI>();
+    d.register_mc::<IntI>();
+    d.register_op::<Into>();
+    d.register_asm::<Into>();
+    d.register_mc::<Into>();
+    d.register_op::<Invd>();
+    d.register_asm::<Invd>();
+    d.register_mc::<Invd>();
+    d.register_op::<InveptRm>();
+    d.register_asm::<InveptRm>();
+    d.register_mc::<InveptRm>();
+    d.register_op::<InvlpgM>();
+    d.register_asm::<InvlpgM>();
+    d.register_mc::<InvlpgM>();
+    d.register_op::<Invlpga32>();
+    d.register_asm::<Invlpga32>();
+    d.register_mc::<Invlpga32>();
+    d.register_op::<Invlpga64>();
+    d.register_asm::<Invlpga64>();
+    d.register_mc::<Invlpga64>();
+    d.register_op::<Invlpgb32>();
+    d.register_asm::<Invlpgb32>();
+    d.register_mc::<Invlpgb32>();
+    d.register_op::<Invlpgb64>();
+    d.register_asm::<Invlpgb64>();
+    d.register_mc::<Invlpgb64>();
+    d.register_op::<InvpcidRm>();
+    d.register_asm::<InvpcidRm>();
+    d.register_mc::<InvpcidRm>();
+    d.register_op::<InvvpidRm>();
+    d.register_asm::<InvvpidRm>();
+    d.register_mc::<InvvpidRm>();
+    d.register_op::<Iret>();
+    d.register_asm::<Iret>();
+    d.register_mc::<Iret>();
+    d.register_op::<Iretd>();
+    d.register_asm::<Iretd>();
+    d.register_mc::<Iretd>();
+    d.register_op::<Iretq>();
+    d.register_asm::<Iretq>();
+    d.register_mc::<Iretq>();
+    d.register_op::<JmpM>();
+    d.register_asm::<JmpM>();
+    d.register_mc::<JmpM>();
+    d.register_op::<JmpR>();
+    d.register_asm::<JmpR>();
+    d.register_mc::<JmpR>();
+    d.register_op::<JmpabsI>();
+    d.register_asm::<JmpabsI>();
+    d.register_mc::<JmpabsI>();
+    d.register_op::<KaddbRrr>();
+    d.register_asm::<KaddbRrr>();
+    d.register_mc::<KaddbRrr>();
+    d.register_op::<KadddRrr>();
+    d.register_asm::<KadddRrr>();
+    d.register_mc::<KadddRrr>();
+    d.register_op::<KaddqRrr>();
+    d.register_asm::<KaddqRrr>();
+    d.register_mc::<KaddqRrr>();
+    d.register_op::<KaddwRrr>();
+    d.register_asm::<KaddwRrr>();
+    d.register_mc::<KaddwRrr>();
+    d.register_op::<KandbRrr>();
+    d.register_asm::<KandbRrr>();
+    d.register_mc::<KandbRrr>();
+    d.register_op::<KanddRrr>();
+    d.register_asm::<KanddRrr>();
+    d.register_mc::<KanddRrr>();
+    d.register_op::<KandnbRrr>();
+    d.register_asm::<KandnbRrr>();
+    d.register_mc::<KandnbRrr>();
+    d.register_op::<KandndRrr>();
+    d.register_asm::<KandndRrr>();
+    d.register_mc::<KandndRrr>();
+    d.register_op::<KandnqRrr>();
+    d.register_asm::<KandnqRrr>();
+    d.register_mc::<KandnqRrr>();
+    d.register_op::<KandnwRrr>();
+    d.register_asm::<KandnwRrr>();
+    d.register_mc::<KandnwRrr>();
+    d.register_op::<KandqRrr>();
+    d.register_asm::<KandqRrr>();
+    d.register_mc::<KandqRrr>();
+    d.register_op::<KandwRrr>();
+    d.register_asm::<KandwRrr>();
+    d.register_mc::<KandwRrr>();
+    d.register_op::<KmovbEvexRr>();
+    d.register_asm::<KmovbEvexRr>();
+    d.register_mc::<KmovbEvexRr>();
+    d.register_op::<KmovbGk>();
+    d.register_asm::<KmovbGk>();
+    d.register_mc::<KmovbGk>();
+    d.register_op::<KmovbKg>();
+    d.register_asm::<KmovbKg>();
+    d.register_mc::<KmovbKg>();
+    d.register_op::<KmovbKk>();
+    d.register_asm::<KmovbKk>();
+    d.register_mc::<KmovbKk>();
+    d.register_op::<KmovbMr>();
+    d.register_asm::<KmovbMr>();
+    d.register_mc::<KmovbMr>();
+    d.register_op::<KmovbRm>();
+    d.register_asm::<KmovbRm>();
+    d.register_mc::<KmovbRm>();
+    d.register_op::<KmovdEvexRr>();
+    d.register_asm::<KmovdEvexRr>();
+    d.register_mc::<KmovdEvexRr>();
+    d.register_op::<KmovdGk>();
+    d.register_asm::<KmovdGk>();
+    d.register_mc::<KmovdGk>();
+    d.register_op::<KmovdKg>();
+    d.register_asm::<KmovdKg>();
+    d.register_mc::<KmovdKg>();
+    d.register_op::<KmovdKk>();
+    d.register_asm::<KmovdKk>();
+    d.register_mc::<KmovdKk>();
+    d.register_op::<KmovdMr>();
+    d.register_asm::<KmovdMr>();
+    d.register_mc::<KmovdMr>();
+    d.register_op::<KmovdRm>();
+    d.register_asm::<KmovdRm>();
+    d.register_mc::<KmovdRm>();
+    d.register_op::<KmovqEvexRr>();
+    d.register_asm::<KmovqEvexRr>();
+    d.register_mc::<KmovqEvexRr>();
+    d.register_op::<KmovqGk>();
+    d.register_asm::<KmovqGk>();
+    d.register_mc::<KmovqGk>();
+    d.register_op::<KmovqKg>();
+    d.register_asm::<KmovqKg>();
+    d.register_mc::<KmovqKg>();
+    d.register_op::<KmovqKk>();
+    d.register_asm::<KmovqKk>();
+    d.register_mc::<KmovqKk>();
+    d.register_op::<KmovqMr>();
+    d.register_asm::<KmovqMr>();
+    d.register_mc::<KmovqMr>();
+    d.register_op::<KmovqRm>();
+    d.register_asm::<KmovqRm>();
+    d.register_mc::<KmovqRm>();
+    d.register_op::<KmovwEvexRr>();
+    d.register_asm::<KmovwEvexRr>();
+    d.register_mc::<KmovwEvexRr>();
+    d.register_op::<KmovwGk>();
+    d.register_asm::<KmovwGk>();
+    d.register_mc::<KmovwGk>();
+    d.register_op::<KmovwKg>();
+    d.register_asm::<KmovwKg>();
+    d.register_mc::<KmovwKg>();
+    d.register_op::<KmovwKk>();
+    d.register_asm::<KmovwKk>();
+    d.register_mc::<KmovwKk>();
+    d.register_op::<KmovwMr>();
+    d.register_asm::<KmovwMr>();
+    d.register_mc::<KmovwMr>();
+    d.register_op::<KmovwRm>();
+    d.register_asm::<KmovwRm>();
+    d.register_mc::<KmovwRm>();
+    d.register_op::<KnotbRr>();
+    d.register_asm::<KnotbRr>();
+    d.register_mc::<KnotbRr>();
+    d.register_op::<KnotdRr>();
+    d.register_asm::<KnotdRr>();
+    d.register_mc::<KnotdRr>();
+    d.register_op::<KnotqRr>();
+    d.register_asm::<KnotqRr>();
+    d.register_mc::<KnotqRr>();
+    d.register_op::<KnotwRr>();
+    d.register_asm::<KnotwRr>();
+    d.register_mc::<KnotwRr>();
+    d.register_op::<KorbRrr>();
+    d.register_asm::<KorbRrr>();
+    d.register_mc::<KorbRrr>();
+    d.register_op::<KordRrr>();
+    d.register_asm::<KordRrr>();
+    d.register_mc::<KordRrr>();
+    d.register_op::<KorqRrr>();
+    d.register_asm::<KorqRrr>();
+    d.register_mc::<KorqRrr>();
+    d.register_op::<KortestbRr>();
+    d.register_asm::<KortestbRr>();
+    d.register_mc::<KortestbRr>();
+    d.register_op::<KortestdRr>();
+    d.register_asm::<KortestdRr>();
+    d.register_mc::<KortestdRr>();
+    d.register_op::<KortestqRr>();
+    d.register_asm::<KortestqRr>();
+    d.register_mc::<KortestqRr>();
+    d.register_op::<KortestwRr>();
+    d.register_asm::<KortestwRr>();
+    d.register_mc::<KortestwRr>();
+    d.register_op::<KorwRrr>();
+    d.register_asm::<KorwRrr>();
+    d.register_mc::<KorwRrr>();
+    d.register_op::<KshiftlbRri>();
+    d.register_asm::<KshiftlbRri>();
+    d.register_mc::<KshiftlbRri>();
+    d.register_op::<KshiftldRri>();
+    d.register_asm::<KshiftldRri>();
+    d.register_mc::<KshiftldRri>();
+    d.register_op::<KshiftlqRri>();
+    d.register_asm::<KshiftlqRri>();
+    d.register_mc::<KshiftlqRri>();
+    d.register_op::<KshiftlwRri>();
+    d.register_asm::<KshiftlwRri>();
+    d.register_mc::<KshiftlwRri>();
+    d.register_op::<KshiftrbRri>();
+    d.register_asm::<KshiftrbRri>();
+    d.register_mc::<KshiftrbRri>();
+    d.register_op::<KshiftrdRri>();
+    d.register_asm::<KshiftrdRri>();
+    d.register_mc::<KshiftrdRri>();
+    d.register_op::<KshiftrqRri>();
+    d.register_asm::<KshiftrqRri>();
+    d.register_mc::<KshiftrqRri>();
+    d.register_op::<KshiftrwRri>();
+    d.register_asm::<KshiftrwRri>();
+    d.register_mc::<KshiftrwRri>();
+    d.register_op::<KtestbRr>();
+    d.register_asm::<KtestbRr>();
+    d.register_mc::<KtestbRr>();
+    d.register_op::<KtestdRr>();
+    d.register_asm::<KtestdRr>();
+    d.register_mc::<KtestdRr>();
+    d.register_op::<KtestqRr>();
+    d.register_asm::<KtestqRr>();
+    d.register_mc::<KtestqRr>();
+    d.register_op::<KtestwRr>();
+    d.register_asm::<KtestwRr>();
+    d.register_mc::<KtestwRr>();
+    d.register_op::<KunpckbwRrr>();
+    d.register_asm::<KunpckbwRrr>();
+    d.register_mc::<KunpckbwRrr>();
+    d.register_op::<KunpckdqRrr>();
+    d.register_asm::<KunpckdqRrr>();
+    d.register_mc::<KunpckdqRrr>();
+    d.register_op::<KunpckwdRrr>();
+    d.register_asm::<KunpckwdRrr>();
+    d.register_mc::<KunpckwdRrr>();
+    d.register_op::<KxnorbRrr>();
+    d.register_asm::<KxnorbRrr>();
+    d.register_mc::<KxnorbRrr>();
+    d.register_op::<KxnordRrr>();
+    d.register_asm::<KxnordRrr>();
+    d.register_mc::<KxnordRrr>();
+    d.register_op::<KxnorqRrr>();
+    d.register_asm::<KxnorqRrr>();
+    d.register_mc::<KxnorqRrr>();
+    d.register_op::<KxnorwRrr>();
+    d.register_asm::<KxnorwRrr>();
+    d.register_mc::<KxnorwRrr>();
+    d.register_op::<KxorbRrr>();
+    d.register_asm::<KxorbRrr>();
+    d.register_mc::<KxorbRrr>();
+    d.register_op::<KxordRrr>();
+    d.register_asm::<KxordRrr>();
+    d.register_mc::<KxordRrr>();
+    d.register_op::<KxorqRrr>();
+    d.register_asm::<KxorqRrr>();
+    d.register_mc::<KxorqRrr>();
+    d.register_op::<KxorwRrr>();
+    d.register_asm::<KxorwRrr>();
+    d.register_mc::<KxorwRrr>();
+    d.register_op::<Lahf>();
+    d.register_asm::<Lahf>();
+    d.register_mc::<Lahf>();
+    d.register_op::<LarRm>();
+    d.register_asm::<LarRm>();
+    d.register_mc::<LarRm>();
+    d.register_op::<LarRr>();
+    d.register_asm::<LarRr>();
+    d.register_mc::<LarRr>();
+    d.register_op::<LcallIi>();
+    d.register_asm::<LcallIi>();
+    d.register_mc::<LcallIi>();
+    d.register_op::<LcallM32>();
+    d.register_asm::<LcallM32>();
+    d.register_mc::<LcallM32>();
+    d.register_op::<LcallM64>();
+    d.register_asm::<LcallM64>();
+    d.register_mc::<LcallM64>();
+    d.register_op::<LddquRm>();
+    d.register_asm::<LddquRm>();
+    d.register_mc::<LddquRm>();
+    d.register_op::<LdmxcsrM>();
+    d.register_asm::<LdmxcsrM>();
+    d.register_mc::<LdmxcsrM>();
+    d.register_op::<LdsRm>();
+    d.register_asm::<LdsRm>();
+    d.register_mc::<LdsRm>();
+    d.register_op::<LdtilecfgM>();
+    d.register_asm::<LdtilecfgM>();
+    d.register_mc::<LdtilecfgM>();
+    d.register_op::<LeaRm>();
+    d.register_asm::<LeaRm>();
+    d.register_mc::<LeaRm>();
+    d.register_op::<Leave32>();
+    d.register_asm::<Leave32>();
+    d.register_mc::<Leave32>();
+    d.register_op::<Leave64>();
+    d.register_asm::<Leave64>();
+    d.register_mc::<Leave64>();
+    d.register_op::<LesRm>();
+    d.register_asm::<LesRm>();
+    d.register_mc::<LesRm>();
+    d.register_op::<Lfence>();
+    d.register_asm::<Lfence>();
+    d.register_mc::<Lfence>();
+    d.register_op::<LfsRm>();
+    d.register_asm::<LfsRm>();
+    d.register_mc::<LfsRm>();
+    d.register_op::<LgdtM>();
+    d.register_asm::<LgdtM>();
+    d.register_mc::<LgdtM>();
+    d.register_op::<LgdtdM>();
+    d.register_asm::<LgdtdM>();
+    d.register_mc::<LgdtdM>();
+    d.register_op::<LgdtwM>();
+    d.register_asm::<LgdtwM>();
+    d.register_mc::<LgdtwM>();
+    d.register_op::<LgsRm>();
+    d.register_asm::<LgsRm>();
+    d.register_mc::<LgsRm>();
+    d.register_op::<LidtM>();
+    d.register_asm::<LidtM>();
+    d.register_mc::<LidtM>();
+    d.register_op::<LidtdM>();
+    d.register_asm::<LidtdM>();
+    d.register_mc::<LidtdM>();
+    d.register_op::<LidtwM>();
+    d.register_asm::<LidtwM>();
+    d.register_mc::<LidtwM>();
+    d.register_op::<LjmpIi>();
+    d.register_asm::<LjmpIi>();
+    d.register_mc::<LjmpIi>();
+    d.register_op::<LjmpM>();
+    d.register_asm::<LjmpM>();
+    d.register_mc::<LjmpM>();
+    d.register_op::<LkgsM>();
+    d.register_asm::<LkgsM>();
+    d.register_mc::<LkgsM>();
+    d.register_op::<LkgsR>();
+    d.register_asm::<LkgsR>();
+    d.register_mc::<LkgsR>();
+    d.register_op::<LldtM>();
+    d.register_asm::<LldtM>();
+    d.register_mc::<LldtM>();
+    d.register_op::<LldtR>();
+    d.register_asm::<LldtR>();
+    d.register_mc::<LldtR>();
+    d.register_op::<LlwpcbR>();
+    d.register_asm::<LlwpcbR>();
+    d.register_mc::<LlwpcbR>();
+    d.register_op::<LmswM>();
+    d.register_asm::<LmswM>();
+    d.register_mc::<LmswM>();
+    d.register_op::<LmswR>();
+    d.register_asm::<LmswR>();
+    d.register_mc::<LmswR>();
+    d.register_op::<LoadiwkeyRr>();
+    d.register_asm::<LoadiwkeyRr>();
+    d.register_mc::<LoadiwkeyRr>();
+    d.register_op::<LodsbFq>();
+    d.register_asm::<LodsbFq>();
+    d.register_mc::<LodsbFq>();
+    d.register_op::<LodsdFq>();
+    d.register_asm::<LodsdFq>();
+    d.register_mc::<LodsdFq>();
+    d.register_op::<LodsqFq>();
+    d.register_asm::<LodsqFq>();
+    d.register_mc::<LodsqFq>();
+    d.register_op::<LodswFq>();
+    d.register_asm::<LodswFq>();
+    d.register_mc::<LodswFq>();
+    d.register_op::<LslRm>();
+    d.register_asm::<LslRm>();
+    d.register_mc::<LslRm>();
+    d.register_op::<LslRr>();
+    d.register_asm::<LslRr>();
+    d.register_mc::<LslRr>();
+    d.register_op::<LssRm>();
+    d.register_asm::<LssRm>();
+    d.register_mc::<LssRm>();
+    d.register_op::<LtrM>();
+    d.register_asm::<LtrM>();
+    d.register_mc::<LtrM>();
+    d.register_op::<LtrR>();
+    d.register_asm::<LtrR>();
+    d.register_mc::<LtrR>();
+    d.register_op::<LwpinsRmi>();
+    d.register_asm::<LwpinsRmi>();
+    d.register_mc::<LwpinsRmi>();
+    d.register_op::<LwpinsRri>();
+    d.register_asm::<LwpinsRri>();
+    d.register_mc::<LwpinsRri>();
+    d.register_op::<LwpvalRmi>();
+    d.register_asm::<LwpvalRmi>();
+    d.register_mc::<LwpvalRmi>();
+    d.register_op::<LwpvalRri>();
+    d.register_asm::<LwpvalRri>();
+    d.register_mc::<LwpvalRri>();
+    d.register_op::<LzcntEvexRm>();
+    d.register_asm::<LzcntEvexRm>();
+    d.register_mc::<LzcntEvexRm>();
+    d.register_op::<LzcntEvexRr>();
+    d.register_asm::<LzcntEvexRr>();
+    d.register_mc::<LzcntEvexRr>();
+    d.register_op::<LzcntNfRm>();
+    d.register_asm::<LzcntNfRm>();
+    d.register_mc::<LzcntNfRm>();
+    d.register_op::<LzcntNfRr>();
+    d.register_asm::<LzcntNfRr>();
+    d.register_mc::<LzcntNfRr>();
+    d.register_op::<LzcntRm>();
+    d.register_asm::<LzcntRm>();
+    d.register_mc::<LzcntRm>();
+    d.register_op::<LzcntRr>();
+    d.register_asm::<LzcntRr>();
+    d.register_mc::<LzcntRr>();
+    d.register_op::<MaskmovdquRr32>();
+    d.register_asm::<MaskmovdquRr32>();
+    d.register_mc::<MaskmovdquRr32>();
+    d.register_op::<MaskmovdquRr64>();
+    d.register_asm::<MaskmovdquRr64>();
+    d.register_mc::<MaskmovdquRr64>();
+    d.register_op::<MaskmovqRr32>();
+    d.register_asm::<MaskmovqRr32>();
+    d.register_mc::<MaskmovqRr32>();
+    d.register_op::<MaskmovqRr64>();
+    d.register_asm::<MaskmovqRr64>();
+    d.register_mc::<MaskmovqRr64>();
+    d.register_op::<MaxpdRm>();
+    d.register_asm::<MaxpdRm>();
+    d.register_mc::<MaxpdRm>();
+    d.register_op::<MaxpdRr>();
+    d.register_asm::<MaxpdRr>();
+    d.register_mc::<MaxpdRr>();
+    d.register_op::<MaxpsRm>();
+    d.register_asm::<MaxpsRm>();
+    d.register_mc::<MaxpsRm>();
+    d.register_op::<MaxpsRr>();
+    d.register_asm::<MaxpsRr>();
+    d.register_mc::<MaxpsRr>();
+    d.register_op::<MaxsdRm>();
+    d.register_asm::<MaxsdRm>();
+    d.register_mc::<MaxsdRm>();
+    d.register_op::<MaxsdRr>();
+    d.register_asm::<MaxsdRr>();
+    d.register_mc::<MaxsdRr>();
+    d.register_op::<MaxssRm>();
+    d.register_asm::<MaxssRm>();
+    d.register_mc::<MaxssRm>();
+    d.register_op::<MaxssRr>();
+    d.register_asm::<MaxssRr>();
+    d.register_mc::<MaxssRr>();
+    d.register_op::<Mfence>();
+    d.register_asm::<Mfence>();
+    d.register_mc::<Mfence>();
+    d.register_op::<MinpdRm>();
+    d.register_asm::<MinpdRm>();
+    d.register_mc::<MinpdRm>();
+    d.register_op::<MinpdRr>();
+    d.register_asm::<MinpdRr>();
+    d.register_mc::<MinpdRr>();
+    d.register_op::<MinpsRm>();
+    d.register_asm::<MinpsRm>();
+    d.register_mc::<MinpsRm>();
+    d.register_op::<MinpsRr>();
+    d.register_asm::<MinpsRr>();
+    d.register_mc::<MinpsRr>();
+    d.register_op::<MinsdRm>();
+    d.register_asm::<MinsdRm>();
+    d.register_mc::<MinsdRm>();
+    d.register_op::<MinsdRr>();
+    d.register_asm::<MinsdRr>();
+    d.register_mc::<MinsdRr>();
+    d.register_op::<MinssRm>();
+    d.register_asm::<MinssRm>();
+    d.register_mc::<MinssRm>();
+    d.register_op::<MinssRr>();
+    d.register_asm::<MinssRr>();
+    d.register_mc::<MinssRr>();
+    d.register_op::<Monitor32>();
+    d.register_asm::<Monitor32>();
+    d.register_mc::<Monitor32>();
+    d.register_op::<Monitor64>();
+    d.register_asm::<Monitor64>();
+    d.register_mc::<Monitor64>();
+    d.register_op::<Monitorx32>();
+    d.register_asm::<Monitorx32>();
+    d.register_mc::<Monitorx32>();
+    d.register_op::<Monitorx64>();
+    d.register_asm::<Monitorx64>();
+    d.register_mc::<Monitorx64>();
+    d.register_op::<Montmul>();
+    d.register_asm::<Montmul>();
+    d.register_mc::<Montmul>();
+    d.register_op::<MovCr>();
+    d.register_asm::<MovCr>();
+    d.register_mc::<MovCr>();
+    d.register_op::<MovDr>();
+    d.register_asm::<MovDr>();
+    d.register_mc::<MovDr>();
+    d.register_op::<MovFm>();
+    d.register_asm::<MovFm>();
+    d.register_mc::<MovFm>();
+    d.register_op::<MovMf>();
+    d.register_asm::<MovMf>();
+    d.register_mc::<MovMf>();
+    d.register_op::<MovMy>();
+    d.register_asm::<MovMy>();
+    d.register_mc::<MovMy>();
+    d.register_op::<MovRc>();
+    d.register_asm::<MovRc>();
+    d.register_mc::<MovRc>();
+    d.register_op::<MovRd>();
+    d.register_asm::<MovRd>();
+    d.register_mc::<MovRd>();
+    d.register_op::<MovRy16>();
+    d.register_asm::<MovRy16>();
+    d.register_mc::<MovRy16>();
+    d.register_op::<MovRy32>();
+    d.register_asm::<MovRy32>();
+    d.register_mc::<MovRy32>();
+    d.register_op::<MovRy64>();
+    d.register_asm::<MovRy64>();
+    d.register_mc::<MovRy64>();
+    d.register_op::<MovYm>();
+    d.register_asm::<MovYm>();
+    d.register_mc::<MovYm>();
+    d.register_op::<MovYr>();
+    d.register_asm::<MovYr>();
+    d.register_mc::<MovYr>();
+    d.register_op::<MovabsFm>();
+    d.register_asm::<MovabsFm>();
+    d.register_mc::<MovabsFm>();
+    d.register_op::<MovabsMf>();
+    d.register_asm::<MovabsMf>();
+    d.register_mc::<MovabsMf>();
+    d.register_op::<MovabsRi>();
+    d.register_asm::<MovabsRi>();
+    d.register_mc::<MovabsRi>();
+    d.register_op::<MovapdMr>();
+    d.register_asm::<MovapdMr>();
+    d.register_mc::<MovapdMr>();
+    d.register_op::<MovapdRm>();
+    d.register_asm::<MovapdRm>();
+    d.register_mc::<MovapdRm>();
+    d.register_op::<MovapdRr>();
+    d.register_asm::<MovapdRr>();
+    d.register_mc::<MovapdRr>();
+    d.register_op::<MovapsMr>();
+    d.register_asm::<MovapsMr>();
+    d.register_mc::<MovapsMr>();
+    d.register_op::<MovapsRm>();
+    d.register_asm::<MovapsRm>();
+    d.register_mc::<MovapsRm>();
+    d.register_op::<MovapsRr>();
+    d.register_asm::<MovapsRr>();
+    d.register_mc::<MovapsRr>();
+    d.register_op::<MovbeMr>();
+    d.register_asm::<MovbeMr>();
+    d.register_mc::<MovbeMr>();
+    d.register_op::<MovbeRm>();
+    d.register_asm::<MovbeRm>();
+    d.register_mc::<MovbeRm>();
+    d.register_op::<MovbeRr>();
+    d.register_asm::<MovbeRr>();
+    d.register_mc::<MovbeRr>();
+    d.register_op::<MovdGr>();
+    d.register_asm::<MovdGr>();
+    d.register_mc::<MovdGr>();
+    d.register_op::<MovdGx>();
+    d.register_asm::<MovdGx>();
+    d.register_mc::<MovdGx>();
+    d.register_op::<MovdMr>();
+    d.register_asm::<MovdMr>();
+    d.register_mc::<MovdMr>();
+    d.register_op::<MovdMx>();
+    d.register_asm::<MovdMx>();
+    d.register_mc::<MovdMx>();
+    d.register_op::<MovdRg>();
+    d.register_asm::<MovdRg>();
+    d.register_mc::<MovdRg>();
+    d.register_op::<MovdRm>();
+    d.register_asm::<MovdRm>();
+    d.register_mc::<MovdRm>();
+    d.register_op::<MovdXg>();
+    d.register_asm::<MovdXg>();
+    d.register_mc::<MovdXg>();
+    d.register_op::<MovdXm>();
+    d.register_asm::<MovdXm>();
+    d.register_mc::<MovdXm>();
+    d.register_op::<MovddupRm>();
+    d.register_asm::<MovddupRm>();
+    d.register_mc::<MovddupRm>();
+    d.register_op::<MovddupRr>();
+    d.register_asm::<MovddupRr>();
+    d.register_mc::<MovddupRr>();
+    d.register_op::<Movdir64bRm>();
+    d.register_asm::<Movdir64bRm>();
+    d.register_mc::<Movdir64bRm>();
+    d.register_op::<MovdiriMr>();
+    d.register_asm::<MovdiriMr>();
+    d.register_mc::<MovdiriMr>();
+    d.register_op::<Movdq2qRr>();
+    d.register_asm::<Movdq2qRr>();
+    d.register_mc::<Movdq2qRr>();
+    d.register_op::<MovdqaMr>();
+    d.register_asm::<MovdqaMr>();
+    d.register_mc::<MovdqaMr>();
+    d.register_op::<MovdqaRm>();
+    d.register_asm::<MovdqaRm>();
+    d.register_mc::<MovdqaRm>();
+    d.register_op::<MovdqaRr>();
+    d.register_asm::<MovdqaRr>();
+    d.register_mc::<MovdqaRr>();
+    d.register_op::<MovdquMr>();
+    d.register_asm::<MovdquMr>();
+    d.register_mc::<MovdquMr>();
+    d.register_op::<MovdquRm>();
+    d.register_asm::<MovdquRm>();
+    d.register_mc::<MovdquRm>();
+    d.register_op::<MovdquRr>();
+    d.register_asm::<MovdquRr>();
+    d.register_mc::<MovdquRr>();
+    d.register_op::<MovhlpsRr>();
+    d.register_asm::<MovhlpsRr>();
+    d.register_mc::<MovhlpsRr>();
+    d.register_op::<MovhpdMr>();
+    d.register_asm::<MovhpdMr>();
+    d.register_mc::<MovhpdMr>();
+    d.register_op::<MovhpdRm>();
+    d.register_asm::<MovhpdRm>();
+    d.register_mc::<MovhpdRm>();
+    d.register_op::<MovhpsMr>();
+    d.register_asm::<MovhpsMr>();
+    d.register_mc::<MovhpsMr>();
+    d.register_op::<MovhpsRm>();
+    d.register_asm::<MovhpsRm>();
+    d.register_mc::<MovhpsRm>();
+    d.register_op::<MovlhpsRr>();
+    d.register_asm::<MovlhpsRr>();
+    d.register_mc::<MovlhpsRr>();
+    d.register_op::<MovlpdMr>();
+    d.register_asm::<MovlpdMr>();
+    d.register_mc::<MovlpdMr>();
+    d.register_op::<MovlpdRm>();
+    d.register_asm::<MovlpdRm>();
+    d.register_mc::<MovlpdRm>();
+    d.register_op::<MovlpsMr>();
+    d.register_asm::<MovlpsMr>();
+    d.register_mc::<MovlpsMr>();
+    d.register_op::<MovlpsRm>();
+    d.register_asm::<MovlpsRm>();
+    d.register_mc::<MovlpsRm>();
+    d.register_op::<MovmskpdRr>();
+    d.register_asm::<MovmskpdRr>();
+    d.register_mc::<MovmskpdRr>();
+    d.register_op::<MovmskpsRr>();
+    d.register_asm::<MovmskpsRr>();
+    d.register_mc::<MovmskpsRr>();
+    d.register_op::<MovntdqMr>();
+    d.register_asm::<MovntdqMr>();
+    d.register_mc::<MovntdqMr>();
+    d.register_op::<MovntdqaRm>();
+    d.register_asm::<MovntdqaRm>();
+    d.register_mc::<MovntdqaRm>();
+    d.register_op::<MovntiMr>();
+    d.register_asm::<MovntiMr>();
+    d.register_mc::<MovntiMr>();
+    d.register_op::<MovntpdMr>();
+    d.register_asm::<MovntpdMr>();
+    d.register_mc::<MovntpdMr>();
+    d.register_op::<MovntpsMr>();
+    d.register_asm::<MovntpsMr>();
+    d.register_mc::<MovntpsMr>();
+    d.register_op::<MovntqMr>();
+    d.register_asm::<MovntqMr>();
+    d.register_mc::<MovntqMr>();
+    d.register_op::<MovntsdMr>();
+    d.register_asm::<MovntsdMr>();
+    d.register_mc::<MovntsdMr>();
+    d.register_op::<MovntssMr>();
+    d.register_asm::<MovntssMr>();
+    d.register_mc::<MovntssMr>();
+    d.register_op::<Movq2dqRr>();
+    d.register_asm::<Movq2dqRr>();
+    d.register_mc::<Movq2dqRr>();
+    d.register_op::<MovqGr>();
+    d.register_asm::<MovqGr>();
+    d.register_mc::<MovqGr>();
+    d.register_op::<MovqGx>();
+    d.register_asm::<MovqGx>();
+    d.register_mc::<MovqGx>();
+    d.register_op::<MovqMr>();
+    d.register_asm::<MovqMr>();
+    d.register_mc::<MovqMr>();
+    d.register_op::<MovqMx>();
+    d.register_asm::<MovqMx>();
+    d.register_mc::<MovqMx>();
+    d.register_op::<MovqRg>();
+    d.register_asm::<MovqRg>();
+    d.register_mc::<MovqRg>();
+    d.register_op::<MovqRm>();
+    d.register_asm::<MovqRm>();
+    d.register_mc::<MovqRm>();
+    d.register_op::<MovqRr>();
+    d.register_asm::<MovqRr>();
+    d.register_mc::<MovqRr>();
+    d.register_op::<MovqXg>();
+    d.register_asm::<MovqXg>();
+    d.register_mc::<MovqXg>();
+    d.register_op::<MovqXm>();
+    d.register_asm::<MovqXm>();
+    d.register_mc::<MovqXm>();
+    d.register_op::<MovqXx>();
+    d.register_asm::<MovqXx>();
+    d.register_mc::<MovqXx>();
+    d.register_op::<MovrsRm>();
+    d.register_asm::<MovrsRm>();
+    d.register_mc::<MovrsRm>();
+    d.register_op::<MovsbQq>();
+    d.register_asm::<MovsbQq>();
+    d.register_mc::<MovsbQq>();
+    d.register_op::<MovsdMr>();
+    d.register_asm::<MovsdMr>();
+    d.register_mc::<MovsdMr>();
+    d.register_op::<MovsdQq>();
+    d.register_asm::<MovsdQq>();
+    d.register_mc::<MovsdQq>();
+    d.register_op::<MovsdRm>();
+    d.register_asm::<MovsdRm>();
+    d.register_mc::<MovsdRm>();
+    d.register_op::<MovsdRr>();
+    d.register_asm::<MovsdRr>();
+    d.register_mc::<MovsdRr>();
+    d.register_op::<MovshdupRm>();
+    d.register_asm::<MovshdupRm>();
+    d.register_mc::<MovshdupRm>();
+    d.register_op::<MovshdupRr>();
+    d.register_asm::<MovshdupRr>();
+    d.register_mc::<MovshdupRr>();
+    d.register_op::<MovsldupRm>();
+    d.register_asm::<MovsldupRm>();
+    d.register_mc::<MovsldupRm>();
+    d.register_op::<MovsldupRr>();
+    d.register_asm::<MovsldupRr>();
+    d.register_mc::<MovsldupRr>();
+    d.register_op::<MovsqQq>();
+    d.register_asm::<MovsqQq>();
+    d.register_mc::<MovsqQq>();
+    d.register_op::<MovssMr>();
+    d.register_asm::<MovssMr>();
+    d.register_mc::<MovssMr>();
+    d.register_op::<MovssRm>();
+    d.register_asm::<MovssRm>();
+    d.register_mc::<MovssRm>();
+    d.register_op::<MovssRr>();
+    d.register_asm::<MovssRr>();
+    d.register_mc::<MovssRr>();
+    d.register_op::<MovswQq>();
+    d.register_asm::<MovswQq>();
+    d.register_mc::<MovswQq>();
+    d.register_op::<MovsxRm>();
+    d.register_asm::<MovsxRm>();
+    d.register_mc::<MovsxRm>();
+    d.register_op::<MovsxRr>();
+    d.register_asm::<MovsxRr>();
+    d.register_mc::<MovsxRr>();
+    d.register_op::<MovsxdRm>();
+    d.register_asm::<MovsxdRm>();
+    d.register_mc::<MovsxdRm>();
+    d.register_op::<MovsxdRr>();
+    d.register_asm::<MovsxdRr>();
+    d.register_mc::<MovsxdRr>();
+    d.register_op::<MovupdMr>();
+    d.register_asm::<MovupdMr>();
+    d.register_mc::<MovupdMr>();
+    d.register_op::<MovupdRm>();
+    d.register_asm::<MovupdRm>();
+    d.register_mc::<MovupdRm>();
+    d.register_op::<MovupdRr>();
+    d.register_asm::<MovupdRr>();
+    d.register_mc::<MovupdRr>();
+    d.register_op::<MovupsMr>();
+    d.register_asm::<MovupsMr>();
+    d.register_mc::<MovupsMr>();
+    d.register_op::<MovupsRm>();
+    d.register_asm::<MovupsRm>();
+    d.register_mc::<MovupsRm>();
+    d.register_op::<MovupsRr>();
+    d.register_asm::<MovupsRr>();
+    d.register_mc::<MovupsRr>();
+    d.register_op::<MovzxRm>();
+    d.register_asm::<MovzxRm>();
+    d.register_mc::<MovzxRm>();
+    d.register_op::<MovzxRr>();
+    d.register_asm::<MovzxRr>();
+    d.register_mc::<MovzxRr>();
+    d.register_op::<MpsadbwRmi>();
+    d.register_asm::<MpsadbwRmi>();
+    d.register_mc::<MpsadbwRmi>();
+    d.register_op::<MpsadbwRri>();
+    d.register_asm::<MpsadbwRri>();
+    d.register_mc::<MpsadbwRri>();
+    d.register_op::<MulEvexM16>();
+    d.register_asm::<MulEvexM16>();
+    d.register_mc::<MulEvexM16>();
+    d.register_op::<MulEvexM32>();
+    d.register_asm::<MulEvexM32>();
+    d.register_mc::<MulEvexM32>();
+    d.register_op::<MulEvexM64>();
+    d.register_asm::<MulEvexM64>();
+    d.register_mc::<MulEvexM64>();
+    d.register_op::<MulEvexM8>();
+    d.register_asm::<MulEvexM8>();
+    d.register_mc::<MulEvexM8>();
+    d.register_op::<MulEvexR16>();
+    d.register_asm::<MulEvexR16>();
+    d.register_mc::<MulEvexR16>();
+    d.register_op::<MulEvexR32>();
+    d.register_asm::<MulEvexR32>();
+    d.register_mc::<MulEvexR32>();
+    d.register_op::<MulEvexR64>();
+    d.register_asm::<MulEvexR64>();
+    d.register_mc::<MulEvexR64>();
+    d.register_op::<MulEvexR8>();
+    d.register_asm::<MulEvexR8>();
+    d.register_mc::<MulEvexR8>();
+    d.register_op::<MulM16>();
+    d.register_asm::<MulM16>();
+    d.register_mc::<MulM16>();
+    d.register_op::<MulM32>();
+    d.register_asm::<MulM32>();
+    d.register_mc::<MulM32>();
+    d.register_op::<MulM64>();
+    d.register_asm::<MulM64>();
+    d.register_mc::<MulM64>();
+    d.register_op::<MulM8>();
+    d.register_asm::<MulM8>();
+    d.register_mc::<MulM8>();
+    d.register_op::<MulNfM16>();
+    d.register_asm::<MulNfM16>();
+    d.register_mc::<MulNfM16>();
+    d.register_op::<MulNfM32>();
+    d.register_asm::<MulNfM32>();
+    d.register_mc::<MulNfM32>();
+    d.register_op::<MulNfM64>();
+    d.register_asm::<MulNfM64>();
+    d.register_mc::<MulNfM64>();
+    d.register_op::<MulNfM8>();
+    d.register_asm::<MulNfM8>();
+    d.register_mc::<MulNfM8>();
+    d.register_op::<MulNfR16>();
+    d.register_asm::<MulNfR16>();
+    d.register_mc::<MulNfR16>();
+    d.register_op::<MulNfR32>();
+    d.register_asm::<MulNfR32>();
+    d.register_mc::<MulNfR32>();
+    d.register_op::<MulNfR64>();
+    d.register_asm::<MulNfR64>();
+    d.register_mc::<MulNfR64>();
+    d.register_op::<MulNfR8>();
+    d.register_asm::<MulNfR8>();
+    d.register_mc::<MulNfR8>();
+    d.register_op::<MulR16>();
+    d.register_asm::<MulR16>();
+    d.register_mc::<MulR16>();
+    d.register_op::<MulR32>();
+    d.register_asm::<MulR32>();
+    d.register_mc::<MulR32>();
+    d.register_op::<MulR64>();
+    d.register_asm::<MulR64>();
+    d.register_mc::<MulR64>();
+    d.register_op::<MulR8>();
+    d.register_asm::<MulR8>();
+    d.register_mc::<MulR8>();
+    d.register_op::<MulpdRm>();
+    d.register_asm::<MulpdRm>();
+    d.register_mc::<MulpdRm>();
+    d.register_op::<MulpdRr>();
+    d.register_asm::<MulpdRr>();
+    d.register_mc::<MulpdRr>();
+    d.register_op::<MulpsRm>();
+    d.register_asm::<MulpsRm>();
+    d.register_mc::<MulpsRm>();
+    d.register_op::<MulpsRr>();
+    d.register_asm::<MulpsRr>();
+    d.register_mc::<MulpsRr>();
+    d.register_op::<MulsdRm>();
+    d.register_asm::<MulsdRm>();
+    d.register_mc::<MulsdRm>();
+    d.register_op::<MulsdRr>();
+    d.register_asm::<MulsdRr>();
+    d.register_mc::<MulsdRr>();
+    d.register_op::<MulssRm>();
+    d.register_asm::<MulssRm>();
+    d.register_mc::<MulssRm>();
+    d.register_op::<MulssRr>();
+    d.register_asm::<MulssRr>();
+    d.register_mc::<MulssRr>();
+    d.register_op::<MulxRrm>();
+    d.register_asm::<MulxRrm>();
+    d.register_mc::<MulxRrm>();
+    d.register_op::<MulxRrr>();
+    d.register_asm::<MulxRrr>();
+    d.register_mc::<MulxRrr>();
+    d.register_op::<Mwait>();
+    d.register_asm::<Mwait>();
+    d.register_mc::<Mwait>();
+    d.register_op::<Mwaitx>();
+    d.register_asm::<Mwaitx>();
+    d.register_mc::<Mwaitx>();
+    d.register_op::<NegEvexM>();
+    d.register_asm::<NegEvexM>();
+    d.register_mc::<NegEvexM>();
+    d.register_op::<NegEvexR>();
+    d.register_asm::<NegEvexR>();
+    d.register_mc::<NegEvexR>();
+    d.register_op::<NegM>();
+    d.register_asm::<NegM>();
+    d.register_mc::<NegM>();
+    d.register_op::<NegNfM>();
+    d.register_asm::<NegNfM>();
+    d.register_mc::<NegNfM>();
+    d.register_op::<NegNfR>();
+    d.register_asm::<NegNfR>();
+    d.register_mc::<NegNfR>();
+    d.register_op::<NegNfRm>();
+    d.register_asm::<NegNfRm>();
+    d.register_mc::<NegNfRm>();
+    d.register_op::<NegNfRr>();
+    d.register_asm::<NegNfRr>();
+    d.register_mc::<NegNfRr>();
+    d.register_op::<NegR>();
+    d.register_asm::<NegR>();
+    d.register_mc::<NegR>();
+    d.register_op::<NegRm>();
+    d.register_asm::<NegRm>();
+    d.register_mc::<NegRm>();
+    d.register_op::<NegRr>();
+    d.register_asm::<NegRr>();
+    d.register_mc::<NegRr>();
+    d.register_op::<NopM>();
+    d.register_asm::<NopM>();
+    d.register_mc::<NopM>();
+    d.register_op::<NopR>();
+    d.register_asm::<NopR>();
+    d.register_mc::<NopR>();
+    d.register_op::<NotEvexM>();
+    d.register_asm::<NotEvexM>();
+    d.register_mc::<NotEvexM>();
+    d.register_op::<NotEvexR>();
+    d.register_asm::<NotEvexR>();
+    d.register_mc::<NotEvexR>();
+    d.register_op::<NotM>();
+    d.register_asm::<NotM>();
+    d.register_mc::<NotM>();
+    d.register_op::<NotR>();
+    d.register_asm::<NotR>();
+    d.register_mc::<NotR>();
+    d.register_op::<NotRm>();
+    d.register_asm::<NotRm>();
+    d.register_mc::<NotRm>();
+    d.register_op::<NotRr>();
+    d.register_asm::<NotRr>();
+    d.register_mc::<NotRr>();
+    d.register_op::<OrEvexMi>();
+    d.register_asm::<OrEvexMi>();
+    d.register_mc::<OrEvexMi>();
+    d.register_op::<OrEvexMr>();
+    d.register_asm::<OrEvexMr>();
+    d.register_mc::<OrEvexMr>();
+    d.register_op::<OrEvexRi>();
+    d.register_asm::<OrEvexRi>();
+    d.register_mc::<OrEvexRi>();
+    d.register_op::<OrEvexRm>();
+    d.register_asm::<OrEvexRm>();
+    d.register_mc::<OrEvexRm>();
+    d.register_op::<OrEvexRr>();
+    d.register_asm::<OrEvexRr>();
+    d.register_mc::<OrEvexRr>();
+    d.register_op::<OrNfMi>();
+    d.register_asm::<OrNfMi>();
+    d.register_mc::<OrNfMi>();
+    d.register_op::<OrNfMr>();
+    d.register_asm::<OrNfMr>();
+    d.register_mc::<OrNfMr>();
+    d.register_op::<OrNfRi>();
+    d.register_asm::<OrNfRi>();
+    d.register_mc::<OrNfRi>();
+    d.register_op::<OrNfRm>();
+    d.register_asm::<OrNfRm>();
+    d.register_mc::<OrNfRm>();
+    d.register_op::<OrNfRmi>();
+    d.register_asm::<OrNfRmi>();
+    d.register_mc::<OrNfRmi>();
+    d.register_op::<OrNfRmr>();
+    d.register_asm::<OrNfRmr>();
+    d.register_mc::<OrNfRmr>();
+    d.register_op::<OrNfRr>();
+    d.register_asm::<OrNfRr>();
+    d.register_mc::<OrNfRr>();
+    d.register_op::<OrNfRri>();
+    d.register_asm::<OrNfRri>();
+    d.register_mc::<OrNfRri>();
+    d.register_op::<OrNfRrm>();
+    d.register_asm::<OrNfRrm>();
+    d.register_mc::<OrNfRrm>();
+    d.register_op::<OrNfRrr>();
+    d.register_asm::<OrNfRrr>();
+    d.register_mc::<OrNfRrr>();
+    d.register_op::<OrRmi>();
+    d.register_asm::<OrRmi>();
+    d.register_mc::<OrRmi>();
+    d.register_op::<OrRmr>();
+    d.register_asm::<OrRmr>();
+    d.register_mc::<OrRmr>();
+    d.register_op::<OrRri>();
+    d.register_asm::<OrRri>();
+    d.register_mc::<OrRri>();
+    d.register_op::<OrRrm>();
+    d.register_asm::<OrRrm>();
+    d.register_mc::<OrRrm>();
+    d.register_op::<OrRrr>();
+    d.register_asm::<OrRrr>();
+    d.register_mc::<OrRrr>();
+    d.register_op::<OrpdRm>();
+    d.register_asm::<OrpdRm>();
+    d.register_mc::<OrpdRm>();
+    d.register_op::<OrpdRr>();
+    d.register_asm::<OrpdRr>();
+    d.register_mc::<OrpdRr>();
+    d.register_op::<OrpsRm>();
+    d.register_asm::<OrpsRm>();
+    d.register_mc::<OrpsRm>();
+    d.register_op::<OrpsRr>();
+    d.register_asm::<OrpsRr>();
+    d.register_mc::<OrpsRr>();
+    d.register_op::<OutFf>();
+    d.register_asm::<OutFf>();
+    d.register_mc::<OutFf>();
+    d.register_op::<OutIf>();
+    d.register_asm::<OutIf>();
+    d.register_mc::<OutIf>();
+    d.register_op::<OutsbFq>();
+    d.register_asm::<OutsbFq>();
+    d.register_mc::<OutsbFq>();
+    d.register_op::<OutsdFq>();
+    d.register_asm::<OutsdFq>();
+    d.register_mc::<OutsdFq>();
+    d.register_op::<OutswFq>();
+    d.register_asm::<OutswFq>();
+    d.register_mc::<OutswFq>();
+    d.register_op::<PabsbRm>();
+    d.register_asm::<PabsbRm>();
+    d.register_mc::<PabsbRm>();
+    d.register_op::<PabsbRr>();
+    d.register_asm::<PabsbRr>();
+    d.register_mc::<PabsbRr>();
+    d.register_op::<PabsbXm>();
+    d.register_asm::<PabsbXm>();
+    d.register_mc::<PabsbXm>();
+    d.register_op::<PabsbXx>();
+    d.register_asm::<PabsbXx>();
+    d.register_mc::<PabsbXx>();
+    d.register_op::<PabsdRm>();
+    d.register_asm::<PabsdRm>();
+    d.register_mc::<PabsdRm>();
+    d.register_op::<PabsdRr>();
+    d.register_asm::<PabsdRr>();
+    d.register_mc::<PabsdRr>();
+    d.register_op::<PabsdXm>();
+    d.register_asm::<PabsdXm>();
+    d.register_mc::<PabsdXm>();
+    d.register_op::<PabsdXx>();
+    d.register_asm::<PabsdXx>();
+    d.register_mc::<PabsdXx>();
+    d.register_op::<PabswRm>();
+    d.register_asm::<PabswRm>();
+    d.register_mc::<PabswRm>();
+    d.register_op::<PabswRr>();
+    d.register_asm::<PabswRr>();
+    d.register_mc::<PabswRr>();
+    d.register_op::<PabswXm>();
+    d.register_asm::<PabswXm>();
+    d.register_mc::<PabswXm>();
+    d.register_op::<PabswXx>();
+    d.register_asm::<PabswXx>();
+    d.register_mc::<PabswXx>();
+    d.register_op::<PackssdwRm>();
+    d.register_asm::<PackssdwRm>();
+    d.register_mc::<PackssdwRm>();
+    d.register_op::<PackssdwRr>();
+    d.register_asm::<PackssdwRr>();
+    d.register_mc::<PackssdwRr>();
+    d.register_op::<PackssdwXm>();
+    d.register_asm::<PackssdwXm>();
+    d.register_mc::<PackssdwXm>();
+    d.register_op::<PackssdwXx>();
+    d.register_asm::<PackssdwXx>();
+    d.register_mc::<PackssdwXx>();
+    d.register_op::<PacksswbRm>();
+    d.register_asm::<PacksswbRm>();
+    d.register_mc::<PacksswbRm>();
+    d.register_op::<PacksswbRr>();
+    d.register_asm::<PacksswbRr>();
+    d.register_mc::<PacksswbRr>();
+    d.register_op::<PacksswbXm>();
+    d.register_asm::<PacksswbXm>();
+    d.register_mc::<PacksswbXm>();
+    d.register_op::<PacksswbXx>();
+    d.register_asm::<PacksswbXx>();
+    d.register_mc::<PacksswbXx>();
+    d.register_op::<PackusdwRm>();
+    d.register_asm::<PackusdwRm>();
+    d.register_mc::<PackusdwRm>();
+    d.register_op::<PackusdwRr>();
+    d.register_asm::<PackusdwRr>();
+    d.register_mc::<PackusdwRr>();
+    d.register_op::<PackuswbRm>();
+    d.register_asm::<PackuswbRm>();
+    d.register_mc::<PackuswbRm>();
+    d.register_op::<PackuswbRr>();
+    d.register_asm::<PackuswbRr>();
+    d.register_mc::<PackuswbRr>();
+    d.register_op::<PackuswbXm>();
+    d.register_asm::<PackuswbXm>();
+    d.register_mc::<PackuswbXm>();
+    d.register_op::<PackuswbXx>();
+    d.register_asm::<PackuswbXx>();
+    d.register_mc::<PackuswbXx>();
+    d.register_op::<PaddbRm>();
+    d.register_asm::<PaddbRm>();
+    d.register_mc::<PaddbRm>();
+    d.register_op::<PaddbRr>();
+    d.register_asm::<PaddbRr>();
+    d.register_mc::<PaddbRr>();
+    d.register_op::<PaddbXm>();
+    d.register_asm::<PaddbXm>();
+    d.register_mc::<PaddbXm>();
+    d.register_op::<PaddbXx>();
+    d.register_asm::<PaddbXx>();
+    d.register_mc::<PaddbXx>();
+    d.register_op::<PadddRm>();
+    d.register_asm::<PadddRm>();
+    d.register_mc::<PadddRm>();
+    d.register_op::<PadddRr>();
+    d.register_asm::<PadddRr>();
+    d.register_mc::<PadddRr>();
+    d.register_op::<PadddXm>();
+    d.register_asm::<PadddXm>();
+    d.register_mc::<PadddXm>();
+    d.register_op::<PadddXx>();
+    d.register_asm::<PadddXx>();
+    d.register_mc::<PadddXx>();
+    d.register_op::<PaddqRm>();
+    d.register_asm::<PaddqRm>();
+    d.register_mc::<PaddqRm>();
+    d.register_op::<PaddqRr>();
+    d.register_asm::<PaddqRr>();
+    d.register_mc::<PaddqRr>();
+    d.register_op::<PaddqXm>();
+    d.register_asm::<PaddqXm>();
+    d.register_mc::<PaddqXm>();
+    d.register_op::<PaddqXx>();
+    d.register_asm::<PaddqXx>();
+    d.register_mc::<PaddqXx>();
+    d.register_op::<PaddsbRm>();
+    d.register_asm::<PaddsbRm>();
+    d.register_mc::<PaddsbRm>();
+    d.register_op::<PaddsbRr>();
+    d.register_asm::<PaddsbRr>();
+    d.register_mc::<PaddsbRr>();
+    d.register_op::<PaddsbXm>();
+    d.register_asm::<PaddsbXm>();
+    d.register_mc::<PaddsbXm>();
+    d.register_op::<PaddsbXx>();
+    d.register_asm::<PaddsbXx>();
+    d.register_mc::<PaddsbXx>();
+    d.register_op::<PaddswRm>();
+    d.register_asm::<PaddswRm>();
+    d.register_mc::<PaddswRm>();
+    d.register_op::<PaddswRr>();
+    d.register_asm::<PaddswRr>();
+    d.register_mc::<PaddswRr>();
+    d.register_op::<PaddswXm>();
+    d.register_asm::<PaddswXm>();
+    d.register_mc::<PaddswXm>();
+    d.register_op::<PaddswXx>();
+    d.register_asm::<PaddswXx>();
+    d.register_mc::<PaddswXx>();
+    d.register_op::<PaddusbRm>();
+    d.register_asm::<PaddusbRm>();
+    d.register_mc::<PaddusbRm>();
+    d.register_op::<PaddusbRr>();
+    d.register_asm::<PaddusbRr>();
+    d.register_mc::<PaddusbRr>();
+    d.register_op::<PaddusbXm>();
+    d.register_asm::<PaddusbXm>();
+    d.register_mc::<PaddusbXm>();
+    d.register_op::<PaddusbXx>();
+    d.register_asm::<PaddusbXx>();
+    d.register_mc::<PaddusbXx>();
+    d.register_op::<PadduswRm>();
+    d.register_asm::<PadduswRm>();
+    d.register_mc::<PadduswRm>();
+    d.register_op::<PadduswRr>();
+    d.register_asm::<PadduswRr>();
+    d.register_mc::<PadduswRr>();
+    d.register_op::<PadduswXm>();
+    d.register_asm::<PadduswXm>();
+    d.register_mc::<PadduswXm>();
+    d.register_op::<PadduswXx>();
+    d.register_asm::<PadduswXx>();
+    d.register_mc::<PadduswXx>();
+    d.register_op::<PaddwRm>();
+    d.register_asm::<PaddwRm>();
+    d.register_mc::<PaddwRm>();
+    d.register_op::<PaddwRr>();
+    d.register_asm::<PaddwRr>();
+    d.register_mc::<PaddwRr>();
+    d.register_op::<PaddwXm>();
+    d.register_asm::<PaddwXm>();
+    d.register_mc::<PaddwXm>();
+    d.register_op::<PaddwXx>();
+    d.register_asm::<PaddwXx>();
+    d.register_mc::<PaddwXx>();
+    d.register_op::<PalignrRmi>();
+    d.register_asm::<PalignrRmi>();
+    d.register_mc::<PalignrRmi>();
+    d.register_op::<PalignrRri>();
+    d.register_asm::<PalignrRri>();
+    d.register_mc::<PalignrRri>();
+    d.register_op::<PalignrXmi>();
+    d.register_asm::<PalignrXmi>();
+    d.register_mc::<PalignrXmi>();
+    d.register_op::<PalignrXxi>();
+    d.register_asm::<PalignrXxi>();
+    d.register_mc::<PalignrXxi>();
+    d.register_op::<PandRm>();
+    d.register_asm::<PandRm>();
+    d.register_mc::<PandRm>();
+    d.register_op::<PandRr>();
+    d.register_asm::<PandRr>();
+    d.register_mc::<PandRr>();
+    d.register_op::<PandXm>();
+    d.register_asm::<PandXm>();
+    d.register_mc::<PandXm>();
+    d.register_op::<PandXx>();
+    d.register_asm::<PandXx>();
+    d.register_mc::<PandXx>();
+    d.register_op::<PandnRm>();
+    d.register_asm::<PandnRm>();
+    d.register_mc::<PandnRm>();
+    d.register_op::<PandnRr>();
+    d.register_asm::<PandnRr>();
+    d.register_mc::<PandnRr>();
+    d.register_op::<PandnXm>();
+    d.register_asm::<PandnXm>();
+    d.register_mc::<PandnXm>();
+    d.register_op::<PandnXx>();
+    d.register_asm::<PandnXx>();
+    d.register_mc::<PandnXx>();
+    d.register_op::<Pause>();
+    d.register_asm::<Pause>();
+    d.register_mc::<Pause>();
+    d.register_op::<PavgbRm>();
+    d.register_asm::<PavgbRm>();
+    d.register_mc::<PavgbRm>();
+    d.register_op::<PavgbRr>();
+    d.register_asm::<PavgbRr>();
+    d.register_mc::<PavgbRr>();
+    d.register_op::<PavgbXm>();
+    d.register_asm::<PavgbXm>();
+    d.register_mc::<PavgbXm>();
+    d.register_op::<PavgbXx>();
+    d.register_asm::<PavgbXx>();
+    d.register_mc::<PavgbXx>();
+    d.register_op::<PavgusbRm>();
+    d.register_asm::<PavgusbRm>();
+    d.register_mc::<PavgusbRm>();
+    d.register_op::<PavgusbRr>();
+    d.register_asm::<PavgusbRr>();
+    d.register_mc::<PavgusbRr>();
+    d.register_op::<PavgwRm>();
+    d.register_asm::<PavgwRm>();
+    d.register_mc::<PavgwRm>();
+    d.register_op::<PavgwRr>();
+    d.register_asm::<PavgwRr>();
+    d.register_mc::<PavgwRr>();
+    d.register_op::<PavgwXm>();
+    d.register_asm::<PavgwXm>();
+    d.register_mc::<PavgwXm>();
+    d.register_op::<PavgwXx>();
+    d.register_asm::<PavgwXx>();
+    d.register_mc::<PavgwXx>();
+    d.register_op::<PblendvbRmf>();
+    d.register_asm::<PblendvbRmf>();
+    d.register_mc::<PblendvbRmf>();
+    d.register_op::<PblendvbRrf>();
+    d.register_asm::<PblendvbRrf>();
+    d.register_mc::<PblendvbRrf>();
+    d.register_op::<PblendwRmi>();
+    d.register_asm::<PblendwRmi>();
+    d.register_mc::<PblendwRmi>();
+    d.register_op::<PblendwRri>();
+    d.register_asm::<PblendwRri>();
+    d.register_mc::<PblendwRri>();
+    d.register_op::<Pbndkb>();
+    d.register_asm::<Pbndkb>();
+    d.register_mc::<Pbndkb>();
+    d.register_op::<PclmulqdqRmi>();
+    d.register_asm::<PclmulqdqRmi>();
+    d.register_mc::<PclmulqdqRmi>();
+    d.register_op::<PclmulqdqRri>();
+    d.register_asm::<PclmulqdqRri>();
+    d.register_mc::<PclmulqdqRri>();
+    d.register_op::<PcmpeqbRm>();
+    d.register_asm::<PcmpeqbRm>();
+    d.register_mc::<PcmpeqbRm>();
+    d.register_op::<PcmpeqbRr>();
+    d.register_asm::<PcmpeqbRr>();
+    d.register_mc::<PcmpeqbRr>();
+    d.register_op::<PcmpeqbXm>();
+    d.register_asm::<PcmpeqbXm>();
+    d.register_mc::<PcmpeqbXm>();
+    d.register_op::<PcmpeqbXx>();
+    d.register_asm::<PcmpeqbXx>();
+    d.register_mc::<PcmpeqbXx>();
+    d.register_op::<PcmpeqdRm>();
+    d.register_asm::<PcmpeqdRm>();
+    d.register_mc::<PcmpeqdRm>();
+    d.register_op::<PcmpeqdRr>();
+    d.register_asm::<PcmpeqdRr>();
+    d.register_mc::<PcmpeqdRr>();
+    d.register_op::<PcmpeqdXm>();
+    d.register_asm::<PcmpeqdXm>();
+    d.register_mc::<PcmpeqdXm>();
+    d.register_op::<PcmpeqdXx>();
+    d.register_asm::<PcmpeqdXx>();
+    d.register_mc::<PcmpeqdXx>();
+    d.register_op::<PcmpeqqRm>();
+    d.register_asm::<PcmpeqqRm>();
+    d.register_mc::<PcmpeqqRm>();
+    d.register_op::<PcmpeqqRr>();
+    d.register_asm::<PcmpeqqRr>();
+    d.register_mc::<PcmpeqqRr>();
+    d.register_op::<PcmpeqwRm>();
+    d.register_asm::<PcmpeqwRm>();
+    d.register_mc::<PcmpeqwRm>();
+    d.register_op::<PcmpeqwRr>();
+    d.register_asm::<PcmpeqwRr>();
+    d.register_mc::<PcmpeqwRr>();
+    d.register_op::<PcmpeqwXm>();
+    d.register_asm::<PcmpeqwXm>();
+    d.register_mc::<PcmpeqwXm>();
+    d.register_op::<PcmpeqwXx>();
+    d.register_asm::<PcmpeqwXx>();
+    d.register_mc::<PcmpeqwXx>();
+    d.register_op::<PcmpestriRmi>();
+    d.register_asm::<PcmpestriRmi>();
+    d.register_mc::<PcmpestriRmi>();
+    d.register_op::<PcmpestriRri>();
+    d.register_asm::<PcmpestriRri>();
+    d.register_mc::<PcmpestriRri>();
+    d.register_op::<PcmpestriqRmi>();
+    d.register_asm::<PcmpestriqRmi>();
+    d.register_mc::<PcmpestriqRmi>();
+    d.register_op::<PcmpestriqRri>();
+    d.register_asm::<PcmpestriqRri>();
+    d.register_mc::<PcmpestriqRri>();
+    d.register_op::<PcmpestrmRmi>();
+    d.register_asm::<PcmpestrmRmi>();
+    d.register_mc::<PcmpestrmRmi>();
+    d.register_op::<PcmpestrmRri>();
+    d.register_asm::<PcmpestrmRri>();
+    d.register_mc::<PcmpestrmRri>();
+    d.register_op::<PcmpestrmqRmi>();
+    d.register_asm::<PcmpestrmqRmi>();
+    d.register_mc::<PcmpestrmqRmi>();
+    d.register_op::<PcmpestrmqRri>();
+    d.register_asm::<PcmpestrmqRri>();
+    d.register_mc::<PcmpestrmqRri>();
+    d.register_op::<PcmpgtbRm>();
+    d.register_asm::<PcmpgtbRm>();
+    d.register_mc::<PcmpgtbRm>();
+    d.register_op::<PcmpgtbRr>();
+    d.register_asm::<PcmpgtbRr>();
+    d.register_mc::<PcmpgtbRr>();
+    d.register_op::<PcmpgtbXm>();
+    d.register_asm::<PcmpgtbXm>();
+    d.register_mc::<PcmpgtbXm>();
+    d.register_op::<PcmpgtbXx>();
+    d.register_asm::<PcmpgtbXx>();
+    d.register_mc::<PcmpgtbXx>();
+    d.register_op::<PcmpgtdRm>();
+    d.register_asm::<PcmpgtdRm>();
+    d.register_mc::<PcmpgtdRm>();
+    d.register_op::<PcmpgtdRr>();
+    d.register_asm::<PcmpgtdRr>();
+    d.register_mc::<PcmpgtdRr>();
+    d.register_op::<PcmpgtdXm>();
+    d.register_asm::<PcmpgtdXm>();
+    d.register_mc::<PcmpgtdXm>();
+    d.register_op::<PcmpgtdXx>();
+    d.register_asm::<PcmpgtdXx>();
+    d.register_mc::<PcmpgtdXx>();
+    d.register_op::<PcmpgtqRm>();
+    d.register_asm::<PcmpgtqRm>();
+    d.register_mc::<PcmpgtqRm>();
+    d.register_op::<PcmpgtqRr>();
+    d.register_asm::<PcmpgtqRr>();
+    d.register_mc::<PcmpgtqRr>();
+    d.register_op::<PcmpgtwRm>();
+    d.register_asm::<PcmpgtwRm>();
+    d.register_mc::<PcmpgtwRm>();
+    d.register_op::<PcmpgtwRr>();
+    d.register_asm::<PcmpgtwRr>();
+    d.register_mc::<PcmpgtwRr>();
+    d.register_op::<PcmpgtwXm>();
+    d.register_asm::<PcmpgtwXm>();
+    d.register_mc::<PcmpgtwXm>();
+    d.register_op::<PcmpgtwXx>();
+    d.register_asm::<PcmpgtwXx>();
+    d.register_mc::<PcmpgtwXx>();
+    d.register_op::<PcmpistriRmi>();
+    d.register_asm::<PcmpistriRmi>();
+    d.register_mc::<PcmpistriRmi>();
+    d.register_op::<PcmpistriRri>();
+    d.register_asm::<PcmpistriRri>();
+    d.register_mc::<PcmpistriRri>();
+    d.register_op::<PcmpistrmRmi>();
+    d.register_asm::<PcmpistrmRmi>();
+    d.register_mc::<PcmpistrmRmi>();
+    d.register_op::<PcmpistrmRri>();
+    d.register_asm::<PcmpistrmRri>();
+    d.register_mc::<PcmpistrmRri>();
+    d.register_op::<Pconfig>();
+    d.register_asm::<Pconfig>();
+    d.register_mc::<Pconfig>();
+    d.register_op::<PdepRrm>();
+    d.register_asm::<PdepRrm>();
+    d.register_mc::<PdepRrm>();
+    d.register_op::<PdepRrr>();
+    d.register_asm::<PdepRrr>();
+    d.register_mc::<PdepRrr>();
+    d.register_op::<PextRrm>();
+    d.register_asm::<PextRrm>();
+    d.register_mc::<PextRrm>();
+    d.register_op::<PextRrr>();
+    d.register_asm::<PextRrr>();
+    d.register_mc::<PextRrr>();
+    d.register_op::<PextrbMri>();
+    d.register_asm::<PextrbMri>();
+    d.register_mc::<PextrbMri>();
+    d.register_op::<PextrbRri>();
+    d.register_asm::<PextrbRri>();
+    d.register_mc::<PextrbRri>();
+    d.register_op::<PextrdMri>();
+    d.register_asm::<PextrdMri>();
+    d.register_mc::<PextrdMri>();
+    d.register_op::<PextrdRri>();
+    d.register_asm::<PextrdRri>();
+    d.register_mc::<PextrdRri>();
+    d.register_op::<PextrqMri>();
+    d.register_asm::<PextrqMri>();
+    d.register_mc::<PextrqMri>();
+    d.register_op::<PextrqRri>();
+    d.register_asm::<PextrqRri>();
+    d.register_mc::<PextrqRri>();
+    d.register_op::<PextrwGri>();
+    d.register_asm::<PextrwGri>();
+    d.register_mc::<PextrwGri>();
+    d.register_op::<PextrwGxi>();
+    d.register_asm::<PextrwGxi>();
+    d.register_mc::<PextrwGxi>();
+    d.register_op::<PextrwMri>();
+    d.register_asm::<PextrwMri>();
+    d.register_mc::<PextrwMri>();
+    d.register_op::<Pf2idRm>();
+    d.register_asm::<Pf2idRm>();
+    d.register_mc::<Pf2idRm>();
+    d.register_op::<Pf2idRr>();
+    d.register_asm::<Pf2idRr>();
+    d.register_mc::<Pf2idRr>();
+    d.register_op::<Pf2iwRm>();
+    d.register_asm::<Pf2iwRm>();
+    d.register_mc::<Pf2iwRm>();
+    d.register_op::<Pf2iwRr>();
+    d.register_asm::<Pf2iwRr>();
+    d.register_mc::<Pf2iwRr>();
+    d.register_op::<PfaccRm>();
+    d.register_asm::<PfaccRm>();
+    d.register_mc::<PfaccRm>();
+    d.register_op::<PfaccRr>();
+    d.register_asm::<PfaccRr>();
+    d.register_mc::<PfaccRr>();
+    d.register_op::<PfaddRm>();
+    d.register_asm::<PfaddRm>();
+    d.register_mc::<PfaddRm>();
+    d.register_op::<PfaddRr>();
+    d.register_asm::<PfaddRr>();
+    d.register_mc::<PfaddRr>();
+    d.register_op::<PfcmpeqRm>();
+    d.register_asm::<PfcmpeqRm>();
+    d.register_mc::<PfcmpeqRm>();
+    d.register_op::<PfcmpeqRr>();
+    d.register_asm::<PfcmpeqRr>();
+    d.register_mc::<PfcmpeqRr>();
+    d.register_op::<PfcmpgeRm>();
+    d.register_asm::<PfcmpgeRm>();
+    d.register_mc::<PfcmpgeRm>();
+    d.register_op::<PfcmpgeRr>();
+    d.register_asm::<PfcmpgeRr>();
+    d.register_mc::<PfcmpgeRr>();
+    d.register_op::<PfcmpgtRm>();
+    d.register_asm::<PfcmpgtRm>();
+    d.register_mc::<PfcmpgtRm>();
+    d.register_op::<PfcmpgtRr>();
+    d.register_asm::<PfcmpgtRr>();
+    d.register_mc::<PfcmpgtRr>();
+    d.register_op::<PfmaxRm>();
+    d.register_asm::<PfmaxRm>();
+    d.register_mc::<PfmaxRm>();
+    d.register_op::<PfmaxRr>();
+    d.register_asm::<PfmaxRr>();
+    d.register_mc::<PfmaxRr>();
+    d.register_op::<PfminRm>();
+    d.register_asm::<PfminRm>();
+    d.register_mc::<PfminRm>();
+    d.register_op::<PfminRr>();
+    d.register_asm::<PfminRr>();
+    d.register_mc::<PfminRr>();
+    d.register_op::<PfmulRm>();
+    d.register_asm::<PfmulRm>();
+    d.register_mc::<PfmulRm>();
+    d.register_op::<PfmulRr>();
+    d.register_asm::<PfmulRr>();
+    d.register_mc::<PfmulRr>();
+    d.register_op::<PfnaccRm>();
+    d.register_asm::<PfnaccRm>();
+    d.register_mc::<PfnaccRm>();
+    d.register_op::<PfnaccRr>();
+    d.register_asm::<PfnaccRr>();
+    d.register_mc::<PfnaccRr>();
+    d.register_op::<PfpnaccRm>();
+    d.register_asm::<PfpnaccRm>();
+    d.register_mc::<PfpnaccRm>();
+    d.register_op::<PfpnaccRr>();
+    d.register_asm::<PfpnaccRr>();
+    d.register_mc::<PfpnaccRr>();
+    d.register_op::<PfrcpRm>();
+    d.register_asm::<PfrcpRm>();
+    d.register_mc::<PfrcpRm>();
+    d.register_op::<PfrcpRr>();
+    d.register_asm::<PfrcpRr>();
+    d.register_mc::<PfrcpRr>();
+    d.register_op::<Pfrcpit1Rm>();
+    d.register_asm::<Pfrcpit1Rm>();
+    d.register_mc::<Pfrcpit1Rm>();
+    d.register_op::<Pfrcpit1Rr>();
+    d.register_asm::<Pfrcpit1Rr>();
+    d.register_mc::<Pfrcpit1Rr>();
+    d.register_op::<Pfrcpit2Rm>();
+    d.register_asm::<Pfrcpit2Rm>();
+    d.register_mc::<Pfrcpit2Rm>();
+    d.register_op::<Pfrcpit2Rr>();
+    d.register_asm::<Pfrcpit2Rr>();
+    d.register_mc::<Pfrcpit2Rr>();
+    d.register_op::<Pfrsqit1Rm>();
+    d.register_asm::<Pfrsqit1Rm>();
+    d.register_mc::<Pfrsqit1Rm>();
+    d.register_op::<Pfrsqit1Rr>();
+    d.register_asm::<Pfrsqit1Rr>();
+    d.register_mc::<Pfrsqit1Rr>();
+    d.register_op::<PfrsqrtRm>();
+    d.register_asm::<PfrsqrtRm>();
+    d.register_mc::<PfrsqrtRm>();
+    d.register_op::<PfrsqrtRr>();
+    d.register_asm::<PfrsqrtRr>();
+    d.register_mc::<PfrsqrtRr>();
+    d.register_op::<PfsubRm>();
+    d.register_asm::<PfsubRm>();
+    d.register_mc::<PfsubRm>();
+    d.register_op::<PfsubRr>();
+    d.register_asm::<PfsubRr>();
+    d.register_mc::<PfsubRr>();
+    d.register_op::<PfsubrRm>();
+    d.register_asm::<PfsubrRm>();
+    d.register_mc::<PfsubrRm>();
+    d.register_op::<PfsubrRr>();
+    d.register_asm::<PfsubrRr>();
+    d.register_mc::<PfsubrRr>();
+    d.register_op::<PhadddRm>();
+    d.register_asm::<PhadddRm>();
+    d.register_mc::<PhadddRm>();
+    d.register_op::<PhadddRr>();
+    d.register_asm::<PhadddRr>();
+    d.register_mc::<PhadddRr>();
+    d.register_op::<PhadddXm>();
+    d.register_asm::<PhadddXm>();
+    d.register_mc::<PhadddXm>();
+    d.register_op::<PhadddXx>();
+    d.register_asm::<PhadddXx>();
+    d.register_mc::<PhadddXx>();
+    d.register_op::<PhaddswRm>();
+    d.register_asm::<PhaddswRm>();
+    d.register_mc::<PhaddswRm>();
+    d.register_op::<PhaddswRr>();
+    d.register_asm::<PhaddswRr>();
+    d.register_mc::<PhaddswRr>();
+    d.register_op::<PhaddswXm>();
+    d.register_asm::<PhaddswXm>();
+    d.register_mc::<PhaddswXm>();
+    d.register_op::<PhaddswXx>();
+    d.register_asm::<PhaddswXx>();
+    d.register_mc::<PhaddswXx>();
+    d.register_op::<PhaddwRm>();
+    d.register_asm::<PhaddwRm>();
+    d.register_mc::<PhaddwRm>();
+    d.register_op::<PhaddwRr>();
+    d.register_asm::<PhaddwRr>();
+    d.register_mc::<PhaddwRr>();
+    d.register_op::<PhaddwXm>();
+    d.register_asm::<PhaddwXm>();
+    d.register_mc::<PhaddwXm>();
+    d.register_op::<PhaddwXx>();
+    d.register_asm::<PhaddwXx>();
+    d.register_mc::<PhaddwXx>();
+    d.register_op::<PhminposuwRm>();
+    d.register_asm::<PhminposuwRm>();
+    d.register_mc::<PhminposuwRm>();
+    d.register_op::<PhminposuwRr>();
+    d.register_asm::<PhminposuwRr>();
+    d.register_mc::<PhminposuwRr>();
+    d.register_op::<PhsubdRm>();
+    d.register_asm::<PhsubdRm>();
+    d.register_mc::<PhsubdRm>();
+    d.register_op::<PhsubdRr>();
+    d.register_asm::<PhsubdRr>();
+    d.register_mc::<PhsubdRr>();
+    d.register_op::<PhsubdXm>();
+    d.register_asm::<PhsubdXm>();
+    d.register_mc::<PhsubdXm>();
+    d.register_op::<PhsubdXx>();
+    d.register_asm::<PhsubdXx>();
+    d.register_mc::<PhsubdXx>();
+    d.register_op::<PhsubswRm>();
+    d.register_asm::<PhsubswRm>();
+    d.register_mc::<PhsubswRm>();
+    d.register_op::<PhsubswRr>();
+    d.register_asm::<PhsubswRr>();
+    d.register_mc::<PhsubswRr>();
+    d.register_op::<PhsubswXm>();
+    d.register_asm::<PhsubswXm>();
+    d.register_mc::<PhsubswXm>();
+    d.register_op::<PhsubswXx>();
+    d.register_asm::<PhsubswXx>();
+    d.register_mc::<PhsubswXx>();
+    d.register_op::<PhsubwRm>();
+    d.register_asm::<PhsubwRm>();
+    d.register_mc::<PhsubwRm>();
+    d.register_op::<PhsubwRr>();
+    d.register_asm::<PhsubwRr>();
+    d.register_mc::<PhsubwRr>();
+    d.register_op::<PhsubwXm>();
+    d.register_asm::<PhsubwXm>();
+    d.register_mc::<PhsubwXm>();
+    d.register_op::<PhsubwXx>();
+    d.register_asm::<PhsubwXx>();
+    d.register_mc::<PhsubwXx>();
+    d.register_op::<Pi2fdRm>();
+    d.register_asm::<Pi2fdRm>();
+    d.register_mc::<Pi2fdRm>();
+    d.register_op::<Pi2fdRr>();
+    d.register_asm::<Pi2fdRr>();
+    d.register_mc::<Pi2fdRr>();
+    d.register_op::<Pi2fwRm>();
+    d.register_asm::<Pi2fwRm>();
+    d.register_mc::<Pi2fwRm>();
+    d.register_op::<Pi2fwRr>();
+    d.register_asm::<Pi2fwRr>();
+    d.register_mc::<Pi2fwRr>();
+    d.register_op::<PinsrbRmi>();
+    d.register_asm::<PinsrbRmi>();
+    d.register_mc::<PinsrbRmi>();
+    d.register_op::<PinsrbRri>();
+    d.register_asm::<PinsrbRri>();
+    d.register_mc::<PinsrbRri>();
+    d.register_op::<PinsrdRmi>();
+    d.register_asm::<PinsrdRmi>();
+    d.register_mc::<PinsrdRmi>();
+    d.register_op::<PinsrdRri>();
+    d.register_asm::<PinsrdRri>();
+    d.register_mc::<PinsrdRri>();
+    d.register_op::<PinsrqRmi>();
+    d.register_asm::<PinsrqRmi>();
+    d.register_mc::<PinsrqRmi>();
+    d.register_op::<PinsrqRri>();
+    d.register_asm::<PinsrqRri>();
+    d.register_mc::<PinsrqRri>();
+    d.register_op::<PinsrwRgi>();
+    d.register_asm::<PinsrwRgi>();
+    d.register_mc::<PinsrwRgi>();
+    d.register_op::<PinsrwRmi>();
+    d.register_asm::<PinsrwRmi>();
+    d.register_mc::<PinsrwRmi>();
+    d.register_op::<PinsrwXgi>();
+    d.register_asm::<PinsrwXgi>();
+    d.register_mc::<PinsrwXgi>();
+    d.register_op::<PinsrwXmi>();
+    d.register_asm::<PinsrwXmi>();
+    d.register_mc::<PinsrwXmi>();
+    d.register_op::<PmaddubswRm>();
+    d.register_asm::<PmaddubswRm>();
+    d.register_mc::<PmaddubswRm>();
+    d.register_op::<PmaddubswRr>();
+    d.register_asm::<PmaddubswRr>();
+    d.register_mc::<PmaddubswRr>();
+    d.register_op::<PmaddubswXm>();
+    d.register_asm::<PmaddubswXm>();
+    d.register_mc::<PmaddubswXm>();
+    d.register_op::<PmaddubswXx>();
+    d.register_asm::<PmaddubswXx>();
+    d.register_mc::<PmaddubswXx>();
+    d.register_op::<PmaddwdRm>();
+    d.register_asm::<PmaddwdRm>();
+    d.register_mc::<PmaddwdRm>();
+    d.register_op::<PmaddwdRr>();
+    d.register_asm::<PmaddwdRr>();
+    d.register_mc::<PmaddwdRr>();
+    d.register_op::<PmaddwdXm>();
+    d.register_asm::<PmaddwdXm>();
+    d.register_mc::<PmaddwdXm>();
+    d.register_op::<PmaddwdXx>();
+    d.register_asm::<PmaddwdXx>();
+    d.register_mc::<PmaddwdXx>();
+    d.register_op::<PmaxsbRm>();
+    d.register_asm::<PmaxsbRm>();
+    d.register_mc::<PmaxsbRm>();
+    d.register_op::<PmaxsbRr>();
+    d.register_asm::<PmaxsbRr>();
+    d.register_mc::<PmaxsbRr>();
+    d.register_op::<PmaxsdRm>();
+    d.register_asm::<PmaxsdRm>();
+    d.register_mc::<PmaxsdRm>();
+    d.register_op::<PmaxsdRr>();
+    d.register_asm::<PmaxsdRr>();
+    d.register_mc::<PmaxsdRr>();
+    d.register_op::<PmaxswRm>();
+    d.register_asm::<PmaxswRm>();
+    d.register_mc::<PmaxswRm>();
+    d.register_op::<PmaxswRr>();
+    d.register_asm::<PmaxswRr>();
+    d.register_mc::<PmaxswRr>();
+    d.register_op::<PmaxswXm>();
+    d.register_asm::<PmaxswXm>();
+    d.register_mc::<PmaxswXm>();
+    d.register_op::<PmaxswXx>();
+    d.register_asm::<PmaxswXx>();
+    d.register_mc::<PmaxswXx>();
+    d.register_op::<PmaxubRm>();
+    d.register_asm::<PmaxubRm>();
+    d.register_mc::<PmaxubRm>();
+    d.register_op::<PmaxubRr>();
+    d.register_asm::<PmaxubRr>();
+    d.register_mc::<PmaxubRr>();
+    d.register_op::<PmaxubXm>();
+    d.register_asm::<PmaxubXm>();
+    d.register_mc::<PmaxubXm>();
+    d.register_op::<PmaxubXx>();
+    d.register_asm::<PmaxubXx>();
+    d.register_mc::<PmaxubXx>();
+    d.register_op::<PmaxudRm>();
+    d.register_asm::<PmaxudRm>();
+    d.register_mc::<PmaxudRm>();
+    d.register_op::<PmaxudRr>();
+    d.register_asm::<PmaxudRr>();
+    d.register_mc::<PmaxudRr>();
+    d.register_op::<PmaxuwRm>();
+    d.register_asm::<PmaxuwRm>();
+    d.register_mc::<PmaxuwRm>();
+    d.register_op::<PmaxuwRr>();
+    d.register_asm::<PmaxuwRr>();
+    d.register_mc::<PmaxuwRr>();
+    d.register_op::<PminsbRm>();
+    d.register_asm::<PminsbRm>();
+    d.register_mc::<PminsbRm>();
+    d.register_op::<PminsbRr>();
+    d.register_asm::<PminsbRr>();
+    d.register_mc::<PminsbRr>();
+    d.register_op::<PminsdRm>();
+    d.register_asm::<PminsdRm>();
+    d.register_mc::<PminsdRm>();
+    d.register_op::<PminsdRr>();
+    d.register_asm::<PminsdRr>();
+    d.register_mc::<PminsdRr>();
+    d.register_op::<PminswRm>();
+    d.register_asm::<PminswRm>();
+    d.register_mc::<PminswRm>();
+    d.register_op::<PminswRr>();
+    d.register_asm::<PminswRr>();
+    d.register_mc::<PminswRr>();
+    d.register_op::<PminswXm>();
+    d.register_asm::<PminswXm>();
+    d.register_mc::<PminswXm>();
+    d.register_op::<PminswXx>();
+    d.register_asm::<PminswXx>();
+    d.register_mc::<PminswXx>();
+    d.register_op::<PminubRm>();
+    d.register_asm::<PminubRm>();
+    d.register_mc::<PminubRm>();
+    d.register_op::<PminubRr>();
+    d.register_asm::<PminubRr>();
+    d.register_mc::<PminubRr>();
+    d.register_op::<PminubXm>();
+    d.register_asm::<PminubXm>();
+    d.register_mc::<PminubXm>();
+    d.register_op::<PminubXx>();
+    d.register_asm::<PminubXx>();
+    d.register_mc::<PminubXx>();
+    d.register_op::<PminudRm>();
+    d.register_asm::<PminudRm>();
+    d.register_mc::<PminudRm>();
+    d.register_op::<PminudRr>();
+    d.register_asm::<PminudRr>();
+    d.register_mc::<PminudRr>();
+    d.register_op::<PminuwRm>();
+    d.register_asm::<PminuwRm>();
+    d.register_mc::<PminuwRm>();
+    d.register_op::<PminuwRr>();
+    d.register_asm::<PminuwRr>();
+    d.register_mc::<PminuwRr>();
+    d.register_op::<PmovmskbGr>();
+    d.register_asm::<PmovmskbGr>();
+    d.register_mc::<PmovmskbGr>();
+    d.register_op::<PmovmskbGx>();
+    d.register_asm::<PmovmskbGx>();
+    d.register_mc::<PmovmskbGx>();
+    d.register_op::<PmovsxbdRm>();
+    d.register_asm::<PmovsxbdRm>();
+    d.register_mc::<PmovsxbdRm>();
+    d.register_op::<PmovsxbdRr>();
+    d.register_asm::<PmovsxbdRr>();
+    d.register_mc::<PmovsxbdRr>();
+    d.register_op::<PmovsxbqRm>();
+    d.register_asm::<PmovsxbqRm>();
+    d.register_mc::<PmovsxbqRm>();
+    d.register_op::<PmovsxbqRr>();
+    d.register_asm::<PmovsxbqRr>();
+    d.register_mc::<PmovsxbqRr>();
+    d.register_op::<PmovsxbwRm>();
+    d.register_asm::<PmovsxbwRm>();
+    d.register_mc::<PmovsxbwRm>();
+    d.register_op::<PmovsxbwRr>();
+    d.register_asm::<PmovsxbwRr>();
+    d.register_mc::<PmovsxbwRr>();
+    d.register_op::<PmovsxdqRm>();
+    d.register_asm::<PmovsxdqRm>();
+    d.register_mc::<PmovsxdqRm>();
+    d.register_op::<PmovsxdqRr>();
+    d.register_asm::<PmovsxdqRr>();
+    d.register_mc::<PmovsxdqRr>();
+    d.register_op::<PmovsxwdRm>();
+    d.register_asm::<PmovsxwdRm>();
+    d.register_mc::<PmovsxwdRm>();
+    d.register_op::<PmovsxwdRr>();
+    d.register_asm::<PmovsxwdRr>();
+    d.register_mc::<PmovsxwdRr>();
+    d.register_op::<PmovsxwqRm>();
+    d.register_asm::<PmovsxwqRm>();
+    d.register_mc::<PmovsxwqRm>();
+    d.register_op::<PmovsxwqRr>();
+    d.register_asm::<PmovsxwqRr>();
+    d.register_mc::<PmovsxwqRr>();
+    d.register_op::<PmovzxbdRm>();
+    d.register_asm::<PmovzxbdRm>();
+    d.register_mc::<PmovzxbdRm>();
+    d.register_op::<PmovzxbdRr>();
+    d.register_asm::<PmovzxbdRr>();
+    d.register_mc::<PmovzxbdRr>();
+    d.register_op::<PmovzxbqRm>();
+    d.register_asm::<PmovzxbqRm>();
+    d.register_mc::<PmovzxbqRm>();
+    d.register_op::<PmovzxbqRr>();
+    d.register_asm::<PmovzxbqRr>();
+    d.register_mc::<PmovzxbqRr>();
+    d.register_op::<PmovzxbwRm>();
+    d.register_asm::<PmovzxbwRm>();
+    d.register_mc::<PmovzxbwRm>();
+    d.register_op::<PmovzxbwRr>();
+    d.register_asm::<PmovzxbwRr>();
+    d.register_mc::<PmovzxbwRr>();
+    d.register_op::<PmovzxdqRm>();
+    d.register_asm::<PmovzxdqRm>();
+    d.register_mc::<PmovzxdqRm>();
+    d.register_op::<PmovzxdqRr>();
+    d.register_asm::<PmovzxdqRr>();
+    d.register_mc::<PmovzxdqRr>();
+    d.register_op::<PmovzxwdRm>();
+    d.register_asm::<PmovzxwdRm>();
+    d.register_mc::<PmovzxwdRm>();
+    d.register_op::<PmovzxwdRr>();
+    d.register_asm::<PmovzxwdRr>();
+    d.register_mc::<PmovzxwdRr>();
+    d.register_op::<PmovzxwqRm>();
+    d.register_asm::<PmovzxwqRm>();
+    d.register_mc::<PmovzxwqRm>();
+    d.register_op::<PmovzxwqRr>();
+    d.register_asm::<PmovzxwqRr>();
+    d.register_mc::<PmovzxwqRr>();
+    d.register_op::<PmuldqRm>();
+    d.register_asm::<PmuldqRm>();
+    d.register_mc::<PmuldqRm>();
+    d.register_op::<PmuldqRr>();
+    d.register_asm::<PmuldqRr>();
+    d.register_mc::<PmuldqRr>();
+    d.register_op::<PmulhrswRm>();
+    d.register_asm::<PmulhrswRm>();
+    d.register_mc::<PmulhrswRm>();
+    d.register_op::<PmulhrswRr>();
+    d.register_asm::<PmulhrswRr>();
+    d.register_mc::<PmulhrswRr>();
+    d.register_op::<PmulhrswXm>();
+    d.register_asm::<PmulhrswXm>();
+    d.register_mc::<PmulhrswXm>();
+    d.register_op::<PmulhrswXx>();
+    d.register_asm::<PmulhrswXx>();
+    d.register_mc::<PmulhrswXx>();
+    d.register_op::<PmulhrwRm>();
+    d.register_asm::<PmulhrwRm>();
+    d.register_mc::<PmulhrwRm>();
+    d.register_op::<PmulhrwRr>();
+    d.register_asm::<PmulhrwRr>();
+    d.register_mc::<PmulhrwRr>();
+    d.register_op::<PmulhuwRm>();
+    d.register_asm::<PmulhuwRm>();
+    d.register_mc::<PmulhuwRm>();
+    d.register_op::<PmulhuwRr>();
+    d.register_asm::<PmulhuwRr>();
+    d.register_mc::<PmulhuwRr>();
+    d.register_op::<PmulhuwXm>();
+    d.register_asm::<PmulhuwXm>();
+    d.register_mc::<PmulhuwXm>();
+    d.register_op::<PmulhuwXx>();
+    d.register_asm::<PmulhuwXx>();
+    d.register_mc::<PmulhuwXx>();
+    d.register_op::<PmulhwRm>();
+    d.register_asm::<PmulhwRm>();
+    d.register_mc::<PmulhwRm>();
+    d.register_op::<PmulhwRr>();
+    d.register_asm::<PmulhwRr>();
+    d.register_mc::<PmulhwRr>();
+    d.register_op::<PmulhwXm>();
+    d.register_asm::<PmulhwXm>();
+    d.register_mc::<PmulhwXm>();
+    d.register_op::<PmulhwXx>();
+    d.register_asm::<PmulhwXx>();
+    d.register_mc::<PmulhwXx>();
+    d.register_op::<PmulldRm>();
+    d.register_asm::<PmulldRm>();
+    d.register_mc::<PmulldRm>();
+    d.register_op::<PmulldRr>();
+    d.register_asm::<PmulldRr>();
+    d.register_mc::<PmulldRr>();
+    d.register_op::<PmullwRm>();
+    d.register_asm::<PmullwRm>();
+    d.register_mc::<PmullwRm>();
+    d.register_op::<PmullwRr>();
+    d.register_asm::<PmullwRr>();
+    d.register_mc::<PmullwRr>();
+    d.register_op::<PmullwXm>();
+    d.register_asm::<PmullwXm>();
+    d.register_mc::<PmullwXm>();
+    d.register_op::<PmullwXx>();
+    d.register_asm::<PmullwXx>();
+    d.register_mc::<PmullwXx>();
+    d.register_op::<PmuludqRm>();
+    d.register_asm::<PmuludqRm>();
+    d.register_mc::<PmuludqRm>();
+    d.register_op::<PmuludqRr>();
+    d.register_asm::<PmuludqRr>();
+    d.register_mc::<PmuludqRr>();
+    d.register_op::<PmuludqXm>();
+    d.register_asm::<PmuludqXm>();
+    d.register_mc::<PmuludqXm>();
+    d.register_op::<PmuludqXx>();
+    d.register_asm::<PmuludqXx>();
+    d.register_mc::<PmuludqXx>();
+    d.register_op::<Pop2Rr>();
+    d.register_asm::<Pop2Rr>();
+    d.register_mc::<Pop2Rr>();
+    d.register_op::<Pop2pRr>();
+    d.register_asm::<Pop2pRr>();
+    d.register_mc::<Pop2pRr>();
+    d.register_op::<PopF>();
+    d.register_asm::<PopF>();
+    d.register_mc::<PopF>();
+    d.register_op::<PopM>();
+    d.register_asm::<PopM>();
+    d.register_mc::<PopM>();
+    d.register_op::<PopR>();
+    d.register_asm::<PopR>();
+    d.register_mc::<PopR>();
+    d.register_op::<Popal>();
+    d.register_asm::<Popal>();
+    d.register_mc::<Popal>();
+    d.register_op::<Popaw>();
+    d.register_asm::<Popaw>();
+    d.register_mc::<Popaw>();
+    d.register_op::<PopcntEvexRm>();
+    d.register_asm::<PopcntEvexRm>();
+    d.register_mc::<PopcntEvexRm>();
+    d.register_op::<PopcntEvexRr>();
+    d.register_asm::<PopcntEvexRr>();
+    d.register_mc::<PopcntEvexRr>();
+    d.register_op::<PopcntNfRm>();
+    d.register_asm::<PopcntNfRm>();
+    d.register_mc::<PopcntNfRm>();
+    d.register_op::<PopcntNfRr>();
+    d.register_asm::<PopcntNfRr>();
+    d.register_mc::<PopcntNfRr>();
+    d.register_op::<PopcntRm>();
+    d.register_asm::<PopcntRm>();
+    d.register_mc::<PopcntRm>();
+    d.register_op::<PopcntRr>();
+    d.register_asm::<PopcntRr>();
+    d.register_mc::<PopcntRr>();
+    d.register_op::<Popf>();
+    d.register_asm::<Popf>();
+    d.register_mc::<Popf>();
+    d.register_op::<Popfd>();
+    d.register_asm::<Popfd>();
+    d.register_mc::<Popfd>();
+    d.register_op::<Popfq>();
+    d.register_asm::<Popfq>();
+    d.register_mc::<Popfq>();
+    d.register_op::<PoppR>();
+    d.register_asm::<PoppR>();
+    d.register_mc::<PoppR>();
+    d.register_op::<PorRm>();
+    d.register_asm::<PorRm>();
+    d.register_mc::<PorRm>();
+    d.register_op::<PorRr>();
+    d.register_asm::<PorRr>();
+    d.register_mc::<PorRr>();
+    d.register_op::<PorXm>();
+    d.register_asm::<PorXm>();
+    d.register_mc::<PorXm>();
+    d.register_op::<PorXx>();
+    d.register_asm::<PorXx>();
+    d.register_mc::<PorXx>();
+    d.register_op::<PrefetchM>();
+    d.register_asm::<PrefetchM>();
+    d.register_mc::<PrefetchM>();
+    d.register_op::<Prefetchit0M>();
+    d.register_asm::<Prefetchit0M>();
+    d.register_mc::<Prefetchit0M>();
+    d.register_op::<Prefetchit1M>();
+    d.register_asm::<Prefetchit1M>();
+    d.register_mc::<Prefetchit1M>();
+    d.register_op::<PrefetchntaM>();
+    d.register_asm::<PrefetchntaM>();
+    d.register_mc::<PrefetchntaM>();
+    d.register_op::<Prefetchrst2M>();
+    d.register_asm::<Prefetchrst2M>();
+    d.register_mc::<Prefetchrst2M>();
+    d.register_op::<Prefetcht0M>();
+    d.register_asm::<Prefetcht0M>();
+    d.register_mc::<Prefetcht0M>();
+    d.register_op::<Prefetcht1M>();
+    d.register_asm::<Prefetcht1M>();
+    d.register_mc::<Prefetcht1M>();
+    d.register_op::<Prefetcht2M>();
+    d.register_asm::<Prefetcht2M>();
+    d.register_mc::<Prefetcht2M>();
+    d.register_op::<PrefetchwM>();
+    d.register_asm::<PrefetchwM>();
+    d.register_mc::<PrefetchwM>();
+    d.register_op::<Prefetchwt1M>();
+    d.register_asm::<Prefetchwt1M>();
+    d.register_mc::<Prefetchwt1M>();
+    d.register_op::<PsadbwRm>();
+    d.register_asm::<PsadbwRm>();
+    d.register_mc::<PsadbwRm>();
+    d.register_op::<PsadbwRr>();
+    d.register_asm::<PsadbwRr>();
+    d.register_mc::<PsadbwRr>();
+    d.register_op::<PsadbwXm>();
+    d.register_asm::<PsadbwXm>();
+    d.register_mc::<PsadbwXm>();
+    d.register_op::<PsadbwXx>();
+    d.register_asm::<PsadbwXx>();
+    d.register_mc::<PsadbwXx>();
+    d.register_op::<PshufbRm>();
+    d.register_asm::<PshufbRm>();
+    d.register_mc::<PshufbRm>();
+    d.register_op::<PshufbRr>();
+    d.register_asm::<PshufbRr>();
+    d.register_mc::<PshufbRr>();
+    d.register_op::<PshufbXm>();
+    d.register_asm::<PshufbXm>();
+    d.register_mc::<PshufbXm>();
+    d.register_op::<PshufbXx>();
+    d.register_asm::<PshufbXx>();
+    d.register_mc::<PshufbXx>();
+    d.register_op::<PshufdRmi>();
+    d.register_asm::<PshufdRmi>();
+    d.register_mc::<PshufdRmi>();
+    d.register_op::<PshufdRri>();
+    d.register_asm::<PshufdRri>();
+    d.register_mc::<PshufdRri>();
+    d.register_op::<PshufhwRmi>();
+    d.register_asm::<PshufhwRmi>();
+    d.register_mc::<PshufhwRmi>();
+    d.register_op::<PshufhwRri>();
+    d.register_asm::<PshufhwRri>();
+    d.register_mc::<PshufhwRri>();
+    d.register_op::<PshuflwRmi>();
+    d.register_asm::<PshuflwRmi>();
+    d.register_mc::<PshuflwRmi>();
+    d.register_op::<PshuflwRri>();
+    d.register_asm::<PshuflwRri>();
+    d.register_mc::<PshuflwRri>();
+    d.register_op::<PshufwRmi>();
+    d.register_asm::<PshufwRmi>();
+    d.register_mc::<PshufwRmi>();
+    d.register_op::<PshufwRri>();
+    d.register_asm::<PshufwRri>();
+    d.register_mc::<PshufwRri>();
+    d.register_op::<PsignbRm>();
+    d.register_asm::<PsignbRm>();
+    d.register_mc::<PsignbRm>();
+    d.register_op::<PsignbRr>();
+    d.register_asm::<PsignbRr>();
+    d.register_mc::<PsignbRr>();
+    d.register_op::<PsignbXm>();
+    d.register_asm::<PsignbXm>();
+    d.register_mc::<PsignbXm>();
+    d.register_op::<PsignbXx>();
+    d.register_asm::<PsignbXx>();
+    d.register_mc::<PsignbXx>();
+    d.register_op::<PsigndRm>();
+    d.register_asm::<PsigndRm>();
+    d.register_mc::<PsigndRm>();
+    d.register_op::<PsigndRr>();
+    d.register_asm::<PsigndRr>();
+    d.register_mc::<PsigndRr>();
+    d.register_op::<PsigndXm>();
+    d.register_asm::<PsigndXm>();
+    d.register_mc::<PsigndXm>();
+    d.register_op::<PsigndXx>();
+    d.register_asm::<PsigndXx>();
+    d.register_mc::<PsigndXx>();
+    d.register_op::<PsignwRm>();
+    d.register_asm::<PsignwRm>();
+    d.register_mc::<PsignwRm>();
+    d.register_op::<PsignwRr>();
+    d.register_asm::<PsignwRr>();
+    d.register_mc::<PsignwRr>();
+    d.register_op::<PsignwXm>();
+    d.register_asm::<PsignwXm>();
+    d.register_mc::<PsignwXm>();
+    d.register_op::<PsignwXx>();
+    d.register_asm::<PsignwXx>();
+    d.register_mc::<PsignwXx>();
+    d.register_op::<PslldRi>();
+    d.register_asm::<PslldRi>();
+    d.register_mc::<PslldRi>();
+    d.register_op::<PslldRm>();
+    d.register_asm::<PslldRm>();
+    d.register_mc::<PslldRm>();
+    d.register_op::<PslldRr>();
+    d.register_asm::<PslldRr>();
+    d.register_mc::<PslldRr>();
+    d.register_op::<PslldXi>();
+    d.register_asm::<PslldXi>();
+    d.register_mc::<PslldXi>();
+    d.register_op::<PslldXm>();
+    d.register_asm::<PslldXm>();
+    d.register_mc::<PslldXm>();
+    d.register_op::<PslldXx>();
+    d.register_asm::<PslldXx>();
+    d.register_mc::<PslldXx>();
+    d.register_op::<PslldqRi>();
+    d.register_asm::<PslldqRi>();
+    d.register_mc::<PslldqRi>();
+    d.register_op::<PsllqRi>();
+    d.register_asm::<PsllqRi>();
+    d.register_mc::<PsllqRi>();
+    d.register_op::<PsllqRm>();
+    d.register_asm::<PsllqRm>();
+    d.register_mc::<PsllqRm>();
+    d.register_op::<PsllqRr>();
+    d.register_asm::<PsllqRr>();
+    d.register_mc::<PsllqRr>();
+    d.register_op::<PsllqXi>();
+    d.register_asm::<PsllqXi>();
+    d.register_mc::<PsllqXi>();
+    d.register_op::<PsllqXm>();
+    d.register_asm::<PsllqXm>();
+    d.register_mc::<PsllqXm>();
+    d.register_op::<PsllqXx>();
+    d.register_asm::<PsllqXx>();
+    d.register_mc::<PsllqXx>();
+    d.register_op::<PsllwRi>();
+    d.register_asm::<PsllwRi>();
+    d.register_mc::<PsllwRi>();
+    d.register_op::<PsllwRm>();
+    d.register_asm::<PsllwRm>();
+    d.register_mc::<PsllwRm>();
+    d.register_op::<PsllwRr>();
+    d.register_asm::<PsllwRr>();
+    d.register_mc::<PsllwRr>();
+    d.register_op::<PsllwXi>();
+    d.register_asm::<PsllwXi>();
+    d.register_mc::<PsllwXi>();
+    d.register_op::<PsllwXm>();
+    d.register_asm::<PsllwXm>();
+    d.register_mc::<PsllwXm>();
+    d.register_op::<PsllwXx>();
+    d.register_asm::<PsllwXx>();
+    d.register_mc::<PsllwXx>();
+    d.register_op::<Psmash>();
+    d.register_asm::<Psmash>();
+    d.register_mc::<Psmash>();
+    d.register_op::<PsradRi>();
+    d.register_asm::<PsradRi>();
+    d.register_mc::<PsradRi>();
+    d.register_op::<PsradRm>();
+    d.register_asm::<PsradRm>();
+    d.register_mc::<PsradRm>();
+    d.register_op::<PsradRr>();
+    d.register_asm::<PsradRr>();
+    d.register_mc::<PsradRr>();
+    d.register_op::<PsradXi>();
+    d.register_asm::<PsradXi>();
+    d.register_mc::<PsradXi>();
+    d.register_op::<PsradXm>();
+    d.register_asm::<PsradXm>();
+    d.register_mc::<PsradXm>();
+    d.register_op::<PsradXx>();
+    d.register_asm::<PsradXx>();
+    d.register_mc::<PsradXx>();
+    d.register_op::<PsrawRi>();
+    d.register_asm::<PsrawRi>();
+    d.register_mc::<PsrawRi>();
+    d.register_op::<PsrawRm>();
+    d.register_asm::<PsrawRm>();
+    d.register_mc::<PsrawRm>();
+    d.register_op::<PsrawRr>();
+    d.register_asm::<PsrawRr>();
+    d.register_mc::<PsrawRr>();
+    d.register_op::<PsrawXi>();
+    d.register_asm::<PsrawXi>();
+    d.register_mc::<PsrawXi>();
+    d.register_op::<PsrawXm>();
+    d.register_asm::<PsrawXm>();
+    d.register_mc::<PsrawXm>();
+    d.register_op::<PsrawXx>();
+    d.register_asm::<PsrawXx>();
+    d.register_mc::<PsrawXx>();
+    d.register_op::<PsrldRi>();
+    d.register_asm::<PsrldRi>();
+    d.register_mc::<PsrldRi>();
+    d.register_op::<PsrldRm>();
+    d.register_asm::<PsrldRm>();
+    d.register_mc::<PsrldRm>();
+    d.register_op::<PsrldRr>();
+    d.register_asm::<PsrldRr>();
+    d.register_mc::<PsrldRr>();
+    d.register_op::<PsrldXi>();
+    d.register_asm::<PsrldXi>();
+    d.register_mc::<PsrldXi>();
+    d.register_op::<PsrldXm>();
+    d.register_asm::<PsrldXm>();
+    d.register_mc::<PsrldXm>();
+    d.register_op::<PsrldXx>();
+    d.register_asm::<PsrldXx>();
+    d.register_mc::<PsrldXx>();
+    d.register_op::<PsrldqRi>();
+    d.register_asm::<PsrldqRi>();
+    d.register_mc::<PsrldqRi>();
+    d.register_op::<PsrlqRi>();
+    d.register_asm::<PsrlqRi>();
+    d.register_mc::<PsrlqRi>();
+    d.register_op::<PsrlqRm>();
+    d.register_asm::<PsrlqRm>();
+    d.register_mc::<PsrlqRm>();
+    d.register_op::<PsrlqRr>();
+    d.register_asm::<PsrlqRr>();
+    d.register_mc::<PsrlqRr>();
+    d.register_op::<PsrlqXi>();
+    d.register_asm::<PsrlqXi>();
+    d.register_mc::<PsrlqXi>();
+    d.register_op::<PsrlqXm>();
+    d.register_asm::<PsrlqXm>();
+    d.register_mc::<PsrlqXm>();
+    d.register_op::<PsrlqXx>();
+    d.register_asm::<PsrlqXx>();
+    d.register_mc::<PsrlqXx>();
+    d.register_op::<PsrlwRi>();
+    d.register_asm::<PsrlwRi>();
+    d.register_mc::<PsrlwRi>();
+    d.register_op::<PsrlwRm>();
+    d.register_asm::<PsrlwRm>();
+    d.register_mc::<PsrlwRm>();
+    d.register_op::<PsrlwRr>();
+    d.register_asm::<PsrlwRr>();
+    d.register_mc::<PsrlwRr>();
+    d.register_op::<PsrlwXi>();
+    d.register_asm::<PsrlwXi>();
+    d.register_mc::<PsrlwXi>();
+    d.register_op::<PsrlwXm>();
+    d.register_asm::<PsrlwXm>();
+    d.register_mc::<PsrlwXm>();
+    d.register_op::<PsrlwXx>();
+    d.register_asm::<PsrlwXx>();
+    d.register_mc::<PsrlwXx>();
+    d.register_op::<PsubbRm>();
+    d.register_asm::<PsubbRm>();
+    d.register_mc::<PsubbRm>();
+    d.register_op::<PsubbRr>();
+    d.register_asm::<PsubbRr>();
+    d.register_mc::<PsubbRr>();
+    d.register_op::<PsubbXm>();
+    d.register_asm::<PsubbXm>();
+    d.register_mc::<PsubbXm>();
+    d.register_op::<PsubbXx>();
+    d.register_asm::<PsubbXx>();
+    d.register_mc::<PsubbXx>();
+    d.register_op::<PsubdRm>();
+    d.register_asm::<PsubdRm>();
+    d.register_mc::<PsubdRm>();
+    d.register_op::<PsubdRr>();
+    d.register_asm::<PsubdRr>();
+    d.register_mc::<PsubdRr>();
+    d.register_op::<PsubdXm>();
+    d.register_asm::<PsubdXm>();
+    d.register_mc::<PsubdXm>();
+    d.register_op::<PsubdXx>();
+    d.register_asm::<PsubdXx>();
+    d.register_mc::<PsubdXx>();
+    d.register_op::<PsubqRm>();
+    d.register_asm::<PsubqRm>();
+    d.register_mc::<PsubqRm>();
+    d.register_op::<PsubqRr>();
+    d.register_asm::<PsubqRr>();
+    d.register_mc::<PsubqRr>();
+    d.register_op::<PsubqXm>();
+    d.register_asm::<PsubqXm>();
+    d.register_mc::<PsubqXm>();
+    d.register_op::<PsubqXx>();
+    d.register_asm::<PsubqXx>();
+    d.register_mc::<PsubqXx>();
+    d.register_op::<PsubsbRm>();
+    d.register_asm::<PsubsbRm>();
+    d.register_mc::<PsubsbRm>();
+    d.register_op::<PsubsbRr>();
+    d.register_asm::<PsubsbRr>();
+    d.register_mc::<PsubsbRr>();
+    d.register_op::<PsubsbXm>();
+    d.register_asm::<PsubsbXm>();
+    d.register_mc::<PsubsbXm>();
+    d.register_op::<PsubsbXx>();
+    d.register_asm::<PsubsbXx>();
+    d.register_mc::<PsubsbXx>();
+    d.register_op::<PsubswRm>();
+    d.register_asm::<PsubswRm>();
+    d.register_mc::<PsubswRm>();
+    d.register_op::<PsubswRr>();
+    d.register_asm::<PsubswRr>();
+    d.register_mc::<PsubswRr>();
+    d.register_op::<PsubswXm>();
+    d.register_asm::<PsubswXm>();
+    d.register_mc::<PsubswXm>();
+    d.register_op::<PsubswXx>();
+    d.register_asm::<PsubswXx>();
+    d.register_mc::<PsubswXx>();
+    d.register_op::<PsubusbRm>();
+    d.register_asm::<PsubusbRm>();
+    d.register_mc::<PsubusbRm>();
+    d.register_op::<PsubusbRr>();
+    d.register_asm::<PsubusbRr>();
+    d.register_mc::<PsubusbRr>();
+    d.register_op::<PsubusbXm>();
+    d.register_asm::<PsubusbXm>();
+    d.register_mc::<PsubusbXm>();
+    d.register_op::<PsubusbXx>();
+    d.register_asm::<PsubusbXx>();
+    d.register_mc::<PsubusbXx>();
+    d.register_op::<PsubuswRm>();
+    d.register_asm::<PsubuswRm>();
+    d.register_mc::<PsubuswRm>();
+    d.register_op::<PsubuswRr>();
+    d.register_asm::<PsubuswRr>();
+    d.register_mc::<PsubuswRr>();
+    d.register_op::<PsubuswXm>();
+    d.register_asm::<PsubuswXm>();
+    d.register_mc::<PsubuswXm>();
+    d.register_op::<PsubuswXx>();
+    d.register_asm::<PsubuswXx>();
+    d.register_mc::<PsubuswXx>();
+    d.register_op::<PsubwRm>();
+    d.register_asm::<PsubwRm>();
+    d.register_mc::<PsubwRm>();
+    d.register_op::<PsubwRr>();
+    d.register_asm::<PsubwRr>();
+    d.register_mc::<PsubwRr>();
+    d.register_op::<PsubwXm>();
+    d.register_asm::<PsubwXm>();
+    d.register_mc::<PsubwXm>();
+    d.register_op::<PsubwXx>();
+    d.register_asm::<PsubwXx>();
+    d.register_mc::<PsubwXx>();
+    d.register_op::<PswapdRm>();
+    d.register_asm::<PswapdRm>();
+    d.register_mc::<PswapdRm>();
+    d.register_op::<PswapdRr>();
+    d.register_asm::<PswapdRr>();
+    d.register_mc::<PswapdRr>();
+    d.register_op::<PtestRm>();
+    d.register_asm::<PtestRm>();
+    d.register_mc::<PtestRm>();
+    d.register_op::<PtestRr>();
+    d.register_asm::<PtestRr>();
+    d.register_mc::<PtestRr>();
+    d.register_op::<PtwriteM>();
+    d.register_asm::<PtwriteM>();
+    d.register_mc::<PtwriteM>();
+    d.register_op::<PtwriteR>();
+    d.register_asm::<PtwriteR>();
+    d.register_mc::<PtwriteR>();
+    d.register_op::<PunpckhbwRm>();
+    d.register_asm::<PunpckhbwRm>();
+    d.register_mc::<PunpckhbwRm>();
+    d.register_op::<PunpckhbwRr>();
+    d.register_asm::<PunpckhbwRr>();
+    d.register_mc::<PunpckhbwRr>();
+    d.register_op::<PunpckhbwXm>();
+    d.register_asm::<PunpckhbwXm>();
+    d.register_mc::<PunpckhbwXm>();
+    d.register_op::<PunpckhbwXx>();
+    d.register_asm::<PunpckhbwXx>();
+    d.register_mc::<PunpckhbwXx>();
+    d.register_op::<PunpckhdqRm>();
+    d.register_asm::<PunpckhdqRm>();
+    d.register_mc::<PunpckhdqRm>();
+    d.register_op::<PunpckhdqRr>();
+    d.register_asm::<PunpckhdqRr>();
+    d.register_mc::<PunpckhdqRr>();
+    d.register_op::<PunpckhdqXm>();
+    d.register_asm::<PunpckhdqXm>();
+    d.register_mc::<PunpckhdqXm>();
+    d.register_op::<PunpckhdqXx>();
+    d.register_asm::<PunpckhdqXx>();
+    d.register_mc::<PunpckhdqXx>();
+    d.register_op::<PunpckhqdqRm>();
+    d.register_asm::<PunpckhqdqRm>();
+    d.register_mc::<PunpckhqdqRm>();
+    d.register_op::<PunpckhqdqRr>();
+    d.register_asm::<PunpckhqdqRr>();
+    d.register_mc::<PunpckhqdqRr>();
+    d.register_op::<PunpckhwdRm>();
+    d.register_asm::<PunpckhwdRm>();
+    d.register_mc::<PunpckhwdRm>();
+    d.register_op::<PunpckhwdRr>();
+    d.register_asm::<PunpckhwdRr>();
+    d.register_mc::<PunpckhwdRr>();
+    d.register_op::<PunpckhwdXm>();
+    d.register_asm::<PunpckhwdXm>();
+    d.register_mc::<PunpckhwdXm>();
+    d.register_op::<PunpckhwdXx>();
+    d.register_asm::<PunpckhwdXx>();
+    d.register_mc::<PunpckhwdXx>();
+    d.register_op::<PunpcklbwRm>();
+    d.register_asm::<PunpcklbwRm>();
+    d.register_mc::<PunpcklbwRm>();
+    d.register_op::<PunpcklbwRr>();
+    d.register_asm::<PunpcklbwRr>();
+    d.register_mc::<PunpcklbwRr>();
+    d.register_op::<PunpcklbwXm>();
+    d.register_asm::<PunpcklbwXm>();
+    d.register_mc::<PunpcklbwXm>();
+    d.register_op::<PunpcklbwXx>();
+    d.register_asm::<PunpcklbwXx>();
+    d.register_mc::<PunpcklbwXx>();
+    d.register_op::<PunpckldqRm>();
+    d.register_asm::<PunpckldqRm>();
+    d.register_mc::<PunpckldqRm>();
+    d.register_op::<PunpckldqRr>();
+    d.register_asm::<PunpckldqRr>();
+    d.register_mc::<PunpckldqRr>();
+    d.register_op::<PunpckldqXm>();
+    d.register_asm::<PunpckldqXm>();
+    d.register_mc::<PunpckldqXm>();
+    d.register_op::<PunpckldqXx>();
+    d.register_asm::<PunpckldqXx>();
+    d.register_mc::<PunpckldqXx>();
+    d.register_op::<PunpcklqdqRm>();
+    d.register_asm::<PunpcklqdqRm>();
+    d.register_mc::<PunpcklqdqRm>();
+    d.register_op::<PunpcklqdqRr>();
+    d.register_asm::<PunpcklqdqRr>();
+    d.register_mc::<PunpcklqdqRr>();
+    d.register_op::<PunpcklwdRm>();
+    d.register_asm::<PunpcklwdRm>();
+    d.register_mc::<PunpcklwdRm>();
+    d.register_op::<PunpcklwdRr>();
+    d.register_asm::<PunpcklwdRr>();
+    d.register_mc::<PunpcklwdRr>();
+    d.register_op::<PunpcklwdXm>();
+    d.register_asm::<PunpcklwdXm>();
+    d.register_mc::<PunpcklwdXm>();
+    d.register_op::<PunpcklwdXx>();
+    d.register_asm::<PunpcklwdXx>();
+    d.register_mc::<PunpcklwdXx>();
+    d.register_op::<Push2Rr>();
+    d.register_asm::<Push2Rr>();
+    d.register_mc::<Push2Rr>();
+    d.register_op::<Push2pRr>();
+    d.register_asm::<Push2pRr>();
+    d.register_mc::<Push2pRr>();
+    d.register_op::<PushF>();
+    d.register_asm::<PushF>();
+    d.register_mc::<PushF>();
+    d.register_op::<PushI32>();
+    d.register_asm::<PushI32>();
+    d.register_mc::<PushI32>();
+    d.register_op::<PushI64>();
+    d.register_asm::<PushI64>();
+    d.register_mc::<PushI64>();
+    d.register_op::<PushM>();
+    d.register_asm::<PushM>();
+    d.register_mc::<PushM>();
+    d.register_op::<PushR>();
+    d.register_asm::<PushR>();
+    d.register_mc::<PushR>();
+    d.register_op::<Pushal>();
+    d.register_asm::<Pushal>();
+    d.register_mc::<Pushal>();
+    d.register_op::<Pushaw>();
+    d.register_asm::<Pushaw>();
+    d.register_mc::<Pushaw>();
+    d.register_op::<Pushf>();
+    d.register_asm::<Pushf>();
+    d.register_mc::<Pushf>();
+    d.register_op::<Pushfd>();
+    d.register_asm::<Pushfd>();
+    d.register_mc::<Pushfd>();
+    d.register_op::<Pushfq>();
+    d.register_asm::<Pushfq>();
+    d.register_mc::<Pushfq>();
+    d.register_op::<PushpR>();
+    d.register_asm::<PushpR>();
+    d.register_mc::<PushpR>();
+    d.register_op::<Pvalidate32>();
+    d.register_asm::<Pvalidate32>();
+    d.register_mc::<Pvalidate32>();
+    d.register_op::<Pvalidate64>();
+    d.register_asm::<Pvalidate64>();
+    d.register_mc::<Pvalidate64>();
+    d.register_op::<PxorRm>();
+    d.register_asm::<PxorRm>();
+    d.register_mc::<PxorRm>();
+    d.register_op::<PxorRr>();
+    d.register_asm::<PxorRr>();
+    d.register_mc::<PxorRr>();
+    d.register_op::<PxorXm>();
+    d.register_asm::<PxorXm>();
+    d.register_mc::<PxorXm>();
+    d.register_op::<PxorXx>();
+    d.register_asm::<PxorXx>();
+    d.register_mc::<PxorXx>();
+    d.register_op::<RclEvexM>();
+    d.register_asm::<RclEvexM>();
+    d.register_mc::<RclEvexM>();
+    d.register_op::<RclEvexMf>();
+    d.register_asm::<RclEvexMf>();
+    d.register_mc::<RclEvexMf>();
+    d.register_op::<RclEvexMi>();
+    d.register_asm::<RclEvexMi>();
+    d.register_mc::<RclEvexMi>();
+    d.register_op::<RclEvexR>();
+    d.register_asm::<RclEvexR>();
+    d.register_mc::<RclEvexR>();
+    d.register_op::<RclEvexRf>();
+    d.register_asm::<RclEvexRf>();
+    d.register_mc::<RclEvexRf>();
+    d.register_op::<RclEvexRi>();
+    d.register_asm::<RclEvexRi>();
+    d.register_mc::<RclEvexRi>();
+    d.register_op::<RclM>();
+    d.register_asm::<RclM>();
+    d.register_mc::<RclM>();
+    d.register_op::<RclMf>();
+    d.register_asm::<RclMf>();
+    d.register_mc::<RclMf>();
+    d.register_op::<RclMi>();
+    d.register_asm::<RclMi>();
+    d.register_mc::<RclMi>();
+    d.register_op::<RclR>();
+    d.register_asm::<RclR>();
+    d.register_mc::<RclR>();
+    d.register_op::<RclRf>();
+    d.register_asm::<RclRf>();
+    d.register_mc::<RclRf>();
+    d.register_op::<RclRi>();
+    d.register_asm::<RclRi>();
+    d.register_mc::<RclRi>();
+    d.register_op::<RclRm>();
+    d.register_asm::<RclRm>();
+    d.register_mc::<RclRm>();
+    d.register_op::<RclRmf>();
+    d.register_asm::<RclRmf>();
+    d.register_mc::<RclRmf>();
+    d.register_op::<RclRmi>();
+    d.register_asm::<RclRmi>();
+    d.register_mc::<RclRmi>();
+    d.register_op::<RclRr>();
+    d.register_asm::<RclRr>();
+    d.register_mc::<RclRr>();
+    d.register_op::<RclRrf>();
+    d.register_asm::<RclRrf>();
+    d.register_mc::<RclRrf>();
+    d.register_op::<RclRri>();
+    d.register_asm::<RclRri>();
+    d.register_mc::<RclRri>();
+    d.register_op::<RcppsRm>();
+    d.register_asm::<RcppsRm>();
+    d.register_mc::<RcppsRm>();
+    d.register_op::<RcppsRr>();
+    d.register_asm::<RcppsRr>();
+    d.register_mc::<RcppsRr>();
+    d.register_op::<RcpssRm>();
+    d.register_asm::<RcpssRm>();
+    d.register_mc::<RcpssRm>();
+    d.register_op::<RcpssRr>();
+    d.register_asm::<RcpssRr>();
+    d.register_mc::<RcpssRr>();
+    d.register_op::<RcrEvexM>();
+    d.register_asm::<RcrEvexM>();
+    d.register_mc::<RcrEvexM>();
+    d.register_op::<RcrEvexMf>();
+    d.register_asm::<RcrEvexMf>();
+    d.register_mc::<RcrEvexMf>();
+    d.register_op::<RcrEvexMi>();
+    d.register_asm::<RcrEvexMi>();
+    d.register_mc::<RcrEvexMi>();
+    d.register_op::<RcrEvexR>();
+    d.register_asm::<RcrEvexR>();
+    d.register_mc::<RcrEvexR>();
+    d.register_op::<RcrEvexRf>();
+    d.register_asm::<RcrEvexRf>();
+    d.register_mc::<RcrEvexRf>();
+    d.register_op::<RcrEvexRi>();
+    d.register_asm::<RcrEvexRi>();
+    d.register_mc::<RcrEvexRi>();
+    d.register_op::<RcrM>();
+    d.register_asm::<RcrM>();
+    d.register_mc::<RcrM>();
+    d.register_op::<RcrMf>();
+    d.register_asm::<RcrMf>();
+    d.register_mc::<RcrMf>();
+    d.register_op::<RcrMi>();
+    d.register_asm::<RcrMi>();
+    d.register_mc::<RcrMi>();
+    d.register_op::<RcrR>();
+    d.register_asm::<RcrR>();
+    d.register_mc::<RcrR>();
+    d.register_op::<RcrRf>();
+    d.register_asm::<RcrRf>();
+    d.register_mc::<RcrRf>();
+    d.register_op::<RcrRi>();
+    d.register_asm::<RcrRi>();
+    d.register_mc::<RcrRi>();
+    d.register_op::<RcrRm>();
+    d.register_asm::<RcrRm>();
+    d.register_mc::<RcrRm>();
+    d.register_op::<RcrRmf>();
+    d.register_asm::<RcrRmf>();
+    d.register_mc::<RcrRmf>();
+    d.register_op::<RcrRmi>();
+    d.register_asm::<RcrRmi>();
+    d.register_mc::<RcrRmi>();
+    d.register_op::<RcrRr>();
+    d.register_asm::<RcrRr>();
+    d.register_mc::<RcrRr>();
+    d.register_op::<RcrRrf>();
+    d.register_asm::<RcrRrf>();
+    d.register_mc::<RcrRrf>();
+    d.register_op::<RcrRri>();
+    d.register_asm::<RcrRri>();
+    d.register_mc::<RcrRri>();
+    d.register_op::<RdfsbaseR>();
+    d.register_asm::<RdfsbaseR>();
+    d.register_mc::<RdfsbaseR>();
+    d.register_op::<RdgsbaseR>();
+    d.register_asm::<RdgsbaseR>();
+    d.register_mc::<RdgsbaseR>();
+    d.register_op::<Rdmsr>();
+    d.register_asm::<Rdmsr>();
+    d.register_mc::<Rdmsr>();
+    d.register_op::<RdmsrRi>();
+    d.register_asm::<RdmsrRi>();
+    d.register_mc::<RdmsrRi>();
+    d.register_op::<Rdmsrlist>();
+    d.register_asm::<Rdmsrlist>();
+    d.register_mc::<Rdmsrlist>();
+    d.register_op::<RdpidR>();
+    d.register_asm::<RdpidR>();
+    d.register_mc::<RdpidR>();
+    d.register_op::<Rdpkru>();
+    d.register_asm::<Rdpkru>();
+    d.register_mc::<Rdpkru>();
+    d.register_op::<Rdpmc>();
+    d.register_asm::<Rdpmc>();
+    d.register_mc::<Rdpmc>();
+    d.register_op::<Rdpru>();
+    d.register_asm::<Rdpru>();
+    d.register_mc::<Rdpru>();
+    d.register_op::<RdrandR>();
+    d.register_asm::<RdrandR>();
+    d.register_mc::<RdrandR>();
+    d.register_op::<RdseedR>();
+    d.register_asm::<RdseedR>();
+    d.register_mc::<RdseedR>();
+    d.register_op::<RdsspdR>();
+    d.register_asm::<RdsspdR>();
+    d.register_mc::<RdsspdR>();
+    d.register_op::<RdsspqR>();
+    d.register_asm::<RdsspqR>();
+    d.register_mc::<RdsspqR>();
+    d.register_op::<Rdtsc>();
+    d.register_asm::<Rdtsc>();
+    d.register_mc::<Rdtsc>();
+    d.register_op::<Rdtscp>();
+    d.register_asm::<Rdtscp>();
+    d.register_mc::<Rdtscp>();
+    d.register_op::<Ret>();
+    d.register_asm::<Ret>();
+    d.register_mc::<Ret>();
+    d.register_op::<RetI>();
+    d.register_asm::<RetI>();
+    d.register_mc::<RetI>();
+    d.register_op::<Retf>();
+    d.register_asm::<Retf>();
+    d.register_mc::<Retf>();
+    d.register_op::<RetfI>();
+    d.register_asm::<RetfI>();
+    d.register_mc::<RetfI>();
+    d.register_op::<Retfq>();
+    d.register_asm::<Retfq>();
+    d.register_mc::<Retfq>();
+    d.register_op::<RetfqI>();
+    d.register_asm::<RetfqI>();
+    d.register_mc::<RetfqI>();
+    d.register_op::<Rmpadjust>();
+    d.register_asm::<Rmpadjust>();
+    d.register_mc::<Rmpadjust>();
+    d.register_op::<Rmpquery>();
+    d.register_asm::<Rmpquery>();
+    d.register_mc::<Rmpquery>();
+    d.register_op::<Rmpupdate>();
+    d.register_asm::<Rmpupdate>();
+    d.register_mc::<Rmpupdate>();
+    d.register_op::<RolEvexM>();
+    d.register_asm::<RolEvexM>();
+    d.register_mc::<RolEvexM>();
+    d.register_op::<RolEvexMf>();
+    d.register_asm::<RolEvexMf>();
+    d.register_mc::<RolEvexMf>();
+    d.register_op::<RolEvexMi>();
+    d.register_asm::<RolEvexMi>();
+    d.register_mc::<RolEvexMi>();
+    d.register_op::<RolEvexR>();
+    d.register_asm::<RolEvexR>();
+    d.register_mc::<RolEvexR>();
+    d.register_op::<RolEvexRf>();
+    d.register_asm::<RolEvexRf>();
+    d.register_mc::<RolEvexRf>();
+    d.register_op::<RolEvexRi>();
+    d.register_asm::<RolEvexRi>();
+    d.register_mc::<RolEvexRi>();
+    d.register_op::<RolM>();
+    d.register_asm::<RolM>();
+    d.register_mc::<RolM>();
+    d.register_op::<RolMf>();
+    d.register_asm::<RolMf>();
+    d.register_mc::<RolMf>();
+    d.register_op::<RolMi>();
+    d.register_asm::<RolMi>();
+    d.register_mc::<RolMi>();
+    d.register_op::<RolNfM>();
+    d.register_asm::<RolNfM>();
+    d.register_mc::<RolNfM>();
+    d.register_op::<RolNfMf>();
+    d.register_asm::<RolNfMf>();
+    d.register_mc::<RolNfMf>();
+    d.register_op::<RolNfMi>();
+    d.register_asm::<RolNfMi>();
+    d.register_mc::<RolNfMi>();
+    d.register_op::<RolNfR>();
+    d.register_asm::<RolNfR>();
+    d.register_mc::<RolNfR>();
+    d.register_op::<RolNfRf>();
+    d.register_asm::<RolNfRf>();
+    d.register_mc::<RolNfRf>();
+    d.register_op::<RolNfRi>();
+    d.register_asm::<RolNfRi>();
+    d.register_mc::<RolNfRi>();
+    d.register_op::<RolNfRm>();
+    d.register_asm::<RolNfRm>();
+    d.register_mc::<RolNfRm>();
+    d.register_op::<RolNfRmf>();
+    d.register_asm::<RolNfRmf>();
+    d.register_mc::<RolNfRmf>();
+    d.register_op::<RolNfRmi>();
+    d.register_asm::<RolNfRmi>();
+    d.register_mc::<RolNfRmi>();
+    d.register_op::<RolNfRr>();
+    d.register_asm::<RolNfRr>();
+    d.register_mc::<RolNfRr>();
+    d.register_op::<RolNfRrf>();
+    d.register_asm::<RolNfRrf>();
+    d.register_mc::<RolNfRrf>();
+    d.register_op::<RolNfRri>();
+    d.register_asm::<RolNfRri>();
+    d.register_mc::<RolNfRri>();
+    d.register_op::<RolR>();
+    d.register_asm::<RolR>();
+    d.register_mc::<RolR>();
+    d.register_op::<RolRf>();
+    d.register_asm::<RolRf>();
+    d.register_mc::<RolRf>();
+    d.register_op::<RolRi>();
+    d.register_asm::<RolRi>();
+    d.register_mc::<RolRi>();
+    d.register_op::<RolRm>();
+    d.register_asm::<RolRm>();
+    d.register_mc::<RolRm>();
+    d.register_op::<RolRmf>();
+    d.register_asm::<RolRmf>();
+    d.register_mc::<RolRmf>();
+    d.register_op::<RolRmi>();
+    d.register_asm::<RolRmi>();
+    d.register_mc::<RolRmi>();
+    d.register_op::<RolRr>();
+    d.register_asm::<RolRr>();
+    d.register_mc::<RolRr>();
+    d.register_op::<RolRrf>();
+    d.register_asm::<RolRrf>();
+    d.register_mc::<RolRrf>();
+    d.register_op::<RolRri>();
+    d.register_asm::<RolRri>();
+    d.register_mc::<RolRri>();
+    d.register_op::<RorEvexM>();
+    d.register_asm::<RorEvexM>();
+    d.register_mc::<RorEvexM>();
+    d.register_op::<RorEvexMf>();
+    d.register_asm::<RorEvexMf>();
+    d.register_mc::<RorEvexMf>();
+    d.register_op::<RorEvexMi>();
+    d.register_asm::<RorEvexMi>();
+    d.register_mc::<RorEvexMi>();
+    d.register_op::<RorEvexR>();
+    d.register_asm::<RorEvexR>();
+    d.register_mc::<RorEvexR>();
+    d.register_op::<RorEvexRf>();
+    d.register_asm::<RorEvexRf>();
+    d.register_mc::<RorEvexRf>();
+    d.register_op::<RorEvexRi>();
+    d.register_asm::<RorEvexRi>();
+    d.register_mc::<RorEvexRi>();
+    d.register_op::<RorM>();
+    d.register_asm::<RorM>();
+    d.register_mc::<RorM>();
+    d.register_op::<RorMf>();
+    d.register_asm::<RorMf>();
+    d.register_mc::<RorMf>();
+    d.register_op::<RorMi>();
+    d.register_asm::<RorMi>();
+    d.register_mc::<RorMi>();
+    d.register_op::<RorNfM>();
+    d.register_asm::<RorNfM>();
+    d.register_mc::<RorNfM>();
+    d.register_op::<RorNfMf>();
+    d.register_asm::<RorNfMf>();
+    d.register_mc::<RorNfMf>();
+    d.register_op::<RorNfMi>();
+    d.register_asm::<RorNfMi>();
+    d.register_mc::<RorNfMi>();
+    d.register_op::<RorNfR>();
+    d.register_asm::<RorNfR>();
+    d.register_mc::<RorNfR>();
+    d.register_op::<RorNfRf>();
+    d.register_asm::<RorNfRf>();
+    d.register_mc::<RorNfRf>();
+    d.register_op::<RorNfRi>();
+    d.register_asm::<RorNfRi>();
+    d.register_mc::<RorNfRi>();
+    d.register_op::<RorNfRm>();
+    d.register_asm::<RorNfRm>();
+    d.register_mc::<RorNfRm>();
+    d.register_op::<RorNfRmf>();
+    d.register_asm::<RorNfRmf>();
+    d.register_mc::<RorNfRmf>();
+    d.register_op::<RorNfRmi>();
+    d.register_asm::<RorNfRmi>();
+    d.register_mc::<RorNfRmi>();
+    d.register_op::<RorNfRr>();
+    d.register_asm::<RorNfRr>();
+    d.register_mc::<RorNfRr>();
+    d.register_op::<RorNfRrf>();
+    d.register_asm::<RorNfRrf>();
+    d.register_mc::<RorNfRrf>();
+    d.register_op::<RorNfRri>();
+    d.register_asm::<RorNfRri>();
+    d.register_mc::<RorNfRri>();
+    d.register_op::<RorR>();
+    d.register_asm::<RorR>();
+    d.register_mc::<RorR>();
+    d.register_op::<RorRf>();
+    d.register_asm::<RorRf>();
+    d.register_mc::<RorRf>();
+    d.register_op::<RorRi>();
+    d.register_asm::<RorRi>();
+    d.register_mc::<RorRi>();
+    d.register_op::<RorRm>();
+    d.register_asm::<RorRm>();
+    d.register_mc::<RorRm>();
+    d.register_op::<RorRmf>();
+    d.register_asm::<RorRmf>();
+    d.register_mc::<RorRmf>();
+    d.register_op::<RorRmi>();
+    d.register_asm::<RorRmi>();
+    d.register_mc::<RorRmi>();
+    d.register_op::<RorRr>();
+    d.register_asm::<RorRr>();
+    d.register_mc::<RorRr>();
+    d.register_op::<RorRrf>();
+    d.register_asm::<RorRrf>();
+    d.register_mc::<RorRrf>();
+    d.register_op::<RorRri>();
+    d.register_asm::<RorRri>();
+    d.register_mc::<RorRri>();
+    d.register_op::<RorxRmi>();
+    d.register_asm::<RorxRmi>();
+    d.register_mc::<RorxRmi>();
+    d.register_op::<RorxRri>();
+    d.register_asm::<RorxRri>();
+    d.register_mc::<RorxRri>();
+    d.register_op::<RoundpdRmi>();
+    d.register_asm::<RoundpdRmi>();
+    d.register_mc::<RoundpdRmi>();
+    d.register_op::<RoundpdRri>();
+    d.register_asm::<RoundpdRri>();
+    d.register_mc::<RoundpdRri>();
+    d.register_op::<RoundpsRmi>();
+    d.register_asm::<RoundpsRmi>();
+    d.register_mc::<RoundpsRmi>();
+    d.register_op::<RoundpsRri>();
+    d.register_asm::<RoundpsRri>();
+    d.register_mc::<RoundpsRri>();
+    d.register_op::<RoundsdRmi>();
+    d.register_asm::<RoundsdRmi>();
+    d.register_mc::<RoundsdRmi>();
+    d.register_op::<RoundsdRri>();
+    d.register_asm::<RoundsdRri>();
+    d.register_mc::<RoundsdRri>();
+    d.register_op::<RoundssRmi>();
+    d.register_asm::<RoundssRmi>();
+    d.register_mc::<RoundssRmi>();
+    d.register_op::<RoundssRri>();
+    d.register_asm::<RoundssRri>();
+    d.register_mc::<RoundssRri>();
+    d.register_op::<Rsm>();
+    d.register_asm::<Rsm>();
+    d.register_mc::<Rsm>();
+    d.register_op::<RsqrtpsRm>();
+    d.register_asm::<RsqrtpsRm>();
+    d.register_mc::<RsqrtpsRm>();
+    d.register_op::<RsqrtpsRr>();
+    d.register_asm::<RsqrtpsRr>();
+    d.register_mc::<RsqrtpsRr>();
+    d.register_op::<RsqrtssRm>();
+    d.register_asm::<RsqrtssRm>();
+    d.register_mc::<RsqrtssRm>();
+    d.register_op::<RsqrtssRr>();
+    d.register_asm::<RsqrtssRr>();
+    d.register_mc::<RsqrtssRr>();
+    d.register_op::<RstorsspM>();
+    d.register_asm::<RstorsspM>();
+    d.register_mc::<RstorsspM>();
+    d.register_op::<Sahf>();
+    d.register_asm::<Sahf>();
+    d.register_mc::<Sahf>();
+    d.register_op::<Salc>();
+    d.register_asm::<Salc>();
+    d.register_mc::<Salc>();
+    d.register_op::<SarEvexM>();
+    d.register_asm::<SarEvexM>();
+    d.register_mc::<SarEvexM>();
+    d.register_op::<SarEvexMf>();
+    d.register_asm::<SarEvexMf>();
+    d.register_mc::<SarEvexMf>();
+    d.register_op::<SarEvexMi>();
+    d.register_asm::<SarEvexMi>();
+    d.register_mc::<SarEvexMi>();
+    d.register_op::<SarEvexR>();
+    d.register_asm::<SarEvexR>();
+    d.register_mc::<SarEvexR>();
+    d.register_op::<SarEvexRf>();
+    d.register_asm::<SarEvexRf>();
+    d.register_mc::<SarEvexRf>();
+    d.register_op::<SarEvexRi>();
+    d.register_asm::<SarEvexRi>();
+    d.register_mc::<SarEvexRi>();
+    d.register_op::<SarM>();
+    d.register_asm::<SarM>();
+    d.register_mc::<SarM>();
+    d.register_op::<SarMf>();
+    d.register_asm::<SarMf>();
+    d.register_mc::<SarMf>();
+    d.register_op::<SarMi>();
+    d.register_asm::<SarMi>();
+    d.register_mc::<SarMi>();
+    d.register_op::<SarNfM>();
+    d.register_asm::<SarNfM>();
+    d.register_mc::<SarNfM>();
+    d.register_op::<SarNfMf>();
+    d.register_asm::<SarNfMf>();
+    d.register_mc::<SarNfMf>();
+    d.register_op::<SarNfMi>();
+    d.register_asm::<SarNfMi>();
+    d.register_mc::<SarNfMi>();
+    d.register_op::<SarNfR>();
+    d.register_asm::<SarNfR>();
+    d.register_mc::<SarNfR>();
+    d.register_op::<SarNfRf>();
+    d.register_asm::<SarNfRf>();
+    d.register_mc::<SarNfRf>();
+    d.register_op::<SarNfRi>();
+    d.register_asm::<SarNfRi>();
+    d.register_mc::<SarNfRi>();
+    d.register_op::<SarNfRm>();
+    d.register_asm::<SarNfRm>();
+    d.register_mc::<SarNfRm>();
+    d.register_op::<SarNfRmf>();
+    d.register_asm::<SarNfRmf>();
+    d.register_mc::<SarNfRmf>();
+    d.register_op::<SarNfRmi>();
+    d.register_asm::<SarNfRmi>();
+    d.register_mc::<SarNfRmi>();
+    d.register_op::<SarNfRr>();
+    d.register_asm::<SarNfRr>();
+    d.register_mc::<SarNfRr>();
+    d.register_op::<SarNfRrf>();
+    d.register_asm::<SarNfRrf>();
+    d.register_mc::<SarNfRrf>();
+    d.register_op::<SarNfRri>();
+    d.register_asm::<SarNfRri>();
+    d.register_mc::<SarNfRri>();
+    d.register_op::<SarR>();
+    d.register_asm::<SarR>();
+    d.register_mc::<SarR>();
+    d.register_op::<SarRf>();
+    d.register_asm::<SarRf>();
+    d.register_mc::<SarRf>();
+    d.register_op::<SarRi>();
+    d.register_asm::<SarRi>();
+    d.register_mc::<SarRi>();
+    d.register_op::<SarRm>();
+    d.register_asm::<SarRm>();
+    d.register_mc::<SarRm>();
+    d.register_op::<SarRmf>();
+    d.register_asm::<SarRmf>();
+    d.register_mc::<SarRmf>();
+    d.register_op::<SarRmi>();
+    d.register_asm::<SarRmi>();
+    d.register_mc::<SarRmi>();
+    d.register_op::<SarRr>();
+    d.register_asm::<SarRr>();
+    d.register_mc::<SarRr>();
+    d.register_op::<SarRrf>();
+    d.register_asm::<SarRrf>();
+    d.register_mc::<SarRrf>();
+    d.register_op::<SarRri>();
+    d.register_asm::<SarRri>();
+    d.register_mc::<SarRri>();
+    d.register_op::<SarxRmr>();
+    d.register_asm::<SarxRmr>();
+    d.register_mc::<SarxRmr>();
+    d.register_op::<SarxRrr>();
+    d.register_asm::<SarxRrr>();
+    d.register_mc::<SarxRrr>();
+    d.register_op::<Saveprevssp>();
+    d.register_asm::<Saveprevssp>();
+    d.register_mc::<Saveprevssp>();
+    d.register_op::<SbbEvexMi>();
+    d.register_asm::<SbbEvexMi>();
+    d.register_mc::<SbbEvexMi>();
+    d.register_op::<SbbEvexMr>();
+    d.register_asm::<SbbEvexMr>();
+    d.register_mc::<SbbEvexMr>();
+    d.register_op::<SbbEvexRi>();
+    d.register_asm::<SbbEvexRi>();
+    d.register_mc::<SbbEvexRi>();
+    d.register_op::<SbbEvexRm>();
+    d.register_asm::<SbbEvexRm>();
+    d.register_mc::<SbbEvexRm>();
+    d.register_op::<SbbEvexRr>();
+    d.register_asm::<SbbEvexRr>();
+    d.register_mc::<SbbEvexRr>();
+    d.register_op::<SbbRmi>();
+    d.register_asm::<SbbRmi>();
+    d.register_mc::<SbbRmi>();
+    d.register_op::<SbbRmr>();
+    d.register_asm::<SbbRmr>();
+    d.register_mc::<SbbRmr>();
+    d.register_op::<SbbRri>();
+    d.register_asm::<SbbRri>();
+    d.register_mc::<SbbRri>();
+    d.register_op::<SbbRrm>();
+    d.register_asm::<SbbRrm>();
+    d.register_mc::<SbbRrm>();
+    d.register_op::<SbbRrr>();
+    d.register_asm::<SbbRrr>();
+    d.register_mc::<SbbRrr>();
+    d.register_op::<ScasbFq>();
+    d.register_asm::<ScasbFq>();
+    d.register_mc::<ScasbFq>();
+    d.register_op::<ScasdFq>();
+    d.register_asm::<ScasdFq>();
+    d.register_mc::<ScasdFq>();
+    d.register_op::<ScasqFq>();
+    d.register_asm::<ScasqFq>();
+    d.register_mc::<ScasqFq>();
+    d.register_op::<ScaswFq>();
+    d.register_asm::<ScaswFq>();
+    d.register_mc::<ScaswFq>();
+    d.register_op::<Seamcall>();
+    d.register_asm::<Seamcall>();
+    d.register_mc::<Seamcall>();
+    d.register_op::<Seamops>();
+    d.register_asm::<Seamops>();
+    d.register_mc::<Seamops>();
+    d.register_op::<Seamret>();
+    d.register_asm::<Seamret>();
+    d.register_mc::<Seamret>();
+    d.register_op::<SenduipiR>();
+    d.register_asm::<SenduipiR>();
+    d.register_mc::<SenduipiR>();
+    d.register_op::<Serialize>();
+    d.register_asm::<Serialize>();
+    d.register_mc::<Serialize>();
+    d.register_op::<SetaEvexM>();
+    d.register_asm::<SetaEvexM>();
+    d.register_mc::<SetaEvexM>();
+    d.register_op::<SetaEvexR>();
+    d.register_asm::<SetaEvexR>();
+    d.register_mc::<SetaEvexR>();
+    d.register_op::<SetaM>();
+    d.register_asm::<SetaM>();
+    d.register_mc::<SetaM>();
+    d.register_op::<SetaR>();
+    d.register_asm::<SetaR>();
+    d.register_mc::<SetaR>();
+    d.register_op::<SetaeEvexM>();
+    d.register_asm::<SetaeEvexM>();
+    d.register_mc::<SetaeEvexM>();
+    d.register_op::<SetaeEvexR>();
+    d.register_asm::<SetaeEvexR>();
+    d.register_mc::<SetaeEvexR>();
+    d.register_op::<SetaeM>();
+    d.register_asm::<SetaeM>();
+    d.register_mc::<SetaeM>();
+    d.register_op::<SetaeR>();
+    d.register_asm::<SetaeR>();
+    d.register_mc::<SetaeR>();
+    d.register_op::<SetbEvexM>();
+    d.register_asm::<SetbEvexM>();
+    d.register_mc::<SetbEvexM>();
+    d.register_op::<SetbEvexR>();
+    d.register_asm::<SetbEvexR>();
+    d.register_mc::<SetbEvexR>();
+    d.register_op::<SetbM>();
+    d.register_asm::<SetbM>();
+    d.register_mc::<SetbM>();
+    d.register_op::<SetbR>();
+    d.register_asm::<SetbR>();
+    d.register_mc::<SetbR>();
+    d.register_op::<SetbeEvexM>();
+    d.register_asm::<SetbeEvexM>();
+    d.register_mc::<SetbeEvexM>();
+    d.register_op::<SetbeEvexR>();
+    d.register_asm::<SetbeEvexR>();
+    d.register_mc::<SetbeEvexR>();
+    d.register_op::<SetbeM>();
+    d.register_asm::<SetbeM>();
+    d.register_mc::<SetbeM>();
+    d.register_op::<SetbeR>();
+    d.register_asm::<SetbeR>();
+    d.register_mc::<SetbeR>();
+    d.register_op::<SeteEvexM>();
+    d.register_asm::<SeteEvexM>();
+    d.register_mc::<SeteEvexM>();
+    d.register_op::<SeteEvexR>();
+    d.register_asm::<SeteEvexR>();
+    d.register_mc::<SeteEvexR>();
+    d.register_op::<SeteM>();
+    d.register_asm::<SeteM>();
+    d.register_mc::<SeteM>();
+    d.register_op::<SeteR>();
+    d.register_asm::<SeteR>();
+    d.register_mc::<SeteR>();
+    d.register_op::<SetgEvexM>();
+    d.register_asm::<SetgEvexM>();
+    d.register_mc::<SetgEvexM>();
+    d.register_op::<SetgEvexR>();
+    d.register_asm::<SetgEvexR>();
+    d.register_mc::<SetgEvexR>();
+    d.register_op::<SetgM>();
+    d.register_asm::<SetgM>();
+    d.register_mc::<SetgM>();
+    d.register_op::<SetgR>();
+    d.register_asm::<SetgR>();
+    d.register_mc::<SetgR>();
+    d.register_op::<SetgeEvexM>();
+    d.register_asm::<SetgeEvexM>();
+    d.register_mc::<SetgeEvexM>();
+    d.register_op::<SetgeEvexR>();
+    d.register_asm::<SetgeEvexR>();
+    d.register_mc::<SetgeEvexR>();
+    d.register_op::<SetgeM>();
+    d.register_asm::<SetgeM>();
+    d.register_mc::<SetgeM>();
+    d.register_op::<SetgeR>();
+    d.register_asm::<SetgeR>();
+    d.register_mc::<SetgeR>();
+    d.register_op::<SetlEvexM>();
+    d.register_asm::<SetlEvexM>();
+    d.register_mc::<SetlEvexM>();
+    d.register_op::<SetlEvexR>();
+    d.register_asm::<SetlEvexR>();
+    d.register_mc::<SetlEvexR>();
+    d.register_op::<SetlM>();
+    d.register_asm::<SetlM>();
+    d.register_mc::<SetlM>();
+    d.register_op::<SetlR>();
+    d.register_asm::<SetlR>();
+    d.register_mc::<SetlR>();
+    d.register_op::<SetleEvexM>();
+    d.register_asm::<SetleEvexM>();
+    d.register_mc::<SetleEvexM>();
+    d.register_op::<SetleEvexR>();
+    d.register_asm::<SetleEvexR>();
+    d.register_mc::<SetleEvexR>();
+    d.register_op::<SetleM>();
+    d.register_asm::<SetleM>();
+    d.register_mc::<SetleM>();
+    d.register_op::<SetleR>();
+    d.register_asm::<SetleR>();
+    d.register_mc::<SetleR>();
+    d.register_op::<SetneEvexM>();
+    d.register_asm::<SetneEvexM>();
+    d.register_mc::<SetneEvexM>();
+    d.register_op::<SetneEvexR>();
+    d.register_asm::<SetneEvexR>();
+    d.register_mc::<SetneEvexR>();
+    d.register_op::<SetneM>();
+    d.register_asm::<SetneM>();
+    d.register_mc::<SetneM>();
+    d.register_op::<SetneR>();
+    d.register_asm::<SetneR>();
+    d.register_mc::<SetneR>();
+    d.register_op::<SetnoEvexM>();
+    d.register_asm::<SetnoEvexM>();
+    d.register_mc::<SetnoEvexM>();
+    d.register_op::<SetnoEvexR>();
+    d.register_asm::<SetnoEvexR>();
+    d.register_mc::<SetnoEvexR>();
+    d.register_op::<SetnoM>();
+    d.register_asm::<SetnoM>();
+    d.register_mc::<SetnoM>();
+    d.register_op::<SetnoR>();
+    d.register_asm::<SetnoR>();
+    d.register_mc::<SetnoR>();
+    d.register_op::<SetnpEvexM>();
+    d.register_asm::<SetnpEvexM>();
+    d.register_mc::<SetnpEvexM>();
+    d.register_op::<SetnpEvexR>();
+    d.register_asm::<SetnpEvexR>();
+    d.register_mc::<SetnpEvexR>();
+    d.register_op::<SetnpM>();
+    d.register_asm::<SetnpM>();
+    d.register_mc::<SetnpM>();
+    d.register_op::<SetnpR>();
+    d.register_asm::<SetnpR>();
+    d.register_mc::<SetnpR>();
+    d.register_op::<SetnsEvexM>();
+    d.register_asm::<SetnsEvexM>();
+    d.register_mc::<SetnsEvexM>();
+    d.register_op::<SetnsEvexR>();
+    d.register_asm::<SetnsEvexR>();
+    d.register_mc::<SetnsEvexR>();
+    d.register_op::<SetnsM>();
+    d.register_asm::<SetnsM>();
+    d.register_mc::<SetnsM>();
+    d.register_op::<SetnsR>();
+    d.register_asm::<SetnsR>();
+    d.register_mc::<SetnsR>();
+    d.register_op::<SetoEvexM>();
+    d.register_asm::<SetoEvexM>();
+    d.register_mc::<SetoEvexM>();
+    d.register_op::<SetoEvexR>();
+    d.register_asm::<SetoEvexR>();
+    d.register_mc::<SetoEvexR>();
+    d.register_op::<SetoM>();
+    d.register_asm::<SetoM>();
+    d.register_mc::<SetoM>();
+    d.register_op::<SetoR>();
+    d.register_asm::<SetoR>();
+    d.register_mc::<SetoR>();
+    d.register_op::<SetpEvexM>();
+    d.register_asm::<SetpEvexM>();
+    d.register_mc::<SetpEvexM>();
+    d.register_op::<SetpEvexR>();
+    d.register_asm::<SetpEvexR>();
+    d.register_mc::<SetpEvexR>();
+    d.register_op::<SetpM>();
+    d.register_asm::<SetpM>();
+    d.register_mc::<SetpM>();
+    d.register_op::<SetpR>();
+    d.register_asm::<SetpR>();
+    d.register_mc::<SetpR>();
+    d.register_op::<SetsEvexM>();
+    d.register_asm::<SetsEvexM>();
+    d.register_mc::<SetsEvexM>();
+    d.register_op::<SetsEvexR>();
+    d.register_asm::<SetsEvexR>();
+    d.register_mc::<SetsEvexR>();
+    d.register_op::<SetsM>();
+    d.register_asm::<SetsM>();
+    d.register_mc::<SetsM>();
+    d.register_op::<SetsR>();
+    d.register_asm::<SetsR>();
+    d.register_mc::<SetsR>();
+    d.register_op::<Setssbsy>();
+    d.register_asm::<Setssbsy>();
+    d.register_mc::<Setssbsy>();
+    d.register_op::<SetzuaM>();
+    d.register_asm::<SetzuaM>();
+    d.register_mc::<SetzuaM>();
+    d.register_op::<SetzuaR>();
+    d.register_asm::<SetzuaR>();
+    d.register_mc::<SetzuaR>();
+    d.register_op::<SetzuaeM>();
+    d.register_asm::<SetzuaeM>();
+    d.register_mc::<SetzuaeM>();
+    d.register_op::<SetzuaeR>();
+    d.register_asm::<SetzuaeR>();
+    d.register_mc::<SetzuaeR>();
+    d.register_op::<SetzubM>();
+    d.register_asm::<SetzubM>();
+    d.register_mc::<SetzubM>();
+    d.register_op::<SetzubR>();
+    d.register_asm::<SetzubR>();
+    d.register_mc::<SetzubR>();
+    d.register_op::<SetzubeM>();
+    d.register_asm::<SetzubeM>();
+    d.register_mc::<SetzubeM>();
+    d.register_op::<SetzubeR>();
+    d.register_asm::<SetzubeR>();
+    d.register_mc::<SetzubeR>();
+    d.register_op::<SetzueM>();
+    d.register_asm::<SetzueM>();
+    d.register_mc::<SetzueM>();
+    d.register_op::<SetzueR>();
+    d.register_asm::<SetzueR>();
+    d.register_mc::<SetzueR>();
+    d.register_op::<SetzugM>();
+    d.register_asm::<SetzugM>();
+    d.register_mc::<SetzugM>();
+    d.register_op::<SetzugR>();
+    d.register_asm::<SetzugR>();
+    d.register_mc::<SetzugR>();
+    d.register_op::<SetzugeM>();
+    d.register_asm::<SetzugeM>();
+    d.register_mc::<SetzugeM>();
+    d.register_op::<SetzugeR>();
+    d.register_asm::<SetzugeR>();
+    d.register_mc::<SetzugeR>();
+    d.register_op::<SetzulM>();
+    d.register_asm::<SetzulM>();
+    d.register_mc::<SetzulM>();
+    d.register_op::<SetzulR>();
+    d.register_asm::<SetzulR>();
+    d.register_mc::<SetzulR>();
+    d.register_op::<SetzuleM>();
+    d.register_asm::<SetzuleM>();
+    d.register_mc::<SetzuleM>();
+    d.register_op::<SetzuleR>();
+    d.register_asm::<SetzuleR>();
+    d.register_mc::<SetzuleR>();
+    d.register_op::<SetzuneM>();
+    d.register_asm::<SetzuneM>();
+    d.register_mc::<SetzuneM>();
+    d.register_op::<SetzuneR>();
+    d.register_asm::<SetzuneR>();
+    d.register_mc::<SetzuneR>();
+    d.register_op::<SetzunoM>();
+    d.register_asm::<SetzunoM>();
+    d.register_mc::<SetzunoM>();
+    d.register_op::<SetzunoR>();
+    d.register_asm::<SetzunoR>();
+    d.register_mc::<SetzunoR>();
+    d.register_op::<SetzunpM>();
+    d.register_asm::<SetzunpM>();
+    d.register_mc::<SetzunpM>();
+    d.register_op::<SetzunpR>();
+    d.register_asm::<SetzunpR>();
+    d.register_mc::<SetzunpR>();
+    d.register_op::<SetzunsM>();
+    d.register_asm::<SetzunsM>();
+    d.register_mc::<SetzunsM>();
+    d.register_op::<SetzunsR>();
+    d.register_asm::<SetzunsR>();
+    d.register_mc::<SetzunsR>();
+    d.register_op::<SetzuoM>();
+    d.register_asm::<SetzuoM>();
+    d.register_mc::<SetzuoM>();
+    d.register_op::<SetzuoR>();
+    d.register_asm::<SetzuoR>();
+    d.register_mc::<SetzuoR>();
+    d.register_op::<SetzupM>();
+    d.register_asm::<SetzupM>();
+    d.register_mc::<SetzupM>();
+    d.register_op::<SetzupR>();
+    d.register_asm::<SetzupR>();
+    d.register_mc::<SetzupR>();
+    d.register_op::<SetzusM>();
+    d.register_asm::<SetzusM>();
+    d.register_mc::<SetzusM>();
+    d.register_op::<SetzusR>();
+    d.register_asm::<SetzusR>();
+    d.register_mc::<SetzusR>();
+    d.register_op::<Sfence>();
+    d.register_asm::<Sfence>();
+    d.register_mc::<Sfence>();
+    d.register_op::<SgdtM>();
+    d.register_asm::<SgdtM>();
+    d.register_mc::<SgdtM>();
+    d.register_op::<SgdtdM>();
+    d.register_asm::<SgdtdM>();
+    d.register_mc::<SgdtdM>();
+    d.register_op::<SgdtwM>();
+    d.register_asm::<SgdtwM>();
+    d.register_mc::<SgdtwM>();
+    d.register_op::<Sha1msg1Rm>();
+    d.register_asm::<Sha1msg1Rm>();
+    d.register_mc::<Sha1msg1Rm>();
+    d.register_op::<Sha1msg1Rr>();
+    d.register_asm::<Sha1msg1Rr>();
+    d.register_mc::<Sha1msg1Rr>();
+    d.register_op::<Sha1msg2Rm>();
+    d.register_asm::<Sha1msg2Rm>();
+    d.register_mc::<Sha1msg2Rm>();
+    d.register_op::<Sha1msg2Rr>();
+    d.register_asm::<Sha1msg2Rr>();
+    d.register_mc::<Sha1msg2Rr>();
+    d.register_op::<Sha1nexteRm>();
+    d.register_asm::<Sha1nexteRm>();
+    d.register_mc::<Sha1nexteRm>();
+    d.register_op::<Sha1nexteRr>();
+    d.register_asm::<Sha1nexteRr>();
+    d.register_mc::<Sha1nexteRr>();
+    d.register_op::<Sha1rnds4Rmi>();
+    d.register_asm::<Sha1rnds4Rmi>();
+    d.register_mc::<Sha1rnds4Rmi>();
+    d.register_op::<Sha1rnds4Rri>();
+    d.register_asm::<Sha1rnds4Rri>();
+    d.register_mc::<Sha1rnds4Rri>();
+    d.register_op::<Sha256msg1Rm>();
+    d.register_asm::<Sha256msg1Rm>();
+    d.register_mc::<Sha256msg1Rm>();
+    d.register_op::<Sha256msg1Rr>();
+    d.register_asm::<Sha256msg1Rr>();
+    d.register_mc::<Sha256msg1Rr>();
+    d.register_op::<Sha256msg2Rm>();
+    d.register_asm::<Sha256msg2Rm>();
+    d.register_mc::<Sha256msg2Rm>();
+    d.register_op::<Sha256msg2Rr>();
+    d.register_asm::<Sha256msg2Rr>();
+    d.register_mc::<Sha256msg2Rr>();
+    d.register_op::<Sha256rnds2Rmf>();
+    d.register_asm::<Sha256rnds2Rmf>();
+    d.register_mc::<Sha256rnds2Rmf>();
+    d.register_op::<Sha256rnds2Rrf>();
+    d.register_asm::<Sha256rnds2Rrf>();
+    d.register_mc::<Sha256rnds2Rrf>();
+    d.register_op::<ShlEvexM>();
+    d.register_asm::<ShlEvexM>();
+    d.register_mc::<ShlEvexM>();
+    d.register_op::<ShlEvexMf>();
+    d.register_asm::<ShlEvexMf>();
+    d.register_mc::<ShlEvexMf>();
+    d.register_op::<ShlEvexMi>();
+    d.register_asm::<ShlEvexMi>();
+    d.register_mc::<ShlEvexMi>();
+    d.register_op::<ShlEvexR>();
+    d.register_asm::<ShlEvexR>();
+    d.register_mc::<ShlEvexR>();
+    d.register_op::<ShlEvexRf>();
+    d.register_asm::<ShlEvexRf>();
+    d.register_mc::<ShlEvexRf>();
+    d.register_op::<ShlEvexRi>();
+    d.register_asm::<ShlEvexRi>();
+    d.register_mc::<ShlEvexRi>();
+    d.register_op::<ShlM>();
+    d.register_asm::<ShlM>();
+    d.register_mc::<ShlM>();
+    d.register_op::<ShlMf>();
+    d.register_asm::<ShlMf>();
+    d.register_mc::<ShlMf>();
+    d.register_op::<ShlMi>();
+    d.register_asm::<ShlMi>();
+    d.register_mc::<ShlMi>();
+    d.register_op::<ShlNfM>();
+    d.register_asm::<ShlNfM>();
+    d.register_mc::<ShlNfM>();
+    d.register_op::<ShlNfMf>();
+    d.register_asm::<ShlNfMf>();
+    d.register_mc::<ShlNfMf>();
+    d.register_op::<ShlNfMi>();
+    d.register_asm::<ShlNfMi>();
+    d.register_mc::<ShlNfMi>();
+    d.register_op::<ShlNfR>();
+    d.register_asm::<ShlNfR>();
+    d.register_mc::<ShlNfR>();
+    d.register_op::<ShlNfRf>();
+    d.register_asm::<ShlNfRf>();
+    d.register_mc::<ShlNfRf>();
+    d.register_op::<ShlNfRi>();
+    d.register_asm::<ShlNfRi>();
+    d.register_mc::<ShlNfRi>();
+    d.register_op::<ShlNfRm>();
+    d.register_asm::<ShlNfRm>();
+    d.register_mc::<ShlNfRm>();
+    d.register_op::<ShlNfRmf>();
+    d.register_asm::<ShlNfRmf>();
+    d.register_mc::<ShlNfRmf>();
+    d.register_op::<ShlNfRmi>();
+    d.register_asm::<ShlNfRmi>();
+    d.register_mc::<ShlNfRmi>();
+    d.register_op::<ShlNfRr>();
+    d.register_asm::<ShlNfRr>();
+    d.register_mc::<ShlNfRr>();
+    d.register_op::<ShlNfRrf>();
+    d.register_asm::<ShlNfRrf>();
+    d.register_mc::<ShlNfRrf>();
+    d.register_op::<ShlNfRri>();
+    d.register_asm::<ShlNfRri>();
+    d.register_mc::<ShlNfRri>();
+    d.register_op::<ShlR>();
+    d.register_asm::<ShlR>();
+    d.register_mc::<ShlR>();
+    d.register_op::<ShlRf>();
+    d.register_asm::<ShlRf>();
+    d.register_mc::<ShlRf>();
+    d.register_op::<ShlRi>();
+    d.register_asm::<ShlRi>();
+    d.register_mc::<ShlRi>();
+    d.register_op::<ShlRm>();
+    d.register_asm::<ShlRm>();
+    d.register_mc::<ShlRm>();
+    d.register_op::<ShlRmf>();
+    d.register_asm::<ShlRmf>();
+    d.register_mc::<ShlRmf>();
+    d.register_op::<ShlRmi>();
+    d.register_asm::<ShlRmi>();
+    d.register_mc::<ShlRmi>();
+    d.register_op::<ShlRr>();
+    d.register_asm::<ShlRr>();
+    d.register_mc::<ShlRr>();
+    d.register_op::<ShlRrf>();
+    d.register_asm::<ShlRrf>();
+    d.register_mc::<ShlRrf>();
+    d.register_op::<ShlRri>();
+    d.register_asm::<ShlRri>();
+    d.register_mc::<ShlRri>();
+    d.register_op::<ShldEvexMrf>();
+    d.register_asm::<ShldEvexMrf>();
+    d.register_mc::<ShldEvexMrf>();
+    d.register_op::<ShldEvexMri>();
+    d.register_asm::<ShldEvexMri>();
+    d.register_mc::<ShldEvexMri>();
+    d.register_op::<ShldEvexRrf>();
+    d.register_asm::<ShldEvexRrf>();
+    d.register_mc::<ShldEvexRrf>();
+    d.register_op::<ShldEvexRri>();
+    d.register_asm::<ShldEvexRri>();
+    d.register_mc::<ShldEvexRri>();
+    d.register_op::<ShldMrf>();
+    d.register_asm::<ShldMrf>();
+    d.register_mc::<ShldMrf>();
+    d.register_op::<ShldMri>();
+    d.register_asm::<ShldMri>();
+    d.register_mc::<ShldMri>();
+    d.register_op::<ShldNfMrf>();
+    d.register_asm::<ShldNfMrf>();
+    d.register_mc::<ShldNfMrf>();
+    d.register_op::<ShldNfMri>();
+    d.register_asm::<ShldNfMri>();
+    d.register_mc::<ShldNfMri>();
+    d.register_op::<ShldNfRmrf>();
+    d.register_asm::<ShldNfRmrf>();
+    d.register_mc::<ShldNfRmrf>();
+    d.register_op::<ShldNfRmri>();
+    d.register_asm::<ShldNfRmri>();
+    d.register_mc::<ShldNfRmri>();
+    d.register_op::<ShldNfRrf>();
+    d.register_asm::<ShldNfRrf>();
+    d.register_mc::<ShldNfRrf>();
+    d.register_op::<ShldNfRri>();
+    d.register_asm::<ShldNfRri>();
+    d.register_mc::<ShldNfRri>();
+    d.register_op::<ShldNfRrrf>();
+    d.register_asm::<ShldNfRrrf>();
+    d.register_mc::<ShldNfRrrf>();
+    d.register_op::<ShldNfRrri>();
+    d.register_asm::<ShldNfRrri>();
+    d.register_mc::<ShldNfRrri>();
+    d.register_op::<ShldRmrf>();
+    d.register_asm::<ShldRmrf>();
+    d.register_mc::<ShldRmrf>();
+    d.register_op::<ShldRmri>();
+    d.register_asm::<ShldRmri>();
+    d.register_mc::<ShldRmri>();
+    d.register_op::<ShldRrf>();
+    d.register_asm::<ShldRrf>();
+    d.register_mc::<ShldRrf>();
+    d.register_op::<ShldRri>();
+    d.register_asm::<ShldRri>();
+    d.register_mc::<ShldRri>();
+    d.register_op::<ShldRrrf>();
+    d.register_asm::<ShldRrrf>();
+    d.register_mc::<ShldRrrf>();
+    d.register_op::<ShldRrri>();
+    d.register_asm::<ShldRrri>();
+    d.register_mc::<ShldRrri>();
+    d.register_op::<ShlxRmr>();
+    d.register_asm::<ShlxRmr>();
+    d.register_mc::<ShlxRmr>();
+    d.register_op::<ShlxRrr>();
+    d.register_asm::<ShlxRrr>();
+    d.register_mc::<ShlxRrr>();
+    d.register_op::<ShrEvexM>();
+    d.register_asm::<ShrEvexM>();
+    d.register_mc::<ShrEvexM>();
+    d.register_op::<ShrEvexMf>();
+    d.register_asm::<ShrEvexMf>();
+    d.register_mc::<ShrEvexMf>();
+    d.register_op::<ShrEvexMi>();
+    d.register_asm::<ShrEvexMi>();
+    d.register_mc::<ShrEvexMi>();
+    d.register_op::<ShrEvexR>();
+    d.register_asm::<ShrEvexR>();
+    d.register_mc::<ShrEvexR>();
+    d.register_op::<ShrEvexRf>();
+    d.register_asm::<ShrEvexRf>();
+    d.register_mc::<ShrEvexRf>();
+    d.register_op::<ShrEvexRi>();
+    d.register_asm::<ShrEvexRi>();
+    d.register_mc::<ShrEvexRi>();
+    d.register_op::<ShrM>();
+    d.register_asm::<ShrM>();
+    d.register_mc::<ShrM>();
+    d.register_op::<ShrMf>();
+    d.register_asm::<ShrMf>();
+    d.register_mc::<ShrMf>();
+    d.register_op::<ShrMi>();
+    d.register_asm::<ShrMi>();
+    d.register_mc::<ShrMi>();
+    d.register_op::<ShrNfM>();
+    d.register_asm::<ShrNfM>();
+    d.register_mc::<ShrNfM>();
+    d.register_op::<ShrNfMf>();
+    d.register_asm::<ShrNfMf>();
+    d.register_mc::<ShrNfMf>();
+    d.register_op::<ShrNfMi>();
+    d.register_asm::<ShrNfMi>();
+    d.register_mc::<ShrNfMi>();
+    d.register_op::<ShrNfR>();
+    d.register_asm::<ShrNfR>();
+    d.register_mc::<ShrNfR>();
+    d.register_op::<ShrNfRf>();
+    d.register_asm::<ShrNfRf>();
+    d.register_mc::<ShrNfRf>();
+    d.register_op::<ShrNfRi>();
+    d.register_asm::<ShrNfRi>();
+    d.register_mc::<ShrNfRi>();
+    d.register_op::<ShrNfRm>();
+    d.register_asm::<ShrNfRm>();
+    d.register_mc::<ShrNfRm>();
+    d.register_op::<ShrNfRmf>();
+    d.register_asm::<ShrNfRmf>();
+    d.register_mc::<ShrNfRmf>();
+    d.register_op::<ShrNfRmi>();
+    d.register_asm::<ShrNfRmi>();
+    d.register_mc::<ShrNfRmi>();
+    d.register_op::<ShrNfRr>();
+    d.register_asm::<ShrNfRr>();
+    d.register_mc::<ShrNfRr>();
+    d.register_op::<ShrNfRrf>();
+    d.register_asm::<ShrNfRrf>();
+    d.register_mc::<ShrNfRrf>();
+    d.register_op::<ShrNfRri>();
+    d.register_asm::<ShrNfRri>();
+    d.register_mc::<ShrNfRri>();
+    d.register_op::<ShrR>();
+    d.register_asm::<ShrR>();
+    d.register_mc::<ShrR>();
+    d.register_op::<ShrRf>();
+    d.register_asm::<ShrRf>();
+    d.register_mc::<ShrRf>();
+    d.register_op::<ShrRi>();
+    d.register_asm::<ShrRi>();
+    d.register_mc::<ShrRi>();
+    d.register_op::<ShrRm>();
+    d.register_asm::<ShrRm>();
+    d.register_mc::<ShrRm>();
+    d.register_op::<ShrRmf>();
+    d.register_asm::<ShrRmf>();
+    d.register_mc::<ShrRmf>();
+    d.register_op::<ShrRmi>();
+    d.register_asm::<ShrRmi>();
+    d.register_mc::<ShrRmi>();
+    d.register_op::<ShrRr>();
+    d.register_asm::<ShrRr>();
+    d.register_mc::<ShrRr>();
+    d.register_op::<ShrRrf>();
+    d.register_asm::<ShrRrf>();
+    d.register_mc::<ShrRrf>();
+    d.register_op::<ShrRri>();
+    d.register_asm::<ShrRri>();
+    d.register_mc::<ShrRri>();
+    d.register_op::<ShrdEvexMrf>();
+    d.register_asm::<ShrdEvexMrf>();
+    d.register_mc::<ShrdEvexMrf>();
+    d.register_op::<ShrdEvexMri>();
+    d.register_asm::<ShrdEvexMri>();
+    d.register_mc::<ShrdEvexMri>();
+    d.register_op::<ShrdEvexRrf>();
+    d.register_asm::<ShrdEvexRrf>();
+    d.register_mc::<ShrdEvexRrf>();
+    d.register_op::<ShrdEvexRri>();
+    d.register_asm::<ShrdEvexRri>();
+    d.register_mc::<ShrdEvexRri>();
+    d.register_op::<ShrdMrf>();
+    d.register_asm::<ShrdMrf>();
+    d.register_mc::<ShrdMrf>();
+    d.register_op::<ShrdMri>();
+    d.register_asm::<ShrdMri>();
+    d.register_mc::<ShrdMri>();
+    d.register_op::<ShrdNfMrf>();
+    d.register_asm::<ShrdNfMrf>();
+    d.register_mc::<ShrdNfMrf>();
+    d.register_op::<ShrdNfMri>();
+    d.register_asm::<ShrdNfMri>();
+    d.register_mc::<ShrdNfMri>();
+    d.register_op::<ShrdNfRmrf>();
+    d.register_asm::<ShrdNfRmrf>();
+    d.register_mc::<ShrdNfRmrf>();
+    d.register_op::<ShrdNfRmri>();
+    d.register_asm::<ShrdNfRmri>();
+    d.register_mc::<ShrdNfRmri>();
+    d.register_op::<ShrdNfRrf>();
+    d.register_asm::<ShrdNfRrf>();
+    d.register_mc::<ShrdNfRrf>();
+    d.register_op::<ShrdNfRri>();
+    d.register_asm::<ShrdNfRri>();
+    d.register_mc::<ShrdNfRri>();
+    d.register_op::<ShrdNfRrrf>();
+    d.register_asm::<ShrdNfRrrf>();
+    d.register_mc::<ShrdNfRrrf>();
+    d.register_op::<ShrdNfRrri>();
+    d.register_asm::<ShrdNfRrri>();
+    d.register_mc::<ShrdNfRrri>();
+    d.register_op::<ShrdRmrf>();
+    d.register_asm::<ShrdRmrf>();
+    d.register_mc::<ShrdRmrf>();
+    d.register_op::<ShrdRmri>();
+    d.register_asm::<ShrdRmri>();
+    d.register_mc::<ShrdRmri>();
+    d.register_op::<ShrdRrf>();
+    d.register_asm::<ShrdRrf>();
+    d.register_mc::<ShrdRrf>();
+    d.register_op::<ShrdRri>();
+    d.register_asm::<ShrdRri>();
+    d.register_mc::<ShrdRri>();
+    d.register_op::<ShrdRrrf>();
+    d.register_asm::<ShrdRrrf>();
+    d.register_mc::<ShrdRrrf>();
+    d.register_op::<ShrdRrri>();
+    d.register_asm::<ShrdRrri>();
+    d.register_mc::<ShrdRrri>();
+    d.register_op::<ShrxRmr>();
+    d.register_asm::<ShrxRmr>();
+    d.register_mc::<ShrxRmr>();
+    d.register_op::<ShrxRrr>();
+    d.register_asm::<ShrxRrr>();
+    d.register_mc::<ShrxRrr>();
+    d.register_op::<ShufpdRmi>();
+    d.register_asm::<ShufpdRmi>();
+    d.register_mc::<ShufpdRmi>();
+    d.register_op::<ShufpdRri>();
+    d.register_asm::<ShufpdRri>();
+    d.register_mc::<ShufpdRri>();
+    d.register_op::<ShufpsRmi>();
+    d.register_asm::<ShufpsRmi>();
+    d.register_mc::<ShufpsRmi>();
+    d.register_op::<ShufpsRri>();
+    d.register_asm::<ShufpsRri>();
+    d.register_mc::<ShufpsRri>();
+    d.register_op::<SidtM>();
+    d.register_asm::<SidtM>();
+    d.register_mc::<SidtM>();
+    d.register_op::<SidtdM>();
+    d.register_asm::<SidtdM>();
+    d.register_mc::<SidtdM>();
+    d.register_op::<SidtwM>();
+    d.register_asm::<SidtwM>();
+    d.register_mc::<SidtwM>();
+    d.register_op::<Skinit>();
+    d.register_asm::<Skinit>();
+    d.register_mc::<Skinit>();
+    d.register_op::<SldtM>();
+    d.register_asm::<SldtM>();
+    d.register_mc::<SldtM>();
+    d.register_op::<SldtR>();
+    d.register_asm::<SldtR>();
+    d.register_mc::<SldtR>();
+    d.register_op::<SlwpcbR>();
+    d.register_asm::<SlwpcbR>();
+    d.register_mc::<SlwpcbR>();
+    d.register_op::<SmswM>();
+    d.register_asm::<SmswM>();
+    d.register_mc::<SmswM>();
+    d.register_op::<SmswR>();
+    d.register_asm::<SmswR>();
+    d.register_mc::<SmswR>();
+    d.register_op::<SqrtpdRm>();
+    d.register_asm::<SqrtpdRm>();
+    d.register_mc::<SqrtpdRm>();
+    d.register_op::<SqrtpdRr>();
+    d.register_asm::<SqrtpdRr>();
+    d.register_mc::<SqrtpdRr>();
+    d.register_op::<SqrtpsRm>();
+    d.register_asm::<SqrtpsRm>();
+    d.register_mc::<SqrtpsRm>();
+    d.register_op::<SqrtpsRr>();
+    d.register_asm::<SqrtpsRr>();
+    d.register_mc::<SqrtpsRr>();
+    d.register_op::<SqrtsdRm>();
+    d.register_asm::<SqrtsdRm>();
+    d.register_mc::<SqrtsdRm>();
+    d.register_op::<SqrtsdRr>();
+    d.register_asm::<SqrtsdRr>();
+    d.register_mc::<SqrtsdRr>();
+    d.register_op::<SqrtssRm>();
+    d.register_asm::<SqrtssRm>();
+    d.register_mc::<SqrtssRm>();
+    d.register_op::<SqrtssRr>();
+    d.register_asm::<SqrtssRr>();
+    d.register_mc::<SqrtssRr>();
+    d.register_op::<Stac>();
+    d.register_asm::<Stac>();
+    d.register_mc::<Stac>();
+    d.register_op::<Stc>();
+    d.register_asm::<Stc>();
+    d.register_mc::<Stc>();
+    d.register_op::<Std>();
+    d.register_asm::<Std>();
+    d.register_mc::<Std>();
+    d.register_op::<Stgi>();
+    d.register_asm::<Stgi>();
+    d.register_mc::<Stgi>();
+    d.register_op::<Sti>();
+    d.register_asm::<Sti>();
+    d.register_mc::<Sti>();
+    d.register_op::<StmxcsrM>();
+    d.register_asm::<StmxcsrM>();
+    d.register_mc::<StmxcsrM>();
+    d.register_op::<StosbQf>();
+    d.register_asm::<StosbQf>();
+    d.register_mc::<StosbQf>();
+    d.register_op::<StosdQf>();
+    d.register_asm::<StosdQf>();
+    d.register_mc::<StosdQf>();
+    d.register_op::<StosqQf>();
+    d.register_asm::<StosqQf>();
+    d.register_mc::<StosqQf>();
+    d.register_op::<StoswQf>();
+    d.register_asm::<StoswQf>();
+    d.register_mc::<StoswQf>();
+    d.register_op::<StrM>();
+    d.register_asm::<StrM>();
+    d.register_mc::<StrM>();
+    d.register_op::<StrR>();
+    d.register_asm::<StrR>();
+    d.register_mc::<StrR>();
+    d.register_op::<SttilecfgM>();
+    d.register_asm::<SttilecfgM>();
+    d.register_mc::<SttilecfgM>();
+    d.register_op::<Stui>();
+    d.register_asm::<Stui>();
+    d.register_mc::<Stui>();
+    d.register_op::<SubEvexMi>();
+    d.register_asm::<SubEvexMi>();
+    d.register_mc::<SubEvexMi>();
+    d.register_op::<SubEvexMr>();
+    d.register_asm::<SubEvexMr>();
+    d.register_mc::<SubEvexMr>();
+    d.register_op::<SubEvexRi>();
+    d.register_asm::<SubEvexRi>();
+    d.register_mc::<SubEvexRi>();
+    d.register_op::<SubEvexRm>();
+    d.register_asm::<SubEvexRm>();
+    d.register_mc::<SubEvexRm>();
+    d.register_op::<SubEvexRr>();
+    d.register_asm::<SubEvexRr>();
+    d.register_mc::<SubEvexRr>();
+    d.register_op::<SubNfMi>();
+    d.register_asm::<SubNfMi>();
+    d.register_mc::<SubNfMi>();
+    d.register_op::<SubNfMr>();
+    d.register_asm::<SubNfMr>();
+    d.register_mc::<SubNfMr>();
+    d.register_op::<SubNfRi>();
+    d.register_asm::<SubNfRi>();
+    d.register_mc::<SubNfRi>();
+    d.register_op::<SubNfRm>();
+    d.register_asm::<SubNfRm>();
+    d.register_mc::<SubNfRm>();
+    d.register_op::<SubNfRmi>();
+    d.register_asm::<SubNfRmi>();
+    d.register_mc::<SubNfRmi>();
+    d.register_op::<SubNfRmr>();
+    d.register_asm::<SubNfRmr>();
+    d.register_mc::<SubNfRmr>();
+    d.register_op::<SubNfRr>();
+    d.register_asm::<SubNfRr>();
+    d.register_mc::<SubNfRr>();
+    d.register_op::<SubNfRri>();
+    d.register_asm::<SubNfRri>();
+    d.register_mc::<SubNfRri>();
+    d.register_op::<SubNfRrm>();
+    d.register_asm::<SubNfRrm>();
+    d.register_mc::<SubNfRrm>();
+    d.register_op::<SubNfRrr>();
+    d.register_asm::<SubNfRrr>();
+    d.register_mc::<SubNfRrr>();
+    d.register_op::<SubRmi>();
+    d.register_asm::<SubRmi>();
+    d.register_mc::<SubRmi>();
+    d.register_op::<SubRmr>();
+    d.register_asm::<SubRmr>();
+    d.register_mc::<SubRmr>();
+    d.register_op::<SubRri>();
+    d.register_asm::<SubRri>();
+    d.register_mc::<SubRri>();
+    d.register_op::<SubRrm>();
+    d.register_asm::<SubRrm>();
+    d.register_mc::<SubRrm>();
+    d.register_op::<SubRrr>();
+    d.register_asm::<SubRrr>();
+    d.register_mc::<SubRrr>();
+    d.register_op::<SubpdRm>();
+    d.register_asm::<SubpdRm>();
+    d.register_mc::<SubpdRm>();
+    d.register_op::<SubpdRr>();
+    d.register_asm::<SubpdRr>();
+    d.register_mc::<SubpdRr>();
+    d.register_op::<SubpsRm>();
+    d.register_asm::<SubpsRm>();
+    d.register_mc::<SubpsRm>();
+    d.register_op::<SubpsRr>();
+    d.register_asm::<SubpsRr>();
+    d.register_mc::<SubpsRr>();
+    d.register_op::<SubsdRm>();
+    d.register_asm::<SubsdRm>();
+    d.register_mc::<SubsdRm>();
+    d.register_op::<SubsdRr>();
+    d.register_asm::<SubsdRr>();
+    d.register_mc::<SubsdRr>();
+    d.register_op::<SubssRm>();
+    d.register_asm::<SubssRm>();
+    d.register_mc::<SubssRm>();
+    d.register_op::<SubssRr>();
+    d.register_asm::<SubssRr>();
+    d.register_mc::<SubssRr>();
+    d.register_op::<Swapgs>();
+    d.register_asm::<Swapgs>();
+    d.register_mc::<Swapgs>();
+    d.register_op::<Sysenter>();
+    d.register_asm::<Sysenter>();
+    d.register_mc::<Sysenter>();
+    d.register_op::<Sysexit>();
+    d.register_asm::<Sysexit>();
+    d.register_mc::<Sysexit>();
+    d.register_op::<Sysexitq>();
+    d.register_asm::<Sysexitq>();
+    d.register_mc::<Sysexitq>();
+    d.register_op::<Sysret>();
+    d.register_asm::<Sysret>();
+    d.register_mc::<Sysret>();
+    d.register_op::<Sysretq>();
+    d.register_asm::<Sysretq>();
+    d.register_mc::<Sysretq>();
+    d.register_op::<T1mskcRm>();
+    d.register_asm::<T1mskcRm>();
+    d.register_mc::<T1mskcRm>();
+    d.register_op::<T1mskcRr>();
+    d.register_asm::<T1mskcRr>();
+    d.register_mc::<T1mskcRr>();
+    d.register_op::<Tcmmimfp16psRrr>();
+    d.register_asm::<Tcmmimfp16psRrr>();
+    d.register_mc::<Tcmmimfp16psRrr>();
+    d.register_op::<Tcmmrlfp16psRrr>();
+    d.register_asm::<Tcmmrlfp16psRrr>();
+    d.register_mc::<Tcmmrlfp16psRrr>();
+    d.register_op::<Tcvtrowd2psRri>();
+    d.register_asm::<Tcvtrowd2psRri>();
+    d.register_mc::<Tcvtrowd2psRri>();
+    d.register_op::<Tcvtrowd2psRrr>();
+    d.register_asm::<Tcvtrowd2psRrr>();
+    d.register_mc::<Tcvtrowd2psRrr>();
+    d.register_op::<Tcvtrowps2bf16hRri>();
+    d.register_asm::<Tcvtrowps2bf16hRri>();
+    d.register_mc::<Tcvtrowps2bf16hRri>();
+    d.register_op::<Tcvtrowps2bf16hRrr>();
+    d.register_asm::<Tcvtrowps2bf16hRrr>();
+    d.register_mc::<Tcvtrowps2bf16hRrr>();
+    d.register_op::<Tcvtrowps2bf16lRri>();
+    d.register_asm::<Tcvtrowps2bf16lRri>();
+    d.register_mc::<Tcvtrowps2bf16lRri>();
+    d.register_op::<Tcvtrowps2bf16lRrr>();
+    d.register_asm::<Tcvtrowps2bf16lRrr>();
+    d.register_mc::<Tcvtrowps2bf16lRrr>();
+    d.register_op::<Tcvtrowps2phhRri>();
+    d.register_asm::<Tcvtrowps2phhRri>();
+    d.register_mc::<Tcvtrowps2phhRri>();
+    d.register_op::<Tcvtrowps2phhRrr>();
+    d.register_asm::<Tcvtrowps2phhRrr>();
+    d.register_mc::<Tcvtrowps2phhRrr>();
+    d.register_op::<Tcvtrowps2phlRri>();
+    d.register_asm::<Tcvtrowps2phlRri>();
+    d.register_mc::<Tcvtrowps2phlRri>();
+    d.register_op::<Tcvtrowps2phlRrr>();
+    d.register_asm::<Tcvtrowps2phlRrr>();
+    d.register_mc::<Tcvtrowps2phlRrr>();
+    d.register_op::<Tdcall>();
+    d.register_asm::<Tdcall>();
+    d.register_mc::<Tdcall>();
+    d.register_op::<Tdpbf16psRrr>();
+    d.register_asm::<Tdpbf16psRrr>();
+    d.register_mc::<Tdpbf16psRrr>();
+    d.register_op::<TdpbssdRrr>();
+    d.register_asm::<TdpbssdRrr>();
+    d.register_mc::<TdpbssdRrr>();
+    d.register_op::<TdpbsudRrr>();
+    d.register_asm::<TdpbsudRrr>();
+    d.register_mc::<TdpbsudRrr>();
+    d.register_op::<TdpbusdRrr>();
+    d.register_asm::<TdpbusdRrr>();
+    d.register_mc::<TdpbusdRrr>();
+    d.register_op::<TdpbuudRrr>();
+    d.register_asm::<TdpbuudRrr>();
+    d.register_mc::<TdpbuudRrr>();
+    d.register_op::<Tdpfp16psRrr>();
+    d.register_asm::<Tdpfp16psRrr>();
+    d.register_mc::<Tdpfp16psRrr>();
+    d.register_op::<Testui>();
+    d.register_asm::<Testui>();
+    d.register_mc::<Testui>();
+    d.register_op::<TileloaddRm>();
+    d.register_asm::<TileloaddRm>();
+    d.register_mc::<TileloaddRm>();
+    d.register_op::<TileloaddrsRm>();
+    d.register_asm::<TileloaddrsRm>();
+    d.register_mc::<TileloaddrsRm>();
+    d.register_op::<Tileloaddrst1Rm>();
+    d.register_asm::<Tileloaddrst1Rm>();
+    d.register_mc::<Tileloaddrst1Rm>();
+    d.register_op::<Tileloaddt1Rm>();
+    d.register_asm::<Tileloaddt1Rm>();
+    d.register_mc::<Tileloaddt1Rm>();
+    d.register_op::<TilemovrowRri>();
+    d.register_asm::<TilemovrowRri>();
+    d.register_mc::<TilemovrowRri>();
+    d.register_op::<TilemovrowRrr>();
+    d.register_asm::<TilemovrowRrr>();
+    d.register_mc::<TilemovrowRrr>();
+    d.register_op::<TilestoredMr>();
+    d.register_asm::<TilestoredMr>();
+    d.register_mc::<TilestoredMr>();
+    d.register_op::<Tlbsync>();
+    d.register_asm::<Tlbsync>();
+    d.register_mc::<Tlbsync>();
+    d.register_op::<TpauseR>();
+    d.register_asm::<TpauseR>();
+    d.register_mc::<TpauseR>();
+    d.register_op::<TzcntEvexRm>();
+    d.register_asm::<TzcntEvexRm>();
+    d.register_mc::<TzcntEvexRm>();
+    d.register_op::<TzcntEvexRr>();
+    d.register_asm::<TzcntEvexRr>();
+    d.register_mc::<TzcntEvexRr>();
+    d.register_op::<TzcntNfRm>();
+    d.register_asm::<TzcntNfRm>();
+    d.register_mc::<TzcntNfRm>();
+    d.register_op::<TzcntNfRr>();
+    d.register_asm::<TzcntNfRr>();
+    d.register_mc::<TzcntNfRr>();
+    d.register_op::<TzcntRm>();
+    d.register_asm::<TzcntRm>();
+    d.register_mc::<TzcntRm>();
+    d.register_op::<TzcntRr>();
+    d.register_asm::<TzcntRr>();
+    d.register_mc::<TzcntRr>();
+    d.register_op::<TzmskRm>();
+    d.register_asm::<TzmskRm>();
+    d.register_mc::<TzmskRm>();
+    d.register_op::<TzmskRr>();
+    d.register_asm::<TzmskRr>();
+    d.register_mc::<TzmskRr>();
+    d.register_op::<UcomisdRm>();
+    d.register_asm::<UcomisdRm>();
+    d.register_mc::<UcomisdRm>();
+    d.register_op::<UcomisdRr>();
+    d.register_asm::<UcomisdRr>();
+    d.register_mc::<UcomisdRr>();
+    d.register_op::<UcomissRm>();
+    d.register_asm::<UcomissRm>();
+    d.register_mc::<UcomissRm>();
+    d.register_op::<UcomissRr>();
+    d.register_asm::<UcomissRr>();
+    d.register_mc::<UcomissRr>();
+    d.register_op::<Ud1Rm>();
+    d.register_asm::<Ud1Rm>();
+    d.register_mc::<Ud1Rm>();
+    d.register_op::<Ud1Rr>();
+    d.register_asm::<Ud1Rr>();
+    d.register_mc::<Ud1Rr>();
+    d.register_op::<Uiret>();
+    d.register_asm::<Uiret>();
+    d.register_mc::<Uiret>();
+    d.register_op::<UmonitorR>();
+    d.register_asm::<UmonitorR>();
+    d.register_mc::<UmonitorR>();
+    d.register_op::<UmwaitR>();
+    d.register_asm::<UmwaitR>();
+    d.register_mc::<UmwaitR>();
+    d.register_op::<UnpckhpdRm>();
+    d.register_asm::<UnpckhpdRm>();
+    d.register_mc::<UnpckhpdRm>();
+    d.register_op::<UnpckhpdRr>();
+    d.register_asm::<UnpckhpdRr>();
+    d.register_mc::<UnpckhpdRr>();
+    d.register_op::<UnpckhpsRm>();
+    d.register_asm::<UnpckhpsRm>();
+    d.register_mc::<UnpckhpsRm>();
+    d.register_op::<UnpckhpsRr>();
+    d.register_asm::<UnpckhpsRr>();
+    d.register_mc::<UnpckhpsRr>();
+    d.register_op::<UnpcklpdRm>();
+    d.register_asm::<UnpcklpdRm>();
+    d.register_mc::<UnpcklpdRm>();
+    d.register_op::<UnpcklpdRr>();
+    d.register_asm::<UnpcklpdRr>();
+    d.register_mc::<UnpcklpdRr>();
+    d.register_op::<UnpcklpsRm>();
+    d.register_asm::<UnpcklpsRm>();
+    d.register_mc::<UnpcklpsRm>();
+    d.register_op::<UnpcklpsRr>();
+    d.register_asm::<UnpcklpsRr>();
+    d.register_mc::<UnpcklpsRr>();
+    d.register_op::<UrdmsrRi>();
+    d.register_asm::<UrdmsrRi>();
+    d.register_mc::<UrdmsrRi>();
+    d.register_op::<UrdmsrRr>();
+    d.register_asm::<UrdmsrRr>();
+    d.register_mc::<UrdmsrRr>();
+    d.register_op::<UwrmsrIr>();
+    d.register_asm::<UwrmsrIr>();
+    d.register_mc::<UwrmsrIr>();
+    d.register_op::<UwrmsrRr>();
+    d.register_asm::<UwrmsrRr>();
+    d.register_mc::<UwrmsrRr>();
+    d.register_op::<V4fmaddpsRrm>();
+    d.register_asm::<V4fmaddpsRrm>();
+    d.register_mc::<V4fmaddpsRrm>();
+    d.register_op::<V4fmaddssRrm>();
+    d.register_asm::<V4fmaddssRrm>();
+    d.register_mc::<V4fmaddssRrm>();
+    d.register_op::<V4fnmaddpsRrm>();
+    d.register_asm::<V4fnmaddpsRrm>();
+    d.register_mc::<V4fnmaddpsRrm>();
+    d.register_op::<V4fnmaddssRrm>();
+    d.register_asm::<V4fnmaddssRrm>();
+    d.register_mc::<V4fnmaddssRrm>();
+    d.register_op::<Vaddbf16Rrm>();
+    d.register_asm::<Vaddbf16Rrm>();
+    d.register_mc::<Vaddbf16Rrm>();
+    d.register_op::<Vaddbf16Rrr>();
+    d.register_asm::<Vaddbf16Rrr>();
+    d.register_mc::<Vaddbf16Rrr>();
+    d.register_op::<VaddpdRrm>();
+    d.register_asm::<VaddpdRrm>();
+    d.register_mc::<VaddpdRrm>();
+    d.register_op::<VaddpdRrr>();
+    d.register_asm::<VaddpdRrr>();
+    d.register_mc::<VaddpdRrr>();
+    d.register_op::<VaddphRrm>();
+    d.register_asm::<VaddphRrm>();
+    d.register_mc::<VaddphRrm>();
+    d.register_op::<VaddphRrr>();
+    d.register_asm::<VaddphRrr>();
+    d.register_mc::<VaddphRrr>();
+    d.register_op::<VaddpsRrm>();
+    d.register_asm::<VaddpsRrm>();
+    d.register_mc::<VaddpsRrm>();
+    d.register_op::<VaddpsRrr>();
+    d.register_asm::<VaddpsRrr>();
+    d.register_mc::<VaddpsRrr>();
+    d.register_op::<VaddsdRrm>();
+    d.register_asm::<VaddsdRrm>();
+    d.register_mc::<VaddsdRrm>();
+    d.register_op::<VaddsdRrr>();
+    d.register_asm::<VaddsdRrr>();
+    d.register_mc::<VaddsdRrr>();
+    d.register_op::<VaddshRrm>();
+    d.register_asm::<VaddshRrm>();
+    d.register_mc::<VaddshRrm>();
+    d.register_op::<VaddshRrr>();
+    d.register_asm::<VaddshRrr>();
+    d.register_mc::<VaddshRrr>();
+    d.register_op::<VaddssRrm>();
+    d.register_asm::<VaddssRrm>();
+    d.register_mc::<VaddssRrm>();
+    d.register_op::<VaddssRrr>();
+    d.register_asm::<VaddssRrr>();
+    d.register_mc::<VaddssRrr>();
+    d.register_op::<VaddsubpdRrm>();
+    d.register_asm::<VaddsubpdRrm>();
+    d.register_mc::<VaddsubpdRrm>();
+    d.register_op::<VaddsubpdRrr>();
+    d.register_asm::<VaddsubpdRrr>();
+    d.register_mc::<VaddsubpdRrr>();
+    d.register_op::<VaddsubpsRrm>();
+    d.register_asm::<VaddsubpsRrm>();
+    d.register_mc::<VaddsubpsRrm>();
+    d.register_op::<VaddsubpsRrr>();
+    d.register_asm::<VaddsubpsRrr>();
+    d.register_mc::<VaddsubpsRrr>();
+    d.register_op::<VaesdecRrm>();
+    d.register_asm::<VaesdecRrm>();
+    d.register_mc::<VaesdecRrm>();
+    d.register_op::<VaesdecRrr>();
+    d.register_asm::<VaesdecRrr>();
+    d.register_mc::<VaesdecRrr>();
+    d.register_op::<VaesdeclastRrm>();
+    d.register_asm::<VaesdeclastRrm>();
+    d.register_mc::<VaesdeclastRrm>();
+    d.register_op::<VaesdeclastRrr>();
+    d.register_asm::<VaesdeclastRrr>();
+    d.register_mc::<VaesdeclastRrr>();
+    d.register_op::<VaesencRrm>();
+    d.register_asm::<VaesencRrm>();
+    d.register_mc::<VaesencRrm>();
+    d.register_op::<VaesencRrr>();
+    d.register_asm::<VaesencRrr>();
+    d.register_mc::<VaesencRrr>();
+    d.register_op::<VaesenclastRrm>();
+    d.register_asm::<VaesenclastRrm>();
+    d.register_mc::<VaesenclastRrm>();
+    d.register_op::<VaesenclastRrr>();
+    d.register_asm::<VaesenclastRrr>();
+    d.register_mc::<VaesenclastRrr>();
+    d.register_op::<VaesimcRm>();
+    d.register_asm::<VaesimcRm>();
+    d.register_mc::<VaesimcRm>();
+    d.register_op::<VaesimcRr>();
+    d.register_asm::<VaesimcRr>();
+    d.register_mc::<VaesimcRr>();
+    d.register_op::<VaeskeygenassistRmi>();
+    d.register_asm::<VaeskeygenassistRmi>();
+    d.register_mc::<VaeskeygenassistRmi>();
+    d.register_op::<VaeskeygenassistRri>();
+    d.register_asm::<VaeskeygenassistRri>();
+    d.register_mc::<VaeskeygenassistRri>();
+    d.register_op::<ValigndRrmi>();
+    d.register_asm::<ValigndRrmi>();
+    d.register_mc::<ValigndRrmi>();
+    d.register_op::<ValigndRrri>();
+    d.register_asm::<ValigndRrri>();
+    d.register_mc::<ValigndRrri>();
+    d.register_op::<ValignqRrmi>();
+    d.register_asm::<ValignqRrmi>();
+    d.register_mc::<ValignqRrmi>();
+    d.register_op::<ValignqRrri>();
+    d.register_asm::<ValignqRrri>();
+    d.register_mc::<ValignqRrri>();
+    d.register_op::<VandnpdRrm>();
+    d.register_asm::<VandnpdRrm>();
+    d.register_mc::<VandnpdRrm>();
+    d.register_op::<VandnpdRrr>();
+    d.register_asm::<VandnpdRrr>();
+    d.register_mc::<VandnpdRrr>();
+    d.register_op::<VandnpsRrm>();
+    d.register_asm::<VandnpsRrm>();
+    d.register_mc::<VandnpsRrm>();
+    d.register_op::<VandnpsRrr>();
+    d.register_asm::<VandnpsRrr>();
+    d.register_mc::<VandnpsRrr>();
+    d.register_op::<VandpdRrm>();
+    d.register_asm::<VandpdRrm>();
+    d.register_mc::<VandpdRrm>();
+    d.register_op::<VandpdRrr>();
+    d.register_asm::<VandpdRrr>();
+    d.register_mc::<VandpdRrr>();
+    d.register_op::<VandpsRrm>();
+    d.register_asm::<VandpsRrm>();
+    d.register_mc::<VandpsRrm>();
+    d.register_op::<VandpsRrr>();
+    d.register_asm::<VandpsRrr>();
+    d.register_mc::<VandpsRrr>();
+    d.register_op::<Vbcstnebf162psRm>();
+    d.register_asm::<Vbcstnebf162psRm>();
+    d.register_mc::<Vbcstnebf162psRm>();
+    d.register_op::<Vbcstnesh2psRm>();
+    d.register_asm::<Vbcstnesh2psRm>();
+    d.register_mc::<Vbcstnesh2psRm>();
+    d.register_op::<VbitrevbRm>();
+    d.register_asm::<VbitrevbRm>();
+    d.register_mc::<VbitrevbRm>();
+    d.register_op::<VbitrevbRr>();
+    d.register_asm::<VbitrevbRr>();
+    d.register_mc::<VbitrevbRr>();
+    d.register_op::<VblendmpdRrm>();
+    d.register_asm::<VblendmpdRrm>();
+    d.register_mc::<VblendmpdRrm>();
+    d.register_op::<VblendmpdRrr>();
+    d.register_asm::<VblendmpdRrr>();
+    d.register_mc::<VblendmpdRrr>();
+    d.register_op::<VblendmpsRrm>();
+    d.register_asm::<VblendmpsRrm>();
+    d.register_mc::<VblendmpsRrm>();
+    d.register_op::<VblendmpsRrr>();
+    d.register_asm::<VblendmpsRrr>();
+    d.register_mc::<VblendmpsRrr>();
+    d.register_op::<VblendpdRrmi>();
+    d.register_asm::<VblendpdRrmi>();
+    d.register_mc::<VblendpdRrmi>();
+    d.register_op::<VblendpdRrri>();
+    d.register_asm::<VblendpdRrri>();
+    d.register_mc::<VblendpdRrri>();
+    d.register_op::<VblendpsRrmi>();
+    d.register_asm::<VblendpsRrmi>();
+    d.register_mc::<VblendpsRrmi>();
+    d.register_op::<VblendpsRrri>();
+    d.register_asm::<VblendpsRrri>();
+    d.register_mc::<VblendpsRrri>();
+    d.register_op::<VblendvpdRrmr>();
+    d.register_asm::<VblendvpdRrmr>();
+    d.register_mc::<VblendvpdRrmr>();
+    d.register_op::<VblendvpdRrrr>();
+    d.register_asm::<VblendvpdRrrr>();
+    d.register_mc::<VblendvpdRrrr>();
+    d.register_op::<VblendvpsRrmr>();
+    d.register_asm::<VblendvpsRrmr>();
+    d.register_mc::<VblendvpsRrmr>();
+    d.register_op::<VblendvpsRrrr>();
+    d.register_asm::<VblendvpsRrrr>();
+    d.register_mc::<VblendvpsRrrr>();
+    d.register_op::<Vbmacor16x16x16Rrm>();
+    d.register_asm::<Vbmacor16x16x16Rrm>();
+    d.register_mc::<Vbmacor16x16x16Rrm>();
+    d.register_op::<Vbmacor16x16x16Rrr>();
+    d.register_asm::<Vbmacor16x16x16Rrr>();
+    d.register_mc::<Vbmacor16x16x16Rrr>();
+    d.register_op::<Vbmacxor16x16x16Rrm>();
+    d.register_asm::<Vbmacxor16x16x16Rrm>();
+    d.register_mc::<Vbmacxor16x16x16Rrm>();
+    d.register_op::<Vbmacxor16x16x16Rrr>();
+    d.register_asm::<Vbmacxor16x16x16Rrr>();
+    d.register_mc::<Vbmacxor16x16x16Rrr>();
+    d.register_op::<Vbroadcastf128Rm>();
+    d.register_asm::<Vbroadcastf128Rm>();
+    d.register_mc::<Vbroadcastf128Rm>();
+    d.register_op::<Vbroadcastf32x2Rm>();
+    d.register_asm::<Vbroadcastf32x2Rm>();
+    d.register_mc::<Vbroadcastf32x2Rm>();
+    d.register_op::<Vbroadcastf32x2Rr>();
+    d.register_asm::<Vbroadcastf32x2Rr>();
+    d.register_mc::<Vbroadcastf32x2Rr>();
+    d.register_op::<Vbroadcastf32x4Rm>();
+    d.register_asm::<Vbroadcastf32x4Rm>();
+    d.register_mc::<Vbroadcastf32x4Rm>();
+    d.register_op::<Vbroadcastf32x8Rm>();
+    d.register_asm::<Vbroadcastf32x8Rm>();
+    d.register_mc::<Vbroadcastf32x8Rm>();
+    d.register_op::<Vbroadcastf64x2Rm>();
+    d.register_asm::<Vbroadcastf64x2Rm>();
+    d.register_mc::<Vbroadcastf64x2Rm>();
+    d.register_op::<Vbroadcastf64x4Rm>();
+    d.register_asm::<Vbroadcastf64x4Rm>();
+    d.register_mc::<Vbroadcastf64x4Rm>();
+    d.register_op::<Vbroadcasti128Rm>();
+    d.register_asm::<Vbroadcasti128Rm>();
+    d.register_mc::<Vbroadcasti128Rm>();
+    d.register_op::<Vbroadcasti32x2Rm>();
+    d.register_asm::<Vbroadcasti32x2Rm>();
+    d.register_mc::<Vbroadcasti32x2Rm>();
+    d.register_op::<Vbroadcasti32x2Rr>();
+    d.register_asm::<Vbroadcasti32x2Rr>();
+    d.register_mc::<Vbroadcasti32x2Rr>();
+    d.register_op::<Vbroadcasti32x4Rm>();
+    d.register_asm::<Vbroadcasti32x4Rm>();
+    d.register_mc::<Vbroadcasti32x4Rm>();
+    d.register_op::<Vbroadcasti32x8Rm>();
+    d.register_asm::<Vbroadcasti32x8Rm>();
+    d.register_mc::<Vbroadcasti32x8Rm>();
+    d.register_op::<Vbroadcasti64x2Rm>();
+    d.register_asm::<Vbroadcasti64x2Rm>();
+    d.register_mc::<Vbroadcasti64x2Rm>();
+    d.register_op::<Vbroadcasti64x4Rm>();
+    d.register_asm::<Vbroadcasti64x4Rm>();
+    d.register_mc::<Vbroadcasti64x4Rm>();
+    d.register_op::<VbroadcastsdRm>();
+    d.register_asm::<VbroadcastsdRm>();
+    d.register_mc::<VbroadcastsdRm>();
+    d.register_op::<VbroadcastsdRr>();
+    d.register_asm::<VbroadcastsdRr>();
+    d.register_mc::<VbroadcastsdRr>();
+    d.register_op::<VbroadcastssRm>();
+    d.register_asm::<VbroadcastssRm>();
+    d.register_mc::<VbroadcastssRm>();
+    d.register_op::<VbroadcastssRr>();
+    d.register_asm::<VbroadcastssRr>();
+    d.register_mc::<VbroadcastssRr>();
+    d.register_op::<Vcmpbf16Rrmi>();
+    d.register_asm::<Vcmpbf16Rrmi>();
+    d.register_mc::<Vcmpbf16Rrmi>();
+    d.register_op::<Vcmpbf16Rrri>();
+    d.register_asm::<Vcmpbf16Rrri>();
+    d.register_mc::<Vcmpbf16Rrri>();
+    d.register_op::<VcmppdKrmi>();
+    d.register_asm::<VcmppdKrmi>();
+    d.register_mc::<VcmppdKrmi>();
+    d.register_op::<VcmppdKrri>();
+    d.register_asm::<VcmppdKrri>();
+    d.register_mc::<VcmppdKrri>();
+    d.register_op::<VcmppdRrmi>();
+    d.register_asm::<VcmppdRrmi>();
+    d.register_mc::<VcmppdRrmi>();
+    d.register_op::<VcmppdRrri>();
+    d.register_asm::<VcmppdRrri>();
+    d.register_mc::<VcmppdRrri>();
+    d.register_op::<VcmpphRrmi>();
+    d.register_asm::<VcmpphRrmi>();
+    d.register_mc::<VcmpphRrmi>();
+    d.register_op::<VcmpphRrri>();
+    d.register_asm::<VcmpphRrri>();
+    d.register_mc::<VcmpphRrri>();
+    d.register_op::<VcmppsKrmi>();
+    d.register_asm::<VcmppsKrmi>();
+    d.register_mc::<VcmppsKrmi>();
+    d.register_op::<VcmppsKrri>();
+    d.register_asm::<VcmppsKrri>();
+    d.register_mc::<VcmppsKrri>();
+    d.register_op::<VcmppsRrmi>();
+    d.register_asm::<VcmppsRrmi>();
+    d.register_mc::<VcmppsRrmi>();
+    d.register_op::<VcmppsRrri>();
+    d.register_asm::<VcmppsRrri>();
+    d.register_mc::<VcmppsRrri>();
+    d.register_op::<VcmpsdKrmi>();
+    d.register_asm::<VcmpsdKrmi>();
+    d.register_mc::<VcmpsdKrmi>();
+    d.register_op::<VcmpsdKrri>();
+    d.register_asm::<VcmpsdKrri>();
+    d.register_mc::<VcmpsdKrri>();
+    d.register_op::<VcmpsdRrmi>();
+    d.register_asm::<VcmpsdRrmi>();
+    d.register_mc::<VcmpsdRrmi>();
+    d.register_op::<VcmpsdRrri>();
+    d.register_asm::<VcmpsdRrri>();
+    d.register_mc::<VcmpsdRrri>();
+    d.register_op::<VcmpshRrmi>();
+    d.register_asm::<VcmpshRrmi>();
+    d.register_mc::<VcmpshRrmi>();
+    d.register_op::<VcmpshRrri>();
+    d.register_asm::<VcmpshRrri>();
+    d.register_mc::<VcmpshRrri>();
+    d.register_op::<VcmpssKrmi>();
+    d.register_asm::<VcmpssKrmi>();
+    d.register_mc::<VcmpssKrmi>();
+    d.register_op::<VcmpssKrri>();
+    d.register_asm::<VcmpssKrri>();
+    d.register_mc::<VcmpssKrri>();
+    d.register_op::<VcmpssRrmi>();
+    d.register_asm::<VcmpssRrmi>();
+    d.register_mc::<VcmpssRrmi>();
+    d.register_op::<VcmpssRrri>();
+    d.register_asm::<VcmpssRrri>();
+    d.register_mc::<VcmpssRrri>();
+    d.register_op::<Vcomisbf16Rm>();
+    d.register_asm::<Vcomisbf16Rm>();
+    d.register_mc::<Vcomisbf16Rm>();
+    d.register_op::<Vcomisbf16Rr>();
+    d.register_asm::<Vcomisbf16Rr>();
+    d.register_mc::<Vcomisbf16Rr>();
+    d.register_op::<VcomisdRm>();
+    d.register_asm::<VcomisdRm>();
+    d.register_mc::<VcomisdRm>();
+    d.register_op::<VcomisdRr>();
+    d.register_asm::<VcomisdRr>();
+    d.register_mc::<VcomisdRr>();
+    d.register_op::<VcomishRm>();
+    d.register_asm::<VcomishRm>();
+    d.register_mc::<VcomishRm>();
+    d.register_op::<VcomishRr>();
+    d.register_asm::<VcomishRr>();
+    d.register_mc::<VcomishRr>();
+    d.register_op::<VcomissRm>();
+    d.register_asm::<VcomissRm>();
+    d.register_mc::<VcomissRm>();
+    d.register_op::<VcomissRr>();
+    d.register_asm::<VcomissRr>();
+    d.register_mc::<VcomissRr>();
+    d.register_op::<VcompresspdMr>();
+    d.register_asm::<VcompresspdMr>();
+    d.register_mc::<VcompresspdMr>();
+    d.register_op::<VcompresspdRr>();
+    d.register_asm::<VcompresspdRr>();
+    d.register_mc::<VcompresspdRr>();
+    d.register_op::<VcompresspsMr>();
+    d.register_asm::<VcompresspsMr>();
+    d.register_mc::<VcompresspsMr>();
+    d.register_op::<VcompresspsRr>();
+    d.register_asm::<VcompresspsRr>();
+    d.register_mc::<VcompresspsRr>();
+    d.register_op::<VcomxsdRm>();
+    d.register_asm::<VcomxsdRm>();
+    d.register_mc::<VcomxsdRm>();
+    d.register_op::<VcomxsdRr>();
+    d.register_asm::<VcomxsdRr>();
+    d.register_mc::<VcomxsdRr>();
+    d.register_op::<VcomxshRm>();
+    d.register_asm::<VcomxshRm>();
+    d.register_mc::<VcomxshRm>();
+    d.register_op::<VcomxshRr>();
+    d.register_asm::<VcomxshRr>();
+    d.register_mc::<VcomxshRr>();
+    d.register_op::<VcomxssRm>();
+    d.register_asm::<VcomxssRm>();
+    d.register_mc::<VcomxssRm>();
+    d.register_op::<VcomxssRr>();
+    d.register_asm::<VcomxssRr>();
+    d.register_mc::<VcomxssRr>();
+    d.register_op::<Vcvt2ph2bf8Rrm>();
+    d.register_asm::<Vcvt2ph2bf8Rrm>();
+    d.register_mc::<Vcvt2ph2bf8Rrm>();
+    d.register_op::<Vcvt2ph2bf8Rrr>();
+    d.register_asm::<Vcvt2ph2bf8Rrr>();
+    d.register_mc::<Vcvt2ph2bf8Rrr>();
+    d.register_op::<Vcvt2ph2bf8sRrm>();
+    d.register_asm::<Vcvt2ph2bf8sRrm>();
+    d.register_mc::<Vcvt2ph2bf8sRrm>();
+    d.register_op::<Vcvt2ph2bf8sRrr>();
+    d.register_asm::<Vcvt2ph2bf8sRrr>();
+    d.register_mc::<Vcvt2ph2bf8sRrr>();
+    d.register_op::<Vcvt2ph2hf8Rrm>();
+    d.register_asm::<Vcvt2ph2hf8Rrm>();
+    d.register_mc::<Vcvt2ph2hf8Rrm>();
+    d.register_op::<Vcvt2ph2hf8Rrr>();
+    d.register_asm::<Vcvt2ph2hf8Rrr>();
+    d.register_mc::<Vcvt2ph2hf8Rrr>();
+    d.register_op::<Vcvt2ph2hf8sRrm>();
+    d.register_asm::<Vcvt2ph2hf8sRrm>();
+    d.register_mc::<Vcvt2ph2hf8sRrm>();
+    d.register_op::<Vcvt2ph2hf8sRrr>();
+    d.register_asm::<Vcvt2ph2hf8sRrr>();
+    d.register_mc::<Vcvt2ph2hf8sRrr>();
+    d.register_op::<Vcvt2ps2phxRrm>();
+    d.register_asm::<Vcvt2ps2phxRrm>();
+    d.register_mc::<Vcvt2ps2phxRrm>();
+    d.register_op::<Vcvt2ps2phxRrr>();
+    d.register_asm::<Vcvt2ps2phxRrr>();
+    d.register_mc::<Vcvt2ps2phxRrr>();
+    d.register_op::<Vcvtbf162ibsRm>();
+    d.register_asm::<Vcvtbf162ibsRm>();
+    d.register_mc::<Vcvtbf162ibsRm>();
+    d.register_op::<Vcvtbf162ibsRr>();
+    d.register_asm::<Vcvtbf162ibsRr>();
+    d.register_mc::<Vcvtbf162ibsRr>();
+    d.register_op::<Vcvtbf162iubsRm>();
+    d.register_asm::<Vcvtbf162iubsRm>();
+    d.register_mc::<Vcvtbf162iubsRm>();
+    d.register_op::<Vcvtbf162iubsRr>();
+    d.register_asm::<Vcvtbf162iubsRr>();
+    d.register_mc::<Vcvtbf162iubsRr>();
+    d.register_op::<Vcvtbiasph2bf8Rrm>();
+    d.register_asm::<Vcvtbiasph2bf8Rrm>();
+    d.register_mc::<Vcvtbiasph2bf8Rrm>();
+    d.register_op::<Vcvtbiasph2bf8Rrr>();
+    d.register_asm::<Vcvtbiasph2bf8Rrr>();
+    d.register_mc::<Vcvtbiasph2bf8Rrr>();
+    d.register_op::<Vcvtbiasph2bf8sRrm>();
+    d.register_asm::<Vcvtbiasph2bf8sRrm>();
+    d.register_mc::<Vcvtbiasph2bf8sRrm>();
+    d.register_op::<Vcvtbiasph2bf8sRrr>();
+    d.register_asm::<Vcvtbiasph2bf8sRrr>();
+    d.register_mc::<Vcvtbiasph2bf8sRrr>();
+    d.register_op::<Vcvtbiasph2hf8Rrm>();
+    d.register_asm::<Vcvtbiasph2hf8Rrm>();
+    d.register_mc::<Vcvtbiasph2hf8Rrm>();
+    d.register_op::<Vcvtbiasph2hf8Rrr>();
+    d.register_asm::<Vcvtbiasph2hf8Rrr>();
+    d.register_mc::<Vcvtbiasph2hf8Rrr>();
+    d.register_op::<Vcvtbiasph2hf8sRrm>();
+    d.register_asm::<Vcvtbiasph2hf8sRrm>();
+    d.register_mc::<Vcvtbiasph2hf8sRrm>();
+    d.register_op::<Vcvtbiasph2hf8sRrr>();
+    d.register_asm::<Vcvtbiasph2hf8sRrr>();
+    d.register_mc::<Vcvtbiasph2hf8sRrr>();
+    d.register_op::<Vcvtdq2pdRm>();
+    d.register_asm::<Vcvtdq2pdRm>();
+    d.register_mc::<Vcvtdq2pdRm>();
+    d.register_op::<Vcvtdq2pdRr>();
+    d.register_asm::<Vcvtdq2pdRr>();
+    d.register_mc::<Vcvtdq2pdRr>();
+    d.register_op::<Vcvtdq2phRm>();
+    d.register_asm::<Vcvtdq2phRm>();
+    d.register_mc::<Vcvtdq2phRm>();
+    d.register_op::<Vcvtdq2phRr>();
+    d.register_asm::<Vcvtdq2phRr>();
+    d.register_mc::<Vcvtdq2phRr>();
+    d.register_op::<Vcvtdq2psRm>();
+    d.register_asm::<Vcvtdq2psRm>();
+    d.register_mc::<Vcvtdq2psRm>();
+    d.register_op::<Vcvtdq2psRr>();
+    d.register_asm::<Vcvtdq2psRr>();
+    d.register_mc::<Vcvtdq2psRr>();
+    d.register_op::<Vcvthf82phRm>();
+    d.register_asm::<Vcvthf82phRm>();
+    d.register_mc::<Vcvthf82phRm>();
+    d.register_op::<Vcvthf82phRr>();
+    d.register_asm::<Vcvthf82phRr>();
+    d.register_mc::<Vcvthf82phRr>();
+    d.register_op::<Vcvtne2ps2bf16Rrm>();
+    d.register_asm::<Vcvtne2ps2bf16Rrm>();
+    d.register_mc::<Vcvtne2ps2bf16Rrm>();
+    d.register_op::<Vcvtne2ps2bf16Rrr>();
+    d.register_asm::<Vcvtne2ps2bf16Rrr>();
+    d.register_mc::<Vcvtne2ps2bf16Rrr>();
+    d.register_op::<Vcvtneebf162psRm>();
+    d.register_asm::<Vcvtneebf162psRm>();
+    d.register_mc::<Vcvtneebf162psRm>();
+    d.register_op::<Vcvtneeph2psRm>();
+    d.register_asm::<Vcvtneeph2psRm>();
+    d.register_mc::<Vcvtneeph2psRm>();
+    d.register_op::<Vcvtneobf162psRm>();
+    d.register_asm::<Vcvtneobf162psRm>();
+    d.register_mc::<Vcvtneobf162psRm>();
+    d.register_op::<Vcvtneoph2psRm>();
+    d.register_asm::<Vcvtneoph2psRm>();
+    d.register_mc::<Vcvtneoph2psRm>();
+    d.register_op::<Vcvtneps2bf16Rm>();
+    d.register_asm::<Vcvtneps2bf16Rm>();
+    d.register_mc::<Vcvtneps2bf16Rm>();
+    d.register_op::<Vcvtneps2bf16Rr>();
+    d.register_asm::<Vcvtneps2bf16Rr>();
+    d.register_mc::<Vcvtneps2bf16Rr>();
+    d.register_op::<Vcvtpd2dqRm>();
+    d.register_asm::<Vcvtpd2dqRm>();
+    d.register_mc::<Vcvtpd2dqRm>();
+    d.register_op::<Vcvtpd2dqRr>();
+    d.register_asm::<Vcvtpd2dqRr>();
+    d.register_mc::<Vcvtpd2dqRr>();
+    d.register_op::<Vcvtpd2phRm>();
+    d.register_asm::<Vcvtpd2phRm>();
+    d.register_mc::<Vcvtpd2phRm>();
+    d.register_op::<Vcvtpd2phRr>();
+    d.register_asm::<Vcvtpd2phRr>();
+    d.register_mc::<Vcvtpd2phRr>();
+    d.register_op::<Vcvtpd2psRm>();
+    d.register_asm::<Vcvtpd2psRm>();
+    d.register_mc::<Vcvtpd2psRm>();
+    d.register_op::<Vcvtpd2psRr>();
+    d.register_asm::<Vcvtpd2psRr>();
+    d.register_mc::<Vcvtpd2psRr>();
+    d.register_op::<Vcvtpd2qqRm>();
+    d.register_asm::<Vcvtpd2qqRm>();
+    d.register_mc::<Vcvtpd2qqRm>();
+    d.register_op::<Vcvtpd2qqRr>();
+    d.register_asm::<Vcvtpd2qqRr>();
+    d.register_mc::<Vcvtpd2qqRr>();
+    d.register_op::<Vcvtpd2udqRm>();
+    d.register_asm::<Vcvtpd2udqRm>();
+    d.register_mc::<Vcvtpd2udqRm>();
+    d.register_op::<Vcvtpd2udqRr>();
+    d.register_asm::<Vcvtpd2udqRr>();
+    d.register_mc::<Vcvtpd2udqRr>();
+    d.register_op::<Vcvtpd2uqqRm>();
+    d.register_asm::<Vcvtpd2uqqRm>();
+    d.register_mc::<Vcvtpd2uqqRm>();
+    d.register_op::<Vcvtpd2uqqRr>();
+    d.register_asm::<Vcvtpd2uqqRr>();
+    d.register_mc::<Vcvtpd2uqqRr>();
+    d.register_op::<Vcvtph2bf8Rm>();
+    d.register_asm::<Vcvtph2bf8Rm>();
+    d.register_mc::<Vcvtph2bf8Rm>();
+    d.register_op::<Vcvtph2bf8Rr>();
+    d.register_asm::<Vcvtph2bf8Rr>();
+    d.register_mc::<Vcvtph2bf8Rr>();
+    d.register_op::<Vcvtph2bf8sRm>();
+    d.register_asm::<Vcvtph2bf8sRm>();
+    d.register_mc::<Vcvtph2bf8sRm>();
+    d.register_op::<Vcvtph2bf8sRr>();
+    d.register_asm::<Vcvtph2bf8sRr>();
+    d.register_mc::<Vcvtph2bf8sRr>();
+    d.register_op::<Vcvtph2dqRm>();
+    d.register_asm::<Vcvtph2dqRm>();
+    d.register_mc::<Vcvtph2dqRm>();
+    d.register_op::<Vcvtph2dqRr>();
+    d.register_asm::<Vcvtph2dqRr>();
+    d.register_mc::<Vcvtph2dqRr>();
+    d.register_op::<Vcvtph2hf8Rm>();
+    d.register_asm::<Vcvtph2hf8Rm>();
+    d.register_mc::<Vcvtph2hf8Rm>();
+    d.register_op::<Vcvtph2hf8Rr>();
+    d.register_asm::<Vcvtph2hf8Rr>();
+    d.register_mc::<Vcvtph2hf8Rr>();
+    d.register_op::<Vcvtph2hf8sRm>();
+    d.register_asm::<Vcvtph2hf8sRm>();
+    d.register_mc::<Vcvtph2hf8sRm>();
+    d.register_op::<Vcvtph2hf8sRr>();
+    d.register_asm::<Vcvtph2hf8sRr>();
+    d.register_mc::<Vcvtph2hf8sRr>();
+    d.register_op::<Vcvtph2ibsRm>();
+    d.register_asm::<Vcvtph2ibsRm>();
+    d.register_mc::<Vcvtph2ibsRm>();
+    d.register_op::<Vcvtph2ibsRr>();
+    d.register_asm::<Vcvtph2ibsRr>();
+    d.register_mc::<Vcvtph2ibsRr>();
+    d.register_op::<Vcvtph2iubsRm>();
+    d.register_asm::<Vcvtph2iubsRm>();
+    d.register_mc::<Vcvtph2iubsRm>();
+    d.register_op::<Vcvtph2iubsRr>();
+    d.register_asm::<Vcvtph2iubsRr>();
+    d.register_mc::<Vcvtph2iubsRr>();
+    d.register_op::<Vcvtph2pdRm>();
+    d.register_asm::<Vcvtph2pdRm>();
+    d.register_mc::<Vcvtph2pdRm>();
+    d.register_op::<Vcvtph2pdRr>();
+    d.register_asm::<Vcvtph2pdRr>();
+    d.register_mc::<Vcvtph2pdRr>();
+    d.register_op::<Vcvtph2psRm>();
+    d.register_asm::<Vcvtph2psRm>();
+    d.register_mc::<Vcvtph2psRm>();
+    d.register_op::<Vcvtph2psRr>();
+    d.register_asm::<Vcvtph2psRr>();
+    d.register_mc::<Vcvtph2psRr>();
+    d.register_op::<Vcvtph2psxRm>();
+    d.register_asm::<Vcvtph2psxRm>();
+    d.register_mc::<Vcvtph2psxRm>();
+    d.register_op::<Vcvtph2psxRr>();
+    d.register_asm::<Vcvtph2psxRr>();
+    d.register_mc::<Vcvtph2psxRr>();
+    d.register_op::<Vcvtph2qqRm>();
+    d.register_asm::<Vcvtph2qqRm>();
+    d.register_mc::<Vcvtph2qqRm>();
+    d.register_op::<Vcvtph2qqRr>();
+    d.register_asm::<Vcvtph2qqRr>();
+    d.register_mc::<Vcvtph2qqRr>();
+    d.register_op::<Vcvtph2udqRm>();
+    d.register_asm::<Vcvtph2udqRm>();
+    d.register_mc::<Vcvtph2udqRm>();
+    d.register_op::<Vcvtph2udqRr>();
+    d.register_asm::<Vcvtph2udqRr>();
+    d.register_mc::<Vcvtph2udqRr>();
+    d.register_op::<Vcvtph2uqqRm>();
+    d.register_asm::<Vcvtph2uqqRm>();
+    d.register_mc::<Vcvtph2uqqRm>();
+    d.register_op::<Vcvtph2uqqRr>();
+    d.register_asm::<Vcvtph2uqqRr>();
+    d.register_mc::<Vcvtph2uqqRr>();
+    d.register_op::<Vcvtph2uwRm>();
+    d.register_asm::<Vcvtph2uwRm>();
+    d.register_mc::<Vcvtph2uwRm>();
+    d.register_op::<Vcvtph2uwRr>();
+    d.register_asm::<Vcvtph2uwRr>();
+    d.register_mc::<Vcvtph2uwRr>();
+    d.register_op::<Vcvtph2wRm>();
+    d.register_asm::<Vcvtph2wRm>();
+    d.register_mc::<Vcvtph2wRm>();
+    d.register_op::<Vcvtph2wRr>();
+    d.register_asm::<Vcvtph2wRr>();
+    d.register_mc::<Vcvtph2wRr>();
+    d.register_op::<Vcvtps2dqRm>();
+    d.register_asm::<Vcvtps2dqRm>();
+    d.register_mc::<Vcvtps2dqRm>();
+    d.register_op::<Vcvtps2dqRr>();
+    d.register_asm::<Vcvtps2dqRr>();
+    d.register_mc::<Vcvtps2dqRr>();
+    d.register_op::<Vcvtps2ibsRm>();
+    d.register_asm::<Vcvtps2ibsRm>();
+    d.register_mc::<Vcvtps2ibsRm>();
+    d.register_op::<Vcvtps2ibsRr>();
+    d.register_asm::<Vcvtps2ibsRr>();
+    d.register_mc::<Vcvtps2ibsRr>();
+    d.register_op::<Vcvtps2iubsRm>();
+    d.register_asm::<Vcvtps2iubsRm>();
+    d.register_mc::<Vcvtps2iubsRm>();
+    d.register_op::<Vcvtps2iubsRr>();
+    d.register_asm::<Vcvtps2iubsRr>();
+    d.register_mc::<Vcvtps2iubsRr>();
+    d.register_op::<Vcvtps2pdRm>();
+    d.register_asm::<Vcvtps2pdRm>();
+    d.register_mc::<Vcvtps2pdRm>();
+    d.register_op::<Vcvtps2pdRr>();
+    d.register_asm::<Vcvtps2pdRr>();
+    d.register_mc::<Vcvtps2pdRr>();
+    d.register_op::<Vcvtps2phMri>();
+    d.register_asm::<Vcvtps2phMri>();
+    d.register_mc::<Vcvtps2phMri>();
+    d.register_op::<Vcvtps2phRri>();
+    d.register_asm::<Vcvtps2phRri>();
+    d.register_mc::<Vcvtps2phRri>();
+    d.register_op::<Vcvtps2phxRm>();
+    d.register_asm::<Vcvtps2phxRm>();
+    d.register_mc::<Vcvtps2phxRm>();
+    d.register_op::<Vcvtps2phxRr>();
+    d.register_asm::<Vcvtps2phxRr>();
+    d.register_mc::<Vcvtps2phxRr>();
+    d.register_op::<Vcvtps2qqRm>();
+    d.register_asm::<Vcvtps2qqRm>();
+    d.register_mc::<Vcvtps2qqRm>();
+    d.register_op::<Vcvtps2qqRr>();
+    d.register_asm::<Vcvtps2qqRr>();
+    d.register_mc::<Vcvtps2qqRr>();
+    d.register_op::<Vcvtps2udqRm>();
+    d.register_asm::<Vcvtps2udqRm>();
+    d.register_mc::<Vcvtps2udqRm>();
+    d.register_op::<Vcvtps2udqRr>();
+    d.register_asm::<Vcvtps2udqRr>();
+    d.register_mc::<Vcvtps2udqRr>();
+    d.register_op::<Vcvtps2uqqRm>();
+    d.register_asm::<Vcvtps2uqqRm>();
+    d.register_mc::<Vcvtps2uqqRm>();
+    d.register_op::<Vcvtps2uqqRr>();
+    d.register_asm::<Vcvtps2uqqRr>();
+    d.register_mc::<Vcvtps2uqqRr>();
+    d.register_op::<Vcvtqq2pdRm>();
+    d.register_asm::<Vcvtqq2pdRm>();
+    d.register_mc::<Vcvtqq2pdRm>();
+    d.register_op::<Vcvtqq2pdRr>();
+    d.register_asm::<Vcvtqq2pdRr>();
+    d.register_mc::<Vcvtqq2pdRr>();
+    d.register_op::<Vcvtqq2phRm>();
+    d.register_asm::<Vcvtqq2phRm>();
+    d.register_mc::<Vcvtqq2phRm>();
+    d.register_op::<Vcvtqq2phRr>();
+    d.register_asm::<Vcvtqq2phRr>();
+    d.register_mc::<Vcvtqq2phRr>();
+    d.register_op::<Vcvtqq2psRm>();
+    d.register_asm::<Vcvtqq2psRm>();
+    d.register_mc::<Vcvtqq2psRm>();
+    d.register_op::<Vcvtqq2psRr>();
+    d.register_asm::<Vcvtqq2psRr>();
+    d.register_mc::<Vcvtqq2psRr>();
+    d.register_op::<Vcvtsd2shRrm>();
+    d.register_asm::<Vcvtsd2shRrm>();
+    d.register_mc::<Vcvtsd2shRrm>();
+    d.register_op::<Vcvtsd2shRrr>();
+    d.register_asm::<Vcvtsd2shRrr>();
+    d.register_mc::<Vcvtsd2shRrr>();
+    d.register_op::<Vcvtsd2siRm>();
+    d.register_asm::<Vcvtsd2siRm>();
+    d.register_mc::<Vcvtsd2siRm>();
+    d.register_op::<Vcvtsd2siRr>();
+    d.register_asm::<Vcvtsd2siRr>();
+    d.register_mc::<Vcvtsd2siRr>();
+    d.register_op::<Vcvtsd2ssRrm>();
+    d.register_asm::<Vcvtsd2ssRrm>();
+    d.register_mc::<Vcvtsd2ssRrm>();
+    d.register_op::<Vcvtsd2ssRrr>();
+    d.register_asm::<Vcvtsd2ssRrr>();
+    d.register_mc::<Vcvtsd2ssRrr>();
+    d.register_op::<Vcvtsd2usiRm>();
+    d.register_asm::<Vcvtsd2usiRm>();
+    d.register_mc::<Vcvtsd2usiRm>();
+    d.register_op::<Vcvtsd2usiRr>();
+    d.register_asm::<Vcvtsd2usiRr>();
+    d.register_mc::<Vcvtsd2usiRr>();
+    d.register_op::<Vcvtsh2sdRrm>();
+    d.register_asm::<Vcvtsh2sdRrm>();
+    d.register_mc::<Vcvtsh2sdRrm>();
+    d.register_op::<Vcvtsh2sdRrr>();
+    d.register_asm::<Vcvtsh2sdRrr>();
+    d.register_mc::<Vcvtsh2sdRrr>();
+    d.register_op::<Vcvtsh2siRm>();
+    d.register_asm::<Vcvtsh2siRm>();
+    d.register_mc::<Vcvtsh2siRm>();
+    d.register_op::<Vcvtsh2siRr>();
+    d.register_asm::<Vcvtsh2siRr>();
+    d.register_mc::<Vcvtsh2siRr>();
+    d.register_op::<Vcvtsh2ssRrm>();
+    d.register_asm::<Vcvtsh2ssRrm>();
+    d.register_mc::<Vcvtsh2ssRrm>();
+    d.register_op::<Vcvtsh2ssRrr>();
+    d.register_asm::<Vcvtsh2ssRrr>();
+    d.register_mc::<Vcvtsh2ssRrr>();
+    d.register_op::<Vcvtsh2usiRm>();
+    d.register_asm::<Vcvtsh2usiRm>();
+    d.register_mc::<Vcvtsh2usiRm>();
+    d.register_op::<Vcvtsh2usiRr>();
+    d.register_asm::<Vcvtsh2usiRr>();
+    d.register_mc::<Vcvtsh2usiRr>();
+    d.register_op::<Vcvtsi2sdRrm>();
+    d.register_asm::<Vcvtsi2sdRrm>();
+    d.register_mc::<Vcvtsi2sdRrm>();
+    d.register_op::<Vcvtsi2sdRrr>();
+    d.register_asm::<Vcvtsi2sdRrr>();
+    d.register_mc::<Vcvtsi2sdRrr>();
+    d.register_op::<Vcvtsi2shRrm>();
+    d.register_asm::<Vcvtsi2shRrm>();
+    d.register_mc::<Vcvtsi2shRrm>();
+    d.register_op::<Vcvtsi2shRrr>();
+    d.register_asm::<Vcvtsi2shRrr>();
+    d.register_mc::<Vcvtsi2shRrr>();
+    d.register_op::<Vcvtsi2ssRrm>();
+    d.register_asm::<Vcvtsi2ssRrm>();
+    d.register_mc::<Vcvtsi2ssRrm>();
+    d.register_op::<Vcvtsi2ssRrr>();
+    d.register_asm::<Vcvtsi2ssRrr>();
+    d.register_mc::<Vcvtsi2ssRrr>();
+    d.register_op::<Vcvtss2sdRrm>();
+    d.register_asm::<Vcvtss2sdRrm>();
+    d.register_mc::<Vcvtss2sdRrm>();
+    d.register_op::<Vcvtss2sdRrr>();
+    d.register_asm::<Vcvtss2sdRrr>();
+    d.register_mc::<Vcvtss2sdRrr>();
+    d.register_op::<Vcvtss2shRrm>();
+    d.register_asm::<Vcvtss2shRrm>();
+    d.register_mc::<Vcvtss2shRrm>();
+    d.register_op::<Vcvtss2shRrr>();
+    d.register_asm::<Vcvtss2shRrr>();
+    d.register_mc::<Vcvtss2shRrr>();
+    d.register_op::<Vcvtss2siRm>();
+    d.register_asm::<Vcvtss2siRm>();
+    d.register_mc::<Vcvtss2siRm>();
+    d.register_op::<Vcvtss2siRr>();
+    d.register_asm::<Vcvtss2siRr>();
+    d.register_mc::<Vcvtss2siRr>();
+    d.register_op::<Vcvtss2usiRm>();
+    d.register_asm::<Vcvtss2usiRm>();
+    d.register_mc::<Vcvtss2usiRm>();
+    d.register_op::<Vcvtss2usiRr>();
+    d.register_asm::<Vcvtss2usiRr>();
+    d.register_mc::<Vcvtss2usiRr>();
+    d.register_op::<Vcvttbf162ibsRm>();
+    d.register_asm::<Vcvttbf162ibsRm>();
+    d.register_mc::<Vcvttbf162ibsRm>();
+    d.register_op::<Vcvttbf162ibsRr>();
+    d.register_asm::<Vcvttbf162ibsRr>();
+    d.register_mc::<Vcvttbf162ibsRr>();
+    d.register_op::<Vcvttbf162iubsRm>();
+    d.register_asm::<Vcvttbf162iubsRm>();
+    d.register_mc::<Vcvttbf162iubsRm>();
+    d.register_op::<Vcvttbf162iubsRr>();
+    d.register_asm::<Vcvttbf162iubsRr>();
+    d.register_mc::<Vcvttbf162iubsRr>();
+    d.register_op::<Vcvttpd2dqRm>();
+    d.register_asm::<Vcvttpd2dqRm>();
+    d.register_mc::<Vcvttpd2dqRm>();
+    d.register_op::<Vcvttpd2dqRr>();
+    d.register_asm::<Vcvttpd2dqRr>();
+    d.register_mc::<Vcvttpd2dqRr>();
+    d.register_op::<Vcvttpd2dqsRm>();
+    d.register_asm::<Vcvttpd2dqsRm>();
+    d.register_mc::<Vcvttpd2dqsRm>();
+    d.register_op::<Vcvttpd2dqsRr>();
+    d.register_asm::<Vcvttpd2dqsRr>();
+    d.register_mc::<Vcvttpd2dqsRr>();
+    d.register_op::<Vcvttpd2qqRm>();
+    d.register_asm::<Vcvttpd2qqRm>();
+    d.register_mc::<Vcvttpd2qqRm>();
+    d.register_op::<Vcvttpd2qqRr>();
+    d.register_asm::<Vcvttpd2qqRr>();
+    d.register_mc::<Vcvttpd2qqRr>();
+    d.register_op::<Vcvttpd2qqsRm>();
+    d.register_asm::<Vcvttpd2qqsRm>();
+    d.register_mc::<Vcvttpd2qqsRm>();
+    d.register_op::<Vcvttpd2qqsRr>();
+    d.register_asm::<Vcvttpd2qqsRr>();
+    d.register_mc::<Vcvttpd2qqsRr>();
+    d.register_op::<Vcvttpd2udqRm>();
+    d.register_asm::<Vcvttpd2udqRm>();
+    d.register_mc::<Vcvttpd2udqRm>();
+    d.register_op::<Vcvttpd2udqRr>();
+    d.register_asm::<Vcvttpd2udqRr>();
+    d.register_mc::<Vcvttpd2udqRr>();
+    d.register_op::<Vcvttpd2udqsRm>();
+    d.register_asm::<Vcvttpd2udqsRm>();
+    d.register_mc::<Vcvttpd2udqsRm>();
+    d.register_op::<Vcvttpd2udqsRr>();
+    d.register_asm::<Vcvttpd2udqsRr>();
+    d.register_mc::<Vcvttpd2udqsRr>();
+    d.register_op::<Vcvttpd2uqqRm>();
+    d.register_asm::<Vcvttpd2uqqRm>();
+    d.register_mc::<Vcvttpd2uqqRm>();
+    d.register_op::<Vcvttpd2uqqRr>();
+    d.register_asm::<Vcvttpd2uqqRr>();
+    d.register_mc::<Vcvttpd2uqqRr>();
+    d.register_op::<Vcvttpd2uqqsRm>();
+    d.register_asm::<Vcvttpd2uqqsRm>();
+    d.register_mc::<Vcvttpd2uqqsRm>();
+    d.register_op::<Vcvttpd2uqqsRr>();
+    d.register_asm::<Vcvttpd2uqqsRr>();
+    d.register_mc::<Vcvttpd2uqqsRr>();
+    d.register_op::<Vcvttph2dqRm>();
+    d.register_asm::<Vcvttph2dqRm>();
+    d.register_mc::<Vcvttph2dqRm>();
+    d.register_op::<Vcvttph2dqRr>();
+    d.register_asm::<Vcvttph2dqRr>();
+    d.register_mc::<Vcvttph2dqRr>();
+    d.register_op::<Vcvttph2ibsRm>();
+    d.register_asm::<Vcvttph2ibsRm>();
+    d.register_mc::<Vcvttph2ibsRm>();
+    d.register_op::<Vcvttph2ibsRr>();
+    d.register_asm::<Vcvttph2ibsRr>();
+    d.register_mc::<Vcvttph2ibsRr>();
+    d.register_op::<Vcvttph2iubsRm>();
+    d.register_asm::<Vcvttph2iubsRm>();
+    d.register_mc::<Vcvttph2iubsRm>();
+    d.register_op::<Vcvttph2iubsRr>();
+    d.register_asm::<Vcvttph2iubsRr>();
+    d.register_mc::<Vcvttph2iubsRr>();
+    d.register_op::<Vcvttph2qqRm>();
+    d.register_asm::<Vcvttph2qqRm>();
+    d.register_mc::<Vcvttph2qqRm>();
+    d.register_op::<Vcvttph2qqRr>();
+    d.register_asm::<Vcvttph2qqRr>();
+    d.register_mc::<Vcvttph2qqRr>();
+    d.register_op::<Vcvttph2udqRm>();
+    d.register_asm::<Vcvttph2udqRm>();
+    d.register_mc::<Vcvttph2udqRm>();
+    d.register_op::<Vcvttph2udqRr>();
+    d.register_asm::<Vcvttph2udqRr>();
+    d.register_mc::<Vcvttph2udqRr>();
+    d.register_op::<Vcvttph2uqqRm>();
+    d.register_asm::<Vcvttph2uqqRm>();
+    d.register_mc::<Vcvttph2uqqRm>();
+    d.register_op::<Vcvttph2uqqRr>();
+    d.register_asm::<Vcvttph2uqqRr>();
+    d.register_mc::<Vcvttph2uqqRr>();
+    d.register_op::<Vcvttph2uwRm>();
+    d.register_asm::<Vcvttph2uwRm>();
+    d.register_mc::<Vcvttph2uwRm>();
+    d.register_op::<Vcvttph2uwRr>();
+    d.register_asm::<Vcvttph2uwRr>();
+    d.register_mc::<Vcvttph2uwRr>();
+    d.register_op::<Vcvttph2wRm>();
+    d.register_asm::<Vcvttph2wRm>();
+    d.register_mc::<Vcvttph2wRm>();
+    d.register_op::<Vcvttph2wRr>();
+    d.register_asm::<Vcvttph2wRr>();
+    d.register_mc::<Vcvttph2wRr>();
+    d.register_op::<Vcvttps2dqRm>();
+    d.register_asm::<Vcvttps2dqRm>();
+    d.register_mc::<Vcvttps2dqRm>();
+    d.register_op::<Vcvttps2dqRr>();
+    d.register_asm::<Vcvttps2dqRr>();
+    d.register_mc::<Vcvttps2dqRr>();
+    d.register_op::<Vcvttps2dqsRm>();
+    d.register_asm::<Vcvttps2dqsRm>();
+    d.register_mc::<Vcvttps2dqsRm>();
+    d.register_op::<Vcvttps2dqsRr>();
+    d.register_asm::<Vcvttps2dqsRr>();
+    d.register_mc::<Vcvttps2dqsRr>();
+    d.register_op::<Vcvttps2ibsRm>();
+    d.register_asm::<Vcvttps2ibsRm>();
+    d.register_mc::<Vcvttps2ibsRm>();
+    d.register_op::<Vcvttps2ibsRr>();
+    d.register_asm::<Vcvttps2ibsRr>();
+    d.register_mc::<Vcvttps2ibsRr>();
+    d.register_op::<Vcvttps2iubsRm>();
+    d.register_asm::<Vcvttps2iubsRm>();
+    d.register_mc::<Vcvttps2iubsRm>();
+    d.register_op::<Vcvttps2iubsRr>();
+    d.register_asm::<Vcvttps2iubsRr>();
+    d.register_mc::<Vcvttps2iubsRr>();
+    d.register_op::<Vcvttps2qqRm>();
+    d.register_asm::<Vcvttps2qqRm>();
+    d.register_mc::<Vcvttps2qqRm>();
+    d.register_op::<Vcvttps2qqRr>();
+    d.register_asm::<Vcvttps2qqRr>();
+    d.register_mc::<Vcvttps2qqRr>();
+    d.register_op::<Vcvttps2qqsRm>();
+    d.register_asm::<Vcvttps2qqsRm>();
+    d.register_mc::<Vcvttps2qqsRm>();
+    d.register_op::<Vcvttps2qqsRr>();
+    d.register_asm::<Vcvttps2qqsRr>();
+    d.register_mc::<Vcvttps2qqsRr>();
+    d.register_op::<Vcvttps2udqRm>();
+    d.register_asm::<Vcvttps2udqRm>();
+    d.register_mc::<Vcvttps2udqRm>();
+    d.register_op::<Vcvttps2udqRr>();
+    d.register_asm::<Vcvttps2udqRr>();
+    d.register_mc::<Vcvttps2udqRr>();
+    d.register_op::<Vcvttps2udqsRm>();
+    d.register_asm::<Vcvttps2udqsRm>();
+    d.register_mc::<Vcvttps2udqsRm>();
+    d.register_op::<Vcvttps2udqsRr>();
+    d.register_asm::<Vcvttps2udqsRr>();
+    d.register_mc::<Vcvttps2udqsRr>();
+    d.register_op::<Vcvttps2uqqRm>();
+    d.register_asm::<Vcvttps2uqqRm>();
+    d.register_mc::<Vcvttps2uqqRm>();
+    d.register_op::<Vcvttps2uqqRr>();
+    d.register_asm::<Vcvttps2uqqRr>();
+    d.register_mc::<Vcvttps2uqqRr>();
+    d.register_op::<Vcvttps2uqqsRm>();
+    d.register_asm::<Vcvttps2uqqsRm>();
+    d.register_mc::<Vcvttps2uqqsRm>();
+    d.register_op::<Vcvttps2uqqsRr>();
+    d.register_asm::<Vcvttps2uqqsRr>();
+    d.register_mc::<Vcvttps2uqqsRr>();
+    d.register_op::<Vcvttsd2siRm>();
+    d.register_asm::<Vcvttsd2siRm>();
+    d.register_mc::<Vcvttsd2siRm>();
+    d.register_op::<Vcvttsd2siRr>();
+    d.register_asm::<Vcvttsd2siRr>();
+    d.register_mc::<Vcvttsd2siRr>();
+    d.register_op::<Vcvttsd2sisRm>();
+    d.register_asm::<Vcvttsd2sisRm>();
+    d.register_mc::<Vcvttsd2sisRm>();
+    d.register_op::<Vcvttsd2sisRr>();
+    d.register_asm::<Vcvttsd2sisRr>();
+    d.register_mc::<Vcvttsd2sisRr>();
+    d.register_op::<Vcvttsd2usiRm>();
+    d.register_asm::<Vcvttsd2usiRm>();
+    d.register_mc::<Vcvttsd2usiRm>();
+    d.register_op::<Vcvttsd2usiRr>();
+    d.register_asm::<Vcvttsd2usiRr>();
+    d.register_mc::<Vcvttsd2usiRr>();
+    d.register_op::<Vcvttsd2usisRm>();
+    d.register_asm::<Vcvttsd2usisRm>();
+    d.register_mc::<Vcvttsd2usisRm>();
+    d.register_op::<Vcvttsd2usisRr>();
+    d.register_asm::<Vcvttsd2usisRr>();
+    d.register_mc::<Vcvttsd2usisRr>();
+    d.register_op::<Vcvttsh2siRm>();
+    d.register_asm::<Vcvttsh2siRm>();
+    d.register_mc::<Vcvttsh2siRm>();
+    d.register_op::<Vcvttsh2siRr>();
+    d.register_asm::<Vcvttsh2siRr>();
+    d.register_mc::<Vcvttsh2siRr>();
+    d.register_op::<Vcvttsh2usiRm>();
+    d.register_asm::<Vcvttsh2usiRm>();
+    d.register_mc::<Vcvttsh2usiRm>();
+    d.register_op::<Vcvttsh2usiRr>();
+    d.register_asm::<Vcvttsh2usiRr>();
+    d.register_mc::<Vcvttsh2usiRr>();
+    d.register_op::<Vcvttss2siRm>();
+    d.register_asm::<Vcvttss2siRm>();
+    d.register_mc::<Vcvttss2siRm>();
+    d.register_op::<Vcvttss2siRr>();
+    d.register_asm::<Vcvttss2siRr>();
+    d.register_mc::<Vcvttss2siRr>();
+    d.register_op::<Vcvttss2sisRm>();
+    d.register_asm::<Vcvttss2sisRm>();
+    d.register_mc::<Vcvttss2sisRm>();
+    d.register_op::<Vcvttss2sisRr>();
+    d.register_asm::<Vcvttss2sisRr>();
+    d.register_mc::<Vcvttss2sisRr>();
+    d.register_op::<Vcvttss2usiRm>();
+    d.register_asm::<Vcvttss2usiRm>();
+    d.register_mc::<Vcvttss2usiRm>();
+    d.register_op::<Vcvttss2usiRr>();
+    d.register_asm::<Vcvttss2usiRr>();
+    d.register_mc::<Vcvttss2usiRr>();
+    d.register_op::<Vcvttss2usisRm>();
+    d.register_asm::<Vcvttss2usisRm>();
+    d.register_mc::<Vcvttss2usisRm>();
+    d.register_op::<Vcvttss2usisRr>();
+    d.register_asm::<Vcvttss2usisRr>();
+    d.register_mc::<Vcvttss2usisRr>();
+    d.register_op::<Vcvtudq2pdRm>();
+    d.register_asm::<Vcvtudq2pdRm>();
+    d.register_mc::<Vcvtudq2pdRm>();
+    d.register_op::<Vcvtudq2pdRr>();
+    d.register_asm::<Vcvtudq2pdRr>();
+    d.register_mc::<Vcvtudq2pdRr>();
+    d.register_op::<Vcvtudq2phRm>();
+    d.register_asm::<Vcvtudq2phRm>();
+    d.register_mc::<Vcvtudq2phRm>();
+    d.register_op::<Vcvtudq2phRr>();
+    d.register_asm::<Vcvtudq2phRr>();
+    d.register_mc::<Vcvtudq2phRr>();
+    d.register_op::<Vcvtudq2psRm>();
+    d.register_asm::<Vcvtudq2psRm>();
+    d.register_mc::<Vcvtudq2psRm>();
+    d.register_op::<Vcvtudq2psRr>();
+    d.register_asm::<Vcvtudq2psRr>();
+    d.register_mc::<Vcvtudq2psRr>();
+    d.register_op::<Vcvtuqq2pdRm>();
+    d.register_asm::<Vcvtuqq2pdRm>();
+    d.register_mc::<Vcvtuqq2pdRm>();
+    d.register_op::<Vcvtuqq2pdRr>();
+    d.register_asm::<Vcvtuqq2pdRr>();
+    d.register_mc::<Vcvtuqq2pdRr>();
+    d.register_op::<Vcvtuqq2phRm>();
+    d.register_asm::<Vcvtuqq2phRm>();
+    d.register_mc::<Vcvtuqq2phRm>();
+    d.register_op::<Vcvtuqq2phRr>();
+    d.register_asm::<Vcvtuqq2phRr>();
+    d.register_mc::<Vcvtuqq2phRr>();
+    d.register_op::<Vcvtuqq2psRm>();
+    d.register_asm::<Vcvtuqq2psRm>();
+    d.register_mc::<Vcvtuqq2psRm>();
+    d.register_op::<Vcvtuqq2psRr>();
+    d.register_asm::<Vcvtuqq2psRr>();
+    d.register_mc::<Vcvtuqq2psRr>();
+    d.register_op::<Vcvtusi2sdRrm>();
+    d.register_asm::<Vcvtusi2sdRrm>();
+    d.register_mc::<Vcvtusi2sdRrm>();
+    d.register_op::<Vcvtusi2sdRrr>();
+    d.register_asm::<Vcvtusi2sdRrr>();
+    d.register_mc::<Vcvtusi2sdRrr>();
+    d.register_op::<Vcvtusi2shRrm>();
+    d.register_asm::<Vcvtusi2shRrm>();
+    d.register_mc::<Vcvtusi2shRrm>();
+    d.register_op::<Vcvtusi2shRrr>();
+    d.register_asm::<Vcvtusi2shRrr>();
+    d.register_mc::<Vcvtusi2shRrr>();
+    d.register_op::<Vcvtusi2ssRrm>();
+    d.register_asm::<Vcvtusi2ssRrm>();
+    d.register_mc::<Vcvtusi2ssRrm>();
+    d.register_op::<Vcvtusi2ssRrr>();
+    d.register_asm::<Vcvtusi2ssRrr>();
+    d.register_mc::<Vcvtusi2ssRrr>();
+    d.register_op::<Vcvtuw2phRm>();
+    d.register_asm::<Vcvtuw2phRm>();
+    d.register_mc::<Vcvtuw2phRm>();
+    d.register_op::<Vcvtuw2phRr>();
+    d.register_asm::<Vcvtuw2phRr>();
+    d.register_mc::<Vcvtuw2phRr>();
+    d.register_op::<Vcvtw2phRm>();
+    d.register_asm::<Vcvtw2phRm>();
+    d.register_mc::<Vcvtw2phRm>();
+    d.register_op::<Vcvtw2phRr>();
+    d.register_asm::<Vcvtw2phRr>();
+    d.register_mc::<Vcvtw2phRr>();
+    d.register_op::<VdbpsadbwRrmi>();
+    d.register_asm::<VdbpsadbwRrmi>();
+    d.register_mc::<VdbpsadbwRrmi>();
+    d.register_op::<VdbpsadbwRrri>();
+    d.register_asm::<VdbpsadbwRrri>();
+    d.register_mc::<VdbpsadbwRrri>();
+    d.register_op::<Vdivbf16Rrm>();
+    d.register_asm::<Vdivbf16Rrm>();
+    d.register_mc::<Vdivbf16Rrm>();
+    d.register_op::<Vdivbf16Rrr>();
+    d.register_asm::<Vdivbf16Rrr>();
+    d.register_mc::<Vdivbf16Rrr>();
+    d.register_op::<VdivpdRrm>();
+    d.register_asm::<VdivpdRrm>();
+    d.register_mc::<VdivpdRrm>();
+    d.register_op::<VdivpdRrr>();
+    d.register_asm::<VdivpdRrr>();
+    d.register_mc::<VdivpdRrr>();
+    d.register_op::<VdivphRrm>();
+    d.register_asm::<VdivphRrm>();
+    d.register_mc::<VdivphRrm>();
+    d.register_op::<VdivphRrr>();
+    d.register_asm::<VdivphRrr>();
+    d.register_mc::<VdivphRrr>();
+    d.register_op::<VdivpsRrm>();
+    d.register_asm::<VdivpsRrm>();
+    d.register_mc::<VdivpsRrm>();
+    d.register_op::<VdivpsRrr>();
+    d.register_asm::<VdivpsRrr>();
+    d.register_mc::<VdivpsRrr>();
+    d.register_op::<VdivsdRrm>();
+    d.register_asm::<VdivsdRrm>();
+    d.register_mc::<VdivsdRrm>();
+    d.register_op::<VdivsdRrr>();
+    d.register_asm::<VdivsdRrr>();
+    d.register_mc::<VdivsdRrr>();
+    d.register_op::<VdivshRrm>();
+    d.register_asm::<VdivshRrm>();
+    d.register_mc::<VdivshRrm>();
+    d.register_op::<VdivshRrr>();
+    d.register_asm::<VdivshRrr>();
+    d.register_mc::<VdivshRrr>();
+    d.register_op::<VdivssRrm>();
+    d.register_asm::<VdivssRrm>();
+    d.register_mc::<VdivssRrm>();
+    d.register_op::<VdivssRrr>();
+    d.register_asm::<VdivssRrr>();
+    d.register_mc::<VdivssRrr>();
+    d.register_op::<Vdpbf16psRrm>();
+    d.register_asm::<Vdpbf16psRrm>();
+    d.register_mc::<Vdpbf16psRrm>();
+    d.register_op::<Vdpbf16psRrr>();
+    d.register_asm::<Vdpbf16psRrr>();
+    d.register_mc::<Vdpbf16psRrr>();
+    d.register_op::<VdppdRrmi>();
+    d.register_asm::<VdppdRrmi>();
+    d.register_mc::<VdppdRrmi>();
+    d.register_op::<VdppdRrri>();
+    d.register_asm::<VdppdRrri>();
+    d.register_mc::<VdppdRrri>();
+    d.register_op::<VdpphpsRrm>();
+    d.register_asm::<VdpphpsRrm>();
+    d.register_mc::<VdpphpsRrm>();
+    d.register_op::<VdpphpsRrr>();
+    d.register_asm::<VdpphpsRrr>();
+    d.register_mc::<VdpphpsRrr>();
+    d.register_op::<VdppsRrmi>();
+    d.register_asm::<VdppsRrmi>();
+    d.register_mc::<VdppsRrmi>();
+    d.register_op::<VdppsRrri>();
+    d.register_asm::<VdppsRrri>();
+    d.register_mc::<VdppsRrri>();
+    d.register_op::<VerrM>();
+    d.register_asm::<VerrM>();
+    d.register_mc::<VerrM>();
+    d.register_op::<VerrR>();
+    d.register_asm::<VerrR>();
+    d.register_mc::<VerrR>();
+    d.register_op::<VerwM>();
+    d.register_asm::<VerwM>();
+    d.register_mc::<VerwM>();
+    d.register_op::<VerwR>();
+    d.register_asm::<VerwR>();
+    d.register_mc::<VerwR>();
+    d.register_op::<Vexp2pdRm>();
+    d.register_asm::<Vexp2pdRm>();
+    d.register_mc::<Vexp2pdRm>();
+    d.register_op::<Vexp2pdRr>();
+    d.register_asm::<Vexp2pdRr>();
+    d.register_mc::<Vexp2pdRr>();
+    d.register_op::<Vexp2psRm>();
+    d.register_asm::<Vexp2psRm>();
+    d.register_mc::<Vexp2psRm>();
+    d.register_op::<Vexp2psRr>();
+    d.register_asm::<Vexp2psRr>();
+    d.register_mc::<Vexp2psRr>();
+    d.register_op::<VexpandpdRm>();
+    d.register_asm::<VexpandpdRm>();
+    d.register_mc::<VexpandpdRm>();
+    d.register_op::<VexpandpdRr>();
+    d.register_asm::<VexpandpdRr>();
+    d.register_mc::<VexpandpdRr>();
+    d.register_op::<VexpandpsRm>();
+    d.register_asm::<VexpandpsRm>();
+    d.register_mc::<VexpandpsRm>();
+    d.register_op::<VexpandpsRr>();
+    d.register_asm::<VexpandpsRr>();
+    d.register_mc::<VexpandpsRr>();
+    d.register_op::<Vextractf128Mri>();
+    d.register_asm::<Vextractf128Mri>();
+    d.register_mc::<Vextractf128Mri>();
+    d.register_op::<Vextractf128Rri>();
+    d.register_asm::<Vextractf128Rri>();
+    d.register_mc::<Vextractf128Rri>();
+    d.register_op::<Vextractf32x4Mri>();
+    d.register_asm::<Vextractf32x4Mri>();
+    d.register_mc::<Vextractf32x4Mri>();
+    d.register_op::<Vextractf32x4Rri>();
+    d.register_asm::<Vextractf32x4Rri>();
+    d.register_mc::<Vextractf32x4Rri>();
+    d.register_op::<Vextractf32x8Mri>();
+    d.register_asm::<Vextractf32x8Mri>();
+    d.register_mc::<Vextractf32x8Mri>();
+    d.register_op::<Vextractf32x8Rri>();
+    d.register_asm::<Vextractf32x8Rri>();
+    d.register_mc::<Vextractf32x8Rri>();
+    d.register_op::<Vextractf64x2Mri>();
+    d.register_asm::<Vextractf64x2Mri>();
+    d.register_mc::<Vextractf64x2Mri>();
+    d.register_op::<Vextractf64x2Rri>();
+    d.register_asm::<Vextractf64x2Rri>();
+    d.register_mc::<Vextractf64x2Rri>();
+    d.register_op::<Vextractf64x4Mri>();
+    d.register_asm::<Vextractf64x4Mri>();
+    d.register_mc::<Vextractf64x4Mri>();
+    d.register_op::<Vextractf64x4Rri>();
+    d.register_asm::<Vextractf64x4Rri>();
+    d.register_mc::<Vextractf64x4Rri>();
+    d.register_op::<Vextracti128Mri>();
+    d.register_asm::<Vextracti128Mri>();
+    d.register_mc::<Vextracti128Mri>();
+    d.register_op::<Vextracti128Rri>();
+    d.register_asm::<Vextracti128Rri>();
+    d.register_mc::<Vextracti128Rri>();
+    d.register_op::<Vextracti32x4Mri>();
+    d.register_asm::<Vextracti32x4Mri>();
+    d.register_mc::<Vextracti32x4Mri>();
+    d.register_op::<Vextracti32x4Rri>();
+    d.register_asm::<Vextracti32x4Rri>();
+    d.register_mc::<Vextracti32x4Rri>();
+    d.register_op::<Vextracti32x8Mri>();
+    d.register_asm::<Vextracti32x8Mri>();
+    d.register_mc::<Vextracti32x8Mri>();
+    d.register_op::<Vextracti32x8Rri>();
+    d.register_asm::<Vextracti32x8Rri>();
+    d.register_mc::<Vextracti32x8Rri>();
+    d.register_op::<Vextracti64x2Mri>();
+    d.register_asm::<Vextracti64x2Mri>();
+    d.register_mc::<Vextracti64x2Mri>();
+    d.register_op::<Vextracti64x2Rri>();
+    d.register_asm::<Vextracti64x2Rri>();
+    d.register_mc::<Vextracti64x2Rri>();
+    d.register_op::<Vextracti64x4Mri>();
+    d.register_asm::<Vextracti64x4Mri>();
+    d.register_mc::<Vextracti64x4Mri>();
+    d.register_op::<Vextracti64x4Rri>();
+    d.register_asm::<Vextracti64x4Rri>();
+    d.register_mc::<Vextracti64x4Rri>();
+    d.register_op::<VextractpsMri>();
+    d.register_asm::<VextractpsMri>();
+    d.register_mc::<VextractpsMri>();
+    d.register_op::<VextractpsRri>();
+    d.register_asm::<VextractpsRri>();
+    d.register_mc::<VextractpsRri>();
+    d.register_op::<VfcmaddcphRrm>();
+    d.register_asm::<VfcmaddcphRrm>();
+    d.register_mc::<VfcmaddcphRrm>();
+    d.register_op::<VfcmaddcphRrr>();
+    d.register_asm::<VfcmaddcphRrr>();
+    d.register_mc::<VfcmaddcphRrr>();
+    d.register_op::<VfcmaddcshRrm>();
+    d.register_asm::<VfcmaddcshRrm>();
+    d.register_mc::<VfcmaddcshRrm>();
+    d.register_op::<VfcmaddcshRrr>();
+    d.register_asm::<VfcmaddcshRrr>();
+    d.register_mc::<VfcmaddcshRrr>();
+    d.register_op::<VfcmulcphRrm>();
+    d.register_asm::<VfcmulcphRrm>();
+    d.register_mc::<VfcmulcphRrm>();
+    d.register_op::<VfcmulcphRrr>();
+    d.register_asm::<VfcmulcphRrr>();
+    d.register_mc::<VfcmulcphRrr>();
+    d.register_op::<VfcmulcshRrm>();
+    d.register_asm::<VfcmulcshRrm>();
+    d.register_mc::<VfcmulcshRrm>();
+    d.register_op::<VfcmulcshRrr>();
+    d.register_asm::<VfcmulcshRrr>();
+    d.register_mc::<VfcmulcshRrr>();
+    d.register_op::<VfixupimmpdRrmi>();
+    d.register_asm::<VfixupimmpdRrmi>();
+    d.register_mc::<VfixupimmpdRrmi>();
+    d.register_op::<VfixupimmpdRrri>();
+    d.register_asm::<VfixupimmpdRrri>();
+    d.register_mc::<VfixupimmpdRrri>();
+    d.register_op::<VfixupimmpsRrmi>();
+    d.register_asm::<VfixupimmpsRrmi>();
+    d.register_mc::<VfixupimmpsRrmi>();
+    d.register_op::<VfixupimmpsRrri>();
+    d.register_asm::<VfixupimmpsRrri>();
+    d.register_mc::<VfixupimmpsRrri>();
+    d.register_op::<VfixupimmsdRrmi>();
+    d.register_asm::<VfixupimmsdRrmi>();
+    d.register_mc::<VfixupimmsdRrmi>();
+    d.register_op::<VfixupimmsdRrri>();
+    d.register_asm::<VfixupimmsdRrri>();
+    d.register_mc::<VfixupimmsdRrri>();
+    d.register_op::<VfixupimmssRrmi>();
+    d.register_asm::<VfixupimmssRrmi>();
+    d.register_mc::<VfixupimmssRrmi>();
+    d.register_op::<VfixupimmssRrri>();
+    d.register_asm::<VfixupimmssRrri>();
+    d.register_mc::<VfixupimmssRrri>();
+    d.register_op::<Vfmadd132bf16Rrm>();
+    d.register_asm::<Vfmadd132bf16Rrm>();
+    d.register_mc::<Vfmadd132bf16Rrm>();
+    d.register_op::<Vfmadd132bf16Rrr>();
+    d.register_asm::<Vfmadd132bf16Rrr>();
+    d.register_mc::<Vfmadd132bf16Rrr>();
+    d.register_op::<Vfmadd132pdRrm>();
+    d.register_asm::<Vfmadd132pdRrm>();
+    d.register_mc::<Vfmadd132pdRrm>();
+    d.register_op::<Vfmadd132pdRrr>();
+    d.register_asm::<Vfmadd132pdRrr>();
+    d.register_mc::<Vfmadd132pdRrr>();
+    d.register_op::<Vfmadd132phRrm>();
+    d.register_asm::<Vfmadd132phRrm>();
+    d.register_mc::<Vfmadd132phRrm>();
+    d.register_op::<Vfmadd132phRrr>();
+    d.register_asm::<Vfmadd132phRrr>();
+    d.register_mc::<Vfmadd132phRrr>();
+    d.register_op::<Vfmadd132psRrm>();
+    d.register_asm::<Vfmadd132psRrm>();
+    d.register_mc::<Vfmadd132psRrm>();
+    d.register_op::<Vfmadd132psRrr>();
+    d.register_asm::<Vfmadd132psRrr>();
+    d.register_mc::<Vfmadd132psRrr>();
+    d.register_op::<Vfmadd132sdRrm>();
+    d.register_asm::<Vfmadd132sdRrm>();
+    d.register_mc::<Vfmadd132sdRrm>();
+    d.register_op::<Vfmadd132sdRrr>();
+    d.register_asm::<Vfmadd132sdRrr>();
+    d.register_mc::<Vfmadd132sdRrr>();
+    d.register_op::<Vfmadd132shRrm>();
+    d.register_asm::<Vfmadd132shRrm>();
+    d.register_mc::<Vfmadd132shRrm>();
+    d.register_op::<Vfmadd132shRrr>();
+    d.register_asm::<Vfmadd132shRrr>();
+    d.register_mc::<Vfmadd132shRrr>();
+    d.register_op::<Vfmadd132ssRrm>();
+    d.register_asm::<Vfmadd132ssRrm>();
+    d.register_mc::<Vfmadd132ssRrm>();
+    d.register_op::<Vfmadd132ssRrr>();
+    d.register_asm::<Vfmadd132ssRrr>();
+    d.register_mc::<Vfmadd132ssRrr>();
+    d.register_op::<Vfmadd213bf16Rrm>();
+    d.register_asm::<Vfmadd213bf16Rrm>();
+    d.register_mc::<Vfmadd213bf16Rrm>();
+    d.register_op::<Vfmadd213bf16Rrr>();
+    d.register_asm::<Vfmadd213bf16Rrr>();
+    d.register_mc::<Vfmadd213bf16Rrr>();
+    d.register_op::<Vfmadd213pdRrm>();
+    d.register_asm::<Vfmadd213pdRrm>();
+    d.register_mc::<Vfmadd213pdRrm>();
+    d.register_op::<Vfmadd213pdRrr>();
+    d.register_asm::<Vfmadd213pdRrr>();
+    d.register_mc::<Vfmadd213pdRrr>();
+    d.register_op::<Vfmadd213phRrm>();
+    d.register_asm::<Vfmadd213phRrm>();
+    d.register_mc::<Vfmadd213phRrm>();
+    d.register_op::<Vfmadd213phRrr>();
+    d.register_asm::<Vfmadd213phRrr>();
+    d.register_mc::<Vfmadd213phRrr>();
+    d.register_op::<Vfmadd213psRrm>();
+    d.register_asm::<Vfmadd213psRrm>();
+    d.register_mc::<Vfmadd213psRrm>();
+    d.register_op::<Vfmadd213psRrr>();
+    d.register_asm::<Vfmadd213psRrr>();
+    d.register_mc::<Vfmadd213psRrr>();
+    d.register_op::<Vfmadd213sdRrm>();
+    d.register_asm::<Vfmadd213sdRrm>();
+    d.register_mc::<Vfmadd213sdRrm>();
+    d.register_op::<Vfmadd213sdRrr>();
+    d.register_asm::<Vfmadd213sdRrr>();
+    d.register_mc::<Vfmadd213sdRrr>();
+    d.register_op::<Vfmadd213shRrm>();
+    d.register_asm::<Vfmadd213shRrm>();
+    d.register_mc::<Vfmadd213shRrm>();
+    d.register_op::<Vfmadd213shRrr>();
+    d.register_asm::<Vfmadd213shRrr>();
+    d.register_mc::<Vfmadd213shRrr>();
+    d.register_op::<Vfmadd213ssRrm>();
+    d.register_asm::<Vfmadd213ssRrm>();
+    d.register_mc::<Vfmadd213ssRrm>();
+    d.register_op::<Vfmadd213ssRrr>();
+    d.register_asm::<Vfmadd213ssRrr>();
+    d.register_mc::<Vfmadd213ssRrr>();
+    d.register_op::<Vfmadd231bf16Rrm>();
+    d.register_asm::<Vfmadd231bf16Rrm>();
+    d.register_mc::<Vfmadd231bf16Rrm>();
+    d.register_op::<Vfmadd231bf16Rrr>();
+    d.register_asm::<Vfmadd231bf16Rrr>();
+    d.register_mc::<Vfmadd231bf16Rrr>();
+    d.register_op::<Vfmadd231pdRrm>();
+    d.register_asm::<Vfmadd231pdRrm>();
+    d.register_mc::<Vfmadd231pdRrm>();
+    d.register_op::<Vfmadd231pdRrr>();
+    d.register_asm::<Vfmadd231pdRrr>();
+    d.register_mc::<Vfmadd231pdRrr>();
+    d.register_op::<Vfmadd231phRrm>();
+    d.register_asm::<Vfmadd231phRrm>();
+    d.register_mc::<Vfmadd231phRrm>();
+    d.register_op::<Vfmadd231phRrr>();
+    d.register_asm::<Vfmadd231phRrr>();
+    d.register_mc::<Vfmadd231phRrr>();
+    d.register_op::<Vfmadd231psRrm>();
+    d.register_asm::<Vfmadd231psRrm>();
+    d.register_mc::<Vfmadd231psRrm>();
+    d.register_op::<Vfmadd231psRrr>();
+    d.register_asm::<Vfmadd231psRrr>();
+    d.register_mc::<Vfmadd231psRrr>();
+    d.register_op::<Vfmadd231sdRrm>();
+    d.register_asm::<Vfmadd231sdRrm>();
+    d.register_mc::<Vfmadd231sdRrm>();
+    d.register_op::<Vfmadd231sdRrr>();
+    d.register_asm::<Vfmadd231sdRrr>();
+    d.register_mc::<Vfmadd231sdRrr>();
+    d.register_op::<Vfmadd231shRrm>();
+    d.register_asm::<Vfmadd231shRrm>();
+    d.register_mc::<Vfmadd231shRrm>();
+    d.register_op::<Vfmadd231shRrr>();
+    d.register_asm::<Vfmadd231shRrr>();
+    d.register_mc::<Vfmadd231shRrr>();
+    d.register_op::<Vfmadd231ssRrm>();
+    d.register_asm::<Vfmadd231ssRrm>();
+    d.register_mc::<Vfmadd231ssRrm>();
+    d.register_op::<Vfmadd231ssRrr>();
+    d.register_asm::<Vfmadd231ssRrr>();
+    d.register_mc::<Vfmadd231ssRrr>();
+    d.register_op::<VfmaddcphRrm>();
+    d.register_asm::<VfmaddcphRrm>();
+    d.register_mc::<VfmaddcphRrm>();
+    d.register_op::<VfmaddcphRrr>();
+    d.register_asm::<VfmaddcphRrr>();
+    d.register_mc::<VfmaddcphRrr>();
+    d.register_op::<VfmaddcshRrm>();
+    d.register_asm::<VfmaddcshRrm>();
+    d.register_mc::<VfmaddcshRrm>();
+    d.register_op::<VfmaddcshRrr>();
+    d.register_asm::<VfmaddcshRrr>();
+    d.register_mc::<VfmaddcshRrr>();
+    d.register_op::<VfmaddpdRrmr>();
+    d.register_asm::<VfmaddpdRrmr>();
+    d.register_mc::<VfmaddpdRrmr>();
+    d.register_op::<VfmaddpdRrrm>();
+    d.register_asm::<VfmaddpdRrrm>();
+    d.register_mc::<VfmaddpdRrrm>();
+    d.register_op::<VfmaddpdRrrr>();
+    d.register_asm::<VfmaddpdRrrr>();
+    d.register_mc::<VfmaddpdRrrr>();
+    d.register_op::<VfmaddpsRrmr>();
+    d.register_asm::<VfmaddpsRrmr>();
+    d.register_mc::<VfmaddpsRrmr>();
+    d.register_op::<VfmaddpsRrrm>();
+    d.register_asm::<VfmaddpsRrrm>();
+    d.register_mc::<VfmaddpsRrrm>();
+    d.register_op::<VfmaddpsRrrr>();
+    d.register_asm::<VfmaddpsRrrr>();
+    d.register_mc::<VfmaddpsRrrr>();
+    d.register_op::<VfmaddsdRrmr>();
+    d.register_asm::<VfmaddsdRrmr>();
+    d.register_mc::<VfmaddsdRrmr>();
+    d.register_op::<VfmaddsdRrrm>();
+    d.register_asm::<VfmaddsdRrrm>();
+    d.register_mc::<VfmaddsdRrrm>();
+    d.register_op::<VfmaddsdRrrr>();
+    d.register_asm::<VfmaddsdRrrr>();
+    d.register_mc::<VfmaddsdRrrr>();
+    d.register_op::<VfmaddssRrmr>();
+    d.register_asm::<VfmaddssRrmr>();
+    d.register_mc::<VfmaddssRrmr>();
+    d.register_op::<VfmaddssRrrm>();
+    d.register_asm::<VfmaddssRrrm>();
+    d.register_mc::<VfmaddssRrrm>();
+    d.register_op::<VfmaddssRrrr>();
+    d.register_asm::<VfmaddssRrrr>();
+    d.register_mc::<VfmaddssRrrr>();
+    d.register_op::<Vfmaddsub132pdRrm>();
+    d.register_asm::<Vfmaddsub132pdRrm>();
+    d.register_mc::<Vfmaddsub132pdRrm>();
+    d.register_op::<Vfmaddsub132pdRrr>();
+    d.register_asm::<Vfmaddsub132pdRrr>();
+    d.register_mc::<Vfmaddsub132pdRrr>();
+    d.register_op::<Vfmaddsub132phRrm>();
+    d.register_asm::<Vfmaddsub132phRrm>();
+    d.register_mc::<Vfmaddsub132phRrm>();
+    d.register_op::<Vfmaddsub132phRrr>();
+    d.register_asm::<Vfmaddsub132phRrr>();
+    d.register_mc::<Vfmaddsub132phRrr>();
+    d.register_op::<Vfmaddsub132psRrm>();
+    d.register_asm::<Vfmaddsub132psRrm>();
+    d.register_mc::<Vfmaddsub132psRrm>();
+    d.register_op::<Vfmaddsub132psRrr>();
+    d.register_asm::<Vfmaddsub132psRrr>();
+    d.register_mc::<Vfmaddsub132psRrr>();
+    d.register_op::<Vfmaddsub213pdRrm>();
+    d.register_asm::<Vfmaddsub213pdRrm>();
+    d.register_mc::<Vfmaddsub213pdRrm>();
+    d.register_op::<Vfmaddsub213pdRrr>();
+    d.register_asm::<Vfmaddsub213pdRrr>();
+    d.register_mc::<Vfmaddsub213pdRrr>();
+    d.register_op::<Vfmaddsub213phRrm>();
+    d.register_asm::<Vfmaddsub213phRrm>();
+    d.register_mc::<Vfmaddsub213phRrm>();
+    d.register_op::<Vfmaddsub213phRrr>();
+    d.register_asm::<Vfmaddsub213phRrr>();
+    d.register_mc::<Vfmaddsub213phRrr>();
+    d.register_op::<Vfmaddsub213psRrm>();
+    d.register_asm::<Vfmaddsub213psRrm>();
+    d.register_mc::<Vfmaddsub213psRrm>();
+    d.register_op::<Vfmaddsub213psRrr>();
+    d.register_asm::<Vfmaddsub213psRrr>();
+    d.register_mc::<Vfmaddsub213psRrr>();
+    d.register_op::<Vfmaddsub231pdRrm>();
+    d.register_asm::<Vfmaddsub231pdRrm>();
+    d.register_mc::<Vfmaddsub231pdRrm>();
+    d.register_op::<Vfmaddsub231pdRrr>();
+    d.register_asm::<Vfmaddsub231pdRrr>();
+    d.register_mc::<Vfmaddsub231pdRrr>();
+    d.register_op::<Vfmaddsub231phRrm>();
+    d.register_asm::<Vfmaddsub231phRrm>();
+    d.register_mc::<Vfmaddsub231phRrm>();
+    d.register_op::<Vfmaddsub231phRrr>();
+    d.register_asm::<Vfmaddsub231phRrr>();
+    d.register_mc::<Vfmaddsub231phRrr>();
+    d.register_op::<Vfmaddsub231psRrm>();
+    d.register_asm::<Vfmaddsub231psRrm>();
+    d.register_mc::<Vfmaddsub231psRrm>();
+    d.register_op::<Vfmaddsub231psRrr>();
+    d.register_asm::<Vfmaddsub231psRrr>();
+    d.register_mc::<Vfmaddsub231psRrr>();
+    d.register_op::<VfmaddsubpdRrmr>();
+    d.register_asm::<VfmaddsubpdRrmr>();
+    d.register_mc::<VfmaddsubpdRrmr>();
+    d.register_op::<VfmaddsubpdRrrm>();
+    d.register_asm::<VfmaddsubpdRrrm>();
+    d.register_mc::<VfmaddsubpdRrrm>();
+    d.register_op::<VfmaddsubpdRrrr>();
+    d.register_asm::<VfmaddsubpdRrrr>();
+    d.register_mc::<VfmaddsubpdRrrr>();
+    d.register_op::<VfmaddsubpsRrmr>();
+    d.register_asm::<VfmaddsubpsRrmr>();
+    d.register_mc::<VfmaddsubpsRrmr>();
+    d.register_op::<VfmaddsubpsRrrm>();
+    d.register_asm::<VfmaddsubpsRrrm>();
+    d.register_mc::<VfmaddsubpsRrrm>();
+    d.register_op::<VfmaddsubpsRrrr>();
+    d.register_asm::<VfmaddsubpsRrrr>();
+    d.register_mc::<VfmaddsubpsRrrr>();
+    d.register_op::<Vfmsub132bf16Rrm>();
+    d.register_asm::<Vfmsub132bf16Rrm>();
+    d.register_mc::<Vfmsub132bf16Rrm>();
+    d.register_op::<Vfmsub132bf16Rrr>();
+    d.register_asm::<Vfmsub132bf16Rrr>();
+    d.register_mc::<Vfmsub132bf16Rrr>();
+    d.register_op::<Vfmsub132pdRrm>();
+    d.register_asm::<Vfmsub132pdRrm>();
+    d.register_mc::<Vfmsub132pdRrm>();
+    d.register_op::<Vfmsub132pdRrr>();
+    d.register_asm::<Vfmsub132pdRrr>();
+    d.register_mc::<Vfmsub132pdRrr>();
+    d.register_op::<Vfmsub132phRrm>();
+    d.register_asm::<Vfmsub132phRrm>();
+    d.register_mc::<Vfmsub132phRrm>();
+    d.register_op::<Vfmsub132phRrr>();
+    d.register_asm::<Vfmsub132phRrr>();
+    d.register_mc::<Vfmsub132phRrr>();
+    d.register_op::<Vfmsub132psRrm>();
+    d.register_asm::<Vfmsub132psRrm>();
+    d.register_mc::<Vfmsub132psRrm>();
+    d.register_op::<Vfmsub132psRrr>();
+    d.register_asm::<Vfmsub132psRrr>();
+    d.register_mc::<Vfmsub132psRrr>();
+    d.register_op::<Vfmsub132sdRrm>();
+    d.register_asm::<Vfmsub132sdRrm>();
+    d.register_mc::<Vfmsub132sdRrm>();
+    d.register_op::<Vfmsub132sdRrr>();
+    d.register_asm::<Vfmsub132sdRrr>();
+    d.register_mc::<Vfmsub132sdRrr>();
+    d.register_op::<Vfmsub132shRrm>();
+    d.register_asm::<Vfmsub132shRrm>();
+    d.register_mc::<Vfmsub132shRrm>();
+    d.register_op::<Vfmsub132shRrr>();
+    d.register_asm::<Vfmsub132shRrr>();
+    d.register_mc::<Vfmsub132shRrr>();
+    d.register_op::<Vfmsub132ssRrm>();
+    d.register_asm::<Vfmsub132ssRrm>();
+    d.register_mc::<Vfmsub132ssRrm>();
+    d.register_op::<Vfmsub132ssRrr>();
+    d.register_asm::<Vfmsub132ssRrr>();
+    d.register_mc::<Vfmsub132ssRrr>();
+    d.register_op::<Vfmsub213bf16Rrm>();
+    d.register_asm::<Vfmsub213bf16Rrm>();
+    d.register_mc::<Vfmsub213bf16Rrm>();
+    d.register_op::<Vfmsub213bf16Rrr>();
+    d.register_asm::<Vfmsub213bf16Rrr>();
+    d.register_mc::<Vfmsub213bf16Rrr>();
+    d.register_op::<Vfmsub213pdRrm>();
+    d.register_asm::<Vfmsub213pdRrm>();
+    d.register_mc::<Vfmsub213pdRrm>();
+    d.register_op::<Vfmsub213pdRrr>();
+    d.register_asm::<Vfmsub213pdRrr>();
+    d.register_mc::<Vfmsub213pdRrr>();
+    d.register_op::<Vfmsub213phRrm>();
+    d.register_asm::<Vfmsub213phRrm>();
+    d.register_mc::<Vfmsub213phRrm>();
+    d.register_op::<Vfmsub213phRrr>();
+    d.register_asm::<Vfmsub213phRrr>();
+    d.register_mc::<Vfmsub213phRrr>();
+    d.register_op::<Vfmsub213psRrm>();
+    d.register_asm::<Vfmsub213psRrm>();
+    d.register_mc::<Vfmsub213psRrm>();
+    d.register_op::<Vfmsub213psRrr>();
+    d.register_asm::<Vfmsub213psRrr>();
+    d.register_mc::<Vfmsub213psRrr>();
+    d.register_op::<Vfmsub213sdRrm>();
+    d.register_asm::<Vfmsub213sdRrm>();
+    d.register_mc::<Vfmsub213sdRrm>();
+    d.register_op::<Vfmsub213sdRrr>();
+    d.register_asm::<Vfmsub213sdRrr>();
+    d.register_mc::<Vfmsub213sdRrr>();
+    d.register_op::<Vfmsub213shRrm>();
+    d.register_asm::<Vfmsub213shRrm>();
+    d.register_mc::<Vfmsub213shRrm>();
+    d.register_op::<Vfmsub213shRrr>();
+    d.register_asm::<Vfmsub213shRrr>();
+    d.register_mc::<Vfmsub213shRrr>();
+    d.register_op::<Vfmsub213ssRrm>();
+    d.register_asm::<Vfmsub213ssRrm>();
+    d.register_mc::<Vfmsub213ssRrm>();
+    d.register_op::<Vfmsub213ssRrr>();
+    d.register_asm::<Vfmsub213ssRrr>();
+    d.register_mc::<Vfmsub213ssRrr>();
+    d.register_op::<Vfmsub231bf16Rrm>();
+    d.register_asm::<Vfmsub231bf16Rrm>();
+    d.register_mc::<Vfmsub231bf16Rrm>();
+    d.register_op::<Vfmsub231bf16Rrr>();
+    d.register_asm::<Vfmsub231bf16Rrr>();
+    d.register_mc::<Vfmsub231bf16Rrr>();
+    d.register_op::<Vfmsub231pdRrm>();
+    d.register_asm::<Vfmsub231pdRrm>();
+    d.register_mc::<Vfmsub231pdRrm>();
+    d.register_op::<Vfmsub231pdRrr>();
+    d.register_asm::<Vfmsub231pdRrr>();
+    d.register_mc::<Vfmsub231pdRrr>();
+    d.register_op::<Vfmsub231phRrm>();
+    d.register_asm::<Vfmsub231phRrm>();
+    d.register_mc::<Vfmsub231phRrm>();
+    d.register_op::<Vfmsub231phRrr>();
+    d.register_asm::<Vfmsub231phRrr>();
+    d.register_mc::<Vfmsub231phRrr>();
+    d.register_op::<Vfmsub231psRrm>();
+    d.register_asm::<Vfmsub231psRrm>();
+    d.register_mc::<Vfmsub231psRrm>();
+    d.register_op::<Vfmsub231psRrr>();
+    d.register_asm::<Vfmsub231psRrr>();
+    d.register_mc::<Vfmsub231psRrr>();
+    d.register_op::<Vfmsub231sdRrm>();
+    d.register_asm::<Vfmsub231sdRrm>();
+    d.register_mc::<Vfmsub231sdRrm>();
+    d.register_op::<Vfmsub231sdRrr>();
+    d.register_asm::<Vfmsub231sdRrr>();
+    d.register_mc::<Vfmsub231sdRrr>();
+    d.register_op::<Vfmsub231shRrm>();
+    d.register_asm::<Vfmsub231shRrm>();
+    d.register_mc::<Vfmsub231shRrm>();
+    d.register_op::<Vfmsub231shRrr>();
+    d.register_asm::<Vfmsub231shRrr>();
+    d.register_mc::<Vfmsub231shRrr>();
+    d.register_op::<Vfmsub231ssRrm>();
+    d.register_asm::<Vfmsub231ssRrm>();
+    d.register_mc::<Vfmsub231ssRrm>();
+    d.register_op::<Vfmsub231ssRrr>();
+    d.register_asm::<Vfmsub231ssRrr>();
+    d.register_mc::<Vfmsub231ssRrr>();
+    d.register_op::<Vfmsubadd132pdRrm>();
+    d.register_asm::<Vfmsubadd132pdRrm>();
+    d.register_mc::<Vfmsubadd132pdRrm>();
+    d.register_op::<Vfmsubadd132pdRrr>();
+    d.register_asm::<Vfmsubadd132pdRrr>();
+    d.register_mc::<Vfmsubadd132pdRrr>();
+    d.register_op::<Vfmsubadd132phRrm>();
+    d.register_asm::<Vfmsubadd132phRrm>();
+    d.register_mc::<Vfmsubadd132phRrm>();
+    d.register_op::<Vfmsubadd132phRrr>();
+    d.register_asm::<Vfmsubadd132phRrr>();
+    d.register_mc::<Vfmsubadd132phRrr>();
+    d.register_op::<Vfmsubadd132psRrm>();
+    d.register_asm::<Vfmsubadd132psRrm>();
+    d.register_mc::<Vfmsubadd132psRrm>();
+    d.register_op::<Vfmsubadd132psRrr>();
+    d.register_asm::<Vfmsubadd132psRrr>();
+    d.register_mc::<Vfmsubadd132psRrr>();
+    d.register_op::<Vfmsubadd213pdRrm>();
+    d.register_asm::<Vfmsubadd213pdRrm>();
+    d.register_mc::<Vfmsubadd213pdRrm>();
+    d.register_op::<Vfmsubadd213pdRrr>();
+    d.register_asm::<Vfmsubadd213pdRrr>();
+    d.register_mc::<Vfmsubadd213pdRrr>();
+    d.register_op::<Vfmsubadd213phRrm>();
+    d.register_asm::<Vfmsubadd213phRrm>();
+    d.register_mc::<Vfmsubadd213phRrm>();
+    d.register_op::<Vfmsubadd213phRrr>();
+    d.register_asm::<Vfmsubadd213phRrr>();
+    d.register_mc::<Vfmsubadd213phRrr>();
+    d.register_op::<Vfmsubadd213psRrm>();
+    d.register_asm::<Vfmsubadd213psRrm>();
+    d.register_mc::<Vfmsubadd213psRrm>();
+    d.register_op::<Vfmsubadd213psRrr>();
+    d.register_asm::<Vfmsubadd213psRrr>();
+    d.register_mc::<Vfmsubadd213psRrr>();
+    d.register_op::<Vfmsubadd231pdRrm>();
+    d.register_asm::<Vfmsubadd231pdRrm>();
+    d.register_mc::<Vfmsubadd231pdRrm>();
+    d.register_op::<Vfmsubadd231pdRrr>();
+    d.register_asm::<Vfmsubadd231pdRrr>();
+    d.register_mc::<Vfmsubadd231pdRrr>();
+    d.register_op::<Vfmsubadd231phRrm>();
+    d.register_asm::<Vfmsubadd231phRrm>();
+    d.register_mc::<Vfmsubadd231phRrm>();
+    d.register_op::<Vfmsubadd231phRrr>();
+    d.register_asm::<Vfmsubadd231phRrr>();
+    d.register_mc::<Vfmsubadd231phRrr>();
+    d.register_op::<Vfmsubadd231psRrm>();
+    d.register_asm::<Vfmsubadd231psRrm>();
+    d.register_mc::<Vfmsubadd231psRrm>();
+    d.register_op::<Vfmsubadd231psRrr>();
+    d.register_asm::<Vfmsubadd231psRrr>();
+    d.register_mc::<Vfmsubadd231psRrr>();
+    d.register_op::<VfmsubaddpdRrmr>();
+    d.register_asm::<VfmsubaddpdRrmr>();
+    d.register_mc::<VfmsubaddpdRrmr>();
+    d.register_op::<VfmsubaddpdRrrm>();
+    d.register_asm::<VfmsubaddpdRrrm>();
+    d.register_mc::<VfmsubaddpdRrrm>();
+    d.register_op::<VfmsubaddpdRrrr>();
+    d.register_asm::<VfmsubaddpdRrrr>();
+    d.register_mc::<VfmsubaddpdRrrr>();
+    d.register_op::<VfmsubaddpsRrmr>();
+    d.register_asm::<VfmsubaddpsRrmr>();
+    d.register_mc::<VfmsubaddpsRrmr>();
+    d.register_op::<VfmsubaddpsRrrm>();
+    d.register_asm::<VfmsubaddpsRrrm>();
+    d.register_mc::<VfmsubaddpsRrrm>();
+    d.register_op::<VfmsubaddpsRrrr>();
+    d.register_asm::<VfmsubaddpsRrrr>();
+    d.register_mc::<VfmsubaddpsRrrr>();
+    d.register_op::<VfmsubpdRrmr>();
+    d.register_asm::<VfmsubpdRrmr>();
+    d.register_mc::<VfmsubpdRrmr>();
+    d.register_op::<VfmsubpdRrrm>();
+    d.register_asm::<VfmsubpdRrrm>();
+    d.register_mc::<VfmsubpdRrrm>();
+    d.register_op::<VfmsubpdRrrr>();
+    d.register_asm::<VfmsubpdRrrr>();
+    d.register_mc::<VfmsubpdRrrr>();
+    d.register_op::<VfmsubpsRrmr>();
+    d.register_asm::<VfmsubpsRrmr>();
+    d.register_mc::<VfmsubpsRrmr>();
+    d.register_op::<VfmsubpsRrrm>();
+    d.register_asm::<VfmsubpsRrrm>();
+    d.register_mc::<VfmsubpsRrrm>();
+    d.register_op::<VfmsubpsRrrr>();
+    d.register_asm::<VfmsubpsRrrr>();
+    d.register_mc::<VfmsubpsRrrr>();
+    d.register_op::<VfmsubsdRrmr>();
+    d.register_asm::<VfmsubsdRrmr>();
+    d.register_mc::<VfmsubsdRrmr>();
+    d.register_op::<VfmsubsdRrrm>();
+    d.register_asm::<VfmsubsdRrrm>();
+    d.register_mc::<VfmsubsdRrrm>();
+    d.register_op::<VfmsubsdRrrr>();
+    d.register_asm::<VfmsubsdRrrr>();
+    d.register_mc::<VfmsubsdRrrr>();
+    d.register_op::<VfmsubssRrmr>();
+    d.register_asm::<VfmsubssRrmr>();
+    d.register_mc::<VfmsubssRrmr>();
+    d.register_op::<VfmsubssRrrm>();
+    d.register_asm::<VfmsubssRrrm>();
+    d.register_mc::<VfmsubssRrrm>();
+    d.register_op::<VfmsubssRrrr>();
+    d.register_asm::<VfmsubssRrrr>();
+    d.register_mc::<VfmsubssRrrr>();
+    d.register_op::<VfmulcphRrm>();
+    d.register_asm::<VfmulcphRrm>();
+    d.register_mc::<VfmulcphRrm>();
+    d.register_op::<VfmulcphRrr>();
+    d.register_asm::<VfmulcphRrr>();
+    d.register_mc::<VfmulcphRrr>();
+    d.register_op::<VfmulcshRrm>();
+    d.register_asm::<VfmulcshRrm>();
+    d.register_mc::<VfmulcshRrm>();
+    d.register_op::<VfmulcshRrr>();
+    d.register_asm::<VfmulcshRrr>();
+    d.register_mc::<VfmulcshRrr>();
+    d.register_op::<Vfnmadd132bf16Rrm>();
+    d.register_asm::<Vfnmadd132bf16Rrm>();
+    d.register_mc::<Vfnmadd132bf16Rrm>();
+    d.register_op::<Vfnmadd132bf16Rrr>();
+    d.register_asm::<Vfnmadd132bf16Rrr>();
+    d.register_mc::<Vfnmadd132bf16Rrr>();
+    d.register_op::<Vfnmadd132pdRrm>();
+    d.register_asm::<Vfnmadd132pdRrm>();
+    d.register_mc::<Vfnmadd132pdRrm>();
+    d.register_op::<Vfnmadd132pdRrr>();
+    d.register_asm::<Vfnmadd132pdRrr>();
+    d.register_mc::<Vfnmadd132pdRrr>();
+    d.register_op::<Vfnmadd132phRrm>();
+    d.register_asm::<Vfnmadd132phRrm>();
+    d.register_mc::<Vfnmadd132phRrm>();
+    d.register_op::<Vfnmadd132phRrr>();
+    d.register_asm::<Vfnmadd132phRrr>();
+    d.register_mc::<Vfnmadd132phRrr>();
+    d.register_op::<Vfnmadd132psRrm>();
+    d.register_asm::<Vfnmadd132psRrm>();
+    d.register_mc::<Vfnmadd132psRrm>();
+    d.register_op::<Vfnmadd132psRrr>();
+    d.register_asm::<Vfnmadd132psRrr>();
+    d.register_mc::<Vfnmadd132psRrr>();
+    d.register_op::<Vfnmadd132sdRrm>();
+    d.register_asm::<Vfnmadd132sdRrm>();
+    d.register_mc::<Vfnmadd132sdRrm>();
+    d.register_op::<Vfnmadd132sdRrr>();
+    d.register_asm::<Vfnmadd132sdRrr>();
+    d.register_mc::<Vfnmadd132sdRrr>();
+    d.register_op::<Vfnmadd132shRrm>();
+    d.register_asm::<Vfnmadd132shRrm>();
+    d.register_mc::<Vfnmadd132shRrm>();
+    d.register_op::<Vfnmadd132shRrr>();
+    d.register_asm::<Vfnmadd132shRrr>();
+    d.register_mc::<Vfnmadd132shRrr>();
+    d.register_op::<Vfnmadd132ssRrm>();
+    d.register_asm::<Vfnmadd132ssRrm>();
+    d.register_mc::<Vfnmadd132ssRrm>();
+    d.register_op::<Vfnmadd132ssRrr>();
+    d.register_asm::<Vfnmadd132ssRrr>();
+    d.register_mc::<Vfnmadd132ssRrr>();
+    d.register_op::<Vfnmadd213bf16Rrm>();
+    d.register_asm::<Vfnmadd213bf16Rrm>();
+    d.register_mc::<Vfnmadd213bf16Rrm>();
+    d.register_op::<Vfnmadd213bf16Rrr>();
+    d.register_asm::<Vfnmadd213bf16Rrr>();
+    d.register_mc::<Vfnmadd213bf16Rrr>();
+    d.register_op::<Vfnmadd213pdRrm>();
+    d.register_asm::<Vfnmadd213pdRrm>();
+    d.register_mc::<Vfnmadd213pdRrm>();
+    d.register_op::<Vfnmadd213pdRrr>();
+    d.register_asm::<Vfnmadd213pdRrr>();
+    d.register_mc::<Vfnmadd213pdRrr>();
+    d.register_op::<Vfnmadd213phRrm>();
+    d.register_asm::<Vfnmadd213phRrm>();
+    d.register_mc::<Vfnmadd213phRrm>();
+    d.register_op::<Vfnmadd213phRrr>();
+    d.register_asm::<Vfnmadd213phRrr>();
+    d.register_mc::<Vfnmadd213phRrr>();
+    d.register_op::<Vfnmadd213psRrm>();
+    d.register_asm::<Vfnmadd213psRrm>();
+    d.register_mc::<Vfnmadd213psRrm>();
+    d.register_op::<Vfnmadd213psRrr>();
+    d.register_asm::<Vfnmadd213psRrr>();
+    d.register_mc::<Vfnmadd213psRrr>();
+    d.register_op::<Vfnmadd213sdRrm>();
+    d.register_asm::<Vfnmadd213sdRrm>();
+    d.register_mc::<Vfnmadd213sdRrm>();
+    d.register_op::<Vfnmadd213sdRrr>();
+    d.register_asm::<Vfnmadd213sdRrr>();
+    d.register_mc::<Vfnmadd213sdRrr>();
+    d.register_op::<Vfnmadd213shRrm>();
+    d.register_asm::<Vfnmadd213shRrm>();
+    d.register_mc::<Vfnmadd213shRrm>();
+    d.register_op::<Vfnmadd213shRrr>();
+    d.register_asm::<Vfnmadd213shRrr>();
+    d.register_mc::<Vfnmadd213shRrr>();
+    d.register_op::<Vfnmadd213ssRrm>();
+    d.register_asm::<Vfnmadd213ssRrm>();
+    d.register_mc::<Vfnmadd213ssRrm>();
+    d.register_op::<Vfnmadd213ssRrr>();
+    d.register_asm::<Vfnmadd213ssRrr>();
+    d.register_mc::<Vfnmadd213ssRrr>();
+    d.register_op::<Vfnmadd231bf16Rrm>();
+    d.register_asm::<Vfnmadd231bf16Rrm>();
+    d.register_mc::<Vfnmadd231bf16Rrm>();
+    d.register_op::<Vfnmadd231bf16Rrr>();
+    d.register_asm::<Vfnmadd231bf16Rrr>();
+    d.register_mc::<Vfnmadd231bf16Rrr>();
+    d.register_op::<Vfnmadd231pdRrm>();
+    d.register_asm::<Vfnmadd231pdRrm>();
+    d.register_mc::<Vfnmadd231pdRrm>();
+    d.register_op::<Vfnmadd231pdRrr>();
+    d.register_asm::<Vfnmadd231pdRrr>();
+    d.register_mc::<Vfnmadd231pdRrr>();
+    d.register_op::<Vfnmadd231phRrm>();
+    d.register_asm::<Vfnmadd231phRrm>();
+    d.register_mc::<Vfnmadd231phRrm>();
+    d.register_op::<Vfnmadd231phRrr>();
+    d.register_asm::<Vfnmadd231phRrr>();
+    d.register_mc::<Vfnmadd231phRrr>();
+    d.register_op::<Vfnmadd231psRrm>();
+    d.register_asm::<Vfnmadd231psRrm>();
+    d.register_mc::<Vfnmadd231psRrm>();
+    d.register_op::<Vfnmadd231psRrr>();
+    d.register_asm::<Vfnmadd231psRrr>();
+    d.register_mc::<Vfnmadd231psRrr>();
+    d.register_op::<Vfnmadd231sdRrm>();
+    d.register_asm::<Vfnmadd231sdRrm>();
+    d.register_mc::<Vfnmadd231sdRrm>();
+    d.register_op::<Vfnmadd231sdRrr>();
+    d.register_asm::<Vfnmadd231sdRrr>();
+    d.register_mc::<Vfnmadd231sdRrr>();
+    d.register_op::<Vfnmadd231shRrm>();
+    d.register_asm::<Vfnmadd231shRrm>();
+    d.register_mc::<Vfnmadd231shRrm>();
+    d.register_op::<Vfnmadd231shRrr>();
+    d.register_asm::<Vfnmadd231shRrr>();
+    d.register_mc::<Vfnmadd231shRrr>();
+    d.register_op::<Vfnmadd231ssRrm>();
+    d.register_asm::<Vfnmadd231ssRrm>();
+    d.register_mc::<Vfnmadd231ssRrm>();
+    d.register_op::<Vfnmadd231ssRrr>();
+    d.register_asm::<Vfnmadd231ssRrr>();
+    d.register_mc::<Vfnmadd231ssRrr>();
+    d.register_op::<VfnmaddpdRrmr>();
+    d.register_asm::<VfnmaddpdRrmr>();
+    d.register_mc::<VfnmaddpdRrmr>();
+    d.register_op::<VfnmaddpdRrrm>();
+    d.register_asm::<VfnmaddpdRrrm>();
+    d.register_mc::<VfnmaddpdRrrm>();
+    d.register_op::<VfnmaddpdRrrr>();
+    d.register_asm::<VfnmaddpdRrrr>();
+    d.register_mc::<VfnmaddpdRrrr>();
+    d.register_op::<VfnmaddpsRrmr>();
+    d.register_asm::<VfnmaddpsRrmr>();
+    d.register_mc::<VfnmaddpsRrmr>();
+    d.register_op::<VfnmaddpsRrrm>();
+    d.register_asm::<VfnmaddpsRrrm>();
+    d.register_mc::<VfnmaddpsRrrm>();
+    d.register_op::<VfnmaddpsRrrr>();
+    d.register_asm::<VfnmaddpsRrrr>();
+    d.register_mc::<VfnmaddpsRrrr>();
+    d.register_op::<VfnmaddsdRrmr>();
+    d.register_asm::<VfnmaddsdRrmr>();
+    d.register_mc::<VfnmaddsdRrmr>();
+    d.register_op::<VfnmaddsdRrrm>();
+    d.register_asm::<VfnmaddsdRrrm>();
+    d.register_mc::<VfnmaddsdRrrm>();
+    d.register_op::<VfnmaddsdRrrr>();
+    d.register_asm::<VfnmaddsdRrrr>();
+    d.register_mc::<VfnmaddsdRrrr>();
+    d.register_op::<VfnmaddssRrmr>();
+    d.register_asm::<VfnmaddssRrmr>();
+    d.register_mc::<VfnmaddssRrmr>();
+    d.register_op::<VfnmaddssRrrm>();
+    d.register_asm::<VfnmaddssRrrm>();
+    d.register_mc::<VfnmaddssRrrm>();
+    d.register_op::<VfnmaddssRrrr>();
+    d.register_asm::<VfnmaddssRrrr>();
+    d.register_mc::<VfnmaddssRrrr>();
+    d.register_op::<Vfnmsub132bf16Rrm>();
+    d.register_asm::<Vfnmsub132bf16Rrm>();
+    d.register_mc::<Vfnmsub132bf16Rrm>();
+    d.register_op::<Vfnmsub132bf16Rrr>();
+    d.register_asm::<Vfnmsub132bf16Rrr>();
+    d.register_mc::<Vfnmsub132bf16Rrr>();
+    d.register_op::<Vfnmsub132pdRrm>();
+    d.register_asm::<Vfnmsub132pdRrm>();
+    d.register_mc::<Vfnmsub132pdRrm>();
+    d.register_op::<Vfnmsub132pdRrr>();
+    d.register_asm::<Vfnmsub132pdRrr>();
+    d.register_mc::<Vfnmsub132pdRrr>();
+    d.register_op::<Vfnmsub132phRrm>();
+    d.register_asm::<Vfnmsub132phRrm>();
+    d.register_mc::<Vfnmsub132phRrm>();
+    d.register_op::<Vfnmsub132phRrr>();
+    d.register_asm::<Vfnmsub132phRrr>();
+    d.register_mc::<Vfnmsub132phRrr>();
+    d.register_op::<Vfnmsub132psRrm>();
+    d.register_asm::<Vfnmsub132psRrm>();
+    d.register_mc::<Vfnmsub132psRrm>();
+    d.register_op::<Vfnmsub132psRrr>();
+    d.register_asm::<Vfnmsub132psRrr>();
+    d.register_mc::<Vfnmsub132psRrr>();
+    d.register_op::<Vfnmsub132sdRrm>();
+    d.register_asm::<Vfnmsub132sdRrm>();
+    d.register_mc::<Vfnmsub132sdRrm>();
+    d.register_op::<Vfnmsub132sdRrr>();
+    d.register_asm::<Vfnmsub132sdRrr>();
+    d.register_mc::<Vfnmsub132sdRrr>();
+    d.register_op::<Vfnmsub132shRrm>();
+    d.register_asm::<Vfnmsub132shRrm>();
+    d.register_mc::<Vfnmsub132shRrm>();
+    d.register_op::<Vfnmsub132shRrr>();
+    d.register_asm::<Vfnmsub132shRrr>();
+    d.register_mc::<Vfnmsub132shRrr>();
+    d.register_op::<Vfnmsub132ssRrm>();
+    d.register_asm::<Vfnmsub132ssRrm>();
+    d.register_mc::<Vfnmsub132ssRrm>();
+    d.register_op::<Vfnmsub132ssRrr>();
+    d.register_asm::<Vfnmsub132ssRrr>();
+    d.register_mc::<Vfnmsub132ssRrr>();
+    d.register_op::<Vfnmsub213bf16Rrm>();
+    d.register_asm::<Vfnmsub213bf16Rrm>();
+    d.register_mc::<Vfnmsub213bf16Rrm>();
+    d.register_op::<Vfnmsub213bf16Rrr>();
+    d.register_asm::<Vfnmsub213bf16Rrr>();
+    d.register_mc::<Vfnmsub213bf16Rrr>();
+    d.register_op::<Vfnmsub213pdRrm>();
+    d.register_asm::<Vfnmsub213pdRrm>();
+    d.register_mc::<Vfnmsub213pdRrm>();
+    d.register_op::<Vfnmsub213pdRrr>();
+    d.register_asm::<Vfnmsub213pdRrr>();
+    d.register_mc::<Vfnmsub213pdRrr>();
+    d.register_op::<Vfnmsub213phRrm>();
+    d.register_asm::<Vfnmsub213phRrm>();
+    d.register_mc::<Vfnmsub213phRrm>();
+    d.register_op::<Vfnmsub213phRrr>();
+    d.register_asm::<Vfnmsub213phRrr>();
+    d.register_mc::<Vfnmsub213phRrr>();
+    d.register_op::<Vfnmsub213psRrm>();
+    d.register_asm::<Vfnmsub213psRrm>();
+    d.register_mc::<Vfnmsub213psRrm>();
+    d.register_op::<Vfnmsub213psRrr>();
+    d.register_asm::<Vfnmsub213psRrr>();
+    d.register_mc::<Vfnmsub213psRrr>();
+    d.register_op::<Vfnmsub213sdRrm>();
+    d.register_asm::<Vfnmsub213sdRrm>();
+    d.register_mc::<Vfnmsub213sdRrm>();
+    d.register_op::<Vfnmsub213sdRrr>();
+    d.register_asm::<Vfnmsub213sdRrr>();
+    d.register_mc::<Vfnmsub213sdRrr>();
+    d.register_op::<Vfnmsub213shRrm>();
+    d.register_asm::<Vfnmsub213shRrm>();
+    d.register_mc::<Vfnmsub213shRrm>();
+    d.register_op::<Vfnmsub213shRrr>();
+    d.register_asm::<Vfnmsub213shRrr>();
+    d.register_mc::<Vfnmsub213shRrr>();
+    d.register_op::<Vfnmsub213ssRrm>();
+    d.register_asm::<Vfnmsub213ssRrm>();
+    d.register_mc::<Vfnmsub213ssRrm>();
+    d.register_op::<Vfnmsub213ssRrr>();
+    d.register_asm::<Vfnmsub213ssRrr>();
+    d.register_mc::<Vfnmsub213ssRrr>();
+    d.register_op::<Vfnmsub231bf16Rrm>();
+    d.register_asm::<Vfnmsub231bf16Rrm>();
+    d.register_mc::<Vfnmsub231bf16Rrm>();
+    d.register_op::<Vfnmsub231bf16Rrr>();
+    d.register_asm::<Vfnmsub231bf16Rrr>();
+    d.register_mc::<Vfnmsub231bf16Rrr>();
+    d.register_op::<Vfnmsub231pdRrm>();
+    d.register_asm::<Vfnmsub231pdRrm>();
+    d.register_mc::<Vfnmsub231pdRrm>();
+    d.register_op::<Vfnmsub231pdRrr>();
+    d.register_asm::<Vfnmsub231pdRrr>();
+    d.register_mc::<Vfnmsub231pdRrr>();
+    d.register_op::<Vfnmsub231phRrm>();
+    d.register_asm::<Vfnmsub231phRrm>();
+    d.register_mc::<Vfnmsub231phRrm>();
+    d.register_op::<Vfnmsub231phRrr>();
+    d.register_asm::<Vfnmsub231phRrr>();
+    d.register_mc::<Vfnmsub231phRrr>();
+    d.register_op::<Vfnmsub231psRrm>();
+    d.register_asm::<Vfnmsub231psRrm>();
+    d.register_mc::<Vfnmsub231psRrm>();
+    d.register_op::<Vfnmsub231psRrr>();
+    d.register_asm::<Vfnmsub231psRrr>();
+    d.register_mc::<Vfnmsub231psRrr>();
+    d.register_op::<Vfnmsub231sdRrm>();
+    d.register_asm::<Vfnmsub231sdRrm>();
+    d.register_mc::<Vfnmsub231sdRrm>();
+    d.register_op::<Vfnmsub231sdRrr>();
+    d.register_asm::<Vfnmsub231sdRrr>();
+    d.register_mc::<Vfnmsub231sdRrr>();
+    d.register_op::<Vfnmsub231shRrm>();
+    d.register_asm::<Vfnmsub231shRrm>();
+    d.register_mc::<Vfnmsub231shRrm>();
+    d.register_op::<Vfnmsub231shRrr>();
+    d.register_asm::<Vfnmsub231shRrr>();
+    d.register_mc::<Vfnmsub231shRrr>();
+    d.register_op::<Vfnmsub231ssRrm>();
+    d.register_asm::<Vfnmsub231ssRrm>();
+    d.register_mc::<Vfnmsub231ssRrm>();
+    d.register_op::<Vfnmsub231ssRrr>();
+    d.register_asm::<Vfnmsub231ssRrr>();
+    d.register_mc::<Vfnmsub231ssRrr>();
+    d.register_op::<VfnmsubpdRrmr>();
+    d.register_asm::<VfnmsubpdRrmr>();
+    d.register_mc::<VfnmsubpdRrmr>();
+    d.register_op::<VfnmsubpdRrrm>();
+    d.register_asm::<VfnmsubpdRrrm>();
+    d.register_mc::<VfnmsubpdRrrm>();
+    d.register_op::<VfnmsubpdRrrr>();
+    d.register_asm::<VfnmsubpdRrrr>();
+    d.register_mc::<VfnmsubpdRrrr>();
+    d.register_op::<VfnmsubpsRrmr>();
+    d.register_asm::<VfnmsubpsRrmr>();
+    d.register_mc::<VfnmsubpsRrmr>();
+    d.register_op::<VfnmsubpsRrrm>();
+    d.register_asm::<VfnmsubpsRrrm>();
+    d.register_mc::<VfnmsubpsRrrm>();
+    d.register_op::<VfnmsubpsRrrr>();
+    d.register_asm::<VfnmsubpsRrrr>();
+    d.register_mc::<VfnmsubpsRrrr>();
+    d.register_op::<VfnmsubsdRrmr>();
+    d.register_asm::<VfnmsubsdRrmr>();
+    d.register_mc::<VfnmsubsdRrmr>();
+    d.register_op::<VfnmsubsdRrrm>();
+    d.register_asm::<VfnmsubsdRrrm>();
+    d.register_mc::<VfnmsubsdRrrm>();
+    d.register_op::<VfnmsubsdRrrr>();
+    d.register_asm::<VfnmsubsdRrrr>();
+    d.register_mc::<VfnmsubsdRrrr>();
+    d.register_op::<VfnmsubssRrmr>();
+    d.register_asm::<VfnmsubssRrmr>();
+    d.register_mc::<VfnmsubssRrmr>();
+    d.register_op::<VfnmsubssRrrm>();
+    d.register_asm::<VfnmsubssRrrm>();
+    d.register_mc::<VfnmsubssRrrm>();
+    d.register_op::<VfnmsubssRrrr>();
+    d.register_asm::<VfnmsubssRrrr>();
+    d.register_mc::<VfnmsubssRrrr>();
+    d.register_op::<Vfpclassbf16Rmi>();
+    d.register_asm::<Vfpclassbf16Rmi>();
+    d.register_mc::<Vfpclassbf16Rmi>();
+    d.register_op::<Vfpclassbf16Rri>();
+    d.register_asm::<Vfpclassbf16Rri>();
+    d.register_mc::<Vfpclassbf16Rri>();
+    d.register_op::<VfpclasspdRmi>();
+    d.register_asm::<VfpclasspdRmi>();
+    d.register_mc::<VfpclasspdRmi>();
+    d.register_op::<VfpclasspdRri>();
+    d.register_asm::<VfpclasspdRri>();
+    d.register_mc::<VfpclasspdRri>();
+    d.register_op::<VfpclassphRmi>();
+    d.register_asm::<VfpclassphRmi>();
+    d.register_mc::<VfpclassphRmi>();
+    d.register_op::<VfpclassphRri>();
+    d.register_asm::<VfpclassphRri>();
+    d.register_mc::<VfpclassphRri>();
+    d.register_op::<VfpclasspsRmi>();
+    d.register_asm::<VfpclasspsRmi>();
+    d.register_mc::<VfpclasspsRmi>();
+    d.register_op::<VfpclasspsRri>();
+    d.register_asm::<VfpclasspsRri>();
+    d.register_mc::<VfpclasspsRri>();
+    d.register_op::<VfpclasssdRmi>();
+    d.register_asm::<VfpclasssdRmi>();
+    d.register_mc::<VfpclasssdRmi>();
+    d.register_op::<VfpclasssdRri>();
+    d.register_asm::<VfpclasssdRri>();
+    d.register_mc::<VfpclasssdRri>();
+    d.register_op::<VfpclassshRmi>();
+    d.register_asm::<VfpclassshRmi>();
+    d.register_mc::<VfpclassshRmi>();
+    d.register_op::<VfpclassshRri>();
+    d.register_asm::<VfpclassshRri>();
+    d.register_mc::<VfpclassshRri>();
+    d.register_op::<VfpclassssRmi>();
+    d.register_asm::<VfpclassssRmi>();
+    d.register_mc::<VfpclassssRmi>();
+    d.register_op::<VfpclassssRri>();
+    d.register_asm::<VfpclassssRri>();
+    d.register_mc::<VfpclassssRri>();
+    d.register_op::<VfrczpdRm>();
+    d.register_asm::<VfrczpdRm>();
+    d.register_mc::<VfrczpdRm>();
+    d.register_op::<VfrczpdRr>();
+    d.register_asm::<VfrczpdRr>();
+    d.register_mc::<VfrczpdRr>();
+    d.register_op::<VfrczpsRm>();
+    d.register_asm::<VfrczpsRm>();
+    d.register_mc::<VfrczpsRm>();
+    d.register_op::<VfrczpsRr>();
+    d.register_asm::<VfrczpsRr>();
+    d.register_mc::<VfrczpsRr>();
+    d.register_op::<VfrczsdRm>();
+    d.register_asm::<VfrczsdRm>();
+    d.register_mc::<VfrczsdRm>();
+    d.register_op::<VfrczsdRr>();
+    d.register_asm::<VfrczsdRr>();
+    d.register_mc::<VfrczsdRr>();
+    d.register_op::<VfrczssRm>();
+    d.register_asm::<VfrczssRm>();
+    d.register_mc::<VfrczssRm>();
+    d.register_op::<VfrczssRr>();
+    d.register_asm::<VfrczssRr>();
+    d.register_mc::<VfrczssRr>();
+    d.register_op::<VgatherdpdRm>();
+    d.register_asm::<VgatherdpdRm>();
+    d.register_mc::<VgatherdpdRm>();
+    d.register_op::<VgatherdpdRmr>();
+    d.register_asm::<VgatherdpdRmr>();
+    d.register_mc::<VgatherdpdRmr>();
+    d.register_op::<VgatherdpsRm>();
+    d.register_asm::<VgatherdpsRm>();
+    d.register_mc::<VgatherdpsRm>();
+    d.register_op::<VgatherdpsRmr>();
+    d.register_asm::<VgatherdpsRmr>();
+    d.register_mc::<VgatherdpsRmr>();
+    d.register_op::<VgatherqpdRm>();
+    d.register_asm::<VgatherqpdRm>();
+    d.register_mc::<VgatherqpdRm>();
+    d.register_op::<VgatherqpdRmr>();
+    d.register_asm::<VgatherqpdRmr>();
+    d.register_mc::<VgatherqpdRmr>();
+    d.register_op::<VgatherqpsRm>();
+    d.register_asm::<VgatherqpsRm>();
+    d.register_mc::<VgatherqpsRm>();
+    d.register_op::<VgatherqpsRmr>();
+    d.register_asm::<VgatherqpsRmr>();
+    d.register_mc::<VgatherqpsRmr>();
+    d.register_op::<Vgetexpbf16Rm>();
+    d.register_asm::<Vgetexpbf16Rm>();
+    d.register_mc::<Vgetexpbf16Rm>();
+    d.register_op::<Vgetexpbf16Rr>();
+    d.register_asm::<Vgetexpbf16Rr>();
+    d.register_mc::<Vgetexpbf16Rr>();
+    d.register_op::<VgetexppdRm>();
+    d.register_asm::<VgetexppdRm>();
+    d.register_mc::<VgetexppdRm>();
+    d.register_op::<VgetexppdRr>();
+    d.register_asm::<VgetexppdRr>();
+    d.register_mc::<VgetexppdRr>();
+    d.register_op::<VgetexpphRm>();
+    d.register_asm::<VgetexpphRm>();
+    d.register_mc::<VgetexpphRm>();
+    d.register_op::<VgetexpphRr>();
+    d.register_asm::<VgetexpphRr>();
+    d.register_mc::<VgetexpphRr>();
+    d.register_op::<VgetexppsRm>();
+    d.register_asm::<VgetexppsRm>();
+    d.register_mc::<VgetexppsRm>();
+    d.register_op::<VgetexppsRr>();
+    d.register_asm::<VgetexppsRr>();
+    d.register_mc::<VgetexppsRr>();
+    d.register_op::<VgetexpsdRrm>();
+    d.register_asm::<VgetexpsdRrm>();
+    d.register_mc::<VgetexpsdRrm>();
+    d.register_op::<VgetexpsdRrr>();
+    d.register_asm::<VgetexpsdRrr>();
+    d.register_mc::<VgetexpsdRrr>();
+    d.register_op::<VgetexpshRrm>();
+    d.register_asm::<VgetexpshRrm>();
+    d.register_mc::<VgetexpshRrm>();
+    d.register_op::<VgetexpshRrr>();
+    d.register_asm::<VgetexpshRrr>();
+    d.register_mc::<VgetexpshRrr>();
+    d.register_op::<VgetexpssRrm>();
+    d.register_asm::<VgetexpssRrm>();
+    d.register_mc::<VgetexpssRrm>();
+    d.register_op::<VgetexpssRrr>();
+    d.register_asm::<VgetexpssRrr>();
+    d.register_mc::<VgetexpssRrr>();
+    d.register_op::<Vgetmantbf16Rmi>();
+    d.register_asm::<Vgetmantbf16Rmi>();
+    d.register_mc::<Vgetmantbf16Rmi>();
+    d.register_op::<Vgetmantbf16Rri>();
+    d.register_asm::<Vgetmantbf16Rri>();
+    d.register_mc::<Vgetmantbf16Rri>();
+    d.register_op::<VgetmantpdRmi>();
+    d.register_asm::<VgetmantpdRmi>();
+    d.register_mc::<VgetmantpdRmi>();
+    d.register_op::<VgetmantpdRri>();
+    d.register_asm::<VgetmantpdRri>();
+    d.register_mc::<VgetmantpdRri>();
+    d.register_op::<VgetmantphRmi>();
+    d.register_asm::<VgetmantphRmi>();
+    d.register_mc::<VgetmantphRmi>();
+    d.register_op::<VgetmantphRri>();
+    d.register_asm::<VgetmantphRri>();
+    d.register_mc::<VgetmantphRri>();
+    d.register_op::<VgetmantpsRmi>();
+    d.register_asm::<VgetmantpsRmi>();
+    d.register_mc::<VgetmantpsRmi>();
+    d.register_op::<VgetmantpsRri>();
+    d.register_asm::<VgetmantpsRri>();
+    d.register_mc::<VgetmantpsRri>();
+    d.register_op::<VgetmantsdRrmi>();
+    d.register_asm::<VgetmantsdRrmi>();
+    d.register_mc::<VgetmantsdRrmi>();
+    d.register_op::<VgetmantsdRrri>();
+    d.register_asm::<VgetmantsdRrri>();
+    d.register_mc::<VgetmantsdRrri>();
+    d.register_op::<VgetmantshRrmi>();
+    d.register_asm::<VgetmantshRrmi>();
+    d.register_mc::<VgetmantshRrmi>();
+    d.register_op::<VgetmantshRrri>();
+    d.register_asm::<VgetmantshRrri>();
+    d.register_mc::<VgetmantshRrri>();
+    d.register_op::<VgetmantssRrmi>();
+    d.register_asm::<VgetmantssRrmi>();
+    d.register_mc::<VgetmantssRrmi>();
+    d.register_op::<VgetmantssRrri>();
+    d.register_asm::<VgetmantssRrri>();
+    d.register_mc::<VgetmantssRrri>();
+    d.register_op::<Vgf2p8affineinvqbRrmi>();
+    d.register_asm::<Vgf2p8affineinvqbRrmi>();
+    d.register_mc::<Vgf2p8affineinvqbRrmi>();
+    d.register_op::<Vgf2p8affineinvqbRrri>();
+    d.register_asm::<Vgf2p8affineinvqbRrri>();
+    d.register_mc::<Vgf2p8affineinvqbRrri>();
+    d.register_op::<Vgf2p8affineqbRrmi>();
+    d.register_asm::<Vgf2p8affineqbRrmi>();
+    d.register_mc::<Vgf2p8affineqbRrmi>();
+    d.register_op::<Vgf2p8affineqbRrri>();
+    d.register_asm::<Vgf2p8affineqbRrri>();
+    d.register_mc::<Vgf2p8affineqbRrri>();
+    d.register_op::<Vgf2p8mulbRrm>();
+    d.register_asm::<Vgf2p8mulbRrm>();
+    d.register_mc::<Vgf2p8mulbRrm>();
+    d.register_op::<Vgf2p8mulbRrr>();
+    d.register_asm::<Vgf2p8mulbRrr>();
+    d.register_mc::<Vgf2p8mulbRrr>();
+    d.register_op::<VhaddpdRrm>();
+    d.register_asm::<VhaddpdRrm>();
+    d.register_mc::<VhaddpdRrm>();
+    d.register_op::<VhaddpdRrr>();
+    d.register_asm::<VhaddpdRrr>();
+    d.register_mc::<VhaddpdRrr>();
+    d.register_op::<VhaddpsRrm>();
+    d.register_asm::<VhaddpsRrm>();
+    d.register_mc::<VhaddpsRrm>();
+    d.register_op::<VhaddpsRrr>();
+    d.register_asm::<VhaddpsRrr>();
+    d.register_mc::<VhaddpsRrr>();
+    d.register_op::<VhsubpdRrm>();
+    d.register_asm::<VhsubpdRrm>();
+    d.register_mc::<VhsubpdRrm>();
+    d.register_op::<VhsubpdRrr>();
+    d.register_asm::<VhsubpdRrr>();
+    d.register_mc::<VhsubpdRrr>();
+    d.register_op::<VhsubpsRrm>();
+    d.register_asm::<VhsubpsRrm>();
+    d.register_mc::<VhsubpsRrm>();
+    d.register_op::<VhsubpsRrr>();
+    d.register_asm::<VhsubpsRrr>();
+    d.register_mc::<VhsubpsRrr>();
+    d.register_op::<Vinsertf128Rrmi>();
+    d.register_asm::<Vinsertf128Rrmi>();
+    d.register_mc::<Vinsertf128Rrmi>();
+    d.register_op::<Vinsertf128Rrri>();
+    d.register_asm::<Vinsertf128Rrri>();
+    d.register_mc::<Vinsertf128Rrri>();
+    d.register_op::<Vinsertf32x4Rrmi>();
+    d.register_asm::<Vinsertf32x4Rrmi>();
+    d.register_mc::<Vinsertf32x4Rrmi>();
+    d.register_op::<Vinsertf32x4Rrri>();
+    d.register_asm::<Vinsertf32x4Rrri>();
+    d.register_mc::<Vinsertf32x4Rrri>();
+    d.register_op::<Vinsertf32x8Rrmi>();
+    d.register_asm::<Vinsertf32x8Rrmi>();
+    d.register_mc::<Vinsertf32x8Rrmi>();
+    d.register_op::<Vinsertf32x8Rrri>();
+    d.register_asm::<Vinsertf32x8Rrri>();
+    d.register_mc::<Vinsertf32x8Rrri>();
+    d.register_op::<Vinsertf64x2Rrmi>();
+    d.register_asm::<Vinsertf64x2Rrmi>();
+    d.register_mc::<Vinsertf64x2Rrmi>();
+    d.register_op::<Vinsertf64x2Rrri>();
+    d.register_asm::<Vinsertf64x2Rrri>();
+    d.register_mc::<Vinsertf64x2Rrri>();
+    d.register_op::<Vinsertf64x4Rrmi>();
+    d.register_asm::<Vinsertf64x4Rrmi>();
+    d.register_mc::<Vinsertf64x4Rrmi>();
+    d.register_op::<Vinsertf64x4Rrri>();
+    d.register_asm::<Vinsertf64x4Rrri>();
+    d.register_mc::<Vinsertf64x4Rrri>();
+    d.register_op::<Vinserti128Rrmi>();
+    d.register_asm::<Vinserti128Rrmi>();
+    d.register_mc::<Vinserti128Rrmi>();
+    d.register_op::<Vinserti128Rrri>();
+    d.register_asm::<Vinserti128Rrri>();
+    d.register_mc::<Vinserti128Rrri>();
+    d.register_op::<Vinserti32x4Rrmi>();
+    d.register_asm::<Vinserti32x4Rrmi>();
+    d.register_mc::<Vinserti32x4Rrmi>();
+    d.register_op::<Vinserti32x4Rrri>();
+    d.register_asm::<Vinserti32x4Rrri>();
+    d.register_mc::<Vinserti32x4Rrri>();
+    d.register_op::<Vinserti32x8Rrmi>();
+    d.register_asm::<Vinserti32x8Rrmi>();
+    d.register_mc::<Vinserti32x8Rrmi>();
+    d.register_op::<Vinserti32x8Rrri>();
+    d.register_asm::<Vinserti32x8Rrri>();
+    d.register_mc::<Vinserti32x8Rrri>();
+    d.register_op::<Vinserti64x2Rrmi>();
+    d.register_asm::<Vinserti64x2Rrmi>();
+    d.register_mc::<Vinserti64x2Rrmi>();
+    d.register_op::<Vinserti64x2Rrri>();
+    d.register_asm::<Vinserti64x2Rrri>();
+    d.register_mc::<Vinserti64x2Rrri>();
+    d.register_op::<Vinserti64x4Rrmi>();
+    d.register_asm::<Vinserti64x4Rrmi>();
+    d.register_mc::<Vinserti64x4Rrmi>();
+    d.register_op::<Vinserti64x4Rrri>();
+    d.register_asm::<Vinserti64x4Rrri>();
+    d.register_mc::<Vinserti64x4Rrri>();
+    d.register_op::<VinsertpsRrmi>();
+    d.register_asm::<VinsertpsRrmi>();
+    d.register_mc::<VinsertpsRrmi>();
+    d.register_op::<VinsertpsRrri>();
+    d.register_asm::<VinsertpsRrri>();
+    d.register_mc::<VinsertpsRrri>();
+    d.register_op::<VlddquRm>();
+    d.register_asm::<VlddquRm>();
+    d.register_mc::<VlddquRm>();
+    d.register_op::<VldmxcsrM>();
+    d.register_asm::<VldmxcsrM>();
+    d.register_mc::<VldmxcsrM>();
+    d.register_op::<VmaskmovdquRr>();
+    d.register_asm::<VmaskmovdquRr>();
+    d.register_mc::<VmaskmovdquRr>();
+    d.register_op::<VmaskmovpdMrr>();
+    d.register_asm::<VmaskmovpdMrr>();
+    d.register_mc::<VmaskmovpdMrr>();
+    d.register_op::<VmaskmovpdRrm>();
+    d.register_asm::<VmaskmovpdRrm>();
+    d.register_mc::<VmaskmovpdRrm>();
+    d.register_op::<VmaskmovpsMrr>();
+    d.register_asm::<VmaskmovpsMrr>();
+    d.register_mc::<VmaskmovpsMrr>();
+    d.register_op::<VmaskmovpsRrm>();
+    d.register_asm::<VmaskmovpsRrm>();
+    d.register_mc::<VmaskmovpsRrm>();
+    d.register_op::<Vmaxbf16Rrm>();
+    d.register_asm::<Vmaxbf16Rrm>();
+    d.register_mc::<Vmaxbf16Rrm>();
+    d.register_op::<Vmaxbf16Rrr>();
+    d.register_asm::<Vmaxbf16Rrr>();
+    d.register_mc::<Vmaxbf16Rrr>();
+    d.register_op::<VmaxpdRrm>();
+    d.register_asm::<VmaxpdRrm>();
+    d.register_mc::<VmaxpdRrm>();
+    d.register_op::<VmaxpdRrr>();
+    d.register_asm::<VmaxpdRrr>();
+    d.register_mc::<VmaxpdRrr>();
+    d.register_op::<VmaxphRrm>();
+    d.register_asm::<VmaxphRrm>();
+    d.register_mc::<VmaxphRrm>();
+    d.register_op::<VmaxphRrr>();
+    d.register_asm::<VmaxphRrr>();
+    d.register_mc::<VmaxphRrr>();
+    d.register_op::<VmaxpsRrm>();
+    d.register_asm::<VmaxpsRrm>();
+    d.register_mc::<VmaxpsRrm>();
+    d.register_op::<VmaxpsRrr>();
+    d.register_asm::<VmaxpsRrr>();
+    d.register_mc::<VmaxpsRrr>();
+    d.register_op::<VmaxsdRrm>();
+    d.register_asm::<VmaxsdRrm>();
+    d.register_mc::<VmaxsdRrm>();
+    d.register_op::<VmaxsdRrr>();
+    d.register_asm::<VmaxsdRrr>();
+    d.register_mc::<VmaxsdRrr>();
+    d.register_op::<VmaxshRrm>();
+    d.register_asm::<VmaxshRrm>();
+    d.register_mc::<VmaxshRrm>();
+    d.register_op::<VmaxshRrr>();
+    d.register_asm::<VmaxshRrr>();
+    d.register_mc::<VmaxshRrr>();
+    d.register_op::<VmaxssRrm>();
+    d.register_asm::<VmaxssRrm>();
+    d.register_mc::<VmaxssRrm>();
+    d.register_op::<VmaxssRrr>();
+    d.register_asm::<VmaxssRrr>();
+    d.register_mc::<VmaxssRrr>();
+    d.register_op::<Vmcall>();
+    d.register_asm::<Vmcall>();
+    d.register_mc::<Vmcall>();
+    d.register_op::<VmclearM>();
+    d.register_asm::<VmclearM>();
+    d.register_mc::<VmclearM>();
+    d.register_op::<Vmfunc>();
+    d.register_asm::<Vmfunc>();
+    d.register_mc::<Vmfunc>();
+    d.register_op::<Vminbf16Rrm>();
+    d.register_asm::<Vminbf16Rrm>();
+    d.register_mc::<Vminbf16Rrm>();
+    d.register_op::<Vminbf16Rrr>();
+    d.register_asm::<Vminbf16Rrr>();
+    d.register_mc::<Vminbf16Rrr>();
+    d.register_op::<Vminmaxbf16Rrmi>();
+    d.register_asm::<Vminmaxbf16Rrmi>();
+    d.register_mc::<Vminmaxbf16Rrmi>();
+    d.register_op::<Vminmaxbf16Rrri>();
+    d.register_asm::<Vminmaxbf16Rrri>();
+    d.register_mc::<Vminmaxbf16Rrri>();
+    d.register_op::<VminmaxpdRrmi>();
+    d.register_asm::<VminmaxpdRrmi>();
+    d.register_mc::<VminmaxpdRrmi>();
+    d.register_op::<VminmaxpdRrri>();
+    d.register_asm::<VminmaxpdRrri>();
+    d.register_mc::<VminmaxpdRrri>();
+    d.register_op::<VminmaxphRrmi>();
+    d.register_asm::<VminmaxphRrmi>();
+    d.register_mc::<VminmaxphRrmi>();
+    d.register_op::<VminmaxphRrri>();
+    d.register_asm::<VminmaxphRrri>();
+    d.register_mc::<VminmaxphRrri>();
+    d.register_op::<VminmaxpsRrmi>();
+    d.register_asm::<VminmaxpsRrmi>();
+    d.register_mc::<VminmaxpsRrmi>();
+    d.register_op::<VminmaxpsRrri>();
+    d.register_asm::<VminmaxpsRrri>();
+    d.register_mc::<VminmaxpsRrri>();
+    d.register_op::<VminmaxsdRrmi>();
+    d.register_asm::<VminmaxsdRrmi>();
+    d.register_mc::<VminmaxsdRrmi>();
+    d.register_op::<VminmaxsdRrri>();
+    d.register_asm::<VminmaxsdRrri>();
+    d.register_mc::<VminmaxsdRrri>();
+    d.register_op::<VminmaxshRrmi>();
+    d.register_asm::<VminmaxshRrmi>();
+    d.register_mc::<VminmaxshRrmi>();
+    d.register_op::<VminmaxshRrri>();
+    d.register_asm::<VminmaxshRrri>();
+    d.register_mc::<VminmaxshRrri>();
+    d.register_op::<VminmaxssRrmi>();
+    d.register_asm::<VminmaxssRrmi>();
+    d.register_mc::<VminmaxssRrmi>();
+    d.register_op::<VminmaxssRrri>();
+    d.register_asm::<VminmaxssRrri>();
+    d.register_mc::<VminmaxssRrri>();
+    d.register_op::<VminpdRrm>();
+    d.register_asm::<VminpdRrm>();
+    d.register_mc::<VminpdRrm>();
+    d.register_op::<VminpdRrr>();
+    d.register_asm::<VminpdRrr>();
+    d.register_mc::<VminpdRrr>();
+    d.register_op::<VminphRrm>();
+    d.register_asm::<VminphRrm>();
+    d.register_mc::<VminphRrm>();
+    d.register_op::<VminphRrr>();
+    d.register_asm::<VminphRrr>();
+    d.register_mc::<VminphRrr>();
+    d.register_op::<VminpsRrm>();
+    d.register_asm::<VminpsRrm>();
+    d.register_mc::<VminpsRrm>();
+    d.register_op::<VminpsRrr>();
+    d.register_asm::<VminpsRrr>();
+    d.register_mc::<VminpsRrr>();
+    d.register_op::<VminsdRrm>();
+    d.register_asm::<VminsdRrm>();
+    d.register_mc::<VminsdRrm>();
+    d.register_op::<VminsdRrr>();
+    d.register_asm::<VminsdRrr>();
+    d.register_mc::<VminsdRrr>();
+    d.register_op::<VminshRrm>();
+    d.register_asm::<VminshRrm>();
+    d.register_mc::<VminshRrm>();
+    d.register_op::<VminshRrr>();
+    d.register_asm::<VminshRrr>();
+    d.register_mc::<VminshRrr>();
+    d.register_op::<VminssRrm>();
+    d.register_asm::<VminssRrm>();
+    d.register_mc::<VminssRrm>();
+    d.register_op::<VminssRrr>();
+    d.register_asm::<VminssRrr>();
+    d.register_mc::<VminssRrr>();
+    d.register_op::<Vmlaunch>();
+    d.register_asm::<Vmlaunch>();
+    d.register_mc::<Vmlaunch>();
+    d.register_op::<Vmload32>();
+    d.register_asm::<Vmload32>();
+    d.register_mc::<Vmload32>();
+    d.register_op::<Vmload64>();
+    d.register_asm::<Vmload64>();
+    d.register_mc::<Vmload64>();
+    d.register_op::<Vmmcall>();
+    d.register_asm::<Vmmcall>();
+    d.register_mc::<Vmmcall>();
+    d.register_op::<VmovapdMr>();
+    d.register_asm::<VmovapdMr>();
+    d.register_mc::<VmovapdMr>();
+    d.register_op::<VmovapdRm>();
+    d.register_asm::<VmovapdRm>();
+    d.register_mc::<VmovapdRm>();
+    d.register_op::<VmovapdRr>();
+    d.register_asm::<VmovapdRr>();
+    d.register_mc::<VmovapdRr>();
+    d.register_op::<VmovapsMr>();
+    d.register_asm::<VmovapsMr>();
+    d.register_mc::<VmovapsMr>();
+    d.register_op::<VmovapsRm>();
+    d.register_asm::<VmovapsRm>();
+    d.register_mc::<VmovapsRm>();
+    d.register_op::<VmovapsRr>();
+    d.register_asm::<VmovapsRr>();
+    d.register_mc::<VmovapsRr>();
+    d.register_op::<VmovdGr>();
+    d.register_asm::<VmovdGr>();
+    d.register_mc::<VmovdGr>();
+    d.register_op::<VmovdMr>();
+    d.register_asm::<VmovdMr>();
+    d.register_mc::<VmovdMr>();
+    d.register_op::<VmovdRg>();
+    d.register_asm::<VmovdRg>();
+    d.register_mc::<VmovdRg>();
+    d.register_op::<VmovdRm>();
+    d.register_asm::<VmovdRm>();
+    d.register_mc::<VmovdRm>();
+    d.register_op::<VmovdRr>();
+    d.register_asm::<VmovdRr>();
+    d.register_mc::<VmovdRr>();
+    d.register_op::<VmovddupRm>();
+    d.register_asm::<VmovddupRm>();
+    d.register_mc::<VmovddupRm>();
+    d.register_op::<VmovddupRr>();
+    d.register_asm::<VmovddupRr>();
+    d.register_mc::<VmovddupRr>();
+    d.register_op::<Vmovdqa32Mr>();
+    d.register_asm::<Vmovdqa32Mr>();
+    d.register_mc::<Vmovdqa32Mr>();
+    d.register_op::<Vmovdqa32Rm>();
+    d.register_asm::<Vmovdqa32Rm>();
+    d.register_mc::<Vmovdqa32Rm>();
+    d.register_op::<Vmovdqa32Rr>();
+    d.register_asm::<Vmovdqa32Rr>();
+    d.register_mc::<Vmovdqa32Rr>();
+    d.register_op::<Vmovdqa64Mr>();
+    d.register_asm::<Vmovdqa64Mr>();
+    d.register_mc::<Vmovdqa64Mr>();
+    d.register_op::<Vmovdqa64Rm>();
+    d.register_asm::<Vmovdqa64Rm>();
+    d.register_mc::<Vmovdqa64Rm>();
+    d.register_op::<Vmovdqa64Rr>();
+    d.register_asm::<Vmovdqa64Rr>();
+    d.register_mc::<Vmovdqa64Rr>();
+    d.register_op::<VmovdqaMr>();
+    d.register_asm::<VmovdqaMr>();
+    d.register_mc::<VmovdqaMr>();
+    d.register_op::<VmovdqaRm>();
+    d.register_asm::<VmovdqaRm>();
+    d.register_mc::<VmovdqaRm>();
+    d.register_op::<VmovdqaRr>();
+    d.register_asm::<VmovdqaRr>();
+    d.register_mc::<VmovdqaRr>();
+    d.register_op::<Vmovdqu16Mr>();
+    d.register_asm::<Vmovdqu16Mr>();
+    d.register_mc::<Vmovdqu16Mr>();
+    d.register_op::<Vmovdqu16Rm>();
+    d.register_asm::<Vmovdqu16Rm>();
+    d.register_mc::<Vmovdqu16Rm>();
+    d.register_op::<Vmovdqu16Rr>();
+    d.register_asm::<Vmovdqu16Rr>();
+    d.register_mc::<Vmovdqu16Rr>();
+    d.register_op::<Vmovdqu32Mr>();
+    d.register_asm::<Vmovdqu32Mr>();
+    d.register_mc::<Vmovdqu32Mr>();
+    d.register_op::<Vmovdqu32Rm>();
+    d.register_asm::<Vmovdqu32Rm>();
+    d.register_mc::<Vmovdqu32Rm>();
+    d.register_op::<Vmovdqu32Rr>();
+    d.register_asm::<Vmovdqu32Rr>();
+    d.register_mc::<Vmovdqu32Rr>();
+    d.register_op::<Vmovdqu64Mr>();
+    d.register_asm::<Vmovdqu64Mr>();
+    d.register_mc::<Vmovdqu64Mr>();
+    d.register_op::<Vmovdqu64Rm>();
+    d.register_asm::<Vmovdqu64Rm>();
+    d.register_mc::<Vmovdqu64Rm>();
+    d.register_op::<Vmovdqu64Rr>();
+    d.register_asm::<Vmovdqu64Rr>();
+    d.register_mc::<Vmovdqu64Rr>();
+    d.register_op::<Vmovdqu8Mr>();
+    d.register_asm::<Vmovdqu8Mr>();
+    d.register_mc::<Vmovdqu8Mr>();
+    d.register_op::<Vmovdqu8Rm>();
+    d.register_asm::<Vmovdqu8Rm>();
+    d.register_mc::<Vmovdqu8Rm>();
+    d.register_op::<Vmovdqu8Rr>();
+    d.register_asm::<Vmovdqu8Rr>();
+    d.register_mc::<Vmovdqu8Rr>();
+    d.register_op::<VmovdquMr>();
+    d.register_asm::<VmovdquMr>();
+    d.register_mc::<VmovdquMr>();
+    d.register_op::<VmovdquRm>();
+    d.register_asm::<VmovdquRm>();
+    d.register_mc::<VmovdquRm>();
+    d.register_op::<VmovdquRr>();
+    d.register_asm::<VmovdquRr>();
+    d.register_mc::<VmovdquRr>();
+    d.register_op::<VmovhlpsRrr>();
+    d.register_asm::<VmovhlpsRrr>();
+    d.register_mc::<VmovhlpsRrr>();
+    d.register_op::<VmovhpdMr>();
+    d.register_asm::<VmovhpdMr>();
+    d.register_mc::<VmovhpdMr>();
+    d.register_op::<VmovhpdRrm>();
+    d.register_asm::<VmovhpdRrm>();
+    d.register_mc::<VmovhpdRrm>();
+    d.register_op::<VmovhpsMr>();
+    d.register_asm::<VmovhpsMr>();
+    d.register_mc::<VmovhpsMr>();
+    d.register_op::<VmovhpsRrm>();
+    d.register_asm::<VmovhpsRrm>();
+    d.register_mc::<VmovhpsRrm>();
+    d.register_op::<VmovlhpsRrr>();
+    d.register_asm::<VmovlhpsRrr>();
+    d.register_mc::<VmovlhpsRrr>();
+    d.register_op::<VmovlpdMr>();
+    d.register_asm::<VmovlpdMr>();
+    d.register_mc::<VmovlpdMr>();
+    d.register_op::<VmovlpdRrm>();
+    d.register_asm::<VmovlpdRrm>();
+    d.register_mc::<VmovlpdRrm>();
+    d.register_op::<VmovlpsMr>();
+    d.register_asm::<VmovlpsMr>();
+    d.register_mc::<VmovlpsMr>();
+    d.register_op::<VmovlpsRrm>();
+    d.register_asm::<VmovlpsRrm>();
+    d.register_mc::<VmovlpsRrm>();
+    d.register_op::<VmovmskpdRr>();
+    d.register_asm::<VmovmskpdRr>();
+    d.register_mc::<VmovmskpdRr>();
+    d.register_op::<VmovmskpsRr>();
+    d.register_asm::<VmovmskpsRr>();
+    d.register_mc::<VmovmskpsRr>();
+    d.register_op::<VmovntdqMr>();
+    d.register_asm::<VmovntdqMr>();
+    d.register_mc::<VmovntdqMr>();
+    d.register_op::<VmovntdqaRm>();
+    d.register_asm::<VmovntdqaRm>();
+    d.register_mc::<VmovntdqaRm>();
+    d.register_op::<VmovntpdMr>();
+    d.register_asm::<VmovntpdMr>();
+    d.register_mc::<VmovntpdMr>();
+    d.register_op::<VmovntpsMr>();
+    d.register_asm::<VmovntpsMr>();
+    d.register_mc::<VmovntpsMr>();
+    d.register_op::<VmovqGr>();
+    d.register_asm::<VmovqGr>();
+    d.register_mc::<VmovqGr>();
+    d.register_op::<VmovqMr>();
+    d.register_asm::<VmovqMr>();
+    d.register_mc::<VmovqMr>();
+    d.register_op::<VmovqRg>();
+    d.register_asm::<VmovqRg>();
+    d.register_mc::<VmovqRg>();
+    d.register_op::<VmovqRm>();
+    d.register_asm::<VmovqRm>();
+    d.register_mc::<VmovqRm>();
+    d.register_op::<VmovqRr>();
+    d.register_asm::<VmovqRr>();
+    d.register_mc::<VmovqRr>();
+    d.register_op::<VmovrsbRm>();
+    d.register_asm::<VmovrsbRm>();
+    d.register_mc::<VmovrsbRm>();
+    d.register_op::<VmovrsdRm>();
+    d.register_asm::<VmovrsdRm>();
+    d.register_mc::<VmovrsdRm>();
+    d.register_op::<VmovrsqRm>();
+    d.register_asm::<VmovrsqRm>();
+    d.register_mc::<VmovrsqRm>();
+    d.register_op::<VmovrswRm>();
+    d.register_asm::<VmovrswRm>();
+    d.register_mc::<VmovrswRm>();
+    d.register_op::<VmovsdMr>();
+    d.register_asm::<VmovsdMr>();
+    d.register_mc::<VmovsdMr>();
+    d.register_op::<VmovsdRm>();
+    d.register_asm::<VmovsdRm>();
+    d.register_mc::<VmovsdRm>();
+    d.register_op::<VmovsdRrr>();
+    d.register_asm::<VmovsdRrr>();
+    d.register_mc::<VmovsdRrr>();
+    d.register_op::<VmovshMr>();
+    d.register_asm::<VmovshMr>();
+    d.register_mc::<VmovshMr>();
+    d.register_op::<VmovshRm>();
+    d.register_asm::<VmovshRm>();
+    d.register_mc::<VmovshRm>();
+    d.register_op::<VmovshRrr>();
+    d.register_asm::<VmovshRrr>();
+    d.register_mc::<VmovshRrr>();
+    d.register_op::<VmovshdupRm>();
+    d.register_asm::<VmovshdupRm>();
+    d.register_mc::<VmovshdupRm>();
+    d.register_op::<VmovshdupRr>();
+    d.register_asm::<VmovshdupRr>();
+    d.register_mc::<VmovshdupRr>();
+    d.register_op::<VmovsldupRm>();
+    d.register_asm::<VmovsldupRm>();
+    d.register_mc::<VmovsldupRm>();
+    d.register_op::<VmovsldupRr>();
+    d.register_asm::<VmovsldupRr>();
+    d.register_mc::<VmovsldupRr>();
+    d.register_op::<VmovssMr>();
+    d.register_asm::<VmovssMr>();
+    d.register_mc::<VmovssMr>();
+    d.register_op::<VmovssRm>();
+    d.register_asm::<VmovssRm>();
+    d.register_mc::<VmovssRm>();
+    d.register_op::<VmovssRrr>();
+    d.register_asm::<VmovssRrr>();
+    d.register_mc::<VmovssRrr>();
+    d.register_op::<VmovupdMr>();
+    d.register_asm::<VmovupdMr>();
+    d.register_mc::<VmovupdMr>();
+    d.register_op::<VmovupdRm>();
+    d.register_asm::<VmovupdRm>();
+    d.register_mc::<VmovupdRm>();
+    d.register_op::<VmovupdRr>();
+    d.register_asm::<VmovupdRr>();
+    d.register_mc::<VmovupdRr>();
+    d.register_op::<VmovupsMr>();
+    d.register_asm::<VmovupsMr>();
+    d.register_mc::<VmovupsMr>();
+    d.register_op::<VmovupsRm>();
+    d.register_asm::<VmovupsRm>();
+    d.register_mc::<VmovupsRm>();
+    d.register_op::<VmovupsRr>();
+    d.register_asm::<VmovupsRr>();
+    d.register_mc::<VmovupsRr>();
+    d.register_op::<VmovwGr>();
+    d.register_asm::<VmovwGr>();
+    d.register_mc::<VmovwGr>();
+    d.register_op::<VmovwMr>();
+    d.register_asm::<VmovwMr>();
+    d.register_mc::<VmovwMr>();
+    d.register_op::<VmovwRg>();
+    d.register_asm::<VmovwRg>();
+    d.register_mc::<VmovwRg>();
+    d.register_op::<VmovwRm>();
+    d.register_asm::<VmovwRm>();
+    d.register_mc::<VmovwRm>();
+    d.register_op::<VmovwRr>();
+    d.register_asm::<VmovwRr>();
+    d.register_mc::<VmovwRr>();
+    d.register_op::<VmpsadbwRrmi>();
+    d.register_asm::<VmpsadbwRrmi>();
+    d.register_mc::<VmpsadbwRrmi>();
+    d.register_op::<VmpsadbwRrri>();
+    d.register_asm::<VmpsadbwRrri>();
+    d.register_mc::<VmpsadbwRrri>();
+    d.register_op::<VmptrldM>();
+    d.register_asm::<VmptrldM>();
+    d.register_mc::<VmptrldM>();
+    d.register_op::<VmptrstM>();
+    d.register_asm::<VmptrstM>();
+    d.register_mc::<VmptrstM>();
+    d.register_op::<VmreadMr>();
+    d.register_asm::<VmreadMr>();
+    d.register_mc::<VmreadMr>();
+    d.register_op::<VmreadRr>();
+    d.register_asm::<VmreadRr>();
+    d.register_mc::<VmreadRr>();
+    d.register_op::<Vmresume>();
+    d.register_asm::<Vmresume>();
+    d.register_mc::<Vmresume>();
+    d.register_op::<Vmrun32>();
+    d.register_asm::<Vmrun32>();
+    d.register_mc::<Vmrun32>();
+    d.register_op::<Vmrun64>();
+    d.register_asm::<Vmrun64>();
+    d.register_mc::<Vmrun64>();
+    d.register_op::<Vmsave32>();
+    d.register_asm::<Vmsave32>();
+    d.register_mc::<Vmsave32>();
+    d.register_op::<Vmsave64>();
+    d.register_asm::<Vmsave64>();
+    d.register_mc::<Vmsave64>();
+    d.register_op::<Vmulbf16Rrm>();
+    d.register_asm::<Vmulbf16Rrm>();
+    d.register_mc::<Vmulbf16Rrm>();
+    d.register_op::<Vmulbf16Rrr>();
+    d.register_asm::<Vmulbf16Rrr>();
+    d.register_mc::<Vmulbf16Rrr>();
+    d.register_op::<VmulpdRrm>();
+    d.register_asm::<VmulpdRrm>();
+    d.register_mc::<VmulpdRrm>();
+    d.register_op::<VmulpdRrr>();
+    d.register_asm::<VmulpdRrr>();
+    d.register_mc::<VmulpdRrr>();
+    d.register_op::<VmulphRrm>();
+    d.register_asm::<VmulphRrm>();
+    d.register_mc::<VmulphRrm>();
+    d.register_op::<VmulphRrr>();
+    d.register_asm::<VmulphRrr>();
+    d.register_mc::<VmulphRrr>();
+    d.register_op::<VmulpsRrm>();
+    d.register_asm::<VmulpsRrm>();
+    d.register_mc::<VmulpsRrm>();
+    d.register_op::<VmulpsRrr>();
+    d.register_asm::<VmulpsRrr>();
+    d.register_mc::<VmulpsRrr>();
+    d.register_op::<VmulsdRrm>();
+    d.register_asm::<VmulsdRrm>();
+    d.register_mc::<VmulsdRrm>();
+    d.register_op::<VmulsdRrr>();
+    d.register_asm::<VmulsdRrr>();
+    d.register_mc::<VmulsdRrr>();
+    d.register_op::<VmulshRrm>();
+    d.register_asm::<VmulshRrm>();
+    d.register_mc::<VmulshRrm>();
+    d.register_op::<VmulshRrr>();
+    d.register_asm::<VmulshRrr>();
+    d.register_mc::<VmulshRrr>();
+    d.register_op::<VmulssRrm>();
+    d.register_asm::<VmulssRrm>();
+    d.register_mc::<VmulssRrm>();
+    d.register_op::<VmulssRrr>();
+    d.register_asm::<VmulssRrr>();
+    d.register_mc::<VmulssRrr>();
+    d.register_op::<VmwriteRm>();
+    d.register_asm::<VmwriteRm>();
+    d.register_mc::<VmwriteRm>();
+    d.register_op::<VmwriteRr>();
+    d.register_asm::<VmwriteRr>();
+    d.register_mc::<VmwriteRr>();
+    d.register_op::<Vmxoff>();
+    d.register_asm::<Vmxoff>();
+    d.register_mc::<Vmxoff>();
+    d.register_op::<VmxonM>();
+    d.register_asm::<VmxonM>();
+    d.register_mc::<VmxonM>();
+    d.register_op::<VorpdRrm>();
+    d.register_asm::<VorpdRrm>();
+    d.register_mc::<VorpdRrm>();
+    d.register_op::<VorpdRrr>();
+    d.register_asm::<VorpdRrr>();
+    d.register_mc::<VorpdRrr>();
+    d.register_op::<VorpsRrm>();
+    d.register_asm::<VorpsRrm>();
+    d.register_mc::<VorpsRrm>();
+    d.register_op::<VorpsRrr>();
+    d.register_asm::<VorpsRrr>();
+    d.register_mc::<VorpsRrr>();
+    d.register_op::<Vp2intersectdRrm>();
+    d.register_asm::<Vp2intersectdRrm>();
+    d.register_mc::<Vp2intersectdRrm>();
+    d.register_op::<Vp2intersectdRrr>();
+    d.register_asm::<Vp2intersectdRrr>();
+    d.register_mc::<Vp2intersectdRrr>();
+    d.register_op::<Vp2intersectqRrm>();
+    d.register_asm::<Vp2intersectqRrm>();
+    d.register_mc::<Vp2intersectqRrm>();
+    d.register_op::<Vp2intersectqRrr>();
+    d.register_asm::<Vp2intersectqRrr>();
+    d.register_mc::<Vp2intersectqRrr>();
+    d.register_op::<Vp4dpwssdRrm>();
+    d.register_asm::<Vp4dpwssdRrm>();
+    d.register_mc::<Vp4dpwssdRrm>();
+    d.register_op::<Vp4dpwssdsRrm>();
+    d.register_asm::<Vp4dpwssdsRrm>();
+    d.register_mc::<Vp4dpwssdsRrm>();
+    d.register_op::<VpabsbRm>();
+    d.register_asm::<VpabsbRm>();
+    d.register_mc::<VpabsbRm>();
+    d.register_op::<VpabsbRr>();
+    d.register_asm::<VpabsbRr>();
+    d.register_mc::<VpabsbRr>();
+    d.register_op::<VpabsdRm>();
+    d.register_asm::<VpabsdRm>();
+    d.register_mc::<VpabsdRm>();
+    d.register_op::<VpabsdRr>();
+    d.register_asm::<VpabsdRr>();
+    d.register_mc::<VpabsdRr>();
+    d.register_op::<VpabsqRm>();
+    d.register_asm::<VpabsqRm>();
+    d.register_mc::<VpabsqRm>();
+    d.register_op::<VpabsqRr>();
+    d.register_asm::<VpabsqRr>();
+    d.register_mc::<VpabsqRr>();
+    d.register_op::<VpabswRm>();
+    d.register_asm::<VpabswRm>();
+    d.register_mc::<VpabswRm>();
+    d.register_op::<VpabswRr>();
+    d.register_asm::<VpabswRr>();
+    d.register_mc::<VpabswRr>();
+    d.register_op::<VpackssdwRrm>();
+    d.register_asm::<VpackssdwRrm>();
+    d.register_mc::<VpackssdwRrm>();
+    d.register_op::<VpackssdwRrr>();
+    d.register_asm::<VpackssdwRrr>();
+    d.register_mc::<VpackssdwRrr>();
+    d.register_op::<VpacksswbRrm>();
+    d.register_asm::<VpacksswbRrm>();
+    d.register_mc::<VpacksswbRrm>();
+    d.register_op::<VpacksswbRrr>();
+    d.register_asm::<VpacksswbRrr>();
+    d.register_mc::<VpacksswbRrr>();
+    d.register_op::<VpackusdwRrm>();
+    d.register_asm::<VpackusdwRrm>();
+    d.register_mc::<VpackusdwRrm>();
+    d.register_op::<VpackusdwRrr>();
+    d.register_asm::<VpackusdwRrr>();
+    d.register_mc::<VpackusdwRrr>();
+    d.register_op::<VpackuswbRrm>();
+    d.register_asm::<VpackuswbRrm>();
+    d.register_mc::<VpackuswbRrm>();
+    d.register_op::<VpackuswbRrr>();
+    d.register_asm::<VpackuswbRrr>();
+    d.register_mc::<VpackuswbRrr>();
+    d.register_op::<VpaddbRrm>();
+    d.register_asm::<VpaddbRrm>();
+    d.register_mc::<VpaddbRrm>();
+    d.register_op::<VpaddbRrr>();
+    d.register_asm::<VpaddbRrr>();
+    d.register_mc::<VpaddbRrr>();
+    d.register_op::<VpadddRrm>();
+    d.register_asm::<VpadddRrm>();
+    d.register_mc::<VpadddRrm>();
+    d.register_op::<VpadddRrr>();
+    d.register_asm::<VpadddRrr>();
+    d.register_mc::<VpadddRrr>();
+    d.register_op::<VpaddqRrm>();
+    d.register_asm::<VpaddqRrm>();
+    d.register_mc::<VpaddqRrm>();
+    d.register_op::<VpaddqRrr>();
+    d.register_asm::<VpaddqRrr>();
+    d.register_mc::<VpaddqRrr>();
+    d.register_op::<VpaddsbRrm>();
+    d.register_asm::<VpaddsbRrm>();
+    d.register_mc::<VpaddsbRrm>();
+    d.register_op::<VpaddsbRrr>();
+    d.register_asm::<VpaddsbRrr>();
+    d.register_mc::<VpaddsbRrr>();
+    d.register_op::<VpaddswRrm>();
+    d.register_asm::<VpaddswRrm>();
+    d.register_mc::<VpaddswRrm>();
+    d.register_op::<VpaddswRrr>();
+    d.register_asm::<VpaddswRrr>();
+    d.register_mc::<VpaddswRrr>();
+    d.register_op::<VpaddusbRrm>();
+    d.register_asm::<VpaddusbRrm>();
+    d.register_mc::<VpaddusbRrm>();
+    d.register_op::<VpaddusbRrr>();
+    d.register_asm::<VpaddusbRrr>();
+    d.register_mc::<VpaddusbRrr>();
+    d.register_op::<VpadduswRrm>();
+    d.register_asm::<VpadduswRrm>();
+    d.register_mc::<VpadduswRrm>();
+    d.register_op::<VpadduswRrr>();
+    d.register_asm::<VpadduswRrr>();
+    d.register_mc::<VpadduswRrr>();
+    d.register_op::<VpaddwRrm>();
+    d.register_asm::<VpaddwRrm>();
+    d.register_mc::<VpaddwRrm>();
+    d.register_op::<VpaddwRrr>();
+    d.register_asm::<VpaddwRrr>();
+    d.register_mc::<VpaddwRrr>();
+    d.register_op::<VpalignrRrmi>();
+    d.register_asm::<VpalignrRrmi>();
+    d.register_mc::<VpalignrRrmi>();
+    d.register_op::<VpalignrRrri>();
+    d.register_asm::<VpalignrRrri>();
+    d.register_mc::<VpalignrRrri>();
+    d.register_op::<VpandRrm>();
+    d.register_asm::<VpandRrm>();
+    d.register_mc::<VpandRrm>();
+    d.register_op::<VpandRrr>();
+    d.register_asm::<VpandRrr>();
+    d.register_mc::<VpandRrr>();
+    d.register_op::<VpanddRrm>();
+    d.register_asm::<VpanddRrm>();
+    d.register_mc::<VpanddRrm>();
+    d.register_op::<VpanddRrr>();
+    d.register_asm::<VpanddRrr>();
+    d.register_mc::<VpanddRrr>();
+    d.register_op::<VpandnRrm>();
+    d.register_asm::<VpandnRrm>();
+    d.register_mc::<VpandnRrm>();
+    d.register_op::<VpandnRrr>();
+    d.register_asm::<VpandnRrr>();
+    d.register_mc::<VpandnRrr>();
+    d.register_op::<VpandndRrm>();
+    d.register_asm::<VpandndRrm>();
+    d.register_mc::<VpandndRrm>();
+    d.register_op::<VpandndRrr>();
+    d.register_asm::<VpandndRrr>();
+    d.register_mc::<VpandndRrr>();
+    d.register_op::<VpandnqRrm>();
+    d.register_asm::<VpandnqRrm>();
+    d.register_mc::<VpandnqRrm>();
+    d.register_op::<VpandnqRrr>();
+    d.register_asm::<VpandnqRrr>();
+    d.register_mc::<VpandnqRrr>();
+    d.register_op::<VpandqRrm>();
+    d.register_asm::<VpandqRrm>();
+    d.register_mc::<VpandqRrm>();
+    d.register_op::<VpandqRrr>();
+    d.register_asm::<VpandqRrr>();
+    d.register_mc::<VpandqRrr>();
+    d.register_op::<VpavgbRrm>();
+    d.register_asm::<VpavgbRrm>();
+    d.register_mc::<VpavgbRrm>();
+    d.register_op::<VpavgbRrr>();
+    d.register_asm::<VpavgbRrr>();
+    d.register_mc::<VpavgbRrr>();
+    d.register_op::<VpavgwRrm>();
+    d.register_asm::<VpavgwRrm>();
+    d.register_mc::<VpavgwRrm>();
+    d.register_op::<VpavgwRrr>();
+    d.register_asm::<VpavgwRrr>();
+    d.register_mc::<VpavgwRrr>();
+    d.register_op::<VpblenddRrmi>();
+    d.register_asm::<VpblenddRrmi>();
+    d.register_mc::<VpblenddRrmi>();
+    d.register_op::<VpblenddRrri>();
+    d.register_asm::<VpblenddRrri>();
+    d.register_mc::<VpblenddRrri>();
+    d.register_op::<VpblendmbRrm>();
+    d.register_asm::<VpblendmbRrm>();
+    d.register_mc::<VpblendmbRrm>();
+    d.register_op::<VpblendmbRrr>();
+    d.register_asm::<VpblendmbRrr>();
+    d.register_mc::<VpblendmbRrr>();
+    d.register_op::<VpblendmdRrm>();
+    d.register_asm::<VpblendmdRrm>();
+    d.register_mc::<VpblendmdRrm>();
+    d.register_op::<VpblendmdRrr>();
+    d.register_asm::<VpblendmdRrr>();
+    d.register_mc::<VpblendmdRrr>();
+    d.register_op::<VpblendmqRrm>();
+    d.register_asm::<VpblendmqRrm>();
+    d.register_mc::<VpblendmqRrm>();
+    d.register_op::<VpblendmqRrr>();
+    d.register_asm::<VpblendmqRrr>();
+    d.register_mc::<VpblendmqRrr>();
+    d.register_op::<VpblendmwRrm>();
+    d.register_asm::<VpblendmwRrm>();
+    d.register_mc::<VpblendmwRrm>();
+    d.register_op::<VpblendmwRrr>();
+    d.register_asm::<VpblendmwRrr>();
+    d.register_mc::<VpblendmwRrr>();
+    d.register_op::<VpblendvbRrmr>();
+    d.register_asm::<VpblendvbRrmr>();
+    d.register_mc::<VpblendvbRrmr>();
+    d.register_op::<VpblendvbRrrr>();
+    d.register_asm::<VpblendvbRrrr>();
+    d.register_mc::<VpblendvbRrrr>();
+    d.register_op::<VpblendwRrmi>();
+    d.register_asm::<VpblendwRrmi>();
+    d.register_mc::<VpblendwRrmi>();
+    d.register_op::<VpblendwRrri>();
+    d.register_asm::<VpblendwRrri>();
+    d.register_mc::<VpblendwRrri>();
+    d.register_op::<VpbroadcastbRg>();
+    d.register_asm::<VpbroadcastbRg>();
+    d.register_mc::<VpbroadcastbRg>();
+    d.register_op::<VpbroadcastbRm>();
+    d.register_asm::<VpbroadcastbRm>();
+    d.register_mc::<VpbroadcastbRm>();
+    d.register_op::<VpbroadcastbRr>();
+    d.register_asm::<VpbroadcastbRr>();
+    d.register_mc::<VpbroadcastbRr>();
+    d.register_op::<VpbroadcastdRg>();
+    d.register_asm::<VpbroadcastdRg>();
+    d.register_mc::<VpbroadcastdRg>();
+    d.register_op::<VpbroadcastdRm>();
+    d.register_asm::<VpbroadcastdRm>();
+    d.register_mc::<VpbroadcastdRm>();
+    d.register_op::<VpbroadcastdRr>();
+    d.register_asm::<VpbroadcastdRr>();
+    d.register_mc::<VpbroadcastdRr>();
+    d.register_op::<Vpbroadcastmb2qRr>();
+    d.register_asm::<Vpbroadcastmb2qRr>();
+    d.register_mc::<Vpbroadcastmb2qRr>();
+    d.register_op::<Vpbroadcastmw2dRr>();
+    d.register_asm::<Vpbroadcastmw2dRr>();
+    d.register_mc::<Vpbroadcastmw2dRr>();
+    d.register_op::<VpbroadcastqRg>();
+    d.register_asm::<VpbroadcastqRg>();
+    d.register_mc::<VpbroadcastqRg>();
+    d.register_op::<VpbroadcastqRm>();
+    d.register_asm::<VpbroadcastqRm>();
+    d.register_mc::<VpbroadcastqRm>();
+    d.register_op::<VpbroadcastqRr>();
+    d.register_asm::<VpbroadcastqRr>();
+    d.register_mc::<VpbroadcastqRr>();
+    d.register_op::<VpbroadcastwRg>();
+    d.register_asm::<VpbroadcastwRg>();
+    d.register_mc::<VpbroadcastwRg>();
+    d.register_op::<VpbroadcastwRm>();
+    d.register_asm::<VpbroadcastwRm>();
+    d.register_mc::<VpbroadcastwRm>();
+    d.register_op::<VpbroadcastwRr>();
+    d.register_asm::<VpbroadcastwRr>();
+    d.register_mc::<VpbroadcastwRr>();
+    d.register_op::<VpclmulqdqRrmi>();
+    d.register_asm::<VpclmulqdqRrmi>();
+    d.register_mc::<VpclmulqdqRrmi>();
+    d.register_op::<VpclmulqdqRrri>();
+    d.register_asm::<VpclmulqdqRrri>();
+    d.register_mc::<VpclmulqdqRrri>();
+    d.register_op::<VpcmovRrmr>();
+    d.register_asm::<VpcmovRrmr>();
+    d.register_mc::<VpcmovRrmr>();
+    d.register_op::<VpcmovRrrm>();
+    d.register_asm::<VpcmovRrrm>();
+    d.register_mc::<VpcmovRrrm>();
+    d.register_op::<VpcmovRrrr>();
+    d.register_asm::<VpcmovRrrr>();
+    d.register_mc::<VpcmovRrrr>();
+    d.register_op::<VpcmpbRrmi>();
+    d.register_asm::<VpcmpbRrmi>();
+    d.register_mc::<VpcmpbRrmi>();
+    d.register_op::<VpcmpbRrri>();
+    d.register_asm::<VpcmpbRrri>();
+    d.register_mc::<VpcmpbRrri>();
+    d.register_op::<VpcmpdRrmi>();
+    d.register_asm::<VpcmpdRrmi>();
+    d.register_mc::<VpcmpdRrmi>();
+    d.register_op::<VpcmpdRrri>();
+    d.register_asm::<VpcmpdRrri>();
+    d.register_mc::<VpcmpdRrri>();
+    d.register_op::<VpcmpeqbKrm>();
+    d.register_asm::<VpcmpeqbKrm>();
+    d.register_mc::<VpcmpeqbKrm>();
+    d.register_op::<VpcmpeqbKrr>();
+    d.register_asm::<VpcmpeqbKrr>();
+    d.register_mc::<VpcmpeqbKrr>();
+    d.register_op::<VpcmpeqbRrm>();
+    d.register_asm::<VpcmpeqbRrm>();
+    d.register_mc::<VpcmpeqbRrm>();
+    d.register_op::<VpcmpeqbRrr>();
+    d.register_asm::<VpcmpeqbRrr>();
+    d.register_mc::<VpcmpeqbRrr>();
+    d.register_op::<VpcmpeqdKrm>();
+    d.register_asm::<VpcmpeqdKrm>();
+    d.register_mc::<VpcmpeqdKrm>();
+    d.register_op::<VpcmpeqdKrr>();
+    d.register_asm::<VpcmpeqdKrr>();
+    d.register_mc::<VpcmpeqdKrr>();
+    d.register_op::<VpcmpeqdRrm>();
+    d.register_asm::<VpcmpeqdRrm>();
+    d.register_mc::<VpcmpeqdRrm>();
+    d.register_op::<VpcmpeqdRrr>();
+    d.register_asm::<VpcmpeqdRrr>();
+    d.register_mc::<VpcmpeqdRrr>();
+    d.register_op::<VpcmpeqqKrm>();
+    d.register_asm::<VpcmpeqqKrm>();
+    d.register_mc::<VpcmpeqqKrm>();
+    d.register_op::<VpcmpeqqKrr>();
+    d.register_asm::<VpcmpeqqKrr>();
+    d.register_mc::<VpcmpeqqKrr>();
+    d.register_op::<VpcmpeqqRrm>();
+    d.register_asm::<VpcmpeqqRrm>();
+    d.register_mc::<VpcmpeqqRrm>();
+    d.register_op::<VpcmpeqqRrr>();
+    d.register_asm::<VpcmpeqqRrr>();
+    d.register_mc::<VpcmpeqqRrr>();
+    d.register_op::<VpcmpeqwKrm>();
+    d.register_asm::<VpcmpeqwKrm>();
+    d.register_mc::<VpcmpeqwKrm>();
+    d.register_op::<VpcmpeqwKrr>();
+    d.register_asm::<VpcmpeqwKrr>();
+    d.register_mc::<VpcmpeqwKrr>();
+    d.register_op::<VpcmpeqwRrm>();
+    d.register_asm::<VpcmpeqwRrm>();
+    d.register_mc::<VpcmpeqwRrm>();
+    d.register_op::<VpcmpeqwRrr>();
+    d.register_asm::<VpcmpeqwRrr>();
+    d.register_mc::<VpcmpeqwRrr>();
+    d.register_op::<VpcmpestriRmi>();
+    d.register_asm::<VpcmpestriRmi>();
+    d.register_mc::<VpcmpestriRmi>();
+    d.register_op::<VpcmpestriRri>();
+    d.register_asm::<VpcmpestriRri>();
+    d.register_mc::<VpcmpestriRri>();
+    d.register_op::<VpcmpestriqRmi>();
+    d.register_asm::<VpcmpestriqRmi>();
+    d.register_mc::<VpcmpestriqRmi>();
+    d.register_op::<VpcmpestriqRri>();
+    d.register_asm::<VpcmpestriqRri>();
+    d.register_mc::<VpcmpestriqRri>();
+    d.register_op::<VpcmpestrmRmi>();
+    d.register_asm::<VpcmpestrmRmi>();
+    d.register_mc::<VpcmpestrmRmi>();
+    d.register_op::<VpcmpestrmRri>();
+    d.register_asm::<VpcmpestrmRri>();
+    d.register_mc::<VpcmpestrmRri>();
+    d.register_op::<VpcmpestrmqRmi>();
+    d.register_asm::<VpcmpestrmqRmi>();
+    d.register_mc::<VpcmpestrmqRmi>();
+    d.register_op::<VpcmpestrmqRri>();
+    d.register_asm::<VpcmpestrmqRri>();
+    d.register_mc::<VpcmpestrmqRri>();
+    d.register_op::<VpcmpgtbKrm>();
+    d.register_asm::<VpcmpgtbKrm>();
+    d.register_mc::<VpcmpgtbKrm>();
+    d.register_op::<VpcmpgtbKrr>();
+    d.register_asm::<VpcmpgtbKrr>();
+    d.register_mc::<VpcmpgtbKrr>();
+    d.register_op::<VpcmpgtbRrm>();
+    d.register_asm::<VpcmpgtbRrm>();
+    d.register_mc::<VpcmpgtbRrm>();
+    d.register_op::<VpcmpgtbRrr>();
+    d.register_asm::<VpcmpgtbRrr>();
+    d.register_mc::<VpcmpgtbRrr>();
+    d.register_op::<VpcmpgtdKrm>();
+    d.register_asm::<VpcmpgtdKrm>();
+    d.register_mc::<VpcmpgtdKrm>();
+    d.register_op::<VpcmpgtdKrr>();
+    d.register_asm::<VpcmpgtdKrr>();
+    d.register_mc::<VpcmpgtdKrr>();
+    d.register_op::<VpcmpgtdRrm>();
+    d.register_asm::<VpcmpgtdRrm>();
+    d.register_mc::<VpcmpgtdRrm>();
+    d.register_op::<VpcmpgtdRrr>();
+    d.register_asm::<VpcmpgtdRrr>();
+    d.register_mc::<VpcmpgtdRrr>();
+    d.register_op::<VpcmpgtqKrm>();
+    d.register_asm::<VpcmpgtqKrm>();
+    d.register_mc::<VpcmpgtqKrm>();
+    d.register_op::<VpcmpgtqKrr>();
+    d.register_asm::<VpcmpgtqKrr>();
+    d.register_mc::<VpcmpgtqKrr>();
+    d.register_op::<VpcmpgtqRrm>();
+    d.register_asm::<VpcmpgtqRrm>();
+    d.register_mc::<VpcmpgtqRrm>();
+    d.register_op::<VpcmpgtqRrr>();
+    d.register_asm::<VpcmpgtqRrr>();
+    d.register_mc::<VpcmpgtqRrr>();
+    d.register_op::<VpcmpgtwKrm>();
+    d.register_asm::<VpcmpgtwKrm>();
+    d.register_mc::<VpcmpgtwKrm>();
+    d.register_op::<VpcmpgtwKrr>();
+    d.register_asm::<VpcmpgtwKrr>();
+    d.register_mc::<VpcmpgtwKrr>();
+    d.register_op::<VpcmpgtwRrm>();
+    d.register_asm::<VpcmpgtwRrm>();
+    d.register_mc::<VpcmpgtwRrm>();
+    d.register_op::<VpcmpgtwRrr>();
+    d.register_asm::<VpcmpgtwRrr>();
+    d.register_mc::<VpcmpgtwRrr>();
+    d.register_op::<VpcmpistriRmi>();
+    d.register_asm::<VpcmpistriRmi>();
+    d.register_mc::<VpcmpistriRmi>();
+    d.register_op::<VpcmpistriRri>();
+    d.register_asm::<VpcmpistriRri>();
+    d.register_mc::<VpcmpistriRri>();
+    d.register_op::<VpcmpistrmRmi>();
+    d.register_asm::<VpcmpistrmRmi>();
+    d.register_mc::<VpcmpistrmRmi>();
+    d.register_op::<VpcmpistrmRri>();
+    d.register_asm::<VpcmpistrmRri>();
+    d.register_mc::<VpcmpistrmRri>();
+    d.register_op::<VpcmpqRrmi>();
+    d.register_asm::<VpcmpqRrmi>();
+    d.register_mc::<VpcmpqRrmi>();
+    d.register_op::<VpcmpqRrri>();
+    d.register_asm::<VpcmpqRrri>();
+    d.register_mc::<VpcmpqRrri>();
+    d.register_op::<VpcmpubRrmi>();
+    d.register_asm::<VpcmpubRrmi>();
+    d.register_mc::<VpcmpubRrmi>();
+    d.register_op::<VpcmpubRrri>();
+    d.register_asm::<VpcmpubRrri>();
+    d.register_mc::<VpcmpubRrri>();
+    d.register_op::<VpcmpudRrmi>();
+    d.register_asm::<VpcmpudRrmi>();
+    d.register_mc::<VpcmpudRrmi>();
+    d.register_op::<VpcmpudRrri>();
+    d.register_asm::<VpcmpudRrri>();
+    d.register_mc::<VpcmpudRrri>();
+    d.register_op::<VpcmpuqRrmi>();
+    d.register_asm::<VpcmpuqRrmi>();
+    d.register_mc::<VpcmpuqRrmi>();
+    d.register_op::<VpcmpuqRrri>();
+    d.register_asm::<VpcmpuqRrri>();
+    d.register_mc::<VpcmpuqRrri>();
+    d.register_op::<VpcmpuwRrmi>();
+    d.register_asm::<VpcmpuwRrmi>();
+    d.register_mc::<VpcmpuwRrmi>();
+    d.register_op::<VpcmpuwRrri>();
+    d.register_asm::<VpcmpuwRrri>();
+    d.register_mc::<VpcmpuwRrri>();
+    d.register_op::<VpcmpwRrmi>();
+    d.register_asm::<VpcmpwRrmi>();
+    d.register_mc::<VpcmpwRrmi>();
+    d.register_op::<VpcmpwRrri>();
+    d.register_asm::<VpcmpwRrri>();
+    d.register_mc::<VpcmpwRrri>();
+    d.register_op::<VpcombRrmi>();
+    d.register_asm::<VpcombRrmi>();
+    d.register_mc::<VpcombRrmi>();
+    d.register_op::<VpcombRrri>();
+    d.register_asm::<VpcombRrri>();
+    d.register_mc::<VpcombRrri>();
+    d.register_op::<VpcomdRrmi>();
+    d.register_asm::<VpcomdRrmi>();
+    d.register_mc::<VpcomdRrmi>();
+    d.register_op::<VpcomdRrri>();
+    d.register_asm::<VpcomdRrri>();
+    d.register_mc::<VpcomdRrri>();
+    d.register_op::<VpcompressbMr>();
+    d.register_asm::<VpcompressbMr>();
+    d.register_mc::<VpcompressbMr>();
+    d.register_op::<VpcompressbRr>();
+    d.register_asm::<VpcompressbRr>();
+    d.register_mc::<VpcompressbRr>();
+    d.register_op::<VpcompressdMr>();
+    d.register_asm::<VpcompressdMr>();
+    d.register_mc::<VpcompressdMr>();
+    d.register_op::<VpcompressdRr>();
+    d.register_asm::<VpcompressdRr>();
+    d.register_mc::<VpcompressdRr>();
+    d.register_op::<VpcompressqMr>();
+    d.register_asm::<VpcompressqMr>();
+    d.register_mc::<VpcompressqMr>();
+    d.register_op::<VpcompressqRr>();
+    d.register_asm::<VpcompressqRr>();
+    d.register_mc::<VpcompressqRr>();
+    d.register_op::<VpcompresswMr>();
+    d.register_asm::<VpcompresswMr>();
+    d.register_mc::<VpcompresswMr>();
+    d.register_op::<VpcompresswRr>();
+    d.register_asm::<VpcompresswRr>();
+    d.register_mc::<VpcompresswRr>();
+    d.register_op::<VpcomqRrmi>();
+    d.register_asm::<VpcomqRrmi>();
+    d.register_mc::<VpcomqRrmi>();
+    d.register_op::<VpcomqRrri>();
+    d.register_asm::<VpcomqRrri>();
+    d.register_mc::<VpcomqRrri>();
+    d.register_op::<VpcomubRrmi>();
+    d.register_asm::<VpcomubRrmi>();
+    d.register_mc::<VpcomubRrmi>();
+    d.register_op::<VpcomubRrri>();
+    d.register_asm::<VpcomubRrri>();
+    d.register_mc::<VpcomubRrri>();
+    d.register_op::<VpcomudRrmi>();
+    d.register_asm::<VpcomudRrmi>();
+    d.register_mc::<VpcomudRrmi>();
+    d.register_op::<VpcomudRrri>();
+    d.register_asm::<VpcomudRrri>();
+    d.register_mc::<VpcomudRrri>();
+    d.register_op::<VpcomuqRrmi>();
+    d.register_asm::<VpcomuqRrmi>();
+    d.register_mc::<VpcomuqRrmi>();
+    d.register_op::<VpcomuqRrri>();
+    d.register_asm::<VpcomuqRrri>();
+    d.register_mc::<VpcomuqRrri>();
+    d.register_op::<VpcomuwRrmi>();
+    d.register_asm::<VpcomuwRrmi>();
+    d.register_mc::<VpcomuwRrmi>();
+    d.register_op::<VpcomuwRrri>();
+    d.register_asm::<VpcomuwRrri>();
+    d.register_mc::<VpcomuwRrri>();
+    d.register_op::<VpcomwRrmi>();
+    d.register_asm::<VpcomwRrmi>();
+    d.register_mc::<VpcomwRrmi>();
+    d.register_op::<VpcomwRrri>();
+    d.register_asm::<VpcomwRrri>();
+    d.register_mc::<VpcomwRrri>();
+    d.register_op::<VpconflictdRm>();
+    d.register_asm::<VpconflictdRm>();
+    d.register_mc::<VpconflictdRm>();
+    d.register_op::<VpconflictdRr>();
+    d.register_asm::<VpconflictdRr>();
+    d.register_mc::<VpconflictdRr>();
+    d.register_op::<VpconflictqRm>();
+    d.register_asm::<VpconflictqRm>();
+    d.register_mc::<VpconflictqRm>();
+    d.register_op::<VpconflictqRr>();
+    d.register_asm::<VpconflictqRr>();
+    d.register_mc::<VpconflictqRr>();
+    d.register_op::<VpdpbssdRrm>();
+    d.register_asm::<VpdpbssdRrm>();
+    d.register_mc::<VpdpbssdRrm>();
+    d.register_op::<VpdpbssdRrr>();
+    d.register_asm::<VpdpbssdRrr>();
+    d.register_mc::<VpdpbssdRrr>();
+    d.register_op::<VpdpbssdsRrm>();
+    d.register_asm::<VpdpbssdsRrm>();
+    d.register_mc::<VpdpbssdsRrm>();
+    d.register_op::<VpdpbssdsRrr>();
+    d.register_asm::<VpdpbssdsRrr>();
+    d.register_mc::<VpdpbssdsRrr>();
+    d.register_op::<VpdpbsudRrm>();
+    d.register_asm::<VpdpbsudRrm>();
+    d.register_mc::<VpdpbsudRrm>();
+    d.register_op::<VpdpbsudRrr>();
+    d.register_asm::<VpdpbsudRrr>();
+    d.register_mc::<VpdpbsudRrr>();
+    d.register_op::<VpdpbsudsRrm>();
+    d.register_asm::<VpdpbsudsRrm>();
+    d.register_mc::<VpdpbsudsRrm>();
+    d.register_op::<VpdpbsudsRrr>();
+    d.register_asm::<VpdpbsudsRrr>();
+    d.register_mc::<VpdpbsudsRrr>();
+    d.register_op::<VpdpbusdRrm>();
+    d.register_asm::<VpdpbusdRrm>();
+    d.register_mc::<VpdpbusdRrm>();
+    d.register_op::<VpdpbusdRrr>();
+    d.register_asm::<VpdpbusdRrr>();
+    d.register_mc::<VpdpbusdRrr>();
+    d.register_op::<VpdpbusdsRrm>();
+    d.register_asm::<VpdpbusdsRrm>();
+    d.register_mc::<VpdpbusdsRrm>();
+    d.register_op::<VpdpbusdsRrr>();
+    d.register_asm::<VpdpbusdsRrr>();
+    d.register_mc::<VpdpbusdsRrr>();
+    d.register_op::<VpdpbuudRrm>();
+    d.register_asm::<VpdpbuudRrm>();
+    d.register_mc::<VpdpbuudRrm>();
+    d.register_op::<VpdpbuudRrr>();
+    d.register_asm::<VpdpbuudRrr>();
+    d.register_mc::<VpdpbuudRrr>();
+    d.register_op::<VpdpbuudsRrm>();
+    d.register_asm::<VpdpbuudsRrm>();
+    d.register_mc::<VpdpbuudsRrm>();
+    d.register_op::<VpdpbuudsRrr>();
+    d.register_asm::<VpdpbuudsRrr>();
+    d.register_mc::<VpdpbuudsRrr>();
+    d.register_op::<VpdpwssdRrm>();
+    d.register_asm::<VpdpwssdRrm>();
+    d.register_mc::<VpdpwssdRrm>();
+    d.register_op::<VpdpwssdRrr>();
+    d.register_asm::<VpdpwssdRrr>();
+    d.register_mc::<VpdpwssdRrr>();
+    d.register_op::<VpdpwssdsRrm>();
+    d.register_asm::<VpdpwssdsRrm>();
+    d.register_mc::<VpdpwssdsRrm>();
+    d.register_op::<VpdpwssdsRrr>();
+    d.register_asm::<VpdpwssdsRrr>();
+    d.register_mc::<VpdpwssdsRrr>();
+    d.register_op::<VpdpwsudRrm>();
+    d.register_asm::<VpdpwsudRrm>();
+    d.register_mc::<VpdpwsudRrm>();
+    d.register_op::<VpdpwsudRrr>();
+    d.register_asm::<VpdpwsudRrr>();
+    d.register_mc::<VpdpwsudRrr>();
+    d.register_op::<VpdpwsudsRrm>();
+    d.register_asm::<VpdpwsudsRrm>();
+    d.register_mc::<VpdpwsudsRrm>();
+    d.register_op::<VpdpwsudsRrr>();
+    d.register_asm::<VpdpwsudsRrr>();
+    d.register_mc::<VpdpwsudsRrr>();
+    d.register_op::<VpdpwusdRrm>();
+    d.register_asm::<VpdpwusdRrm>();
+    d.register_mc::<VpdpwusdRrm>();
+    d.register_op::<VpdpwusdRrr>();
+    d.register_asm::<VpdpwusdRrr>();
+    d.register_mc::<VpdpwusdRrr>();
+    d.register_op::<VpdpwusdsRrm>();
+    d.register_asm::<VpdpwusdsRrm>();
+    d.register_mc::<VpdpwusdsRrm>();
+    d.register_op::<VpdpwusdsRrr>();
+    d.register_asm::<VpdpwusdsRrr>();
+    d.register_mc::<VpdpwusdsRrr>();
+    d.register_op::<VpdpwuudRrm>();
+    d.register_asm::<VpdpwuudRrm>();
+    d.register_mc::<VpdpwuudRrm>();
+    d.register_op::<VpdpwuudRrr>();
+    d.register_asm::<VpdpwuudRrr>();
+    d.register_mc::<VpdpwuudRrr>();
+    d.register_op::<VpdpwuudsRrm>();
+    d.register_asm::<VpdpwuudsRrm>();
+    d.register_mc::<VpdpwuudsRrm>();
+    d.register_op::<VpdpwuudsRrr>();
+    d.register_asm::<VpdpwuudsRrr>();
+    d.register_mc::<VpdpwuudsRrr>();
+    d.register_op::<Vperm2f128Rrmi>();
+    d.register_asm::<Vperm2f128Rrmi>();
+    d.register_mc::<Vperm2f128Rrmi>();
+    d.register_op::<Vperm2f128Rrri>();
+    d.register_asm::<Vperm2f128Rrri>();
+    d.register_mc::<Vperm2f128Rrri>();
+    d.register_op::<Vperm2i128Rrmi>();
+    d.register_asm::<Vperm2i128Rrmi>();
+    d.register_mc::<Vperm2i128Rrmi>();
+    d.register_op::<Vperm2i128Rrri>();
+    d.register_asm::<Vperm2i128Rrri>();
+    d.register_mc::<Vperm2i128Rrri>();
+    d.register_op::<VpermbRrm>();
+    d.register_asm::<VpermbRrm>();
+    d.register_mc::<VpermbRrm>();
+    d.register_op::<VpermbRrr>();
+    d.register_asm::<VpermbRrr>();
+    d.register_mc::<VpermbRrr>();
+    d.register_op::<VpermdRrm>();
+    d.register_asm::<VpermdRrm>();
+    d.register_mc::<VpermdRrm>();
+    d.register_op::<VpermdRrr>();
+    d.register_asm::<VpermdRrr>();
+    d.register_mc::<VpermdRrr>();
+    d.register_op::<Vpermi2bRrm>();
+    d.register_asm::<Vpermi2bRrm>();
+    d.register_mc::<Vpermi2bRrm>();
+    d.register_op::<Vpermi2bRrr>();
+    d.register_asm::<Vpermi2bRrr>();
+    d.register_mc::<Vpermi2bRrr>();
+    d.register_op::<Vpermi2dRrm>();
+    d.register_asm::<Vpermi2dRrm>();
+    d.register_mc::<Vpermi2dRrm>();
+    d.register_op::<Vpermi2dRrr>();
+    d.register_asm::<Vpermi2dRrr>();
+    d.register_mc::<Vpermi2dRrr>();
+    d.register_op::<Vpermi2pdRrm>();
+    d.register_asm::<Vpermi2pdRrm>();
+    d.register_mc::<Vpermi2pdRrm>();
+    d.register_op::<Vpermi2pdRrr>();
+    d.register_asm::<Vpermi2pdRrr>();
+    d.register_mc::<Vpermi2pdRrr>();
+    d.register_op::<Vpermi2psRrm>();
+    d.register_asm::<Vpermi2psRrm>();
+    d.register_mc::<Vpermi2psRrm>();
+    d.register_op::<Vpermi2psRrr>();
+    d.register_asm::<Vpermi2psRrr>();
+    d.register_mc::<Vpermi2psRrr>();
+    d.register_op::<Vpermi2qRrm>();
+    d.register_asm::<Vpermi2qRrm>();
+    d.register_mc::<Vpermi2qRrm>();
+    d.register_op::<Vpermi2qRrr>();
+    d.register_asm::<Vpermi2qRrr>();
+    d.register_mc::<Vpermi2qRrr>();
+    d.register_op::<Vpermi2wRrm>();
+    d.register_asm::<Vpermi2wRrm>();
+    d.register_mc::<Vpermi2wRrm>();
+    d.register_op::<Vpermi2wRrr>();
+    d.register_asm::<Vpermi2wRrr>();
+    d.register_mc::<Vpermi2wRrr>();
+    d.register_op::<Vpermil2pdRrmri>();
+    d.register_asm::<Vpermil2pdRrmri>();
+    d.register_mc::<Vpermil2pdRrmri>();
+    d.register_op::<Vpermil2pdRrrmi>();
+    d.register_asm::<Vpermil2pdRrrmi>();
+    d.register_mc::<Vpermil2pdRrrmi>();
+    d.register_op::<Vpermil2pdRrrri>();
+    d.register_asm::<Vpermil2pdRrrri>();
+    d.register_mc::<Vpermil2pdRrrri>();
+    d.register_op::<Vpermil2psRrmri>();
+    d.register_asm::<Vpermil2psRrmri>();
+    d.register_mc::<Vpermil2psRrmri>();
+    d.register_op::<Vpermil2psRrrmi>();
+    d.register_asm::<Vpermil2psRrrmi>();
+    d.register_mc::<Vpermil2psRrrmi>();
+    d.register_op::<Vpermil2psRrrri>();
+    d.register_asm::<Vpermil2psRrrri>();
+    d.register_mc::<Vpermil2psRrrri>();
+    d.register_op::<VpermilpdRmi>();
+    d.register_asm::<VpermilpdRmi>();
+    d.register_mc::<VpermilpdRmi>();
+    d.register_op::<VpermilpdRri>();
+    d.register_asm::<VpermilpdRri>();
+    d.register_mc::<VpermilpdRri>();
+    d.register_op::<VpermilpdRrm>();
+    d.register_asm::<VpermilpdRrm>();
+    d.register_mc::<VpermilpdRrm>();
+    d.register_op::<VpermilpdRrr>();
+    d.register_asm::<VpermilpdRrr>();
+    d.register_mc::<VpermilpdRrr>();
+    d.register_op::<VpermilpsRmi>();
+    d.register_asm::<VpermilpsRmi>();
+    d.register_mc::<VpermilpsRmi>();
+    d.register_op::<VpermilpsRri>();
+    d.register_asm::<VpermilpsRri>();
+    d.register_mc::<VpermilpsRri>();
+    d.register_op::<VpermilpsRrm>();
+    d.register_asm::<VpermilpsRrm>();
+    d.register_mc::<VpermilpsRrm>();
+    d.register_op::<VpermilpsRrr>();
+    d.register_asm::<VpermilpsRrr>();
+    d.register_mc::<VpermilpsRrr>();
+    d.register_op::<VpermpdRmi>();
+    d.register_asm::<VpermpdRmi>();
+    d.register_mc::<VpermpdRmi>();
+    d.register_op::<VpermpdRri>();
+    d.register_asm::<VpermpdRri>();
+    d.register_mc::<VpermpdRri>();
+    d.register_op::<VpermpdRrm>();
+    d.register_asm::<VpermpdRrm>();
+    d.register_mc::<VpermpdRrm>();
+    d.register_op::<VpermpdRrr>();
+    d.register_asm::<VpermpdRrr>();
+    d.register_mc::<VpermpdRrr>();
+    d.register_op::<VpermpsRrm>();
+    d.register_asm::<VpermpsRrm>();
+    d.register_mc::<VpermpsRrm>();
+    d.register_op::<VpermpsRrr>();
+    d.register_asm::<VpermpsRrr>();
+    d.register_mc::<VpermpsRrr>();
+    d.register_op::<VpermqRmi>();
+    d.register_asm::<VpermqRmi>();
+    d.register_mc::<VpermqRmi>();
+    d.register_op::<VpermqRri>();
+    d.register_asm::<VpermqRri>();
+    d.register_mc::<VpermqRri>();
+    d.register_op::<VpermqRrm>();
+    d.register_asm::<VpermqRrm>();
+    d.register_mc::<VpermqRrm>();
+    d.register_op::<VpermqRrr>();
+    d.register_asm::<VpermqRrr>();
+    d.register_mc::<VpermqRrr>();
+    d.register_op::<Vpermt2bRrm>();
+    d.register_asm::<Vpermt2bRrm>();
+    d.register_mc::<Vpermt2bRrm>();
+    d.register_op::<Vpermt2bRrr>();
+    d.register_asm::<Vpermt2bRrr>();
+    d.register_mc::<Vpermt2bRrr>();
+    d.register_op::<Vpermt2dRrm>();
+    d.register_asm::<Vpermt2dRrm>();
+    d.register_mc::<Vpermt2dRrm>();
+    d.register_op::<Vpermt2dRrr>();
+    d.register_asm::<Vpermt2dRrr>();
+    d.register_mc::<Vpermt2dRrr>();
+    d.register_op::<Vpermt2pdRrm>();
+    d.register_asm::<Vpermt2pdRrm>();
+    d.register_mc::<Vpermt2pdRrm>();
+    d.register_op::<Vpermt2pdRrr>();
+    d.register_asm::<Vpermt2pdRrr>();
+    d.register_mc::<Vpermt2pdRrr>();
+    d.register_op::<Vpermt2psRrm>();
+    d.register_asm::<Vpermt2psRrm>();
+    d.register_mc::<Vpermt2psRrm>();
+    d.register_op::<Vpermt2psRrr>();
+    d.register_asm::<Vpermt2psRrr>();
+    d.register_mc::<Vpermt2psRrr>();
+    d.register_op::<Vpermt2qRrm>();
+    d.register_asm::<Vpermt2qRrm>();
+    d.register_mc::<Vpermt2qRrm>();
+    d.register_op::<Vpermt2qRrr>();
+    d.register_asm::<Vpermt2qRrr>();
+    d.register_mc::<Vpermt2qRrr>();
+    d.register_op::<Vpermt2wRrm>();
+    d.register_asm::<Vpermt2wRrm>();
+    d.register_mc::<Vpermt2wRrm>();
+    d.register_op::<Vpermt2wRrr>();
+    d.register_asm::<Vpermt2wRrr>();
+    d.register_mc::<Vpermt2wRrr>();
+    d.register_op::<VpermwRrm>();
+    d.register_asm::<VpermwRrm>();
+    d.register_mc::<VpermwRrm>();
+    d.register_op::<VpermwRrr>();
+    d.register_asm::<VpermwRrr>();
+    d.register_mc::<VpermwRrr>();
+    d.register_op::<VpexpandbRm>();
+    d.register_asm::<VpexpandbRm>();
+    d.register_mc::<VpexpandbRm>();
+    d.register_op::<VpexpandbRr>();
+    d.register_asm::<VpexpandbRr>();
+    d.register_mc::<VpexpandbRr>();
+    d.register_op::<VpexpanddRm>();
+    d.register_asm::<VpexpanddRm>();
+    d.register_mc::<VpexpanddRm>();
+    d.register_op::<VpexpanddRr>();
+    d.register_asm::<VpexpanddRr>();
+    d.register_mc::<VpexpanddRr>();
+    d.register_op::<VpexpandqRm>();
+    d.register_asm::<VpexpandqRm>();
+    d.register_mc::<VpexpandqRm>();
+    d.register_op::<VpexpandqRr>();
+    d.register_asm::<VpexpandqRr>();
+    d.register_mc::<VpexpandqRr>();
+    d.register_op::<VpexpandwRm>();
+    d.register_asm::<VpexpandwRm>();
+    d.register_mc::<VpexpandwRm>();
+    d.register_op::<VpexpandwRr>();
+    d.register_asm::<VpexpandwRr>();
+    d.register_mc::<VpexpandwRr>();
+    d.register_op::<VpextrbMri>();
+    d.register_asm::<VpextrbMri>();
+    d.register_mc::<VpextrbMri>();
+    d.register_op::<VpextrbRri>();
+    d.register_asm::<VpextrbRri>();
+    d.register_mc::<VpextrbRri>();
+    d.register_op::<VpextrdMri>();
+    d.register_asm::<VpextrdMri>();
+    d.register_mc::<VpextrdMri>();
+    d.register_op::<VpextrdRri>();
+    d.register_asm::<VpextrdRri>();
+    d.register_mc::<VpextrdRri>();
+    d.register_op::<VpextrqMri>();
+    d.register_asm::<VpextrqMri>();
+    d.register_mc::<VpextrqMri>();
+    d.register_op::<VpextrqRri>();
+    d.register_asm::<VpextrqRri>();
+    d.register_mc::<VpextrqRri>();
+    d.register_op::<VpextrwMri>();
+    d.register_asm::<VpextrwMri>();
+    d.register_mc::<VpextrwMri>();
+    d.register_op::<VpextrwRri>();
+    d.register_asm::<VpextrwRri>();
+    d.register_mc::<VpextrwRri>();
+    d.register_op::<VpgatherddRm>();
+    d.register_asm::<VpgatherddRm>();
+    d.register_mc::<VpgatherddRm>();
+    d.register_op::<VpgatherddRmr>();
+    d.register_asm::<VpgatherddRmr>();
+    d.register_mc::<VpgatherddRmr>();
+    d.register_op::<VpgatherdqRm>();
+    d.register_asm::<VpgatherdqRm>();
+    d.register_mc::<VpgatherdqRm>();
+    d.register_op::<VpgatherdqRmr>();
+    d.register_asm::<VpgatherdqRmr>();
+    d.register_mc::<VpgatherdqRmr>();
+    d.register_op::<VpgatherqdRm>();
+    d.register_asm::<VpgatherqdRm>();
+    d.register_mc::<VpgatherqdRm>();
+    d.register_op::<VpgatherqdRmr>();
+    d.register_asm::<VpgatherqdRmr>();
+    d.register_mc::<VpgatherqdRmr>();
+    d.register_op::<VpgatherqqRm>();
+    d.register_asm::<VpgatherqqRm>();
+    d.register_mc::<VpgatherqqRm>();
+    d.register_op::<VpgatherqqRmr>();
+    d.register_asm::<VpgatherqqRmr>();
+    d.register_mc::<VpgatherqqRmr>();
+    d.register_op::<VphaddbdRm>();
+    d.register_asm::<VphaddbdRm>();
+    d.register_mc::<VphaddbdRm>();
+    d.register_op::<VphaddbdRr>();
+    d.register_asm::<VphaddbdRr>();
+    d.register_mc::<VphaddbdRr>();
+    d.register_op::<VphaddbqRm>();
+    d.register_asm::<VphaddbqRm>();
+    d.register_mc::<VphaddbqRm>();
+    d.register_op::<VphaddbqRr>();
+    d.register_asm::<VphaddbqRr>();
+    d.register_mc::<VphaddbqRr>();
+    d.register_op::<VphaddbwRm>();
+    d.register_asm::<VphaddbwRm>();
+    d.register_mc::<VphaddbwRm>();
+    d.register_op::<VphaddbwRr>();
+    d.register_asm::<VphaddbwRr>();
+    d.register_mc::<VphaddbwRr>();
+    d.register_op::<VphadddRrm>();
+    d.register_asm::<VphadddRrm>();
+    d.register_mc::<VphadddRrm>();
+    d.register_op::<VphadddRrr>();
+    d.register_asm::<VphadddRrr>();
+    d.register_mc::<VphadddRrr>();
+    d.register_op::<VphadddqRm>();
+    d.register_asm::<VphadddqRm>();
+    d.register_mc::<VphadddqRm>();
+    d.register_op::<VphadddqRr>();
+    d.register_asm::<VphadddqRr>();
+    d.register_mc::<VphadddqRr>();
+    d.register_op::<VphaddswRrm>();
+    d.register_asm::<VphaddswRrm>();
+    d.register_mc::<VphaddswRrm>();
+    d.register_op::<VphaddswRrr>();
+    d.register_asm::<VphaddswRrr>();
+    d.register_mc::<VphaddswRrr>();
+    d.register_op::<VphaddubdRm>();
+    d.register_asm::<VphaddubdRm>();
+    d.register_mc::<VphaddubdRm>();
+    d.register_op::<VphaddubdRr>();
+    d.register_asm::<VphaddubdRr>();
+    d.register_mc::<VphaddubdRr>();
+    d.register_op::<VphaddubqRm>();
+    d.register_asm::<VphaddubqRm>();
+    d.register_mc::<VphaddubqRm>();
+    d.register_op::<VphaddubqRr>();
+    d.register_asm::<VphaddubqRr>();
+    d.register_mc::<VphaddubqRr>();
+    d.register_op::<VphaddubwRm>();
+    d.register_asm::<VphaddubwRm>();
+    d.register_mc::<VphaddubwRm>();
+    d.register_op::<VphaddubwRr>();
+    d.register_asm::<VphaddubwRr>();
+    d.register_mc::<VphaddubwRr>();
+    d.register_op::<VphaddudqRm>();
+    d.register_asm::<VphaddudqRm>();
+    d.register_mc::<VphaddudqRm>();
+    d.register_op::<VphaddudqRr>();
+    d.register_asm::<VphaddudqRr>();
+    d.register_mc::<VphaddudqRr>();
+    d.register_op::<VphadduwdRm>();
+    d.register_asm::<VphadduwdRm>();
+    d.register_mc::<VphadduwdRm>();
+    d.register_op::<VphadduwdRr>();
+    d.register_asm::<VphadduwdRr>();
+    d.register_mc::<VphadduwdRr>();
+    d.register_op::<VphadduwqRm>();
+    d.register_asm::<VphadduwqRm>();
+    d.register_mc::<VphadduwqRm>();
+    d.register_op::<VphadduwqRr>();
+    d.register_asm::<VphadduwqRr>();
+    d.register_mc::<VphadduwqRr>();
+    d.register_op::<VphaddwRrm>();
+    d.register_asm::<VphaddwRrm>();
+    d.register_mc::<VphaddwRrm>();
+    d.register_op::<VphaddwRrr>();
+    d.register_asm::<VphaddwRrr>();
+    d.register_mc::<VphaddwRrr>();
+    d.register_op::<VphaddwdRm>();
+    d.register_asm::<VphaddwdRm>();
+    d.register_mc::<VphaddwdRm>();
+    d.register_op::<VphaddwdRr>();
+    d.register_asm::<VphaddwdRr>();
+    d.register_mc::<VphaddwdRr>();
+    d.register_op::<VphaddwqRm>();
+    d.register_asm::<VphaddwqRm>();
+    d.register_mc::<VphaddwqRm>();
+    d.register_op::<VphaddwqRr>();
+    d.register_asm::<VphaddwqRr>();
+    d.register_mc::<VphaddwqRr>();
+    d.register_op::<VphminposuwRm>();
+    d.register_asm::<VphminposuwRm>();
+    d.register_mc::<VphminposuwRm>();
+    d.register_op::<VphminposuwRr>();
+    d.register_asm::<VphminposuwRr>();
+    d.register_mc::<VphminposuwRr>();
+    d.register_op::<VphsubbwRm>();
+    d.register_asm::<VphsubbwRm>();
+    d.register_mc::<VphsubbwRm>();
+    d.register_op::<VphsubbwRr>();
+    d.register_asm::<VphsubbwRr>();
+    d.register_mc::<VphsubbwRr>();
+    d.register_op::<VphsubdRrm>();
+    d.register_asm::<VphsubdRrm>();
+    d.register_mc::<VphsubdRrm>();
+    d.register_op::<VphsubdRrr>();
+    d.register_asm::<VphsubdRrr>();
+    d.register_mc::<VphsubdRrr>();
+    d.register_op::<VphsubdqRm>();
+    d.register_asm::<VphsubdqRm>();
+    d.register_mc::<VphsubdqRm>();
+    d.register_op::<VphsubdqRr>();
+    d.register_asm::<VphsubdqRr>();
+    d.register_mc::<VphsubdqRr>();
+    d.register_op::<VphsubswRrm>();
+    d.register_asm::<VphsubswRrm>();
+    d.register_mc::<VphsubswRrm>();
+    d.register_op::<VphsubswRrr>();
+    d.register_asm::<VphsubswRrr>();
+    d.register_mc::<VphsubswRrr>();
+    d.register_op::<VphsubwRrm>();
+    d.register_asm::<VphsubwRrm>();
+    d.register_mc::<VphsubwRrm>();
+    d.register_op::<VphsubwRrr>();
+    d.register_asm::<VphsubwRrr>();
+    d.register_mc::<VphsubwRrr>();
+    d.register_op::<VphsubwdRm>();
+    d.register_asm::<VphsubwdRm>();
+    d.register_mc::<VphsubwdRm>();
+    d.register_op::<VphsubwdRr>();
+    d.register_asm::<VphsubwdRr>();
+    d.register_mc::<VphsubwdRr>();
+    d.register_op::<VpinsrbRrmi>();
+    d.register_asm::<VpinsrbRrmi>();
+    d.register_mc::<VpinsrbRrmi>();
+    d.register_op::<VpinsrbRrri>();
+    d.register_asm::<VpinsrbRrri>();
+    d.register_mc::<VpinsrbRrri>();
+    d.register_op::<VpinsrdRrmi>();
+    d.register_asm::<VpinsrdRrmi>();
+    d.register_mc::<VpinsrdRrmi>();
+    d.register_op::<VpinsrdRrri>();
+    d.register_asm::<VpinsrdRrri>();
+    d.register_mc::<VpinsrdRrri>();
+    d.register_op::<VpinsrqRrmi>();
+    d.register_asm::<VpinsrqRrmi>();
+    d.register_mc::<VpinsrqRrmi>();
+    d.register_op::<VpinsrqRrri>();
+    d.register_asm::<VpinsrqRrri>();
+    d.register_mc::<VpinsrqRrri>();
+    d.register_op::<VpinsrwRrmi>();
+    d.register_asm::<VpinsrwRrmi>();
+    d.register_mc::<VpinsrwRrmi>();
+    d.register_op::<VpinsrwRrri>();
+    d.register_asm::<VpinsrwRrri>();
+    d.register_mc::<VpinsrwRrri>();
+    d.register_op::<VplzcntdRm>();
+    d.register_asm::<VplzcntdRm>();
+    d.register_mc::<VplzcntdRm>();
+    d.register_op::<VplzcntdRr>();
+    d.register_asm::<VplzcntdRr>();
+    d.register_mc::<VplzcntdRr>();
+    d.register_op::<VplzcntqRm>();
+    d.register_asm::<VplzcntqRm>();
+    d.register_mc::<VplzcntqRm>();
+    d.register_op::<VplzcntqRr>();
+    d.register_asm::<VplzcntqRr>();
+    d.register_mc::<VplzcntqRr>();
+    d.register_op::<VpmacsddRrmr>();
+    d.register_asm::<VpmacsddRrmr>();
+    d.register_mc::<VpmacsddRrmr>();
+    d.register_op::<VpmacsddRrrr>();
+    d.register_asm::<VpmacsddRrrr>();
+    d.register_mc::<VpmacsddRrrr>();
+    d.register_op::<VpmacsdqhRrmr>();
+    d.register_asm::<VpmacsdqhRrmr>();
+    d.register_mc::<VpmacsdqhRrmr>();
+    d.register_op::<VpmacsdqhRrrr>();
+    d.register_asm::<VpmacsdqhRrrr>();
+    d.register_mc::<VpmacsdqhRrrr>();
+    d.register_op::<VpmacsdqlRrmr>();
+    d.register_asm::<VpmacsdqlRrmr>();
+    d.register_mc::<VpmacsdqlRrmr>();
+    d.register_op::<VpmacsdqlRrrr>();
+    d.register_asm::<VpmacsdqlRrrr>();
+    d.register_mc::<VpmacsdqlRrrr>();
+    d.register_op::<VpmacssddRrmr>();
+    d.register_asm::<VpmacssddRrmr>();
+    d.register_mc::<VpmacssddRrmr>();
+    d.register_op::<VpmacssddRrrr>();
+    d.register_asm::<VpmacssddRrrr>();
+    d.register_mc::<VpmacssddRrrr>();
+    d.register_op::<VpmacssdqhRrmr>();
+    d.register_asm::<VpmacssdqhRrmr>();
+    d.register_mc::<VpmacssdqhRrmr>();
+    d.register_op::<VpmacssdqhRrrr>();
+    d.register_asm::<VpmacssdqhRrrr>();
+    d.register_mc::<VpmacssdqhRrrr>();
+    d.register_op::<VpmacssdqlRrmr>();
+    d.register_asm::<VpmacssdqlRrmr>();
+    d.register_mc::<VpmacssdqlRrmr>();
+    d.register_op::<VpmacssdqlRrrr>();
+    d.register_asm::<VpmacssdqlRrrr>();
+    d.register_mc::<VpmacssdqlRrrr>();
+    d.register_op::<VpmacsswdRrmr>();
+    d.register_asm::<VpmacsswdRrmr>();
+    d.register_mc::<VpmacsswdRrmr>();
+    d.register_op::<VpmacsswdRrrr>();
+    d.register_asm::<VpmacsswdRrrr>();
+    d.register_mc::<VpmacsswdRrrr>();
+    d.register_op::<VpmacsswwRrmr>();
+    d.register_asm::<VpmacsswwRrmr>();
+    d.register_mc::<VpmacsswwRrmr>();
+    d.register_op::<VpmacsswwRrrr>();
+    d.register_asm::<VpmacsswwRrrr>();
+    d.register_mc::<VpmacsswwRrrr>();
+    d.register_op::<VpmacswdRrmr>();
+    d.register_asm::<VpmacswdRrmr>();
+    d.register_mc::<VpmacswdRrmr>();
+    d.register_op::<VpmacswdRrrr>();
+    d.register_asm::<VpmacswdRrrr>();
+    d.register_mc::<VpmacswdRrrr>();
+    d.register_op::<VpmacswwRrmr>();
+    d.register_asm::<VpmacswwRrmr>();
+    d.register_mc::<VpmacswwRrmr>();
+    d.register_op::<VpmacswwRrrr>();
+    d.register_asm::<VpmacswwRrrr>();
+    d.register_mc::<VpmacswwRrrr>();
+    d.register_op::<VpmadcsswdRrmr>();
+    d.register_asm::<VpmadcsswdRrmr>();
+    d.register_mc::<VpmadcsswdRrmr>();
+    d.register_op::<VpmadcsswdRrrr>();
+    d.register_asm::<VpmadcsswdRrrr>();
+    d.register_mc::<VpmadcsswdRrrr>();
+    d.register_op::<VpmadcswdRrmr>();
+    d.register_asm::<VpmadcswdRrmr>();
+    d.register_mc::<VpmadcswdRrmr>();
+    d.register_op::<VpmadcswdRrrr>();
+    d.register_asm::<VpmadcswdRrrr>();
+    d.register_mc::<VpmadcswdRrrr>();
+    d.register_op::<Vpmadd52huqRrm>();
+    d.register_asm::<Vpmadd52huqRrm>();
+    d.register_mc::<Vpmadd52huqRrm>();
+    d.register_op::<Vpmadd52huqRrr>();
+    d.register_asm::<Vpmadd52huqRrr>();
+    d.register_mc::<Vpmadd52huqRrr>();
+    d.register_op::<Vpmadd52luqRrm>();
+    d.register_asm::<Vpmadd52luqRrm>();
+    d.register_mc::<Vpmadd52luqRrm>();
+    d.register_op::<Vpmadd52luqRrr>();
+    d.register_asm::<Vpmadd52luqRrr>();
+    d.register_mc::<Vpmadd52luqRrr>();
+    d.register_op::<VpmaddubswRrm>();
+    d.register_asm::<VpmaddubswRrm>();
+    d.register_mc::<VpmaddubswRrm>();
+    d.register_op::<VpmaddubswRrr>();
+    d.register_asm::<VpmaddubswRrr>();
+    d.register_mc::<VpmaddubswRrr>();
+    d.register_op::<VpmaddwdRrm>();
+    d.register_asm::<VpmaddwdRrm>();
+    d.register_mc::<VpmaddwdRrm>();
+    d.register_op::<VpmaddwdRrr>();
+    d.register_asm::<VpmaddwdRrr>();
+    d.register_mc::<VpmaddwdRrr>();
+    d.register_op::<VpmaskmovdMrr>();
+    d.register_asm::<VpmaskmovdMrr>();
+    d.register_mc::<VpmaskmovdMrr>();
+    d.register_op::<VpmaskmovdRrm>();
+    d.register_asm::<VpmaskmovdRrm>();
+    d.register_mc::<VpmaskmovdRrm>();
+    d.register_op::<VpmaskmovqMrr>();
+    d.register_asm::<VpmaskmovqMrr>();
+    d.register_mc::<VpmaskmovqMrr>();
+    d.register_op::<VpmaskmovqRrm>();
+    d.register_asm::<VpmaskmovqRrm>();
+    d.register_mc::<VpmaskmovqRrm>();
+    d.register_op::<VpmaxsbRrm>();
+    d.register_asm::<VpmaxsbRrm>();
+    d.register_mc::<VpmaxsbRrm>();
+    d.register_op::<VpmaxsbRrr>();
+    d.register_asm::<VpmaxsbRrr>();
+    d.register_mc::<VpmaxsbRrr>();
+    d.register_op::<VpmaxsdRrm>();
+    d.register_asm::<VpmaxsdRrm>();
+    d.register_mc::<VpmaxsdRrm>();
+    d.register_op::<VpmaxsdRrr>();
+    d.register_asm::<VpmaxsdRrr>();
+    d.register_mc::<VpmaxsdRrr>();
+    d.register_op::<VpmaxsqRrm>();
+    d.register_asm::<VpmaxsqRrm>();
+    d.register_mc::<VpmaxsqRrm>();
+    d.register_op::<VpmaxsqRrr>();
+    d.register_asm::<VpmaxsqRrr>();
+    d.register_mc::<VpmaxsqRrr>();
+    d.register_op::<VpmaxswRrm>();
+    d.register_asm::<VpmaxswRrm>();
+    d.register_mc::<VpmaxswRrm>();
+    d.register_op::<VpmaxswRrr>();
+    d.register_asm::<VpmaxswRrr>();
+    d.register_mc::<VpmaxswRrr>();
+    d.register_op::<VpmaxubRrm>();
+    d.register_asm::<VpmaxubRrm>();
+    d.register_mc::<VpmaxubRrm>();
+    d.register_op::<VpmaxubRrr>();
+    d.register_asm::<VpmaxubRrr>();
+    d.register_mc::<VpmaxubRrr>();
+    d.register_op::<VpmaxudRrm>();
+    d.register_asm::<VpmaxudRrm>();
+    d.register_mc::<VpmaxudRrm>();
+    d.register_op::<VpmaxudRrr>();
+    d.register_asm::<VpmaxudRrr>();
+    d.register_mc::<VpmaxudRrr>();
+    d.register_op::<VpmaxuqRrm>();
+    d.register_asm::<VpmaxuqRrm>();
+    d.register_mc::<VpmaxuqRrm>();
+    d.register_op::<VpmaxuqRrr>();
+    d.register_asm::<VpmaxuqRrr>();
+    d.register_mc::<VpmaxuqRrr>();
+    d.register_op::<VpmaxuwRrm>();
+    d.register_asm::<VpmaxuwRrm>();
+    d.register_mc::<VpmaxuwRrm>();
+    d.register_op::<VpmaxuwRrr>();
+    d.register_asm::<VpmaxuwRrr>();
+    d.register_mc::<VpmaxuwRrr>();
+    d.register_op::<VpminsbRrm>();
+    d.register_asm::<VpminsbRrm>();
+    d.register_mc::<VpminsbRrm>();
+    d.register_op::<VpminsbRrr>();
+    d.register_asm::<VpminsbRrr>();
+    d.register_mc::<VpminsbRrr>();
+    d.register_op::<VpminsdRrm>();
+    d.register_asm::<VpminsdRrm>();
+    d.register_mc::<VpminsdRrm>();
+    d.register_op::<VpminsdRrr>();
+    d.register_asm::<VpminsdRrr>();
+    d.register_mc::<VpminsdRrr>();
+    d.register_op::<VpminsqRrm>();
+    d.register_asm::<VpminsqRrm>();
+    d.register_mc::<VpminsqRrm>();
+    d.register_op::<VpminsqRrr>();
+    d.register_asm::<VpminsqRrr>();
+    d.register_mc::<VpminsqRrr>();
+    d.register_op::<VpminswRrm>();
+    d.register_asm::<VpminswRrm>();
+    d.register_mc::<VpminswRrm>();
+    d.register_op::<VpminswRrr>();
+    d.register_asm::<VpminswRrr>();
+    d.register_mc::<VpminswRrr>();
+    d.register_op::<VpminubRrm>();
+    d.register_asm::<VpminubRrm>();
+    d.register_mc::<VpminubRrm>();
+    d.register_op::<VpminubRrr>();
+    d.register_asm::<VpminubRrr>();
+    d.register_mc::<VpminubRrr>();
+    d.register_op::<VpminudRrm>();
+    d.register_asm::<VpminudRrm>();
+    d.register_mc::<VpminudRrm>();
+    d.register_op::<VpminudRrr>();
+    d.register_asm::<VpminudRrr>();
+    d.register_mc::<VpminudRrr>();
+    d.register_op::<VpminuqRrm>();
+    d.register_asm::<VpminuqRrm>();
+    d.register_mc::<VpminuqRrm>();
+    d.register_op::<VpminuqRrr>();
+    d.register_asm::<VpminuqRrr>();
+    d.register_mc::<VpminuqRrr>();
+    d.register_op::<VpminuwRrm>();
+    d.register_asm::<VpminuwRrm>();
+    d.register_mc::<VpminuwRrm>();
+    d.register_op::<VpminuwRrr>();
+    d.register_asm::<VpminuwRrr>();
+    d.register_mc::<VpminuwRrr>();
+    d.register_op::<Vpmovb2mRr>();
+    d.register_asm::<Vpmovb2mRr>();
+    d.register_mc::<Vpmovb2mRr>();
+    d.register_op::<Vpmovd2mRr>();
+    d.register_asm::<Vpmovd2mRr>();
+    d.register_mc::<Vpmovd2mRr>();
+    d.register_op::<VpmovdbMr>();
+    d.register_asm::<VpmovdbMr>();
+    d.register_mc::<VpmovdbMr>();
+    d.register_op::<VpmovdbRr>();
+    d.register_asm::<VpmovdbRr>();
+    d.register_mc::<VpmovdbRr>();
+    d.register_op::<VpmovdwMr>();
+    d.register_asm::<VpmovdwMr>();
+    d.register_mc::<VpmovdwMr>();
+    d.register_op::<VpmovdwRr>();
+    d.register_asm::<VpmovdwRr>();
+    d.register_mc::<VpmovdwRr>();
+    d.register_op::<Vpmovm2bRr>();
+    d.register_asm::<Vpmovm2bRr>();
+    d.register_mc::<Vpmovm2bRr>();
+    d.register_op::<Vpmovm2dRr>();
+    d.register_asm::<Vpmovm2dRr>();
+    d.register_mc::<Vpmovm2dRr>();
+    d.register_op::<Vpmovm2qRr>();
+    d.register_asm::<Vpmovm2qRr>();
+    d.register_mc::<Vpmovm2qRr>();
+    d.register_op::<Vpmovm2wRr>();
+    d.register_asm::<Vpmovm2wRr>();
+    d.register_mc::<Vpmovm2wRr>();
+    d.register_op::<VpmovmskbRr>();
+    d.register_asm::<VpmovmskbRr>();
+    d.register_mc::<VpmovmskbRr>();
+    d.register_op::<Vpmovq2mRr>();
+    d.register_asm::<Vpmovq2mRr>();
+    d.register_mc::<Vpmovq2mRr>();
+    d.register_op::<VpmovqbMr>();
+    d.register_asm::<VpmovqbMr>();
+    d.register_mc::<VpmovqbMr>();
+    d.register_op::<VpmovqbRr>();
+    d.register_asm::<VpmovqbRr>();
+    d.register_mc::<VpmovqbRr>();
+    d.register_op::<VpmovqdMr>();
+    d.register_asm::<VpmovqdMr>();
+    d.register_mc::<VpmovqdMr>();
+    d.register_op::<VpmovqdRr>();
+    d.register_asm::<VpmovqdRr>();
+    d.register_mc::<VpmovqdRr>();
+    d.register_op::<VpmovqwMr>();
+    d.register_asm::<VpmovqwMr>();
+    d.register_mc::<VpmovqwMr>();
+    d.register_op::<VpmovqwRr>();
+    d.register_asm::<VpmovqwRr>();
+    d.register_mc::<VpmovqwRr>();
+    d.register_op::<VpmovsdbMr>();
+    d.register_asm::<VpmovsdbMr>();
+    d.register_mc::<VpmovsdbMr>();
+    d.register_op::<VpmovsdbRr>();
+    d.register_asm::<VpmovsdbRr>();
+    d.register_mc::<VpmovsdbRr>();
+    d.register_op::<VpmovsdwMr>();
+    d.register_asm::<VpmovsdwMr>();
+    d.register_mc::<VpmovsdwMr>();
+    d.register_op::<VpmovsdwRr>();
+    d.register_asm::<VpmovsdwRr>();
+    d.register_mc::<VpmovsdwRr>();
+    d.register_op::<VpmovsqbMr>();
+    d.register_asm::<VpmovsqbMr>();
+    d.register_mc::<VpmovsqbMr>();
+    d.register_op::<VpmovsqbRr>();
+    d.register_asm::<VpmovsqbRr>();
+    d.register_mc::<VpmovsqbRr>();
+    d.register_op::<VpmovsqdMr>();
+    d.register_asm::<VpmovsqdMr>();
+    d.register_mc::<VpmovsqdMr>();
+    d.register_op::<VpmovsqdRr>();
+    d.register_asm::<VpmovsqdRr>();
+    d.register_mc::<VpmovsqdRr>();
+    d.register_op::<VpmovsqwMr>();
+    d.register_asm::<VpmovsqwMr>();
+    d.register_mc::<VpmovsqwMr>();
+    d.register_op::<VpmovsqwRr>();
+    d.register_asm::<VpmovsqwRr>();
+    d.register_mc::<VpmovsqwRr>();
+    d.register_op::<VpmovswbMr>();
+    d.register_asm::<VpmovswbMr>();
+    d.register_mc::<VpmovswbMr>();
+    d.register_op::<VpmovswbRr>();
+    d.register_asm::<VpmovswbRr>();
+    d.register_mc::<VpmovswbRr>();
+    d.register_op::<VpmovsxbdRm>();
+    d.register_asm::<VpmovsxbdRm>();
+    d.register_mc::<VpmovsxbdRm>();
+    d.register_op::<VpmovsxbdRr>();
+    d.register_asm::<VpmovsxbdRr>();
+    d.register_mc::<VpmovsxbdRr>();
+    d.register_op::<VpmovsxbqRm>();
+    d.register_asm::<VpmovsxbqRm>();
+    d.register_mc::<VpmovsxbqRm>();
+    d.register_op::<VpmovsxbqRr>();
+    d.register_asm::<VpmovsxbqRr>();
+    d.register_mc::<VpmovsxbqRr>();
+    d.register_op::<VpmovsxbwRm>();
+    d.register_asm::<VpmovsxbwRm>();
+    d.register_mc::<VpmovsxbwRm>();
+    d.register_op::<VpmovsxbwRr>();
+    d.register_asm::<VpmovsxbwRr>();
+    d.register_mc::<VpmovsxbwRr>();
+    d.register_op::<VpmovsxdqRm>();
+    d.register_asm::<VpmovsxdqRm>();
+    d.register_mc::<VpmovsxdqRm>();
+    d.register_op::<VpmovsxdqRr>();
+    d.register_asm::<VpmovsxdqRr>();
+    d.register_mc::<VpmovsxdqRr>();
+    d.register_op::<VpmovsxwdRm>();
+    d.register_asm::<VpmovsxwdRm>();
+    d.register_mc::<VpmovsxwdRm>();
+    d.register_op::<VpmovsxwdRr>();
+    d.register_asm::<VpmovsxwdRr>();
+    d.register_mc::<VpmovsxwdRr>();
+    d.register_op::<VpmovsxwqRm>();
+    d.register_asm::<VpmovsxwqRm>();
+    d.register_mc::<VpmovsxwqRm>();
+    d.register_op::<VpmovsxwqRr>();
+    d.register_asm::<VpmovsxwqRr>();
+    d.register_mc::<VpmovsxwqRr>();
+    d.register_op::<VpmovusdbMr>();
+    d.register_asm::<VpmovusdbMr>();
+    d.register_mc::<VpmovusdbMr>();
+    d.register_op::<VpmovusdbRr>();
+    d.register_asm::<VpmovusdbRr>();
+    d.register_mc::<VpmovusdbRr>();
+    d.register_op::<VpmovusdwMr>();
+    d.register_asm::<VpmovusdwMr>();
+    d.register_mc::<VpmovusdwMr>();
+    d.register_op::<VpmovusdwRr>();
+    d.register_asm::<VpmovusdwRr>();
+    d.register_mc::<VpmovusdwRr>();
+    d.register_op::<VpmovusqbMr>();
+    d.register_asm::<VpmovusqbMr>();
+    d.register_mc::<VpmovusqbMr>();
+    d.register_op::<VpmovusqbRr>();
+    d.register_asm::<VpmovusqbRr>();
+    d.register_mc::<VpmovusqbRr>();
+    d.register_op::<VpmovusqdMr>();
+    d.register_asm::<VpmovusqdMr>();
+    d.register_mc::<VpmovusqdMr>();
+    d.register_op::<VpmovusqdRr>();
+    d.register_asm::<VpmovusqdRr>();
+    d.register_mc::<VpmovusqdRr>();
+    d.register_op::<VpmovusqwMr>();
+    d.register_asm::<VpmovusqwMr>();
+    d.register_mc::<VpmovusqwMr>();
+    d.register_op::<VpmovusqwRr>();
+    d.register_asm::<VpmovusqwRr>();
+    d.register_mc::<VpmovusqwRr>();
+    d.register_op::<VpmovuswbMr>();
+    d.register_asm::<VpmovuswbMr>();
+    d.register_mc::<VpmovuswbMr>();
+    d.register_op::<VpmovuswbRr>();
+    d.register_asm::<VpmovuswbRr>();
+    d.register_mc::<VpmovuswbRr>();
+    d.register_op::<Vpmovw2mRr>();
+    d.register_asm::<Vpmovw2mRr>();
+    d.register_mc::<Vpmovw2mRr>();
+    d.register_op::<VpmovwbMr>();
+    d.register_asm::<VpmovwbMr>();
+    d.register_mc::<VpmovwbMr>();
+    d.register_op::<VpmovwbRr>();
+    d.register_asm::<VpmovwbRr>();
+    d.register_mc::<VpmovwbRr>();
+    d.register_op::<VpmovzxbdRm>();
+    d.register_asm::<VpmovzxbdRm>();
+    d.register_mc::<VpmovzxbdRm>();
+    d.register_op::<VpmovzxbdRr>();
+    d.register_asm::<VpmovzxbdRr>();
+    d.register_mc::<VpmovzxbdRr>();
+    d.register_op::<VpmovzxbqRm>();
+    d.register_asm::<VpmovzxbqRm>();
+    d.register_mc::<VpmovzxbqRm>();
+    d.register_op::<VpmovzxbqRr>();
+    d.register_asm::<VpmovzxbqRr>();
+    d.register_mc::<VpmovzxbqRr>();
+    d.register_op::<VpmovzxbwRm>();
+    d.register_asm::<VpmovzxbwRm>();
+    d.register_mc::<VpmovzxbwRm>();
+    d.register_op::<VpmovzxbwRr>();
+    d.register_asm::<VpmovzxbwRr>();
+    d.register_mc::<VpmovzxbwRr>();
+    d.register_op::<VpmovzxdqRm>();
+    d.register_asm::<VpmovzxdqRm>();
+    d.register_mc::<VpmovzxdqRm>();
+    d.register_op::<VpmovzxdqRr>();
+    d.register_asm::<VpmovzxdqRr>();
+    d.register_mc::<VpmovzxdqRr>();
+    d.register_op::<VpmovzxwdRm>();
+    d.register_asm::<VpmovzxwdRm>();
+    d.register_mc::<VpmovzxwdRm>();
+    d.register_op::<VpmovzxwdRr>();
+    d.register_asm::<VpmovzxwdRr>();
+    d.register_mc::<VpmovzxwdRr>();
+    d.register_op::<VpmovzxwqRm>();
+    d.register_asm::<VpmovzxwqRm>();
+    d.register_mc::<VpmovzxwqRm>();
+    d.register_op::<VpmovzxwqRr>();
+    d.register_asm::<VpmovzxwqRr>();
+    d.register_mc::<VpmovzxwqRr>();
+    d.register_op::<VpmuldqRrm>();
+    d.register_asm::<VpmuldqRrm>();
+    d.register_mc::<VpmuldqRrm>();
+    d.register_op::<VpmuldqRrr>();
+    d.register_asm::<VpmuldqRrr>();
+    d.register_mc::<VpmuldqRrr>();
+    d.register_op::<VpmulhrswRrm>();
+    d.register_asm::<VpmulhrswRrm>();
+    d.register_mc::<VpmulhrswRrm>();
+    d.register_op::<VpmulhrswRrr>();
+    d.register_asm::<VpmulhrswRrr>();
+    d.register_mc::<VpmulhrswRrr>();
+    d.register_op::<VpmulhuwRrm>();
+    d.register_asm::<VpmulhuwRrm>();
+    d.register_mc::<VpmulhuwRrm>();
+    d.register_op::<VpmulhuwRrr>();
+    d.register_asm::<VpmulhuwRrr>();
+    d.register_mc::<VpmulhuwRrr>();
+    d.register_op::<VpmulhwRrm>();
+    d.register_asm::<VpmulhwRrm>();
+    d.register_mc::<VpmulhwRrm>();
+    d.register_op::<VpmulhwRrr>();
+    d.register_asm::<VpmulhwRrr>();
+    d.register_mc::<VpmulhwRrr>();
+    d.register_op::<VpmulldRrm>();
+    d.register_asm::<VpmulldRrm>();
+    d.register_mc::<VpmulldRrm>();
+    d.register_op::<VpmulldRrr>();
+    d.register_asm::<VpmulldRrr>();
+    d.register_mc::<VpmulldRrr>();
+    d.register_op::<VpmullqRrm>();
+    d.register_asm::<VpmullqRrm>();
+    d.register_mc::<VpmullqRrm>();
+    d.register_op::<VpmullqRrr>();
+    d.register_asm::<VpmullqRrr>();
+    d.register_mc::<VpmullqRrr>();
+    d.register_op::<VpmullwRrm>();
+    d.register_asm::<VpmullwRrm>();
+    d.register_mc::<VpmullwRrm>();
+    d.register_op::<VpmullwRrr>();
+    d.register_asm::<VpmullwRrr>();
+    d.register_mc::<VpmullwRrr>();
+    d.register_op::<VpmultishiftqbRrm>();
+    d.register_asm::<VpmultishiftqbRrm>();
+    d.register_mc::<VpmultishiftqbRrm>();
+    d.register_op::<VpmultishiftqbRrr>();
+    d.register_asm::<VpmultishiftqbRrr>();
+    d.register_mc::<VpmultishiftqbRrr>();
+    d.register_op::<VpmuludqRrm>();
+    d.register_asm::<VpmuludqRrm>();
+    d.register_mc::<VpmuludqRrm>();
+    d.register_op::<VpmuludqRrr>();
+    d.register_asm::<VpmuludqRrr>();
+    d.register_mc::<VpmuludqRrr>();
+    d.register_op::<VpopcntbRm>();
+    d.register_asm::<VpopcntbRm>();
+    d.register_mc::<VpopcntbRm>();
+    d.register_op::<VpopcntbRr>();
+    d.register_asm::<VpopcntbRr>();
+    d.register_mc::<VpopcntbRr>();
+    d.register_op::<VpopcntdRm>();
+    d.register_asm::<VpopcntdRm>();
+    d.register_mc::<VpopcntdRm>();
+    d.register_op::<VpopcntdRr>();
+    d.register_asm::<VpopcntdRr>();
+    d.register_mc::<VpopcntdRr>();
+    d.register_op::<VpopcntqRm>();
+    d.register_asm::<VpopcntqRm>();
+    d.register_mc::<VpopcntqRm>();
+    d.register_op::<VpopcntqRr>();
+    d.register_asm::<VpopcntqRr>();
+    d.register_mc::<VpopcntqRr>();
+    d.register_op::<VpopcntwRm>();
+    d.register_asm::<VpopcntwRm>();
+    d.register_mc::<VpopcntwRm>();
+    d.register_op::<VpopcntwRr>();
+    d.register_asm::<VpopcntwRr>();
+    d.register_mc::<VpopcntwRr>();
+    d.register_op::<VporRrm>();
+    d.register_asm::<VporRrm>();
+    d.register_mc::<VporRrm>();
+    d.register_op::<VporRrr>();
+    d.register_asm::<VporRrr>();
+    d.register_mc::<VporRrr>();
+    d.register_op::<VpordRrm>();
+    d.register_asm::<VpordRrm>();
+    d.register_mc::<VpordRrm>();
+    d.register_op::<VpordRrr>();
+    d.register_asm::<VpordRrr>();
+    d.register_mc::<VpordRrr>();
+    d.register_op::<VporqRrm>();
+    d.register_asm::<VporqRrm>();
+    d.register_mc::<VporqRrm>();
+    d.register_op::<VporqRrr>();
+    d.register_asm::<VporqRrr>();
+    d.register_mc::<VporqRrr>();
+    d.register_op::<VppermRrmr>();
+    d.register_asm::<VppermRrmr>();
+    d.register_mc::<VppermRrmr>();
+    d.register_op::<VppermRrrm>();
+    d.register_asm::<VppermRrrm>();
+    d.register_mc::<VppermRrrm>();
+    d.register_op::<VppermRrrr>();
+    d.register_asm::<VppermRrrr>();
+    d.register_mc::<VppermRrrr>();
+    d.register_op::<VproldRmi>();
+    d.register_asm::<VproldRmi>();
+    d.register_mc::<VproldRmi>();
+    d.register_op::<VproldRri>();
+    d.register_asm::<VproldRri>();
+    d.register_mc::<VproldRri>();
+    d.register_op::<VprolqRmi>();
+    d.register_asm::<VprolqRmi>();
+    d.register_mc::<VprolqRmi>();
+    d.register_op::<VprolqRri>();
+    d.register_asm::<VprolqRri>();
+    d.register_mc::<VprolqRri>();
+    d.register_op::<VprolvdRrm>();
+    d.register_asm::<VprolvdRrm>();
+    d.register_mc::<VprolvdRrm>();
+    d.register_op::<VprolvdRrr>();
+    d.register_asm::<VprolvdRrr>();
+    d.register_mc::<VprolvdRrr>();
+    d.register_op::<VprolvqRrm>();
+    d.register_asm::<VprolvqRrm>();
+    d.register_mc::<VprolvqRrm>();
+    d.register_op::<VprolvqRrr>();
+    d.register_asm::<VprolvqRrr>();
+    d.register_mc::<VprolvqRrr>();
+    d.register_op::<VprordRmi>();
+    d.register_asm::<VprordRmi>();
+    d.register_mc::<VprordRmi>();
+    d.register_op::<VprordRri>();
+    d.register_asm::<VprordRri>();
+    d.register_mc::<VprordRri>();
+    d.register_op::<VprorqRmi>();
+    d.register_asm::<VprorqRmi>();
+    d.register_mc::<VprorqRmi>();
+    d.register_op::<VprorqRri>();
+    d.register_asm::<VprorqRri>();
+    d.register_mc::<VprorqRri>();
+    d.register_op::<VprorvdRrm>();
+    d.register_asm::<VprorvdRrm>();
+    d.register_mc::<VprorvdRrm>();
+    d.register_op::<VprorvdRrr>();
+    d.register_asm::<VprorvdRrr>();
+    d.register_mc::<VprorvdRrr>();
+    d.register_op::<VprorvqRrm>();
+    d.register_asm::<VprorvqRrm>();
+    d.register_mc::<VprorvqRrm>();
+    d.register_op::<VprorvqRrr>();
+    d.register_asm::<VprorvqRrr>();
+    d.register_mc::<VprorvqRrr>();
+    d.register_op::<VprotbRmi>();
+    d.register_asm::<VprotbRmi>();
+    d.register_mc::<VprotbRmi>();
+    d.register_op::<VprotbRmr>();
+    d.register_asm::<VprotbRmr>();
+    d.register_mc::<VprotbRmr>();
+    d.register_op::<VprotbRri>();
+    d.register_asm::<VprotbRri>();
+    d.register_mc::<VprotbRri>();
+    d.register_op::<VprotbRrm>();
+    d.register_asm::<VprotbRrm>();
+    d.register_mc::<VprotbRrm>();
+    d.register_op::<VprotbRrr>();
+    d.register_asm::<VprotbRrr>();
+    d.register_mc::<VprotbRrr>();
+    d.register_op::<VprotdRmi>();
+    d.register_asm::<VprotdRmi>();
+    d.register_mc::<VprotdRmi>();
+    d.register_op::<VprotdRmr>();
+    d.register_asm::<VprotdRmr>();
+    d.register_mc::<VprotdRmr>();
+    d.register_op::<VprotdRri>();
+    d.register_asm::<VprotdRri>();
+    d.register_mc::<VprotdRri>();
+    d.register_op::<VprotdRrm>();
+    d.register_asm::<VprotdRrm>();
+    d.register_mc::<VprotdRrm>();
+    d.register_op::<VprotdRrr>();
+    d.register_asm::<VprotdRrr>();
+    d.register_mc::<VprotdRrr>();
+    d.register_op::<VprotqRmi>();
+    d.register_asm::<VprotqRmi>();
+    d.register_mc::<VprotqRmi>();
+    d.register_op::<VprotqRmr>();
+    d.register_asm::<VprotqRmr>();
+    d.register_mc::<VprotqRmr>();
+    d.register_op::<VprotqRri>();
+    d.register_asm::<VprotqRri>();
+    d.register_mc::<VprotqRri>();
+    d.register_op::<VprotqRrm>();
+    d.register_asm::<VprotqRrm>();
+    d.register_mc::<VprotqRrm>();
+    d.register_op::<VprotqRrr>();
+    d.register_asm::<VprotqRrr>();
+    d.register_mc::<VprotqRrr>();
+    d.register_op::<VprotwRmi>();
+    d.register_asm::<VprotwRmi>();
+    d.register_mc::<VprotwRmi>();
+    d.register_op::<VprotwRmr>();
+    d.register_asm::<VprotwRmr>();
+    d.register_mc::<VprotwRmr>();
+    d.register_op::<VprotwRri>();
+    d.register_asm::<VprotwRri>();
+    d.register_mc::<VprotwRri>();
+    d.register_op::<VprotwRrm>();
+    d.register_asm::<VprotwRrm>();
+    d.register_mc::<VprotwRrm>();
+    d.register_op::<VprotwRrr>();
+    d.register_asm::<VprotwRrr>();
+    d.register_mc::<VprotwRrr>();
+    d.register_op::<VpsadbwRrm>();
+    d.register_asm::<VpsadbwRrm>();
+    d.register_mc::<VpsadbwRrm>();
+    d.register_op::<VpsadbwRrr>();
+    d.register_asm::<VpsadbwRrr>();
+    d.register_mc::<VpsadbwRrr>();
+    d.register_op::<VpscatterddMr>();
+    d.register_asm::<VpscatterddMr>();
+    d.register_mc::<VpscatterddMr>();
+    d.register_op::<VpscatterdqMr>();
+    d.register_asm::<VpscatterdqMr>();
+    d.register_mc::<VpscatterdqMr>();
+    d.register_op::<VpscatterqdMr>();
+    d.register_asm::<VpscatterqdMr>();
+    d.register_mc::<VpscatterqdMr>();
+    d.register_op::<VpscatterqqMr>();
+    d.register_asm::<VpscatterqqMr>();
+    d.register_mc::<VpscatterqqMr>();
+    d.register_op::<VpshabRmr>();
+    d.register_asm::<VpshabRmr>();
+    d.register_mc::<VpshabRmr>();
+    d.register_op::<VpshabRrm>();
+    d.register_asm::<VpshabRrm>();
+    d.register_mc::<VpshabRrm>();
+    d.register_op::<VpshabRrr>();
+    d.register_asm::<VpshabRrr>();
+    d.register_mc::<VpshabRrr>();
+    d.register_op::<VpshadRmr>();
+    d.register_asm::<VpshadRmr>();
+    d.register_mc::<VpshadRmr>();
+    d.register_op::<VpshadRrm>();
+    d.register_asm::<VpshadRrm>();
+    d.register_mc::<VpshadRrm>();
+    d.register_op::<VpshadRrr>();
+    d.register_asm::<VpshadRrr>();
+    d.register_mc::<VpshadRrr>();
+    d.register_op::<VpshaqRmr>();
+    d.register_asm::<VpshaqRmr>();
+    d.register_mc::<VpshaqRmr>();
+    d.register_op::<VpshaqRrm>();
+    d.register_asm::<VpshaqRrm>();
+    d.register_mc::<VpshaqRrm>();
+    d.register_op::<VpshaqRrr>();
+    d.register_asm::<VpshaqRrr>();
+    d.register_mc::<VpshaqRrr>();
+    d.register_op::<VpshawRmr>();
+    d.register_asm::<VpshawRmr>();
+    d.register_mc::<VpshawRmr>();
+    d.register_op::<VpshawRrm>();
+    d.register_asm::<VpshawRrm>();
+    d.register_mc::<VpshawRrm>();
+    d.register_op::<VpshawRrr>();
+    d.register_asm::<VpshawRrr>();
+    d.register_mc::<VpshawRrr>();
+    d.register_op::<VpshlbRmr>();
+    d.register_asm::<VpshlbRmr>();
+    d.register_mc::<VpshlbRmr>();
+    d.register_op::<VpshlbRrm>();
+    d.register_asm::<VpshlbRrm>();
+    d.register_mc::<VpshlbRrm>();
+    d.register_op::<VpshlbRrr>();
+    d.register_asm::<VpshlbRrr>();
+    d.register_mc::<VpshlbRrr>();
+    d.register_op::<VpshldRmr>();
+    d.register_asm::<VpshldRmr>();
+    d.register_mc::<VpshldRmr>();
+    d.register_op::<VpshldRrm>();
+    d.register_asm::<VpshldRrm>();
+    d.register_mc::<VpshldRrm>();
+    d.register_op::<VpshldRrr>();
+    d.register_asm::<VpshldRrr>();
+    d.register_mc::<VpshldRrr>();
+    d.register_op::<VpshlddRrmi>();
+    d.register_asm::<VpshlddRrmi>();
+    d.register_mc::<VpshlddRrmi>();
+    d.register_op::<VpshlddRrri>();
+    d.register_asm::<VpshlddRrri>();
+    d.register_mc::<VpshlddRrri>();
+    d.register_op::<VpshldqRrmi>();
+    d.register_asm::<VpshldqRrmi>();
+    d.register_mc::<VpshldqRrmi>();
+    d.register_op::<VpshldqRrri>();
+    d.register_asm::<VpshldqRrri>();
+    d.register_mc::<VpshldqRrri>();
+    d.register_op::<VpshldvdRrm>();
+    d.register_asm::<VpshldvdRrm>();
+    d.register_mc::<VpshldvdRrm>();
+    d.register_op::<VpshldvdRrr>();
+    d.register_asm::<VpshldvdRrr>();
+    d.register_mc::<VpshldvdRrr>();
+    d.register_op::<VpshldvqRrm>();
+    d.register_asm::<VpshldvqRrm>();
+    d.register_mc::<VpshldvqRrm>();
+    d.register_op::<VpshldvqRrr>();
+    d.register_asm::<VpshldvqRrr>();
+    d.register_mc::<VpshldvqRrr>();
+    d.register_op::<VpshldvwRrm>();
+    d.register_asm::<VpshldvwRrm>();
+    d.register_mc::<VpshldvwRrm>();
+    d.register_op::<VpshldvwRrr>();
+    d.register_asm::<VpshldvwRrr>();
+    d.register_mc::<VpshldvwRrr>();
+    d.register_op::<VpshldwRrmi>();
+    d.register_asm::<VpshldwRrmi>();
+    d.register_mc::<VpshldwRrmi>();
+    d.register_op::<VpshldwRrri>();
+    d.register_asm::<VpshldwRrri>();
+    d.register_mc::<VpshldwRrri>();
+    d.register_op::<VpshlqRmr>();
+    d.register_asm::<VpshlqRmr>();
+    d.register_mc::<VpshlqRmr>();
+    d.register_op::<VpshlqRrm>();
+    d.register_asm::<VpshlqRrm>();
+    d.register_mc::<VpshlqRrm>();
+    d.register_op::<VpshlqRrr>();
+    d.register_asm::<VpshlqRrr>();
+    d.register_mc::<VpshlqRrr>();
+    d.register_op::<VpshlwRmr>();
+    d.register_asm::<VpshlwRmr>();
+    d.register_mc::<VpshlwRmr>();
+    d.register_op::<VpshlwRrm>();
+    d.register_asm::<VpshlwRrm>();
+    d.register_mc::<VpshlwRrm>();
+    d.register_op::<VpshlwRrr>();
+    d.register_asm::<VpshlwRrr>();
+    d.register_mc::<VpshlwRrr>();
+    d.register_op::<VpshrddRrmi>();
+    d.register_asm::<VpshrddRrmi>();
+    d.register_mc::<VpshrddRrmi>();
+    d.register_op::<VpshrddRrri>();
+    d.register_asm::<VpshrddRrri>();
+    d.register_mc::<VpshrddRrri>();
+    d.register_op::<VpshrdqRrmi>();
+    d.register_asm::<VpshrdqRrmi>();
+    d.register_mc::<VpshrdqRrmi>();
+    d.register_op::<VpshrdqRrri>();
+    d.register_asm::<VpshrdqRrri>();
+    d.register_mc::<VpshrdqRrri>();
+    d.register_op::<VpshrdvdRrm>();
+    d.register_asm::<VpshrdvdRrm>();
+    d.register_mc::<VpshrdvdRrm>();
+    d.register_op::<VpshrdvdRrr>();
+    d.register_asm::<VpshrdvdRrr>();
+    d.register_mc::<VpshrdvdRrr>();
+    d.register_op::<VpshrdvqRrm>();
+    d.register_asm::<VpshrdvqRrm>();
+    d.register_mc::<VpshrdvqRrm>();
+    d.register_op::<VpshrdvqRrr>();
+    d.register_asm::<VpshrdvqRrr>();
+    d.register_mc::<VpshrdvqRrr>();
+    d.register_op::<VpshrdvwRrm>();
+    d.register_asm::<VpshrdvwRrm>();
+    d.register_mc::<VpshrdvwRrm>();
+    d.register_op::<VpshrdvwRrr>();
+    d.register_asm::<VpshrdvwRrr>();
+    d.register_mc::<VpshrdvwRrr>();
+    d.register_op::<VpshrdwRrmi>();
+    d.register_asm::<VpshrdwRrmi>();
+    d.register_mc::<VpshrdwRrmi>();
+    d.register_op::<VpshrdwRrri>();
+    d.register_asm::<VpshrdwRrri>();
+    d.register_mc::<VpshrdwRrri>();
+    d.register_op::<VpshufbRrm>();
+    d.register_asm::<VpshufbRrm>();
+    d.register_mc::<VpshufbRrm>();
+    d.register_op::<VpshufbRrr>();
+    d.register_asm::<VpshufbRrr>();
+    d.register_mc::<VpshufbRrr>();
+    d.register_op::<VpshufbitqmbRrm>();
+    d.register_asm::<VpshufbitqmbRrm>();
+    d.register_mc::<VpshufbitqmbRrm>();
+    d.register_op::<VpshufbitqmbRrr>();
+    d.register_asm::<VpshufbitqmbRrr>();
+    d.register_mc::<VpshufbitqmbRrr>();
+    d.register_op::<VpshufdRmi>();
+    d.register_asm::<VpshufdRmi>();
+    d.register_mc::<VpshufdRmi>();
+    d.register_op::<VpshufdRri>();
+    d.register_asm::<VpshufdRri>();
+    d.register_mc::<VpshufdRri>();
+    d.register_op::<VpshufhwRmi>();
+    d.register_asm::<VpshufhwRmi>();
+    d.register_mc::<VpshufhwRmi>();
+    d.register_op::<VpshufhwRri>();
+    d.register_asm::<VpshufhwRri>();
+    d.register_mc::<VpshufhwRri>();
+    d.register_op::<VpshuflwRmi>();
+    d.register_asm::<VpshuflwRmi>();
+    d.register_mc::<VpshuflwRmi>();
+    d.register_op::<VpshuflwRri>();
+    d.register_asm::<VpshuflwRri>();
+    d.register_mc::<VpshuflwRri>();
+    d.register_op::<VpsignbRrm>();
+    d.register_asm::<VpsignbRrm>();
+    d.register_mc::<VpsignbRrm>();
+    d.register_op::<VpsignbRrr>();
+    d.register_asm::<VpsignbRrr>();
+    d.register_mc::<VpsignbRrr>();
+    d.register_op::<VpsigndRrm>();
+    d.register_asm::<VpsigndRrm>();
+    d.register_mc::<VpsigndRrm>();
+    d.register_op::<VpsigndRrr>();
+    d.register_asm::<VpsigndRrr>();
+    d.register_mc::<VpsigndRrr>();
+    d.register_op::<VpsignwRrm>();
+    d.register_asm::<VpsignwRrm>();
+    d.register_mc::<VpsignwRrm>();
+    d.register_op::<VpsignwRrr>();
+    d.register_asm::<VpsignwRrr>();
+    d.register_mc::<VpsignwRrr>();
+    d.register_op::<VpslldRmi>();
+    d.register_asm::<VpslldRmi>();
+    d.register_mc::<VpslldRmi>();
+    d.register_op::<VpslldRri>();
+    d.register_asm::<VpslldRri>();
+    d.register_mc::<VpslldRri>();
+    d.register_op::<VpslldRrm>();
+    d.register_asm::<VpslldRrm>();
+    d.register_mc::<VpslldRrm>();
+    d.register_op::<VpslldRrr>();
+    d.register_asm::<VpslldRrr>();
+    d.register_mc::<VpslldRrr>();
+    d.register_op::<VpslldqRmi>();
+    d.register_asm::<VpslldqRmi>();
+    d.register_mc::<VpslldqRmi>();
+    d.register_op::<VpslldqRri>();
+    d.register_asm::<VpslldqRri>();
+    d.register_mc::<VpslldqRri>();
+    d.register_op::<VpsllqRmi>();
+    d.register_asm::<VpsllqRmi>();
+    d.register_mc::<VpsllqRmi>();
+    d.register_op::<VpsllqRri>();
+    d.register_asm::<VpsllqRri>();
+    d.register_mc::<VpsllqRri>();
+    d.register_op::<VpsllqRrm>();
+    d.register_asm::<VpsllqRrm>();
+    d.register_mc::<VpsllqRrm>();
+    d.register_op::<VpsllqRrr>();
+    d.register_asm::<VpsllqRrr>();
+    d.register_mc::<VpsllqRrr>();
+    d.register_op::<VpsllvdRrm>();
+    d.register_asm::<VpsllvdRrm>();
+    d.register_mc::<VpsllvdRrm>();
+    d.register_op::<VpsllvdRrr>();
+    d.register_asm::<VpsllvdRrr>();
+    d.register_mc::<VpsllvdRrr>();
+    d.register_op::<VpsllvqRrm>();
+    d.register_asm::<VpsllvqRrm>();
+    d.register_mc::<VpsllvqRrm>();
+    d.register_op::<VpsllvqRrr>();
+    d.register_asm::<VpsllvqRrr>();
+    d.register_mc::<VpsllvqRrr>();
+    d.register_op::<VpsllvwRrm>();
+    d.register_asm::<VpsllvwRrm>();
+    d.register_mc::<VpsllvwRrm>();
+    d.register_op::<VpsllvwRrr>();
+    d.register_asm::<VpsllvwRrr>();
+    d.register_mc::<VpsllvwRrr>();
+    d.register_op::<VpsllwRmi>();
+    d.register_asm::<VpsllwRmi>();
+    d.register_mc::<VpsllwRmi>();
+    d.register_op::<VpsllwRri>();
+    d.register_asm::<VpsllwRri>();
+    d.register_mc::<VpsllwRri>();
+    d.register_op::<VpsllwRrm>();
+    d.register_asm::<VpsllwRrm>();
+    d.register_mc::<VpsllwRrm>();
+    d.register_op::<VpsllwRrr>();
+    d.register_asm::<VpsllwRrr>();
+    d.register_mc::<VpsllwRrr>();
+    d.register_op::<VpsradRmi>();
+    d.register_asm::<VpsradRmi>();
+    d.register_mc::<VpsradRmi>();
+    d.register_op::<VpsradRri>();
+    d.register_asm::<VpsradRri>();
+    d.register_mc::<VpsradRri>();
+    d.register_op::<VpsradRrm>();
+    d.register_asm::<VpsradRrm>();
+    d.register_mc::<VpsradRrm>();
+    d.register_op::<VpsradRrr>();
+    d.register_asm::<VpsradRrr>();
+    d.register_mc::<VpsradRrr>();
+    d.register_op::<VpsraqRmi>();
+    d.register_asm::<VpsraqRmi>();
+    d.register_mc::<VpsraqRmi>();
+    d.register_op::<VpsraqRri>();
+    d.register_asm::<VpsraqRri>();
+    d.register_mc::<VpsraqRri>();
+    d.register_op::<VpsraqRrm>();
+    d.register_asm::<VpsraqRrm>();
+    d.register_mc::<VpsraqRrm>();
+    d.register_op::<VpsraqRrr>();
+    d.register_asm::<VpsraqRrr>();
+    d.register_mc::<VpsraqRrr>();
+    d.register_op::<VpsravdRrm>();
+    d.register_asm::<VpsravdRrm>();
+    d.register_mc::<VpsravdRrm>();
+    d.register_op::<VpsravdRrr>();
+    d.register_asm::<VpsravdRrr>();
+    d.register_mc::<VpsravdRrr>();
+    d.register_op::<VpsravqRrm>();
+    d.register_asm::<VpsravqRrm>();
+    d.register_mc::<VpsravqRrm>();
+    d.register_op::<VpsravqRrr>();
+    d.register_asm::<VpsravqRrr>();
+    d.register_mc::<VpsravqRrr>();
+    d.register_op::<VpsravwRrm>();
+    d.register_asm::<VpsravwRrm>();
+    d.register_mc::<VpsravwRrm>();
+    d.register_op::<VpsravwRrr>();
+    d.register_asm::<VpsravwRrr>();
+    d.register_mc::<VpsravwRrr>();
+    d.register_op::<VpsrawRmi>();
+    d.register_asm::<VpsrawRmi>();
+    d.register_mc::<VpsrawRmi>();
+    d.register_op::<VpsrawRri>();
+    d.register_asm::<VpsrawRri>();
+    d.register_mc::<VpsrawRri>();
+    d.register_op::<VpsrawRrm>();
+    d.register_asm::<VpsrawRrm>();
+    d.register_mc::<VpsrawRrm>();
+    d.register_op::<VpsrawRrr>();
+    d.register_asm::<VpsrawRrr>();
+    d.register_mc::<VpsrawRrr>();
+    d.register_op::<VpsrldRmi>();
+    d.register_asm::<VpsrldRmi>();
+    d.register_mc::<VpsrldRmi>();
+    d.register_op::<VpsrldRri>();
+    d.register_asm::<VpsrldRri>();
+    d.register_mc::<VpsrldRri>();
+    d.register_op::<VpsrldRrm>();
+    d.register_asm::<VpsrldRrm>();
+    d.register_mc::<VpsrldRrm>();
+    d.register_op::<VpsrldRrr>();
+    d.register_asm::<VpsrldRrr>();
+    d.register_mc::<VpsrldRrr>();
+    d.register_op::<VpsrldqRmi>();
+    d.register_asm::<VpsrldqRmi>();
+    d.register_mc::<VpsrldqRmi>();
+    d.register_op::<VpsrldqRri>();
+    d.register_asm::<VpsrldqRri>();
+    d.register_mc::<VpsrldqRri>();
+    d.register_op::<VpsrlqRmi>();
+    d.register_asm::<VpsrlqRmi>();
+    d.register_mc::<VpsrlqRmi>();
+    d.register_op::<VpsrlqRri>();
+    d.register_asm::<VpsrlqRri>();
+    d.register_mc::<VpsrlqRri>();
+    d.register_op::<VpsrlqRrm>();
+    d.register_asm::<VpsrlqRrm>();
+    d.register_mc::<VpsrlqRrm>();
+    d.register_op::<VpsrlqRrr>();
+    d.register_asm::<VpsrlqRrr>();
+    d.register_mc::<VpsrlqRrr>();
+    d.register_op::<VpsrlvdRrm>();
+    d.register_asm::<VpsrlvdRrm>();
+    d.register_mc::<VpsrlvdRrm>();
+    d.register_op::<VpsrlvdRrr>();
+    d.register_asm::<VpsrlvdRrr>();
+    d.register_mc::<VpsrlvdRrr>();
+    d.register_op::<VpsrlvqRrm>();
+    d.register_asm::<VpsrlvqRrm>();
+    d.register_mc::<VpsrlvqRrm>();
+    d.register_op::<VpsrlvqRrr>();
+    d.register_asm::<VpsrlvqRrr>();
+    d.register_mc::<VpsrlvqRrr>();
+    d.register_op::<VpsrlvwRrm>();
+    d.register_asm::<VpsrlvwRrm>();
+    d.register_mc::<VpsrlvwRrm>();
+    d.register_op::<VpsrlvwRrr>();
+    d.register_asm::<VpsrlvwRrr>();
+    d.register_mc::<VpsrlvwRrr>();
+    d.register_op::<VpsrlwRmi>();
+    d.register_asm::<VpsrlwRmi>();
+    d.register_mc::<VpsrlwRmi>();
+    d.register_op::<VpsrlwRri>();
+    d.register_asm::<VpsrlwRri>();
+    d.register_mc::<VpsrlwRri>();
+    d.register_op::<VpsrlwRrm>();
+    d.register_asm::<VpsrlwRrm>();
+    d.register_mc::<VpsrlwRrm>();
+    d.register_op::<VpsrlwRrr>();
+    d.register_asm::<VpsrlwRrr>();
+    d.register_mc::<VpsrlwRrr>();
+    d.register_op::<VpsubbRrm>();
+    d.register_asm::<VpsubbRrm>();
+    d.register_mc::<VpsubbRrm>();
+    d.register_op::<VpsubbRrr>();
+    d.register_asm::<VpsubbRrr>();
+    d.register_mc::<VpsubbRrr>();
+    d.register_op::<VpsubdRrm>();
+    d.register_asm::<VpsubdRrm>();
+    d.register_mc::<VpsubdRrm>();
+    d.register_op::<VpsubdRrr>();
+    d.register_asm::<VpsubdRrr>();
+    d.register_mc::<VpsubdRrr>();
+    d.register_op::<VpsubqRrm>();
+    d.register_asm::<VpsubqRrm>();
+    d.register_mc::<VpsubqRrm>();
+    d.register_op::<VpsubqRrr>();
+    d.register_asm::<VpsubqRrr>();
+    d.register_mc::<VpsubqRrr>();
+    d.register_op::<VpsubsbRrm>();
+    d.register_asm::<VpsubsbRrm>();
+    d.register_mc::<VpsubsbRrm>();
+    d.register_op::<VpsubsbRrr>();
+    d.register_asm::<VpsubsbRrr>();
+    d.register_mc::<VpsubsbRrr>();
+    d.register_op::<VpsubswRrm>();
+    d.register_asm::<VpsubswRrm>();
+    d.register_mc::<VpsubswRrm>();
+    d.register_op::<VpsubswRrr>();
+    d.register_asm::<VpsubswRrr>();
+    d.register_mc::<VpsubswRrr>();
+    d.register_op::<VpsubusbRrm>();
+    d.register_asm::<VpsubusbRrm>();
+    d.register_mc::<VpsubusbRrm>();
+    d.register_op::<VpsubusbRrr>();
+    d.register_asm::<VpsubusbRrr>();
+    d.register_mc::<VpsubusbRrr>();
+    d.register_op::<VpsubuswRrm>();
+    d.register_asm::<VpsubuswRrm>();
+    d.register_mc::<VpsubuswRrm>();
+    d.register_op::<VpsubuswRrr>();
+    d.register_asm::<VpsubuswRrr>();
+    d.register_mc::<VpsubuswRrr>();
+    d.register_op::<VpsubwRrm>();
+    d.register_asm::<VpsubwRrm>();
+    d.register_mc::<VpsubwRrm>();
+    d.register_op::<VpsubwRrr>();
+    d.register_asm::<VpsubwRrr>();
+    d.register_mc::<VpsubwRrr>();
+    d.register_op::<VpternlogdRrmi>();
+    d.register_asm::<VpternlogdRrmi>();
+    d.register_mc::<VpternlogdRrmi>();
+    d.register_op::<VpternlogdRrri>();
+    d.register_asm::<VpternlogdRrri>();
+    d.register_mc::<VpternlogdRrri>();
+    d.register_op::<VpternlogqRrmi>();
+    d.register_asm::<VpternlogqRrmi>();
+    d.register_mc::<VpternlogqRrmi>();
+    d.register_op::<VpternlogqRrri>();
+    d.register_asm::<VpternlogqRrri>();
+    d.register_mc::<VpternlogqRrri>();
+    d.register_op::<VptestRm>();
+    d.register_asm::<VptestRm>();
+    d.register_mc::<VptestRm>();
+    d.register_op::<VptestRr>();
+    d.register_asm::<VptestRr>();
+    d.register_mc::<VptestRr>();
+    d.register_op::<VptestmbRrm>();
+    d.register_asm::<VptestmbRrm>();
+    d.register_mc::<VptestmbRrm>();
+    d.register_op::<VptestmbRrr>();
+    d.register_asm::<VptestmbRrr>();
+    d.register_mc::<VptestmbRrr>();
+    d.register_op::<VptestmdRrm>();
+    d.register_asm::<VptestmdRrm>();
+    d.register_mc::<VptestmdRrm>();
+    d.register_op::<VptestmdRrr>();
+    d.register_asm::<VptestmdRrr>();
+    d.register_mc::<VptestmdRrr>();
+    d.register_op::<VptestmqRrm>();
+    d.register_asm::<VptestmqRrm>();
+    d.register_mc::<VptestmqRrm>();
+    d.register_op::<VptestmqRrr>();
+    d.register_asm::<VptestmqRrr>();
+    d.register_mc::<VptestmqRrr>();
+    d.register_op::<VptestmwRrm>();
+    d.register_asm::<VptestmwRrm>();
+    d.register_mc::<VptestmwRrm>();
+    d.register_op::<VptestmwRrr>();
+    d.register_asm::<VptestmwRrr>();
+    d.register_mc::<VptestmwRrr>();
+    d.register_op::<VptestnmbRrm>();
+    d.register_asm::<VptestnmbRrm>();
+    d.register_mc::<VptestnmbRrm>();
+    d.register_op::<VptestnmbRrr>();
+    d.register_asm::<VptestnmbRrr>();
+    d.register_mc::<VptestnmbRrr>();
+    d.register_op::<VptestnmdRrm>();
+    d.register_asm::<VptestnmdRrm>();
+    d.register_mc::<VptestnmdRrm>();
+    d.register_op::<VptestnmdRrr>();
+    d.register_asm::<VptestnmdRrr>();
+    d.register_mc::<VptestnmdRrr>();
+    d.register_op::<VptestnmqRrm>();
+    d.register_asm::<VptestnmqRrm>();
+    d.register_mc::<VptestnmqRrm>();
+    d.register_op::<VptestnmqRrr>();
+    d.register_asm::<VptestnmqRrr>();
+    d.register_mc::<VptestnmqRrr>();
+    d.register_op::<VptestnmwRrm>();
+    d.register_asm::<VptestnmwRrm>();
+    d.register_mc::<VptestnmwRrm>();
+    d.register_op::<VptestnmwRrr>();
+    d.register_asm::<VptestnmwRrr>();
+    d.register_mc::<VptestnmwRrr>();
+    d.register_op::<VpunpckhbwRrm>();
+    d.register_asm::<VpunpckhbwRrm>();
+    d.register_mc::<VpunpckhbwRrm>();
+    d.register_op::<VpunpckhbwRrr>();
+    d.register_asm::<VpunpckhbwRrr>();
+    d.register_mc::<VpunpckhbwRrr>();
+    d.register_op::<VpunpckhdqRrm>();
+    d.register_asm::<VpunpckhdqRrm>();
+    d.register_mc::<VpunpckhdqRrm>();
+    d.register_op::<VpunpckhdqRrr>();
+    d.register_asm::<VpunpckhdqRrr>();
+    d.register_mc::<VpunpckhdqRrr>();
+    d.register_op::<VpunpckhqdqRrm>();
+    d.register_asm::<VpunpckhqdqRrm>();
+    d.register_mc::<VpunpckhqdqRrm>();
+    d.register_op::<VpunpckhqdqRrr>();
+    d.register_asm::<VpunpckhqdqRrr>();
+    d.register_mc::<VpunpckhqdqRrr>();
+    d.register_op::<VpunpckhwdRrm>();
+    d.register_asm::<VpunpckhwdRrm>();
+    d.register_mc::<VpunpckhwdRrm>();
+    d.register_op::<VpunpckhwdRrr>();
+    d.register_asm::<VpunpckhwdRrr>();
+    d.register_mc::<VpunpckhwdRrr>();
+    d.register_op::<VpunpcklbwRrm>();
+    d.register_asm::<VpunpcklbwRrm>();
+    d.register_mc::<VpunpcklbwRrm>();
+    d.register_op::<VpunpcklbwRrr>();
+    d.register_asm::<VpunpcklbwRrr>();
+    d.register_mc::<VpunpcklbwRrr>();
+    d.register_op::<VpunpckldqRrm>();
+    d.register_asm::<VpunpckldqRrm>();
+    d.register_mc::<VpunpckldqRrm>();
+    d.register_op::<VpunpckldqRrr>();
+    d.register_asm::<VpunpckldqRrr>();
+    d.register_mc::<VpunpckldqRrr>();
+    d.register_op::<VpunpcklqdqRrm>();
+    d.register_asm::<VpunpcklqdqRrm>();
+    d.register_mc::<VpunpcklqdqRrm>();
+    d.register_op::<VpunpcklqdqRrr>();
+    d.register_asm::<VpunpcklqdqRrr>();
+    d.register_mc::<VpunpcklqdqRrr>();
+    d.register_op::<VpunpcklwdRrm>();
+    d.register_asm::<VpunpcklwdRrm>();
+    d.register_mc::<VpunpcklwdRrm>();
+    d.register_op::<VpunpcklwdRrr>();
+    d.register_asm::<VpunpcklwdRrr>();
+    d.register_mc::<VpunpcklwdRrr>();
+    d.register_op::<VpxorRrm>();
+    d.register_asm::<VpxorRrm>();
+    d.register_mc::<VpxorRrm>();
+    d.register_op::<VpxorRrr>();
+    d.register_asm::<VpxorRrr>();
+    d.register_mc::<VpxorRrr>();
+    d.register_op::<VpxordRrm>();
+    d.register_asm::<VpxordRrm>();
+    d.register_mc::<VpxordRrm>();
+    d.register_op::<VpxordRrr>();
+    d.register_asm::<VpxordRrr>();
+    d.register_mc::<VpxordRrr>();
+    d.register_op::<VpxorqRrm>();
+    d.register_asm::<VpxorqRrm>();
+    d.register_mc::<VpxorqRrm>();
+    d.register_op::<VpxorqRrr>();
+    d.register_asm::<VpxorqRrr>();
+    d.register_mc::<VpxorqRrr>();
+    d.register_op::<VrangepdRrmi>();
+    d.register_asm::<VrangepdRrmi>();
+    d.register_mc::<VrangepdRrmi>();
+    d.register_op::<VrangepdRrri>();
+    d.register_asm::<VrangepdRrri>();
+    d.register_mc::<VrangepdRrri>();
+    d.register_op::<VrangepsRrmi>();
+    d.register_asm::<VrangepsRrmi>();
+    d.register_mc::<VrangepsRrmi>();
+    d.register_op::<VrangepsRrri>();
+    d.register_asm::<VrangepsRrri>();
+    d.register_mc::<VrangepsRrri>();
+    d.register_op::<VrangesdRrmi>();
+    d.register_asm::<VrangesdRrmi>();
+    d.register_mc::<VrangesdRrmi>();
+    d.register_op::<VrangesdRrri>();
+    d.register_asm::<VrangesdRrri>();
+    d.register_mc::<VrangesdRrri>();
+    d.register_op::<VrangessRrmi>();
+    d.register_asm::<VrangessRrmi>();
+    d.register_mc::<VrangessRrmi>();
+    d.register_op::<VrangessRrri>();
+    d.register_asm::<VrangessRrri>();
+    d.register_mc::<VrangessRrri>();
+    d.register_op::<Vrcp14pdRm>();
+    d.register_asm::<Vrcp14pdRm>();
+    d.register_mc::<Vrcp14pdRm>();
+    d.register_op::<Vrcp14pdRr>();
+    d.register_asm::<Vrcp14pdRr>();
+    d.register_mc::<Vrcp14pdRr>();
+    d.register_op::<Vrcp14psRm>();
+    d.register_asm::<Vrcp14psRm>();
+    d.register_mc::<Vrcp14psRm>();
+    d.register_op::<Vrcp14psRr>();
+    d.register_asm::<Vrcp14psRr>();
+    d.register_mc::<Vrcp14psRr>();
+    d.register_op::<Vrcp14sdRrm>();
+    d.register_asm::<Vrcp14sdRrm>();
+    d.register_mc::<Vrcp14sdRrm>();
+    d.register_op::<Vrcp14sdRrr>();
+    d.register_asm::<Vrcp14sdRrr>();
+    d.register_mc::<Vrcp14sdRrr>();
+    d.register_op::<Vrcp14ssRrm>();
+    d.register_asm::<Vrcp14ssRrm>();
+    d.register_mc::<Vrcp14ssRrm>();
+    d.register_op::<Vrcp14ssRrr>();
+    d.register_asm::<Vrcp14ssRrr>();
+    d.register_mc::<Vrcp14ssRrr>();
+    d.register_op::<Vrcp28pdRm>();
+    d.register_asm::<Vrcp28pdRm>();
+    d.register_mc::<Vrcp28pdRm>();
+    d.register_op::<Vrcp28pdRr>();
+    d.register_asm::<Vrcp28pdRr>();
+    d.register_mc::<Vrcp28pdRr>();
+    d.register_op::<Vrcp28psRm>();
+    d.register_asm::<Vrcp28psRm>();
+    d.register_mc::<Vrcp28psRm>();
+    d.register_op::<Vrcp28psRr>();
+    d.register_asm::<Vrcp28psRr>();
+    d.register_mc::<Vrcp28psRr>();
+    d.register_op::<Vrcp28sdRrm>();
+    d.register_asm::<Vrcp28sdRrm>();
+    d.register_mc::<Vrcp28sdRrm>();
+    d.register_op::<Vrcp28sdRrr>();
+    d.register_asm::<Vrcp28sdRrr>();
+    d.register_mc::<Vrcp28sdRrr>();
+    d.register_op::<Vrcp28ssRrm>();
+    d.register_asm::<Vrcp28ssRrm>();
+    d.register_mc::<Vrcp28ssRrm>();
+    d.register_op::<Vrcp28ssRrr>();
+    d.register_asm::<Vrcp28ssRrr>();
+    d.register_mc::<Vrcp28ssRrr>();
+    d.register_op::<Vrcpbf16Rm>();
+    d.register_asm::<Vrcpbf16Rm>();
+    d.register_mc::<Vrcpbf16Rm>();
+    d.register_op::<Vrcpbf16Rr>();
+    d.register_asm::<Vrcpbf16Rr>();
+    d.register_mc::<Vrcpbf16Rr>();
+    d.register_op::<VrcpphRm>();
+    d.register_asm::<VrcpphRm>();
+    d.register_mc::<VrcpphRm>();
+    d.register_op::<VrcpphRr>();
+    d.register_asm::<VrcpphRr>();
+    d.register_mc::<VrcpphRr>();
+    d.register_op::<VrcppsRm>();
+    d.register_asm::<VrcppsRm>();
+    d.register_mc::<VrcppsRm>();
+    d.register_op::<VrcppsRr>();
+    d.register_asm::<VrcppsRr>();
+    d.register_mc::<VrcppsRr>();
+    d.register_op::<VrcpshRrm>();
+    d.register_asm::<VrcpshRrm>();
+    d.register_mc::<VrcpshRrm>();
+    d.register_op::<VrcpshRrr>();
+    d.register_asm::<VrcpshRrr>();
+    d.register_mc::<VrcpshRrr>();
+    d.register_op::<VrcpssRrm>();
+    d.register_asm::<VrcpssRrm>();
+    d.register_mc::<VrcpssRrm>();
+    d.register_op::<VrcpssRrr>();
+    d.register_asm::<VrcpssRrr>();
+    d.register_mc::<VrcpssRrr>();
+    d.register_op::<Vreducebf16Rmi>();
+    d.register_asm::<Vreducebf16Rmi>();
+    d.register_mc::<Vreducebf16Rmi>();
+    d.register_op::<Vreducebf16Rri>();
+    d.register_asm::<Vreducebf16Rri>();
+    d.register_mc::<Vreducebf16Rri>();
+    d.register_op::<VreducepdRmi>();
+    d.register_asm::<VreducepdRmi>();
+    d.register_mc::<VreducepdRmi>();
+    d.register_op::<VreducepdRri>();
+    d.register_asm::<VreducepdRri>();
+    d.register_mc::<VreducepdRri>();
+    d.register_op::<VreducephRmi>();
+    d.register_asm::<VreducephRmi>();
+    d.register_mc::<VreducephRmi>();
+    d.register_op::<VreducephRri>();
+    d.register_asm::<VreducephRri>();
+    d.register_mc::<VreducephRri>();
+    d.register_op::<VreducepsRmi>();
+    d.register_asm::<VreducepsRmi>();
+    d.register_mc::<VreducepsRmi>();
+    d.register_op::<VreducepsRri>();
+    d.register_asm::<VreducepsRri>();
+    d.register_mc::<VreducepsRri>();
+    d.register_op::<VreducesdRrmi>();
+    d.register_asm::<VreducesdRrmi>();
+    d.register_mc::<VreducesdRrmi>();
+    d.register_op::<VreducesdRrri>();
+    d.register_asm::<VreducesdRrri>();
+    d.register_mc::<VreducesdRrri>();
+    d.register_op::<VreduceshRrmi>();
+    d.register_asm::<VreduceshRrmi>();
+    d.register_mc::<VreduceshRrmi>();
+    d.register_op::<VreduceshRrri>();
+    d.register_asm::<VreduceshRrri>();
+    d.register_mc::<VreduceshRrri>();
+    d.register_op::<VreducessRrmi>();
+    d.register_asm::<VreducessRrmi>();
+    d.register_mc::<VreducessRrmi>();
+    d.register_op::<VreducessRrri>();
+    d.register_asm::<VreducessRrri>();
+    d.register_mc::<VreducessRrri>();
+    d.register_op::<Vrndscalebf16Rmi>();
+    d.register_asm::<Vrndscalebf16Rmi>();
+    d.register_mc::<Vrndscalebf16Rmi>();
+    d.register_op::<Vrndscalebf16Rri>();
+    d.register_asm::<Vrndscalebf16Rri>();
+    d.register_mc::<Vrndscalebf16Rri>();
+    d.register_op::<VrndscalepdRmi>();
+    d.register_asm::<VrndscalepdRmi>();
+    d.register_mc::<VrndscalepdRmi>();
+    d.register_op::<VrndscalepdRri>();
+    d.register_asm::<VrndscalepdRri>();
+    d.register_mc::<VrndscalepdRri>();
+    d.register_op::<VrndscalephRmi>();
+    d.register_asm::<VrndscalephRmi>();
+    d.register_mc::<VrndscalephRmi>();
+    d.register_op::<VrndscalephRri>();
+    d.register_asm::<VrndscalephRri>();
+    d.register_mc::<VrndscalephRri>();
+    d.register_op::<VrndscalepsRmi>();
+    d.register_asm::<VrndscalepsRmi>();
+    d.register_mc::<VrndscalepsRmi>();
+    d.register_op::<VrndscalepsRri>();
+    d.register_asm::<VrndscalepsRri>();
+    d.register_mc::<VrndscalepsRri>();
+    d.register_op::<VrndscalesdRrmi>();
+    d.register_asm::<VrndscalesdRrmi>();
+    d.register_mc::<VrndscalesdRrmi>();
+    d.register_op::<VrndscalesdRrri>();
+    d.register_asm::<VrndscalesdRrri>();
+    d.register_mc::<VrndscalesdRrri>();
+    d.register_op::<VrndscaleshRrmi>();
+    d.register_asm::<VrndscaleshRrmi>();
+    d.register_mc::<VrndscaleshRrmi>();
+    d.register_op::<VrndscaleshRrri>();
+    d.register_asm::<VrndscaleshRrri>();
+    d.register_mc::<VrndscaleshRrri>();
+    d.register_op::<VrndscalessRrmi>();
+    d.register_asm::<VrndscalessRrmi>();
+    d.register_mc::<VrndscalessRrmi>();
+    d.register_op::<VrndscalessRrri>();
+    d.register_asm::<VrndscalessRrri>();
+    d.register_mc::<VrndscalessRrri>();
+    d.register_op::<VroundpdRmi>();
+    d.register_asm::<VroundpdRmi>();
+    d.register_mc::<VroundpdRmi>();
+    d.register_op::<VroundpdRri>();
+    d.register_asm::<VroundpdRri>();
+    d.register_mc::<VroundpdRri>();
+    d.register_op::<VroundpsRmi>();
+    d.register_asm::<VroundpsRmi>();
+    d.register_mc::<VroundpsRmi>();
+    d.register_op::<VroundpsRri>();
+    d.register_asm::<VroundpsRri>();
+    d.register_mc::<VroundpsRri>();
+    d.register_op::<VroundsdRrmi>();
+    d.register_asm::<VroundsdRrmi>();
+    d.register_mc::<VroundsdRrmi>();
+    d.register_op::<VroundsdRrri>();
+    d.register_asm::<VroundsdRrri>();
+    d.register_mc::<VroundsdRrri>();
+    d.register_op::<VroundssRrmi>();
+    d.register_asm::<VroundssRrmi>();
+    d.register_mc::<VroundssRrmi>();
+    d.register_op::<VroundssRrri>();
+    d.register_asm::<VroundssRrri>();
+    d.register_mc::<VroundssRrri>();
+    d.register_op::<Vrsqrt14pdRm>();
+    d.register_asm::<Vrsqrt14pdRm>();
+    d.register_mc::<Vrsqrt14pdRm>();
+    d.register_op::<Vrsqrt14pdRr>();
+    d.register_asm::<Vrsqrt14pdRr>();
+    d.register_mc::<Vrsqrt14pdRr>();
+    d.register_op::<Vrsqrt14psRm>();
+    d.register_asm::<Vrsqrt14psRm>();
+    d.register_mc::<Vrsqrt14psRm>();
+    d.register_op::<Vrsqrt14psRr>();
+    d.register_asm::<Vrsqrt14psRr>();
+    d.register_mc::<Vrsqrt14psRr>();
+    d.register_op::<Vrsqrt14sdRrm>();
+    d.register_asm::<Vrsqrt14sdRrm>();
+    d.register_mc::<Vrsqrt14sdRrm>();
+    d.register_op::<Vrsqrt14sdRrr>();
+    d.register_asm::<Vrsqrt14sdRrr>();
+    d.register_mc::<Vrsqrt14sdRrr>();
+    d.register_op::<Vrsqrt14ssRrm>();
+    d.register_asm::<Vrsqrt14ssRrm>();
+    d.register_mc::<Vrsqrt14ssRrm>();
+    d.register_op::<Vrsqrt14ssRrr>();
+    d.register_asm::<Vrsqrt14ssRrr>();
+    d.register_mc::<Vrsqrt14ssRrr>();
+    d.register_op::<Vrsqrt28pdRm>();
+    d.register_asm::<Vrsqrt28pdRm>();
+    d.register_mc::<Vrsqrt28pdRm>();
+    d.register_op::<Vrsqrt28pdRr>();
+    d.register_asm::<Vrsqrt28pdRr>();
+    d.register_mc::<Vrsqrt28pdRr>();
+    d.register_op::<Vrsqrt28psRm>();
+    d.register_asm::<Vrsqrt28psRm>();
+    d.register_mc::<Vrsqrt28psRm>();
+    d.register_op::<Vrsqrt28psRr>();
+    d.register_asm::<Vrsqrt28psRr>();
+    d.register_mc::<Vrsqrt28psRr>();
+    d.register_op::<Vrsqrt28sdRrm>();
+    d.register_asm::<Vrsqrt28sdRrm>();
+    d.register_mc::<Vrsqrt28sdRrm>();
+    d.register_op::<Vrsqrt28sdRrr>();
+    d.register_asm::<Vrsqrt28sdRrr>();
+    d.register_mc::<Vrsqrt28sdRrr>();
+    d.register_op::<Vrsqrt28ssRrm>();
+    d.register_asm::<Vrsqrt28ssRrm>();
+    d.register_mc::<Vrsqrt28ssRrm>();
+    d.register_op::<Vrsqrt28ssRrr>();
+    d.register_asm::<Vrsqrt28ssRrr>();
+    d.register_mc::<Vrsqrt28ssRrr>();
+    d.register_op::<Vrsqrtbf16Rm>();
+    d.register_asm::<Vrsqrtbf16Rm>();
+    d.register_mc::<Vrsqrtbf16Rm>();
+    d.register_op::<Vrsqrtbf16Rr>();
+    d.register_asm::<Vrsqrtbf16Rr>();
+    d.register_mc::<Vrsqrtbf16Rr>();
+    d.register_op::<VrsqrtphRm>();
+    d.register_asm::<VrsqrtphRm>();
+    d.register_mc::<VrsqrtphRm>();
+    d.register_op::<VrsqrtphRr>();
+    d.register_asm::<VrsqrtphRr>();
+    d.register_mc::<VrsqrtphRr>();
+    d.register_op::<VrsqrtpsRm>();
+    d.register_asm::<VrsqrtpsRm>();
+    d.register_mc::<VrsqrtpsRm>();
+    d.register_op::<VrsqrtpsRr>();
+    d.register_asm::<VrsqrtpsRr>();
+    d.register_mc::<VrsqrtpsRr>();
+    d.register_op::<VrsqrtshRrm>();
+    d.register_asm::<VrsqrtshRrm>();
+    d.register_mc::<VrsqrtshRrm>();
+    d.register_op::<VrsqrtshRrr>();
+    d.register_asm::<VrsqrtshRrr>();
+    d.register_mc::<VrsqrtshRrr>();
+    d.register_op::<VrsqrtssRrm>();
+    d.register_asm::<VrsqrtssRrm>();
+    d.register_mc::<VrsqrtssRrm>();
+    d.register_op::<VrsqrtssRrr>();
+    d.register_asm::<VrsqrtssRrr>();
+    d.register_mc::<VrsqrtssRrr>();
+    d.register_op::<Vscalefbf16Rrm>();
+    d.register_asm::<Vscalefbf16Rrm>();
+    d.register_mc::<Vscalefbf16Rrm>();
+    d.register_op::<Vscalefbf16Rrr>();
+    d.register_asm::<Vscalefbf16Rrr>();
+    d.register_mc::<Vscalefbf16Rrr>();
+    d.register_op::<VscalefpdRrm>();
+    d.register_asm::<VscalefpdRrm>();
+    d.register_mc::<VscalefpdRrm>();
+    d.register_op::<VscalefpdRrr>();
+    d.register_asm::<VscalefpdRrr>();
+    d.register_mc::<VscalefpdRrr>();
+    d.register_op::<VscalefphRrm>();
+    d.register_asm::<VscalefphRrm>();
+    d.register_mc::<VscalefphRrm>();
+    d.register_op::<VscalefphRrr>();
+    d.register_asm::<VscalefphRrr>();
+    d.register_mc::<VscalefphRrr>();
+    d.register_op::<VscalefpsRrm>();
+    d.register_asm::<VscalefpsRrm>();
+    d.register_mc::<VscalefpsRrm>();
+    d.register_op::<VscalefpsRrr>();
+    d.register_asm::<VscalefpsRrr>();
+    d.register_mc::<VscalefpsRrr>();
+    d.register_op::<VscalefsdRrm>();
+    d.register_asm::<VscalefsdRrm>();
+    d.register_mc::<VscalefsdRrm>();
+    d.register_op::<VscalefsdRrr>();
+    d.register_asm::<VscalefsdRrr>();
+    d.register_mc::<VscalefsdRrr>();
+    d.register_op::<VscalefshRrm>();
+    d.register_asm::<VscalefshRrm>();
+    d.register_mc::<VscalefshRrm>();
+    d.register_op::<VscalefshRrr>();
+    d.register_asm::<VscalefshRrr>();
+    d.register_mc::<VscalefshRrr>();
+    d.register_op::<VscalefssRrm>();
+    d.register_asm::<VscalefssRrm>();
+    d.register_mc::<VscalefssRrm>();
+    d.register_op::<VscalefssRrr>();
+    d.register_asm::<VscalefssRrr>();
+    d.register_mc::<VscalefssRrr>();
+    d.register_op::<VscatterdpdMr>();
+    d.register_asm::<VscatterdpdMr>();
+    d.register_mc::<VscatterdpdMr>();
+    d.register_op::<VscatterdpsMr>();
+    d.register_asm::<VscatterdpsMr>();
+    d.register_mc::<VscatterdpsMr>();
+    d.register_op::<VscatterqpdMr>();
+    d.register_asm::<VscatterqpdMr>();
+    d.register_mc::<VscatterqpdMr>();
+    d.register_op::<VscatterqpsMr>();
+    d.register_asm::<VscatterqpsMr>();
+    d.register_mc::<VscatterqpsMr>();
+    d.register_op::<Vsha512msg1Rr>();
+    d.register_asm::<Vsha512msg1Rr>();
+    d.register_mc::<Vsha512msg1Rr>();
+    d.register_op::<Vsha512msg2Rr>();
+    d.register_asm::<Vsha512msg2Rr>();
+    d.register_mc::<Vsha512msg2Rr>();
+    d.register_op::<Vsha512rnds2Rrr>();
+    d.register_asm::<Vsha512rnds2Rrr>();
+    d.register_mc::<Vsha512rnds2Rrr>();
+    d.register_op::<Vshuff32x4Rrmi>();
+    d.register_asm::<Vshuff32x4Rrmi>();
+    d.register_mc::<Vshuff32x4Rrmi>();
+    d.register_op::<Vshuff32x4Rrri>();
+    d.register_asm::<Vshuff32x4Rrri>();
+    d.register_mc::<Vshuff32x4Rrri>();
+    d.register_op::<Vshuff64x2Rrmi>();
+    d.register_asm::<Vshuff64x2Rrmi>();
+    d.register_mc::<Vshuff64x2Rrmi>();
+    d.register_op::<Vshuff64x2Rrri>();
+    d.register_asm::<Vshuff64x2Rrri>();
+    d.register_mc::<Vshuff64x2Rrri>();
+    d.register_op::<Vshufi32x4Rrmi>();
+    d.register_asm::<Vshufi32x4Rrmi>();
+    d.register_mc::<Vshufi32x4Rrmi>();
+    d.register_op::<Vshufi32x4Rrri>();
+    d.register_asm::<Vshufi32x4Rrri>();
+    d.register_mc::<Vshufi32x4Rrri>();
+    d.register_op::<Vshufi64x2Rrmi>();
+    d.register_asm::<Vshufi64x2Rrmi>();
+    d.register_mc::<Vshufi64x2Rrmi>();
+    d.register_op::<Vshufi64x2Rrri>();
+    d.register_asm::<Vshufi64x2Rrri>();
+    d.register_mc::<Vshufi64x2Rrri>();
+    d.register_op::<VshufpdRrmi>();
+    d.register_asm::<VshufpdRrmi>();
+    d.register_mc::<VshufpdRrmi>();
+    d.register_op::<VshufpdRrri>();
+    d.register_asm::<VshufpdRrri>();
+    d.register_mc::<VshufpdRrri>();
+    d.register_op::<VshufpsRrmi>();
+    d.register_asm::<VshufpsRrmi>();
+    d.register_mc::<VshufpsRrmi>();
+    d.register_op::<VshufpsRrri>();
+    d.register_asm::<VshufpsRrri>();
+    d.register_mc::<VshufpsRrri>();
+    d.register_op::<Vsm3msg1Rrm>();
+    d.register_asm::<Vsm3msg1Rrm>();
+    d.register_mc::<Vsm3msg1Rrm>();
+    d.register_op::<Vsm3msg1Rrr>();
+    d.register_asm::<Vsm3msg1Rrr>();
+    d.register_mc::<Vsm3msg1Rrr>();
+    d.register_op::<Vsm3msg2Rrm>();
+    d.register_asm::<Vsm3msg2Rrm>();
+    d.register_mc::<Vsm3msg2Rrm>();
+    d.register_op::<Vsm3msg2Rrr>();
+    d.register_asm::<Vsm3msg2Rrr>();
+    d.register_mc::<Vsm3msg2Rrr>();
+    d.register_op::<Vsm3rnds2Rrmi>();
+    d.register_asm::<Vsm3rnds2Rrmi>();
+    d.register_mc::<Vsm3rnds2Rrmi>();
+    d.register_op::<Vsm3rnds2Rrri>();
+    d.register_asm::<Vsm3rnds2Rrri>();
+    d.register_mc::<Vsm3rnds2Rrri>();
+    d.register_op::<Vsm4key4Rrm>();
+    d.register_asm::<Vsm4key4Rrm>();
+    d.register_mc::<Vsm4key4Rrm>();
+    d.register_op::<Vsm4key4Rrr>();
+    d.register_asm::<Vsm4key4Rrr>();
+    d.register_mc::<Vsm4key4Rrr>();
+    d.register_op::<Vsm4rnds4Rrm>();
+    d.register_asm::<Vsm4rnds4Rrm>();
+    d.register_mc::<Vsm4rnds4Rrm>();
+    d.register_op::<Vsm4rnds4Rrr>();
+    d.register_asm::<Vsm4rnds4Rrr>();
+    d.register_mc::<Vsm4rnds4Rrr>();
+    d.register_op::<Vsqrtbf16Rm>();
+    d.register_asm::<Vsqrtbf16Rm>();
+    d.register_mc::<Vsqrtbf16Rm>();
+    d.register_op::<Vsqrtbf16Rr>();
+    d.register_asm::<Vsqrtbf16Rr>();
+    d.register_mc::<Vsqrtbf16Rr>();
+    d.register_op::<VsqrtpdRm>();
+    d.register_asm::<VsqrtpdRm>();
+    d.register_mc::<VsqrtpdRm>();
+    d.register_op::<VsqrtpdRr>();
+    d.register_asm::<VsqrtpdRr>();
+    d.register_mc::<VsqrtpdRr>();
+    d.register_op::<VsqrtphRm>();
+    d.register_asm::<VsqrtphRm>();
+    d.register_mc::<VsqrtphRm>();
+    d.register_op::<VsqrtphRr>();
+    d.register_asm::<VsqrtphRr>();
+    d.register_mc::<VsqrtphRr>();
+    d.register_op::<VsqrtpsRm>();
+    d.register_asm::<VsqrtpsRm>();
+    d.register_mc::<VsqrtpsRm>();
+    d.register_op::<VsqrtpsRr>();
+    d.register_asm::<VsqrtpsRr>();
+    d.register_mc::<VsqrtpsRr>();
+    d.register_op::<VsqrtsdRrm>();
+    d.register_asm::<VsqrtsdRrm>();
+    d.register_mc::<VsqrtsdRrm>();
+    d.register_op::<VsqrtsdRrr>();
+    d.register_asm::<VsqrtsdRrr>();
+    d.register_mc::<VsqrtsdRrr>();
+    d.register_op::<VsqrtshRrm>();
+    d.register_asm::<VsqrtshRrm>();
+    d.register_mc::<VsqrtshRrm>();
+    d.register_op::<VsqrtshRrr>();
+    d.register_asm::<VsqrtshRrr>();
+    d.register_mc::<VsqrtshRrr>();
+    d.register_op::<VsqrtssRrm>();
+    d.register_asm::<VsqrtssRrm>();
+    d.register_mc::<VsqrtssRrm>();
+    d.register_op::<VsqrtssRrr>();
+    d.register_asm::<VsqrtssRrr>();
+    d.register_mc::<VsqrtssRrr>();
+    d.register_op::<VstmxcsrM>();
+    d.register_asm::<VstmxcsrM>();
+    d.register_mc::<VstmxcsrM>();
+    d.register_op::<Vsubbf16Rrm>();
+    d.register_asm::<Vsubbf16Rrm>();
+    d.register_mc::<Vsubbf16Rrm>();
+    d.register_op::<Vsubbf16Rrr>();
+    d.register_asm::<Vsubbf16Rrr>();
+    d.register_mc::<Vsubbf16Rrr>();
+    d.register_op::<VsubpdRrm>();
+    d.register_asm::<VsubpdRrm>();
+    d.register_mc::<VsubpdRrm>();
+    d.register_op::<VsubpdRrr>();
+    d.register_asm::<VsubpdRrr>();
+    d.register_mc::<VsubpdRrr>();
+    d.register_op::<VsubphRrm>();
+    d.register_asm::<VsubphRrm>();
+    d.register_mc::<VsubphRrm>();
+    d.register_op::<VsubphRrr>();
+    d.register_asm::<VsubphRrr>();
+    d.register_mc::<VsubphRrr>();
+    d.register_op::<VsubpsRrm>();
+    d.register_asm::<VsubpsRrm>();
+    d.register_mc::<VsubpsRrm>();
+    d.register_op::<VsubpsRrr>();
+    d.register_asm::<VsubpsRrr>();
+    d.register_mc::<VsubpsRrr>();
+    d.register_op::<VsubsdRrm>();
+    d.register_asm::<VsubsdRrm>();
+    d.register_mc::<VsubsdRrm>();
+    d.register_op::<VsubsdRrr>();
+    d.register_asm::<VsubsdRrr>();
+    d.register_mc::<VsubsdRrr>();
+    d.register_op::<VsubshRrm>();
+    d.register_asm::<VsubshRrm>();
+    d.register_mc::<VsubshRrm>();
+    d.register_op::<VsubshRrr>();
+    d.register_asm::<VsubshRrr>();
+    d.register_mc::<VsubshRrr>();
+    d.register_op::<VsubssRrm>();
+    d.register_asm::<VsubssRrm>();
+    d.register_mc::<VsubssRrm>();
+    d.register_op::<VsubssRrr>();
+    d.register_asm::<VsubssRrr>();
+    d.register_mc::<VsubssRrr>();
+    d.register_op::<VtestpdRm>();
+    d.register_asm::<VtestpdRm>();
+    d.register_mc::<VtestpdRm>();
+    d.register_op::<VtestpdRr>();
+    d.register_asm::<VtestpdRr>();
+    d.register_mc::<VtestpdRr>();
+    d.register_op::<VtestpsRm>();
+    d.register_asm::<VtestpsRm>();
+    d.register_mc::<VtestpsRm>();
+    d.register_op::<VtestpsRr>();
+    d.register_asm::<VtestpsRr>();
+    d.register_mc::<VtestpsRr>();
+    d.register_op::<VucomisdRm>();
+    d.register_asm::<VucomisdRm>();
+    d.register_mc::<VucomisdRm>();
+    d.register_op::<VucomisdRr>();
+    d.register_asm::<VucomisdRr>();
+    d.register_mc::<VucomisdRr>();
+    d.register_op::<VucomishRm>();
+    d.register_asm::<VucomishRm>();
+    d.register_mc::<VucomishRm>();
+    d.register_op::<VucomishRr>();
+    d.register_asm::<VucomishRr>();
+    d.register_mc::<VucomishRr>();
+    d.register_op::<VucomissRm>();
+    d.register_asm::<VucomissRm>();
+    d.register_mc::<VucomissRm>();
+    d.register_op::<VucomissRr>();
+    d.register_asm::<VucomissRr>();
+    d.register_mc::<VucomissRr>();
+    d.register_op::<VucomxsdRm>();
+    d.register_asm::<VucomxsdRm>();
+    d.register_mc::<VucomxsdRm>();
+    d.register_op::<VucomxsdRr>();
+    d.register_asm::<VucomxsdRr>();
+    d.register_mc::<VucomxsdRr>();
+    d.register_op::<VucomxshRm>();
+    d.register_asm::<VucomxshRm>();
+    d.register_mc::<VucomxshRm>();
+    d.register_op::<VucomxshRr>();
+    d.register_asm::<VucomxshRr>();
+    d.register_mc::<VucomxshRr>();
+    d.register_op::<VucomxssRm>();
+    d.register_asm::<VucomxssRm>();
+    d.register_mc::<VucomxssRm>();
+    d.register_op::<VucomxssRr>();
+    d.register_asm::<VucomxssRr>();
+    d.register_mc::<VucomxssRr>();
+    d.register_op::<VunpckhpdRrm>();
+    d.register_asm::<VunpckhpdRrm>();
+    d.register_mc::<VunpckhpdRrm>();
+    d.register_op::<VunpckhpdRrr>();
+    d.register_asm::<VunpckhpdRrr>();
+    d.register_mc::<VunpckhpdRrr>();
+    d.register_op::<VunpckhpsRrm>();
+    d.register_asm::<VunpckhpsRrm>();
+    d.register_mc::<VunpckhpsRrm>();
+    d.register_op::<VunpckhpsRrr>();
+    d.register_asm::<VunpckhpsRrr>();
+    d.register_mc::<VunpckhpsRrr>();
+    d.register_op::<VunpcklpdRrm>();
+    d.register_asm::<VunpcklpdRrm>();
+    d.register_mc::<VunpcklpdRrm>();
+    d.register_op::<VunpcklpdRrr>();
+    d.register_asm::<VunpcklpdRrr>();
+    d.register_mc::<VunpcklpdRrr>();
+    d.register_op::<VunpcklpsRrm>();
+    d.register_asm::<VunpcklpsRrm>();
+    d.register_mc::<VunpcklpsRrm>();
+    d.register_op::<VunpcklpsRrr>();
+    d.register_asm::<VunpcklpsRrr>();
+    d.register_mc::<VunpcklpsRrr>();
+    d.register_op::<VxorpdRrm>();
+    d.register_asm::<VxorpdRrm>();
+    d.register_mc::<VxorpdRrm>();
+    d.register_op::<VxorpdRrr>();
+    d.register_asm::<VxorpdRrr>();
+    d.register_mc::<VxorpdRrr>();
+    d.register_op::<VxorpsRrm>();
+    d.register_asm::<VxorpsRrm>();
+    d.register_mc::<VxorpsRrm>();
+    d.register_op::<VxorpsRrr>();
+    d.register_asm::<VxorpsRrr>();
+    d.register_mc::<VxorpsRrr>();
+    d.register_op::<Vzeroall>();
+    d.register_asm::<Vzeroall>();
+    d.register_mc::<Vzeroall>();
+    d.register_op::<Vzeroupper>();
+    d.register_asm::<Vzeroupper>();
+    d.register_mc::<Vzeroupper>();
+    d.register_op::<Wait>();
+    d.register_asm::<Wait>();
+    d.register_mc::<Wait>();
+    d.register_op::<Wbinvd>();
+    d.register_asm::<Wbinvd>();
+    d.register_mc::<Wbinvd>();
+    d.register_op::<Wbnoinvd>();
+    d.register_asm::<Wbnoinvd>();
+    d.register_mc::<Wbnoinvd>();
+    d.register_op::<WrfsbaseR>();
+    d.register_asm::<WrfsbaseR>();
+    d.register_mc::<WrfsbaseR>();
+    d.register_op::<WrgsbaseR>();
+    d.register_asm::<WrgsbaseR>();
+    d.register_mc::<WrgsbaseR>();
+    d.register_op::<Wrmsr>();
+    d.register_asm::<Wrmsr>();
+    d.register_mc::<Wrmsr>();
+    d.register_op::<Wrmsrlist>();
+    d.register_asm::<Wrmsrlist>();
+    d.register_mc::<Wrmsrlist>();
+    d.register_op::<Wrmsrns>();
+    d.register_asm::<Wrmsrns>();
+    d.register_mc::<Wrmsrns>();
+    d.register_op::<WrmsrnsIr>();
+    d.register_asm::<WrmsrnsIr>();
+    d.register_mc::<WrmsrnsIr>();
+    d.register_op::<Wrpkru>();
+    d.register_asm::<Wrpkru>();
+    d.register_mc::<Wrpkru>();
+    d.register_op::<WrssdMr>();
+    d.register_asm::<WrssdMr>();
+    d.register_mc::<WrssdMr>();
+    d.register_op::<WrssqMr>();
+    d.register_asm::<WrssqMr>();
+    d.register_mc::<WrssqMr>();
+    d.register_op::<WrussdMr>();
+    d.register_asm::<WrussdMr>();
+    d.register_mc::<WrussdMr>();
+    d.register_op::<WrussqMr>();
+    d.register_asm::<WrussqMr>();
+    d.register_mc::<WrussqMr>();
+    d.register_op::<XabortI>();
+    d.register_asm::<XabortI>();
+    d.register_mc::<XabortI>();
+    d.register_op::<XaddMr>();
+    d.register_asm::<XaddMr>();
+    d.register_mc::<XaddMr>();
+    d.register_op::<XaddRr>();
+    d.register_asm::<XaddRr>();
+    d.register_mc::<XaddRr>();
+    d.register_op::<XchgFr>();
+    d.register_asm::<XchgFr>();
+    d.register_mc::<XchgFr>();
+    d.register_op::<XchgMr>();
+    d.register_asm::<XchgMr>();
+    d.register_mc::<XchgMr>();
+    d.register_op::<XchgRr>();
+    d.register_asm::<XchgRr>();
+    d.register_mc::<XchgRr>();
+    d.register_op::<Xcryptcbc>();
+    d.register_asm::<Xcryptcbc>();
+    d.register_mc::<Xcryptcbc>();
+    d.register_op::<Xcryptcfb>();
+    d.register_asm::<Xcryptcfb>();
+    d.register_mc::<Xcryptcfb>();
+    d.register_op::<Xcryptctr>();
+    d.register_asm::<Xcryptctr>();
+    d.register_mc::<Xcryptctr>();
+    d.register_op::<Xcryptecb>();
+    d.register_asm::<Xcryptecb>();
+    d.register_mc::<Xcryptecb>();
+    d.register_op::<Xcryptofb>();
+    d.register_asm::<Xcryptofb>();
+    d.register_mc::<Xcryptofb>();
+    d.register_op::<Xend>();
+    d.register_asm::<Xend>();
+    d.register_mc::<Xend>();
+    d.register_op::<Xgetbv>();
+    d.register_asm::<Xgetbv>();
+    d.register_mc::<Xgetbv>();
+    d.register_op::<Xlatb>();
+    d.register_asm::<Xlatb>();
+    d.register_mc::<Xlatb>();
+    d.register_op::<XorEvexMi>();
+    d.register_asm::<XorEvexMi>();
+    d.register_mc::<XorEvexMi>();
+    d.register_op::<XorEvexMr>();
+    d.register_asm::<XorEvexMr>();
+    d.register_mc::<XorEvexMr>();
+    d.register_op::<XorEvexRi>();
+    d.register_asm::<XorEvexRi>();
+    d.register_mc::<XorEvexRi>();
+    d.register_op::<XorEvexRm>();
+    d.register_asm::<XorEvexRm>();
+    d.register_mc::<XorEvexRm>();
+    d.register_op::<XorEvexRr>();
+    d.register_asm::<XorEvexRr>();
+    d.register_mc::<XorEvexRr>();
+    d.register_op::<XorNfMi>();
+    d.register_asm::<XorNfMi>();
+    d.register_mc::<XorNfMi>();
+    d.register_op::<XorNfMr>();
+    d.register_asm::<XorNfMr>();
+    d.register_mc::<XorNfMr>();
+    d.register_op::<XorNfRi>();
+    d.register_asm::<XorNfRi>();
+    d.register_mc::<XorNfRi>();
+    d.register_op::<XorNfRm>();
+    d.register_asm::<XorNfRm>();
+    d.register_mc::<XorNfRm>();
+    d.register_op::<XorNfRmi>();
+    d.register_asm::<XorNfRmi>();
+    d.register_mc::<XorNfRmi>();
+    d.register_op::<XorNfRmr>();
+    d.register_asm::<XorNfRmr>();
+    d.register_mc::<XorNfRmr>();
+    d.register_op::<XorNfRr>();
+    d.register_asm::<XorNfRr>();
+    d.register_mc::<XorNfRr>();
+    d.register_op::<XorNfRri>();
+    d.register_asm::<XorNfRri>();
+    d.register_mc::<XorNfRri>();
+    d.register_op::<XorNfRrm>();
+    d.register_asm::<XorNfRrm>();
+    d.register_mc::<XorNfRrm>();
+    d.register_op::<XorNfRrr>();
+    d.register_asm::<XorNfRrr>();
+    d.register_mc::<XorNfRrr>();
+    d.register_op::<XorRmi>();
+    d.register_asm::<XorRmi>();
+    d.register_mc::<XorRmi>();
+    d.register_op::<XorRmr>();
+    d.register_asm::<XorRmr>();
+    d.register_mc::<XorRmr>();
+    d.register_op::<XorRri>();
+    d.register_asm::<XorRri>();
+    d.register_mc::<XorRri>();
+    d.register_op::<XorRrm>();
+    d.register_asm::<XorRrm>();
+    d.register_mc::<XorRrm>();
+    d.register_op::<XorRrr>();
+    d.register_asm::<XorRrr>();
+    d.register_mc::<XorRrr>();
     d.register_op::<XorpdRm>();
     d.register_asm::<XorpdRm>();
     d.register_mc::<XorpdRm>();
