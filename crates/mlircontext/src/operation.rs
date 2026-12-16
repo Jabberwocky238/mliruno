@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, Interners, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, Type, ValueId};
+use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -208,10 +208,8 @@ impl<'a> Operation<'a> {
     /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
     /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `TryFrom` 用。
     pub fn groups(&self, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
-        let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
-        let arities = &arities[..];
         let g = self.group_sizes(part);
-        if g.len() == arities.len() {
+        if g.len() == slots.iter().filter(|s| s.part == Some(part)).count() {
             let mut at = 0usize;
             return Some(
                 g.iter()
@@ -229,8 +227,9 @@ impl<'a> Operation<'a> {
             Part::Successors => self.successors().len(),
             Part::Regions => self.regions().len(),
         };
+        let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
         let unit = Attribute::Unit;
-        Self::split_groups(n, arities, self.prop_or_attr_ref(segments, &unit))
+        Self::split_groups(n, &arities, self.prop_or_attr_ref(segments, &unit))
     }
 
     #[inline]

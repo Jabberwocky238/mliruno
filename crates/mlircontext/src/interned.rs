@@ -7,7 +7,7 @@
 use alloc::boxed::Box;
 use core::hash::{Hash, Hasher};
 
-use crate::{Dim, FloatKind, Interner, ShapedKind, Signedness, Type};
+use crate::{Attribute, Dim, FloatBits, FloatKind, IntBits, Interner, ShapedKind, Signedness, Type};
 
 /// 驻留的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,9 +50,26 @@ impl Default for Ty {
 }
 
 impl Attr {
+    /// 单元属性（预置，`Default` 用它）
+    pub const UNIT: Attr = Attr(0);
+
+    /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        Self(id)
+    }
+
     #[inline]
     pub const fn index(self) -> u32 {
         self.0
+    }
+}
+
+/// 单元属性
+impl Default for Attr {
+    #[inline]
+    fn default() -> Self {
+        Attr::UNIT
     }
 }
 
@@ -109,6 +126,57 @@ impl Hash for Type<'_> {
 }
 
 impl Eq for Type<'_> {}
+
+/// S5 过渡：属性先以结构化 [`Attribute`] 驻留（`Interners::legacy_attr`）。数值按位入哈希（浮点存的是位，NaN 按位
+/// 相等，与 `PartialEq` 一致）；嵌套的数组 / 字典 / 扩展只按个数与名字入哈希，碰撞再按结构比
+impl Hash for Attribute<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        core::mem::discriminant(self).hash(h);
+        match self {
+            Attribute::Unit => {}
+            Attribute::Bool(b) => b.hash(h),
+            Attribute::Int { value, ty } => {
+                match value {
+                    IntBits::Small(v) => v.hash(h),
+                    IntBits::Big(v) => v.hash(h),
+                }
+                ty.hash(h)
+            }
+            Attribute::Float { value, ty } => {
+                match value {
+                    FloatBits::Narrow(f) => (f.kind, f.bits).hash(h),
+                    FloatBits::Wide(w) => w.hash(h),
+                }
+                ty.hash(h)
+            }
+            Attribute::Str { lit, ty } => (lit, ty).hash(h),
+            Attribute::Type(t) => t.hash(h),
+            Attribute::Array(a) => a.len().hash(h),
+            Attribute::Dict(d) => {
+                d.len().hash(h);
+                for n in d {
+                    n.name.hash(h);
+                }
+            }
+            Attribute::SymbolRef(s) => s.hash(h),
+            Attribute::DenseArray { ty, values } => (ty, values).hash(h),
+            Attribute::Builtin { name, body, ty } => (name, body, ty).hash(h),
+            Attribute::Extended { ext, ty } => (&ext.name, &ext.body, ext.params.len(), ty).hash(h),
+        }
+    }
+}
+
+impl Eq for Attribute<'_> {}
+
+impl Interner<Attribute<'static>> {
+    /// S5 过渡：属性的驻留表，单元属性预置在 [`Attr::UNIT`]（编号 0）
+    pub fn legacy_attrs() -> Self {
+        let t = Self::new();
+        let id = t.intern(Attribute::Unit);
+        debug_assert_eq!(id, Attr::UNIT.0);
+        t
+    }
+}
 
 /// 预置的类型，次序即 [`Ty`] 常量的编号
 const PRESETS: [(Ty, TypeData); 11] = [

@@ -3,7 +3,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
-use crate::{IdMap, Interner, IntoStatic, Operation, Ty, Type, TypeData};
+use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, Operation, Ty, Type, TypeData};
 
 /// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
 /// 所以各处驻留出的句柄可以直接比较
@@ -13,11 +13,13 @@ pub struct Interners {
     syms: Arc<Interner<Box<str>>>,
     /// S2/S3a 过渡（S4 删）：值与 op 结果的类型先以旧的结构化 `Type` 驻留，[`Ty`] 指向这张表
     legacy: Arc<Interner<Type<'static>>>,
+    /// S5 过渡：属性先以旧的结构化 `Attribute` 驻留，[`Attr`] 指向这张表
+    attrs: Arc<Interner<Attribute<'static>>>,
 }
 
 impl Default for Interners {
     fn default() -> Self {
-        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::legacy()) }
+        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::legacy()), attrs: Arc::new(Interner::legacy_attrs()) }
     }
 }
 
@@ -38,6 +40,27 @@ impl Interners {
     #[inline]
     pub fn syms(&self) -> &Interner<Box<str>> {
         &self.syms
+    }
+
+    /// S5 过渡：句柄 `a` 对应的结构化属性（借的是驻留表，与表同寿）
+    #[inline]
+    pub fn legacy_attr(&self, a: Attr) -> &Attribute<'static> {
+        self.attrs.get(a.index())
+    }
+
+    /// S5 过渡：驻留结构化属性，给出句柄；只在第一次见到时拷一份（字符串转成自有）
+    pub fn legacy_attr_id(&self, a: &Attribute<'_>) -> Attr {
+        if matches!(a, Attribute::Unit) {
+            return Attr::UNIT;
+        }
+        Attr::at(self.attrs.intern_by(
+            a,
+            |s, k| {
+                let s: &Attribute<'_> = s;
+                s == k
+            },
+            || a.clone().into_static(),
+        ))
     }
 
     /// S3a 过渡（S4 删）：句柄 `t` 对应的旧结构化类型

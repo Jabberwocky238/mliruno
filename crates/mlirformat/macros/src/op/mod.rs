@@ -688,7 +688,23 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 }
             }
         } else {
-            quote!(let #ranges = op.groups(::mliruno::context::Part::#part, <Self as ::mliruno::context::Op<'_>>::SLOTS, #seg).ok_or(())?;)
+            // 组数编译期已知：自带的分组个数对得上（通常如此）就直接累加成定长数组，不收集各组个数、不按名字找分段属性
+            quote! {
+                let #ranges: [(usize, usize); #n] = match op.group_sizes(::mliruno::context::Part::#part) {
+                    __g if __g.len() == #n => {
+                        let mut __at = 0usize;
+                        ::core::array::from_fn(|__k| {
+                            let __r = (__at, __at + __g[__k] as usize);
+                            __at = __r.1;
+                            __r
+                        })
+                    }
+                    _ => {
+                        let __v = op.groups(::mliruno::context::Part::#part, <Self as ::mliruno::context::Op<'_>>::SLOTS, #seg).ok_or(())?;
+                        ::core::array::from_fn(|__k| __v[__k])
+                    }
+                };
+            }
         };
         let inits = fs
             .iter()
