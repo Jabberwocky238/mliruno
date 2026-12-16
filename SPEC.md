@@ -2001,10 +2001,12 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 
 格式：`完成：第 N 步 / Sx（谁，提交号，脚本数字 前→后，mlirformat release 编译时间 前→后）`；未完成的写当前状态与卡点。数字取 `python3 scripts/quality/migration_check.py`。
 
+**优先级（用户 12-15）**：mlircontext 落地（T45 S0–S7 + T43 第 0–4 步）最高优先级，影响编译与调试速度。6e0c4d 专做 T45（块频率、json 溢出等让路）；43 收完 E16 第二批即转 T43（排在 Q37/Q38、S41/S42/T44 之前）；data.rs 两人按提交先后串行改；统筹每步优先量编译时间（mlirformat release + dev check）与产物逐字节，排在 m4/m5 之前。扩容 A/B 定之前 S0 按固定上限、不扩容做。
+
 起点（12-15，HEAD 54d6db89c）：U1 27、U2 214、U3 13/49/29/66、U4 99、U5 4、U6 314/340、U7 148、U8 1/54；V1 77、V2 87、V3 40、V4 4、V5 2、V6 53、V7 5、V8 12、V9 5；W1 3。
 
-- **T43 常量存数值**（43）：未开始；排在 E16 第二批 → Q37 → Q38 → S41/S42/T44 之后。
-- **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容 A / B 待用户定；S0 起步中。
+- **T43 常量存数值**（43）：未开始；E16 第二批收完即开始第 0 步。
+- **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容 A / B 待用户定；S0（interner.rs / interned.rs）已写、待 check 提交。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
