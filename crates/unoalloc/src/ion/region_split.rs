@@ -462,9 +462,19 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             self.ctx.ranges[e.index].bundle = rest;
         }
         self.ctx.bundles[rest].ranges = rest_list;
-        // 其余段也提示同一个寄存器：它能用这个寄存器的地方就不必在段间复制（regex search：基址 %8 的环内段分到 x20、
-        // 其余段无提示分到 x24，热环进出各倒一次，约 13M 条搬运）
-        for (b, hint) in [(bundle, plan.reg), (rest, plan.reg)] {
+        // 其余段的提示：段里有固定寄存器的使用（入口形参、调用实参）就取那个寄存器（同 LLVM 拆出的各段按段内拷贝取提示：
+        // epsilon_closure 入口形参每次调用先倒到别的实参寄存器再存栈，约 26M 条搬运）；没有就提示同一个候选寄存器，能用它的
+        // 地方段间不必复制（regex search：基址 %8 环内段 x20、其余段无提示分到 x24，热环进出各倒一次，约 13M 条）
+        let rest_hint = self.ctx.bundles[rest]
+            .ranges
+            .iter()
+            .flat_map(|e| self.ctx.ranges[e.index].uses.iter())
+            .find_map(|u| match u.operand.constraint() {
+                crate::OperandConstraint::FixedReg(p) => Some(p),
+                _ => None,
+            })
+            .unwrap_or(plan.reg);
+        for (b, hint) in [(bundle, plan.reg), (rest, rest_hint)] {
             if !self.ctx.bundles[b].ranges.is_empty() {
                 self.recompute_bundle_properties(b);
                 let prio = self.ctx.bundles[b].prio;
