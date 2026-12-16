@@ -58,7 +58,6 @@ impl InstructionSelect<X86Select> {
         ctrl::register(&mut rules);
         crate::behaviors::register_float(&mut rules, isel::X86);
         crate::behaviors::register_intr(&mut rules, isel::X86);
-        crate::behaviors::register_wide(&mut rules, isel::X86);
         crate::behaviors::register_mem(&mut rules, isel::X86);
         intr::register(&mut rules);
         crate::behaviors::register_rotate(&mut rules, isel::X86);

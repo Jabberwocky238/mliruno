@@ -14,8 +14,8 @@ use alloc::string::String;
 use mlircontext::{FloatKind, OpId, Type, ValueId};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
-use super::{HighBits, Isel, IselTarget, Ret, Select, SelectRule, wide_of};
-use crate::{Rewriter, RuleTable};
+use super::{HighBits, Isel, Ret, wide_of};
+use crate::Rewriter;
 
 /// 结果是不是 `i128`
 pub(super) fn wide_result<'s, 'a: 's, E: Isel<'s, 'a>>(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
@@ -429,8 +429,4 @@ pub(super) fn fp_to_int<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, signed
     let uns = if signed { "" } else { "uns" };
     let p = if E::XLEN == 32 { "di" } else { "ti" };
     libcall(e, op, alloc::format!("__fix{uns}{sfx}{p}"), &[arg], &[Ret::X64, Ret::X64])
-}
-
-/// 登记目标 `T` 的 `i128` 取数 / 存数（其余 `i128` 运算由各 op 的 [`Select`] 先试本文件的同名函数）
-pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
 }
