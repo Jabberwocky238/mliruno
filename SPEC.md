@@ -940,6 +940,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 - `convert-llvm-to-x86` + `x86-regalloc`，SysV x86-64，只用基线指令。标志不进寄存器分配：读标志的 `cmov` / `setcc` / `jcc` 与产生它的比较之间只放 `mov`。
 - **没有达到可用**：x86_64 编 21 个 crate 的依赖，5e703634b 上就有 7 个编不过（crc32fast、foldhash、kern、libm、regex-lite、sha2、zmij）。
   缺 `pause`、线程局部变量、cpuid / xgetbv 内联汇编、fma、sqrt、pshufb / pmulhuw / pclmulqdq / sha256 等内建。
+- 前端在 x86 上把 128 位向量内建逐道拆成标量（`neon_vector` 只放行 aarch64），memchr 的指令数是 LLVM 的十倍以上；`simd_bitmask` 要选成 `pmovmskb`。
 - 另缺：`maxnum` / `minnum`、`atomicrmw` 的 and / or / xor / nand / 最值、被调方 `va_start` / `va_arg`。
 - 32 位值的约定见 12.20.1。
 
@@ -1029,7 +1030,8 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 - 相邻的按函数 pass（`Pass::per_function`）成组：每个函数只借出一次，组内依次跑完再归还。
 - 定位手段：`MLIRUNO_TIME_PASSES=1` 每个 pass 打一行 `MLIRUNO_TIME\t<pass>\t<µs>\t<op 数>\t<函数名>`；
   `MLIRUNO_DUMP_DIR` / `_FILTER` / `_PASSES` 逐 pass 写 IR，`MLIRUNO_SKIP_PASS` 二分。
-- debug（opt-level 0）走单独的短流水线（`passes_debug`，7dad014d1，待测）：只内联 alwaysinline，sroa / mem2reg / instcombine 各一次，再选指令、分配。
+- debug（opt-level 0）走单独的短流水线（`passes_debug`）：只内联 alwaysinline，sroa / mem2reg / instcombine 各一次，再选指令、分配。
+  2026-12-16 实测（7c2f45a46）：单 crate 编译用时合计 18.4 → 8.2 s（LLVM 5.0 s），sha2 1.34 → 0.31 s；debug 产物比原来慢 3.6 倍，仍比 LLVM 的 debug 快一倍。剩下的大头是 mem2reg 与寄存器分配。
 - 待做：合并内容重复的 pass（release 里 instcombine 现跑十余次）；uno-opt 启动登记方言要约 19 ms（x86 编码串在登记时解析，→ 73）。
 - mliruno 自身的编译时间：op 宏只生成 format / verify / asmfmt / mcfmt 与访存数据，宏生成代码里每个 op 各单态化一份的东西只许变少（`migration_check.py` 的 X1、X2）。
 
@@ -1042,7 +1044,7 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 口径（数字与复现步骤见 `BENCHMARK.zh-CN.md`）：21 个 crate 的热点内核 + 36 个小算子，aarch64-linux 原生，和 LLVM 交替跑 5 轮取最小，带同一二进制的空对照；
 同事的编译降级，后端文件前后指纹一致；校验和必须同 LLVM。
 
-**现状（2026-12-16 00:20，d30937e51）**：几何平均 **0.975×**（同一二进制再跑一遍 0.975）。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
+**现状（2026-12-16 00:47，7c2f45a46）**：几何平均 **0.965×**（同场 d30937e51 为 0.972；逐项表是 d30937e51 的）。全量 kern 里 2% 以内的差别可能只是布局位移，用单个 feature 重编或 `MLIRUNO_EXP_LOOPALIGN=32` 排除。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
 
 | 项 | 倍数 | 原因与下一步 |
 |---|---|---|
@@ -1078,7 +1080,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 - 由公共 trait `HighBits` 的关联常量表示：aarch64、x86 为 AnyExt，riscv 为 SignExt。
 - 比 32 位窄的比较、除、算术右移先扩展；`trunc` 不出指令；窄取数用零扩展，只被 `sext` 用到时用符号扩展。
 - 多余扩展由 `behaviors/bits` 的已知位 + `aarch64-ext-elim` / `x86-ext-elim` 消掉；llvm 层不做。
-- x86 的翻转（3eb42f5b2）带来 13 个 crate 编不过，修复 ab01f8a16 待验证；通过后删 x86 里只为旧约定存在的扩展。
+- x86 已翻转（3eb42f5b2、ab01f8a16、7307e95fa）：14 个能编的 crate 总指令数 −2.4%，没有新增编不过的。8 / 16 位比较多补了 movsx（memchr 因此 +7%），要改成直接 `cmp r8, r8`。
 
 #### 12.20.2 目标差异用类型参数
 
