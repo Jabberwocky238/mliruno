@@ -272,13 +272,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if !evictable {
             return alloc;
         }
-        // 只换位：被驱逐的段当场各找一个整段空闲的寄存器（先试本段让出的），任何一段找不到就全部退回——不回队列，不产生新的
+        // 只换位：被驱逐的段当场都换到本段让出的寄存器，任何一段放不下就全部退回——不回队列，不产生新的
         // 拆分 / 溢出（回队列的做法让 inflate decompress 栈读 330 → 393：大函数里被赶走的段找不到整段空的寄存器就被拆开溢出）
         let mut evict: SmallVec<[(LiveBundleIndex, PReg); 4]> =
             conflicts.iter().map(|&b| (b, self.ctx.bundles[b].allocation.as_reg().unwrap())).collect();
         evict.sort_unstable_by_key(|e| e.0);
         evict.dedup_by_key(|e| e.0);
-        let class = self.ctx.spillsets[self.ctx.bundles[bundle].spillset].class;
         let mut tmp = LiveBundleVec::new();
         self.unassign_bundle(bundle);
         for &(b, _) in &evict {
@@ -288,11 +287,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let mut placed = 0;
         if ok {
             let freed = alloc.as_reg().unwrap();
-            let cands: SmallVec<[PReg; 64]> = core::iter::once(freed)
-                .chain(self.env.preferred(class))
-                .chain(self.env.non_preferred(class))
-                .filter(|&r| r != hint)
-                .collect();
+            // 只去本段让出的寄存器：纯交换，寄存器的占用不变，不挤占后面的段（允许去别的空闲寄存器时，第二十六轮 regex
+            // search 的字节串基址 %9 因此找不到寄存器、又溢出到栈上，栈读 36.4 → 47.8M）
+            let cands: SmallVec<[PReg; 1]> = smallvec![freed];
             for &(b, _) in &evict {
                 let req = self.compute_requirement(b);
                 let fits = |r: PReg| match req {
