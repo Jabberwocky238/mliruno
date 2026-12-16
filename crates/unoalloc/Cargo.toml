@@ -20,11 +20,5 @@ bumpalo = { version = "3.16.0", features = ["allocator-api2"] }
 allocator-api2 = { version = "0.2.18", default-features = false, features = ["alloc"] }
 
 [features]
-default = ["std"]
-
-# Currently does nothing, but historically enabled some `std` features such as
-# the `Error` trait.
-std = []
-
 # Enables detailed logging which can be somewhat expensive.
 trace-log = []
