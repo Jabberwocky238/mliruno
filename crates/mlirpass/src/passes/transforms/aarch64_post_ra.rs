@@ -19,12 +19,32 @@ use super::machine::{self, Roles};
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 寄存器分配之后的机器层整理
-#[derive(Default)]
-pub struct Aarch64PostRa;
+pub struct Aarch64PostRa {
+    fl: Flags,
+}
+
+/// 试验开关（建 pass 时读一次，按值传进用到的函数；语义见各用处）：MLIRUNO_EXP_DEADSLOT / LDPW / LDPSKIP / QPOST /
+/// SLOTREG / SLOTLOAD（后两个在 machine::redundant_slot_stores）
+#[derive(Clone, Copy)]
+struct Flags {
+    deadslot: bool,
+    slotreg: bool,
+    slotload: bool,
+    ldpw: bool,
+    ldpskip: bool,
+    qpost: bool,
+}
+
+impl Default for Aarch64PostRa {
+    fn default() -> Self {
+        let on = |n: &str| std::env::var_os(n).is_some();
+        Self { fl: Flags { deadslot: on("MLIRUNO_EXP_DEADSLOT"), slotreg: on("MLIRUNO_EXP_SLOTREG"), slotload: on("MLIRUNO_EXP_SLOTLOAD"), ldpw: on("MLIRUNO_EXP_LDPW"), ldpskip: on("MLIRUNO_EXP_LDPSKIP"), qpost: on("MLIRUNO_EXP_QPOST") } }
+    }
+}
 
 impl Aarch64PostRa {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 
@@ -50,21 +70,21 @@ impl Pass for Aarch64PostRa {
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp, |t| match reg_of(t) {
                 Some((c, Some(n))) => Some((c, n)),
                 _ => None,
-            });
+            }, self.fl.slotreg, self.fl.slotload);
             // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
-            if std::env::var_os("MLIRUNO_EXP_DEADSLOT").is_some() {
+            if self.fl.deadslot {
                 machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));
             }
         }
-        pair_ldst(ssa, cx.dialects(), op);
-        post_index(ssa, cx.dialects(), op);
+        pair_ldst(self.fl, ssa, cx.dialects(), op);
+        post_index(self.fl, ssa, cx.dialects(), op);
         Ok(())
     }
 }
 
 /// 分配之后的窥孔：紧挨着的两条同基址、偏移差 8 的 64 位 `ldr` / `str`（不缩放的立即数偏移）合成 `ldp` / `stp`。
 /// 基址是同一个值，所以两条之间它没被改写（分配保证第一条的结果不占基址的寄存器）；`ldp` 的两个结果寄存器须不同
-fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+fn pair_ldst(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
     let mut blocks = Vec::new();
     let mut stack = vec![root];
     while let Some(o) = stack.pop() {
@@ -77,7 +97,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
     }
     // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPW）：两条 32 位的也配（`ldp w` / `stp w`，偏移差 4）：sha1 的消息字
     // `ldr w, [x, #8]; ldr w, [x, #12]`（LLVM 是 ldp）
-    let ldpw = std::env::var_os("MLIRUNO_EXP_LDPW").is_some();
+    let ldpw = fl.ldpw;
     // 两个数据寄存器都是 64 位：8；都是 32 位（ldpw）：4
     let width = |a: &DataReg, b: &DataReg| match (a, b) {
         (DataReg::Gpr(x), DataReg::Gpr(y)) if x.wide && y.wide => Some(8i64),
@@ -90,7 +110,7 @@ fn pair_ldst(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) 
     // 试验开关（验证中，默认关，MLIRUNO_EXP_LDPSKIP）：两条通用寄存器的读之间隔着一条存进帧（基址 sp）的 `str` 也配：
     // 读的基址是入口块参数（进函数前就有的指针，指不到本函数的帧），`str` 不读后一条读写的寄存器——后一条提到 `str`
     // 之前不改语义。sha1 的消息字 [0] 与 [4] 之间分配插进了溢出的 `str x0, [sp, #16]`
-    let skip = std::env::var_os("MLIRUNO_EXP_LDPSKIP").is_some();
+    let skip = fl.ldpskip;
     let entry_arg = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| match ssa.value(v).def() {
         mlirformat::Def::Arg(b, _) => ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) == Some(b) && aarch64::Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num != Some(31)),
         _ => false,
@@ -197,7 +217,7 @@ fn access_bytes(kind: aarch64::DataKind) -> i64 {
 /// 分配之后的窥孔：`ldr rt, [rn]` 之后同一块里的 `add rn', rn, #k`（`sub` 取 `-k`），`rn'` 与 `rn` 同一个寄存器、
 /// `rn` 只给这两条用、`rt` 不占 `rn` 的寄存器、`-256 <= k <= 255`：合成后变址 `ldr rt, [rn], #k`（同 LLVM
 /// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
-fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
     /// 合成后变址的取数：`ldr`，或配好的 `ldp q`
@@ -219,7 +239,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId)
     let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
     // 试验开关（验证中，默认关）：中间隔着同基址、立即数偏移的取数也行（展开的 `ldr q, [x, #0/16/32/48]` + `add x, x, #64`）：
     // 它们改读回写后的基址、偏移减 `k`（同 LLVM 的 `ldp q, q, [x, #-32]` 配后变址）
-    let mids_ok = std::env::var_os("MLIRUNO_EXP_QPOST").is_some();
+    let mids_ok = fl.qpost;
     let load = |ssa: &SsaCfg<'_>, o: OpId| -> Option<Load> {
         if let Some(l) = ssa.op(o).get::<Ldr>() {
             return Some(Load::One(l));

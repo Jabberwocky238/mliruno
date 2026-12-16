@@ -372,8 +372,11 @@ pub(super) fn redundant_slot_stores(
     is_sp: impl Fn(&Type<'_>) -> bool,
     narrow: impl Fn(&Type<'_>) -> Option<u64>,
     phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
+    slotreg: bool,
+    slotload: bool,
 ) {
-    let by_reg = std::env::var_os("MLIRUNO_EXP_SLOTREG").is_some();
+    // 试验开关 MLIRUNO_EXP_SLOTREG / SLOTLOAD：调用方建 pass 时读一次传进来
+    let by_reg = slotreg;
     // 两个值在同一个寄存器里、同一种类型（按寄存器认时）
     let same = |ssa: &SsaCfg<'_>, a: ValueId, b: ValueId| -> bool {
         a == b || (by_reg && ssa.value(a).ty() == ssa.value(b).ty() && phys(ssa.value(a).ty()).is_some())
@@ -418,7 +421,7 @@ pub(super) fn redundant_slot_stores(
     // 一个块从入口状态走到出口；`dead` 收集多余的写
     // 试验开关 MLIRUNO_EXP_SLOTLOAD（默认关，要 SLOTREG 一起开）：读槽进的寄存器此刻已装着这个槽的值时删掉这次读，结果的用处改用
     // 寄存器里那个值（分配把溢出的值在每个用处前重读：inflate decompress 的环里 `ldr x5, [sp, #0xd0]` 一圈读四次）
-    let by_load = by_reg && std::env::var_os("MLIRUNO_EXP_SLOTLOAD").is_some();
+    let by_load = by_reg && slotload;
     let walk = |ssa: &SsaCfg<'_>, b: BlockId, mut st: Slots, dead: &mut Vec<OpId>, reloads: &mut Vec<(OpId, ValueId)>| -> Slots {
         for o in ssa.block(b).ops() {
             if roles.is_call(ssa, o) {
