@@ -590,6 +590,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         self.remat_edge_consts();
+        self.remat_fixed_copies();
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_loops: self.exp.loop_split, split_cold_calls: self.exp.cold_split };
@@ -1743,6 +1744,41 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         // 重装之后原来的常量可能没人用了：删掉（链从尾往头删）
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
+                if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
+                    self.cx.ssa.op_mut(o).erase();
+                }
+            }
+        }
+    }
+
+    /// 拷进固定寄存器（调用实参、返回值）的值是一条装得出、另有别的用处的常量时，在这条拷贝前单独重装一份给它（同
+    /// [`Self::remat_edge_consts`]，照 LLVM reMaterializeDef）：重装的那份只给这条拷贝用，拷贝提示（`copy_hints`）让它直接
+    /// 分到那个固定寄存器、拷贝两端相同被删掉。serde_json Value::serialize 调 reserve 前 `mov x30, #1; add x2, x30, #0;
+    /// add x3, x30, #0; add x4, x30, #0`，LLVM 是三条 `mov #1` 直接装进实参寄存器
+    fn remat_fixed_copies(&mut self) {
+        let roles = self.isa.roles();
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            for c in self.ssa().block(b).ops().collect::<Vec<_>>() {
+                let Some(s) = roles.copy_src(self.ssa(), c) else { continue };
+                let [r] = self.ssa().op(c).results() else { continue };
+                let (st, rt) = (self.ssa().value(s).ty(), self.ssa().value(*r).ty());
+                // 虚拟寄存器拷进同类的固定寄存器
+                if !matches!((self.isa.reg_of(st), self.isa.reg_of(rt)), (Some((a, None)), Some((b2, Some(_)))) if a == b2) {
+                    continue;
+                }
+                let Some(d) = self.ssa().value(s).defining_op() else { continue };
+                let single = self.ssa().op(d).operands().iter().all(|&x| self.ssa().value(x).defining_op().is_none());
+                if !roles.remat(self.ssa(), d) || !single || self.ssa().value(s).uses().len() < 2 {
+                    continue;
+                }
+                let Some(i) = self.ssa().op(c).operands().iter().position(|&x| x == s) else { continue };
+                let x = self.remat_before(d, c);
+                self.cx.ssa.op_mut(c).set_operand(i, x);
+            }
+        }
+        // 没人用了的原常量删掉
         for b in self.ssa().region(self.region).blocks().to_vec() {
             for o in self.ssa().block(b).ops().collect::<Vec<_>>().into_iter().rev() {
                 if roles.remat(self.ssa(), o) && self.ssa().op(o).results().iter().all(|&r| !self.ssa().value(r).has_uses()) {
