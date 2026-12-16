@@ -388,7 +388,14 @@ impl<'r, 's, 'a, W: Width> Emit<'r, 's, 'a, W> {
                 })
                 .take(RORBLK_MIN)
                 .count();
-            if rotates >= RORBLK_MIN {
+            // 只在被移位的值是加法算出来的时候不折：sha1 的 c = rol(b, 30)、sha256 的 Σ0(a) / Σ1(e) 移的都是本轮加法链算出的 a / e，
+            // 几轮并行、吞吐受限；siphash 折进去的那几条移的是上一步 eor 的结果（v1 = rotl(v1, 13) 之前 v1 ^= v2），照折省一条。
+            // 统筹第十四轮只按块数分时 sha1 0.948 / sha256 0.962 / sha512 0.966，但 sip 1.053
+            let by_add = ssa.value(x.rn).defining_op().is_some_and(|d| {
+                let o = ssa.op(d);
+                o.is::<aarch64::AddShift>() || o.is::<aarch64::AddImm>() || o.is::<aarch64::AddExt>() || o.is::<aarch64::Madd>()
+            });
+            if rotates >= RORBLK_MIN && by_add {
                 return None;
             }
         }
