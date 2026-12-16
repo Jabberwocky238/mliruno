@@ -1048,7 +1048,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         // 读进来是每类一组；经结构体整理成它的分组
         let Some(st) = (entry.ir.restate)(ssa.op(id).data(), ssa.interners()) else {
             // 转不成结构体：先看是不是 property 转换失败（同上游，报在读入阶段）
-            if let Err(m) = (entry.ir.props)(ssa.op(id).data(), ssa.interners()) {
+            if let Err(m) = entry.props(ssa.op(id).data(), ssa.interners()) {
                 let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
                 return self.err(format!("invalid properties {dict} for op {name}: {m}"));
             }
@@ -1056,7 +1056,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         ssa.regroup(id, &st);
         // 同上游：属性的存储类不对时，读入阶段就报（property 转换失败）
-        if let Err(m) = (entry.ir.props)(ssa.op(id).data(), ssa.interners()) {
+        if let Err(m) = entry.props(ssa.op(id).data(), ssa.interners()) {
             let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
             return self.err(format!("invalid properties {dict} for op {name}: {m}"));
         }

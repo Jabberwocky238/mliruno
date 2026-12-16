@@ -22,7 +22,7 @@ use smallvec::SmallVec;
 
 use crate::dialects::x86::SdmTable;
 
-use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, VerifyMsg};
+use crate::{Access, AsmCursor, AsmParse, MemAccess, MemItem, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, PropsFn, SsaCfg, VerifyMsg};
 
 /// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
 /// 注册表里存的是它的 [`OpRecord`]。
@@ -51,10 +51,11 @@ pub struct IrFns {
     pub restate: for<'a> fn(&Operation<'a>, &Interners) -> Option<OperationState<'a>>,
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
     pub default_state: fn() -> OperationState<'static>,
-    /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
-    pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>,
-    /// 读入通用格式时的 property 转换（[`IRVerify::ir_props`]）
-    pub props: fn(&Operation<'_>, &Interners) -> Result<(), String>,
+    /// op 自己的约束（[`IRVerify::VERIFY`]）；转不成结构体时报属性或类型不合法。没有约束的 op 为 `None`（不实例化包装，
+    /// 经 [`OpRecord::verify`] 只查能否转成结构体）
+    verify: Option<fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>>,
+    /// 读入通用格式时的 property 转换（[`IRVerify::PROPS`]，直接存 op 的函数，不经包装）；不用查的为 `None`
+    pub props: Option<PropsFn>,
     /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
     pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
 }
@@ -100,12 +101,13 @@ fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
 
 fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
     let o = ssa.op(op);
-    let t = T::from_op(o.data(), ssa.interners()).map_err(|_| VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", o.name())))?;
+    let t = T::from_op(o.data(), ssa.interners()).map_err(|_| invalid_op(o.data()))?;
     t.ir_verify(ctx, ssa, op)
 }
 
-fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> Result<(), String> {
-    T::ir_props(op, itn)
+/// 转不成结构体时 `verify` 的报错
+fn invalid_op(op: &Operation<'_>) -> VerifyMsg {
+    VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", op.name()))
 }
 
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
@@ -127,8 +129,8 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         accepts: ir_accepts::<T>,
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
-        verify: ir_verify::<T>,
-        props: ir_props::<T>,
+        verify: if <T as IRVerify>::VERIFY.is_some() { Some(ir_verify::<T>) } else { None },
+        props: <T as IRVerify>::PROPS,
         mem_access: ir_mem_access::<T>,
     };
 }
@@ -237,6 +239,20 @@ impl OpRecord {
     /// 原始 `op` 能否转成此 op 结构体
     pub fn accepts(&self, op: &Operation<'_>, itn: &Interners) -> bool {
         (self.ir.accepts)(op, itn)
+    }
+
+    /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
+    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
+        match self.ir.verify {
+            Some(f) => f(ctx, ssa, op),
+            None if self.accepts(ssa.op(op).data(), ssa.interners()) => Ok(()),
+            None => Err(invalid_op(ssa.op(op).data())),
+        }
+    }
+
+    /// 读入通用格式时的 property 转换检查（[`IRVerify::PROPS`]；不用查的为 `Ok`）
+    pub fn props(&self, op: &Operation<'_>, itn: &Interners) -> Result<(), String> {
+        self.ir.props.map_or(Ok(()), |f| f(op, itn))
     }
 
     /// custom 形式的打印（[`IRPrint::PRINT`]）；没有钩子、`op` 转不成结构体或不能写成 custom 形式时为 `None`（写通用格式）
@@ -734,7 +750,7 @@ impl Dialects {
     pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), (OpId, VerifyMsg)> {
         for op in ssa.op(root).preorder() {
             if let Some(r) = self.entry(ssa.op(op).data()) {
-                (r.ir.verify)(ctx, ssa, op).map_err(|m| (op, m))?;
+                r.verify(ctx, ssa, op).map_err(|m| (op, m))?;
             }
         }
         Ok(())

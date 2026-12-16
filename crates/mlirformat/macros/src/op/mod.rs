@@ -615,17 +615,40 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let props = verify::props(&schema, &args.items);
     let mem = mem_access::expand(&schema, &args.items)?;
     let ident = &schema.ident;
+    // 有约束 / property 转换的才生成函数并挂到 `IRVerify::VERIFY` / `PROPS` 钩子上；没有的用缺省的 `None`，注册表不为它实例化包装
+    let (verify_fn, verify_hook) = match &check {
+        Some(check) => (
+            quote! {
+                fn __ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::result::Result<(), ::mliruno::format::VerifyMsg> {
+                    let _ = (ctx, ssa, op);
+                    #check
+                }
+            },
+            quote!(const VERIFY: ::core::option::Option<::mliruno::format::VerifyFn<Self>> = ::core::option::Option::Some(Self::__ir_verify);),
+        ),
+        None => (quote!(), quote!()),
+    };
+    let (props_fn, props_hook) = match &props {
+        Some(props) => (
+            quote! {
+                fn __ir_props(op: &::mliruno::context::Operation<'_>, itn: &::mliruno::context::Interners) -> ::core::result::Result<(), ::std::string::String> {
+                    let _ = itn;
+                    #props
+                }
+            },
+            quote!(const PROPS: ::core::option::Option<::mliruno::format::PropsFn> = ::core::option::Option::Some(Self::__ir_props);),
+        ),
+        None => (quote!(), quote!()),
+    };
     let verify = quote! {
-        impl ::mliruno::format::IRVerify for #ident {
-            fn ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::result::Result<(), ::mliruno::format::VerifyMsg> {
-                let _ = (ctx, op);
-                #check
-            }
+        impl #ident {
+            #verify_fn
+            #props_fn
+        }
 
-            fn ir_props(op: &::mliruno::context::Operation<'_>, itn: &::mliruno::context::Interners) -> ::core::result::Result<(), ::std::string::String> {
-                let _ = itn;
-                #props
-            }
+        impl ::mliruno::format::IRVerify for #ident {
+            #verify_hook
+            #props_hook
         }
     };
     Ok(quote! {

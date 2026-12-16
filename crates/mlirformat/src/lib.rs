@@ -46,7 +46,7 @@ pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fastmath::FastMathFlags;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
-pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, ResultNamesFn, ShadowArgsFn};
+pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, PropsFn, ResultNamesFn, ShadowArgsFn, VerifyFn};
 pub use mem_access::{Access, AccessKind, AccessResource, AccessSize, MemAccess, MemItem};
 pub use location::Location;
 pub use mlirformat_macros as mlir;

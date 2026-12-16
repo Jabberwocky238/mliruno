@@ -51,18 +51,34 @@ pub type ShadowArgsFn<T> = fn(&T, &SsaCfg<'_>, usize) -> Vec<ValueId>;
 ///
 /// 不自动跑，需要时调用；`op` 是 `self` 在 `ssa` 里的 id。报错的文字不带 op 名（调用方加 `'<op 名>' op ` 前缀）。
 pub trait IRVerify {
+    /// op 自己的约束：宏按约束项生成；没有约束项的为 `None`，注册表不为它实例化包装（只查能否转成结构体）
+    const VERIFY: Option<VerifyFn<Self>> = None;
+    /// 读入通用格式时的 property 转换（上游 `setPropertiesFromAttr`）：`<{..}>` 里每项先转成字段的类型，转不成报
+    /// "Invalid attribute `x` in property conversion: <属性>"；再按属性约束项查存储类（报错同）。宏生成；
+    /// 没有 property 也没有属性约束项的为 `None`
+    const PROPS: Option<PropsFn> = None;
+
+    /// 经 [`Self::VERIFY`] 校验（`None` 为没有约束）
     fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
-        let _ = (ctx, ssa, op);
-        Ok(())
+        match Self::VERIFY {
+            Some(f) => f(self, ctx, ssa, op),
+            None => Ok(()),
+        }
     }
 
-    /// 读入通用格式时的 property 转换（上游 `setPropertiesFromAttr`）：`<{..}>` 里每项先转成字段的类型，转不成报
-    /// "Invalid attribute `x` in property conversion: <属性>"；再按属性约束项查存储类（报错同）。宏生成
+    /// 经 [`Self::PROPS`] 做 property 转换检查（`None` 为不用查）
     fn ir_props(op: &Operation<'_>, itn: &Interners) -> Result<(), String>
     where
         Self: Sized,
     {
-        let _ = (op, itn);
-        Ok(())
+        match Self::PROPS {
+            Some(f) => f(op, itn),
+            None => Ok(()),
+        }
     }
 }
+
+/// [`IRVerify::VERIFY`] 钩子
+pub type VerifyFn<T> = fn(&T, &Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>;
+/// [`IRVerify::PROPS`] 钩子（不取结构体：在转成结构体之前就要查）
+pub type PropsFn = fn(&Operation<'_>, &Interners) -> Result<(), String>;

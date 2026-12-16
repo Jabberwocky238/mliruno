@@ -93,7 +93,8 @@ fn vocab_in(ts: TokenStream, out: &mut Vec<Ident>) {
 }
 
 /// 校验函数体；`items` 是 traits(..) 里的项，按写的次序
-pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
+/// 没有约束项时为 `None`（不生成 `__ir_verify`，`IRVerify::VERIFY` 取缺省的 `None`）
+pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
     let operands: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).collect();
     let constraint_items: Vec<(&Ident, Option<&AngleBracketedGenericArguments>, &Vec<Ident>)> =
@@ -222,19 +223,17 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
         }
     }
     if stmts.is_empty() {
-        return Ok(quote! {
-            let _ = ssa;
-            ::core::result::Result::Ok(())
-        });
+        return Ok(None);
     }
-    Ok(quote! {
+    Ok(Some(quote! {
         #(#stmts)*
         ::core::result::Result::Ok(())
-    })
+    }))
 }
 
-/// `ir_props` 的函数体：先逐个 property 转成字段类型（上游 property 转换），再查各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序
-pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
+/// `ir_props` 的函数体：先逐个 property 转成字段类型（上游 property 转换），再查各属性约束项的存储类（`AttrConstraint::check_kind`），按写的次序。
+/// 没有 property 也没有属性约束项时为 `None`（不生成 `__ir_props`，`IRVerify::PROPS` 取缺省的 `None`）
+pub fn props(s: &Schema, items: &[Item]) -> Option<TokenStream> {
     let is_prop = |id: &Ident| s.by_ident(id).is_some_and(|f| matches!(f.role, Role::Prop { .. }));
     let mut vocab = Vec::new();
     let mut stmts = Vec::new();
@@ -251,7 +250,7 @@ pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
     }
     let uses = if vocab.is_empty() { quote!() } else { quote!(#[allow(unused_imports)] use ::mliruno::format::{#(#vocab),*};) };
     // 各 property 先转成字段的类型（上游 setPropertiesFromAttr）：只看 `<{..}>` 里写了的
-    let convs = s.props().map(|f| {
+    let convs: Vec<TokenStream> = s.props().map(|f| {
         let (ty, sp) = (&f.ty, super::spec(f));
         let Role::Prop { name, .. } = &f.role else { unreachable!() };
         quote! {
@@ -261,7 +260,10 @@ pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
                 }
             }
         }
-    });
+    }).collect();
+    if convs.is_empty() && stmts.is_empty() {
+        return None;
+    }
     let kinds = if stmts.is_empty() {
         quote!()
     } else {
@@ -272,12 +274,12 @@ pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
             #(#stmts)*
         }
     };
-    quote! {
+    Some(quote! {
         #uses
         #(#convs)*
         #kinds
         ::core::result::Result::Ok(())
-    }
+    })
 }
 
 /// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
