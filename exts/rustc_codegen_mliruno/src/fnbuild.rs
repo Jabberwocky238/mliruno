@@ -540,6 +540,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         use rustc_abi::PointerKind;
         let p = l.pointee_info_at(&self.cx, Size::ZERO)?;
         let kind = p.safe?;
+        // 可空（Option<&T> / Option<Box<T>> 这类以 null 为空位的）：pointee_info_at 照样给出被指向者（同 rustc），但值域含 0，
+        // rustc 的 adjust_for_rust_scalar 不给 nonnull、dereferenceable 降成 dereferenceable_or_null。原来一律给 nonnull +
+        // dereferenceable：std 的 thread_local lazy::Storage::get_or_init_slow 收 Option<&mut Option<T>>，None 被当成可读、
+        // 读被提前到判空之前（统筹第十五轮 PTRATTR 全 feature 段错误，RandomState::new 的 KEYS）
+        let BackendRepr::Scalar(sc) = l.backend_repr else { return None };
+        let nullable = sc.valid_range(&self.cx).contains(0);
         let flag = |name: &'static str| NamedAttr { name: Str::from(name), value: None };
         let mut d = Vec::new();
         match kind {
@@ -547,9 +553,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             PointerKind::MutableRef { unpin: true } | PointerKind::Box { unpin: true, global: true } => d.push(flag("llvm.noalias")),
             _ => {}
         }
-        d.extend([flag("llvm.nonnull"), flag("llvm.noundef")]);
+        if !nullable {
+            d.push(flag("llvm.nonnull"));
+        }
+        d.push(flag("llvm.noundef"));
         d.push(NamedAttr { name: Str::from("llvm.align"), value: Some(build::int_attr(i128::from(p.align.bytes()), 64)) });
-        if p.size.bytes() > 0 && matches!(kind, PointerKind::SharedRef { frozen: true } | PointerKind::MutableRef { unpin: true }) {
+        if !nullable && p.size.bytes() > 0 && matches!(kind, PointerKind::SharedRef { frozen: true } | PointerKind::MutableRef { unpin: true }) {
             d.push(NamedAttr { name: Str::from("llvm.dereferenceable"), value: Some(build::int_attr(i128::from(p.size.bytes()), 64)) });
         }
         Some(d)
