@@ -11,5 +11,5 @@ pub struct AllReduceOp {
     pub op: Option<Attribute<'static>>,
     pub uniform: bool,
     pub body: RegionId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

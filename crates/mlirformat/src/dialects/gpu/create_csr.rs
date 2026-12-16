@@ -21,8 +21,8 @@ pub struct CreateCsrOp {
     pub col_idxs: ValueId,
     pub values: ValueId,
     #[dtype(is = "!gpu.sparse.spmat_handle")]
-    pub spmat: Type<'static>,
+    pub spmat: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

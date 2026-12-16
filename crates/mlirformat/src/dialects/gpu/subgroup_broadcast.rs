@@ -11,5 +11,5 @@ pub struct SubgroupBroadcastOp {
     pub lane: Vec<ValueId>,
     #[attr(dialect = "gpu<broadcast")]
     pub broadcast_type: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

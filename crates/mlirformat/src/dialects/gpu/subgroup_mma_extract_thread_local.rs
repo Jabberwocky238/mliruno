@@ -10,5 +10,5 @@ pub struct SubgroupMmaExtractThreadLocalOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[dtype(el = matrix)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

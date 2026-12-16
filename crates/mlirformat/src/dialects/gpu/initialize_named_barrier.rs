@@ -8,5 +8,5 @@ use super::*;
 pub struct InitializeNamedBarrierOp {
     #[dtype(is = i32)]
     pub member_count: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

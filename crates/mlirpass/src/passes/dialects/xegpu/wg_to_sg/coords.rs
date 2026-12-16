@@ -8,7 +8,7 @@ use mlircontext::ApInt;
 use crate::consts::ConstQuery;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, index, scf};
 
 use super::super::common::{Ofr, index, tile_offsets};
@@ -106,7 +106,8 @@ pub(super) fn add_right_aligned(rw: &mut Rewriter<'_, '_>, lhs: &[Ofr], rhs: &[O
 
 /// `gpu.subgroup_id`；外层带 `sg_id_range` 的 `scf.if` 起点不为 0 时减去起点。子组数与范围对不上时为 `None`
 pub(super) fn sg_id(rw: &mut Rewriter<'_, '_>, op: OpId, layout: Option<&Layout>, before: OpId) -> Option<ValueId> {
-    let id = rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, before);
+    let result_ty = Ty::INDEX;
+    let id = rw.create_value(&gpu::SubgroupIdOp { result: result_ty, ..Default::default() }, before);
     let Some((start, end)) = range_of(rw, op) else { return Some(id) };
     if let Some(l) = layout
         && l.num_subgroups() != end - start

@@ -17,8 +17,8 @@ pub struct AllocOp {
     pub symbol_operands: Vec<ValueId>,
     #[name = "hostShared"]
     pub host_shared: bool,
-    pub memref: Type<'static>,
+    pub memref: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

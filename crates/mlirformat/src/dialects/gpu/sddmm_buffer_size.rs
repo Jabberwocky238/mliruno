@@ -28,8 +28,8 @@ pub struct SDDMMBufferSizeOp {
     pub compute_type: Attribute<'static>,
     #[name = "bufferSz"]
     #[dtype(is = index)]
-    pub buffer_sz: Type<'static>,
+    pub buffer_sz: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

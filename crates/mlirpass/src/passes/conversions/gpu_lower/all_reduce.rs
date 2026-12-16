@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Shaped, ShapedKind, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, OpId, Shaped, ShapedKind, Str, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, cf, gpu, memref};
 
@@ -39,9 +39,9 @@ impl Gen<'_, '_, '_> {
     fn dim(&mut self, block: bool, d: &str, at: OpId) -> ValueId {
         let dimension = ext("gpu", &alloc::format!("<dim {d}>"));
         let v = if block {
-            self.rw.create_value(&gpu::BlockDimOp { dimension, result: Type::Index, ..Default::default() }, at)
+            self.rw.create_value(&gpu::BlockDimOp { dimension, result: self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(Ty::INDEX)), ..Default::default() }, at)
         } else {
-            self.rw.create_value(&gpu::ThreadIdOp { dimension, result: Type::Index, ..Default::default() }, at)
+            self.rw.create_value(&gpu::ThreadIdOp { dimension, result: self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(Ty::INDEX)), ..Default::default() }, at)
         };
         self.rw.create_value(&arith::IndexCast { input: v, out: self.i32.clone(), ..Default::default() }, at)
     }
@@ -124,7 +124,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn shuffle(&mut self, v: ValueId, offset: ValueId, width: ValueId, at: OpId) -> (ValueId, ValueId) {
-        let s = gpu::ShuffleOp { value: v, offset, width, mode: ext("gpu", "<shuffle_mode xor>"), shuffle_result: self.value.clone(), valid: Type::int(1), ..Default::default() };
+        let s = gpu::ShuffleOp { value: v, offset, width, mode: ext("gpu", "<shuffle_mode xor>"), shuffle_result: self.rw.ssa().interners().legacy_ty(&self.value), valid: self.rw.ssa().interners().legacy_ty(&Type::int(1)), ..Default::default() };
         let o = self.rw.create(&s, at);
         (self.rw.ssa().op(o).result(0), self.rw.ssa().op(o).result(1))
     }
@@ -207,7 +207,8 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         return false;
     }
     let value_ty = r.result.clone();
-    let mut g = Gen { rw, i32: Type::int(32), value: value_ty.clone(), kind: kind.unwrap_or_default(), body: has_body.then_some(op) };
+    let value_t = rw.ssa().interners().legacy_type(value_ty).clone();
+    let mut g = Gen { rw, i32: Type::int(32), value: value_t.clone(), kind: kind.unwrap_or_default(), body: has_body.then_some(op) };
     let at = op;
     let dim_x = g.dim(true, "x", at);
     let dim_y = g.dim(true, "y", at);
@@ -229,7 +230,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
     let active = g.sub(wg, smaller, at);
     let sub = g.subgroup_reduce(active, r.value, at);
     let space = ext("gpu.address_space", "<workgroup>");
-    let buf_ty = Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![mlircontext::Dim::from(SUBGROUP)]), elem: Box::new(value_ty.clone()), extras: vec![space] }));
+    let buf_ty = Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(vec![mlircontext::Dim::from(SUBGROUP)]), elem: Box::new(value_t.clone()), extras: vec![space] }));
     let Some(buf) = workgroup_buffer(g.rw, func, buf_ty) else { return false };
     g.branch(
         first,
@@ -252,7 +253,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         at,
         &mut |g, at| {
             let idx = g.rw.create_value(&arith::IndexCast { input: inv, out: Type::Index, ..Default::default() }, at);
-            let v = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![idx], result: g.rw.ssa().interners().legacy_ty(&value_ty), ..Default::default() }, at);
+            let v = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![idx], result: value_ty, ..Default::default() }, at);
             let res = g.subgroup_reduce(nsub, v, at);
             g.rw.create(&memref::StoreOp { value: res, memref: buf, indices: vec![zero_idx], ..Default::default() }, at);
             Vec::new()
@@ -260,7 +261,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         &mut |_, _| Vec::new(),
     );
     g.barrier(at);
-    let result = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![zero_idx], result: g.rw.ssa().interners().legacy_ty(&value_ty), ..Default::default() }, at);
+    let result = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![zero_idx], result: value_ty, ..Default::default() }, at);
     g.rw.replace(op, &[result]);
     true
 }

@@ -12,7 +12,7 @@ pub struct ThreadIdOp {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'static>>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`、加维度（`%thread_id_x`）

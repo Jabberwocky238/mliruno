@@ -14,5 +14,5 @@ pub struct SubgroupMmaLoadMatrixOp {
     #[attr(int = "index")]
     pub lead_dimension: Attribute<'static>,
     pub transpose: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

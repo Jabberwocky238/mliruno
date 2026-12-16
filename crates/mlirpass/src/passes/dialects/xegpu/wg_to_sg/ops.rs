@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, OpId, Scalar, Shaped, ShapedKind, Traits, Type, ValueId};
+use mlircontext::{Attribute, Const, Dim, OpId, Scalar, Shaped, ShapedKind, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{At, Mapping};
 
@@ -418,7 +418,7 @@ fn convert_layout(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     }
     let elem = c.rw.ssa().interners().legacy_type(cl.result).element_type().owned();
     let Some(md) = slm(c, &shape, &elem, op) else { return false };
-    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
+    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(stores) = coords::coords(c.rw, &input, id, &shape, op) else { return false };
     for (src, cs) in c.st.pieces(cl.source).into_iter().zip(stores) {
         let (dynamic, statics) = dyn_offsets(&cs);
@@ -477,7 +477,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let base_vals: Vec<Scalar> = (0..tr).flat_map(|r| (0..tc).map(move |q| (r, q))).map(|(r, q)| cv.values[(r * cols + q) as usize]).collect();
     let base_attr = Attribute::from(Const { ty: nt.clone(), values: base_vals, elements: true });
     let base = c.rw.create_value(&arith::Constant { value: base_attr, result: nt.clone(), ..Default::default() }, op);
-    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
+    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &wg_shape, op) else { return false };
     let mut strides = vec![c.rw.index_const(col_stride, At::Before(op))];
     if rows > 1 {
@@ -575,7 +575,7 @@ fn step(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<vector::StepOp>() else { return false };
     let Some(shape) = fixed_dims(&s.result) else { return false };
     let Some((l, _, nt, _)) = result_split(c, op) else { return false };
-    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
+    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &shape, op) else { return false };
     let steps = c.rw.create_value(&vector::StepOp { result: nt.clone(), ..Default::default() }, op);
     let mut ps = Vec::new();
@@ -597,7 +597,7 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         (_, Some(cm)) => cm.mask_dim_sizes.clone(),
         _ => return false,
     };
-    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
+    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &shape, op) else { return false };
     let mut ps = Vec::new();
     for o in offs {
@@ -712,7 +712,7 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     }
     let plain = |data: &[i64]| Layout::Plain(LayoutAttr { sg_layout: Some(sg_layout.clone()), sg_data: Some(data.to_vec()), ..LayoutAttr::default() });
     let Some(md) = slm(c, &slm_shape, &elem, op) else { return false };
-    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
+    let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(stores) = coords::coords(c.rw, &plain(&slm_data), id, &slm_shape, op) else { return false };
     for (v, cs) in data.into_iter().zip(stores) {
         let (dynamic, statics) = dyn_offsets(&cs);

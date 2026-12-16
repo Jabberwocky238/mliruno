@@ -180,7 +180,7 @@ impl<'a> Rule<'a> for Load {
     type Root = gpu::SubgroupMmaLoadMatrixOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaLoadMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(t) = Mma::of(&r.res) else { return false };
+        let Some(t) = Mma::of(rw.ssa().interners().legacy_type(r.res)) else { return false };
         let (Some((m, n, k)), Some(res)) = (mnk(&t), t.llvm()) else { return false };
         let Some(ptr) = element_ptr(rw, &self.0, r.src_memref, &r.indices, 0, op) else { return false };
         let stride = Cast::make(rw, op, &llvm::ConstantOp { value: r.lead_dimension.clone(), res: I32, ..Default::default() });
@@ -282,7 +282,7 @@ impl<'a> Rule<'a> for Constant {
     type Root = gpu::SubgroupMmaConstantMatrixOp;
 
     fn rewrite(&self, r: &gpu::SubgroupMmaConstantMatrixOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(st) = Mma::of(&r.res).and_then(|t| t.llvm()) else { return false };
+        let Some(st) = Mma::of(rw.ssa().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
         let mut cst = Cast::operand(rw, &self.0, r.value, op);
         let Some(n) = field_count(&st) else {
             Cast::replace(rw, op, &[cst]);
@@ -341,7 +341,7 @@ impl<'a> Rule<'a> for Elementwise {
         if !matches!(kind.as_str(), "addf" | "mulf" | "divf" | "maxf" | "minf") || r.args.len() != 2 {
             return false;
         }
-        let Some(st) = Mma::of(&r.res).and_then(|t| t.llvm()) else { return false };
+        let Some(st) = Mma::of(rw.ssa().interners().legacy_type(r.res)).and_then(|t| t.llvm()) else { return false };
         let args: Vec<ValueId> = r.args.iter().map(|&v| Cast::operand(rw, &self.0, v, op)).collect();
         let Some(n) = field_count(&st) else {
             let Some(v) = scalar_op(rw, &kind, args[0], args[1], op) else { return false };

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct DynamicSharedMemoryOp {
     #[name = "resultMemref"]
-    pub result_memref: Type<'static>,
+    pub result_memref: Ty,
 }

@@ -5,7 +5,7 @@ use crate::consts::IrBuild;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, FloatKind, OpId, Scalar, Type};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, FloatKind, OpId, Scalar, Ty, Type};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, gpu, memref, nvgpu, vector};
 
@@ -213,7 +213,8 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
     if tiles == 0 {
         return None;
     }
-    let lane = rw.create_value(&gpu::LaneIdOp { result: Type::Index, ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     // lane 号 → 矩阵坐标（MLIR `getLaneIdToLdMatrixMatrixCoord`）
     let per128 = 128 / eb;
     let idx = if reduction_contig { 0 } else { 1 };
@@ -239,7 +240,8 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
 /// 逐寄存器（转置时逐元素）读（MLIR `createNonLdMatrixLoads`）
 fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
     let f = reg_type(w)?;
-    let lane = rw.create_value(&gpu::LaneIdOp { result: Type::Index, ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let vt = operand_type(&f);
     let ve = vt.element_type().owned();
     let fill = rw.create_value(&arith::Constant { value: Attribute::from(Const { ty: ve.clone(), values: vec![Scalar::zero(&ve)?], elements: false }), result: ve.clone(), ..Default::default() }, op);
@@ -279,7 +281,8 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
     let f = reg_type(&w)?;
     let vt = operand_type(&f);
     let pm = perm_map(&t.permutation_map)?;
-    let lane = rw.create_value(&gpu::LaneIdOp { result: Type::Index, ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let row = Type::vector(&[f.per_reg], &[], vt.element_type().owned());
     for i in 0..fixed_dims(&vt)?[0] {
         let id = index(rw, i * f.per_reg, op);

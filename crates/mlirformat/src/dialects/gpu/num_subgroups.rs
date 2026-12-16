@@ -9,5 +9,5 @@ pub struct NumSubgroupsOp {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'static>>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

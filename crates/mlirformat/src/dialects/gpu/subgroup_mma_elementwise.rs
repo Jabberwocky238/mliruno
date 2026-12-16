@@ -10,5 +10,5 @@ pub struct SubgroupMmaElementwiseOp {
     #[name = "opType"]
     #[attr(dialect = "gpu<mma_element_wise")]
     pub op_type: Attribute<'static>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

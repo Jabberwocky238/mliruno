@@ -14,5 +14,5 @@ pub struct SubgroupReduceOp {
     pub cluster_size: Option<Attribute<'static>>,
     #[attr(int = "i32", default = "1")]
     pub cluster_stride: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

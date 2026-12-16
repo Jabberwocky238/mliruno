@@ -8,5 +8,5 @@ use super::*;
 pub struct SubgroupMmaConstantMatrixOp {
     #[dtype(el = res)]
     pub value: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

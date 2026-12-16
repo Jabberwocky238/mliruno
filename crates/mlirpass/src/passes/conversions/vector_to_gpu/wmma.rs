@@ -109,7 +109,7 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
             indices: t.indices.clone(),
             lead_dimension: Attribute::integer(i128::from(stride), Type::Index),
             transpose,
-            res: mma_type(&shape, &elem, frag),
+            res: rw.ssa().interners().legacy_ty(&mma_type(&shape, &elem, frag)),
             ..Default::default()
         };
         let v = rw.create_value(&load, op);
@@ -132,7 +132,8 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         let (Some(a), Some(b), Some(acc)) = (map.get(c.lhs), map.get(c.rhs), map.get(c.acc)) else { return };
         let res = rw.ty_of(acc);
         let old = r.result(0);
-        let v = rw.create_value(&gpu::SubgroupMmaComputeOp { op_a: a, op_b: b, op_c: acc, res, ..Default::default() }, op);
+        let res_ty = rw.ssa().interners().legacy_ty(&res);
+        let v = rw.create_value(&gpu::SubgroupMmaComputeOp { op_a: a, op_b: b, op_c: acc, res: res_ty, ..Default::default() }, op);
         map.set(old, v);
     } else if let Some(k) = r.get::<arith::Constant>() {
         let Ok(cv) = Const::try_from(&k.value) else { return };
@@ -141,14 +142,16 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         let s = rw.create_value(&arith::Constant { value: scalar, result: elem.clone(), ..Default::default() }, op);
         let frag = frag_type(cx, rw, op);
         let shape = fixed_dims(&k.result).unwrap_or_default();
-        let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: s, res: mma_type(&shape, &format!("{elem}"), frag), ..Default::default() }, op);
+        let res_ty = rw.ssa().interners().legacy_ty(&mma_type(&shape, &format!("{elem}"), frag));
+        let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: s, res: res_ty, ..Default::default() }, op);
         map.set(rw.ssa().op(op).result(0), v);
     } else if let Some(b) = r.get::<vector::BroadcastOp>() {
         let frag = frag_type(cx, rw, op);
         let shape = fixed_dims(&b.vector).unwrap_or_default();
         let ty = mma_type(&shape, &format!("{}", b.vector.element_type()), frag);
         let old = r.result(0);
-        let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: b.source, res: ty, ..Default::default() }, op);
+        let res_ty = rw.ssa().interners().legacy_ty(&ty);
+        let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: b.source, res: res_ty, ..Default::default() }, op);
         map.set(old, v);
     } else if let Some(kind) = elementwise_kind(r.name()) {
         let operands = r.operands().to_vec();
@@ -162,7 +165,8 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         }
         let op_type = Attribute::Extended { ext: Box::new(Extended { name: Str::from("gpu"), body: Some(Str::from(format!("<mma_element_wise {kind}>"))), params: alloc::vec::Vec::new() }), ty: None };
         let res_v = r.result(0);
-        let v = rw.create_value(&gpu::SubgroupMmaElementwiseOp { args, op_type, res, ..Default::default() }, op);
+        let res_ty = rw.ssa().interners().legacy_ty(&res);
+        let v = rw.create_value(&gpu::SubgroupMmaElementwiseOp { args, op_type, res: res_ty, ..Default::default() }, op);
         map.set(res_v, v);
     }
 }

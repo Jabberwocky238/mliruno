@@ -12,7 +12,7 @@ pub struct RotateOp {
     #[attr(int = "i32")]
     pub width: Attribute<'static>,
     #[name = "rotateResult"]
-    pub rotate_result: Type<'static>,
+    pub rotate_result: Ty,
     #[dtype(is = i1)]
-    pub valid: Type<'static>,
+    pub valid: Ty,
 }

@@ -176,7 +176,7 @@ impl<'a> Rule<'a> for Shuffle {
     type Root = gpu::ShuffleOp;
 
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = r.shuffle_result.clone();
+        let ty = rw.ssa().interners().legacy_type(r.shuffle_result).clone();
         let none = OverflowFlags::NONE;
         let one = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
         let minus1 = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
@@ -195,7 +195,7 @@ impl<'a> Rule<'a> for Shuffle {
             &nvvm::ShflOp { thread_mask: mask, val: r.value, offset: r.offset, mask_and_clamp: clamp, kind, return_value_and_is_valid: used, res, ..Default::default() },
         );
         if used {
-            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[0]), res: ty, ..Default::default() });
+            let v = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[0]), res: ty.clone(), ..Default::default() });
             let p = Cast::make(rw, op, &llvm::ExtractValueOp { container: shfl, position: super::super::positions(&[1]), res: Type::int(1), ..Default::default() });
             Cast::replace(rw, op, &[v, p]);
         } else {
@@ -213,14 +213,14 @@ impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
     fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let wide = match r.result {
+        let wide = match rw.ssa().interners().legacy_type(r.result) {
             Type::Integer { width: 32, .. } => false,
             Type::Integer { width: 64, .. } => true,
             _ => return false,
         };
         let mask = rw.llvm_const_bits(32, u64::MAX, At::Before(op));
         let v = Cast::make(rw, op, &nvvm::VoteSyncOp { mask, pred: r.predicate, kind: nvvm_attr("vote_sync_kind ballot"), res: I32, ..Default::default() });
-        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: r.result.clone(), ..Default::default() }) } else { v };
+        let v = if wide { Cast::make(rw, op, &llvm::ZExtOp { arg: v, res: rw.ssa().interners().legacy_type(r.result).clone(), ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true
     }

@@ -203,7 +203,7 @@ impl Lower {
     fn alloc(&self, b: &mut Build<'_, '_>, o: OpId) -> Option<()> {
         let r = b.ssa.op(o).get::<gpu::AllocOp>()?;
         let t = self.t;
-        let lay = Layout::of(&t, &r.memref).filter(|l| l.identity)?;
+        let lay = Layout::of(&t, b.ssa.interners().legacy_type(r.memref)).filter(|l| l.identity)?;
         if (r.host_shared && !r.async_token.is_none()) || r.async_dependencies.len() > 1 {
             return Some(());
         }
@@ -222,7 +222,8 @@ impl Lower {
             p = b.value(&llvm::AddrSpaceCastOp { arg: p, res: lay.ptr.clone(), ..Default::default() }, at);
         }
         let desc = Desc::new(b, t, at).build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
-        let m = b.cast_to(desc, &r.memref, at);
+        let h1 = b.ssa.interners().legacy_type(r.memref).clone();
+        let m = b.cast_to(desc, &h1, at);
         if r.async_token.is_none() {
             b.ssa.op_mut(o).replace(&[m]);
         } else {

@@ -19,8 +19,8 @@ pub struct Create2To4SpMatOp {
     pub prune_flag: Option<Attribute<'static>>,
     #[name = "spMat"]
     #[dtype(is = "!gpu.sparse.spmat_handle")]
-    pub sp_mat: Type<'static>,
+    pub sp_mat: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

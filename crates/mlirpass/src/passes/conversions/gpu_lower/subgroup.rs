@@ -207,7 +207,7 @@ impl<'a> Rule<'a> for Broadcast {
     type Root = gpu::SubgroupBroadcastOp;
 
     fn rewrite(&self, r: &gpu::SubgroupBroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = self.0.convert(&r.result);
+        let ty = self.0.convert(rw.ssa().interners().legacy_type(r.result));
         let src = Cast::to(rw, r.src, &ty, op);
         let lane = match (word(&r.broadcast_type), &r.lane[..]) {
             ("specific_lane", [lane]) => Some(*lane),
@@ -242,10 +242,11 @@ impl<'a> Rule<'a> for Ballot {
     type Root = gpu::BallotOp;
 
     fn rewrite(&self, r: &gpu::BallotOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !matches!(r.result, Type::Integer { width: 32 | 64, .. }) {
+        if !matches!(rw.ssa().interners().legacy_type(r.result), Type::Integer { width: 32 | 64, .. }) {
             return false;
         }
-        let v = Cast::make(rw, op, &rocdl::BallotOp { pred: r.predicate, res: r.result.clone(), ..Default::default() });
+        let res = rw.ssa().interners().legacy_type(r.result).clone();
+        let v = Cast::make(rw, op, &rocdl::BallotOp { pred: r.predicate, res, ..Default::default() });
         Cast::replace(rw, op, &[v]);
         true
     }
@@ -267,7 +268,7 @@ impl<'a> Rule<'a> for Shuffle {
 
     fn rewrite(&self, r: &gpu::ShuffleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = r.shuffle_result.clone();
-        let Some(n) = bits(&ty).filter(|b| *b == 32 || *b == 64) else { return false };
+        let Some(n) = bits(rw.ssa().interners().legacy_type(ty)).filter(|b| *b == 32 || *b == 64) else { return false };
         let none = OverflowFlags::NONE;
         let src = lane_id(rw, op);
         let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
@@ -285,9 +286,9 @@ impl<'a> Rule<'a> for Shuffle {
         let two = rw.llvm_const_bits(32, (2) as u64, At::Before(op));
         let lane = Cast::make(rw, op, &llvm::ShlOp { lhs: sel, rhs: two, overflow_flags: none, res: I32, ..Default::default() });
         let v = if n == 32 {
-            let x = if matches!(ty, Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: I32, ..Default::default() }) };
+            let x = if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { r.value } else { Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: I32, ..Default::default() }) };
             let s = Cast::make(rw, op, &rocdl::DsBpermuteOp { index: lane, src: x, res: I32, ..Default::default() });
-            if matches!(ty, Type::Integer { .. }) { s } else { Cast::make(rw, op, &llvm::BitcastOp { arg: s, res: ty.clone(), ..Default::default() }) }
+            if matches!(rw.ssa().interners().legacy_type(ty), Type::Integer { .. }) { s } else { Cast::make(rw, op, &llvm::BitcastOp { arg: s, res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() }) }
         } else {
             let v2 = mlirformat::Cursor::fixed_type("vector<2xi32>");
             let x = Cast::make(rw, op, &llvm::BitcastOp { arg: r.value, res: v2.clone(), ..Default::default() });
@@ -302,7 +303,7 @@ impl<'a> Rule<'a> for Shuffle {
                 let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
                 acc = Cast::make(rw, op, &llvm::InsertElementOp { vector: acc, value: p, position: idx, res: v2.clone(), ..Default::default() });
             }
-            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: ty.clone(), ..Default::default() })
+            Cast::make(rw, op, &llvm::BitcastOp { arg: acc, res: rw.ssa().interners().legacy_type(ty).clone(), ..Default::default() })
         };
         Cast::replace(rw, op, &[v, active]);
         true

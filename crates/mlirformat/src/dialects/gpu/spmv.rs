@@ -26,5 +26,5 @@ pub struct SpMVOp {
     pub compute_type: Attribute<'static>,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

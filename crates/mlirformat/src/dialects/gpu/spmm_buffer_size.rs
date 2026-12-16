@@ -28,8 +28,8 @@ pub struct SpMMBufferSizeOp {
     pub compute_type: Attribute<'static>,
     #[name = "bufferSzs"]
     #[dtype(is = index)]
-    pub buffer_szs: Vec<Type<'static>>,
+    pub buffer_szs: Vec<Ty>,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

@@ -12,12 +12,12 @@ pub struct SpMatGetSizeOp {
     #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: ValueId,
     #[dtype(is = index)]
-    pub rows: Type<'static>,
+    pub rows: Ty,
     #[dtype(is = index)]
-    pub cols: Type<'static>,
+    pub cols: Ty,
     #[dtype(is = index)]
-    pub nnz: Type<'static>,
+    pub nnz: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

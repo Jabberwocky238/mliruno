@@ -37,7 +37,7 @@ pub struct LaunchFunc {
     pub kernel: Attribute<'static>,
     pub cooperative: bool,
     #[name = "asyncToken"]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }
 
 /// `(%a, %b, %c)`
@@ -58,7 +58,7 @@ impl<'a> IRParse<'a> for LaunchFunc {
         let mut f = LaunchFunc::default();
         let (mut async_object_ty, mut kernel_operands_ty) = (Vec::new(), Vec::new());
         if p.eat_kw("async") {
-            f.async_token = Some(token.clone());
+            f.async_token = Some(ssa.interners().legacy_ty(&token));
         }
         if p.eat("[") {
             f.async_dependencies = p.list("]", |p| p.value(ssa))?;

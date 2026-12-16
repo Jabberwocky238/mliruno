@@ -36,8 +36,8 @@ pub struct SpGEMMWorkEstimationOrComputeOp {
     pub kind: Attribute<'static>,
     #[name = "bufferSzNew"]
     #[dtype(is = index)]
-    pub buffer_sz_new: Type<'static>,
+    pub buffer_sz_new: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

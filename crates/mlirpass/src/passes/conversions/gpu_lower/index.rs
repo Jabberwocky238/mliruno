@@ -255,11 +255,17 @@ impl<'a> Rule<'a> for GlobalId {
 
     fn rewrite(&self, r: &gpu::GlobalIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let index = r.result.clone();
-        let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
-        let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
-        let mul = rw.create_value(&arith::MulI { lhs: bid, rhs: bdim, result: index.clone(), ..Default::default() }, op);
-        let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
-        let add = rw.create_value(&arith::AddI { lhs: tid, rhs: mul, result: index, ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(index));
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(result_ty));
+        let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension.clone(), result: result_ty, ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(index));
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(result_ty));
+        let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension.clone(), result: result_ty, ..Default::default() }, op);
+        let mul = rw.create_value(&arith::MulI { lhs: bid, rhs: bdim, result: rw.ssa().interners().legacy_type(index).clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(index));
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(result_ty));
+        let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension.clone(), result: result_ty, ..Default::default() }, op);
+        let add = rw.create_value(&arith::AddI { lhs: tid, rhs: mul, result: rw.ssa().interners().legacy_type(index).clone(), ..Default::default() }, op);
         rw.replace(op, &[add]);
         true
     }

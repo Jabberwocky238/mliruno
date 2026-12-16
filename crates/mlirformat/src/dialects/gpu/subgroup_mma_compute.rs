@@ -14,5 +14,5 @@ pub struct SubgroupMmaComputeOp {
     pub op_c: ValueId,
     pub a_transpose: bool,
     pub b_transpose: bool,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

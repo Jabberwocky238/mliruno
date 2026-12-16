@@ -15,7 +15,7 @@ pub struct WarpExecuteOnLane0Op {
     pub warp_size: Attribute<'static>,
     #[name = "warpRegion"]
     pub warp_region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
@@ -43,7 +43,7 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
             }
         }
         if p.eat("->") {
-            f.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            f.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         f.warp_region = p.region(ctx, ssa)?;
         p.close_region(ssa, f.warp_region, "gpu.yield");
@@ -64,7 +64,7 @@ impl IRPrint for WarpExecuteOnLane0Op {
             out.push_str(&format!(" args({} : {})", p.values(&self.args), mlircontext::Type::join(&ts)));
         }
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push(' ');
         if self.results.is_empty() {

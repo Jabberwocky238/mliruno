@@ -10,8 +10,8 @@ pub struct SpGEMMCreateDescrOp {
     #[dtype(is = "!gpu.async.token")]
     pub async_dependencies: Vec<ValueId>,
     #[dtype(is = "!gpu.sparse.spgemmop_handle")]
-    pub desc: Type<'static>,
+    pub desc: Ty,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_token: Option<Type<'static>>,
+    pub async_token: Option<Ty>,
 }

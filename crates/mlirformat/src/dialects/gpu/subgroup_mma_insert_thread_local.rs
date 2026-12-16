@@ -11,5 +11,5 @@ pub struct SubgroupMmaInsertThreadLocalOp {
     pub matrix: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }
