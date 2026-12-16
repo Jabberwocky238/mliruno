@@ -1924,6 +1924,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 
 - Q37 完成（1f，394e3d45c，48 个文件 85 处：get::<T>().is_some() → is::<T>()、op(..).get::<T>().is_none() → !is::<T>()；is_some_and 的 90 处用到了结构体，不动）。Q38 并入 T45 S6（计划里本就是"用已有 kind、U8a 改 kind 区间"），不单独做；设计点：is::<T>() 取 T 的编号——统筹倾向宏生成编译期常量 ID（方言名 + op 名的 64 位哈希，注册时校验不撞），不依赖 Dialects 实例，S6 时与 6e0c4d 定。
 - U1 + F18 / F19 改派 1f（43 在 op 宏瘦身 / T43 第 4 步）：instcombine 被当工具库的 cint / width / mask / compare 挪到 llvm 方言公共层；width 7 份、konst 8 份、int_width 3 份、各后端 const_int 收一份；U1 27 → 0。
+  - 完成：F18（1f）：instcombine 不再被当工具库——cint → ConstQuery::const_u64（9df69cba5）、width → Type::scalar_int_width（8d989398d + 补漏 3f2be4158）、llvm_int_const / konst / konst_i1 合并为 IrBuild::llvm_const_bits（f5107f807）、mask → ApInt::low_bits、compare → ICmpPredicate::holds（9f35e600a）；除 InstCombine 本身已无文件 import instcombine。U1 27 → 24。进行中：int_width 3 份、读常量的 konst 收进 ConstQuery、后端 const_int。
 - **op 宏瘦身（用户 12-15 定，最高优先级，与 T43 / T45 同级，立即落地）**：op 宏只保留用户设计的 format、verify、asmfmt、mc 四块；其余冗余移出，不再往 op 宏加东西。
   1. 钩子有无：不走宏参数、不用 CUSTOM_* bool 常量。钩子 trait 关联常量 `const RESULT_NAMES: Option<fn(&Self, &SsaCfg<'_>) -> ..> = None;`（ARG_NAMES / SHADOW_ARGS / 自定义 PRINT 同理），op 作者在自己的 impl 里写 `Some(Self::xxx)`；registry 的 IrFns 对应格子改 `Option<fn>`，OF 里 `T::XXX.map(..)`，None 的 op 不实例化包装（统筹按 rlib 符号数核对：改前各 2628 份）；OpRecord 加方法统一调用（None → 默认），调用方不分 custom / 非 custom；宏里 has_names 检测、CUSTOM_RESULT_NAMES 与 debug_assert 同提交删。→ 73。
   2. OpRecord::accepts（registry.rs:228）用 restate 整个解码再重建只为 is_some，改为只检查不重建。→ 73。
