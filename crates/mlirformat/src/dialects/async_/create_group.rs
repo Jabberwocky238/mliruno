@@ -10,5 +10,5 @@ pub struct CreateGroupOp {
     #[dtype(is = index)]
     pub size: ValueId,
     #[dtype(stripped = "!async.group")]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

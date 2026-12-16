@@ -17,7 +17,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, FunctionType, IdMap, IdSet, IntoStatic, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, FunctionType, IdMap, IdSet, IntoStatic, NamedAttr, OpId, RegionId, Str, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, cf, func};
 use mlirformat::{At, Cursor, Exec, Mapping, SsaCfg, SymbolOp, Table};
 
@@ -77,10 +77,13 @@ impl<'c> Lowering<'c> {
         let stateful = results.first().is_some_and(|t| *t == token_ty());
         let mut b = self.build(ssa);
         let at = At::End(entry);
-        let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: token_ty(), ..Default::default() }, at));
-        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| b.value(&async_::RuntimeCreateOp { result: t.clone(), ..Default::default() }, at)).collect();
-        let id = b.value(&async_::CoroIdOp { id: Cursor::fixed_type("!async.coro.id"), ..Default::default() }, at);
-        let handle = b.value(&async_::CoroBeginOp { id, handle: Cursor::fixed_type("!async.coro.handle"), ..Default::default() }, at);
+        let result_ty = b.ssa.interners().legacy_ty(&token_ty());
+        let token = stateful.then(|| b.value(&async_::RuntimeCreateOp { result: result_ty, ..Default::default() }, at));
+        let values: Vec<ValueId> = results[usize::from(stateful)..].iter().map(|t| { let result = b.ssa.interners().legacy_ty(t); b.value(&async_::RuntimeCreateOp { result, ..Default::default() }, at) }).collect();
+        let id_ty = b.ssa.interners().legacy_ty(&Cursor::fixed_type("!async.coro.id"));
+        let id = b.value(&async_::CoroIdOp { id: id_ty, ..Default::default() }, at);
+        let handle_ty = b.ssa.interners().legacy_ty(&Cursor::fixed_type("!async.coro.handle"));
+        let handle = b.value(&async_::CoroBeginOp { id, handle: handle_ty, ..Default::default() }, at);
         b.op(&cf::Br { dest: original, ..Default::default() }, at);
         let cleanup = ssa.region_mut(fo.body).add_block();
         let suspend = ssa.region_mut(fo.body).add_block();
@@ -175,7 +178,7 @@ impl<'c> Lowering<'c> {
         }
         let mut unwrapped = Vec::with_capacity(no);
         for &a in &args[nd..nd + no] {
-            let inner = value_inner(b.ssa.value(a).ty());
+            let inner = value_inner(b.ssa.value(a).ty()).map(|t| b.ssa.interners().legacy_ty(&t));
             unwrapped.push(b.value(&async_::AwaitOp { operand: a, result: inner, ..Default::default() }, At::End(entry)));
         }
         let mut map = Mapping::new();
@@ -197,7 +200,8 @@ impl<'c> Lowering<'c> {
         let dest = ssa.op(br).get::<cf::Br>().expect("cf.br").dest;
         let at = At::End(coro.entry);
         let mut b = self.build(ssa);
-        let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: Cursor::fixed_type("!async.coro.state"), ..Default::default() }, at);
+        let state_ty = b.ssa.interners().legacy_ty(&Cursor::fixed_type("!async.coro.state"));
+        let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: state_ty, ..Default::default() }, at);
         b.op(&async_::RuntimeResumeOp { handle: coro.handle, ..Default::default() }, at);
         let destroy = self.destroy_block(ssa, f);
         self.build(ssa).op(&async_::CoroSuspendOp { state, suspend_dest: coro.suspend, resume_dest: dest, cleanup_dest: destroy, ..Default::default() }, at);
@@ -236,7 +240,8 @@ impl<'c> Lowering<'c> {
             let f = f.expect("协程函数");
             let coro = self.coros[&f].clone();
             let mut b = self.build(ssa);
-            let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: Cursor::fixed_type("!async.coro.state"), ..Default::default() }, At::Before(op));
+            let state_ty = b.ssa.interners().legacy_ty(&Cursor::fixed_type("!async.coro.state"));
+            let state = b.value(&async_::CoroSaveOp { handle: coro.handle, state: state_ty, ..Default::default() }, At::Before(op));
             b.op(&async_::RuntimeAwaitAndResumeOp { operand, handle: coro.handle, ..Default::default() }, At::Before(op));
             let suspended = ssa.op(op).parent_block().expect("在块里");
             let resume = ssa.op_mut(op).split_block();
@@ -245,13 +250,13 @@ impl<'c> Lowering<'c> {
             let continuation = ssa.op_mut(op).split_block();
             let err = self.set_error_block(ssa, f);
             let mut b = self.build(ssa);
-            let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Type::I1, ..Default::default() }, At::End(resume));
+            let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::End(resume));
             b.op(&cf::CondBr { condition: is_error, true_dest: err, false_dest: continuation, ..Default::default() }, At::End(resume));
             at = At::Start(continuation);
         } else {
             let mut b = self.build(ssa);
             b.op(&async_::RuntimeAwaitOp { operand, ..Default::default() }, At::Before(op));
-            let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Type::I1, ..Default::default() }, At::Before(op));
+            let is_error = b.value(&async_::RuntimeIsErrorOp { operand, is_error: Ty::I1, ..Default::default() }, At::Before(op));
             let one = b.value(&arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, At::Before(op));
             let not_error = b.value(&arith::XOrI { lhs: is_error, rhs: one, result: Type::I1, ..Default::default() }, At::Before(op));
             b.op(&cf::Assert { arg: not_error, msg: String::from("Awaited async operand is in error state"), ..Default::default() }, At::Before(op));
@@ -260,7 +265,8 @@ impl<'c> Lowering<'c> {
         let results = ssa.op(op).results().to_vec();
         if let [r] = results[..] {
             let ty = ssa.value(r).ty().clone().into_static();
-            let v = self.build(ssa).value(&async_::RuntimeLoadOp { storage: operand, result: ty, ..Default::default() }, at);
+            let h1 = ssa.interners().legacy_ty(&ty);
+            let v = self.build(ssa).value(&async_::RuntimeLoadOp { storage: operand, result: h1, ..Default::default() }, at);
             ssa.op_mut(op).replace(&[v]);
         } else {
             ssa.op_mut(op).erase();
@@ -430,7 +436,7 @@ impl Pass for AsyncToAsyncRuntime {
                 let v = l.build(ssa).value(&async_::RuntimeCreateGroupOp { size: g.size, result: g.result.clone(), ..Default::default() }, At::Before(op));
                 ssa.op_mut(op).replace(&[v]);
             } else if let Some(g) = ssa.op(op).get::<async_::AddToGroupOp>() {
-                let v = l.build(ssa).value(&async_::RuntimeAddToGroupOp { operand: g.operand, group: g.group, rank: Type::Index, ..Default::default() }, At::Before(op));
+                let v = l.build(ssa).value(&async_::RuntimeAddToGroupOp { operand: g.operand, group: g.group, rank: Ty::INDEX, ..Default::default() }, At::Before(op));
                 ssa.op_mut(op).replace(&[v]);
             } else {
                 l.lower(ssa, op, true, false);
@@ -477,7 +483,7 @@ impl Pass for AsyncFuncToAsyncRuntime {
                 continue;
             }
             if let Some(c) = ssa.op(op).get::<async_::CallOp>() {
-                let results = c.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
+                let results = c.results.iter().map(|t| ssa.interners().legacy_ty(ssa.interners().legacy_type(*t))).collect();
                 let call = l.build(ssa).op(&func::Call { callee: c.callee.clone(), operands: c.operands.clone(), results, ..Default::default() }, At::Before(op));
                 let rs = ssa.op(call).results().to_vec();
                 ssa.op_mut(op).replace(&rs);

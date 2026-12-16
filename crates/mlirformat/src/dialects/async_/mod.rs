@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;

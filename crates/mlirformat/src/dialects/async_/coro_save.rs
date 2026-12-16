@@ -10,5 +10,5 @@ pub struct CoroSaveOp {
     #[dtype(is = "!async.coro.handle")]
     pub handle: ValueId,
     #[dtype(is = "!async.coro.state")]
-    pub state: Type<'static>,
+    pub state: Ty,
 }

@@ -12,7 +12,7 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 )]
 pub struct AwaitOp {
     pub operand: ValueId,
-    pub result: Option<Type<'static>>,
+    pub result: Option<Ty>,
 }
 
 /// `!async.value<T>` 的 `T`
@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for AwaitOp {
         let operand = p.value(ssa)?;
         p.expect(":")?;
         let ty = p.ty()?;
-        let result = unwrapped(&ty);
+        let result = unwrapped(&ty).map(|t| ssa.interners().legacy_ty(&t));
         p.typed(ssa, operand, ty);
         p.ws();
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

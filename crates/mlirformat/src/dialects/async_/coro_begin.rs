@@ -10,5 +10,5 @@ pub struct CoroBeginOp {
     #[dtype(is = "!async.coro.id")]
     pub id: ValueId,
     #[dtype(is = "!async.coro.handle")]
-    pub handle: Type<'static>,
+    pub handle: Ty,
 }

@@ -16,9 +16,9 @@ pub struct ExecuteOp {
     pub dependencies: Vec<ValueId>,
     #[name = "bodyOperands"]
     pub body_operands: Vec<ValueId>,
-    pub token: Type<'static>,
+    pub token: Ty,
     #[name = "bodyResults"]
-    pub body_results: Vec<Type<'static>>,
+    pub body_results: Vec<Ty>,
     #[name = "bodyRegion"]
     pub body_region: RegionId,
 }
@@ -65,10 +65,11 @@ impl<'a> IRParse<'a> for ExecuteOp {
             p.expect(")")?;
         }
         p.ws();
-        let body_results = if p.eat("->") { p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect() } else { Vec::new() };
+        let body_results: Vec<Type<'static>> = if p.eat("->") { p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect() } else { Vec::new() };
         let attrs = p.opt_attributes()?.into_iter().map(IntoStatic::into_static).collect();
         p.ws();
         let body_region = p.region_with_entry(ctx, ssa, args)?;
+        let (token, body_results) = (ssa.interners().legacy_ty(&token), body_results.iter().map(|t| ssa.interners().legacy_ty(t)).collect());
         Ok(ExecuteOp { dependencies, body_operands, token, body_results, body_region, attrs })
     }
 }
@@ -93,7 +94,8 @@ impl IRPrint for ExecuteOp {
                 .collect();
             out.push_str(&alloc::format!(" ({})", items.join(", ")));
         }
-        match &self.body_results[..] {
+        let body_results: Vec<&Type<'static>> = self.body_results.iter().map(|&t| ssa.interners().legacy_type(t)).collect();
+        match &body_results[..] {
             [] => {}
             [t] => out.push_str(&alloc::format!(" -> {t}")),
             ts => out.push_str(&alloc::format!(" -> ({})", ts.iter().map(|t| alloc::format!("{t}")).collect::<Vec<_>>().join(", "))),

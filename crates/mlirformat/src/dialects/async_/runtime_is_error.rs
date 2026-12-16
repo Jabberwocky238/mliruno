@@ -9,5 +9,5 @@ use super::*;
 pub struct RuntimeIsErrorOp {
     pub operand: ValueId,
     #[dtype(is = i1)]
-    pub is_error: Type<'static>,
+    pub is_error: Ty,
 }

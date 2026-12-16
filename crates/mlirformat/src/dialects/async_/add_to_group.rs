@@ -11,5 +11,5 @@ pub struct AddToGroupOp {
     #[dtype(is = "!async.group")]
     pub group: ValueId,
     #[dtype(is = index)]
-    pub rank: Type<'static>,
+    pub rank: Ty,
 }

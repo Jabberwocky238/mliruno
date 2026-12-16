@@ -13,7 +13,7 @@ use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 )]
 pub struct RuntimeLoadOp {
     pub storage: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for RuntimeLoadOp {
@@ -25,6 +25,7 @@ impl<'a> IRParse<'a> for RuntimeLoadOp {
         let ty = p.ty_stripped("!async.value")?;
         let Some(result) = unwrapped(&ty) else { return p.err("expected !async.value type") };
         p.typed(ssa, storage, ty);
+        let result = ssa.interners().legacy_ty(&result);
         Ok(RuntimeLoadOp { storage, result, attrs })
     }
 }

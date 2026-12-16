@@ -7,5 +7,5 @@ use super::*;
     traits(AnyTypeOf<Async_AnyValueOrTokenType>(result))
 )]
 pub struct RuntimeCreateOp {
-    pub result: Type<'static>,
+    pub result: Ty,
 }

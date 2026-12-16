@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct CoroIdOp {
     #[dtype(is = "!async.coro.id")]
-    pub id: Type<'static>,
+    pub id: Ty,
 }

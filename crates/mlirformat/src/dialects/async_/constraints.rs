@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Type, ValueId};
+use mlircontext::{Context, OpId, Ty, Type, ValueId};
 
 use super::await_::unwrapped;
 use super::FuncOp;
@@ -28,8 +28,9 @@ fn is_value(t: &Type<'_>) -> bool {
 /// 等 value 时结果是解开的类型（`AwaitOp::verify`）
 pub struct Await;
 
-impl Constraint<(&ValueId, &Option<Type<'static>>)> for Await {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operand, result): (&ValueId, &Option<Type<'static>>)) -> Result<(), String> {
+impl Constraint<(&ValueId, &Option<Ty>)> for Await {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operand, result): (&ValueId, &Option<Ty>)) -> Result<(), String> {
+        let result = &result.as_ref().map(|&t| ssa.interners().legacy_type(t).clone());
         let arg = ssa.value(*operand).ty();
         if !is_token(arg) && !is_value(arg) {
             return Err(format!("operand #0 must be async value type or async token type, but got '{arg}'"));

@@ -273,13 +273,13 @@ impl<'c> Conv<'c> {
             ssa.op_mut(op).erase();
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateOp>() {
             // 新调用先保留 async 类型（后面的 op 还要按类型选 API），最后统一换成 `!llvm.ptr`
-            if kind(&c.result) == Some(Kind::Token) {
-                let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![c.result.clone()], at);
+            if kind(ssa.interners().legacy_type(c.result)) == Some(Kind::Token) {
+                let call = self.call(ssa, CREATE_TOKEN, Vec::new(), alloc::vec![ssa.interners().legacy_type(c.result).clone()], at);
                 let r = ssa.op(call).result(0);
                 Self::replace(ssa, op, &[r]);
             } else {
                 // 值的字节数：`ptrtoint (gep null[1])`
-                let inner = value_inner(&c.result).unwrap_or(Type::int(8));
+                let inner = value_inner(ssa.interners().legacy_type(c.result)).unwrap_or(Type::int(8));
                 let stored = self.types.convert(&inner);
                 let null = self.b(ssa).value(&llvm::ZeroOp { res: ptr(), ..Default::default() }, at);
                 let gep = self.b(ssa).value(
@@ -293,13 +293,13 @@ impl<'c> Conv<'c> {
                     at,
                 );
                 let size = self.b(ssa).value(&llvm::PtrToIntOp { arg: gep, res: Type::int(64), ..Default::default() }, at);
-                let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![c.result.clone()], at);
+                let call = self.call(ssa, CREATE_VALUE, alloc::vec![size], alloc::vec![ssa.interners().legacy_type(c.result).clone()], at);
                 let r = ssa.op(call).result(0);
                 Self::replace(ssa, op, &[r]);
             }
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeCreateGroupOp>() {
             let size = self.llvm_operand(ssa, c.size, at);
-            let call = self.call(ssa, CREATE_GROUP, alloc::vec![size], alloc::vec![c.result.clone()], at);
+            let call = self.call(ssa, CREATE_GROUP, alloc::vec![size], alloc::vec![ssa.interners().legacy_type(c.result).clone()], at);
             let r = ssa.op(call).result(0);
             Self::replace(ssa, op, &[r]);
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeSetAvailableOp>() {
@@ -349,7 +349,7 @@ impl<'c> Conv<'c> {
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeLoadOp>() {
             let call = self.call(ssa, GET_VALUE_STORAGE, alloc::vec![c.storage], alloc::vec![ptr()], at);
             let p = ssa.op(call).result(0);
-            let ty = self.types.convert(&c.result);
+            let ty = self.types.convert(ssa.interners().legacy_type(c.result));
             let v = self.b(ssa).value(&llvm::LoadOp { addr: p, res: ty, ..Default::default() }, at);
             Self::replace(ssa, op, &[v]);
         } else if let Some(c) = ssa.op(op).get::<async_::RuntimeAddToGroupOp>() {

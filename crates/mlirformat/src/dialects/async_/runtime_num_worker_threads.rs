@@ -7,5 +7,5 @@ use super::*;
     traits(Index(result))
 )]
 pub struct RuntimeNumWorkerThreadsOp {
-    pub result: Type<'static>,
+    pub result: Ty,
 }

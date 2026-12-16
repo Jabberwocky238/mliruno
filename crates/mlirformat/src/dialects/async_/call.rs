@@ -11,5 +11,5 @@ pub struct CallOp {
     pub operands: Vec<ValueId>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

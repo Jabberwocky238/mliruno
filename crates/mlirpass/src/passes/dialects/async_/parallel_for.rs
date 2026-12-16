@@ -177,14 +177,15 @@ impl<'c> Rewrite<'c, '_> {
 
     /// `async.execute { call @callee(operands); async.yield }`，并加进 `group`
     fn execute_call(&self, ssa: &mut SsaCfg<'_>, callee: &str, operands: Vec<ValueId>, group: ValueId, at: At) {
-        let e = self.b(ssa).op(&async_::ExecuteOp { token: token_ty(), ..Default::default() }, at);
+        let h3 = ssa.interners().legacy_ty(&token_ty());
+        let e = self.b(ssa).op(&async_::ExecuteOp { token: h3, ..Default::default() }, at);
         let r = ssa.op(e).regions()[0];
         let body = ssa.region_mut(r).add_block();
         let mut b = self.b(ssa);
         b.op(&func::Call { callee: sym(callee), operands, ..Default::default() }, At::End(body));
         b.op(&async_::YieldOp::default(), At::End(body));
         let token = ssa.op(e).result(0);
-        self.b(ssa).op(&async_::AddToGroupOp { operand: token, group, rank: Type::Index, ..Default::default() }, at);
+        self.b(ssa).op(&async_::AddToGroupOp { operand: token, group, rank: Ty::INDEX, ..Default::default() }, at);
     }
 
     /// 私有函数 `@name(inputs)`（不重名），放在模块末尾；返回（名字，入口块，参数）
@@ -366,7 +367,8 @@ impl<'c> Rewrite<'c, '_> {
         self.yield_at(ssa, Vec::new(), At::End(t));
         let ea = At::End(e);
         let size = self.sub(ssa, block_count, c1, ea);
-        let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: Cursor::fixed_type("!async.group"), ..Default::default() }, ea);
+        let h2 = ssa.interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h2, ..Default::default() }, ea);
         let mut operands = alloc::vec![group, c0, block_count, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
         let mut b = self.b(ssa);
@@ -380,7 +382,8 @@ impl<'c> Rewrite<'c, '_> {
         let c0 = self.index(ssa, 0, at);
         let c1 = self.index(ssa, 1, at);
         let size = self.sub(ssa, block_count, c1, at);
-        let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: Cursor::fixed_type("!async.group"), ..Default::default() }, at);
+        let h1 = ssa.interners().legacy_ty(&Cursor::fixed_type("!async.group"));
+        let group = self.b(ssa).value(&async_::CreateGroupOp { size, result: h1, ..Default::default() }, at);
         let (body, iv) = self.for_op(ssa, c1, block_count, c1, at);
         let mut operands = alloc::vec![iv, block_size];
         operands.extend(Self::block_operands(p, trip_counts, compute));
@@ -444,7 +447,7 @@ impl<'c> Rewrite<'c, '_> {
         let workers = if self.pass.num_workers >= 0 {
             self.index(ssa, i64::from(self.pass.num_workers), at)
         } else {
-            self.b(ssa).value(&async_::RuntimeNumWorkerThreadsOp { result: Type::Index, ..Default::default() }, at)
+            self.b(ssa).value(&async_::RuntimeNumWorkerThreadsOp { result: Ty::INDEX, ..Default::default() }, at)
         };
         let mut scaling = self.f32(ssa, 8.0, at);
         for (begin, factor) in [(4, 4.0f32), (8, 2.0), (16, 1.0), (32, 0.8), (64, 0.6)] {
