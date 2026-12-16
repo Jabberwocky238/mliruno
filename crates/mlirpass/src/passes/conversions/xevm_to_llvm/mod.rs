@@ -182,8 +182,6 @@ fn device_call(b: &mut Build<'_, '_>, op: OpId, name: &str, ret: Option<Type<'st
         ("sym_name", Attribute::Str { lit: Str::from(String::from(name)), ty: None }),
         ("visibility_", Attribute::of_int(0.into(), Type::int(64))),
     ];
-    for (n, v) in extra {
-        b.ssa.op_mut(call).attrs_mut().push(NamedAttr { name: Str::from(n), value: Some(v) });
-    }
+    b.ssa.op_mut(call).edit_attrs(|o, itn| o.extend_attrs(itn, extra.into_iter().map(|(n, v)| NamedAttr { name: Str::from(n), value: Some(v) })));
     Some(call)
 }

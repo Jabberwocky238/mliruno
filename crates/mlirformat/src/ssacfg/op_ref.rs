@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use mlircontext::{BlockId, Ids, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, ValueId};
+use mlircontext::{BlockId, Ids, Interners, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, ValueId};
 
 use super::at::At;
 use super::def::Def;
@@ -346,6 +346,15 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let ops = self.ssa.op(op).preorder().collect::<Vec<_>>();
         self.ssa.drop_uses(&ops);
         self.ssa.take_ops(&ops);
+    }
+
+    /// 改 `op` 的可丢弃属性：把 op 与驻留表一起交给 `f`（用 [`Operation`] 的 `push_attr` / `set_attr` /
+    /// `retain_attrs` 等，与存储无关）
+    #[inline]
+    pub fn edit_attrs<R>(self, f: impl FnOnce(&mut Operation<'a>, &Interners) -> R) -> R {
+        let (ssa, op) = (self.ssa, self.id);
+        let (n, itn) = ssa.node_mut_itn(op);
+        f(&mut n.op, itn)
     }
 
     #[inline]

@@ -341,6 +341,14 @@ impl<'a> SsaCfg<'a> {
     }
 
     #[inline]
+    /// 同 [`Self::node_mut`]，另借出驻留表（两者不相交）
+    fn node_mut_itn(&mut self, op: OpId) -> (&mut OpNode<'a>, &Interners) {
+        match self.ops.get_mut(op) {
+            Some(n) => (n, &self.interners),
+            None => panic!("no op {op:?} (erased, or lent)"),
+        }
+    }
+
     fn node_mut(&mut self, op: OpId) -> &mut OpNode<'a> {
         match self.ops.get_mut(op) {
             Some(n) => n,

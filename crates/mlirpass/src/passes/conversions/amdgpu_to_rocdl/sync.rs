@@ -83,7 +83,7 @@ fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: 
     let fence = llvm::FenceOp { ordering, syncscope: Some(Attribute::Str { lit: Str::from("workgroup"), ty: None }), ..Default::default() };
     let mut st = fence.state(rw.ctx().interners());
     let tag = Extended { name: Str::from("llvm.mmra_tag"), body: Some(Str::from("<\"amdgpu-synchronize-as\":\"local\">")), params: Vec::new() };
-    st.attrs.push(NamedAttr { name: Str::from("llvm.mmra"), value: Some(Attribute::Extended { ext: Box::new(tag), ty: None }) });
+    st.push_attr(rw.ctx().interners(), NamedAttr { name: Str::from("llvm.mmra"), value: Some(Attribute::Extended { ext: Box::new(tag), ty: None }) });
     rw.create_state(String::from("llvm.fence"), st, At::Before(before));
 }
 

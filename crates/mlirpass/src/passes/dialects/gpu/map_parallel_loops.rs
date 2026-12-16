@@ -87,7 +87,7 @@ fn map(ssa: &mut SsaCfg<'_>, o: OpId, level: usize, policy: MappingPolicy) {
             dim_map(processor(level, hw))
         })
         .collect();
-    ssa.op_mut(o).attrs_mut().push(NamedAttr { name: Str::from(String::from("mapping")), value: Some(Attribute::Array(attrs)) });
+    ssa.op_mut(o).edit_attrs(|op, itn| op.push_attr(itn, NamedAttr { name: Str::from(String::from("mapping")), value: Some(Attribute::Array(attrs)) }));
     let next = (level + 1).min(2);
     let body: Vec<OpId> = ssa.region(p.region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
     for c in body {

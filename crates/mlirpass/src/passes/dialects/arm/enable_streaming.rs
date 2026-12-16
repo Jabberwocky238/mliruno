@@ -143,12 +143,9 @@ fn is_tile_op(name: &str) -> bool {
 }
 
 /// 按名字排序插入一个单元属性（已有的不重复加）
-fn insert_unit(attrs: &mut Vec<NamedAttr<'_>>, name: &str) {
-    if attrs.iter().any(|a| a.name == name) {
-        return;
-    }
-    let at = attrs.iter().position(|a| &*a.name > name).unwrap_or(attrs.len());
-    attrs.insert(at, NamedAttr { name: Str::from(alloc::string::String::from(name)), value: None });
+/// 单元属性 `name`
+fn unit(name: &str) -> NamedAttr<'static> {
+    NamedAttr { name: Str::from(alloc::string::String::from(name)), value: None }
 }
 
 impl Pass for EnableArmStreaming {
@@ -166,11 +163,13 @@ impl Pass for EnableArmStreaming {
             if !self.wanted(ssa, f) {
                 continue;
             }
-            let attrs = ssa.op_mut(f).attrs_mut();
-            insert_unit(attrs, &alloc::format!("llvm.{streaming}"));
-            if let Some(za) = self.za.attr() {
-                insert_unit(attrs, &alloc::format!("llvm.{za}"));
-            }
+            let za = self.za.attr();
+            ssa.op_mut(f).edit_attrs(|o, itn| {
+                o.insert_attr_sorted(itn, unit(&alloc::format!("llvm.{streaming}")));
+                if let Some(za) = za {
+                    o.insert_attr_sorted(itn, unit(&alloc::format!("llvm.{za}")));
+                }
+            });
         }
         Ok(())
     }

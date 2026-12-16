@@ -61,7 +61,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut st = OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd)));
-        st.attrs.push(NamedAttr::int("imm8", f.imm8.into()));
+        st.push_attr(itn, NamedAttr::int("imm8", f.imm8.into()));
         st
     }
 

@@ -442,9 +442,7 @@ impl Pass for XeGPUBlocking {
                 continue;
             }
             let name = alloc::format!("layout_result_{i}");
-            let list = ssa.op_mut(o).attrs_mut();
-            list.retain(|x| *x.name != *name);
-            list.push(mlircontext::NamedAttr { name: mlircontext::Str::from(name), value: Some(a) });
+            ssa.op_mut(o).edit_attrs(|op, itn| op.set_attr(itn, mlircontext::NamedAttr { name: mlircontext::Str::from(name), value: Some(a) }));
         }
         self.cleanup.run(cx, ssa, op, exec)?;
         // 上游拼回整值是在展开（已折叠、提前常量）之后，最后一轮折叠时这些 0 常量才被提到所在函数开头

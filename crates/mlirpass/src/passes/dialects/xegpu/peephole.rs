@@ -72,7 +72,7 @@ impl Pass for XeGPUPeepholeOptimizer {
         self.cleanup.run(cx, ssa, op, exec)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in ops {
-            ssa.op_mut(o).attrs_mut().retain(|a| a.value.as_ref().is_none_or(|v| Layout::of(v).is_none()));
+            ssa.op_mut(o).edit_attrs(|op, itn| op.retain_attrs(itn, |_, v| Layout::of(v).is_none()));
         }
         Ok(())
     }

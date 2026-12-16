@@ -76,7 +76,7 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let else_b = b.ssa.region_mut(regions[1]).add_block();
     let h_res = b.ssa.interners().legacy_ty(&res);
     let l = b.op(&llvm::LoadOp { addr: ptr, res: h_res, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(l).attrs_mut().extend(with_cc("cache_control", load_cc(&r.l1_hint, &r.l3_hint)));
+    b.ssa.op_mut(l).edit_attrs(|o, itn| o.extend_attrs(itn, with_cc("cache_control", load_cc(&r.l1_hint, &r.l3_hint))));
     let lv = b.ssa.op(l).result(0);
     b.op(&scf::YieldOp { results: vec![lv], ..Default::default() }, At::End(then_b));
     let e = res.shape().map_or(res.clone(), |_| res.element_type().clone());
@@ -108,7 +108,7 @@ fn store(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::StoreScatterOp
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let s = b.op(&llvm::StoreOp { value: val, addr: ptr, ..Default::default() }, At::End(then_b));
-    b.ssa.op_mut(s).attrs_mut().extend(with_cc("cache_control", store_cc(&r.l1_hint, &r.l3_hint)));
+    b.ssa.op_mut(s).edit_attrs(|o, itn| o.extend_attrs(itn, with_cc("cache_control", store_cc(&r.l1_hint, &r.l3_hint))));
     b.op(&scf::YieldOp { results: vec![], ..Default::default() }, At::End(then_b));
     b.ssa.op_mut(o).erase();
     true

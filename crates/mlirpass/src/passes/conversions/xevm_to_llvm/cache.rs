@@ -126,13 +126,13 @@ impl Annotator {
         } else {
             return false;
         };
-        let Some(pos) = b.ssa.op(o).attrs().iter().position(|a| &*a.name == "cache_control") else { return false };
-        let cc = b.ssa.op(o).attrs()[pos].value.clone();
+        let Some(cc) = b.ssa.op(o).data().attr(b.ssa.interners(), "cache_control").cloned() else { return false };
+        let cc = Some(cc);
         let ptr = b.ssa.op(o).operands()[idx];
         let np = self.annotate(b, o, ptr, cc.as_ref(), load, At::Before(o));
         let mut m = b.ssa.op_mut(o);
         m.set_operand(idx, np);
-        b.ssa.op_mut(o).attrs_mut().remove(pos);
+        b.ssa.op_mut(o).edit_attrs(|op, itn| op.remove_attr(itn, "cache_control"));
         true
     }
 }

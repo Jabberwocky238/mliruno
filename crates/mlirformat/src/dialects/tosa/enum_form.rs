@@ -62,7 +62,7 @@ pub(super) fn parse<'a, T: Op<'a>>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>,
     op.operands_mut().extend(operands);
     let itn = ssa.interners();
     op.result_types_mut().extend(fty.results.iter().map(|t| itn.legacy_ty(t)));
-    op.attrs_mut().extend(attrs);
+    op.extend_attrs(itn, attrs);
     T::from_op(&op, itn).map_or_else(|_| p.err(format!("`{name}`: invalid attributes or types")), Ok)
 }
 

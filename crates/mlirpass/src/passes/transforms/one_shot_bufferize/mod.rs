@@ -320,11 +320,9 @@ impl<'p, 'c> Run<'p, 'c> {
             self.step(ssa, |b| b.rw().update(f, &fo));
         }
         for (r, found) in equivalents {
-            let attrs = ssa.op_mut(r).attrs_mut();
-            attrs.retain(|a| a.name != "__equivalent_func_args__");
             // 属性字典按名字有序
-            let at = attrs.iter().position(|a| &*a.name > "__equivalent_func_args__").unwrap_or(attrs.len());
-            attrs.insert(at, NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(Attribute::Array(found.into_iter().map(Attribute::i64).collect())) });
+            let a = NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(Attribute::Array(found.into_iter().map(Attribute::i64).collect())) };
+            ssa.op_mut(r).edit_attrs(|o, itn| o.set_attr_sorted(itn, a));
         }
     }
 
@@ -426,10 +424,8 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 按名字有序地设置 op 的属性（属性字典有序）
     fn set_attr(ssa: &mut SsaCfg<'_>, o: OpId, name: &str, value: Attribute<'static>) {
-        let attrs = ssa.op_mut(o).attrs_mut();
-        attrs.retain(|a| &*a.name != name);
-        let at = attrs.iter().position(|a| &*a.name > name).unwrap_or(attrs.len());
-        attrs.insert(at, NamedAttr { name: Str::from(String::from(name)), value: Some(value) });
+        let a = NamedAttr { name: Str::from(String::from(name)), value: Some(value) };
+        ssa.op_mut(o).edit_attrs(|op, itn| op.set_attr_sorted(itn, a));
     }
 
     /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、

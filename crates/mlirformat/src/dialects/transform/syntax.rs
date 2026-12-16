@@ -20,6 +20,8 @@ pub(super) struct Form<'a> {
     op: Operation<'a>,
     /// 结果类型：转成结构体时（[`finish`](Self::finish)）才驻留进 op
     results: Vec<Type<'a>>,
+    /// 可丢弃属性：同结果类型，[`finish`](Self::finish) 时才写进 op
+    attrs: Vec<NamedAttr<'a>>,
     groups: Vec<u32>,
     segmented: bool,
 }
@@ -27,7 +29,7 @@ pub(super) struct Form<'a> {
 impl<'a> Form<'a> {
     /// `segmented`：op 有 `AttrSizedOperandSegments`
     pub(super) fn new(name: &'static str, segmented: bool) -> Self {
-        Form { op: Operation::new(name), results: Vec::new(), groups: Vec::new(), segmented }
+        Form { op: Operation::new(name), results: Vec::new(), attrs: Vec::new(), groups: Vec::new(), segmented }
     }
 
     /// 一组 operand（单个、可选、变长都按组记个数）
@@ -65,12 +67,12 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn attr(&mut self, name: &'static str, a: Attribute<'a>) {
-        self.op.attrs_mut().push(mlircontext::NamedAttr::of(name, a));
+        self.attrs.push(mlircontext::NamedAttr::of(name, a));
     }
 
     /// attr-dict 里读到的属性
     pub(super) fn attrs(&mut self, attrs: Vec<NamedAttr<'a>>) {
-        self.op.attrs_mut().extend(attrs);
+        self.attrs.extend(attrs);
     }
 
     /// 动态下标列表 `[%a, 4, ..]`：静态部分记到属性 `attr`，返回动态值（由调用方按 operand 顺序加入）
@@ -160,10 +162,10 @@ impl<'a> Form<'a> {
     pub(super) fn finish<T: Op<'a>>(mut self, ssa: &SsaCfg<'a>, p: &Cursor<'_, 'a>) -> Result<T, ParseError> {
         let itn = ssa.interners();
         self.op.result_types_mut().extend(self.results.iter().map(|t| itn.legacy_ty(t)));
+        self.op.extend_attrs(itn, core::mem::take(&mut self.attrs));
         if self.segmented {
-            // 分组大小放进 properties（`from_op` 从那里读，不会混进可丢弃属性）
-            let sizes: Vec<usize> = self.groups.iter().map(|n| *n as usize).collect();
-            *self.op.props_mut() = vec![mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&sizes))];
+            // 分组大小直接给 op（`from_op` 按它分组，不经分段属性，也就不会混进可丢弃属性）
+            self.op.set_group_sizes(mlircontext::Part::Operands, self.groups.iter().copied());
         }
         let name = self.op.name().clone();
         T::from_op(&self.op, itn).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)

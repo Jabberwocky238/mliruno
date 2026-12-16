@@ -381,6 +381,56 @@ impl<'a> Operation<'a> {
         &mut self.extra.get_or_insert_with(Box::default).attrs
     }
 
+    // ---- 可丢弃属性的写法（与存储无关；`itn` 是建这份 IR 的驻留表，S5b-2 起名字与值都驻留在它里面） ----
+
+    /// 追加可丢弃属性 `a`（不查重名）
+    pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
+        let _ = itn;
+        self.attrs_mut().push(a);
+    }
+
+    /// 依次追加 `attrs`（不查重名）
+    pub fn extend_attrs(&mut self, itn: &Interners, attrs: impl IntoIterator<Item = NamedAttr<'a>>) {
+        for a in attrs {
+            self.push_attr(itn, a);
+        }
+    }
+
+    /// 去掉同名的，再把 `a` 追加在末尾
+    pub fn set_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
+        self.remove_attr(itn, &a.name);
+        self.push_attr(itn, a);
+    }
+
+    /// 去掉同名的，再把 `a` 按名字有序插入（插在第一个名字比它大的之前）
+    pub fn set_attr_sorted(&mut self, itn: &Interners, a: NamedAttr<'a>) {
+        self.remove_attr(itn, &a.name);
+        self.insert_attr_sorted(itn, a);
+    }
+
+    /// 没有同名的才把 `a` 按名字有序插入；有就不动
+    pub fn insert_attr_sorted(&mut self, itn: &Interners, a: NamedAttr<'a>) {
+        if self.has_attr(itn, &a.name) {
+            return;
+        }
+        let attrs = self.attrs_mut();
+        let at = attrs.iter().position(|x| *x.name > *a.name).unwrap_or(attrs.len());
+        attrs.insert(at, a);
+    }
+
+    /// 去掉名为 `name` 的可丢弃属性
+    pub fn remove_attr(&mut self, itn: &Interners, name: &str) {
+        self.retain_attrs(itn, |n, _| n != name);
+    }
+
+    /// 只留 `keep(名字, 值)` 为真的可丢弃属性（unit 属性的值为 `Attribute::Unit`），次序不变
+    pub fn retain_attrs(&mut self, itn: &Interners, mut keep: impl FnMut(&str, &Attribute<'a>) -> bool) {
+        let _ = itn;
+        if let Some(e) = &mut self.extra {
+            e.attrs.retain(|a| keep(&a.name, a.value.as_ref().unwrap_or(Self::UNIT)));
+        }
+    }
+
     #[inline]
     pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
         self.loc = loc;
@@ -506,6 +556,26 @@ impl<'a> OperationState<'a> {
     pub fn attr(mut self, a: NamedAttr<'a>) -> Self {
         self.attrs.push(a);
         self
+    }
+
+    /// 追加可丢弃属性 `a`（同 [`Operation::push_attr`]）
+    pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
+        let _ = itn;
+        self.attrs.push(a);
+    }
+
+    /// 依次追加 `attrs`
+    pub fn with_attrs(mut self, itn: &Interners, attrs: impl IntoIterator<Item = NamedAttr<'a>>) -> Self {
+        for a in attrs {
+            self.push_attr(itn, a);
+        }
+        self
+    }
+
+    /// 可丢弃属性按名字排序（稳定）
+    pub fn sort_attrs(&mut self, itn: &Interners) {
+        let _ = itn;
+        self.attrs.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
     #[inline]

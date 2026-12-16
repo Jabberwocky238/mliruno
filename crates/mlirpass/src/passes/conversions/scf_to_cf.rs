@@ -110,7 +110,8 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
 /// 循环 op 上值属于 llvm 方言的属性（`llvm.loop_annotation` 等）挪到回边的跳转上：LLVM 要求循环元数据挂在
 /// latch 的跳转上（同 MLIR `propagateLoopAttrs`）
 fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
-    let attrs: Vec<_> = b.ssa.op(scf).attrs().iter().filter(|a| matches!(&a.value, Some(Attribute::Extended { ext, .. }) if ext.name.starts_with("llvm."))).cloned().collect();
+    let llvm: Vec<bool> = b.ssa.op(scf).data().attr_list(b.ssa.interners()).map(|(_, v)| matches!(v, Attribute::Extended { ext, .. } if ext.name.starts_with("llvm."))).collect();
+    let attrs: Vec<_> = b.ssa.op(scf).attrs().iter().zip(llvm).filter(|(_, k)| *k).map(|(a, _)| a.clone()).collect();
     b.ssa.op_mut(latch).attrs_mut().extend(attrs);
 }
 

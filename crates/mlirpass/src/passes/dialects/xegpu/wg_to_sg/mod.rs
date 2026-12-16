@@ -347,8 +347,8 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
 }
 
 /// 是布局属性
-fn is_layout(a: &mlircontext::NamedAttr<'_>) -> bool {
-    a.value.as_ref().and_then(Layout::of).is_some()
+fn is_layout(v: &mlircontext::Attribute<'_>) -> bool {
+    Layout::of(v).is_some()
 }
 
 impl Pass for XeGPUWgToSgDistribute {
@@ -390,13 +390,13 @@ impl Pass for XeGPUWgToSgDistribute {
         }
         for &o in &st.strip {
             if ssa.op(o).exists() {
-                ssa.op_mut(o).attrs_mut().retain(|a| !is_layout(a));
+                ssa.op_mut(o).edit_attrs(|op, itn| op.retain_attrs(itn, |_, v| !is_layout(v)));
             }
         }
         // 去掉临时布局属性（MLIR `removeTemporaryLayoutAttrs`）
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in all {
-            ssa.op_mut(o).attrs_mut().retain(|a| !(is_layout(a) && (a.name.starts_with("layout_operand_") || a.name.starts_with("layout_result_"))));
+            ssa.op_mut(o).edit_attrs(|op, itn| op.retain_attrs(itn, |n, v| !(is_layout(v) && (n.starts_with("layout_operand_") || n.starts_with("layout_result_")))));
         }
         Ok(())
     }

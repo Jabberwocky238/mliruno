@@ -30,7 +30,7 @@ impl Pass for RequestCWrappers {
         let funcs: alloc::vec::Vec<OpId> = core::iter::once(op).chain(Split::ops_within(ssa, op, &[])).filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.interners(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).attrs_mut().push(NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None });
+                ssa.op_mut(f).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None }));
             }
         }
         Ok(())

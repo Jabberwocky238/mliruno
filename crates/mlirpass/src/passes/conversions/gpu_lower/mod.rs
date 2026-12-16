@@ -77,14 +77,14 @@ impl Lower {
     fn prepare(ssa: &mut SsaCfg<'_>, m: OpId, v: Vendor) {
         if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.interners(), DATA_LAYOUT) {
             let dl = Attribute::Str { lit: Str::from(AMDGCN_DATA_LAYOUT), ty: None };
-            ssa.op_mut(m).attrs_mut().push(NamedAttr { name: Str::from(DATA_LAYOUT), value: Some(dl) });
+            ssa.op_mut(m).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(DATA_LAYOUT), value: Some(dl) }));
         }
         let Some(&r) = ssa.op(m).regions().first() else { return };
         let Some(&top) = ssa.region(r).blocks().first() else { return };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).data().has_attr(ssa.interners(), EMIT_C_INTERFACE) {
-                ssa.op_mut(f).attrs_mut().push(NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None });
+                ssa.op_mut(f).edit_attrs(|o, itn| o.push_attr(itn, NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None }));
             }
         }
     }
