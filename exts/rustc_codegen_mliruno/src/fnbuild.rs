@@ -11,7 +11,7 @@ use rustc_middle::mir::{self, BasicBlock, BinOp, Body, Local, Operand, Place, Rv
 use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
 use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 
-use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
+use mliruno::context::{ApFloat, ApInt, Attribute, FloatKind, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
@@ -323,6 +323,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         let c = ConstantOp { value: build::int_attr(v, width), res: ty.clone(), ..Default::default() };
         self.push_in(block, ConstantOp::NAME, c.state()).expect("常量有结果")
+    }
+
+    /// 浮点类型 `ty`、位型为 `bits`（`width` 位）的常量属性，写成十六进制位型（解析器读十六进制浮点时也是这个形状）。
+    /// 只给 ApFloat 装不下的宽浮点（f128）用；mlircontext 给出 128 位位型的构造后换掉
+    fn float_bits_attr(bits: u128, width: u64, ty: &Type<'static>) -> Attribute<'static> {
+        let digits = (width / 4) as usize;
+        Attribute::Int { lit: Str::from(format!("0x{bits:0digits$X}")), ty: Some(ty.clone()) }
     }
 
     /// 同 function.rs 的 `int_const`
@@ -1113,9 +1120,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.int_const(&t, v)
             }
             Primitive::Float(f) => {
-                // 同 function.rs：按位模式写十六进制
-                let digits = (f.size().bits() / 4) as usize;
-                let value = Attribute::Int { lit: Str::from(format!("0x{bits:0digits$X}")), ty: Some(t.clone()) };
+                // 按位建浮点常量（≤ 64 位经 ApFloat；f128 的位 ApFloat 装不下，暂按十六进制位型写，等 mlircontext 给出 128 位构造）
+                let value = match (&t, u64::try_from(bits)) {
+                    (Type::Float(kind), Ok(b)) if f.size().bits() <= 64 => match ApFloat::from_bits(*kind, b) {
+                        Some(v) => Attribute::from_float(v, t.clone()),
+                        None => Self::float_bits_attr(bits, f.size().bits(), &t),
+                    },
+                    _ => Self::float_bits_attr(bits, f.size().bits(), &t),
+                };
                 self.val(ConstantOp::NAME, ConstantOp { value, res: t, ..Default::default() }.state())
             }
             Primitive::Pointer(_) if bits == 0 => self.val(ZeroOp::NAME, ZeroOp { res: build::ptr(), ..Default::default() }.state()),
@@ -1507,8 +1519,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let f32_ = *ft == Type::Float(mliruno::context::FloatKind::F32);
         let pow2 = |me: &mut Self, e: i32, neg: bool| -> ValueId {
             let v = if neg { -(2f64.powi(e)) } else { 2f64.powi(e) };
-            let lit = if f32_ { format!("0x{:08X}", (v as f32).to_bits()) } else { format!("0x{:016X}", v.to_bits()) };
-            let value = Attribute::Int { lit: Str::from(lit), ty: Some(ft.clone()) };
+            let bits = if f32_ { ApFloat { kind: FloatKind::F32, bits: u64::from((v as f32).to_bits()) } } else { ApFloat { kind: FloatKind::F64, bits: v.to_bits() } };
+            let value = Attribute::from_float(bits, ft.clone());
             me.val(ConstantOp::NAME, ConstantOp { value, res: ft.clone(), ..Default::default() }.state())
         };
         let r = if signed {
@@ -1519,7 +1531,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let (lo, hi, min, max) = if signed {
             (pow2(self, w as i32 - 1, true), pow2(self, w as i32 - 1, false), i128::MIN >> (128 - w), i128::MAX >> (128 - w))
         } else {
-            let value = Attribute::Float { lit: Str::from("0.0"), ty: Some(ft.clone()) };
+            let value = ConstVal::parse("0.0", ft).expect("浮点类型").into_attr(ft.clone());
             let z = self.val(ConstantOp::NAME, ConstantOp { value, res: ft.clone(), ..Default::default() }.state());
             (z, pow2(self, w as i32, false), 0, -1)
         };
