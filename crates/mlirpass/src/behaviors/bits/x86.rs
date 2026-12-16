@@ -3,7 +3,7 @@
 //! 32 位形式的写（结果是 `x86.r32`）清高 32 位：登记成窄寄存器（[`BitsTable::narrow`]），分析按结果类型收紧已知位；
 //! 带标志结果的运算（结果 + `!x86.eflags`）也按值结果的类型收紧（[`BitsTable::narrow_multi`]）。
 //! 只把结果是虚拟寄存器的 `mov r32, r32`、`movzx`、`movsx`、`movsxd` 当扩展（往物理寄存器搬的不动）；
-//! `movzx r32, r8 | r16` 与 `movsx r64, r8 | r16` 的源宽按编码变体选的行（第 1 行 16 位、第 2 行 8 位，没选行的不当扩展）。
+//! `movzx r32, r8 | r16` 与 `movsx r64, r8 | r16` 的源宽按编码变体选的行（按宽度合并后的绝对行号，见 [`src_bits`]；没选行的不当扩展）。
 
 use mlirformat::dialects::x86::{self, Gpr, Size};
 use mlirformat::SsaCfg;
@@ -12,15 +12,16 @@ use super::{Bits, BitsTable, Ext, Known, KnownMap};
 
 pub(super) fn register(t: &mut BitsTable) {
     t.narrow("x86.r32", 32).narrow_multi();
-    t.add::<x86::MovRr>().add::<x86::MovRi>().add::<x86::MovzxRr32>().add::<x86::MovzxRm32>();
-    t.add::<x86::MovsxRr64>().add::<x86::MovsxRm64>().add::<x86::MovsxdRr>().add::<x86::MovsxdRm>();
+    t.add::<x86::MovRr>().add::<x86::MovRi>().add::<x86::MovzxRr>().add::<x86::MovzxRm>();
+    t.add::<x86::MovsxRr>().add::<x86::MovsxRm>().add::<x86::MovsxdRr>().add::<x86::MovsxdRm>();
 }
 
-/// `movzx` / `movsx` 两行（r16、r8）的源宽：按编码变体选的行（行号从 1 数）；没选行为 `None`
+/// `movzx` / `movsx` 寄存器形式的源宽：按编码变体选的行（合并后的绝对行号，从 1 数：1 = r16,r8、2 = r32,r16、3 = r32,r8、
+/// 4 = r64,r16、5 = r64,r8）；没选行为 `None`
 fn src_bits(enc: x86::EncVariant) -> Option<u8> {
     match enc.0 & 0x7F {
-        1 => Some(16),
-        2 => Some(8),
+        2 | 4 => Some(16),
+        1 | 3 | 5 => Some(8),
         _ => None,
     }
 }
@@ -28,6 +29,11 @@ fn src_bits(enc: x86::EncVariant) -> Option<u8> {
 /// 结果是虚拟寄存器
 fn virt(g: Gpr) -> bool {
     g.num.is_none()
+}
+
+/// 写 32 / 64 位（不是部分写，结果的高位由这条指令定）
+fn full(w: x86::OpWidth) -> bool {
+    matches!(w, x86::OpWidth::W32 | x86::OpWidth::W64)
 }
 
 impl<'a> Bits<'a> for x86::MovRr {
@@ -54,36 +60,50 @@ impl<'a> Bits<'a> for x86::MovRi {
     }
 }
 
-impl<'a> Bits<'a> for x86::MovzxRr32 {
+impl<'a> Bits<'a> for x86::MovzxRr {
     fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        if !full(self.width) {
+            return Known::UNKNOWN;
+        }
         src_bits(self.enc).map_or(Known::zext(32), Known::zext)
     }
 
+    /// `movzx r32, r8 | r16`（虚拟寄存器）
     fn ext(&self) -> Option<Ext> {
         let width = src_bits(self.enc)?;
-        virt(self.dst).then_some(Ext { src: self.src1, width, signed: false })
+        (self.width == x86::OpWidth::W32 && virt(self.dst)).then_some(Ext { src: self.src2, width, signed: false })
     }
 }
 
-impl<'a> Bits<'a> for x86::MovzxRm32 {
+impl<'a> Bits<'a> for x86::MovzxRm {
     fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        if !full(self.width) {
+            return Known::UNKNOWN;
+        }
         Known::zext((self.msize * 8).min(32) as u8)
     }
 }
 
-impl<'a> Bits<'a> for x86::MovsxRr64 {
+impl<'a> Bits<'a> for x86::MovsxRr {
     fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        if self.width != x86::OpWidth::W64 {
+            return Known::UNKNOWN;
+        }
         src_bits(self.enc).map_or(Known::UNKNOWN, Known::sext)
     }
 
+    /// `movsx r64, r8 | r16`（虚拟寄存器）
     fn ext(&self) -> Option<Ext> {
         let width = src_bits(self.enc)?;
-        virt(self.dst).then_some(Ext { src: self.src1, width, signed: true })
+        (self.width == x86::OpWidth::W64 && virt(self.dst)).then_some(Ext { src: self.src2, width, signed: true })
     }
 }
 
-impl<'a> Bits<'a> for x86::MovsxRm64 {
+impl<'a> Bits<'a> for x86::MovsxRm {
     fn known(&self, _ssa: &SsaCfg<'_>, _k: &KnownMap) -> Known {
+        if self.width != x86::OpWidth::W64 {
+            return Known::UNKNOWN;
+        }
         Known::sext((self.msize * 8).min(64) as u8)
     }
 }

@@ -266,7 +266,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
 
     /// `a + b * s`（`s` 为 1 / 2 / 4 / 8）
     pub(super) fn add_scaled(&mut self, a: ValueId, b: ValueId, s: u8) -> ValueId {
-        self.v(&x86::LeaRm64 { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, dst: XV, ..Default::default() })
+        self.v(&x86::LeaRm { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, width: x86::OpWidth::W64, dst: XV, ..Default::default() })
     }
 
     /// 移位量在寄存器里：拷进 `rcx`，按 `cl` 移（`k`：0 左移、1 逻辑右移、2 算术右移）
@@ -282,7 +282,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     /// 符号 `name` 的地址：`lea rd, [rip + name]`
     pub(super) fn addr_of(&mut self, name: &str) -> ValueId {
         let addr = Addr { rip: true, disp: Disp::Symbol(Symbol { name: String::from(name), addend: 0 }), ..Addr::default() };
-        self.v(&x86::LeaRm64 { base: None, index: None, addr, dst: XV, ..Default::default() })
+        self.v(&x86::LeaRm { base: None, index: None, addr, width: x86::OpWidth::W64, dst: XV, ..Default::default() })
     }
 }
 
@@ -416,9 +416,9 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             // 32 位的结果用 `lea r32, m`（地址仍按 64 位算，取低 32 位）
             let rd = self.rd();
             return if rd.size == Size::D {
-                self.v(&x86::LeaRm32 { base: Some(a), index: None, addr: at(c), dst: rd, ..Default::default() })
+                self.v(&x86::LeaRm { base: Some(a), index: None, addr: at(c), width: x86::OpWidth::W32, dst: rd, ..Default::default() })
             } else {
-                self.v(&x86::LeaRm64 { base: Some(a), index: None, addr: at(c), dst: rd, ..Default::default() })
+                self.v(&x86::LeaRm { base: Some(a), index: None, addr: at(c), width: x86::OpWidth::W64, dst: rd, ..Default::default() })
             };
         }
         let k = self.li(c);
@@ -531,8 +531,8 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn sext(&mut self, a: ValueId, w: u32) -> ValueId {
         match w {
             64.. => a,
-            8 => self.v(&x86::MovsxRr64 { src1: a, enc: EncVariant(2), dst: XV, ..Default::default() }),
-            16 => self.v(&x86::MovsxRr64 { src1: a, enc: EncVariant(1), dst: XV, ..Default::default() }),
+            8 => self.v(&x86::MovsxRr { src2: a, enc: EncVariant(5), width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
+            16 => self.v(&x86::MovsxRr { src2: a, enc: EncVariant(4), width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
             32 => self.v(&x86::MovsxdRr { src1: a, dst: XV, ..Default::default() }),
             _ => {
                 let s = (64 - w) as u8;
@@ -547,8 +547,8 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let d = Gpr { size: Size::D, num: None };
         match w {
             64.. => a,
-            8 => self.v(&x86::MovzxRr32 { src1: a, enc: EncVariant(2), dst: d, ..Default::default() }),
-            16 => self.v(&x86::MovzxRr32 { src1: a, enc: EncVariant(1), dst: d, ..Default::default() }),
+            8 => self.v(&x86::MovzxRr { src2: a, enc: EncVariant(3), width: x86::OpWidth::W32, dst: d, ..Default::default() }),
+            16 => self.v(&x86::MovzxRr { src2: a, enc: EncVariant(2), width: x86::OpWidth::W32, dst: d, ..Default::default() }),
             32 => self.v(&x86::MovRr { src: a, rd: d, ..Default::default() }),
             1..=31 => self.and_imm(a, (1u64 << w) - 1),
             _ => {
@@ -807,10 +807,10 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             (rax, self.li_to(0, 2))
         };
         let d = match (signed, W::W32) {
-            (true, true) => self.op(&x86::IdivR32 { src1: b, eax: rax, edx: rdx, eax_out: ax, edx_out: dx, ..Default::default() }),
-            (false, true) => self.op(&x86::DivR32 { src1: b, eax: rax, edx: rdx, eax_out: ax, edx_out: dx, ..Default::default() }),
-            (true, false) => self.op(&x86::IdivR64 { src1: b, rax, rdx, rax_out: ax, rdx_out: dx, ..Default::default() }),
-            (false, false) => self.op(&x86::DivR64 { src1: b, rax, rdx, rax_out: ax, rdx_out: dx, ..Default::default() }),
+            (true, true) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(self.rw.ssa().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
+            (false, true) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W32, rax_out: ax, rdx_out: Some(self.rw.ssa().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
+            (true, false) => self.op(&x86::IdivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(self.rw.ssa().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
+            (false, false) => self.op(&x86::DivR { src1: b, rax, rdx: Some(rdx), width: x86::OpWidth::W64, rax_out: ax, rdx_out: Some(self.rw.ssa().interners().legacy_ty(&dx.to_type())), ..Default::default() }),
         };
         let v = self.rw.ssa().op(d).result(usize::from(rem));
         self.mv_to(v, self.rd())

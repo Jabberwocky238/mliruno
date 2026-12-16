@@ -4,7 +4,7 @@
 use super::{X86, X86Mode};
 use crate::Dialect;
 
-/// 注册全部生成的机器 op（分成 79 个小函数，见 `register_part_*`；只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）
+/// 注册全部生成的机器 op（分成 66 个小函数，见 `register_part_*`；只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）
 pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     register_part_0(d);
     register_part_1(d);
@@ -72,19 +72,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     register_part_63(d);
     register_part_64(d);
     register_part_65(d);
-    register_part_66(d);
-    register_part_67(d);
-    register_part_68(d);
-    register_part_69(d);
-    register_part_70(d);
-    register_part_71(d);
-    register_part_72(d);
-    register_part_73(d);
-    register_part_74(d);
-    register_part_75(d);
-    register_part_76(d);
-    register_part_77(d);
-    register_part_78(d);
 }
 
 #[inline(never)]
@@ -140,69 +127,24 @@ fn register_part_0<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::AdcRm>();
     d.register_asm::<super::scalar::AdcRm>();
     d.register_sdm::<super::scalar::AdcRm>();
-    d.register_op::<super::apx::AdcRmi16>();
-    d.register_asm::<super::apx::AdcRmi16>();
-    d.register_sdm::<super::apx::AdcRmi16>();
-    d.register_op::<super::apx::AdcRmi32>();
-    d.register_asm::<super::apx::AdcRmi32>();
-    d.register_sdm::<super::apx::AdcRmi32>();
-    d.register_op::<super::apx::AdcRmi64>();
-    d.register_asm::<super::apx::AdcRmi64>();
-    d.register_sdm::<super::apx::AdcRmi64>();
-    d.register_op::<super::apx::AdcRmi8>();
-    d.register_asm::<super::apx::AdcRmi8>();
-    d.register_sdm::<super::apx::AdcRmi8>();
-    d.register_op::<super::apx::AdcRmr16>();
-    d.register_asm::<super::apx::AdcRmr16>();
-    d.register_sdm::<super::apx::AdcRmr16>();
-    d.register_op::<super::apx::AdcRmr32>();
-    d.register_asm::<super::apx::AdcRmr32>();
-    d.register_sdm::<super::apx::AdcRmr32>();
-    d.register_op::<super::apx::AdcRmr64>();
-    d.register_asm::<super::apx::AdcRmr64>();
-    d.register_sdm::<super::apx::AdcRmr64>();
-    d.register_op::<super::apx::AdcRmr8>();
-    d.register_asm::<super::apx::AdcRmr8>();
-    d.register_sdm::<super::apx::AdcRmr8>();
+    d.register_op::<super::apx::AdcRmi>();
+    d.register_asm::<super::apx::AdcRmi>();
+    d.register_sdm::<super::apx::AdcRmi>();
+    d.register_op::<super::apx::AdcRmr>();
+    d.register_asm::<super::apx::AdcRmr>();
+    d.register_sdm::<super::apx::AdcRmr>();
     d.register_op::<super::scalar::AdcRr>();
     d.register_asm::<super::scalar::AdcRr>();
     d.register_sdm::<super::scalar::AdcRr>();
-    d.register_op::<super::apx::AdcRri16>();
-    d.register_asm::<super::apx::AdcRri16>();
-    d.register_sdm::<super::apx::AdcRri16>();
-    d.register_op::<super::apx::AdcRri32>();
-    d.register_asm::<super::apx::AdcRri32>();
-    d.register_sdm::<super::apx::AdcRri32>();
-    d.register_op::<super::apx::AdcRri64>();
-    d.register_asm::<super::apx::AdcRri64>();
-    d.register_sdm::<super::apx::AdcRri64>();
-    d.register_op::<super::apx::AdcRri8>();
-    d.register_asm::<super::apx::AdcRri8>();
-    d.register_sdm::<super::apx::AdcRri8>();
-    d.register_op::<super::apx::AdcRrm16>();
-    d.register_asm::<super::apx::AdcRrm16>();
-    d.register_sdm::<super::apx::AdcRrm16>();
-    d.register_op::<super::apx::AdcRrm32>();
-    d.register_asm::<super::apx::AdcRrm32>();
-    d.register_sdm::<super::apx::AdcRrm32>();
-    d.register_op::<super::apx::AdcRrm64>();
-    d.register_asm::<super::apx::AdcRrm64>();
-    d.register_sdm::<super::apx::AdcRrm64>();
-    d.register_op::<super::apx::AdcRrm8>();
-    d.register_asm::<super::apx::AdcRrm8>();
-    d.register_sdm::<super::apx::AdcRrm8>();
-    d.register_op::<super::apx::AdcRrr16>();
-    d.register_asm::<super::apx::AdcRrr16>();
-    d.register_sdm::<super::apx::AdcRrr16>();
-    d.register_op::<super::apx::AdcRrr32>();
-    d.register_asm::<super::apx::AdcRrr32>();
-    d.register_sdm::<super::apx::AdcRrr32>();
-    d.register_op::<super::apx::AdcRrr64>();
-    d.register_asm::<super::apx::AdcRrr64>();
-    d.register_sdm::<super::apx::AdcRrr64>();
-    d.register_op::<super::apx::AdcRrr8>();
-    d.register_asm::<super::apx::AdcRrr8>();
-    d.register_sdm::<super::apx::AdcRrr8>();
+    d.register_op::<super::apx::AdcRri>();
+    d.register_asm::<super::apx::AdcRri>();
+    d.register_sdm::<super::apx::AdcRri>();
+    d.register_op::<super::apx::AdcRrm>();
+    d.register_asm::<super::apx::AdcRrm>();
+    d.register_sdm::<super::apx::AdcRrm>();
+    d.register_op::<super::apx::AdcRrr>();
+    d.register_asm::<super::apx::AdcRrr>();
+    d.register_sdm::<super::apx::AdcRrr>();
     d.register_op::<super::apx::AdcxRm>();
     d.register_asm::<super::apx::AdcxRm>();
     d.register_sdm::<super::apx::AdcxRm>();
@@ -248,73 +190,24 @@ fn register_part_0<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::AddNfRm>();
     d.register_asm::<super::apx::AddNfRm>();
     d.register_sdm::<super::apx::AddNfRm>();
-    d.register_op::<super::apx::AddNfRmi16>();
-    d.register_asm::<super::apx::AddNfRmi16>();
-    d.register_sdm::<super::apx::AddNfRmi16>();
-    d.register_op::<super::apx::AddNfRmi32>();
-    d.register_asm::<super::apx::AddNfRmi32>();
-    d.register_sdm::<super::apx::AddNfRmi32>();
-    d.register_op::<super::apx::AddNfRmi64>();
-    d.register_asm::<super::apx::AddNfRmi64>();
-    d.register_sdm::<super::apx::AddNfRmi64>();
-    d.register_op::<super::apx::AddNfRmi8>();
-    d.register_asm::<super::apx::AddNfRmi8>();
-    d.register_sdm::<super::apx::AddNfRmi8>();
-    d.register_op::<super::apx::AddNfRmr16>();
-    d.register_asm::<super::apx::AddNfRmr16>();
-    d.register_sdm::<super::apx::AddNfRmr16>();
-    d.register_op::<super::apx::AddNfRmr32>();
-    d.register_asm::<super::apx::AddNfRmr32>();
-    d.register_sdm::<super::apx::AddNfRmr32>();
-    d.register_op::<super::apx::AddNfRmr64>();
-    d.register_asm::<super::apx::AddNfRmr64>();
-    d.register_sdm::<super::apx::AddNfRmr64>();
-    d.register_op::<super::apx::AddNfRmr8>();
-    d.register_asm::<super::apx::AddNfRmr8>();
-    d.register_sdm::<super::apx::AddNfRmr8>();
+    d.register_op::<super::apx::AddNfRmi>();
+    d.register_asm::<super::apx::AddNfRmi>();
+    d.register_sdm::<super::apx::AddNfRmi>();
+    d.register_op::<super::apx::AddNfRmr>();
+    d.register_asm::<super::apx::AddNfRmr>();
+    d.register_sdm::<super::apx::AddNfRmr>();
     d.register_op::<super::apx::AddNfRr>();
     d.register_asm::<super::apx::AddNfRr>();
     d.register_sdm::<super::apx::AddNfRr>();
-    d.register_op::<super::apx::AddNfRri16>();
-    d.register_asm::<super::apx::AddNfRri16>();
-    d.register_sdm::<super::apx::AddNfRri16>();
-    d.register_op::<super::apx::AddNfRri32>();
-    d.register_asm::<super::apx::AddNfRri32>();
-    d.register_sdm::<super::apx::AddNfRri32>();
-}
-
-#[inline(never)]
-fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::AddNfRri64>();
-    d.register_asm::<super::apx::AddNfRri64>();
-    d.register_sdm::<super::apx::AddNfRri64>();
-    d.register_op::<super::apx::AddNfRri8>();
-    d.register_asm::<super::apx::AddNfRri8>();
-    d.register_sdm::<super::apx::AddNfRri8>();
-    d.register_op::<super::apx::AddNfRrm16>();
-    d.register_asm::<super::apx::AddNfRrm16>();
-    d.register_sdm::<super::apx::AddNfRrm16>();
-    d.register_op::<super::apx::AddNfRrm32>();
-    d.register_asm::<super::apx::AddNfRrm32>();
-    d.register_sdm::<super::apx::AddNfRrm32>();
-    d.register_op::<super::apx::AddNfRrm64>();
-    d.register_asm::<super::apx::AddNfRrm64>();
-    d.register_sdm::<super::apx::AddNfRrm64>();
-    d.register_op::<super::apx::AddNfRrm8>();
-    d.register_asm::<super::apx::AddNfRrm8>();
-    d.register_sdm::<super::apx::AddNfRrm8>();
-    d.register_op::<super::apx::AddNfRrr16>();
-    d.register_asm::<super::apx::AddNfRrr16>();
-    d.register_sdm::<super::apx::AddNfRrr16>();
-    d.register_op::<super::apx::AddNfRrr32>();
-    d.register_asm::<super::apx::AddNfRrr32>();
-    d.register_sdm::<super::apx::AddNfRrr32>();
-    d.register_op::<super::apx::AddNfRrr64>();
-    d.register_asm::<super::apx::AddNfRrr64>();
-    d.register_sdm::<super::apx::AddNfRrr64>();
-    d.register_op::<super::apx::AddNfRrr8>();
-    d.register_asm::<super::apx::AddNfRrr8>();
-    d.register_sdm::<super::apx::AddNfRrr8>();
+    d.register_op::<super::apx::AddNfRri>();
+    d.register_asm::<super::apx::AddNfRri>();
+    d.register_sdm::<super::apx::AddNfRri>();
+    d.register_op::<super::apx::AddNfRrm>();
+    d.register_asm::<super::apx::AddNfRrm>();
+    d.register_sdm::<super::apx::AddNfRrm>();
+    d.register_op::<super::apx::AddNfRrr>();
+    d.register_asm::<super::apx::AddNfRrr>();
+    d.register_sdm::<super::apx::AddNfRrr>();
     d.register_op::<super::scalar::AddRi>();
     d.register_asm::<super::scalar::AddRi>();
     d.register_sdm::<super::scalar::AddRi>();
@@ -375,6 +268,10 @@ fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::AddsubpsRr>();
     d.register_asm::<super::simd::AddsubpsRr>();
     d.register_sdm::<super::simd::AddsubpsRr>();
+}
+
+#[inline(never)]
+fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::AdoxRm>();
     d.register_asm::<super::apx::AdoxRm>();
     d.register_sdm::<super::apx::AdoxRm>();
@@ -468,142 +365,48 @@ fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::AndNfRm>();
     d.register_asm::<super::apx::AndNfRm>();
     d.register_sdm::<super::apx::AndNfRm>();
-    d.register_op::<super::apx::AndNfRmi16>();
-    d.register_asm::<super::apx::AndNfRmi16>();
-    d.register_sdm::<super::apx::AndNfRmi16>();
-    d.register_op::<super::apx::AndNfRmi32>();
-    d.register_asm::<super::apx::AndNfRmi32>();
-    d.register_sdm::<super::apx::AndNfRmi32>();
-    d.register_op::<super::apx::AndNfRmi64>();
-    d.register_asm::<super::apx::AndNfRmi64>();
-    d.register_sdm::<super::apx::AndNfRmi64>();
-}
-
-#[inline(never)]
-fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::AndNfRmi8>();
-    d.register_asm::<super::apx::AndNfRmi8>();
-    d.register_sdm::<super::apx::AndNfRmi8>();
-    d.register_op::<super::apx::AndNfRmr16>();
-    d.register_asm::<super::apx::AndNfRmr16>();
-    d.register_sdm::<super::apx::AndNfRmr16>();
-    d.register_op::<super::apx::AndNfRmr32>();
-    d.register_asm::<super::apx::AndNfRmr32>();
-    d.register_sdm::<super::apx::AndNfRmr32>();
-    d.register_op::<super::apx::AndNfRmr64>();
-    d.register_asm::<super::apx::AndNfRmr64>();
-    d.register_sdm::<super::apx::AndNfRmr64>();
-    d.register_op::<super::apx::AndNfRmr8>();
-    d.register_asm::<super::apx::AndNfRmr8>();
-    d.register_sdm::<super::apx::AndNfRmr8>();
+    d.register_op::<super::apx::AndNfRmi>();
+    d.register_asm::<super::apx::AndNfRmi>();
+    d.register_sdm::<super::apx::AndNfRmi>();
+    d.register_op::<super::apx::AndNfRmr>();
+    d.register_asm::<super::apx::AndNfRmr>();
+    d.register_sdm::<super::apx::AndNfRmr>();
     d.register_op::<super::apx::AndNfRr>();
     d.register_asm::<super::apx::AndNfRr>();
     d.register_sdm::<super::apx::AndNfRr>();
-    d.register_op::<super::apx::AndNfRri16>();
-    d.register_asm::<super::apx::AndNfRri16>();
-    d.register_sdm::<super::apx::AndNfRri16>();
-    d.register_op::<super::apx::AndNfRri32>();
-    d.register_asm::<super::apx::AndNfRri32>();
-    d.register_sdm::<super::apx::AndNfRri32>();
-    d.register_op::<super::apx::AndNfRri64>();
-    d.register_asm::<super::apx::AndNfRri64>();
-    d.register_sdm::<super::apx::AndNfRri64>();
-    d.register_op::<super::apx::AndNfRri8>();
-    d.register_asm::<super::apx::AndNfRri8>();
-    d.register_sdm::<super::apx::AndNfRri8>();
-    d.register_op::<super::apx::AndNfRrm16>();
-    d.register_asm::<super::apx::AndNfRrm16>();
-    d.register_sdm::<super::apx::AndNfRrm16>();
-    d.register_op::<super::apx::AndNfRrm32>();
-    d.register_asm::<super::apx::AndNfRrm32>();
-    d.register_sdm::<super::apx::AndNfRrm32>();
-    d.register_op::<super::apx::AndNfRrm64>();
-    d.register_asm::<super::apx::AndNfRrm64>();
-    d.register_sdm::<super::apx::AndNfRrm64>();
-    d.register_op::<super::apx::AndNfRrm8>();
-    d.register_asm::<super::apx::AndNfRrm8>();
-    d.register_sdm::<super::apx::AndNfRrm8>();
-    d.register_op::<super::apx::AndNfRrr16>();
-    d.register_asm::<super::apx::AndNfRrr16>();
-    d.register_sdm::<super::apx::AndNfRrr16>();
-    d.register_op::<super::apx::AndNfRrr32>();
-    d.register_asm::<super::apx::AndNfRrr32>();
-    d.register_sdm::<super::apx::AndNfRrr32>();
-    d.register_op::<super::apx::AndNfRrr64>();
-    d.register_asm::<super::apx::AndNfRrr64>();
-    d.register_sdm::<super::apx::AndNfRrr64>();
-    d.register_op::<super::apx::AndNfRrr8>();
-    d.register_asm::<super::apx::AndNfRrr8>();
-    d.register_sdm::<super::apx::AndNfRrr8>();
+    d.register_op::<super::apx::AndNfRri>();
+    d.register_asm::<super::apx::AndNfRri>();
+    d.register_sdm::<super::apx::AndNfRri>();
+    d.register_op::<super::apx::AndNfRrm>();
+    d.register_asm::<super::apx::AndNfRrm>();
+    d.register_sdm::<super::apx::AndNfRrm>();
+    d.register_op::<super::apx::AndNfRrr>();
+    d.register_asm::<super::apx::AndNfRrr>();
+    d.register_sdm::<super::apx::AndNfRrr>();
     d.register_op::<super::scalar::AndRi>();
     d.register_asm::<super::scalar::AndRi>();
     d.register_sdm::<super::scalar::AndRi>();
     d.register_op::<super::scalar::AndRm>();
     d.register_asm::<super::scalar::AndRm>();
     d.register_sdm::<super::scalar::AndRm>();
-    d.register_op::<super::apx::AndRmi16>();
-    d.register_asm::<super::apx::AndRmi16>();
-    d.register_sdm::<super::apx::AndRmi16>();
-    d.register_op::<super::apx::AndRmi32>();
-    d.register_asm::<super::apx::AndRmi32>();
-    d.register_sdm::<super::apx::AndRmi32>();
-    d.register_op::<super::apx::AndRmi64>();
-    d.register_asm::<super::apx::AndRmi64>();
-    d.register_sdm::<super::apx::AndRmi64>();
-    d.register_op::<super::apx::AndRmi8>();
-    d.register_asm::<super::apx::AndRmi8>();
-    d.register_sdm::<super::apx::AndRmi8>();
-    d.register_op::<super::apx::AndRmr16>();
-    d.register_asm::<super::apx::AndRmr16>();
-    d.register_sdm::<super::apx::AndRmr16>();
-    d.register_op::<super::apx::AndRmr32>();
-    d.register_asm::<super::apx::AndRmr32>();
-    d.register_sdm::<super::apx::AndRmr32>();
-    d.register_op::<super::apx::AndRmr64>();
-    d.register_asm::<super::apx::AndRmr64>();
-    d.register_sdm::<super::apx::AndRmr64>();
-    d.register_op::<super::apx::AndRmr8>();
-    d.register_asm::<super::apx::AndRmr8>();
-    d.register_sdm::<super::apx::AndRmr8>();
+    d.register_op::<super::apx::AndRmi>();
+    d.register_asm::<super::apx::AndRmi>();
+    d.register_sdm::<super::apx::AndRmi>();
+    d.register_op::<super::apx::AndRmr>();
+    d.register_asm::<super::apx::AndRmr>();
+    d.register_sdm::<super::apx::AndRmr>();
     d.register_op::<super::scalar::AndRr>();
     d.register_asm::<super::scalar::AndRr>();
     d.register_sdm::<super::scalar::AndRr>();
-    d.register_op::<super::apx::AndRri16>();
-    d.register_asm::<super::apx::AndRri16>();
-    d.register_sdm::<super::apx::AndRri16>();
-    d.register_op::<super::apx::AndRri32>();
-    d.register_asm::<super::apx::AndRri32>();
-    d.register_sdm::<super::apx::AndRri32>();
-    d.register_op::<super::apx::AndRri64>();
-    d.register_asm::<super::apx::AndRri64>();
-    d.register_sdm::<super::apx::AndRri64>();
-    d.register_op::<super::apx::AndRri8>();
-    d.register_asm::<super::apx::AndRri8>();
-    d.register_sdm::<super::apx::AndRri8>();
-    d.register_op::<super::apx::AndRrm16>();
-    d.register_asm::<super::apx::AndRrm16>();
-    d.register_sdm::<super::apx::AndRrm16>();
-    d.register_op::<super::apx::AndRrm32>();
-    d.register_asm::<super::apx::AndRrm32>();
-    d.register_sdm::<super::apx::AndRrm32>();
-    d.register_op::<super::apx::AndRrm64>();
-    d.register_asm::<super::apx::AndRrm64>();
-    d.register_sdm::<super::apx::AndRrm64>();
-    d.register_op::<super::apx::AndRrm8>();
-    d.register_asm::<super::apx::AndRrm8>();
-    d.register_sdm::<super::apx::AndRrm8>();
-    d.register_op::<super::apx::AndRrr16>();
-    d.register_asm::<super::apx::AndRrr16>();
-    d.register_sdm::<super::apx::AndRrr16>();
-    d.register_op::<super::apx::AndRrr32>();
-    d.register_asm::<super::apx::AndRrr32>();
-    d.register_sdm::<super::apx::AndRrr32>();
-    d.register_op::<super::apx::AndRrr64>();
-    d.register_asm::<super::apx::AndRrr64>();
-    d.register_sdm::<super::apx::AndRrr64>();
-    d.register_op::<super::apx::AndRrr8>();
-    d.register_asm::<super::apx::AndRrr8>();
-    d.register_sdm::<super::apx::AndRrr8>();
+    d.register_op::<super::apx::AndRri>();
+    d.register_asm::<super::apx::AndRri>();
+    d.register_sdm::<super::apx::AndRri>();
+    d.register_op::<super::apx::AndRrm>();
+    d.register_asm::<super::apx::AndRrm>();
+    d.register_sdm::<super::apx::AndRrm>();
+    d.register_op::<super::apx::AndRrr>();
+    d.register_asm::<super::apx::AndRrr>();
+    d.register_sdm::<super::apx::AndRrr>();
     d.register_op::<super::apx::AndnNfRrm>();
     d.register_asm::<super::apx::AndnNfRrm>();
     d.register_sdm::<super::apx::AndnNfRrm>();
@@ -661,6 +464,10 @@ fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::BextrRmi>();
     d.register_asm::<super::simd::BextrRmi>();
     d.register_sdm::<super::simd::BextrRmi>();
+}
+
+#[inline(never)]
+fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::BextrRmr>();
     d.register_asm::<super::simd::BextrRmr>();
     d.register_sdm::<super::simd::BextrRmr>();
@@ -673,10 +480,6 @@ fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::BlcfillRm>();
     d.register_asm::<super::simd::BlcfillRm>();
     d.register_sdm::<super::simd::BlcfillRm>();
-}
-
-#[inline(never)]
-fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::BlcfillRr>();
     d.register_asm::<super::simd::BlcfillRr>();
     d.register_sdm::<super::simd::BlcfillRr>();
@@ -776,12 +579,9 @@ fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::BlsrRr>();
     d.register_asm::<super::simd::BlsrRr>();
     d.register_sdm::<super::simd::BlsrRr>();
-    d.register_op::<super::scalar::BoundRm16>();
-    d.register_asm::<super::scalar::BoundRm16>();
-    d.register_sdm::<super::scalar::BoundRm16>();
-    d.register_op::<super::scalar::BoundRm32>();
-    d.register_asm::<super::scalar::BoundRm32>();
-    d.register_sdm::<super::scalar::BoundRm32>();
+    d.register_op::<super::scalar::BoundRm>();
+    d.register_asm::<super::scalar::BoundRm>();
+    d.register_sdm::<super::scalar::BoundRm>();
     d.register_op::<super::scalar::BsfRm>();
     d.register_asm::<super::scalar::BsfRm>();
     d.register_sdm::<super::scalar::BsfRm>();
@@ -860,6 +660,10 @@ fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::CallM16>();
     d.register_asm::<super::scalar::CallM16>();
     d.register_sdm::<super::scalar::CallM16>();
+}
+
+#[inline(never)]
+fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::CallM32>();
     d.register_asm::<super::scalar::CallM32>();
     d.register_sdm::<super::scalar::CallM32>();
@@ -869,10 +673,6 @@ fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::CallR16>();
     d.register_asm::<super::scalar::CallR16>();
     d.register_sdm::<super::scalar::CallR16>();
-}
-
-#[inline(never)]
-fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::CallR32>();
     d.register_asm::<super::scalar::CallR32>();
     d.register_sdm::<super::scalar::CallR32>();
@@ -1056,6 +856,10 @@ fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CcmpnoRi>();
     d.register_asm::<super::apx::CcmpnoRi>();
     d.register_sdm::<super::apx::CcmpnoRi>();
+}
+
+#[inline(never)]
+fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CcmpnoRm>();
     d.register_asm::<super::apx::CcmpnoRm>();
     d.register_sdm::<super::apx::CcmpnoRm>();
@@ -1065,10 +869,6 @@ fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CcmpnsMi>();
     d.register_asm::<super::apx::CcmpnsMi>();
     d.register_sdm::<super::apx::CcmpnsMi>();
-}
-
-#[inline(never)]
-fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CcmpnsMr>();
     d.register_asm::<super::apx::CcmpnsMr>();
     d.register_sdm::<super::apx::CcmpnsMr>();
@@ -1135,639 +935,247 @@ fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CfcmovaMr>();
     d.register_asm::<super::apx::CfcmovaMr>();
     d.register_sdm::<super::apx::CfcmovaMr>();
-    d.register_op::<super::apx::CfcmovaRm16>();
-    d.register_asm::<super::apx::CfcmovaRm16>();
-    d.register_sdm::<super::apx::CfcmovaRm16>();
-    d.register_op::<super::apx::CfcmovaRm32>();
-    d.register_asm::<super::apx::CfcmovaRm32>();
-    d.register_sdm::<super::apx::CfcmovaRm32>();
-    d.register_op::<super::apx::CfcmovaRm64>();
-    d.register_asm::<super::apx::CfcmovaRm64>();
-    d.register_sdm::<super::apx::CfcmovaRm64>();
-    d.register_op::<super::apx::CfcmovaRr16>();
-    d.register_asm::<super::apx::CfcmovaRr16>();
-    d.register_sdm::<super::apx::CfcmovaRr16>();
-    d.register_op::<super::apx::CfcmovaRr32>();
-    d.register_asm::<super::apx::CfcmovaRr32>();
-    d.register_sdm::<super::apx::CfcmovaRr32>();
-    d.register_op::<super::apx::CfcmovaRr64>();
-    d.register_asm::<super::apx::CfcmovaRr64>();
-    d.register_sdm::<super::apx::CfcmovaRr64>();
-    d.register_op::<super::apx::CfcmovaRrm16>();
-    d.register_asm::<super::apx::CfcmovaRrm16>();
-    d.register_sdm::<super::apx::CfcmovaRrm16>();
-    d.register_op::<super::apx::CfcmovaRrm32>();
-    d.register_asm::<super::apx::CfcmovaRrm32>();
-    d.register_sdm::<super::apx::CfcmovaRrm32>();
-    d.register_op::<super::apx::CfcmovaRrm64>();
-    d.register_asm::<super::apx::CfcmovaRrm64>();
-    d.register_sdm::<super::apx::CfcmovaRrm64>();
-    d.register_op::<super::apx::CfcmovaRrr16>();
-    d.register_asm::<super::apx::CfcmovaRrr16>();
-    d.register_sdm::<super::apx::CfcmovaRrr16>();
-    d.register_op::<super::apx::CfcmovaRrr32>();
-    d.register_asm::<super::apx::CfcmovaRrr32>();
-    d.register_sdm::<super::apx::CfcmovaRrr32>();
-    d.register_op::<super::apx::CfcmovaRrr64>();
-    d.register_asm::<super::apx::CfcmovaRrr64>();
-    d.register_sdm::<super::apx::CfcmovaRrr64>();
+    d.register_op::<super::apx::CfcmovaRm>();
+    d.register_asm::<super::apx::CfcmovaRm>();
+    d.register_sdm::<super::apx::CfcmovaRm>();
+    d.register_op::<super::apx::CfcmovaRr>();
+    d.register_asm::<super::apx::CfcmovaRr>();
+    d.register_sdm::<super::apx::CfcmovaRr>();
+    d.register_op::<super::apx::CfcmovaRrm>();
+    d.register_asm::<super::apx::CfcmovaRrm>();
+    d.register_sdm::<super::apx::CfcmovaRrm>();
+    d.register_op::<super::apx::CfcmovaRrr>();
+    d.register_asm::<super::apx::CfcmovaRrr>();
+    d.register_sdm::<super::apx::CfcmovaRrr>();
     d.register_op::<super::apx::CfcmovaeMr>();
     d.register_asm::<super::apx::CfcmovaeMr>();
     d.register_sdm::<super::apx::CfcmovaeMr>();
-    d.register_op::<super::apx::CfcmovaeRm16>();
-    d.register_asm::<super::apx::CfcmovaeRm16>();
-    d.register_sdm::<super::apx::CfcmovaeRm16>();
-    d.register_op::<super::apx::CfcmovaeRm32>();
-    d.register_asm::<super::apx::CfcmovaeRm32>();
-    d.register_sdm::<super::apx::CfcmovaeRm32>();
-    d.register_op::<super::apx::CfcmovaeRm64>();
-    d.register_asm::<super::apx::CfcmovaeRm64>();
-    d.register_sdm::<super::apx::CfcmovaeRm64>();
-    d.register_op::<super::apx::CfcmovaeRr16>();
-    d.register_asm::<super::apx::CfcmovaeRr16>();
-    d.register_sdm::<super::apx::CfcmovaeRr16>();
-    d.register_op::<super::apx::CfcmovaeRr32>();
-    d.register_asm::<super::apx::CfcmovaeRr32>();
-    d.register_sdm::<super::apx::CfcmovaeRr32>();
-    d.register_op::<super::apx::CfcmovaeRr64>();
-    d.register_asm::<super::apx::CfcmovaeRr64>();
-    d.register_sdm::<super::apx::CfcmovaeRr64>();
-    d.register_op::<super::apx::CfcmovaeRrm16>();
-    d.register_asm::<super::apx::CfcmovaeRrm16>();
-    d.register_sdm::<super::apx::CfcmovaeRrm16>();
-    d.register_op::<super::apx::CfcmovaeRrm32>();
-    d.register_asm::<super::apx::CfcmovaeRrm32>();
-    d.register_sdm::<super::apx::CfcmovaeRrm32>();
-    d.register_op::<super::apx::CfcmovaeRrm64>();
-    d.register_asm::<super::apx::CfcmovaeRrm64>();
-    d.register_sdm::<super::apx::CfcmovaeRrm64>();
-    d.register_op::<super::apx::CfcmovaeRrr16>();
-    d.register_asm::<super::apx::CfcmovaeRrr16>();
-    d.register_sdm::<super::apx::CfcmovaeRrr16>();
-    d.register_op::<super::apx::CfcmovaeRrr32>();
-    d.register_asm::<super::apx::CfcmovaeRrr32>();
-    d.register_sdm::<super::apx::CfcmovaeRrr32>();
-    d.register_op::<super::apx::CfcmovaeRrr64>();
-    d.register_asm::<super::apx::CfcmovaeRrr64>();
-    d.register_sdm::<super::apx::CfcmovaeRrr64>();
+    d.register_op::<super::apx::CfcmovaeRm>();
+    d.register_asm::<super::apx::CfcmovaeRm>();
+    d.register_sdm::<super::apx::CfcmovaeRm>();
+    d.register_op::<super::apx::CfcmovaeRr>();
+    d.register_asm::<super::apx::CfcmovaeRr>();
+    d.register_sdm::<super::apx::CfcmovaeRr>();
+    d.register_op::<super::apx::CfcmovaeRrm>();
+    d.register_asm::<super::apx::CfcmovaeRrm>();
+    d.register_sdm::<super::apx::CfcmovaeRrm>();
+    d.register_op::<super::apx::CfcmovaeRrr>();
+    d.register_asm::<super::apx::CfcmovaeRrr>();
+    d.register_sdm::<super::apx::CfcmovaeRrr>();
     d.register_op::<super::apx::CfcmovbMr>();
     d.register_asm::<super::apx::CfcmovbMr>();
     d.register_sdm::<super::apx::CfcmovbMr>();
-    d.register_op::<super::apx::CfcmovbRm16>();
-    d.register_asm::<super::apx::CfcmovbRm16>();
-    d.register_sdm::<super::apx::CfcmovbRm16>();
-    d.register_op::<super::apx::CfcmovbRm32>();
-    d.register_asm::<super::apx::CfcmovbRm32>();
-    d.register_sdm::<super::apx::CfcmovbRm32>();
-    d.register_op::<super::apx::CfcmovbRm64>();
-    d.register_asm::<super::apx::CfcmovbRm64>();
-    d.register_sdm::<super::apx::CfcmovbRm64>();
-    d.register_op::<super::apx::CfcmovbRr16>();
-    d.register_asm::<super::apx::CfcmovbRr16>();
-    d.register_sdm::<super::apx::CfcmovbRr16>();
-    d.register_op::<super::apx::CfcmovbRr32>();
-    d.register_asm::<super::apx::CfcmovbRr32>();
-    d.register_sdm::<super::apx::CfcmovbRr32>();
-    d.register_op::<super::apx::CfcmovbRr64>();
-    d.register_asm::<super::apx::CfcmovbRr64>();
-    d.register_sdm::<super::apx::CfcmovbRr64>();
-    d.register_op::<super::apx::CfcmovbRrm16>();
-    d.register_asm::<super::apx::CfcmovbRrm16>();
-    d.register_sdm::<super::apx::CfcmovbRrm16>();
-    d.register_op::<super::apx::CfcmovbRrm32>();
-    d.register_asm::<super::apx::CfcmovbRrm32>();
-    d.register_sdm::<super::apx::CfcmovbRrm32>();
-    d.register_op::<super::apx::CfcmovbRrm64>();
-    d.register_asm::<super::apx::CfcmovbRrm64>();
-    d.register_sdm::<super::apx::CfcmovbRrm64>();
-    d.register_op::<super::apx::CfcmovbRrr16>();
-    d.register_asm::<super::apx::CfcmovbRrr16>();
-    d.register_sdm::<super::apx::CfcmovbRrr16>();
-    d.register_op::<super::apx::CfcmovbRrr32>();
-    d.register_asm::<super::apx::CfcmovbRrr32>();
-    d.register_sdm::<super::apx::CfcmovbRrr32>();
-    d.register_op::<super::apx::CfcmovbRrr64>();
-    d.register_asm::<super::apx::CfcmovbRrr64>();
-    d.register_sdm::<super::apx::CfcmovbRrr64>();
+    d.register_op::<super::apx::CfcmovbRm>();
+    d.register_asm::<super::apx::CfcmovbRm>();
+    d.register_sdm::<super::apx::CfcmovbRm>();
+    d.register_op::<super::apx::CfcmovbRr>();
+    d.register_asm::<super::apx::CfcmovbRr>();
+    d.register_sdm::<super::apx::CfcmovbRr>();
+    d.register_op::<super::apx::CfcmovbRrm>();
+    d.register_asm::<super::apx::CfcmovbRrm>();
+    d.register_sdm::<super::apx::CfcmovbRrm>();
+    d.register_op::<super::apx::CfcmovbRrr>();
+    d.register_asm::<super::apx::CfcmovbRrr>();
+    d.register_sdm::<super::apx::CfcmovbRrr>();
     d.register_op::<super::apx::CfcmovbeMr>();
     d.register_asm::<super::apx::CfcmovbeMr>();
     d.register_sdm::<super::apx::CfcmovbeMr>();
-    d.register_op::<super::apx::CfcmovbeRm16>();
-    d.register_asm::<super::apx::CfcmovbeRm16>();
-    d.register_sdm::<super::apx::CfcmovbeRm16>();
-    d.register_op::<super::apx::CfcmovbeRm32>();
-    d.register_asm::<super::apx::CfcmovbeRm32>();
-    d.register_sdm::<super::apx::CfcmovbeRm32>();
-    d.register_op::<super::apx::CfcmovbeRm64>();
-    d.register_asm::<super::apx::CfcmovbeRm64>();
-    d.register_sdm::<super::apx::CfcmovbeRm64>();
-}
-
-#[inline(never)]
-fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::CfcmovbeRr16>();
-    d.register_asm::<super::apx::CfcmovbeRr16>();
-    d.register_sdm::<super::apx::CfcmovbeRr16>();
-    d.register_op::<super::apx::CfcmovbeRr32>();
-    d.register_asm::<super::apx::CfcmovbeRr32>();
-    d.register_sdm::<super::apx::CfcmovbeRr32>();
-    d.register_op::<super::apx::CfcmovbeRr64>();
-    d.register_asm::<super::apx::CfcmovbeRr64>();
-    d.register_sdm::<super::apx::CfcmovbeRr64>();
-    d.register_op::<super::apx::CfcmovbeRrm16>();
-    d.register_asm::<super::apx::CfcmovbeRrm16>();
-    d.register_sdm::<super::apx::CfcmovbeRrm16>();
-    d.register_op::<super::apx::CfcmovbeRrm32>();
-    d.register_asm::<super::apx::CfcmovbeRrm32>();
-    d.register_sdm::<super::apx::CfcmovbeRrm32>();
-    d.register_op::<super::apx::CfcmovbeRrm64>();
-    d.register_asm::<super::apx::CfcmovbeRrm64>();
-    d.register_sdm::<super::apx::CfcmovbeRrm64>();
-    d.register_op::<super::apx::CfcmovbeRrr16>();
-    d.register_asm::<super::apx::CfcmovbeRrr16>();
-    d.register_sdm::<super::apx::CfcmovbeRrr16>();
-    d.register_op::<super::apx::CfcmovbeRrr32>();
-    d.register_asm::<super::apx::CfcmovbeRrr32>();
-    d.register_sdm::<super::apx::CfcmovbeRrr32>();
-    d.register_op::<super::apx::CfcmovbeRrr64>();
-    d.register_asm::<super::apx::CfcmovbeRrr64>();
-    d.register_sdm::<super::apx::CfcmovbeRrr64>();
+    d.register_op::<super::apx::CfcmovbeRm>();
+    d.register_asm::<super::apx::CfcmovbeRm>();
+    d.register_sdm::<super::apx::CfcmovbeRm>();
+    d.register_op::<super::apx::CfcmovbeRr>();
+    d.register_asm::<super::apx::CfcmovbeRr>();
+    d.register_sdm::<super::apx::CfcmovbeRr>();
+    d.register_op::<super::apx::CfcmovbeRrm>();
+    d.register_asm::<super::apx::CfcmovbeRrm>();
+    d.register_sdm::<super::apx::CfcmovbeRrm>();
+    d.register_op::<super::apx::CfcmovbeRrr>();
+    d.register_asm::<super::apx::CfcmovbeRrr>();
+    d.register_sdm::<super::apx::CfcmovbeRrr>();
     d.register_op::<super::apx::CfcmoveMr>();
     d.register_asm::<super::apx::CfcmoveMr>();
     d.register_sdm::<super::apx::CfcmoveMr>();
-    d.register_op::<super::apx::CfcmoveRm16>();
-    d.register_asm::<super::apx::CfcmoveRm16>();
-    d.register_sdm::<super::apx::CfcmoveRm16>();
-    d.register_op::<super::apx::CfcmoveRm32>();
-    d.register_asm::<super::apx::CfcmoveRm32>();
-    d.register_sdm::<super::apx::CfcmoveRm32>();
-    d.register_op::<super::apx::CfcmoveRm64>();
-    d.register_asm::<super::apx::CfcmoveRm64>();
-    d.register_sdm::<super::apx::CfcmoveRm64>();
-    d.register_op::<super::apx::CfcmoveRr16>();
-    d.register_asm::<super::apx::CfcmoveRr16>();
-    d.register_sdm::<super::apx::CfcmoveRr16>();
-    d.register_op::<super::apx::CfcmoveRr32>();
-    d.register_asm::<super::apx::CfcmoveRr32>();
-    d.register_sdm::<super::apx::CfcmoveRr32>();
-    d.register_op::<super::apx::CfcmoveRr64>();
-    d.register_asm::<super::apx::CfcmoveRr64>();
-    d.register_sdm::<super::apx::CfcmoveRr64>();
-    d.register_op::<super::apx::CfcmoveRrm16>();
-    d.register_asm::<super::apx::CfcmoveRrm16>();
-    d.register_sdm::<super::apx::CfcmoveRrm16>();
-    d.register_op::<super::apx::CfcmoveRrm32>();
-    d.register_asm::<super::apx::CfcmoveRrm32>();
-    d.register_sdm::<super::apx::CfcmoveRrm32>();
-    d.register_op::<super::apx::CfcmoveRrm64>();
-    d.register_asm::<super::apx::CfcmoveRrm64>();
-    d.register_sdm::<super::apx::CfcmoveRrm64>();
-    d.register_op::<super::apx::CfcmoveRrr16>();
-    d.register_asm::<super::apx::CfcmoveRrr16>();
-    d.register_sdm::<super::apx::CfcmoveRrr16>();
-    d.register_op::<super::apx::CfcmoveRrr32>();
-    d.register_asm::<super::apx::CfcmoveRrr32>();
-    d.register_sdm::<super::apx::CfcmoveRrr32>();
-    d.register_op::<super::apx::CfcmoveRrr64>();
-    d.register_asm::<super::apx::CfcmoveRrr64>();
-    d.register_sdm::<super::apx::CfcmoveRrr64>();
+    d.register_op::<super::apx::CfcmoveRm>();
+    d.register_asm::<super::apx::CfcmoveRm>();
+    d.register_sdm::<super::apx::CfcmoveRm>();
+    d.register_op::<super::apx::CfcmoveRr>();
+    d.register_asm::<super::apx::CfcmoveRr>();
+    d.register_sdm::<super::apx::CfcmoveRr>();
+    d.register_op::<super::apx::CfcmoveRrm>();
+    d.register_asm::<super::apx::CfcmoveRrm>();
+    d.register_sdm::<super::apx::CfcmoveRrm>();
+    d.register_op::<super::apx::CfcmoveRrr>();
+    d.register_asm::<super::apx::CfcmoveRrr>();
+    d.register_sdm::<super::apx::CfcmoveRrr>();
     d.register_op::<super::apx::CfcmovgMr>();
     d.register_asm::<super::apx::CfcmovgMr>();
     d.register_sdm::<super::apx::CfcmovgMr>();
-    d.register_op::<super::apx::CfcmovgRm16>();
-    d.register_asm::<super::apx::CfcmovgRm16>();
-    d.register_sdm::<super::apx::CfcmovgRm16>();
-    d.register_op::<super::apx::CfcmovgRm32>();
-    d.register_asm::<super::apx::CfcmovgRm32>();
-    d.register_sdm::<super::apx::CfcmovgRm32>();
-    d.register_op::<super::apx::CfcmovgRm64>();
-    d.register_asm::<super::apx::CfcmovgRm64>();
-    d.register_sdm::<super::apx::CfcmovgRm64>();
-    d.register_op::<super::apx::CfcmovgRr16>();
-    d.register_asm::<super::apx::CfcmovgRr16>();
-    d.register_sdm::<super::apx::CfcmovgRr16>();
-    d.register_op::<super::apx::CfcmovgRr32>();
-    d.register_asm::<super::apx::CfcmovgRr32>();
-    d.register_sdm::<super::apx::CfcmovgRr32>();
-    d.register_op::<super::apx::CfcmovgRr64>();
-    d.register_asm::<super::apx::CfcmovgRr64>();
-    d.register_sdm::<super::apx::CfcmovgRr64>();
-    d.register_op::<super::apx::CfcmovgRrm16>();
-    d.register_asm::<super::apx::CfcmovgRrm16>();
-    d.register_sdm::<super::apx::CfcmovgRrm16>();
-    d.register_op::<super::apx::CfcmovgRrm32>();
-    d.register_asm::<super::apx::CfcmovgRrm32>();
-    d.register_sdm::<super::apx::CfcmovgRrm32>();
-    d.register_op::<super::apx::CfcmovgRrm64>();
-    d.register_asm::<super::apx::CfcmovgRrm64>();
-    d.register_sdm::<super::apx::CfcmovgRrm64>();
-    d.register_op::<super::apx::CfcmovgRrr16>();
-    d.register_asm::<super::apx::CfcmovgRrr16>();
-    d.register_sdm::<super::apx::CfcmovgRrr16>();
-    d.register_op::<super::apx::CfcmovgRrr32>();
-    d.register_asm::<super::apx::CfcmovgRrr32>();
-    d.register_sdm::<super::apx::CfcmovgRrr32>();
-    d.register_op::<super::apx::CfcmovgRrr64>();
-    d.register_asm::<super::apx::CfcmovgRrr64>();
-    d.register_sdm::<super::apx::CfcmovgRrr64>();
+    d.register_op::<super::apx::CfcmovgRm>();
+    d.register_asm::<super::apx::CfcmovgRm>();
+    d.register_sdm::<super::apx::CfcmovgRm>();
+    d.register_op::<super::apx::CfcmovgRr>();
+    d.register_asm::<super::apx::CfcmovgRr>();
+    d.register_sdm::<super::apx::CfcmovgRr>();
+    d.register_op::<super::apx::CfcmovgRrm>();
+    d.register_asm::<super::apx::CfcmovgRrm>();
+    d.register_sdm::<super::apx::CfcmovgRrm>();
+    d.register_op::<super::apx::CfcmovgRrr>();
+    d.register_asm::<super::apx::CfcmovgRrr>();
+    d.register_sdm::<super::apx::CfcmovgRrr>();
     d.register_op::<super::apx::CfcmovgeMr>();
     d.register_asm::<super::apx::CfcmovgeMr>();
     d.register_sdm::<super::apx::CfcmovgeMr>();
-    d.register_op::<super::apx::CfcmovgeRm16>();
-    d.register_asm::<super::apx::CfcmovgeRm16>();
-    d.register_sdm::<super::apx::CfcmovgeRm16>();
-    d.register_op::<super::apx::CfcmovgeRm32>();
-    d.register_asm::<super::apx::CfcmovgeRm32>();
-    d.register_sdm::<super::apx::CfcmovgeRm32>();
-    d.register_op::<super::apx::CfcmovgeRm64>();
-    d.register_asm::<super::apx::CfcmovgeRm64>();
-    d.register_sdm::<super::apx::CfcmovgeRm64>();
-    d.register_op::<super::apx::CfcmovgeRr16>();
-    d.register_asm::<super::apx::CfcmovgeRr16>();
-    d.register_sdm::<super::apx::CfcmovgeRr16>();
-    d.register_op::<super::apx::CfcmovgeRr32>();
-    d.register_asm::<super::apx::CfcmovgeRr32>();
-    d.register_sdm::<super::apx::CfcmovgeRr32>();
-    d.register_op::<super::apx::CfcmovgeRr64>();
-    d.register_asm::<super::apx::CfcmovgeRr64>();
-    d.register_sdm::<super::apx::CfcmovgeRr64>();
-    d.register_op::<super::apx::CfcmovgeRrm16>();
-    d.register_asm::<super::apx::CfcmovgeRrm16>();
-    d.register_sdm::<super::apx::CfcmovgeRrm16>();
-    d.register_op::<super::apx::CfcmovgeRrm32>();
-    d.register_asm::<super::apx::CfcmovgeRrm32>();
-    d.register_sdm::<super::apx::CfcmovgeRrm32>();
-    d.register_op::<super::apx::CfcmovgeRrm64>();
-    d.register_asm::<super::apx::CfcmovgeRrm64>();
-    d.register_sdm::<super::apx::CfcmovgeRrm64>();
-    d.register_op::<super::apx::CfcmovgeRrr16>();
-    d.register_asm::<super::apx::CfcmovgeRrr16>();
-    d.register_sdm::<super::apx::CfcmovgeRrr16>();
-    d.register_op::<super::apx::CfcmovgeRrr32>();
-    d.register_asm::<super::apx::CfcmovgeRrr32>();
-    d.register_sdm::<super::apx::CfcmovgeRrr32>();
-    d.register_op::<super::apx::CfcmovgeRrr64>();
-    d.register_asm::<super::apx::CfcmovgeRrr64>();
-    d.register_sdm::<super::apx::CfcmovgeRrr64>();
+    d.register_op::<super::apx::CfcmovgeRm>();
+    d.register_asm::<super::apx::CfcmovgeRm>();
+    d.register_sdm::<super::apx::CfcmovgeRm>();
+    d.register_op::<super::apx::CfcmovgeRr>();
+    d.register_asm::<super::apx::CfcmovgeRr>();
+    d.register_sdm::<super::apx::CfcmovgeRr>();
+    d.register_op::<super::apx::CfcmovgeRrm>();
+    d.register_asm::<super::apx::CfcmovgeRrm>();
+    d.register_sdm::<super::apx::CfcmovgeRrm>();
+    d.register_op::<super::apx::CfcmovgeRrr>();
+    d.register_asm::<super::apx::CfcmovgeRrr>();
+    d.register_sdm::<super::apx::CfcmovgeRrr>();
     d.register_op::<super::apx::CfcmovlMr>();
     d.register_asm::<super::apx::CfcmovlMr>();
     d.register_sdm::<super::apx::CfcmovlMr>();
-    d.register_op::<super::apx::CfcmovlRm16>();
-    d.register_asm::<super::apx::CfcmovlRm16>();
-    d.register_sdm::<super::apx::CfcmovlRm16>();
-    d.register_op::<super::apx::CfcmovlRm32>();
-    d.register_asm::<super::apx::CfcmovlRm32>();
-    d.register_sdm::<super::apx::CfcmovlRm32>();
-    d.register_op::<super::apx::CfcmovlRm64>();
-    d.register_asm::<super::apx::CfcmovlRm64>();
-    d.register_sdm::<super::apx::CfcmovlRm64>();
-    d.register_op::<super::apx::CfcmovlRr16>();
-    d.register_asm::<super::apx::CfcmovlRr16>();
-    d.register_sdm::<super::apx::CfcmovlRr16>();
-    d.register_op::<super::apx::CfcmovlRr32>();
-    d.register_asm::<super::apx::CfcmovlRr32>();
-    d.register_sdm::<super::apx::CfcmovlRr32>();
-    d.register_op::<super::apx::CfcmovlRr64>();
-    d.register_asm::<super::apx::CfcmovlRr64>();
-    d.register_sdm::<super::apx::CfcmovlRr64>();
-    d.register_op::<super::apx::CfcmovlRrm16>();
-    d.register_asm::<super::apx::CfcmovlRrm16>();
-    d.register_sdm::<super::apx::CfcmovlRrm16>();
-    d.register_op::<super::apx::CfcmovlRrm32>();
-    d.register_asm::<super::apx::CfcmovlRrm32>();
-    d.register_sdm::<super::apx::CfcmovlRrm32>();
-    d.register_op::<super::apx::CfcmovlRrm64>();
-    d.register_asm::<super::apx::CfcmovlRrm64>();
-    d.register_sdm::<super::apx::CfcmovlRrm64>();
-    d.register_op::<super::apx::CfcmovlRrr16>();
-    d.register_asm::<super::apx::CfcmovlRrr16>();
-    d.register_sdm::<super::apx::CfcmovlRrr16>();
-    d.register_op::<super::apx::CfcmovlRrr32>();
-    d.register_asm::<super::apx::CfcmovlRrr32>();
-    d.register_sdm::<super::apx::CfcmovlRrr32>();
-    d.register_op::<super::apx::CfcmovlRrr64>();
-    d.register_asm::<super::apx::CfcmovlRrr64>();
-    d.register_sdm::<super::apx::CfcmovlRrr64>();
+    d.register_op::<super::apx::CfcmovlRm>();
+    d.register_asm::<super::apx::CfcmovlRm>();
+    d.register_sdm::<super::apx::CfcmovlRm>();
+    d.register_op::<super::apx::CfcmovlRr>();
+    d.register_asm::<super::apx::CfcmovlRr>();
+    d.register_sdm::<super::apx::CfcmovlRr>();
+    d.register_op::<super::apx::CfcmovlRrm>();
+    d.register_asm::<super::apx::CfcmovlRrm>();
+    d.register_sdm::<super::apx::CfcmovlRrm>();
+    d.register_op::<super::apx::CfcmovlRrr>();
+    d.register_asm::<super::apx::CfcmovlRrr>();
+    d.register_sdm::<super::apx::CfcmovlRrr>();
+}
+
+#[inline(never)]
+fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CfcmovleMr>();
     d.register_asm::<super::apx::CfcmovleMr>();
     d.register_sdm::<super::apx::CfcmovleMr>();
-    d.register_op::<super::apx::CfcmovleRm16>();
-    d.register_asm::<super::apx::CfcmovleRm16>();
-    d.register_sdm::<super::apx::CfcmovleRm16>();
-    d.register_op::<super::apx::CfcmovleRm32>();
-    d.register_asm::<super::apx::CfcmovleRm32>();
-    d.register_sdm::<super::apx::CfcmovleRm32>();
-}
-
-#[inline(never)]
-fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::CfcmovleRm64>();
-    d.register_asm::<super::apx::CfcmovleRm64>();
-    d.register_sdm::<super::apx::CfcmovleRm64>();
-    d.register_op::<super::apx::CfcmovleRr16>();
-    d.register_asm::<super::apx::CfcmovleRr16>();
-    d.register_sdm::<super::apx::CfcmovleRr16>();
-    d.register_op::<super::apx::CfcmovleRr32>();
-    d.register_asm::<super::apx::CfcmovleRr32>();
-    d.register_sdm::<super::apx::CfcmovleRr32>();
-    d.register_op::<super::apx::CfcmovleRr64>();
-    d.register_asm::<super::apx::CfcmovleRr64>();
-    d.register_sdm::<super::apx::CfcmovleRr64>();
-    d.register_op::<super::apx::CfcmovleRrm16>();
-    d.register_asm::<super::apx::CfcmovleRrm16>();
-    d.register_sdm::<super::apx::CfcmovleRrm16>();
-    d.register_op::<super::apx::CfcmovleRrm32>();
-    d.register_asm::<super::apx::CfcmovleRrm32>();
-    d.register_sdm::<super::apx::CfcmovleRrm32>();
-    d.register_op::<super::apx::CfcmovleRrm64>();
-    d.register_asm::<super::apx::CfcmovleRrm64>();
-    d.register_sdm::<super::apx::CfcmovleRrm64>();
-    d.register_op::<super::apx::CfcmovleRrr16>();
-    d.register_asm::<super::apx::CfcmovleRrr16>();
-    d.register_sdm::<super::apx::CfcmovleRrr16>();
-    d.register_op::<super::apx::CfcmovleRrr32>();
-    d.register_asm::<super::apx::CfcmovleRrr32>();
-    d.register_sdm::<super::apx::CfcmovleRrr32>();
-    d.register_op::<super::apx::CfcmovleRrr64>();
-    d.register_asm::<super::apx::CfcmovleRrr64>();
-    d.register_sdm::<super::apx::CfcmovleRrr64>();
+    d.register_op::<super::apx::CfcmovleRm>();
+    d.register_asm::<super::apx::CfcmovleRm>();
+    d.register_sdm::<super::apx::CfcmovleRm>();
+    d.register_op::<super::apx::CfcmovleRr>();
+    d.register_asm::<super::apx::CfcmovleRr>();
+    d.register_sdm::<super::apx::CfcmovleRr>();
+    d.register_op::<super::apx::CfcmovleRrm>();
+    d.register_asm::<super::apx::CfcmovleRrm>();
+    d.register_sdm::<super::apx::CfcmovleRrm>();
+    d.register_op::<super::apx::CfcmovleRrr>();
+    d.register_asm::<super::apx::CfcmovleRrr>();
+    d.register_sdm::<super::apx::CfcmovleRrr>();
     d.register_op::<super::apx::CfcmovneMr>();
     d.register_asm::<super::apx::CfcmovneMr>();
     d.register_sdm::<super::apx::CfcmovneMr>();
-    d.register_op::<super::apx::CfcmovneRm16>();
-    d.register_asm::<super::apx::CfcmovneRm16>();
-    d.register_sdm::<super::apx::CfcmovneRm16>();
-    d.register_op::<super::apx::CfcmovneRm32>();
-    d.register_asm::<super::apx::CfcmovneRm32>();
-    d.register_sdm::<super::apx::CfcmovneRm32>();
-    d.register_op::<super::apx::CfcmovneRm64>();
-    d.register_asm::<super::apx::CfcmovneRm64>();
-    d.register_sdm::<super::apx::CfcmovneRm64>();
-    d.register_op::<super::apx::CfcmovneRr16>();
-    d.register_asm::<super::apx::CfcmovneRr16>();
-    d.register_sdm::<super::apx::CfcmovneRr16>();
-    d.register_op::<super::apx::CfcmovneRr32>();
-    d.register_asm::<super::apx::CfcmovneRr32>();
-    d.register_sdm::<super::apx::CfcmovneRr32>();
-    d.register_op::<super::apx::CfcmovneRr64>();
-    d.register_asm::<super::apx::CfcmovneRr64>();
-    d.register_sdm::<super::apx::CfcmovneRr64>();
-    d.register_op::<super::apx::CfcmovneRrm16>();
-    d.register_asm::<super::apx::CfcmovneRrm16>();
-    d.register_sdm::<super::apx::CfcmovneRrm16>();
-    d.register_op::<super::apx::CfcmovneRrm32>();
-    d.register_asm::<super::apx::CfcmovneRrm32>();
-    d.register_sdm::<super::apx::CfcmovneRrm32>();
-    d.register_op::<super::apx::CfcmovneRrm64>();
-    d.register_asm::<super::apx::CfcmovneRrm64>();
-    d.register_sdm::<super::apx::CfcmovneRrm64>();
-    d.register_op::<super::apx::CfcmovneRrr16>();
-    d.register_asm::<super::apx::CfcmovneRrr16>();
-    d.register_sdm::<super::apx::CfcmovneRrr16>();
-    d.register_op::<super::apx::CfcmovneRrr32>();
-    d.register_asm::<super::apx::CfcmovneRrr32>();
-    d.register_sdm::<super::apx::CfcmovneRrr32>();
-    d.register_op::<super::apx::CfcmovneRrr64>();
-    d.register_asm::<super::apx::CfcmovneRrr64>();
-    d.register_sdm::<super::apx::CfcmovneRrr64>();
+    d.register_op::<super::apx::CfcmovneRm>();
+    d.register_asm::<super::apx::CfcmovneRm>();
+    d.register_sdm::<super::apx::CfcmovneRm>();
+    d.register_op::<super::apx::CfcmovneRr>();
+    d.register_asm::<super::apx::CfcmovneRr>();
+    d.register_sdm::<super::apx::CfcmovneRr>();
+    d.register_op::<super::apx::CfcmovneRrm>();
+    d.register_asm::<super::apx::CfcmovneRrm>();
+    d.register_sdm::<super::apx::CfcmovneRrm>();
+    d.register_op::<super::apx::CfcmovneRrr>();
+    d.register_asm::<super::apx::CfcmovneRrr>();
+    d.register_sdm::<super::apx::CfcmovneRrr>();
     d.register_op::<super::apx::CfcmovnoMr>();
     d.register_asm::<super::apx::CfcmovnoMr>();
     d.register_sdm::<super::apx::CfcmovnoMr>();
-    d.register_op::<super::apx::CfcmovnoRm16>();
-    d.register_asm::<super::apx::CfcmovnoRm16>();
-    d.register_sdm::<super::apx::CfcmovnoRm16>();
-    d.register_op::<super::apx::CfcmovnoRm32>();
-    d.register_asm::<super::apx::CfcmovnoRm32>();
-    d.register_sdm::<super::apx::CfcmovnoRm32>();
-    d.register_op::<super::apx::CfcmovnoRm64>();
-    d.register_asm::<super::apx::CfcmovnoRm64>();
-    d.register_sdm::<super::apx::CfcmovnoRm64>();
-    d.register_op::<super::apx::CfcmovnoRr16>();
-    d.register_asm::<super::apx::CfcmovnoRr16>();
-    d.register_sdm::<super::apx::CfcmovnoRr16>();
-    d.register_op::<super::apx::CfcmovnoRr32>();
-    d.register_asm::<super::apx::CfcmovnoRr32>();
-    d.register_sdm::<super::apx::CfcmovnoRr32>();
-    d.register_op::<super::apx::CfcmovnoRr64>();
-    d.register_asm::<super::apx::CfcmovnoRr64>();
-    d.register_sdm::<super::apx::CfcmovnoRr64>();
-    d.register_op::<super::apx::CfcmovnoRrm16>();
-    d.register_asm::<super::apx::CfcmovnoRrm16>();
-    d.register_sdm::<super::apx::CfcmovnoRrm16>();
-    d.register_op::<super::apx::CfcmovnoRrm32>();
-    d.register_asm::<super::apx::CfcmovnoRrm32>();
-    d.register_sdm::<super::apx::CfcmovnoRrm32>();
-    d.register_op::<super::apx::CfcmovnoRrm64>();
-    d.register_asm::<super::apx::CfcmovnoRrm64>();
-    d.register_sdm::<super::apx::CfcmovnoRrm64>();
-    d.register_op::<super::apx::CfcmovnoRrr16>();
-    d.register_asm::<super::apx::CfcmovnoRrr16>();
-    d.register_sdm::<super::apx::CfcmovnoRrr16>();
-    d.register_op::<super::apx::CfcmovnoRrr32>();
-    d.register_asm::<super::apx::CfcmovnoRrr32>();
-    d.register_sdm::<super::apx::CfcmovnoRrr32>();
-    d.register_op::<super::apx::CfcmovnoRrr64>();
-    d.register_asm::<super::apx::CfcmovnoRrr64>();
-    d.register_sdm::<super::apx::CfcmovnoRrr64>();
+    d.register_op::<super::apx::CfcmovnoRm>();
+    d.register_asm::<super::apx::CfcmovnoRm>();
+    d.register_sdm::<super::apx::CfcmovnoRm>();
+    d.register_op::<super::apx::CfcmovnoRr>();
+    d.register_asm::<super::apx::CfcmovnoRr>();
+    d.register_sdm::<super::apx::CfcmovnoRr>();
+    d.register_op::<super::apx::CfcmovnoRrm>();
+    d.register_asm::<super::apx::CfcmovnoRrm>();
+    d.register_sdm::<super::apx::CfcmovnoRrm>();
+    d.register_op::<super::apx::CfcmovnoRrr>();
+    d.register_asm::<super::apx::CfcmovnoRrr>();
+    d.register_sdm::<super::apx::CfcmovnoRrr>();
     d.register_op::<super::apx::CfcmovnpMr>();
     d.register_asm::<super::apx::CfcmovnpMr>();
     d.register_sdm::<super::apx::CfcmovnpMr>();
-    d.register_op::<super::apx::CfcmovnpRm16>();
-    d.register_asm::<super::apx::CfcmovnpRm16>();
-    d.register_sdm::<super::apx::CfcmovnpRm16>();
-    d.register_op::<super::apx::CfcmovnpRm32>();
-    d.register_asm::<super::apx::CfcmovnpRm32>();
-    d.register_sdm::<super::apx::CfcmovnpRm32>();
-    d.register_op::<super::apx::CfcmovnpRm64>();
-    d.register_asm::<super::apx::CfcmovnpRm64>();
-    d.register_sdm::<super::apx::CfcmovnpRm64>();
-    d.register_op::<super::apx::CfcmovnpRr16>();
-    d.register_asm::<super::apx::CfcmovnpRr16>();
-    d.register_sdm::<super::apx::CfcmovnpRr16>();
-    d.register_op::<super::apx::CfcmovnpRr32>();
-    d.register_asm::<super::apx::CfcmovnpRr32>();
-    d.register_sdm::<super::apx::CfcmovnpRr32>();
-    d.register_op::<super::apx::CfcmovnpRr64>();
-    d.register_asm::<super::apx::CfcmovnpRr64>();
-    d.register_sdm::<super::apx::CfcmovnpRr64>();
-    d.register_op::<super::apx::CfcmovnpRrm16>();
-    d.register_asm::<super::apx::CfcmovnpRrm16>();
-    d.register_sdm::<super::apx::CfcmovnpRrm16>();
-    d.register_op::<super::apx::CfcmovnpRrm32>();
-    d.register_asm::<super::apx::CfcmovnpRrm32>();
-    d.register_sdm::<super::apx::CfcmovnpRrm32>();
-    d.register_op::<super::apx::CfcmovnpRrm64>();
-    d.register_asm::<super::apx::CfcmovnpRrm64>();
-    d.register_sdm::<super::apx::CfcmovnpRrm64>();
-    d.register_op::<super::apx::CfcmovnpRrr16>();
-    d.register_asm::<super::apx::CfcmovnpRrr16>();
-    d.register_sdm::<super::apx::CfcmovnpRrr16>();
-    d.register_op::<super::apx::CfcmovnpRrr32>();
-    d.register_asm::<super::apx::CfcmovnpRrr32>();
-    d.register_sdm::<super::apx::CfcmovnpRrr32>();
-    d.register_op::<super::apx::CfcmovnpRrr64>();
-    d.register_asm::<super::apx::CfcmovnpRrr64>();
-    d.register_sdm::<super::apx::CfcmovnpRrr64>();
+    d.register_op::<super::apx::CfcmovnpRm>();
+    d.register_asm::<super::apx::CfcmovnpRm>();
+    d.register_sdm::<super::apx::CfcmovnpRm>();
+    d.register_op::<super::apx::CfcmovnpRr>();
+    d.register_asm::<super::apx::CfcmovnpRr>();
+    d.register_sdm::<super::apx::CfcmovnpRr>();
+    d.register_op::<super::apx::CfcmovnpRrm>();
+    d.register_asm::<super::apx::CfcmovnpRrm>();
+    d.register_sdm::<super::apx::CfcmovnpRrm>();
+    d.register_op::<super::apx::CfcmovnpRrr>();
+    d.register_asm::<super::apx::CfcmovnpRrr>();
+    d.register_sdm::<super::apx::CfcmovnpRrr>();
     d.register_op::<super::apx::CfcmovnsMr>();
     d.register_asm::<super::apx::CfcmovnsMr>();
     d.register_sdm::<super::apx::CfcmovnsMr>();
-    d.register_op::<super::apx::CfcmovnsRm16>();
-    d.register_asm::<super::apx::CfcmovnsRm16>();
-    d.register_sdm::<super::apx::CfcmovnsRm16>();
-    d.register_op::<super::apx::CfcmovnsRm32>();
-    d.register_asm::<super::apx::CfcmovnsRm32>();
-    d.register_sdm::<super::apx::CfcmovnsRm32>();
-    d.register_op::<super::apx::CfcmovnsRm64>();
-    d.register_asm::<super::apx::CfcmovnsRm64>();
-    d.register_sdm::<super::apx::CfcmovnsRm64>();
-    d.register_op::<super::apx::CfcmovnsRr16>();
-    d.register_asm::<super::apx::CfcmovnsRr16>();
-    d.register_sdm::<super::apx::CfcmovnsRr16>();
-    d.register_op::<super::apx::CfcmovnsRr32>();
-    d.register_asm::<super::apx::CfcmovnsRr32>();
-    d.register_sdm::<super::apx::CfcmovnsRr32>();
-    d.register_op::<super::apx::CfcmovnsRr64>();
-    d.register_asm::<super::apx::CfcmovnsRr64>();
-    d.register_sdm::<super::apx::CfcmovnsRr64>();
-    d.register_op::<super::apx::CfcmovnsRrm16>();
-    d.register_asm::<super::apx::CfcmovnsRrm16>();
-    d.register_sdm::<super::apx::CfcmovnsRrm16>();
-    d.register_op::<super::apx::CfcmovnsRrm32>();
-    d.register_asm::<super::apx::CfcmovnsRrm32>();
-    d.register_sdm::<super::apx::CfcmovnsRrm32>();
-    d.register_op::<super::apx::CfcmovnsRrm64>();
-    d.register_asm::<super::apx::CfcmovnsRrm64>();
-    d.register_sdm::<super::apx::CfcmovnsRrm64>();
-    d.register_op::<super::apx::CfcmovnsRrr16>();
-    d.register_asm::<super::apx::CfcmovnsRrr16>();
-    d.register_sdm::<super::apx::CfcmovnsRrr16>();
-    d.register_op::<super::apx::CfcmovnsRrr32>();
-    d.register_asm::<super::apx::CfcmovnsRrr32>();
-    d.register_sdm::<super::apx::CfcmovnsRrr32>();
-    d.register_op::<super::apx::CfcmovnsRrr64>();
-    d.register_asm::<super::apx::CfcmovnsRrr64>();
-    d.register_sdm::<super::apx::CfcmovnsRrr64>();
+    d.register_op::<super::apx::CfcmovnsRm>();
+    d.register_asm::<super::apx::CfcmovnsRm>();
+    d.register_sdm::<super::apx::CfcmovnsRm>();
+    d.register_op::<super::apx::CfcmovnsRr>();
+    d.register_asm::<super::apx::CfcmovnsRr>();
+    d.register_sdm::<super::apx::CfcmovnsRr>();
+    d.register_op::<super::apx::CfcmovnsRrm>();
+    d.register_asm::<super::apx::CfcmovnsRrm>();
+    d.register_sdm::<super::apx::CfcmovnsRrm>();
+    d.register_op::<super::apx::CfcmovnsRrr>();
+    d.register_asm::<super::apx::CfcmovnsRrr>();
+    d.register_sdm::<super::apx::CfcmovnsRrr>();
     d.register_op::<super::apx::CfcmovoMr>();
     d.register_asm::<super::apx::CfcmovoMr>();
     d.register_sdm::<super::apx::CfcmovoMr>();
-    d.register_op::<super::apx::CfcmovoRm16>();
-    d.register_asm::<super::apx::CfcmovoRm16>();
-    d.register_sdm::<super::apx::CfcmovoRm16>();
-}
-
-#[inline(never)]
-fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::CfcmovoRm32>();
-    d.register_asm::<super::apx::CfcmovoRm32>();
-    d.register_sdm::<super::apx::CfcmovoRm32>();
-    d.register_op::<super::apx::CfcmovoRm64>();
-    d.register_asm::<super::apx::CfcmovoRm64>();
-    d.register_sdm::<super::apx::CfcmovoRm64>();
-    d.register_op::<super::apx::CfcmovoRr16>();
-    d.register_asm::<super::apx::CfcmovoRr16>();
-    d.register_sdm::<super::apx::CfcmovoRr16>();
-    d.register_op::<super::apx::CfcmovoRr32>();
-    d.register_asm::<super::apx::CfcmovoRr32>();
-    d.register_sdm::<super::apx::CfcmovoRr32>();
-    d.register_op::<super::apx::CfcmovoRr64>();
-    d.register_asm::<super::apx::CfcmovoRr64>();
-    d.register_sdm::<super::apx::CfcmovoRr64>();
-    d.register_op::<super::apx::CfcmovoRrm16>();
-    d.register_asm::<super::apx::CfcmovoRrm16>();
-    d.register_sdm::<super::apx::CfcmovoRrm16>();
-    d.register_op::<super::apx::CfcmovoRrm32>();
-    d.register_asm::<super::apx::CfcmovoRrm32>();
-    d.register_sdm::<super::apx::CfcmovoRrm32>();
-    d.register_op::<super::apx::CfcmovoRrm64>();
-    d.register_asm::<super::apx::CfcmovoRrm64>();
-    d.register_sdm::<super::apx::CfcmovoRrm64>();
-    d.register_op::<super::apx::CfcmovoRrr16>();
-    d.register_asm::<super::apx::CfcmovoRrr16>();
-    d.register_sdm::<super::apx::CfcmovoRrr16>();
-    d.register_op::<super::apx::CfcmovoRrr32>();
-    d.register_asm::<super::apx::CfcmovoRrr32>();
-    d.register_sdm::<super::apx::CfcmovoRrr32>();
-    d.register_op::<super::apx::CfcmovoRrr64>();
-    d.register_asm::<super::apx::CfcmovoRrr64>();
-    d.register_sdm::<super::apx::CfcmovoRrr64>();
+    d.register_op::<super::apx::CfcmovoRm>();
+    d.register_asm::<super::apx::CfcmovoRm>();
+    d.register_sdm::<super::apx::CfcmovoRm>();
+    d.register_op::<super::apx::CfcmovoRr>();
+    d.register_asm::<super::apx::CfcmovoRr>();
+    d.register_sdm::<super::apx::CfcmovoRr>();
+    d.register_op::<super::apx::CfcmovoRrm>();
+    d.register_asm::<super::apx::CfcmovoRrm>();
+    d.register_sdm::<super::apx::CfcmovoRrm>();
+    d.register_op::<super::apx::CfcmovoRrr>();
+    d.register_asm::<super::apx::CfcmovoRrr>();
+    d.register_sdm::<super::apx::CfcmovoRrr>();
     d.register_op::<super::apx::CfcmovpMr>();
     d.register_asm::<super::apx::CfcmovpMr>();
     d.register_sdm::<super::apx::CfcmovpMr>();
-    d.register_op::<super::apx::CfcmovpRm16>();
-    d.register_asm::<super::apx::CfcmovpRm16>();
-    d.register_sdm::<super::apx::CfcmovpRm16>();
-    d.register_op::<super::apx::CfcmovpRm32>();
-    d.register_asm::<super::apx::CfcmovpRm32>();
-    d.register_sdm::<super::apx::CfcmovpRm32>();
-    d.register_op::<super::apx::CfcmovpRm64>();
-    d.register_asm::<super::apx::CfcmovpRm64>();
-    d.register_sdm::<super::apx::CfcmovpRm64>();
-    d.register_op::<super::apx::CfcmovpRr16>();
-    d.register_asm::<super::apx::CfcmovpRr16>();
-    d.register_sdm::<super::apx::CfcmovpRr16>();
-    d.register_op::<super::apx::CfcmovpRr32>();
-    d.register_asm::<super::apx::CfcmovpRr32>();
-    d.register_sdm::<super::apx::CfcmovpRr32>();
-    d.register_op::<super::apx::CfcmovpRr64>();
-    d.register_asm::<super::apx::CfcmovpRr64>();
-    d.register_sdm::<super::apx::CfcmovpRr64>();
-    d.register_op::<super::apx::CfcmovpRrm16>();
-    d.register_asm::<super::apx::CfcmovpRrm16>();
-    d.register_sdm::<super::apx::CfcmovpRrm16>();
-    d.register_op::<super::apx::CfcmovpRrm32>();
-    d.register_asm::<super::apx::CfcmovpRrm32>();
-    d.register_sdm::<super::apx::CfcmovpRrm32>();
-    d.register_op::<super::apx::CfcmovpRrm64>();
-    d.register_asm::<super::apx::CfcmovpRrm64>();
-    d.register_sdm::<super::apx::CfcmovpRrm64>();
-    d.register_op::<super::apx::CfcmovpRrr16>();
-    d.register_asm::<super::apx::CfcmovpRrr16>();
-    d.register_sdm::<super::apx::CfcmovpRrr16>();
-    d.register_op::<super::apx::CfcmovpRrr32>();
-    d.register_asm::<super::apx::CfcmovpRrr32>();
-    d.register_sdm::<super::apx::CfcmovpRrr32>();
-    d.register_op::<super::apx::CfcmovpRrr64>();
-    d.register_asm::<super::apx::CfcmovpRrr64>();
-    d.register_sdm::<super::apx::CfcmovpRrr64>();
+    d.register_op::<super::apx::CfcmovpRm>();
+    d.register_asm::<super::apx::CfcmovpRm>();
+    d.register_sdm::<super::apx::CfcmovpRm>();
+    d.register_op::<super::apx::CfcmovpRr>();
+    d.register_asm::<super::apx::CfcmovpRr>();
+    d.register_sdm::<super::apx::CfcmovpRr>();
+    d.register_op::<super::apx::CfcmovpRrm>();
+    d.register_asm::<super::apx::CfcmovpRrm>();
+    d.register_sdm::<super::apx::CfcmovpRrm>();
+    d.register_op::<super::apx::CfcmovpRrr>();
+    d.register_asm::<super::apx::CfcmovpRrr>();
+    d.register_sdm::<super::apx::CfcmovpRrr>();
     d.register_op::<super::apx::CfcmovsMr>();
     d.register_asm::<super::apx::CfcmovsMr>();
     d.register_sdm::<super::apx::CfcmovsMr>();
-    d.register_op::<super::apx::CfcmovsRm16>();
-    d.register_asm::<super::apx::CfcmovsRm16>();
-    d.register_sdm::<super::apx::CfcmovsRm16>();
-    d.register_op::<super::apx::CfcmovsRm32>();
-    d.register_asm::<super::apx::CfcmovsRm32>();
-    d.register_sdm::<super::apx::CfcmovsRm32>();
-    d.register_op::<super::apx::CfcmovsRm64>();
-    d.register_asm::<super::apx::CfcmovsRm64>();
-    d.register_sdm::<super::apx::CfcmovsRm64>();
-    d.register_op::<super::apx::CfcmovsRr16>();
-    d.register_asm::<super::apx::CfcmovsRr16>();
-    d.register_sdm::<super::apx::CfcmovsRr16>();
-    d.register_op::<super::apx::CfcmovsRr32>();
-    d.register_asm::<super::apx::CfcmovsRr32>();
-    d.register_sdm::<super::apx::CfcmovsRr32>();
-    d.register_op::<super::apx::CfcmovsRr64>();
-    d.register_asm::<super::apx::CfcmovsRr64>();
-    d.register_sdm::<super::apx::CfcmovsRr64>();
-    d.register_op::<super::apx::CfcmovsRrm16>();
-    d.register_asm::<super::apx::CfcmovsRrm16>();
-    d.register_sdm::<super::apx::CfcmovsRrm16>();
-    d.register_op::<super::apx::CfcmovsRrm32>();
-    d.register_asm::<super::apx::CfcmovsRrm32>();
-    d.register_sdm::<super::apx::CfcmovsRrm32>();
-    d.register_op::<super::apx::CfcmovsRrm64>();
-    d.register_asm::<super::apx::CfcmovsRrm64>();
-    d.register_sdm::<super::apx::CfcmovsRrm64>();
-    d.register_op::<super::apx::CfcmovsRrr16>();
-    d.register_asm::<super::apx::CfcmovsRrr16>();
-    d.register_sdm::<super::apx::CfcmovsRrr16>();
-    d.register_op::<super::apx::CfcmovsRrr32>();
-    d.register_asm::<super::apx::CfcmovsRrr32>();
-    d.register_sdm::<super::apx::CfcmovsRrr32>();
-    d.register_op::<super::apx::CfcmovsRrr64>();
-    d.register_asm::<super::apx::CfcmovsRrr64>();
-    d.register_sdm::<super::apx::CfcmovsRrr64>();
+    d.register_op::<super::apx::CfcmovsRm>();
+    d.register_asm::<super::apx::CfcmovsRm>();
+    d.register_sdm::<super::apx::CfcmovsRm>();
+    d.register_op::<super::apx::CfcmovsRr>();
+    d.register_asm::<super::apx::CfcmovsRr>();
+    d.register_sdm::<super::apx::CfcmovsRr>();
+    d.register_op::<super::apx::CfcmovsRrm>();
+    d.register_asm::<super::apx::CfcmovsRrm>();
+    d.register_sdm::<super::apx::CfcmovsRrm>();
+    d.register_op::<super::apx::CfcmovsRrr>();
+    d.register_asm::<super::apx::CfcmovsRrr>();
+    d.register_sdm::<super::apx::CfcmovsRrr>();
     d.register_op::<super::system::Clac>();
     d.register_asm::<super::system::Clac>();
     d.register_sdm::<super::system::Clac>();
@@ -1813,392 +1221,196 @@ fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::CmovaRr>();
     d.register_asm::<super::scalar::CmovaRr>();
     d.register_sdm::<super::scalar::CmovaRr>();
-    d.register_op::<super::apx::CmovaRrm16>();
-    d.register_asm::<super::apx::CmovaRrm16>();
-    d.register_sdm::<super::apx::CmovaRrm16>();
-    d.register_op::<super::apx::CmovaRrm32>();
-    d.register_asm::<super::apx::CmovaRrm32>();
-    d.register_sdm::<super::apx::CmovaRrm32>();
-    d.register_op::<super::apx::CmovaRrm64>();
-    d.register_asm::<super::apx::CmovaRrm64>();
-    d.register_sdm::<super::apx::CmovaRrm64>();
-    d.register_op::<super::apx::CmovaRrr16>();
-    d.register_asm::<super::apx::CmovaRrr16>();
-    d.register_sdm::<super::apx::CmovaRrr16>();
-    d.register_op::<super::apx::CmovaRrr32>();
-    d.register_asm::<super::apx::CmovaRrr32>();
-    d.register_sdm::<super::apx::CmovaRrr32>();
-    d.register_op::<super::apx::CmovaRrr64>();
-    d.register_asm::<super::apx::CmovaRrr64>();
-    d.register_sdm::<super::apx::CmovaRrr64>();
+    d.register_op::<super::apx::CmovaRrm>();
+    d.register_asm::<super::apx::CmovaRrm>();
+    d.register_sdm::<super::apx::CmovaRrm>();
+    d.register_op::<super::apx::CmovaRrr>();
+    d.register_asm::<super::apx::CmovaRrr>();
+    d.register_sdm::<super::apx::CmovaRrr>();
     d.register_op::<super::scalar::CmovaeRm>();
     d.register_asm::<super::scalar::CmovaeRm>();
     d.register_sdm::<super::scalar::CmovaeRm>();
     d.register_op::<super::scalar::CmovaeRr>();
     d.register_asm::<super::scalar::CmovaeRr>();
     d.register_sdm::<super::scalar::CmovaeRr>();
-    d.register_op::<super::apx::CmovaeRrm16>();
-    d.register_asm::<super::apx::CmovaeRrm16>();
-    d.register_sdm::<super::apx::CmovaeRrm16>();
-    d.register_op::<super::apx::CmovaeRrm32>();
-    d.register_asm::<super::apx::CmovaeRrm32>();
-    d.register_sdm::<super::apx::CmovaeRrm32>();
-    d.register_op::<super::apx::CmovaeRrm64>();
-    d.register_asm::<super::apx::CmovaeRrm64>();
-    d.register_sdm::<super::apx::CmovaeRrm64>();
-    d.register_op::<super::apx::CmovaeRrr16>();
-    d.register_asm::<super::apx::CmovaeRrr16>();
-    d.register_sdm::<super::apx::CmovaeRrr16>();
-}
-
-#[inline(never)]
-fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::CmovaeRrr32>();
-    d.register_asm::<super::apx::CmovaeRrr32>();
-    d.register_sdm::<super::apx::CmovaeRrr32>();
-    d.register_op::<super::apx::CmovaeRrr64>();
-    d.register_asm::<super::apx::CmovaeRrr64>();
-    d.register_sdm::<super::apx::CmovaeRrr64>();
+    d.register_op::<super::apx::CmovaeRrm>();
+    d.register_asm::<super::apx::CmovaeRrm>();
+    d.register_sdm::<super::apx::CmovaeRrm>();
+    d.register_op::<super::apx::CmovaeRrr>();
+    d.register_asm::<super::apx::CmovaeRrr>();
+    d.register_sdm::<super::apx::CmovaeRrr>();
     d.register_op::<super::scalar::CmovbRm>();
     d.register_asm::<super::scalar::CmovbRm>();
     d.register_sdm::<super::scalar::CmovbRm>();
     d.register_op::<super::scalar::CmovbRr>();
     d.register_asm::<super::scalar::CmovbRr>();
     d.register_sdm::<super::scalar::CmovbRr>();
-    d.register_op::<super::apx::CmovbRrm16>();
-    d.register_asm::<super::apx::CmovbRrm16>();
-    d.register_sdm::<super::apx::CmovbRrm16>();
-    d.register_op::<super::apx::CmovbRrm32>();
-    d.register_asm::<super::apx::CmovbRrm32>();
-    d.register_sdm::<super::apx::CmovbRrm32>();
-    d.register_op::<super::apx::CmovbRrm64>();
-    d.register_asm::<super::apx::CmovbRrm64>();
-    d.register_sdm::<super::apx::CmovbRrm64>();
-    d.register_op::<super::apx::CmovbRrr16>();
-    d.register_asm::<super::apx::CmovbRrr16>();
-    d.register_sdm::<super::apx::CmovbRrr16>();
-    d.register_op::<super::apx::CmovbRrr32>();
-    d.register_asm::<super::apx::CmovbRrr32>();
-    d.register_sdm::<super::apx::CmovbRrr32>();
-    d.register_op::<super::apx::CmovbRrr64>();
-    d.register_asm::<super::apx::CmovbRrr64>();
-    d.register_sdm::<super::apx::CmovbRrr64>();
+    d.register_op::<super::apx::CmovbRrm>();
+    d.register_asm::<super::apx::CmovbRrm>();
+    d.register_sdm::<super::apx::CmovbRrm>();
+}
+
+#[inline(never)]
+fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<super::apx::CmovbRrr>();
+    d.register_asm::<super::apx::CmovbRrr>();
+    d.register_sdm::<super::apx::CmovbRrr>();
     d.register_op::<super::scalar::CmovbeRm>();
     d.register_asm::<super::scalar::CmovbeRm>();
     d.register_sdm::<super::scalar::CmovbeRm>();
     d.register_op::<super::scalar::CmovbeRr>();
     d.register_asm::<super::scalar::CmovbeRr>();
     d.register_sdm::<super::scalar::CmovbeRr>();
-    d.register_op::<super::apx::CmovbeRrm16>();
-    d.register_asm::<super::apx::CmovbeRrm16>();
-    d.register_sdm::<super::apx::CmovbeRrm16>();
-    d.register_op::<super::apx::CmovbeRrm32>();
-    d.register_asm::<super::apx::CmovbeRrm32>();
-    d.register_sdm::<super::apx::CmovbeRrm32>();
-    d.register_op::<super::apx::CmovbeRrm64>();
-    d.register_asm::<super::apx::CmovbeRrm64>();
-    d.register_sdm::<super::apx::CmovbeRrm64>();
-    d.register_op::<super::apx::CmovbeRrr16>();
-    d.register_asm::<super::apx::CmovbeRrr16>();
-    d.register_sdm::<super::apx::CmovbeRrr16>();
-    d.register_op::<super::apx::CmovbeRrr32>();
-    d.register_asm::<super::apx::CmovbeRrr32>();
-    d.register_sdm::<super::apx::CmovbeRrr32>();
-    d.register_op::<super::apx::CmovbeRrr64>();
-    d.register_asm::<super::apx::CmovbeRrr64>();
-    d.register_sdm::<super::apx::CmovbeRrr64>();
+    d.register_op::<super::apx::CmovbeRrm>();
+    d.register_asm::<super::apx::CmovbeRrm>();
+    d.register_sdm::<super::apx::CmovbeRrm>();
+    d.register_op::<super::apx::CmovbeRrr>();
+    d.register_asm::<super::apx::CmovbeRrr>();
+    d.register_sdm::<super::apx::CmovbeRrr>();
     d.register_op::<super::scalar::CmoveRm>();
     d.register_asm::<super::scalar::CmoveRm>();
     d.register_sdm::<super::scalar::CmoveRm>();
     d.register_op::<super::scalar::CmoveRr>();
     d.register_asm::<super::scalar::CmoveRr>();
     d.register_sdm::<super::scalar::CmoveRr>();
-    d.register_op::<super::apx::CmoveRrm16>();
-    d.register_asm::<super::apx::CmoveRrm16>();
-    d.register_sdm::<super::apx::CmoveRrm16>();
-    d.register_op::<super::apx::CmoveRrm32>();
-    d.register_asm::<super::apx::CmoveRrm32>();
-    d.register_sdm::<super::apx::CmoveRrm32>();
-    d.register_op::<super::apx::CmoveRrm64>();
-    d.register_asm::<super::apx::CmoveRrm64>();
-    d.register_sdm::<super::apx::CmoveRrm64>();
-    d.register_op::<super::apx::CmoveRrr16>();
-    d.register_asm::<super::apx::CmoveRrr16>();
-    d.register_sdm::<super::apx::CmoveRrr16>();
-    d.register_op::<super::apx::CmoveRrr32>();
-    d.register_asm::<super::apx::CmoveRrr32>();
-    d.register_sdm::<super::apx::CmoveRrr32>();
-    d.register_op::<super::apx::CmoveRrr64>();
-    d.register_asm::<super::apx::CmoveRrr64>();
-    d.register_sdm::<super::apx::CmoveRrr64>();
+    d.register_op::<super::apx::CmoveRrm>();
+    d.register_asm::<super::apx::CmoveRrm>();
+    d.register_sdm::<super::apx::CmoveRrm>();
+    d.register_op::<super::apx::CmoveRrr>();
+    d.register_asm::<super::apx::CmoveRrr>();
+    d.register_sdm::<super::apx::CmoveRrr>();
     d.register_op::<super::scalar::CmovgRm>();
     d.register_asm::<super::scalar::CmovgRm>();
     d.register_sdm::<super::scalar::CmovgRm>();
     d.register_op::<super::scalar::CmovgRr>();
     d.register_asm::<super::scalar::CmovgRr>();
     d.register_sdm::<super::scalar::CmovgRr>();
-    d.register_op::<super::apx::CmovgRrm16>();
-    d.register_asm::<super::apx::CmovgRrm16>();
-    d.register_sdm::<super::apx::CmovgRrm16>();
-    d.register_op::<super::apx::CmovgRrm32>();
-    d.register_asm::<super::apx::CmovgRrm32>();
-    d.register_sdm::<super::apx::CmovgRrm32>();
-    d.register_op::<super::apx::CmovgRrm64>();
-    d.register_asm::<super::apx::CmovgRrm64>();
-    d.register_sdm::<super::apx::CmovgRrm64>();
-    d.register_op::<super::apx::CmovgRrr16>();
-    d.register_asm::<super::apx::CmovgRrr16>();
-    d.register_sdm::<super::apx::CmovgRrr16>();
-    d.register_op::<super::apx::CmovgRrr32>();
-    d.register_asm::<super::apx::CmovgRrr32>();
-    d.register_sdm::<super::apx::CmovgRrr32>();
-    d.register_op::<super::apx::CmovgRrr64>();
-    d.register_asm::<super::apx::CmovgRrr64>();
-    d.register_sdm::<super::apx::CmovgRrr64>();
+    d.register_op::<super::apx::CmovgRrm>();
+    d.register_asm::<super::apx::CmovgRrm>();
+    d.register_sdm::<super::apx::CmovgRrm>();
+    d.register_op::<super::apx::CmovgRrr>();
+    d.register_asm::<super::apx::CmovgRrr>();
+    d.register_sdm::<super::apx::CmovgRrr>();
     d.register_op::<super::scalar::CmovgeRm>();
     d.register_asm::<super::scalar::CmovgeRm>();
     d.register_sdm::<super::scalar::CmovgeRm>();
     d.register_op::<super::scalar::CmovgeRr>();
     d.register_asm::<super::scalar::CmovgeRr>();
     d.register_sdm::<super::scalar::CmovgeRr>();
-    d.register_op::<super::apx::CmovgeRrm16>();
-    d.register_asm::<super::apx::CmovgeRrm16>();
-    d.register_sdm::<super::apx::CmovgeRrm16>();
-    d.register_op::<super::apx::CmovgeRrm32>();
-    d.register_asm::<super::apx::CmovgeRrm32>();
-    d.register_sdm::<super::apx::CmovgeRrm32>();
-    d.register_op::<super::apx::CmovgeRrm64>();
-    d.register_asm::<super::apx::CmovgeRrm64>();
-    d.register_sdm::<super::apx::CmovgeRrm64>();
-    d.register_op::<super::apx::CmovgeRrr16>();
-    d.register_asm::<super::apx::CmovgeRrr16>();
-    d.register_sdm::<super::apx::CmovgeRrr16>();
-    d.register_op::<super::apx::CmovgeRrr32>();
-    d.register_asm::<super::apx::CmovgeRrr32>();
-    d.register_sdm::<super::apx::CmovgeRrr32>();
-    d.register_op::<super::apx::CmovgeRrr64>();
-    d.register_asm::<super::apx::CmovgeRrr64>();
-    d.register_sdm::<super::apx::CmovgeRrr64>();
+    d.register_op::<super::apx::CmovgeRrm>();
+    d.register_asm::<super::apx::CmovgeRrm>();
+    d.register_sdm::<super::apx::CmovgeRrm>();
+    d.register_op::<super::apx::CmovgeRrr>();
+    d.register_asm::<super::apx::CmovgeRrr>();
+    d.register_sdm::<super::apx::CmovgeRrr>();
     d.register_op::<super::scalar::CmovlRm>();
     d.register_asm::<super::scalar::CmovlRm>();
     d.register_sdm::<super::scalar::CmovlRm>();
     d.register_op::<super::scalar::CmovlRr>();
     d.register_asm::<super::scalar::CmovlRr>();
     d.register_sdm::<super::scalar::CmovlRr>();
-    d.register_op::<super::apx::CmovlRrm16>();
-    d.register_asm::<super::apx::CmovlRrm16>();
-    d.register_sdm::<super::apx::CmovlRrm16>();
-    d.register_op::<super::apx::CmovlRrm32>();
-    d.register_asm::<super::apx::CmovlRrm32>();
-    d.register_sdm::<super::apx::CmovlRrm32>();
-    d.register_op::<super::apx::CmovlRrm64>();
-    d.register_asm::<super::apx::CmovlRrm64>();
-    d.register_sdm::<super::apx::CmovlRrm64>();
-    d.register_op::<super::apx::CmovlRrr16>();
-    d.register_asm::<super::apx::CmovlRrr16>();
-    d.register_sdm::<super::apx::CmovlRrr16>();
-    d.register_op::<super::apx::CmovlRrr32>();
-    d.register_asm::<super::apx::CmovlRrr32>();
-    d.register_sdm::<super::apx::CmovlRrr32>();
-    d.register_op::<super::apx::CmovlRrr64>();
-    d.register_asm::<super::apx::CmovlRrr64>();
-    d.register_sdm::<super::apx::CmovlRrr64>();
+    d.register_op::<super::apx::CmovlRrm>();
+    d.register_asm::<super::apx::CmovlRrm>();
+    d.register_sdm::<super::apx::CmovlRrm>();
+    d.register_op::<super::apx::CmovlRrr>();
+    d.register_asm::<super::apx::CmovlRrr>();
+    d.register_sdm::<super::apx::CmovlRrr>();
     d.register_op::<super::scalar::CmovleRm>();
     d.register_asm::<super::scalar::CmovleRm>();
     d.register_sdm::<super::scalar::CmovleRm>();
     d.register_op::<super::scalar::CmovleRr>();
     d.register_asm::<super::scalar::CmovleRr>();
     d.register_sdm::<super::scalar::CmovleRr>();
-    d.register_op::<super::apx::CmovleRrm16>();
-    d.register_asm::<super::apx::CmovleRrm16>();
-    d.register_sdm::<super::apx::CmovleRrm16>();
-    d.register_op::<super::apx::CmovleRrm32>();
-    d.register_asm::<super::apx::CmovleRrm32>();
-    d.register_sdm::<super::apx::CmovleRrm32>();
-    d.register_op::<super::apx::CmovleRrm64>();
-    d.register_asm::<super::apx::CmovleRrm64>();
-    d.register_sdm::<super::apx::CmovleRrm64>();
-    d.register_op::<super::apx::CmovleRrr16>();
-    d.register_asm::<super::apx::CmovleRrr16>();
-    d.register_sdm::<super::apx::CmovleRrr16>();
-    d.register_op::<super::apx::CmovleRrr32>();
-    d.register_asm::<super::apx::CmovleRrr32>();
-    d.register_sdm::<super::apx::CmovleRrr32>();
-    d.register_op::<super::apx::CmovleRrr64>();
-    d.register_asm::<super::apx::CmovleRrr64>();
-    d.register_sdm::<super::apx::CmovleRrr64>();
+    d.register_op::<super::apx::CmovleRrm>();
+    d.register_asm::<super::apx::CmovleRrm>();
+    d.register_sdm::<super::apx::CmovleRrm>();
+    d.register_op::<super::apx::CmovleRrr>();
+    d.register_asm::<super::apx::CmovleRrr>();
+    d.register_sdm::<super::apx::CmovleRrr>();
     d.register_op::<super::scalar::CmovneRm>();
     d.register_asm::<super::scalar::CmovneRm>();
     d.register_sdm::<super::scalar::CmovneRm>();
     d.register_op::<super::scalar::CmovneRr>();
     d.register_asm::<super::scalar::CmovneRr>();
     d.register_sdm::<super::scalar::CmovneRr>();
-    d.register_op::<super::apx::CmovneRrm16>();
-    d.register_asm::<super::apx::CmovneRrm16>();
-    d.register_sdm::<super::apx::CmovneRrm16>();
-    d.register_op::<super::apx::CmovneRrm32>();
-    d.register_asm::<super::apx::CmovneRrm32>();
-    d.register_sdm::<super::apx::CmovneRrm32>();
-    d.register_op::<super::apx::CmovneRrm64>();
-    d.register_asm::<super::apx::CmovneRrm64>();
-    d.register_sdm::<super::apx::CmovneRrm64>();
-    d.register_op::<super::apx::CmovneRrr16>();
-    d.register_asm::<super::apx::CmovneRrr16>();
-    d.register_sdm::<super::apx::CmovneRrr16>();
-}
-
-#[inline(never)]
-fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::CmovneRrr32>();
-    d.register_asm::<super::apx::CmovneRrr32>();
-    d.register_sdm::<super::apx::CmovneRrr32>();
-    d.register_op::<super::apx::CmovneRrr64>();
-    d.register_asm::<super::apx::CmovneRrr64>();
-    d.register_sdm::<super::apx::CmovneRrr64>();
+    d.register_op::<super::apx::CmovneRrm>();
+    d.register_asm::<super::apx::CmovneRrm>();
+    d.register_sdm::<super::apx::CmovneRrm>();
+    d.register_op::<super::apx::CmovneRrr>();
+    d.register_asm::<super::apx::CmovneRrr>();
+    d.register_sdm::<super::apx::CmovneRrr>();
     d.register_op::<super::scalar::CmovnoRm>();
     d.register_asm::<super::scalar::CmovnoRm>();
     d.register_sdm::<super::scalar::CmovnoRm>();
     d.register_op::<super::scalar::CmovnoRr>();
     d.register_asm::<super::scalar::CmovnoRr>();
     d.register_sdm::<super::scalar::CmovnoRr>();
-    d.register_op::<super::apx::CmovnoRrm16>();
-    d.register_asm::<super::apx::CmovnoRrm16>();
-    d.register_sdm::<super::apx::CmovnoRrm16>();
-    d.register_op::<super::apx::CmovnoRrm32>();
-    d.register_asm::<super::apx::CmovnoRrm32>();
-    d.register_sdm::<super::apx::CmovnoRrm32>();
-    d.register_op::<super::apx::CmovnoRrm64>();
-    d.register_asm::<super::apx::CmovnoRrm64>();
-    d.register_sdm::<super::apx::CmovnoRrm64>();
-    d.register_op::<super::apx::CmovnoRrr16>();
-    d.register_asm::<super::apx::CmovnoRrr16>();
-    d.register_sdm::<super::apx::CmovnoRrr16>();
-    d.register_op::<super::apx::CmovnoRrr32>();
-    d.register_asm::<super::apx::CmovnoRrr32>();
-    d.register_sdm::<super::apx::CmovnoRrr32>();
-    d.register_op::<super::apx::CmovnoRrr64>();
-    d.register_asm::<super::apx::CmovnoRrr64>();
-    d.register_sdm::<super::apx::CmovnoRrr64>();
+    d.register_op::<super::apx::CmovnoRrm>();
+    d.register_asm::<super::apx::CmovnoRrm>();
+    d.register_sdm::<super::apx::CmovnoRrm>();
+    d.register_op::<super::apx::CmovnoRrr>();
+    d.register_asm::<super::apx::CmovnoRrr>();
+    d.register_sdm::<super::apx::CmovnoRrr>();
     d.register_op::<super::scalar::CmovnpRm>();
     d.register_asm::<super::scalar::CmovnpRm>();
     d.register_sdm::<super::scalar::CmovnpRm>();
     d.register_op::<super::scalar::CmovnpRr>();
     d.register_asm::<super::scalar::CmovnpRr>();
     d.register_sdm::<super::scalar::CmovnpRr>();
-    d.register_op::<super::apx::CmovnpRrm16>();
-    d.register_asm::<super::apx::CmovnpRrm16>();
-    d.register_sdm::<super::apx::CmovnpRrm16>();
-    d.register_op::<super::apx::CmovnpRrm32>();
-    d.register_asm::<super::apx::CmovnpRrm32>();
-    d.register_sdm::<super::apx::CmovnpRrm32>();
-    d.register_op::<super::apx::CmovnpRrm64>();
-    d.register_asm::<super::apx::CmovnpRrm64>();
-    d.register_sdm::<super::apx::CmovnpRrm64>();
-    d.register_op::<super::apx::CmovnpRrr16>();
-    d.register_asm::<super::apx::CmovnpRrr16>();
-    d.register_sdm::<super::apx::CmovnpRrr16>();
-    d.register_op::<super::apx::CmovnpRrr32>();
-    d.register_asm::<super::apx::CmovnpRrr32>();
-    d.register_sdm::<super::apx::CmovnpRrr32>();
-    d.register_op::<super::apx::CmovnpRrr64>();
-    d.register_asm::<super::apx::CmovnpRrr64>();
-    d.register_sdm::<super::apx::CmovnpRrr64>();
+    d.register_op::<super::apx::CmovnpRrm>();
+    d.register_asm::<super::apx::CmovnpRrm>();
+    d.register_sdm::<super::apx::CmovnpRrm>();
+    d.register_op::<super::apx::CmovnpRrr>();
+    d.register_asm::<super::apx::CmovnpRrr>();
+    d.register_sdm::<super::apx::CmovnpRrr>();
     d.register_op::<super::scalar::CmovnsRm>();
     d.register_asm::<super::scalar::CmovnsRm>();
     d.register_sdm::<super::scalar::CmovnsRm>();
     d.register_op::<super::scalar::CmovnsRr>();
     d.register_asm::<super::scalar::CmovnsRr>();
     d.register_sdm::<super::scalar::CmovnsRr>();
-    d.register_op::<super::apx::CmovnsRrm16>();
-    d.register_asm::<super::apx::CmovnsRrm16>();
-    d.register_sdm::<super::apx::CmovnsRrm16>();
-    d.register_op::<super::apx::CmovnsRrm32>();
-    d.register_asm::<super::apx::CmovnsRrm32>();
-    d.register_sdm::<super::apx::CmovnsRrm32>();
-    d.register_op::<super::apx::CmovnsRrm64>();
-    d.register_asm::<super::apx::CmovnsRrm64>();
-    d.register_sdm::<super::apx::CmovnsRrm64>();
-    d.register_op::<super::apx::CmovnsRrr16>();
-    d.register_asm::<super::apx::CmovnsRrr16>();
-    d.register_sdm::<super::apx::CmovnsRrr16>();
-    d.register_op::<super::apx::CmovnsRrr32>();
-    d.register_asm::<super::apx::CmovnsRrr32>();
-    d.register_sdm::<super::apx::CmovnsRrr32>();
-    d.register_op::<super::apx::CmovnsRrr64>();
-    d.register_asm::<super::apx::CmovnsRrr64>();
-    d.register_sdm::<super::apx::CmovnsRrr64>();
+    d.register_op::<super::apx::CmovnsRrm>();
+    d.register_asm::<super::apx::CmovnsRrm>();
+    d.register_sdm::<super::apx::CmovnsRrm>();
+    d.register_op::<super::apx::CmovnsRrr>();
+    d.register_asm::<super::apx::CmovnsRrr>();
+    d.register_sdm::<super::apx::CmovnsRrr>();
     d.register_op::<super::scalar::CmovoRm>();
     d.register_asm::<super::scalar::CmovoRm>();
     d.register_sdm::<super::scalar::CmovoRm>();
     d.register_op::<super::scalar::CmovoRr>();
     d.register_asm::<super::scalar::CmovoRr>();
     d.register_sdm::<super::scalar::CmovoRr>();
-    d.register_op::<super::apx::CmovoRrm16>();
-    d.register_asm::<super::apx::CmovoRrm16>();
-    d.register_sdm::<super::apx::CmovoRrm16>();
-    d.register_op::<super::apx::CmovoRrm32>();
-    d.register_asm::<super::apx::CmovoRrm32>();
-    d.register_sdm::<super::apx::CmovoRrm32>();
-    d.register_op::<super::apx::CmovoRrm64>();
-    d.register_asm::<super::apx::CmovoRrm64>();
-    d.register_sdm::<super::apx::CmovoRrm64>();
-    d.register_op::<super::apx::CmovoRrr16>();
-    d.register_asm::<super::apx::CmovoRrr16>();
-    d.register_sdm::<super::apx::CmovoRrr16>();
-    d.register_op::<super::apx::CmovoRrr32>();
-    d.register_asm::<super::apx::CmovoRrr32>();
-    d.register_sdm::<super::apx::CmovoRrr32>();
-    d.register_op::<super::apx::CmovoRrr64>();
-    d.register_asm::<super::apx::CmovoRrr64>();
-    d.register_sdm::<super::apx::CmovoRrr64>();
+    d.register_op::<super::apx::CmovoRrm>();
+    d.register_asm::<super::apx::CmovoRrm>();
+    d.register_sdm::<super::apx::CmovoRrm>();
+    d.register_op::<super::apx::CmovoRrr>();
+    d.register_asm::<super::apx::CmovoRrr>();
+    d.register_sdm::<super::apx::CmovoRrr>();
     d.register_op::<super::scalar::CmovpRm>();
     d.register_asm::<super::scalar::CmovpRm>();
     d.register_sdm::<super::scalar::CmovpRm>();
     d.register_op::<super::scalar::CmovpRr>();
     d.register_asm::<super::scalar::CmovpRr>();
     d.register_sdm::<super::scalar::CmovpRr>();
-    d.register_op::<super::apx::CmovpRrm16>();
-    d.register_asm::<super::apx::CmovpRrm16>();
-    d.register_sdm::<super::apx::CmovpRrm16>();
-    d.register_op::<super::apx::CmovpRrm32>();
-    d.register_asm::<super::apx::CmovpRrm32>();
-    d.register_sdm::<super::apx::CmovpRrm32>();
-    d.register_op::<super::apx::CmovpRrm64>();
-    d.register_asm::<super::apx::CmovpRrm64>();
-    d.register_sdm::<super::apx::CmovpRrm64>();
-    d.register_op::<super::apx::CmovpRrr16>();
-    d.register_asm::<super::apx::CmovpRrr16>();
-    d.register_sdm::<super::apx::CmovpRrr16>();
-    d.register_op::<super::apx::CmovpRrr32>();
-    d.register_asm::<super::apx::CmovpRrr32>();
-    d.register_sdm::<super::apx::CmovpRrr32>();
-    d.register_op::<super::apx::CmovpRrr64>();
-    d.register_asm::<super::apx::CmovpRrr64>();
-    d.register_sdm::<super::apx::CmovpRrr64>();
+    d.register_op::<super::apx::CmovpRrm>();
+    d.register_asm::<super::apx::CmovpRrm>();
+    d.register_sdm::<super::apx::CmovpRrm>();
+    d.register_op::<super::apx::CmovpRrr>();
+    d.register_asm::<super::apx::CmovpRrr>();
+    d.register_sdm::<super::apx::CmovpRrr>();
     d.register_op::<super::scalar::CmovsRm>();
     d.register_asm::<super::scalar::CmovsRm>();
     d.register_sdm::<super::scalar::CmovsRm>();
     d.register_op::<super::scalar::CmovsRr>();
     d.register_asm::<super::scalar::CmovsRr>();
     d.register_sdm::<super::scalar::CmovsRr>();
-    d.register_op::<super::apx::CmovsRrm16>();
-    d.register_asm::<super::apx::CmovsRrm16>();
-    d.register_sdm::<super::apx::CmovsRrm16>();
-    d.register_op::<super::apx::CmovsRrm32>();
-    d.register_asm::<super::apx::CmovsRrm32>();
-    d.register_sdm::<super::apx::CmovsRrm32>();
-    d.register_op::<super::apx::CmovsRrm64>();
-    d.register_asm::<super::apx::CmovsRrm64>();
-    d.register_sdm::<super::apx::CmovsRrm64>();
-    d.register_op::<super::apx::CmovsRrr16>();
-    d.register_asm::<super::apx::CmovsRrr16>();
-    d.register_sdm::<super::apx::CmovsRrr16>();
-    d.register_op::<super::apx::CmovsRrr32>();
-    d.register_asm::<super::apx::CmovsRrr32>();
-    d.register_sdm::<super::apx::CmovsRrr32>();
-    d.register_op::<super::apx::CmovsRrr64>();
-    d.register_asm::<super::apx::CmovsRrr64>();
-    d.register_sdm::<super::apx::CmovsRrr64>();
+    d.register_op::<super::apx::CmovsRrm>();
+    d.register_asm::<super::apx::CmovsRrm>();
+    d.register_sdm::<super::apx::CmovsRrm>();
+    d.register_op::<super::apx::CmovsRrr>();
+    d.register_asm::<super::apx::CmovsRrr>();
+    d.register_sdm::<super::apx::CmovsRrr>();
     d.register_op::<super::scalar::CmpMi>();
     d.register_asm::<super::scalar::CmpMi>();
     d.register_sdm::<super::scalar::CmpMi>();
@@ -2232,6 +1444,10 @@ fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::CmpgexaddMrr>();
     d.register_asm::<super::simd::CmpgexaddMrr>();
     d.register_sdm::<super::simd::CmpgexaddMrr>();
+}
+
+#[inline(never)]
+fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::CmpgxaddMrr>();
     d.register_asm::<super::simd::CmpgxaddMrr>();
     d.register_sdm::<super::simd::CmpgxaddMrr>();
@@ -2241,10 +1457,6 @@ fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::CmplxaddMrr>();
     d.register_asm::<super::simd::CmplxaddMrr>();
     d.register_sdm::<super::simd::CmplxaddMrr>();
-}
-
-#[inline(never)]
-fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::CmpnexaddMrr>();
     d.register_asm::<super::simd::CmpnexaddMrr>();
     d.register_sdm::<super::simd::CmpnexaddMrr>();
@@ -2308,30 +1520,12 @@ fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Cmpxchg8bM>();
     d.register_asm::<super::scalar::Cmpxchg8bM>();
     d.register_sdm::<super::scalar::Cmpxchg8bM>();
-    d.register_op::<super::scalar::CmpxchgMr16>();
-    d.register_asm::<super::scalar::CmpxchgMr16>();
-    d.register_sdm::<super::scalar::CmpxchgMr16>();
-    d.register_op::<super::scalar::CmpxchgMr32>();
-    d.register_asm::<super::scalar::CmpxchgMr32>();
-    d.register_sdm::<super::scalar::CmpxchgMr32>();
-    d.register_op::<super::scalar::CmpxchgMr64>();
-    d.register_asm::<super::scalar::CmpxchgMr64>();
-    d.register_sdm::<super::scalar::CmpxchgMr64>();
-    d.register_op::<super::scalar::CmpxchgMr8>();
-    d.register_asm::<super::scalar::CmpxchgMr8>();
-    d.register_sdm::<super::scalar::CmpxchgMr8>();
-    d.register_op::<super::scalar::CmpxchgRr16>();
-    d.register_asm::<super::scalar::CmpxchgRr16>();
-    d.register_sdm::<super::scalar::CmpxchgRr16>();
-    d.register_op::<super::scalar::CmpxchgRr32>();
-    d.register_asm::<super::scalar::CmpxchgRr32>();
-    d.register_sdm::<super::scalar::CmpxchgRr32>();
-    d.register_op::<super::scalar::CmpxchgRr64>();
-    d.register_asm::<super::scalar::CmpxchgRr64>();
-    d.register_sdm::<super::scalar::CmpxchgRr64>();
-    d.register_op::<super::scalar::CmpxchgRr8>();
-    d.register_asm::<super::scalar::CmpxchgRr8>();
-    d.register_sdm::<super::scalar::CmpxchgRr8>();
+    d.register_op::<super::scalar::CmpxchgMr>();
+    d.register_asm::<super::scalar::CmpxchgMr>();
+    d.register_sdm::<super::scalar::CmpxchgMr>();
+    d.register_op::<super::scalar::CmpxchgRr>();
+    d.register_asm::<super::scalar::CmpxchgRr>();
+    d.register_sdm::<super::scalar::CmpxchgRr>();
     d.register_op::<super::simd::ComisdRm>();
     d.register_asm::<super::simd::ComisdRm>();
     d.register_sdm::<super::simd::ComisdRm>();
@@ -2437,10 +1631,6 @@ fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CtestgRi>();
     d.register_asm::<super::apx::CtestgRi>();
     d.register_sdm::<super::apx::CtestgRi>();
-}
-
-#[inline(never)]
-fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CtestgRr>();
     d.register_asm::<super::apx::CtestgRr>();
     d.register_sdm::<super::apx::CtestgRr>();
@@ -2450,6 +1640,10 @@ fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CtestgeMr>();
     d.register_asm::<super::apx::CtestgeMr>();
     d.register_sdm::<super::apx::CtestgeMr>();
+}
+
+#[inline(never)]
+fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::CtestgeRi>();
     d.register_asm::<super::apx::CtestgeRi>();
     d.register_sdm::<super::apx::CtestgeRi>();
@@ -2633,10 +1827,6 @@ fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Cvtsi2ssRm>();
     d.register_asm::<super::simd::Cvtsi2ssRm>();
     d.register_sdm::<super::simd::Cvtsi2ssRm>();
-}
-
-#[inline(never)]
-fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Cvtsi2ssRr>();
     d.register_asm::<super::simd::Cvtsi2ssRr>();
     d.register_sdm::<super::simd::Cvtsi2ssRr>();
@@ -2646,6 +1836,10 @@ fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Cvtss2sdRr>();
     d.register_asm::<super::simd::Cvtss2sdRr>();
     d.register_sdm::<super::simd::Cvtss2sdRr>();
+}
+
+#[inline(never)]
+fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Cvtss2siRm>();
     d.register_asm::<super::scalar::Cvtss2siRm>();
     d.register_sdm::<super::scalar::Cvtss2siRm>();
@@ -2715,133 +1909,39 @@ fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::DecNfR>();
     d.register_asm::<super::apx::DecNfR>();
     d.register_sdm::<super::apx::DecNfR>();
-    d.register_op::<super::apx::DecNfRm16>();
-    d.register_asm::<super::apx::DecNfRm16>();
-    d.register_sdm::<super::apx::DecNfRm16>();
-    d.register_op::<super::apx::DecNfRm32>();
-    d.register_asm::<super::apx::DecNfRm32>();
-    d.register_sdm::<super::apx::DecNfRm32>();
-    d.register_op::<super::apx::DecNfRm64>();
-    d.register_asm::<super::apx::DecNfRm64>();
-    d.register_sdm::<super::apx::DecNfRm64>();
-    d.register_op::<super::apx::DecNfRm8>();
-    d.register_asm::<super::apx::DecNfRm8>();
-    d.register_sdm::<super::apx::DecNfRm8>();
-    d.register_op::<super::apx::DecNfRr16>();
-    d.register_asm::<super::apx::DecNfRr16>();
-    d.register_sdm::<super::apx::DecNfRr16>();
-    d.register_op::<super::apx::DecNfRr32>();
-    d.register_asm::<super::apx::DecNfRr32>();
-    d.register_sdm::<super::apx::DecNfRr32>();
-    d.register_op::<super::apx::DecNfRr64>();
-    d.register_asm::<super::apx::DecNfRr64>();
-    d.register_sdm::<super::apx::DecNfRr64>();
-    d.register_op::<super::apx::DecNfRr8>();
-    d.register_asm::<super::apx::DecNfRr8>();
-    d.register_sdm::<super::apx::DecNfRr8>();
+    d.register_op::<super::apx::DecNfRm>();
+    d.register_asm::<super::apx::DecNfRm>();
+    d.register_sdm::<super::apx::DecNfRm>();
+    d.register_op::<super::apx::DecNfRr>();
+    d.register_asm::<super::apx::DecNfRr>();
+    d.register_sdm::<super::apx::DecNfRr>();
     d.register_op::<super::scalar::DecR>();
     d.register_asm::<super::scalar::DecR>();
     d.register_sdm::<super::scalar::DecR>();
-    d.register_op::<super::apx::DecRm16>();
-    d.register_asm::<super::apx::DecRm16>();
-    d.register_sdm::<super::apx::DecRm16>();
-    d.register_op::<super::apx::DecRm32>();
-    d.register_asm::<super::apx::DecRm32>();
-    d.register_sdm::<super::apx::DecRm32>();
-    d.register_op::<super::apx::DecRm64>();
-    d.register_asm::<super::apx::DecRm64>();
-    d.register_sdm::<super::apx::DecRm64>();
-    d.register_op::<super::apx::DecRm8>();
-    d.register_asm::<super::apx::DecRm8>();
-    d.register_sdm::<super::apx::DecRm8>();
-    d.register_op::<super::apx::DecRr16>();
-    d.register_asm::<super::apx::DecRr16>();
-    d.register_sdm::<super::apx::DecRr16>();
-    d.register_op::<super::apx::DecRr32>();
-    d.register_asm::<super::apx::DecRr32>();
-    d.register_sdm::<super::apx::DecRr32>();
-    d.register_op::<super::apx::DecRr64>();
-    d.register_asm::<super::apx::DecRr64>();
-    d.register_sdm::<super::apx::DecRr64>();
-    d.register_op::<super::apx::DecRr8>();
-    d.register_asm::<super::apx::DecRr8>();
-    d.register_sdm::<super::apx::DecRr8>();
-    d.register_op::<super::apx::DivEvexM16>();
-    d.register_asm::<super::apx::DivEvexM16>();
-    d.register_sdm::<super::apx::DivEvexM16>();
-    d.register_op::<super::apx::DivEvexM32>();
-    d.register_asm::<super::apx::DivEvexM32>();
-    d.register_sdm::<super::apx::DivEvexM32>();
-    d.register_op::<super::apx::DivEvexM64>();
-    d.register_asm::<super::apx::DivEvexM64>();
-    d.register_sdm::<super::apx::DivEvexM64>();
-    d.register_op::<super::apx::DivEvexM8>();
-    d.register_asm::<super::apx::DivEvexM8>();
-    d.register_sdm::<super::apx::DivEvexM8>();
-    d.register_op::<super::apx::DivEvexR16>();
-    d.register_asm::<super::apx::DivEvexR16>();
-    d.register_sdm::<super::apx::DivEvexR16>();
-    d.register_op::<super::apx::DivEvexR32>();
-    d.register_asm::<super::apx::DivEvexR32>();
-    d.register_sdm::<super::apx::DivEvexR32>();
-    d.register_op::<super::apx::DivEvexR64>();
-    d.register_asm::<super::apx::DivEvexR64>();
-    d.register_sdm::<super::apx::DivEvexR64>();
-    d.register_op::<super::apx::DivEvexR8>();
-    d.register_asm::<super::apx::DivEvexR8>();
-    d.register_sdm::<super::apx::DivEvexR8>();
-    d.register_op::<super::scalar::DivM16>();
-    d.register_asm::<super::scalar::DivM16>();
-    d.register_sdm::<super::scalar::DivM16>();
-    d.register_op::<super::scalar::DivM32>();
-    d.register_asm::<super::scalar::DivM32>();
-    d.register_sdm::<super::scalar::DivM32>();
-    d.register_op::<super::scalar::DivM64>();
-    d.register_asm::<super::scalar::DivM64>();
-    d.register_sdm::<super::scalar::DivM64>();
-    d.register_op::<super::scalar::DivM8>();
-    d.register_asm::<super::scalar::DivM8>();
-    d.register_sdm::<super::scalar::DivM8>();
-    d.register_op::<super::apx::DivNfM16>();
-    d.register_asm::<super::apx::DivNfM16>();
-    d.register_sdm::<super::apx::DivNfM16>();
-    d.register_op::<super::apx::DivNfM32>();
-    d.register_asm::<super::apx::DivNfM32>();
-    d.register_sdm::<super::apx::DivNfM32>();
-    d.register_op::<super::apx::DivNfM64>();
-    d.register_asm::<super::apx::DivNfM64>();
-    d.register_sdm::<super::apx::DivNfM64>();
-    d.register_op::<super::apx::DivNfM8>();
-    d.register_asm::<super::apx::DivNfM8>();
-    d.register_sdm::<super::apx::DivNfM8>();
-    d.register_op::<super::apx::DivNfR16>();
-    d.register_asm::<super::apx::DivNfR16>();
-    d.register_sdm::<super::apx::DivNfR16>();
-    d.register_op::<super::apx::DivNfR32>();
-    d.register_asm::<super::apx::DivNfR32>();
-    d.register_sdm::<super::apx::DivNfR32>();
-    d.register_op::<super::apx::DivNfR64>();
-    d.register_asm::<super::apx::DivNfR64>();
-    d.register_sdm::<super::apx::DivNfR64>();
-    d.register_op::<super::apx::DivNfR8>();
-    d.register_asm::<super::apx::DivNfR8>();
-    d.register_sdm::<super::apx::DivNfR8>();
-    d.register_op::<super::scalar::DivR16>();
-    d.register_asm::<super::scalar::DivR16>();
-    d.register_sdm::<super::scalar::DivR16>();
-}
-
-#[inline(never)]
-fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::scalar::DivR32>();
-    d.register_asm::<super::scalar::DivR32>();
-    d.register_sdm::<super::scalar::DivR32>();
-    d.register_op::<super::scalar::DivR64>();
-    d.register_asm::<super::scalar::DivR64>();
-    d.register_sdm::<super::scalar::DivR64>();
-    d.register_op::<super::scalar::DivR8>();
-    d.register_asm::<super::scalar::DivR8>();
-    d.register_sdm::<super::scalar::DivR8>();
+    d.register_op::<super::apx::DecRm>();
+    d.register_asm::<super::apx::DecRm>();
+    d.register_sdm::<super::apx::DecRm>();
+    d.register_op::<super::apx::DecRr>();
+    d.register_asm::<super::apx::DecRr>();
+    d.register_sdm::<super::apx::DecRr>();
+    d.register_op::<super::apx::DivEvexM>();
+    d.register_asm::<super::apx::DivEvexM>();
+    d.register_sdm::<super::apx::DivEvexM>();
+    d.register_op::<super::apx::DivEvexR>();
+    d.register_asm::<super::apx::DivEvexR>();
+    d.register_sdm::<super::apx::DivEvexR>();
+    d.register_op::<super::scalar::DivM>();
+    d.register_asm::<super::scalar::DivM>();
+    d.register_sdm::<super::scalar::DivM>();
+    d.register_op::<super::apx::DivNfM>();
+    d.register_asm::<super::apx::DivNfM>();
+    d.register_sdm::<super::apx::DivNfM>();
+    d.register_op::<super::apx::DivNfR>();
+    d.register_asm::<super::apx::DivNfR>();
+    d.register_sdm::<super::apx::DivNfR>();
+    d.register_op::<super::scalar::DivR>();
+    d.register_asm::<super::scalar::DivR>();
+    d.register_sdm::<super::scalar::DivR>();
     d.register_op::<super::simd::DivpdRm>();
     d.register_asm::<super::simd::DivpdRm>();
     d.register_sdm::<super::simd::DivpdRm>();
@@ -2932,6 +2032,10 @@ fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::x87::FaddFs>();
     d.register_asm::<super::x87::FaddFs>();
     d.register_sdm::<super::x87::FaddFs>();
+}
+
+#[inline(never)]
+fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::x87::FaddM>();
     d.register_asm::<super::x87::FaddM>();
     d.register_sdm::<super::x87::FaddM>();
@@ -3025,10 +2129,6 @@ fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::x87::FdivrpSf>();
     d.register_asm::<super::x87::FdivrpSf>();
     d.register_sdm::<super::x87::FdivrpSf>();
-}
-
-#[inline(never)]
-fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Femms>();
     d.register_asm::<super::scalar::Femms>();
     d.register_sdm::<super::scalar::Femms>();
@@ -3128,6 +2228,10 @@ fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Fninit>();
     d.register_asm::<super::scalar::Fninit>();
     d.register_sdm::<super::scalar::Fninit>();
+}
+
+#[inline(never)]
+fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Fnop>();
     d.register_asm::<super::scalar::Fnop>();
     d.register_sdm::<super::scalar::Fnop>();
@@ -3221,10 +2325,6 @@ fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::x87::FucomiFs>();
     d.register_asm::<super::x87::FucomiFs>();
     d.register_sdm::<super::x87::FucomiFs>();
-}
-
-#[inline(never)]
-fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::x87::FucompS>();
     d.register_asm::<super::x87::FucompS>();
     d.register_sdm::<super::x87::FucompS>();
@@ -3312,78 +2412,28 @@ fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Ibhf>();
     d.register_asm::<super::scalar::Ibhf>();
     d.register_sdm::<super::scalar::Ibhf>();
-    d.register_op::<super::apx::IdivEvexM16>();
-    d.register_asm::<super::apx::IdivEvexM16>();
-    d.register_sdm::<super::apx::IdivEvexM16>();
-    d.register_op::<super::apx::IdivEvexM32>();
-    d.register_asm::<super::apx::IdivEvexM32>();
-    d.register_sdm::<super::apx::IdivEvexM32>();
-    d.register_op::<super::apx::IdivEvexM64>();
-    d.register_asm::<super::apx::IdivEvexM64>();
-    d.register_sdm::<super::apx::IdivEvexM64>();
-    d.register_op::<super::apx::IdivEvexM8>();
-    d.register_asm::<super::apx::IdivEvexM8>();
-    d.register_sdm::<super::apx::IdivEvexM8>();
-    d.register_op::<super::apx::IdivEvexR16>();
-    d.register_asm::<super::apx::IdivEvexR16>();
-    d.register_sdm::<super::apx::IdivEvexR16>();
-    d.register_op::<super::apx::IdivEvexR32>();
-    d.register_asm::<super::apx::IdivEvexR32>();
-    d.register_sdm::<super::apx::IdivEvexR32>();
-    d.register_op::<super::apx::IdivEvexR64>();
-    d.register_asm::<super::apx::IdivEvexR64>();
-    d.register_sdm::<super::apx::IdivEvexR64>();
-    d.register_op::<super::apx::IdivEvexR8>();
-    d.register_asm::<super::apx::IdivEvexR8>();
-    d.register_sdm::<super::apx::IdivEvexR8>();
-    d.register_op::<super::scalar::IdivM16>();
-    d.register_asm::<super::scalar::IdivM16>();
-    d.register_sdm::<super::scalar::IdivM16>();
-    d.register_op::<super::scalar::IdivM32>();
-    d.register_asm::<super::scalar::IdivM32>();
-    d.register_sdm::<super::scalar::IdivM32>();
-    d.register_op::<super::scalar::IdivM64>();
-    d.register_asm::<super::scalar::IdivM64>();
-    d.register_sdm::<super::scalar::IdivM64>();
-    d.register_op::<super::scalar::IdivM8>();
-    d.register_asm::<super::scalar::IdivM8>();
-    d.register_sdm::<super::scalar::IdivM8>();
-    d.register_op::<super::apx::IdivNfM16>();
-    d.register_asm::<super::apx::IdivNfM16>();
-    d.register_sdm::<super::apx::IdivNfM16>();
-    d.register_op::<super::apx::IdivNfM32>();
-    d.register_asm::<super::apx::IdivNfM32>();
-    d.register_sdm::<super::apx::IdivNfM32>();
-    d.register_op::<super::apx::IdivNfM64>();
-    d.register_asm::<super::apx::IdivNfM64>();
-    d.register_sdm::<super::apx::IdivNfM64>();
-    d.register_op::<super::apx::IdivNfM8>();
-    d.register_asm::<super::apx::IdivNfM8>();
-    d.register_sdm::<super::apx::IdivNfM8>();
-    d.register_op::<super::apx::IdivNfR16>();
-    d.register_asm::<super::apx::IdivNfR16>();
-    d.register_sdm::<super::apx::IdivNfR16>();
-    d.register_op::<super::apx::IdivNfR32>();
-    d.register_asm::<super::apx::IdivNfR32>();
-    d.register_sdm::<super::apx::IdivNfR32>();
-    d.register_op::<super::apx::IdivNfR64>();
-    d.register_asm::<super::apx::IdivNfR64>();
-    d.register_sdm::<super::apx::IdivNfR64>();
-    d.register_op::<super::apx::IdivNfR8>();
-    d.register_asm::<super::apx::IdivNfR8>();
-    d.register_sdm::<super::apx::IdivNfR8>();
-    d.register_op::<super::scalar::IdivR16>();
-    d.register_asm::<super::scalar::IdivR16>();
-    d.register_sdm::<super::scalar::IdivR16>();
-    d.register_op::<super::scalar::IdivR32>();
-    d.register_asm::<super::scalar::IdivR32>();
-    d.register_sdm::<super::scalar::IdivR32>();
-    d.register_op::<super::scalar::IdivR64>();
-    d.register_asm::<super::scalar::IdivR64>();
-    d.register_sdm::<super::scalar::IdivR64>();
-    d.register_op::<super::scalar::IdivR8>();
-    d.register_asm::<super::scalar::IdivR8>();
-    d.register_sdm::<super::scalar::IdivR8>();
+    d.register_op::<super::apx::IdivEvexM>();
+    d.register_asm::<super::apx::IdivEvexM>();
+    d.register_sdm::<super::apx::IdivEvexM>();
+    d.register_op::<super::apx::IdivEvexR>();
+    d.register_asm::<super::apx::IdivEvexR>();
+    d.register_sdm::<super::apx::IdivEvexR>();
+    d.register_op::<super::scalar::IdivM>();
+    d.register_asm::<super::scalar::IdivM>();
+    d.register_sdm::<super::scalar::IdivM>();
+    d.register_op::<super::apx::IdivNfM>();
+    d.register_asm::<super::apx::IdivNfM>();
+    d.register_sdm::<super::apx::IdivNfM>();
+}
+
+#[inline(never)]
+fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<super::apx::IdivNfR>();
+    d.register_asm::<super::apx::IdivNfR>();
+    d.register_sdm::<super::apx::IdivNfR>();
+    d.register_op::<super::scalar::IdivR>();
+    d.register_asm::<super::scalar::IdivR>();
+    d.register_sdm::<super::scalar::IdivR>();
     d.register_op::<super::apx::ImulEvexM16>();
     d.register_asm::<super::apx::ImulEvexM16>();
     d.register_sdm::<super::apx::ImulEvexM16>();
@@ -3411,31 +2461,15 @@ fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ImulEvexRm>();
     d.register_asm::<super::apx::ImulEvexRm>();
     d.register_sdm::<super::apx::ImulEvexRm>();
-    d.register_op::<super::apx::ImulEvexRmi16>();
-    d.register_asm::<super::apx::ImulEvexRmi16>();
-    d.register_sdm::<super::apx::ImulEvexRmi16>();
-    d.register_op::<super::apx::ImulEvexRmi32>();
-    d.register_asm::<super::apx::ImulEvexRmi32>();
-    d.register_sdm::<super::apx::ImulEvexRmi32>();
-}
-
-#[inline(never)]
-fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::ImulEvexRmi64>();
-    d.register_asm::<super::apx::ImulEvexRmi64>();
-    d.register_sdm::<super::apx::ImulEvexRmi64>();
+    d.register_op::<super::apx::ImulEvexRmi>();
+    d.register_asm::<super::apx::ImulEvexRmi>();
+    d.register_sdm::<super::apx::ImulEvexRmi>();
     d.register_op::<super::apx::ImulEvexRr>();
     d.register_asm::<super::apx::ImulEvexRr>();
     d.register_sdm::<super::apx::ImulEvexRr>();
-    d.register_op::<super::apx::ImulEvexRri16>();
-    d.register_asm::<super::apx::ImulEvexRri16>();
-    d.register_sdm::<super::apx::ImulEvexRri16>();
-    d.register_op::<super::apx::ImulEvexRri32>();
-    d.register_asm::<super::apx::ImulEvexRri32>();
-    d.register_sdm::<super::apx::ImulEvexRri32>();
-    d.register_op::<super::apx::ImulEvexRri64>();
-    d.register_asm::<super::apx::ImulEvexRri64>();
-    d.register_sdm::<super::apx::ImulEvexRri64>();
+    d.register_op::<super::apx::ImulEvexRri>();
+    d.register_asm::<super::apx::ImulEvexRri>();
+    d.register_sdm::<super::apx::ImulEvexRri>();
     d.register_op::<super::scalar::ImulM16>();
     d.register_asm::<super::scalar::ImulM16>();
     d.register_sdm::<super::scalar::ImulM16>();
@@ -3475,45 +2509,21 @@ fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ImulNfRm>();
     d.register_asm::<super::apx::ImulNfRm>();
     d.register_sdm::<super::apx::ImulNfRm>();
-    d.register_op::<super::apx::ImulNfRmi16>();
-    d.register_asm::<super::apx::ImulNfRmi16>();
-    d.register_sdm::<super::apx::ImulNfRmi16>();
-    d.register_op::<super::apx::ImulNfRmi32>();
-    d.register_asm::<super::apx::ImulNfRmi32>();
-    d.register_sdm::<super::apx::ImulNfRmi32>();
-    d.register_op::<super::apx::ImulNfRmi64>();
-    d.register_asm::<super::apx::ImulNfRmi64>();
-    d.register_sdm::<super::apx::ImulNfRmi64>();
+    d.register_op::<super::apx::ImulNfRmi>();
+    d.register_asm::<super::apx::ImulNfRmi>();
+    d.register_sdm::<super::apx::ImulNfRmi>();
     d.register_op::<super::apx::ImulNfRr>();
     d.register_asm::<super::apx::ImulNfRr>();
     d.register_sdm::<super::apx::ImulNfRr>();
-    d.register_op::<super::apx::ImulNfRri16>();
-    d.register_asm::<super::apx::ImulNfRri16>();
-    d.register_sdm::<super::apx::ImulNfRri16>();
-    d.register_op::<super::apx::ImulNfRri32>();
-    d.register_asm::<super::apx::ImulNfRri32>();
-    d.register_sdm::<super::apx::ImulNfRri32>();
-    d.register_op::<super::apx::ImulNfRri64>();
-    d.register_asm::<super::apx::ImulNfRri64>();
-    d.register_sdm::<super::apx::ImulNfRri64>();
-    d.register_op::<super::apx::ImulNfRrm16>();
-    d.register_asm::<super::apx::ImulNfRrm16>();
-    d.register_sdm::<super::apx::ImulNfRrm16>();
-    d.register_op::<super::apx::ImulNfRrm32>();
-    d.register_asm::<super::apx::ImulNfRrm32>();
-    d.register_sdm::<super::apx::ImulNfRrm32>();
-    d.register_op::<super::apx::ImulNfRrm64>();
-    d.register_asm::<super::apx::ImulNfRrm64>();
-    d.register_sdm::<super::apx::ImulNfRrm64>();
-    d.register_op::<super::apx::ImulNfRrr16>();
-    d.register_asm::<super::apx::ImulNfRrr16>();
-    d.register_sdm::<super::apx::ImulNfRrr16>();
-    d.register_op::<super::apx::ImulNfRrr32>();
-    d.register_asm::<super::apx::ImulNfRrr32>();
-    d.register_sdm::<super::apx::ImulNfRrr32>();
-    d.register_op::<super::apx::ImulNfRrr64>();
-    d.register_asm::<super::apx::ImulNfRrr64>();
-    d.register_sdm::<super::apx::ImulNfRrr64>();
+    d.register_op::<super::apx::ImulNfRri>();
+    d.register_asm::<super::apx::ImulNfRri>();
+    d.register_sdm::<super::apx::ImulNfRri>();
+    d.register_op::<super::apx::ImulNfRrm>();
+    d.register_asm::<super::apx::ImulNfRrm>();
+    d.register_sdm::<super::apx::ImulNfRrm>();
+    d.register_op::<super::apx::ImulNfRrr>();
+    d.register_asm::<super::apx::ImulNfRrr>();
+    d.register_sdm::<super::apx::ImulNfRrr>();
     d.register_op::<super::scalar::ImulR16>();
     d.register_asm::<super::scalar::ImulR16>();
     d.register_sdm::<super::scalar::ImulR16>();
@@ -3529,81 +2539,33 @@ fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::ImulRm>();
     d.register_asm::<super::scalar::ImulRm>();
     d.register_sdm::<super::scalar::ImulRm>();
-    d.register_op::<super::scalar::ImulRmi16>();
-    d.register_asm::<super::scalar::ImulRmi16>();
-    d.register_sdm::<super::scalar::ImulRmi16>();
-    d.register_op::<super::scalar::ImulRmi32>();
-    d.register_asm::<super::scalar::ImulRmi32>();
-    d.register_sdm::<super::scalar::ImulRmi32>();
-    d.register_op::<super::scalar::ImulRmi64>();
-    d.register_asm::<super::scalar::ImulRmi64>();
-    d.register_sdm::<super::scalar::ImulRmi64>();
+    d.register_op::<super::scalar::ImulRmi>();
+    d.register_asm::<super::scalar::ImulRmi>();
+    d.register_sdm::<super::scalar::ImulRmi>();
     d.register_op::<super::scalar::ImulRr>();
     d.register_asm::<super::scalar::ImulRr>();
     d.register_sdm::<super::scalar::ImulRr>();
-    d.register_op::<super::scalar::ImulRri16>();
-    d.register_asm::<super::scalar::ImulRri16>();
-    d.register_sdm::<super::scalar::ImulRri16>();
-    d.register_op::<super::scalar::ImulRri32>();
-    d.register_asm::<super::scalar::ImulRri32>();
-    d.register_sdm::<super::scalar::ImulRri32>();
-    d.register_op::<super::scalar::ImulRri64>();
-    d.register_asm::<super::scalar::ImulRri64>();
-    d.register_sdm::<super::scalar::ImulRri64>();
-    d.register_op::<super::apx::ImulRrm16>();
-    d.register_asm::<super::apx::ImulRrm16>();
-    d.register_sdm::<super::apx::ImulRrm16>();
-    d.register_op::<super::apx::ImulRrm32>();
-    d.register_asm::<super::apx::ImulRrm32>();
-    d.register_sdm::<super::apx::ImulRrm32>();
-    d.register_op::<super::apx::ImulRrm64>();
-    d.register_asm::<super::apx::ImulRrm64>();
-    d.register_sdm::<super::apx::ImulRrm64>();
-    d.register_op::<super::apx::ImulRrr16>();
-    d.register_asm::<super::apx::ImulRrr16>();
-    d.register_sdm::<super::apx::ImulRrr16>();
-    d.register_op::<super::apx::ImulRrr32>();
-    d.register_asm::<super::apx::ImulRrr32>();
-    d.register_sdm::<super::apx::ImulRrr32>();
-    d.register_op::<super::apx::ImulRrr64>();
-    d.register_asm::<super::apx::ImulRrr64>();
-    d.register_sdm::<super::apx::ImulRrr64>();
-    d.register_op::<super::apx::ImulzuRmi16>();
-    d.register_asm::<super::apx::ImulzuRmi16>();
-    d.register_sdm::<super::apx::ImulzuRmi16>();
-    d.register_op::<super::apx::ImulzuRmi32>();
-    d.register_asm::<super::apx::ImulzuRmi32>();
-    d.register_sdm::<super::apx::ImulzuRmi32>();
-    d.register_op::<super::apx::ImulzuRmi64>();
-    d.register_asm::<super::apx::ImulzuRmi64>();
-    d.register_sdm::<super::apx::ImulzuRmi64>();
-    d.register_op::<super::apx::ImulzuRri16>();
-    d.register_asm::<super::apx::ImulzuRri16>();
-    d.register_sdm::<super::apx::ImulzuRri16>();
-    d.register_op::<super::apx::ImulzuRri32>();
-    d.register_asm::<super::apx::ImulzuRri32>();
-    d.register_sdm::<super::apx::ImulzuRri32>();
-    d.register_op::<super::apx::ImulzuRri64>();
-    d.register_asm::<super::apx::ImulzuRri64>();
-    d.register_sdm::<super::apx::ImulzuRri64>();
-    d.register_op::<super::system::InFf16>();
-    d.register_asm::<super::system::InFf16>();
-    d.register_sdm::<super::system::InFf16>();
-    d.register_op::<super::system::InFf32>();
-    d.register_asm::<super::system::InFf32>();
-    d.register_sdm::<super::system::InFf32>();
-    d.register_op::<super::system::InFf8>();
-    d.register_asm::<super::system::InFf8>();
-    d.register_sdm::<super::system::InFf8>();
-    d.register_op::<super::system::InFi16>();
-    d.register_asm::<super::system::InFi16>();
-    d.register_sdm::<super::system::InFi16>();
-    d.register_op::<super::system::InFi32>();
-    d.register_asm::<super::system::InFi32>();
-    d.register_sdm::<super::system::InFi32>();
-    d.register_op::<super::system::InFi8>();
-    d.register_asm::<super::system::InFi8>();
-    d.register_sdm::<super::system::InFi8>();
+    d.register_op::<super::scalar::ImulRri>();
+    d.register_asm::<super::scalar::ImulRri>();
+    d.register_sdm::<super::scalar::ImulRri>();
+    d.register_op::<super::apx::ImulRrm>();
+    d.register_asm::<super::apx::ImulRrm>();
+    d.register_sdm::<super::apx::ImulRrm>();
+    d.register_op::<super::apx::ImulRrr>();
+    d.register_asm::<super::apx::ImulRrr>();
+    d.register_sdm::<super::apx::ImulRrr>();
+    d.register_op::<super::apx::ImulzuRmi>();
+    d.register_asm::<super::apx::ImulzuRmi>();
+    d.register_sdm::<super::apx::ImulzuRmi>();
+    d.register_op::<super::apx::ImulzuRri>();
+    d.register_asm::<super::apx::ImulzuRri>();
+    d.register_sdm::<super::apx::ImulzuRri>();
+    d.register_op::<super::system::InFf>();
+    d.register_asm::<super::system::InFf>();
+    d.register_sdm::<super::system::InFf>();
+    d.register_op::<super::system::InFi>();
+    d.register_asm::<super::system::InFi>();
+    d.register_sdm::<super::system::InFi>();
     d.register_op::<super::apx::IncEvexM>();
     d.register_asm::<super::apx::IncEvexM>();
     d.register_sdm::<super::apx::IncEvexM>();
@@ -3613,67 +2575,27 @@ fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::IncM>();
     d.register_asm::<super::scalar::IncM>();
     d.register_sdm::<super::scalar::IncM>();
-}
-
-#[inline(never)]
-fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::IncNfM>();
     d.register_asm::<super::apx::IncNfM>();
     d.register_sdm::<super::apx::IncNfM>();
     d.register_op::<super::apx::IncNfR>();
     d.register_asm::<super::apx::IncNfR>();
     d.register_sdm::<super::apx::IncNfR>();
-    d.register_op::<super::apx::IncNfRm16>();
-    d.register_asm::<super::apx::IncNfRm16>();
-    d.register_sdm::<super::apx::IncNfRm16>();
-    d.register_op::<super::apx::IncNfRm32>();
-    d.register_asm::<super::apx::IncNfRm32>();
-    d.register_sdm::<super::apx::IncNfRm32>();
-    d.register_op::<super::apx::IncNfRm64>();
-    d.register_asm::<super::apx::IncNfRm64>();
-    d.register_sdm::<super::apx::IncNfRm64>();
-    d.register_op::<super::apx::IncNfRm8>();
-    d.register_asm::<super::apx::IncNfRm8>();
-    d.register_sdm::<super::apx::IncNfRm8>();
-    d.register_op::<super::apx::IncNfRr16>();
-    d.register_asm::<super::apx::IncNfRr16>();
-    d.register_sdm::<super::apx::IncNfRr16>();
-    d.register_op::<super::apx::IncNfRr32>();
-    d.register_asm::<super::apx::IncNfRr32>();
-    d.register_sdm::<super::apx::IncNfRr32>();
-    d.register_op::<super::apx::IncNfRr64>();
-    d.register_asm::<super::apx::IncNfRr64>();
-    d.register_sdm::<super::apx::IncNfRr64>();
-    d.register_op::<super::apx::IncNfRr8>();
-    d.register_asm::<super::apx::IncNfRr8>();
-    d.register_sdm::<super::apx::IncNfRr8>();
+    d.register_op::<super::apx::IncNfRm>();
+    d.register_asm::<super::apx::IncNfRm>();
+    d.register_sdm::<super::apx::IncNfRm>();
+    d.register_op::<super::apx::IncNfRr>();
+    d.register_asm::<super::apx::IncNfRr>();
+    d.register_sdm::<super::apx::IncNfRr>();
     d.register_op::<super::scalar::IncR>();
     d.register_asm::<super::scalar::IncR>();
     d.register_sdm::<super::scalar::IncR>();
-    d.register_op::<super::apx::IncRm16>();
-    d.register_asm::<super::apx::IncRm16>();
-    d.register_sdm::<super::apx::IncRm16>();
-    d.register_op::<super::apx::IncRm32>();
-    d.register_asm::<super::apx::IncRm32>();
-    d.register_sdm::<super::apx::IncRm32>();
-    d.register_op::<super::apx::IncRm64>();
-    d.register_asm::<super::apx::IncRm64>();
-    d.register_sdm::<super::apx::IncRm64>();
-    d.register_op::<super::apx::IncRm8>();
-    d.register_asm::<super::apx::IncRm8>();
-    d.register_sdm::<super::apx::IncRm8>();
-    d.register_op::<super::apx::IncRr16>();
-    d.register_asm::<super::apx::IncRr16>();
-    d.register_sdm::<super::apx::IncRr16>();
-    d.register_op::<super::apx::IncRr32>();
-    d.register_asm::<super::apx::IncRr32>();
-    d.register_sdm::<super::apx::IncRr32>();
-    d.register_op::<super::apx::IncRr64>();
-    d.register_asm::<super::apx::IncRr64>();
-    d.register_sdm::<super::apx::IncRr64>();
-    d.register_op::<super::apx::IncRr8>();
-    d.register_asm::<super::apx::IncRr8>();
-    d.register_sdm::<super::apx::IncRr8>();
+    d.register_op::<super::apx::IncRm>();
+    d.register_asm::<super::apx::IncRm>();
+    d.register_sdm::<super::apx::IncRm>();
+    d.register_op::<super::apx::IncRr>();
+    d.register_asm::<super::apx::IncRr>();
+    d.register_sdm::<super::apx::IncRr>();
     d.register_op::<super::system::IncsspdR>();
     d.register_asm::<super::system::IncsspdR>();
     d.register_sdm::<super::system::IncsspdR>();
@@ -3698,6 +2620,10 @@ fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::InsertqRrii>();
     d.register_asm::<super::simd::InsertqRrii>();
     d.register_sdm::<super::simd::InsertqRrii>();
+}
+
+#[inline(never)]
+fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::InswQf>();
     d.register_asm::<super::system::InswQf>();
     d.register_sdm::<super::system::InswQf>();
@@ -3809,10 +2735,6 @@ fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::KmovdMr>();
     d.register_asm::<super::simd::KmovdMr>();
     d.register_sdm::<super::simd::KmovdMr>();
-}
-
-#[inline(never)]
-fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::KmovdRm>();
     d.register_asm::<super::simd::KmovdRm>();
     d.register_sdm::<super::simd::KmovdRm>();
@@ -3894,6 +2816,10 @@ fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::KshiftldRri>();
     d.register_asm::<super::simd::KshiftldRri>();
     d.register_sdm::<super::simd::KshiftldRri>();
+}
+
+#[inline(never)]
+fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::KshiftlqRri>();
     d.register_asm::<super::simd::KshiftlqRri>();
     d.register_sdm::<super::simd::KshiftlqRri>();
@@ -3960,24 +2886,12 @@ fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Lahf>();
     d.register_asm::<super::scalar::Lahf>();
     d.register_sdm::<super::scalar::Lahf>();
-    d.register_op::<super::system::LarRm16>();
-    d.register_asm::<super::system::LarRm16>();
-    d.register_sdm::<super::system::LarRm16>();
-    d.register_op::<super::system::LarRm32>();
-    d.register_asm::<super::system::LarRm32>();
-    d.register_sdm::<super::system::LarRm32>();
-    d.register_op::<super::system::LarRm64>();
-    d.register_asm::<super::system::LarRm64>();
-    d.register_sdm::<super::system::LarRm64>();
-    d.register_op::<super::system::LarRr16>();
-    d.register_asm::<super::system::LarRr16>();
-    d.register_sdm::<super::system::LarRr16>();
-    d.register_op::<super::system::LarRr32>();
-    d.register_asm::<super::system::LarRr32>();
-    d.register_sdm::<super::system::LarRr32>();
-    d.register_op::<super::system::LarRr64>();
-    d.register_asm::<super::system::LarRr64>();
-    d.register_sdm::<super::system::LarRr64>();
+    d.register_op::<super::system::LarRm>();
+    d.register_asm::<super::system::LarRm>();
+    d.register_sdm::<super::system::LarRm>();
+    d.register_op::<super::system::LarRr>();
+    d.register_asm::<super::system::LarRr>();
+    d.register_sdm::<super::system::LarRr>();
     d.register_op::<super::scalar::LcallIi>();
     d.register_asm::<super::scalar::LcallIi>();
     d.register_sdm::<super::scalar::LcallIi>();
@@ -3993,46 +2907,24 @@ fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::LdmxcsrM>();
     d.register_asm::<super::scalar::LdmxcsrM>();
     d.register_sdm::<super::scalar::LdmxcsrM>();
-    d.register_op::<super::scalar::LdsRm16>();
-    d.register_asm::<super::scalar::LdsRm16>();
-    d.register_sdm::<super::scalar::LdsRm16>();
-    d.register_op::<super::scalar::LdsRm32>();
-    d.register_asm::<super::scalar::LdsRm32>();
-    d.register_sdm::<super::scalar::LdsRm32>();
+    d.register_op::<super::scalar::LdsRm>();
+    d.register_asm::<super::scalar::LdsRm>();
+    d.register_sdm::<super::scalar::LdsRm>();
     d.register_op::<super::simd::LdtilecfgM>();
     d.register_asm::<super::simd::LdtilecfgM>();
     d.register_sdm::<super::simd::LdtilecfgM>();
-    d.register_op::<super::scalar::LeaRm16>();
-    d.register_asm::<super::scalar::LeaRm16>();
-    d.register_sdm::<super::scalar::LeaRm16>();
-}
-
-#[inline(never)]
-fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::scalar::LeaRm32>();
-    d.register_asm::<super::scalar::LeaRm32>();
-    d.register_sdm::<super::scalar::LeaRm32>();
-    d.register_op::<super::scalar::LeaRm64>();
-    d.register_asm::<super::scalar::LeaRm64>();
-    d.register_sdm::<super::scalar::LeaRm64>();
-    d.register_op::<super::scalar::LesRm16>();
-    d.register_asm::<super::scalar::LesRm16>();
-    d.register_sdm::<super::scalar::LesRm16>();
-    d.register_op::<super::scalar::LesRm32>();
-    d.register_asm::<super::scalar::LesRm32>();
-    d.register_sdm::<super::scalar::LesRm32>();
+    d.register_op::<super::scalar::LeaRm>();
+    d.register_asm::<super::scalar::LeaRm>();
+    d.register_sdm::<super::scalar::LeaRm>();
+    d.register_op::<super::scalar::LesRm>();
+    d.register_asm::<super::scalar::LesRm>();
+    d.register_sdm::<super::scalar::LesRm>();
     d.register_op::<super::scalar::Lfence>();
     d.register_asm::<super::scalar::Lfence>();
     d.register_sdm::<super::scalar::Lfence>();
-    d.register_op::<super::scalar::LfsRm16>();
-    d.register_asm::<super::scalar::LfsRm16>();
-    d.register_sdm::<super::scalar::LfsRm16>();
-    d.register_op::<super::scalar::LfsRm32>();
-    d.register_asm::<super::scalar::LfsRm32>();
-    d.register_sdm::<super::scalar::LfsRm32>();
-    d.register_op::<super::scalar::LfsRm64>();
-    d.register_asm::<super::scalar::LfsRm64>();
-    d.register_sdm::<super::scalar::LfsRm64>();
+    d.register_op::<super::scalar::LfsRm>();
+    d.register_asm::<super::scalar::LfsRm>();
+    d.register_sdm::<super::scalar::LfsRm>();
     d.register_op::<super::system::LgdtM>();
     d.register_asm::<super::system::LgdtM>();
     d.register_sdm::<super::system::LgdtM>();
@@ -4042,15 +2934,9 @@ fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::LgdtwM>();
     d.register_asm::<super::scalar::LgdtwM>();
     d.register_sdm::<super::scalar::LgdtwM>();
-    d.register_op::<super::scalar::LgsRm16>();
-    d.register_asm::<super::scalar::LgsRm16>();
-    d.register_sdm::<super::scalar::LgsRm16>();
-    d.register_op::<super::scalar::LgsRm32>();
-    d.register_asm::<super::scalar::LgsRm32>();
-    d.register_sdm::<super::scalar::LgsRm32>();
-    d.register_op::<super::scalar::LgsRm64>();
-    d.register_asm::<super::scalar::LgsRm64>();
-    d.register_sdm::<super::scalar::LgsRm64>();
+    d.register_op::<super::scalar::LgsRm>();
+    d.register_asm::<super::scalar::LgsRm>();
+    d.register_sdm::<super::scalar::LgsRm>();
     d.register_op::<super::system::LidtM>();
     d.register_asm::<super::system::LidtM>();
     d.register_sdm::<super::system::LidtM>();
@@ -4102,33 +2988,15 @@ fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::LodswFq>();
     d.register_asm::<super::scalar::LodswFq>();
     d.register_sdm::<super::scalar::LodswFq>();
-    d.register_op::<super::system::LslRm16>();
-    d.register_asm::<super::system::LslRm16>();
-    d.register_sdm::<super::system::LslRm16>();
-    d.register_op::<super::system::LslRm32>();
-    d.register_asm::<super::system::LslRm32>();
-    d.register_sdm::<super::system::LslRm32>();
-    d.register_op::<super::system::LslRm64>();
-    d.register_asm::<super::system::LslRm64>();
-    d.register_sdm::<super::system::LslRm64>();
-    d.register_op::<super::system::LslRr16>();
-    d.register_asm::<super::system::LslRr16>();
-    d.register_sdm::<super::system::LslRr16>();
-    d.register_op::<super::system::LslRr32>();
-    d.register_asm::<super::system::LslRr32>();
-    d.register_sdm::<super::system::LslRr32>();
-    d.register_op::<super::system::LslRr64>();
-    d.register_asm::<super::system::LslRr64>();
-    d.register_sdm::<super::system::LslRr64>();
-    d.register_op::<super::scalar::LssRm16>();
-    d.register_asm::<super::scalar::LssRm16>();
-    d.register_sdm::<super::scalar::LssRm16>();
-    d.register_op::<super::scalar::LssRm32>();
-    d.register_asm::<super::scalar::LssRm32>();
-    d.register_sdm::<super::scalar::LssRm32>();
-    d.register_op::<super::scalar::LssRm64>();
-    d.register_asm::<super::scalar::LssRm64>();
-    d.register_sdm::<super::scalar::LssRm64>();
+    d.register_op::<super::system::LslRm>();
+    d.register_asm::<super::system::LslRm>();
+    d.register_sdm::<super::system::LslRm>();
+    d.register_op::<super::system::LslRr>();
+    d.register_asm::<super::system::LslRr>();
+    d.register_sdm::<super::system::LslRr>();
+    d.register_op::<super::scalar::LssRm>();
+    d.register_asm::<super::scalar::LssRm>();
+    d.register_sdm::<super::scalar::LssRm>();
     d.register_op::<super::system::LtrM>();
     d.register_asm::<super::system::LtrM>();
     d.register_sdm::<super::system::LtrM>();
@@ -4144,67 +3012,31 @@ fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::LwpvalRmi>();
     d.register_asm::<super::simd::LwpvalRmi>();
     d.register_sdm::<super::simd::LwpvalRmi>();
-    d.register_op::<super::simd::LwpvalRri>();
-    d.register_asm::<super::simd::LwpvalRri>();
-    d.register_sdm::<super::simd::LwpvalRri>();
-    d.register_op::<super::apx::LzcntEvexRm16>();
-    d.register_asm::<super::apx::LzcntEvexRm16>();
-    d.register_sdm::<super::apx::LzcntEvexRm16>();
-    d.register_op::<super::apx::LzcntEvexRm32>();
-    d.register_asm::<super::apx::LzcntEvexRm32>();
-    d.register_sdm::<super::apx::LzcntEvexRm32>();
-    d.register_op::<super::apx::LzcntEvexRm64>();
-    d.register_asm::<super::apx::LzcntEvexRm64>();
-    d.register_sdm::<super::apx::LzcntEvexRm64>();
-    d.register_op::<super::apx::LzcntEvexRr16>();
-    d.register_asm::<super::apx::LzcntEvexRr16>();
-    d.register_sdm::<super::apx::LzcntEvexRr16>();
-    d.register_op::<super::apx::LzcntEvexRr32>();
-    d.register_asm::<super::apx::LzcntEvexRr32>();
-    d.register_sdm::<super::apx::LzcntEvexRr32>();
-    d.register_op::<super::apx::LzcntEvexRr64>();
-    d.register_asm::<super::apx::LzcntEvexRr64>();
-    d.register_sdm::<super::apx::LzcntEvexRr64>();
-    d.register_op::<super::apx::LzcntNfRm16>();
-    d.register_asm::<super::apx::LzcntNfRm16>();
-    d.register_sdm::<super::apx::LzcntNfRm16>();
-    d.register_op::<super::apx::LzcntNfRm32>();
-    d.register_asm::<super::apx::LzcntNfRm32>();
-    d.register_sdm::<super::apx::LzcntNfRm32>();
-    d.register_op::<super::apx::LzcntNfRm64>();
-    d.register_asm::<super::apx::LzcntNfRm64>();
-    d.register_sdm::<super::apx::LzcntNfRm64>();
-    d.register_op::<super::apx::LzcntNfRr16>();
-    d.register_asm::<super::apx::LzcntNfRr16>();
-    d.register_sdm::<super::apx::LzcntNfRr16>();
-    d.register_op::<super::apx::LzcntNfRr32>();
-    d.register_asm::<super::apx::LzcntNfRr32>();
-    d.register_sdm::<super::apx::LzcntNfRr32>();
-    d.register_op::<super::apx::LzcntNfRr64>();
-    d.register_asm::<super::apx::LzcntNfRr64>();
-    d.register_sdm::<super::apx::LzcntNfRr64>();
-    d.register_op::<super::scalar::LzcntRm16>();
-    d.register_asm::<super::scalar::LzcntRm16>();
-    d.register_sdm::<super::scalar::LzcntRm16>();
-    d.register_op::<super::scalar::LzcntRm32>();
-    d.register_asm::<super::scalar::LzcntRm32>();
-    d.register_sdm::<super::scalar::LzcntRm32>();
-    d.register_op::<super::scalar::LzcntRm64>();
-    d.register_asm::<super::scalar::LzcntRm64>();
-    d.register_sdm::<super::scalar::LzcntRm64>();
-    d.register_op::<super::scalar::LzcntRr16>();
-    d.register_asm::<super::scalar::LzcntRr16>();
-    d.register_sdm::<super::scalar::LzcntRr16>();
-    d.register_op::<super::scalar::LzcntRr32>();
-    d.register_asm::<super::scalar::LzcntRr32>();
-    d.register_sdm::<super::scalar::LzcntRr32>();
-    d.register_op::<super::scalar::LzcntRr64>();
-    d.register_asm::<super::scalar::LzcntRr64>();
-    d.register_sdm::<super::scalar::LzcntRr64>();
 }
 
 #[inline(never)]
-fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
+fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<super::simd::LwpvalRri>();
+    d.register_asm::<super::simd::LwpvalRri>();
+    d.register_sdm::<super::simd::LwpvalRri>();
+    d.register_op::<super::apx::LzcntEvexRm>();
+    d.register_asm::<super::apx::LzcntEvexRm>();
+    d.register_sdm::<super::apx::LzcntEvexRm>();
+    d.register_op::<super::apx::LzcntEvexRr>();
+    d.register_asm::<super::apx::LzcntEvexRr>();
+    d.register_sdm::<super::apx::LzcntEvexRr>();
+    d.register_op::<super::apx::LzcntNfRm>();
+    d.register_asm::<super::apx::LzcntNfRm>();
+    d.register_sdm::<super::apx::LzcntNfRm>();
+    d.register_op::<super::apx::LzcntNfRr>();
+    d.register_asm::<super::apx::LzcntNfRr>();
+    d.register_sdm::<super::apx::LzcntNfRr>();
+    d.register_op::<super::scalar::LzcntRm>();
+    d.register_asm::<super::scalar::LzcntRm>();
+    d.register_sdm::<super::scalar::LzcntRm>();
+    d.register_op::<super::scalar::LzcntRr>();
+    d.register_asm::<super::scalar::LzcntRr>();
+    d.register_sdm::<super::scalar::LzcntRr>();
     d.register_op::<super::simd::MaxpdRm>();
     d.register_asm::<super::simd::MaxpdRm>();
     d.register_sdm::<super::simd::MaxpdRm>();
@@ -4265,24 +3097,12 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::MovDr>();
     d.register_asm::<super::system::MovDr>();
     d.register_sdm::<super::system::MovDr>();
-    d.register_op::<super::scalar::MovFm16>();
-    d.register_asm::<super::scalar::MovFm16>();
-    d.register_sdm::<super::scalar::MovFm16>();
-    d.register_op::<super::scalar::MovFm32>();
-    d.register_asm::<super::scalar::MovFm32>();
-    d.register_sdm::<super::scalar::MovFm32>();
-    d.register_op::<super::scalar::MovFm8>();
-    d.register_asm::<super::scalar::MovFm8>();
-    d.register_sdm::<super::scalar::MovFm8>();
-    d.register_op::<super::scalar::MovMf16>();
-    d.register_asm::<super::scalar::MovMf16>();
-    d.register_sdm::<super::scalar::MovMf16>();
-    d.register_op::<super::scalar::MovMf32>();
-    d.register_asm::<super::scalar::MovMf32>();
-    d.register_sdm::<super::scalar::MovMf32>();
-    d.register_op::<super::scalar::MovMf8>();
-    d.register_asm::<super::scalar::MovMf8>();
-    d.register_sdm::<super::scalar::MovMf8>();
+    d.register_op::<super::scalar::MovFm>();
+    d.register_asm::<super::scalar::MovFm>();
+    d.register_sdm::<super::scalar::MovFm>();
+    d.register_op::<super::scalar::MovMf>();
+    d.register_asm::<super::scalar::MovMf>();
+    d.register_sdm::<super::scalar::MovMf>();
     d.register_op::<super::system::MovMy>();
     d.register_asm::<super::system::MovMy>();
     d.register_sdm::<super::system::MovMy>();
@@ -4307,30 +3127,12 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::MovYr>();
     d.register_asm::<super::system::MovYr>();
     d.register_sdm::<super::system::MovYr>();
-    d.register_op::<super::scalar::MovabsFm16>();
-    d.register_asm::<super::scalar::MovabsFm16>();
-    d.register_sdm::<super::scalar::MovabsFm16>();
-    d.register_op::<super::scalar::MovabsFm32>();
-    d.register_asm::<super::scalar::MovabsFm32>();
-    d.register_sdm::<super::scalar::MovabsFm32>();
-    d.register_op::<super::scalar::MovabsFm64>();
-    d.register_asm::<super::scalar::MovabsFm64>();
-    d.register_sdm::<super::scalar::MovabsFm64>();
-    d.register_op::<super::scalar::MovabsFm8>();
-    d.register_asm::<super::scalar::MovabsFm8>();
-    d.register_sdm::<super::scalar::MovabsFm8>();
-    d.register_op::<super::scalar::MovabsMf16>();
-    d.register_asm::<super::scalar::MovabsMf16>();
-    d.register_sdm::<super::scalar::MovabsMf16>();
-    d.register_op::<super::scalar::MovabsMf32>();
-    d.register_asm::<super::scalar::MovabsMf32>();
-    d.register_sdm::<super::scalar::MovabsMf32>();
-    d.register_op::<super::scalar::MovabsMf64>();
-    d.register_asm::<super::scalar::MovabsMf64>();
-    d.register_sdm::<super::scalar::MovabsMf64>();
-    d.register_op::<super::scalar::MovabsMf8>();
-    d.register_asm::<super::scalar::MovabsMf8>();
-    d.register_sdm::<super::scalar::MovabsMf8>();
+    d.register_op::<super::scalar::MovabsFm>();
+    d.register_asm::<super::scalar::MovabsFm>();
+    d.register_sdm::<super::scalar::MovabsFm>();
+    d.register_op::<super::scalar::MovabsMf>();
+    d.register_asm::<super::scalar::MovabsMf>();
+    d.register_sdm::<super::scalar::MovabsMf>();
     d.register_op::<super::scalar::MovabsRi>();
     d.register_asm::<super::scalar::MovabsRi>();
     d.register_sdm::<super::scalar::MovabsRi>();
@@ -4355,24 +3157,12 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::MovbeMr>();
     d.register_asm::<super::apx::MovbeMr>();
     d.register_sdm::<super::apx::MovbeMr>();
-    d.register_op::<super::apx::MovbeRm16>();
-    d.register_asm::<super::apx::MovbeRm16>();
-    d.register_sdm::<super::apx::MovbeRm16>();
-    d.register_op::<super::apx::MovbeRm32>();
-    d.register_asm::<super::apx::MovbeRm32>();
-    d.register_sdm::<super::apx::MovbeRm32>();
-    d.register_op::<super::apx::MovbeRm64>();
-    d.register_asm::<super::apx::MovbeRm64>();
-    d.register_sdm::<super::apx::MovbeRm64>();
-    d.register_op::<super::apx::MovbeRr16>();
-    d.register_asm::<super::apx::MovbeRr16>();
-    d.register_sdm::<super::apx::MovbeRr16>();
-    d.register_op::<super::apx::MovbeRr32>();
-    d.register_asm::<super::apx::MovbeRr32>();
-    d.register_sdm::<super::apx::MovbeRr32>();
-    d.register_op::<super::apx::MovbeRr64>();
-    d.register_asm::<super::apx::MovbeRr64>();
-    d.register_sdm::<super::apx::MovbeRr64>();
+    d.register_op::<super::apx::MovbeRm>();
+    d.register_asm::<super::apx::MovbeRm>();
+    d.register_sdm::<super::apx::MovbeRm>();
+    d.register_op::<super::apx::MovbeRr>();
+    d.register_asm::<super::apx::MovbeRr>();
+    d.register_sdm::<super::apx::MovbeRr>();
     d.register_op::<super::simd::MovdGr>();
     d.register_asm::<super::simd::MovdGr>();
     d.register_sdm::<super::simd::MovdGr>();
@@ -4397,10 +3187,6 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovdXm>();
     d.register_asm::<super::simd::MovdXm>();
     d.register_sdm::<super::simd::MovdXm>();
-}
-
-#[inline(never)]
-fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovddupRm>();
     d.register_asm::<super::simd::MovddupRm>();
     d.register_sdm::<super::simd::MovddupRm>();
@@ -4422,6 +3208,10 @@ fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovdqaRm>();
     d.register_asm::<super::simd::MovdqaRm>();
     d.register_sdm::<super::simd::MovdqaRm>();
+}
+
+#[inline(never)]
+fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovdqaRr>();
     d.register_asm::<super::simd::MovdqaRr>();
     d.register_sdm::<super::simd::MovdqaRr>();
@@ -4527,18 +3317,9 @@ fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovqXx>();
     d.register_asm::<super::simd::MovqXx>();
     d.register_sdm::<super::simd::MovqXx>();
-    d.register_op::<super::apx::MovrsRm16>();
-    d.register_asm::<super::apx::MovrsRm16>();
-    d.register_sdm::<super::apx::MovrsRm16>();
-    d.register_op::<super::apx::MovrsRm32>();
-    d.register_asm::<super::apx::MovrsRm32>();
-    d.register_sdm::<super::apx::MovrsRm32>();
-    d.register_op::<super::apx::MovrsRm64>();
-    d.register_asm::<super::apx::MovrsRm64>();
-    d.register_sdm::<super::apx::MovrsRm64>();
-    d.register_op::<super::apx::MovrsRm8>();
-    d.register_asm::<super::apx::MovrsRm8>();
-    d.register_sdm::<super::apx::MovrsRm8>();
+    d.register_op::<super::apx::MovrsRm>();
+    d.register_asm::<super::apx::MovrsRm>();
+    d.register_sdm::<super::apx::MovrsRm>();
     d.register_op::<super::scalar::MovsbQq>();
     d.register_asm::<super::scalar::MovsbQq>();
     d.register_sdm::<super::scalar::MovsbQq>();
@@ -4581,28 +3362,12 @@ fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::MovswQq>();
     d.register_asm::<super::scalar::MovswQq>();
     d.register_sdm::<super::scalar::MovswQq>();
-    d.register_op::<super::scalar::MovsxRm16>();
-    d.register_asm::<super::scalar::MovsxRm16>();
-    d.register_sdm::<super::scalar::MovsxRm16>();
-    d.register_op::<super::scalar::MovsxRm32>();
-    d.register_asm::<super::scalar::MovsxRm32>();
-    d.register_sdm::<super::scalar::MovsxRm32>();
-    d.register_op::<super::scalar::MovsxRm64>();
-    d.register_asm::<super::scalar::MovsxRm64>();
-    d.register_sdm::<super::scalar::MovsxRm64>();
-    d.register_op::<super::scalar::MovsxRr16>();
-    d.register_asm::<super::scalar::MovsxRr16>();
-    d.register_sdm::<super::scalar::MovsxRr16>();
-}
-
-#[inline(never)]
-fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::scalar::MovsxRr32>();
-    d.register_asm::<super::scalar::MovsxRr32>();
-    d.register_sdm::<super::scalar::MovsxRr32>();
-    d.register_op::<super::scalar::MovsxRr64>();
-    d.register_asm::<super::scalar::MovsxRr64>();
-    d.register_sdm::<super::scalar::MovsxRr64>();
+    d.register_op::<super::scalar::MovsxRm>();
+    d.register_asm::<super::scalar::MovsxRm>();
+    d.register_sdm::<super::scalar::MovsxRm>();
+    d.register_op::<super::scalar::MovsxRr>();
+    d.register_asm::<super::scalar::MovsxRr>();
+    d.register_sdm::<super::scalar::MovsxRr>();
     d.register_op::<super::scalar::MovsxdRm>();
     d.register_asm::<super::scalar::MovsxdRm>();
     d.register_sdm::<super::scalar::MovsxdRm>();
@@ -4627,30 +3392,22 @@ fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MovupsRr>();
     d.register_asm::<super::simd::MovupsRr>();
     d.register_sdm::<super::simd::MovupsRr>();
-    d.register_op::<super::scalar::MovzxRm16>();
-    d.register_asm::<super::scalar::MovzxRm16>();
-    d.register_sdm::<super::scalar::MovzxRm16>();
-    d.register_op::<super::scalar::MovzxRm32>();
-    d.register_asm::<super::scalar::MovzxRm32>();
-    d.register_sdm::<super::scalar::MovzxRm32>();
-    d.register_op::<super::scalar::MovzxRm64>();
-    d.register_asm::<super::scalar::MovzxRm64>();
-    d.register_sdm::<super::scalar::MovzxRm64>();
-    d.register_op::<super::scalar::MovzxRr16>();
-    d.register_asm::<super::scalar::MovzxRr16>();
-    d.register_sdm::<super::scalar::MovzxRr16>();
-    d.register_op::<super::scalar::MovzxRr32>();
-    d.register_asm::<super::scalar::MovzxRr32>();
-    d.register_sdm::<super::scalar::MovzxRr32>();
-    d.register_op::<super::scalar::MovzxRr64>();
-    d.register_asm::<super::scalar::MovzxRr64>();
-    d.register_sdm::<super::scalar::MovzxRr64>();
+    d.register_op::<super::scalar::MovzxRm>();
+    d.register_asm::<super::scalar::MovzxRm>();
+    d.register_sdm::<super::scalar::MovzxRm>();
+    d.register_op::<super::scalar::MovzxRr>();
+    d.register_asm::<super::scalar::MovzxRr>();
+    d.register_sdm::<super::scalar::MovzxRr>();
     d.register_op::<super::simd::MpsadbwRmi>();
     d.register_asm::<super::simd::MpsadbwRmi>();
     d.register_sdm::<super::simd::MpsadbwRmi>();
     d.register_op::<super::simd::MpsadbwRri>();
     d.register_asm::<super::simd::MpsadbwRri>();
     d.register_sdm::<super::simd::MpsadbwRri>();
+}
+
+#[inline(never)]
+fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::MulEvexM16>();
     d.register_asm::<super::apx::MulEvexM16>();
     d.register_sdm::<super::apx::MulEvexM16>();
@@ -4747,18 +3504,12 @@ fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::MulssRr>();
     d.register_asm::<super::simd::MulssRr>();
     d.register_sdm::<super::simd::MulssRr>();
-    d.register_op::<super::simd::MulxRrm32>();
-    d.register_asm::<super::simd::MulxRrm32>();
-    d.register_sdm::<super::simd::MulxRrm32>();
-    d.register_op::<super::simd::MulxRrm64>();
-    d.register_asm::<super::simd::MulxRrm64>();
-    d.register_sdm::<super::simd::MulxRrm64>();
-    d.register_op::<super::simd::MulxRrr32>();
-    d.register_asm::<super::simd::MulxRrr32>();
-    d.register_sdm::<super::simd::MulxRrr32>();
-    d.register_op::<super::simd::MulxRrr64>();
-    d.register_asm::<super::simd::MulxRrr64>();
-    d.register_sdm::<super::simd::MulxRrr64>();
+    d.register_op::<super::simd::MulxRrm>();
+    d.register_asm::<super::simd::MulxRrm>();
+    d.register_sdm::<super::simd::MulxRrm>();
+    d.register_op::<super::simd::MulxRrr>();
+    d.register_asm::<super::simd::MulxRrr>();
+    d.register_sdm::<super::simd::MulxRrr>();
     d.register_op::<super::system::Mwait>();
     d.register_asm::<super::system::Mwait>();
     d.register_sdm::<super::system::Mwait>();
@@ -4780,61 +3531,21 @@ fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::NegNfR>();
     d.register_asm::<super::apx::NegNfR>();
     d.register_sdm::<super::apx::NegNfR>();
-    d.register_op::<super::apx::NegNfRm16>();
-    d.register_asm::<super::apx::NegNfRm16>();
-    d.register_sdm::<super::apx::NegNfRm16>();
-    d.register_op::<super::apx::NegNfRm32>();
-    d.register_asm::<super::apx::NegNfRm32>();
-    d.register_sdm::<super::apx::NegNfRm32>();
-    d.register_op::<super::apx::NegNfRm64>();
-    d.register_asm::<super::apx::NegNfRm64>();
-    d.register_sdm::<super::apx::NegNfRm64>();
-}
-
-#[inline(never)]
-fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::NegNfRm8>();
-    d.register_asm::<super::apx::NegNfRm8>();
-    d.register_sdm::<super::apx::NegNfRm8>();
-    d.register_op::<super::apx::NegNfRr16>();
-    d.register_asm::<super::apx::NegNfRr16>();
-    d.register_sdm::<super::apx::NegNfRr16>();
-    d.register_op::<super::apx::NegNfRr32>();
-    d.register_asm::<super::apx::NegNfRr32>();
-    d.register_sdm::<super::apx::NegNfRr32>();
-    d.register_op::<super::apx::NegNfRr64>();
-    d.register_asm::<super::apx::NegNfRr64>();
-    d.register_sdm::<super::apx::NegNfRr64>();
-    d.register_op::<super::apx::NegNfRr8>();
-    d.register_asm::<super::apx::NegNfRr8>();
-    d.register_sdm::<super::apx::NegNfRr8>();
+    d.register_op::<super::apx::NegNfRm>();
+    d.register_asm::<super::apx::NegNfRm>();
+    d.register_sdm::<super::apx::NegNfRm>();
+    d.register_op::<super::apx::NegNfRr>();
+    d.register_asm::<super::apx::NegNfRr>();
+    d.register_sdm::<super::apx::NegNfRr>();
     d.register_op::<super::scalar::NegR>();
     d.register_asm::<super::scalar::NegR>();
     d.register_sdm::<super::scalar::NegR>();
-    d.register_op::<super::apx::NegRm16>();
-    d.register_asm::<super::apx::NegRm16>();
-    d.register_sdm::<super::apx::NegRm16>();
-    d.register_op::<super::apx::NegRm32>();
-    d.register_asm::<super::apx::NegRm32>();
-    d.register_sdm::<super::apx::NegRm32>();
-    d.register_op::<super::apx::NegRm64>();
-    d.register_asm::<super::apx::NegRm64>();
-    d.register_sdm::<super::apx::NegRm64>();
-    d.register_op::<super::apx::NegRm8>();
-    d.register_asm::<super::apx::NegRm8>();
-    d.register_sdm::<super::apx::NegRm8>();
-    d.register_op::<super::apx::NegRr16>();
-    d.register_asm::<super::apx::NegRr16>();
-    d.register_sdm::<super::apx::NegRr16>();
-    d.register_op::<super::apx::NegRr32>();
-    d.register_asm::<super::apx::NegRr32>();
-    d.register_sdm::<super::apx::NegRr32>();
-    d.register_op::<super::apx::NegRr64>();
-    d.register_asm::<super::apx::NegRr64>();
-    d.register_sdm::<super::apx::NegRr64>();
-    d.register_op::<super::apx::NegRr8>();
-    d.register_asm::<super::apx::NegRr8>();
-    d.register_sdm::<super::apx::NegRr8>();
+    d.register_op::<super::apx::NegRm>();
+    d.register_asm::<super::apx::NegRm>();
+    d.register_sdm::<super::apx::NegRm>();
+    d.register_op::<super::apx::NegRr>();
+    d.register_asm::<super::apx::NegRr>();
+    d.register_sdm::<super::apx::NegRr>();
     d.register_op::<super::scalar::NopM>();
     d.register_asm::<super::scalar::NopM>();
     d.register_sdm::<super::scalar::NopM>();
@@ -4853,30 +3564,12 @@ fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::NotR>();
     d.register_asm::<super::scalar::NotR>();
     d.register_sdm::<super::scalar::NotR>();
-    d.register_op::<super::apx::NotRm16>();
-    d.register_asm::<super::apx::NotRm16>();
-    d.register_sdm::<super::apx::NotRm16>();
-    d.register_op::<super::apx::NotRm32>();
-    d.register_asm::<super::apx::NotRm32>();
-    d.register_sdm::<super::apx::NotRm32>();
-    d.register_op::<super::apx::NotRm64>();
-    d.register_asm::<super::apx::NotRm64>();
-    d.register_sdm::<super::apx::NotRm64>();
-    d.register_op::<super::apx::NotRm8>();
-    d.register_asm::<super::apx::NotRm8>();
-    d.register_sdm::<super::apx::NotRm8>();
-    d.register_op::<super::apx::NotRr16>();
-    d.register_asm::<super::apx::NotRr16>();
-    d.register_sdm::<super::apx::NotRr16>();
-    d.register_op::<super::apx::NotRr32>();
-    d.register_asm::<super::apx::NotRr32>();
-    d.register_sdm::<super::apx::NotRr32>();
-    d.register_op::<super::apx::NotRr64>();
-    d.register_asm::<super::apx::NotRr64>();
-    d.register_sdm::<super::apx::NotRr64>();
-    d.register_op::<super::apx::NotRr8>();
-    d.register_asm::<super::apx::NotRr8>();
-    d.register_sdm::<super::apx::NotRr8>();
+    d.register_op::<super::apx::NotRm>();
+    d.register_asm::<super::apx::NotRm>();
+    d.register_sdm::<super::apx::NotRm>();
+    d.register_op::<super::apx::NotRr>();
+    d.register_asm::<super::apx::NotRr>();
+    d.register_sdm::<super::apx::NotRr>();
     d.register_op::<super::apx::OrEvexMi>();
     d.register_asm::<super::apx::OrEvexMi>();
     d.register_sdm::<super::apx::OrEvexMi>();
@@ -4907,145 +3600,55 @@ fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::OrNfRi>();
     d.register_asm::<super::apx::OrNfRi>();
     d.register_sdm::<super::apx::OrNfRi>();
+}
+
+#[inline(never)]
+fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::OrNfRm>();
     d.register_asm::<super::apx::OrNfRm>();
     d.register_sdm::<super::apx::OrNfRm>();
-    d.register_op::<super::apx::OrNfRmi16>();
-    d.register_asm::<super::apx::OrNfRmi16>();
-    d.register_sdm::<super::apx::OrNfRmi16>();
-    d.register_op::<super::apx::OrNfRmi32>();
-    d.register_asm::<super::apx::OrNfRmi32>();
-    d.register_sdm::<super::apx::OrNfRmi32>();
-    d.register_op::<super::apx::OrNfRmi64>();
-    d.register_asm::<super::apx::OrNfRmi64>();
-    d.register_sdm::<super::apx::OrNfRmi64>();
-    d.register_op::<super::apx::OrNfRmi8>();
-    d.register_asm::<super::apx::OrNfRmi8>();
-    d.register_sdm::<super::apx::OrNfRmi8>();
-    d.register_op::<super::apx::OrNfRmr16>();
-    d.register_asm::<super::apx::OrNfRmr16>();
-    d.register_sdm::<super::apx::OrNfRmr16>();
-    d.register_op::<super::apx::OrNfRmr32>();
-    d.register_asm::<super::apx::OrNfRmr32>();
-    d.register_sdm::<super::apx::OrNfRmr32>();
-    d.register_op::<super::apx::OrNfRmr64>();
-    d.register_asm::<super::apx::OrNfRmr64>();
-    d.register_sdm::<super::apx::OrNfRmr64>();
-    d.register_op::<super::apx::OrNfRmr8>();
-    d.register_asm::<super::apx::OrNfRmr8>();
-    d.register_sdm::<super::apx::OrNfRmr8>();
+    d.register_op::<super::apx::OrNfRmi>();
+    d.register_asm::<super::apx::OrNfRmi>();
+    d.register_sdm::<super::apx::OrNfRmi>();
+    d.register_op::<super::apx::OrNfRmr>();
+    d.register_asm::<super::apx::OrNfRmr>();
+    d.register_sdm::<super::apx::OrNfRmr>();
     d.register_op::<super::apx::OrNfRr>();
     d.register_asm::<super::apx::OrNfRr>();
     d.register_sdm::<super::apx::OrNfRr>();
-    d.register_op::<super::apx::OrNfRri16>();
-    d.register_asm::<super::apx::OrNfRri16>();
-    d.register_sdm::<super::apx::OrNfRri16>();
-    d.register_op::<super::apx::OrNfRri32>();
-    d.register_asm::<super::apx::OrNfRri32>();
-    d.register_sdm::<super::apx::OrNfRri32>();
-    d.register_op::<super::apx::OrNfRri64>();
-    d.register_asm::<super::apx::OrNfRri64>();
-    d.register_sdm::<super::apx::OrNfRri64>();
-    d.register_op::<super::apx::OrNfRri8>();
-    d.register_asm::<super::apx::OrNfRri8>();
-    d.register_sdm::<super::apx::OrNfRri8>();
-    d.register_op::<super::apx::OrNfRrm16>();
-    d.register_asm::<super::apx::OrNfRrm16>();
-    d.register_sdm::<super::apx::OrNfRrm16>();
-    d.register_op::<super::apx::OrNfRrm32>();
-    d.register_asm::<super::apx::OrNfRrm32>();
-    d.register_sdm::<super::apx::OrNfRrm32>();
-    d.register_op::<super::apx::OrNfRrm64>();
-    d.register_asm::<super::apx::OrNfRrm64>();
-    d.register_sdm::<super::apx::OrNfRrm64>();
-    d.register_op::<super::apx::OrNfRrm8>();
-    d.register_asm::<super::apx::OrNfRrm8>();
-    d.register_sdm::<super::apx::OrNfRrm8>();
-    d.register_op::<super::apx::OrNfRrr16>();
-    d.register_asm::<super::apx::OrNfRrr16>();
-    d.register_sdm::<super::apx::OrNfRrr16>();
-    d.register_op::<super::apx::OrNfRrr32>();
-    d.register_asm::<super::apx::OrNfRrr32>();
-    d.register_sdm::<super::apx::OrNfRrr32>();
-    d.register_op::<super::apx::OrNfRrr64>();
-    d.register_asm::<super::apx::OrNfRrr64>();
-    d.register_sdm::<super::apx::OrNfRrr64>();
-    d.register_op::<super::apx::OrNfRrr8>();
-    d.register_asm::<super::apx::OrNfRrr8>();
-    d.register_sdm::<super::apx::OrNfRrr8>();
+    d.register_op::<super::apx::OrNfRri>();
+    d.register_asm::<super::apx::OrNfRri>();
+    d.register_sdm::<super::apx::OrNfRri>();
+    d.register_op::<super::apx::OrNfRrm>();
+    d.register_asm::<super::apx::OrNfRrm>();
+    d.register_sdm::<super::apx::OrNfRrm>();
+    d.register_op::<super::apx::OrNfRrr>();
+    d.register_asm::<super::apx::OrNfRrr>();
+    d.register_sdm::<super::apx::OrNfRrr>();
     d.register_op::<super::scalar::OrRi>();
     d.register_asm::<super::scalar::OrRi>();
     d.register_sdm::<super::scalar::OrRi>();
     d.register_op::<super::scalar::OrRm>();
     d.register_asm::<super::scalar::OrRm>();
     d.register_sdm::<super::scalar::OrRm>();
-    d.register_op::<super::apx::OrRmi16>();
-    d.register_asm::<super::apx::OrRmi16>();
-    d.register_sdm::<super::apx::OrRmi16>();
-    d.register_op::<super::apx::OrRmi32>();
-    d.register_asm::<super::apx::OrRmi32>();
-    d.register_sdm::<super::apx::OrRmi32>();
-}
-
-#[inline(never)]
-fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::OrRmi64>();
-    d.register_asm::<super::apx::OrRmi64>();
-    d.register_sdm::<super::apx::OrRmi64>();
-    d.register_op::<super::apx::OrRmi8>();
-    d.register_asm::<super::apx::OrRmi8>();
-    d.register_sdm::<super::apx::OrRmi8>();
-    d.register_op::<super::apx::OrRmr16>();
-    d.register_asm::<super::apx::OrRmr16>();
-    d.register_sdm::<super::apx::OrRmr16>();
-    d.register_op::<super::apx::OrRmr32>();
-    d.register_asm::<super::apx::OrRmr32>();
-    d.register_sdm::<super::apx::OrRmr32>();
-    d.register_op::<super::apx::OrRmr64>();
-    d.register_asm::<super::apx::OrRmr64>();
-    d.register_sdm::<super::apx::OrRmr64>();
-    d.register_op::<super::apx::OrRmr8>();
-    d.register_asm::<super::apx::OrRmr8>();
-    d.register_sdm::<super::apx::OrRmr8>();
+    d.register_op::<super::apx::OrRmi>();
+    d.register_asm::<super::apx::OrRmi>();
+    d.register_sdm::<super::apx::OrRmi>();
+    d.register_op::<super::apx::OrRmr>();
+    d.register_asm::<super::apx::OrRmr>();
+    d.register_sdm::<super::apx::OrRmr>();
     d.register_op::<super::scalar::OrRr>();
     d.register_asm::<super::scalar::OrRr>();
     d.register_sdm::<super::scalar::OrRr>();
-    d.register_op::<super::apx::OrRri16>();
-    d.register_asm::<super::apx::OrRri16>();
-    d.register_sdm::<super::apx::OrRri16>();
-    d.register_op::<super::apx::OrRri32>();
-    d.register_asm::<super::apx::OrRri32>();
-    d.register_sdm::<super::apx::OrRri32>();
-    d.register_op::<super::apx::OrRri64>();
-    d.register_asm::<super::apx::OrRri64>();
-    d.register_sdm::<super::apx::OrRri64>();
-    d.register_op::<super::apx::OrRri8>();
-    d.register_asm::<super::apx::OrRri8>();
-    d.register_sdm::<super::apx::OrRri8>();
-    d.register_op::<super::apx::OrRrm16>();
-    d.register_asm::<super::apx::OrRrm16>();
-    d.register_sdm::<super::apx::OrRrm16>();
-    d.register_op::<super::apx::OrRrm32>();
-    d.register_asm::<super::apx::OrRrm32>();
-    d.register_sdm::<super::apx::OrRrm32>();
-    d.register_op::<super::apx::OrRrm64>();
-    d.register_asm::<super::apx::OrRrm64>();
-    d.register_sdm::<super::apx::OrRrm64>();
-    d.register_op::<super::apx::OrRrm8>();
-    d.register_asm::<super::apx::OrRrm8>();
-    d.register_sdm::<super::apx::OrRrm8>();
-    d.register_op::<super::apx::OrRrr16>();
-    d.register_asm::<super::apx::OrRrr16>();
-    d.register_sdm::<super::apx::OrRrr16>();
-    d.register_op::<super::apx::OrRrr32>();
-    d.register_asm::<super::apx::OrRrr32>();
-    d.register_sdm::<super::apx::OrRrr32>();
-    d.register_op::<super::apx::OrRrr64>();
-    d.register_asm::<super::apx::OrRrr64>();
-    d.register_sdm::<super::apx::OrRrr64>();
-    d.register_op::<super::apx::OrRrr8>();
-    d.register_asm::<super::apx::OrRrr8>();
-    d.register_sdm::<super::apx::OrRrr8>();
+    d.register_op::<super::apx::OrRri>();
+    d.register_asm::<super::apx::OrRri>();
+    d.register_sdm::<super::apx::OrRri>();
+    d.register_op::<super::apx::OrRrm>();
+    d.register_asm::<super::apx::OrRrm>();
+    d.register_sdm::<super::apx::OrRrm>();
+    d.register_op::<super::apx::OrRrr>();
+    d.register_asm::<super::apx::OrRrr>();
+    d.register_sdm::<super::apx::OrRrr>();
     d.register_op::<super::simd::OrpdRm>();
     d.register_asm::<super::simd::OrpdRm>();
     d.register_sdm::<super::simd::OrpdRm>();
@@ -5058,24 +3661,12 @@ fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::OrpsRr>();
     d.register_asm::<super::simd::OrpsRr>();
     d.register_sdm::<super::simd::OrpsRr>();
-    d.register_op::<super::system::OutFf16>();
-    d.register_asm::<super::system::OutFf16>();
-    d.register_sdm::<super::system::OutFf16>();
-    d.register_op::<super::system::OutFf32>();
-    d.register_asm::<super::system::OutFf32>();
-    d.register_sdm::<super::system::OutFf32>();
-    d.register_op::<super::system::OutFf8>();
-    d.register_asm::<super::system::OutFf8>();
-    d.register_sdm::<super::system::OutFf8>();
-    d.register_op::<super::system::OutIf16>();
-    d.register_asm::<super::system::OutIf16>();
-    d.register_sdm::<super::system::OutIf16>();
-    d.register_op::<super::system::OutIf32>();
-    d.register_asm::<super::system::OutIf32>();
-    d.register_sdm::<super::system::OutIf32>();
-    d.register_op::<super::system::OutIf8>();
-    d.register_asm::<super::system::OutIf8>();
-    d.register_sdm::<super::system::OutIf8>();
+    d.register_op::<super::system::OutFf>();
+    d.register_asm::<super::system::OutFf>();
+    d.register_sdm::<super::system::OutFf>();
+    d.register_op::<super::system::OutIf>();
+    d.register_asm::<super::system::OutIf>();
+    d.register_sdm::<super::system::OutIf>();
     d.register_op::<super::system::OutsbFq>();
     d.register_asm::<super::system::OutsbFq>();
     d.register_sdm::<super::system::OutsbFq>();
@@ -5181,10 +3772,6 @@ fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PadddRr>();
     d.register_asm::<super::simd::PadddRr>();
     d.register_sdm::<super::simd::PadddRr>();
-}
-
-#[inline(never)]
-fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PadddXm>();
     d.register_asm::<super::simd::PadddXm>();
     d.register_sdm::<super::simd::PadddXm>();
@@ -5209,6 +3796,10 @@ fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PaddsbRr>();
     d.register_asm::<super::simd::PaddsbRr>();
     d.register_sdm::<super::simd::PaddsbRr>();
+}
+
+#[inline(never)]
+fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PaddsbXm>();
     d.register_asm::<super::simd::PaddsbXm>();
     d.register_sdm::<super::simd::PaddsbXm>();
@@ -5377,10 +3968,6 @@ fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PcmpeqdXx>();
     d.register_asm::<super::simd::PcmpeqdXx>();
     d.register_sdm::<super::simd::PcmpeqdXx>();
-}
-
-#[inline(never)]
-fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PcmpeqqRm>();
     d.register_asm::<super::simd::PcmpeqqRm>();
     d.register_sdm::<super::simd::PcmpeqqRm>();
@@ -5405,6 +3992,10 @@ fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PcmpestriRri>();
     d.register_asm::<super::simd::PcmpestriRri>();
     d.register_sdm::<super::simd::PcmpestriRri>();
+}
+
+#[inline(never)]
+fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PcmpestriqRmi>();
     d.register_asm::<super::simd::PcmpestriqRmi>();
     d.register_sdm::<super::simd::PcmpestriqRmi>();
@@ -5573,10 +4164,6 @@ fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PfminRr>();
     d.register_asm::<super::simd::PfminRr>();
     d.register_sdm::<super::simd::PfminRr>();
-}
-
-#[inline(never)]
-fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PfmulRm>();
     d.register_asm::<super::simd::PfmulRm>();
     d.register_sdm::<super::simd::PfmulRm>();
@@ -5601,6 +4188,10 @@ fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PfrcpRr>();
     d.register_asm::<super::simd::PfrcpRr>();
     d.register_sdm::<super::simd::PfrcpRr>();
+}
+
+#[inline(never)]
+fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Pfrcpit1Rm>();
     d.register_asm::<super::simd::Pfrcpit1Rm>();
     d.register_sdm::<super::simd::Pfrcpit1Rm>();
@@ -5769,10 +4360,6 @@ fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmaddubswXx>();
     d.register_asm::<super::simd::PmaddubswXx>();
     d.register_sdm::<super::simd::PmaddubswXx>();
-}
-
-#[inline(never)]
-fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmaddwdRm>();
     d.register_asm::<super::simd::PmaddwdRm>();
     d.register_sdm::<super::simd::PmaddwdRm>();
@@ -5797,6 +4384,10 @@ fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmaxsdRr>();
     d.register_asm::<super::simd::PmaxsdRr>();
     d.register_sdm::<super::simd::PmaxsdRr>();
+}
+
+#[inline(never)]
+fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmaxswRm>();
     d.register_asm::<super::simd::PmaxswRm>();
     d.register_sdm::<super::simd::PmaxswRm>();
@@ -5965,10 +4556,6 @@ fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmuldqRr>();
     d.register_asm::<super::simd::PmuldqRr>();
     d.register_sdm::<super::simd::PmuldqRr>();
-}
-
-#[inline(never)]
-fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmulhrswRm>();
     d.register_asm::<super::simd::PmulhrswRm>();
     d.register_sdm::<super::simd::PmulhrswRm>();
@@ -5993,6 +4580,10 @@ fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmulhuwRr>();
     d.register_asm::<super::simd::PmulhuwRr>();
     d.register_sdm::<super::simd::PmulhuwRr>();
+}
+
+#[inline(never)]
+fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PmulhuwXm>();
     d.register_asm::<super::simd::PmulhuwXm>();
     d.register_sdm::<super::simd::PmulhuwXm>();
@@ -6050,81 +4641,36 @@ fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::PopF>();
     d.register_asm::<super::scalar::PopF>();
     d.register_sdm::<super::scalar::PopF>();
-    d.register_op::<super::scalar::PopM16>();
-    d.register_asm::<super::scalar::PopM16>();
-    d.register_sdm::<super::scalar::PopM16>();
-    d.register_op::<super::scalar::PopM32>();
-    d.register_asm::<super::scalar::PopM32>();
-    d.register_sdm::<super::scalar::PopM32>();
-    d.register_op::<super::scalar::PopM64>();
-    d.register_asm::<super::scalar::PopM64>();
-    d.register_sdm::<super::scalar::PopM64>();
-    d.register_op::<super::scalar::PopR16>();
-    d.register_asm::<super::scalar::PopR16>();
-    d.register_sdm::<super::scalar::PopR16>();
-    d.register_op::<super::scalar::PopR32>();
-    d.register_asm::<super::scalar::PopR32>();
-    d.register_sdm::<super::scalar::PopR32>();
+    d.register_op::<super::scalar::PopM>();
+    d.register_asm::<super::scalar::PopM>();
+    d.register_sdm::<super::scalar::PopM>();
+    d.register_op::<super::scalar::PopR>();
+    d.register_asm::<super::scalar::PopR>();
+    d.register_sdm::<super::scalar::PopR>();
     d.register_op::<super::scalar::Popal>();
     d.register_asm::<super::scalar::Popal>();
     d.register_sdm::<super::scalar::Popal>();
     d.register_op::<super::scalar::Popaw>();
     d.register_asm::<super::scalar::Popaw>();
     d.register_sdm::<super::scalar::Popaw>();
-    d.register_op::<super::apx::PopcntEvexRm16>();
-    d.register_asm::<super::apx::PopcntEvexRm16>();
-    d.register_sdm::<super::apx::PopcntEvexRm16>();
-    d.register_op::<super::apx::PopcntEvexRm32>();
-    d.register_asm::<super::apx::PopcntEvexRm32>();
-    d.register_sdm::<super::apx::PopcntEvexRm32>();
-    d.register_op::<super::apx::PopcntEvexRm64>();
-    d.register_asm::<super::apx::PopcntEvexRm64>();
-    d.register_sdm::<super::apx::PopcntEvexRm64>();
-    d.register_op::<super::apx::PopcntEvexRr16>();
-    d.register_asm::<super::apx::PopcntEvexRr16>();
-    d.register_sdm::<super::apx::PopcntEvexRr16>();
-    d.register_op::<super::apx::PopcntEvexRr32>();
-    d.register_asm::<super::apx::PopcntEvexRr32>();
-    d.register_sdm::<super::apx::PopcntEvexRr32>();
-    d.register_op::<super::apx::PopcntEvexRr64>();
-    d.register_asm::<super::apx::PopcntEvexRr64>();
-    d.register_sdm::<super::apx::PopcntEvexRr64>();
-    d.register_op::<super::apx::PopcntNfRm16>();
-    d.register_asm::<super::apx::PopcntNfRm16>();
-    d.register_sdm::<super::apx::PopcntNfRm16>();
-    d.register_op::<super::apx::PopcntNfRm32>();
-    d.register_asm::<super::apx::PopcntNfRm32>();
-    d.register_sdm::<super::apx::PopcntNfRm32>();
-    d.register_op::<super::apx::PopcntNfRm64>();
-    d.register_asm::<super::apx::PopcntNfRm64>();
-    d.register_sdm::<super::apx::PopcntNfRm64>();
-    d.register_op::<super::apx::PopcntNfRr16>();
-    d.register_asm::<super::apx::PopcntNfRr16>();
-    d.register_sdm::<super::apx::PopcntNfRr16>();
-    d.register_op::<super::apx::PopcntNfRr32>();
-    d.register_asm::<super::apx::PopcntNfRr32>();
-    d.register_sdm::<super::apx::PopcntNfRr32>();
-    d.register_op::<super::apx::PopcntNfRr64>();
-    d.register_asm::<super::apx::PopcntNfRr64>();
-    d.register_sdm::<super::apx::PopcntNfRr64>();
-    d.register_op::<super::scalar::PopcntRm16>();
-    d.register_asm::<super::scalar::PopcntRm16>();
-    d.register_sdm::<super::scalar::PopcntRm16>();
-    d.register_op::<super::scalar::PopcntRm32>();
-    d.register_asm::<super::scalar::PopcntRm32>();
-    d.register_sdm::<super::scalar::PopcntRm32>();
-    d.register_op::<super::scalar::PopcntRm64>();
-    d.register_asm::<super::scalar::PopcntRm64>();
-    d.register_sdm::<super::scalar::PopcntRm64>();
-    d.register_op::<super::scalar::PopcntRr16>();
-    d.register_asm::<super::scalar::PopcntRr16>();
-    d.register_sdm::<super::scalar::PopcntRr16>();
-    d.register_op::<super::scalar::PopcntRr32>();
-    d.register_asm::<super::scalar::PopcntRr32>();
-    d.register_sdm::<super::scalar::PopcntRr32>();
-    d.register_op::<super::scalar::PopcntRr64>();
-    d.register_asm::<super::scalar::PopcntRr64>();
-    d.register_sdm::<super::scalar::PopcntRr64>();
+    d.register_op::<super::apx::PopcntEvexRm>();
+    d.register_asm::<super::apx::PopcntEvexRm>();
+    d.register_sdm::<super::apx::PopcntEvexRm>();
+    d.register_op::<super::apx::PopcntEvexRr>();
+    d.register_asm::<super::apx::PopcntEvexRr>();
+    d.register_sdm::<super::apx::PopcntEvexRr>();
+    d.register_op::<super::apx::PopcntNfRm>();
+    d.register_asm::<super::apx::PopcntNfRm>();
+    d.register_sdm::<super::apx::PopcntNfRm>();
+    d.register_op::<super::apx::PopcntNfRr>();
+    d.register_asm::<super::apx::PopcntNfRr>();
+    d.register_sdm::<super::apx::PopcntNfRr>();
+    d.register_op::<super::scalar::PopcntRm>();
+    d.register_asm::<super::scalar::PopcntRm>();
+    d.register_sdm::<super::scalar::PopcntRm>();
+    d.register_op::<super::scalar::PopcntRr>();
+    d.register_asm::<super::scalar::PopcntRr>();
+    d.register_sdm::<super::scalar::PopcntRr>();
     d.register_op::<super::scalar::Popf>();
     d.register_asm::<super::scalar::Popf>();
     d.register_sdm::<super::scalar::Popf>();
@@ -6161,10 +4707,6 @@ fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::PrefetchntaM>();
     d.register_asm::<super::scalar::PrefetchntaM>();
     d.register_sdm::<super::scalar::PrefetchntaM>();
-}
-
-#[inline(never)]
-fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Prefetchrst2M>();
     d.register_asm::<super::scalar::Prefetchrst2M>();
     d.register_sdm::<super::scalar::Prefetchrst2M>();
@@ -6234,6 +4776,10 @@ fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsignbRm>();
     d.register_asm::<super::simd::PsignbRm>();
     d.register_sdm::<super::simd::PsignbRm>();
+}
+
+#[inline(never)]
+fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsignbRr>();
     d.register_asm::<super::simd::PsignbRr>();
     d.register_sdm::<super::simd::PsignbRr>();
@@ -6357,10 +4903,6 @@ fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsrawXi>();
     d.register_asm::<super::simd::PsrawXi>();
     d.register_sdm::<super::simd::PsrawXi>();
-}
-
-#[inline(never)]
-fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsrawXm>();
     d.register_asm::<super::simd::PsrawXm>();
     d.register_sdm::<super::simd::PsrawXm>();
@@ -6430,6 +4972,10 @@ fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsubbRr>();
     d.register_asm::<super::simd::PsubbRr>();
     d.register_sdm::<super::simd::PsubbRr>();
+}
+
+#[inline(never)]
+fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PsubbXm>();
     d.register_asm::<super::simd::PsubbXm>();
     d.register_sdm::<super::simd::PsubbXm>();
@@ -6553,10 +5099,6 @@ fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PunpckhdqRm>();
     d.register_asm::<super::simd::PunpckhdqRm>();
     d.register_sdm::<super::simd::PunpckhdqRm>();
-}
-
-#[inline(never)]
-fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PunpckhdqRr>();
     d.register_asm::<super::simd::PunpckhdqRr>();
     d.register_sdm::<super::simd::PunpckhdqRr>();
@@ -6626,6 +5168,10 @@ fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::PunpcklwdXx>();
     d.register_asm::<super::simd::PunpcklwdXx>();
     d.register_sdm::<super::simd::PunpcklwdXx>();
+}
+
+#[inline(never)]
+fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::Push2Rr>();
     d.register_asm::<super::apx::Push2Rr>();
     d.register_sdm::<super::apx::Push2Rr>();
@@ -6641,15 +5187,9 @@ fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::PushI64>();
     d.register_asm::<super::scalar::PushI64>();
     d.register_sdm::<super::scalar::PushI64>();
-    d.register_op::<super::scalar::PushM16>();
-    d.register_asm::<super::scalar::PushM16>();
-    d.register_sdm::<super::scalar::PushM16>();
-    d.register_op::<super::scalar::PushM32>();
-    d.register_asm::<super::scalar::PushM32>();
-    d.register_sdm::<super::scalar::PushM32>();
-    d.register_op::<super::scalar::PushM64>();
-    d.register_asm::<super::scalar::PushM64>();
-    d.register_sdm::<super::scalar::PushM64>();
+    d.register_op::<super::scalar::PushM>();
+    d.register_asm::<super::scalar::PushM>();
+    d.register_sdm::<super::scalar::PushM>();
     d.register_op::<super::scalar::PushR>();
     d.register_asm::<super::scalar::PushR>();
     d.register_sdm::<super::scalar::PushR>();
@@ -6719,79 +5259,24 @@ fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::RclRi>();
     d.register_asm::<super::scalar::RclRi>();
     d.register_sdm::<super::scalar::RclRi>();
-    d.register_op::<super::apx::RclRm16>();
-    d.register_asm::<super::apx::RclRm16>();
-    d.register_sdm::<super::apx::RclRm16>();
-    d.register_op::<super::apx::RclRm32>();
-    d.register_asm::<super::apx::RclRm32>();
-    d.register_sdm::<super::apx::RclRm32>();
-    d.register_op::<super::apx::RclRm64>();
-    d.register_asm::<super::apx::RclRm64>();
-    d.register_sdm::<super::apx::RclRm64>();
-    d.register_op::<super::apx::RclRm8>();
-    d.register_asm::<super::apx::RclRm8>();
-    d.register_sdm::<super::apx::RclRm8>();
-    d.register_op::<super::apx::RclRmf16>();
-    d.register_asm::<super::apx::RclRmf16>();
-    d.register_sdm::<super::apx::RclRmf16>();
-    d.register_op::<super::apx::RclRmf32>();
-    d.register_asm::<super::apx::RclRmf32>();
-    d.register_sdm::<super::apx::RclRmf32>();
-    d.register_op::<super::apx::RclRmf64>();
-    d.register_asm::<super::apx::RclRmf64>();
-    d.register_sdm::<super::apx::RclRmf64>();
-    d.register_op::<super::apx::RclRmf8>();
-    d.register_asm::<super::apx::RclRmf8>();
-    d.register_sdm::<super::apx::RclRmf8>();
-    d.register_op::<super::apx::RclRmi16>();
-    d.register_asm::<super::apx::RclRmi16>();
-    d.register_sdm::<super::apx::RclRmi16>();
-    d.register_op::<super::apx::RclRmi32>();
-    d.register_asm::<super::apx::RclRmi32>();
-    d.register_sdm::<super::apx::RclRmi32>();
-}
-
-#[inline(never)]
-fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::RclRmi64>();
-    d.register_asm::<super::apx::RclRmi64>();
-    d.register_sdm::<super::apx::RclRmi64>();
-    d.register_op::<super::apx::RclRmi8>();
-    d.register_asm::<super::apx::RclRmi8>();
-    d.register_sdm::<super::apx::RclRmi8>();
-    d.register_op::<super::apx::RclRr16>();
-    d.register_asm::<super::apx::RclRr16>();
-    d.register_sdm::<super::apx::RclRr16>();
-    d.register_op::<super::apx::RclRr32>();
-    d.register_asm::<super::apx::RclRr32>();
-    d.register_sdm::<super::apx::RclRr32>();
-    d.register_op::<super::apx::RclRr64>();
-    d.register_asm::<super::apx::RclRr64>();
-    d.register_sdm::<super::apx::RclRr64>();
-    d.register_op::<super::apx::RclRrf16>();
-    d.register_asm::<super::apx::RclRrf16>();
-    d.register_sdm::<super::apx::RclRrf16>();
-    d.register_op::<super::apx::RclRrf32>();
-    d.register_asm::<super::apx::RclRrf32>();
-    d.register_sdm::<super::apx::RclRrf32>();
-    d.register_op::<super::apx::RclRrf64>();
-    d.register_asm::<super::apx::RclRrf64>();
-    d.register_sdm::<super::apx::RclRrf64>();
-    d.register_op::<super::apx::RclRrf8>();
-    d.register_asm::<super::apx::RclRrf8>();
-    d.register_sdm::<super::apx::RclRrf8>();
-    d.register_op::<super::apx::RclRri16>();
-    d.register_asm::<super::apx::RclRri16>();
-    d.register_sdm::<super::apx::RclRri16>();
-    d.register_op::<super::apx::RclRri32>();
-    d.register_asm::<super::apx::RclRri32>();
-    d.register_sdm::<super::apx::RclRri32>();
-    d.register_op::<super::apx::RclRri64>();
-    d.register_asm::<super::apx::RclRri64>();
-    d.register_sdm::<super::apx::RclRri64>();
-    d.register_op::<super::apx::RclRri8>();
-    d.register_asm::<super::apx::RclRri8>();
-    d.register_sdm::<super::apx::RclRri8>();
+    d.register_op::<super::apx::RclRm>();
+    d.register_asm::<super::apx::RclRm>();
+    d.register_sdm::<super::apx::RclRm>();
+    d.register_op::<super::apx::RclRmf>();
+    d.register_asm::<super::apx::RclRmf>();
+    d.register_sdm::<super::apx::RclRmf>();
+    d.register_op::<super::apx::RclRmi>();
+    d.register_asm::<super::apx::RclRmi>();
+    d.register_sdm::<super::apx::RclRmi>();
+    d.register_op::<super::apx::RclRr>();
+    d.register_asm::<super::apx::RclRr>();
+    d.register_sdm::<super::apx::RclRr>();
+    d.register_op::<super::apx::RclRrf>();
+    d.register_asm::<super::apx::RclRrf>();
+    d.register_sdm::<super::apx::RclRrf>();
+    d.register_op::<super::apx::RclRri>();
+    d.register_asm::<super::apx::RclRri>();
+    d.register_sdm::<super::apx::RclRri>();
     d.register_op::<super::simd::RcppsRm>();
     d.register_asm::<super::simd::RcppsRm>();
     d.register_sdm::<super::simd::RcppsRm>();
@@ -6840,75 +5325,24 @@ fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::RcrRi>();
     d.register_asm::<super::scalar::RcrRi>();
     d.register_sdm::<super::scalar::RcrRi>();
-    d.register_op::<super::apx::RcrRm16>();
-    d.register_asm::<super::apx::RcrRm16>();
-    d.register_sdm::<super::apx::RcrRm16>();
-    d.register_op::<super::apx::RcrRm32>();
-    d.register_asm::<super::apx::RcrRm32>();
-    d.register_sdm::<super::apx::RcrRm32>();
-    d.register_op::<super::apx::RcrRm64>();
-    d.register_asm::<super::apx::RcrRm64>();
-    d.register_sdm::<super::apx::RcrRm64>();
-    d.register_op::<super::apx::RcrRm8>();
-    d.register_asm::<super::apx::RcrRm8>();
-    d.register_sdm::<super::apx::RcrRm8>();
-    d.register_op::<super::apx::RcrRmf16>();
-    d.register_asm::<super::apx::RcrRmf16>();
-    d.register_sdm::<super::apx::RcrRmf16>();
-    d.register_op::<super::apx::RcrRmf32>();
-    d.register_asm::<super::apx::RcrRmf32>();
-    d.register_sdm::<super::apx::RcrRmf32>();
-    d.register_op::<super::apx::RcrRmf64>();
-    d.register_asm::<super::apx::RcrRmf64>();
-    d.register_sdm::<super::apx::RcrRmf64>();
-    d.register_op::<super::apx::RcrRmf8>();
-    d.register_asm::<super::apx::RcrRmf8>();
-    d.register_sdm::<super::apx::RcrRmf8>();
-    d.register_op::<super::apx::RcrRmi16>();
-    d.register_asm::<super::apx::RcrRmi16>();
-    d.register_sdm::<super::apx::RcrRmi16>();
-    d.register_op::<super::apx::RcrRmi32>();
-    d.register_asm::<super::apx::RcrRmi32>();
-    d.register_sdm::<super::apx::RcrRmi32>();
-    d.register_op::<super::apx::RcrRmi64>();
-    d.register_asm::<super::apx::RcrRmi64>();
-    d.register_sdm::<super::apx::RcrRmi64>();
-    d.register_op::<super::apx::RcrRmi8>();
-    d.register_asm::<super::apx::RcrRmi8>();
-    d.register_sdm::<super::apx::RcrRmi8>();
-    d.register_op::<super::apx::RcrRr16>();
-    d.register_asm::<super::apx::RcrRr16>();
-    d.register_sdm::<super::apx::RcrRr16>();
-    d.register_op::<super::apx::RcrRr32>();
-    d.register_asm::<super::apx::RcrRr32>();
-    d.register_sdm::<super::apx::RcrRr32>();
-    d.register_op::<super::apx::RcrRr64>();
-    d.register_asm::<super::apx::RcrRr64>();
-    d.register_sdm::<super::apx::RcrRr64>();
-    d.register_op::<super::apx::RcrRrf16>();
-    d.register_asm::<super::apx::RcrRrf16>();
-    d.register_sdm::<super::apx::RcrRrf16>();
-    d.register_op::<super::apx::RcrRrf32>();
-    d.register_asm::<super::apx::RcrRrf32>();
-    d.register_sdm::<super::apx::RcrRrf32>();
-    d.register_op::<super::apx::RcrRrf64>();
-    d.register_asm::<super::apx::RcrRrf64>();
-    d.register_sdm::<super::apx::RcrRrf64>();
-    d.register_op::<super::apx::RcrRrf8>();
-    d.register_asm::<super::apx::RcrRrf8>();
-    d.register_sdm::<super::apx::RcrRrf8>();
-    d.register_op::<super::apx::RcrRri16>();
-    d.register_asm::<super::apx::RcrRri16>();
-    d.register_sdm::<super::apx::RcrRri16>();
-    d.register_op::<super::apx::RcrRri32>();
-    d.register_asm::<super::apx::RcrRri32>();
-    d.register_sdm::<super::apx::RcrRri32>();
-    d.register_op::<super::apx::RcrRri64>();
-    d.register_asm::<super::apx::RcrRri64>();
-    d.register_sdm::<super::apx::RcrRri64>();
-    d.register_op::<super::apx::RcrRri8>();
-    d.register_asm::<super::apx::RcrRri8>();
-    d.register_sdm::<super::apx::RcrRri8>();
+    d.register_op::<super::apx::RcrRm>();
+    d.register_asm::<super::apx::RcrRm>();
+    d.register_sdm::<super::apx::RcrRm>();
+    d.register_op::<super::apx::RcrRmf>();
+    d.register_asm::<super::apx::RcrRmf>();
+    d.register_sdm::<super::apx::RcrRmf>();
+    d.register_op::<super::apx::RcrRmi>();
+    d.register_asm::<super::apx::RcrRmi>();
+    d.register_sdm::<super::apx::RcrRmi>();
+    d.register_op::<super::apx::RcrRr>();
+    d.register_asm::<super::apx::RcrRr>();
+    d.register_sdm::<super::apx::RcrRr>();
+    d.register_op::<super::apx::RcrRrf>();
+    d.register_asm::<super::apx::RcrRrf>();
+    d.register_sdm::<super::apx::RcrRrf>();
+    d.register_op::<super::apx::RcrRri>();
+    d.register_asm::<super::apx::RcrRri>();
+    d.register_sdm::<super::apx::RcrRri>();
     d.register_op::<super::system::RdfsbaseR>();
     d.register_asm::<super::system::RdfsbaseR>();
     d.register_sdm::<super::system::RdfsbaseR>();
@@ -6930,34 +5364,22 @@ fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::Rdpkru>();
     d.register_asm::<super::system::Rdpkru>();
     d.register_sdm::<super::system::Rdpkru>();
+}
+
+#[inline(never)]
+fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::Rdpmc>();
     d.register_asm::<super::system::Rdpmc>();
     d.register_sdm::<super::system::Rdpmc>();
     d.register_op::<super::scalar::Rdpru>();
     d.register_asm::<super::scalar::Rdpru>();
     d.register_sdm::<super::scalar::Rdpru>();
-    d.register_op::<super::scalar::RdrandR16>();
-    d.register_asm::<super::scalar::RdrandR16>();
-    d.register_sdm::<super::scalar::RdrandR16>();
-    d.register_op::<super::scalar::RdrandR32>();
-    d.register_asm::<super::scalar::RdrandR32>();
-    d.register_sdm::<super::scalar::RdrandR32>();
-    d.register_op::<super::scalar::RdrandR64>();
-    d.register_asm::<super::scalar::RdrandR64>();
-    d.register_sdm::<super::scalar::RdrandR64>();
-}
-
-#[inline(never)]
-fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::scalar::RdseedR16>();
-    d.register_asm::<super::scalar::RdseedR16>();
-    d.register_sdm::<super::scalar::RdseedR16>();
-    d.register_op::<super::scalar::RdseedR32>();
-    d.register_asm::<super::scalar::RdseedR32>();
-    d.register_sdm::<super::scalar::RdseedR32>();
-    d.register_op::<super::scalar::RdseedR64>();
-    d.register_asm::<super::scalar::RdseedR64>();
-    d.register_sdm::<super::scalar::RdseedR64>();
+    d.register_op::<super::scalar::RdrandR>();
+    d.register_asm::<super::scalar::RdrandR>();
+    d.register_sdm::<super::scalar::RdrandR>();
+    d.register_op::<super::scalar::RdseedR>();
+    d.register_asm::<super::scalar::RdseedR>();
+    d.register_sdm::<super::scalar::RdseedR>();
     d.register_op::<super::system::RdsspdR>();
     d.register_asm::<super::system::RdsspdR>();
     d.register_sdm::<super::system::RdsspdR>();
@@ -7042,75 +5464,24 @@ fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::RolNfRi>();
     d.register_asm::<super::apx::RolNfRi>();
     d.register_sdm::<super::apx::RolNfRi>();
-    d.register_op::<super::apx::RolNfRm16>();
-    d.register_asm::<super::apx::RolNfRm16>();
-    d.register_sdm::<super::apx::RolNfRm16>();
-    d.register_op::<super::apx::RolNfRm32>();
-    d.register_asm::<super::apx::RolNfRm32>();
-    d.register_sdm::<super::apx::RolNfRm32>();
-    d.register_op::<super::apx::RolNfRm64>();
-    d.register_asm::<super::apx::RolNfRm64>();
-    d.register_sdm::<super::apx::RolNfRm64>();
-    d.register_op::<super::apx::RolNfRm8>();
-    d.register_asm::<super::apx::RolNfRm8>();
-    d.register_sdm::<super::apx::RolNfRm8>();
-    d.register_op::<super::apx::RolNfRmf16>();
-    d.register_asm::<super::apx::RolNfRmf16>();
-    d.register_sdm::<super::apx::RolNfRmf16>();
-    d.register_op::<super::apx::RolNfRmf32>();
-    d.register_asm::<super::apx::RolNfRmf32>();
-    d.register_sdm::<super::apx::RolNfRmf32>();
-    d.register_op::<super::apx::RolNfRmf64>();
-    d.register_asm::<super::apx::RolNfRmf64>();
-    d.register_sdm::<super::apx::RolNfRmf64>();
-    d.register_op::<super::apx::RolNfRmf8>();
-    d.register_asm::<super::apx::RolNfRmf8>();
-    d.register_sdm::<super::apx::RolNfRmf8>();
-    d.register_op::<super::apx::RolNfRmi16>();
-    d.register_asm::<super::apx::RolNfRmi16>();
-    d.register_sdm::<super::apx::RolNfRmi16>();
-    d.register_op::<super::apx::RolNfRmi32>();
-    d.register_asm::<super::apx::RolNfRmi32>();
-    d.register_sdm::<super::apx::RolNfRmi32>();
-    d.register_op::<super::apx::RolNfRmi64>();
-    d.register_asm::<super::apx::RolNfRmi64>();
-    d.register_sdm::<super::apx::RolNfRmi64>();
-    d.register_op::<super::apx::RolNfRmi8>();
-    d.register_asm::<super::apx::RolNfRmi8>();
-    d.register_sdm::<super::apx::RolNfRmi8>();
-    d.register_op::<super::apx::RolNfRr16>();
-    d.register_asm::<super::apx::RolNfRr16>();
-    d.register_sdm::<super::apx::RolNfRr16>();
-    d.register_op::<super::apx::RolNfRr32>();
-    d.register_asm::<super::apx::RolNfRr32>();
-    d.register_sdm::<super::apx::RolNfRr32>();
-    d.register_op::<super::apx::RolNfRr64>();
-    d.register_asm::<super::apx::RolNfRr64>();
-    d.register_sdm::<super::apx::RolNfRr64>();
-    d.register_op::<super::apx::RolNfRrf16>();
-    d.register_asm::<super::apx::RolNfRrf16>();
-    d.register_sdm::<super::apx::RolNfRrf16>();
-    d.register_op::<super::apx::RolNfRrf32>();
-    d.register_asm::<super::apx::RolNfRrf32>();
-    d.register_sdm::<super::apx::RolNfRrf32>();
-    d.register_op::<super::apx::RolNfRrf64>();
-    d.register_asm::<super::apx::RolNfRrf64>();
-    d.register_sdm::<super::apx::RolNfRrf64>();
-    d.register_op::<super::apx::RolNfRrf8>();
-    d.register_asm::<super::apx::RolNfRrf8>();
-    d.register_sdm::<super::apx::RolNfRrf8>();
-    d.register_op::<super::apx::RolNfRri16>();
-    d.register_asm::<super::apx::RolNfRri16>();
-    d.register_sdm::<super::apx::RolNfRri16>();
-    d.register_op::<super::apx::RolNfRri32>();
-    d.register_asm::<super::apx::RolNfRri32>();
-    d.register_sdm::<super::apx::RolNfRri32>();
-    d.register_op::<super::apx::RolNfRri64>();
-    d.register_asm::<super::apx::RolNfRri64>();
-    d.register_sdm::<super::apx::RolNfRri64>();
-    d.register_op::<super::apx::RolNfRri8>();
-    d.register_asm::<super::apx::RolNfRri8>();
-    d.register_sdm::<super::apx::RolNfRri8>();
+    d.register_op::<super::apx::RolNfRm>();
+    d.register_asm::<super::apx::RolNfRm>();
+    d.register_sdm::<super::apx::RolNfRm>();
+    d.register_op::<super::apx::RolNfRmf>();
+    d.register_asm::<super::apx::RolNfRmf>();
+    d.register_sdm::<super::apx::RolNfRmf>();
+    d.register_op::<super::apx::RolNfRmi>();
+    d.register_asm::<super::apx::RolNfRmi>();
+    d.register_sdm::<super::apx::RolNfRmi>();
+    d.register_op::<super::apx::RolNfRr>();
+    d.register_asm::<super::apx::RolNfRr>();
+    d.register_sdm::<super::apx::RolNfRr>();
+    d.register_op::<super::apx::RolNfRrf>();
+    d.register_asm::<super::apx::RolNfRrf>();
+    d.register_sdm::<super::apx::RolNfRrf>();
+    d.register_op::<super::apx::RolNfRri>();
+    d.register_asm::<super::apx::RolNfRri>();
+    d.register_sdm::<super::apx::RolNfRri>();
     d.register_op::<super::scalar::RolR>();
     d.register_asm::<super::scalar::RolR>();
     d.register_sdm::<super::scalar::RolR>();
@@ -7120,79 +5491,24 @@ fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::RolRi>();
     d.register_asm::<super::scalar::RolRi>();
     d.register_sdm::<super::scalar::RolRi>();
-    d.register_op::<super::apx::RolRm16>();
-    d.register_asm::<super::apx::RolRm16>();
-    d.register_sdm::<super::apx::RolRm16>();
-    d.register_op::<super::apx::RolRm32>();
-    d.register_asm::<super::apx::RolRm32>();
-    d.register_sdm::<super::apx::RolRm32>();
-    d.register_op::<super::apx::RolRm64>();
-    d.register_asm::<super::apx::RolRm64>();
-    d.register_sdm::<super::apx::RolRm64>();
-    d.register_op::<super::apx::RolRm8>();
-    d.register_asm::<super::apx::RolRm8>();
-    d.register_sdm::<super::apx::RolRm8>();
-    d.register_op::<super::apx::RolRmf16>();
-    d.register_asm::<super::apx::RolRmf16>();
-    d.register_sdm::<super::apx::RolRmf16>();
-    d.register_op::<super::apx::RolRmf32>();
-    d.register_asm::<super::apx::RolRmf32>();
-    d.register_sdm::<super::apx::RolRmf32>();
-    d.register_op::<super::apx::RolRmf64>();
-    d.register_asm::<super::apx::RolRmf64>();
-    d.register_sdm::<super::apx::RolRmf64>();
-}
-
-#[inline(never)]
-fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::RolRmf8>();
-    d.register_asm::<super::apx::RolRmf8>();
-    d.register_sdm::<super::apx::RolRmf8>();
-    d.register_op::<super::apx::RolRmi16>();
-    d.register_asm::<super::apx::RolRmi16>();
-    d.register_sdm::<super::apx::RolRmi16>();
-    d.register_op::<super::apx::RolRmi32>();
-    d.register_asm::<super::apx::RolRmi32>();
-    d.register_sdm::<super::apx::RolRmi32>();
-    d.register_op::<super::apx::RolRmi64>();
-    d.register_asm::<super::apx::RolRmi64>();
-    d.register_sdm::<super::apx::RolRmi64>();
-    d.register_op::<super::apx::RolRmi8>();
-    d.register_asm::<super::apx::RolRmi8>();
-    d.register_sdm::<super::apx::RolRmi8>();
-    d.register_op::<super::apx::RolRr16>();
-    d.register_asm::<super::apx::RolRr16>();
-    d.register_sdm::<super::apx::RolRr16>();
-    d.register_op::<super::apx::RolRr32>();
-    d.register_asm::<super::apx::RolRr32>();
-    d.register_sdm::<super::apx::RolRr32>();
-    d.register_op::<super::apx::RolRr64>();
-    d.register_asm::<super::apx::RolRr64>();
-    d.register_sdm::<super::apx::RolRr64>();
-    d.register_op::<super::apx::RolRrf16>();
-    d.register_asm::<super::apx::RolRrf16>();
-    d.register_sdm::<super::apx::RolRrf16>();
-    d.register_op::<super::apx::RolRrf32>();
-    d.register_asm::<super::apx::RolRrf32>();
-    d.register_sdm::<super::apx::RolRrf32>();
-    d.register_op::<super::apx::RolRrf64>();
-    d.register_asm::<super::apx::RolRrf64>();
-    d.register_sdm::<super::apx::RolRrf64>();
-    d.register_op::<super::apx::RolRrf8>();
-    d.register_asm::<super::apx::RolRrf8>();
-    d.register_sdm::<super::apx::RolRrf8>();
-    d.register_op::<super::apx::RolRri16>();
-    d.register_asm::<super::apx::RolRri16>();
-    d.register_sdm::<super::apx::RolRri16>();
-    d.register_op::<super::apx::RolRri32>();
-    d.register_asm::<super::apx::RolRri32>();
-    d.register_sdm::<super::apx::RolRri32>();
-    d.register_op::<super::apx::RolRri64>();
-    d.register_asm::<super::apx::RolRri64>();
-    d.register_sdm::<super::apx::RolRri64>();
-    d.register_op::<super::apx::RolRri8>();
-    d.register_asm::<super::apx::RolRri8>();
-    d.register_sdm::<super::apx::RolRri8>();
+    d.register_op::<super::apx::RolRm>();
+    d.register_asm::<super::apx::RolRm>();
+    d.register_sdm::<super::apx::RolRm>();
+    d.register_op::<super::apx::RolRmf>();
+    d.register_asm::<super::apx::RolRmf>();
+    d.register_sdm::<super::apx::RolRmf>();
+    d.register_op::<super::apx::RolRmi>();
+    d.register_asm::<super::apx::RolRmi>();
+    d.register_sdm::<super::apx::RolRmi>();
+    d.register_op::<super::apx::RolRr>();
+    d.register_asm::<super::apx::RolRr>();
+    d.register_sdm::<super::apx::RolRr>();
+    d.register_op::<super::apx::RolRrf>();
+    d.register_asm::<super::apx::RolRrf>();
+    d.register_sdm::<super::apx::RolRrf>();
+    d.register_op::<super::apx::RolRri>();
+    d.register_asm::<super::apx::RolRri>();
+    d.register_sdm::<super::apx::RolRri>();
     d.register_op::<super::apx::RorEvexM>();
     d.register_asm::<super::apx::RorEvexM>();
     d.register_sdm::<super::apx::RorEvexM>();
@@ -7238,75 +5554,28 @@ fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::RorNfRi>();
     d.register_asm::<super::apx::RorNfRi>();
     d.register_sdm::<super::apx::RorNfRi>();
-    d.register_op::<super::apx::RorNfRm16>();
-    d.register_asm::<super::apx::RorNfRm16>();
-    d.register_sdm::<super::apx::RorNfRm16>();
-    d.register_op::<super::apx::RorNfRm32>();
-    d.register_asm::<super::apx::RorNfRm32>();
-    d.register_sdm::<super::apx::RorNfRm32>();
-    d.register_op::<super::apx::RorNfRm64>();
-    d.register_asm::<super::apx::RorNfRm64>();
-    d.register_sdm::<super::apx::RorNfRm64>();
-    d.register_op::<super::apx::RorNfRm8>();
-    d.register_asm::<super::apx::RorNfRm8>();
-    d.register_sdm::<super::apx::RorNfRm8>();
-    d.register_op::<super::apx::RorNfRmf16>();
-    d.register_asm::<super::apx::RorNfRmf16>();
-    d.register_sdm::<super::apx::RorNfRmf16>();
-    d.register_op::<super::apx::RorNfRmf32>();
-    d.register_asm::<super::apx::RorNfRmf32>();
-    d.register_sdm::<super::apx::RorNfRmf32>();
-    d.register_op::<super::apx::RorNfRmf64>();
-    d.register_asm::<super::apx::RorNfRmf64>();
-    d.register_sdm::<super::apx::RorNfRmf64>();
-    d.register_op::<super::apx::RorNfRmf8>();
-    d.register_asm::<super::apx::RorNfRmf8>();
-    d.register_sdm::<super::apx::RorNfRmf8>();
-    d.register_op::<super::apx::RorNfRmi16>();
-    d.register_asm::<super::apx::RorNfRmi16>();
-    d.register_sdm::<super::apx::RorNfRmi16>();
-    d.register_op::<super::apx::RorNfRmi32>();
-    d.register_asm::<super::apx::RorNfRmi32>();
-    d.register_sdm::<super::apx::RorNfRmi32>();
-    d.register_op::<super::apx::RorNfRmi64>();
-    d.register_asm::<super::apx::RorNfRmi64>();
-    d.register_sdm::<super::apx::RorNfRmi64>();
-    d.register_op::<super::apx::RorNfRmi8>();
-    d.register_asm::<super::apx::RorNfRmi8>();
-    d.register_sdm::<super::apx::RorNfRmi8>();
-    d.register_op::<super::apx::RorNfRr16>();
-    d.register_asm::<super::apx::RorNfRr16>();
-    d.register_sdm::<super::apx::RorNfRr16>();
-    d.register_op::<super::apx::RorNfRr32>();
-    d.register_asm::<super::apx::RorNfRr32>();
-    d.register_sdm::<super::apx::RorNfRr32>();
-    d.register_op::<super::apx::RorNfRr64>();
-    d.register_asm::<super::apx::RorNfRr64>();
-    d.register_sdm::<super::apx::RorNfRr64>();
-    d.register_op::<super::apx::RorNfRrf16>();
-    d.register_asm::<super::apx::RorNfRrf16>();
-    d.register_sdm::<super::apx::RorNfRrf16>();
-    d.register_op::<super::apx::RorNfRrf32>();
-    d.register_asm::<super::apx::RorNfRrf32>();
-    d.register_sdm::<super::apx::RorNfRrf32>();
-    d.register_op::<super::apx::RorNfRrf64>();
-    d.register_asm::<super::apx::RorNfRrf64>();
-    d.register_sdm::<super::apx::RorNfRrf64>();
-    d.register_op::<super::apx::RorNfRrf8>();
-    d.register_asm::<super::apx::RorNfRrf8>();
-    d.register_sdm::<super::apx::RorNfRrf8>();
-    d.register_op::<super::apx::RorNfRri16>();
-    d.register_asm::<super::apx::RorNfRri16>();
-    d.register_sdm::<super::apx::RorNfRri16>();
-    d.register_op::<super::apx::RorNfRri32>();
-    d.register_asm::<super::apx::RorNfRri32>();
-    d.register_sdm::<super::apx::RorNfRri32>();
-    d.register_op::<super::apx::RorNfRri64>();
-    d.register_asm::<super::apx::RorNfRri64>();
-    d.register_sdm::<super::apx::RorNfRri64>();
-    d.register_op::<super::apx::RorNfRri8>();
-    d.register_asm::<super::apx::RorNfRri8>();
-    d.register_sdm::<super::apx::RorNfRri8>();
+    d.register_op::<super::apx::RorNfRm>();
+    d.register_asm::<super::apx::RorNfRm>();
+    d.register_sdm::<super::apx::RorNfRm>();
+    d.register_op::<super::apx::RorNfRmf>();
+    d.register_asm::<super::apx::RorNfRmf>();
+    d.register_sdm::<super::apx::RorNfRmf>();
+}
+
+#[inline(never)]
+fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<super::apx::RorNfRmi>();
+    d.register_asm::<super::apx::RorNfRmi>();
+    d.register_sdm::<super::apx::RorNfRmi>();
+    d.register_op::<super::apx::RorNfRr>();
+    d.register_asm::<super::apx::RorNfRr>();
+    d.register_sdm::<super::apx::RorNfRr>();
+    d.register_op::<super::apx::RorNfRrf>();
+    d.register_asm::<super::apx::RorNfRrf>();
+    d.register_sdm::<super::apx::RorNfRrf>();
+    d.register_op::<super::apx::RorNfRri>();
+    d.register_asm::<super::apx::RorNfRri>();
+    d.register_sdm::<super::apx::RorNfRri>();
     d.register_op::<super::scalar::RorR>();
     d.register_asm::<super::scalar::RorR>();
     d.register_sdm::<super::scalar::RorR>();
@@ -7316,79 +5585,24 @@ fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::RorRi>();
     d.register_asm::<super::scalar::RorRi>();
     d.register_sdm::<super::scalar::RorRi>();
-    d.register_op::<super::apx::RorRm16>();
-    d.register_asm::<super::apx::RorRm16>();
-    d.register_sdm::<super::apx::RorRm16>();
-    d.register_op::<super::apx::RorRm32>();
-    d.register_asm::<super::apx::RorRm32>();
-    d.register_sdm::<super::apx::RorRm32>();
-    d.register_op::<super::apx::RorRm64>();
-    d.register_asm::<super::apx::RorRm64>();
-    d.register_sdm::<super::apx::RorRm64>();
-    d.register_op::<super::apx::RorRm8>();
-    d.register_asm::<super::apx::RorRm8>();
-    d.register_sdm::<super::apx::RorRm8>();
-    d.register_op::<super::apx::RorRmf16>();
-    d.register_asm::<super::apx::RorRmf16>();
-    d.register_sdm::<super::apx::RorRmf16>();
-    d.register_op::<super::apx::RorRmf32>();
-    d.register_asm::<super::apx::RorRmf32>();
-    d.register_sdm::<super::apx::RorRmf32>();
-    d.register_op::<super::apx::RorRmf64>();
-    d.register_asm::<super::apx::RorRmf64>();
-    d.register_sdm::<super::apx::RorRmf64>();
-}
-
-#[inline(never)]
-fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::RorRmf8>();
-    d.register_asm::<super::apx::RorRmf8>();
-    d.register_sdm::<super::apx::RorRmf8>();
-    d.register_op::<super::apx::RorRmi16>();
-    d.register_asm::<super::apx::RorRmi16>();
-    d.register_sdm::<super::apx::RorRmi16>();
-    d.register_op::<super::apx::RorRmi32>();
-    d.register_asm::<super::apx::RorRmi32>();
-    d.register_sdm::<super::apx::RorRmi32>();
-    d.register_op::<super::apx::RorRmi64>();
-    d.register_asm::<super::apx::RorRmi64>();
-    d.register_sdm::<super::apx::RorRmi64>();
-    d.register_op::<super::apx::RorRmi8>();
-    d.register_asm::<super::apx::RorRmi8>();
-    d.register_sdm::<super::apx::RorRmi8>();
-    d.register_op::<super::apx::RorRr16>();
-    d.register_asm::<super::apx::RorRr16>();
-    d.register_sdm::<super::apx::RorRr16>();
-    d.register_op::<super::apx::RorRr32>();
-    d.register_asm::<super::apx::RorRr32>();
-    d.register_sdm::<super::apx::RorRr32>();
-    d.register_op::<super::apx::RorRr64>();
-    d.register_asm::<super::apx::RorRr64>();
-    d.register_sdm::<super::apx::RorRr64>();
-    d.register_op::<super::apx::RorRrf16>();
-    d.register_asm::<super::apx::RorRrf16>();
-    d.register_sdm::<super::apx::RorRrf16>();
-    d.register_op::<super::apx::RorRrf32>();
-    d.register_asm::<super::apx::RorRrf32>();
-    d.register_sdm::<super::apx::RorRrf32>();
-    d.register_op::<super::apx::RorRrf64>();
-    d.register_asm::<super::apx::RorRrf64>();
-    d.register_sdm::<super::apx::RorRrf64>();
-    d.register_op::<super::apx::RorRrf8>();
-    d.register_asm::<super::apx::RorRrf8>();
-    d.register_sdm::<super::apx::RorRrf8>();
-    d.register_op::<super::apx::RorRri16>();
-    d.register_asm::<super::apx::RorRri16>();
-    d.register_sdm::<super::apx::RorRri16>();
-    d.register_op::<super::apx::RorRri32>();
-    d.register_asm::<super::apx::RorRri32>();
-    d.register_sdm::<super::apx::RorRri32>();
-    d.register_op::<super::apx::RorRri64>();
-    d.register_asm::<super::apx::RorRri64>();
-    d.register_sdm::<super::apx::RorRri64>();
-    d.register_op::<super::apx::RorRri8>();
-    d.register_asm::<super::apx::RorRri8>();
-    d.register_sdm::<super::apx::RorRri8>();
+    d.register_op::<super::apx::RorRm>();
+    d.register_asm::<super::apx::RorRm>();
+    d.register_sdm::<super::apx::RorRm>();
+    d.register_op::<super::apx::RorRmf>();
+    d.register_asm::<super::apx::RorRmf>();
+    d.register_sdm::<super::apx::RorRmf>();
+    d.register_op::<super::apx::RorRmi>();
+    d.register_asm::<super::apx::RorRmi>();
+    d.register_sdm::<super::apx::RorRmi>();
+    d.register_op::<super::apx::RorRr>();
+    d.register_asm::<super::apx::RorRr>();
+    d.register_sdm::<super::apx::RorRr>();
+    d.register_op::<super::apx::RorRrf>();
+    d.register_asm::<super::apx::RorRrf>();
+    d.register_sdm::<super::apx::RorRrf>();
+    d.register_op::<super::apx::RorRri>();
+    d.register_asm::<super::apx::RorRri>();
+    d.register_sdm::<super::apx::RorRri>();
     d.register_op::<super::simd::RorxRmi>();
     d.register_asm::<super::simd::RorxRmi>();
     d.register_sdm::<super::simd::RorxRmi>();
@@ -7488,79 +5702,24 @@ fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::SarNfRi>();
     d.register_asm::<super::apx::SarNfRi>();
     d.register_sdm::<super::apx::SarNfRi>();
-    d.register_op::<super::apx::SarNfRm16>();
-    d.register_asm::<super::apx::SarNfRm16>();
-    d.register_sdm::<super::apx::SarNfRm16>();
-    d.register_op::<super::apx::SarNfRm32>();
-    d.register_asm::<super::apx::SarNfRm32>();
-    d.register_sdm::<super::apx::SarNfRm32>();
-    d.register_op::<super::apx::SarNfRm64>();
-    d.register_asm::<super::apx::SarNfRm64>();
-    d.register_sdm::<super::apx::SarNfRm64>();
-    d.register_op::<super::apx::SarNfRm8>();
-    d.register_asm::<super::apx::SarNfRm8>();
-    d.register_sdm::<super::apx::SarNfRm8>();
-    d.register_op::<super::apx::SarNfRmf16>();
-    d.register_asm::<super::apx::SarNfRmf16>();
-    d.register_sdm::<super::apx::SarNfRmf16>();
-    d.register_op::<super::apx::SarNfRmf32>();
-    d.register_asm::<super::apx::SarNfRmf32>();
-    d.register_sdm::<super::apx::SarNfRmf32>();
-    d.register_op::<super::apx::SarNfRmf64>();
-    d.register_asm::<super::apx::SarNfRmf64>();
-    d.register_sdm::<super::apx::SarNfRmf64>();
-    d.register_op::<super::apx::SarNfRmf8>();
-    d.register_asm::<super::apx::SarNfRmf8>();
-    d.register_sdm::<super::apx::SarNfRmf8>();
-    d.register_op::<super::apx::SarNfRmi16>();
-    d.register_asm::<super::apx::SarNfRmi16>();
-    d.register_sdm::<super::apx::SarNfRmi16>();
-    d.register_op::<super::apx::SarNfRmi32>();
-    d.register_asm::<super::apx::SarNfRmi32>();
-    d.register_sdm::<super::apx::SarNfRmi32>();
-    d.register_op::<super::apx::SarNfRmi64>();
-    d.register_asm::<super::apx::SarNfRmi64>();
-    d.register_sdm::<super::apx::SarNfRmi64>();
-    d.register_op::<super::apx::SarNfRmi8>();
-    d.register_asm::<super::apx::SarNfRmi8>();
-    d.register_sdm::<super::apx::SarNfRmi8>();
-    d.register_op::<super::apx::SarNfRr16>();
-    d.register_asm::<super::apx::SarNfRr16>();
-    d.register_sdm::<super::apx::SarNfRr16>();
-    d.register_op::<super::apx::SarNfRr32>();
-    d.register_asm::<super::apx::SarNfRr32>();
-    d.register_sdm::<super::apx::SarNfRr32>();
-    d.register_op::<super::apx::SarNfRr64>();
-    d.register_asm::<super::apx::SarNfRr64>();
-    d.register_sdm::<super::apx::SarNfRr64>();
-}
-
-#[inline(never)]
-fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::SarNfRrf16>();
-    d.register_asm::<super::apx::SarNfRrf16>();
-    d.register_sdm::<super::apx::SarNfRrf16>();
-    d.register_op::<super::apx::SarNfRrf32>();
-    d.register_asm::<super::apx::SarNfRrf32>();
-    d.register_sdm::<super::apx::SarNfRrf32>();
-    d.register_op::<super::apx::SarNfRrf64>();
-    d.register_asm::<super::apx::SarNfRrf64>();
-    d.register_sdm::<super::apx::SarNfRrf64>();
-    d.register_op::<super::apx::SarNfRrf8>();
-    d.register_asm::<super::apx::SarNfRrf8>();
-    d.register_sdm::<super::apx::SarNfRrf8>();
-    d.register_op::<super::apx::SarNfRri16>();
-    d.register_asm::<super::apx::SarNfRri16>();
-    d.register_sdm::<super::apx::SarNfRri16>();
-    d.register_op::<super::apx::SarNfRri32>();
-    d.register_asm::<super::apx::SarNfRri32>();
-    d.register_sdm::<super::apx::SarNfRri32>();
-    d.register_op::<super::apx::SarNfRri64>();
-    d.register_asm::<super::apx::SarNfRri64>();
-    d.register_sdm::<super::apx::SarNfRri64>();
-    d.register_op::<super::apx::SarNfRri8>();
-    d.register_asm::<super::apx::SarNfRri8>();
-    d.register_sdm::<super::apx::SarNfRri8>();
+    d.register_op::<super::apx::SarNfRm>();
+    d.register_asm::<super::apx::SarNfRm>();
+    d.register_sdm::<super::apx::SarNfRm>();
+    d.register_op::<super::apx::SarNfRmf>();
+    d.register_asm::<super::apx::SarNfRmf>();
+    d.register_sdm::<super::apx::SarNfRmf>();
+    d.register_op::<super::apx::SarNfRmi>();
+    d.register_asm::<super::apx::SarNfRmi>();
+    d.register_sdm::<super::apx::SarNfRmi>();
+    d.register_op::<super::apx::SarNfRr>();
+    d.register_asm::<super::apx::SarNfRr>();
+    d.register_sdm::<super::apx::SarNfRr>();
+    d.register_op::<super::apx::SarNfRrf>();
+    d.register_asm::<super::apx::SarNfRrf>();
+    d.register_sdm::<super::apx::SarNfRrf>();
+    d.register_op::<super::apx::SarNfRri>();
+    d.register_asm::<super::apx::SarNfRri>();
+    d.register_sdm::<super::apx::SarNfRri>();
     d.register_op::<super::scalar::SarR>();
     d.register_asm::<super::scalar::SarR>();
     d.register_sdm::<super::scalar::SarR>();
@@ -7570,75 +5729,24 @@ fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::SarRi>();
     d.register_asm::<super::scalar::SarRi>();
     d.register_sdm::<super::scalar::SarRi>();
-    d.register_op::<super::apx::SarRm16>();
-    d.register_asm::<super::apx::SarRm16>();
-    d.register_sdm::<super::apx::SarRm16>();
-    d.register_op::<super::apx::SarRm32>();
-    d.register_asm::<super::apx::SarRm32>();
-    d.register_sdm::<super::apx::SarRm32>();
-    d.register_op::<super::apx::SarRm64>();
-    d.register_asm::<super::apx::SarRm64>();
-    d.register_sdm::<super::apx::SarRm64>();
-    d.register_op::<super::apx::SarRm8>();
-    d.register_asm::<super::apx::SarRm8>();
-    d.register_sdm::<super::apx::SarRm8>();
-    d.register_op::<super::apx::SarRmf16>();
-    d.register_asm::<super::apx::SarRmf16>();
-    d.register_sdm::<super::apx::SarRmf16>();
-    d.register_op::<super::apx::SarRmf32>();
-    d.register_asm::<super::apx::SarRmf32>();
-    d.register_sdm::<super::apx::SarRmf32>();
-    d.register_op::<super::apx::SarRmf64>();
-    d.register_asm::<super::apx::SarRmf64>();
-    d.register_sdm::<super::apx::SarRmf64>();
-    d.register_op::<super::apx::SarRmf8>();
-    d.register_asm::<super::apx::SarRmf8>();
-    d.register_sdm::<super::apx::SarRmf8>();
-    d.register_op::<super::apx::SarRmi16>();
-    d.register_asm::<super::apx::SarRmi16>();
-    d.register_sdm::<super::apx::SarRmi16>();
-    d.register_op::<super::apx::SarRmi32>();
-    d.register_asm::<super::apx::SarRmi32>();
-    d.register_sdm::<super::apx::SarRmi32>();
-    d.register_op::<super::apx::SarRmi64>();
-    d.register_asm::<super::apx::SarRmi64>();
-    d.register_sdm::<super::apx::SarRmi64>();
-    d.register_op::<super::apx::SarRmi8>();
-    d.register_asm::<super::apx::SarRmi8>();
-    d.register_sdm::<super::apx::SarRmi8>();
-    d.register_op::<super::apx::SarRr16>();
-    d.register_asm::<super::apx::SarRr16>();
-    d.register_sdm::<super::apx::SarRr16>();
-    d.register_op::<super::apx::SarRr32>();
-    d.register_asm::<super::apx::SarRr32>();
-    d.register_sdm::<super::apx::SarRr32>();
-    d.register_op::<super::apx::SarRr64>();
-    d.register_asm::<super::apx::SarRr64>();
-    d.register_sdm::<super::apx::SarRr64>();
-    d.register_op::<super::apx::SarRrf16>();
-    d.register_asm::<super::apx::SarRrf16>();
-    d.register_sdm::<super::apx::SarRrf16>();
-    d.register_op::<super::apx::SarRrf32>();
-    d.register_asm::<super::apx::SarRrf32>();
-    d.register_sdm::<super::apx::SarRrf32>();
-    d.register_op::<super::apx::SarRrf64>();
-    d.register_asm::<super::apx::SarRrf64>();
-    d.register_sdm::<super::apx::SarRrf64>();
-    d.register_op::<super::apx::SarRrf8>();
-    d.register_asm::<super::apx::SarRrf8>();
-    d.register_sdm::<super::apx::SarRrf8>();
-    d.register_op::<super::apx::SarRri16>();
-    d.register_asm::<super::apx::SarRri16>();
-    d.register_sdm::<super::apx::SarRri16>();
-    d.register_op::<super::apx::SarRri32>();
-    d.register_asm::<super::apx::SarRri32>();
-    d.register_sdm::<super::apx::SarRri32>();
-    d.register_op::<super::apx::SarRri64>();
-    d.register_asm::<super::apx::SarRri64>();
-    d.register_sdm::<super::apx::SarRri64>();
-    d.register_op::<super::apx::SarRri8>();
-    d.register_asm::<super::apx::SarRri8>();
-    d.register_sdm::<super::apx::SarRri8>();
+    d.register_op::<super::apx::SarRm>();
+    d.register_asm::<super::apx::SarRm>();
+    d.register_sdm::<super::apx::SarRm>();
+    d.register_op::<super::apx::SarRmf>();
+    d.register_asm::<super::apx::SarRmf>();
+    d.register_sdm::<super::apx::SarRmf>();
+    d.register_op::<super::apx::SarRmi>();
+    d.register_asm::<super::apx::SarRmi>();
+    d.register_sdm::<super::apx::SarRmi>();
+    d.register_op::<super::apx::SarRr>();
+    d.register_asm::<super::apx::SarRr>();
+    d.register_sdm::<super::apx::SarRr>();
+    d.register_op::<super::apx::SarRrf>();
+    d.register_asm::<super::apx::SarRrf>();
+    d.register_sdm::<super::apx::SarRrf>();
+    d.register_op::<super::apx::SarRri>();
+    d.register_asm::<super::apx::SarRri>();
+    d.register_sdm::<super::apx::SarRri>();
     d.register_op::<super::simd::SarxRmr>();
     d.register_asm::<super::simd::SarxRmr>();
     d.register_sdm::<super::simd::SarxRmr>();
@@ -7648,6 +5756,10 @@ fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::Saveprevssp>();
     d.register_asm::<super::system::Saveprevssp>();
     d.register_sdm::<super::system::Saveprevssp>();
+}
+
+#[inline(never)]
+fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::SbbEvexMi>();
     d.register_asm::<super::apx::SbbEvexMi>();
     d.register_sdm::<super::apx::SbbEvexMi>();
@@ -7675,73 +5787,24 @@ fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::SbbRm>();
     d.register_asm::<super::scalar::SbbRm>();
     d.register_sdm::<super::scalar::SbbRm>();
-    d.register_op::<super::apx::SbbRmi16>();
-    d.register_asm::<super::apx::SbbRmi16>();
-    d.register_sdm::<super::apx::SbbRmi16>();
-    d.register_op::<super::apx::SbbRmi32>();
-    d.register_asm::<super::apx::SbbRmi32>();
-    d.register_sdm::<super::apx::SbbRmi32>();
-    d.register_op::<super::apx::SbbRmi64>();
-    d.register_asm::<super::apx::SbbRmi64>();
-    d.register_sdm::<super::apx::SbbRmi64>();
-    d.register_op::<super::apx::SbbRmi8>();
-    d.register_asm::<super::apx::SbbRmi8>();
-    d.register_sdm::<super::apx::SbbRmi8>();
-    d.register_op::<super::apx::SbbRmr16>();
-    d.register_asm::<super::apx::SbbRmr16>();
-    d.register_sdm::<super::apx::SbbRmr16>();
-    d.register_op::<super::apx::SbbRmr32>();
-    d.register_asm::<super::apx::SbbRmr32>();
-    d.register_sdm::<super::apx::SbbRmr32>();
-    d.register_op::<super::apx::SbbRmr64>();
-    d.register_asm::<super::apx::SbbRmr64>();
-    d.register_sdm::<super::apx::SbbRmr64>();
-    d.register_op::<super::apx::SbbRmr8>();
-    d.register_asm::<super::apx::SbbRmr8>();
-    d.register_sdm::<super::apx::SbbRmr8>();
+    d.register_op::<super::apx::SbbRmi>();
+    d.register_asm::<super::apx::SbbRmi>();
+    d.register_sdm::<super::apx::SbbRmi>();
+    d.register_op::<super::apx::SbbRmr>();
+    d.register_asm::<super::apx::SbbRmr>();
+    d.register_sdm::<super::apx::SbbRmr>();
     d.register_op::<super::scalar::SbbRr>();
     d.register_asm::<super::scalar::SbbRr>();
     d.register_sdm::<super::scalar::SbbRr>();
-    d.register_op::<super::apx::SbbRri16>();
-    d.register_asm::<super::apx::SbbRri16>();
-    d.register_sdm::<super::apx::SbbRri16>();
-    d.register_op::<super::apx::SbbRri32>();
-    d.register_asm::<super::apx::SbbRri32>();
-    d.register_sdm::<super::apx::SbbRri32>();
-    d.register_op::<super::apx::SbbRri64>();
-    d.register_asm::<super::apx::SbbRri64>();
-    d.register_sdm::<super::apx::SbbRri64>();
-    d.register_op::<super::apx::SbbRri8>();
-    d.register_asm::<super::apx::SbbRri8>();
-    d.register_sdm::<super::apx::SbbRri8>();
-    d.register_op::<super::apx::SbbRrm16>();
-    d.register_asm::<super::apx::SbbRrm16>();
-    d.register_sdm::<super::apx::SbbRrm16>();
-    d.register_op::<super::apx::SbbRrm32>();
-    d.register_asm::<super::apx::SbbRrm32>();
-    d.register_sdm::<super::apx::SbbRrm32>();
-    d.register_op::<super::apx::SbbRrm64>();
-    d.register_asm::<super::apx::SbbRrm64>();
-    d.register_sdm::<super::apx::SbbRrm64>();
-    d.register_op::<super::apx::SbbRrm8>();
-    d.register_asm::<super::apx::SbbRrm8>();
-    d.register_sdm::<super::apx::SbbRrm8>();
-    d.register_op::<super::apx::SbbRrr16>();
-    d.register_asm::<super::apx::SbbRrr16>();
-    d.register_sdm::<super::apx::SbbRrr16>();
-}
-
-#[inline(never)]
-fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::SbbRrr32>();
-    d.register_asm::<super::apx::SbbRrr32>();
-    d.register_sdm::<super::apx::SbbRrr32>();
-    d.register_op::<super::apx::SbbRrr64>();
-    d.register_asm::<super::apx::SbbRrr64>();
-    d.register_sdm::<super::apx::SbbRrr64>();
-    d.register_op::<super::apx::SbbRrr8>();
-    d.register_asm::<super::apx::SbbRrr8>();
-    d.register_sdm::<super::apx::SbbRrr8>();
+    d.register_op::<super::apx::SbbRri>();
+    d.register_asm::<super::apx::SbbRri>();
+    d.register_sdm::<super::apx::SbbRri>();
+    d.register_op::<super::apx::SbbRrm>();
+    d.register_asm::<super::apx::SbbRrm>();
+    d.register_sdm::<super::apx::SbbRrm>();
+    d.register_op::<super::apx::SbbRrr>();
+    d.register_asm::<super::apx::SbbRrr>();
+    d.register_sdm::<super::apx::SbbRrr>();
     d.register_op::<super::scalar::ScasbFq>();
     d.register_asm::<super::scalar::ScasbFq>();
     d.register_sdm::<super::scalar::ScasbFq>();
@@ -7889,6 +5952,10 @@ fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::SetneR>();
     d.register_asm::<super::scalar::SetneR>();
     d.register_sdm::<super::scalar::SetneR>();
+}
+
+#[inline(never)]
+fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::SetnoEvexM>();
     d.register_asm::<super::apx::SetnoEvexM>();
     d.register_sdm::<super::apx::SetnoEvexM>();
@@ -7925,10 +5992,6 @@ fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::SetnsR>();
     d.register_asm::<super::scalar::SetnsR>();
     d.register_sdm::<super::scalar::SetnsR>();
-}
-
-#[inline(never)]
-fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::SetoEvexM>();
     d.register_asm::<super::apx::SetoEvexM>();
     d.register_sdm::<super::apx::SetoEvexM>();
@@ -8085,6 +6148,10 @@ fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Sha1msg2Rm>();
     d.register_asm::<super::simd::Sha1msg2Rm>();
     d.register_sdm::<super::simd::Sha1msg2Rm>();
+}
+
+#[inline(never)]
+fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Sha1msg2Rr>();
     d.register_asm::<super::simd::Sha1msg2Rr>();
     d.register_sdm::<super::simd::Sha1msg2Rr>();
@@ -8121,10 +6188,6 @@ fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShlEvexM>();
     d.register_asm::<super::apx::ShlEvexM>();
     d.register_sdm::<super::apx::ShlEvexM>();
-}
-
-#[inline(never)]
-fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShlEvexMf>();
     d.register_asm::<super::apx::ShlEvexMf>();
     d.register_sdm::<super::apx::ShlEvexMf>();
@@ -8167,75 +6230,24 @@ fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShlNfRi>();
     d.register_asm::<super::apx::ShlNfRi>();
     d.register_sdm::<super::apx::ShlNfRi>();
-    d.register_op::<super::apx::ShlNfRm16>();
-    d.register_asm::<super::apx::ShlNfRm16>();
-    d.register_sdm::<super::apx::ShlNfRm16>();
-    d.register_op::<super::apx::ShlNfRm32>();
-    d.register_asm::<super::apx::ShlNfRm32>();
-    d.register_sdm::<super::apx::ShlNfRm32>();
-    d.register_op::<super::apx::ShlNfRm64>();
-    d.register_asm::<super::apx::ShlNfRm64>();
-    d.register_sdm::<super::apx::ShlNfRm64>();
-    d.register_op::<super::apx::ShlNfRm8>();
-    d.register_asm::<super::apx::ShlNfRm8>();
-    d.register_sdm::<super::apx::ShlNfRm8>();
-    d.register_op::<super::apx::ShlNfRmf16>();
-    d.register_asm::<super::apx::ShlNfRmf16>();
-    d.register_sdm::<super::apx::ShlNfRmf16>();
-    d.register_op::<super::apx::ShlNfRmf32>();
-    d.register_asm::<super::apx::ShlNfRmf32>();
-    d.register_sdm::<super::apx::ShlNfRmf32>();
-    d.register_op::<super::apx::ShlNfRmf64>();
-    d.register_asm::<super::apx::ShlNfRmf64>();
-    d.register_sdm::<super::apx::ShlNfRmf64>();
-    d.register_op::<super::apx::ShlNfRmf8>();
-    d.register_asm::<super::apx::ShlNfRmf8>();
-    d.register_sdm::<super::apx::ShlNfRmf8>();
-    d.register_op::<super::apx::ShlNfRmi16>();
-    d.register_asm::<super::apx::ShlNfRmi16>();
-    d.register_sdm::<super::apx::ShlNfRmi16>();
-    d.register_op::<super::apx::ShlNfRmi32>();
-    d.register_asm::<super::apx::ShlNfRmi32>();
-    d.register_sdm::<super::apx::ShlNfRmi32>();
-    d.register_op::<super::apx::ShlNfRmi64>();
-    d.register_asm::<super::apx::ShlNfRmi64>();
-    d.register_sdm::<super::apx::ShlNfRmi64>();
-    d.register_op::<super::apx::ShlNfRmi8>();
-    d.register_asm::<super::apx::ShlNfRmi8>();
-    d.register_sdm::<super::apx::ShlNfRmi8>();
-    d.register_op::<super::apx::ShlNfRr16>();
-    d.register_asm::<super::apx::ShlNfRr16>();
-    d.register_sdm::<super::apx::ShlNfRr16>();
-    d.register_op::<super::apx::ShlNfRr32>();
-    d.register_asm::<super::apx::ShlNfRr32>();
-    d.register_sdm::<super::apx::ShlNfRr32>();
-    d.register_op::<super::apx::ShlNfRr64>();
-    d.register_asm::<super::apx::ShlNfRr64>();
-    d.register_sdm::<super::apx::ShlNfRr64>();
-    d.register_op::<super::apx::ShlNfRrf16>();
-    d.register_asm::<super::apx::ShlNfRrf16>();
-    d.register_sdm::<super::apx::ShlNfRrf16>();
-    d.register_op::<super::apx::ShlNfRrf32>();
-    d.register_asm::<super::apx::ShlNfRrf32>();
-    d.register_sdm::<super::apx::ShlNfRrf32>();
-    d.register_op::<super::apx::ShlNfRrf64>();
-    d.register_asm::<super::apx::ShlNfRrf64>();
-    d.register_sdm::<super::apx::ShlNfRrf64>();
-    d.register_op::<super::apx::ShlNfRrf8>();
-    d.register_asm::<super::apx::ShlNfRrf8>();
-    d.register_sdm::<super::apx::ShlNfRrf8>();
-    d.register_op::<super::apx::ShlNfRri16>();
-    d.register_asm::<super::apx::ShlNfRri16>();
-    d.register_sdm::<super::apx::ShlNfRri16>();
-    d.register_op::<super::apx::ShlNfRri32>();
-    d.register_asm::<super::apx::ShlNfRri32>();
-    d.register_sdm::<super::apx::ShlNfRri32>();
-    d.register_op::<super::apx::ShlNfRri64>();
-    d.register_asm::<super::apx::ShlNfRri64>();
-    d.register_sdm::<super::apx::ShlNfRri64>();
-    d.register_op::<super::apx::ShlNfRri8>();
-    d.register_asm::<super::apx::ShlNfRri8>();
-    d.register_sdm::<super::apx::ShlNfRri8>();
+    d.register_op::<super::apx::ShlNfRm>();
+    d.register_asm::<super::apx::ShlNfRm>();
+    d.register_sdm::<super::apx::ShlNfRm>();
+    d.register_op::<super::apx::ShlNfRmf>();
+    d.register_asm::<super::apx::ShlNfRmf>();
+    d.register_sdm::<super::apx::ShlNfRmf>();
+    d.register_op::<super::apx::ShlNfRmi>();
+    d.register_asm::<super::apx::ShlNfRmi>();
+    d.register_sdm::<super::apx::ShlNfRmi>();
+    d.register_op::<super::apx::ShlNfRr>();
+    d.register_asm::<super::apx::ShlNfRr>();
+    d.register_sdm::<super::apx::ShlNfRr>();
+    d.register_op::<super::apx::ShlNfRrf>();
+    d.register_asm::<super::apx::ShlNfRrf>();
+    d.register_sdm::<super::apx::ShlNfRrf>();
+    d.register_op::<super::apx::ShlNfRri>();
+    d.register_asm::<super::apx::ShlNfRri>();
+    d.register_sdm::<super::apx::ShlNfRri>();
     d.register_op::<super::scalar::ShlR>();
     d.register_asm::<super::scalar::ShlR>();
     d.register_sdm::<super::scalar::ShlR>();
@@ -8245,82 +6257,27 @@ fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::ShlRi>();
     d.register_asm::<super::scalar::ShlRi>();
     d.register_sdm::<super::scalar::ShlRi>();
-    d.register_op::<super::apx::ShlRm16>();
-    d.register_asm::<super::apx::ShlRm16>();
-    d.register_sdm::<super::apx::ShlRm16>();
-    d.register_op::<super::apx::ShlRm32>();
-    d.register_asm::<super::apx::ShlRm32>();
-    d.register_sdm::<super::apx::ShlRm32>();
-    d.register_op::<super::apx::ShlRm64>();
-    d.register_asm::<super::apx::ShlRm64>();
-    d.register_sdm::<super::apx::ShlRm64>();
-    d.register_op::<super::apx::ShlRm8>();
-    d.register_asm::<super::apx::ShlRm8>();
-    d.register_sdm::<super::apx::ShlRm8>();
-    d.register_op::<super::apx::ShlRmf16>();
-    d.register_asm::<super::apx::ShlRmf16>();
-    d.register_sdm::<super::apx::ShlRmf16>();
-    d.register_op::<super::apx::ShlRmf32>();
-    d.register_asm::<super::apx::ShlRmf32>();
-    d.register_sdm::<super::apx::ShlRmf32>();
-    d.register_op::<super::apx::ShlRmf64>();
-    d.register_asm::<super::apx::ShlRmf64>();
-    d.register_sdm::<super::apx::ShlRmf64>();
-    d.register_op::<super::apx::ShlRmf8>();
-    d.register_asm::<super::apx::ShlRmf8>();
-    d.register_sdm::<super::apx::ShlRmf8>();
-    d.register_op::<super::apx::ShlRmi16>();
-    d.register_asm::<super::apx::ShlRmi16>();
-    d.register_sdm::<super::apx::ShlRmi16>();
-    d.register_op::<super::apx::ShlRmi32>();
-    d.register_asm::<super::apx::ShlRmi32>();
-    d.register_sdm::<super::apx::ShlRmi32>();
-    d.register_op::<super::apx::ShlRmi64>();
-    d.register_asm::<super::apx::ShlRmi64>();
-    d.register_sdm::<super::apx::ShlRmi64>();
-    d.register_op::<super::apx::ShlRmi8>();
-    d.register_asm::<super::apx::ShlRmi8>();
-    d.register_sdm::<super::apx::ShlRmi8>();
-    d.register_op::<super::apx::ShlRr16>();
-    d.register_asm::<super::apx::ShlRr16>();
-    d.register_sdm::<super::apx::ShlRr16>();
-    d.register_op::<super::apx::ShlRr32>();
-    d.register_asm::<super::apx::ShlRr32>();
-    d.register_sdm::<super::apx::ShlRr32>();
-    d.register_op::<super::apx::ShlRr64>();
-    d.register_asm::<super::apx::ShlRr64>();
-    d.register_sdm::<super::apx::ShlRr64>();
-    d.register_op::<super::apx::ShlRrf16>();
-    d.register_asm::<super::apx::ShlRrf16>();
-    d.register_sdm::<super::apx::ShlRrf16>();
-    d.register_op::<super::apx::ShlRrf32>();
-    d.register_asm::<super::apx::ShlRrf32>();
-    d.register_sdm::<super::apx::ShlRrf32>();
-    d.register_op::<super::apx::ShlRrf64>();
-    d.register_asm::<super::apx::ShlRrf64>();
-    d.register_sdm::<super::apx::ShlRrf64>();
-    d.register_op::<super::apx::ShlRrf8>();
-    d.register_asm::<super::apx::ShlRrf8>();
-    d.register_sdm::<super::apx::ShlRrf8>();
-    d.register_op::<super::apx::ShlRri16>();
-    d.register_asm::<super::apx::ShlRri16>();
-    d.register_sdm::<super::apx::ShlRri16>();
-    d.register_op::<super::apx::ShlRri32>();
-    d.register_asm::<super::apx::ShlRri32>();
-    d.register_sdm::<super::apx::ShlRri32>();
-    d.register_op::<super::apx::ShlRri64>();
-    d.register_asm::<super::apx::ShlRri64>();
-    d.register_sdm::<super::apx::ShlRri64>();
-    d.register_op::<super::apx::ShlRri8>();
-    d.register_asm::<super::apx::ShlRri8>();
-    d.register_sdm::<super::apx::ShlRri8>();
+    d.register_op::<super::apx::ShlRm>();
+    d.register_asm::<super::apx::ShlRm>();
+    d.register_sdm::<super::apx::ShlRm>();
+    d.register_op::<super::apx::ShlRmf>();
+    d.register_asm::<super::apx::ShlRmf>();
+    d.register_sdm::<super::apx::ShlRmf>();
+    d.register_op::<super::apx::ShlRmi>();
+    d.register_asm::<super::apx::ShlRmi>();
+    d.register_sdm::<super::apx::ShlRmi>();
+    d.register_op::<super::apx::ShlRr>();
+    d.register_asm::<super::apx::ShlRr>();
+    d.register_sdm::<super::apx::ShlRr>();
+    d.register_op::<super::apx::ShlRrf>();
+    d.register_asm::<super::apx::ShlRrf>();
+    d.register_sdm::<super::apx::ShlRrf>();
+    d.register_op::<super::apx::ShlRri>();
+    d.register_asm::<super::apx::ShlRri>();
+    d.register_sdm::<super::apx::ShlRri>();
     d.register_op::<super::apx::ShldEvexMrf>();
     d.register_asm::<super::apx::ShldEvexMrf>();
     d.register_sdm::<super::apx::ShldEvexMrf>();
-}
-
-#[inline(never)]
-fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShldEvexMri>();
     d.register_asm::<super::apx::ShldEvexMri>();
     d.register_sdm::<super::apx::ShldEvexMri>();
@@ -8342,90 +6299,42 @@ fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShldNfMri>();
     d.register_asm::<super::apx::ShldNfMri>();
     d.register_sdm::<super::apx::ShldNfMri>();
-    d.register_op::<super::apx::ShldNfRmrf16>();
-    d.register_asm::<super::apx::ShldNfRmrf16>();
-    d.register_sdm::<super::apx::ShldNfRmrf16>();
-    d.register_op::<super::apx::ShldNfRmrf32>();
-    d.register_asm::<super::apx::ShldNfRmrf32>();
-    d.register_sdm::<super::apx::ShldNfRmrf32>();
-    d.register_op::<super::apx::ShldNfRmrf64>();
-    d.register_asm::<super::apx::ShldNfRmrf64>();
-    d.register_sdm::<super::apx::ShldNfRmrf64>();
-    d.register_op::<super::apx::ShldNfRmri16>();
-    d.register_asm::<super::apx::ShldNfRmri16>();
-    d.register_sdm::<super::apx::ShldNfRmri16>();
-    d.register_op::<super::apx::ShldNfRmri32>();
-    d.register_asm::<super::apx::ShldNfRmri32>();
-    d.register_sdm::<super::apx::ShldNfRmri32>();
-    d.register_op::<super::apx::ShldNfRmri64>();
-    d.register_asm::<super::apx::ShldNfRmri64>();
-    d.register_sdm::<super::apx::ShldNfRmri64>();
+    d.register_op::<super::apx::ShldNfRmrf>();
+    d.register_asm::<super::apx::ShldNfRmrf>();
+    d.register_sdm::<super::apx::ShldNfRmrf>();
+    d.register_op::<super::apx::ShldNfRmri>();
+    d.register_asm::<super::apx::ShldNfRmri>();
+    d.register_sdm::<super::apx::ShldNfRmri>();
     d.register_op::<super::apx::ShldNfRrf>();
     d.register_asm::<super::apx::ShldNfRrf>();
     d.register_sdm::<super::apx::ShldNfRrf>();
     d.register_op::<super::apx::ShldNfRri>();
     d.register_asm::<super::apx::ShldNfRri>();
     d.register_sdm::<super::apx::ShldNfRri>();
-    d.register_op::<super::apx::ShldNfRrrf16>();
-    d.register_asm::<super::apx::ShldNfRrrf16>();
-    d.register_sdm::<super::apx::ShldNfRrrf16>();
-    d.register_op::<super::apx::ShldNfRrrf32>();
-    d.register_asm::<super::apx::ShldNfRrrf32>();
-    d.register_sdm::<super::apx::ShldNfRrrf32>();
-    d.register_op::<super::apx::ShldNfRrrf64>();
-    d.register_asm::<super::apx::ShldNfRrrf64>();
-    d.register_sdm::<super::apx::ShldNfRrrf64>();
-    d.register_op::<super::apx::ShldNfRrri16>();
-    d.register_asm::<super::apx::ShldNfRrri16>();
-    d.register_sdm::<super::apx::ShldNfRrri16>();
-    d.register_op::<super::apx::ShldNfRrri32>();
-    d.register_asm::<super::apx::ShldNfRrri32>();
-    d.register_sdm::<super::apx::ShldNfRrri32>();
-    d.register_op::<super::apx::ShldNfRrri64>();
-    d.register_asm::<super::apx::ShldNfRrri64>();
-    d.register_sdm::<super::apx::ShldNfRrri64>();
-    d.register_op::<super::apx::ShldRmrf16>();
-    d.register_asm::<super::apx::ShldRmrf16>();
-    d.register_sdm::<super::apx::ShldRmrf16>();
-    d.register_op::<super::apx::ShldRmrf32>();
-    d.register_asm::<super::apx::ShldRmrf32>();
-    d.register_sdm::<super::apx::ShldRmrf32>();
-    d.register_op::<super::apx::ShldRmrf64>();
-    d.register_asm::<super::apx::ShldRmrf64>();
-    d.register_sdm::<super::apx::ShldRmrf64>();
-    d.register_op::<super::apx::ShldRmri16>();
-    d.register_asm::<super::apx::ShldRmri16>();
-    d.register_sdm::<super::apx::ShldRmri16>();
-    d.register_op::<super::apx::ShldRmri32>();
-    d.register_asm::<super::apx::ShldRmri32>();
-    d.register_sdm::<super::apx::ShldRmri32>();
-    d.register_op::<super::apx::ShldRmri64>();
-    d.register_asm::<super::apx::ShldRmri64>();
-    d.register_sdm::<super::apx::ShldRmri64>();
+    d.register_op::<super::apx::ShldNfRrrf>();
+    d.register_asm::<super::apx::ShldNfRrrf>();
+    d.register_sdm::<super::apx::ShldNfRrrf>();
+    d.register_op::<super::apx::ShldNfRrri>();
+    d.register_asm::<super::apx::ShldNfRrri>();
+    d.register_sdm::<super::apx::ShldNfRrri>();
+    d.register_op::<super::apx::ShldRmrf>();
+    d.register_asm::<super::apx::ShldRmrf>();
+    d.register_sdm::<super::apx::ShldRmrf>();
+    d.register_op::<super::apx::ShldRmri>();
+    d.register_asm::<super::apx::ShldRmri>();
+    d.register_sdm::<super::apx::ShldRmri>();
     d.register_op::<super::scalar::ShldRrf>();
     d.register_asm::<super::scalar::ShldRrf>();
     d.register_sdm::<super::scalar::ShldRrf>();
     d.register_op::<super::scalar::ShldRri>();
     d.register_asm::<super::scalar::ShldRri>();
     d.register_sdm::<super::scalar::ShldRri>();
-    d.register_op::<super::apx::ShldRrrf16>();
-    d.register_asm::<super::apx::ShldRrrf16>();
-    d.register_sdm::<super::apx::ShldRrrf16>();
-    d.register_op::<super::apx::ShldRrrf32>();
-    d.register_asm::<super::apx::ShldRrrf32>();
-    d.register_sdm::<super::apx::ShldRrrf32>();
-    d.register_op::<super::apx::ShldRrrf64>();
-    d.register_asm::<super::apx::ShldRrrf64>();
-    d.register_sdm::<super::apx::ShldRrrf64>();
-    d.register_op::<super::apx::ShldRrri16>();
-    d.register_asm::<super::apx::ShldRrri16>();
-    d.register_sdm::<super::apx::ShldRrri16>();
-    d.register_op::<super::apx::ShldRrri32>();
-    d.register_asm::<super::apx::ShldRrri32>();
-    d.register_sdm::<super::apx::ShldRrri32>();
-    d.register_op::<super::apx::ShldRrri64>();
-    d.register_asm::<super::apx::ShldRrri64>();
-    d.register_sdm::<super::apx::ShldRrri64>();
+    d.register_op::<super::apx::ShldRrrf>();
+    d.register_asm::<super::apx::ShldRrrf>();
+    d.register_sdm::<super::apx::ShldRrrf>();
+    d.register_op::<super::apx::ShldRrri>();
+    d.register_asm::<super::apx::ShldRrri>();
+    d.register_sdm::<super::apx::ShldRrri>();
     d.register_op::<super::simd::ShlxRmr>();
     d.register_asm::<super::simd::ShlxRmr>();
     d.register_sdm::<super::simd::ShlxRmr>();
@@ -8435,6 +6344,10 @@ fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShrEvexM>();
     d.register_asm::<super::apx::ShrEvexM>();
     d.register_sdm::<super::apx::ShrEvexM>();
+}
+
+#[inline(never)]
+fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShrEvexMf>();
     d.register_asm::<super::apx::ShrEvexMf>();
     d.register_sdm::<super::apx::ShrEvexMf>();
@@ -8477,79 +6390,24 @@ fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShrNfRi>();
     d.register_asm::<super::apx::ShrNfRi>();
     d.register_sdm::<super::apx::ShrNfRi>();
-    d.register_op::<super::apx::ShrNfRm16>();
-    d.register_asm::<super::apx::ShrNfRm16>();
-    d.register_sdm::<super::apx::ShrNfRm16>();
-    d.register_op::<super::apx::ShrNfRm32>();
-    d.register_asm::<super::apx::ShrNfRm32>();
-    d.register_sdm::<super::apx::ShrNfRm32>();
-    d.register_op::<super::apx::ShrNfRm64>();
-    d.register_asm::<super::apx::ShrNfRm64>();
-    d.register_sdm::<super::apx::ShrNfRm64>();
-    d.register_op::<super::apx::ShrNfRm8>();
-    d.register_asm::<super::apx::ShrNfRm8>();
-    d.register_sdm::<super::apx::ShrNfRm8>();
-    d.register_op::<super::apx::ShrNfRmf16>();
-    d.register_asm::<super::apx::ShrNfRmf16>();
-    d.register_sdm::<super::apx::ShrNfRmf16>();
-    d.register_op::<super::apx::ShrNfRmf32>();
-    d.register_asm::<super::apx::ShrNfRmf32>();
-    d.register_sdm::<super::apx::ShrNfRmf32>();
-    d.register_op::<super::apx::ShrNfRmf64>();
-    d.register_asm::<super::apx::ShrNfRmf64>();
-    d.register_sdm::<super::apx::ShrNfRmf64>();
-    d.register_op::<super::apx::ShrNfRmf8>();
-    d.register_asm::<super::apx::ShrNfRmf8>();
-    d.register_sdm::<super::apx::ShrNfRmf8>();
-    d.register_op::<super::apx::ShrNfRmi16>();
-    d.register_asm::<super::apx::ShrNfRmi16>();
-    d.register_sdm::<super::apx::ShrNfRmi16>();
-    d.register_op::<super::apx::ShrNfRmi32>();
-    d.register_asm::<super::apx::ShrNfRmi32>();
-    d.register_sdm::<super::apx::ShrNfRmi32>();
-    d.register_op::<super::apx::ShrNfRmi64>();
-    d.register_asm::<super::apx::ShrNfRmi64>();
-    d.register_sdm::<super::apx::ShrNfRmi64>();
-    d.register_op::<super::apx::ShrNfRmi8>();
-    d.register_asm::<super::apx::ShrNfRmi8>();
-    d.register_sdm::<super::apx::ShrNfRmi8>();
-}
-
-#[inline(never)]
-fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::ShrNfRr16>();
-    d.register_asm::<super::apx::ShrNfRr16>();
-    d.register_sdm::<super::apx::ShrNfRr16>();
-    d.register_op::<super::apx::ShrNfRr32>();
-    d.register_asm::<super::apx::ShrNfRr32>();
-    d.register_sdm::<super::apx::ShrNfRr32>();
-    d.register_op::<super::apx::ShrNfRr64>();
-    d.register_asm::<super::apx::ShrNfRr64>();
-    d.register_sdm::<super::apx::ShrNfRr64>();
-    d.register_op::<super::apx::ShrNfRrf16>();
-    d.register_asm::<super::apx::ShrNfRrf16>();
-    d.register_sdm::<super::apx::ShrNfRrf16>();
-    d.register_op::<super::apx::ShrNfRrf32>();
-    d.register_asm::<super::apx::ShrNfRrf32>();
-    d.register_sdm::<super::apx::ShrNfRrf32>();
-    d.register_op::<super::apx::ShrNfRrf64>();
-    d.register_asm::<super::apx::ShrNfRrf64>();
-    d.register_sdm::<super::apx::ShrNfRrf64>();
-    d.register_op::<super::apx::ShrNfRrf8>();
-    d.register_asm::<super::apx::ShrNfRrf8>();
-    d.register_sdm::<super::apx::ShrNfRrf8>();
-    d.register_op::<super::apx::ShrNfRri16>();
-    d.register_asm::<super::apx::ShrNfRri16>();
-    d.register_sdm::<super::apx::ShrNfRri16>();
-    d.register_op::<super::apx::ShrNfRri32>();
-    d.register_asm::<super::apx::ShrNfRri32>();
-    d.register_sdm::<super::apx::ShrNfRri32>();
-    d.register_op::<super::apx::ShrNfRri64>();
-    d.register_asm::<super::apx::ShrNfRri64>();
-    d.register_sdm::<super::apx::ShrNfRri64>();
-    d.register_op::<super::apx::ShrNfRri8>();
-    d.register_asm::<super::apx::ShrNfRri8>();
-    d.register_sdm::<super::apx::ShrNfRri8>();
+    d.register_op::<super::apx::ShrNfRm>();
+    d.register_asm::<super::apx::ShrNfRm>();
+    d.register_sdm::<super::apx::ShrNfRm>();
+    d.register_op::<super::apx::ShrNfRmf>();
+    d.register_asm::<super::apx::ShrNfRmf>();
+    d.register_sdm::<super::apx::ShrNfRmf>();
+    d.register_op::<super::apx::ShrNfRmi>();
+    d.register_asm::<super::apx::ShrNfRmi>();
+    d.register_sdm::<super::apx::ShrNfRmi>();
+    d.register_op::<super::apx::ShrNfRr>();
+    d.register_asm::<super::apx::ShrNfRr>();
+    d.register_sdm::<super::apx::ShrNfRr>();
+    d.register_op::<super::apx::ShrNfRrf>();
+    d.register_asm::<super::apx::ShrNfRrf>();
+    d.register_sdm::<super::apx::ShrNfRrf>();
+    d.register_op::<super::apx::ShrNfRri>();
+    d.register_asm::<super::apx::ShrNfRri>();
+    d.register_sdm::<super::apx::ShrNfRri>();
     d.register_op::<super::scalar::ShrR>();
     d.register_asm::<super::scalar::ShrR>();
     d.register_sdm::<super::scalar::ShrR>();
@@ -8559,75 +6417,24 @@ fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::ShrRi>();
     d.register_asm::<super::scalar::ShrRi>();
     d.register_sdm::<super::scalar::ShrRi>();
-    d.register_op::<super::apx::ShrRm16>();
-    d.register_asm::<super::apx::ShrRm16>();
-    d.register_sdm::<super::apx::ShrRm16>();
-    d.register_op::<super::apx::ShrRm32>();
-    d.register_asm::<super::apx::ShrRm32>();
-    d.register_sdm::<super::apx::ShrRm32>();
-    d.register_op::<super::apx::ShrRm64>();
-    d.register_asm::<super::apx::ShrRm64>();
-    d.register_sdm::<super::apx::ShrRm64>();
-    d.register_op::<super::apx::ShrRm8>();
-    d.register_asm::<super::apx::ShrRm8>();
-    d.register_sdm::<super::apx::ShrRm8>();
-    d.register_op::<super::apx::ShrRmf16>();
-    d.register_asm::<super::apx::ShrRmf16>();
-    d.register_sdm::<super::apx::ShrRmf16>();
-    d.register_op::<super::apx::ShrRmf32>();
-    d.register_asm::<super::apx::ShrRmf32>();
-    d.register_sdm::<super::apx::ShrRmf32>();
-    d.register_op::<super::apx::ShrRmf64>();
-    d.register_asm::<super::apx::ShrRmf64>();
-    d.register_sdm::<super::apx::ShrRmf64>();
-    d.register_op::<super::apx::ShrRmf8>();
-    d.register_asm::<super::apx::ShrRmf8>();
-    d.register_sdm::<super::apx::ShrRmf8>();
-    d.register_op::<super::apx::ShrRmi16>();
-    d.register_asm::<super::apx::ShrRmi16>();
-    d.register_sdm::<super::apx::ShrRmi16>();
-    d.register_op::<super::apx::ShrRmi32>();
-    d.register_asm::<super::apx::ShrRmi32>();
-    d.register_sdm::<super::apx::ShrRmi32>();
-    d.register_op::<super::apx::ShrRmi64>();
-    d.register_asm::<super::apx::ShrRmi64>();
-    d.register_sdm::<super::apx::ShrRmi64>();
-    d.register_op::<super::apx::ShrRmi8>();
-    d.register_asm::<super::apx::ShrRmi8>();
-    d.register_sdm::<super::apx::ShrRmi8>();
-    d.register_op::<super::apx::ShrRr16>();
-    d.register_asm::<super::apx::ShrRr16>();
-    d.register_sdm::<super::apx::ShrRr16>();
-    d.register_op::<super::apx::ShrRr32>();
-    d.register_asm::<super::apx::ShrRr32>();
-    d.register_sdm::<super::apx::ShrRr32>();
-    d.register_op::<super::apx::ShrRr64>();
-    d.register_asm::<super::apx::ShrRr64>();
-    d.register_sdm::<super::apx::ShrRr64>();
-    d.register_op::<super::apx::ShrRrf16>();
-    d.register_asm::<super::apx::ShrRrf16>();
-    d.register_sdm::<super::apx::ShrRrf16>();
-    d.register_op::<super::apx::ShrRrf32>();
-    d.register_asm::<super::apx::ShrRrf32>();
-    d.register_sdm::<super::apx::ShrRrf32>();
-    d.register_op::<super::apx::ShrRrf64>();
-    d.register_asm::<super::apx::ShrRrf64>();
-    d.register_sdm::<super::apx::ShrRrf64>();
-    d.register_op::<super::apx::ShrRrf8>();
-    d.register_asm::<super::apx::ShrRrf8>();
-    d.register_sdm::<super::apx::ShrRrf8>();
-    d.register_op::<super::apx::ShrRri16>();
-    d.register_asm::<super::apx::ShrRri16>();
-    d.register_sdm::<super::apx::ShrRri16>();
-    d.register_op::<super::apx::ShrRri32>();
-    d.register_asm::<super::apx::ShrRri32>();
-    d.register_sdm::<super::apx::ShrRri32>();
-    d.register_op::<super::apx::ShrRri64>();
-    d.register_asm::<super::apx::ShrRri64>();
-    d.register_sdm::<super::apx::ShrRri64>();
-    d.register_op::<super::apx::ShrRri8>();
-    d.register_asm::<super::apx::ShrRri8>();
-    d.register_sdm::<super::apx::ShrRri8>();
+    d.register_op::<super::apx::ShrRm>();
+    d.register_asm::<super::apx::ShrRm>();
+    d.register_sdm::<super::apx::ShrRm>();
+    d.register_op::<super::apx::ShrRmf>();
+    d.register_asm::<super::apx::ShrRmf>();
+    d.register_sdm::<super::apx::ShrRmf>();
+    d.register_op::<super::apx::ShrRmi>();
+    d.register_asm::<super::apx::ShrRmi>();
+    d.register_sdm::<super::apx::ShrRmi>();
+    d.register_op::<super::apx::ShrRr>();
+    d.register_asm::<super::apx::ShrRr>();
+    d.register_sdm::<super::apx::ShrRr>();
+    d.register_op::<super::apx::ShrRrf>();
+    d.register_asm::<super::apx::ShrRrf>();
+    d.register_sdm::<super::apx::ShrRrf>();
+    d.register_op::<super::apx::ShrRri>();
+    d.register_asm::<super::apx::ShrRri>();
+    d.register_sdm::<super::apx::ShrRri>();
     d.register_op::<super::apx::ShrdEvexMrf>();
     d.register_asm::<super::apx::ShrdEvexMrf>();
     d.register_sdm::<super::apx::ShrdEvexMrf>();
@@ -8652,94 +6459,42 @@ fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::ShrdNfMri>();
     d.register_asm::<super::apx::ShrdNfMri>();
     d.register_sdm::<super::apx::ShrdNfMri>();
-    d.register_op::<super::apx::ShrdNfRmrf16>();
-    d.register_asm::<super::apx::ShrdNfRmrf16>();
-    d.register_sdm::<super::apx::ShrdNfRmrf16>();
-    d.register_op::<super::apx::ShrdNfRmrf32>();
-    d.register_asm::<super::apx::ShrdNfRmrf32>();
-    d.register_sdm::<super::apx::ShrdNfRmrf32>();
-    d.register_op::<super::apx::ShrdNfRmrf64>();
-    d.register_asm::<super::apx::ShrdNfRmrf64>();
-    d.register_sdm::<super::apx::ShrdNfRmrf64>();
-    d.register_op::<super::apx::ShrdNfRmri16>();
-    d.register_asm::<super::apx::ShrdNfRmri16>();
-    d.register_sdm::<super::apx::ShrdNfRmri16>();
-    d.register_op::<super::apx::ShrdNfRmri32>();
-    d.register_asm::<super::apx::ShrdNfRmri32>();
-    d.register_sdm::<super::apx::ShrdNfRmri32>();
-    d.register_op::<super::apx::ShrdNfRmri64>();
-    d.register_asm::<super::apx::ShrdNfRmri64>();
-    d.register_sdm::<super::apx::ShrdNfRmri64>();
+    d.register_op::<super::apx::ShrdNfRmrf>();
+    d.register_asm::<super::apx::ShrdNfRmrf>();
+    d.register_sdm::<super::apx::ShrdNfRmrf>();
+    d.register_op::<super::apx::ShrdNfRmri>();
+    d.register_asm::<super::apx::ShrdNfRmri>();
+    d.register_sdm::<super::apx::ShrdNfRmri>();
     d.register_op::<super::apx::ShrdNfRrf>();
     d.register_asm::<super::apx::ShrdNfRrf>();
     d.register_sdm::<super::apx::ShrdNfRrf>();
     d.register_op::<super::apx::ShrdNfRri>();
     d.register_asm::<super::apx::ShrdNfRri>();
     d.register_sdm::<super::apx::ShrdNfRri>();
-    d.register_op::<super::apx::ShrdNfRrrf16>();
-    d.register_asm::<super::apx::ShrdNfRrrf16>();
-    d.register_sdm::<super::apx::ShrdNfRrrf16>();
-    d.register_op::<super::apx::ShrdNfRrrf32>();
-    d.register_asm::<super::apx::ShrdNfRrrf32>();
-    d.register_sdm::<super::apx::ShrdNfRrrf32>();
-    d.register_op::<super::apx::ShrdNfRrrf64>();
-    d.register_asm::<super::apx::ShrdNfRrrf64>();
-    d.register_sdm::<super::apx::ShrdNfRrrf64>();
-    d.register_op::<super::apx::ShrdNfRrri16>();
-    d.register_asm::<super::apx::ShrdNfRrri16>();
-    d.register_sdm::<super::apx::ShrdNfRrri16>();
-    d.register_op::<super::apx::ShrdNfRrri32>();
-    d.register_asm::<super::apx::ShrdNfRrri32>();
-    d.register_sdm::<super::apx::ShrdNfRrri32>();
-    d.register_op::<super::apx::ShrdNfRrri64>();
-    d.register_asm::<super::apx::ShrdNfRrri64>();
-    d.register_sdm::<super::apx::ShrdNfRrri64>();
-    d.register_op::<super::apx::ShrdRmrf16>();
-    d.register_asm::<super::apx::ShrdRmrf16>();
-    d.register_sdm::<super::apx::ShrdRmrf16>();
-    d.register_op::<super::apx::ShrdRmrf32>();
-    d.register_asm::<super::apx::ShrdRmrf32>();
-    d.register_sdm::<super::apx::ShrdRmrf32>();
-    d.register_op::<super::apx::ShrdRmrf64>();
-    d.register_asm::<super::apx::ShrdRmrf64>();
-    d.register_sdm::<super::apx::ShrdRmrf64>();
-    d.register_op::<super::apx::ShrdRmri16>();
-    d.register_asm::<super::apx::ShrdRmri16>();
-    d.register_sdm::<super::apx::ShrdRmri16>();
-    d.register_op::<super::apx::ShrdRmri32>();
-    d.register_asm::<super::apx::ShrdRmri32>();
-    d.register_sdm::<super::apx::ShrdRmri32>();
-}
-
-#[inline(never)]
-fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::ShrdRmri64>();
-    d.register_asm::<super::apx::ShrdRmri64>();
-    d.register_sdm::<super::apx::ShrdRmri64>();
+    d.register_op::<super::apx::ShrdNfRrrf>();
+    d.register_asm::<super::apx::ShrdNfRrrf>();
+    d.register_sdm::<super::apx::ShrdNfRrrf>();
+    d.register_op::<super::apx::ShrdNfRrri>();
+    d.register_asm::<super::apx::ShrdNfRrri>();
+    d.register_sdm::<super::apx::ShrdNfRrri>();
+    d.register_op::<super::apx::ShrdRmrf>();
+    d.register_asm::<super::apx::ShrdRmrf>();
+    d.register_sdm::<super::apx::ShrdRmrf>();
+    d.register_op::<super::apx::ShrdRmri>();
+    d.register_asm::<super::apx::ShrdRmri>();
+    d.register_sdm::<super::apx::ShrdRmri>();
     d.register_op::<super::scalar::ShrdRrf>();
     d.register_asm::<super::scalar::ShrdRrf>();
     d.register_sdm::<super::scalar::ShrdRrf>();
     d.register_op::<super::scalar::ShrdRri>();
     d.register_asm::<super::scalar::ShrdRri>();
     d.register_sdm::<super::scalar::ShrdRri>();
-    d.register_op::<super::apx::ShrdRrrf16>();
-    d.register_asm::<super::apx::ShrdRrrf16>();
-    d.register_sdm::<super::apx::ShrdRrrf16>();
-    d.register_op::<super::apx::ShrdRrrf32>();
-    d.register_asm::<super::apx::ShrdRrrf32>();
-    d.register_sdm::<super::apx::ShrdRrrf32>();
-    d.register_op::<super::apx::ShrdRrrf64>();
-    d.register_asm::<super::apx::ShrdRrrf64>();
-    d.register_sdm::<super::apx::ShrdRrrf64>();
-    d.register_op::<super::apx::ShrdRrri16>();
-    d.register_asm::<super::apx::ShrdRrri16>();
-    d.register_sdm::<super::apx::ShrdRrri16>();
-    d.register_op::<super::apx::ShrdRrri32>();
-    d.register_asm::<super::apx::ShrdRrri32>();
-    d.register_sdm::<super::apx::ShrdRrri32>();
-    d.register_op::<super::apx::ShrdRrri64>();
-    d.register_asm::<super::apx::ShrdRrri64>();
-    d.register_sdm::<super::apx::ShrdRrri64>();
+    d.register_op::<super::apx::ShrdRrrf>();
+    d.register_asm::<super::apx::ShrdRrrf>();
+    d.register_sdm::<super::apx::ShrdRrrf>();
+    d.register_op::<super::apx::ShrdRrri>();
+    d.register_asm::<super::apx::ShrdRrri>();
+    d.register_sdm::<super::apx::ShrdRrri>();
     d.register_op::<super::simd::ShrxRmr>();
     d.register_asm::<super::simd::ShrxRmr>();
     d.register_sdm::<super::simd::ShrxRmr>();
@@ -8773,30 +6528,22 @@ fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::SldtM>();
     d.register_asm::<super::system::SldtM>();
     d.register_sdm::<super::system::SldtM>();
-    d.register_op::<super::system::SldtR16>();
-    d.register_asm::<super::system::SldtR16>();
-    d.register_sdm::<super::system::SldtR16>();
-    d.register_op::<super::system::SldtR32>();
-    d.register_asm::<super::system::SldtR32>();
-    d.register_sdm::<super::system::SldtR32>();
-    d.register_op::<super::system::SldtR64>();
-    d.register_asm::<super::system::SldtR64>();
-    d.register_sdm::<super::system::SldtR64>();
+    d.register_op::<super::system::SldtR>();
+    d.register_asm::<super::system::SldtR>();
+    d.register_sdm::<super::system::SldtR>();
     d.register_op::<super::simd::SlwpcbR>();
     d.register_asm::<super::simd::SlwpcbR>();
     d.register_sdm::<super::simd::SlwpcbR>();
     d.register_op::<super::system::SmswM>();
     d.register_asm::<super::system::SmswM>();
     d.register_sdm::<super::system::SmswM>();
-    d.register_op::<super::system::SmswR16>();
-    d.register_asm::<super::system::SmswR16>();
-    d.register_sdm::<super::system::SmswR16>();
-    d.register_op::<super::system::SmswR32>();
-    d.register_asm::<super::system::SmswR32>();
-    d.register_sdm::<super::system::SmswR32>();
-    d.register_op::<super::system::SmswR64>();
-    d.register_asm::<super::system::SmswR64>();
-    d.register_sdm::<super::system::SmswR64>();
+    d.register_op::<super::system::SmswR>();
+    d.register_asm::<super::system::SmswR>();
+    d.register_sdm::<super::system::SmswR>();
+}
+
+#[inline(never)]
+fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::SqrtpdRm>();
     d.register_asm::<super::simd::SqrtpdRm>();
     d.register_sdm::<super::simd::SqrtpdRm>();
@@ -8854,15 +6601,9 @@ fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::StrM>();
     d.register_asm::<super::system::StrM>();
     d.register_sdm::<super::system::StrM>();
-    d.register_op::<super::system::StrR16>();
-    d.register_asm::<super::system::StrR16>();
-    d.register_sdm::<super::system::StrR16>();
-    d.register_op::<super::system::StrR32>();
-    d.register_asm::<super::system::StrR32>();
-    d.register_sdm::<super::system::StrR32>();
-    d.register_op::<super::system::StrR64>();
-    d.register_asm::<super::system::StrR64>();
-    d.register_sdm::<super::system::StrR64>();
+    d.register_op::<super::system::StrR>();
+    d.register_asm::<super::system::StrR>();
+    d.register_sdm::<super::system::StrR>();
     d.register_op::<super::simd::SttilecfgM>();
     d.register_asm::<super::simd::SttilecfgM>();
     d.register_sdm::<super::simd::SttilecfgM>();
@@ -8902,73 +6643,24 @@ fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::SubNfRm>();
     d.register_asm::<super::apx::SubNfRm>();
     d.register_sdm::<super::apx::SubNfRm>();
-    d.register_op::<super::apx::SubNfRmi16>();
-    d.register_asm::<super::apx::SubNfRmi16>();
-    d.register_sdm::<super::apx::SubNfRmi16>();
-}
-
-#[inline(never)]
-fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
-    d.register_op::<super::apx::SubNfRmi32>();
-    d.register_asm::<super::apx::SubNfRmi32>();
-    d.register_sdm::<super::apx::SubNfRmi32>();
-    d.register_op::<super::apx::SubNfRmi64>();
-    d.register_asm::<super::apx::SubNfRmi64>();
-    d.register_sdm::<super::apx::SubNfRmi64>();
-    d.register_op::<super::apx::SubNfRmi8>();
-    d.register_asm::<super::apx::SubNfRmi8>();
-    d.register_sdm::<super::apx::SubNfRmi8>();
-    d.register_op::<super::apx::SubNfRmr16>();
-    d.register_asm::<super::apx::SubNfRmr16>();
-    d.register_sdm::<super::apx::SubNfRmr16>();
-    d.register_op::<super::apx::SubNfRmr32>();
-    d.register_asm::<super::apx::SubNfRmr32>();
-    d.register_sdm::<super::apx::SubNfRmr32>();
-    d.register_op::<super::apx::SubNfRmr64>();
-    d.register_asm::<super::apx::SubNfRmr64>();
-    d.register_sdm::<super::apx::SubNfRmr64>();
-    d.register_op::<super::apx::SubNfRmr8>();
-    d.register_asm::<super::apx::SubNfRmr8>();
-    d.register_sdm::<super::apx::SubNfRmr8>();
+    d.register_op::<super::apx::SubNfRmi>();
+    d.register_asm::<super::apx::SubNfRmi>();
+    d.register_sdm::<super::apx::SubNfRmi>();
+    d.register_op::<super::apx::SubNfRmr>();
+    d.register_asm::<super::apx::SubNfRmr>();
+    d.register_sdm::<super::apx::SubNfRmr>();
     d.register_op::<super::apx::SubNfRr>();
     d.register_asm::<super::apx::SubNfRr>();
     d.register_sdm::<super::apx::SubNfRr>();
-    d.register_op::<super::apx::SubNfRri16>();
-    d.register_asm::<super::apx::SubNfRri16>();
-    d.register_sdm::<super::apx::SubNfRri16>();
-    d.register_op::<super::apx::SubNfRri32>();
-    d.register_asm::<super::apx::SubNfRri32>();
-    d.register_sdm::<super::apx::SubNfRri32>();
-    d.register_op::<super::apx::SubNfRri64>();
-    d.register_asm::<super::apx::SubNfRri64>();
-    d.register_sdm::<super::apx::SubNfRri64>();
-    d.register_op::<super::apx::SubNfRri8>();
-    d.register_asm::<super::apx::SubNfRri8>();
-    d.register_sdm::<super::apx::SubNfRri8>();
-    d.register_op::<super::apx::SubNfRrm16>();
-    d.register_asm::<super::apx::SubNfRrm16>();
-    d.register_sdm::<super::apx::SubNfRrm16>();
-    d.register_op::<super::apx::SubNfRrm32>();
-    d.register_asm::<super::apx::SubNfRrm32>();
-    d.register_sdm::<super::apx::SubNfRrm32>();
-    d.register_op::<super::apx::SubNfRrm64>();
-    d.register_asm::<super::apx::SubNfRrm64>();
-    d.register_sdm::<super::apx::SubNfRrm64>();
-    d.register_op::<super::apx::SubNfRrm8>();
-    d.register_asm::<super::apx::SubNfRrm8>();
-    d.register_sdm::<super::apx::SubNfRrm8>();
-    d.register_op::<super::apx::SubNfRrr16>();
-    d.register_asm::<super::apx::SubNfRrr16>();
-    d.register_sdm::<super::apx::SubNfRrr16>();
-    d.register_op::<super::apx::SubNfRrr32>();
-    d.register_asm::<super::apx::SubNfRrr32>();
-    d.register_sdm::<super::apx::SubNfRrr32>();
-    d.register_op::<super::apx::SubNfRrr64>();
-    d.register_asm::<super::apx::SubNfRrr64>();
-    d.register_sdm::<super::apx::SubNfRrr64>();
-    d.register_op::<super::apx::SubNfRrr8>();
-    d.register_asm::<super::apx::SubNfRrr8>();
-    d.register_sdm::<super::apx::SubNfRrr8>();
+    d.register_op::<super::apx::SubNfRri>();
+    d.register_asm::<super::apx::SubNfRri>();
+    d.register_sdm::<super::apx::SubNfRri>();
+    d.register_op::<super::apx::SubNfRrm>();
+    d.register_asm::<super::apx::SubNfRrm>();
+    d.register_sdm::<super::apx::SubNfRrm>();
+    d.register_op::<super::apx::SubNfRrr>();
+    d.register_asm::<super::apx::SubNfRrr>();
+    d.register_sdm::<super::apx::SubNfRrr>();
     d.register_op::<super::scalar::SubRi>();
     d.register_asm::<super::scalar::SubRi>();
     d.register_sdm::<super::scalar::SubRi>();
@@ -9044,6 +6736,10 @@ fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Tcmmimfp16psRrr>();
     d.register_asm::<super::simd::Tcmmimfp16psRrr>();
     d.register_sdm::<super::simd::Tcmmimfp16psRrr>();
+}
+
+#[inline(never)]
+fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Tcmmrlfp16psRrr>();
     d.register_asm::<super::simd::Tcmmrlfp16psRrr>();
     d.register_sdm::<super::simd::Tcmmrlfp16psRrr>();
@@ -9101,10 +6797,6 @@ fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::TestMi>();
     d.register_asm::<super::scalar::TestMi>();
     d.register_sdm::<super::scalar::TestMi>();
-}
-
-#[inline(never)]
-fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::TestMr>();
     d.register_asm::<super::scalar::TestMr>();
     d.register_sdm::<super::scalar::TestMr>();
@@ -9144,60 +6836,24 @@ fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::system::TpauseR>();
     d.register_asm::<super::system::TpauseR>();
     d.register_sdm::<super::system::TpauseR>();
-    d.register_op::<super::apx::TzcntEvexRm16>();
-    d.register_asm::<super::apx::TzcntEvexRm16>();
-    d.register_sdm::<super::apx::TzcntEvexRm16>();
-    d.register_op::<super::apx::TzcntEvexRm32>();
-    d.register_asm::<super::apx::TzcntEvexRm32>();
-    d.register_sdm::<super::apx::TzcntEvexRm32>();
-    d.register_op::<super::apx::TzcntEvexRm64>();
-    d.register_asm::<super::apx::TzcntEvexRm64>();
-    d.register_sdm::<super::apx::TzcntEvexRm64>();
-    d.register_op::<super::apx::TzcntEvexRr16>();
-    d.register_asm::<super::apx::TzcntEvexRr16>();
-    d.register_sdm::<super::apx::TzcntEvexRr16>();
-    d.register_op::<super::apx::TzcntEvexRr32>();
-    d.register_asm::<super::apx::TzcntEvexRr32>();
-    d.register_sdm::<super::apx::TzcntEvexRr32>();
-    d.register_op::<super::apx::TzcntEvexRr64>();
-    d.register_asm::<super::apx::TzcntEvexRr64>();
-    d.register_sdm::<super::apx::TzcntEvexRr64>();
-    d.register_op::<super::apx::TzcntNfRm16>();
-    d.register_asm::<super::apx::TzcntNfRm16>();
-    d.register_sdm::<super::apx::TzcntNfRm16>();
-    d.register_op::<super::apx::TzcntNfRm32>();
-    d.register_asm::<super::apx::TzcntNfRm32>();
-    d.register_sdm::<super::apx::TzcntNfRm32>();
-    d.register_op::<super::apx::TzcntNfRm64>();
-    d.register_asm::<super::apx::TzcntNfRm64>();
-    d.register_sdm::<super::apx::TzcntNfRm64>();
-    d.register_op::<super::apx::TzcntNfRr16>();
-    d.register_asm::<super::apx::TzcntNfRr16>();
-    d.register_sdm::<super::apx::TzcntNfRr16>();
-    d.register_op::<super::apx::TzcntNfRr32>();
-    d.register_asm::<super::apx::TzcntNfRr32>();
-    d.register_sdm::<super::apx::TzcntNfRr32>();
-    d.register_op::<super::apx::TzcntNfRr64>();
-    d.register_asm::<super::apx::TzcntNfRr64>();
-    d.register_sdm::<super::apx::TzcntNfRr64>();
-    d.register_op::<super::scalar::TzcntRm16>();
-    d.register_asm::<super::scalar::TzcntRm16>();
-    d.register_sdm::<super::scalar::TzcntRm16>();
-    d.register_op::<super::scalar::TzcntRm32>();
-    d.register_asm::<super::scalar::TzcntRm32>();
-    d.register_sdm::<super::scalar::TzcntRm32>();
-    d.register_op::<super::scalar::TzcntRm64>();
-    d.register_asm::<super::scalar::TzcntRm64>();
-    d.register_sdm::<super::scalar::TzcntRm64>();
-    d.register_op::<super::scalar::TzcntRr16>();
-    d.register_asm::<super::scalar::TzcntRr16>();
-    d.register_sdm::<super::scalar::TzcntRr16>();
-    d.register_op::<super::scalar::TzcntRr32>();
-    d.register_asm::<super::scalar::TzcntRr32>();
-    d.register_sdm::<super::scalar::TzcntRr32>();
-    d.register_op::<super::scalar::TzcntRr64>();
-    d.register_asm::<super::scalar::TzcntRr64>();
-    d.register_sdm::<super::scalar::TzcntRr64>();
+    d.register_op::<super::apx::TzcntEvexRm>();
+    d.register_asm::<super::apx::TzcntEvexRm>();
+    d.register_sdm::<super::apx::TzcntEvexRm>();
+    d.register_op::<super::apx::TzcntEvexRr>();
+    d.register_asm::<super::apx::TzcntEvexRr>();
+    d.register_sdm::<super::apx::TzcntEvexRr>();
+    d.register_op::<super::apx::TzcntNfRm>();
+    d.register_asm::<super::apx::TzcntNfRm>();
+    d.register_sdm::<super::apx::TzcntNfRm>();
+    d.register_op::<super::apx::TzcntNfRr>();
+    d.register_asm::<super::apx::TzcntNfRr>();
+    d.register_sdm::<super::apx::TzcntNfRr>();
+    d.register_op::<super::scalar::TzcntRm>();
+    d.register_asm::<super::scalar::TzcntRm>();
+    d.register_sdm::<super::scalar::TzcntRm>();
+    d.register_op::<super::scalar::TzcntRr>();
+    d.register_asm::<super::scalar::TzcntRr>();
+    d.register_sdm::<super::scalar::TzcntRr>();
     d.register_op::<super::simd::TzmskRm>();
     d.register_asm::<super::simd::TzmskRm>();
     d.register_sdm::<super::simd::TzmskRm>();
@@ -9276,6 +6932,10 @@ fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::V4fnmaddpsRrm>();
     d.register_asm::<super::simd::V4fnmaddpsRrm>();
     d.register_sdm::<super::simd::V4fnmaddpsRrm>();
+}
+
+#[inline(never)]
+fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::V4fnmaddssRrm>();
     d.register_asm::<super::simd::V4fnmaddssRrm>();
     d.register_sdm::<super::simd::V4fnmaddssRrm>();
@@ -9297,10 +6957,6 @@ fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VaddphRrr>();
     d.register_asm::<super::simd::VaddphRrr>();
     d.register_sdm::<super::simd::VaddphRrr>();
-}
-
-#[inline(never)]
-fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VaddpsRrm>();
     d.register_asm::<super::simd::VaddpsRrm>();
     d.register_sdm::<super::simd::VaddpsRrm>();
@@ -9472,6 +7128,10 @@ fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vbroadcastf128Rm>();
     d.register_asm::<super::simd::Vbroadcastf128Rm>();
     d.register_sdm::<super::simd::Vbroadcastf128Rm>();
+}
+
+#[inline(never)]
+fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vbroadcastf32x2Rm>();
     d.register_asm::<super::simd::Vbroadcastf32x2Rm>();
     d.register_sdm::<super::simd::Vbroadcastf32x2Rm>();
@@ -9493,10 +7153,6 @@ fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vbroadcasti128Rm>();
     d.register_asm::<super::simd::Vbroadcasti128Rm>();
     d.register_sdm::<super::simd::Vbroadcasti128Rm>();
-}
-
-#[inline(never)]
-fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vbroadcasti32x2Rm>();
     d.register_asm::<super::simd::Vbroadcasti32x2Rm>();
     d.register_sdm::<super::simd::Vbroadcasti32x2Rm>();
@@ -9668,6 +7324,10 @@ fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvt2ph2hf8sRrm>();
     d.register_asm::<super::simd::Vcvt2ph2hf8sRrm>();
     d.register_sdm::<super::simd::Vcvt2ph2hf8sRrm>();
+}
+
+#[inline(never)]
+fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvt2ph2hf8sRrr>();
     d.register_asm::<super::simd::Vcvt2ph2hf8sRrr>();
     d.register_sdm::<super::simd::Vcvt2ph2hf8sRrr>();
@@ -9689,10 +7349,6 @@ fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtbf162iubsRr>();
     d.register_asm::<super::simd::Vcvtbf162iubsRr>();
     d.register_sdm::<super::simd::Vcvtbf162iubsRr>();
-}
-
-#[inline(never)]
-fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtbiasph2bf8Rrm>();
     d.register_asm::<super::simd::Vcvtbiasph2bf8Rrm>();
     d.register_sdm::<super::simd::Vcvtbiasph2bf8Rrm>();
@@ -9864,6 +7520,10 @@ fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtph2qqRm>();
     d.register_asm::<super::simd::Vcvtph2qqRm>();
     d.register_sdm::<super::simd::Vcvtph2qqRm>();
+}
+
+#[inline(never)]
+fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtph2qqRr>();
     d.register_asm::<super::simd::Vcvtph2qqRr>();
     d.register_sdm::<super::simd::Vcvtph2qqRr>();
@@ -9885,10 +7545,6 @@ fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtph2uwRr>();
     d.register_asm::<super::simd::Vcvtph2uwRr>();
     d.register_sdm::<super::simd::Vcvtph2uwRr>();
-}
-
-#[inline(never)]
-fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvtph2wRm>();
     d.register_asm::<super::simd::Vcvtph2wRm>();
     d.register_sdm::<super::simd::Vcvtph2wRm>();
@@ -10060,6 +7716,10 @@ fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttbf162ibsRm>();
     d.register_asm::<super::simd::Vcvttbf162ibsRm>();
     d.register_sdm::<super::simd::Vcvttbf162ibsRm>();
+}
+
+#[inline(never)]
+fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttbf162ibsRr>();
     d.register_asm::<super::simd::Vcvttbf162ibsRr>();
     d.register_sdm::<super::simd::Vcvttbf162ibsRr>();
@@ -10081,10 +7741,6 @@ fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttpd2dqsRr>();
     d.register_asm::<super::simd::Vcvttpd2dqsRr>();
     d.register_sdm::<super::simd::Vcvttpd2dqsRr>();
-}
-
-#[inline(never)]
-fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttpd2qqRm>();
     d.register_asm::<super::simd::Vcvttpd2qqRm>();
     d.register_sdm::<super::simd::Vcvttpd2qqRm>();
@@ -10256,6 +7912,10 @@ fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttsh2siRm>();
     d.register_asm::<super::simd::Vcvttsh2siRm>();
     d.register_sdm::<super::simd::Vcvttsh2siRm>();
+}
+
+#[inline(never)]
+fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttsh2siRr>();
     d.register_asm::<super::simd::Vcvttsh2siRr>();
     d.register_sdm::<super::simd::Vcvttsh2siRr>();
@@ -10277,10 +7937,6 @@ fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttss2sisRr>();
     d.register_asm::<super::simd::Vcvttss2sisRr>();
     d.register_sdm::<super::simd::Vcvttss2sisRr>();
-}
-
-#[inline(never)]
-fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vcvttss2usiRm>();
     d.register_asm::<super::simd::Vcvttss2usiRm>();
     d.register_sdm::<super::simd::Vcvttss2usiRm>();
@@ -10452,6 +8108,10 @@ fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vexp2psRm>();
     d.register_asm::<super::simd::Vexp2psRm>();
     d.register_sdm::<super::simd::Vexp2psRm>();
+}
+
+#[inline(never)]
+fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vexp2psRr>();
     d.register_asm::<super::simd::Vexp2psRr>();
     d.register_sdm::<super::simd::Vexp2psRr>();
@@ -10473,10 +8133,6 @@ fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vextractf128Rri>();
     d.register_asm::<super::simd::Vextractf128Rri>();
     d.register_sdm::<super::simd::Vextractf128Rri>();
-}
-
-#[inline(never)]
-fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vextractf32x4Mri>();
     d.register_asm::<super::simd::Vextractf32x4Mri>();
     d.register_sdm::<super::simd::Vextractf32x4Mri>();
@@ -10648,6 +8304,10 @@ fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmadd213psRrm>();
     d.register_asm::<super::simd::Vfmadd213psRrm>();
     d.register_sdm::<super::simd::Vfmadd213psRrm>();
+}
+
+#[inline(never)]
+fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmadd213psRrr>();
     d.register_asm::<super::simd::Vfmadd213psRrr>();
     d.register_sdm::<super::simd::Vfmadd213psRrr>();
@@ -10669,10 +8329,6 @@ fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmadd213ssRrr>();
     d.register_asm::<super::simd::Vfmadd213ssRrr>();
     d.register_sdm::<super::simd::Vfmadd213ssRrr>();
-}
-
-#[inline(never)]
-fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmadd231bf16Rrm>();
     d.register_asm::<super::simd::Vfmadd231bf16Rrm>();
     d.register_sdm::<super::simd::Vfmadd231bf16Rrm>();
@@ -10844,6 +8500,10 @@ fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmsub132pdRrm>();
     d.register_asm::<super::simd::Vfmsub132pdRrm>();
     d.register_sdm::<super::simd::Vfmsub132pdRrm>();
+}
+
+#[inline(never)]
+fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmsub132pdRrr>();
     d.register_asm::<super::simd::Vfmsub132pdRrr>();
     d.register_sdm::<super::simd::Vfmsub132pdRrr>();
@@ -10865,10 +8525,6 @@ fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmsub132sdRrr>();
     d.register_asm::<super::simd::Vfmsub132sdRrr>();
     d.register_sdm::<super::simd::Vfmsub132sdRrr>();
-}
-
-#[inline(never)]
-fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfmsub132shRrm>();
     d.register_asm::<super::simd::Vfmsub132shRrm>();
     d.register_sdm::<super::simd::Vfmsub132shRrm>();
@@ -11040,6 +8696,10 @@ fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfmsubpdRrmr>();
     d.register_asm::<super::simd::VfmsubpdRrmr>();
     d.register_sdm::<super::simd::VfmsubpdRrmr>();
+}
+
+#[inline(never)]
+fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfmsubpdRrrm>();
     d.register_asm::<super::simd::VfmsubpdRrrm>();
     d.register_sdm::<super::simd::VfmsubpdRrrm>();
@@ -11061,10 +8721,6 @@ fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfmsubsdRrrm>();
     d.register_asm::<super::simd::VfmsubsdRrrm>();
     d.register_sdm::<super::simd::VfmsubsdRrrm>();
-}
-
-#[inline(never)]
-fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfmsubsdRrrr>();
     d.register_asm::<super::simd::VfmsubsdRrrr>();
     d.register_sdm::<super::simd::VfmsubsdRrrr>();
@@ -11236,6 +8892,10 @@ fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfnmaddsdRrmr>();
     d.register_asm::<super::simd::VfnmaddsdRrmr>();
     d.register_sdm::<super::simd::VfnmaddsdRrmr>();
+}
+
+#[inline(never)]
+fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfnmaddsdRrrm>();
     d.register_asm::<super::simd::VfnmaddsdRrrm>();
     d.register_sdm::<super::simd::VfnmaddsdRrrm>();
@@ -11257,10 +8917,6 @@ fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfnmsub132bf16Rrr>();
     d.register_asm::<super::simd::Vfnmsub132bf16Rrr>();
     d.register_sdm::<super::simd::Vfnmsub132bf16Rrr>();
-}
-
-#[inline(never)]
-fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vfnmsub132pdRrm>();
     d.register_asm::<super::simd::Vfnmsub132pdRrm>();
     d.register_sdm::<super::simd::Vfnmsub132pdRrm>();
@@ -11432,6 +9088,10 @@ fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfpclassphRmi>();
     d.register_asm::<super::simd::VfpclassphRmi>();
     d.register_sdm::<super::simd::VfpclassphRmi>();
+}
+
+#[inline(never)]
+fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfpclassphRri>();
     d.register_asm::<super::simd::VfpclassphRri>();
     d.register_sdm::<super::simd::VfpclassphRri>();
@@ -11453,10 +9113,6 @@ fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfpclassshRri>();
     d.register_asm::<super::simd::VfpclassshRri>();
     d.register_sdm::<super::simd::VfpclassshRri>();
-}
-
-#[inline(never)]
-fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VfpclassssRmi>();
     d.register_asm::<super::simd::VfpclassssRmi>();
     d.register_sdm::<super::simd::VfpclassssRmi>();
@@ -11628,6 +9284,10 @@ fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VhsubpdRrm>();
     d.register_asm::<super::simd::VhsubpdRrm>();
     d.register_sdm::<super::simd::VhsubpdRrm>();
+}
+
+#[inline(never)]
+fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VhsubpdRrr>();
     d.register_asm::<super::simd::VhsubpdRrr>();
     d.register_sdm::<super::simd::VhsubpdRrr>();
@@ -11649,10 +9309,6 @@ fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vinsertf32x4Rrri>();
     d.register_asm::<super::simd::Vinsertf32x4Rrri>();
     d.register_sdm::<super::simd::Vinsertf32x4Rrri>();
-}
-
-#[inline(never)]
-fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vinsertf32x8Rrmi>();
     d.register_asm::<super::simd::Vinsertf32x8Rrmi>();
     d.register_sdm::<super::simd::Vinsertf32x8Rrmi>();
@@ -11824,6 +9480,10 @@ fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VminmaxssRrmi>();
     d.register_asm::<super::simd::VminmaxssRrmi>();
     d.register_sdm::<super::simd::VminmaxssRrmi>();
+}
+
+#[inline(never)]
+fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VminmaxssRrri>();
     d.register_asm::<super::simd::VminmaxssRrri>();
     d.register_sdm::<super::simd::VminmaxssRrri>();
@@ -11845,10 +9505,6 @@ fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VminpsRrr>();
     d.register_asm::<super::simd::VminpsRrr>();
     d.register_sdm::<super::simd::VminpsRrr>();
-}
-
-#[inline(never)]
-fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VminsdRrm>();
     d.register_asm::<super::simd::VminsdRrm>();
     d.register_sdm::<super::simd::VminsdRrm>();
@@ -12020,6 +9676,10 @@ fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VmovmskpsRr>();
     d.register_asm::<super::simd::VmovmskpsRr>();
     d.register_sdm::<super::simd::VmovmskpsRr>();
+}
+
+#[inline(never)]
+fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VmovntdqMr>();
     d.register_asm::<super::simd::VmovntdqMr>();
     d.register_sdm::<super::simd::VmovntdqMr>();
@@ -12041,10 +9701,6 @@ fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VmovqRg>();
     d.register_asm::<super::simd::VmovqRg>();
     d.register_sdm::<super::simd::VmovqRg>();
-}
-
-#[inline(never)]
-fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VmovqRm>();
     d.register_asm::<super::simd::VmovqRm>();
     d.register_sdm::<super::simd::VmovqRm>();
@@ -12216,6 +9872,10 @@ fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VorpdRrr>();
     d.register_asm::<super::simd::VorpdRrr>();
     d.register_sdm::<super::simd::VorpdRrr>();
+}
+
+#[inline(never)]
+fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VorpsRrm>();
     d.register_asm::<super::simd::VorpsRrm>();
     d.register_sdm::<super::simd::VorpsRrm>();
@@ -12237,10 +9897,6 @@ fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vp4dpwssdRrm>();
     d.register_asm::<super::simd::Vp4dpwssdRrm>();
     d.register_sdm::<super::simd::Vp4dpwssdRrm>();
-}
-
-#[inline(never)]
-fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vp4dpwssdsRrm>();
     d.register_asm::<super::simd::Vp4dpwssdsRrm>();
     d.register_sdm::<super::simd::Vp4dpwssdsRrm>();
@@ -12412,6 +10068,10 @@ fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpblendmdRrr>();
     d.register_asm::<super::simd::VpblendmdRrr>();
     d.register_sdm::<super::simd::VpblendmdRrr>();
+}
+
+#[inline(never)]
+fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpblendmqRrm>();
     d.register_asm::<super::simd::VpblendmqRrm>();
     d.register_sdm::<super::simd::VpblendmqRrm>();
@@ -12433,10 +10093,6 @@ fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpblendwRrmi>();
     d.register_asm::<super::simd::VpblendwRrmi>();
     d.register_sdm::<super::simd::VpblendwRrmi>();
-}
-
-#[inline(never)]
-fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpblendwRrri>();
     d.register_asm::<super::simd::VpblendwRrri>();
     d.register_sdm::<super::simd::VpblendwRrri>();
@@ -12608,6 +10264,10 @@ fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpcmpgtqKrm>();
     d.register_asm::<super::simd::VpcmpgtqKrm>();
     d.register_sdm::<super::simd::VpcmpgtqKrm>();
+}
+
+#[inline(never)]
+fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpcmpgtqKrr>();
     d.register_asm::<super::simd::VpcmpgtqKrr>();
     d.register_sdm::<super::simd::VpcmpgtqKrr>();
@@ -12629,10 +10289,6 @@ fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpcmpgtwRrr>();
     d.register_asm::<super::simd::VpcmpgtwRrr>();
     d.register_sdm::<super::simd::VpcmpgtwRrr>();
-}
-
-#[inline(never)]
-fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpcmpistriRmi>();
     d.register_asm::<super::simd::VpcmpistriRmi>();
     d.register_sdm::<super::simd::VpcmpistriRmi>();
@@ -12804,6 +10460,10 @@ fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpdpbuudRrm>();
     d.register_asm::<super::simd::VpdpbuudRrm>();
     d.register_sdm::<super::simd::VpdpbuudRrm>();
+}
+
+#[inline(never)]
+fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpdpbuudRrr>();
     d.register_asm::<super::simd::VpdpbuudRrr>();
     d.register_sdm::<super::simd::VpdpbuudRrr>();
@@ -12825,10 +10485,6 @@ fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpdpwssdsRrr>();
     d.register_asm::<super::simd::VpdpwssdsRrr>();
     d.register_sdm::<super::simd::VpdpwssdsRrr>();
-}
-
-#[inline(never)]
-fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpdpwsudRrm>();
     d.register_asm::<super::simd::VpdpwsudRrm>();
     d.register_sdm::<super::simd::VpdpwsudRrm>();
@@ -13000,6 +10656,10 @@ fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vpermt2bRrm>();
     d.register_asm::<super::simd::Vpermt2bRrm>();
     d.register_sdm::<super::simd::Vpermt2bRrm>();
+}
+
+#[inline(never)]
+fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vpermt2bRrr>();
     d.register_asm::<super::simd::Vpermt2bRrr>();
     d.register_sdm::<super::simd::Vpermt2bRrr>();
@@ -13021,10 +10681,6 @@ fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vpermt2psRrr>();
     d.register_asm::<super::simd::Vpermt2psRrr>();
     d.register_sdm::<super::simd::Vpermt2psRrr>();
-}
-
-#[inline(never)]
-fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vpermt2qRrm>();
     d.register_asm::<super::simd::Vpermt2qRrm>();
     d.register_sdm::<super::simd::Vpermt2qRrm>();
@@ -13196,6 +10852,10 @@ fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VphaddwdRm>();
     d.register_asm::<super::simd::VphaddwdRm>();
     d.register_sdm::<super::simd::VphaddwdRm>();
+}
+
+#[inline(never)]
+fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VphaddwdRr>();
     d.register_asm::<super::simd::VphaddwdRr>();
     d.register_sdm::<super::simd::VphaddwdRr>();
@@ -13217,10 +10877,6 @@ fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VphsubbwRr>();
     d.register_asm::<super::simd::VphsubbwRr>();
     d.register_sdm::<super::simd::VphsubbwRr>();
-}
-
-#[inline(never)]
-fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VphsubdRrm>();
     d.register_asm::<super::simd::VphsubdRrm>();
     d.register_sdm::<super::simd::VphsubdRrm>();
@@ -13392,6 +11048,10 @@ fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmaskmovqMrr>();
     d.register_asm::<super::simd::VpmaskmovqMrr>();
     d.register_sdm::<super::simd::VpmaskmovqMrr>();
+}
+
+#[inline(never)]
+fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmaskmovqRrm>();
     d.register_asm::<super::simd::VpmaskmovqRrm>();
     d.register_sdm::<super::simd::VpmaskmovqRrm>();
@@ -13413,10 +11073,6 @@ fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmaxsqRrr>();
     d.register_asm::<super::simd::VpmaxsqRrr>();
     d.register_sdm::<super::simd::VpmaxsqRrr>();
-}
-
-#[inline(never)]
-fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmaxswRrm>();
     d.register_asm::<super::simd::VpmaxswRrm>();
     d.register_sdm::<super::simd::VpmaxswRrm>();
@@ -13588,6 +11244,10 @@ fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmovsxbdRm>();
     d.register_asm::<super::simd::VpmovsxbdRm>();
     d.register_sdm::<super::simd::VpmovsxbdRm>();
+}
+
+#[inline(never)]
+fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmovsxbdRr>();
     d.register_asm::<super::simd::VpmovsxbdRr>();
     d.register_sdm::<super::simd::VpmovsxbdRr>();
@@ -13609,10 +11269,6 @@ fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmovsxdqRr>();
     d.register_asm::<super::simd::VpmovsxdqRr>();
     d.register_sdm::<super::simd::VpmovsxdqRr>();
-}
-
-#[inline(never)]
-fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpmovsxwdRm>();
     d.register_asm::<super::simd::VpmovsxwdRm>();
     d.register_sdm::<super::simd::VpmovsxwdRm>();
@@ -13784,6 +11440,10 @@ fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpopcntwRr>();
     d.register_asm::<super::simd::VpopcntwRr>();
     d.register_sdm::<super::simd::VpopcntwRr>();
+}
+
+#[inline(never)]
+fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VporRrm>();
     d.register_asm::<super::simd::VporRrm>();
     d.register_sdm::<super::simd::VporRrm>();
@@ -13805,10 +11465,6 @@ fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VppermRrmr>();
     d.register_asm::<super::simd::VppermRrmr>();
     d.register_sdm::<super::simd::VppermRrmr>();
-}
-
-#[inline(never)]
-fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VppermRrrm>();
     d.register_asm::<super::simd::VppermRrrm>();
     d.register_sdm::<super::simd::VppermRrrm>();
@@ -13980,6 +11636,10 @@ fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpshlbRmr>();
     d.register_asm::<super::simd::VpshlbRmr>();
     d.register_sdm::<super::simd::VpshlbRmr>();
+}
+
+#[inline(never)]
+fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpshlbRrm>();
     d.register_asm::<super::simd::VpshlbRrm>();
     d.register_sdm::<super::simd::VpshlbRrm>();
@@ -14001,10 +11661,6 @@ fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpshlddRrri>();
     d.register_asm::<super::simd::VpshlddRrri>();
     d.register_sdm::<super::simd::VpshlddRrri>();
-}
-
-#[inline(never)]
-fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpshldqRrmi>();
     d.register_asm::<super::simd::VpshldqRrmi>();
     d.register_sdm::<super::simd::VpshldqRrmi>();
@@ -14176,6 +11832,10 @@ fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpsllvqRrm>();
     d.register_asm::<super::simd::VpsllvqRrm>();
     d.register_sdm::<super::simd::VpsllvqRrm>();
+}
+
+#[inline(never)]
+fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpsllvqRrr>();
     d.register_asm::<super::simd::VpsllvqRrr>();
     d.register_sdm::<super::simd::VpsllvqRrr>();
@@ -14197,10 +11857,6 @@ fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpsllwRrr>();
     d.register_asm::<super::simd::VpsllwRrr>();
     d.register_sdm::<super::simd::VpsllwRrr>();
-}
-
-#[inline(never)]
-fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpsradRmi>();
     d.register_asm::<super::simd::VpsradRmi>();
     d.register_sdm::<super::simd::VpsradRmi>();
@@ -14372,6 +12028,10 @@ fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpternlogqRrmi>();
     d.register_asm::<super::simd::VpternlogqRrmi>();
     d.register_sdm::<super::simd::VpternlogqRrmi>();
+}
+
+#[inline(never)]
+fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VpternlogqRrri>();
     d.register_asm::<super::simd::VpternlogqRrri>();
     d.register_sdm::<super::simd::VpternlogqRrri>();
@@ -14393,10 +12053,6 @@ fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VptestmdRrr>();
     d.register_asm::<super::simd::VptestmdRrr>();
     d.register_sdm::<super::simd::VptestmdRrr>();
-}
-
-#[inline(never)]
-fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VptestmqRrm>();
     d.register_asm::<super::simd::VptestmqRrm>();
     d.register_sdm::<super::simd::VptestmqRrm>();
@@ -14568,6 +12224,10 @@ fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vrcp28ssRrm>();
     d.register_asm::<super::simd::Vrcp28ssRrm>();
     d.register_sdm::<super::simd::Vrcp28ssRrm>();
+}
+
+#[inline(never)]
+fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vrcp28ssRrr>();
     d.register_asm::<super::simd::Vrcp28ssRrr>();
     d.register_sdm::<super::simd::Vrcp28ssRrr>();
@@ -14589,10 +12249,6 @@ fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VrcppsRr>();
     d.register_asm::<super::simd::VrcppsRr>();
     d.register_sdm::<super::simd::VrcppsRr>();
-}
-
-#[inline(never)]
-fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VrcpshRrm>();
     d.register_asm::<super::simd::VrcpshRrm>();
     d.register_sdm::<super::simd::VrcpshRrm>();
@@ -14764,6 +12420,10 @@ fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vrsqrtbf16Rm>();
     d.register_asm::<super::simd::Vrsqrtbf16Rm>();
     d.register_sdm::<super::simd::Vrsqrtbf16Rm>();
+}
+
+#[inline(never)]
+fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::Vrsqrtbf16Rr>();
     d.register_asm::<super::simd::Vrsqrtbf16Rr>();
     d.register_sdm::<super::simd::Vrsqrtbf16Rr>();
@@ -14785,10 +12445,6 @@ fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VrsqrtshRrr>();
     d.register_asm::<super::simd::VrsqrtshRrr>();
     d.register_sdm::<super::simd::VrsqrtshRrr>();
-}
-
-#[inline(never)]
-fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VrsqrtssRrm>();
     d.register_asm::<super::simd::VrsqrtssRrm>();
     d.register_sdm::<super::simd::VrsqrtssRrm>();
@@ -14960,6 +12616,10 @@ fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VsqrtshRrr>();
     d.register_asm::<super::simd::VsqrtshRrr>();
     d.register_sdm::<super::simd::VsqrtshRrr>();
+}
+
+#[inline(never)]
+fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VsqrtssRrm>();
     d.register_asm::<super::simd::VsqrtssRrm>();
     d.register_sdm::<super::simd::VsqrtssRrm>();
@@ -14981,10 +12641,6 @@ fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VsubpdRrr>();
     d.register_asm::<super::simd::VsubpdRrr>();
     d.register_sdm::<super::simd::VsubpdRrr>();
-}
-
-#[inline(never)]
-fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::VsubphRrm>();
     d.register_asm::<super::simd::VsubphRrm>();
     d.register_sdm::<super::simd::VsubphRrm>();
@@ -15156,15 +12812,13 @@ fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::XaddRr>();
     d.register_asm::<super::scalar::XaddRr>();
     d.register_sdm::<super::scalar::XaddRr>();
-    d.register_op::<super::scalar::XchgFr16>();
-    d.register_asm::<super::scalar::XchgFr16>();
-    d.register_sdm::<super::scalar::XchgFr16>();
-    d.register_op::<super::scalar::XchgFr32>();
-    d.register_asm::<super::scalar::XchgFr32>();
-    d.register_sdm::<super::scalar::XchgFr32>();
-    d.register_op::<super::scalar::XchgFr64>();
-    d.register_asm::<super::scalar::XchgFr64>();
-    d.register_sdm::<super::scalar::XchgFr64>();
+}
+
+#[inline(never)]
+fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
+    d.register_op::<super::scalar::XchgFr>();
+    d.register_asm::<super::scalar::XchgFr>();
+    d.register_sdm::<super::scalar::XchgFr>();
     d.register_op::<super::scalar::XchgMr>();
     d.register_asm::<super::scalar::XchgMr>();
     d.register_sdm::<super::scalar::XchgMr>();
@@ -15177,10 +12831,6 @@ fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Xcryptcfb>();
     d.register_asm::<super::scalar::Xcryptcfb>();
     d.register_sdm::<super::scalar::Xcryptcfb>();
-}
-
-#[inline(never)]
-fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::scalar::Xcryptctr>();
     d.register_asm::<super::scalar::Xcryptctr>();
     d.register_sdm::<super::scalar::Xcryptctr>();
@@ -15232,138 +12882,48 @@ fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::apx::XorNfRm>();
     d.register_asm::<super::apx::XorNfRm>();
     d.register_sdm::<super::apx::XorNfRm>();
-    d.register_op::<super::apx::XorNfRmi16>();
-    d.register_asm::<super::apx::XorNfRmi16>();
-    d.register_sdm::<super::apx::XorNfRmi16>();
-    d.register_op::<super::apx::XorNfRmi32>();
-    d.register_asm::<super::apx::XorNfRmi32>();
-    d.register_sdm::<super::apx::XorNfRmi32>();
-    d.register_op::<super::apx::XorNfRmi64>();
-    d.register_asm::<super::apx::XorNfRmi64>();
-    d.register_sdm::<super::apx::XorNfRmi64>();
-    d.register_op::<super::apx::XorNfRmi8>();
-    d.register_asm::<super::apx::XorNfRmi8>();
-    d.register_sdm::<super::apx::XorNfRmi8>();
-    d.register_op::<super::apx::XorNfRmr16>();
-    d.register_asm::<super::apx::XorNfRmr16>();
-    d.register_sdm::<super::apx::XorNfRmr16>();
-    d.register_op::<super::apx::XorNfRmr32>();
-    d.register_asm::<super::apx::XorNfRmr32>();
-    d.register_sdm::<super::apx::XorNfRmr32>();
-    d.register_op::<super::apx::XorNfRmr64>();
-    d.register_asm::<super::apx::XorNfRmr64>();
-    d.register_sdm::<super::apx::XorNfRmr64>();
-    d.register_op::<super::apx::XorNfRmr8>();
-    d.register_asm::<super::apx::XorNfRmr8>();
-    d.register_sdm::<super::apx::XorNfRmr8>();
+    d.register_op::<super::apx::XorNfRmi>();
+    d.register_asm::<super::apx::XorNfRmi>();
+    d.register_sdm::<super::apx::XorNfRmi>();
+    d.register_op::<super::apx::XorNfRmr>();
+    d.register_asm::<super::apx::XorNfRmr>();
+    d.register_sdm::<super::apx::XorNfRmr>();
     d.register_op::<super::apx::XorNfRr>();
     d.register_asm::<super::apx::XorNfRr>();
     d.register_sdm::<super::apx::XorNfRr>();
-    d.register_op::<super::apx::XorNfRri16>();
-    d.register_asm::<super::apx::XorNfRri16>();
-    d.register_sdm::<super::apx::XorNfRri16>();
-    d.register_op::<super::apx::XorNfRri32>();
-    d.register_asm::<super::apx::XorNfRri32>();
-    d.register_sdm::<super::apx::XorNfRri32>();
-    d.register_op::<super::apx::XorNfRri64>();
-    d.register_asm::<super::apx::XorNfRri64>();
-    d.register_sdm::<super::apx::XorNfRri64>();
-    d.register_op::<super::apx::XorNfRri8>();
-    d.register_asm::<super::apx::XorNfRri8>();
-    d.register_sdm::<super::apx::XorNfRri8>();
-    d.register_op::<super::apx::XorNfRrm16>();
-    d.register_asm::<super::apx::XorNfRrm16>();
-    d.register_sdm::<super::apx::XorNfRrm16>();
-    d.register_op::<super::apx::XorNfRrm32>();
-    d.register_asm::<super::apx::XorNfRrm32>();
-    d.register_sdm::<super::apx::XorNfRrm32>();
-    d.register_op::<super::apx::XorNfRrm64>();
-    d.register_asm::<super::apx::XorNfRrm64>();
-    d.register_sdm::<super::apx::XorNfRrm64>();
-    d.register_op::<super::apx::XorNfRrm8>();
-    d.register_asm::<super::apx::XorNfRrm8>();
-    d.register_sdm::<super::apx::XorNfRrm8>();
-    d.register_op::<super::apx::XorNfRrr16>();
-    d.register_asm::<super::apx::XorNfRrr16>();
-    d.register_sdm::<super::apx::XorNfRrr16>();
-    d.register_op::<super::apx::XorNfRrr32>();
-    d.register_asm::<super::apx::XorNfRrr32>();
-    d.register_sdm::<super::apx::XorNfRrr32>();
-    d.register_op::<super::apx::XorNfRrr64>();
-    d.register_asm::<super::apx::XorNfRrr64>();
-    d.register_sdm::<super::apx::XorNfRrr64>();
-    d.register_op::<super::apx::XorNfRrr8>();
-    d.register_asm::<super::apx::XorNfRrr8>();
-    d.register_sdm::<super::apx::XorNfRrr8>();
+    d.register_op::<super::apx::XorNfRri>();
+    d.register_asm::<super::apx::XorNfRri>();
+    d.register_sdm::<super::apx::XorNfRri>();
+    d.register_op::<super::apx::XorNfRrm>();
+    d.register_asm::<super::apx::XorNfRrm>();
+    d.register_sdm::<super::apx::XorNfRrm>();
+    d.register_op::<super::apx::XorNfRrr>();
+    d.register_asm::<super::apx::XorNfRrr>();
+    d.register_sdm::<super::apx::XorNfRrr>();
     d.register_op::<super::scalar::XorRi>();
     d.register_asm::<super::scalar::XorRi>();
     d.register_sdm::<super::scalar::XorRi>();
     d.register_op::<super::scalar::XorRm>();
     d.register_asm::<super::scalar::XorRm>();
     d.register_sdm::<super::scalar::XorRm>();
-    d.register_op::<super::apx::XorRmi16>();
-    d.register_asm::<super::apx::XorRmi16>();
-    d.register_sdm::<super::apx::XorRmi16>();
-    d.register_op::<super::apx::XorRmi32>();
-    d.register_asm::<super::apx::XorRmi32>();
-    d.register_sdm::<super::apx::XorRmi32>();
-    d.register_op::<super::apx::XorRmi64>();
-    d.register_asm::<super::apx::XorRmi64>();
-    d.register_sdm::<super::apx::XorRmi64>();
-    d.register_op::<super::apx::XorRmi8>();
-    d.register_asm::<super::apx::XorRmi8>();
-    d.register_sdm::<super::apx::XorRmi8>();
-    d.register_op::<super::apx::XorRmr16>();
-    d.register_asm::<super::apx::XorRmr16>();
-    d.register_sdm::<super::apx::XorRmr16>();
-    d.register_op::<super::apx::XorRmr32>();
-    d.register_asm::<super::apx::XorRmr32>();
-    d.register_sdm::<super::apx::XorRmr32>();
-    d.register_op::<super::apx::XorRmr64>();
-    d.register_asm::<super::apx::XorRmr64>();
-    d.register_sdm::<super::apx::XorRmr64>();
-    d.register_op::<super::apx::XorRmr8>();
-    d.register_asm::<super::apx::XorRmr8>();
-    d.register_sdm::<super::apx::XorRmr8>();
+    d.register_op::<super::apx::XorRmi>();
+    d.register_asm::<super::apx::XorRmi>();
+    d.register_sdm::<super::apx::XorRmi>();
+    d.register_op::<super::apx::XorRmr>();
+    d.register_asm::<super::apx::XorRmr>();
+    d.register_sdm::<super::apx::XorRmr>();
     d.register_op::<super::scalar::XorRr>();
     d.register_asm::<super::scalar::XorRr>();
     d.register_sdm::<super::scalar::XorRr>();
-    d.register_op::<super::apx::XorRri16>();
-    d.register_asm::<super::apx::XorRri16>();
-    d.register_sdm::<super::apx::XorRri16>();
-    d.register_op::<super::apx::XorRri32>();
-    d.register_asm::<super::apx::XorRri32>();
-    d.register_sdm::<super::apx::XorRri32>();
-    d.register_op::<super::apx::XorRri64>();
-    d.register_asm::<super::apx::XorRri64>();
-    d.register_sdm::<super::apx::XorRri64>();
-    d.register_op::<super::apx::XorRri8>();
-    d.register_asm::<super::apx::XorRri8>();
-    d.register_sdm::<super::apx::XorRri8>();
-    d.register_op::<super::apx::XorRrm16>();
-    d.register_asm::<super::apx::XorRrm16>();
-    d.register_sdm::<super::apx::XorRrm16>();
-    d.register_op::<super::apx::XorRrm32>();
-    d.register_asm::<super::apx::XorRrm32>();
-    d.register_sdm::<super::apx::XorRrm32>();
-    d.register_op::<super::apx::XorRrm64>();
-    d.register_asm::<super::apx::XorRrm64>();
-    d.register_sdm::<super::apx::XorRrm64>();
-    d.register_op::<super::apx::XorRrm8>();
-    d.register_asm::<super::apx::XorRrm8>();
-    d.register_sdm::<super::apx::XorRrm8>();
-    d.register_op::<super::apx::XorRrr16>();
-    d.register_asm::<super::apx::XorRrr16>();
-    d.register_sdm::<super::apx::XorRrr16>();
-    d.register_op::<super::apx::XorRrr32>();
-    d.register_asm::<super::apx::XorRrr32>();
-    d.register_sdm::<super::apx::XorRrr32>();
-    d.register_op::<super::apx::XorRrr64>();
-    d.register_asm::<super::apx::XorRrr64>();
-    d.register_sdm::<super::apx::XorRrr64>();
-    d.register_op::<super::apx::XorRrr8>();
-    d.register_asm::<super::apx::XorRrr8>();
-    d.register_sdm::<super::apx::XorRrr8>();
+    d.register_op::<super::apx::XorRri>();
+    d.register_asm::<super::apx::XorRri>();
+    d.register_sdm::<super::apx::XorRri>();
+    d.register_op::<super::apx::XorRrm>();
+    d.register_asm::<super::apx::XorRrm>();
+    d.register_sdm::<super::apx::XorRrm>();
+    d.register_op::<super::apx::XorRrr>();
+    d.register_asm::<super::apx::XorRrr>();
+    d.register_sdm::<super::apx::XorRrr>();
     d.register_op::<super::simd::XorpdRm>();
     d.register_asm::<super::simd::XorpdRm>();
     d.register_sdm::<super::simd::XorpdRm>();
@@ -15373,10 +12933,6 @@ fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::XorpsRm>();
     d.register_asm::<super::simd::XorpsRm>();
     d.register_sdm::<super::simd::XorpsRm>();
-}
-
-#[inline(never)]
-fn register_part_78<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<super::simd::XorpsRr>();
     d.register_asm::<super::simd::XorpsRr>();
     d.register_sdm::<super::simd::XorpsRr>();

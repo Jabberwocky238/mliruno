@@ -1033,7 +1033,7 @@ ALU_ACC = {"add", "adc", "and", "cmp", "or", "sbb", "sub", "xor", "test"}
 
 
 # J23 试点（SPEC 12.23）：先只把这些助记符按宽度拆开的族合成一个 op，量过 release 编译时间与产物再扩到全部；None 为全部合并
-WIDE_PILOT = {"add", "sub"}
+WIDE_PILOT = None
 
 
 def wide_unfit(name, members, taken, ops):
@@ -1144,7 +1144,7 @@ def rust_op_wide(name, members):
     lines.append("")
     # 只在部分宽度才有的隐式结果是 `Option<Type>`（宏的寄存器类型结果只能是单个）
     any_opt_res = any(id_opt[nm] for nm in idn)
-    ctx_items = (["Type"] if any_opt_res else []) + (["ValueId"] if use_pos or has_mem or has_mask or fread or iu else [])
+    ctx_items = (["Ty"] if any_opt_res else []) + (["ValueId"] if use_pos or has_mem or has_mask or fread or iu else [])
     if ctx_items:
         lines.append("use mlircontext::%s;" % (ctx_items[0] if len(ctx_items) == 1 else "{%s}" % ", ".join(ctx_items)))
         lines.append("")
@@ -1217,7 +1217,7 @@ def rust_op_wide(name, members):
     for j, t in enumerate(defs):
         lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
     for nm in idn:
-        lines += ["    /// 隐式写的 `%s`%s" % (nm, "（只在部分宽度；类型是那个宽度的 `%s`）" % idty[nm] if id_opt[nm] else ""), "    #[dtype]", "    pub %s_out: %s," % (nm, "Option<Type<'static>>" if id_opt[nm] else idty[nm])]
+        lines += ["    /// 隐式写的 `%s`%s" % (nm, "（只在部分宽度；类型是那个宽度的 `%s`）" % idty[nm] if id_opt[nm] else ""), "    #[dtype]", "    pub %s_out: %s," % (nm, "Option<Ty>" if id_opt[nm] else idty[nm])]
     if fwrite:
         lines += ["    /// 条件标志结果", "    #[dtype]", "    pub eflags: Eflags,"]
     if kwb:
@@ -1285,7 +1285,7 @@ def rust_op_wide(name, members):
     lines.append('        let Some((roles, flags)) = spec(self.width) else { return Err(PrintError::new(format!("%s：没有 {} 位的形式", self.width.bits()))) };' % full)
     lines.append("        let (defs, uses) = match self.width {")
     for p in per:
-        dl = [("self.eflags.to_type()" if d == "eflags" else d) for d in defs_of(p, lambda f, t, o: "self.%s.clone().unwrap_or_else(|| %s::default().to_type())" % (f, t) if o else "self.%s.to_type()" % f)]
+        dl = [("self.eflags.to_type()" if d == "eflags" else d) for d in defs_of(p, lambda f, t, o: "self.%s.map_or_else(|| %s::default().to_type(), |x| ssa.interners().legacy_type(x).clone())" % (f, t) if o else "self.%s.to_type()" % f)]
         ul = uses_of(p, lambda f, o: "self.%s%s" % (f, ".unwrap_or_default()" if o else ""))
         lines.append("            %s => (vec![%s], vec![%s])," % (WIDTH[p["bits"]], ", ".join(dl), ", ".join(ul)))
     if not every:
@@ -1327,7 +1327,7 @@ def rust_op_wide(name, members):
     for p in per:
         fs = uses_of(p, lambda f, o: "%s: %s" % (f, "u.next()" if o else "u.next().unwrap_or_default()"))
         fs += cf
-        for d in defs_of(p, lambda f, t, o: "%s: t.next().cloned()" % f if o else "%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (f, t)):
+        for d in defs_of(p, lambda f, t, o: "%s: t.next().map(|x| ssa.interners().legacy_ty(x))" % f if o else "%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (f, t)):
             fs.append("eflags: Eflags" if d == "eflags" else d)
         lines.append("            %s => Self { %s, ..Self::default() }," % (WIDTH[p["bits"]], ", ".join(fs)))
     if not every:

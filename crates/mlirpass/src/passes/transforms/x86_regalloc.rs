@@ -104,11 +104,11 @@ struct X86 {
 impl X86 {
     fn new() -> Self {
         let mut roles = Roles::default();
-        roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::LeaRm64>();
+        roles.add::<x86::MovRr>().add::<x86::MovapsRr>().add::<x86::LeaRm>();
         roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>().add::<x86::Invoke>();
         roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
         roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
-        roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>().add::<x86::MovzxRm32>();
+        roles.add::<x86::MovsxRm>().add::<x86::MovsxdRm>().add::<x86::MovzxRm>();
         add_two_address(&mut roles);
         Self { roles, unwind: false }
     }
@@ -129,7 +129,7 @@ impl<'a> MachineOp<'a> for x86::MovapsRr {
 }
 
 /// `lea rd, [sp + k]`
-impl<'a> MachineOp<'a> for x86::LeaRm64 {
+impl<'a> MachineOp<'a> for x86::LeaRm {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
@@ -256,7 +256,7 @@ impl<'a> MachineOp<'a> for x86::MovdquMr {
     }
 }
 
-impl<'a> MachineOp<'a> for x86::MovsxRm64 {
+impl<'a> MachineOp<'a> for x86::MovsxRm {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
@@ -268,13 +268,7 @@ impl<'a> MachineOp<'a> for x86::MovsxdRm {
     }
 }
 
-impl<'a> MachineOp<'a> for x86::MovzxRm64 {
-    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
-        sp_disp(self.base, self.index, &self.addr, sp)
-    }
-}
-
-impl<'a> MachineOp<'a> for x86::MovzxRm32 {
+impl<'a> MachineOp<'a> for x86::MovzxRm {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }
@@ -398,7 +392,7 @@ impl Isa for X86 {
 
     /// `lea rd, [base + v]`（位移 32 位；不改条件标志）
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {
-        cx.val(c, &x86::LeaRm64 { base: Some(base), index: None, addr: disp(v), dst: Gpr::q(rd), ..Default::default() })
+        cx.val(c, &x86::LeaRm { base: Some(base), index: None, addr: disp(v), width: x86::OpWidth::W64, dst: Gpr::q(rd), ..Default::default() })
     }
 
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool) {

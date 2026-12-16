@@ -23,9 +23,10 @@ const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };
 
 /// 地址拆成（基址, 位移）：基址是 `lea` 基址 + 常量时折进去
 pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
-    if let Some(l) = e.rw.ssa().value(v).defining::<x86::LeaRm64>()
+    if let Some(l) = e.rw.ssa().value(v).defining::<x86::LeaRm>()
         && let (Some(b), None, Disp::Imm(k)) = (l.base, l.index, &l.addr.disp)
         && !l.addr.rip
+        && l.width == x86::OpWidth::W64
         && l.dst.num.is_none()
     {
         return (b, at(*k));
@@ -55,11 +56,11 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, 
     let base = Some(b);
     let d = Gpr { size: Size::D, num: None };
     match c {
-        Class::X(1 | 8) if sext => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 1, dst: XV, ..Default::default() }),
-        Class::X(16) if sext => e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() }),
+        Class::X(1 | 8) if sext => e.v(&x86::MovsxRm { base, index: None, addr, msize: 1, width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
+        Class::X(16) if sext => e.v(&x86::MovsxRm { base, index: None, addr, msize: 2, width: x86::OpWidth::W64, dst: XV, ..Default::default() }),
         Class::X(32) if sext => e.v(&x86::MovsxdRm { base, index: None, addr, dst: XV, ..Default::default() }),
-        Class::X(1 | 8) => e.v(&x86::MovzxRm32 { base, index: None, addr, msize: 1, dst: d, ..Default::default() }),
-        Class::X(16) => e.v(&x86::MovzxRm32 { base, index: None, addr, msize: 2, dst: d, ..Default::default() }),
+        Class::X(1 | 8) => e.v(&x86::MovzxRm { base, index: None, addr, msize: 1, width: x86::OpWidth::W32, dst: d, ..Default::default() }),
+        Class::X(16) => e.v(&x86::MovzxRm { base, index: None, addr, msize: 2, width: x86::OpWidth::W32, dst: d, ..Default::default() }),
         Class::X(32) => e.v(&x86::MovRm { base, addr, rd: d, ..Default::default() }),
         Class::X(_) => e.v(&x86::MovRm { base, addr, rd: XV, ..Default::default() }),
         Class::F32 => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
@@ -69,7 +70,7 @@ pub(super) fn mem_load(e: &mut Emit<'_, '_, '_>, c: Class, (b, addr): (ValueId, 
         Class::V { bits: 64, .. } => e.v(&x86::MovsdRm { base, index: None, addr, dst: VV, ..Default::default() }),
         Class::V { bits: 32, .. } => e.v(&x86::MovssRm { base, index: None, addr, dst: VV, ..Default::default() }),
         Class::V { .. } => {
-            let w = e.v(&x86::MovsxRm64 { base, index: None, addr, msize: 2, dst: XV, ..Default::default() });
+            let w = e.v(&x86::MovsxRm { base, index: None, addr, msize: 2, width: x86::OpWidth::W64, dst: XV, ..Default::default() });
             e.v(&x86::MovdRg { src1: w, dst: VV, ..Default::default() })
         }
     }
