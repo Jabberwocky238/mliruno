@@ -1036,12 +1036,43 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     continue;
                 }
                 let tied = block_ops[at + 1..].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
-                if tied {
+                // 只在下沉真能消掉重叠时沉：某个操作数沿前驱的另一条出边还活着（quicksort 出口块还读旧指针）。否则沉下去只是
+                // 让本来能删掉的空边块留下来，回边多一条 `b`（cg-r23 regstat：kern::ops 的计数环各多 8 条 `b`）
+                let succs: Vec<BlockId> = block_ops.last().map(|&t| self.ssa().op(t).successors().to_vec()).unwrap_or_default();
+                let live_elsewhere = ins.iter().any(|&x| succs.iter().any(|&s| s != e && self.live_into(x, s)));
+                if tied || !live_elsewhere {
                     continue;
                 }
                 self.cx.ssa.op_mut(d).move_to(At::Before(j));
             }
         }
+    }
+
+    /// 值 `x` 在块 `s` 入口活着：从 `s` 出发、不经 `x` 的定义块能走到它的某个用处（SSA：定义支配用处，回到定义块就是新的一圈）
+    fn live_into(&self, x: ValueId, s: BlockId) -> bool {
+        let def_block = match self.ssa().value(x).defining_op() {
+            Some(d) => self.ssa().op(d).parent_block(),
+            None => match self.ssa().value(x).def() {
+                mlirformat::Def::Arg(b, _) => Some(b),
+                _ => None,
+            },
+        };
+        let users: Vec<BlockId> = self.ssa().value(x).uses().iter().filter_map(|u| self.ssa().op(u.op).parent_block()).collect();
+        let mut seen: Vec<BlockId> = Vec::new();
+        let mut work = vec![s];
+        while let Some(b) = work.pop() {
+            if Some(b) == def_block || seen.contains(&b) {
+                continue;
+            }
+            seen.push(b);
+            if users.contains(&b) {
+                return true;
+            }
+            if let Some(t) = self.ssa().block(b).ops().last() {
+                work.extend(self.ssa().op(t).successors().iter().copied());
+            }
+        }
+        false
     }
 
     /// 入口块把参数（定死寄存器的入口块参数）拷进虚拟寄存器、两者跨调用活着时，参数在别处的用处（operand 寄存器可任意换的 op）
