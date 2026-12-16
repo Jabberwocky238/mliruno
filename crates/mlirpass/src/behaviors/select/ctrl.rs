@@ -113,12 +113,21 @@ impl<'a> Select<'a> for llvm::CondBrOp {
             } else {
                 llvm::CondBrOp { condition: x, true_dest: r.true_dest, true_dest_operands: r.true_dest_operands.clone(), false_dest: cont, ..Default::default() }
             };
-            e.rw().create_at(&first, At::End(from));
+            let f1 = e.rw().create_at(&first, At::End(from));
             let second = llvm::CondBrOp { condition: y, branch_weights: r.branch_weights.clone(), ..r.clone() };
-            e.rw().create(&second, op);
+            let f2 = e.rw().create(&second, op);
             e.rw().erase(op);
             if let Some(d) = logic {
                 erase_if_dead(e, d);
+            }
+            // 后判的比较挪进新块（紧挨它的跳转，好合进跳转：比较只给这一条用，操作数都在拆点之前定义）
+            if let Some(d) = e.rw().ssa().value(y).defining_op() {
+                e.rw().move_before(d, f2);
+            }
+            // 新建的两条 `llvm.cond_br` 改写器不会回头再选（选指令进行到一半新建的 op 不进工作表），当场选掉：
+            // 不然它们和喂它们的比较都留在 llvm 层（f43104f5d 编 regex_lite / miniz_oxide 报 `llvm.icmp` 没能转换）
+            if !first.select(f1, e) || !second.select(f2, e) {
+                return false;
             }
             return true;
         }
