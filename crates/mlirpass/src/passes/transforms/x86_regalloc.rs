@@ -108,7 +108,7 @@ impl X86 {
         roles.add::<x86::Call>().add::<x86::CallR64>().add::<x86::Ret>().add::<x86::JccRel32>().add::<x86::Fallthrough>().add::<x86::Invoke>();
         roles.add::<x86::MovRm>().add::<x86::MovMr>().add::<x86::MovMi>().add::<x86::MovsdRm>().add::<x86::MovsdMr>().add::<x86::MovssRm>().add::<x86::MovssMr>();
         roles.add::<x86::MovupsRm>().add::<x86::MovupsMr>().add::<x86::MovdquRm>().add::<x86::MovdquMr>();
-        roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>();
+        roles.add::<x86::MovsxRm64>().add::<x86::MovsxdRm>().add::<x86::MovzxRm64>().add::<x86::MovzxRm32>();
         add_two_address(&mut roles);
         Self { roles, unwind: false }
     }
@@ -269,6 +269,12 @@ impl<'a> MachineOp<'a> for x86::MovsxdRm {
 }
 
 impl<'a> MachineOp<'a> for x86::MovzxRm64 {
+    fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
+        sp_disp(self.base, self.index, &self.addr, sp)
+    }
+}
+
+impl<'a> MachineOp<'a> for x86::MovzxRm32 {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         sp_disp(self.base, self.index, &self.addr, sp)
     }

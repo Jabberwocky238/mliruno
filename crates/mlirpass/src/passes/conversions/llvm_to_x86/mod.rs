@@ -116,8 +116,30 @@ impl SelectTarget for X86Select {
         }
     }
 
+    fn join(&self, ssa: &mut SsaCfg<'_>, root: OpId) {
+        join_widths(ssa, root);
+    }
+
     fn removable(&self, name: &str) -> bool {
         name.starts_with("x86.") && !has_effects(name)
+    }
+}
+
+/// 虚拟通用寄存器的成对转换 `!x86.r32`（或 r8 / r16 / r64）→ llvm 值 → 另一宽度的虚拟通用寄存器：同一个寄存器，读的位宽由
+/// 读它的指令定（窄整数高位不定义，见 `emit.rs`；`setcc` 的 8 位结果本来就这样按 64 位读），直接接上；余下的交给
+/// `ReconcileUnrealizedCasts`（同 aarch64 的虚拟 w → x）
+fn join_widths(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let virt = |t: &Type<'_>| mlirformat::dialects::x86::Gpr::try_from(t).is_ok_and(|g| g.num.is_none());
+    for o in super::Split::ops_within(ssa, root, &[]) {
+        let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
+        let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
+        let (x, out) = (*x, *out);
+        let Some(first) = ssa.value(x).defining::<UnrealizedConversionCast>() else { continue };
+        let [src] = first.inputs[..] else { continue };
+        let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
+        if a != b && virt(a) && virt(b) {
+            ssa.value_mut(out).replace_all_uses(src);
+        }
     }
 }
 
