@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.idiv_evex_r",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0 F6 /7 | EVEX.128.66.MAP4.W0 F7 /7 | EVEX.128.MAP4.W0 F7 /7 | EVEX.128.MAP4.W1 F7 /7",
+    mcfmt = "w8: EVEX.128.MAP4.W0 F6 /7 | w16: EVEX.128.66.MAP4.W0 F7 /7 | w32: EVEX.128.MAP4.W0 F7 /7 | w64: EVEX.128.MAP4.W1 F7 /7",
     asmfmt = "{evex} idiv r8 | {evex} idiv r16 | {evex} idiv r32 | {evex} idiv r64",
     op_en = "M"
 )]
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for IdivEvexR {
             OpWidth::W32 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.src1, self.rax, self.rdx.unwrap_or_default()]),
             OpWidth::W64 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.src1, self.rax, self.rdx.unwrap_or_default()]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.idiv_evex_r")
     }
 

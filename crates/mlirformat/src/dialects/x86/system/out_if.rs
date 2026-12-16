@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.out_if",
     generic_only,
-    mcfmt = "E6 ib | 66 E7 ib o16 | E7 ib o32",
+    mcfmt = "w8: E6 ib | w16: 66 E7 ib o16 | w32: E7 ib o32",
     asmfmt = "out imm8, <al> | out imm8, <ax> | out imm8, <eax>",
     op_en = "IF"
 )]
@@ -54,7 +54,7 @@ impl<'a> SdmInsn<'a> for OutIf {
             OpWidth::W32 => (vec![], vec![self.rax]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.out_if")
     }
 

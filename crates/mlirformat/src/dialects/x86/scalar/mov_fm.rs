@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.mov_fm",
     generic_only,
-    mcfmt = "A0 id N.E. | 66 A1 id o16 N.E. | A1 id o32 N.E.",
+    mcfmt = "w8: A0 id N.E. | w16: 66 A1 id o16 N.E. | w32: A1 id o32 N.E.",
     asmfmt = "mov <al>, m8 | mov <ax>, m16 | mov <eax>, m32",
     op_en = "FA",
     traits(AttrSizedOperandSegments)
@@ -62,7 +62,7 @@ impl<'a> SdmInsn<'a> for MovFm {
             OpWidth::W32 => (vec![self.rax_out.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.mov_fm")
     }
 

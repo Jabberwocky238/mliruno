@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.sbb_mr",
     generic_only,
-    mcfmt = "66 19 /r o16 | F0 66 19 /r o16 | 19 /r o32 | F0 19 /r o32 | REX.W 19 /r | F0 REX.W 19 /r | 18 /r | F0 18 /r",
+    mcfmt = "w16: 66 19 /r o16 | w16: F0 66 19 /r o16 | w32: 19 /r o32 | w32: F0 19 /r o32 | w64: REX.W 19 /r | w64: F0 REX.W 19 /r | w8: 18 /r | w8: F0 18 /r",
     asmfmt = "sbb m16, r16 | lock sbb m16, r16 | sbb m32, r32 | lock sbb m32, r32 | sbb m64, r64 | lock sbb m64, r64 | sbb m8, r8 | lock sbb m8, r8",
     op_en = "MR",
     traits(AttrSizedOperandSegments)
@@ -49,13 +49,15 @@ const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[], kwb:
 
 impl<'a> SdmInsn<'a> for SbbMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.flags], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: self.width, ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.flags], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: self.width, group: self.width.map_or(0, OpWidth::bits), ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.sbb_mr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        const ROW_WIDTH: &[OpWidth] = &[OpWidth::W16, OpWidth::W16, OpWidth::W32, OpWidth::W32, OpWidth::W64, OpWidth::W64, OpWidth::W8, OpWidth::W8];
+        let width = ROW_WIDTH.get(d.row).copied();
         let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.sbb_mr")?;
         let mut u = v.uses.iter().copied();
-        Ok(Self { src1: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, width, eflags: Eflags, ..Self::default() })
     }
 }

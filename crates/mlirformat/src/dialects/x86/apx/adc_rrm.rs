@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.adc_rrm",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 12 /r | EVEX.128.66.MAP4.W0.ND 13 /r | EVEX.128.MAP4.W0.ND 13 /r | EVEX.128.MAP4.W1.ND 13 /r",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 12 /r | w16: EVEX.128.66.MAP4.W0.ND 13 /r | w32: EVEX.128.MAP4.W0.ND 13 /r | w64: EVEX.128.MAP4.W1.ND 13 /r",
     asmfmt = "adc r8, r8, m8 | adc r16, r16, m16 | adc r32, r32, m32 | adc r64, r64, m64",
     op_en = "VRM",
     disp8n = "1",
@@ -72,7 +72,7 @@ impl<'a> SdmInsn<'a> for AdcRrm {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.flags]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.flags]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.adc_rrm")
     }
 

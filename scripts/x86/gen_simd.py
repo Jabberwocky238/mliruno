@@ -786,7 +786,10 @@ def rust_op(name, rows, ir=None):
         if role in ("Use", "Tied"):
             uses.append(i)
     optional = (2 if has_mem else 0) + (2 if has_mask else 0)
-    mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
+    # J26 的带宽度属性的 op：各行的宽度（读的通用寄存器的位宽），各行带宽度组 `w<位数>:`，编码时只在 `width` 那几行里选；
+    # 读回时按读到的行填 `width`（不留 None：否则按读到的值的类型定宽度，值可能是整个寄存器）
+    row_w = [next(v for _, k, v in y["ops"] if k == "R") for y in rows] if gw else []
+    mcfmt = " | ".join(("w%d: " % row_w[i] if gw else "") + y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for i, y in enumerate(rows))
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
     lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "t": "tile 寄存器", "s": "x87 的 st(i)", "y": "段寄存器", "c": "控制寄存器", "d": "调试寄存器", "q": "串指令的内存"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
@@ -943,11 +946,15 @@ def rust_op(name, rows, ir=None):
         vals.append("enc: self.enc")
     if gw:
         vals.append("width: self.width")
+        vals.append("group: self.width.map_or(0, OpWidth::bits)")
     lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals) if vals else "        let v = Vals::default();")
     lines.append('        args(ROLES, FLAGS, &v, ssa, "%s")' % full)
     lines.append("    }")
     lines.append("")
     lines.append("    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {")
+    if gw:
+        lines.append("        const ROW_WIDTH: &[OpWidth] = &[%s];" % ", ".join("OpWidth::W%d" % b for b in row_w))
+        lines.append("        let width = ROW_WIDTH.get(d.row).copied();")
     bind_at = len(lines)
     if ul:
         lines.append("        let mut u = v.uses.iter().copied();")
@@ -986,6 +993,8 @@ def rust_op(name, rows, ir=None):
         fields.append("dfv: v.dfv.unwrap_or(0)")
     if len(rows) > 1:
         fields.append("enc: v.enc")
+    if gw:
+        fields.append("width")
     for j, ty in enumerate(defs):
         fields.append("%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % ("dst" if j == 0 else "dst%d" % (j + 1), ty))
     for x, t in zip(idefs, idef_tys):
@@ -1134,7 +1143,8 @@ def rust_op_wide(name, members):
     idn, idty, id_opt = union("idefs")
     optional = (2 if has_mem else 0) + (2 if has_mask else 0) + sum(1 for _, o in use_pos if o) + sum(1 for nm in iu if iu_opt[nm])
     opt_results = sum(1 for nm in idn if id_opt[nm])
-    mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
+    # 各行带宽度组 `w<位数>:`：编码时只在 op 的宽度那几行里选（写死的累加器、moffs 这类行，操作数看不出宽度）
+    mcfmt = " | ".join("w%d: " % b + y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for b, y in zip(row_width, rows))
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
     lines.append("//! `%s`：`%s`（%s；%s 位）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "t": "tile 寄存器"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "")) or "无操作数", " / ".join(str(b) for b in widths)))
@@ -1280,6 +1290,7 @@ def rust_op_wide(name, members):
     if has_dfv:
         common.append("dfv: Some(self.dfv)")
     common.append("enc: self.enc")
+    common.append("group: self.width.bits()")
     lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
     lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
     lines.append('        let Some((roles, flags)) = spec(self.width) else { return Err(PrintError::new(format!("%s：没有 {} 位的形式", self.width.bits()))) };' % full)

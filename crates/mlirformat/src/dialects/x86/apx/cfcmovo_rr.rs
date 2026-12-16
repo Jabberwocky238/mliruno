@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cfcmovo_rr",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.NF 40 /r | EVEX.128.66.MAP4.W0 40 /r (RM) | EVEX.128.MAP4.W0.NF 40 /r | EVEX.128.MAP4.W0 40 /r (RM) | EVEX.128.MAP4.W1.NF 40 /r | EVEX.128.MAP4.W1 40 /r (RM)",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0.NF 40 /r | w16: EVEX.128.66.MAP4.W0 40 /r (RM) | w32: EVEX.128.MAP4.W0.NF 40 /r | w32: EVEX.128.MAP4.W0 40 /r (RM) | w64: EVEX.128.MAP4.W1.NF 40 /r | w64: EVEX.128.MAP4.W1 40 /r (RM)",
     asmfmt = "cfcmovo r16, r16 | cfcmovo r16, r16 | cfcmovo r32, r32 | cfcmovo r32, r32 | cfcmovo r64, r64 | cfcmovo r64, r64",
     op_en = "MR"
 )]
@@ -59,7 +59,7 @@ impl<'a> SdmInsn<'a> for CfcmovoRr {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2, self.flags]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.cfcmovo_rr")
     }
 

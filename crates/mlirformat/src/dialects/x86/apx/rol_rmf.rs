@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.rol_rmf",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND D2 /0 | EVEX.128.66.MAP4.W0.ND D3 /0 | EVEX.128.MAP4.W0.ND D3 /0 | EVEX.128.MAP4.W1.ND D3 /0",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND D2 /0 | w16: EVEX.128.66.MAP4.W0.ND D3 /0 | w32: EVEX.128.MAP4.W0.ND D3 /0 | w64: EVEX.128.MAP4.W1.ND D3 /0",
     asmfmt = "rol r8, m8, <cl> | rol r16, m16, <cl> | rol r32, m32, <cl> | rol r64, m64, <cl>",
     op_en = "VMF",
     disp8n = "1",
@@ -70,7 +70,7 @@ impl<'a> SdmInsn<'a> for RolRmf {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.rcx]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.rcx]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.rol_rmf")
     }
 

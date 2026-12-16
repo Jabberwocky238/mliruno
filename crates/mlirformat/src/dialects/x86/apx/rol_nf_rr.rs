@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.rol_nf_rr",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.ND.NF D1 /0 | EVEX.128.MAP4.W0.ND.NF D1 /0 | EVEX.128.MAP4.W1.ND.NF D1 /0",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0.ND.NF D1 /0 | w32: EVEX.128.MAP4.W0.ND.NF D1 /0 | w64: EVEX.128.MAP4.W1.ND.NF D1 /0",
     asmfmt = "{nf} rol r16, r16 | {nf} rol r32, r32 | {nf} rol r64, r64",
     op_en = "VM"
 )]
@@ -57,7 +57,7 @@ impl<'a> SdmInsn<'a> for RolNfRr {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.rol_nf_rr")
     }
 

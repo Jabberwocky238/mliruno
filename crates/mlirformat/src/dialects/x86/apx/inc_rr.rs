@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.inc_rr",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND FE /0 | EVEX.128.66.MAP4.W0.ND FF /0 | EVEX.128.MAP4.W0.ND FF /0 | EVEX.128.MAP4.W1.ND FF /0",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND FE /0 | w16: EVEX.128.66.MAP4.W0.ND FF /0 | w32: EVEX.128.MAP4.W0.ND FF /0 | w64: EVEX.128.MAP4.W1.ND FF /0",
     asmfmt = "inc r8, r8 | inc r16, r16 | inc r32, r32 | inc r64, r64",
     op_en = "VM"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for IncRr {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.inc_rr")
     }
 

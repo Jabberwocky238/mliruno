@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cfcmova_rrm",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.ND.NF 47 /r | EVEX.128.MAP4.W0.ND.NF 47 /r | EVEX.128.MAP4.W1.ND.NF 47 /r",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0.ND.NF 47 /r | w32: EVEX.128.MAP4.W0.ND.NF 47 /r | w64: EVEX.128.MAP4.W1.ND.NF 47 /r",
     asmfmt = "cfcmova r16, r16, m16 | cfcmova r32, r32, m32 | cfcmova r64, r64, m64",
     op_en = "VRM",
     disp8n = "1",
@@ -69,7 +69,7 @@ impl<'a> SdmInsn<'a> for CfcmovaRrm {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2, self.flags]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.cfcmova_rrm")
     }
 

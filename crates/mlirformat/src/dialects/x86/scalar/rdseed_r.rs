@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.rdseed_r",
     generic_only,
-    mcfmt = "66 0F C7 /7 o16 | 0F C7 /7 o32 | REX.W 0F C7 /7",
+    mcfmt = "w16: 66 0F C7 /7 o16 | w32: 0F C7 /7 o32 | w64: REX.W 0F C7 /7",
     asmfmt = "rdseed r16 | rdseed r32 | rdseed r64",
     op_en = "M"
 )]
@@ -58,7 +58,7 @@ impl<'a> SdmInsn<'a> for RdseedR {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.rdseed_r")
     }
 

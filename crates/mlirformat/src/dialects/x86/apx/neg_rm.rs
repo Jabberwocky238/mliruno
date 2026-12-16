@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.neg_rm",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND F6 /3 | EVEX.128.66.MAP4.W0.ND F7 /3 | EVEX.128.MAP4.W0.ND F7 /3 | EVEX.128.MAP4.W1.ND F7 /3",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND F6 /3 | w16: EVEX.128.66.MAP4.W0.ND F7 /3 | w32: EVEX.128.MAP4.W0.ND F7 /3 | w64: EVEX.128.MAP4.W1.ND F7 /3",
     asmfmt = "neg r8, m8 | neg r16, m16 | neg r32, m32 | neg r64, m64",
     op_en = "VM",
     disp8n = "1",
@@ -68,7 +68,7 @@ impl<'a> SdmInsn<'a> for NegRm {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.neg_rm")
     }
 

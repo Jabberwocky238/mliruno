@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.not_rr",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND F6 /2 | EVEX.128.66.MAP4.W0.ND F7 /2 | EVEX.128.MAP4.W0.ND F7 /2 | EVEX.128.MAP4.W1.ND F7 /2",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND F6 /2 | w16: EVEX.128.66.MAP4.W0.ND F7 /2 | w32: EVEX.128.MAP4.W0.ND F7 /2 | w64: EVEX.128.MAP4.W1.ND F7 /2",
     asmfmt = "not r8, r8 | not r16, r16 | not r32, r32 | not r64, r64",
     op_en = "VM"
 )]
@@ -57,7 +57,7 @@ impl<'a> SdmInsn<'a> for NotRr {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.not_rr")
     }
 

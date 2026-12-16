@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.xchg_fr",
     generic_only,
-    mcfmt = "66 90+rd o16 | 90+rd o32 | REX.W 90+rd",
+    mcfmt = "w16: 66 90+rd o16 | w32: 90+rd o32 | w64: REX.W 90+rd",
     asmfmt = "xchg <ax>, r16 | xchg <eax>, r32 | xchg <rax>, r64",
     op_en = "FO"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for XchgFr {
             OpWidth::W64 => (vec![self.dst.to_type(), self.rax_out.to_type()], vec![self.src2, self.rax]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.xchg_fr")
     }
 

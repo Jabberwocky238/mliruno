@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.popcnt_evex_rm",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0 88 /r | EVEX.128.MAP4.W0 88 /r | EVEX.128.MAP4.W1 88 /r",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0 88 /r | w32: EVEX.128.MAP4.W0 88 /r | w64: EVEX.128.MAP4.W1 88 /r",
     asmfmt = "{evex} popcnt r16, m16 | {evex} popcnt r32, m32 | {evex} popcnt r64, m64",
     op_en = "RM",
     disp8n = "1",
@@ -68,7 +68,7 @@ impl<'a> SdmInsn<'a> for PopcntEvexRm {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.popcnt_evex_rm")
     }
 

@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.lsl_rr",
     generic_only,
-    mcfmt = "66 0F 03 /r o16 | 0F 03 /r o32 | REX.W 0F 03 /r",
+    mcfmt = "w16: 66 0F 03 /r o16 | w32: 0F 03 /r o32 | w64: REX.W 0F 03 /r",
     asmfmt = "lsl r16, r16 | lsl r32, r16 | lsl r64, r16",
     op_en = "RM"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for LslRr {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.lsl_rr")
     }
 

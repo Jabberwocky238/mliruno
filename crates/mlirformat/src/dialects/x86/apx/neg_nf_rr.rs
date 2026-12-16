@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.neg_nf_rr",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF F6 /3 | EVEX.128.66.MAP4.W0.ND.NF F7 /3 | EVEX.128.MAP4.W0.ND.NF F7 /3 | EVEX.128.MAP4.W1.ND.NF F7 /3",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF F6 /3 | w16: EVEX.128.66.MAP4.W0.ND.NF F7 /3 | w32: EVEX.128.MAP4.W0.ND.NF F7 /3 | w64: EVEX.128.MAP4.W1.ND.NF F7 /3",
     asmfmt = "{nf} neg r8, r8 | {nf} neg r16, r16 | {nf} neg r32, r32 | {nf} neg r64, r64",
     op_en = "VM"
 )]
@@ -57,7 +57,7 @@ impl<'a> SdmInsn<'a> for NegNfRr {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.neg_nf_rr")
     }
 

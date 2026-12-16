@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.sbb_rmi",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 80 /3 ib | EVEX.128.66.MAP4.W0.ND 83 /3 ib | EVEX.128.66.MAP4.W0.ND 81 /3 iw | EVEX.128.MAP4.W0.ND 83 /3 ib | EVEX.128.MAP4.W0.ND 81 /3 id | EVEX.128.MAP4.W1.ND 81 /3 id | EVEX.128.MAP4.W1.ND 83 /3 ib",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 80 /3 ib | w16: EVEX.128.66.MAP4.W0.ND 83 /3 ib | w16: EVEX.128.66.MAP4.W0.ND 81 /3 iw | w32: EVEX.128.MAP4.W0.ND 83 /3 ib | w32: EVEX.128.MAP4.W0.ND 81 /3 id | w64: EVEX.128.MAP4.W1.ND 81 /3 id | w64: EVEX.128.MAP4.W1.ND 83 /3 ib",
     asmfmt = "sbb r8, m8, imm8 | sbb r16, m16, imm16 | sbb r16, m16, imm16 | sbb r32, m32, imm32 | sbb r32, m32, imm32 | sbb r64, m64, imm64 | sbb r64, m64, imm64",
     op_en = "VMI",
     disp8n = "1",
@@ -73,7 +73,7 @@ impl<'a> SdmInsn<'a> for SbbRmi {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.flags]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.flags]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.sbb_rmi")
     }
 

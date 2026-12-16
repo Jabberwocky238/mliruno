@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.movbe_rm",
     generic_only,
-    mcfmt = "66 0F 38 F0 /r o16 | EVEX.128.66.MAP4.W0 60 /r | 0F 38 F0 /r o32 | EVEX.128.MAP4.W0 60 /r | REX.W 0F 38 F0 /r | EVEX.128.MAP4.W1 60 /r",
+    mcfmt = "w16: 66 0F 38 F0 /r o16 | w16: EVEX.128.66.MAP4.W0 60 /r | w32: 0F 38 F0 /r o32 | w32: EVEX.128.MAP4.W0 60 /r | w64: REX.W 0F 38 F0 /r | w64: EVEX.128.MAP4.W1 60 /r",
     asmfmt = "movbe r16, m16 | movbe r16, m16 | movbe r32, m32 | movbe r32, m32 | movbe r64, m64 | movbe r64, m64",
     op_en = "RM",
     disp8n = "1",
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for MovbeRm {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.movbe_rm")
     }
 

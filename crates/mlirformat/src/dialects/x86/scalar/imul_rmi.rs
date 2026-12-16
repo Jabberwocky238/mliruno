@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.imul_rmi",
     generic_only,
-    mcfmt = "66 69 /r iw o16 | 66 6B /r ib o16 | 69 /r id o32 | 6B /r ib o32 | REX.W 69 /r id | REX.W 6B /r ib",
+    mcfmt = "w16: 66 69 /r iw o16 | w16: 66 6B /r ib o16 | w32: 69 /r id o32 | w32: 6B /r ib o32 | w64: REX.W 69 /r id | w64: REX.W 6B /r ib",
     asmfmt = "imul r16, m16, imm16 | imul r16, m16, imm16 | imul r32, m32, imm32 | imul r32, m32, imm32 | imul r64, m64, imm64 | imul r64, m64, imm64",
     op_en = "RMI",
     traits(AttrSizedOperandSegments)
@@ -70,7 +70,7 @@ impl<'a> SdmInsn<'a> for ImulRmi {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.imul_rmi")
     }
 

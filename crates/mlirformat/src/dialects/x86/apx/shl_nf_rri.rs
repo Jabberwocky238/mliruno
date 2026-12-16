@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shl_nf_rri",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF C0 /4 ib | EVEX.128.66.MAP4.W0.ND.NF C1 /4 ib | EVEX.128.MAP4.W0.ND.NF C1 /4 ib | EVEX.128.MAP4.W1.ND.NF C1 /4 ib",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF C0 /4 ib | w16: EVEX.128.66.MAP4.W0.ND.NF C1 /4 ib | w32: EVEX.128.MAP4.W0.ND.NF C1 /4 ib | w64: EVEX.128.MAP4.W1.ND.NF C1 /4 ib",
     asmfmt = "{nf} shl r8, r8, imm8 | {nf} shl r16, r16, imm8 | {nf} shl r32, r32, imm8 | {nf} shl r64, r64, imm8",
     op_en = "VMI"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for ShlNfRri {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.shl_nf_rri")
     }
 

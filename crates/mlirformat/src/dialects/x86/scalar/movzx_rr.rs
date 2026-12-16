@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.movzx_rr",
     generic_only,
-    mcfmt = "66 0F B6 /r o16 | 0F B7 /r o32 | 0F B6 /r o32 | REX.W 0F B7 /r | REX.W 0F B6 /r",
+    mcfmt = "w16: 66 0F B6 /r o16 | w32: 0F B7 /r o32 | w32: 0F B6 /r o32 | w64: REX.W 0F B7 /r | w64: REX.W 0F B6 /r",
     asmfmt = "movzx r16, r8 | movzx r32, r16 | movzx r32, r8 | movzx r64, r16 | movzx r64, r8",
     op_en = "RM"
 )]
@@ -57,7 +57,7 @@ impl<'a> SdmInsn<'a> for MovzxRr {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.movzx_rr")
     }
 

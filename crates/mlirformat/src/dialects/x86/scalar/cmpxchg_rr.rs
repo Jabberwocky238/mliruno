@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmpxchg_rr",
     generic_only,
-    mcfmt = "0F B0 /r | F0 0F B0 /r | 66 0F B1 /r o16 | F0 66 0F B1 /r o16 | 0F B1 /r o32 | F0 0F B1 /r o32 | REX.W 0F B1 /r | F0 REX.W 0F B1 /r",
+    mcfmt = "w8: 0F B0 /r | w8: F0 0F B0 /r | w16: 66 0F B1 /r o16 | w16: F0 66 0F B1 /r o16 | w32: 0F B1 /r o32 | w32: F0 0F B1 /r o32 | w64: REX.W 0F B1 /r | w64: F0 REX.W 0F B1 /r",
     asmfmt = "cmpxchg r8, r8 | lock cmpxchg r8, r8 | cmpxchg r16, r16 | lock cmpxchg r16, r16 | cmpxchg r32, r32 | lock cmpxchg r32, r32 | cmpxchg r64, r64 | lock cmpxchg r64, r64",
     op_en = "MR"
 )]
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for CmpxchgRr {
             OpWidth::W32 => (vec![self.dst.to_type(), self.rax_out.to_type(), self.eflags.to_type()], vec![self.src2, self.rax]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.rax_out.to_type(), self.eflags.to_type()], vec![self.src2, self.rax]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.cmpxchg_rr")
     }
 

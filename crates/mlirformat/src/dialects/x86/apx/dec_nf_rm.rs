@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.dec_nf_rm",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF FE /1 | EVEX.128.66.MAP4.W0.ND.NF FF /1 | EVEX.128.MAP4.W0.ND.NF FF /1 | EVEX.128.MAP4.W1.ND.NF FF /1",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF FE /1 | w16: EVEX.128.66.MAP4.W0.ND.NF FF /1 | w32: EVEX.128.MAP4.W0.ND.NF FF /1 | w64: EVEX.128.MAP4.W1.ND.NF FF /1",
     asmfmt = "{nf} dec r8, m8 | {nf} dec r16, m16 | {nf} dec r32, m32 | {nf} dec r64, m64",
     op_en = "VM",
     disp8n = "1",
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for DecNfRm {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.dec_nf_rm")
     }
 

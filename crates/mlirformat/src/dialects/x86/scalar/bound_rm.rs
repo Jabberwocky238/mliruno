@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.bound_rm",
     generic_only,
-    mcfmt = "66 62 /r o16 N.E. | 62 /r o32 N.E.",
+    mcfmt = "w16: 66 62 /r o16 N.E. | w32: 62 /r o32 N.E.",
     asmfmt = "bound r16, m16 | bound r32, m32",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
@@ -62,7 +62,7 @@ impl<'a> SdmInsn<'a> for BoundRm {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.bound_rm")
     }
 

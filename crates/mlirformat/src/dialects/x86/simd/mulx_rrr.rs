@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.mulx_rrr",
     generic_only,
-    mcfmt = "VEX.128.F2.0F38.W0 F6 /r | EVEX.128.F2.0F38.W0 F6 /r | VEX.128.F2.0F38.W1 F6 /r | EVEX.128.F2.0F38.W1 F6 /r",
+    mcfmt = "w32: VEX.128.F2.0F38.W0 F6 /r | w32: EVEX.128.F2.0F38.W0 F6 /r | w64: VEX.128.F2.0F38.W1 F6 /r | w64: EVEX.128.F2.0F38.W1 F6 /r",
     asmfmt = "mulx r32, r32, r32 | mulx r32, r32, r32 | mulx r64, r64, r64 | mulx r64, r64, r64",
     op_en = "RVM"
 )]
@@ -58,7 +58,7 @@ impl<'a> SdmInsn<'a> for MulxRrr {
             OpWidth::W64 => (vec![self.dst.to_type(), self.dst2.to_type()], vec![self.src3, self.rdx]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.mulx_rrr")
     }
 

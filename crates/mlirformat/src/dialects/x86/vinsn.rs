@@ -199,6 +199,8 @@ pub(super) struct Vals {
     /// 内存宽度（字节；0：由寄存器定）
     pub(super) msize: u16,
     pub(super) enc: EncVariant,
+    /// 宽度组（[`Args::group`]）：按宽度合并的 op 给自己的宽度
+    pub(super) group: u8,
     /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型）。比较 / 测试这种没有结果寄存器定宽度的用
     pub(super) width: Option<OpWidth>,
 }
@@ -363,7 +365,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }
     }
-    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3(), dfv: v.dfv, loose }, ..Args::default() })
+    Ok(Args { ops, row: v.enc.row(), group: v.group, ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3(), dfv: v.dfv, loose }, ..Args::default() })
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入

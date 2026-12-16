@@ -414,6 +414,8 @@ pub(crate) struct Row {
     pub(super) cc: Cc,
     /// 指令末尾的 opcode 后缀字节（3DNow! 的 `0F 0F /r BF`）
     pub(super) suffix: Option<u8>,
+    /// 宽度组（mcfmt 的 `w32:` 等）：按宽度合并的 op 只在自己宽度的行里选；0：不分组
+    pub(super) group: u8,
 }
 
 /// 位移的目标
@@ -447,6 +449,8 @@ pub(super) struct Args {
     pub(super) cc: u8,
     /// 强制用第几行（`None`：取最短）
     pub(super) row: Option<usize>,
+    /// 只在这个宽度组（[`Row::group`]）的行里选；0：不限
+    pub(super) group: u8,
     /// 落空目标（条件跳转的第二个 successor）
     pub(super) falls: Option<BlockId>,
     pub(super) ext: Ext,
@@ -821,6 +825,7 @@ fn same_kind(r: Opnd, a: Opnd) -> bool {
 fn usable_with(r: &Row, a: &Args, loose: bool) -> bool {
     let lz = |i: usize| loose && i < 32 && a.ext.loose >> i & 1 != 0;
     r.size == a.size
+        && (a.group == 0 || r.group == a.group)
         && r.en.len() == a.ops.len()
         && r.en.iter().zip(&a.ops).enumerate().all(|(i, (s, x))| fits(r, *s, r.ops.get(i).copied(), x, lz(i)))
         && (r.ops.is_empty() && a.ext.cls.is_empty()
@@ -1531,7 +1536,7 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
             continue;
         }
         let len = len + skipped;
-        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, ..mode.clone() };
+        let a = Args { size: r.size, ops, cc, row: Some(i), group: r.group, falls: None, ext, ..mode.clone() };
         if bytes(r, &a, op).is_ok_and(|(again, _)| again == all[..len]) {
             let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
             return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len, ext: a.ext, stack: 0 });
@@ -1830,7 +1835,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
                 (c, _) => *c,
             })
             .collect();
-        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, ..Args::default().in_mode(p.mode()) };
+        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), group: r.group, ext: Ext { cls, ..e.clone() }, ..Args::default().in_mode(p.mode()) };
         let Ok((len, _)) = bytes(r, &a, op).map(|(b, _)| (b.len(), ())) else { continue };
         // 同样的操作数编码时会取别的行（如只差写死的段寄存器 `push cs` / `push ds`）：记下这一行
         let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
@@ -1954,7 +1959,7 @@ mod tests {
     use super::*;
 
     fn row(opcode: &[u8], reg: RegField, imm: ImmKind, en: &[Slot]) -> Row {
-        Row { size: 32, prefix: Vec::new(), w: false, opcode: opcode.to_vec(), plus: Plus::None, reg, imm, en: en.to_vec(), vx: LEGACY, mnemonic: String::new(), ops: Vec::new(), deco: 0, osz: 32, n: 0, cc: Cc::None, suffix: None }
+        Row { size: 32, prefix: Vec::new(), w: false, opcode: opcode.to_vec(), plus: Plus::None, reg, imm, en: en.to_vec(), vx: LEGACY, mnemonic: String::new(), ops: Vec::new(), deco: 0, osz: 32, n: 0, cc: Cc::None, suffix: None, group: 0 }
     }
 
     fn add() -> [Row; 3] {

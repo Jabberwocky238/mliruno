@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.idiv_nf_m",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.NF F6 /7 | EVEX.128.66.MAP4.W0.NF F7 /7 | EVEX.128.MAP4.W0.NF F7 /7 | EVEX.128.MAP4.W1.NF F7 /7",
+    mcfmt = "w8: EVEX.128.MAP4.W0.NF F6 /7 | w16: EVEX.128.66.MAP4.W0.NF F7 /7 | w32: EVEX.128.MAP4.W0.NF F7 /7 | w64: EVEX.128.MAP4.W1.NF F7 /7",
     asmfmt = "{nf} idiv m8 | {nf} idiv m16 | {nf} idiv m32 | {nf} idiv m64",
     op_en = "M",
     disp8n = "1",
@@ -73,7 +73,7 @@ impl<'a> SdmInsn<'a> for IdivNfM {
             OpWidth::W32 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone())], vec![self.rax, self.rdx.unwrap_or_default()]),
             OpWidth::W64 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone())], vec![self.rax, self.rdx.unwrap_or_default()]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.idiv_nf_m")
     }
 

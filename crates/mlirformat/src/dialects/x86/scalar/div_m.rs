@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.div_m",
     generic_only,
-    mcfmt = "F6 /6 | 66 F7 /6 o16 | F7 /6 o32 | REX.W F7 /6",
+    mcfmt = "w8: F6 /6 | w16: 66 F7 /6 o16 | w32: F7 /6 o32 | w64: REX.W F7 /6",
     asmfmt = "div m8 | div m16 | div m32 | div m64",
     op_en = "M",
     traits(AttrSizedOperandSegments)
@@ -75,7 +75,7 @@ impl<'a> SdmInsn<'a> for DivM {
             OpWidth::W32 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.rax, self.rdx.unwrap_or_default()]),
             OpWidth::W64 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.rax, self.rdx.unwrap_or_default()]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.div_m")
     }
 

@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.lzcnt_evex_rr",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0 F5 /r | EVEX.128.MAP4.W0 F5 /r | EVEX.128.MAP4.W1 F5 /r",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0 F5 /r | w32: EVEX.128.MAP4.W0 F5 /r | w64: EVEX.128.MAP4.W1 F5 /r",
     asmfmt = "{evex} lzcnt r16, r16 | {evex} lzcnt r32, r32 | {evex} lzcnt r64, r64",
     op_en = "RM"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for LzcntEvexRr {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.lzcnt_evex_rr")
     }
 

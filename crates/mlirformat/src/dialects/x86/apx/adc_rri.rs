@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.adc_rri",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 80 /2 ib | EVEX.128.66.MAP4.W0.ND 83 /2 ib | EVEX.128.66.MAP4.W0.ND 81 /2 iw | EVEX.128.MAP4.W0.ND 83 /2 ib | EVEX.128.MAP4.W0.ND 81 /2 id | EVEX.128.MAP4.W1.ND 81 /2 id | EVEX.128.MAP4.W1.ND 83 /2 ib",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 80 /2 ib | w16: EVEX.128.66.MAP4.W0.ND 83 /2 ib | w16: EVEX.128.66.MAP4.W0.ND 81 /2 iw | w32: EVEX.128.MAP4.W0.ND 83 /2 ib | w32: EVEX.128.MAP4.W0.ND 81 /2 id | w64: EVEX.128.MAP4.W1.ND 81 /2 id | w64: EVEX.128.MAP4.W1.ND 83 /2 ib",
     asmfmt = "adc r8, r8, imm8 | adc r16, r16, imm16 | adc r16, r16, imm16 | adc r32, r32, imm32 | adc r32, r32, imm32 | adc r64, r64, imm64 | adc r64, r64, imm64",
     op_en = "VMI"
 )]
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for AdcRri {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.flags]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.flags]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.adc_rri")
     }
 

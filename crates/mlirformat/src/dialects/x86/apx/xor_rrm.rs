@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.xor_rrm",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 32 /r | EVEX.128.66.MAP4.W0.ND 33 /r | EVEX.128.MAP4.W0.ND 33 /r | EVEX.128.MAP4.W1.ND 33 /r",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 32 /r | w16: EVEX.128.66.MAP4.W0.ND 33 /r | w32: EVEX.128.MAP4.W0.ND 33 /r | w64: EVEX.128.MAP4.W1.ND 33 /r",
     asmfmt = "xor r8, r8, m8 | xor r16, r16, m16 | xor r32, r32, m32 | xor r64, r64, m64",
     op_en = "VRM",
     disp8n = "1",
@@ -70,7 +70,7 @@ impl<'a> SdmInsn<'a> for XorRrm {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.xor_rrm")
     }
 

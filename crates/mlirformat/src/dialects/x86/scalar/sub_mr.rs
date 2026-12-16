@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.sub_mr",
     generic_only,
-    mcfmt = "66 29 /r o16 | F0 66 29 /r o16 | 29 /r o32 | F0 29 /r o32 | REX.W 29 /r | F0 REX.W 29 /r | 28 /r | F0 28 /r",
+    mcfmt = "w16: 66 29 /r o16 | w16: F0 66 29 /r o16 | w32: 29 /r o32 | w32: F0 29 /r o32 | w64: REX.W 29 /r | w64: F0 REX.W 29 /r | w8: 28 /r | w8: F0 28 /r",
     asmfmt = "sub m16, r16 | lock sub m16, r16 | sub m32, r32 | lock sub m32, r32 | sub m64, r64 | lock sub m64, r64 | sub m8, r8 | lock sub m8, r8",
     op_en = "MR",
     traits(AttrSizedOperandSegments)
@@ -47,13 +47,15 @@ const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb
 
 impl<'a> SdmInsn<'a> for SubMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: self.width, ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, width: self.width, group: self.width.map_or(0, OpWidth::bits), ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.sub_mr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        const ROW_WIDTH: &[OpWidth] = &[OpWidth::W16, OpWidth::W16, OpWidth::W32, OpWidth::W32, OpWidth::W64, OpWidth::W64, OpWidth::W8, OpWidth::W8];
+        let width = ROW_WIDTH.get(d.row).copied();
         let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.sub_mr")?;
         let mut u = v.uses.iter().copied();
-        Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, width, eflags: Eflags, ..Self::default() })
     }
 }

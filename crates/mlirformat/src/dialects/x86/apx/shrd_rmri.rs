@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shrd_rmri",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.ND 2C /r ib | EVEX.128.MAP4.W0.ND 2C /r ib | EVEX.128.MAP4.W1.ND 2C /r ib",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0.ND 2C /r ib | w32: EVEX.128.MAP4.W0.ND 2C /r ib | w64: EVEX.128.MAP4.W1.ND 2C /r ib",
     asmfmt = "shrd r16, m16, r16, imm8 | shrd r32, m32, r32, imm8 | shrd r64, m64, r64, imm8",
     op_en = "VMRI",
     disp8n = "1",
@@ -73,7 +73,7 @@ impl<'a> SdmInsn<'a> for ShrdRmri {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src3]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.shrd_rmri")
     }
 

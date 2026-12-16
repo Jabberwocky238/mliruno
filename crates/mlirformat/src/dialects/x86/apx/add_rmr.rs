@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.add_rmr",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 00 /r | EVEX.128.66.MAP4.W0.ND 01 /r | EVEX.128.MAP4.W0.ND 01 /r | EVEX.128.MAP4.W1.ND 01 /r",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 00 /r | w16: EVEX.128.66.MAP4.W0.ND 01 /r | w32: EVEX.128.MAP4.W0.ND 01 /r | w64: EVEX.128.MAP4.W1.ND 01 /r",
     asmfmt = "add r8, m8, r8 | add r16, m16, r16 | add r32, m32, r32 | add r64, m64, r64",
     op_en = "VMR",
     disp8n = "1",
@@ -70,7 +70,7 @@ impl<'a> SdmInsn<'a> for AddRmr {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src3]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src3]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.add_rmr")
     }
 

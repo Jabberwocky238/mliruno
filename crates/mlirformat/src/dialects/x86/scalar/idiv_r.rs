@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.idiv_r",
     generic_only,
-    mcfmt = "F6 /7 | 66 F7 /7 o16 | F7 /7 o32 | REX.W F7 /7",
+    mcfmt = "w8: F6 /7 | w16: 66 F7 /7 o16 | w32: F7 /7 o32 | w64: REX.W F7 /7",
     asmfmt = "idiv r8 | idiv r16 | idiv r32 | idiv r64",
     op_en = "M"
 )]
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for IdivR {
             OpWidth::W32 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.src1, self.rax, self.rdx.unwrap_or_default()]),
             OpWidth::W64 => (vec![self.rax_out.to_type(), self.rdx_out.map_or_else(|| Gpr::default().to_type(), |x| ssa.interners().legacy_type(x).clone()), self.eflags.to_type()], vec![self.src1, self.rax, self.rdx.unwrap_or_default()]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.idiv_r")
     }
 

@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.xor_nf_rmi",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF 80 /6 ib | EVEX.128.66.MAP4.W0.ND.NF 83 /6 ib | EVEX.128.66.MAP4.W0.ND.NF 81 /6 iw | EVEX.128.MAP4.W0.ND.NF 83 /6 ib | EVEX.128.MAP4.W0.ND.NF 81 /6 id | EVEX.128.MAP4.W1.ND.NF 81 /6 id | EVEX.128.MAP4.W1.ND.NF 83 /6 ib",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF 80 /6 ib | w16: EVEX.128.66.MAP4.W0.ND.NF 83 /6 ib | w16: EVEX.128.66.MAP4.W0.ND.NF 81 /6 iw | w32: EVEX.128.MAP4.W0.ND.NF 83 /6 ib | w32: EVEX.128.MAP4.W0.ND.NF 81 /6 id | w64: EVEX.128.MAP4.W1.ND.NF 81 /6 id | w64: EVEX.128.MAP4.W1.ND.NF 83 /6 ib",
     asmfmt = "{nf} xor r8, m8, imm8 | {nf} xor r16, m16, imm16 | {nf} xor r16, m16, imm16 | {nf} xor r32, m32, imm32 | {nf} xor r32, m32, imm32 | {nf} xor r64, m64, imm64 | {nf} xor r64, m64, imm64",
     op_en = "VMI",
     disp8n = "1",
@@ -68,7 +68,7 @@ impl<'a> SdmInsn<'a> for XorNfRmi {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.xor_nf_rmi")
     }
 

@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.pop_r",
     generic_only,
-    mcfmt = "66 58+rd o16 | 58+rd o32 N.E.",
+    mcfmt = "w16: 66 58+rd o16 | w32: 58+rd o32 N.E.",
     asmfmt = "pop r16 | pop r32",
     op_en = "O"
 )]
@@ -58,7 +58,7 @@ impl<'a> SdmInsn<'a> for PopR {
             OpWidth::W32 => (vec![self.dst.to_type(), self.rsp_out.to_type()], vec![self.rsp]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.pop_r")
     }
 

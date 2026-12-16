@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.in_ff",
     generic_only,
-    mcfmt = "EC | 66 ED o16 | ED o32",
+    mcfmt = "w8: EC | w16: 66 ED o16 | w32: ED o32",
     asmfmt = "in <al>, <dx> | in <ax>, <dx> | in <eax>, <dx>",
     op_en = "FF"
 )]
@@ -55,7 +55,7 @@ impl<'a> SdmInsn<'a> for InFf {
             OpWidth::W32 => (vec![self.rax_out.to_type()], vec![self.rdx]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.in_ff")
     }
 

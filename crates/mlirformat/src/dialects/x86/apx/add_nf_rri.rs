@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.add_nf_rri",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF 80 /0 ib | EVEX.128.66.MAP4.W0.ND.NF 83 /0 ib | EVEX.128.66.MAP4.W0.ND.NF 81 /0 iw | EVEX.128.MAP4.W0.ND.NF 83 /0 ib | EVEX.128.MAP4.W0.ND.NF 81 /0 id | EVEX.128.MAP4.W1.ND.NF 81 /0 id | EVEX.128.MAP4.W1.ND.NF 83 /0 ib",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF 80 /0 ib | w16: EVEX.128.66.MAP4.W0.ND.NF 83 /0 ib | w16: EVEX.128.66.MAP4.W0.ND.NF 81 /0 iw | w32: EVEX.128.MAP4.W0.ND.NF 83 /0 ib | w32: EVEX.128.MAP4.W0.ND.NF 81 /0 id | w64: EVEX.128.MAP4.W1.ND.NF 81 /0 id | w64: EVEX.128.MAP4.W1.ND.NF 83 /0 ib",
     asmfmt = "{nf} add r8, r8, imm8 | {nf} add r16, r16, imm16 | {nf} add r16, r16, imm16 | {nf} add r32, r32, imm32 | {nf} add r32, r32, imm32 | {nf} add r64, r64, imm64 | {nf} add r64, r64, imm64",
     op_en = "VMI"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for AddNfRri {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![self.src2]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.add_nf_rri")
     }
 

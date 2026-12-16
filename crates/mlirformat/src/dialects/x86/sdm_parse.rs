@@ -58,6 +58,8 @@ struct Line {
     osz: u8,
     /// ModRM 之后的 opcode 后缀字节（3DNow! 的 `0F 0F /r BF`）
     suffix: Option<u8>,
+    /// 宽度组（`w8:` / `w16:` / `w32:` / `w64:`，按宽度合并的 op 用）：只限定编码时可选的行，不影响编码本身；0：不分组
+    group: u8,
 }
 
 fn op_en(s: &str) -> Result<Vec<Slot>, String> {
@@ -261,6 +263,17 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Line, String> {
         s = s[..open].trim();
     }
     let en = en.ok_or_else(|| format!("mcfmt: `{src}` 没有 Op/En"))?;
+    let mut group = 0;
+    if let Some(rest) = s.strip_prefix('w')
+        && let Some((tag, rest)) = rest.split_once(':')
+        && let Ok(g) = tag.parse::<u8>()
+    {
+        if !matches!(g, 8 | 16 | 32 | 64) {
+            return Err(format!("mcfmt: 宽度组 `w{tag}` 应为 w8 / w16 / w32 / w64"));
+        }
+        group = g;
+        s = rest.trim();
+    }
     let mut size = 0;
     if let Some((tag, rest)) = s.split_once(':') {
         size = match tag.trim() {
@@ -276,7 +289,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Line, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = LEGACY;
-    let mut r = Line { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: ImmKind::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 } };
+    let mut r = Line { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: ImmKind::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 }, group };
     let mut i = 0;
     // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
     if toks.first() == Some(&"67") && toks.get(1).is_some_and(|t| t.starts_with("EVEX.")) {
@@ -571,6 +584,7 @@ fn row_buf(r: &Line, asm: Option<&AsmRow>, n: u8) -> Row {
         n,
         cc,
         suffix: r.suffix,
+        group: r.group,
     }
 }
 

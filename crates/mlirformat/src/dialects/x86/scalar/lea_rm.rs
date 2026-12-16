@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.lea_rm",
     generic_only,
-    mcfmt = "66 8D /r o16 | 8D /r o32 N.E. | 8D /r o32 | REX.W 8D /r",
+    mcfmt = "w16: 66 8D /r o16 | w32: 8D /r o32 N.E. | w32: 8D /r o32 | w64: REX.W 8D /r",
     asmfmt = "lea r16, m | lea r32, m | lea r32, m | lea r64, m",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
@@ -64,7 +64,7 @@ impl<'a> SdmInsn<'a> for LeaRm {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.lea_rm")
     }
 

@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.imul_rri",
     generic_only,
-    mcfmt = "66 69 /r iw o16 | 66 6B /r ib o16 | 69 /r id o32 | 6B /r ib o32 | REX.W 69 /r id | REX.W 6B /r ib",
+    mcfmt = "w16: 66 69 /r iw o16 | w16: 66 6B /r ib o16 | w32: 69 /r id o32 | w32: 6B /r ib o32 | w64: REX.W 69 /r id | w64: REX.W 6B /r ib",
     asmfmt = "imul r16, r16, imm16 | imul r16, r16, imm16 | imul r32, r32, imm32 | imul r32, r32, imm32 | imul r64, r64, imm64 | imul r64, r64, imm64",
     op_en = "RMI"
 )]
@@ -63,7 +63,7 @@ impl<'a> SdmInsn<'a> for ImulRri {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.imul_rri")
     }
 

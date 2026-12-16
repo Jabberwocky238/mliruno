@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.les_rm",
     generic_only,
-    mcfmt = "66 C4 /r o16 N.E. | C4 /r o32 N.E.",
+    mcfmt = "w16: 66 C4 /r o16 N.E. | w32: C4 /r o32 N.E.",
     asmfmt = "les r16, m | les r32, m",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
@@ -62,7 +62,7 @@ impl<'a> SdmInsn<'a> for LesRm {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.les_rm")
     }
 

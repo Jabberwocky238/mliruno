@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.imulzu_rri",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0.ND 69 /r iw | EVEX.128.66.MAP4.W0.ND 6B /r ib | EVEX.128.MAP4.W0.ND 69 /r id | EVEX.128.MAP4.W0.ND 6B /r ib | EVEX.128.MAP4.W1.ND 69 /r id | EVEX.128.MAP4.W1.ND 6B /r ib",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0.ND 69 /r iw | w16: EVEX.128.66.MAP4.W0.ND 6B /r ib | w32: EVEX.128.MAP4.W0.ND 69 /r id | w32: EVEX.128.MAP4.W0.ND 6B /r ib | w64: EVEX.128.MAP4.W1.ND 69 /r id | w64: EVEX.128.MAP4.W1.ND 6B /r ib",
     asmfmt = "imulzu r16, r16, imm16 | imulzu r16, r16, imm16 | imulzu r32, r32, imm32 | imulzu r32, r32, imm32 | imulzu r64, r64, imm64 | imulzu r64, r64, imm64",
     op_en = "RMI"
 )]
@@ -63,7 +63,7 @@ impl<'a> SdmInsn<'a> for ImulzuRri {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, imm: self.imm, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.imulzu_rri")
     }
 

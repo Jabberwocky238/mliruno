@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.tzcnt_rr",
     generic_only,
-    mcfmt = "66 F3 0F BC /r o16 | F3 0F BC /r o32 | F3 REX.W 0F BC /r",
+    mcfmt = "w16: 66 F3 0F BC /r o16 | w32: F3 0F BC /r o32 | w64: F3 REX.W 0F BC /r",
     asmfmt = "tzcnt r16, r16 | tzcnt r32, r32 | tzcnt r64, r64",
     op_en = "RM"
 )]
@@ -60,7 +60,7 @@ impl<'a> SdmInsn<'a> for TzcntRr {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.tzcnt_rr")
     }
 

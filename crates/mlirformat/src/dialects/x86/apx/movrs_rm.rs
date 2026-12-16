@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.movrs_rm",
     generic_only,
-    mcfmt = "0F 38 8A /r | EVEX.128.MAP4.W0 8A /r | 66 0F 38 8B /r o16 | EVEX.128.66.MAP4.W0 8B /r | 0F 38 8B /r o32 | EVEX.128.MAP4.W0 8B /r | REX.W 0F 38 8B /r | EVEX.128.MAP4.W1 8B /r",
+    mcfmt = "w8: 0F 38 8A /r | w8: EVEX.128.MAP4.W0 8A /r | w16: 66 0F 38 8B /r o16 | w16: EVEX.128.66.MAP4.W0 8B /r | w32: 0F 38 8B /r o32 | w32: EVEX.128.MAP4.W0 8B /r | w64: REX.W 0F 38 8B /r | w64: EVEX.128.MAP4.W1 8B /r",
     asmfmt = "movrs r8, m8 | movrs r8, m8 | movrs r16, m16 | movrs r16, m16 | movrs r32, m32 | movrs r32, m32 | movrs r64, m64 | movrs r64, m64",
     op_en = "RM",
     disp8n = "1",
@@ -65,7 +65,7 @@ impl<'a> SdmInsn<'a> for MovrsRm {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.movrs_rm")
     }
 

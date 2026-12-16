@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmp_rr",
     generic_only,
-    mcfmt = "66 39 /r o16 | 39 /r o32 | REX.W 39 /r | 38 /r | 66 3B /r o16 (RM) | 3B /r o32 (RM) | REX.W 3B /r (RM) | 3A /r (RM)",
+    mcfmt = "w16: 66 39 /r o16 | w32: 39 /r o32 | w64: REX.W 39 /r | w8: 38 /r | w16: 66 3B /r o16 (RM) | w32: 3B /r o32 (RM) | w64: REX.W 3B /r (RM) | w8: 3A /r (RM)",
     asmfmt = "cmp r16, r16 | cmp r32, r32 | cmp r64, r64 | cmp r8, r8 | cmp r16, r16 | cmp r32, r32 | cmp r64, r64 | cmp r8, r8",
     op_en = "MR"
 )]
@@ -40,13 +40,15 @@ const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb
 
 impl<'a> SdmInsn<'a> for CmpRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, width: self.width, ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, width: self.width, group: self.width.map_or(0, OpWidth::bits), ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.cmp_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        const ROW_WIDTH: &[OpWidth] = &[OpWidth::W16, OpWidth::W32, OpWidth::W64, OpWidth::W8, OpWidth::W16, OpWidth::W32, OpWidth::W64, OpWidth::W8];
+        let width = ROW_WIDTH.get(d.row).copied();
         let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.cmp_rr")?;
         let mut u = v.uses.iter().copied();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, width, eflags: Eflags, ..Self::default() })
     }
 }

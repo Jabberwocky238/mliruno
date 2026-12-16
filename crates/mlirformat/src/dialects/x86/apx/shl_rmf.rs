@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shl_rmf",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND D2 /4 | EVEX.128.66.MAP4.W0.ND D3 /4 | EVEX.128.MAP4.W0.ND D3 /4 | EVEX.128.MAP4.W1.ND D3 /4",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND D2 /4 | w16: EVEX.128.66.MAP4.W0.ND D3 /4 | w32: EVEX.128.MAP4.W0.ND D3 /4 | w64: EVEX.128.MAP4.W1.ND D3 /4",
     asmfmt = "shl r8, m8, <cl> | shl r16, m16, <cl> | shl r32, m32, <cl> | shl r64, m64, <cl>",
     op_en = "VMF",
     disp8n = "1",
@@ -70,7 +70,7 @@ impl<'a> SdmInsn<'a> for ShlRmf {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.rcx]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.rcx]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.shl_rmf")
     }
 

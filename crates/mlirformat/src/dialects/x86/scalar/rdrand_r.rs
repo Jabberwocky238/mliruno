@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.rdrand_r",
     generic_only,
-    mcfmt = "66 0F C7 /6 o16 | 0F C7 /6 o32 | REX.W 0F C7 /6",
+    mcfmt = "w16: 66 0F C7 /6 o16 | w32: 0F C7 /6 o32 | w64: REX.W 0F C7 /6",
     asmfmt = "rdrand r16 | rdrand r32 | rdrand r64",
     op_en = "M"
 )]
@@ -58,7 +58,7 @@ impl<'a> SdmInsn<'a> for RdrandR {
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.rdrand_r")
     }
 

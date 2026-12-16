@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cfcmovnp_rm",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0 4B /r | EVEX.128.MAP4.W0 4B /r | EVEX.128.MAP4.W1 4B /r",
+    mcfmt = "w16: EVEX.128.66.MAP4.W0 4B /r | w32: EVEX.128.MAP4.W0 4B /r | w64: EVEX.128.MAP4.W1 4B /r",
     asmfmt = "cfcmovnp r16, m16 | cfcmovnp r32, m32 | cfcmovnp r64, m64",
     op_en = "RM",
     disp8n = "1",
@@ -67,7 +67,7 @@ impl<'a> SdmInsn<'a> for CfcmovnpRm {
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.flags]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.cfcmovnp_rm")
     }
 

@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.push_m",
     generic_only,
-    mcfmt = "66 FF /6 o16 | FF /6 o32 N.E. | FF /6 o32",
+    mcfmt = "w16: 66 FF /6 o16 | w32: FF /6 o32 N.E. | w64: FF /6 o32",
     asmfmt = "push m16 | push m32 | push m64",
     op_en = "M",
     traits(AttrSizedOperandSegments)
@@ -67,7 +67,7 @@ impl<'a> SdmInsn<'a> for PushM {
             OpWidth::W64 => (vec![self.rsp_out.to_type()], vec![self.rsp]),
             _ => (vec![], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.push_m")
     }
 

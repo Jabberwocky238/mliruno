@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shr_nf_rrf",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND.NF D2 /5 | EVEX.128.66.MAP4.W0.ND.NF D3 /5 | EVEX.128.MAP4.W0.ND.NF D3 /5 | EVEX.128.MAP4.W1.ND.NF D3 /5",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND.NF D2 /5 | w16: EVEX.128.66.MAP4.W0.ND.NF D3 /5 | w32: EVEX.128.MAP4.W0.ND.NF D3 /5 | w64: EVEX.128.MAP4.W1.ND.NF D3 /5",
     asmfmt = "{nf} shr r8, r8, <cl> | {nf} shr r16, r16, <cl> | {nf} shr r32, r32, <cl> | {nf} shr r64, r64, <cl>",
     op_en = "VMF"
 )]
@@ -59,7 +59,7 @@ impl<'a> SdmInsn<'a> for ShrNfRrf {
             OpWidth::W32 => (vec![self.dst.to_type()], vec![self.src2, self.rcx]),
             OpWidth::W64 => (vec![self.dst.to_type()], vec![self.src2, self.rcx]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.shr_nf_rrf")
     }
 

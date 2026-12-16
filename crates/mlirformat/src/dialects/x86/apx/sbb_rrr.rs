@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.sbb_rrr",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND 18 /r | EVEX.128.MAP4.W0.ND 1A /r (VRM) | EVEX.128.66.MAP4.W0.ND 19 /r | EVEX.128.66.MAP4.W0.ND 1B /r (VRM) | EVEX.128.MAP4.W0.ND 19 /r | EVEX.128.MAP4.W0.ND 1B /r (VRM) | EVEX.128.MAP4.W1.ND 19 /r | EVEX.128.MAP4.W1.ND 1B /r (VRM)",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND 18 /r | w8: EVEX.128.MAP4.W0.ND 1A /r (VRM) | w16: EVEX.128.66.MAP4.W0.ND 19 /r | w16: EVEX.128.66.MAP4.W0.ND 1B /r (VRM) | w32: EVEX.128.MAP4.W0.ND 19 /r | w32: EVEX.128.MAP4.W0.ND 1B /r (VRM) | w64: EVEX.128.MAP4.W1.ND 19 /r | w64: EVEX.128.MAP4.W1.ND 1B /r (VRM)",
     asmfmt = "sbb r8, r8, r8 | sbb r8, r8, r8 | sbb r16, r16, r16 | sbb r16, r16, r16 | sbb r32, r32, r32 | sbb r32, r32, r32 | sbb r64, r64, r64 | sbb r64, r64, r64",
     op_en = "VMR"
 )]
@@ -64,7 +64,7 @@ impl<'a> SdmInsn<'a> for SbbRrr {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.src3, self.flags]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![self.src2, self.src3, self.flags]),
         };
-        let v = Vals { defs, uses, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.sbb_rrr")
     }
 

@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shr_rm",
     generic_only,
-    mcfmt = "EVEX.128.MAP4.W0.ND D0 /5 | EVEX.128.66.MAP4.W0.ND D1 /5 | EVEX.128.MAP4.W0.ND D1 /5 | EVEX.128.MAP4.W1.ND D1 /5",
+    mcfmt = "w8: EVEX.128.MAP4.W0.ND D0 /5 | w16: EVEX.128.66.MAP4.W0.ND D1 /5 | w32: EVEX.128.MAP4.W0.ND D1 /5 | w64: EVEX.128.MAP4.W1.ND D1 /5",
     asmfmt = "shr r8, m8 | shr r16, m16 | shr r32, m32 | shr r64, m64",
     op_en = "VM",
     disp8n = "1",
@@ -68,7 +68,7 @@ impl<'a> SdmInsn<'a> for ShrRm {
             OpWidth::W32 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
             OpWidth::W64 => (vec![self.dst.to_type(), self.eflags.to_type()], vec![]),
         };
-        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs, uses, mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, group: self.width.bits(), ..Vals::default() };
         args(roles, flags, &v, ssa, "x86.shr_rm")
     }
 
