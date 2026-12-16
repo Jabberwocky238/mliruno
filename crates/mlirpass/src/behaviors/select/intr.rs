@@ -54,12 +54,10 @@ fn copy_inline<'s, 'a: 's, E: Isel<'s, 'a>>(e: &mut E, op: OpId, dst: ValueId, s
     if n == 0 || n > INLINE_COPY_BYTES || volatile.as_bool() != Some(false) {
         return false;
     }
-    // 不到 8 字节（试验开关，验证中，默认关）：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个
-    // 从 `n - 宽度` 处读写、与第一个重叠（同 LLVM；json 里 6 字节的 `memcpy` 调用一次 7.7M 条）
+    // 不到 8 字节：1 / 2 / 4 字节一次，3 字节两个 2 字节、5..=7 字节两个 4 字节，第二个从 `n - 宽度` 处读写、与第一个重叠
+    // （同 LLVM 的 memcpy 展开；原试验开关 MLIRUNO_EXP_SMCPY，转默认并顶替中端的 ODDCPY：见 memory.rs SmallMemcpy）。
+    // 目标没有窄读写（narrow_kind 为 None）时照旧调库函数
     if n < 8 {
-        if !e.exp().smcpy {
-            return false;
-        }
         let w: u8 = match n {
             1 => 1,
             2 | 3 => 2,

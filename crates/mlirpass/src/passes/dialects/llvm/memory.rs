@@ -552,58 +552,10 @@ impl<'a> Rule<'a> for SmallMemcpy {
         if r.is_volatile.as_bool() != Some(false) {
             return false;
         }
-        if let Some(n) = small_len(rw.ssa(), r.len) {
-            copy_once(rw, op, r.dst, r.src, n);
-        } else if let Some(n) = rw.ssa().const_u64(r.len).filter(|&n| odd_pieces(n).is_some()) {
-            copy_pieces(rw, op, r.dst, r.src, n);
-        } else {
-            return false;
-        }
+        let Some(n) = small_len(rw.ssa(), r.len) else { return false };
+        copy_once(rw, op, r.dst, r.src, n);
         rw.erase(op);
         true
-    }
-}
-
-/// 3 / 5 / 6 / 7 字节的常量长度复制拆成不重叠的 2 的幂段（4 + 2 + 1，从低地址起）。
-/// serde_json 的 Value（32 字节）整体搬动时，SROA 把它分成 i8 标签、i8、2..8 这 6 个字节、i128、i64；那 6 个字节没有带类型的读写、
-/// 长度又不是 1 / 2 / 4 / 8 / 16，分区定不了类型，留成临时槽，每次搬动是"memcpy 6 字节进槽、memcpy 6 字节出槽"两次库调用
-/// （json 合并后的 Value::deserialize 里 6 / 7 字节的 memcpy 共 13 处，热的两处每次 30～60 条指令）。拆开后 SROA 看到 i32 / i16 的读写，
-/// 按它们再分区、定类型，mem2reg 提升，临时槽整个消失（LLVM 是给分区 i48 再提升）
-fn odd_pieces(n: u64) -> Option<Vec<(u64, u64)>> {
-    if !matches!(n, 3 | 5 | 6 | 7) {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut off = 0;
-    for w in [4u64, 2, 1] {
-        if n - off >= w {
-            out.push((off, w));
-            off += w;
-        }
-    }
-    Some(out)
-}
-
-/// 在 `op` 前按 [`odd_pieces`] 逐段复制：先把各段都读出来再写（memmove 重叠也对）
-fn copy_pieces(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
-    let Some(pieces) = odd_pieces(n) else { return };
-    let one = || Some(Attribute::of_int(1, Type::int(64)));
-    let at = |rw: &mut Rewriter<'_, '_>, p: ValueId, off: u64| -> ValueId {
-        if off == 0 {
-            return p;
-        }
-        let pty = rw.ssa().value(p).ty_id();
-        rw.create_value(&llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[off as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() }, op)
-    };
-    let mut vals = Vec::with_capacity(pieces.len());
-    for &(off, w) in &pieces {
-        let a = at(rw, src, off);
-        let ty = rw.ssa().interners().legacy_ty(&Type::int(8 * w as u32));
-        vals.push(rw.create_value(&llvm::LoadOp { addr: a, alignment: one(), res: ty, ..Default::default() }, op));
-    }
-    for (&(off, _), v) in pieces.iter().zip(vals) {
-        let a = at(rw, dst, off);
-        rw.create(&llvm::StoreOp { value: v, addr: a, alignment: one(), ..Default::default() }, op);
     }
 }
 
@@ -617,13 +569,8 @@ impl<'a> Rule<'a> for SmallMemmove {
         if r.is_volatile.as_bool() != Some(false) {
             return false;
         }
-        if let Some(n) = small_len(rw.ssa(), r.len) {
-            copy_once(rw, op, r.dst, r.src, n);
-        } else if let Some(n) = rw.ssa().const_u64(r.len).filter(|&n| odd_pieces(n).is_some()) {
-            copy_pieces(rw, op, r.dst, r.src, n);
-        } else {
-            return false;
-        }
+        let Some(n) = small_len(rw.ssa(), r.len) else { return false };
+        copy_once(rw, op, r.dst, r.src, n);
         rw.erase(op);
         true
     }
@@ -1129,18 +1076,6 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
-    /// 小复制的分段（原 ODDCPY）：3 / 5 / 6 / 7 字节拆成从低地址起、首尾相接、不重叠的 4 / 2 / 1 字节段；别的长度不拆
-    #[test]
-    fn odd_copy_pieces() {
-        assert_eq!(super::odd_pieces(6), Some(alloc::vec![(0, 4), (4, 2)]));
-        assert_eq!(super::odd_pieces(7), Some(alloc::vec![(0, 4), (4, 2), (6, 1)]));
-        assert_eq!(super::odd_pieces(3), Some(alloc::vec![(0, 2), (2, 1)]));
-        assert_eq!(super::odd_pieces(5), Some(alloc::vec![(0, 4), (4, 1)]));
-        for n in [0, 1, 2, 4, 8, 9, 16] {
-            assert_eq!(super::odd_pieces(n), None);
-        }
-    }
-
     /// 经两个临时槽的复制链 S → T1 → T2 → D：转发成一次从 S 复制，两个临时槽删掉；两次复制之间写了 S 时不转发
     #[test]
     fn memcpy_chain_forwarding() {
@@ -1229,8 +1164,8 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
         assert_eq!(got, want, "{got}");
     }
 
-    /// 4 字节的 memmove 调用、8 字节内建 memcpy 换成 load + store；3 字节的内建 memcpy 拆成不重叠的 i16 @0 + i8 @2
-    /// （原 ODDCPY，3c08423f1 转默认），3 字节的 memcpy 库调用不动
+    /// 4 字节的 memmove 调用、8 字节内建 memcpy 换成 load + store；3 字节的内建 memcpy 与库调用都不动（不再在中端拆成
+    /// i16 + i8：拆开的碎片被 SROA 提升、跨调用溢出；交给选指令按重叠读写展开，同 LLVM）
     #[test]
     fn small_copies() {
         let src = r#"module {
@@ -1250,10 +1185,9 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
 "#;
         let got = run(src);
         let f = &got[got.find("@f(").unwrap()..];
-        assert!(f.contains("-> i32") && f.contains("-> i64") && f.contains("-> i16") && f.contains("-> i8"), "{got}");
-        assert!(f.contains("[2] : (!llvm.ptr) -> !llvm.ptr, i8"), "{got}");
-        assert_eq!(f.matches("llvm.store").count(), 4, "{got}");
-        assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && !f.contains("llvm.intr.memcpy"), "{got}");
+        assert!(f.contains("-> i32") && f.contains("-> i64") && !f.contains("-> i16"), "{got}");
+        assert_eq!(f.matches("llvm.store").count(), 2, "{got}");
+        assert!(!f.contains("@memmove(") && f.contains("@memcpy(") && f.matches("llvm.intr.memcpy").count() == 1, "{got}");
         assert!(f.contains("llvm.return %arg0"), "{got}");
     }
 
