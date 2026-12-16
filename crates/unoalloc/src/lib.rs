@@ -1235,6 +1235,12 @@ pub trait Function {
         1.0
     }
 
+    /// `vreg` 最好放在哪个寄存器（与固定寄存器互相拷贝的值：放得进就省掉拷贝）。只是提示：先试它，占着或被调用冲掉就照常
+    /// 找别的。要是同一类、可分配的寄存器。缺省没有
+    fn reg_hint(&self, _vreg: VReg) -> Option<PReg> {
+        None
+    }
+
     /// Get the number of `VReg` in use in this function.
     fn num_vregs(&self) -> usize;
 

@@ -21,6 +21,12 @@ use core::convert::TryFrom;
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     fn merge_bundle_properties(&mut self, from: LiveBundleIndex, to: LiveBundleIndex) {
+        // 寄存器偏好：自己没有的接过来
+        let theirs = self.spillsets[self.bundles[from].spillset].hint;
+        let ours = self.bundles[to].spillset;
+        if self.spillsets[ours].hint == PReg::invalid() {
+            self.spillsets[ours].hint = theirs;
+        }
         if self.bundles[from].cached_fixed() {
             self.bundles[to].set_cached_fixed();
         }
@@ -282,11 +288,12 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
             // Create a spillslot for this bundle.
             let reg = self.vreg(vreg);
+            let hint = self.func.reg_hint(reg).unwrap_or(PReg::invalid());
             let ssidx = self.spillsets.push(SpillSet {
                 slot: SpillSlotIndex::invalid(),
                 required: false,
                 class: reg.class(),
-                hint: PReg::invalid(),
+                hint,
                 spill_bundle: LiveBundleIndex::invalid(),
                 splits: 0,
                 range,

@@ -182,6 +182,36 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
     hints
 }
 
+/// 与固定寄存器互相拷贝的值最好就放在那个寄存器里，拷贝两端相同就删了（同 LLVM 的 copy hint）：入口实参与调用结果的
+/// 拷贝（`v ← x0`）、调用实参与返回值的拷贝（`x0 ← v`）。一个值与几个寄存器有拷贝时取次数最多的，一样多取先出现的。
+/// 与 [`def_hints`] 不同，这只是提示：值跨调用活着、或那个寄存器占着时，分配器照常选别的
+fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> BTreeMap<ValueId, PReg> {
+    let roles = isa.roles();
+    let mut votes: BTreeMap<ValueId, Vec<(PReg, usize)>> = BTreeMap::new();
+    for &b in ssa.region(region).blocks() {
+        for c in ssa.block(b).ops() {
+            let Some(s) = roles.copy_src(ssa, c) else { continue };
+            let [r] = ssa.op(c).results() else { continue };
+            let (st, rt) = (ssa.value(s).ty(), ssa.value(*r).ty());
+            let (v, class, n) = match (isa.reg_of(st), isa.reg_of(rt)) {
+                (Some((a, Some(n))), Some((b, None))) if a == b => (*r, a, n),
+                (Some((a, None)), Some((b, Some(n)))) if a == b => (s, a, n),
+                _ => continue,
+            };
+            if !regs.allocatable(class, n) || !super::machine::same_kind(st, rt) {
+                continue;
+            }
+            let pr = PReg::new(usize::from(n), class);
+            let list = votes.entry(v).or_default();
+            match list.iter_mut().find(|x| x.0 == pr) {
+                Some(x) => x.1 += 1,
+                None => list.push((pr, 1)),
+            }
+        }
+    }
+    votes.into_iter().filter_map(|(v, l)| Some((v, l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0))).collect()
+}
+
 /// 交给 unoalloc 的函数
 pub(super) struct Prog {
     insts: Vec<InstInfo>,
@@ -189,6 +219,8 @@ pub(super) struct Prog {
     /// vreg 编号 → 值
     values: Vec<ValueId>,
     vregs: BTreeMap<ValueId, VReg>,
+    /// 各 vreg 最好放的寄存器（[`copy_hints`]）
+    prefer: Vec<Option<PReg>>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
     /// 各块的相对频率（试验开关 `MLIRUNO_EXP_BLOCKFREQ`，默认关时为空：unoalloc 各块按 1 算、只看循环层数）
@@ -202,7 +234,7 @@ impl Prog {
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let hints = def_hints(ssa, region, isa, regs, branches);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), freq: Vec::new() };
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), prefer: Vec::new(), virtual_defs: Vec::new(), freq: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -334,6 +366,8 @@ impl Prog {
         if block_freq {
             p.freq = p.block_freqs(ssa, roles);
         }
+        let prefer = copy_hints(ssa, region, isa, regs);
+        p.prefer = p.values.iter().map(|v| prefer.get(v).copied()).collect();
         Ok(p)
     }
 
@@ -488,6 +522,10 @@ impl Function for Prog {
 
     fn num_vregs(&self) -> usize {
         self.values.len()
+    }
+
+    fn reg_hint(&self, vreg: VReg) -> Option<PReg> {
+        self.prefer.get(vreg.vreg()).copied().flatten()
     }
 
     fn block_freq(&self, block: Block) -> f32 {
