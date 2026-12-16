@@ -2030,7 +2030,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：S3b 宏 + mpi（6e0c4d，d783bb841，22 个文件：宏支持结果字段写 Ty（单个 / Option / Vec），from_op 直接复制句柄、读入时驻留、打印 / verify / TypesMatch / OpTypes / AccessSize 经驻留表取结构；mpi 17 个 op 改 Ty；宏重新生成所有 op 代码；U6 / U7 不变；编译时间 / 产物待快照）。
   - 完成：S3b quant（6e0c4d，ae170c1f8，6 个文件；U6 / U7 不变）。
   - 分工（统筹 12-15）：x86 / aarch64 / riscv 三个机器方言的 S3b 交 73，其余方言 6e0c4d。
-  - 进行中：S3b sparse_tensor（含宏修正：自定义约束参数里只有单个句柄结果字段转 &Type，变长 / 可选原样传）→ ml_program → nvgpu → …
+  - 完成：S3b sparse_tensor（6e0c4d，a6b643dcc，32 个文件 +67 / −56；宏修正：自定义约束参数里只有单个句柄结果字段转 &Type，变长 / 可选原样传 &Vec<Ty> / &Option<Ty>；U6 / U7 不变）。
+  - 进行中：S3b ml_program → nvgpu → …；73：x86 / aarch64 / riscv。
 - **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：完成：A1 第一段（1f，b0b14dc57：build.rs 临时 SsaCfg、只收 OperationState；globals.rs 的 llvm.mlir.global 与初值 region 改 #[mlir::op] 结构体建；.o 对拍待快照；已知 section 名带 \ 或 " 时双重转义，修正待提交）。切法改为以全局量 / 声明 / 函数为粒度（统筹 12-15 定）。完成：修编译错 c4b2a5ebe；A1 第二段 992dfe60a（entry wrapper）；第三段 771b12104（cx 的 imm_ty / mem_ty / isize_ty / lower_sig 返回 Type，function.rs 33 处过渡 to_string 随旧文本路径删）。之后改为直接写按函数建 op 的新翻译器（function.rs 旁新文件，值 ValueId、类型 Type、op 经 `.state()` 建在临时 Built 再打印拼入）；函数碰到未覆盖的 MIR 构造整函数退回旧文本；覆盖率开关 MLIRUNO_R39_STATS（codegen_cgu 建时读一次）；全部覆盖时同一提交删 function.rs 文本路径、临时 Built 打印、target.rs parse 与该开关。分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
