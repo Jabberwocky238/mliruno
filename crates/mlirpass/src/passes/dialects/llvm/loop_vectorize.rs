@@ -1131,7 +1131,10 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             go = b.value(&llvm::AndOp { lhs: go, rhs: ok, res: mlircontext::Ty::I1, ..Default::default() }, ck);
         }
         // 试验开关 MLIRUNO_EXP_VLOOPCNT：出口的归纳变量换成向量圈数计数器（见 [`Self::trip_count`]）
-        let cnt = if vloopcnt && !self.iv_data.contains(&args[self.exit.iv]) { self.trip_count(&mut b, k, ck) } else { None };
+        // 出口的归纳变量在循环体里不能有别的用处：既不能当数据（iv_data），也不能当地址下标（Cls::Addr 用它重算 base[i]，
+        // 见 part_addr——op_stride_load / op_bounds 开着时算错，第十二轮校验值不一致）
+        let exit_free = !self.iv_data.contains(&args[self.exit.iv]) && !self.cls.values().any(|c| matches!(c, Cls::Addr { iv, .. } if *iv == self.exit.iv));
+        let cnt = if vloopcnt && exit_free { self.trip_count(&mut b, k, ck) } else { None };
         let mut entry = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             match self.roles[i] {
@@ -2372,6 +2375,34 @@ mod tests {
         assert!(!off.contains("llvm.lshr"), "{off}");
         assert!(on.contains("llvm.lshr") && on.contains("llvm.shl"), "{on}");
         assert!(on.contains("llvm.icmp \"ne\""), "{on}");
+    }
+
+    /// VLOOPCNT 不能用在出口的归纳变量还当地址下标的环上（`p[i]`、`i < n`）：part_addr 用它重算 base[i]，换成计数器就读错地址
+    /// （第十二轮 op_stride_load / op_bounds 校验值不一致）——照旧按原归纳变量判出口，不出计数器的 lshr
+    #[test]
+    fn vloopcnt_skips_index_iv() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  llvm.br ^bb1(%c0, %c0 : i64, i64)
+^bb1(%i: i64, %s: i64):
+  %go = llvm.icmp "ult" %i, %n : i64
+  llvm.cond_br %go, ^bb2, ^bb3
+^bb2:
+  %a = llvm.getelementptr %p[%i] : (!llvm.ptr, i64) -> !llvm.ptr, i64
+  %x = llvm.load %a {alignment = 8 : i64} : !llvm.ptr -> i64
+  %s2 = llvm.add %s, %x : i64
+  %i2 = llvm.add %i, %c1 : i64
+  llvm.br ^bb1(%i2, %s2 : i64, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let mut pass = LoopVectorize::aarch64();
+        pass.exp.vloopcnt = true;
+        let on = run_with(src, pass);
+        assert!(on.contains("vector<2xi64>"), "{on}");
+        assert!(!on.contains("llvm.lshr"), "{on}");
     }
 
     /// 归约链 `s = (s + a) + b`（sext_zext 的样子）：重排成 `s += a + b`，向量化
