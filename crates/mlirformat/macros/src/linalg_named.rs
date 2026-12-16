@@ -232,7 +232,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             if !__n.attrs.iter().any(|a| &*a.name == "linalg.memoized_indexing_maps") {
                 let __syms: ::std::vec::Vec<::mliruno::context::AffineExpr> = ::std::vec![#(#sym_exprs),*];
                 __n.attrs.push(::mliruno::context::NamedAttr::of("linalg.memoized_indexing_maps", ::mliruno::format::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
-                __n.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+                ::mliruno::context::NamedAttr::sort_by_name(&mut __n.attrs);
             }
         }
     };

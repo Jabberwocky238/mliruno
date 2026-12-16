@@ -1381,7 +1381,7 @@ impl Gen<'_> {
                 quote! {
                     let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = self.attrs.clone();
                     #(#extra)*
-                    __all.sort_by(|a, b| a.name.cmp(&b.name));
+                    ::mliruno::context::NamedAttr::sort_by_name(&mut __all);
                     out.push_str(&#call);
                 }
             }
@@ -1449,7 +1449,7 @@ impl Gen<'_> {
                 quote! {
                     let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = ::std::vec::Vec::new();
                     #(#extra)*
-                    __all.sort_by(|a, b| a.name.cmp(&b.name));
+                    ::mliruno::context::NamedAttr::sort_by_name(&mut __all);
                     // MLIR 总是先写一个空格，再在非空时写 `<{..}>`（空时留下两个空格）
                     out.push(' ');
                     let __d = p.attr_dict(&__all, &[]);

@@ -325,6 +325,13 @@ impl<'a> NamedAttr<'a> {
     pub fn of(name: &'a str, value: Attribute<'a>) -> NamedAttr<'a> {
         NamedAttr { name: Str::Borrowed(name), value: (value != Attribute::Unit).then_some(value) }
     }
+
+    /// 按名字稳定排序。非泛型的唯一实现：`#[mlir::op]` 生成的代码都调它，
+    /// 免得每个 op 各自单态化一整套 `sort_by` 闭包（release 编译曾为此多花 25 分钟）
+    #[inline(never)]
+    pub fn sort_by_name(v: &mut [NamedAttr<'a>]) {
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+    }
 }
 
 // The ids are plain numbers (they lost these with mlirformat's `ids!`)

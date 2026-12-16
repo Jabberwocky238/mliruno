@@ -773,7 +773,7 @@ fn hand_written(s: &Schema) -> TokenStream {
                 let _ = elided;
                 let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = self.attrs.clone();
                 #(#pushes)*
-                __all.sort_by(|a, b| a.name.cmp(&b.name));
+                ::mliruno::context::NamedAttr::sort_by_name(&mut __all);
                 __all
             }
         }
@@ -910,7 +910,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
                 #(#props)*
                 #op_segs
                 #res_segs
-                props.sort_by(|a, b| a.name.cmp(&b.name));
+                ::mliruno::context::NamedAttr::sort_by_name(&mut props);
                 s.props = props;
                 s.attrs = self.attrs.clone();
                 s
