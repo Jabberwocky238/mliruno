@@ -17,5 +17,5 @@ pub struct DpasMxOp {
     pub layout_cd: Option<Attribute<'static>>,
     pub layout_a_scale: Option<Attribute<'static>>,
     pub layout_b_scale: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

@@ -164,7 +164,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
                 offsets: alloc::vec![x, y],
                 const_offsets: Attribute::dense_i64(&[DYNAMIC, DYNAMIC]),
                 layout: layout.clone(),
-                value: block_ty.clone(),
+                value: rw.ssa().interners().legacy_ty(&block_ty),
                 ..l.clone()
             };
             let part = rw.create_value(&load, before);
@@ -214,12 +214,12 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
     if arrays <= 1 {
         let zero = zeros(rw, &data_ty, op)?;
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        let cast = rw.create_value(&vector::BitCastOp { source: data, result: l.value.clone(), ..Default::default() }, op);
+        let cast = rw.create_value(&vector::BitCastOp { source: data, result: rw.ssa().interners().legacy_type(l.value).clone(), ..Default::default() }, op);
         rw.replace(op, &[cast]);
         return Some(());
     }
     let users = extract_users(rw, op)?;
-    let slice_ty = Type::vector(&td.shape, &[], l.value.element_type().clone());
+    let slice_ty = Type::vector(&td.shape, &[], rw.ssa().interners().legacy_type(l.value).element_type().clone());
     let mut slices = Vec::new();
     for i in 0..arrays {
         let zero = zeros(rw, &data_ty, op)?;
@@ -244,7 +244,7 @@ impl<'a> Rule<'a> for TransposeLoads {
     type Root = xegpu::CreateNdDescOp;
 
     fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(td) = TensorDesc::of(&c.tensor_desc) else { return false };
+        let Some(td) = TensorDesc::of(rw.ssa().interners().legacy_type(c.tensor_desc)) else { return false };
         if !transpose_candidate(&td) || !block_io(chip(rw.ssa(), op).as_deref()) {
             return false;
         }
@@ -279,7 +279,7 @@ impl<'a> Rule<'a> for TransposeLoads {
         }
         let (shape, const_shape) = split_mixed(&sizes);
         let (strides, const_strides) = split_mixed(&strides);
-        let d = xegpu::CreateNdDescOp { source, shape, strides, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: new.ty(), ..Default::default() };
+        let d = xegpu::CreateNdDescOp { source, shape, strides, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: rw.ssa().interners().legacy_ty(&new.ty()), ..Default::default() };
         let d = rw.create_value(&d, op);
         for l in loads {
             if rewrite_load(rw, l, &td, &new, d, inner).is_none() {
@@ -367,7 +367,7 @@ impl<'a> Rule<'a> for SplitReduction2d {
         let second = vector::MultiDimReductionOp { source: first, reduction_dims: Attribute::dense_i64(&[cross]), ..m.clone() };
         let mut out = rw.create_value(&second, op);
         if let Some(post) = post {
-            let bridge = xegpu::ConvertLayoutOp { source: out, input_layout: post.attr(), target_layout: res.attr(), result: m.dest.clone(), ..Default::default() };
+            let bridge = xegpu::ConvertLayoutOp { source: out, input_layout: post.attr(), target_layout: res.attr(), result: rw.ssa().interners().legacy_ty(&m.dest), ..Default::default() };
             out = rw.create_value(&bridge, op);
         }
         rw.replace(op, &[out]);

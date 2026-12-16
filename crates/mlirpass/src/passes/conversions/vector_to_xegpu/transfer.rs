@@ -136,10 +136,12 @@ impl<'a> Rule<'a> for TransferReadLowering {
                 return false;
             }
             let Some(mshape) = mem_ty.dims() else { return false };
-            let md = rw.create_value(&xegpu::CreateMemDescOp { source: r.base, mem_desc: mem_desc(&mshape, mem_ty.element_type()), ..Default::default() }, op);
+            let mem_desc_ty = rw.ssa().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
+            let md = rw.create_value(&xegpu::CreateMemDescOp { source: r.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = r.indices.iter().map(|&v| as_ofr(rw, v)).collect();
             let (offsets, const_offsets) = split_mixed(&offs);
-            let v = rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets, const_offsets, res: r.vector.clone(), ..Default::default() }, op);
+            let res_ty = rw.ssa().interners().legacy_ty(&r.vector);
+            let v = rw.create_value(&xegpu::LoadMatrixOp { mem_desc: md, offsets, const_offsets, res: res_ty, ..Default::default() }, op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -170,7 +172,8 @@ impl<'a> Rule<'a> for TransferReadLowering {
         let Some((src, offs)) = to_target_rank(rw, r.base, offs, vshape.len(), op) else { return false };
         let Some(d) = nd_desc(rw, desc, src, op) else { return false };
         let (offsets, const_offsets) = split_mixed(&offs);
-        let mut v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: loaded, ..Default::default() }, op);
+        let value_ty = rw.ssa().interners().legacy_ty(&loaded);
+        let mut v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);
         if transpose {
             let k = map.results.len() as i64;
             let perm: Vec<i64> = (0..k).rev().collect();
@@ -186,7 +189,8 @@ fn scattered_load(rw: &mut Rewriter<'_, '_>, r: &vector::TransferReadOp, map: &A
     let offsets = transfer_offsets(rw, map, vshape, &r.indices, &strides, base, op);
     let ptr = index_ptr(rw, r.base, op);
     let mask = full_mask(rw, vshape, op);
-    let v = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask, value: r.vector.clone(), ..Default::default() }, op);
+    let value_ty = rw.ssa().interners().legacy_ty(&r.vector);
+    let v = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask, value: value_ty, ..Default::default() }, op);
     rw.replace(op, &[v]);
     true
 }
@@ -214,7 +218,8 @@ impl<'a> Rule<'a> for TransferWriteLowering {
                 return false;
             }
             let Some(mshape) = mem_ty.dims() else { return false };
-            let md = rw.create_value(&xegpu::CreateMemDescOp { source: w.base, mem_desc: mem_desc(&mshape, mem_ty.element_type()), ..Default::default() }, op);
+            let mem_desc_ty = rw.ssa().interners().legacy_ty(&mem_desc(&mshape, mem_ty.element_type()));
+            let md = rw.create_value(&xegpu::CreateMemDescOp { source: w.base, mem_desc: mem_desc_ty, ..Default::default() }, op);
             let offs: Vec<_> = w.indices.iter().map(|&v| as_ofr(rw, v)).collect();
             let (offsets, const_offsets) = split_mixed(&offs);
             rw.create(&xegpu::StoreMatrixOp { data: w.value_to_store, mem_desc: md, offsets, const_offsets, ..Default::default() }, op);

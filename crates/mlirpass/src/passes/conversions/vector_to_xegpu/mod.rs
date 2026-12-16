@@ -174,7 +174,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before:
     let shape = ty.dims()?;
     let dynamic = shape.contains(&DYNAMIC) || offset == DYNAMIC || strides.contains(&DYNAMIC);
     if !dynamic {
-        return Some(rw.create_value(&xegpu::CreateNdDescOp { source: src, tensor_desc: desc, ..Default::default() }, before));
+        return Some(rw.create_value(&xegpu::CreateNdDescOp { source: src, tensor_desc: rw.ssa().interners().legacy_ty(&desc), ..Default::default() }, before));
     }
     let (base, off, sizes_v, strides_v) = metadata(rw, src, before)?;
     let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
@@ -187,7 +187,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before:
     let mixed = |vals: &[ValueId], stat: &[i64]| -> Vec<Ofr> { vals.iter().zip(stat).map(|(&v, &s)| if s == DYNAMIC { Ofr::V(v) } else { Ofr::C(s) }).collect() };
     let (shape_d, const_shape) = split_mixed(&mixed(&sizes_v, &shape));
     let (strides_d, const_strides) = split_mixed(&mixed(&strides_v, &strides));
-    let op = xegpu::CreateNdDescOp { source: ptr, shape: shape_d, strides: strides_d, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: desc, ..Default::default() };
+    let op = xegpu::CreateNdDescOp { source: ptr, shape: shape_d, strides: strides_d, const_shape: Some(const_shape), const_strides: Some(const_strides), tensor_desc: rw.ssa().interners().legacy_ty(&desc), ..Default::default() };
     Some(rw.create_value(&op, before))
 }
 

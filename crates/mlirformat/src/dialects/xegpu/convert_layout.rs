@@ -10,5 +10,5 @@ pub struct ConvertLayoutOp {
     pub source: ValueId,
     pub input_layout: Attribute<'static>,
     pub target_layout: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

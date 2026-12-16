@@ -9,5 +9,5 @@ use super::*;
 pub struct InitNbarrierOp {
     pub nbarrier_id: ValueId,
     pub participant_thread_num: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

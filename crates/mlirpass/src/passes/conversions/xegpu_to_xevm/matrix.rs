@@ -20,7 +20,7 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
         return true;
     }
     let (desc, offsets, data, res, block_io) = if let Some(r) = b.ssa.op(o).get::<xegpu::LoadMatrixOp>() {
-        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), None, Some(r.res.clone()), r.subgroup_block_io)
+        (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), None, Some(b.ssa.interners().legacy_type(r.res).clone()), r.subgroup_block_io)
     } else if let Some(r) = b.ssa.op(o).get::<xegpu::StoreMatrixOp>() {
         (r.mem_desc, mixed(Some(&r.const_offsets), &r.offsets), Some(r.data), None, r.subgroup_block_io)
     } else {

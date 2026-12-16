@@ -1,7 +1,7 @@
 //! xegpu 方言（按上游 XeGPUOps.td 由 scripts/port/td_dialect.py 生成，op 由 `#[mlir::op]` 生成）。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

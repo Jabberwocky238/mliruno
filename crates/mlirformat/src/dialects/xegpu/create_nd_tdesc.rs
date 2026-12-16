@@ -17,5 +17,5 @@ pub struct CreateNdDescOp {
     #[attr(dense = "i64")]
     pub const_strides: Option<Attribute<'static>>,
     #[name = "TensorDesc"]
-    pub tensor_desc: Type<'static>,
+    pub tensor_desc: Ty,
 }

@@ -164,6 +164,6 @@ pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool
     let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operand(i), &t)));
     let res = results.iter().any(|&v| result_tile(ssa, ls, v).is_some_and(|t| unrollable(v, &t)));
     // 带 `inst_data` 的 `convert_layout` 要去掉它；标量的直接用源（上游的展开规则也会处理）
-    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(&c.result).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
+    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(ssa.interners().legacy_type(c.result)).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
     operands || res || convert
 }

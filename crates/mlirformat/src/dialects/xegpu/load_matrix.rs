@@ -12,5 +12,5 @@ pub struct LoadMatrixOp {
     pub const_offsets: Attribute<'static>,
     pub subgroup_block_io: bool,
     pub layout: Option<Attribute<'static>>,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

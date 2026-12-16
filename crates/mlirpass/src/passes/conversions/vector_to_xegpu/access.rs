@@ -41,7 +41,8 @@ impl<'a> Rule<'a> for GatherLowering {
         let Some((strides, base)) = memref_meta(rw, g.base, op) else { return false };
         let Some(offsets) = gather_offsets(rw, &g.offsets, g.indices, &strides, base, op) else { return false };
         let ptr = index_ptr(rw, g.base, op);
-        let l = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask: g.mask, value: g.result.clone(), ..Default::default() }, op);
+        let value_ty = rw.ssa().interners().legacy_ty(&g.result);
+        let l = rw.create_value(&xegpu::LoadGatherOp { source: ptr, offsets, mask: g.mask, value: value_ty, ..Default::default() }, op);
         let s = rw.create_value(&arith::Select { condition: g.mask, true_value: l, false_value: g.pass_thru, result: g.result.clone(), ..Default::default() }, op);
         rw.replace(op, &[s]);
         true
@@ -88,7 +89,8 @@ impl<'a> Rule<'a> for LoadLowering {
             return false;
         }
         let Some((d, offsets, const_offsets)) = block_desc(rw, l.base, &l.indices, &l.result, op) else { return false };
-        let v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: l.result.clone(), ..Default::default() }, op);
+        let value_ty = rw.ssa().interners().legacy_ty(&l.result);
+        let v = rw.create_value(&xegpu::LoadNdOp { tensor_desc: d, offsets, const_offsets, value: value_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

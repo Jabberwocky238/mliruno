@@ -23,5 +23,5 @@ pub struct LoadNdOp {
     #[attr(dialect = "xegpu.cache_hint")]
     pub l3_hint: Option<Attribute<'static>>,
     pub layout: Option<Attribute<'static>>,
-    pub value: Type<'static>,
+    pub value: Ty,
 }

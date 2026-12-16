@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct TruncfOp {
     pub source: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

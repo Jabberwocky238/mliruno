@@ -30,7 +30,7 @@ impl<'a> Rule<'a> for OptimizeCreateNdDesc {
     type Root = xegpu::CreateNdDescOp;
 
     fn rewrite(&self, c: &xegpu::CreateNdDescOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(mut td) = TensorDesc::of(&c.tensor_desc) else { return false };
+        let Some(mut td) = TensorDesc::of(rw.ssa().interners().legacy_type(c.tensor_desc)) else { return false };
         // 子字节类型暂不支持
         if td.elem_bits().is_none_or(|b| b < 8) {
             return false;
@@ -50,7 +50,7 @@ impl<'a> Rule<'a> for OptimizeCreateNdDesc {
         let n = fcd / SUBGROUP_SIZE;
         td.shape = alloc::vec![rows, fcd / n];
         td.array_length = n;
-        rw.replace_with(op, &xegpu::CreateNdDescOp { tensor_desc: td.ty(), ..c.clone() })
+        rw.replace_with(op, &xegpu::CreateNdDescOp { tensor_desc: rw.ssa().interners().legacy_ty(&td.ty()), ..c.clone() })
     }
 }
 
@@ -65,14 +65,14 @@ impl<'a> Rule<'a> for OptimizeLoadNd {
         if n <= 1 || transposing(l) || transpose_lanes(&td) || td.shape.len() != 2 {
             return false;
         }
-        let Some(orig) = l.value.dims().filter(|d| d.len() == 2) else { return false };
+        let Some(orig) = rw.ssa().interners().legacy_type(l.value).dims().filter(|d| d.len() == 2) else { return false };
         // 各块沿非最内维堆起来：[块高 × 数组长, 块宽]
         let shape = [td.shape[0] * n, td.shape[1]];
         if orig == shape {
             return false;
         }
-        let value = Type::vector(&shape, &[], l.value.element_type().clone());
-        rw.replace_with(op, &xegpu::LoadNdOp { value, ..l.clone() })
+        let value = Type::vector(&shape, &[], rw.ssa().interners().legacy_type(l.value).element_type().clone());
+        rw.replace_with(op, &xegpu::LoadNdOp { value: rw.ssa().interners().legacy_ty(&value), ..l.clone() })
     }
 }
 

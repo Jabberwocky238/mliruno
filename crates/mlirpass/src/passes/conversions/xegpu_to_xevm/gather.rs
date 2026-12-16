@@ -57,7 +57,7 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let src = c.operand(b, r.source);
     let off = c.operand(b, r.offsets);
     let mask = c.operand(b, r.mask);
-    let res = c.convert(&r.value).unwrap_or_else(|| r.value.clone());
+    let res = c.convert(b.ssa.interners().legacy_type(r.value)).unwrap_or_else(|| b.ssa.interners().legacy_type(r.value).clone());
     let eb = elem_bits(&res);
     if eb % 8 != 0 || b.ty(off).shape().is_some() || b.ty(mask).shape().is_some() {
         return false;

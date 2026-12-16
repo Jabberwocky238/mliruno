@@ -214,12 +214,13 @@ fn nd_tiles(rw: &mut Rewriter<'_, '_>, shape: &[i64], tile: &[i64], offsets: &[O
 #[inline(never)]
 pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::CreateNdDescOp>() else { return false };
-    let Some(shape) = TensorDesc::of(&c.tensor_desc).map(|d| d.shape) else { return false };
-    let Some(new_ty) = unrolled_desc(&c.tensor_desc, tile) else { return false };
+    let Some(shape) = TensorDesc::of(rw.ssa().interners().legacy_type(c.tensor_desc)).map(|d| d.shape) else { return false };
+    let Some(new_ty) = unrolled_desc(rw.ssa().interners().legacy_type(c.tensor_desc), tile) else { return false };
     let src_ty = rw.ty_of(c.source);
     let rank = shape.len();
     if rank <= 2 || MemRefType::try_from(&src_ty).is_err() {
-        let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: new_ty, ..c.clone() }, op);
+        let tensor_desc_ty = rw.ssa().interners().legacy_ty(&new_ty);
+        let n = rw.create_value(&xegpu::CreateNdDescOp { tensor_desc: tensor_desc_ty, ..c.clone() }, op);
         st.descs.push((rw.ssa().op(op).result(0), vec![n]));
         st.done.push(op);
         return true;
@@ -240,7 +241,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             ..Default::default()
         };
         let sv = rw.create_value(&sv, op);
-        descs.push(rw.create_value(&xegpu::CreateNdDescOp { source: sv, tensor_desc: new_ty.clone(), ..Default::default() }, op));
+        descs.push(rw.create_value(&xegpu::CreateNdDescOp { source: sv, tensor_desc: rw.ssa().interners().legacy_ty(&new_ty), ..Default::default() }, op));
     }
     st.descs.push((rw.ssa().op(op).result(0), descs));
     st.done.push(op);
@@ -258,12 +259,12 @@ pub(super) fn load_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let (Some(shape), Some(descs)) = (desc_shape(rw, l.tensor_desc), st.desc(l.tensor_desc)) else { return false };
     let offsets = mixed(&ints(&l.const_offsets), &l.offsets);
     let Some(parts) = nd_tiles(rw, &shape, tile, &offsets, &descs, op) else { return false };
-    let value = Type::vector(tile, &[], l.value.element_type().owned());
+    let value = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.value).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for (d, offs) in parts {
         let (dynamic, statics) = split_mixed(&offs);
-        let n = xegpu::LoadNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, value: value.clone(), layout: layout.clone(), ..l.clone() };
+        let n = xegpu::LoadNdOp { tensor_desc: d, offsets: dynamic, const_offsets: statics, value: rw.ssa().interners().legacy_ty(&value), layout: layout.clone(), ..l.clone() };
         out.push(rw.create_value(&n, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
@@ -340,7 +341,8 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
     let nb = batch.len();
     let (mi, ki, ni) = (a_shape[nb] / m, a_shape[nb + 1] / k, b_shape[nb + 1] / n);
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
-    let res_ty = Type::vector(&cb, &[], d.result.element_type().owned());
+    let res_ty = Type::vector(&cb, &[], rw.ssa().interners().legacy_type(d.result).element_type().owned());
+    let res_h = rw.ssa().interners().legacy_ty(&res_ty);
     let (la, lb, lc) = (drop_inst(&d.layout_a), drop_inst(&d.layout_b), drop_inst(&d.layout_cd));
     let mut out = Vec::new();
     for bt in 0..bi {
@@ -350,7 +352,7 @@ pub(super) fn dpas(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
                 for kk in 0..ki {
                     let a = av[(bt * mi * ki + i * ki + kk) as usize];
                     let b = bv[(bt * ki * ni + kk * ni + j) as usize];
-                    let x = xegpu::DpasOp { lhs: a, rhs: b, acc, layout_a: la.clone(), layout_b: lb.clone(), layout_cd: lc.clone(), result: res_ty.clone(), ..d.clone() };
+                    let x = xegpu::DpasOp { lhs: a, rhs: b, acc, layout_a: la.clone(), layout_b: lb.clone(), layout_cd: lc.clone(), result: res_h, ..d.clone() };
                     acc = Some(rw.create_value(&x, op));
                 }
                 if let Some(a) = acc {
@@ -576,11 +578,11 @@ pub(super) fn load_gather(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadGatherOp>() else { return false };
     let chunk = super::super::recover::chunk(l.chunk_size.as_ref());
     let Some((os, ms, c)) = gather_parts(rw, st, l.offsets, l.mask, tile, chunk, op) else { return false };
-    let value = Type::vector(tile, &[], l.value.element_type().owned());
+    let value = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.value).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for (o, m) in os.into_iter().zip(ms) {
-        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(c)), layout: layout.clone(), contiguity: None, value: value.clone(), ..l.clone() };
+        let n = xegpu::LoadGatherOp { offsets: o, mask: m, chunk_size: Some(chunk_attr(c)), layout: layout.clone(), contiguity: None, value: rw.ssa().interners().legacy_ty(&value), ..l.clone() };
         out.push(rw.create_value(&n, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
@@ -620,17 +622,17 @@ fn matrix_offsets(rw: &mut Rewriter<'_, '_>, base: &[Ofr], off: &[i64], op: OpId
 #[inline(never)]
 pub(super) fn load_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(l) = rw.ssa().op(op).get::<xegpu::LoadMatrixOp>() else { return false };
-    let Some(shape) = fixed_dims(&l.res) else { return false };
+    let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(l.res)) else { return false };
     if shape.len() != tile.len() {
         return false;
     }
     let base = mixed(&ints(&l.const_offsets), &l.offsets);
-    let res = Type::vector(tile, &[], l.res.element_type().owned());
+    let res = Type::vector(tile, &[], rw.ssa().interners().legacy_type(l.res).element_type().owned());
     let layout = drop_inst(&l.layout);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let (dynamic, statics) = matrix_offsets(rw, &base, &off, op);
-        out.push(rw.create_value(&xegpu::LoadMatrixOp { offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: res.clone(), ..l.clone() }, op));
+        out.push(rw.create_value(&xegpu::LoadMatrixOp { offsets: dynamic, const_offsets: statics, layout: layout.clone(), res: rw.ssa().interners().legacy_ty(&res), ..l.clone() }, op));
     }
     st.vecs.push((rw.ssa().op(op).result(0), tile.to_vec(), out));
     st.done.push(op);
@@ -735,7 +737,7 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
     let Some(c) = rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let res = rw.ssa().op(op).result(0);
     let (Some(input), Some(target)) = (Layout::of(&c.input_layout), Layout::of(&c.target_layout)) else { return false };
-    let Some(shape) = fixed_dims(&c.result) else {
+    let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(c.result)) else {
         rw.replace_all_uses(res, c.source);
         st.done.push(op);
         return true;
@@ -746,10 +748,10 @@ pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId
     match (input.drop_inst_data(), target.drop_inst_data()) {
         (Some(i), Some(t)) if i != t => {
             let Some(pieces) = tiles(rw, st, c.source, tile, op) else { return false };
-            let ty = Type::vector(tile, &[], c.result.element_type().owned());
+            let ty = Type::vector(tile, &[], rw.ssa().interners().legacy_type(c.result).element_type().owned());
             let out = pieces
                 .into_iter()
-                .map(|p| rw.create_value(&xegpu::ConvertLayoutOp { source: p, input_layout: i.attr(), target_layout: t.attr(), result: ty.clone(), ..c.clone() }, op))
+                .map(|p| rw.create_value(&xegpu::ConvertLayoutOp { source: p, input_layout: i.attr(), target_layout: t.attr(), result: rw.ssa().interners().legacy_ty(&ty), ..c.clone() }, op))
                 .collect();
             st.vecs.push((res, tile.to_vec(), out));
         }
@@ -790,14 +792,14 @@ pub(super) fn dpas_mx(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile:
     let (mi, ki, ni) = (a_shape[nb] / m, a_shape[nb + 1] / k, b_shape[nb + 1] / n);
     let bi: i64 = (0..nb).map(|i| a_shape[i] / batch[i]).product();
     let cb = block(m, n);
-    let res_ty = Type::vector(&cb, &[], d.result.element_type().owned());
+    let res_ty = Type::vector(&cb, &[], rw.ssa().interners().legacy_type(d.result).element_type().owned());
     let new = xegpu::DpasMxOp {
         layout_a: drop_inst(&d.layout_a),
         layout_b: drop_inst(&d.layout_b),
         layout_cd: drop_inst(&d.layout_cd),
         layout_a_scale: drop_inst(&d.layout_a_scale),
         layout_b_scale: drop_inst(&d.layout_b_scale),
-        result: res_ty,
+        result: rw.ssa().interners().legacy_ty(&res_ty),
         ..d.clone()
     };
     let at = |x: i64| x as usize;

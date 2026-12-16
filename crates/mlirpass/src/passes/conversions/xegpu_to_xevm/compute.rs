@@ -94,18 +94,19 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     let at = At::Before(o);
     let (Some(pa), Some(pb)) = (precision(b.ty(r.lhs).element_type()), precision(b.ty(r.rhs).element_type())) else { return false };
     let res = r.result.clone();
+    let h1 = b.ssa.interners().legacy_type(res).clone();
     let c = match r.acc {
         Some(c) => c,
-        None => zeros(b, &res, at),
+        None => zeros(b, &h1, at),
     };
     let ct = b.ty(c);
-    let (Some(pc), Some(pd)) = (precision(ct.element_type()), precision(res.element_type())) else { return false };
+    let (Some(pc), Some(pd)) = (precision(ct.element_type()), precision(b.ssa.interners().legacy_type(res).element_type())) else { return false };
     let flat = vec_of(lanes(&ct), ct.element_type().clone());
     let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat.clone(), ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(&ct), pa, pb, pc, pd) else { return false };
     let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: b.ssa.interners().legacy_ty(&flat), ..Default::default() }, at);
     if flat != ct {
-        v = b.value(&vector::ShapeCastOp { source: v, result: res, ..Default::default() }, at);
+        v = b.value(&vector::ShapeCastOp { source: v, result: b.ssa.interners().legacy_type(res).clone(), ..Default::default() }, at);
     }
     b.ssa.op_mut(o).replace(&[v]);
     true
@@ -127,7 +128,7 @@ fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) ->
     let (Some(sa), Some(sb)) = (r.scale_a, r.scale_b) else { return false };
     let at = At::Before(o);
     let (Some(pa), Some(pb)) = (precision(b.ty(r.a).element_type()), precision(b.ty(r.b).element_type())) else { return false };
-    let Some(res) = c.convert(&r.result) else { return false };
+    let Some(res) = c.convert(b.ssa.interners().legacy_type(r.result)) else { return false };
     // 同上游适配器：按操作数顺序取转换后的值
     let a = c.operand(b, r.a);
     let bv = c.operand(b, r.b);

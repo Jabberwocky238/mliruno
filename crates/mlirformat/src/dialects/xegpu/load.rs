@@ -21,5 +21,5 @@ pub struct LoadGatherOp {
     pub layout: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub contiguity: Option<Attribute<'static>>,
-    pub value: Type<'static>,
+    pub value: Ty,
 }

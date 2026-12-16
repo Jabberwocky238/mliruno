@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct CreateMemDescOp {
     pub source: ValueId,
-    pub mem_desc: Type<'static>,
+    pub mem_desc: Ty,
 }

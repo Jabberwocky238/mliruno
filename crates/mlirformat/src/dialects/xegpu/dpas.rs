@@ -13,5 +13,5 @@ pub struct DpasOp {
     pub layout_a: Option<Attribute<'static>>,
     pub layout_b: Option<Attribute<'static>>,
     pub layout_cd: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

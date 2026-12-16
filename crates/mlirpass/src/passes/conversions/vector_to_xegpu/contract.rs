@@ -72,7 +72,7 @@ impl<'a> Rule<'a> for ContractionLowering {
         if maps_of(&c.indexing_maps) != Some(row_major()) {
             return false;
         }
-        rw.replace_with(op, &xegpu::DpasOp { lhs: c.lhs, rhs: c.rhs, acc: Some(c.acc), result: c.result.clone(), ..Default::default() })
+        rw.replace_with(op, &xegpu::DpasOp { lhs: c.lhs, rhs: c.rhs, acc: Some(c.acc), result: rw.ssa().interners().legacy_ty(&c.result), ..Default::default() })
     }
 }
 

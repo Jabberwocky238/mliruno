@@ -13,5 +13,5 @@ pub struct AtomicRMWOp {
     pub mask: ValueId,
     pub value: ValueId,
     pub layout: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
