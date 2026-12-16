@@ -410,6 +410,12 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
         None
     }
 
+    /// 目标有 `w` 位（8 / 16）的比较指令时直接比低 `w` 位，两边都不用先扩展（x86 的 `cmp r8, r8`）；`Err` 是按 `w` 位符号
+    /// 规范过的常量。没有、或这个常量不合适时 `None`（什么也没生成）
+    fn cmp_narrow(&mut self, _a: ValueId, _b: Result<ValueId, i64>, _w: u32) -> Option<Self::Flags> {
+        None
+    }
+
     /// `v` 已经是从不多于 `w` 位符号扩展到 64 位来的（如符号扩展的取数），`sext` 不用再扩展
     fn sign_extended(&mut self, _: ValueId, _: u32) -> bool {
         false

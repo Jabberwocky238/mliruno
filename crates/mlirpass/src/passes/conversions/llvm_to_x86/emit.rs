@@ -594,6 +594,21 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         Some(r)
     }
 
+    /// `cmp r8 / r16`：条件码按这个宽度算，有符号、无符号都对（同 LLVM 的 `cmpb` / `cmpw`）。16 位的立即数只用放得进 imm8 的：
+    /// `66 81 /7 iw` 的长度随前缀变，解码要停顿（LLVM 也避开），那时返回 `None`、走扩展后的 32 位比较
+    fn cmp_narrow(&mut self, a: ValueId, b: Result<ValueId, i64>, w: u32) -> Option<ValueId> {
+        let width = match w {
+            8 => x86::OpWidth::W8,
+            16 => x86::OpWidth::W16,
+            _ => return None,
+        };
+        match b {
+            Ok(b) => Some(self.v(&x86::CmpRr { src1: a, src2: b, width: Some(width), ..Default::default() })),
+            Err(k) if w == 8 || i8::try_from(k).is_ok() => Some(self.v(&x86::CmpRi { src1: a, imm: k, width: Some(width), ..Default::default() })),
+            Err(_) => None,
+        }
+    }
+
     /// `cmp a, b`，返回标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&x86::CmpRr { src1: a, src2: b, width: Some(self.width()), ..Default::default() })

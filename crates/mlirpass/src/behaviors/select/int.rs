@@ -289,10 +289,19 @@ pub(super) trait IntBinary<'a>: mlircontext::Op<'a> {
 }
 
 /// 比较 `w` 位的 `lhs`、`rhs`（转换前的值；右边是放得进立即数的常量时用立即数），返回标志。高位不定义的约定下
-/// 32 位用 32 位比较，更窄的先两边符号扩展（有符号、无符号的次序都保持）再比
+/// 32 位用 32 位比较，更窄的目标有窄比较时直接比（[`Isel::cmp_narrow`]），否则先两边符号扩展（有符号、无符号的次序都保持）再比
 pub(crate) fn cmp_int<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, w: u32, lhs: ValueId, rhs: ValueId) -> Option<E::Flags> {
     let ax = E::HighBits::anyext(w);
     let a = e.get(lhs)?;
+    if ax && w < 32 {
+        let b = match e.const_int(rhs) {
+            Some(k) => Err(k),
+            None => Ok(e.get(rhs)?),
+        };
+        if let Some(f) = e.cmp_narrow(a, b, w) {
+            return Some(f);
+        }
+    }
     // 试验开关（验证中，默认关）：已经符号扩展过的（`ldrsh`、`sxth` 出来的）不再扩展
     let ldrs = e.exp().ldrs;
     let a = if ax && w < 32 && !(ldrs && e.sign_extended(a, w)) { e.sext(a, w) } else { a };
