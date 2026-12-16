@@ -7,7 +7,7 @@
 use alloc::boxed::Box;
 use core::hash::{Hash, Hasher};
 
-use crate::{Dim, FloatKind, Interner, ShapedKind, Signedness};
+use crate::{Dim, FloatKind, Interner, ShapedKind, Signedness, Type};
 
 /// 驻留的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,6 +89,26 @@ impl Hash for Dim {
         }
     }
 }
+
+/// S2 过渡（S4 删）：值的类型先以旧的结构化 [`Type`] 驻留（`Interners::legacy_types`），比较照旧按结构。
+/// 属性只按个数入哈希（相等的一定同哈希；属性有别而其余相同的碰撞再按结构比），不随 T43 改属性的写法而变
+impl Hash for Type<'_> {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        core::mem::discriminant(self).hash(h);
+        match self {
+            Type::Integer { signedness, width } => (signedness, width).hash(h),
+            Type::Float(k) => k.hash(h),
+            Type::Index | Type::NoneType | Type::Token => {}
+            Type::Complex(t) => t.hash(h),
+            Type::Tuple(ts) => ts.hash(h),
+            Type::Function(f) => (&f.inputs, &f.results).hash(h),
+            Type::Shaped(s) => (s.kind, &s.shape, &s.elem, s.extras.len()).hash(h),
+            Type::Extended(e) => (&e.name, &e.body, e.params.len()).hash(h),
+        }
+    }
+}
+
+impl Eq for Type<'_> {}
 
 /// 预置的类型，次序即 [`Ty`] 常量的编号
 const PRESETS: [(Ty, TypeData); 11] = [

@@ -34,7 +34,7 @@ impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn ty(self) -> &'s Type<'a> {
         let v = self.id;
-        &self.ssa.value_data(v).ty
+        self.ssa.interners.legacy_types().get(self.ssa.value_data(v).ty)
     }
 
     #[inline]
@@ -99,13 +99,14 @@ impl<'s, 'a> ValueRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn set_ty(&mut self, ty: Type<'a>) {
         let v = self.id;
+        let id = self.ssa.intern_ty(&ty);
         if let Def::Result(op, i) = self.ssa.value(v).def()
             && let Some(n) = self.ssa.ops.get_mut(op)
             && let Some(t) = n.op.result_types_mut().get_mut(i as usize)
         {
-            *t = ty.clone();
+            *t = ty;
         }
-        self.ssa.value_data_mut(v).ty = ty;
+        self.ssa.value_data_mut(v).ty = id;
     }
 
     #[inline]

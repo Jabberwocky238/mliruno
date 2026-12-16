@@ -3,7 +3,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
-use crate::{IdMap, Interner, Operation, TypeData};
+use crate::{IdMap, Interner, IntoStatic, Operation, Type, TypeData};
 
 /// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
 /// 所以各处驻留出的句柄可以直接比较
@@ -11,11 +11,13 @@ use crate::{IdMap, Interner, Operation, TypeData};
 pub struct Interners {
     types: Arc<Interner<TypeData>>,
     syms: Arc<Interner<Box<str>>>,
+    /// S2 过渡（S4 删）：值的类型先以旧的结构化 `Type` 驻留
+    legacy: Arc<Interner<Type<'static>>>,
 }
 
 impl Default for Interners {
     fn default() -> Self {
-        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()) }
+        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::new()) }
     }
 }
 
@@ -30,6 +32,24 @@ impl Interners {
     #[inline]
     pub fn syms(&self) -> &Interner<Box<str>> {
         &self.syms
+    }
+
+    /// S2 过渡（S4 删）：值的类型（旧的结构化 `Type`）的驻留表
+    #[inline]
+    pub fn legacy_types(&self) -> &Interner<Type<'static>> {
+        &self.legacy
+    }
+
+    /// S2 过渡（S4 删）：驻留旧的结构化类型，给出编号；只在第一次见到时拷一份（字符串转成自有）
+    pub fn legacy_ty(&self, ty: &Type<'_>) -> u32 {
+        self.legacy.intern_by(
+            ty,
+            |s, k| {
+                let s: &Type<'_> = s;
+                s == k
+            },
+            || ty.clone().into_static(),
+        )
     }
 }
 

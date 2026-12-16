@@ -226,6 +226,42 @@ enum Probe {
     Absent(Option<usize>),
 }
 
+/// 要驻留的值：比较、以及真要存时交出一份
+trait Candidate<T> {
+    fn same(&self, stored: &T) -> bool;
+    fn take(&mut self) -> T;
+}
+
+/// 拿着值本身
+struct Owned<T>(Option<T>);
+
+impl<T: PartialEq> Candidate<T> for Owned<T> {
+    fn same(&self, stored: &T) -> bool {
+        self.0.as_ref().is_some_and(|v| v == stored)
+    }
+
+    fn take(&mut self) -> T {
+        self.0.take().unwrap_or_else(|| unreachable!())
+    }
+}
+
+/// 拿着借来的键，真要存时再造值
+struct ByKey<'k, K: ?Sized, E, M> {
+    key: &'k K,
+    eq: E,
+    make: Option<M>,
+}
+
+impl<T, K: ?Sized, E: Fn(&T, &K) -> bool, M: FnOnce() -> T> Candidate<T> for ByKey<'_, K, E, M> {
+    fn same(&self, stored: &T) -> bool {
+        (self.eq)(stored, self.key)
+    }
+
+    fn take(&mut self) -> T {
+        (self.make.take().unwrap_or_else(|| unreachable!()))()
+    }
+}
+
 /// 无锁驻留表：同一个值只存一份，编号相同 ⇔ 值相同。见[模块说明](self)
 pub struct Interner<T> {
     arena: Arena<T>,
@@ -258,8 +294,8 @@ impl<T: Hash + Eq> Interner<T> {
         Self { arena: Arena::new(), first: Table::new(FIRST_TABLE_BITS), distinct: AtomicUsize::new(0) }
     }
 
-    /// 在表 `t` 里找 `x`（标签 `tag`，起点 `h`）
-    fn probe(&self, t: &Table, x: &T, tag: u64, h: u64) -> Probe {
+    /// 在表 `t` 里找满足 `same` 的值（标签 `tag`，起点 `h`）
+    fn probe(&self, t: &Table, same: impl Fn(&T) -> bool, tag: u64, h: u64) -> Probe {
         let mask = t.len - 1;
         let mut at = h as usize & mask;
         loop {
@@ -272,7 +308,7 @@ impl<T: Hash + Eq> Interner<T> {
             }
             if e >> 32 == tag {
                 let id = e as u32 - 1;
-                if self.arena.get(id as usize) == x {
+                if same(self.arena.get(id as usize)) {
                     return Probe::Found(id);
                 }
             }
@@ -283,19 +319,28 @@ impl<T: Hash + Eq> Interner<T> {
     /// 驻留 `value`：已有相同的值就给出它的编号（`value` 丢弃），否则存入、给出新编号
     pub fn intern(&self, value: T) -> u32 {
         let h = BuildHasherDefault::<IdHasher>::default().hash_one(&value);
+        self.insert(h, &mut Owned(Some(value)))
+    }
+
+    /// 按借来的 `key` 驻留：已有与它相同（`eq`）的值就给出编号，否则 `make` 出一个存入（只在真要存时才 `make`，
+    /// 免得每次都先拷一份）。`key` 的哈希须与 `make` 出的值的哈希相同
+    pub fn intern_by<K: Hash + ?Sized>(&self, key: &K, eq: impl Fn(&T, &K) -> bool, make: impl FnOnce() -> T) -> u32 {
+        let h = BuildHasherDefault::<IdHasher>::default().hash_one(key);
+        self.insert(h, &mut ByKey { key, eq, make: Some(make) })
+    }
+
+    fn insert(&self, h: u64, cand: &mut impl Candidate<T>) -> u32 {
         // 最高位恒为 1：项永不为 0（空），也撞不上 SEALED（编号 + 1 < u32::MAX）
         let tag = h >> 32 | 1 << 31;
-        let mut value = Some(value);
         // 本线程已存入数组的编号（第一次要插时才存）
         let mut mine: Option<u32> = None;
         let mut t: &Table = &self.first;
         loop {
-            let x = match (&value, mine) {
-                (Some(v), _) => v,
-                (None, Some(m)) => self.arena.get(m as usize),
-                (None, None) => unreachable!(),
+            let found = match mine {
+                None => self.probe(t, |s| cand.same(s), tag, h),
+                Some(m) => self.probe(t, |s| s == self.arena.get(m as usize), tag, h),
             };
-            match self.probe(t, x, tag, h) {
+            match found {
                 Probe::Found(id) => return id,
                 // 停在封存槽：这张已封（封存槽只在挂了下一张之后出现），确认封完再去下一张
                 Probe::Absent(None) => {
@@ -311,7 +356,7 @@ impl<T: Hash + Eq> Interner<T> {
                     let id = match mine {
                         Some(m) => m,
                         None => {
-                            let m = self.arena.push(value.take().unwrap_or_else(|| unreachable!())) as u32;
+                            let m = self.arena.push(cand.take()) as u32;
                             mine = Some(m);
                             m
                         }

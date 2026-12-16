@@ -251,7 +251,14 @@ impl<'a> SsaCfg<'a> {
     }
 
     #[inline]
+    /// 驻留值的类型（S2 过渡，见 `Interners::legacy_ty`）
+    #[inline]
+    fn intern_ty(&self, ty: &Type<'a>) -> u32 {
+        self.interners.legacy_ty(ty)
+    }
+
     fn new_value(&mut self, ty: Type<'a>, def: Def, loc: Option<Str<'a>>) -> ValueId {
+        let ty = self.intern_ty(&ty);
         let v = ValueId::at(self.seg, self.values.next(self.seg));
         self.values.put(v, ValueData { ty, def, uses: Ids::new(), loc });
         v
