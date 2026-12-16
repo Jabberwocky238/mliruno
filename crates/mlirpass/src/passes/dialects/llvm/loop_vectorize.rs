@@ -1434,7 +1434,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
                         let mut used: Vec<usize> = src.iter().map(|&(c, _)| c).collect();
                         used.sort_unstable();
                         used.dedup();
-                        let mk = |vals: Vec<i64>| Attribute::DenseArray { ty: Type::int(32), values: vals.into_iter().map(|v| Str::from(alloc::format!("{v}"))).collect::<Vec<_>>().into_boxed_slice() };
+                        let mk = |vals: Vec<i64>| Attribute::DenseArray { ty: Type::int(32), values: vals.into() };
                         // 第一次：前两块（只有一块时两边同一块）
                         let (c0, c1) = (used[0], *used.get(1).unwrap_or(&used[0]));
                         let first: Vec<i64> = (0..16usize).map(|p| match src.get(p) {
