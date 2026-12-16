@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
+use mlirformat::dialects::llvm::LlvmAttr;
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::super::conversions::Build;
@@ -1223,11 +1224,7 @@ fn int_of(a: &Attribute<'_>) -> Option<u64> {
 fn byval_plan(ssa: &SsaCfg<'_>, target: OpId) -> Option<Vec<ByVal>> {
     let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
     // 没有 memory_effects 就当会写；argMem 不是 write / readwrite 才算只读
-    let read_only = f.memory_effects.as_ref().is_some_and(|m| {
-        let s = alloc::format!("{m}");
-        let arg = s.split("argMem").nth(1).and_then(|r| r.trim_start().strip_prefix('=')).map(|r| r.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or(""));
-        arg.is_some_and(|a| a != "readwrite" && a != "write")
-    });
+    let read_only = f.memory_effects.as_ref().and_then(|m| m.llvm_param("argMem")).is_some_and(|a| a != "readwrite" && a != "write");
     let Some(Attribute::Array(all)) = &f.arg_attrs else { return Some(Vec::new()) };
     let mut out = Vec::new();
     for i in 0..all.len() {
@@ -1635,16 +1632,24 @@ fn handle_byval(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, call: OpId, entry: mlircon
 
 /// `llvm.call` 调 `llvm.func` 能否内联（MLIR `LLVMInlinerInterface::isLegalToInline`）
 fn llvm_legal(c: &llvm::CallOp, f: &llvm::LLVMFuncOp) -> bool {
-    let has = |a: &Option<Attribute<'_>>, words: &[&str]| a.as_ref().is_some_and(|a| {
-        let s = alloc::format!("{a}");
-        words.iter().any(|w| s.contains(w))
-    });
+    // passthrough 的各项是字符串，或 [键, 值] 数组
+    let passthrough = |words: &[&str]| {
+        matches!(&f.passthrough, Some(Attribute::Array(xs)) if xs.iter().any(|x| {
+            let key = match x {
+                Attribute::Array(kv) => kv.first(),
+                x => Some(x),
+            };
+            matches!(key, Some(Attribute::Str { lit, .. }) if words.contains(&&**lit))
+        }))
+    };
+    // 某个参数的属性字典里有 `name`
+    let arg_has = |name: &str| matches!(&f.arg_attrs, Some(Attribute::Array(ds)) if ds.iter().any(|d| matches!(d, Attribute::Dict(xs) if xs.iter().any(|a| &*a.name == name))));
     let vararg = matches!(&f.function_type, Attribute::Type(t) if llvm::LlvmType::llvm_func_vararg(t) == Some(true));
     !(c.no_inline || f.no_inline || f.optimize_none || vararg || f.personality.is_some() || f.garbage_collector.is_some() || f.noduplicate || f.returns_twice || c.noduplicate || c.returns_twice)
         && c.var_callee_type.is_none()
         && c.op_bundle_operands.is_empty()
-        && !has(&f.passthrough, &["noduplicate", "presplitcoroutine", "returns_twice", "strictfp"])
-        && !has(&f.arg_attrs, &["llvm.inalloca"])
+        && !passthrough(&["noduplicate", "presplitcoroutine", "returns_twice", "strictfp"])
+        && !arg_has("llvm.inalloca")
 }
 
 #[cfg(test)]
