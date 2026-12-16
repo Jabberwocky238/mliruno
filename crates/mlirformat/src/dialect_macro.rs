@@ -153,7 +153,8 @@ mod tests {
         assert_eq!(dialect!(Nvvm).ops().len(), 208);
         assert_eq!(dialect!(Nvgpu).ops().len(), 26);
         assert_eq!(dialect!(Scf).ops().len(), 12);
-        assert_eq!(dialect!(SparseTensor).ops().len(), 0);
+        // 上游 SparseTensorOps.td 33 个，差 sparse_tensor.coiterate（带多个 region 的共迭代，未实现）
+        assert_eq!(dialect!(SparseTensor).ops().len(), 32);
         assert_eq!(dialect!(Tensor).ops().len(), 21);
         assert_eq!(dialect!(Tosa).ops().len(), 102);
         assert_eq!(dialect!(Ub).ops().len(), 2);
