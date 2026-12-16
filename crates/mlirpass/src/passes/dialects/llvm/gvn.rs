@@ -28,7 +28,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{Access, At, Exec, SsaCfg};
 
 use super::super::super::conversions::{Build, case_values};
-use super::super::super::transforms::Dominators;
+use moremath::DomTree;
 use crate::passes::manager::{isolated_children, run_each};
 use super::loops::edge_operands;
 use crate::alias::{clobbers, reaching, same_gep, AliasExp, AliasResult, Clobber, FuncAlias, MemLoc, PtrWidth, Reach, P64};
@@ -132,8 +132,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
                 }
             }
         }
-        let dom = Dominators::new(&succs);
-        let children = dom.children();
+        let dom = DomTree::new(&succs[..], 0);
         // 支配树先序区间：a 支配 b ⇔ pre[a] <= pre[b] < post[a]
         let n = blocks.len();
         let (mut pre, mut post) = (vec![usize::MAX; n], vec![0; n]);
@@ -147,7 +146,7 @@ impl<P: PtrWidth> Func<'_, '_, P> {
             pre[v] = t;
             t += 1;
             stack.push((v, true));
-            for &c in children[v].iter().rev() {
+            for &c in dom.children(v).iter().rev() {
                 stack.push((c, false));
             }
         }
