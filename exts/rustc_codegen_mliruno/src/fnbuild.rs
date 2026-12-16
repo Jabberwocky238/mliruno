@@ -2638,6 +2638,53 @@ or rax, rdx"), ty: None },
                 }
                 Ok(())
             }
+            // `pshufb`：每道取下标 b[i]，最高位为 1 时得 0，否则取 a[b[i] & 15]（同 tbl1 按道展开）
+            "x86.ssse3" if name == "x86.ssse3.pshuf.b.128" => {
+                let (n, s, daddr) = simd_dest(self)?;
+                let (tab, idx) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let isz = self.cx.isize_ty();
+                let i8_ = Type::int(8);
+                let (k15, zero) = (self.int_const(&i8_, 15), self.int_const(&i8_, 0));
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let pi = self.gep_in(self.cur, idx, i);
+                    let j = self.load_scalar(pi, s)?;
+                    let ok = self.icmp(P::Sge, j, zero);
+                    let jm = self.bin(Bin::And, j, k15, i8_.clone());
+                    let jz = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: jm, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                    let pt = self.gep_dyn(tab, jz, 1, GEP_INBOUNDS_NUW);
+                    let x = self.load_scalar(pt, s)?;
+                    vals.push(self.select(ok, x, zero, i8_.clone()));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
+            // `pmulhuw`：每道无符号 16 位相乘取高 16 位（零扩展到 32 位乘、右移 16、截断）
+            "x86.sse2" if name == "x86.sse2.pmulhu.w" => {
+                let (n, s, daddr) = simd_dest(self)?;
+                let (a, b) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let (i16_, i32_) = (Type::int(16), Type::int(32));
+                let k16 = self.int_const(&i32_, 16);
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let (pa, pb) = (self.gep_in(self.cur, a, i), self.gep_in(self.cur, b, i));
+                    let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
+                    let [x, y] = [x, y].map(|v| self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I32, ..Default::default() }.state()));
+                    let m = self.bin(Bin::Mul, x, y, i32_.clone());
+                    let h = self.bin(Bin::LShr, m, k16, i32_.clone());
+                    vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: h, res: self.ssa.interners().legacy_ty(&i16_), ..Default::default() }.state()));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
             _ => Err(Uncovered::what(format!("LLVM 内建函数 `llvm.{name}`"))),
         }
     }
