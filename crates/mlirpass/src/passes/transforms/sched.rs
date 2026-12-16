@@ -90,11 +90,13 @@ pub(super) struct Model {
     width: u32,
     /// 每类寄存器（整数、浮点）活跃的虚拟寄存器到多少时先顾寄存器压力
     pressure: [usize; 2],
+    /// 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：建模型（即建 pass）时读一次
+    cluster: bool,
 }
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        Self { table: Table::new(), width, pressure }
+        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some() }
     }
 
     /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
@@ -174,8 +176,7 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
-    // 试验开关 MLIRUNO_EXP_LDCLUSTER（见 [`schedule`]）：每趟读一次，传给各块
-    let cluster = std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some();
+    let cluster = t.model().cluster;
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };

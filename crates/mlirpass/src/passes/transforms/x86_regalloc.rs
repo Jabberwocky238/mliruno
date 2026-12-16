@@ -23,15 +23,22 @@ use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile};
 use crate::{Pass, PassCx, PassError};
 
 /// x86-64 的寄存器分配与栈帧
-#[derive(Default)]
 pub struct X86RegAlloc {
     fast: bool,
     unwind: bool,
+    /// 试验开关，建 pass 时读一次
+    exp: regalloc::Exp,
+}
+
+impl Default for X86RegAlloc {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl X86RegAlloc {
     pub fn new() -> Self {
-        Self::default()
+        Self { fast: false, unwind: false, exp: regalloc::Exp::read() }
     }
 
     /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
@@ -58,7 +65,7 @@ impl Pass for X86RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast, exec).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &X86 { unwind: self.unwind, ..X86::new() }, self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))
     }
 }
 

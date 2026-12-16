@@ -196,7 +196,8 @@ pub(super) struct Prog {
 }
 
 impl Prog {
-    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
+    /// `block_freq`：试验开关 MLIRUNO_EXP_BLOCKFREQ（建 pass 时读，见 [`super::regalloc::Exp`]）
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable, block_freq: bool) -> Result<Self, String> {
         let roles = isa.roles();
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
@@ -330,7 +331,7 @@ impl Prog {
                 p.blocks[s.index()].preds.push(Block::new(bi));
             }
         }
-        if std::env::var_os("MLIRUNO_EXP_BLOCKFREQ").is_some() {
+        if block_freq {
             p.freq = p.block_freqs(ssa, roles);
         }
         Ok(p)

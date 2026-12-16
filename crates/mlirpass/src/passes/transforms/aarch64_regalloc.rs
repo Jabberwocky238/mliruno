@@ -23,16 +23,23 @@ use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, RegFile, Tuple, TupleOp}
 use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的寄存器分配与栈帧
-#[derive(Default)]
 pub struct Aarch64RegAlloc {
     fast: bool,
     unwind: bool,
     x18: bool,
+    /// 试验开关，建 pass 时读一次
+    exp: regalloc::Exp,
+}
+
+impl Default for Aarch64RegAlloc {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Aarch64RegAlloc {
     pub fn new() -> Self {
-        Self::default()
+        Self { fast: false, unwind: false, x18: false, exp: regalloc::Exp::read() }
     }
 
     /// 用 unoalloc 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
@@ -65,7 +72,7 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new().unwind(self.unwind).x18(self.x18), self.fast, self.exp, exec).map_err(|e| PassError::new(self.name(), e))?;
         Ok(())
     }
 }

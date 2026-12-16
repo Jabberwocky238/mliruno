@@ -325,14 +325,14 @@ pub(super) trait Isa {
 /// 各函数分三相：准备（改 SSA，到 [`Prog`] 建好为止）→ 分配（只读 [`Prog`]，纯计算）→ 收尾（按分配结果改写、建帧）。
 /// 先依次准备全部函数，分配交给 `exec` 并行，再按原顺序依次收尾。函数之间没有共享状态（各函数只改自己的区域、
 /// 编号只增不复用），产物与逐个函数串行做逐字节相同（统筹核过：开 / 关、线程数 1 / 4，release、dev 全 bench）
-pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exec: &dyn Exec) -> Result<(), String> {
+pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool, exp: Exp, exec: &dyn Exec) -> Result<(), String> {
     let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func" && !ssa.region(ssa.op(o).region(0)).blocks().is_empty()).collect();
     let mut pending = Vec::with_capacity(funcs.len());
     for &f in &funcs {
         let r = ssa.op(f).region(0);
-        pending.push(Func::new(ssa, dialects, r, isa, &branches).prepare(algorithm)?);
+        pending.push(Func::new(ssa, dialects, r, isa, &branches, exp).prepare(algorithm)?);
     }
     let mut outs = Vec::with_capacity(pending.len());
     exec.execute_ordered(pending.iter().map(|(_, job)| move || job.allocate()).collect(), |o| outs.push(o));
@@ -434,9 +434,11 @@ impl State {
 }
 
 
-/// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，每个函数分配开始时读一次（成对快照只要一份后端）
+/// 寄存器分配的试验开关（验证中，默认关）：环境变量设了才开，建 pass 时读一次（[`Exp::read`]），随 [`run`] 传下去
 #[derive(Clone, Copy, Default)]
-struct Exp {
+pub(super) struct Exp {
+    /// `MLIRUNO_EXP_BLOCKFREQ`：按块频率给活跃区间加权（[`Prog::new`]）
+    block_freq: bool,
     /// `MLIRUNO_EXP_CALLSPLIT` / `MLIRUNO_EXP_LOOPSPLIT`：交给 unoalloc 的 RegallocOptions（跨调用 / 按循环切分活跃区间）
     call_split: bool,
     loop_split: bool,
@@ -478,9 +480,11 @@ struct Exp {
 }
 
 impl Exp {
-    fn read() -> Self {
+    /// 读环境变量（建 pass 时调一次）
+    pub(super) fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
         Self {
+            block_freq: on("MLIRUNO_EXP_BLOCKFREQ"),
             call_split: on("MLIRUNO_EXP_CALLSPLIT"),
             loop_split: on("MLIRUNO_EXP_LOOPSPLIT"),
             cmp_narrow: on("MLIRUNO_EXP_CMPNARROW"),
@@ -520,10 +524,10 @@ struct Func<'s, 'a, 'i, I: Isa> {
 }
 
 impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
-    fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable) -> Self {
+    fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId, isa: &'i I, branches: &'i BranchTable, exp: Exp) -> Self {
         let regs = isa.regs(false);
         let sp1 = ssa.forward(phys(isa, &regs, RegClass::Int, regs.sp));
-        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, exp: Exp::read() }
+        Self { cx: Cx { ssa, dialects }, isa, branches, region, sp1, used: 0, ra_loads: Vec::new(), ra_slot: None, tail_ok: false, ra_store: None, exp }
     }
 
     /// 收尾时接回准备时的状态
@@ -576,7 +580,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.save_return_address(&regs, entry);
         self.split_edges()?;
         let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
-        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
+        let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches, self.exp.block_freq)?;
         let opts = RegallocOptions { validate_ssa: cfg!(debug_assertions), algorithm, split_calls: self.exp.call_split, split_loops: self.exp.loop_split };
         let env = regs.env::<I>(&self.isa.tuples());
         let Self { region, sp1, used, ra_loads, ra_slot, tail_ok, ra_store, exp, .. } = self;
