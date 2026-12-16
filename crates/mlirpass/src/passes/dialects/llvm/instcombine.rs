@@ -3049,7 +3049,7 @@ llvm.func @f(%p0: !llvm.ptr, %n0: i64) {
         assert_eq!(got.matches("llvm.icmp").count(), 3, "块为空的判断折掉，剩入口、min 与最后一块：{got}");
     }
 
-    /// select(!c, a, b) → select(c, b, a)：xor 没人用了
+    /// select(!c, a, b) → select(c, b, a)，或 !c 本身折成取反的比较：xor 没人用了
     #[test]
     fn select_on_not() {
         let got = run(r#"llvm.func @f(%x: i64, %y: i64, %a: !llvm.ptr, %b: !llvm.ptr) -> !llvm.ptr {
@@ -3061,7 +3061,8 @@ llvm.func @f(%p0: !llvm.ptr, %n0: i64) {
 }
 "#);
         assert!(!got.contains("llvm.xor"), "{got}");
-        assert!(got.contains("llvm.select %0, %arg3, %arg2") || got.contains("%arg3, %arg2"), "两臂对调：{got}");
+        // 两种等价的消法都认：两臂对调（select 规则先到），或 xor (icmp) 先取反谓词、两臂不动（xor 规则先到，同 LLVM）
+        assert!(got.contains("%arg3, %arg2") || (got.contains("icmp \"uge\" %arg0, %arg1") && got.contains("%arg2, %arg3")), "两臂对调或谓词取反：{got}");
     }
 
     /// chunks_exact(8) 的计数：剩余长度从 n - n % 8 起每圈减 8（低 3 位总是 0），`rem >= 8` 成 `rem != 0`
