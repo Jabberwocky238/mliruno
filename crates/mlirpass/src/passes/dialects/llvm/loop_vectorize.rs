@@ -2277,7 +2277,8 @@ mod tests {
         assert_eq!(got.matches("llvm.fadd").count(), 9, "{got}");
     }
 
-    /// 除以常量（没有 VecOp 的纯运算）：只交错，向量循环里 udiv 抄 4 份，加余数循环 1 份
+    /// 除以常量（没有 VecOp 的纯运算）：不试 [`Mode::Lanes`] 时（x86）只交错，向量循环里 udiv 抄 4 份，加余数循环 1 份；
+    /// AArch64 默认（LANEDIV 已转默认，19b09d3a8）按道做标量除法、累加走 <2 x i64>：udiv 8 份 + 余数循环 1 份
     #[test]
     fn udiv_interleave_only() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -2297,9 +2298,14 @@ mod tests {
   llvm.return %s : i64
 }
 "#;
-        let got = run(src);
+        let mut pass = LoopVectorize::aarch64();
+        pass.exp.lanediv = false;
+        let got = run_with(src, pass);
         assert!(!got.contains("vector"), "{got}");
         assert_eq!(got.matches("llvm.udiv").count(), 5, "{got}");
+        let got = run(src);
+        assert_eq!(got.matches("llvm.udiv").count(), 9, "{got}");
+        assert!(got.contains("vector<2xi64>") && got.contains("vector.reduce.add"), "{got}");
     }
 
     /// [`Mode::Lanes`]（AArch64）：`s += x / 7 - x % 3` 按道做标量除法（8 份 + 余数循环 1 份），减法与累加走 <2 x i64>
