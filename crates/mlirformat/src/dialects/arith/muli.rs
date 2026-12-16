@@ -23,8 +23,8 @@ fn names(op: &MulI, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
     }
     let constant = |v: ValueId| {
         let c = ssa.op(ssa.value(v).defining_op()?).get::<Constant>()?;
-        match c.value {
-            Attribute::Int { lit, .. } => lit.trim().parse::<i64>().ok(),
+        match &c.value {
+            a @ Attribute::Int { .. } => a.as_i64(),
             _ => None,
         }
     };

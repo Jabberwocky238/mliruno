@@ -98,8 +98,8 @@ pub(super) fn reg_params(t: &Type<'_>, name: &str, limit: u8) -> Result<(Option<
         return Err(());
     }
     let (mut num, mut elem) = (None, None);
-    let put_num = |num: &mut Option<u8>, elem: &Option<Elem>, lit: &str| -> Result<(), ()> {
-        let n: u8 = lit.trim().parse().map_err(|_| ())?;
+    let put_num = |num: &mut Option<u8>, elem: &Option<Elem>, n: Option<u8>| -> Result<(), ()> {
+        let n = n.ok_or(())?;
         if n >= limit || num.is_some() || elem.is_some() {
             return Err(());
         }
@@ -116,14 +116,14 @@ pub(super) fn reg_params(t: &Type<'_>, name: &str, limit: u8) -> Result<(Option<
                 match Elem::of_name(part) {
                     Some(el) if elem.is_none() => elem = Some(el),
                     Some(_) => return Err(()),
-                    None => put_num(&mut num, &elem, part)?,
+                    None => put_num(&mut num, &elem, part.parse().ok())?,
                 }
             }
         }
         None => {
             for a in &e.params {
                 match a {
-                    Attribute::Int { lit, .. } => put_num(&mut num, &elem, lit)?,
+                    Attribute::Int { .. } => put_num(&mut num, &elem, a.as_i64().and_then(|v| u8::try_from(v).ok()))?,
                     Attribute::Type(t) if elem.is_none() => elem = Some(Elem::of_type(t).ok_or(())?),
                     _ => return Err(()),
                 }

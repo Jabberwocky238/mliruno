@@ -199,9 +199,9 @@ pub(super) fn read_bound<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, kw: &
         return Ok((Attribute::from(&map), operands));
     }
     match a {
-        Attribute::Int { lit, .. } => match lit.trim().parse::<i64>() {
-            Ok(c) => Ok((Attribute::from(&AffineMap::constant(c)), Vec::new())),
-            Err(_) => p.err("affine.for: an integer bound"),
+        Attribute::Int { .. } => match a.as_i64() {
+            Some(c) => Ok((Attribute::from(&AffineMap::constant(c)), Vec::new())),
+            None => p.err("affine.for: an integer bound"),
         },
         _ => p.err("expected valid affine map representation for loop bounds"),
     }

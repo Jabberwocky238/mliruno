@@ -206,7 +206,7 @@ impl IRPrint for LaunchOp {
             out.push_str(" cooperative");
         }
         let workgroups = match &self.workgroup_attributions {
-            Some(Attribute::Int { lit, .. }) => lit.trim().parse().unwrap_or(0),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),
             _ => 0,
         };
         let extra = &args[config..];

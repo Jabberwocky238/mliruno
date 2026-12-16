@@ -20,7 +20,7 @@ pub struct AllocaOp {
 
 /// 整数属性是 0
 fn is_zero(a: &Attribute<'_>) -> bool {
-    matches!(a, Attribute::Int { lit, .. } if lit.parse::<i64>() == Ok(0))
+    matches!(a, Attribute::Int { .. }) && a.as_i64() == Some(0)
 }
 
 impl<'a> IRParse<'a> for AllocaOp {

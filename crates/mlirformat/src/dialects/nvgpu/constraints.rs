@@ -26,7 +26,7 @@ const WGMMA_SIZE_M: i64 = 64;
 fn shared(ty: &Type<'_>) -> bool {
     let Ok(m) = MemRefType::try_from(ty) else { return false };
     match m.memory_space() {
-        Some(Attribute::Int { lit, .. }) => lit.parse::<i64>().ok() == Some(SHARED_MEMORY),
+        Some(a @ Attribute::Int { .. }) => a.as_i64() == Some(SHARED_MEMORY),
         Some(a) => a.case_of("gpu.address_space") == Some("workgroup"),
         None => false,
     }

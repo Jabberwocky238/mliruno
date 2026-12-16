@@ -24,9 +24,12 @@ impl Constant {
 fn names(op: &Constant, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     let name = match (&op.value, &op.result) {
         (Attribute::Bool(b), _) => String::from(if *b { "true" } else { "false" }),
-        (Attribute::Int { lit, .. }, Type::Integer { width: 1, .. }) => String::from(if lit.trim() == "0" || lit.trim() == "false" { "false" } else { "true" }),
-        (Attribute::Int { lit, .. }, t @ Type::Integer { .. }) => format!("c{}_{t}", lit.trim()),
-        (Attribute::Int { lit, .. }, Type::Index) => format!("c{}", lit.trim()),
+        (a @ Attribute::Int { .. }, t @ Type::Integer { width: 1, .. }) => match a.int_at(t) {
+            Some(v) => String::from(if v.bits() == 0 { "false" } else { "true" }),
+            None => String::from("cst"),
+        },
+        (a @ Attribute::Int { .. }, t @ Type::Integer { .. }) => a.int_at(t).map_or_else(|| String::from("cst"), |v| format!("c{}_{t}", v.signed())),
+        (a @ Attribute::Int { .. }, t @ Type::Index) => a.int_at(t).map_or_else(|| String::from("cst"), |v| format!("c{}", v.signed())),
         _ => String::from("cst"),
     };
     vec![Some(name)]

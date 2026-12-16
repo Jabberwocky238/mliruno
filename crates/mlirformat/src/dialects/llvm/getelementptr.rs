@@ -109,7 +109,7 @@ impl<'a> IRParse<'a> for GEPOp {
 impl IRPrint for GEPOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let bits = match &self.no_wrap_flags {
-            Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(0),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),
             _ => 0,
         };
         let flags = gep_flags_text(bits);

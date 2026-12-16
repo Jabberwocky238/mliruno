@@ -61,7 +61,7 @@ fn ints(xs: &[i64]) -> Attribute<'static> {
 
 fn ints_of(a: &Attribute<'_>) -> Vec<i64> {
     match a {
-        Attribute::Array(xs) => xs.iter().filter_map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+        Attribute::Array(xs) => xs.iter().filter_map(Attribute::as_i64).collect(),
         _ => Vec::new(),
     }
 }

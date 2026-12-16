@@ -16,7 +16,7 @@ pub struct ConstantOp {
 /// MLIR 的 `index::ConstantOp::getAsmResultNames`：`%idx<值>`
 fn names(op: &ConstantOp, _: &SsaCfg<'_>) -> Vec<Option<String>> {
     let v = match &op.value {
-        Attribute::Int { lit, .. } => lit.trim().to_string(),
+        a @ Attribute::Int { .. } => a.int_at(&mlircontext::Type::Index).map_or_else(String::new, |v| v.signed().to_string()),
         _ => String::new(),
     };
     vec![Some(format!("idx{v}"))]

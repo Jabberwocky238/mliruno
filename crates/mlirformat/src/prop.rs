@@ -453,7 +453,7 @@ pub trait Cases: Copy + Sized {
 
 fn int_of(a: &Attribute<'_>) -> Option<i64> {
     match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        Attribute::Int { .. } => a.as_i64(),
         _ => None,
     }
 }
@@ -714,7 +714,7 @@ impl OverflowFlags {
     fn from_attribute(a: &Attribute<'_>) -> Option<Self> {
         match a {
             Attribute::Extended { ext, ty: None } if ext.params.is_empty() => Self::from_body(ext.body.as_deref()?),
-            Attribute::Int { lit, .. } => lit.parse::<u8>().ok().filter(|b| *b < 1 << Self::WORDS.len()).map(Self),
+            Attribute::Int { .. } => a.as_i64().and_then(|v| u8::try_from(v).ok()).filter(|b| *b < 1 << Self::WORDS.len()).map(Self),
             _ => None,
         }
     }

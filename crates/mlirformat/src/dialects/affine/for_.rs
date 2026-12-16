@@ -28,7 +28,7 @@ impl ForOp {
     /// 步长（整数）
     pub fn step_value(&self) -> i64 {
         match &self.step {
-            Attribute::Int { lit, .. } => lit.trim().parse().unwrap_or(1),
+            a @ Attribute::Int { .. } => a.as_i64().unwrap_or(1),
             _ => 1,
         }
     }

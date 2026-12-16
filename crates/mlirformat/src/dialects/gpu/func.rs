@@ -109,7 +109,7 @@ impl IRPrint for Func {
         out.push_str(&print_results(results, &self.res_attrs));
         let extra: Vec<ValueId> = entry.map(|b| ssa.block(b).args().iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
         let workgroups = match &self.workgroup_attributions {
-            Some(Attribute::Int { lit, .. }) => lit.trim().parse().unwrap_or(0),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| v.try_into().ok()).unwrap_or(0),
             _ => 0,
         };
         let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));

@@ -116,7 +116,7 @@ impl PropValue for PcRel {
         let get = |n: &str| es.iter().find(|e| &*e.name == n).and_then(|e| e.value.as_ref());
         let num = |a: Option<&Attribute<'_>>| match a {
             None => Ok(0),
-            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| ()),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().ok_or(()),
             Some(_) => Err(()),
         };
         if es.iter().any(|e| !matches!(&*e.name, "symbol" | "addend" | "offset")) {

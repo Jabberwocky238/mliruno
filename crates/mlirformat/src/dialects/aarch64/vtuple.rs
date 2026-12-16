@@ -51,7 +51,7 @@ impl<const N: u8> Reg for VRegN<N> {
         let (q, size) = e.name.strip_prefix(Self::prefix().as_str()).and_then(parse_arrangement).ok_or(())?;
         let num = match e.params.first() {
             None => None,
-            Some(Attribute::Int { lit, .. }) => Some(lit.trim().parse::<u8>().ok().filter(|&n| n <= 31).ok_or(())?),
+            Some(a @ Attribute::Int { .. }) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).filter(|&n| n <= 31).ok_or(())?),
             Some(_) => return Err(()),
         };
         Ok(Self { q, size, num })

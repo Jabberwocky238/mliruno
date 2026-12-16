@@ -469,7 +469,7 @@ impl Addr {
     fn from_entries(es: &[NamedAttr<'_>]) -> Result<Self, ()> {
         let mut a = Self::default();
         let num = |v: &Option<Attribute<'_>>| match v {
-            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| ()),
+            Some(a @ Attribute::Int { .. }) => a.as_i64().ok_or(()),
             _ => Err(()),
         };
         let mut symbol: Option<super::symbol::Symbol> = None;

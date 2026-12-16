@@ -56,7 +56,7 @@ impl IRPrint for PrefetchOp {
         let rw = if self.is_write == Attribute::Bool(true) { "write" } else { "read" };
         let cache = if self.is_data_cache == Attribute::Bool(true) { "data" } else { "instr" };
         let hint = match &self.locality_hint {
-            Attribute::Int { lit, .. } => lit.trim().to_string(),
+            a @ Attribute::Int { .. } => a.as_i64().map_or_else(|| format!("{a}"), |v| v.to_string()),
             a => format!("{a}"),
         };
         format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(&self.attrs, &[]), ssa.value(self.memref).ty())

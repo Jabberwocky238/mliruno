@@ -287,7 +287,7 @@ pub(super) fn int(width: u32, v: i64) -> Attribute<'static> {
 /// 整数属性的值
 pub(super) fn int_of(a: &Attribute<'_>) -> Option<i64> {
     match a {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        Attribute::Int { .. } => a.as_i64(),
         _ => None,
     }
 }

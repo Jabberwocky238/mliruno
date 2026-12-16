@@ -120,16 +120,15 @@ impl TryFrom<&Type<'_>> for Gpr {
             _ => return Err(()),
         };
         // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
-        let lit = match (e.params.as_slice(), e.body.as_deref()) {
+        let n = match (e.params.as_slice(), e.body.as_deref()) {
             ([], None) => None,
-            ([Attribute::Int { lit, .. }], None) => Some(&**lit),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
+            ([a @ Attribute::Int { .. }], None) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).ok_or(())?),
+            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().map_err(|_| ())?),
             _ => return Err(()),
         };
-        let num = match lit {
+        let num = match n {
             None => None,
-            Some(lit) => {
-                let n: u8 = lit.parse().map_err(|_| ())?;
+            Some(n) => {
                 if n > 31 {
                     return Err(());
                 }
@@ -269,16 +268,15 @@ impl TryFrom<&Type<'_>> for Fpr {
         let Type::Extended(e) = t else { return Err(()) };
         // 向量寄存器 `!aarch64.v<排列>` 按 128 位的 `q` 算（访存、溢出、寄存器分配）
         let size = FP_SIZES.iter().find(|s| s.1 == &*e.name).map(|s| s.0).or_else(|| super::vreg::is_vtype_name(&e.name).then_some(FpSize::Q)).ok_or(())?;
-        let lit = match (e.params.as_slice(), e.body.as_deref()) {
+        let n = match (e.params.as_slice(), e.body.as_deref()) {
             ([], None) => None,
-            ([Attribute::Int { lit, .. }], None) => Some(&**lit),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
+            ([a @ Attribute::Int { .. }], None) => Some(a.as_i64().and_then(|v| u8::try_from(v).ok()).ok_or(())?),
+            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim().parse::<u8>().map_err(|_| ())?),
             _ => return Err(()),
         };
-        let num = match lit {
+        let num = match n {
             None => None,
-            Some(lit) => {
-                let n: u8 = lit.parse().map_err(|_| ())?;
+            Some(n) => {
                 if n > 31 {
                     return Err(());
                 }

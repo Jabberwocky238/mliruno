@@ -62,7 +62,7 @@ impl AccessSize {
     /// 整数属性给出的字节数
     pub fn of_attr(a: &Attribute<'_>) -> Self {
         Self::Fixed(match a {
-            Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+            Attribute::Int { .. } => a.as_i64().and_then(|v| v.try_into().ok()),
             _ => None,
         })
     }
@@ -164,7 +164,7 @@ impl OrderedFlag for Attribute<'_> {
     fn is_set(&self) -> bool {
         match self {
             Attribute::Bool(b) => *b,
-            Attribute::Int { lit, .. } => !matches!(lit.trim(), "0" | "false"),
+            Attribute::Int { .. } => self.as_bool() != Some(false),
             _ => true,
         }
     }
