@@ -3,7 +3,11 @@
 
 use mlircontext::Type;
 
-/// llvm 方言类型的查询，实现在 [`Type`] 上
+/// llvm 方言类型的查询，实现在 [`Type`] 上。
+///
+/// 为什么是方言层的 trait、不是 [`Type`] 的固有方法：mlircontext 的 [`Type`] 不认识任何方言类型，llvm 的类型在那里只是
+/// 通用的 [`Type::Extended`]（名字 + 尖括号正文）；"`llvm.ptr` 的正文是地址空间、`llvm.array` 的正文是 `n x T`"这层含义
+/// 只有 llvm 方言知道，所以由方言给 [`Type`] 实现查询（数据在 mlircontext，解释在方言），不是另开的视图
 pub trait LlvmType {
     /// `!llvm.ptr` / `!llvm.ptr<n>` 的地址空间（`!llvm.ptr` 为 0）；不是 llvm 指针为 `None`
     fn llvm_ptr_space(&self) -> Option<u32>;
