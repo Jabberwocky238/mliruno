@@ -300,7 +300,7 @@ fn layout_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Layout> {
         return l.layout.as_ref().and_then(Layout::of);
     }
     let name = format!("layout_result_{i}");
-    rw.ssa().op(op).attrs().iter().find(|a| *a.name == *name).and_then(|a| a.value.as_ref()).and_then(Layout::of)
+    rw.ssa().op(op).data().attr(rw.ssa().interners(), &name).and_then(Layout::of)
 }
 
 /// 归约的中性值（MLIR `createReductionNeutralValue`）

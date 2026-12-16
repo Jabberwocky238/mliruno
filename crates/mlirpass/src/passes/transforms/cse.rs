@@ -232,7 +232,7 @@ impl Walk<'_> {
 /// 两个同种、同操作数的 op 其余部分也相同
 fn same(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
     let (x, y) = (ssa.op(a).data(), ssa.op(b).data());
-    x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types()
+    x.same_attrs(y) && x.result_types() == y.result_types()
 }
 
 #[cfg(test)]

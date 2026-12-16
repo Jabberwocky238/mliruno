@@ -218,7 +218,7 @@ impl LlvmTypes {
     /// 指针位宽没指定时，取 `module` 上 `llvm.data_layout` 给的（同 MLIR `ConvertFuncToLLVMPass`）
     pub(super) fn llvm_data_layout(mut self, ssa: &SsaCfg<'_>, module: OpId) -> Self {
         if self.pointer == 0 {
-            let dl = ssa.op(module).data().attrs().iter().find(|a| a.name == "llvm.data_layout").and_then(|a| a.value.as_ref());
+            let dl = ssa.op(module).data().attr(ssa.interners(), "llvm.data_layout");
             if let Some(Attribute::Str { lit, .. }) = dl {
                 self.pointer = dl_pointer_bits(lit).unwrap_or(0);
             }
@@ -254,7 +254,7 @@ impl LlvmTypes {
         }
         let mut cur = Some(op);
         while let Some(o) = cur {
-            let spec = ssa.op(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref());
+            let spec = ssa.op(o).data().attr(ssa.interners(), "dlti.dl_spec");
             if let Some(spec) = spec {
                 if let Some(bits) = dl_index_bits(&alloc::format!("{spec}")) {
                     self.index = bits;

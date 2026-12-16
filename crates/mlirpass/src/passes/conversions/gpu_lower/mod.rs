@@ -75,7 +75,7 @@ impl Lower {
 
     /// 模块 `m` 的准备：（rocdl）数据布局、C 包装
     fn prepare(ssa: &mut SsaCfg<'_>, m: OpId, v: Vendor) {
-        if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).attrs().iter().any(|a| a.name == DATA_LAYOUT) {
+        if matches!(v, Vendor::Rocdl(_)) && !ssa.op(m).data().has_attr(ssa.interners(), DATA_LAYOUT) {
             let dl = Attribute::Str { lit: Str::from(AMDGCN_DATA_LAYOUT), ty: None };
             ssa.op_mut(m).attrs_mut().push(NamedAttr { name: Str::from(DATA_LAYOUT), value: Some(dl) });
         }
@@ -83,7 +83,7 @@ impl Lower {
         let Some(&top) = ssa.region(r).blocks().first() else { return };
         let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
-            if !ssa.op(f).attrs().iter().any(|a| a.name == EMIT_C_INTERFACE) {
+            if !ssa.op(f).data().has_attr(ssa.interners(), EMIT_C_INTERFACE) {
                 ssa.op_mut(f).attrs_mut().push(NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None });
             }
         }

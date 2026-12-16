@@ -840,7 +840,7 @@ fn sinkable(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 两个 op 完全相同（操作数是同一批值）
 fn same_op(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
     let (a, b) = (ssa.op(l).data(), ssa.op(r).data());
-    a.name() == b.name() && a.attrs() == b.attrs() && a.props() == b.props() && a.operands() == b.operands() && a.results().len() == b.results().len()
+    a.name() == b.name() && a.same_attrs(b) && a.operands() == b.operands() && a.results().len() == b.results().len()
 }
 
 impl<'a> Rule<'a> for SinkCommonTail {

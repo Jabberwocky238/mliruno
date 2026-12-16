@@ -320,7 +320,7 @@ impl<'a> Rule<'a> for ConcatOptimization {
 /// 外层 `tosa.target_env` 所定级别的张量列表长度上限（`TosaLevel::MAX_TENSOR_LIST_SIZE`）
 fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
     let ssa = rw.ssa();
-    let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).attrs().iter().find(|n| n.name == "tosa.target_env").and_then(|n| n.value.as_ref()))?;
+    let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).data().attr(ssa.interners(), "tosa.target_env"))?;
     match env.struct_param("level")? {
         "\"8k\"" => Some(64),
         "\"none\"" => Some(256),

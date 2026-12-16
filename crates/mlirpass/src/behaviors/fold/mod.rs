@@ -436,7 +436,7 @@ fn idempotent(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
         [a] => {
             let inner = ssa.value(a).defining_op()?;
             let i = ssa.op(inner).data();
-            (i.name() == o.name() && i.attrs() == o.attrs() && i.props() == o.props()).then_some(a)
+            (i.name() == o.name() && i.same_attrs(o)).then_some(a)
         }
         _ => None,
     }

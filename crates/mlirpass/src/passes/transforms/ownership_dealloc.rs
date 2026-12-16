@@ -577,7 +577,7 @@ impl Dealloc<'_, '_, '_> {
     }
 
     fn manual(&self, o: OpId) -> bool {
-        self.rw.ssa().op(o).attrs().iter().any(|a| &*a.name == "bufferization.manual_deallocation")
+        self.rw.ssa().op(o).data().has_attr(self.rw.ssa().interners(), "bufferization.manual_deallocation")
     }
 
     /// 上游 `verifyOperationPreconditions`

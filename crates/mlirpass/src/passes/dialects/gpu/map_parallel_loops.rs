@@ -62,7 +62,7 @@ fn dim_map(p: &str) -> Attribute<'static> {
 }
 
 fn has_mapping(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.op(o).attrs().iter().any(|a| &*a.name == "mapping")
+    ssa.op(o).data().has_attr(ssa.interners(), "mapping")
 }
 
 /// MLIR `mapParallelOp`

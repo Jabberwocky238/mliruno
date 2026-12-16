@@ -165,7 +165,7 @@ fn layout<'s, 'a>(ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Option<&'s Attribute<
     let mut cur = ssa.op(op).parent_op();
     let mut module = false;
     while let Some(p) = cur {
-        if let Some(v) = ssa.op(p).attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
+        if let Some(v) = ssa.op(p).data().attr(ssa.interners(), "dlti.dl_spec") {
             return Some(Some(v));
         }
         module |= ssa.op(p).is::<mlirformat::dialects::builtin::ModuleOp>();

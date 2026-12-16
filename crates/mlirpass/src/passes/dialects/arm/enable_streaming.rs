@@ -133,7 +133,7 @@ impl EnableArmStreaming {
                 return false;
             }
         }
-        !ssa.op(f).attrs().iter().any(|a| a.name == IGNORE)
+        !ssa.op(f).data().has_attr(ssa.interners(), IGNORE)
     }
 }
 

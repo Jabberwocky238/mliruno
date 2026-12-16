@@ -831,7 +831,7 @@ fn same_compare(ssa: &SsaCfg<'_>, p: OpId, o: OpId) -> bool {
         && ssa.op(p).operands().len() == ssa.op(o).operands().len()
         && ssa.op(p).operands().iter().zip(ssa.op(o).operands()).all(|(&x, &y)| copy_root(ssa, x) == copy_root(ssa, y))
         && ssa.op(o).regions().is_empty()
-        && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types() }
+        && { let (x, y) = (ssa.op(p).data(), ssa.op(o).data()); x.same_attrs(y) && x.result_types() == y.result_types() }
         && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses() || Gpr::try_from(ssa.value(r).ty()).map_or(true, |g| g.num.is_none()))
 }
 

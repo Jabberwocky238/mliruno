@@ -1604,7 +1604,7 @@ fn append_access_groups(ssa: &mut SsaCfg<'_>, o: OpId, extra: &[Attribute<'stati
 fn stack_alignment_bits(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
     let mut cur = Some(op);
     while let Some(o) = cur {
-        if let Some(spec) = ssa.op(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
+        if let Some(spec) = ssa.op(o).data().attr(ssa.interners(), "dlti.dl_spec") {
             let v = DlSpec::of(spec).and_then(|s| s.string_entry("dlti.stack_alignment")).and_then(|v| v.as_i64());
             return v.and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
         }

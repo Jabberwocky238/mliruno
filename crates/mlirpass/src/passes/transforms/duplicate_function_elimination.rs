@@ -153,7 +153,7 @@ impl Equiv<'_, '_> {
 
     fn ops(&mut self, l: OpId, r: OpId) -> bool {
         let (a, b) = (self.ssa.op(l).data(), self.ssa.op(r).data());
-        if a.name() != b.name() || a.props() != b.props() || a.attrs() != b.attrs() {
+        if a.name() != b.name() || !a.same_attrs(b) {
             return false;
         }
         let (lr, rr) = (self.ssa.op(l).results(), self.ssa.op(r).results());
