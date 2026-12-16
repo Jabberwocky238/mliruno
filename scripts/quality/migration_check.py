@@ -14,6 +14,8 @@ import argparse, json, os, re, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BASELINE = os.path.join(os.path.dirname(__file__), "baseline.json")
 PASS_DIRS = ["crates/mlirpass/src", "crates/mlirformat/src"]
+TARGET_DIRS = ["crates/mlirtarget/src"]
+RUSTC_DIRS = ["exts/rustc_codegen_mliruno/src"]
 # trait 本身、文本解析器、select 的 trait 方法不算旧写法
 EXCLUDE = ["constant_like.rs", "text/cursor.rs", "behaviors/select/mod.rs"]
 
@@ -38,6 +40,24 @@ CHECKS = [
     ("U8a", "op 判类型比字符串 strip_prefix(T::DIALECT)", PASS_DIRS + ["crates/mlircontext/src"],
      [r"strip_prefix\(T::DIALECT\)"]),
     ("U8b", "按名字判 op name() == \"...\"", PASS_DIRS, [r"name\(\)\s*(==|!=)\s*\""]),
+    # ---- V：bc9850 第 2–5 轮其余可数的项（Q37 / R39 / S41 / S42 / E15 / E16），同样只许变少 ----
+    ("V1", "Q37 只为判类型调 get：get::<T>().is_some() / is_none()（应换 is::<T>()）", PASS_DIRS + TARGET_DIRS,
+     [r"get::<[A-Za-z0-9_:]+>\(\)\.is_(some|none)\(\)"]),
+    ("V2", "Q37 get::<T>().is_some_and(..)（只看一两个字段时也整个物化）", PASS_DIRS + TARGET_DIRS,
+     [r"get::<[A-Za-z0-9_:]+>\(\)\.is_some_and\("]),
+    ("V3", "R39 rustc 前端用字符串表示类型（\"i64\" / \"ptr\" …）", RUSTC_DIRS,
+     [r"\"(i1|i8|i16|i32|i64|i128|ptr|f32|f64)\""]),
+    ("V4", "R39 rustc 前端从类型字符串里抠位宽 trim_start_matches('i')", RUSTC_DIRS,
+     [r"trim_start_matches\('i'\)"]),
+    ("V5", "R39 rustc 后端把文本重新 parse（直接建 SsaCfg 后应为 0）", RUSTC_DIRS, [r"dialects\.parse\("]),
+    ("V6", "S41 读试验开关的地方 env::var_os(\"MLIRUNO_EXP_*\")（建 pass 时读一次、判完删开关，只许变少）",
+     PASS_DIRS + TARGET_DIRS + RUSTC_DIRS + ["crates/unoalloc/src"], [r"env::var(_os)?\(\"MLIRUNO_EXP_"]),
+    ("V7", "S42 开关没开就跳过的单测（var_os(..).is_none() {，测试应自己开开关）", PASS_DIRS,
+     [r"env::var_os\(\"MLIRUNO_EXP_[A-Z0-9_]+\"\)\.is_none\(\) \{"]),
+    ("V8", "E15 按块线性查序号 blocks.iter().position(", PASS_DIRS + TARGET_DIRS,
+     [r"blocks\w*(\(\))?\.iter\(\)\.position\("]),
+    ("V9", "E16 旧支配树 Dominators（全换 moremath::DomTree 后应为 0）", PASS_DIRS,
+     [r"\bDominators\b"]),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
