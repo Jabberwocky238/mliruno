@@ -38,9 +38,9 @@ impl<'a> IRParse<'a> for SwitchOp {
         if !p.eat("]") {
             loop {
                 let neg = p.eat("-");
-                // 按 u64 读再取负：`-9223372036854775808`（i64 的最小值）的绝对值放不进 i64
-                let n: u64 = p.number()?;
-                values.push(if neg { (n as i64).wrapping_neg() } else { n as i64 });
+                // 按 u128 读再取负：i64 / i128 的最小值（`-2^127`）的绝对值放不进同宽的有符号数
+                let n: u128 = p.number()?;
+                values.push(if neg { (n as i128).wrapping_neg() } else { n as i128 });
                 p.expect(":")?;
                 let (b, vs) = p.successor_typed_args(ssa)?;
                 case_destinations.push(b);
@@ -70,7 +70,7 @@ impl<'a> IRParse<'a> for SwitchOp {
 }
 
 /// 分支值 `dense<[..]> : vector<Nxt>`（同 MLIR：值按 `t` 的位宽截断，按有符号存）
-fn case_values_attr(values: &[i64], ty: &Type<'static>) -> Result<Attribute<'static>, ParseError> {
+fn case_values_attr(values: &[i128], ty: &Type<'static>) -> Result<Attribute<'static>, ParseError> {
     let w = ty.int_width().map_or(64, |(w, _)| w);
     let stored: Vec<String> = values.iter().map(|&v| signed(v, w).to_string()).collect();
     let body = if stored.iter().all(|v| *v == stored[0]) { alloc::format!("<{}>", stored[0]) } else { alloc::format!("<[{}]>", stored.join(", ")) };
@@ -79,8 +79,8 @@ fn case_values_attr(values: &[i64], ty: &Type<'static>) -> Result<Attribute<'sta
 }
 
 /// `v` 截断到 `w` 位后的有符号值
-fn signed(v: i64, w: u32) -> i64 {
-    if w >= 64 { v } else { (v << (64 - w)) >> (64 - w) }
+fn signed(v: i128, w: u32) -> i128 {
+    if w >= 128 { v } else { (v << (128 - w)) >> (128 - w) }
 }
 
 /// 各分支值（`dense<42>` 是 `n` 个 42）
