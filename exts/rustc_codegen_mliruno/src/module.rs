@@ -40,7 +40,7 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
         let sym = tcx.symbol_name(instance).name.to_string();
         let mut local = Unit::local(cx);
         let done = fnbuild::translate(cx, part.0, instance, &mut local, &sym, data.linkage == Linkage::Internal, unwind, indnoalias, move_arg);
-        Some((sym, done.map(|f| IntoDynSyncSend((f, local)))))
+        Some((sym, done.map(|f| (IntoDynSyncSend(f), local))))
     });
     let mut funcs = Vec::new();
     let mut unit = Unit::new(cx, name.as_str(), m.part());
@@ -52,10 +52,10 @@ pub(crate) fn codegen_cgu<'s>(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Op
                     tcx.dcx().span_err(tcx.def_span(instance.def_id()), "mliruno: 还不支持 naked 函数");
                     ok = false;
                 }
-                Some((sym, Ok(IntoDynSyncSend((mut f, local))))) => {
-                    unit.absorb(local, &mut f);
+                Some((sym, Ok((mut f, local)))) => {
+                    unit.absorb(local, &mut f.0);
                     unit.defined.insert(sym);
-                    funcs.push(f);
+                    funcs.push(f.0);
                 }
                 Some((_, Err(Unsupported(at, what)))) => {
                     tcx.dcx().span_err(at, format!("mliruno: 还不支持{what}（在 `{instance}` 里）"));

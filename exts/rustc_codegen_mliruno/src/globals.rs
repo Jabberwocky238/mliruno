@@ -38,7 +38,8 @@ pub(crate) struct FnDecl {
 pub(crate) struct Unit<'tcx> {
     cx: Cx<'tcx>,
     /// 外部函数声明：符号 → 形参与返回类型
-    pub(crate) decls: BTreeMap<String, FnDecl>,
+    /// （`IntoDynSyncSend`：`Type` 不是 `DynSend`；包上它，各函数的局部 Unit 才能从并行翻译里交回，见 `codegen_cgu`）
+    pub(crate) decls: IntoDynSyncSend<BTreeMap<String, FnDecl>>,
     /// 外部静态量声明：符号 → （字节数, 是否线程局部）
     static_decls: BTreeMap<String, (u64, bool)>,
     /// 全局量定义（CGU 的 Unit 才有：从模块派生的一部分，见 [`Built`]）
@@ -68,7 +69,7 @@ impl<'tcx> Unit<'tcx> {
         let prefix = Some(cgu.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect());
         Unit {
             cx,
-            decls: BTreeMap::new(),
+            decls: IntoDynSyncSend(BTreeMap::new()),
             static_decls: BTreeMap::new(),
             built: IntoDynSyncSend(Some(globals)),
             names: HashMap::new(),
@@ -83,7 +84,7 @@ impl<'tcx> Unit<'tcx> {
     pub(crate) fn local(cx: Cx<'tcx>) -> Self {
         Unit {
             cx,
-            decls: BTreeMap::new(),
+            decls: IntoDynSyncSend(BTreeMap::new()),
             static_decls: BTreeMap::new(),
             built: IntoDynSyncSend(None),
             names: HashMap::new(),
@@ -99,7 +100,7 @@ impl<'tcx> Unit<'tcx> {
     pub(crate) fn absorb(&mut self, local: Unit<'tcx>, f: &mut Built<'tcx>) {
         debug_assert!(local.prefix.is_none());
         let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
-        for (sym, d) in local.decls {
+        for (sym, d) in local.decls.0 {
             self.decls.entry(sym).or_insert(d);
         }
         for (sym, d) in local.static_decls {
@@ -339,7 +340,7 @@ impl<'tcx> Unit<'tcx> {
         }
         // 本 CGU 没定义的才声明：函数（按符号排序）在前，静态量在后
         let mut declared = HashSet::new();
-        for (sym, d) in &self.decls {
+        for (sym, d) in self.decls.iter() {
             if !self.defined.contains(sym) {
                 let f = LLVMFuncOp {
                     sym_name: Attribute::Str { lit: Str::from(sym.clone()), ty: None },
