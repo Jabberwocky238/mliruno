@@ -33,6 +33,7 @@ use process::*;
 use smallvec::smallvec;
 mod moves;
 mod spill;
+mod region_split;
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub(crate) fn new(func: &'a F, env: &'a M, ctx: &'a mut Ctx) -> Self {

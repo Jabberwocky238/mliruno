@@ -1,0 +1,466 @@
+//! 区域拆分（照 LLVM `RegAllocGreedy::tryRegionSplit` + `SpillPlacement`，笔记见
+//! `~/.cache/mliruno-share/llvm-study/backend-spillplacement.md`）：一个 bundle 所有寄存器都冲突、要拆时，
+//! 对候选物理寄存器 P 按块决定"值在各块边界上放寄存器还是放栈"——热块留在 P 里，只在干涉（调用 clobber、
+//! 别的区间占用）所在的块边界存取。
+//!
+//! 图：节点是边捆（一个块的出口与它各后继的入口并成一个；值在一个捆上只有一个位置），块是连接入口捆与出口捆的边，
+//! 权为块频率。有使用的块按 P 的干涉给入口 / 出口加偏置；块内无使用、P 无干涉的块加链接（两端倾向同值）；
+//! 迭代到不变（Hopfield 式），偏向寄存器的捆就是拆分区域。
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use smallvec::SmallVec;
+
+use super::{Env, LiveBundleIndex, LiveRangeKey, LiveRangeList, LiveRangeListEntry, PRegIndex, UseList};
+use crate::ion::data_structures::CodeRange;
+use crate::{Block, Function, Machine, PReg, ProgPoint, RegClass};
+
+/// 边捆：块 `b` 的入口捆、出口捆（块出口与各后继入口并为一个）
+pub(crate) struct EdgeBundles {
+    ends: Vec<[u32; 2]>,
+    count: u32,
+}
+
+impl EdgeBundles {
+    pub(crate) fn new<F: Function>(f: &F) -> Self {
+        let n = f.num_blocks();
+        let mut parent: Vec<u32> = (0..2 * n as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 {
+            while p[x as usize] != x {
+                p[x as usize] = p[p[x as usize] as usize];
+                x = p[x as usize];
+            }
+            x
+        }
+        for b in 0..n {
+            for &s in f.block_succs(Block::new(b)) {
+                let (a, c) = (find(&mut parent, 2 * b as u32 + 1), find(&mut parent, 2 * s.index() as u32));
+                if a != c {
+                    parent[a as usize] = c;
+                }
+            }
+        }
+        let mut id = vec![u32::MAX; 2 * n];
+        let (mut count, mut ends) = (0u32, Vec::with_capacity(n));
+        for b in 0..n {
+            let mut e = [0u32; 2];
+            for (k, slot) in e.iter_mut().enumerate() {
+                let r = find(&mut parent, (2 * b + k) as u32) as usize;
+                if id[r] == u32::MAX {
+                    id[r] = count;
+                    count += 1;
+                }
+                *slot = id[r];
+            }
+            ends.push(e);
+        }
+        Self { ends, count }
+    }
+
+    /// 块 `b` 的入口捆（`out` 为假）/ 出口捆
+    #[inline]
+    fn of(&self, b: usize, out: bool) -> u32 {
+        self.ends[b][usize::from(out)]
+    }
+}
+
+/// 块边界上对值位置的偏好（LLVM `SpillPlacement::BorderConstraint`）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Border {
+    DontCare,
+    PrefReg,
+    PrefSpill,
+    MustSpill,
+}
+
+/// bundle 活跃的一个块
+#[derive(Clone, Copy, Debug)]
+struct LiveBlock {
+    block: usize,
+    live_in: bool,
+    live_out: bool,
+    /// 块里第一次 / 最后一次使用（没有使用：穿过的块）
+    uses: Option<(ProgPoint, ProgPoint)>,
+}
+
+/// 求解图的一个节点（边捆）
+#[derive(Clone, Default)]
+struct Node {
+    bias_p: f32,
+    bias_n: f32,
+    /// -1 栈、0 未定（按栈）、1 寄存器
+    value: i8,
+    links: SmallVec<[(f32, u32); 4]>,
+    sum_links: f32,
+}
+
+impl Node {
+    fn prefer_reg(&self) -> bool {
+        self.value > 0
+    }
+
+    fn must_spill(&self) -> bool {
+        self.bias_n >= self.bias_p + self.sum_links
+    }
+
+    fn add_bias(&mut self, freq: f32, b: Border) {
+        match b {
+            Border::PrefReg => self.bias_p += freq,
+            Border::PrefSpill => self.bias_n += freq,
+            Border::MustSpill => self.bias_n = f32::INFINITY,
+            Border::DontCare => {}
+        }
+    }
+
+    fn add_link(&mut self, to: u32, w: f32) {
+        self.sum_links += w;
+        match self.links.iter_mut().find(|l| l.1 == to) {
+            Some(l) => l.0 += w,
+            None => self.links.push((w, to)),
+        }
+    }
+}
+
+/// 区域拆分的结果：候选寄存器、代价（块频率加权的存取条数）、各边捆是否放寄存器
+pub(crate) struct Plan {
+    pub(crate) reg: PReg,
+    pub(crate) cost: f32,
+    pub(crate) in_reg: Vec<bool>,
+}
+
+impl<'a, F: Function, M: Machine> Env<'a, F, M> {
+    /// bundle 活跃的各块（按块序），带入口 / 出口活跃与块内首末使用
+    fn live_blocks(&self, bundle: LiveBundleIndex) -> Vec<LiveBlock> {
+        let cfg = &self.ctx.cfginfo;
+        let mut out: Vec<LiveBlock> = Vec::new();
+        for entry in &self.ctx.bundles[bundle].ranges {
+            let r = entry.range;
+            let first = cfg.insn_block[r.from.inst().index()].index();
+            let last = cfg.insn_block[r.to.prev().inst().index()].index();
+            for b in first..=last {
+                let live_in = r.from <= cfg.block_entry[b];
+                let live_out = r.to > cfg.block_exit[b];
+                match out.iter_mut().rev().find(|x| x.block == b) {
+                    Some(x) => {
+                        x.live_in |= live_in;
+                        x.live_out |= live_out;
+                    }
+                    None => out.push(LiveBlock { block: b, live_in, live_out, uses: None }),
+                }
+            }
+            for u in &self.ctx.ranges[entry.index].uses {
+                let b = cfg.insn_block[u.pos.inst().index()].index();
+                if let Some(x) = out.iter_mut().rev().find(|x| x.block == b) {
+                    x.uses = Some(match x.uses {
+                        None => (u.pos, u.pos),
+                        Some((f, l)) => (f.min(u.pos), l.max(u.pos)),
+                    });
+                }
+            }
+        }
+        out.sort_by_key(|x| x.block);
+        out
+    }
+
+    /// 物理寄存器 `preg` 在块 `b` 里的干涉范围（第一个、最后一个被占的点）；没有为 `None`
+    fn block_interference(&self, preg: PRegIndex, b: usize) -> Option<(ProgPoint, ProgPoint)> {
+        let cfg = &self.ctx.cfginfo;
+        let (entry, exit) = (cfg.block_entry[b], cfg.block_exit[b]);
+        let key = LiveRangeKey { from: entry.to_index(), to: entry.to_index() + 1 };
+        let mut found: Option<(ProgPoint, ProgPoint)> = None;
+        for (k, _) in self.ctx.pregs[preg.index()].allocations.btree.range(key..) {
+            if k.from > exit.to_index() {
+                break;
+            }
+            let r = k.to_range();
+            let (f, l) = (r.from.max(entry), r.to.prev().min(exit));
+            found = Some(match found {
+                None => (f, l),
+                Some((a, z)) => (a.min(f), z.max(l)),
+            });
+        }
+        found
+    }
+
+    /// 对候选寄存器 `preg` 求区域拆分（SpillPlacement）：返回各边捆是否放寄存器与代价；没有一处放寄存器为 `None`
+    pub(crate) fn region_split_plan(&self, bundle: LiveBundleIndex, preg: PReg, eb: &EdgeBundles) -> Option<Plan> {
+        let cfg = &self.ctx.cfginfo;
+        let blocks = self.live_blocks(bundle);
+        let pi = PRegIndex::new(preg.index());
+        let freq = |b: usize| cfg.block_freq[b];
+        let threshold = (freq(self.func.entry_block().index()) / 8192.0).max(f32::MIN_POSITIVE);
+        let mut nodes: Vec<Node> = vec![Node::default(); eb.count as usize];
+        let mut active: Vec<u32> = Vec::new();
+        let activate = |n: u32, active: &mut Vec<u32>, nodes: &mut Vec<Node>| {
+            if !active.contains(&n) {
+                active.push(n);
+                nodes[n as usize].sum_links = threshold;
+            }
+        };
+        // 约束：有使用的块按干涉定入口 / 出口；穿过的块无干涉加链接、有干涉偏向栈
+        let mut static_cost = 0.0f32;
+        let mut cons: Vec<(usize, Border, Border, bool)> = Vec::with_capacity(blocks.len());
+        for lb in &blocks {
+            let b = lb.block;
+            let intf = self.block_interference(pi, b);
+            let (entry, exit) = (cfg.block_entry[b], cfg.block_exit[b]);
+            match lb.uses {
+                Some((first, last)) => {
+                    let mut e = if lb.live_in { Border::PrefReg } else { Border::DontCare };
+                    let mut x = if lb.live_out { Border::PrefReg } else { Border::DontCare };
+                    if let Some((fi, li)) = intf {
+                        let mut ins = 0u32;
+                        if lb.live_in {
+                            if fi <= entry {
+                                e = Border::MustSpill;
+                                ins += 1;
+                            } else if fi < first {
+                                e = Border::PrefSpill;
+                                ins += 1;
+                            } else if fi < last {
+                                ins += 1;
+                            }
+                        }
+                        if lb.live_out {
+                            if li >= exit {
+                                x = Border::MustSpill;
+                                ins += 1;
+                            } else if li > last {
+                                x = Border::PrefSpill;
+                                ins += 1;
+                            } else if li > first {
+                                ins += 1;
+                            }
+                        }
+                        static_cost += ins as f32 * freq(b);
+                    }
+                    cons.push((b, e, x, intf.is_some()));
+                }
+                None => {
+                    let (ib, ob) = (eb.of(b, false), eb.of(b, true));
+                    match intf {
+                        None => {
+                            if ib != ob {
+                                activate(ib, &mut active, &mut nodes);
+                                activate(ob, &mut active, &mut nodes);
+                                nodes[ib as usize].add_link(ob, freq(b));
+                                nodes[ob as usize].add_link(ib, freq(b));
+                            }
+                            cons.push((b, Border::DontCare, Border::DontCare, false));
+                        }
+                        Some((fi, li)) => {
+                            let e = if fi <= entry { Border::MustSpill } else { Border::PrefSpill };
+                            let x = if li >= exit { Border::MustSpill } else { Border::PrefSpill };
+                            cons.push((b, e, x, true));
+                        }
+                    }
+                }
+            }
+        }
+        for &(b, e, x, _) in &cons {
+            if e != Border::DontCare {
+                let n = eb.of(b, false);
+                activate(n, &mut active, &mut nodes);
+                nodes[n as usize].add_bias(freq(b), e);
+            }
+            if x != Border::DontCare {
+                let n = eb.of(b, true);
+                activate(n, &mut active, &mut nodes);
+                nodes[n as usize].add_bias(freq(b), x);
+            }
+        }
+        // 迭代：节点按偏置与邻居的加权和取值，变了就把意见不同的邻居放进待办
+        let update = |n: usize, nodes: &mut Vec<Node>| -> bool {
+            let (mut sn, mut sp) = (nodes[n].bias_n, nodes[n].bias_p);
+            for &(w, m) in &nodes[n].links {
+                match nodes[m as usize].value {
+                    -1 => sn += w,
+                    1 => sp += w,
+                    _ => {}
+                }
+            }
+            let before = nodes[n].prefer_reg();
+            nodes[n].value = if sn >= sp + threshold {
+                -1
+            } else if sp >= sn + threshold {
+                1
+            } else {
+                0
+            };
+            before != nodes[n].prefer_reg()
+        };
+        let mut todo: Vec<u32> = Vec::new();
+        for &n in &active {
+            if update(n as usize, &mut nodes) {
+                todo.extend(nodes[n as usize].links.iter().map(|l| l.1));
+            }
+        }
+        let mut limit = eb.count as usize * 10;
+        while let Some(n) = todo.pop() {
+            if limit == 0 {
+                break;
+            }
+            limit -= 1;
+            if update(n as usize, &mut nodes) {
+                let v = nodes[n as usize].value;
+                todo.extend(nodes[n as usize].links.iter().filter(|l| nodes[l.1 as usize].value != v).map(|l| l.1));
+            }
+        }
+        let in_reg: Vec<bool> = nodes.iter().map(|n| n.prefer_reg() && !n.must_spill()).collect();
+        if !in_reg.iter().any(|&r| r) {
+            return None;
+        }
+        // 代价（LLVM calcGlobalSplitCost）：有使用的块边界与约束不符的地方各一次存取；穿过的块两端位置不同一次、
+        // 两端都在寄存器但块内有干涉两次
+        let mut cost = static_cost;
+        for &(b, e, x, intf) in &cons {
+            let (ri, ro) = (in_reg[eb.of(b, false) as usize], in_reg[eb.of(b, true) as usize]);
+            let lb = blocks.iter().find(|l| l.block == b).expect("活跃块");
+            if lb.uses.is_some() {
+                let mut ins = 0u32;
+                if lb.live_in {
+                    ins += u32::from(ri != (e == Border::PrefReg));
+                }
+                if lb.live_out {
+                    ins += u32::from(ro != (x == Border::PrefReg));
+                }
+                cost += ins as f32 * freq(b);
+            } else if ri || ro {
+                if ri && ro {
+                    if intf {
+                        cost += 2.0 * freq(b);
+                    }
+                } else {
+                    cost += freq(b);
+                }
+            }
+        }
+        Some(Plan { reg: preg, cost, in_reg })
+    }
+
+    /// 整段溢出的代价：每次使用一次存取，按所在块频率计
+    fn bundle_use_cost(&self, bundle: LiveBundleIndex) -> f32 {
+        let cfg = &self.ctx.cfginfo;
+        let mut c = 0.0f32;
+        for entry in &self.ctx.bundles[bundle].ranges {
+            for u in &self.ctx.ranges[entry.index].uses {
+                c += cfg.block_freq[cfg.insn_block[u.pos.inst().index()].index()];
+            }
+        }
+        c
+    }
+
+    /// 非最小 bundle 第一次要拆时试区域拆分（LLVM `tryRegionSplit`）：对 `class` 的各候选寄存器（`limit` 以下）求解，
+    /// 取代价最小、且低于整段溢出代价的切法并执行；切了返回真
+    pub(crate) fn try_region_split(&mut self, bundle: LiveBundleIndex, class: RegClass, limit: Option<usize>) -> bool {
+        if self.ctx.spillsets[self.ctx.bundles[bundle].spillset].splits > 0 {
+            return false;
+        }
+        let eb = EdgeBundles::new(self.func);
+        let mut best_cost = self.bundle_use_cost(bundle);
+        let mut best: Option<Plan> = None;
+        let cands: Vec<PReg> = self.env.preferred(class).into_iter().chain(self.env.non_preferred(class)).collect();
+        for preg in cands {
+            if limit.is_some_and(|l| preg.hw_enc() >= l) {
+                continue;
+            }
+            if let Some(p) = self.region_split_plan(bundle, preg, &eb) {
+                if p.cost < best_cost {
+                    best_cost = p.cost;
+                    best = Some(p);
+                }
+            }
+        }
+        match best {
+            Some(plan) => self.apply_region_split(bundle, &plan, &eb),
+            None => false,
+        }
+    }
+
+    /// 按求解结果切 bundle（LLVM `splitAroundRegion`）：两侧边界都在寄存器、候选寄存器块内无干涉的块进寄存器段
+    /// （原 bundle，提示该寄存器），其余进新 bundle 照常重排；段间的存取由连接搬运生成
+    fn apply_region_split(&mut self, bundle: LiveBundleIndex, plan: &Plan, eb: &EdgeBundles) -> bool {
+        let blocks = self.live_blocks(bundle);
+        let pi = PRegIndex::new(plan.reg.index());
+        let dest: Vec<(usize, bool)> = blocks
+            .iter()
+            .map(|lb| {
+                let b = lb.block;
+                let (ib, ob) = (plan.in_reg[eb.of(b, false) as usize], plan.in_reg[eb.of(b, true) as usize]);
+                let sides = (!lb.live_in || ib) && (!lb.live_out || ob);
+                let touches = (lb.live_in && ib) || (lb.live_out && ob) || (!lb.live_in && !lb.live_out);
+                (b, sides && touches && self.block_interference(pi, b).is_none())
+            })
+            .collect();
+        if !dest.iter().any(|d| d.1) || dest.iter().all(|d| d.1) {
+            return false;
+        }
+        let in_reg = |b: usize| dest.binary_search_by_key(&b, |d| d.0).map_or(false, |i| dest[i].1);
+        let spillset = self.ctx.bundles[bundle].spillset;
+        let empty = LiveRangeList::new_in(self.ctx.bump());
+        let old = core::mem::replace(&mut self.ctx.bundles[bundle].ranges, empty);
+        let mut reg_list = LiveRangeList::new_in(self.ctx.bump());
+        let mut rest_list = LiveRangeList::new_in(self.ctx.bump());
+        for entry in old.iter() {
+            let (lr, r) = (entry.index, entry.range);
+            let cfg = &self.ctx.cfginfo;
+            let (fb, lb) = (cfg.insn_block[r.from.inst().index()].index(), cfg.insn_block[r.to.prev().inst().index()].index());
+            // 在去处改变的块入口处切开
+            let mut pieces: SmallVec<[(CodeRange, bool); 4]> = SmallVec::new();
+            let (mut start, mut cur) = (r.from, in_reg(fb));
+            for b in fb + 1..=lb {
+                let d = in_reg(b);
+                if d != cur {
+                    let cut = cfg.block_entry[b];
+                    pieces.push((CodeRange { from: start, to: cut }, cur));
+                    start = cut;
+                    cur = d;
+                }
+            }
+            pieces.push((CodeRange { from: start, to: r.to }, cur));
+            if pieces.len() == 1 {
+                if cur { reg_list.push(*entry) } else { rest_list.push(*entry) }
+                continue;
+            }
+            let uses: Vec<crate::ion::data_structures::Use> = self.ctx.ranges[lr].uses.iter().cloned().collect();
+            let vreg = self.ctx.ranges[lr].vreg;
+            for (i, &(cr, d)) in pieces.iter().enumerate() {
+                let idx = if i == 0 {
+                    lr
+                } else {
+                    let n = self.ctx.ranges.add(cr, self.ctx.scratch_bump.clone());
+                    self.ctx.ranges[n].vreg = vreg;
+                    self.ctx.vregs[vreg].ranges.push(LiveRangeListEntry { range: cr, index: n });
+                    n
+                };
+                let mut ul = UseList::new_in(self.ctx.bump());
+                ul.extend(uses.iter().filter(|u| u.pos >= cr.from && u.pos < cr.to).cloned());
+                self.ctx.ranges[idx].uses = ul;
+                self.ctx.ranges[idx].range = cr;
+                self.recompute_range_properties(idx);
+                let e = LiveRangeListEntry { range: cr, index: idx };
+                if d { reg_list.push(e) } else { rest_list.push(e) }
+            }
+        }
+        self.ctx.spillsets[spillset].splits += 1;
+        for e in reg_list.iter() {
+            self.ctx.ranges[e.index].bundle = bundle;
+        }
+        self.ctx.bundles[bundle].ranges = reg_list;
+        let rest = self.ctx.bundles.add(self.ctx.scratch_bump.clone());
+        self.ctx.bundles[rest].spillset = spillset;
+        for e in rest_list.iter() {
+            self.ctx.ranges[e.index].bundle = rest;
+        }
+        self.ctx.bundles[rest].ranges = rest_list;
+        for (b, hint) in [(bundle, plan.reg), (rest, PReg::invalid())] {
+            if !self.ctx.bundles[b].ranges.is_empty() {
+                self.recompute_bundle_properties(b);
+                let prio = self.ctx.bundles[b].prio;
+                self.ctx.allocation_queue.insert(b, prio as usize, hint);
+            }
+        }
+        true
+    }
+}

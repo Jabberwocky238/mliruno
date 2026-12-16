@@ -1338,6 +1338,10 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     " -> deciding to split: our spill weight is {}",
                     self.bundle_spill_weight(bundle)
                 );
+                // 先试区域拆分（照 LLVM tryRegionSplit）：按块决定寄存器 / 栈，热块整段留在寄存器里
+                if matches!(req, Requirement::Register | Requirement::Limit(_)) && self.try_region_split(bundle, class, limit) {
+                    break 'outer;
+                }
                 let bundle_start = self.ctx.bundles[bundle].ranges[0].range.from;
                 let mut split_at_point =
                     core::cmp::max(lowest_cost_split_conflict_point, bundle_start);
