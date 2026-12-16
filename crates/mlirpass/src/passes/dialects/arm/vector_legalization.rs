@@ -438,7 +438,7 @@ fn store_loop(rw: &mut Rewriter<'_, '_>, o: OpId, w: &vector::TransferWriteOp, s
             if row_ty == slice_mask_ty {
                 sm
             } else {
-                let pos = Attribute::of_int(col as i128, Type::int(64));
+                let pos = Attribute::of_int(i128::from(*col), Type::int(64));
                 at.rw.create_value(&vector::ScalableExtractOp { source: sm, pos, result: slice_mask_ty.clone(), ..Default::default() }, y)
             }
         });
