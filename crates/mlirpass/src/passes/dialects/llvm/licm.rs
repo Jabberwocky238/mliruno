@@ -23,7 +23,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessKind, AccessResource, At, Dialects, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 use super::loops::{block_in, loops, Cfg, Loop};
 use crate::alias::{AliasResult, FuncAlias, PtrWidth, P64};
 use crate::passes::manager::{isolated_children, run_each};
@@ -177,7 +177,7 @@ fn hoistable<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &Mem<'_, P>, o: OpId) -> bool {
 
     // 除法 / 取余：除数是非零常量（有符号的还不能是 -1）
     let divisor = |rhs, signed: bool| {
-        let Some(w) = width(ssa.value(rhs).ty()) else { return false };
+        let Some(w) = ssa.value(rhs).ty().scalar_int_width() else { return false };
         ssa.const_u64(rhs).is_some_and(|c| c != 0 && !(signed && c == mask(u64::MAX, w)))
     };
     if let Some(d) = op.get::<llvm::UDivOp>() {
@@ -325,12 +325,12 @@ fn sink<P: PtrWidth>(ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &Loop, mem
             // 只沉标量（整数 / 指针 / 浮点）结果的运算，常量类不动：结构体 / 向量值后面还要拆开（foldhash 的
             // struct<(i8, i1)> 沉下去以后成了块参数，选指令放不进寄存器）
             let ty = ssa.value(res).ty();
-            let scalar = width(ty).is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty.to_string().as_str(), "f32" | "f64" | "f16");
+            let scalar = ty.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(ty) || matches!(ty.to_string().as_str(), "f32" | "f64" | "f16");
             let konst = ssa.op(o).operands().is_empty();
             // 操作数也都是标量：extractvalue 从 cmpxchg 的 {i8, i1} 里取值沉下去以后，之后的化简把它改成跨块传整个结构体
             let scalar_in = ssa.op(o).operands().iter().all(|&v| {
                 let t = ssa.value(v).ty();
-                width(t).is_some() || crate::alias::is_llvm_ptr(t) || matches!(t.to_string().as_str(), "f32" | "f64" | "f16")
+                t.scalar_int_width().is_some() || crate::alias::is_llvm_ptr(t) || matches!(t.to_string().as_str(), "f32" | "f64" | "f16")
             });
             if !scalar || konst || !scalar_in {
                 continue;

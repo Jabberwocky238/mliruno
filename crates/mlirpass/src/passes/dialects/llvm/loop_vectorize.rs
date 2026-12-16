@@ -25,7 +25,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 
 /// 值 `v` 的整数位宽
 fn wv(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u32> {
@@ -1220,7 +1220,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let a = s.unsigned_abs();
         // 无符号比较、朝出口走：折成和阈值比一次（同 LLVM 先算向量圈数）。c = a·(k-1)：
         // 递增 x <u B / x ≤u B：x 与 B − c 比（B < c 时做不满）；递减 x ≥u B / x >u B：x 与 B + c 比（回绕时做不满）
-        if let Some(w) = width(&ty)
+        if let Some(w) = ty.scalar_int_width()
             && let Some(c) = a.checked_mul(k - 1).filter(|&c| c <= mask(u64::MAX, w))
         {
             let max = mask(u64::MAX, w);

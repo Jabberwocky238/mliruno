@@ -24,7 +24,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, ptr_offset, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -137,9 +137,9 @@ impl IndVarSimplify {
             let affine: Vec<Option<u64>> = (0..args.len()).map(|j| offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)).collect();
             for i in 0..args.len() {
                 let Some(c) = affine[i] else { continue };
-                let Some(w) = width(ssa.value(args[i]).ty()).filter(|&w| w <= 64) else { continue };
+                let Some(w) = ssa.value(args[i]).ty().scalar_int_width().filter(|&w| w <= 64) else { continue };
                 for j in 0..args.len() {
-                    if j == i || affine[j].is_some() || width(ssa.value(args[j]).ty()) != Some(w) {
+                    if j == i || affine[j].is_some() || ssa.value(args[j]).ty().scalar_int_width() != Some(w) {
                         continue;
                     }
                     let Some(k) = offset_from(ssa, next[j], args[i]) else { continue };
@@ -234,7 +234,7 @@ impl IndVarSimplify {
             // （下标，宽度，步长）
             let ivs: Vec<(usize, u32, u64)> = (0..args.len())
                 .filter_map(|j| {
-                    let w = width(ssa.value(args[j]).ty()).filter(|&w| w <= 64)?;
+                    let w = ssa.value(args[j]).ty().scalar_int_width().filter(|&w| w <= 64)?;
                     let st = offset_from(ssa, next[j], args[j]).filter(|&c| c != 0)?;
                     Some((j, w, mask(st, w)))
                 })
@@ -322,7 +322,7 @@ impl IndVarSimplify {
                     if k == j {
                         return None;
                     }
-                    let w = width(ssa.value(a).ty())?;
+                    let w = ssa.value(a).ty().scalar_int_width()?;
                     let c0 = ssa.const_u64(init[k])?;
                     (offset_from(ssa, next[k], a) == Some(1)).then_some(())?;
                     let end = c0.checked_add(trip)?;
@@ -506,7 +506,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
             let ops: Vec<OpId> = self.ssa.block(self.cfg.blocks[b]).ops().collect();
             for o in ops {
                 let Some(c) = self.ssa.op(o).get::<llvm::ICmpOp>() else { continue };
-                let Some(w) = width(self.ssa.value(c.lhs).ty()) else { continue };
+                let Some(w) = self.ssa.value(c.lhs).ty().scalar_int_width() else { continue };
                 if self.ssa.const_u64(c.lhs).is_some() && self.ssa.const_u64(c.rhs).is_some() {
                     continue;
                 }
@@ -655,7 +655,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
             if a == except || self.busy.contains(&a) {
                 continue;
             }
-            let Some(w) = width(self.ssa.value(a).ty()) else { continue };
+            let Some(w) = self.ssa.value(a).ty().scalar_int_width() else { continue };
             let Some(r) = self.induction(a, w) else { continue };
             let Some(&step) = self.steps.get(&a) else { continue };
             // 区间可能覆盖整个 u64：次数放不下就不用它
@@ -677,7 +677,7 @@ impl<'s, 'a> Ranges<'s, 'a> {
 
     /// `v` 在块 `b` 里的范围；走不到时为 `None`
     fn range(&mut self, v: ValueId, b: usize, depth: u32) -> Option<Range> {
-        let w = width(self.ssa.value(v).ty())?;
+        let w = self.ssa.value(v).ty().scalar_int_width()?;
         if let Some(r) = self.memo.get(&(v, b, depth)) {
             return *r;
         }

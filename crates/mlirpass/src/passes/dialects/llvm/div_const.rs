@@ -20,7 +20,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::width;
+
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -51,7 +51,7 @@ fn upper_bound(ssa: &SsaCfg<'_>, known: &alloc::collections::BTreeMap<ValueId, u
     if depth == 0 {
         return None;
     }
-    let w = width(ssa.value(v).ty())?;
+    let w = ssa.value(v).ty().scalar_int_width()?;
     let up = |x: ValueId| upper_bound(ssa, known, x, depth - 1);
     let b = if let Some(u) = ssa.value(v).defining::<llvm::URemOp>() {
         let c = ssa.const_u64(u.rhs).filter(|&c| c > 0)?;
@@ -62,7 +62,7 @@ fn upper_bound(ssa: &SsaCfg<'_>, known: &alloc::collections::BTreeMap<ValueId, u
     } else if let Some(a) = ssa.value(v).defining::<llvm::AndOp>() {
         ssa.const_u64(a.rhs).or_else(|| ssa.const_u64(a.lhs))
     } else if let Some(z) = ssa.value(v).defining::<llvm::ZExtOp>() {
-        up(z.arg).or_else(|| width(ssa.value(z.arg).ty()).map(mask))
+        up(z.arg).or_else(|| ssa.value(z.arg).ty().scalar_int_width().map(mask))
     } else if let Some(t) = ssa.value(v).defining::<llvm::TruncOp>() {
         up(t.arg).map(|x| x.min(mask(w)))
     } else if let Some(sh) = ssa.value(v).defining::<llvm::LShrOp>() {
@@ -243,7 +243,7 @@ impl DivByConstant {
     fn vector_quotient(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, o: OpId, x: ValueId, d: ValueId, res: &Type<'static>, rem: bool) -> Option<ValueId> {
         let (n, elem) = crate::alias::fixed_vector(res)?;
         // 只做 vector<4xi32>（128 位，uzp2 取高半）
-        let w = width(elem).filter(|&w| w == 32 && n == 4)?;
+        let w = elem.scalar_int_width().filter(|&w| w == 32 && n == 4)?;
         let elem = elem.clone().into_static();
         let sh = ssa.value(d).defining::<llvm::ShuffleVectorOp>()?;
         let ins = ssa.value(sh.v1).defining::<llvm::InsertElementOp>()?;
@@ -422,7 +422,7 @@ impl Pass for DivByConstant {
             let Some(first) = ssa.block(entry).first_op() else { break };
             let cat = At::Before(first);
             if let Some((x, d, res, rem)) = ssa.op(o).get::<llvm::SDivOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), false)).or_else(|| ssa.op(o).get::<llvm::SRemOp>().map(|u| (u.lhs, u.rhs, u.res.clone(), true))) {
-                let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
+                let Some(w) = res.scalar_int_width().filter(|&w| (2..=64).contains(&w)) else { continue };
                 let Some(dv) = ssa.const_u64(d) else { continue };
                 let dv = sign_w(dv, w);
                 if dv.unsigned_abs() < 2 {
@@ -457,7 +457,7 @@ impl Pass for DivByConstant {
                 }
                 continue;
             }
-            let Some(w) = width(&res).filter(|&w| (2..=64).contains(&w)) else { continue };
+            let Some(w) = res.scalar_int_width().filter(|&w| (2..=64).contains(&w)) else { continue };
             let Some(dv) = ssa.const_u64(d) else { continue };
             if dv < 2 || u128::from(dv) >= 1u128 << w || dv.is_power_of_two() {
                 continue;
@@ -565,7 +565,7 @@ fn widen_shl_index(ssa: &mut SsaCfg<'_>, cx: PassCx<'_>, root: OpId, known: &all
     for o in zexts {
         let Some(z) = ssa.op(o).get::<llvm::ZExtOp>() else { continue };
         let Some(sh) = ssa.value(z.arg).defining::<llvm::ShlOp>() else { continue };
-        let (Some(w), Some(k)) = (width(ssa.value(z.arg).ty()), ssa.const_u64(sh.rhs)) else { continue };
+        let (Some(w), Some(k)) = (ssa.value(z.arg).ty().scalar_int_width(), ssa.const_u64(sh.rhs)) else { continue };
         if k >= u64::from(w) {
             continue;
         }

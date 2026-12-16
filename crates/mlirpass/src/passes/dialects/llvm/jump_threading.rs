@@ -19,7 +19,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 use super::loops::{block_in, loops, Cfg};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, Pass, PassCx, PassError};
@@ -121,7 +121,7 @@ fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlirconte
     if !ssa.op(d).parent_block().is_some_and(|pb| bs.contains(&pb)) {
         return None;
     }
-    let w = width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
+    let w = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)?;
     let ev = |x: ValueId| eval_in(ssa, x, env, bs, depth - 1);
     let op = ssa.op(d);
     let r = if let Some(x) = op.get::<llvm::AddOp>() {
@@ -141,7 +141,7 @@ fn eval_in(ssa: &SsaCfg<'_>, v: ValueId, env: &[(ValueId, u64)], bs: &[mlirconte
     } else if let Some(x) = op.get::<llvm::SelectOp>() {
         if ev(x.condition)? & 1 == 1 { ev(x.true_value)? } else { ev(x.false_value)? }
     } else if let Some(x) = op.get::<llvm::ICmpOp>() {
-        let wo = width(ssa.value(x.lhs).ty()).filter(|&w| w <= 64)?;
+        let wo = ssa.value(x.lhs).ty().scalar_int_width().filter(|&w| w <= 64)?;
         let (a, c) = (mask(ev(x.lhs)?, wo), mask(ev(x.rhs)?, wo));
         let (sa, sc) = (sext(a, wo), sext(c, wo));
         let t = match x.predicate {

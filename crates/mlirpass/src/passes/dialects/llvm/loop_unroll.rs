@@ -25,7 +25,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{Exec, Mapping, SsaCfg, Use};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{compare, mask, width};
+use super::instcombine::{compare, mask};
 use super::loops::{block_in, edge_operands, loops, offset_from, pointer_exit, Cfg, Loop};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{BranchTable, InstCombine, Pass, PassCx, PassError};
@@ -171,7 +171,7 @@ const SIM_DEPTH: u32 = 12;
 
 /// `v` 在块参数取 `env` 时的值（w 位，按位宽截断）：常量、块参数、纯整数运算；别的为 `None`
 fn sim_eval(ssa: &SsaCfg<'_>, v: ValueId, args: &[ValueId], env: &[Option<u64>], depth: u32) -> Option<u64> {
-    let w = width(ssa.value(v).ty()).filter(|&w| w <= 64)?;
+    let w = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)?;
     if let Some(i) = args.iter().position(|&a| a == v) {
         return env[i].map(|x| mask(x, w));
     }
@@ -234,7 +234,7 @@ fn simulate(ssa: &SsaCfg<'_>, cfg: &Cfg, l: &Loop, latch: usize, args: &[ValueId
             continue;
         }
         let Some(cmp) = ssa.value(br.condition).defining::<llvm::ICmpOp>() else { continue };
-        let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64) else { continue };
+        let Some(w) = ssa.value(cmp.lhs).ty().scalar_int_width().filter(|&w| w <= 64) else { continue };
         // 初值：常量的参数有值，其余 None（用到就算不出）
         let mut env: Vec<Option<u64>> = init.iter().map(|&v| ssa.const_u64(v)).collect();
         let mut ok = true;
@@ -446,7 +446,7 @@ impl LoopUnroll {
             let Some(k) = ssa.const_u64(cmp.rhs) else { continue };
             for (j, &a) in args.iter().enumerate() {
                 let Some(off) = offset_from(ssa, cmp.lhs, a) else { continue };
-                let Some(w) = width(ssa.value(a).ty()) else { continue };
+                let Some(w) = ssa.value(a).ty().scalar_int_width() else { continue };
                 let Some(c0) = ssa.const_u64(init[j]) else { continue };
                 let Some(step) = offset_from(ssa, next[j], a).filter(|&s| s != 0) else { continue };
                 return Some(Counted { c0, step, w, pred: cmp.predicate, off, k, exit_on_true: !in_t, iv: Some(j) });
@@ -688,7 +688,7 @@ impl LoopUnroll {
             return false;
         }
         let ty = ssa.value(iv).ty().clone().into_static();
-        let Some(w) = width(&ty) else { return false };
+        let Some(w) = ty.scalar_int_width() else { return false };
         // 大小、没有调用
         let mut size = 0usize;
         for b in [hb, lb] {

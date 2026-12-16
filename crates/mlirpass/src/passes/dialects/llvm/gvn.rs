@@ -747,7 +747,7 @@ const JOIN_UP: usize = 32;
             while i < facts.len() {
                 let (v, k) = facts[i];
                 if let Some(x) = ssa.value(v).defining::<llvm::XOrOp>()
-                    && width(ssa.value(v).ty()) == Some(1)
+                    && ssa.value(v).ty().scalar_int_width() == Some(1)
                 {
                     let t = |w: ValueId| ssa.const_int(w).and_then(ApInt::as_u64) == Some(1);
                     let other = if t(x.rhs) { Some(x.lhs) } else if t(x.lhs) { Some(x.rhs) } else { None };
@@ -761,7 +761,7 @@ const JOIN_UP: usize = 32;
             }
             let dominated = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
             for &(v, k) in &facts {
-                if width(ssa.value(v).ty()) != Some(1) {
+                if ssa.value(v).ty().scalar_int_width() != Some(1) {
                     continue;
                 }
                 let sels: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).filter(|&o| ssa.op(o).get::<llvm::SelectOp>().is_some_and(|s| s.condition == v)).collect();
@@ -781,7 +781,7 @@ const JOIN_UP: usize = 32;
                 continue;
             }
             let ty = ssa.value(v).ty().clone();
-            let Some(w) = width(&ty) else { continue };
+            let Some(w) = ty.scalar_int_width() else { continue };
             let dominated = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b)).is_some_and(|b| tree.dominates(to, b));
             if !ssa.value(v).uses().iter().any(|u| dominated(ssa, u.op)) {
                 continue;
@@ -1016,13 +1016,6 @@ const fn mirror(o: u8) -> u8 {
     (o & EQ) | ((o & LT) << 2) | ((o & GT) >> 2)
 }
 
-/// 不超过 64 位的整数类型的位宽
-fn width(t: &Type<'_>) -> Option<u32> {
-    match t {
-        Type::Integer { width, .. } if (1..=64).contains(width) => Some(*width),
-        _ => None,
-    }
-}
 
 #[cfg(test)]
 mod tests {

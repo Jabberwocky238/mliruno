@@ -14,7 +14,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg, SymbolOp, Table};
 
 use super::super::super::conversions::Build;
-use super::instcombine::width;
+
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
 
@@ -169,7 +169,7 @@ fn site(ssa: &SsaCfg<'_>, b: mlircontext::BlockId, name: &str) -> Option<Site> {
     }
     // 累加：v = OP(call, x)，调用紧挨着 OP
     let (k, lhs, rhs) = Acc::of(ssa, prev)?;
-    width(ssa.value(v).ty())?;
+    ssa.value(v).ty().scalar_int_width()?;
     let call = before(ssa, prev)?;
     if !self_call(ssa, call, name) {
         return None;
@@ -215,7 +215,7 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
     let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
-            let w = width(ty).unwrap_or(64);
+            let w = ty.scalar_int_width().unwrap_or(64);
             let id = k.identity(w);
             let value = if w == 1 { Attribute::Bool(id & 1 == 1) } else { Attribute::of_int(id as i128, ty.clone()) };
             let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value, res: ty.clone(), ..Default::default() }, At::End(new_entry));

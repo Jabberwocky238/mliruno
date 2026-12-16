@@ -21,7 +21,7 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::width;
+
 use super::loops::Cfg;
 use crate::behaviors::IntRanges;
 use crate::passes::manager::{isolated_children, run_each};
@@ -204,13 +204,13 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     if fl.loopinv {
         // cttz ≤ 位宽
         if op.is::<llvm::CountTrailingZerosOp>()
-            && let Some(w) = width(ssa.value(v).ty())
+            && let Some(w) = ssa.value(v).ty().scalar_int_width()
         {
             return Decomp { lin: Lin::var(v), facts: alloc::vec![Lin::var(v).add(&Lin::konst(i128::from(w)), -1)], ..Default::default() };
         }
         // trunc：源值放得下（≤ 2^w − 1）时与源值相等——带前提的事实，证不出时 v 仍只是变量
         if let Some(t) = op.get::<llvm::TruncOp>()
-            && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w < 64)
+            && let Some(w) = ssa.value(v).ty().scalar_int_width().filter(|&w| w < 64)
         {
             let d = decompose(fl, ssa, t.arg, depth - 1);
             if !d.needs.is_empty() {
@@ -258,7 +258,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
         let (dx, dy) = (decompose(fl, ssa, a.lhs, depth - 1), decompose(fl, ssa, a.rhs, depth - 1));
         let sum = dx.lin.add(&dy.lin, 1);
         let mut d = no_wrap(fl, ssa, v, sum.clone(), [dx, dy]);
-        if let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
+        if let Some(w) = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)
             && d.needs.is_empty()
             && d.facts.last().is_some_and(|f| *f == Lin::var(v).add(&sum, -1))
         {
@@ -302,7 +302,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     // `while i <= len.saturating_sub(26)`：由此证出 i + 26 不回绕、i + 26 ≤ len，两处切片检查折掉）
     if let Some(u) = op.get::<llvm::USubSat>()
         && let Some(c) = ssa.const_u64(u.b)
-        && let Some(w) = width(ssa.value(v).ty()).filter(|&w| w <= 64)
+        && let Some(w) = ssa.value(v).ty().scalar_int_width().filter(|&w| w <= 64)
     {
         let da = decompose(fl, ssa, u.a, depth - 1);
         if !da.needs.is_empty() {
@@ -500,7 +500,7 @@ fn fact_rows(fl: Flags, ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Op
     if matches!(pred, ICmpPredicate::Ult | ICmpPredicate::Ule)
         && let Some(add) = ssa.value(cmp.lhs).defining::<llvm::AddOp>()
         && let (Some(cm), Some(k)) = (ssa.const_u64(add.rhs), ssa.const_u64(cmp.rhs))
-        && let Some(w) = width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)
+        && let Some(w) = ssa.value(cmp.lhs).ty().scalar_int_width().filter(|&w| w <= 64)
     {
         let modulus: i128 = 1i128 << w;
         let c = modulus - i128::from(cm);
@@ -532,7 +532,7 @@ fn fact_rows(fl: Flags, ssa: &SsaCfg<'_>, cmp: &llvm::ICmpOp, holds: bool) -> Op
         ICmpPredicate::Sge => Some(ICmpPredicate::Uge),
         _ => None,
     };
-    let signed = if fl.loopinv { unsigned(pred).zip(width(ssa.value(cmp.lhs).ty()).filter(|&w| w <= 64)) } else { None };
+    let signed = if fl.loopinv { unsigned(pred).zip(ssa.value(cmp.lhs).ty().scalar_int_width().filter(|&w| w <= 64)) } else { None };
     let pred = signed.map_or(pred, |(u, _)| u);
     let (a, b) = (decompose(fl, ssa, cmp.lhs, DEPTH), decompose(fl, ssa, cmp.rhs, DEPTH));
     let mut rows = as_rows(pred, &a.lin, &b.lin)?;
@@ -840,7 +840,7 @@ fn loop_invariants(fl: Flags, ssa: &SsaCfg<'_>, cfg: &Cfg, h: usize, rng: &IntRa
     if entry.len() != args.len() || backs.iter().any(|b| b.len() != args.len()) {
         return Vec::new();
     }
-    let int = |v: ValueId| width(ssa.value(v).ty()).is_some_and(|w| w <= 64);
+    let int = |v: ValueId| ssa.value(v).ty().scalar_int_width().is_some_and(|w| w <= 64);
     let outside_val = |v: ValueId| ssa.value(v).block().and_then(|b| cfg.index(b)).is_none_or(|b| !cfg.dominates(h, b));
     let val = |v: ValueId| ssa.const_u64(v).map_or(Lin::var(v), |c| Lin::konst(i128::from(c)));
     // 进来时成立的事实

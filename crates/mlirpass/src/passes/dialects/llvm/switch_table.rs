@@ -20,7 +20,7 @@ use mlirformat::dialects::{builtin, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::super::super::conversions::{case_values, Build};
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 use crate::{BranchTable, Pass, PassCx, PassError};
 
 /// case 值跨度的上限
@@ -61,7 +61,7 @@ fn resolve(ssa: &SsaCfg<'_>, branches: &BranchTable, sw: OpId, k: usize, t: Bloc
 
 /// 整数值 `v` 无符号的上界（看不出时取位宽的全 1）
 fn umax(ssa: &SsaCfg<'_>, v: ValueId, depth: u32) -> Option<u64> {
-    let w = width(ssa.value(v).ty())?;
+    let w = ssa.value(v).ty().scalar_int_width()?;
     let all = mask(u64::MAX, w);
     if let Some(c) = ssa.const_u64(v) {
         return Some(c);

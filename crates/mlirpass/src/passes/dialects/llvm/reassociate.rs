@@ -18,7 +18,7 @@ use mlirformat::dialects::llvm;
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::super::super::conversions::Build;
-use super::instcombine::{mask, width};
+use super::instcombine::mask;
 use super::loops::Cfg;
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Pass, PassCx, PassError};
@@ -91,7 +91,7 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId) -> Option<(Kind, ValueId, ValueId)> {
         return None;
     };
     // 只做标量整数（向量另说）
-    width(ssa.value(op.result(0)).ty()).filter(|&w| w <= 64)?;
+    ssa.value(op.result(0)).ty().scalar_int_width().filter(|&w| w <= 64)?;
     Some((k, a, b))
 }
 
@@ -177,7 +177,7 @@ fn reassociate_region(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let Some((k, a, b)) = kind_of(ssa, root) else { continue };
         let res = ssa.op(root).result(0);
         let ty: Type<'static> = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
-        let Some(w) = width(&ty) else { continue };
+        let Some(w) = ty.scalar_int_width() else { continue };
         // 展开叶子（保持原来从左到右的次序；加法链里的叶子带符号：sub 的右边取反）
         let neg_root = ssa.op(root).is::<llvm::SubOp>();
         let mut leaves: Vec<(ValueId, bool)> = Vec::new();
