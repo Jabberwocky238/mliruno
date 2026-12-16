@@ -494,9 +494,13 @@ pub(super) enum Mode {
 }
 
 /// x86 方言的机器模式（[`crate::dialects::x86::X86`] 的类型参数）：[`Bits16`]、[`Bits32`]、[`Bits64`]
-pub trait X86Mode: core::fmt::Debug {
+pub trait X86Mode: core::fmt::Debug + Sized {
     /// 缺省的操作数 / 地址位数：16 / 32 / 64
     const BITS: u32;
+
+    /// 只在这个模式注册的 op：只靠模式区分的一对（`x86.invlpgb` 等，编码相同、隐式地址寄存器 eax / rax）里这个模式用的那个
+    /// （SPEC 12.23 J24；同 riscv 按 XLEN 注册）
+    fn mode_ops(d: &mut super::X86<Self>);
 }
 
 /// 16 位模式（`-code16` 三元组）：16 位操作数与 16 位寻址为缺省，32 位的要 `66` / `67`
@@ -513,14 +517,26 @@ pub struct Bits64;
 
 impl X86Mode for Bits16 {
     const BITS: u32 = 16;
+
+    fn mode_ops(d: &mut super::X86<Self>) {
+        super::simd::register_mode32(d);
+    }
 }
 
 impl X86Mode for Bits32 {
     const BITS: u32 = 32;
+
+    fn mode_ops(d: &mut super::X86<Self>) {
+        super::simd::register_mode32(d);
+    }
 }
 
 impl X86Mode for Bits64 {
     const BITS: u32 = 64;
+
+    fn mode_ops(d: &mut super::X86<Self>) {
+        super::simd::register_mode64(d);
+    }
 }
 
 impl Mode {

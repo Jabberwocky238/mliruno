@@ -1,4 +1,4 @@
-//! `x86.maskmovq_rr64`：`maskmovq`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+//! `x86.maskmovq_rr`：`maskmovq`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
 
 use alloc::vec;
 
@@ -10,7 +10,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `maskmovq`
 #[mlir::op(
-    "x86.maskmovq_rr64",
+    "x86.maskmovq_rr",
     generic_only,
     mcfmt = "0F F7 /r",
     asmfmt = "maskmovq mm1, mm2",
@@ -33,11 +33,11 @@ const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 7)
 impl<'a> SdmInsn<'a> for MaskmovqRr64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { uses: vec![self.src1, self.src2, self.rdi], ..Vals::default() };
-        args(ROLES, FLAGS, &v, ssa, "x86.maskmovq_rr64")
+        args(ROLES, FLAGS, &v, ssa, "x86.maskmovq_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.maskmovq_rr64")?;
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.maskmovq_rr")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), rdi: u.next().unwrap_or_default(), ..Self::default() })
     }

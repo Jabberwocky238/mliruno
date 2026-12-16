@@ -741,15 +741,15 @@ def camel(s):
     return "".join(p[:1].upper() + p[1:] for p in s.split("_"))
 
 
-def rust_op(name, rows):
-    """一个 op 的源文件"""
+def rust_op(name, rows, ir=None):
+    """一个 op 的源文件；`ir` 为 IR 里的 op 名（缺省同文件名，按模式区分的一对共用一个）"""
     first = rows[0]
     roles = first["roles"]
     fread, fwrite, iuses, idefs = first["flags"]
     kwb = first["kwb"]
     kinds = [k for _, k, _ in first["ops"]]
     ident = camel(name)
-    full = "x86." + name
+    full = "x86." + (ir or name)
     has_mask = any(y["deco"] & 1 for y in rows)
     has_zero = any(y["deco"] & 2 for y in rows)
     has_rc = any(y["deco"] & 12 for y in rows)
@@ -1012,6 +1012,11 @@ def wide_name(x):
 def wide_regs(y):
     """一行里能区分宽度的操作数：寄存器种类与位宽、内存宽度（立即数的位宽不在 IR 里）"""
     return (tuple((k, v) for _, k, v in y["ops"] if k not in ("M", "I")), y["mem"], y["bc"][0] if y["bc"] else None)
+
+
+# 只靠机器模式区分的一对（SPEC 12.23 J24）：两个宽度的编码相同，只差隐式地址寄存器 eax / rax（或 32 位那行 N.E.）。
+# IR 里是同一个 op（名字不带位宽），结构体按模式两个，各模式只注册自己那个（同 riscv 按 XLEN 注册，见 `X86Mode::mode_ops`）
+MODE_SPLIT = {"invlpgb", "vmrun", "vmload", "vmsave", "monitor", "monitorx", "clzero", "invlpga", "pvalidate", "maskmovdqu_rr", "maskmovq_rr", "leave"}
 
 
 # J23 试点（SPEC 12.23）：先只把这些助记符按宽度拆开的族合成一个 op，量过 release 编译时间与产物再扩到全部；None 为全部合并
@@ -1429,9 +1434,18 @@ def main():
         ops[name] = [(None, merged)]
     # 按宽度拆开的一族合成一个 op（SPEC 12.23 J23：宽度是 op 的枚举字段 `width`）：各宽度的行拼起来，角色、隐式读写按宽度选
     kept = []
+    # 按模式区分的一对：文件名 → （IR 名，位宽）
+    mode_pair = {}
     for (mn, shape), bits in sorted(wide.items()):
         names = {b: "%s_%s%d" % (mn, shape, b) for b in sorted(bits)}
         name = "%s_%s" % (mn, shape) if shape else mn
+        if name in MODE_SPLIT:
+            why = wide_unfit(name, [(b, ops.get(n, [(None, None)])[0][1]) for b, n in names.items()], taken, ops)
+            assert why and "按模式区分" in why and sorted(bits) == [32, 64], (name, why, bits)
+            for b, n in names.items():
+                mode_pair[n] = (name, b)
+            kept.append((name, why))
+            continue
         if WIDE_PILOT is not None and mn not in WIDE_PILOT:
             kept.append((name, "J23 试点只合并 %s" % "、".join(sorted(WIDE_PILOT))))
             continue
@@ -1451,7 +1465,7 @@ def main():
     files = {}
     idents = []
     for name, members in sorted(ops.items()):
-        src, ident = rust_op(name, members[0][1]) if members[0][0] is None else rust_op_wide(name, members)
+        src, ident = rust_op(name, members[0][1], mode_pair.get(name, (None,))[0]) if members[0][0] is None else rust_op_wide(name, members)
         files[name + ".rs"] = src
         idents.append((name, ident))
     mod = [
@@ -1475,8 +1489,9 @@ def main():
     # 注册分成每份 REGISTER_CHUNK 个 op 的小函数（#[inline(never)]）：几千个 op 的 register_op / asm / mc 全内联进一个函数时，
     # 单个函数几百 KB（x86::simd::register::<Bits64> 381 KB），release 编译里 LLVM 的选指令与寄存器分配（region split）
     # 对它非线性爆炸，单核 80 分钟以上
-    chunks = [idents[i:i + REGISTER_CHUNK] for i in range(0, len(idents), REGISTER_CHUNK)]
-    mod.append("/// 注册全部向量机器 op（分成 %d 个小函数，见 `register_part_*`）" % len(chunks))
+    common = [(n, i) for n, i in idents if n not in mode_pair]
+    chunks = [common[i:i + REGISTER_CHUNK] for i in range(0, len(common), REGISTER_CHUNK)]
+    mod.append("/// 注册全部向量机器 op（分成 %d 个小函数，见 `register_part_*`；只靠模式区分的一对除外，见 [`register_mode32`] / [`register_mode64`]）" % len(chunks))
     mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
     for k in range(len(chunks)):
         mod.append("    register_part_%d(d);" % k)
@@ -1489,6 +1504,16 @@ def main():
             mod.append("    d.register_op::<%s>();" % ident)
             mod.append("    d.register_asm::<%s>();" % ident)
             mod.append("    d.register_sdm::<%s>();" % ident)
+        mod.append("}")
+    for bits, other in ((32, "16 / 32 位"), (64, "64 位")):
+        mod.append("")
+        mod.append("/// 只靠模式区分的一对里 %s模式用的那个（隐式地址寄存器 %s）" % (other, "eax" if bits == 32 else "rax"))
+        mod.append("pub(super) fn register_mode%d<M: X86Mode>(d: &mut X86<M>) {" % bits)
+        for name, ident in idents:
+            if mode_pair.get(name, (None, 0))[1] == bits:
+                mod.append("    d.register_op::<%s>();" % ident)
+                mod.append("    d.register_asm::<%s>();" % ident)
+                mod.append("    d.register_sdm::<%s>();" % ident)
         mod.append("}")
     files["mod.rs"] = "\n".join(mod) + "\n"
     out = a.out or OUT
