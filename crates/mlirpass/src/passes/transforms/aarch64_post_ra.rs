@@ -82,6 +82,7 @@ impl Pass for Aarch64PostRa {
         }
         pair_ldst(self.fl, ssa, cx.dialects(), op);
         post_index(self.fl, ssa, cx.dialects(), op);
+        epilogue_post(ssa, cx.dialects(), op);
         Ok(())
     }
 }
@@ -216,6 +217,62 @@ fn access_bytes(kind: aarch64::DataKind) -> i64 {
 /// 分配之后的窥孔：`ldr rt, [rn]` 之后同一块里的 `add rn', rn, #k`（`sub` 取 `-k`），`rn'` 与 `rn` 同一个寄存器、
 /// `rn` 只给这两条用、`rt` 不占 `rn` 的寄存器、`-256 <= k <= 255`：合成后变址 `ldr rt, [rn], #k`（同 LLVM
 /// AArch64LoadStoreOpt）。中间的 op 不读 `rn`（只给这两条用），也不写它（`rn'` 才是它的下一个值）
+/// 尾声 `ldp a, b, [sp]; add sp, sp, #n` 合成后变址的 `ldp a, b, [sp], #n`（同 LLVM 尾声；json 里小函数每次调用多一条）。
+/// 只认 64 位 ldp 偏移 0、紧接着以同一个 sp 为基址加 8 的倍数（≤ 504）且结果在 sp 的 add，ldp 的结果不占 sp
+fn epilogue_post(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
+    let mut blocks = Vec::new();
+    let mut stack = vec![root];
+    while let Some(o) = stack.pop() {
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                blocks.push(b);
+                stack.extend(ssa.block(b).ops());
+            }
+        }
+    }
+    let num = |ssa: &SsaCfg<'_>, v: mlircontext::ValueId| reg_of(ssa.value(v).ty()).and_then(|(_, n)| n);
+    for b in blocks {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
+        for w in ops.windows(2) {
+            let (o, a) = (w[0], w[1]);
+            if !ssa.op(o).exists() || !ssa.op(a).exists() {
+                continue;
+            }
+            let Some(l) = ssa.op(o).get::<aarch64::Ldp>() else { continue };
+            let Some(add) = ssa.op(a).get::<aarch64::AddImm>() else { continue };
+            let Lo12::Imm(n) = add.imm else { continue };
+            let res = ssa.op(a).result(0);
+            if l.offset != 0
+                || !l.rt.wide
+                || add.lsl12
+                || add.rn != l.rn
+                || num(ssa, l.rn) != Some(31)
+                || num(ssa, res) != Some(31)
+                || n <= 0
+                || n % 8 != 0
+                || n > 504
+                || ssa.op(o).results().iter().any(|&r| num(ssa, r) == Some(31))
+            {
+                continue;
+            }
+            let Ok(wb) = aarch64::Gpr::try_from(ssa.value(res).ty()) else { continue };
+            let p = dialects.create_op(ssa, &aarch64::LdpPost { rn: l.rn, rt: l.rt, rt2: l.rt2, wb, offset: n }, mlirformat::At::Before(o));
+            let news: Vec<mlircontext::ValueId> = ssa.op(p).results().to_vec();
+            let olds: Vec<mlircontext::ValueId> = ssa.op(o).results().to_vec();
+            if news.len() != olds.len() + 1 {
+                ssa.op_mut(p).erase();
+                continue;
+            }
+            for (x, y) in olds.into_iter().zip(news.iter().copied()) {
+                ssa.value_mut(x).replace_all_uses(y);
+            }
+            ssa.value_mut(res).replace_all_uses(news[news.len() - 1]);
+            ssa.op_mut(o).erase();
+            ssa.op_mut(a).erase();
+        }
+    }
+}
+
 fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, root: OpId) {
     use aarch64::{Ldr, LdpQ};
     type QOff = mlirformat::PairOff<16>;
