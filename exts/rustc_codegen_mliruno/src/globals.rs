@@ -12,6 +12,12 @@ use rustc_middle::mir::interpret::{AllocId, ConstAllocation, GlobalAlloc, read_t
 use rustc_middle::ty::{self, Instance, TypingEnv};
 use rustc_span::def_id::DefId;
 
+use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
+use mliruno::format::Exec;
+use mliruno::format::dialects::llvm::{AddressOfOp, ConstantOp, GEPOp, GlobalOp, InsertValueOp, IntToPtrOp, ReturnOp, UndefOp};
+
+use crate::build::{self, Built};
+
 use crate::cx::Cx;
 
 /// 指针指向哪里
@@ -28,8 +34,8 @@ pub(crate) struct Unit<'tcx> {
     pub(crate) decls: BTreeMap<String, String>,
     /// 外部静态量声明：符号 → 文本
     static_decls: BTreeMap<String, String>,
-    /// 全局量定义
-    globals: String,
+    /// 全局量定义（直接建成 op，组装时打印，见 [`Built`]）
+    built: Built<'tcx>,
     /// 匿名内存（含虚表）→ 符号
     names: HashMap<AllocId, String>,
     /// 本 CGU 定义的符号（函数与静态量），组装时剔除同名声明
@@ -52,7 +58,7 @@ impl<'tcx> Unit<'tcx> {
             cx,
             decls: BTreeMap::new(),
             static_decls: BTreeMap::new(),
-            globals: String::new(),
+            built: Built::new(),
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
@@ -67,7 +73,7 @@ impl<'tcx> Unit<'tcx> {
             cx,
             decls: BTreeMap::new(),
             static_decls: BTreeMap::new(),
-            globals: String::new(),
+            built: Built::new(),
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
@@ -79,7 +85,7 @@ impl<'tcx> Unit<'tcx> {
     /// 并入一个函数的局部 Unit，返回换好名字的函数文本。按函数在 CGU 里的顺序调用：
     /// 匿名内存按函数里首次引用的先后在这里重新命名，与整个 CGU 串行翻译时的名字、顺序都相同
     pub(crate) fn absorb(&mut self, local: Unit<'tcx>, text: &str) -> String {
-        debug_assert!(local.prefix.is_none() && local.globals.is_empty());
+        debug_assert!(local.prefix.is_none());
         let names: Vec<String> = local.pending.into_iter().map(|(_, id, alloc)| self.anon(id, alloc)).collect();
         for (sym, d) in local.decls {
             self.decls.entry(sym).or_insert(d);
@@ -228,24 +234,21 @@ impl<'tcx> Unit<'tcx> {
         let bytes = a.inspect_with_uninit_and_ptr_outside_interpreter(0..len).to_vec();
         let ptr_size = self.cx.tcx.data_layout.pointer_size().bytes() as usize;
         let ptrs: Vec<(usize, AllocId)> = a.provenance().ptrs().iter().map(|&(o, p)| (o.bytes() as usize, p.alloc_id())).collect();
-        let linkage = if internal { "internal" } else { "external" };
-        let flags = if constant { "constant, " } else { "" };
-        let section = self.section.as_ref().map(|s| format!(", section = {}", quote(s))).unwrap_or_default();
-        let align = a.align.bytes();
-        let head = |ty: &str, value: &str| {
-            format!(
-                "\"llvm.mlir.global\"() <{{alignment = {align} : i64, {flags}global_type = {ty}, linkage = #llvm.linkage<{linkage}>{section}, sym_name = {}{}{value}}}>",
-                quote(sym),
-                if tls { ", thread_local_" } else { "" }
-            )
+        let section = self.section.as_ref().map(|s| Attribute::Str { lit: Str::from(escape(s)), ty: None });
+        let global = |global_type: Type<'static>, value: Option<Attribute<'static>>| GlobalOp {
+            global_type,
+            constant,
+            sym_name: escape(sym),
+            linkage: build::dialect_attr("llvm.linkage", if internal { "internal" } else { "external" }),
+            thread_local_: tls,
+            value,
+            alignment: Some(build::int_attr(i128::from(a.align.bytes()), 64)),
+            section: section.clone(),
+            ..Default::default()
         };
         if ptrs.is_empty() {
-            let (ty, value) = if len == 0 {
-                ("!llvm.array<1 x i8>".to_string(), ", value = dense<0> : tensor<1xi8>".to_string())
-            } else {
-                (format!("!llvm.array<{len} x i8>"), format!(", value = {}", dense(&bytes)))
-            };
-            let _ = writeln!(self.globals, "{} ({{\n}}) : () -> ()", head(&ty, &value));
+            let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
+            self.built.top(GlobalOp::NAME, op.state());
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -267,61 +270,65 @@ impl<'tcx> Unit<'tcx> {
         if at < len {
             pieces.push(Piece::Bytes(at, len));
         }
-        let elems: Vec<String> = pieces
+        let elems: Vec<Type<'static>> = pieces
             .iter()
             .map(|p| match p {
-                Piece::Bytes(s, e) => format!("!llvm.array<{} x i8>", e - s),
-                Piece::Ptr(..) => "!llvm.ptr".to_string(),
+                Piece::Bytes(s, e) => build::bytes(e - s),
+                Piece::Ptr(..) => build::ptr(),
             })
             .collect();
-        let ty = format!("!llvm.struct<packed ({})>", elems.join(", "));
-        let mut body = String::new();
-        let mut n = 0;
-        let mut fresh = || {
-            n += 1;
-            format!("%g{n}")
-        };
-        let mut acc = fresh();
-        let _ = writeln!(body, "  {acc} = llvm.mlir.undef : {ty}");
+        let ty = build::packed(&elems);
+        // 指针的去向先求好（会记下要生成的匿名内存、声明），再建初值区域
+        let mut targets = Vec::new();
+        for p in &pieces {
+            if let Piece::Ptr(id, addend) = *p {
+                targets.push((self.target(id)?, addend));
+            }
+        }
+        let g = self.built.top(GlobalOp::NAME, global(ty.clone(), None).state());
+        let b = self.built.add_block(g, 0);
+        let res = |v: Option<ValueId>| v.expect("op 有结果");
+        let mut acc = res(self.built.push(b, UndefOp::NAME, UndefOp { res: ty.clone() }.state()));
+        let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
-            let v = fresh();
-            match *p {
+            let v = match *p {
                 Piece::Bytes(s, e) => {
-                    let _ = writeln!(body, "  {v} = llvm.mlir.constant({}) : {}", dense(&bytes[s..e]), elems[i]);
+                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: elems[i].clone() };
+                    res(self.built.push(b, ConstantOp::NAME, c.state()))
                 }
-                Piece::Ptr(id, addend) => match self.target(id)? {
-                    Target::Symbol(name) => {
-                        let base = if addend == 0 { v.clone() } else { fresh() };
-                        let _ = writeln!(body, "  {base} = llvm.mlir.addressof {} : !llvm.ptr", symbol_ref(&name));
-                        if addend != 0 {
-                            let _ = writeln!(
-                                body,
-                                "  {v} = \"llvm.getelementptr\"({base}) <{{elem_type = i8, rawConstantIndices = array<i32: {addend}>}}> : (!llvm.ptr) -> !llvm.ptr"
-                            );
+                Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
+                    (Target::Symbol(name), addend) => {
+                        let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
+                        let base = res(self.built.push(b, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr() }.state()));
+                        if addend == 0 {
+                            base
+                        } else {
+                            let gep = GEPOp {
+                                base,
+                                raw_constant_indices: build::dense_array(32, &[i128::from(addend)]),
+                                elem_type: Attribute::Type(Type::int(8)),
+                                res: build::ptr(),
+                                ..Default::default()
+                            };
+                            res(self.built.push(b, GEPOp::NAME, gep.state()))
                         }
                     }
-                    Target::Dangling(align) => {
-                        let c = fresh();
-                        let _ = writeln!(body, "  {c} = llvm.mlir.constant({} : i64) : i64", align.max(1) + addend);
-                        let _ = writeln!(body, "  {v} = llvm.inttoptr {c} : i64 to !llvm.ptr");
+                    (Target::Dangling(align), addend) => {
+                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64) };
+                        let c = res(self.built.push(b, ConstantOp::NAME, c.state()));
+                        res(self.built.push(b, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
                     }
                 },
-            }
-            let next = fresh();
-            let _ = writeln!(
-                body,
-                "  {next} = \"llvm.insertvalue\"({acc}, {v}) <{{position = array<i64: {i}>}}> : ({ty}, {}) -> {ty}",
-                elems[i]
-            );
-            acc = next;
+            };
+            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: ty.clone() };
+            acc = res(self.built.push(b, InsertValueOp::NAME, ins.state()));
         }
-        let _ = writeln!(body, "  llvm.return {acc} : {ty}");
-        let _ = writeln!(self.globals, "{} ({{\n^bb0:\n{body}}}) : () -> ()", head(&ty, ""));
+        self.built.push(b, ReturnOp::NAME, ReturnOp { arg: vec![acc] }.state());
         Ok(())
     }
 
     /// 生成所有待生成的匿名内存（生成过程中可能又引出新的），返回全部全局量与声明的文本
-    pub(crate) fn finish(mut self) -> Result<(String, Vec<String>), String> {
+    pub(crate) fn finish(mut self, exec: &dyn Exec) -> Result<(String, Vec<String>), String> {
         while let Some((name, _, alloc)) = self.pending.pop() {
             let constant = alloc.inner().mutability.is_not();
             self.global(&name, alloc, constant, true, false)?;
@@ -332,19 +339,19 @@ impl<'tcx> Unit<'tcx> {
                 decls.push(d.clone());
             }
         }
-        Ok((self.globals, decls))
+        Ok((self.built.print(exec), decls))
     }
 }
 
-/// 字节 → `dense<[..]> : tensor<Nxi8>`（按有符号写）
-fn dense(bytes: &[u8]) -> String {
-    let v: Vec<String> = bytes.iter().map(|b| (*b as i8).to_string()).collect();
-    format!("dense<[{}]> : tensor<{}xi8>", v.join(", "), bytes.len())
-}
 
 /// 字符串属性
 pub(crate) fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", escape(s))
+}
+
+/// 字符串里的 `\` 与 `"` 转义（[`quote`] 去掉两边的引号；建 op 时字符串属性、符号名按这个存）
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// 符号引用：合法的裸标识符直接用，否则加引号

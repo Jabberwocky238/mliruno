@@ -22,7 +22,7 @@ use crate::globals::Unit;
 /// 各函数先各自翻译（rustc 以多线程模式运行时并行，见 `par_map`），每个函数用自己的局部 [`Unit`]；
 /// 再按 `items_in_deterministic_order` 的顺序并入 CGU 的 `Unit`、报错，输出与逐个串行翻译逐字节相同
 /// `unwind`：生成展开用的 invoke / landingpad（见 [`FnCx::new`]）
-pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Option<String> {
+pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool, exec: &ThreadMulti) -> Option<String> {
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
     let items = cgu.items_in_deterministic_order(tcx);
@@ -71,7 +71,7 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol, unwind: bool) -> Option
         return None;
     }
     let defined = unit.defined.clone();
-    let (globals, decls) = match unit.finish() {
+    let (globals, decls) = match unit.finish(exec) {
         Ok(r) => r,
         Err(what) => {
             tcx.dcx().err(format!("mliruno: 还不支持{what}"));

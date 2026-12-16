@@ -27,6 +27,7 @@ extern crate rustc_target;
 extern crate rustc_driver;
 
 mod allocator;
+mod build;
 mod cx;
 mod function;
 mod globals;
@@ -227,7 +228,7 @@ impl CodegenBackend for MlirunoBackend {
                 // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
                 let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
                 par_for_each_in(&units[..], |&(idx, cgu)| {
-                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
+                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind, exec).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
                 });
                 if let Some(kind) = allocator_kind {
                     // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）
