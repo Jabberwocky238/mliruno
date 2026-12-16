@@ -501,9 +501,6 @@ pub(super) struct Exp {
     /// （`[x29, #-k]`）改成相对序言之后的 sp（`[sp, #n - k]`），不存、不设、不恢复 x29（同 LLVM 叶函数；libm log1p 的
     /// force_eval 每次调用多 str x29 / add x29 / ldr x29 三条）。函数体里不改 sp（不支持动态 alloca），所以 sp 相对偏移不变
     leaf_nofp: bool,
-    /// `MLIRUNO_EXP_REBASE`：[`Func::iv_rebase`] 也改 `v` 定义块之外的用处——定义块严格支配、从环头出发不经定义块走不到的块
-    /// （sort 插入排序环：`%297 = %295 - 8` 之后出口块还 `str [%295, #-8]`，回边上多一条 `add x5, x7, #0`）
-    rebase_out: bool,
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
@@ -522,7 +519,6 @@ impl Exp {
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
-            rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
         }
     }
@@ -2130,7 +2126,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     /// 值支配所有前驱，也就支配这个块
     /// 块参数 `p` 沿一条边换成 `v = p + off`（如循环里指针 `p - 4` 传回循环头）时，`p` 在 `v` 定义之后的用处若是（`p` + 立即数），
     /// 改成从 `v` 算（`p - 2` → `v + 2`），`p` 就死在 `v` 的定义处、能和 `v` 分到同一寄存器，回边上不用再拷贝（同 LLVM LSR 把同一归纳变量的
-    /// 多个偏移收成一个）。`p` 的所有用处都在 `v` 的定义块里、定义之后的都能改才改
+    /// 多个偏移收成一个）。`p` 在 `v` 定义之前的用处不动；之后的（同块里定义之后的，以及 `v` 的定义块严格支配、从环头出发不经定义块
+    /// 走不到的块里的——那里 `p` 一定还是本圈的值）都能改才改。原试验开关 MLIRUNO_EXP_REBASE（b7f240293）照 LLVM LSR 改成默认：
+    /// cg-r21 kern quicksort 插入排序环出口块 `str x3, [x7]` 用旧指针，回边每圈 `add x7, x9, #0`，2.34M 条搬运
     fn iv_rebase(&mut self) {
         let blocks = self.ssa().region(self.region).blocks().to_vec();
         let mut edges: BTreeMap<BlockId, Vec<(OpId, usize)>> = BTreeMap::new();
@@ -2140,15 +2138,14 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 edges.entry(s).or_default().push((t, k));
             }
         }
-        // REBASE：块下标、后继、支配树
+        // 块下标、后继、支配树（改 v 定义块之外的用处要用）
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let sv: Vec<Vec<usize>> = if self.exp.rebase_out {
-            blocks.iter().map(|&b| self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default()).collect()
-        } else {
-            Vec::new()
-        };
-        let dom = self.exp.rebase_out.then(|| moremath::DomTree::new(&sv[..], 0));
-        let sdom = |a: usize, b: usize| dom.as_ref().is_some_and(|d| d.strictly_dominates(a, b));
+        let sv: Vec<Vec<usize>> = blocks
+            .iter()
+            .map(|&b| self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default())
+            .collect();
+        let dom = moremath::DomTree::new(&sv[..], 0);
+        let sdom = |a: usize, b: usize| dom.strictly_dominates(a, b);
         for &h in &blocks[1..] {
             let Some(ins) = edges.get(&h) else { continue };
             for i in 0..self.ssa().block(h).args().len() {
@@ -2193,9 +2190,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         match ops.iter().position(|&o| o == u.op) {
                             Some(j) if j < at => {}
                             Some(_) if same_ty => later.push(u.op),
-                            None if self.exp.rebase_out
-                                && same_ty
-                                && self.ssa().op(u.op).parent_block().is_some_and(outside) =>
+                            None if same_ty && self.ssa().op(u.op).parent_block().is_some_and(outside) =>
                             {
                                 later.push(u.op)
                             }
