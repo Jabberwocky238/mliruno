@@ -10,5 +10,5 @@ pub struct SveMaskedDivISOp {
     pub mask: ValueId,
     pub src1: ValueId,
     pub src2: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

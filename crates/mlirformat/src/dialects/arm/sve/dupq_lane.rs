@@ -10,5 +10,5 @@ pub struct SveDupqLaneOp {
     pub src: ValueId,
     #[attr(int = "i64")]
     pub lane: Attribute<'static>,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

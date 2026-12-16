@@ -19,5 +19,5 @@ pub struct SmeOuterProductOp {
     #[attr(dialect = "arm.sme.kind", default = "<add>")]
     pub kind: Option<Attribute<'static>>,
     #[dtype(map(lhs, square_tile))]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

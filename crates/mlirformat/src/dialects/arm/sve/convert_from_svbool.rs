@@ -9,5 +9,5 @@ use super::*;
 pub struct SveConvertFromSvboolOp {
     #[dtype(map(result, svbool))]
     pub source: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

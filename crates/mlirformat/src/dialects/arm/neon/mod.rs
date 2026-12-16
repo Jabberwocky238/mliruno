@@ -1,7 +1,7 @@
 //! NEON（上游 `arm_neon`）：定长 128 / 64 位向量上的点积、矩阵乘累加、长乘。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Type, ValueId};
+use mlircontext::{Attribute, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::mlir;

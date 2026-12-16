@@ -9,5 +9,5 @@ use super::*;
 pub struct NeonSmullOp {
     pub a: ValueId,
     pub b: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

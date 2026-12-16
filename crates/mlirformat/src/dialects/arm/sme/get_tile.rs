@@ -7,5 +7,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SMETile>(tile))
 )]
 pub struct SmeGetTileOp {
-    pub tile: Type<'static>,
+    pub tile: Ty,
 }

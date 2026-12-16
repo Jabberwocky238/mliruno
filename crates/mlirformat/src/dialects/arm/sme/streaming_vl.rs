@@ -10,5 +10,5 @@ pub struct SmeStreamingVlOp {
     #[attr(dialect = "arm.sme.type_size")]
     pub type_size: Attribute<'static>,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

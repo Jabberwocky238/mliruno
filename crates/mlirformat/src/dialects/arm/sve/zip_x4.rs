@@ -16,11 +16,11 @@ pub struct SveZipX4Op {
     #[name = "sourceV4"]
     pub source_v4: ValueId,
     #[name = "resultV1"]
-    pub result_v1: Type<'static>,
+    pub result_v1: Ty,
     #[name = "resultV2"]
-    pub result_v2: Type<'static>,
+    pub result_v2: Ty,
     #[name = "resultV3"]
-    pub result_v3: Type<'static>,
+    pub result_v3: Ty,
     #[name = "resultV4"]
-    pub result_v4: Type<'static>,
+    pub result_v4: Ty,
 }

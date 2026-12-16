@@ -10,5 +10,5 @@ pub struct NeonSdotOp {
     pub a: ValueId,
     pub b: ValueId,
     pub c: ValueId,
-    pub res: Type<'static>,
+    pub res: Ty,
 }

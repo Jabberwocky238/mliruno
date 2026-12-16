@@ -7,5 +7,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AnyTypeOf<SMETile>(res))
 )]
 pub struct SmeZeroOp {
-    pub res: Type<'static>,
+    pub res: Ty,
 }

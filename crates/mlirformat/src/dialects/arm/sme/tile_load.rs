@@ -16,5 +16,5 @@ pub struct SmeTileLoadOp {
     pub mask: Option<ValueId>,
     #[attr(dialect = "arm.sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

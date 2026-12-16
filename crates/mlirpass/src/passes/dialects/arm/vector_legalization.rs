@@ -642,7 +642,8 @@ impl<'a> Rule<'a> for TransposeStoreViaZa {
         let per = rows.min(m);
         let tmap = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(1), AffineExpr::Dim(0)] };
         let mut at = At2 { rw, before: op, vscale: None };
-        let undef = at.rw.create_value(&arm::SmeGetTileOp { tile: tile_ty.clone(), ..Default::default() }, op);
+        let tile = at.rw.ssa().interners().legacy_ty(&tile_ty);
+        let undef = at.rw.create_value(&arm::SmeGetTileOp { tile, ..Default::default() }, op);
         let nslices = at.index(per);
         let cm = mask.and_then(|mk| at.rw.ssa().value(mk).defining::<vector::CreateMaskOp>());
         let mut dest = w.base;

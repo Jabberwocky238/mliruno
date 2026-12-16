@@ -11,5 +11,5 @@ pub struct SvePselOp {
     pub p2: ValueId,
     #[dtype(is = index)]
     pub index: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

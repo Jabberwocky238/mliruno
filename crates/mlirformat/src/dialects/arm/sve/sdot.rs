@@ -10,5 +10,5 @@ pub struct SveSdotOp {
     pub acc: ValueId,
     pub src1: ValueId,
     pub src2: ValueId,
-    pub dst: Type<'static>,
+    pub dst: Ty,
 }

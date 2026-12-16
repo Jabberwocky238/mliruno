@@ -12,7 +12,7 @@ pub struct SveZipX2Op {
     #[name = "sourceV2"]
     pub source_v2: ValueId,
     #[name = "resultV1"]
-    pub result_v1: Type<'static>,
+    pub result_v1: Ty,
     #[name = "resultV2"]
-    pub result_v2: Type<'static>,
+    pub result_v2: Ty,
 }

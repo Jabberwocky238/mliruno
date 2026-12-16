@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct SmeCopyTileOp {
     pub tile: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

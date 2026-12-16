@@ -16,5 +16,5 @@ pub struct SmeUmops2wayOp {
     #[dtype(i1 = rhs)]
     pub rhs_mask: Option<ValueId>,
     pub acc: Option<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
