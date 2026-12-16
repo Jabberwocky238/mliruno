@@ -144,7 +144,7 @@ impl Machine {
                 sym_visibility: if globals.contains(&name) { None } else { Some("private".to_string()) },
                 ..FuncOp::default()
             };
-            let op = ssa.create("func.func", func.state());
+            let op = ssa.create("func.func", func.state(ssa.interners()));
             ssa.op_mut(op).insert(At::End(top));
             let r = ssa.op(op).region(0);
             dialects.parse_asm(self.ns(), ctx, &mut ssa, r, &body).map_err(|e| format!("函数 {name}: {e}"))?;

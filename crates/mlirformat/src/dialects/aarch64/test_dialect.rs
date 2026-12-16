@@ -38,7 +38,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
         ..FuncOp::default()
     };
     let top = ssa.top();
-    let op = ssa.create("func.func", func.state());
+    let op = ssa.create("func.func", func.state(ssa.interners()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);
     fill(ssa, r);
@@ -127,7 +127,7 @@ fn register_allocation() {
             imm: Lo12::Imm(16),
             ..AddImm::default()
         }
-        .state(),
+        .state(ssa.interners()),
     );
     ssa.op_mut(add).insert(At::End(top));
     assert!(ds.print_mc(&ctx, &ssa, r, 0).is_err());
@@ -517,7 +517,7 @@ fn implicit_operands() {
         implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0)), DataReg::Fpr(Fpr::new(FpSize::D, 0))],
         ..ssa.op(ops[1]).get::<Bl>().unwrap()
     };
-    let c = ssa.create("aarch64.bl", bl.state());
+    let c = ssa.create("aarch64.bl", bl.state(ssa.interners()));
     ssa.op_mut(c).insert(At::Before(ops[1]));
     let new = ssa.op(c).result(0);
     ssa.value_mut(ssa.op(ops[1]).result(0)).replace_all_uses(new);
@@ -525,7 +525,7 @@ fn implicit_operands() {
     assert_eq!(ssa.op(c).get::<Bl>().as_ref(), Some(&bl));
     // blr 读 bl 返回的 x0、写 x0
     let blr = Blr { implicit_uses: alloc::vec![ssa.op(c).result(1)], implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0))], ..ssa.op(ops[2]).get::<Blr>().unwrap() };
-    let d = ssa.create("aarch64.blr", blr.state());
+    let d = ssa.create("aarch64.blr", blr.state(ssa.interners()));
     ssa.op_mut(d).insert(At::Before(ops[2]));
     let new = ssa.op(d).result(0);
     ssa.value_mut(ssa.op(ops[2]).result(0)).replace_all_uses(new);
@@ -533,7 +533,7 @@ fn implicit_operands() {
     assert_eq!(ssa.op(d).get::<Blr>().as_ref(), Some(&blr));
     // ret 读 blr 返回的 x0
     let ret = Ret { implicit: alloc::vec![ssa.op(d).result(1)], ..ssa.op(ops[3]).get::<Ret>().unwrap() };
-    let j = ssa.create("aarch64.ret", ret.state());
+    let j = ssa.create("aarch64.ret", ret.state(ssa.interners()));
     ssa.op_mut(j).insert(At::Before(ops[3]));
     ssa.op_mut(ops[3]).erase();
     assert_eq!(ssa.op(j).get::<Ret>().as_ref(), Some(&ret));

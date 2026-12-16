@@ -74,7 +74,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     let inputs: Vec<_> = (0..n).filter(|i| !scalars.iter().any(|(s, _)| s == i)).map(|i| g.inputs[i]).collect();
     let new_maps: Vec<Attribute<'static>> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| Attribute::from(m)).collect();
     let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: Attribute::Array(new_maps), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
-    let new = put(cx, ssa, "linalg.generic", new.state(), op, At::Before(op));
+    let new = put(cx, ssa, "linalg.generic", new.state(ssa.interners()), op, At::Before(op));
     let r = ssa.op(new).region(0);
     ssa.region_mut(g.region).splice(r, 0);
     // 新建的 op 都放在函数体原来的第一个 op 前（同上游：插入点设在块首）
@@ -88,11 +88,11 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
             let mut indices = Vec::new();
             for &c in idx {
                 let value = Attribute::of_int(c as i128, Type::Index);
-                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(), op, at);
+                let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Ty::INDEX, ..Default::default() }.state(ssa.interners()), op, at);
                 indices.push(ssa.op(k).result(0));
             }
             let elem = ssa.value(value).ty().element_type().owned();
-            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: ssa.interners().legacy_ty(&elem), ..Default::default() }.state(), op, at);
+            let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: ssa.interners().legacy_ty(&elem), ..Default::default() }.state(ssa.interners()), op, at);
             ssa.op(e).result(0)
         } else {
             value

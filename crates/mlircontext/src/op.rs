@@ -20,7 +20,8 @@ pub trait Op<'a>: Default {
 
     /// 写回：本结构体建成 op 所需的各分组（operand、结果类型、successor、region 个数）、properties 与属性。
     /// 与 [`from_op`](Op::from_op) 成对。
-    fn state(&self) -> OperationState<'a>;
+    /// `itn`：驻留表（寄存器类型等结果类型当场驻留）
+    fn state(&self, itn: &crate::Interners) -> OperationState<'a>;
 
     /// 从无类型的 `op` 转换而来（不是本 op 或分组不合则失败）；结果类型经 `itn` 取结构。
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()>;

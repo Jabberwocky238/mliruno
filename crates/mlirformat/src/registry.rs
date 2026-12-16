@@ -50,7 +50,7 @@ pub struct IrFns {
     /// （能否转成结构体即 `restate(..).is_some()`）
     pub restate: for<'a> fn(&Operation<'a>, &Interners) -> Option<OperationState<'a>>,
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
-    pub default_state: fn() -> OperationState<'static>,
+    pub default_state: fn(&Interners) -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify::VERIFY`]）；转不成结构体时报属性或类型不合法。没有约束的 op 为 `None`（不实例化包装，
     /// 经 [`OpRecord::verify`] 只查能否转成结构体）
     verify: Option<fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>>,
@@ -66,7 +66,7 @@ impl FnSet for IrFns {}
 
 fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
     let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t))
+    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
 }
 
 fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
@@ -94,11 +94,11 @@ fn ir_accepts<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> bool
 }
 
 fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>, itn: &Interners) -> Option<OperationState<'a>> {
-    <T as Op<'a>>::from_op(op, itn).ok().map(|t| <T as Op<'a>>::state(&t))
+    <T as Op<'a>>::from_op(op, itn).ok().map(|t| <T as Op<'a>>::state(&t, itn))
 }
 
-fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
-    <T as Op<'static>>::state(&T::default())
+fn ir_default_state<T: for<'b> OpUNO<'b>>(itn: &Interners) -> OperationState<'static> {
+    <T as Op<'static>>::state(&T::default(), itn)
 }
 
 fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
@@ -154,7 +154,7 @@ fn invalid(op: &Operation<'_>) -> PrintError {
 
 fn asm_parse<'a, T: for<'b> Op<'b> + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError> {
     let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t))
+    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
 }
 
 fn asm_print<T: for<'b> Op<'b> + AsmPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
@@ -180,7 +180,7 @@ impl FnSet for McFns {}
 
 fn mc_parse<'a, T: for<'b> Op<'b> + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
     let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
-    Ok(<T as Op<'a>>::state(&t))
+    Ok(<T as Op<'a>>::state(&t, ssa.interners()))
 }
 
 fn mc_print<T: for<'b> Op<'b> + MCPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
@@ -693,7 +693,7 @@ impl Dialects {
     /// 完整 op 名（`dialect.op`）的编号
     /// 在 `at` 处新建 op `t`（登记的 op 编号按名字查好），返回它。不经 `Rewriter` 改 IR 的 pass（分配后的机器方言 pass 等）建 op 用
     pub fn create_op<'a, T: Op<'a>>(&self, ssa: &mut SsaCfg<'a>, t: &T, at: crate::At) -> OpId {
-        self.create_state(ssa, alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), at)
+        self.create_state(ssa, alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(ssa.interners()), at)
     }
 
     /// 同 [`Dialects::create_op`]，op 由完整名字与状态给出（常量物化等只拿到名字与状态时）

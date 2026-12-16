@@ -76,7 +76,7 @@ impl<'a> IRParse<'a> for ConvertLayoutOp {
 impl IRPrint for ConvertLayoutOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", p.value(self.target));
         let parts = [
             ("input_sg_layout", &self.input_sg_layout, &self.static_input_sg_layout),

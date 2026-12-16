@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for ReplaceOp {
 impl IRPrint for ReplaceOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let d = syntax::dict(p, &s, &[], &[], true);
         format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(ssa.interners().legacy_type(self.replacement))))
     }

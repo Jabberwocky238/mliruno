@@ -1136,10 +1136,10 @@ impl Inline {
                 }
                 let (name, state) = if is_llvm {
                     let br = llvm::BrOp { dest: post, dest_operands: vals, ..Default::default() };
-                    (alloc::format!("{}.{}", <llvm::BrOp as mlircontext::Op<'a>>::DIALECT, <llvm::BrOp as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
+                    (alloc::format!("{}.{}", <llvm::BrOp as mlircontext::Op<'a>>::DIALECT, <llvm::BrOp as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br, ssa.interners()))
                 } else {
                     let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
-                    (alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
+                    (alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br, ssa.interners()))
                 };
                 cx.dialects().create_state(ssa, name, state, At::Before(term));
                 ssa.op_mut(term).erase();

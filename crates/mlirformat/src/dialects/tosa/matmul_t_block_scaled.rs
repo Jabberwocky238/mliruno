@@ -22,6 +22,6 @@ impl<'a> IRParse<'a> for MatmulTBlockScaledOp {
 
 impl IRPrint for MatmulTBlockScaledOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(), false)
+        enum_form::print(p, ssa, &self.state(ssa.interners()), false)
     }
 }

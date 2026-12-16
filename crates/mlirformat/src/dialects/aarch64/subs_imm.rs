@@ -58,7 +58,7 @@ impl<'a> Op<'a> for SubsImm {
     const NAME: &str = "subs_imm";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

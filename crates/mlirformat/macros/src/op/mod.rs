@@ -850,7 +850,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
-            ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::context::ResultTy::Type(::mliruno::format::Reg::to_type(self.#id))); s.result_groups.push(1);),
+            ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::context::ResultTy::Ty(::mliruno::format::Reg::ty(self.#id, itn))); s.result_groups.push(1);),
             ("results", Arity::One) => quote!(s.results.push(::mliruno::context::ResultTy::Ty(self.#id)); s.result_groups.push(1);),
             ("results", _) => quote! {
                 let n = s.results.len();
@@ -916,7 +916,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(::mliruno::context::Traits::#traits),*];
 
-            fn state(&self) -> ::mliruno::context::OperationState<'a> {
+            fn state(&self, itn: &::mliruno::context::Interners) -> ::mliruno::context::OperationState<'a> {
+                let _ = itn;
                 let mut s = ::mliruno::context::OperationState::default();
                 #(#operands)*
                 #(#results)*

@@ -38,7 +38,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
         ..FuncOp::default()
     };
     let top = ssa.top();
-    let op = ssa.create("func.func", func.state());
+    let op = ssa.create("func.func", func.state(ssa.interners()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);
     fill(ssa, r);

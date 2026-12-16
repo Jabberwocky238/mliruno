@@ -125,7 +125,7 @@ impl<'a> Bufferize<'a> for linalg::Generic {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state();
+        let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state(b.ssa().interners());
         DstOp::generic(self).bufferize(op, st, b)
     }
 }
@@ -145,7 +145,7 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
     }
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
-        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state();
+        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state(b.ssa().interners());
         DstOp::reduce(self).bufferize(op, st, b)
     }
 }
@@ -187,7 +187,7 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         let d = DstOp::named(t.parts(b.ssa()));
-        let mut st = t.state();
+        let mut st = t.state(b.ssa().interners());
         st.results.clear();
         d.bufferize(op, st, b)
     }

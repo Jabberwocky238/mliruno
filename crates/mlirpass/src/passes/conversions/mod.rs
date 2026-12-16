@@ -1050,7 +1050,7 @@ impl<'s, 'a> Build<'s, 'a> {
     /// 同 [`Build::op`]，另把 `extra` 写进 props（同名的替换）：用于按名字给出的固有属性
     pub(super) fn op_with_props<T: Op<'a>>(&mut self, t: &T, extra: Vec<mlircontext::NamedAttr<'a>>, at: At) -> OpId {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
-        let mut st = t.state();
+        let mut st = t.state(self.ssa.interners());
         if !extra.is_empty() {
             let list = &mut st.props;
             for a in extra {

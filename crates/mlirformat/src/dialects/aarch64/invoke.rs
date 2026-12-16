@@ -52,7 +52,7 @@ impl<'a> Op<'a> for Invoke {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = if self.rn.is_some() { Vec::new() } else { self.callee.attrs() };
         OperationState { attrs, ..OperationState::default() }
             .operands(self.rn)

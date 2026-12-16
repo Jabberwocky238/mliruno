@@ -43,7 +43,7 @@ impl<'a> Op<'a> for PrfmReg {
     const NAME: &str = "prfm_reg";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

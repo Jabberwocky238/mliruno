@@ -19,7 +19,7 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
 
     fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId> {
         let p = ub::PoisonOp { result: ssa.interners().legacy_ty(&elem), ..Default::default() };
-        let op = ssa.create("ub.poison", mlircontext::Op::state(&p));
+        let op = ssa.create("ub.poison", mlircontext::Op::state(&p, ssa.interners()));
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).result(0))
     }

@@ -22,6 +22,6 @@ impl<'a> IRParse<'a> for ResizeOp {
 
 impl IRPrint for ResizeOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(), false)
+        enum_form::print(p, ssa, &self.state(ssa.interners()), false)
     }
 }

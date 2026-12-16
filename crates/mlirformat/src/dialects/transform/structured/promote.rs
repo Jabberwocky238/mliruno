@@ -31,6 +31,6 @@ impl<'a> IRParse<'a> for PromoteOp {
 
 impl IRPrint for PromoteOp {
     fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        syntax::print_semi_op(p, ssa, &self.state(), &[("operands_to_promote", "[]"), ("use_full_tile_buffers", "[]")])
+        syntax::print_semi_op(p, ssa, &self.state(ssa.interners()), &[("operands_to_promote", "[]"), ("use_full_tile_buffers", "[]")])
     }
 }

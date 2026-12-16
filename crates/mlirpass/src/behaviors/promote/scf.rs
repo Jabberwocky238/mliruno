@@ -71,7 +71,7 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
         }
         let mut x = self.clone();
         x.result.push(ssa.interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.execute_region"), x.state())
+        replace_with_results(ssa, op, String::from("scf.execute_region"), x.state(ssa.interners()))
     }
 }
 
@@ -103,7 +103,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
         }
         let mut x = x;
         x.results.push(ssa.interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.for"), x.state())
+        replace_with_results(ssa, op, String::from("scf.for"), x.state(ssa.interners()))
     }
 }
 
@@ -129,12 +129,12 @@ impl<'a> PromotableRegion<'a> for scf::If {
         } else {
             let b = ssa.region_mut(self.else_region).add_block();
             let y = scf::YieldOp { results: vec![reaching], ..Default::default() };
-            let o = ssa.create(String::from("scf.yield"), y.state());
+            let o = ssa.create(String::from("scf.yield"), y.state(ssa.interners()));
             ssa.op_mut(o).insert(At::End(b));
         }
         let mut x = self.clone();
         x.results.push(ssa.interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.if"), x.state())
+        replace_with_results(ssa, op, String::from("scf.if"), x.state(ssa.interners()))
     }
 }
 
@@ -160,7 +160,7 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
         }
         let mut x = self.clone();
         x.results.push(ssa.interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.index_switch"), x.state())
+        replace_with_results(ssa, op, String::from("scf.index_switch"), x.state(ssa.interners()))
     }
 }
 
@@ -200,7 +200,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
         }
         let mut x = x;
         x.results.push(ssa.interners().legacy_ty(elem));
-        replace_with_results(ssa, op, String::from("scf.while"), x.state())
+        replace_with_results(ssa, op, String::from("scf.while"), x.state(ssa.interners()))
     }
 }
 

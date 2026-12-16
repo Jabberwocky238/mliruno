@@ -493,7 +493,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     pub fn update<T: Op<'a>>(&mut self, new: &T) -> Result<(), SsaError> {
         let op = self.id;
         let mismatch = |why| Err(SsaError::Mismatch { op, why });
-        let st = new.state();
+        let st = new.state(self.ssa.interners());
         {
             let o = &self.ssa.node(op).op;
             if !Self::is_named::<T>(o.name()) {
@@ -560,7 +560,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     pub fn rewrite<T: Op<'a>>(&mut self, new: &T, kind: Option<u32>) -> Result<OpId, SsaError> {
         let op = self.id;
         let mismatch = |why| Err(SsaError::Mismatch { op, why });
-        let mut st = new.state();
+        let mut st = new.state(self.ssa.interners());
         let (old_regions, old_results, kind, loc) = {
             let o = &self.ssa.node(op).op;
             if o.group_sizes(Part::Regions) != st.regions.as_slice() {

@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for InterchangeOp {
 impl IRPrint for InterchangeOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let ic = match &self.iterator_interchange {
             Some(a) if !syntax::ints(Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(a)),
             _ => String::new(),

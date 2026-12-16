@@ -48,7 +48,7 @@ impl<'a> Op<'a> for CLui {
     const NAME: &str = "c_lui";
     const DIALECT: &str = "riscv";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

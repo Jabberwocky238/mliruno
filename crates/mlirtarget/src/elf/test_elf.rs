@@ -155,7 +155,7 @@ fn aarch64_from_module() {
             sym_visibility: vis.map(Into::into),
             ..FuncOp::default()
         };
-        let op = ssa.create("func.func", func.state());
+        let op = ssa.create("func.func", func.state(ssa.interners()));
         ssa.op_mut(op).insert(At::End(top));
         if let Some(src) = src {
             let r = ssa.op(op).region(0);

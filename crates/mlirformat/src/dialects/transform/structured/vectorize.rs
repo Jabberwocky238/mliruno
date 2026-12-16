@@ -39,7 +39,7 @@ impl<'a> IRParse<'a> for VectorizeOp {
 impl IRPrint for VectorizeOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", p.value(self.target));
         if self.static_vector_sizes.is_some() {
             let l = syntax::show_index_list(p, &self.vector_sizes, &syntax::ints(self.static_vector_sizes.as_ref()), &syntax::bools(self.scalable_sizes.as_ref()));

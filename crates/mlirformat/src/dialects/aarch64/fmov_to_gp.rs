@@ -41,7 +41,7 @@ impl<'a> Op<'a> for FmovToGp {
     const NAME: &str = "fmov_to_gp";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

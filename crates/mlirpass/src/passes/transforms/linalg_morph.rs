@@ -123,30 +123,30 @@ fn named_kind(name: &str) -> Option<&'static str> {
 }
 
 /// kind 对应的逐元素命名 op（没有的为 `None`）：名字与状态
-fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>, result_tensors: Vec<Ty>) -> Option<(&'static str, OperationState<'a>)> {
+fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>, result_tensors: Vec<Ty>, itn: &mlircontext::Interners) -> Option<(&'static str, OperationState<'a>)> {
     let (name, st) = match kind {
-        "exp" => ("exp", linalg::Exp { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "log" => ("log", linalg::Log { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "abs" => ("abs", linalg::Abs { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "ceil" => ("ceil", linalg::Ceil { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "floor" => ("floor", linalg::Floor { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "negf" => ("negf", linalg::Negf { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "reciprocal" => ("reciprocal", linalg::Reciprocal { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "round" => ("round", linalg::Round { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "sqrt" => ("sqrt", linalg::Sqrt { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "rsqrt" => ("rsqrt", linalg::Rsqrt { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "square" => ("square", linalg::Square { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "tanh" => ("tanh", linalg::Tanh { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "erf" => ("erf", linalg::Erf { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "add" => ("add", linalg::Add { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "sub" => ("sub", linalg::Sub { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "mul" => ("mul", linalg::Mul { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "div" => ("div", linalg::Div { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "div_unsigned" => ("div_unsigned", linalg::DivUnsigned { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "max_signed" => ("max", linalg::Max { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "min_signed" => ("min", linalg::Min { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "powf" => ("powf", linalg::Powf { inputs, outputs, result_tensors, ..Default::default() }.state()),
-        "select" => ("select", linalg::Select { inputs, outputs, result_tensors, ..Default::default() }.state()),
+        "exp" => ("exp", linalg::Exp { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "log" => ("log", linalg::Log { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "abs" => ("abs", linalg::Abs { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "ceil" => ("ceil", linalg::Ceil { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "floor" => ("floor", linalg::Floor { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "negf" => ("negf", linalg::Negf { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "reciprocal" => ("reciprocal", linalg::Reciprocal { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "round" => ("round", linalg::Round { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "sqrt" => ("sqrt", linalg::Sqrt { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "rsqrt" => ("rsqrt", linalg::Rsqrt { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "square" => ("square", linalg::Square { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "tanh" => ("tanh", linalg::Tanh { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "erf" => ("erf", linalg::Erf { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "add" => ("add", linalg::Add { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "sub" => ("sub", linalg::Sub { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "mul" => ("mul", linalg::Mul { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "div" => ("div", linalg::Div { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "div_unsigned" => ("div_unsigned", linalg::DivUnsigned { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "max_signed" => ("max", linalg::Max { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "min_signed" => ("min", linalg::Min { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "powf" => ("powf", linalg::Powf { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
+        "select" => ("select", linalg::Select { inputs, outputs, result_tensors, ..Default::default() }.state(itn)),
         _ => return None,
     };
     Some((name, st))
@@ -210,7 +210,7 @@ fn named_to_category(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, table: &GeneralizeTab
         p.inputs.iter().chain(&p.outputs).map(|&v| if ssa.value(v).ty().shape().map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     });
     let e = linalg::Elementwise { inputs: p.inputs, outputs: p.outputs, kind: kind_attr(kind), indexing_maps: Some(maps_attr(&maps)), result_tensors: p.result_tensors, ..Default::default() };
-    let new = place(cx, ssa, "elementwise", e.state(), op);
+    let new = place(cx, ssa, "elementwise", e.state(ssa.interners()), op);
     move_body(ssa, p.region, new);
     replace(ssa, op, new);
 }
@@ -228,7 +228,7 @@ fn category_to_named(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
     }) else {
         return false;
     };
-    let Some((name, st)) = named_elementwise(&kind, e.inputs.clone(), e.outputs.clone(), e.result_tensors.clone()) else { return false };
+    let Some((name, st)) = named_elementwise(&kind, e.inputs.clone(), e.outputs.clone(), e.result_tensors.clone(), ssa.interners()) else { return false };
     let new = place(cx, ssa, name, st, op);
     move_body(ssa, e.region, new);
     replace(ssa, op, new);
@@ -331,7 +331,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
             let ty = Type::tensor(&tshape, elem.clone());
             let e = place_tensor_empty(cx, ssa, ty.clone(), op);
             let t = linalg::Transpose { input: inputs[i], init: e, permutation: dense(&perm), result: vec![ssa.interners().legacy_ty(&ty)], ..Default::default() };
-            let new = place(cx, ssa, "transpose", t.state(), op);
+            let new = place(cx, ssa, "transpose", t.state(ssa.interners()), op);
             yield_first(cx, ssa, new);
             inputs[i] = ssa.op(new).result(0);
             changed = true;
@@ -341,7 +341,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
             let ty = Type::tensor(&loops, elem);
             let e = place_tensor_empty(cx, ssa, ty.clone(), op);
             let b = linalg::Broadcast { input: inputs[i], init: e, dimensions: dense(&bcast), result: vec![ssa.interners().legacy_ty(&ty)], ..Default::default() };
-            let new = place(cx, ssa, "broadcast", b.state(), op);
+            let new = place(cx, ssa, "broadcast", b.state(ssa.interners()), op);
             yield_first(cx, ssa, new);
             inputs[i] = ssa.op(new).result(0);
             changed = true;
@@ -353,7 +353,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
     }
     let old = ssa.op(op).get::<linalg::Generic>()?;
     let ng = linalg::Generic { inputs, indexing_maps: maps_attr(&maps), ..old };
-    let new = place(cx, ssa, "generic", ng.state(), op);
+    let new = place(cx, ssa, "generic", ng.state(ssa.interners()), op);
     move_body(ssa, g.region, new);
     replace(ssa, op, new);
     Some(new)
@@ -361,7 +361,7 @@ fn decompose_projected_permutation(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpI
 
 /// 在 `before` 前建静态形状的 `tensor.empty`
 fn place_tensor_empty(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, ty: Type<'static>, before: OpId) -> ValueId {
-    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ssa.interners().legacy_ty(&ty), ..Default::default() }.state();
+    let mut st = mlirformat::dialects::tensor::EmptyOp { result: ssa.interners().legacy_ty(&ty), ..Default::default() }.state(ssa.interners());
     st.loc = ssa.op(before).loc().cloned();
     let e = cx.dialects().create_state(ssa, String::from("tensor.empty"), st, At::Before(before));
     ssa.op(e).result(0)
@@ -464,7 +464,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
             extra = Some(i);
         }
         let e = linalg::Elementwise { inputs, outputs: g.outputs.clone(), kind: kind_attr(kind), indexing_maps: Some(maps_attr(&maps)), result_tensors: g.results.clone(), ..Default::default() };
-        let new = place(cx, ssa, "elementwise", e.state(), g.op);
+        let new = place(cx, ssa, "elementwise", e.state(ssa.interners()), g.op);
         move_body(ssa, g.region, new);
         if let Some(i) = extra {
             // 外部标量成了第 i 个输入：函数体补对应的块参数并改用它
@@ -475,7 +475,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         }
         new
     } else {
-        let Some((name, st)) = named_elementwise(kind, inputs, g.outputs.clone(), g.results.clone()) else { return false };
+        let Some((name, st)) = named_elementwise(kind, inputs, g.outputs.clone(), g.results.clone(), ssa.interners()) else { return false };
         let new = place(cx, ssa, name, st, g.op);
         move_body(ssa, g.region, new);
         new
@@ -624,7 +624,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
     let k = sorted(dims_of(&g.maps[1], &parallel, false).into_iter().filter(|d| ra.contains(d)).collect());
     let (st, name) = if category {
         let c = linalg::Contract { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: Some(maps_attr(&g.maps)), cast, result_tensors: g.results.clone(), ..Default::default() };
-        (c.state(), "contract")
+        (c.state(ssa.interners()), "contract")
     } else if m.len() == 2 && n.len() == 2 && k.len() == 2 {
         // mmt4d：外层 (m0, k0) 与内层 (m1, k1) 两组都能对上（可转置）；保留原 maps，作为附加属性
         if g.maps.iter().any(|x| x.results.len() != 4 || x.dims != 6) {
@@ -641,7 +641,7 @@ fn contraction(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
             attrs.push(NamedAttr::of("cast", c));
         }
         attrs.push(NamedAttr::of("indexing_maps", maps_attr(&g.maps)));
-        (linalg::Mmt4D { inputs: g.inputs.clone(), outputs: g.outputs.clone(), attrs, result_tensors: g.results.clone(), ..Default::default() }.state(), "mmt4d")
+        (linalg::Mmt4D { inputs: g.inputs.clone(), outputs: g.outputs.clone(), attrs, result_tensors: g.results.clone(), ..Default::default() }.state(ssa.interners()), "mmt4d")
     } else {
         if m.len() != 1 || n.len() != 1 || k.len() != 1 {
             return false;
@@ -667,9 +667,9 @@ fn contraction(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         };
         let maps = Some(maps_attr(&[make(ta, mi, ki), make(tb, ki, ni), make(tc, mi, ni)]));
         if nb > 0 {
-            (linalg::BatchMatmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.state(), "batch_matmul")
+            (linalg::BatchMatmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.state(ssa.interners()), "batch_matmul")
         } else {
-            (linalg::Matmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.state(), "matmul")
+            (linalg::Matmul { inputs: g.inputs.clone(), outputs: g.outputs.clone(), indexing_maps: maps, cast, result_tensors: g.results.clone(), ..Default::default() }.state(ssa.interners()), "matmul")
         }
     };
     let new = place(cx, ssa, name, st, g.op);
@@ -688,7 +688,7 @@ fn copy(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
         return false;
     }
     let c = linalg::Copy { inputs: g.inputs.clone(), outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, "copy", c.state(), g.op);
+    let new = place(cx, ssa, "copy", c.state(ssa.interners()), g.op);
     move_body(ssa, g.region, new);
     replace(ssa, g.op, new);
     true
@@ -706,7 +706,7 @@ fn fill(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
         _ => return false,
     };
     let f = linalg::Fill { inputs: vec![value], outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, "fill", f.state(), g.op);
+    let new = place(cx, ssa, "fill", f.state(ssa.interners()), g.op);
     yield_first(cx, ssa, new);
     replace(ssa, g.op, new);
     true
@@ -729,7 +729,7 @@ fn broadcast(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
     }
     let dims: Vec<i64> = (0..src.dims).filter(|d| !kept.contains(d)).map(i64::from).collect();
     let b = linalg::Broadcast { input: g.inputs[0], init: g.outputs[0], dimensions: Attribute::DenseArray { ty: Type::int(64), values: dims.into() }, result: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, "broadcast", b.state(), g.op);
+    let new = place(cx, ssa, "broadcast", b.state(ssa.interners()), g.op);
     move_body(ssa, g.region, new);
     replace(ssa, g.op, new);
     true
@@ -751,7 +751,7 @@ fn transpose(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
     }
     let values: Vec<i64> = perm;
     let t = linalg::Transpose { input: g.inputs[0], init: g.outputs[0], permutation: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: g.results.clone(), ..Default::default() };
-    let new = place(cx, ssa, "transpose", t.state(), g.op);
+    let new = place(cx, ssa, "transpose", t.state(ssa.interners()), g.op);
     move_body(ssa, g.region, new);
     replace(ssa, g.op, new);
     true

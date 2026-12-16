@@ -68,7 +68,7 @@ impl<'a> Op<'a> for StpPre {
     const NAME: &str = "stp_pre";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

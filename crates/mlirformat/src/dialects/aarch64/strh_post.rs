@@ -46,7 +46,7 @@ impl<'a> Op<'a> for StrhPost {
     const NAME: &str = "strh_post";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

@@ -41,7 +41,7 @@ impl<'a> Op<'a> for SlliRv32 {
     const NAME: &str = "slli_rv32";
     const DIALECT: &str = "riscv";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

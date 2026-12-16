@@ -48,7 +48,7 @@ pub(crate) fn module_ir<'s>(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> Mod
         let from = mangle_internal_symbol(tcx, &global_fn_name(m.name));
         let to = mangle_internal_symbol(tcx, &default_fn_name(m.name));
         // __rust_xxx(args) { return __rdl_xxx(args) }
-        let f = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&from, &params, ret.as_ref()).state());
+        let f = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&from, &params, ret.as_ref()).state(b.ssa.interners()));
         let e = b.add_block(f, 0);
         let args: Vec<ValueId> = params.iter().map(|t| b.arg(e, t.clone())).collect();
         let call = CallOp {
@@ -58,15 +58,15 @@ pub(crate) fn module_ir<'s>(tcx: TyCtxt<'_>, methods: &[AllocatorMethod]) -> Mod
             result: ret.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(),
             ..Default::default()
         };
-        let r = b.push(e, CallOp::DIALECT, CallOp::NAME, call.state());
-        b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: r.into_iter().collect(), ..Default::default() }.state());
+        let r = b.push(e, CallOp::DIALECT, CallOp::NAME, call.state(b.ssa.interners()));
+        b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: r.into_iter().collect(), ..Default::default() }.state(b.ssa.interners()));
         // 声明 __rdl_xxx
-        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&to, &params, ret.as_ref()).state());
+        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&to, &params, ret.as_ref()).state(b.ssa.interners()));
     }
     let unstable = mangle_internal_symbol(tcx, NO_ALLOC_SHIM_IS_UNSTABLE);
-    let f = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&unstable, &[], None).state());
+    let f = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&unstable, &[], None).state(b.ssa.interners()));
     let e = b.add_block(f, 0);
-    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp::default().state());
+    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp::default().state(b.ssa.interners()));
     m.absorb(b);
     m
 }

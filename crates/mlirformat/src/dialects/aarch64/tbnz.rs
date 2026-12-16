@@ -47,7 +47,7 @@ impl<'a> Op<'a> for Tbnz {
 
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

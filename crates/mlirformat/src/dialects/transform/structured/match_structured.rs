@@ -43,7 +43,7 @@ impl<'a> IRParse<'a> for MatchStructuredOp {
 impl IRPrint for MatchStructuredOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mode = self.failure_propagation_mode.map_or_else(String::new, |m| format!(" failures({})", crate::Cases::word(m)));
         let d = syntax::dict(p, &s, &["failure_propagation_mode"], &[], true);
         format!("{mode} {} : {}{d} {}", p.value(self.current), syntax::show_semi(ssa.value(self.current).ty(), &self.outputs.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>()), p.region_eliding(ctx, ssa, self.body_region, true, "transform.match.structured.yield"))

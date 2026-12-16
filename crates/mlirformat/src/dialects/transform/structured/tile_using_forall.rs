@@ -62,7 +62,7 @@ impl IRPrint for TileUsingForallOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", p.value(self.target));
         if self.packed_num_threads.is_some() || self.static_num_threads.is_some() {
             out.push_str(&format!(" num_threads {}", syntax::show_packed(p, self.packed_num_threads, &self.num_threads, &syntax::ints(self.static_num_threads.as_ref()))));

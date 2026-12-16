@@ -21,6 +21,6 @@ impl<'a> IRParse<'a> for MinimumOp {
 
 impl IRPrint for MinimumOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        enum_form::print(p, ssa, &self.state(), true)
+        enum_form::print(p, ssa, &self.state(ssa.interners()), true)
     }
 }

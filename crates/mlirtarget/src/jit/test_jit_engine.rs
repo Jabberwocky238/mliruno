@@ -28,7 +28,7 @@ fn dialects() -> Dialects {
 fn func(ds: &Dialects, ctx: &Context, ssa: &mut SsaCfg<'_>, name: &str, private: bool, asm: &str) {
     use mlirformat::dialects::func::FuncOp;
     let f = FuncOp { sym_name: String::from(name), sym_visibility: private.then(|| "private".into()), ..FuncOp::default() };
-    let op = ssa.create("func.func", mlircontext::Op::state(&f));
+    let op = ssa.create("func.func", mlircontext::Op::state(&f, ssa.interners()));
     let top = ssa.top();
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);

@@ -66,7 +66,7 @@ impl<'a> IRParse<'a> for SetAnchorLayoutOp {
 impl IRPrint for SetAnchorLayoutOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", p.value(self.target));
         if let Some(n) = self.index.as_ref().and_then(Attribute::as_i64) {
             out.push_str(&format!(" index = {n}"));

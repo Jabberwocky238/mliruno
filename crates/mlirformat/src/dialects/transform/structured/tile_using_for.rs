@@ -46,7 +46,7 @@ impl IRPrint for TileUsingForOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let sizes = syntax::show_index_list(p, &self.dynamic_sizes, &syntax::ints(self.static_sizes.as_ref()), &syntax::bools(self.scalable_sizes.as_ref()));
         let mut out = format!(" {} tile_sizes {sizes}", p.value(self.target));
         out.push_str(&syntax::show_opt_ints("interchange", &self.interchange));

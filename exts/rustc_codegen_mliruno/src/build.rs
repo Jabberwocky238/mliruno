@@ -20,7 +20,7 @@ impl<'a> ModuleIr<'a> {
         let ctx = Context::new();
         let mut ssa = SsaCfg::new(&ctx);
         let top = ssa.top();
-        let module = ssa.create(format!("{}.{}", <ModuleOp as mliruno::context::Op>::DIALECT, <ModuleOp as mliruno::context::Op>::NAME), mliruno::context::Op::state(&ModuleOp::default()));
+        let module = ssa.create(format!("{}.{}", <ModuleOp as mliruno::context::Op>::DIALECT, <ModuleOp as mliruno::context::Op>::NAME), mliruno::context::Op::state(&ModuleOp::default(), ssa.interners()));
         ssa.op_mut(module).insert(At::End(top));
         let r = ssa.op(module).region(0);
         let body = ssa.region_mut(r).add_block();

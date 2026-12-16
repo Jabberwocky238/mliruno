@@ -52,7 +52,7 @@ impl<'a> IRParse<'a> for SplitOp {
 impl IRPrint for SplitOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let chunk = match (self.dynamic_chunk_sizes, self.static_chunk_sizes.as_i64()) {
             (Some(v), _) => p.value(v),
             (None, n) => format!("{}", n.unwrap_or(0)),

@@ -81,7 +81,7 @@ impl<'a> Rule<'a> for MemoryCounterWait {
 /// 带 `llvm.mmra = #llvm.mmra_tag<"amdgpu-synchronize-as":"local">` 的 workgroup 栅栏
 fn lds_fence(rw: &mut Rewriter<'_, '_>, ordering: llvm::AtomicOrdering, before: OpId) {
     let fence = llvm::FenceOp { ordering, syncscope: Some(Attribute::Str { lit: Str::from("workgroup"), ty: None }), ..Default::default() };
-    let mut st = fence.state();
+    let mut st = fence.state(rw.ctx().interners());
     let tag = Extended { name: Str::from("llvm.mmra_tag"), body: Some(Str::from("<\"amdgpu-synchronize-as\":\"local\">")), params: Vec::new() };
     st.attrs.push(NamedAttr { name: Str::from("llvm.mmra"), value: Some(Attribute::Extended { ext: Box::new(tag), ty: None }) });
     rw.create_state(String::from("llvm.fence"), st, At::Before(before));

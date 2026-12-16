@@ -35,7 +35,7 @@ impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
 impl IRPrint for SetGPULaunchThreadsOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let d = syntax::dict(p, &s, &["static_threads"], &[], false);
         format!(" {} threads = {}{d}{}", p.value(self.target), syntax::show_list(p, &self.threads, self.static_threads.as_ref()), syntax::show_operand_types(ssa, &s))
     }

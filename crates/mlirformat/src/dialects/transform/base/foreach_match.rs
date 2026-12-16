@@ -66,7 +66,7 @@ impl IRPrint for ForeachMatchOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = String::new();
         if self.restrict_root {
             out.push_str(" restrict_root");

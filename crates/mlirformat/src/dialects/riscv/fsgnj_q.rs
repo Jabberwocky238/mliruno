@@ -40,7 +40,7 @@ impl<'a> Op<'a> for FsgnjQ {
     const NAME: &str = "fsgnj_q";
     const DIALECT: &str = "riscv";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
 

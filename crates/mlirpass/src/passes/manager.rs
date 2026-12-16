@@ -85,7 +85,7 @@ impl PassManager {
         let top = ssa.top();
         let module = builtin::ModuleOp::default();
         let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op<'a>>::DIALECT, <builtin::ModuleOp as Op<'a>>::NAME);
-        let mut state = Op::state(&module);
+        let mut state = Op::state(&module, ssa.interners());
         state.kind = cx.dialects().kind_of(&name);
         let m = ssa.create(name, state);
         let body = ssa.region_mut(ssa.op(m).regions()[0]).add_block();

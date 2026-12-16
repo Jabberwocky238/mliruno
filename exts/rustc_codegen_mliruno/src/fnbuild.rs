@@ -236,7 +236,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             _ => unreachable!("整数常量的类型是整数"),
         };
         let c = ConstantOp { value: build::int_attr(v, width), res: self.ssa.interners().legacy_ty(&ty), ..Default::default() };
-        self.push_in(block, ConstantOp::DIALECT, ConstantOp::NAME, c.state()).expect("常量有结果")
+        self.push_in(block, ConstantOp::DIALECT, ConstantOp::NAME, c.state(self.ssa.interners())).expect("常量有结果")
     }
 
     /// 浮点类型 `ty`、位型为 `bits`（`width` 位）的常量属性，写成十六进制位型（解析器读十六进制浮点时也是这个形状）。
@@ -256,7 +256,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let isz = self.cx.isize_ty();
         let n = self.int_const_in(self.entry, &isz, i128::from(count));
         let a = AllocaOp { array_size: n, alignment: Some(build::int_attr(i128::from(align), 64)), elem_type: Attribute::Type(elem), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() };
-        self.push_in(self.entry, AllocaOp::DIALECT, AllocaOp::NAME, a.state()).expect("alloca 有结果")
+        self.push_in(self.entry, AllocaOp::DIALECT, AllocaOp::NAME, a.state(self.ssa.interners())).expect("alloca 有结果")
     }
 
     /// 同 function.rs 的 `alloca_local`
@@ -282,7 +282,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             res: self.ssa.interners().legacy_ty(&build::ptr()),
             ..Default::default()
         };
-        self.push_in(block, mliruno::format::dialects::llvm::GEPOp::DIALECT, mliruno::format::dialects::llvm::GEPOp::NAME, g.state()).expect("gep 有结果")
+        self.push_in(block, mliruno::format::dialects::llvm::GEPOp::DIALECT, mliruno::format::dialects::llvm::GEPOp::NAME, g.state(self.ssa.interners())).expect("gep 有结果")
     }
 
     /// 同 function.rs 的 `store_scalar_to`
@@ -290,20 +290,20 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         // 同 `mem_ty`：x87 浮点没有类型（不覆盖）
         self.mem_ty(s)?;
         let v = if matches!(s.primitive(), Primitive::Bool) {
-            self.push_in(block, ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I8, ..Default::default() }.state()).expect("zext 有结果")
+            self.push_in(block, ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I8, ..Default::default() }.state(self.ssa.interners())).expect("zext 有结果")
         } else {
             v
         };
-        self.push_in(block, StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, ..Default::default() }.state());
+        self.push_in(block, StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, ..Default::default() }.state(self.ssa.interners()));
         Ok(())
     }
 
     /// 同 function.rs 的 `load_scalar`
     fn load_scalar(&mut self, addr: ValueId, s: Scalar) -> C<ValueId> {
         let mt = self.mem_ty(s)?;
-        let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state());
+        let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state(self.ssa.interners()));
         if matches!(s.primitive(), Primitive::Bool) {
-            Ok(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: mliruno::context::Ty::I1, ..Default::default() }.state()))
+            Ok(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: mliruno::context::Ty::I1, ..Default::default() }.state(self.ssa.interners())))
         } else {
             Ok(v)
         }
@@ -480,7 +480,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             res: self.ssa.interners().legacy_ty(&build::ptr()),
             ..Default::default()
         };
-        self.val(mliruno::format::dialects::llvm::GEPOp::DIALECT, mliruno::format::dialects::llvm::GEPOp::NAME, g.state())
+        self.val(mliruno::format::dialects::llvm::GEPOp::DIALECT, mliruno::format::dialects::llvm::GEPOp::NAME, g.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `memcpy`
@@ -496,7 +496,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `memcpy_n`：拷贝 `n`（指针宽度的整数值）个字节
     fn memcpy_n(&mut self, dst: ValueId, src: ValueId, n: ValueId) {
         let m = MemcpyOp { dst, src, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
-        self.push(MemcpyOp::DIALECT, MemcpyOp::NAME, m.state());
+        self.push(MemcpyOp::DIALECT, MemcpyOp::NAME, m.state(self.ssa.interners()));
     }
 
     // ---------- 函数 ----------
@@ -638,7 +638,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             ..Default::default()
         };
         let top = self.ssa.top();
-        let func: OpId = self.ssa.create(format!("{}.{}", LLVMFuncOp::DIALECT, LLVMFuncOp::NAME), f.state());
+        let func: OpId = self.ssa.create(format!("{}.{}", LLVMFuncOp::DIALECT, LLVMFuncOp::NAME), f.state(self.ssa.interners()));
         self.ssa.op_mut(func).insert(At::End(top));
         let region = self.ssa.op(func).region(0);
         self.region = region;
@@ -703,7 +703,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 Repr::Mem if self.foreign && self.c_vec(l) => {
                     // 外部调用约定的短向量：按值在向量寄存器里传进来，存进本地变量
                     let addr = self.alloca_local(local, l);
-                    self.push_in(self.entry, StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: args[at], addr, ..Default::default() }.state());
+                    self.push_in(self.entry, StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: args[at], addr, ..Default::default() }.state(self.ssa.interners()));
                 }
                 Repr::Mem => self.locals[local.as_usize()] = Some(args[at]),
             }
@@ -717,7 +717,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         for (bb, data) in self.mir.basic_blocks.iter_enumerated() {
             self.cur = self.blocks[bb.as_usize()];
             if !reachable.contains(bb) {
-                self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+                self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(self.ssa.interners()));
                 continue;
             }
             for stmt in &data.statements {
@@ -733,7 +733,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             self.declare(sym, &[], Some(&Type::int(32)));
         }
         let first = self.blocks[0];
-        self.push_in(self.entry, BrOp::DIALECT, BrOp::NAME, BrOp { dest: first, ..Default::default() }.state());
+        self.push_in(self.entry, BrOp::DIALECT, BrOp::NAME, BrOp { dest: first, ..Default::default() }.state(self.ssa.interners()));
         Ok(())
     }
 
@@ -775,9 +775,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     && let Some(p) = self.locals[local.as_usize()]
                 {
                     if matches!(kind, StatementKind::StorageLive(_)) {
-                        self.push(LifetimeStartOp::DIALECT, LifetimeStartOp::NAME, LifetimeStartOp { ptr: p, ..Default::default() }.state());
+                        self.push(LifetimeStartOp::DIALECT, LifetimeStartOp::NAME, LifetimeStartOp { ptr: p, ..Default::default() }.state(self.ssa.interners()));
                     } else {
-                        self.push(LifetimeEndOp::DIALECT, LifetimeEndOp::NAME, LifetimeEndOp { ptr: p, ..Default::default() }.state());
+                        self.push(LifetimeEndOp::DIALECT, LifetimeEndOp::NAME, LifetimeEndOp { ptr: p, ..Default::default() }.state(self.ssa.interners()));
                     }
                 }
                 Ok(())
@@ -861,14 +861,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let t = self.imm_ty(ds)?;
         Ok(V::Imm(match op {
             mir::UnOp::Not if ty.is_bool() => {
-                let one = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state());
+                let one = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state(self.ssa.interners()));
                 self.bin(Bin::Xor, x, one, Type::int(1))
             }
             mir::UnOp::Not => {
                 let m = self.int_const(&t, -1);
                 self.bin(Bin::Xor, x, m, t)
             }
-            mir::UnOp::Neg if ty.is_floating_point() => self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+            mir::UnOp::Neg if ty.is_floating_point() => self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
             mir::UnOp::Neg => {
                 let z = self.int_const(&t, 0);
                 self.bin(Bin::Sub, z, x, t)
@@ -888,7 +888,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             None => u128::from(v.as_u32()),
         };
         match l.variants {
-            Variants::Empty => Ok(V::Imm(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state()))),
+            Variants::Empty => Ok(V::Imm(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state(self.ssa.interners())))),
             Variants::Single { index } => Ok(V::Imm(self.scalar_const(ds, variant_discr(index))?)),
             Variants::Multiple { tag, ref tag_encoding, tag_field, .. } => {
                 let Some(addr) = addr else { return Err(Uncovered::any()) };
@@ -905,7 +905,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         // 指针型 niche 按指针宽度的整数比较
                         let (t, tt, tag) = if tt == build::ptr() {
                             let isz = self.cx.isize_ty();
-                            let ti = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: t, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                            let ti = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: t, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                             let int = Scalar::Initialized {
                                 value: Primitive::Int(tcx.data_layout.ptr_sized_integer(), false),
                                 valid_range: rustc_abi::WrappingRange::full(tcx.data_layout.pointer_size()),
@@ -942,7 +942,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Operand::Constant(c) => self.constant(c),
             Operand::RuntimeChecks(c) => {
                 let on = c.value(self.cx.tcx.sess);
-                Ok(V::Imm(self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(on), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state())))
+                Ok(V::Imm(self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(on), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state(self.ssa.interners()))))
             }
         }
     }
@@ -1001,7 +1001,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             Err(AllocError::InvalidUninitBytes(_)) => {
                 let t = self.imm_ty(s)?;
-                Ok(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()))
+                Ok(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())))
             }
             Err(_) => Err(Uncovered::any()),
         }
@@ -1011,13 +1011,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn global_ptr(&mut self, id: rustc_middle::mir::interpret::AllocId, off: u64) -> C<ValueId> {
         match self.unit.target(id) {
             Ok(Target::Symbol(name)) => {
-                let base = self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
+                let base = self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
                 Ok(self.gep_in(self.cur, base, off))
             }
             Ok(Target::Dangling(align)) => {
                 let isz = self.cx.isize_ty();
                 let n = self.int_const(&isz, i128::from(align.max(1) + off));
-                Ok(self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()))
+                Ok(self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners())))
             }
             Err(_) => Err(Uncovered::any()),
         }
@@ -1027,7 +1027,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn scalar_const(&mut self, s: Scalar, bits: u128) -> C<ValueId> {
         let t = self.imm_ty(s)?;
         Ok(match s.primitive() {
-            Primitive::Bool => self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(bits != 0), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state()),
+            Primitive::Bool => self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(bits != 0), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state(self.ssa.interners())),
             Primitive::Int(i, _) => {
                 let w = i.size().bits() as u32;
                 let v = ((bits << (128 - w)) as i128) >> (128 - w);
@@ -1042,13 +1042,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     },
                     _ => Self::float_bits_attr(bits, f.size().bits(), &t),
                 };
-                self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
             }
-            Primitive::Pointer(_) if bits == 0 => self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()),
+            Primitive::Pointer(_) if bits == 0 => self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners())),
             Primitive::Pointer(_) => {
                 let isz = self.cx.isize_ty();
                 let n = self.int_const(&isz, bits as i128);
-                self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())
+                self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()))
             }
         })
     }
@@ -1077,7 +1077,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     None => {
                         let isz = self.cx.isize_ty();
                         let n = self.int_const(&isz, dest.align.bytes().max(1) as i128);
-                        self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())
+                        self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()))
                     }
                 };
                 Ok(match pv.meta {
@@ -1092,8 +1092,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             // 线程局部量的地址：`threadlocal.address(addressof @x)`
             Rvalue::ThreadLocalRef(def_id) => {
                 let sym = self.unit.thread_local_symbol(*def_id).map_err(|_| Uncovered::any())?;
-                let a = self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
-                Ok(V::Imm(self.val(ThreadlocalAddressOp::DIALECT, ThreadlocalAddressOp::NAME, ThreadlocalAddressOp { global: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())))
+                let a = self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
+                Ok(V::Imm(self.val(ThreadlocalAddressOp::DIALECT, ThreadlocalAddressOp::NAME, ThreadlocalAddressOp { global: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()))))
             }
             Rvalue::Discriminant(p) => self.discriminant(*p, dest),
             _ => Err(Uncovered::any()),
@@ -1102,25 +1102,25 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
 
     fn bin(&mut self, op: Bin, lhs: ValueId, rhs: ValueId, res: Type<'static>) -> ValueId {
         let (dialect, name, state) = match op {
-            Bin::Add => (AddOp::DIALECT, AddOp::NAME, AddOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::Sub => (SubOp::DIALECT, SubOp::NAME, SubOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::Mul => (MulOp::DIALECT, MulOp::NAME, MulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::SDiv => (SDivOp::DIALECT, SDivOp::NAME, SDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::UDiv => (UDivOp::DIALECT, UDivOp::NAME, UDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::SRem => (SRemOp::DIALECT, SRemOp::NAME, SRemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::URem => (URemOp::DIALECT, URemOp::NAME, URemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::And => (AndOp::DIALECT, AndOp::NAME, AndOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::Or => (OrOp::DIALECT, OrOp::NAME, OrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::Xor => (XOrOp::DIALECT, XOrOp::NAME, XOrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::Shl => (ShlOp::DIALECT, ShlOp::NAME, ShlOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::AShr => (AShrOp::DIALECT, AShrOp::NAME, AShrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Bin::LShr => (LShrOp::DIALECT, LShrOp::NAME, LShrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+            Bin::Add => (AddOp::DIALECT, AddOp::NAME, AddOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::Sub => (SubOp::DIALECT, SubOp::NAME, SubOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::Mul => (MulOp::DIALECT, MulOp::NAME, MulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::SDiv => (SDivOp::DIALECT, SDivOp::NAME, SDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::UDiv => (UDivOp::DIALECT, UDivOp::NAME, UDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::SRem => (SRemOp::DIALECT, SRemOp::NAME, SRemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::URem => (URemOp::DIALECT, URemOp::NAME, URemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::And => (AndOp::DIALECT, AndOp::NAME, AndOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::Or => (OrOp::DIALECT, OrOp::NAME, OrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::Xor => (XOrOp::DIALECT, XOrOp::NAME, XOrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::Shl => (ShlOp::DIALECT, ShlOp::NAME, ShlOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::AShr => (AShrOp::DIALECT, AShrOp::NAME, AShrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Bin::LShr => (LShrOp::DIALECT, LShrOp::NAME, LShrOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
         };
         self.val(dialect, name, state)
     }
 
     fn icmp(&mut self, predicate: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs, rhs, predicate, res: mliruno::context::Ty::I1, ..Default::default() }.state())
+        self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs, rhs, predicate, res: mliruno::context::Ty::I1, ..Default::default() }.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `int_resize`
@@ -1133,11 +1133,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         if f == t {
             v
         } else if f > t {
-            self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state())
+            self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state(self.ssa.interners()))
         } else if signed {
-            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state())
+            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state(self.ssa.interners()))
         } else {
-            self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state())
+            self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: self.ssa.interners().legacy_ty(&to), ..Default::default() }.state(self.ssa.interners()))
         }
     }
 
@@ -1207,8 +1207,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (gt, lt) = if signed { (ICmpPredicate::Sgt, ICmpPredicate::Slt) } else { (ICmpPredicate::Ugt, ICmpPredicate::Ult) };
                 let g = self.icmp(gt, x, y);
                 let l = self.icmp(lt, x, y);
-                let g = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: g, res: self.ssa.interners().legacy_ty(&rt), ..Default::default() }.state());
-                let l = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: l, res: self.ssa.interners().legacy_ty(&rt), ..Default::default() }.state());
+                let g = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: g, res: self.ssa.interners().legacy_ty(&rt), ..Default::default() }.state(self.ssa.interners()));
+                let l = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: l, res: self.ssa.interners().legacy_ty(&rt), ..Default::default() }.state(self.ssa.interners()));
                 self.bin(Bin::Sub, g, l, rt)
             }
             AddWithOverflow | SubWithOverflow | MulWithOverflow => {
@@ -1260,7 +1260,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId, res: Type<'static>) -> ValueId {
-        self.val(SelectOp::DIALECT, SelectOp::NAME, SelectOp { condition, true_value, false_value, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
+        self.val(SelectOp::DIALECT, SelectOp::NAME, SelectOp { condition, true_value, false_value, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `with_overflow`：（结果, 是否溢出）
@@ -1289,15 +1289,15 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let wt = Type::int((w * 2) as u32);
                 let ext = |this: &mut Self, v: ValueId, res: Type<'static>| {
                     if signed {
-                        this.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: v, res: this.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
+                        this.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: v, res: this.ssa.interners().legacy_ty(&res), ..Default::default() }.state(this.ssa.interners()))
                     } else {
-                        this.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: this.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
+                        this.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: this.ssa.interners().legacy_ty(&res), ..Default::default() }.state(this.ssa.interners()))
                     }
                 };
                 let xa = ext(self, x, wt.clone());
                 let ya = ext(self, y, wt.clone());
                 let p = self.bin(Bin::Mul, xa, ya, wt.clone());
-                let r = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state());
+                let r = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()));
                 let back = ext(self, r, wt);
                 let o = self.icmp(P::Ne, back, p);
                 (r, o)
@@ -1374,25 +1374,25 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Ok(V::Imm(match kind {
             K::IntToInt => self.int_resize(x, &ft, &tt, from.is_signed()),
             K::FloatToInt => self.float_to_int(x, &ft, &tt, to.is_signed()),
-            K::IntToFloat if from.is_signed() => self.val(SIToFPOp::DIALECT, SIToFPOp::NAME, SIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-            K::IntToFloat => self.val(UIToFPOp::DIALECT, UIToFPOp::NAME, UIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
+            K::IntToFloat if from.is_signed() => self.val(SIToFPOp::DIALECT, SIToFPOp::NAME, SIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+            K::IntToFloat => self.val(UIToFPOp::DIALECT, UIToFPOp::NAME, UIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
             K::FloatToFloat => {
                 let (fb, tb) = (self.layout(from).size.bits(), dest.size.bits());
                 if fb < tb {
-                    self.val(FPExtOp::DIALECT, FPExtOp::NAME, FPExtOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state())
+                    self.val(FPExtOp::DIALECT, FPExtOp::NAME, FPExtOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners()))
                 } else if fb > tb {
-                    self.val(FPTruncOp::DIALECT, FPTruncOp::NAME, FPTruncOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state())
+                    self.val(FPTruncOp::DIALECT, FPTruncOp::NAME, FPTruncOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners()))
                 } else {
                     x
                 }
             }
-            K::PointerExposeProvenance => self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-            K::PointerWithExposedProvenance => self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
+            K::PointerExposeProvenance => self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+            K::PointerWithExposedProvenance => self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
             K::PtrToPtr | K::FnPtrToPtr | K::Subtype | K::BoxDerefTransmute => x,
             K::Transmute if ft == tt => x,
-            K::Transmute if ft == ptr => self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-            K::Transmute if tt == ptr => self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-            K::Transmute => self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
+            K::Transmute if ft == ptr => self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+            K::Transmute if tt == ptr => self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+            K::Transmute => self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
             K::PointerCoercion(..) => unreachable!("前面已处理"),
         }))
     }
@@ -1403,11 +1403,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         use FCmpPredicate as P;
         let (lhs, rhs, res) = (x, y, t);
         Ok(V::Imm(match op {
-            Add | AddUnchecked => self.val(FAddOp::DIALECT, FAddOp::NAME, FAddOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Sub | SubUnchecked => self.val(FSubOp::DIALECT, FSubOp::NAME, FSubOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Mul | MulUnchecked => self.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Div => self.val(FDivOp::DIALECT, FDivOp::NAME, FDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-            Rem => self.val(FRemOp::DIALECT, FRemOp::NAME, FRemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+            Add | AddUnchecked => self.val(FAddOp::DIALECT, FAddOp::NAME, FAddOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Sub | SubUnchecked => self.val(FSubOp::DIALECT, FSubOp::NAME, FSubOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Mul | MulUnchecked => self.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Div => self.val(FDivOp::DIALECT, FDivOp::NAME, FDivOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+            Rem => self.val(FRemOp::DIALECT, FRemOp::NAME, FRemOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
             Eq | Ne | Lt | Le | Gt | Ge => {
                 let p = match op {
                     Eq => P::Oeq,
@@ -1424,7 +1424,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     }
 
     fn fcmp(&mut self, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
-        self.val(FCmpOp::DIALECT, FCmpOp::NAME, FCmpOp { lhs, rhs, predicate, res: mliruno::context::Ty::I1, ..Default::default() }.state())
+        self.val(FCmpOp::DIALECT, FCmpOp::NAME, FCmpOp { lhs, rhs, predicate, res: mliruno::context::Ty::I1, ..Default::default() }.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `float_to_int`：饱和、NaN 为 0
@@ -1435,18 +1435,18 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             let v = if neg { -(2f64.powi(e)) } else { 2f64.powi(e) };
             let bits = if f32_ { ApFloat { kind: FloatKind::F32, bits: u64::from((v as f32).to_bits()) } } else { ApFloat { kind: FloatKind::F64, bits: v.to_bits() } };
             let value = Attribute::from_float(bits, ft.clone());
-            me.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: me.ssa.interners().legacy_ty(&ft), ..Default::default() }.state())
+            me.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: me.ssa.interners().legacy_ty(&ft), ..Default::default() }.state(me.ssa.interners()))
         };
         let r = if signed {
-            self.val(FPToSIOp::DIALECT, FPToSIOp::NAME, FPToSIOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state())
+            self.val(FPToSIOp::DIALECT, FPToSIOp::NAME, FPToSIOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners()))
         } else {
-            self.val(FPToUIOp::DIALECT, FPToUIOp::NAME, FPToUIOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state())
+            self.val(FPToUIOp::DIALECT, FPToUIOp::NAME, FPToUIOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners()))
         };
         let (lo, hi, min, max) = if signed {
             (pow2(self, w as i32 - 1, true), pow2(self, w as i32 - 1, false), i128::MIN >> (128 - w), i128::MAX >> (128 - w))
         } else {
             let value = ConstVal::parse("0.0", ft).expect("浮点类型").into_attr(ft.clone());
-            let z = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: self.ssa.interners().legacy_ty(&ft), ..Default::default() }.state());
+            let z = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value, res: self.ssa.interners().legacy_ty(&ft), ..Default::default() }.state(self.ssa.interners()));
             (z, pow2(self, w as i32, false), 0, -1)
         };
         let under = self.fcmp(FCmpPredicate::Olt, x, lo);
@@ -1464,7 +1464,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let tcx = self.cx.tcx;
         let fn_addr = |this: &mut Self, inst: Instance<'tcx>| -> C<V> {
             let sym = this.unit.fn_addr(inst).map_err(|_| Uncovered::any())?;
-            Ok(V::Imm(this.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: this.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())))
+            Ok(V::Imm(this.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: this.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(this.ssa.interners()))))
         };
         match c {
             PC::ReifyFnPointer(_) => {
@@ -1501,7 +1501,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                             // 同 vtable_slot：虚表第 idx 项
                             let psize = tcx.data_layout.pointer_size().bytes();
                             let a = self.gep_in(self.cur, m, idx as u64 * psize);
-                            self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())
+                            self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()))
                         } else {
                             m
                         }
@@ -1509,7 +1509,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     (_, ty::Dynamic(data, _)) => {
                         let principal = data.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p));
                         let name = self.unit.vtable(src, principal);
-                        self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state())
+                        self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()))
                     }
                     _ => return Err(Uncovered::any()),
                 };
@@ -1530,16 +1530,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             TerminatorKind::UnwindResume if self.unwind => {
                 let (ps, ss) = self.eh_slot();
                 let eh = eh_ty();
-                let p = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ps, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
-                let sel = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ss, res: mliruno::context::Ty::I32, ..Default::default() }.state());
-                let u = self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state());
-                let e = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: p, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state());
-                let e = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: e, value: sel, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state());
-                self.push(ResumeOp::DIALECT, ResumeOp::NAME, ResumeOp { value: e, ..Default::default() }.state());
+                let p = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ps, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
+                let sel = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ss, res: mliruno::context::Ty::I32, ..Default::default() }.state(self.ssa.interners()));
+                let u = self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state(self.ssa.interners()));
+                let e = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: p, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state(self.ssa.interners()));
+                let e = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: e, value: sel, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state(self.ssa.interners()));
+                self.push(ResumeOp::DIALECT, ResumeOp::NAME, ResumeOp { value: e, ..Default::default() }.state(self.ssa.interners()));
             }
             TerminatorKind::UnwindTerminate(reason) if self.unwind => self.terminate(matches!(reason, mir::UnwindTerminateReason::InCleanup)),
             TerminatorKind::Unreachable | TerminatorKind::UnwindResume | TerminatorKind::UnwindTerminate(_) | TerminatorKind::CoroutineDrop => {
-                self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+                self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(self.ssa.interners()));
             }
             TerminatorKind::Drop { place, target, unwind, .. } => {
                 self.pad = self.landing(unwind);
@@ -1554,7 +1554,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (yes, no) = if *expected { (t, fail) } else { (fail, t) };
                 // 断言失败那边冷（同 function.rs）
                 let br = CondBrOp { condition: c, branch_weights: weights(!*expected, *expected), true_dest: yes, false_dest: no, ..Default::default() };
-                self.push(CondBrOp::DIALECT, CondBrOp::NAME, br.state());
+                self.push(CondBrOp::DIALECT, CondBrOp::NAME, br.state(self.ssa.interners()));
                 self.cur = fail;
                 self.pad = self.landing(unwind);
                 self.assert_failed(msg)?;
@@ -1568,7 +1568,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 match target {
                     Some(t) => self.br(*t),
                     None => {
-                        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+                        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(self.ssa.interners()));
                     }
                 }
             }
@@ -1585,7 +1585,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         false_dest: self.blocks[t0],
                         ..Default::default()
                     };
-                    self.push(CondBrOp::DIALECT, CondBrOp::NAME, c.state());
+                    self.push(CondBrOp::DIALECT, CondBrOp::NAME, c.state(self.ssa.interners()));
                 } else {
                     let Repr::Scalar(s) = self.repr(self.layout(ty)) else { return Err(Uncovered::any()) };
                     if !matches!(s.primitive(), Primitive::Int(..)) {
@@ -1609,7 +1609,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         case_destinations: dests,
                         ..Default::default()
                     };
-                    self.push(SwitchOp::DIALECT, SwitchOp::NAME, sw.state());
+                    self.push(SwitchOp::DIALECT, SwitchOp::NAME, sw.state(self.ssa.interners()));
                 }
             }
             _ => return Err(Uncovered::any()),
@@ -1659,8 +1659,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
         self.declare(&sym, &[], None);
         let c = CallOp { callee: Some(sym_attr(&sym)), op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
-        self.push(CallOp::DIALECT, CallOp::NAME, c.state());
-        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+        self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));
+        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(self.ssa.interners()));
     }
 
     /// 同 function.rs 的 `landing_pads`
@@ -1668,16 +1668,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         for (b, to) in core::mem::take(&mut self.pads) {
             self.cur = b;
             let eh = eh_ty();
-            let e = self.val(LandingpadOp::DIALECT, LandingpadOp::NAME, LandingpadOp { cleanup: true, res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state());
+            let e = self.val(LandingpadOp::DIALECT, LandingpadOp::NAME, LandingpadOp { cleanup: true, res: self.ssa.interners().legacy_ty(&eh), ..Default::default() }.state(self.ssa.interners()));
             match to {
                 Ok(bb) => {
                     let (ps, ss) = self.eh_slot();
-                    let p = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
-                    let sel = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[1]), res: mliruno::context::Ty::I32, ..Default::default() }.state());
-                    self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: p, addr: ps, ..Default::default() }.state());
-                    self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: sel, addr: ss, ..Default::default() }.state());
+                    let p = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
+                    let sel = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[1]), res: mliruno::context::Ty::I32, ..Default::default() }.state(self.ssa.interners()));
+                    self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: p, addr: ps, ..Default::default() }.state(self.ssa.interners()));
+                    self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: sel, addr: ss, ..Default::default() }.state(self.ssa.interners()));
                     let dest = self.blocks[bb];
-                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest, ..Default::default() }.state());
+                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest, ..Default::default() }.state(self.ssa.interners()));
                 }
                 Err(in_cleanup) => self.terminate(in_cleanup),
             }
@@ -1707,7 +1707,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `emit_call`：有落地块时发 `llvm.invoke`，正常出口是紧接着当前块的新块
     fn emit_call(&mut self, c: CallOp) -> Option<ValueId> {
         let Some(lp) = self.pad.take() else {
-            return self.push(CallOp::DIALECT, CallOp::NAME, c.state());
+            return self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));
         };
         let cont = self.split();
         let inv = InvokeOp {
@@ -1720,7 +1720,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             result: c.result,
             ..Default::default()
         };
-        let r = self.push(InvokeOp::DIALECT, InvokeOp::NAME, inv.state());
+        let r = self.push(InvokeOp::DIALECT, InvokeOp::NAME, inv.state(self.ssa.interners()));
         self.cur = cont;
         r
     }
@@ -1768,7 +1768,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         // 同 vtable_slot：虚表第 idx 项
                         let psize = tcx.data_layout.pointer_size().bytes();
                         let a = self.gep_in(self.cur, vtable, idx as u64 * psize);
-                        Err(self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()))
+                        Err(self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners())))
                     }
                     _ => {
                         track_caller = inst.def.requires_caller_location(tcx);
@@ -1841,7 +1841,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 (V::Mem(src), _) if callee_foreign && self.c_vec(l) => {
                     let vt = self.c_vec_ty(l)?;
-                    let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: src, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
+                    let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: src, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
                     vals.push(v);
                     tys.push(vt);
                 }
@@ -1887,14 +1887,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             if vec_ret {
                 // 短向量结果在向量寄存器里：直接存到目标
                 let addr = daddr.expect("非 ZST 有地址");
-                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: r, addr, ..Default::default() }.state());
+                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: r, addr, ..Default::default() }.state(self.ssa.interners()));
                 return Ok(());
             }
             let v = match self.repr(dl) {
                 Repr::Pair(a, b, _) => {
                     let (ta, tb) = (self.imm_ty(a)?, self.imm_ty(b)?);
-                    let x = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&ta), ..Default::default() }.state());
-                    let y = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&tb), ..Default::default() }.state());
+                    let x = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&ta), ..Default::default() }.state(self.ssa.interners()));
+                    let y = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&tb), ..Default::default() }.state(self.ssa.interners()));
                     V::Pair(x, y)
                 }
                 _ => V::Imm(r),
@@ -1917,12 +1917,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             let (pv, _) = self.place_pv(place)?;
             let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered::any()) };
             let a = self.gep_in(self.cur, vtable, 0);
-            let f = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
-            let null = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
+            let f = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
+            let null = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
             let none = self.icmp(ICmpPredicate::Eq, f, null);
             let call_bb = self.split();
             let t = self.blocks[target.as_usize()];
-            self.push(CondBrOp::DIALECT, CondBrOp::NAME, CondBrOp { condition: none, true_dest: t, false_dest: call_bb, ..Default::default() }.state());
+            self.push(CondBrOp::DIALECT, CondBrOp::NAME, CondBrOp { condition: none, true_dest: t, false_dest: call_bb, ..Default::default() }.state(self.ssa.interners()));
             self.cur = call_bb;
             let c = CallOp { callee_operands: vec![f, data], op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
             self.emit_call(c);
@@ -1982,7 +1982,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         self.declare(&sym, &tys, None);
         let c = CallOp { callee_operands: vals, callee: Some(sym_attr(&sym)), op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
         self.emit_call(c);
-        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+        self.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(self.ssa.interners()));
         Ok(())
     }
 
@@ -2000,11 +2000,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let tys: Vec<Type<'static>> = args.iter().map(|a| a.1.clone()).collect();
         self.declare(name, &tys, Some(&build::ptr()));
         let c = CallOp { callee_operands: args.iter().map(|a| a.0).collect(), callee: Some(sym_attr(name)), op_bundle_sizes: build::dense_array(32, &[]), result: vec![self.ssa.interners().legacy_ty(&build::ptr())], ..Default::default() };
-        self.push(CallOp::DIALECT, CallOp::NAME, c.state());
+        self.push(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()));
     }
 
     fn trap(&mut self) {
-        self.push(Trap::DIALECT, Trap::NAME, Trap::default().state());
+        self.push(Trap::DIALECT, Trap::NAME, Trap::default().state(self.ssa.interners()));
     }
 
     /// 同 function.rs 的 `intrinsic`（原子、SIMD、size_of_val / align_of_val 还没覆盖）：认得的算出结果写进 `dest`，
@@ -2024,9 +2024,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (n, nt, _) = self.int_arg(&args[if funnel { 2 } else { 1 }].node)?;
                 let n = self.int_resize(n, &nt, &t, false);
                 if matches!(name, "rotate_left" | "unchecked_funnel_shl") {
-                    self.val(FshlOp::DIALECT, FshlOp::NAME, FshlOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(FshlOp::DIALECT, FshlOp::NAME, FshlOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 } else {
-                    self.val(FshrOp::DIALECT, FshrOp::NAME, FshrOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(FshrOp::DIALECT, FshrOp::NAME, FshrOp { a, b, c: n, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 }
             }
             "rotate_left" | "rotate_right" => {
@@ -2061,15 +2061,15 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (x, t, w) = self.int_arg(&args[0].node)?;
                 let i64_ = Type::int(64);
                 let (v, vt) = if w > 64 {
-                    let lo = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: x, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
+                    let lo = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: x, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
                     let sh = self.int_const(&t, 64);
                     let hi = self.bin(Bin::LShr, x, sh, t.clone());
-                    let hi = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: hi, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
-                    let a = self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: lo, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
-                    let b = self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: hi, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
+                    let hi = self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: hi, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
+                    let a = self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: lo, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
+                    let b = self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: hi, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
                     (self.bin(Bin::Add, a, b, i64_.clone()), i64_)
                 } else {
-                    (self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()), t)
+                    (self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())), t)
                 };
                 let (_, dl) = self.place(dest)?;
                 let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered::any()) };
@@ -2086,11 +2086,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let data = self.imm(&args[1].node)?;
                 let call0 = |callee_operands: Vec<ValueId>| CallOp { callee_operands, op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
                 if !self.unwind {
-                    self.push(CallOp::DIALECT, CallOp::NAME, call0(vec![f, data]).state());
+                    self.push(CallOp::DIALECT, CallOp::NAME, call0(vec![f, data]).state(self.ssa.interners()));
                     self.int_const(&i32_, 0)
                 } else {
                     let catch = self.imm(&args[2].node)?;
-                    let null = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state());
+                    let null = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state(self.ssa.interners()));
                     // 块次序同文本：^trycatch、^tryok、^tryjoin 依次紧接当前块
                     let start = self.cur;
                     let caught = self.split();
@@ -2100,16 +2100,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     let join = self.split();
                     self.cur = start;
                     let inv = InvokeOp { callee_operands: vec![f, data], op_bundle_sizes: build::dense_array(32, &[]), normal_dest: ok, unwind_dest: caught, ..Default::default() };
-                    self.push(InvokeOp::DIALECT, InvokeOp::NAME, inv.state());
+                    self.push(InvokeOp::DIALECT, InvokeOp::NAME, inv.state(self.ssa.interners()));
                     self.cur = caught;
-                    let e = self.val(LandingpadOp::DIALECT, LandingpadOp::NAME, LandingpadOp { operand: vec![null], res: self.ssa.interners().legacy_ty(&eh_ty()), ..Default::default() }.state());
-                    let exn = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state());
-                    self.push(CallOp::DIALECT, CallOp::NAME, call0(vec![catch, data, exn]).state());
+                    let e = self.val(LandingpadOp::DIALECT, LandingpadOp::NAME, LandingpadOp { operand: vec![null], res: self.ssa.interners().legacy_ty(&eh_ty()), ..Default::default() }.state(self.ssa.interners()));
+                    let exn = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: e, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state(self.ssa.interners()));
+                    self.push(CallOp::DIALECT, CallOp::NAME, call0(vec![catch, data, exn]).state(self.ssa.interners()));
                     let one = self.int_const(&i32_, 1);
-                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: join, dest_operands: vec![one], ..Default::default() }.state());
+                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: join, dest_operands: vec![one], ..Default::default() }.state(self.ssa.interners()));
                     self.cur = ok;
                     let zero = self.int_const(&i32_, 0);
-                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: join, dest_operands: vec![zero], ..Default::default() }.state());
+                    self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: join, dest_operands: vec![zero], ..Default::default() }.state(self.ssa.interners()));
                     let h_ty = self.ssa.interners().legacy_ty(&i32_);
                     let r = self.ssa.block_mut(join).insert_arg(0, h_ty, None);
                     self.cur = join;
@@ -2175,8 +2175,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let size = self.cx.size_of(pointee);
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
-                let a = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: a, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
-                let b = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: b, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                let a = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: a, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
+                let b = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: b, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                 let d = self.bin(Bin::Sub, a, b, isz.clone());
                 if size == 1 {
                     d
@@ -2196,7 +2196,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.layout(pointee).size.bytes();
                 if size == 0 {
-                    self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state())
+                    self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: self.ssa.interners().legacy_ty(&Type::int(1)), ..Default::default() }.state(self.ssa.interners()))
                 } else {
                     let a = self.imm(&args[0].node)?;
                     let b = self.imm(&args[1].node)?;
@@ -2216,9 +2216,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (x, t, _) = self.int_arg(&args[0].node)?;
                 let poison = Attribute::Bool(name.ends_with("_nonzero"));
                 let n = if name.starts_with("ctlz") {
-                    self.val(CountLeadingZerosOp::DIALECT, CountLeadingZerosOp::NAME, CountLeadingZerosOp { in_: x, is_zero_poison: poison, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(CountLeadingZerosOp::DIALECT, CountLeadingZerosOp::NAME, CountLeadingZerosOp { in_: x, is_zero_poison: poison, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 } else {
-                    self.val(CountTrailingZerosOp::DIALECT, CountTrailingZerosOp::NAME, CountTrailingZerosOp { in_: x, is_zero_poison: poison, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(CountTrailingZerosOp::DIALECT, CountTrailingZerosOp::NAME, CountTrailingZerosOp { in_: x, is_zero_poison: poison, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 };
                 self.int_resize(n, &t, &i32_, false)
             }
@@ -2227,9 +2227,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 if w == 8 && name == "bswap" {
                     x
                 } else if name == "bswap" {
-                    self.val(ByteSwapOp::DIALECT, ByteSwapOp::NAME, ByteSwapOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(ByteSwapOp::DIALECT, ByteSwapOp::NAME, ByteSwapOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 } else {
-                    self.val(BitReverseOp::DIALECT, BitReverseOp::NAME, BitReverseOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                    self.val(BitReverseOp::DIALECT, BitReverseOp::NAME, BitReverseOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
                 }
             }
             "saturating_add" | "saturating_sub" => {
@@ -2237,10 +2237,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (b, _, _) = self.int_arg(&args[1].node)?;
                 let signed = self.operand_ty(&args[0].node).is_signed();
                 match (name == "saturating_add", signed) {
-                    (true, true) => self.val(SAddSat::DIALECT, SAddSat::NAME, SAddSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                    (true, false) => self.val(UAddSat::DIALECT, UAddSat::NAME, UAddSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                    (false, true) => self.val(SSubSat::DIALECT, SSubSat::NAME, SSubSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                    (false, false) => self.val(USubSat::DIALECT, USubSat::NAME, USubSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+                    (true, true) => self.val(SAddSat::DIALECT, SAddSat::NAME, SAddSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                    (true, false) => self.val(UAddSat::DIALECT, UAddSat::NAME, UAddSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                    (false, true) => self.val(SSubSat::DIALECT, SSubSat::NAME, SSubSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                    (false, false) => self.val(USubSat::DIALECT, USubSat::NAME, USubSat { a, b, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
                 }
             }
             "exact_div" => {
@@ -2316,9 +2316,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             ty::Dynamic(..) => {
                 let psize = self.cx.tcx.data_layout.pointer_size().bytes();
                 let sa = self.gep_in(self.cur, meta, psize);
-                let s = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: sa, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                let s = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: sa, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                 let aa = self.gep_in(self.cur, meta, 2 * psize);
-                let a = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: aa, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                let a = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: aa, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                 Ok((s, a))
             }
             ty::Adt(..) | ty::Tuple(..) => {
@@ -2360,7 +2360,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         if matches!(name, "atomic_fence" | "atomic_singlethreadfence") {
             let syncscope = (name == "atomic_singlethreadfence").then(|| Attribute::Str { lit: Str::from("singlethread"), ty: None });
-            self.push(FenceOp::DIALECT, FenceOp::NAME, FenceOp { ordering: ord(0), syncscope, ..Default::default() }.state());
+            self.push(FenceOp::DIALECT, FenceOp::NAME, FenceOp { ordering: ord(0), syncscope, ..Default::default() }.state(self.ssa.interners()));
             return Ok(true);
         }
         let tl = self.layout(gargs.type_at(0));
@@ -2369,10 +2369,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let alignment = Some(build::int_attr(i128::from(tl.size.bytes()), 64));
         let p = self.imm(&args[0].node)?;
         let v = match name {
-            "atomic_load" => self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: p, ordering: Some(ord(1)), alignment, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+            "atomic_load" => self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: p, ordering: Some(ord(1)), alignment, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
             "atomic_store" => {
                 let v = self.imm(&args[1].node)?;
-                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr: p, ordering: Some(ord(1)), alignment, ..Default::default() }.state());
+                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr: p, ordering: Some(ord(1)), alignment, ..Default::default() }.state(self.ssa.interners()));
                 return Ok(true);
             }
             "atomic_cxchg" | "atomic_cxchgweak" => {
@@ -2390,9 +2390,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     res: self.ssa.interners().legacy_ty(&st),
                     ..Default::default()
                 };
-                let r = self.val(AtomicCmpXchgOp::DIALECT, AtomicCmpXchgOp::NAME, x.state());
-                let x = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state());
-                let ok = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[1]), res: mliruno::context::Ty::I1, ..Default::default() }.state());
+                let r = self.val(AtomicCmpXchgOp::DIALECT, AtomicCmpXchgOp::NAME, x.state(self.ssa.interners()));
+                let x = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()));
+                let ok = self.val(ExtractValueOp::DIALECT, ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[1]), res: mliruno::context::Ty::I1, ..Default::default() }.state(self.ssa.interners()));
                 let (daddr, dl) = self.place(dest)?;
                 self.store(V::Pair(x, ok), daddr, dl)?;
                 return Ok(true);
@@ -2417,16 +2417,16 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     let isz = self.cx.isize_ty();
                     let mut v = self.imm(&args[1].node)?;
                     if self.operand_ty(&args[1].node).is_any_ptr() {
-                        v = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: v, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                        v = self.val(PtrToIntOp::DIALECT, PtrToIntOp::NAME, PtrToIntOp { arg: v, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                     }
-                    let r = self.val(AtomicRMWOp::DIALECT, AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
-                    let r = self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: r, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state());
+                    let r = self.val(AtomicRMWOp::DIALECT, AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
+                    let r = self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: r, res: self.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(self.ssa.interners()));
                     let (daddr, dl) = self.place(dest)?;
                     self.store(V::Imm(r), daddr, dl)?;
                     return Ok(true);
                 }
                 let v = self.imm(&args[1].node)?;
-                self.val(AtomicRMWOp::DIALECT, AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state())
+                self.val(AtomicRMWOp::DIALECT, AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners()))
             }
         };
         let (daddr, dl) = self.place(dest)?;
@@ -2496,7 +2496,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     has_side_effects: true,
                     ..Default::default()
                 };
-                self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state());
+                self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state(self.ssa.interners()));
                 Ok(())
             }
             // 自旋等待提示：内联汇编（同 aarch64 的屏障，有副作用、不能删不能挪）
@@ -2507,7 +2507,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     has_side_effects: true,
                     ..Default::default()
                 };
-                self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state());
+                self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state(self.ssa.interners()));
                 Ok(())
             }
             // `xgetbv`：ecx 选 XCR，结果在 edx:eax（高位清零），拼成 64 位（rdx 只作改写）
@@ -2523,7 +2523,7 @@ or rax, rdx"), ty: None },
                     res: vec![mliruno::context::Ty::I64, mliruno::context::Ty::I64],
                     ..Default::default()
                 };
-                let v = self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state()).ok_or_else(Uncovered::any)?;
+                let v = self.push(InlineAsmOp::DIALECT, InlineAsmOp::NAME, a.state(self.ssa.interners())).ok_or_else(Uncovered::any)?;
                 let (daddr, dl) = self.place(dest)?;
                 self.store(V::Imm(v), daddr, dl)
             }
@@ -2541,7 +2541,7 @@ or rax, rdx"), ty: None },
                     results: vec![mliruno::context::Ty::I32],
                     ..Default::default()
                 };
-                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state());
+                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state(self.ssa.interners()));
                 let (daddr, dl) = self.place(dest)?;
                 self.store(V::Imm(v), daddr, dl)
             }
@@ -2555,10 +2555,10 @@ or rax, rdx"), ty: None },
                     results: vec![self.ssa.interners().legacy_ty(&Type::int(128))],
                     ..Default::default()
                 };
-                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state());
+                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state(self.ssa.interners()));
                 let (daddr, _) = self.place(dest)?;
                 let Some(daddr) = daddr else { return Ok(()) };
-                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr: daddr, alignment: Some(build::int_attr(1, 64)), ..Default::default() }.state());
+                self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr: daddr, alignment: Some(build::int_attr(1, 64)), ..Default::default() }.state(self.ssa.interners()));
                 Ok(())
             }
             "aarch64.neon" if ["umaxp", "smaxp", "uminp", "sminp"].iter().any(|p| name.starts_with(&format!("aarch64.neon.{p}."))) => {
@@ -2601,13 +2601,13 @@ or rax, rdx"), ty: None },
                 for i in 0..n {
                     let (pa, pb) = (self.gep_in(self.cur, a, i * sz), self.gep_in(self.cur, b, i * sz));
                     let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
-                    let x = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: x, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state());
-                    let y = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: y, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state());
+                    let x = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: x, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state(self.ssa.interners()));
+                    let y = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: y, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state(self.ssa.interners()));
                     let p = self.bin(Bin::Mul, x, y, t2.clone());
                     let p = self.bin(Bin::AShr, p, sh, t2.clone());
                     let over = self.icmp(P::Sgt, p, max);
                     let p = self.select(over, max, p, t2.clone());
-                    vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()));
+                    vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())));
                 }
                 for (i, v) in vals.into_iter().enumerate() {
                     let p = self.gep_in(self.cur, daddr, i as u64 * sz);
@@ -2628,7 +2628,7 @@ or rax, rdx"), ty: None },
                     let j = self.load_scalar(pi, s)?;
                     let ok = self.icmp(P::Ult, j, k16);
                     let jm = self.bin(Bin::And, j, k15, i8_.clone());
-                    let jz = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: jm, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state());
+                    let jz = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: jm, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
                     let pt = self.gep_dyn(tab, jz, 1, GEP_INBOUNDS_NUW);
                     let x = self.load_scalar(pt, s)?;
                     vals.push(self.select(ok, x, zero, i8_.clone()));
@@ -2689,7 +2689,7 @@ or rax, rdx"), ty: None },
                         results: vec![seg_ty],
                         ..Default::default()
                     };
-                    outs.push(self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state()));
+                    outs.push(self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state(self.ssa.interners())));
                 }
                 self.vstores(&outs, daddr, n, s);
                 Ok(())
@@ -2716,7 +2716,7 @@ or rax, rdx"), ty: None },
         let finish = |me: &mut Self| match targets.first() {
             Some(&bb) if !options.contains(InlineAsmOptions::NORETURN) => me.br(bb),
             _ => {
-                me.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state());
+                me.push(UnreachableOp::DIALECT, UnreachableOp::NAME, UnreachableOp::default().state(me.ssa.interners()));
             }
         };
         if is_empty_template(template) {
@@ -2839,7 +2839,7 @@ or rax, rdx"), ty: None },
             res: out_tys.iter().map(|t| self.ssa.interners().legacy_ty(t)).collect(),
             ..Default::default()
         };
-        let op = self.ssa.create(format!("{}.{}", InlineAsmOp::DIALECT, InlineAsmOp::NAME), a.state());
+        let op = self.ssa.create(format!("{}.{}", InlineAsmOp::DIALECT, InlineAsmOp::NAME), a.state(self.ssa.interners()));
         self.ssa.op_mut(op).insert(At::End(self.cur));
         let results: Vec<ValueId> = self.ssa.op(op).results().to_vec();
         for (place, v) in outs.into_iter().zip(results) {
@@ -2937,29 +2937,29 @@ or rax, rdx"), ty: None },
     fn vload(&mut self, addr: ValueId, n: u64, s: Scalar, t: &Type<'static>) -> ValueId {
         let w = self.neon_lanes(s);
         if n == w {
-            return self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, t)), ..Default::default() }.state());
+            return self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, t)), ..Default::default() }.state(self.ssa.interners()));
         }
         let i64_ = Type::int(64);
         let v2 = Self::vec_ty(2, &i64_);
-        let x = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
-        let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&v2), ..Default::default() }.state());
+        let x = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
+        let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&v2), ..Default::default() }.state(self.ssa.interners()));
         let c = self.int_const(&i64_, 0);
-        let v = self.val(InsertElementOp::DIALECT, InsertElementOp::NAME, InsertElementOp { vector: z, value: x, position: c, res: self.ssa.interners().legacy_ty(&v2), ..Default::default() }.state());
-        self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, t)), ..Default::default() }.state())
+        let v = self.val(InsertElementOp::DIALECT, InsertElementOp::NAME, InsertElementOp { vector: z, value: x, position: c, res: self.ssa.interners().legacy_ty(&v2), ..Default::default() }.state(self.ssa.interners()));
+        self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, t)), ..Default::default() }.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `vstore`
     fn vstore(&mut self, v: ValueId, addr: ValueId, n: u64, s: Scalar) {
         let w = self.neon_lanes(s);
         if n == w {
-            self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, ..Default::default() }.state());
+            self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, ..Default::default() }.state(self.ssa.interners()));
             return;
         }
         let i64_ = Type::int(64);
-        let b = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(2, &i64_)), ..Default::default() }.state());
+        let b = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(2, &i64_)), ..Default::default() }.state(self.ssa.interners()));
         let c = self.int_const(&i64_, 0);
-        let x = self.val(ExtractElementOp::DIALECT, ExtractElementOp::NAME, ExtractElementOp { vector: b, position: c, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state());
-        self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: x, addr, ..Default::default() }.state());
+        let x = self.val(ExtractElementOp::DIALECT, ExtractElementOp::NAME, ExtractElementOp { vector: b, position: c, res: self.ssa.interners().legacy_ty(&i64_), ..Default::default() }.state(self.ssa.interners()));
+        self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: x, addr, ..Default::default() }.state(self.ssa.interners()));
     }
 
     /// 同 function.rs 的 `const_u32s`：编译期常量的 `[u32; N]`（`simd_shuffle` 的下标）
@@ -3088,21 +3088,21 @@ or rax, rdx"), ty: None },
                     let v = self.vload(a, n, s, &st);
                     let r = if sb == 64 {
                         let mask: Vec<i128> = (0..n).map(i128::from).collect();
-                        let lo = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&Self::vec_ty(n, &st)), ..Default::default() }.state());
+                        let lo = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&Self::vec_ty(n, &st)), ..Default::default() }.state(self.ssa.interners()));
                         let res = Self::vec_ty(n, &tt);
                         if et.is_signed() {
-                            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: lo, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
+                            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: lo, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners()))
                         } else {
-                            self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: lo, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state())
+                            self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: lo, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners()))
                         }
                     } else {
-                        self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(n, &tt)), ..Default::default() }.state())
+                        self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: self.ssa.interners().legacy_ty(&Self::vec_ty(n, &tt)), ..Default::default() }.state(self.ssa.interners()))
                     };
                     if let Some(d) = daddr {
                         if db == 128 {
                             self.vstore(r, d, n, ds);
                         } else {
-                            self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: r, addr: d, ..Default::default() }.state());
+                            self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: r, addr: d, ..Default::default() }.state(self.ssa.interners()));
                         }
                     }
                     return Ok(true);
@@ -3112,11 +3112,11 @@ or rax, rdx"), ty: None },
                     let x = self.lane(a, s, i)?;
                     let v = match (fi, ti) {
                         (false, false) => self.int_resize(x, &st, &tt, et.is_signed()),
-                        (false, true) if et.is_signed() => self.val(SIToFPOp::DIALECT, SIToFPOp::NAME, SIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-                        (false, true) => self.val(UIToFPOp::DIALECT, UIToFPOp::NAME, UIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
+                        (false, true) if et.is_signed() => self.val(SIToFPOp::DIALECT, SIToFPOp::NAME, SIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+                        (false, true) => self.val(UIToFPOp::DIALECT, UIToFPOp::NAME, UIToFPOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
                         (true, false) => self.float_to_int(x, &st, &tt, dt.is_signed()),
-                        (true, true) if bits(&st) < bits(&tt) => self.val(FPExtOp::DIALECT, FPExtOp::NAME, FPExtOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
-                        (true, true) if bits(&st) > bits(&tt) => self.val(FPTruncOp::DIALECT, FPTruncOp::NAME, FPTruncOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state()),
+                        (true, true) if bits(&st) < bits(&tt) => self.val(FPExtOp::DIALECT, FPExtOp::NAME, FPExtOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
+                        (true, true) if bits(&st) > bits(&tt) => self.val(FPTruncOp::DIALECT, FPTruncOp::NAME, FPTruncOp { arg: x, res: self.ssa.interners().legacy_ty(&tt), ..Default::default() }.state(self.ssa.interners())),
                         (true, true) => x,
                     };
                     vals.push(v);
@@ -3133,11 +3133,11 @@ or rax, rdx"), ty: None },
                 {
                     let w = self.neon_lanes(s);
                     let vt = Self::vec_ty(w, &t);
-                    let p = self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
+                    let p = self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
                     let c = self.int_const(&i64_, 0);
-                    let v = self.val(InsertElementOp::DIALECT, InsertElementOp::NAME, InsertElementOp { vector: p, value: x, position: c, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
+                    let v = self.val(InsertElementOp::DIALECT, InsertElementOp::NAME, InsertElementOp { vector: p, value: x, position: c, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
                     let mask = vec![0; w as usize];
-                    let sp = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
+                    let sp = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
                     let k = n.div_ceil(w) as usize;
                     self.vstores(&vec![sp; k], d, n, s);
                     return Ok(true);
@@ -3213,17 +3213,17 @@ or rax, rdx"), ty: None },
                     let (lhs, rhs) = (x, y);
                     match op {
                         Ok(k) => me.bin(k, x, y, res),
-                        Err(0) => me.val(FAddOp::DIALECT, FAddOp::NAME, FAddOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        Err(1) => me.val(FSubOp::DIALECT, FSubOp::NAME, FSubOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        Err(2) => me.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        Err(3) => me.val(FDivOp::DIALECT, FDivOp::NAME, FDivOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        Err(_) => me.val(FRemOp::DIALECT, FRemOp::NAME, FRemOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+                        Err(0) => me.val(FAddOp::DIALECT, FAddOp::NAME, FAddOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
+                        Err(1) => me.val(FSubOp::DIALECT, FSubOp::NAME, FSubOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
+                        Err(2) => me.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
+                        Err(3) => me.val(FDivOp::DIALECT, FDivOp::NAME, FDivOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
+                        Err(_) => me.val(FRemOp::DIALECT, FRemOp::NAME, FRemOp { lhs, rhs, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
                     }
                 };
                 let compare = |me: &mut Self, c: Result<P, FCmpPredicate>, x: ValueId, y: ValueId, res: Type<'static>| -> ValueId {
                     match c {
-                        Ok(p) => me.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: x, rhs: y, predicate: p, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        Err(p) => me.val(FCmpOp::DIALECT, FCmpOp::NAME, FCmpOp { lhs: x, rhs: y, predicate: p, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+                        Ok(p) => me.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: x, rhs: y, predicate: p, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
+                        Err(p) => me.val(FCmpOp::DIALECT, FCmpOp::NAME, FCmpOp { lhs: x, rhs: y, predicate: p, res: me.ssa.interners().legacy_ty(&res), ..Default::default() }.state(me.ssa.interners())),
                     }
                 };
                 if same_width && vop.is_some_and(|v| self.vec_op(v, n, s, &t)) {
@@ -3238,7 +3238,7 @@ or rax, rdx"), ty: None },
                                 rs = ds;
                                 let dt = self.mem_ty(ds)?;
                                 let c = compare(self, c, va, vb, Self::vec_ty(w, &i1));
-                                self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &dt)), ..Default::default() }.state())
+                                self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &dt)), ..Default::default() }.state(self.ssa.interners()))
                             }
                             _ => arith(self, op.ok_or_else(Uncovered::any)?, va, vb, vt.clone()),
                         });
@@ -3258,7 +3258,7 @@ or rax, rdx"), ty: None },
                             let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered::any()) };
                             let dt = self.mem_ty(ds)?;
                             let c = compare(self, c, x, y, i1.clone());
-                            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state())
+                            self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state(self.ssa.interners()))
                         }
                         None => arith(self, op.ok_or_else(Uncovered::any)?, x, y, t.clone()),
                     };
@@ -3275,9 +3275,9 @@ or rax, rdx"), ty: None },
                     let mut segs = self.vloads(a, n, s, &t);
                     for x in &mut segs {
                         *x = if float {
-                            self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: *x, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state())
+                            self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: *x, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()))
                         } else {
-                            let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
+                            let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
                             self.bin(Bin::Sub, z, *x, vt.clone())
                         };
                     }
@@ -3290,13 +3290,13 @@ or rax, rdx"), ty: None },
                 for i in 0..n {
                     let x = self.lane(a, s, i)?;
                     vals.push(match (name, float) {
-                        ("simd_neg", true) => self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+                        ("simd_neg", true) => self.val(FNegOp::DIALECT, FNegOp::NAME, FNegOp { operand: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
                         ("simd_neg", false) => {
                             let z = self.int_const(&t, 0);
                             self.bin(Bin::Sub, z, x, t.clone())
                         }
-                        ("simd_fabs", true) => self.val(FAbsOp::DIALECT, FAbsOp::NAME, FAbsOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                        ("simd_fsqrt", true) => self.val(SqrtOp::DIALECT, SqrtOp::NAME, SqrtOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+                        ("simd_fabs", true) => self.val(FAbsOp::DIALECT, FAbsOp::NAME, FAbsOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                        ("simd_fsqrt", true) => self.val(SqrtOp::DIALECT, SqrtOp::NAME, SqrtOp { in_: x, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
                         _ => return Err(Uncovered::any()),
                     });
                 }
@@ -3314,10 +3314,10 @@ or rax, rdx"), ty: None },
                     let k = self.vloads(m, n, ms, &mt);
                     let x = self.vloads(a, n, s, &t);
                     let y = self.vloads(b, n, s, &t);
-                    let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&mvt), ..Default::default() }.state());
+                    let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&mvt), ..Default::default() }.state(self.ssa.interners()));
                     let mut segs = Vec::with_capacity(k.len());
                     for ((k, x), y) in k.into_iter().zip(x).zip(y) {
-                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: k, rhs: z, predicate: P::Ne, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
+                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: k, rhs: z, predicate: P::Ne, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state(self.ssa.interners()));
                         segs.push(self.select(c, x, y, vt.clone()));
                     }
                     if let Some(d) = daddr {
@@ -3346,13 +3346,13 @@ or rax, rdx"), ty: None },
                     // 高半是 0，多出的位也是 0
                     let w = self.neon_lanes(s);
                     let segs = self.vloads(a, n, s, &t);
-                    let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &t)), ..Default::default() }.state());
+                    let z = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &t)), ..Default::default() }.state(self.ssa.interners()));
                     let mt = Type::int(w as u32);
                     // 分段的：第 i 段的掩码左移 i·w 位拼起来
                     let mut acc: Option<ValueId> = None;
                     for (i, v) in segs.into_iter().enumerate() {
-                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: v, rhs: z, predicate: P::Slt, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state());
-                        let m = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: c, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state());
+                        let c = self.val(ICmpOp::DIALECT, ICmpOp::NAME, ICmpOp { lhs: v, rhs: z, predicate: P::Slt, res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &i1)), ..Default::default() }.state(self.ssa.interners()));
+                        let m = self.val(BitcastOp::DIALECT, BitcastOp::NAME, BitcastOp { arg: c, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state(self.ssa.interners()));
                         let m = if u64::from(dw) == w { m } else { self.int_resize(m, &mt, &dt, false) };
                         acc = Some(match acc {
                             None => m,
@@ -3371,7 +3371,7 @@ or rax, rdx"), ty: None },
                 for i in 0..n {
                     let x = self.lane(a, s, i)?;
                     let c = self.icmp(P::Slt, x, zero);
-                    let b = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: c, res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state());
+                    let b = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: c, res: self.ssa.interners().legacy_ty(&dt), ..Default::default() }.state(self.ssa.interners()));
                     let k = self.int_const(&dt, i128::from(i as u32));
                     let b = self.bin(Bin::Shl, b, k, dt.clone());
                     acc = self.bin(Bin::Or, acc, b, dt.clone());
@@ -3423,11 +3423,11 @@ or rax, rdx"), ty: None },
                 if !fl && self.vec_op(VecOp::Reduce(red), n, s, &t) && n == self.neon_lanes(s) {
                     let v = self.vload(a, n, s, &t);
                     let r = match kind {
-                        0 => self.val(VectorReduceMulOp::DIALECT, VectorReduceMulOp::NAME, VectorReduceMulOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                        3 => self.val(VectorReduceSMaxOp::DIALECT, VectorReduceSMaxOp::NAME, VectorReduceSMaxOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                        4 => self.val(VectorReduceSMinOp::DIALECT, VectorReduceSMinOp::NAME, VectorReduceSMinOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                        5 => self.val(VectorReduceUMaxOp::DIALECT, VectorReduceUMaxOp::NAME, VectorReduceUMaxOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
-                        _ => self.val(VectorReduceUMinOp::DIALECT, VectorReduceUMinOp::NAME, VectorReduceUMinOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state()),
+                        0 => self.val(VectorReduceMulOp::DIALECT, VectorReduceMulOp::NAME, VectorReduceMulOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                        3 => self.val(VectorReduceSMaxOp::DIALECT, VectorReduceSMaxOp::NAME, VectorReduceSMaxOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                        4 => self.val(VectorReduceSMinOp::DIALECT, VectorReduceSMinOp::NAME, VectorReduceSMinOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                        5 => self.val(VectorReduceUMaxOp::DIALECT, VectorReduceUMaxOp::NAME, VectorReduceUMaxOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
+                        _ => self.val(VectorReduceUMinOp::DIALECT, VectorReduceUMinOp::NAME, VectorReduceUMinOp { in_: v, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())),
                     };
                     self.store(V::Imm(r), daddr, dl)?;
                     return Ok(true);
@@ -3438,14 +3438,14 @@ or rax, rdx"), ty: None },
                     let x = self.lane(a, s, i)?;
                     let (lhs, rhs, res) = (acc, x, t.clone());
                     acc = match (kind, fl) {
-                        (0, true) => self.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+                        (0, true) => self.val(FMulOp::DIALECT, FMulOp::NAME, FMulOp { lhs, rhs, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
                         (0, false) => self.bin(Bin::Mul, acc, x, res),
-                        (1, _) => self.val(MaxNumOp::DIALECT, MaxNumOp::NAME, MaxNumOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        (2, _) => self.val(MinNumOp::DIALECT, MinNumOp::NAME, MinNumOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        (3, _) => self.val(SMaxOp::DIALECT, SMaxOp::NAME, SMaxOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        (4, _) => self.val(SMinOp::DIALECT, SMinOp::NAME, SMinOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        (5, _) => self.val(UMaxOp::DIALECT, UMaxOp::NAME, UMaxOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
-                        _ => self.val(UMinOp::DIALECT, UMinOp::NAME, UMinOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state()),
+                        (1, _) => self.val(MaxNumOp::DIALECT, MaxNumOp::NAME, MaxNumOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+                        (2, _) => self.val(MinNumOp::DIALECT, MinNumOp::NAME, MinNumOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+                        (3, _) => self.val(SMaxOp::DIALECT, SMaxOp::NAME, SMaxOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+                        (4, _) => self.val(SMinOp::DIALECT, SMinOp::NAME, SMinOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+                        (5, _) => self.val(UMaxOp::DIALECT, UMaxOp::NAME, UMaxOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
+                        _ => self.val(UMinOp::DIALECT, UMinOp::NAME, UMinOp { a: acc, b: x, res: self.ssa.interners().legacy_ty(&res), ..Default::default() }.state(self.ssa.interners())),
                     };
                 }
                 self.store(V::Imm(acc), daddr, dl)?;
@@ -3474,7 +3474,7 @@ or rax, rdx"), ty: None },
                     let mut mask: Vec<i128> = idx.iter().map(|&k| u64::from(k)).map(|k| if k < n { k } else { w + k - n }).map(i128::from).collect();
                     let filled = mask.len() as u64;
                     mask.extend((filled..w).map(i128::from));
-                    let r = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: va, v2: vb, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &t)), ..Default::default() }.state());
+                    let r = self.val(ShuffleVectorOp::DIALECT, ShuffleVectorOp::NAME, ShuffleVectorOp { v1: va, v2: vb, mask: build::dense_array(32, &mask), res: self.ssa.interners().legacy_ty(&Self::vec_ty(w, &t)), ..Default::default() }.state(self.ssa.interners()));
                     if let Some(d) = daddr {
                         self.vstore(r, d, m, s);
                     }
@@ -3495,7 +3495,7 @@ or rax, rdx"), ty: None },
                 let mut vals = Vec::with_capacity(m as usize);
                 for i in 0..m {
                     let ka = self.gep_in(self.cur, idx, 4 * i);
-                    let k = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ka, res: mliruno::context::Ty::I32, ..Default::default() }.state());
+                    let k = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: ka, res: mliruno::context::Ty::I32, ..Default::default() }.state(self.ssa.interners()));
                     let k = self.int_resize(k, &Type::int(32), &isz, false);
                     let c = self.icmp(P::Ult, k, nn);
                     let base = self.select(c, a, b, build::ptr());
@@ -3511,7 +3511,7 @@ or rax, rdx"), ty: None },
                 let t = self.mem_ty(s)?;
                 let zero = self.int_const(&t, 0);
                 let all = name == "simd_reduce_all";
-                let mut acc = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(all), res: self.ssa.interners().legacy_ty(&i1), ..Default::default() }.state());
+                let mut acc = self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(all), res: self.ssa.interners().legacy_ty(&i1), ..Default::default() }.state(self.ssa.interners()));
                 for i in 0..n {
                     let x = self.lane(a, s, i)?;
                     let c = self.icmp(P::Ne, x, zero);
@@ -3529,15 +3529,15 @@ or rax, rdx"), ty: None },
         let tys = [build::ptr(), build::ptr(), self.cx.isize_ty()];
         self.declare("memcmp", &tys, Some(&Type::int(32)));
         let c = CallOp { callee_operands: vec![a, b, n], callee: Some(sym_attr("memcmp")), op_bundle_sizes: build::dense_array(32, &[]), result: vec![mliruno::context::Ty::I32], ..Default::default() };
-        self.val(CallOp::DIALECT, CallOp::NAME, c.state())
+        self.val(CallOp::DIALECT, CallOp::NAME, c.state(self.ssa.interners()))
     }
 
     /// 同 function.rs 的 `volatile_load`
     fn volatile_load(&mut self, addr: ValueId, s: Scalar) -> C<ValueId> {
         let mt = self.mem_ty(s)?;
-        let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, volatile_: true, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state());
+        let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, volatile_: true, res: self.ssa.interners().legacy_ty(&mt), ..Default::default() }.state(self.ssa.interners()));
         if matches!(s.primitive(), Primitive::Bool) {
-            Ok(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: mliruno::context::Ty::I1, ..Default::default() }.state()))
+            Ok(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: v, res: mliruno::context::Ty::I1, ..Default::default() }.state(self.ssa.interners())))
         } else {
             Ok(v)
         }
@@ -3546,8 +3546,8 @@ or rax, rdx"), ty: None },
     /// 同 function.rs 的 `volatile_store`
     fn volatile_store(&mut self, v: ValueId, addr: ValueId, s: Scalar) -> C<()> {
         self.mem_ty(s)?;
-        let v = if matches!(s.primitive(), Primitive::Bool) { self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I8, ..Default::default() }.state()) } else { v };
-        self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, volatile_: true, ..Default::default() }.state());
+        let v = if matches!(s.primitive(), Primitive::Bool) { self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I8, ..Default::default() }.state(self.ssa.interners())) } else { v };
+        self.push(StoreOp::DIALECT, StoreOp::NAME, StoreOp { value: v, addr, volatile_: true, ..Default::default() }.state(self.ssa.interners()));
         Ok(())
     }
 
@@ -3588,7 +3588,7 @@ or rax, rdx"), ty: None },
         let esz = el.size.bytes();
         if let (V::Imm(x), Repr::Scalar(s), 1) = (v, self.repr(el), esz) {
             let t = self.imm_ty(s)?;
-            let b = if t == Type::int(1) { self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: x, res: mliruno::context::Ty::I8, ..Default::default() }.state()) } else { x };
+            let b = if t == Type::int(1) { self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: x, res: mliruno::context::Ty::I8, ..Default::default() }.state(self.ssa.interners())) } else { x };
             let b = self.int_resize(b, &Type::int(8), &Type::int(32), false);
             let k = self.int_const(&isz, i128::from(n));
             self.libcall("memset", &[(addr, build::ptr()), (b, Type::int(32)), (k, isz)]);
@@ -3614,22 +3614,22 @@ or rax, rdx"), ty: None },
         self.cur = start;
         let h_ty = self.ssa.interners().legacy_ty(&isz);
         let i = self.ssa.block_mut(head).insert_arg(0, h_ty, None);
-        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: head, dest_operands: vec![zero], ..Default::default() }.state());
+        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: head, dest_operands: vec![zero], ..Default::default() }.state(self.ssa.interners()));
         self.cur = head;
         let c = self.icmp(ICmpPredicate::Ult, i, end);
-        self.push(CondBrOp::DIALECT, CondBrOp::NAME, CondBrOp { condition: c, true_dest: body, false_dest: done, ..Default::default() }.state());
+        self.push(CondBrOp::DIALECT, CondBrOp::NAME, CondBrOp { condition: c, true_dest: body, false_dest: done, ..Default::default() }.state(self.ssa.interners()));
         self.cur = body;
         let a = self.gep_dyn(addr, i, esz, GEP_INBOUNDS_NUW);
         self.store(v, Some(a), el)?;
         let i1 = self.bin(Bin::Add, i, one, isz);
-        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: head, dest_operands: vec![i1], ..Default::default() }.state());
+        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest: head, dest_operands: vec![i1], ..Default::default() }.state(self.ssa.interners()));
         self.cur = done;
         Ok(())
     }
 
     fn br(&mut self, bb: BasicBlock) {
         let dest = self.blocks[bb.as_usize()];
-        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest, ..Default::default() }.state());
+        self.push(BrOp::DIALECT, BrOp::NAME, BrOp { dest, ..Default::default() }.state(self.ssa.interners()));
     }
 
     /// 同 function.rs 的 `ret`（外部调用约定的短向量除外：那种函数整个没覆盖）
@@ -3639,25 +3639,25 @@ or rax, rdx"), ty: None },
             Repr::Mem if self.foreign && self.c_vec(l) => {
                 let addr = self.locals[0].expect("返回值有地址");
                 let vt = self.c_vec_ty(l)?;
-                let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state());
-                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![v], ..Default::default() }.state());
+                let v = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr, res: self.ssa.interners().legacy_ty(&vt), ..Default::default() }.state(self.ssa.interners()));
+                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![v], ..Default::default() }.state(self.ssa.interners()));
             }
             Repr::Zst | Repr::Mem => {
-                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp::default().state());
+                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp::default().state(self.ssa.interners()));
             }
             Repr::Scalar(s) => {
                 let addr = self.locals[0].expect("返回值有地址");
                 let v = self.load_scalar(addr, s)?;
-                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![v], ..Default::default() }.state());
+                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![v], ..Default::default() }.state(self.ssa.interners()));
             }
             Repr::Pair(a, b, _) => {
                 let addr = self.locals[0];
                 let V::Pair(x, y) = self.load(addr, l)? else { return Err(Uncovered::any()) };
                 let st = build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?);
-                let u = self.val(UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state());
-                let u = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: x, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state());
-                let u = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: y, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state());
-                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![u], ..Default::default() }.state());
+                let u = self.val(UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state(self.ssa.interners()));
+                let u = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: x, position: build::dense_array(64, &[0]), res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state(self.ssa.interners()));
+                let u = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: y, position: build::dense_array(64, &[1]), res: self.ssa.interners().legacy_ty(&st), ..Default::default() }.state(self.ssa.interners()));
+                self.push(ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![u], ..Default::default() }.state(self.ssa.interners()));
             }
         }
         Ok(())

@@ -22,6 +22,6 @@ impl<'a> IRParse<'a> for SpecializeOp {
 
 impl IRPrint for SpecializeOp {
     fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        syntax::print_semi_op(p, ssa, &self.state(), &[("emit_category", "false")])
+        syntax::print_semi_op(p, ssa, &self.state(ssa.interners()), &[("emit_category", "false")])
     }
 }

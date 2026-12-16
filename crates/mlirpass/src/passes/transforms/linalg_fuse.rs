@@ -611,7 +611,7 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let result_tensors: Vec<Ty> = new_outputs.iter().map(|&v| ssa.value(v).ty()).filter(|t| TensorType::try_from(*t).is_ok()).map(|t| ssa.interners().legacy_ty(t)).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
         let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(&new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
-        let mut st = ng.state();
+        let mut st = ng.state(rw.ctx().interners());
         st.attrs = attrs;
         st.loc = rw.ssa().op(op).loc().cloned();
         let new = rw.create_state(String::from("linalg.generic"), st, At::Before(op));

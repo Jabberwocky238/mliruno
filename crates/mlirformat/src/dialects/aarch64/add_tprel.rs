@@ -43,7 +43,7 @@ impl<'a> Op<'a> for AddTprel {
     const NAME: &str = "add_tprel";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs = self.sym.attrs();
         if self.hi {
             attrs.push(flag("hi"));

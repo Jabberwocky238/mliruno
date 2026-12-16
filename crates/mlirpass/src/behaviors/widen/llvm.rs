@@ -44,7 +44,7 @@ fn float_res(ssa: &SsaCfg<'_>, at: OpId, op: VecOp) -> Option<Lanes> {
 /// 在 `at` 处插入 op `x`，给出它的结果
 fn put<'a, T: Op<'a>>(ssa: &mut SsaCfg<'a>, x: &T, at: At) -> ValueId {
     let name: alloc::string::String = [T::DIALECT, ".", T::NAME].concat();
-    let o = ssa.create(mlircontext::Str::from(name), x.state());
+    let o = ssa.create(mlircontext::Str::from(name), x.state(ssa.interners()));
     ssa.op_mut(o).insert(at);
     ssa.op(o).result(0)
 }

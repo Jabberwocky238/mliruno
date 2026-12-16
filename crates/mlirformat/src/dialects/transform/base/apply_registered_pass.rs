@@ -56,7 +56,7 @@ impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
 impl IRPrint for ApplyRegisteredPassOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", self.pass_name);
         if let Some(Attribute::Dict(d)) = &self.options
             && !d.is_empty()

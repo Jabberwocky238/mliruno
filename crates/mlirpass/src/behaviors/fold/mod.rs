@@ -152,7 +152,7 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
     fn state<'a>(&self, ssa: &SsaCfg<'a>, value: &Attribute<'static>, ty: Ty) -> Option<(String, OperationState<'a>)> {
         let t = T::materialize(ssa, value, ty)?;
-        Some((Typed::<T>::name(), t.state()))
+        Some((Typed::<T>::name(), t.state(ssa.interners())))
     }
 }
 

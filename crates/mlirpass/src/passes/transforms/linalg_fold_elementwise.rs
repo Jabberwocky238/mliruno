@@ -95,7 +95,7 @@ impl LinalgFoldIntoElementwise {
         }
         new_maps.extend(maps.last().cloned());
         let new = linalg::Elementwise { inputs, outputs: e.outputs.clone(), kind: e.kind.clone(), indexing_maps: Some(maps_attr(&new_maps)), result_tensors: e.result_tensors.clone(), ..Default::default() };
-        let new = place(cx, ssa, "elementwise", new.state(), op);
+        let new = place(cx, ssa, "elementwise", new.state(ssa.interners()), op);
         move_body(ssa, e.region, new);
         replace(ssa, op, new);
         Some(new)

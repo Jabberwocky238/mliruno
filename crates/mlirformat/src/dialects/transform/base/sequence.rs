@@ -71,7 +71,7 @@ impl<'a> IRParse<'a> for SequenceOp {
 impl IRPrint for SequenceOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = String::from(" ");
         if let Some(r) = self.root {
             out.push_str(&p.value(r));

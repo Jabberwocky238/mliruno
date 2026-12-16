@@ -15,6 +15,11 @@ use mlircontext::Slot;
 
 /// 寄存器类型：`!aarch64.x<5>`、`!riscv.x<10>` 这类值类型在 Rust 里的样子。
 pub trait Reg: Sized + Copy + Default {
+    /// 寄存器类型的驻留句柄（当场驻留，[`Op::state`](mlircontext::Op::state) 用）
+    fn ty(self, itn: &mlircontext::Interners) -> mlircontext::Ty {
+        itn.legacy_ty(&self.to_type())
+    }
+
     /// 从值的类型读；不是本类寄存器为 `Err`
     fn from_type(t: &Type<'_>) -> Result<Self, ()>;
 

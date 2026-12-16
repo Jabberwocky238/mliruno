@@ -47,7 +47,7 @@ impl IRPrint for PadTilingInterfaceOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {} to", p.value(self.target));
         if self.static_padding_sizes.is_some() {
             out.push_str(&format!(" padding_sizes {}", syntax::show_list(p, &self.padding_sizes, self.static_padding_sizes.as_ref())));

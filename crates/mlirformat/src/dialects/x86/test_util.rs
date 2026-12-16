@@ -63,7 +63,7 @@ where
         p.set_sdm(sdm.clone());
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
         assert_eq!(mc(&t, &ctx, &ssa, sdm.clone()).unwrap(), bytes, "`{asm}` 的编码");
-        let op = ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state());
+        let op = ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(ssa.interners()));
         ssa.op_mut(op).insert(At::End(top));
         assert_eq!(ssa.op(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 

@@ -56,7 +56,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
         ..FuncOp::default()
     };
     let top = ssa.top();
-    let op = ssa.create("func.func", func.state());
+    let op = ssa.create("func.func", func.state(ssa.interners()));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);
     fill(ssa, r);
@@ -461,7 +461,7 @@ fn implicit_operands() {
         implicit_uses: alloc::vec![a0],
         implicit_defs: alloc::vec![AnyReg::X(Gpr::x(10)), AnyReg::F(Fpr::f(10))],
     };
-    let c = ssa.create("riscv.call", call.state());
+    let c = ssa.create("riscv.call", call.state(ssa.interners()));
     ssa.op_mut(c).insert(At::Before(ops[1]));
     let new = ssa.op(c).result(0);
     ssa.value_mut(ssa.op(ops[1]).result(0)).replace_all_uses(new);
@@ -470,7 +470,7 @@ fn implicit_operands() {
     // ret 读调用返回的 a0
     let ret = ssa.op(ops[2]).get::<Jr>().unwrap();
     let ret = Jr { implicit_uses: alloc::vec![ssa.op(c).result(1)], ..ret };
-    let j = ssa.create("riscv.jr", ret.state());
+    let j = ssa.create("riscv.jr", ret.state(ssa.interners()));
     ssa.op_mut(j).insert(At::Before(ops[2]));
     ssa.op_mut(ops[2]).erase();
     assert_eq!(ssa.op(j).get::<Jr>().as_ref(), Some(&ret));

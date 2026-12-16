@@ -160,7 +160,7 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
         ..Default::default()
     };
     let name = alloc::format!("{}.{}", <linalg::Generic as Op<'static>>::DIALECT, <linalg::Generic as Op<'static>>::NAME);
-    let mut st = g.state();
+    let mut st = g.state(ssa.interners());
     // 同 MLIR：属性字典按名字有序
     st.attrs = ssa.op(op).attrs().to_vec();
     st.attrs.sort_by(|a, b| a.name.cmp(&b.name));

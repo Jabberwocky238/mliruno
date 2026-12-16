@@ -15,7 +15,7 @@ impl<'a> Op<'a> for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         OperationState::default().operand(self.lhs).operand(self.rhs).result(self.ty.clone())
     }
 
@@ -59,7 +59,7 @@ impl<'a> Op<'a> for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         OperationState::default().result(self.ty.clone())
     }
 

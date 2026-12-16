@@ -29,7 +29,7 @@ impl<'a> Op<'a> for LandingPad {
     const NAME: &str = "landing_pad";
     const DIALECT: &str = "riscv";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs = alloc::vec![NamedAttr { name: Str::from("personality"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.personality.clone())])) }];
         if self.catch_all {
             attrs.push(NamedAttr { name: Str::from("catch_all"), value: None });

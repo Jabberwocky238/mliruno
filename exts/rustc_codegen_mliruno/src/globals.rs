@@ -120,7 +120,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
             let Attribute::SymbolRef(path) = &a.global_name else { continue };
             let Some(k) = path.first().and_then(|p| placeholder(p)) else { continue };
             let Some(name) = names.get(k) else { continue };
-            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res, ..Default::default() }.state());
+            let new = ssa.create(format!("{}.{}", AddressOfOp::DIALECT, AddressOfOp::NAME), AddressOfOp { global_name: sym_attr(name), res: a.res, ..Default::default() }.state(ssa.interners()));
             ssa.op_mut(new).insert(mliruno::format::At::Before(o));
             let (old, now) = (ssa.op(o).result(0), ssa.op(new).result(0));
             ssa.value_mut(old).replace_all_uses(now);
@@ -253,7 +253,9 @@ impl<'tcx, 's> Unit<'tcx, 's> {
         };
         if ptrs.is_empty() {
             let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
-            self.built.as_mut().expect("CGU 的 Unit 才生成全局量").top(GlobalOp::DIALECT, GlobalOp::NAME, op.state());
+            let built = self.built.as_mut().expect("CGU 的 Unit 才生成全局量");
+            let st = op.state(built.ssa.interners());
+            built.top(GlobalOp::DIALECT, GlobalOp::NAME, st);
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -291,21 +293,21 @@ impl<'tcx, 's> Unit<'tcx, 's> {
             }
         }
         let built = self.built.as_mut().expect("CGU 的 Unit 才生成全局量");
-        let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state());
+        let g = built.top(GlobalOp::DIALECT, GlobalOp::NAME, global(ty.clone(), None).state(built.ssa.interners()));
         let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
-        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: built.ssa.interners().legacy_ty(&ty), ..Default::default() }.state()));
+        let mut acc = res(built.push(b, UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: built.ssa.interners().legacy_ty(&ty), ..Default::default() }.state(built.ssa.interners())));
         let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
             let v = match *p {
                 Piece::Bytes(s, e) => {
                     let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: built.ssa.interners().legacy_ty(&elems[i]), ..Default::default() };
-                    res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()))
+                    res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state(built.ssa.interners())))
                 }
                 Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
                     (Target::Symbol(name), addend) => {
                         let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
-                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()));
+                        let base = res(built.push(b, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(built.ssa.interners())));
                         if addend == 0 {
                             base
                         } else {
@@ -316,20 +318,20 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                                 res: built.ssa.interners().legacy_ty(&build::ptr()),
                                 ..Default::default()
                             };
-                            res(built.push(b, GEPOp::DIALECT, GEPOp::NAME, gep.state()))
+                            res(built.push(b, GEPOp::DIALECT, GEPOp::NAME, gep.state(built.ssa.interners())))
                         }
                     }
                     (Target::Dangling(align), addend) => {
                         let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: built.ssa.interners().legacy_ty(&Type::int(64)), ..Default::default() };
-                        let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state()));
-                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state()))
+                        let c = res(built.push(b, ConstantOp::DIALECT, ConstantOp::NAME, c.state(built.ssa.interners())));
+                        res(built.push(b, IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: built.ssa.interners().legacy_ty(&build::ptr()), ..Default::default() }.state(built.ssa.interners())))
                     }
                 },
             };
             let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: built.ssa.interners().legacy_ty(&ty), ..Default::default() };
-            acc = res(built.push(b, InsertValueOp::DIALECT, InsertValueOp::NAME, ins.state()));
+            acc = res(built.push(b, InsertValueOp::DIALECT, InsertValueOp::NAME, ins.state(built.ssa.interners())));
         }
-        built.push(b, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state());
+        built.push(b, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state(built.ssa.interners()));
         Ok(())
     }
 
@@ -348,7 +350,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                     function_type: Attribute::Type(build::func_type(&d.params, d.ret.as_ref())),
                     ..Default::default()
                 };
-                decls.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state());
+                decls.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state(decls.ssa.interners()));
                 declared.insert(sym.clone());
             }
         }
@@ -361,7 +363,7 @@ impl<'tcx, 's> Unit<'tcx, 's> {
                     thread_local_: tls,
                     ..Default::default()
                 };
-                decls.top(GlobalOp::DIALECT, GlobalOp::NAME, g.state());
+                decls.top(GlobalOp::DIALECT, GlobalOp::NAME, g.state(decls.ssa.interners()));
                 declared.insert(sym.clone());
             }
         }

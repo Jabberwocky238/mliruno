@@ -36,7 +36,7 @@ impl<'a> IRParse<'a> for PackOp {
 impl IRPrint for PackOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let d = syntax::dict(p, &s, &["static_packed_sizes"], &[], false);
         format!(" {} packed_sizes = {}{d}{}", p.value(self.target), syntax::show_list(p, &self.packed_sizes, self.static_packed_sizes.as_ref()), syntax::show_fn(ssa, &s))
     }

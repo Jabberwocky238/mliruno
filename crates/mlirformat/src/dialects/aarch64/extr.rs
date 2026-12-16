@@ -53,7 +53,7 @@ impl<'a> Op<'a> for Extr {
     const NAME: &str = "extr";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self) -> OperationState<'a> {
+    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
         OperationState {
             attrs: vec![NamedAttr::int("lsb", self.lsb.into())],
             ..OperationState::default()

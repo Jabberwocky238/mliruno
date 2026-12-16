@@ -136,21 +136,21 @@ fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenU
             function_type: Attribute::Type(build::func_type(&[], None)),
             ..Default::default()
         };
-        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state());
+        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, f.state(b.ssa.interners()));
     }
     if !declared(&start_sym) {
-        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state());
+        b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func(&start_sym, &[ptr.clone(), isz.clone(), ptr.clone(), Type::int(8)], &isz).state(b.ssa.interners()));
     }
     let i32_ = Type::int(32);
-    let main = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state());
+    let main = b.top(LLVMFuncOp::DIALECT, LLVMFuncOp::NAME, func("main", &[i32_.clone(), ptr.clone()], &i32_).state(b.ssa.interners()));
     let e = b.add_block(main, 0);
     let argc = b.arg(e, i32_.clone());
     let argv = b.arg(e, ptr.clone());
     let res = |v: Option<ValueId>| v.expect("op 有结果");
     let global_name = sym_attr(&main_sym);
-    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state()));
-    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: b.ssa.interners().legacy_ty(&isz), ..Default::default() }.state()));
-    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }.state()));
+    let f = res(b.push(e, AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name, res: b.ssa.interners().legacy_ty(&ptr), ..Default::default() }.state(b.ssa.interners())));
+    let n = res(b.push(e, SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: argc, res: b.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(b.ssa.interners())));
+    let s = res(b.push(e, ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: b.ssa.interners().legacy_ty(&Type::int(8)), ..Default::default() }.state(b.ssa.interners())));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
         callee: Some(sym_attr(&start_sym)),
@@ -158,8 +158,8 @@ fn entry_wrapper<'tcx, 's>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenU
         result: vec![b.ssa.interners().legacy_ty(&isz)],
         ..Default::default()
     };
-    let r = res(b.push(e, CallOp::DIALECT, CallOp::NAME, call.state()));
-    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: b.ssa.interners().legacy_ty(&i32_), ..Default::default() }.state()));
-    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state());
+    let r = res(b.push(e, CallOp::DIALECT, CallOp::NAME, call.state(b.ssa.interners())));
+    let t = res(b.push(e, TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: r, res: b.ssa.interners().legacy_ty(&i32_), ..Default::default() }.state(b.ssa.interners())));
+    b.push(e, ReturnOp::DIALECT, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state(b.ssa.interners()));
     Some(())
 }

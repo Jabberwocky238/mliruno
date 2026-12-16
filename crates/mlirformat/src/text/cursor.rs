@@ -1374,7 +1374,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 用于读入时造出文本里省略的部分（如 linalg 命名 op 的函数体）。
     pub fn emit<T: mlircontext::Op<'a>>(&mut self, ssa: &mut SsaCfg<'a>, b: BlockId, op: &T) -> Option<ValueId> {
         let name = format!("{}.{}", T::DIALECT, T::NAME);
-        let mut state = op.state();
+        let mut state = op.state(ssa.interners());
         state.kind = self.dialects.kind_of(&name);
         let id = ssa.create(Str::from(name), state);
         ssa.op_mut(id).insert(At::End(b));
@@ -1405,7 +1405,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if ssa.block(last).last_op().is_some_and(|o| ssa.op(o).name() == terminator) {
             return;
         }
-        let regions = self.dialects.lookup(terminator).map(|e| (e.ir.default_state)().regions).unwrap_or_default();
+        let regions = self.dialects.lookup(terminator).map(|e| (e.ir.default_state)(ssa.interners()).regions).unwrap_or_default();
         let state = OperationState { kind: self.dialects.kind_of(terminator), regions, ..OperationState::default() };
         let t = ssa.create(terminator, state);
         // 带 region 的终结符（`scf.forall.in_parallel`）：各 region 建一个空块（同 MLIR 的 build）

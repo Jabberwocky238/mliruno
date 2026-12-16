@@ -20,6 +20,6 @@ impl<'a> IRParse<'a> for GeneralizeOp {
 
 impl IRPrint for GeneralizeOp {
     fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        syntax::print_semi_op(p, ssa, &self.state(), &[])
+        syntax::print_semi_op(p, ssa, &self.state(ssa.interners()), &[])
     }
 }

@@ -53,7 +53,7 @@ impl IRPrint for PadOp {
 
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let s = self.state();
+        let s = self.state(ssa.interners());
         let mut out = format!(" {}", p.value(self.target));
         if self.static_pad_to_multiple_of.is_some() {
             out.push_str(&format!(" pad_to_multiple_of {}", syntax::show_list(p, &self.pad_to_multiple_of, self.static_pad_to_multiple_of.as_ref())));

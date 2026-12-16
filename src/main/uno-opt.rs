@@ -1802,7 +1802,7 @@ fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
     }
     let module = builtin::ModuleOp::default();
     let name = format!("{}.{}", <builtin::ModuleOp as Op<'_>>::DIALECT, <builtin::ModuleOp as Op<'_>>::NAME);
-    let mut state = Op::state(&module);
+    let mut state = Op::state(&module, ssa.interners());
     state.kind = dialects.kind_of(&name);
     let m = ssa.create(name, state);
     let r = ssa.op(m).region(0);
