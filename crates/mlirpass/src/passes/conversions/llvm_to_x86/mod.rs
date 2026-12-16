@@ -124,9 +124,10 @@ impl SelectTarget for X86Select {
     /// 铺满倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时下标、元素常量都还在
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         // `llvm.resume` 也最后：要落地块已转换（取它的异常指针）
-        if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() {
+        // 零向量同常量：使用者（`icmp slt x, 0`）要认得出它
+        if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() || zero_vector(ssa, o) {
             2
-        } else if splat_like(ssa, o) {
+        } else if splat_like(ssa, o) || sign_mask(ssa, o) {
             1
         } else {
             0
@@ -178,6 +179,20 @@ fn splat_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     op.get::<llvm::ShuffleVectorOp>().is_some_and(|s| {
         seed(s.v1) && matches!(&s.mask, mlircontext::Attribute::DenseArray { values, .. } if values.iter().all(|&m| m == 0))
     })
+}
+
+/// 零向量 `llvm.mlir.zero : vector<..>`
+fn zero_vector(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    ssa.op(o).is::<llvm::ZeroOp>() && matches!(ssa.value(ssa.op(o).result(0)).ty(), Type::Shaped(_))
+}
+
+/// 取各道符号位的比较 `icmp slt x, 0`，结果有 `bitcast` 成整数的使用者（movemask）：放到使用者之后转换，使用者直接从 `x` 取
+/// 符号位（`vec.rs` 的 `mask_bits`），比较没别人用就删了
+fn sign_mask(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    let Some(c) = ssa.op(o).get::<llvm::ICmpOp>() else { return false };
+    c.predicate == llvm::ICmpPredicate::Slt
+        && ssa.value(c.rhs).defining_op().is_some_and(|z| zero_vector(ssa, z))
+        && ssa.value(ssa.op(o).result(0)).uses().iter().any(|u| ssa.op(u.op).is::<llvm::BitcastOp>())
 }
 
 /// 有副作用的 x86 op（结果没人用也不能删）：调用、原子读改写、系统指令
