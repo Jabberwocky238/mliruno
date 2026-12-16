@@ -171,8 +171,7 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
         }
         b.rw().create(&vector::YieldOp { operands: kept.clone(), ..Default::default() }, y);
         b.rw().erase(y);
-        let types: Vec<Type<'static>> = kept.iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
-        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let results_ty: Vec<Ty> = kept.iter().map(|&v| b.ssa().value(v).ty_id()).collect();
         let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: results_ty, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.mask_region, dst);

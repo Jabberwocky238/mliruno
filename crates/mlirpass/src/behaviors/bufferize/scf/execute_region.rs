@@ -75,9 +75,9 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
     /// 建结果为 yield 的值类型的新 op，region 挪过去；结果依次用 `to_tensor` 包回
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
-        let types: Vec<Type<'static>> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
+        let types: Vec<Ty> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty_id()).collect();
         let blocks = b.ssa().region(self.region).blocks().to_vec();
-        let result_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let result_ty = types;
         let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: result_ty, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.region, dst);

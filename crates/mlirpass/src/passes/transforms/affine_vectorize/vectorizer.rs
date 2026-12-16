@@ -415,7 +415,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
                 inits.push(self.put_value(&arith::Constant { value, result: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() }));
             }
         }
-        let types: Vec<Type<'static>> = inits.iter().map(|&v| self.ssa().value(v).ty().owned()).collect();
+        let types: Vec<Ty> = inits.iter().map(|&v| self.ssa().value(v).ty_id()).collect();
         let lower_bound_operands = f.lower_bound_operands.iter().map(|&v| self.scalar(v)).collect();
         let upper_bound_operands = f.upper_bound_operands.iter().map(|&v| self.scalar(v)).collect();
         let n = self.put(&affine::ForOp {
@@ -425,13 +425,13 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             lower_bound_map: f.lower_bound_map.clone(),
             upper_bound_map: f.upper_bound_map.clone(),
             step: Attribute::of_int(new_step as i128, Type::Index),
-            results: types.iter().map(|t| self.ssa().interners().legacy_ty(t)).collect(),
+            results: types.clone(),
             ..Default::default()
         });
         let r = self.ssa().op(n).region(0);
         let body = self.rw.add_block(r);
         let iv = self.rw.add_arg(body, mlircontext::Ty::INDEX);
-        let args: Vec<ValueId> = types.iter().map(|t| { let h_ty = self.rw.ssa().interners().legacy_ty(&t); self.rw.add_arg(body, h_ty) }).collect();
+        let args: Vec<ValueId> = types.iter().map(|&t| self.rw.add_arg(body, t)).collect();
         self.register_op(o, n);
         let old_body = self.an().body(o);
         let old_args = self.ssa().block(old_body).args().to_vec();

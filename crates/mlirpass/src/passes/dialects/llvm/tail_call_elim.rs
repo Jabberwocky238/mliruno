@@ -210,9 +210,9 @@ fn eliminate(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, body: RegionId, name: &str) {
     }
     let ret_ty: Option<Type<'static>> = sites.iter().find_map(|s| s.acc.map(|(o, _, _)| mlircontext::IntoStatic::into_static(ssa.op(o).results().first().map(|&r| ssa.value(r).ty().clone()).expect("a result"))));
     // 新入口：接函数参数，跳到原入口（成了循环头）
-    let arg_tys: Vec<Type<'_>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone()).collect();
+    let arg_tys: Vec<mlircontext::Ty> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty_id()).collect();
     let new_entry = ssa.region_mut(body).insert_block(0);
-    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| { let h_ty = ssa.interners().legacy_ty(&t); ssa.block_mut(new_entry).add_arg(h_ty, None) }).collect();
+    let mut init: Vec<ValueId> = arg_tys.into_iter().map(|t| ssa.block_mut(new_entry).add_arg(t, None)).collect();
     let acc = match (kind, &ret_ty) {
         (Some(k), Some(ty)) => {
             let w = ty.scalar_int_width().unwrap_or(64);
