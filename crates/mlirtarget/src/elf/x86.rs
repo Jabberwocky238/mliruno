@@ -31,6 +31,7 @@ pub(super) const X86_64_RELOCS: &[Row] = &[
     (X86Fixups::REL8, 15, 1, true),    // R_X86_64_PC8
     (X86Fixups::GOTPCREL, 9, 4, true),       // R_X86_64_GOTPCREL
     (X86Fixups::REX_GOTPCRELX, 42, 4, true), // R_X86_64_REX_GOTPCRELX
+    (X86Fixups::TPOFF32, 23, 4, false),      // R_X86_64_TPOFF32
 ];
 
 pub(super) const I386_RELOCS: &[Row] = &[

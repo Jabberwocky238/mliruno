@@ -22,6 +22,7 @@ mod emit;
 mod float;
 mod intr;
 mod rotate;
+mod tls;
 mod mem;
 mod vec;
 mod isel;
@@ -64,6 +65,7 @@ impl InstructionSelect<X86Select> {
         crate::behaviors::register_atomic(&mut rules, isel::X86);
         vec::register(&mut rules);
         asm::register(&mut rules);
+        tls::register(&mut rules);
         Self::with_rules(X86Select, rules)
     }
 }

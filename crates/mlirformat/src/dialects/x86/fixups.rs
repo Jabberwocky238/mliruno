@@ -26,6 +26,8 @@ const ABS64: FixupKind = FixupKind(6);
 const GOTPCREL: FixupKind = FixupKind(8);
 /// 4 字节 PC 相对、经 GOT、可松弛（带 REX 的 `mov`）
 const REX_GOTPCRELX: FixupKind = FixupKind(9);
+/// 4 字节、线程局部量相对线程指针的偏移（Local Exec 的 `x@TPOFF`）
+const TPOFF32: FixupKind = FixupKind(10);
 
 /// x86 的 fixup 回填
 #[derive(Debug, Default)]
@@ -42,6 +44,7 @@ impl X86Fixups {
     pub const ABS64: FixupKind = ABS64;
     pub const GOTPCREL: FixupKind = GOTPCREL;
     pub const REX_GOTPCRELX: FixupKind = REX_GOTPCRELX;
+    pub const TPOFF32: FixupKind = TPOFF32;
 }
 
 impl Fixups for X86Fixups {
