@@ -1,5 +1,6 @@
 //! async 方言自己的结构约束（`Async.cpp` 的手写校验），写在各 op 的 `traits(..)` 里（SPEC 6.4 / 12.17.3）。报错同上游。
 
+use crate::constraint::type_constraint;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -87,30 +88,42 @@ impl Constraint<(&Vec<ValueId>,)> for AsyncReturn {
 
 // 方言自己的类型约束（`AsyncTypes.td`），在 `traits(..)` 里写 `AnyTypeOf<名字>(字段)`，名字同 ODS。
 
-macro_rules! async_type {
-    ($name:ident, $mnemonic:literal, $summary:literal) => {
-        #[doc = concat!("`", stringify!($name), "`：`!", $mnemonic, "`")]
-        #[allow(non_camel_case_types)]
-        pub struct $name;
-
-        impl crate::TypeConstraint for $name {
-            fn holds(ty: &Type<'_>) -> bool {
-                is_ext(ty, $mnemonic)
-            }
-
-            fn summary() -> String {
-                String::from($summary)
-            }
-        }
-    };
-}
-
-async_type!(Async_TokenType, "async.token", "async token type");
-async_type!(Async_ValueType, "async.value", "async value type");
-async_type!(Async_GroupType, "async.group", "async group type");
-async_type!(Async_CoroIdType, "async.coro.id", "switched-resume coroutine identifier");
-async_type!(Async_CoroHandleType, "async.coro.handle", "coroutine handle");
-async_type!(Async_CoroStateType, "async.coro.state", "saved coroutine state");
+type_constraint!(
+    #[doc = "`Async_TokenType`：`!async.token`"]
+    Async_TokenType,
+    "async token type",
+    |ty| is_ext(ty, "async.token")
+);
+type_constraint!(
+    #[doc = "`Async_ValueType`：`!async.value`"]
+    Async_ValueType,
+    "async value type",
+    |ty| is_ext(ty, "async.value")
+);
+type_constraint!(
+    #[doc = "`Async_GroupType`：`!async.group`"]
+    Async_GroupType,
+    "async group type",
+    |ty| is_ext(ty, "async.group")
+);
+type_constraint!(
+    #[doc = "`Async_CoroIdType`：`!async.coro.id`"]
+    Async_CoroIdType,
+    "switched-resume coroutine identifier",
+    |ty| is_ext(ty, "async.coro.id")
+);
+type_constraint!(
+    #[doc = "`Async_CoroHandleType`：`!async.coro.handle`"]
+    Async_CoroHandleType,
+    "coroutine handle",
+    |ty| is_ext(ty, "async.coro.handle")
+);
+type_constraint!(
+    #[doc = "`Async_CoroStateType`：`!async.coro.state`"]
+    Async_CoroStateType,
+    "saved coroutine state",
+    |ty| is_ext(ty, "async.coro.state")
+);
 
 /// `Async_AnyValueOrTokenType`
 #[allow(non_camel_case_types)]

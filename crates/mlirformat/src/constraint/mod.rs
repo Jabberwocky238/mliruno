@@ -15,6 +15,8 @@ mod transform_types;
 mod type_matches;
 mod types;
 
+pub(crate) use types::type_constraint;
+
 pub use attrs::{
     AnyAttr, SymbolRefAttr, FlatSymbolRefAttr, DictionaryAttr, AffineMapAttr, TypedArrayAttr, StrArrayAttr, TypeArrayAttr, SymbolRefArrayAttr, FlatSymbolRefArrayAttr, BoolArrayAttr, AffineMapArrayAttr, DictArrayAttr, IndexListArrayAttr,
     AnyAttrOf, AnyOfAttrs, ArrayAttr, ArrayCount, ArrayMaxCount, ArrayMinCount, AttrConstraint, AttrField, BoolAttr, ConfinedAttr, DenseArrayCount, DenseArrayMaxCt, DenseArrayMinCt, DenseArrayNonNegative,

@@ -45,6 +45,27 @@ impl<T: TypeConstraint> TypeConstraint for AnyTypeOf<T> {
 }
 
 // 元组：ODS 的类型列表，任一满足
+/// 定义一个类型约束：单元结构体 `$name` 实现 [`TypeConstraint`]（summary 与判定）。各方言 constraints.rs 里
+/// 具名的类型约束都用它（op 的 `traits(..)` 按类型名引用约束，所以要生成类型，写不成普通函数）
+macro_rules! type_constraint {
+    ($(#[$m:meta])* $name:ident, $summary:literal, |$t:ident| $holds:expr) => {
+        $(#[$m])*
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+
+        impl $crate::TypeConstraint for $name {
+            fn holds($t: &mlircontext::Type<'_>) -> bool {
+                $holds
+            }
+
+            fn summary() -> alloc::string::String {
+                alloc::string::String::from($summary)
+            }
+        }
+    };
+}
+pub(crate) use type_constraint;
+
 macro_rules! any_of_tuple {
     ($($t:ident),+) => {
         impl<$($t: TypeConstraint),+> TypeConstraint for ($($t,)+) {

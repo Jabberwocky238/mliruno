@@ -1,5 +1,6 @@
 //! tosa 方言自己的类型 / 属性约束（`TosaTypesBase.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 逐字照上游。
 
+use crate::constraint::type_constraint;
 use alloc::string::String;
 
 use mlircontext::{Attribute, Dim, FloatKind, IntoStatic as _, ShapedType as _, Signedness, TensorType, Type};
@@ -77,35 +78,17 @@ fn like(t: &Type<'_>, elem: fn(&Type<'_>) -> bool) -> bool {
     }
 }
 
-/// 类型约束：名字、summary、判定
-macro_rules! tosa_type {
-    ($name:ident, $summary:literal, |$t:ident| $holds:expr) => {
-        #[allow(non_camel_case_types)]
-        pub struct $name;
-
-        impl crate::TypeConstraint for $name {
-            fn holds($t: &Type<'_>) -> bool {
-                $holds
-            }
-
-            fn summary() -> String {
-                String::from($summary)
-            }
-        }
-    };
-}
-
-tosa_type!(Tosa_Tensor, "tosa-conformant tensor of number values", |t| tosa_tensor(t, number));
-tosa_type!(Tosa_I1Tensor, "tosa-conformant tensor of 1-bit signless integer values", |t| tosa_tensor(t, |e| int_w(e, 1)));
-tosa_type!(Tosa_FloatTensor, "tosa-conformant tensor of floating-point values", |t| tosa_tensor(t, |e| matches!(e, Type::Float(_))));
-tosa_type!(Tosa_Int32Or64Tensor, "tosa-conformant tensor of 32-bit signless integer or 64-bit signless integer values", |t| tosa_tensor(t, |e| int_w(e, 32) || int_w(e, 64)));
-tosa_type!(Tosa_TensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, number)
+type_constraint!(Tosa_Tensor, "tosa-conformant tensor of number values", |t| tosa_tensor(t, number));
+type_constraint!(Tosa_I1Tensor, "tosa-conformant tensor of 1-bit signless integer values", |t| tosa_tensor(t, |e| int_w(e, 1)));
+type_constraint!(Tosa_FloatTensor, "tosa-conformant tensor of floating-point values", |t| tosa_tensor(t, |e| matches!(e, Type::Float(_))));
+type_constraint!(Tosa_Int32Or64Tensor, "tosa-conformant tensor of 32-bit signless integer or 64-bit signless integer values", |t| tosa_tensor(t, |e| int_w(e, 32) || int_w(e, 64)));
+type_constraint!(Tosa_TensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, number)
     || TensorType::try_from(t).is_ok_and(|x| x.rank().is_some_and(|r| r >= 1) && no_zero_dims(&x) && number(x.elem())));
-tosa_type!(Tosa_Tensor1D, "1-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[1]));
-tosa_type!(Tosa_Tensor3D, "3-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[3]));
-tosa_type!(Tosa_Tensor4D, "4-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[4]));
-tosa_type!(Tosa_Tensor5D, "5-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[5]));
-tosa_type!(
+type_constraint!(Tosa_Tensor1D, "1-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[1]));
+type_constraint!(Tosa_Tensor3D, "3-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[3]));
+type_constraint!(Tosa_Tensor4D, "4-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[4]));
+type_constraint!(Tosa_Tensor5D, "5-d tosa-conformant tensor", |t| unranked(t, number) || ranked_of(t, number, &[5]));
+type_constraint!(
     Tosa_ScalarIntOrFloatTensor,
     "tosa-conformant unranked tensor of unsigned integer or signless integer or floating-point values or tosa-conformant scalar tensor of unsigned integer or signless integer or floating-point values",
     |t| {
@@ -113,53 +96,53 @@ tosa_type!(
         unranked(t, e) || scalar_of(t, e)
     }
 );
-tosa_type!(
+type_constraint!(
     Tosa_ScalarTensor,
     "tosa-conformant unranked tensor of unsigned integer or signless integer or floating-point values or tosa-conformant scalar tensor of number values",
     |t| unranked(t, |e| int(e) || matches!(e, Type::Float(_))) || scalar_of(t, number)
 );
-tosa_type!(
+type_constraint!(
     Tosa_ScalarInt32Tensor,
     "tosa-conformant unranked tensor of 32-bit signless integer values or tosa-conformant scalar tensor of 32-bit signless integer values",
     |t| unranked(t, |e| int_w(e, 32)) || scalar_of(t, |e| int_w(e, 32))
 );
-tosa_type!(
+type_constraint!(
     Tosa_ScalarInt8Tensor,
     "tosa-conformant unranked tensor of 8-bit signless integer values or tosa-conformant scalar tensor of 8-bit signless integer values",
     |t| unranked(t, |e| int_w(e, 8)) || scalar_of(t, |e| int_w(e, 8))
 );
-tosa_type!(
+type_constraint!(
     Tosa_IndexTensor2D,
     "tosa-conformant unranked tensor of number values or 2D tensor of 32-bit signless integer or 64-bit signless integer values",
     |t| unranked(t, number) || ranked_of(t, |e| int_w(e, 32) || int_w(e, 64), &[2])
 );
-tosa_type!(Tosa_1DInt8Tensor, "1D tensor of 8-bit signless integer values", |t| one_d(t, |e| int_w(e, 8)));
-tosa_type!(Tosa_1DInt16Or32Tensor, "1D tensor of 16-bit signless integer or 32-bit signless integer values", |t| one_d(t, |e| int_w(e, 16) || int_w(e, 32)));
-tosa_type!(Tosa_Shape, "Shape with static rank and Index element type", |t| shape_rank(t).is_some());
-tosa_type!(Rank2TosaShape, "Tosa shape type of rank 2", |t| shape_rank(t) == Some(2));
-tosa_type!(Rank4TosaShape, "Tosa shape type of rank 4", |t| shape_rank(t) == Some(4));
-tosa_type!(Tosa_IntLike, "signless-integer-like", |t| like(t, int));
-tosa_type!(Tosa_Int8Like, "signless-integer-8-bit-like", |t| like(t, |e| int_w(e, 8)));
-tosa_type!(Tosa_MXFPDataTensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, mxfp_value)
+type_constraint!(Tosa_1DInt8Tensor, "1D tensor of 8-bit signless integer values", |t| one_d(t, |e| int_w(e, 8)));
+type_constraint!(Tosa_1DInt16Or32Tensor, "1D tensor of 16-bit signless integer or 32-bit signless integer values", |t| one_d(t, |e| int_w(e, 16) || int_w(e, 32)));
+type_constraint!(Tosa_Shape, "Shape with static rank and Index element type", |t| shape_rank(t).is_some());
+type_constraint!(Rank2TosaShape, "Tosa shape type of rank 2", |t| shape_rank(t) == Some(2));
+type_constraint!(Rank4TosaShape, "Tosa shape type of rank 4", |t| shape_rank(t) == Some(4));
+type_constraint!(Tosa_IntLike, "signless-integer-like", |t| like(t, int));
+type_constraint!(Tosa_Int8Like, "signless-integer-8-bit-like", |t| like(t, |e| int_w(e, 8)));
+type_constraint!(Tosa_MXFPDataTensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, mxfp_value)
     || TensorType::try_from(t).is_ok_and(|x| x.rank().is_some_and(|r| r >= 1) && no_zero_dims(&x) && mxfp_value(x.elem())));
-tosa_type!(Tosa_MXFPScaleTensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, mxfp_scale)
+type_constraint!(Tosa_MXFPScaleTensorAtLeast1D, "tosa-conformant tensor of at least rank 1", |t| unranked(t, mxfp_scale)
     || TensorType::try_from(t).is_ok_and(|x| x.rank().is_some_and(|r| r >= 1) && no_zero_dims(&x) && mxfp_scale(x.elem())));
-tosa_type!(
+type_constraint!(
     Tosa_MXFPDataTensor3D,
     "tosa-conformant unranked tensor of micro-scaling format number values or 3D tensor of micro-scaling format number values",
     |t| unranked(t, mxfp_value) || ranked_of(t, mxfp_value, &[3])
 );
-tosa_type!(
+type_constraint!(
     Tosa_MXFPScaleTensor3D,
     "tosa-conformant unranked tensor of micro-scaling format scale number values or 3D tensor of micro-scaling format scale number values",
     |t| unranked(t, mxfp_scale) || ranked_of(t, mxfp_scale, &[3])
 );
-tosa_type!(
+type_constraint!(
     Tosa_MXFPDataTensor4D,
     "tosa-conformant unranked tensor of micro-scaling format number values or 4D tensor of micro-scaling format number values",
     |t| unranked(t, mxfp_value) || ranked_of(t, mxfp_value, &[4])
 );
-tosa_type!(
+type_constraint!(
     Tosa_MXFPScaleTensor4D,
     "tosa-conformant unranked tensor of micro-scaling format scale number values or 4D tensor of micro-scaling format scale number values",
     |t| unranked(t, mxfp_scale) || ranked_of(t, mxfp_scale, &[4])

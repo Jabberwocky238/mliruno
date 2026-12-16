@@ -1,5 +1,6 @@
 //! gpu 方言自己的类型约束（`GPUBase.td` / `GPUOps.td`），写在各 op 的 `traits(..)` 里（SPEC 6.4）。summary 照上游。
 
+use crate::constraint::type_constraint;
 use alloc::string::String;
 
 use mlircontext::{MemRefType, ShapedType as _, Type};
@@ -9,37 +10,19 @@ fn is_gpu(ty: &Type<'_>, name: &str) -> bool {
     matches!(ty, Type::Extended(e) if e.name.strip_prefix("gpu.") == Some(name))
 }
 
-/// 类型约束：名字、summary、判定
-macro_rules! gpu_type {
-    ($name:ident, $summary:literal, |$t:ident| $holds:expr) => {
-        #[allow(non_camel_case_types)]
-        pub struct $name;
-
-        impl crate::TypeConstraint for $name {
-            fn holds($t: &Type<'_>) -> bool {
-                $holds
-            }
-
-            fn summary() -> String {
-                String::from($summary)
-            }
-        }
-    };
-}
-
 /// 元素是 i8 / i32 / f16 / f32 / f64（`GPU_MMAMemRef` 与 `gpu.subgroup_mma_store_matrix` 的源用）
 fn mma_scalar(t: &Type<'_>) -> bool {
     matches!(t, Type::Integer { width: 8 | 32, signedness: mlircontext::Signedness::Signless })
         || matches!(t, Type::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64))
 }
 
-gpu_type!(GPU_AsyncToken, "async token type", |t| is_gpu(t, "async.token"));
-gpu_type!(GPU_SparseSpMatHandle, "sparse matrix handle type", |t| is_gpu(t, "sparse.spmat_handle"));
-gpu_type!(GPU_SparseDnTensorHandle, "dense tensor handle type", |t| is_gpu(t, "sparse.dntensor_handle"));
-gpu_type!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |t| is_gpu(t, "sparse.spgemmop_handle"));
-gpu_type!(GPU_MMAMatrix, "MMAMatrix type", |t| is_gpu(t, "mma_matrix"));
-gpu_type!(GPU_NamedBarrier, "named barrier type", |t| is_gpu(t, "named_barrier"));
-gpu_type!(
+type_constraint!(GPU_AsyncToken, "async token type", |t| is_gpu(t, "async.token"));
+type_constraint!(GPU_SparseSpMatHandle, "sparse matrix handle type", |t| is_gpu(t, "sparse.spmat_handle"));
+type_constraint!(GPU_SparseDnTensorHandle, "dense tensor handle type", |t| is_gpu(t, "sparse.dntensor_handle"));
+type_constraint!(GPU_SparseSpGEMMOpHandle, "SpGEMM operation handle type", |t| is_gpu(t, "sparse.spgemmop_handle"));
+type_constraint!(GPU_MMAMatrix, "MMAMatrix type", |t| is_gpu(t, "mma_matrix"));
+type_constraint!(GPU_NamedBarrier, "named barrier type", |t| is_gpu(t, "named_barrier"));
+type_constraint!(
     GPU_MMAMemRef,
     "memref of 8-bit signless integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float or vector of 8-bit signless integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float values of ranks 1 values",
     |t| MemRefType::try_from(t).is_ok_and(|m| {
@@ -47,11 +30,11 @@ gpu_type!(
         mma_scalar(e) || mlircontext::VectorType::try_from(e).is_ok_and(|v| v.rank() == Some(1) && mma_scalar(v.elem()))
     })
 );
-gpu_type!(AnyIntegerOrFloat, "Integer or Float", |t| matches!(t, Type::Integer { .. } | Type::Float(_)));
-gpu_type!(GPU_DynamicSharedMemRef, "1D memref of 8-bit signless integer values", |t| MemRefType::try_from(t)
+type_constraint!(AnyIntegerOrFloat, "Integer or Float", |t| matches!(t, Type::Integer { .. } | Type::Float(_)));
+type_constraint!(GPU_DynamicSharedMemRef, "1D memref of 8-bit signless integer values", |t| MemRefType::try_from(t)
     .is_ok_and(|m| m.rank() == Some(1) && matches!(m.elem(), Type::Integer { width: 8, signedness: mlircontext::Signedness::Signless })));
-gpu_type!(GPU_PrintfArg, "integer or index or floating-point", |t| matches!(t, Type::Integer { .. } | Type::Index | Type::Float(_)));
-gpu_type!(
+type_constraint!(GPU_PrintfArg, "integer or index or floating-point", |t| matches!(t, Type::Integer { .. } | Type::Index | Type::Float(_)));
+type_constraint!(
     GPU_MMAStoreSrc,
     "gpu.mma_matrix of 8-bit signed integer or 8-bit unsigned integer or 32-bit signless integer or 16-bit float or 32-bit float or 64-bit float values",
     |t| is_gpu(t, "mma_matrix")
