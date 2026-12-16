@@ -229,13 +229,15 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
     votes
         .into_iter()
         .filter_map(|(v, l)| {
-            let pick = if to_fixed.get(&v).copied().unwrap_or(0) >= 2
+            if to_fixed.get(&v).copied().unwrap_or(0) >= 2
                 && let Some(&d) = from_def.get(&v)
             {
-                d
-            } else {
-                l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0
-            };
+                // 定义它的寄存器（入口形参、调用结果）照旧提示，即使活过调用：入口那段本来就在那里（同 LLVM 入口段留在 x2）。
+                // 去掉它时分配器换了试寄存器的次序：regex search 的字节串基址（x2 拷来）被溢出，热路径每圈重装（cg-r23 栈读 +9.4M），
+                // 带着提示时整段落在 x24
+                return Some((v, d));
+            }
+            let pick = l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0;
             (!(clobbered.contains(pick) && across.contains(&v))).then_some((v, pick))
         })
         .collect()
