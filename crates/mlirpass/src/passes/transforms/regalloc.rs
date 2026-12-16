@@ -344,6 +344,11 @@ pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, i
         if stats && let Ok(o) = &out {
             let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name.to_string()).unwrap_or_default();
             let [m, ov, c, cx, ov_from, ov_to, group, sibling] = o.coalesce;
+            if std::env::var_os("MLIRUNO_COALESCE_FAILS").is_some() {
+                for r in &o.coalesce_fails {
+                    std::eprintln!("coalesce-fail\t{name}\tfrom_block={}\tto_block={}\tfrom_v={}\tto_v={}\twhy={}\tclash_from_v={}\tclash_to_v={}", r[0], r[1], r[2], r[3], r[4], r[5] as i64, r[6] as i64);
+                }
+            }
             std::eprintln!("coalesce\t{name}\tmerged={m}\toverlap={ov}\tconstraint={c}\tcomplexity={cx}\told_live_at_new_def={ov_from}\tnew_live_at_old_def={ov_to}\tgroup_conflict={group}\tsibling_param={sibling}");
         }
         Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;

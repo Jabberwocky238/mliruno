@@ -77,6 +77,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.output.num_spillslots = 0;
         ctx.output.edits.clear();
         ctx.output.coalesce = [0; 8];
+        ctx.output.coalesce_fails.clear();
 
         Self { func, env, ctx }
     }

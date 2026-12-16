@@ -374,6 +374,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             );
             let why = self.merge_bundles_why(from_bundle, to_bundle);
             self.ctx.output.coalesce[why] += 1;
+            if why != MERGED {
+                // 诊断明细：第一处重叠的两段各属哪个 vreg
+                let mut clash = [u32::MAX, u32::MAX];
+                'find: for a in &self.bundles[from_bundle].ranges {
+                    for b in &self.bundles[to_bundle].ranges {
+                        if a.range.overlaps(&b.range) {
+                            clash = [self.ranges[a.index].vreg.raw_u32(), self.ranges[b.index].vreg.raw_u32()];
+                            break 'find;
+                        }
+                    }
+                }
+                let o = &self.blockparam_outs[i];
+                let rec = [o.from_block.raw_u32(), o.to_block.raw_u32(), from_vreg.raw_u32(), to_vreg.raw_u32(), why as u32, clash[0], clash[1]];
+                self.ctx.output.coalesce_fails.push(rec);
+            }
             if why == OVERLAP {
                 // 诊断：按定义点分（SSA 里两个值的活跃区间相交，必有一个在另一个的定义处活着）：
                 // [4] 块参数（旧值）在实参（新值）定义处还活着；[5] 实参在块参数定义处（后继块入口）还活着

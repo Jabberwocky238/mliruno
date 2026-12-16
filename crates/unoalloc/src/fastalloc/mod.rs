@@ -1679,5 +1679,6 @@ pub fn run<F: Function, M: Machine>(
         inst_alloc_offsets: env.allocs.inst_alloc_offsets,
         num_spillslots: env.state.stack.num_spillslots as usize,
         coalesce: [0; 8],
+        coalesce_fails: Vec::new(),
     })
 }
