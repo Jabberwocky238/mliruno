@@ -6,9 +6,9 @@ use quote::quote;
 
 pub fn tokens(e: &AffineExpr) -> TokenStream {
     match e {
-        AffineExpr::Dim(d) => quote!(::mliruno::context::AffineExpr::Dim(#d)),
-        AffineExpr::Sym(s) => quote!(::mliruno::context::AffineExpr::Sym(#s)),
-        AffineExpr::Const(c) => quote!(::mliruno::context::AffineExpr::Const(#c)),
+        AffineExpr::Dim(d) => quote!(::mlirformat::AffineExpr::Dim(#d)),
+        AffineExpr::Sym(s) => quote!(::mlirformat::AffineExpr::Sym(#s)),
+        AffineExpr::Const(c) => quote!(::mlirformat::AffineExpr::Const(#c)),
         AffineExpr::Bin(k, l, r) => {
             let k = match k {
                 AffineBin::Add => quote!(Add),
@@ -18,7 +18,7 @@ pub fn tokens(e: &AffineExpr) -> TokenStream {
                 AffineBin::CeilDiv => quote!(CeilDiv),
             };
             let (l, r) = (tokens(l), tokens(r));
-            quote!(::mliruno::context::AffineExpr::Bin(::mliruno::context::AffineBin::#k, ::std::boxed::Box::new(#l), ::std::boxed::Box::new(#r)))
+            quote!(::mlirformat::AffineExpr::Bin(::mlirformat::AffineBin::#k, ::std::boxed::Box::new(#l), ::std::boxed::Box::new(#r)))
         }
     }
 }

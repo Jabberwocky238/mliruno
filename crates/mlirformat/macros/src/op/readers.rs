@@ -12,8 +12,8 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
     let (ident, name) = (&s.ident, &s.op);
     let mut fns = Vec::new();
     for (kind, list, part, seg, item) in [
-        ("operand", quote!(o.operands()), quote!(Operands), "operandSegmentSizes", quote!(::mliruno::context::ValueId)),
-        ("successor", quote!(o.successors()), quote!(Successors), "", quote!(::mliruno::context::BlockId)),
+        ("operand", quote!(o.operands()), quote!(Operands), "operandSegmentSizes", quote!(::mlirformat::ValueId)),
+        ("successor", quote!(o.successors()), quote!(Successors), "", quote!(::mlirformat::BlockId)),
     ] {
         let fields: Vec<_> = s.fields.iter().filter(|f| if kind == "operand" { matches!(f.role, Role::Operand { .. }) } else { matches!(f.role, Role::Successor) }).collect();
         let n = fields.len();
@@ -26,12 +26,12 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
                 quote!(let (__s, __e) = (#k, #k + 1);)
             } else {
                 quote! {
-                    let __g = o.group_sizes(::mliruno::context::Part::#part);
+                    let __g = o.group_sizes(::mlirformat::Part::#part);
                     let (__s, __e) = if __g.len() == #n {
                         let __s: usize = __g[..#k].iter().map(|&x| x as usize).sum();
                         (__s, __s + __g[#k] as usize)
                     } else {
-                        o.groups(ssa.interners(), ::mliruno::context::Part::#part, <#ident as ::mliruno::context::Op<'_>>::SLOTS, #seg)?[#k]
+                        o.groups(ssa.interners(), ::mlirformat::Part::#part, <#ident as ::mlirformat::Op<'_>>::SLOTS, #seg)?[#k]
                     };
                 }
             };
@@ -43,7 +43,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             fns.push(quote! {
                 #[doc = #doc]
                 #[inline]
-                pub fn #fname<'s>(ssa: &'s ::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::option::Option<#ret> {
+                pub fn #fname<'s>(ssa: &'s ::mlirformat::SsaCfg<'_>, op: ::mlirformat::OpId) -> ::core::option::Option<#ret> {
                     let o = ssa.op(op).data();
                     if &**o.name() != #name {
                         return ::core::option::Option::None;
@@ -67,17 +67,17 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
             fns.push(quote! {
                 #[doc = #doc]
                 #[inline]
-                pub fn #fname(ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::option::Option<bool> {
+                pub fn #fname(ssa: &::mlirformat::SsaCfg<'_>, op: ::mlirformat::OpId) -> ::core::option::Option<bool> {
                     let o = ssa.op(op).data();
                     if &**o.name() != #name {
                         return ::core::option::Option::None;
                     }
                     let __itn = ssa.interners();
-                    let __a: ::core::option::Option<&::mliruno::context::Attribute<'_>> = match o.prop_at(#k) {
+                    let __a: ::core::option::Option<&::mlirformat::Attribute<'_>> = match o.prop_at(#k) {
                         ::core::option::Option::Some(__a) => ::core::option::Option::Some(__itn.legacy_attr(__a)),
                         ::core::option::Option::None => o.attr(__itn, #pname),
                     };
-                    <bool as ::mliruno::format::PropValue>::from_attr(__a, &#sp).ok()
+                    <bool as ::mlirformat::PropValue>::from_attr(__a, &#sp).ok()
                 }
             });
             continue;
@@ -90,7 +90,7 @@ pub(super) fn field_readers(s: &Schema) -> TokenStream {
         fns.push(quote! {
             #[doc = #doc]
             #[inline]
-            pub fn #fname<'s>(ssa: &'s ::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::option::Option<&'s ::mliruno::context::Attribute<'static>> {
+            pub fn #fname<'s>(ssa: &'s ::mlirformat::SsaCfg<'_>, op: ::mlirformat::OpId) -> ::core::option::Option<&'s ::mlirformat::Attribute<'static>> {
                 let o = ssa.op(op).data();
                 if &**o.name() != #name {
                     return ::core::option::Option::None;

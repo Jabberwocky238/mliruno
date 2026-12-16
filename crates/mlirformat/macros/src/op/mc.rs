@@ -202,37 +202,37 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             (Kind::RegOperand(_), m) => {
                 let l = reg_local(f);
                 match m {
-                    None => (quote!(::mliruno::format::Reg::num_in(&#l, #op)?), quote!(false)),
+                    None => (quote!(::mlirformat::Reg::num_in(&#l, #op)?), quote!(false)),
                     Some(m) => {
                         let m = quote::format_ident!("{m}");
-                        (quote!(::mliruno::format::McBits::to_bits(&#l.#m).unwrap_or(0)), quote!(::mliruno::format::McBits::signed(&#l.#m)))
+                        (quote!(::mlirformat::McBits::to_bits(&#l.#m).unwrap_or(0)), quote!(::mlirformat::McBits::signed(&#l.#m)))
                     }
                 }
             }
-            (Kind::RegResult, None) => (quote!(::mliruno::format::Reg::num_in(&self.#id, #op)?), quote!(false)),
+            (Kind::RegResult, None) => (quote!(::mlirformat::Reg::num_in(&self.#id, #op)?), quote!(false)),
             (Kind::Successor, None) => {
                 let kd = fixup_kind()?;
-                fixups.extend(quote!(out.fixup(0, #kd, ::mliruno::format::Target::Block(self.#id), 0);));
+                fixups.extend(quote!(out.fixup(0, #kd, ::mlirformat::Target::Block(self.#id), 0);));
                 (quote!(0i64), quote!(true))
             }
             (Kind::Successor, Some(_)) => return Err(err(format!("successor `{}` 没有成员", it.field))),
             (Kind::RegResult | Kind::Value, Some(m)) => {
                 let m = quote::format_ident!("{m}");
-                (quote!(::mliruno::format::McBits::to_bits(&self.#id.#m).unwrap_or(0)), quote!(::mliruno::format::McBits::signed(&self.#id.#m)))
+                (quote!(::mlirformat::McBits::to_bits(&self.#id.#m).unwrap_or(0)), quote!(::mlirformat::McBits::signed(&self.#id.#m)))
             }
             (Kind::Value, None) => {
                 let kd = fixup_kind();
                 let sym = match kd {
                     Ok(kd) => quote! {
-                        let (t, add) = ::mliruno::format::McBits::target(&self.#id).ok_or_else(|| ::mliruno::format::PrintError::new(::std::format!("{}: `{}` 无法编码", #op, #name)))?;
+                        let (t, add) = ::mlirformat::McBits::target(&self.#id).ok_or_else(|| ::mlirformat::PrintError::new(::std::format!("{}: `{}` 无法编码", #op, #name)))?;
                         out.fixup(0, #kd, t, add);
                         0
                     },
-                    Err(_) => quote!(return ::core::result::Result::Err(::mliruno::format::PrintError::new(::std::format!("{}: `{}` 是符号，没有 fixup", #op, #name)))),
+                    Err(_) => quote!(return ::core::result::Result::Err(::mlirformat::PrintError::new(::std::format!("{}: `{}` 是符号，没有 fixup", #op, #name)))),
                 };
                 (
-                    quote!(match ::mliruno::format::McBits::to_bits(&self.#id) { ::core::option::Option::Some(v) => v, ::core::option::Option::None => { #sym } }),
-                    quote!(::mliruno::format::McBits::signed(&self.#id)),
+                    quote!(match ::mlirformat::McBits::to_bits(&self.#id) { ::core::option::Option::Some(v) => v, ::core::option::Option::None => { #sym } }),
+                    quote!(::mlirformat::McBits::signed(&self.#id)),
                 )
             }
         };
@@ -249,7 +249,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             let msg = format!("{op}: {} 须相同", sl.items.iter().map(|i| format!("{}{}", i.field, i.member.as_ref().map(|m| format!(".{m}")).unwrap_or_default())).collect::<Vec<_>>().join(" / "));
             place.extend(quote! {
                 if (#o >> #lo) & #m != (#first >> #lo) & #m {
-                    return ::core::result::Result::Err(::mliruno::format::PrintError::new(#msg));
+                    return ::core::result::Result::Err(::mlirformat::PrintError::new(#msg));
                 }
             });
         }
@@ -289,7 +289,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             (Kind::Successor, None) => dec.extend(quote!(__op.#id = p.target_raw(ssa, #r, #hi)?;)),
             (_, member) => {
                 let msg = format!("{}: `{}` 的编码不合法", s.op, it.field);
-                let v = quote!(match ::mliruno::format::McBits::from_raw(#r, #hi) {
+                let v = quote!(match ::mlirformat::McBits::from_raw(#r, #hi) {
                     ::core::option::Option::Some(v) => v,
                     ::core::option::Option::None => return p.err(#msg),
                 });
@@ -326,11 +326,11 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     let short = format!("不足 {bytes} 字节");
     let not = format!("不是 {op} 的编码");
     Ok(quote! {
-        impl<'a> ::mliruno::format::MCParse<'a> for #ident {
+        impl<'a> ::mlirformat::MCParse<'a> for #ident {
             const MATCH: &'static [(u64, u64)] = &[(#mask, #fixed)];
 
             #[allow(unused_variables, unused_mut)]
-            fn mc_parse(ctx: &::mliruno::context::Context, ssa: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::McCursor<'_>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
+            fn mc_parse(ctx: &::mlirformat::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::McCursor<'_>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
                 let ::core::option::Option::Some(__w) = p.word_le(#bytes) else { return p.err(#short) };
                 if __w & #mask != #fixed {
                     return p.err(#not);
@@ -345,9 +345,9 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::mliruno::format::MCPrint for #ident {
+        impl ::mlirformat::MCPrint for #ident {
             #[allow(unused_variables)]
-            fn mc_print(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, out: &mut ::mliruno::format::McOut) -> ::core::result::Result<(), ::mliruno::format::PrintError> {
+            fn mc_print(&self, ctx: &::mlirformat::Context, ssa: &::mlirformat::SsaCfg<'_>, out: &mut ::mlirformat::McOut) -> ::core::result::Result<(), ::mlirformat::PrintError> {
                 #enc
                 let mut __w: u64 = #fixed;
                 #place

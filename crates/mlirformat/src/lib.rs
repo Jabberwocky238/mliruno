@@ -5,9 +5,8 @@
 extern crate alloc;
 // 宏生成的代码写 `::mliruno::format::..` / `::mliruno::context::..`（使用方只依赖 mliruno）；
 // 本 crate 内的方言与测试也走同一路径：`mliruno` 指本 crate，`format`、`context` 是根上的私有别名（不导出）
-extern crate self as mliruno;
-use crate as format;
-use mlircontext as context;
+// 宏生成的代码写 `::mlirformat::..`：本 crate 里也按这个名字解析
+extern crate self as mlirformat;
 
 mod asm;
 mod constant_like;
@@ -50,6 +49,10 @@ pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, PropsFn, ResultNam
 pub use mem_access::{Access, AccessKind, AccessResource, AccessSize, MemAccess, MemAccessFn, MemItem};
 pub use location::Location;
 pub use mlirformat_macros as mlir;
+// 宏（mlirformat-macros）生成的代码要用的 mlircontext 的项，经本 crate 二次导出：生成代码只写 `::mlirformat::..`，
+// 不直接写 `::mlircontext` / `::mliruno`（用户 12-16）。只列宏实际用到的
+#[doc(hidden)]
+pub use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Signature, Slot, SlotArity, Str, Traits, Ty, Type, ValueId};
 pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, PairOff, RShift, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};

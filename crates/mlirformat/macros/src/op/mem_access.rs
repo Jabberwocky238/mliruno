@@ -22,7 +22,7 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
         // 手写的 `impl MemAccess` 忘了挂钩子时访存会悄悄变成"未声明"（别名分析按什么都可能读写处理）：编译期就拦下
         return Ok(quote! {
             const _: () = ::core::assert!(
-                <#ident as ::mliruno::format::MemAccess>::ACCESS.is_some(),
+                <#ident as ::mlirformat::MemAccess>::ACCESS.is_some(),
                 "CustomMemAccess：手写的 impl MemAccess 要写 const ACCESS: Option<MemAccessFn<Self>> = Some(Self::mem_access)"
             );
         });
@@ -34,12 +34,12 @@ pub fn expand(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
             None => Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`"))),
         });
         let ks = ks.collect::<syn::Result<Vec<u8>>>()?;
-        out.push(quote!(::mliruno::format::MemItem::#c(&[#(#ks),*])));
+        out.push(quote!(::mlirformat::MemItem::#c(&[#(#ks),*])));
     }
     Ok(quote! {
-        impl ::mliruno::format::MemAccess for #ident {
-            const ITEMS: &'static [::mliruno::format::MemItem] = &[#(#out),*];
+        impl ::mlirformat::MemAccess for #ident {
+            const ITEMS: &'static [::mlirformat::MemItem] = &[#(#out),*];
         }
-        const _: () = ::mliruno::format::MemItem::check(<#ident as ::mliruno::format::MemAccess>::ITEMS, <#ident as ::mliruno::context::Op<'static>>::SLOTS);
+        const _: () = ::mlirformat::MemItem::check(<#ident as ::mlirformat::MemAccess>::ITEMS, <#ident as ::mlirformat::Op<'static>>::SLOTS);
     })
 }
