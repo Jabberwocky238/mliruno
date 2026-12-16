@@ -113,7 +113,7 @@ fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
     }
     let w0 = bits as u32;
     if w0 < 256 && (0..4).all(|k| (bits >> (32 * k)) as u32 == w0) {
-        return e.v(&aarch64::MoviS { imm: mlirformat::UImm(w0), rd: aarch64::VReg::q(aarch64::VSize::S), ..Default::default() });
+        return e.v(&aarch64::MoviS { imm: mlirformat::UImm(w0), rd: aarch64::V4s::default(), ..Default::default() });
     }
     // 低 64 位是 0 时直接从零寄存器搬（`fmov d, xzr` 一条，不先 `mov x, #0`）：一条装得出的常量寄存器分配可以在用处重装
     // （aarch64 remat_op；分配前边上重装共用的零初值，kern::ops::bounds 16 个向量累加器）
