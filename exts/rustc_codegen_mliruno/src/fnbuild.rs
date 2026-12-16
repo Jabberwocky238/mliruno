@@ -15,7 +15,9 @@ use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op 
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
-    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, CallIntrinsicOp, InlineAsmOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, CallIntrinsicOp, InlineAsmOp, ExtractElementOp, FAbsOp, InsertElementOp, MaxNumOp,
+    MinNumOp, SMaxOp, SMinOp, ShuffleVectorOp, SqrtOp, UMaxOp, UMinOp, VectorReduceMulOp, VectorReduceSMaxOp, VectorReduceSMinOp,
+    VectorReduceUMaxOp, VectorReduceUMinOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -2353,7 +2355,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
             }
             n if n.starts_with("atomic_") => return self.atomic(n, gargs, args, dest),
-            n if n.starts_with("simd_") => return Err(Uncovered),
+            n if n.starts_with("simd_") => return self.simd(n, args, dest),
             _ => return Ok(false),
         };
         let (daddr, dl) = self.place(dest)?;
@@ -2824,6 +2826,533 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
         finish(self);
         Ok(())
+    }
+
+    /// 同 function.rs 的 `neon_vector`：aarch64 上 NEON 选指令接得住的向量
+    fn neon_vector(&self, n: u64, s: Scalar, t: &Type<'static>) -> bool {
+        use mliruno::context::FloatKind as F;
+        let bits = n * s.size(&self.cx).bits();
+        self.cx.tcx.sess.target.arch == rustc_target::spec::Arch::AArch64
+            && match t {
+                Type::Integer { width: 8 | 16 | 32, .. } | Type::Float(F::F32) => matches!(bits, 64 | 128),
+                Type::Integer { width: 64, .. } | Type::Float(F::F64) => bits == 128,
+                _ => false,
+            }
+    }
+
+    /// 同 function.rs 的 `neon_lanes`
+    fn neon_lanes(&self, s: Scalar) -> u64 {
+        128 / s.size(&self.cx).bits()
+    }
+
+    fn vec_ty(n: u64, t: &Type<'static>) -> Type<'static> {
+        Type::vector(&[n as i64], &[false], t.clone())
+    }
+
+    /// 同 function.rs 的 `vload`
+    fn vload(&mut self, addr: ValueId, n: u64, s: Scalar, t: &Type<'static>) -> ValueId {
+        let w = self.neon_lanes(s);
+        if n == w {
+            return self.val(LoadOp::NAME, LoadOp { addr, res: Self::vec_ty(w, t), ..Default::default() }.state());
+        }
+        let i64_ = Type::int(64);
+        let v2 = Self::vec_ty(2, &i64_);
+        let x = self.val(LoadOp::NAME, LoadOp { addr, res: i64_.clone(), ..Default::default() }.state());
+        let z = self.val(ZeroOp::NAME, ZeroOp { res: v2.clone(), ..Default::default() }.state());
+        let c = self.int_const(&i64_, 0);
+        let v = self.val(InsertElementOp::NAME, InsertElementOp { vector: z, value: x, position: c, res: v2, ..Default::default() }.state());
+        self.val(BitcastOp::NAME, BitcastOp { arg: v, res: Self::vec_ty(w, t), ..Default::default() }.state())
+    }
+
+    /// 同 function.rs 的 `vstore`
+    fn vstore(&mut self, v: ValueId, addr: ValueId, n: u64, s: Scalar) {
+        let w = self.neon_lanes(s);
+        if n == w {
+            self.push(StoreOp::NAME, StoreOp { value: v, addr, ..Default::default() }.state());
+            return;
+        }
+        let i64_ = Type::int(64);
+        let b = self.val(BitcastOp::NAME, BitcastOp { arg: v, res: Self::vec_ty(2, &i64_), ..Default::default() }.state());
+        let c = self.int_const(&i64_, 0);
+        let x = self.val(ExtractElementOp::NAME, ExtractElementOp { vector: b, position: c, res: i64_, ..Default::default() }.state());
+        self.push(StoreOp::NAME, StoreOp { value: x, addr, ..Default::default() }.state());
+    }
+
+    /// 同 function.rs 的 `const_u32s`：编译期常量的 `[u32; N]`（`simd_shuffle` 的下标）
+    fn const_u32s(&self, op: &Operand<'tcx>) -> Option<Vec<u32>> {
+        use rustc_middle::mir::interpret::alloc_range;
+        let Operand::Constant(c) = op else { return None };
+        let cv = self.mono(c.const_);
+        let tcx = self.cx.tcx;
+        let n = match cv.ty().kind() {
+            ty::Array(_, len) => len.try_to_target_usize(tcx)?,
+            ty::Adt(def, args) if def.is_struct() && def.non_enum_variant().fields.len() == 1 => {
+                let f = def.non_enum_variant().fields.iter().next()?;
+                match f.ty(tcx, *args).skip_norm_wip().kind() {
+                    ty::Array(_, len) => len.try_to_target_usize(tcx)?,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let Ok(mir::ConstValue::Indirect { alloc_id, offset }) = cv.eval(tcx, self.cx.typing_env(), c.span) else { return None };
+        let alloc = tcx.global_alloc(alloc_id).unwrap_memory();
+        (0..n)
+            .map(|i| match alloc.inner().read_scalar(&self.cx, alloc_range(offset + Size::from_bytes(4 * i), Size::from_bytes(4)), false) {
+                Ok(ConstScalar::Int(x)) => u32::try_from(x.to_bits(Size::from_bytes(4))).ok(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 向量实参：（地址，元素个数，元素标量，元素类型）；`int`：只收整数元素（同 function.rs 的 `vector` / `any_vector`）
+    fn simd_arg(&mut self, op: &Operand<'tcx>, int: bool) -> C<(ValueId, u64, Scalar, Ty<'tcx>)> {
+        let ty = self.operand_ty(op);
+        if !ty.is_simd() {
+            return Err(Uncovered);
+        }
+        let (n, et) = ty.simd_size_and_type(self.cx.tcx);
+        let Repr::Scalar(s) = self.repr(self.layout(et)) else { return Err(Uncovered) };
+        if int && !matches!(s.primitive(), Primitive::Int(..)) {
+            return Err(Uncovered);
+        }
+        let V::Mem(addr) = self.operand(op)? else { return Err(Uncovered) };
+        Ok((addr, n, s, et))
+    }
+
+    /// 第 i 个元素
+    fn lane(&mut self, addr: ValueId, s: Scalar, i: u64) -> C<ValueId> {
+        let a = self.gep_in(self.cur, addr, i * s.size(&self.cx).bytes());
+        self.load_scalar(a, s)
+    }
+
+    /// 同 function.rs 的 `simd`：SIMD 内建函数（不认得的返回 `false`）
+    fn simd(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> C<bool> {
+        use ICmpPredicate as P;
+        let tcx = self.cx.tcx;
+        let i1 = Type::int(1);
+        let i64_ = Type::int(64);
+        let (daddr, dl) = self.place(dest)?;
+        // 结果向量：逐元素写回
+        let out = |me: &mut Self, vals: Vec<ValueId>| -> C<bool> {
+            let Some(daddr) = daddr else { return Ok(true) };
+            let (_, et) = dl.ty.simd_size_and_type(tcx);
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered) };
+            let sz = s.size(&me.cx).bytes();
+            for (i, v) in vals.into_iter().enumerate() {
+                let a = me.gep_in(me.cur, daddr, i as u64 * sz);
+                me.store_scalar_in(me.cur, v, a, s)?;
+            }
+            Ok(true)
+        };
+        // 元素下标（u32），零扩展成指针宽度
+        let index = |me: &mut Self, op: &Operand<'tcx>| -> C<ValueId> {
+            let Repr::Scalar(ks) = me.repr(me.layout(me.operand_ty(op))) else { return Err(Uncovered) };
+            let kt = me.imm_ty(ks)?;
+            let k = me.imm(op)?;
+            let isz = me.cx.isize_ty();
+            Ok(me.int_resize(k, &kt, &isz, false))
+        };
+        match name {
+            "simd_extract" | "simd_extract_dyn" => {
+                let (a, _, s, _) = self.simd_arg(&args[0].node, false)?;
+                let k = index(self, &args[1].node)?;
+                let at = self.gep_dyn(a, k, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW);
+                let v = self.load_scalar(at, s)?;
+                self.store(V::Imm(v), daddr, dl)?;
+                Ok(true)
+            }
+            "simd_insert" | "simd_insert_dyn" => {
+                let (a, n, s, _) = self.simd_arg(&args[0].node, false)?;
+                let x = self.imm(&args[2].node)?;
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    vals.push(self.lane(a, s, i)?);
+                }
+                out(self, vals)?;
+                let Some(d) = daddr else { return Ok(true) };
+                let k = index(self, &args[1].node)?;
+                let at = self.gep_dyn(d, k, s.size(&self.cx).bytes(), GEP_INBOUNDS_NUW);
+                self.store_scalar_in(self.cur, x, at, s)?;
+                Ok(true)
+            }
+            "simd_cast" | "simd_as" => {
+                let (a, n, s, et) = self.simd_arg(&args[0].node, false)?;
+                let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered) };
+                let (st, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
+                let (fi, ti) = (et.is_floating_point(), dt.is_floating_point());
+                let bits = |t: &Type<'static>| -> u64 {
+                    use mliruno::context::FloatKind as F;
+                    match t {
+                        Type::Float(F::F32) => 32,
+                        Type::Float(F::F64) => 64,
+                        Type::Float(F::F16) => 16,
+                        Type::Float(F::F128) => 128,
+                        Type::Integer { width, .. } => u64::from(*width),
+                        _ => 64,
+                    }
+                };
+                let (sb, db) = (n * bits(&st), n * bits(&tt));
+                if !fi && !ti && self.neon_vector(n, s, &st) && self.neon_vector(n, ds, &tt) && ((sb == 64 && db == 128) || (sb == 128 && db == 64)) {
+                    let v = self.vload(a, n, s, &st);
+                    let r = if sb == 64 {
+                        let mask: Vec<i128> = (0..n).map(i128::from).collect();
+                        let lo = self.val(ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: Self::vec_ty(n, &st), ..Default::default() }.state());
+                        let res = Self::vec_ty(n, &tt);
+                        if et.is_signed() {
+                            self.val(SExtOp::NAME, SExtOp { arg: lo, res, ..Default::default() }.state())
+                        } else {
+                            self.val(ZExtOp::NAME, ZExtOp { arg: lo, res, ..Default::default() }.state())
+                        }
+                    } else {
+                        self.val(TruncOp::NAME, TruncOp { arg: v, res: Self::vec_ty(n, &tt), ..Default::default() }.state())
+                    };
+                    if let Some(d) = daddr {
+                        if db == 128 {
+                            self.vstore(r, d, n, ds);
+                        } else {
+                            self.push(StoreOp::NAME, StoreOp { value: r, addr: d, ..Default::default() }.state());
+                        }
+                    }
+                    return Ok(true);
+                }
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = self.lane(a, s, i)?;
+                    let v = match (fi, ti) {
+                        (false, false) => self.int_resize(x, &st, &tt, et.is_signed()),
+                        (false, true) if et.is_signed() => self.val(SIToFPOp::NAME, SIToFPOp { arg: x, res: tt.clone(), ..Default::default() }.state()),
+                        (false, true) => self.val(UIToFPOp::NAME, UIToFPOp { arg: x, res: tt.clone(), ..Default::default() }.state()),
+                        (true, false) => self.float_to_int(x, &st, &tt, dt.is_signed()),
+                        (true, true) if bits(&st) < bits(&tt) => self.val(FPExtOp::NAME, FPExtOp { arg: x, res: tt.clone(), ..Default::default() }.state()),
+                        (true, true) if bits(&st) > bits(&tt) => self.val(FPTruncOp::NAME, FPTruncOp { arg: x, res: tt.clone(), ..Default::default() }.state()),
+                        (true, true) => x,
+                    };
+                    vals.push(v);
+                }
+                out(self, vals)
+            }
+            "simd_splat" => {
+                let (n, et) = dl.ty.simd_size_and_type(tcx);
+                let x = self.imm(&args[0].node)?;
+                if let Repr::Scalar(s) = self.repr(self.layout(et))
+                    && let Ok(t) = self.mem_ty(s)
+                    && self.neon_vector(n, s, &t)
+                    && let Some(d) = daddr
+                {
+                    let w = self.neon_lanes(s);
+                    let vt = Self::vec_ty(w, &t);
+                    let p = self.val(PoisonOp::NAME, PoisonOp { res: vt.clone(), ..Default::default() }.state());
+                    let c = self.int_const(&i64_, 0);
+                    let v = self.val(InsertElementOp::NAME, InsertElementOp { vector: p, value: x, position: c, res: vt.clone(), ..Default::default() }.state());
+                    let mask = vec![0; w as usize];
+                    let sp = self.val(ShuffleVectorOp::NAME, ShuffleVectorOp { v1: v, v2: v, mask: build::dense_array(32, &mask), res: vt, ..Default::default() }.state());
+                    self.vstore(sp, d, n, s);
+                    return Ok(true);
+                }
+                out(self, vec![x; n as usize])
+            }
+            "simd_add" | "simd_sub" | "simd_mul" | "simd_div" | "simd_rem" | "simd_and" | "simd_or" | "simd_xor" | "simd_shl" | "simd_shr" | "simd_eq" | "simd_ne" | "simd_lt" | "simd_le" | "simd_gt" | "simd_ge" => {
+                let (a, n, s, et) = self.simd_arg(&args[0].node, false)?;
+                let (b, _, _, _) = self.simd_arg(&args[1].node, false)?;
+                let t = self.mem_ty(s)?;
+                let (signed, float) = (et.is_signed(), et.is_floating_point());
+                // 比较：Ok 是整数谓词，Err 是浮点谓词
+                let cmp_of: Option<Result<P, FCmpPredicate>> = match (name, float) {
+                    ("simd_eq", false) => Some(Ok(P::Eq)),
+                    ("simd_ne", false) => Some(Ok(P::Ne)),
+                    ("simd_lt", false) => Some(Ok(if signed { P::Slt } else { P::Ult })),
+                    ("simd_le", false) => Some(Ok(if signed { P::Sle } else { P::Ule })),
+                    ("simd_gt", false) => Some(Ok(if signed { P::Sgt } else { P::Ugt })),
+                    ("simd_ge", false) => Some(Ok(if signed { P::Sge } else { P::Uge })),
+                    ("simd_eq", true) => Some(Err(FCmpPredicate::Oeq)),
+                    ("simd_ne", true) => Some(Err(FCmpPredicate::Une)),
+                    ("simd_lt", true) => Some(Err(FCmpPredicate::Olt)),
+                    ("simd_le", true) => Some(Err(FCmpPredicate::Ole)),
+                    ("simd_gt", true) => Some(Err(FCmpPredicate::Ogt)),
+                    ("simd_ge", true) => Some(Err(FCmpPredicate::Oge)),
+                    _ => None,
+                };
+                // 运算：整数的 Bin，或浮点的（fadd 0 / fsub 1 / fmul 2 / fdiv 3 / frem 4）
+                let op: Option<Result<Bin, u8>> = match (name, float) {
+                    ("simd_add", false) => Some(Ok(Bin::Add)),
+                    ("simd_sub", false) => Some(Ok(Bin::Sub)),
+                    ("simd_mul", false) => Some(Ok(Bin::Mul)),
+                    ("simd_div", false) => Some(Ok(if signed { Bin::SDiv } else { Bin::UDiv })),
+                    ("simd_rem", false) => Some(Ok(if signed { Bin::SRem } else { Bin::URem })),
+                    ("simd_and", false) => Some(Ok(Bin::And)),
+                    ("simd_or", false) => Some(Ok(Bin::Or)),
+                    ("simd_xor", false) => Some(Ok(Bin::Xor)),
+                    ("simd_shl", false) => Some(Ok(Bin::Shl)),
+                    ("simd_shr", false) => Some(Ok(if signed { Bin::AShr } else { Bin::LShr })),
+                    ("simd_add", true) => Some(Err(0)),
+                    ("simd_sub", true) => Some(Err(1)),
+                    ("simd_mul", true) => Some(Err(2)),
+                    ("simd_div", true) => Some(Err(3)),
+                    ("simd_rem", true) => Some(Err(4)),
+                    _ if cmp_of.is_some() => None,
+                    _ => return Err(Uncovered),
+                };
+                let neon_op = !matches!(op, Some(Ok(Bin::SDiv | Bin::UDiv | Bin::SRem | Bin::URem) | Err(4)));
+                let dscalar = match self.repr(self.layout(dl.ty.simd_size_and_type(tcx).1)) {
+                    Repr::Scalar(ds) => Some(ds),
+                    _ => None,
+                };
+                let same_width = cmp_of.is_none() || dscalar.is_some_and(|ds| ds.size(&self.cx) == s.size(&self.cx));
+                let arith = |me: &mut Self, op: Result<Bin, u8>, x: ValueId, y: ValueId, res: Type<'static>| -> ValueId {
+                    let (lhs, rhs) = (x, y);
+                    match op {
+                        Ok(k) => me.bin(k, x, y, res),
+                        Err(0) => me.val(FAddOp::NAME, FAddOp { lhs, rhs, res, ..Default::default() }.state()),
+                        Err(1) => me.val(FSubOp::NAME, FSubOp { lhs, rhs, res, ..Default::default() }.state()),
+                        Err(2) => me.val(FMulOp::NAME, FMulOp { lhs, rhs, res, ..Default::default() }.state()),
+                        Err(3) => me.val(FDivOp::NAME, FDivOp { lhs, rhs, res, ..Default::default() }.state()),
+                        Err(_) => me.val(FRemOp::NAME, FRemOp { lhs, rhs, res, ..Default::default() }.state()),
+                    }
+                };
+                let compare = |me: &mut Self, c: Result<P, FCmpPredicate>, x: ValueId, y: ValueId, res: Type<'static>| -> ValueId {
+                    match c {
+                        Ok(p) => me.val(ICmpOp::NAME, ICmpOp { lhs: x, rhs: y, predicate: p, res, ..Default::default() }.state()),
+                        Err(p) => me.val(FCmpOp::NAME, FCmpOp { lhs: x, rhs: y, predicate: p, res, ..Default::default() }.state()),
+                    }
+                };
+                if neon_op && same_width && self.neon_vector(n, s, &t) {
+                    let w = self.neon_lanes(s);
+                    let vt = Self::vec_ty(w, &t);
+                    let va = self.vload(a, n, s, &t);
+                    let vb = self.vload(b, n, s, &t);
+                    let (r, rs) = match (cmp_of, dscalar) {
+                        (Some(c), Some(ds)) => {
+                            let dt = self.mem_ty(ds)?;
+                            let c = compare(self, c, va, vb, Self::vec_ty(w, &i1));
+                            (self.val(SExtOp::NAME, SExtOp { arg: c, res: Self::vec_ty(w, &dt), ..Default::default() }.state()), ds)
+                        }
+                        _ => (arith(self, op.ok_or(Uncovered)?, va, vb, vt), s),
+                    };
+                    if let Some(d) = daddr {
+                        self.vstore(r, d, n, rs);
+                    }
+                    return Ok(true);
+                }
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = self.lane(a, s, i)?;
+                    let y = self.lane(b, s, i)?;
+                    let v = match cmp_of {
+                        Some(c) => {
+                            let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered) };
+                            let dt = self.mem_ty(ds)?;
+                            let c = compare(self, c, x, y, i1.clone());
+                            self.val(SExtOp::NAME, SExtOp { arg: c, res: dt, ..Default::default() }.state())
+                        }
+                        None => arith(self, op.ok_or(Uncovered)?, x, y, t.clone()),
+                    };
+                    vals.push(v);
+                }
+                out(self, vals)
+            }
+            "simd_neg" | "simd_fabs" | "simd_fsqrt" => {
+                let (a, n, s, et) = self.simd_arg(&args[0].node, false)?;
+                let t = self.mem_ty(s)?;
+                let float = et.is_floating_point();
+                if name == "simd_neg" && self.neon_vector(n, s, &t) {
+                    let vt = Self::vec_ty(self.neon_lanes(s), &t);
+                    let x = self.vload(a, n, s, &t);
+                    let r = if float {
+                        self.val(FNegOp::NAME, FNegOp { operand: x, res: vt, ..Default::default() }.state())
+                    } else {
+                        let z = self.val(ZeroOp::NAME, ZeroOp { res: vt.clone(), ..Default::default() }.state());
+                        self.bin(Bin::Sub, z, x, vt)
+                    };
+                    if let Some(d) = daddr {
+                        self.vstore(r, d, n, s);
+                    }
+                    return Ok(true);
+                }
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = self.lane(a, s, i)?;
+                    vals.push(match (name, float) {
+                        ("simd_neg", true) => self.val(FNegOp::NAME, FNegOp { operand: x, res: t.clone(), ..Default::default() }.state()),
+                        ("simd_neg", false) => {
+                            let z = self.int_const(&t, 0);
+                            self.bin(Bin::Sub, z, x, t.clone())
+                        }
+                        ("simd_fabs", true) => self.val(FAbsOp::NAME, FAbsOp { in_: x, res: t.clone(), ..Default::default() }.state()),
+                        ("simd_fsqrt", true) => self.val(SqrtOp::NAME, SqrtOp { in_: x, res: t.clone(), ..Default::default() }.state()),
+                        _ => return Err(Uncovered),
+                    });
+                }
+                out(self, vals)
+            }
+            "simd_select" => {
+                let (m, n, ms, _) = self.simd_arg(&args[0].node, true)?;
+                let (a, _, s, _) = self.simd_arg(&args[1].node, false)?;
+                let (b, _, _, _) = self.simd_arg(&args[2].node, false)?;
+                let mt = self.mem_ty(ms)?;
+                let t = self.mem_ty(s)?;
+                if self.neon_vector(n, ms, &mt) && self.neon_vector(n, s, &t) && ms.size(&self.cx) == s.size(&self.cx) {
+                    let w = self.neon_lanes(s);
+                    let (mvt, vt) = (Self::vec_ty(w, &mt), Self::vec_ty(w, &t));
+                    let k = self.vload(m, n, ms, &mt);
+                    let x = self.vload(a, n, s, &t);
+                    let y = self.vload(b, n, s, &t);
+                    let z = self.val(ZeroOp::NAME, ZeroOp { res: mvt, ..Default::default() }.state());
+                    let c = self.val(ICmpOp::NAME, ICmpOp { lhs: k, rhs: z, predicate: P::Ne, res: Self::vec_ty(w, &i1), ..Default::default() }.state());
+                    let r = self.select(c, x, y, vt);
+                    if let Some(d) = daddr {
+                        self.vstore(r, d, n, s);
+                    }
+                    return Ok(true);
+                }
+                let zero = self.int_const(&mt, 0);
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let k = self.lane(m, ms, i)?;
+                    let x = self.lane(a, s, i)?;
+                    let y = self.lane(b, s, i)?;
+                    let c = self.icmp(P::Ne, k, zero);
+                    vals.push(self.select(c, x, y, t.clone()));
+                }
+                out(self, vals)
+            }
+            "simd_bitmask" => {
+                let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
+                let t = self.mem_ty(s)?;
+                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered) };
+                let dt = self.mem_ty(ds)?;
+                let zero = self.int_const(&t, 0);
+                let mut acc = self.int_const(&dt, 0);
+                for i in 0..n {
+                    let x = self.lane(a, s, i)?;
+                    let c = self.icmp(P::Slt, x, zero);
+                    let b = self.val(ZExtOp::NAME, ZExtOp { arg: c, res: dt.clone(), ..Default::default() }.state());
+                    let k = self.int_const(&dt, i128::from(i as u32));
+                    let b = self.bin(Bin::Shl, b, k, dt.clone());
+                    acc = self.bin(Bin::Or, acc, b, dt.clone());
+                }
+                self.store(V::Imm(acc), daddr, dl)?;
+                Ok(true)
+            }
+            "simd_reduce_and" | "simd_reduce_or" | "simd_reduce_xor" | "simd_reduce_add_ordered" | "simd_reduce_add_unordered" => {
+                let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
+                let t = self.mem_ty(s)?;
+                let op = match name {
+                    "simd_reduce_and" => Bin::And,
+                    "simd_reduce_or" => Bin::Or,
+                    "simd_reduce_xor" => Bin::Xor,
+                    _ => Bin::Add,
+                };
+                let ordered = name == "simd_reduce_add_ordered";
+                let mut acc = if ordered { self.imm(&args[1].node)? } else { self.lane(a, s, 0)? };
+                for i in u64::from(!ordered)..n {
+                    let x = self.lane(a, s, i)?;
+                    acc = self.bin(op, acc, x, t.clone());
+                }
+                self.store(V::Imm(acc), daddr, dl)?;
+                Ok(true)
+            }
+            "simd_reduce_max" | "simd_reduce_min" | "simd_reduce_mul_ordered" | "simd_reduce_mul_unordered" => {
+                let (a, n, s, et) = self.simd_arg(&args[0].node, false)?;
+                let t = self.mem_ty(s)?;
+                let fl = et.is_floating_point();
+                let mul = name.starts_with("simd_reduce_mul");
+                let max = name == "simd_reduce_max";
+                // 0 mul、1 maxnum、2 minnum、3 smax、4 smin、5 umax、6 umin
+                let kind = match (mul, fl, et.is_signed(), max) {
+                    (true, ..) => 0,
+                    (false, true, _, true) => 1,
+                    (false, true, _, false) => 2,
+                    (false, false, true, true) => 3,
+                    (false, false, true, false) => 4,
+                    (false, false, false, true) => 5,
+                    (false, false, false, false) => 6,
+                };
+                if !fl && self.neon_vector(n, s, &t) && n == self.neon_lanes(s) {
+                    let v = self.vload(a, n, s, &t);
+                    let r = match kind {
+                        0 => self.val(VectorReduceMulOp::NAME, VectorReduceMulOp { in_: v, res: t, ..Default::default() }.state()),
+                        3 => self.val(VectorReduceSMaxOp::NAME, VectorReduceSMaxOp { in_: v, res: t, ..Default::default() }.state()),
+                        4 => self.val(VectorReduceSMinOp::NAME, VectorReduceSMinOp { in_: v, res: t, ..Default::default() }.state()),
+                        5 => self.val(VectorReduceUMaxOp::NAME, VectorReduceUMaxOp { in_: v, res: t, ..Default::default() }.state()),
+                        _ => self.val(VectorReduceUMinOp::NAME, VectorReduceUMinOp { in_: v, res: t, ..Default::default() }.state()),
+                    };
+                    self.store(V::Imm(r), daddr, dl)?;
+                    return Ok(true);
+                }
+                let ordered = name == "simd_reduce_mul_ordered";
+                let mut acc = if ordered { self.imm(&args[1].node)? } else { self.lane(a, s, 0)? };
+                for i in u64::from(!ordered)..n {
+                    let x = self.lane(a, s, i)?;
+                    let (lhs, rhs, res) = (acc, x, t.clone());
+                    acc = match (kind, fl) {
+                        (0, true) => self.val(FMulOp::NAME, FMulOp { lhs, rhs, res, ..Default::default() }.state()),
+                        (0, false) => self.bin(Bin::Mul, acc, x, res),
+                        (1, _) => self.val(MaxNumOp::NAME, MaxNumOp { a: acc, b: x, res, ..Default::default() }.state()),
+                        (2, _) => self.val(MinNumOp::NAME, MinNumOp { a: acc, b: x, res, ..Default::default() }.state()),
+                        (3, _) => self.val(SMaxOp::NAME, SMaxOp { a: acc, b: x, res, ..Default::default() }.state()),
+                        (4, _) => self.val(SMinOp::NAME, SMinOp { a: acc, b: x, res, ..Default::default() }.state()),
+                        (5, _) => self.val(UMaxOp::NAME, UMaxOp { a: acc, b: x, res, ..Default::default() }.state()),
+                        _ => self.val(UMinOp::NAME, UMinOp { a: acc, b: x, res, ..Default::default() }.state()),
+                    };
+                }
+                self.store(V::Imm(acc), daddr, dl)?;
+                Ok(true)
+            }
+            "simd_shuffle" => {
+                let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
+                let (b, _, _, _) = self.simd_arg(&args[1].node, true)?;
+                let t = self.mem_ty(s)?;
+                let (m, _) = dl.ty.simd_size_and_type(tcx);
+                if self.neon_vector(n, s, &t) && self.neon_vector(m, s, &t) && let Some(idx) = self.const_u32s(&args[2].node) {
+                    let w = self.neon_lanes(s);
+                    let va = self.vload(a, n, s, &t);
+                    let vb = self.vload(b, n, s, &t);
+                    let mut mask: Vec<i128> = idx.iter().map(|&k| u64::from(k)).map(|k| if k < n { k } else { w + k - n }).map(i128::from).collect();
+                    let filled = mask.len() as u64;
+                    mask.extend((filled..w).map(i128::from));
+                    let r = self.val(ShuffleVectorOp::NAME, ShuffleVectorOp { v1: va, v2: vb, mask: build::dense_array(32, &mask), res: Self::vec_ty(w, &t), ..Default::default() }.state());
+                    if let Some(d) = daddr {
+                        self.vstore(r, d, m, s);
+                    }
+                    return Ok(true);
+                }
+                let V::Mem(idx) = self.operand(&args[2].node)? else { return Err(Uncovered) };
+                let isz = self.cx.isize_ty();
+                let sz = s.size(&self.cx).bytes();
+                let nn = self.int_const(&isz, i128::from(n));
+                let mut vals = Vec::with_capacity(m as usize);
+                for i in 0..m {
+                    let ka = self.gep_in(self.cur, idx, 4 * i);
+                    let k = self.val(LoadOp::NAME, LoadOp { addr: ka, res: Type::int(32), ..Default::default() }.state());
+                    let k = self.int_resize(k, &Type::int(32), &isz, false);
+                    let c = self.icmp(P::Ult, k, nn);
+                    let base = self.select(c, a, b, build::ptr());
+                    let k2 = self.bin(Bin::Sub, k, nn, isz.clone());
+                    let off = self.select(c, k, k2, isz.clone());
+                    let at = self.gep_dyn(base, off, sz, GEP_INBOUNDS_NUW);
+                    vals.push(self.load_scalar(at, s)?);
+                }
+                out(self, vals)
+            }
+            "simd_reduce_all" | "simd_reduce_any" => {
+                let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
+                let t = self.mem_ty(s)?;
+                let zero = self.int_const(&t, 0);
+                let all = name == "simd_reduce_all";
+                let mut acc = self.val(ConstantOp::NAME, ConstantOp { value: Attribute::Bool(all), res: i1.clone(), ..Default::default() }.state());
+                for i in 0..n {
+                    let x = self.lane(a, s, i)?;
+                    let c = self.icmp(P::Ne, x, zero);
+                    acc = self.bin(if all { Bin::And } else { Bin::Or }, acc, c, i1.clone());
+                }
+                self.store(V::Imm(acc), daddr, dl)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）
