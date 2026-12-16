@@ -619,8 +619,23 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                 // 都是同宽的整向量读写（道数 / 道宽不同）：分区取第一个向量类型，别的经向量间 bitcast
                 Some(tys[0].clone())
             } else if tys.iter().any(|t| crate::alias::fixed_vector(t).is_some()) {
-                // 向量与标量（如 i128）混着读写：选指令没有 i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
-                None
+                // 向量与标量混着读写：8 字节、向量都是道宽至少 8 位的 64 位短向量时分区取 i64，向量经 bitcast（aarch64 选指令
+                // `fmov x, d` / `fmov d, x`；x86 / riscv 本来就选不出 64 位短向量，不会碰到）——xxh3 scramble 的 vmovn：
+                // store vector<2xi32> 紧接着 load i64，四对共用一个 8 字节槽，原来提升不了，留到机器码成 stur / ldur 同槽，
+                // 摆放不同时在 0.35 与 1.3 两档间跳（同 LLVM SROA 插 bitcast）。更宽的（如 i128 与 128 位向量）：x86 选指令没有
+                // i128 ⇄ 向量的 bitcast，不定类型（同 21c15b8d3 之前）
+                let short = |t: &&Type<'_>| match crate::alias::fixed_vector(t) {
+                    Some((n, e)) => {
+                        let w = match e {
+                            Type::Integer { width, .. } => *width,
+                            Type::Float(k) => k.bits(),
+                            _ => return false,
+                        };
+                        w >= 8 && u64::from(w) * n == 64
+                    }
+                    None => true,
+                };
+                (len == 8 && tys.iter().all(short)).then(|| Type::int(64))
             } else if len <= 16 {
                 Some(Type::int(len as u32 * 8))
             } else {
@@ -1270,6 +1285,22 @@ llvm.func @f() -> i64 {
 "#;
         let got = run(src);
         assert!(!got.contains("i128") && !got.contains("llvm.bitcast"), "{got}");
+    }
+
+    /// xxh3 scramble 的 vmovn：8 字节槽上 store vector<2xi32> 紧接着 load i64——分区取 i64，向量写经 bitcast，槽只剩 i64 读写
+    /// （mem2reg 能提升）；原来向量与标量混着时不定类型，槽一直留到机器码
+    #[test]
+    fn short_vector_and_i64_share_slot() {
+        let src = r#"llvm.func @f(%v: vector<2xi32>) -> i64 {
+  %n = llvm.mlir.constant(8 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.store %v, %a : vector<2xi32>, !llvm.ptr
+  %x = llvm.load %a : !llvm.ptr -> i64
+  llvm.return %x : i64
+}
+"#;
+        let got = run(src);
+        assert!(got.contains("llvm.bitcast") && !got.contains("vector<2xi32>, !llvm.ptr"), "{got}");
     }
 
     /// hex 的 GenericShunt::next：16 字节的 Option<Result<u8, FromHexError>> 临时量两条路按字段写（i32@0 / i8@4 / i64@8），
