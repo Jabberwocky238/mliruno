@@ -601,11 +601,12 @@ pub(crate) fn underlying_objects(ssa: &SsaCfg<'_>, p: ValueId) -> Option<Vec<Val
         }
         match ssa.value(v).def() {
             Def::Result(d, _) => {
-                if let Some(g) = ssa.op(d).get::<llvm::GEPOp>() {
-                    work.push(g.base);
-                } else if let Some(sel) = ssa.op(d).get::<llvm::SelectOp>() {
-                    work.push(sel.true_value);
-                    work.push(sel.false_value);
+                // 只要基址 / 两个分支值：按字段直接读，不转整个结构体
+                if let Some(base) = llvm::GEPOp::base_of(ssa, d) {
+                    work.push(base);
+                } else if let (Some(t), Some(f)) = (llvm::SelectOp::true_value_of(ssa, d), llvm::SelectOp::false_value_of(ssa, d)) {
+                    work.push(t);
+                    work.push(f);
                 } else {
                     out.push(v);
                 }

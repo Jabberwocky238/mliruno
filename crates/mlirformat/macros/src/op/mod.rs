@@ -8,6 +8,7 @@ mod asmfmt;
 mod format;
 mod mc;
 mod mem_access;
+mod readers;
 mod sdm;
 mod verify;
 
@@ -589,6 +590,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 
     let from_op = from_op(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short, from_op);
+    let readers = readers::field_readers(&schema);
     let ir = match (&args.format, args.generic_only) {
         (Some(f), false) => format::expand(&schema, f)?,
         (Some(f), true) => return Err(Error::new(f.span(), "`generic_only` 的 op 没有 format")),
@@ -659,6 +661,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         #[derive(Debug, Clone, Default)]
         #item
         #op_impl
+        #readers
         #ir
         #names
         #verify

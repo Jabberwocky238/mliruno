@@ -83,8 +83,10 @@ fn kind_of(ssa: &SsaCfg<'_>, o: OpId, v: ValueId) -> UseKind {
         }
         return UseKind::Other;
     }
-    if let Some(g) = op.get::<llvm::GEPOp>() {
-        return if g.base == v && !g.dynamic_indices.contains(&v) { UseKind::Gep } else { UseKind::Other };
+    // GEP 只要基址与动态下标：按字段直接读，不转整个结构体
+    if let Some(base) = llvm::GEPOp::base_of(ssa, o) {
+        let dynamic = llvm::GEPOp::dynamic_indices_of(ssa, o).unwrap_or(&[]);
+        return if base == v && !dynamic.contains(&v) { UseKind::Gep } else { UseKind::Other };
     }
     if op.is::<llvm::LifetimeStartOp>() || op.is::<llvm::LifetimeEndOp>() {
         return UseKind::Lifetime;
@@ -163,11 +165,11 @@ pub(crate) fn root_alloca(ssa: &SsaCfg<'_>, mut p: ValueId) -> Option<OpId> {
         if ssa.op(d).is::<llvm::AllocaOp>() {
             return Some(d);
         }
-        let g = ssa.op(d).get::<llvm::GEPOp>()?;
-        if !g.dynamic_indices.is_empty() {
+        let base = llvm::GEPOp::base_of(ssa, d)?;
+        if !llvm::GEPOp::dynamic_indices_of(ssa, d)?.is_empty() {
             return None;
         }
-        p = g.base;
+        p = base;
     }
     None
 }
