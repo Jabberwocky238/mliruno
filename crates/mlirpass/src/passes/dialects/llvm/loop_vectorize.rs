@@ -14,6 +14,9 @@
 //! 两两合并后 `llvm.intr.vector.reduce.*` 归约成标量，带着归纳变量的当前值进原循环把剩下的圈做完（原循环即余数循环）。
 //! VF = 向量位宽 / 算式里最宽的道宽，IC 至多 4、累加器（128 位子向量）至多 [`MAX_ACCUMULATORS`] 个。目标没有对应的向量指令时（`i64` 乘、`u128` 乘法取高半）照 LLVM
 //! 只交错不向量化：VF = 1、IC = 4 个标量累加器（打断乘法 / 加法的依赖链），收尾逐个合并。
+//!
+//! 试验中（开关 MLIRUNO_EXP_LANEDIV，[`Mode::Lanes`]）：算式里只有 `i64` 除 / 取余常量没有向量指令时，除法按道做标量、结果
+//! `insertelement` 拼成向量，其余的加减与累加走向量（同 LLVM 的 scalarize）。标量那边每个元素省下累加的 ALU 运算。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -74,12 +77,32 @@ const IC_SCALAR: u64 = 4;
 /// 循环向量化；目标由类型参数 `T` 定（静态派发），见 [`LoopVectorize::aarch64`] / [`LoopVectorize::x86`]
 pub struct LoopVectorize {
     target: Target,
-    /// 试验开关 MLIRUNO_EXP_ICEXT（见 [`Plan::budget_ic`]），建 pass 时读一次
-    icext: bool,
+    /// 本 pass 自己的试验开关，建 pass 时读一次
+    exp: Exp,
     /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
     alias: AliasExp,
     /// 各逐元素 op 怎么换成向量版（行为表，op 自己实现）
     widen: WidenTable,
+}
+
+/// 本 pass 的试验开关
+#[derive(Clone, Copy)]
+struct Exp {
+    /// MLIRUNO_EXP_ICEXT（见 [`Plan::budget_ic`]）
+    icext: bool,
+    /// MLIRUNO_EXP_LANEDIV（见 [`Mode::Lanes`]）；只给 AArch64：SSE2 没有把通用寄存器插进第 1 道的指令
+    lanediv: bool,
+}
+
+/// 循环怎么向量化
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// 算式里每个 op 都有向量指令
+    Vector,
+    /// 没有向量指令的 `i64` 除 / 取余按道做标量再拼成向量，其余同 `Vector`
+    Lanes,
+    /// 只交错（VF = 1）
+    Scalar,
 }
 
 #[derive(Clone, Copy)]
@@ -91,12 +114,20 @@ enum Target {
 impl LoopVectorize {
     /// AArch64（NEON，128 位）
     pub fn aarch64() -> Self {
-        Self { target: Target::Aarch64, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), alias: AliasExp::read(), widen: WidenTable::upstream() }
+        Self::new(Target::Aarch64)
     }
 
     /// x86-64（SSE2，128 位）
     pub fn x86() -> Self {
-        Self { target: Target::X86, icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(), alias: AliasExp::read(), widen: WidenTable::upstream() }
+        Self::new(Target::X86)
+    }
+
+    fn new(target: Target) -> Self {
+        let exp = Exp {
+            icext: std::env::var_os("MLIRUNO_EXP_ICEXT").is_some(),
+            lanediv: matches!(target, Target::Aarch64) && std::env::var_os("MLIRUNO_EXP_LANEDIV").is_some(),
+        };
+        Self { target, exp, alias: AliasExp::read(), widen: WidenTable::upstream() }
     }
 }
 
@@ -117,8 +148,8 @@ impl Pass for LoopVectorize {
         }
         for r in ssa.op(op).regions().to_vec() {
             match self.target {
-                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.icext, self.alias),
-                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen, self.icext, self.alias),
+                Target::Aarch64 => vectorize_region::<super::super::super::conversions::Aarch64>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
+                Target::X86 => vectorize_region::<super::super::super::conversions::X86>(cx, ssa, op, r, &self.widen, self.exp, self.alias),
             }
         }
         Ok(())
@@ -126,7 +157,7 @@ impl Pass for LoopVectorize {
 }
 
 /// 逐个最内层循环试；改了一个就重算 CFG（新块、改了前置块）
-fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, icext: bool, alias: AliasExp) {
+fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: OpId, r: RegionId, widen: &WidenTable, exp: Exp, alias: AliasExp) {
     if T::VECTOR_BITS == 0 {
         return;
     }
@@ -152,7 +183,8 @@ fn vectorize_region<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, func: O
             done.push(hb);
             mixed_mul_to_signed::<T>(cx, ssa, &cfg, l);
             narrow_mul::<T>(cx, ssa, &cfg, l);
-            if let Some(plan) = Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, false, icext, alias).or_else(|| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, true, icext, alias)) {
+            let plan = |mode: Mode| Plan::<T>::analyze(cx, widen, ssa, func, &cfg, r, l, mode, exp, alias);
+            if let Some(plan) = plan(Mode::Vector).or_else(|| exp.lanediv.then(|| plan(Mode::Lanes))?).or_else(|| plan(Mode::Scalar)) {
                 // 次数是小常量、整个展开也不大的循环留给 llvm-loop-unroll 整个展开（同 LLVM：完全展开在循环向量化之前）；
                 // 向量化后它成了向量循环 + 余数循环，展开不了，数组也就留在栈上（sha1 的 `words = [0u32; 16]` 与填它的循环）
                 if plan.const_trip(ssa).is_some_and(|n| n <= UNROLL_MAX_TRIP && n.saturating_mul(plan.body_ops(ssa)) <= UNROLL_MAX_OPS) {
@@ -243,12 +275,15 @@ struct Plan<'w, T> {
     ic: u64,
     /// 只交错不向量化（不问目标的向量指令）
     scalar: bool,
+    /// [`Mode::Lanes`] 时按道做标量的 op：除 / 取余，与只给它们用的读；别的模式为 `None`
+    laned: Option<Vec<OpId>>,
     _t: PhantomData<fn() -> T>,
 }
 
 impl<'w, T: IselTarget> Plan<'w, T> {
     #[allow(clippy::too_many_arguments)]
-    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, scalar: bool, icext: bool, alias: AliasExp) -> Option<Self> {
+    fn analyze(cx: PassCx<'_>, widen: &'w WidenTable, ssa: &SsaCfg<'_>, func: OpId, cfg: &Cfg, r: RegionId, l: &Loop, mode: Mode, exp: Exp, alias: AliasExp) -> Option<Self> {
+        let scalar = mode == Mode::Scalar;
         let [latch] = l.latches[..] else { return None };
         let pre = l.entering(cfg)?;
         let (hb, lb, pb) = (cfg.blocks[l.header], cfg.blocks[latch], cfg.blocks[pre]);
@@ -399,6 +434,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             vf: 0,
             ic: if scalar { IC_SCALAR } else { IC_VECTOR },
             scalar,
+            laned: (mode == Mode::Lanes).then(Vec::new),
             _t: PhantomData,
         };
         // 归约的另一边：分类并排好要算的 op
@@ -543,8 +579,34 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         if !plan.gathers.is_empty() && !plan.gather_pays(ssa) {
             return None;
         }
-        plan.budget_ic(ssa, icext);
+        if plan.laned.is_some() && !plan.settle_lanes(ssa, r, &lanes) {
+            return None;
+        }
+        plan.budget_ic(ssa, exp.icext);
         Some(plan)
+    }
+
+    /// [`Mode::Lanes`] 收尾：确实有按道做的除法、各值都是 64 位整数、没有步长读与写；给除法当操作数的读只给除法用时也按道读。
+    /// 除法的操作数只能是这样的读、别的按道做的除法或循环外的值（不从向量里取道：取出来一条，比标量读贵）
+    fn settle_lanes(&mut self, ssa: &SsaCfg<'_>, r: RegionId, lanes: &[u32]) -> bool {
+        let Some(laned) = &mut self.laned else { return false };
+        if laned.is_empty() || lanes.iter().any(|&w| w != 64) || !self.gathers.is_empty() {
+            return false;
+        }
+        if !self.roles.iter().all(|x| matches!(x, Role::Iv(_) | Role::Red(ReduceKind::Add, _))) || self.order.iter().any(|&o| ssa.op(o).is::<llvm::StoreOp>()) {
+            return false;
+        }
+        for &o in &self.order {
+            let op = ssa.op(o);
+            if op.is::<llvm::LoadOp>() && ssa.value(op.result(0)).uses().iter().all(|u| laned.contains(&u.op) || !in_loop_op(ssa, r, &self.blocks, u.op)) {
+                laned.push(o);
+            }
+        }
+        let divs = laned.iter().filter(|&&o| !ssa.op(o).is::<llvm::LoadOp>());
+        divs.flat_map(|&o| ssa.op(o).operands()).all(|&x| match self.cls.get(&x) {
+            Some(Cls::Varying) => ssa.value(x).defining_op().is_some_and(|d| laned.contains(&d)),
+            _ => true,
+        })
     }
 
     /// 按向量寄存器预算收 IC（同 LLVM selectInterleaveCount：可用寄存器 / 每套同时活着的向量值）：每套里累加器（每个归约按
@@ -565,7 +627,8 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         // op_sext_zext 读 i8 / i16、扩到 i64 再乘加，按读的宽度算 IC 取 4，循环里向量寄存器溢出到栈上；LLVM 取 2
         let ext = icext;
         for &o in &self.order {
-            if ssa.op(o).is::<llvm::LoadOp>() {
+            // 按道读进通用寄存器的不占向量寄存器
+            if ssa.op(o).is::<llvm::LoadOp>() && !self.laned.as_ref().is_some_and(|l| l.contains(&o)) {
                 let r = ssa.op(o).result(0);
                 let mut w = lane_of(ssa, r).map_or(64, |(w, _)| w);
                 if ext {
@@ -924,6 +987,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         let lanes_q = match self.widen.lanes(ssa, o) {
             Some(x) => Some(x),
             None if self.scalar && self.pure.contains(&o) => None,
+            None if self.lane_div(ssa, o) => return self.laned_op(ssa, r, v, o, lanes),
             None => return None,
         };
         let operands = op.operands().to_vec();
@@ -965,6 +1029,69 @@ impl<'w, T: IselTarget> Plan<'w, T> {
         self.order.push(o);
         self.cls.insert(v, Cls::Varying);
         Some(Cls::Varying)
+    }
+
+    /// [`Mode::Lanes`] 里按道做的：`i64` 除 / 取余循环外的值
+    fn lane_div(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
+        let op = ssa.op(o);
+        let div = op.is::<llvm::SDivOp>() || op.is::<llvm::SRemOp>() || op.is::<llvm::UDivOp>() || op.is::<llvm::URemOp>();
+        self.laned.is_some() && div && self.pure.contains(&o) && lane_of(ssa, op.result(0)) == Some((64, false)) && T::vector_op(VecOp::Insert, 64, false) && ssa.const_u64(op.operands()[1]).is_some()
+    }
+
+    /// 按道做的除法 `o` 的分类：操作数各道不同，不用铺满
+    fn laned_op(&mut self, ssa: &SsaCfg<'_>, r: RegionId, v: ValueId, o: OpId, lanes: &mut Vec<u32>) -> Option<Cls> {
+        let [x, d] = ssa.op(o).operands()[..] else { return None };
+        if self.classify(ssa, r, x, lanes)? != Cls::Varying || self.classify(ssa, r, d, lanes)? != Cls::Uniform {
+            return None;
+        }
+        self.laned.as_mut()?.push(o);
+        self.order.push(o);
+        self.cls.insert(v, Cls::Varying);
+        Some(Cls::Varying)
+    }
+
+    /// 按道做 op `o`（除法，或只给除法用的读）：第 q·VF + j 圈一份标量，记进 `scal`；除法的结果再拼成向量记进 `parts`
+    #[allow(clippy::too_many_arguments)]
+    fn laned_copy(&self, b: &mut Build<'_, '_>, o: OpId, vargs: &[Vec<ValueId>], parts: &mut IdMap<ValueId, Vec<ValueId>>, uni: &IdMap<ValueId, ValueId>, scal: &mut IdMap<ValueId, Vec<ValueId>>, at: At) {
+        let res = b.ssa.op(o).result(0);
+        let k = (self.vf * self.ic) as usize;
+        if let Some(ld) = b.ssa.op(o).get::<llvm::LoadOp>() {
+            let alignment = ld.alignment.clone().or_else(|| Some(Attribute::of_int(8, Type::int(64))));
+            let mut out = Vec::with_capacity(k);
+            for i in 0..k as i64 {
+                let step = self.advance.get(&o).copied().unwrap_or(8);
+                let Some(a0) = self.part_addr(b, o, ld.addr, 8, 0, 0, vargs, uni, at) else { return };
+                let addr = byte_gep(b, a0, i * step, at);
+                out.push(b.value(&llvm::LoadOp { addr, res: ld.res, alignment: alignment.clone(), ..Default::default() }, at));
+            }
+            scal.insert(res, out);
+            return;
+        }
+        let operands = b.ssa.op(o).operands().to_vec();
+        let mut out = Vec::with_capacity(k);
+        for i in 0..k {
+            let copy = b.ssa.op_mut(o).clone_op(&mut mlirformat::Mapping::new());
+            b.ssa.op_mut(copy).insert(at);
+            for (n, x) in operands.iter().enumerate() {
+                let y = scal.get(x).map_or_else(|| uni.get(x).copied().unwrap_or(*x), |s| s[i]);
+                b.ssa.op_mut(copy).set_operand(n, y);
+            }
+            out.push(b.ssa.op(copy).result(0));
+        }
+        let vt = vector_ty(&Type::int(64), self.vf);
+        let h_res = b.ssa.interners().legacy_ty(&vt);
+        let mut vecs = Vec::with_capacity(self.ic as usize);
+        for xs in out.chunks(self.vf as usize) {
+            // 从全 0 起拼：第 0 道成 `fmov d, x`，不依赖寄存器的旧值
+            let mut v = b.value(&llvm::ZeroOp { res: vt.clone(), ..Default::default() }, at);
+            for (j, &value) in xs.iter().enumerate() {
+                let position = int_const(b, &Type::int(64), j as i64, at);
+                v = b.value(&llvm::InsertElementOp { vector: v, value, position, res: h_res, ..Default::default() }, at);
+            }
+            vecs.push(v);
+        }
+        scal.insert(res, out);
+        parts.insert(res, vecs);
     }
 
     fn build(self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>) {
@@ -1035,7 +1162,12 @@ impl<'w, T: IselTarget> Plan<'w, T> {
             let p = self.iv_parts(&mut b, v, &vargs, bt).expect("分析时认过是整数归纳变量");
             parts.insert(v, p);
         }
+        let mut scal: IdMap<ValueId, Vec<ValueId>> = IdMap::default();
         for &o in &self.order {
+            if self.laned.as_ref().is_some_and(|l| l.contains(&o)) {
+                self.laned_copy(&mut b, o, &vargs, &mut parts, &uni, &mut scal, bt);
+                continue;
+            }
             self.widen(&mut b, o, &vargs, &mut parts, &mut uni, bt);
         }
         // 归约更新、归纳变量前进 K 圈
@@ -1900,13 +2032,17 @@ mod tests {
     use crate::PassManager;
 
     fn run(src: &str) -> String {
+        run_with(src, LoopVectorize::aarch64())
+    }
+
+    fn run_with(src: &str, pass: LoopVectorize) -> String {
         let mut ds = Dialects::new();
         ds.add(dialect!(Builtin));
         ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        PassManager::new().add(LoopVectorize::aarch64()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        PassManager::new().add(pass).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
@@ -2060,6 +2196,40 @@ mod tests {
         let got = run(src);
         assert!(!got.contains("vector"), "{got}");
         assert_eq!(got.matches("llvm.udiv").count(), 5, "{got}");
+    }
+
+    /// 开关 MLIRUNO_EXP_LANEDIV：`s += x / 7 - x % 3` 按道做标量除法（8 份 + 余数循环 1 份），减法与累加走 <2 x i64>
+    #[test]
+    fn sdiv_lanes_vector_accumulate() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %c3 = llvm.mlir.constant(3 : i64) : i64
+  %c7 = llvm.mlir.constant(7 : i64) : i64
+  llvm.br ^bb1(%p, %c0 : !llvm.ptr, i64)
+^bb1(%q: !llvm.ptr, %s: i64):
+  %done = llvm.icmp "eq" %q, %e : !llvm.ptr
+  llvm.cond_br %done, ^bb3, ^bb2
+^bb2:
+  %x = llvm.load %q {alignment = 1 : i64} : !llvm.ptr -> i64
+  %y = llvm.sdiv %x, %c7 : i64
+  %z = llvm.srem %x, %c3 : i64
+  %d = llvm.sub %y, %z : i64
+  %s2 = llvm.add %s, %d : i64
+  %q2 = llvm.getelementptr %q[8] : (!llvm.ptr) -> !llvm.ptr, i8
+  llvm.br ^bb1(%q2, %s2 : !llvm.ptr, i64)
+^bb3:
+  llvm.return %s : i64
+}
+"#;
+        let mut pass = LoopVectorize::aarch64();
+        pass.exp.lanediv = true;
+        let got = run_with(src, pass);
+        assert_eq!(got.matches("llvm.sdiv").count(), 9, "{got}");
+        assert_eq!(got.matches("llvm.srem").count(), 9, "{got}");
+        // 标量读 8 份 + 余数循环 1 份，没有向量读
+        assert_eq!(got.matches("llvm.load").count(), 9, "{got}");
+        assert_eq!(got.lines().filter(|l| l.contains("llvm.sub") && l.contains("vector<2xi64>")).count(), 4, "{got}");
+        assert!(got.contains("vector.reduce.add"), "{got}");
     }
 
     /// 归约链 `s = (s + a) + b`（sext_zext 的样子）：重排成 `s += a + b`，向量化
