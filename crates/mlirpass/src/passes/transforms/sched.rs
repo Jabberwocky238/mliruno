@@ -180,6 +180,7 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 /// 调度 `root` 里每个 `func.func` 的每个块
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     let cluster = t.model().cluster;
+    let branches = crate::BranchTable::machine();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -188,7 +189,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster)?;
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster, &loop_carried(ssa, &branches, b))?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -234,7 +235,23 @@ fn live_through(ssa: &SsaCfg<'_>, t: &dyn Target, region: RegionId) -> IdMap<Blo
 }
 
 /// 一个块里 op 的新次序；`base`：穿过这个块的虚拟寄存器数
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool) -> Result<Vec<OpId>, String> {
+/// 块 `b` 的终结符传给各后继的（后继的块参数，实参）：实参进到块参数（如环的回边：新值替换旧值进下一圈）
+fn loop_carried(ssa: &SsaCfg<'_>, branches: &crate::BranchTable, b: BlockId) -> Vec<(ValueId, ValueId)> {
+    let Some(t) = ssa.block(b).ops().last() else { return Vec::new() };
+    let mut out = Vec::new();
+    for (k, &s) in ssa.op(t).successors().iter().enumerate() {
+        let Some(args) = branches.operands(ssa, t, k) else { continue };
+        for (p, v) in ssa.block(s).args().iter().copied().zip(args) {
+            if p != v {
+                out.push((p, v));
+            }
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool, carried: &[(ValueId, ValueId)]) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -302,6 +319,34 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     // 终结符留在最后
     let last = n - 1;
     preds[last].extend((0..last).map(|j| Edge { from: j, lat: 0 }));
+    // CopyConstrain（同 LLVM GenericScheduler）：传给后继块参数的实参若在本块定义，它的定义排在那个块参数（环里即旧值）在本块的
+    // 所有其它用处之后（环头 + 环体两块的回边也算），
+    // 旧值死在新值定义处、两者能合成一个寄存器，回边上不用拷贝；加边会成环（某个用处依赖新值）就不加。原来自底向上按源次序
+    // 会把旧值的用处排到新值定义之下（cg-r30 quicksort 搬运 3.2 → 74.7M）
+    for &(p, v) in carried {
+        let Some(&d) = ssa.value(v).defining_op().and_then(|d| index.get(&d)) else { continue };
+        let users: Vec<usize> = ssa.value(p).uses().iter().filter_map(|u| index.get(&top_in(ssa, u.op, &index)).copied()).filter(|&u| u != d && u != last).collect();
+        for u in users {
+            // d 能走到 u（u 依赖 d）就不加，否则成环
+            let mut seen = vec![false; n];
+            let mut work = vec![u];
+            let mut reaches = false;
+            while let Some(x) = work.pop() {
+                if x == d {
+                    reaches = true;
+                    break;
+                }
+                if seen[x] {
+                    continue;
+                }
+                seen[x] = true;
+                work.extend(preds[x].iter().map(|e| e.from).filter(|&f| f != x));
+            }
+            if !reaches && !preds[d].iter().any(|e| e.from == u) {
+                preds[d].push(Edge { from: u, lat: 0 });
+            }
+        }
+    }
 
     // 后继（自底向上排：一个 op 的后继都排好了才能排它）
     let mut succs: Vec<Vec<(usize, u32)>> = (0..n).map(|_| Vec::new()).collect();
