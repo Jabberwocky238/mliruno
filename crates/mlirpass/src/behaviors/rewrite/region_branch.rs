@@ -48,18 +48,9 @@ fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op:
     m
 }
 
-/// 值所在的块
-fn block_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<BlockId> {
-    match ssa.value(v).def() {
-        Def::Arg(b, _) => Some(b),
-        Def::Result(o, _) => ssa.op(o).parent_block(),
-        Def::Forward => None,
-    }
-}
-
 /// 可达值 `a` 能否代替后继输入 `b`（MLIR 的 `isDefinedBefore`）
 fn defined_before(ssa: &SsaCfg<'_>, op: OpId, a: ValueId, b: ValueId) -> bool {
-    let inside = block_of(ssa, a).and_then(|blk| ssa.block(blk).parent()).and_then(|r| ssa.region(r).parent()) == Some(op);
+    let inside = ssa.value(a).block().and_then(|blk| ssa.block(blk).parent()).and_then(|r| ssa.region(r).parent()) == Some(op);
     if !inside {
         return true;
     }

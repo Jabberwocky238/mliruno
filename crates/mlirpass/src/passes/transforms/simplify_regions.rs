@@ -76,15 +76,6 @@ fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> SmallVec<[BlockId; 2]> {
     out
 }
 
-/// 值所在的块
-fn block_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<BlockId> {
-    match ssa.value(v).def() {
-        Def::Arg(b, _) => Some(b),
-        Def::Result(o, _) => ssa.op(o).parent_block(),
-        Def::Forward => None,
-    }
-}
-
 /// 值有不直接在块 `b` 里的使用者（嵌在 `b` 里 op 的 region 中的也算；同 MLIR 的 `isUsedOutsideOfBlock`）
 fn used_outside(ssa: &SsaCfg<'_>, v: ValueId, b: BlockId) -> bool {
     ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block() != Some(b))
@@ -583,7 +574,7 @@ impl Cluster {
                 if ssa.value(x).ty() != ssa.value(y).ty() {
                     return false;
                 }
-                let (lin, rin) = (block_of(ssa, x) == Some(lb), block_of(ssa, y) == Some(rb));
+                let (lin, rin) = (ssa.value(x).block() == Some(lb), ssa.value(y).block() == Some(rb));
                 if lin != rin {
                     return false;
                 }
