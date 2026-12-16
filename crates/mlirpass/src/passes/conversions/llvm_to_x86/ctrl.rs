@@ -161,6 +161,10 @@ impl<'a> Rule<'a> for Return {
                 if xs.len() != regs.len() {
                     return false;
                 }
+                let f = e.rw.ssa().op(op).parent_op();
+                let attrs = f.and_then(|f| e.rw.ssa().op(f).get::<llvm::LLVMFuncOp>()).and_then(|f| f.res_attrs);
+                let k = ext_attrs(attrs.as_ref(), 1)[0];
+                xs[0] = ext32(&mut e, xs[0], &cs, k);
                 for (x, r) in xs.into_iter().zip(&regs) {
                     implicit.push(copy_to(&mut e, x, r));
                 }
@@ -173,15 +177,43 @@ impl<'a> Rule<'a> for Return {
     }
 }
 
+/// 第 `i` 个参数（或结果）的属性字典里有 `name`
+fn has_attr(attrs: Option<&Attribute<'_>>, i: usize, name: &str) -> bool {
+    let Some(Attribute::Array(dicts)) = attrs else { return false };
+    matches!(dicts.get(i), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
+}
+
+/// 各参数的（`llvm.zeroext`，`llvm.signext`）
+fn ext_attrs(attrs: Option<&Attribute<'_>>, n: usize) -> Vec<(bool, bool)> {
+    (0..n).map(|i| (has_attr(attrs, i, "llvm.zeroext"), has_attr(attrs, i, "llvm.signext"))).collect()
+}
+
+/// 带 `llvm.zeroext` / `llvm.signext` 的窄整数（类 `cs`）扩展到 32 位
+fn ext32(e: &mut Emit<'_, '_, '_>, x: ValueId, cs: &[Class], (zext, sext): (bool, bool)) -> ValueId {
+    match (cs, zext, sext) {
+        ([Class::X(w @ 1..32)], true, _) => e.w32().zext(x, *w),
+        ([Class::X(w @ 2..32)], _, true) => e.sext(x, *w),
+        _ => x,
+    }
+}
+
+/// 实参 `xs`（类 `classes`）按属性 `ext` 扩展到 32 位
+fn extend_args(e: &mut Emit<'_, '_, '_>, xs: &mut [Vec<ValueId>], classes: &[Vec<Class>], ext: &[(bool, bool)]) {
+    for ((x, cs), &k) in xs.iter_mut().zip(classes).zip(ext) {
+        x[0] = ext32(e, x[0], cs, k);
+    }
+}
+
 /// 按 SysV 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`call`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。`fixed`：变参调用的固定参数个数。实参类型不认识时为 `None`（什么也没生成）
-pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
+pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], ext: &[(bool, bool)], fixed: Option<usize>, rets: &[Class]) -> Option<Vec<ValueId>> {
     let ret_regs = ret_regs(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
         classes.push(Class::parts(e.rw.ssa().value(v).ty())?);
     }
-    let xs: Vec<Vec<ValueId>> = args.iter().map(|&v| e.parts(v)).collect::<Option<_>>()?;
+    let mut xs: Vec<Vec<ValueId>> = args.iter().map(|&v| e.parts(v)).collect::<Option<_>>()?;
+    extend_args(e, &mut xs, &classes, ext);
     let callee = match target {
         Ok(name) => Ok(name),
         Err(f) => Err(e.get(f)?),
@@ -245,7 +277,6 @@ fn call_results(e: &mut Emit<'_, '_, '_>, call: OpId, rets: &[Class]) -> Vec<Val
         let phys = e.rw.ssa().op(call).result(i);
         vals.push(match c {
             Class::X(1) => e.and_imm(phys, 1),
-            Class::X(w) if w < 64 => e.sext(phys, w),
             Class::X(_) => e.mv_to(phys, XV),
             Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, VV),
         });
@@ -263,11 +294,13 @@ struct CallShape {
     groups: Vec<Vec<Class>>,
     /// 结果是结构体（只被 `extractvalue` 用）
     is_struct: bool,
+    /// 各实参的（`llvm.zeroext`，`llvm.signext`）
+    ext: Vec<(bool, bool)>,
 }
 
 impl CallShape {
     /// 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；变参调用的固定参数个数取自 `var_callee_type`
-    fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Type<'_>], callee: &Option<Attribute<'_>>, callee_operands: &[ValueId], var_callee_type: &Option<Attribute<'_>>) -> Option<Self> {
+    fn of(rw: &Rewriter<'_, '_>, op: OpId, result: &[Type<'_>], callee: &Option<Attribute<'_>>, callee_operands: &[ValueId], var_callee_type: &Option<Attribute<'_>>, arg_attrs: Option<&Attribute<'_>>) -> Option<Self> {
         if result.len() > 1 {
             return None;
         }
@@ -298,7 +331,8 @@ impl CallShape {
                 (Err(f), rest.to_vec())
             }
         };
-        Some(Self { target, args, fixed, groups, is_struct })
+        let ext = ext_attrs(arg_attrs, args.len());
+        Some(Self { target, args, fixed, groups, is_struct, ext })
     }
 
     fn rets(&self) -> Vec<Class> {
@@ -348,9 +382,9 @@ impl<'a> Rule<'a> for Call {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type) else { return false };
+        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let mut e = Emit::new(rw, op);
-        let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, shape.fixed, &shape.rets()) else { return false };
+        let Some(vals) = emit_call(&mut e, shape.target.clone(), &shape.args, &shape.ext, shape.fixed, &shape.rets()) else { return false };
         shape.replace(e.rw, op, &vals);
         true
     }
@@ -368,7 +402,7 @@ impl<'a> Rule<'a> for Invoke {
         if !r.op_bundle_operands.is_empty() {
             return false;
         }
-        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type) else { return false };
+        let Some(shape) = CallShape::of(rw, op, &r.result, &r.callee, &r.callee_operands, &r.var_callee_type, r.arg_attrs.as_ref()) else { return false };
         let rets = shape.rets();
         let Some(mut implicit_defs) = ret_regs(&rets) else { return false };
         // rax / rdx 不是返回值时也作隐式写（排在返回值之后），落地块从这里取
@@ -393,7 +427,8 @@ impl<'a> Rule<'a> for Invoke {
             let Some(c) = Class::parts(e.rw.ssa().value(v).ty()) else { return false };
             classes.push(c);
         }
-        let Some(xs) = shape.args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
+        let Some(mut xs) = shape.args.iter().map(|&v| e.parts(v)).collect::<Option<Vec<_>>>() else { return false };
+        extend_args(&mut e, &mut xs, &classes, &shape.ext);
         let rn = match &shape.target {
             Ok(_) => None,
             Err(f) => match e.get(*f) {
@@ -549,11 +584,6 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     // 窄整数的高位不定：按约定扩展
                     match c {
                         Class::X(1) => b.value(&x86::AndRi { dst: v, imm: 1, rd: XV, ..Default::default() }, pos()),
-                        Class::X(w) if w < 64 => {
-                            let s = i64::from(64 - w);
-                            let l = b.value(&x86::ShlRi { src1: v, imm: s, dst: XV, ..Default::default() }, pos());
-                            b.value(&x86::SarRi { src1: l, imm: s, dst: XV, ..Default::default() }, pos())
-                        }
                         _ => v,
                     }
                 }

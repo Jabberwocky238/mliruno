@@ -8,14 +8,14 @@
 //! - `fence`：`mfence`；单线程作用域（`atomic_signal_fence`）不出指令。
 
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
 use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
-use crate::{Rewriter, Rule, RuleTable};
+use crate::Rewriter;
 
 /// 整数 / 指针值的位宽与访存大小
 fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(u32, Size)> {
