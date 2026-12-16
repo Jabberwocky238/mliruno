@@ -724,7 +724,9 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
             quote!(#id: <#ty as ::mliruno::format::PropValue>::from_attr(op.prop_or_attr_ref(#name, &__unit), &#sp)?)
         })
         .collect();
+    // 每个 op 只留一份：注册表的各包装（accepts / restate / verify / print …）与 `get::<T>()` 都转调它，不各内联一份（编译时间，X 节 47–49）
     Ok(quote! {
+            #[inline(never)]
             fn from_op(op: &::mliruno::context::Operation<'a>, itn: &::mliruno::context::Interners) -> ::core::result::Result<Self, ()> {
                 let _ = itn;
                 if &**op.name() != #op {
