@@ -1279,7 +1279,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let saved: BTreeSet<(RegClass, u8)> = saves.iter().map(|&(c, r, _)| (c, r)).collect();
         let sp1 = self.sp1;
         let ra_loads: BTreeSet<OpId> = self.ra_loads.iter().copied().collect();
-        // `o` 用到帧：调用、读写溢出槽 / 帧对象（以序言之后的 sp 或帧指针为 operand）、读写保存的被调用者保存寄存器
+        // `o` 用到帧：调用、读写溢出槽 / 帧对象（以序言之后的 sp 或帧指针为 operand）、读写保存的被调用者保存寄存器、
+        // 改写返回地址寄存器（返回地址存进了栈槽，分配可以把它当普通寄存器用：kern udiv_var 的环里 `sub x30, x1, x11`，
+        // 快路径的返回还读进入时的 x30 就跳飞了）
         let needs = |ssa: &SsaCfg<'_>, o: OpId| -> bool {
             if ra_loads.contains(&o) || Some(o) == self.ra_store {
                 return false;
@@ -1290,6 +1292,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let op = ssa.op(o);
             op.operands().iter().any(|&v| v == sp1 || Some(v) == fp)
                 || op.operands().iter().chain(op.results()).any(|&v| self.isa.reg_of(ssa.value(v).ty()).is_some_and(|(c, n)| n.is_some_and(|n| saved.contains(&(c, n)))))
+                || op.results().iter().any(|&v| self.isa.reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(lr))))
         };
         // 入口里用到帧的 op：只许是拷进保存的寄存器的拷贝
         let mut sink: Vec<OpId> = Vec::new();
