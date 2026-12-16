@@ -15,6 +15,9 @@ pub trait Op<'a>: Default {
     const TRAITS: &[&str] = &[];
     /// 槽位表：每个字段一项，按字段次序（[`Slot`]）。`#[mlir::op]` 生成；手写的 op 可以不给。
     const SLOTS: &'static [Slot] = &[];
+    /// 有没有 operand / 结果分段属性（`operandSegmentSizes` / `resultSegmentSizes`）：有的话存在 properties 的末尾
+    /// （见 [`Slot::prop_names`](crate::Slot::prop_names)）。`#[mlir::op]` 按可变组个数与 `SameVariadic*` 算
+    const SEGMENTS: [bool; 2] = [false, false];
     /// 字节码里的指令编号（宏参数 `opcode = N`）：按编号编码的方言（CalVX 的 `.cvxo`）用；没有为 `None`。
     const OPCODE: Option<u32> = None;
 

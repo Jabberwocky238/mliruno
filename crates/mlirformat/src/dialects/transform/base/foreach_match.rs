@@ -82,7 +82,7 @@ impl IRPrint for ForeachMatchOp {
         let (Attribute::Array(ms), Attribute::Array(acts)) = (&self.matchers, &self.actions) else { return out };
         let pairs: Vec<String> = ms.iter().zip(acts).map(|(m, a)| format!("{}{m} -> {a}", p.newline(4))).collect();
         out.push_str(&pairs.join(", "));
-        out.push_str(&syntax::dict(p, &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["matchers", "actions", "restrict_root", "flatten_results"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

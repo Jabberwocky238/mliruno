@@ -64,7 +64,7 @@ impl IRPrint for FuseOp {
             out.push_str(&format!(" interchange {}", syntax::show_list(p, &self.tile_interchange, self.static_tile_interchange.as_ref())));
         }
         out.push_str(&syntax::show_opt_alignments(&self.inner_tile_alignments));
-        out.push_str(&syntax::dict(p, &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_tile_sizes", "static_tile_interchange", "inner_tile_alignments"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

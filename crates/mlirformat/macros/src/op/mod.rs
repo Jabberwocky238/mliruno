@@ -700,7 +700,7 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                         })
                     }
                     _ => {
-                        let __v = op.groups(::mliruno::context::Part::#part, <Self as ::mliruno::context::Op<'_>>::SLOTS, #seg).ok_or(())?;
+                        let __v = op.groups(itn, ::mliruno::context::Part::#part, <Self as ::mliruno::context::Op<'_>>::SLOTS, #seg).ok_or(())?;
                         ::core::array::from_fn(|__k| __v[__k])
                     }
                 };
@@ -747,14 +747,22 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
     } else {
         let ks = 0..n_props;
         quote! {
+            // properties 按槽位次序存值：第 k 个就在第 k 位（同名的可丢弃属性只在 property 缺席时补上）
             let mut __props: [::core::option::Option<&::mliruno::context::Attribute<'a>>; #n_props] = [::core::option::Option::None; #n_props];
-            for __a in op.props().iter().chain(op.attrs()) {
-                let __k = match &*__a.name {
-                    #(#prop_names => #ks,)*
-                    _ => continue,
-                };
-                if __props[__k].is_none() {
-                    __props[__k] = ::core::option::Option::Some(__a.value.as_ref().unwrap_or(&__unit));
+            for (__k, __v) in op.props().iter().take(#n_props).enumerate() {
+                if let ::core::option::Option::Some(__a) = __v {
+                    __props[__k] = ::core::option::Option::Some(itn.legacy_attr(*__a));
+                }
+            }
+            if !op.attrs().is_empty() {
+                for (__n, __v) in op.attr_list(itn) {
+                    let __k = match __n {
+                        #(#prop_names => #ks,)*
+                        _ => continue,
+                    };
+                    if __props[__k].is_none() {
+                        __props[__k] = ::core::option::Option::Some(__v);
+                    }
                 }
             }
         }
@@ -767,8 +775,6 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 if &**op.name() != #op {
                     return ::core::result::Result::Err(());
                 }
-                // unit 属性借用它，不必逐个克隆属性
-                let __unit = ::mliruno::context::Attribute::Unit;
                 #props_scan
                 #op_setup
                 #res_setup
@@ -784,7 +790,13 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                     attrs: if op.attrs().is_empty() {
                         ::std::vec::Vec::new()
                     } else {
-                        op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mliruno::context::IntoStatic::into_static(a.clone())).collect()
+                        op.attr_list(itn)
+                            .filter(|(__n, _)| ![#(#prop_names),*].contains(__n))
+                            .map(|(__n, __v)| ::mliruno::context::NamedAttr {
+                                name: ::mliruno::context::Str::from(::std::string::String::from(__n)),
+                                value: if ::core::matches!(__v, ::mliruno::context::Attribute::Unit) { ::core::option::Option::None } else { ::core::option::Option::Some(::mliruno::context::IntoStatic::into_static(__v.clone())) },
+                            })
+                            .collect()
                     },
                 })
             }
@@ -909,10 +921,14 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
     let successors: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).map(|f| push("successors", f)).collect();
     // `SameVariadicOperandSize` / `SameVariadicResultSize`：可变组平分，不存分段属性
     let same = |t: &str| args.traits.iter().any(|x| x == t);
-    let segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> TokenStream {
+    let has_segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> bool {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
         let even = if name == "operandSegmentSizes" { same("SameVariadicOperandSize") } else { same("SameVariadicResultSize") };
-        if even || fs.iter().filter(|f| f.arity != Arity::One).count() < 2 {
+        !even && fs.iter().filter(|f| f.arity != Arity::One).count() >= 2
+    };
+    let segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> TokenStream {
+        let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
+        if !has_segs(pred, name) {
             return quote!();
         }
         let sizes = fs.iter().map(|f| {
@@ -922,20 +938,18 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
                 _ => quote!(self.#id.iter().count()),
             }
         });
-        quote!(props.push(::mliruno::context::NamedAttr::of(#name, ::mliruno::context::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
+        quote!(s.push_prop(itn, ::core::option::Option::Some(&::mliruno::context::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
     };
     let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
-    // 属性字典按字段数预分配（加上可能的两个分段属性），省掉逐项 push 的扩容
-    let n_props = s.props().count();
+    let seg_flags = [has_segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes"), has_segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes")];
+    let [op_has, res_has] = seg_flags;
     let res_segs = segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
     let props: Vec<TokenStream> = s
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             quote! {
-                if let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp) {
-                    props.push(::mliruno::context::NamedAttr::of(#sp.name, a));
-                }
+                s.push_prop(itn, <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp).as_ref());
             }
         })
         .collect();
@@ -949,6 +963,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             const NAME: &str = #short;
             const SLOTS: &'static [::mliruno::context::Slot] = &[#(#slots),*];
             const OPCODE: ::core::option::Option<u32> = #opcode;
+            const SEGMENTS: [bool; 2] = [#op_has, #res_has];
             const DIALECT: &str = #dialect;
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
@@ -961,13 +976,12 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
                 #(#results)*
                 #(#successors)*
                 #(#regions)*
-                let mut props: ::std::vec::Vec<::mliruno::context::NamedAttr<'a>> = ::std::vec::Vec::with_capacity(#n_props + 2);
+                // properties 按槽位次序、分段属性在末尾（同 `Op::SEGMENTS`）；值当场驻留
                 #(#props)*
                 #op_segs
                 #res_segs
-                ::mliruno::context::NamedAttr::sort_by_name(&mut props);
-                s.props = props;
-                s.attrs = self.attrs.clone();
+                s.attrs.extend(self.attrs.iter().map(|a| itn.named_attr(a)));
+                s.slots = ::core::option::Option::Some((<Self as ::mliruno::context::Op<'a>>::SLOTS, <Self as ::mliruno::context::Op<'a>>::SEGMENTS));
                 s
             }
 

@@ -210,6 +210,8 @@ pub struct OpRecord {
     pub traits: &'static [&'static str],
     /// 槽位表（`Op::SLOTS`）
     pub slots: &'static [Slot],
+    /// 有没有 operand / 结果分段属性（`Op::SEGMENTS`）
+    pub segs: [bool; 2],
     /// 字节码里的指令编号（`Op::OPCODE`）
     pub opcode: Option<u32>,
     pub ir: IrFns,
@@ -225,6 +227,7 @@ impl OpRecord {
             default_dialect: <T as Op<'static>>::DEFAULT_DIALECT,
             traits: <T as Op<'static>>::TRAITS,
             slots: <T as Op<'static>>::SLOTS,
+            segs: <T as Op<'static>>::SEGMENTS,
             opcode: <T as Op<'static>>::OPCODE,
             ir: <IrFns as FnSetOf<T>>::OF,
         }
@@ -702,6 +705,8 @@ impl Dialects {
     pub fn declare_traits(&self, ctx: &mut Context) {
         for (k, _, e) in self.ops.iter() {
             ctx.declare_op(k as u32, e.ir.traits);
+            // properties 只存值，名字按编号从驻留表登记的槽位表取
+            ctx.interners().declare_slots(k as u32, e.ir.slots, e.ir.segs);
         }
     }
 

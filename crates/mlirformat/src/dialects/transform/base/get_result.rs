@@ -34,7 +34,7 @@ impl IRPrint for GetResultOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state(ssa.interners());
         let dims = syntax::show_dims(&self.raw_position_list, self.is_inverted, self.is_all);
-        let d = syntax::dict(p, &s, &["raw_position_list", "is_inverted", "is_all"], &[], false);
+        let d = syntax::dict(p, ssa.interners(), &s, &["raw_position_list", "is_inverted", "is_all"], &[], false);
         format!(" {}{dims}{d}{}", p.value(self.target), syntax::show_fn(ssa, &s))
     }
 }

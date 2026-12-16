@@ -42,7 +42,7 @@ impl IRPrint for MultiTileSizesOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state(ssa.interners());
-        let d = syntax::dict(p, &s, &[], &[("divisor", "1 : i64")], false);
+        let d = syntax::dict(p, ssa.interners(), &s, &[], &[("divisor", "1 : i64")], false);
         let r: Vec<_> = s.results.iter().map(|&x| ssa.interners().legacy_type(x).clone()).collect();
         format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value(self.target).ty(), r[0])
     }

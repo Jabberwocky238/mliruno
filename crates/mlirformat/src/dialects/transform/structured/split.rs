@@ -57,7 +57,7 @@ impl IRPrint for SplitOp {
             (Some(v), _) => p.value(v),
             (None, n) => format!("{}", n.unwrap_or(0)),
         };
-        let mut out = format!(" {} after {chunk} {}", p.value(self.target), syntax::dict(p, &s, &["static_chunk_sizes"], &[], false));
+        let mut out = format!(" {} after {chunk} {}", p.value(self.target), syntax::dict(p, ssa.interners(), &s, &["static_chunk_sizes"], &[], false));
         out.push_str(&format!(" : {}", ssa.value(self.target).ty()));
         if let Some(v) = self.dynamic_chunk_sizes {
             out.push_str(&format!(", {}", ssa.value(v).ty()));

@@ -7,15 +7,15 @@
 use alloc::boxed::Box;
 use core::hash::{Hash, Hasher};
 
-use crate::{Attribute, Dim, FloatBits, FloatKind, IntBits, Interner, ShapedKind, Signedness, Type};
+use crate::{Attribute, Dim, Slot, FloatBits, FloatKind, IntBits, Interner, ShapedKind, Signedness, Type};
 
 /// 驻留的类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ty(u32);
 
-/// 驻留的属性
+/// 驻留的属性。内部存编号 + 1（NonZero）：`Option<Attr>` 也只有 4 字节（缺席的 property 为 `None`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Attr(u32);
+pub struct Attr(core::num::NonZeroU32);
 
 /// 驻留的字符串（符号名、字符串属性、位置的文件名等）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,17 +51,21 @@ impl Default for Ty {
 
 impl Attr {
     /// 单元属性（预置，`Default` 用它）
-    pub const UNIT: Attr = Attr(0);
+    pub const UNIT: Attr = Attr(core::num::NonZeroU32::MIN);
 
     /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
     #[inline]
     pub(crate) const fn at(id: u32) -> Self {
-        Self(id)
+        match core::num::NonZeroU32::new(id.wrapping_add(1)) {
+            Some(n) => Self(n),
+            None => panic!("属性编号溢出"),
+        }
     }
 
+    /// 驻留表给的编号
     #[inline]
     pub const fn index(self) -> u32 {
-        self.0
+        self.0.get() - 1
     }
 }
 
@@ -74,6 +78,12 @@ impl Default for Attr {
 }
 
 impl Sym {
+    /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        Self(id)
+    }
+
     #[inline]
     pub const fn index(self) -> u32 {
         self.0
@@ -173,7 +183,7 @@ impl Interner<Attribute<'static>> {
     pub fn legacy_attrs() -> Self {
         let t = Self::new();
         let id = t.intern(Attribute::Unit);
-        debug_assert_eq!(id, Attr::UNIT.0);
+        debug_assert_eq!(id, Attr::UNIT.index());
         t
     }
 }
@@ -281,5 +291,49 @@ mod tests {
         assert_eq!(s.sym("main"), a);
         assert_ne!(s.sym("foo"), a);
         assert_eq!(s.sym_str(a), "main");
+    }
+}
+
+/// 一种 op 的槽位表，按注册编号登记（[`Interners::declare_slots`](crate::Interners::declare_slots)）：
+/// properties 按槽位次序只存值，名字从这里取
+#[derive(Debug)]
+pub struct KindSlots {
+    kind: u32,
+    slots: &'static [Slot],
+    segs: [bool; 2],
+}
+
+/// 只按编号比较、入哈希（与按编号查的键 `u32` 同哈希）
+impl Hash for KindSlots {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.kind.hash(h);
+    }
+}
+
+impl PartialEq for KindSlots {
+    fn eq(&self, o: &Self) -> bool {
+        self.kind == o.kind
+    }
+}
+
+impl Eq for KindSlots {}
+
+impl KindSlots {
+    pub(crate) fn new(kind: u32, slots: &'static [Slot], segs: [bool; 2]) -> Self {
+        Self { kind, slots, segs }
+    }
+
+    pub(crate) fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    /// 槽位表
+    pub fn slots(&self) -> &'static [Slot] {
+        self.slots
+    }
+
+    /// properties 的名字，按存的次序：各 property 槽，再是分段属性（有的话）
+    pub fn prop_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        Slot::prop_names(self.slots, self.segs)
     }
 }

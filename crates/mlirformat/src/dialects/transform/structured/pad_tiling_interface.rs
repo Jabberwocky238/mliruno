@@ -55,7 +55,7 @@ impl IRPrint for PadTilingInterfaceOp {
         if self.pad_to_multiple_of {
             out.push_str(" pad_to_multiple_of");
         }
-        out.push_str(&syntax::dict(p, &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_padding_sizes", "pad_to_multiple_of"], &[("padding_values", "[]")], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

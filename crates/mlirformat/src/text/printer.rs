@@ -1069,7 +1069,7 @@ impl<'p> Printer<'p> {
     pub fn region_eliding(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, terminator: &str) -> String {
         let elided = ssa.region(r).blocks().last().and_then(|b| ssa.block(*b).last_op()).filter(|o| {
             let op = ssa.op(*o).data();
-            op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().is_empty() && op.results().is_empty()
+            op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().iter().all(Option::is_none) && op.results().is_empty()
         });
         self.region_skip(ctx, ssa, r, entry_args, elided)
     }
@@ -1268,8 +1268,12 @@ impl<'p> Printer<'p> {
         // 别名统计照 MLIR 的 `DummyAliasOperationPrinter::printGenericOp`：先 region，再操作数类型、结果类型，
         // 最后全部属性（properties 与可丢弃属性合并、按名字排序）；所以这里写出的属性与类型不计入，
         // 末尾按这个顺序补记一遍
-        if !o.props().is_empty() {
-            let _ = write!(out, " {UNVISITED_START}<{{{}}}>{UNVISITED_END}", Sep(o.props(), ", "));
+        let itn = ssa.interners();
+        // properties 按名字有序（同 MLIR 的属性字典）
+        let mut props: Vec<(&str, &mlircontext::Attribute<'_>)> = o.prop_list(itn).collect();
+        props.sort_by(|a, b| a.0.cmp(b.0));
+        if !props.is_empty() {
+            let _ = write!(out, " {UNVISITED_START}<{{{}}}>{UNVISITED_END}", named_list(&props));
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
@@ -1284,20 +1288,36 @@ impl<'p> Printer<'p> {
             out.push(')');
         }
         if !o.attrs().is_empty() {
-            let _ = write!(out, " {UNVISITED_START}{{{}}}{UNVISITED_END}", Sep(o.attrs(), ", "));
+            let attrs: Vec<(&str, &mlircontext::Attribute<'_>)> = o.attr_list(itn).collect();
+            let _ = write!(out, " {UNVISITED_START}{{{}}}{UNVISITED_END}", named_list(&attrs));
         }
         let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty().clone()).collect();
         let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty().clone()).collect();
         let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Signature(&inputs, &results));
-        let mut all: Vec<&NamedAttr<'_>> = o.attrs().iter().collect();
-        all.extend(o.props());
-        all.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut all: Vec<(&str, &mlircontext::Attribute<'_>)> = o.attr_list(itn).collect();
+        all.extend(props);
+        all.sort_by(|a, b| a.0.cmp(b.0));
         let _ = write!(out, "{VISIT_ONLY_START}{} {}", Sep(&inputs, " "), Sep(&results, " "));
-        for a in all {
-            if let Some(v) = &a.value {
+        for (_, v) in all {
+            if !matches!(v, mlircontext::Attribute::Unit) {
                 let _ = write!(out, " = {v}");
             }
         }
         out.push(VISIT_ONLY_END);
     }
+}
+
+/// `a = v, b`：属性字典的各项（unit 值只写名字，同 [`NamedAttr`] 的写法）
+fn named_list(items: &[(&str, &mlircontext::Attribute<'_>)]) -> String {
+    let mut out = String::new();
+    for (i, (n, v)) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(n);
+        if !matches!(v, mlircontext::Attribute::Unit) {
+            let _ = write!(out, " = {v}");
+        }
+    }
+    out
 }

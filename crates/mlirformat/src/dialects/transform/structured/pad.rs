@@ -62,7 +62,7 @@ impl IRPrint for PadOp {
             out.push_str(" use_prescribed_tensor_shapes");
         }
         let defaults = [("padding_values", "[]"), ("padding_dimensions", "[]"), ("nofold_flags", "[]"), ("transpose_paddings", "[]"), ("copy_back_op", "\"bufferization.materialize_in_destination\"")];
-        out.push_str(&syntax::dict(p, &s, &["static_pad_to_multiple_of", "use_prescribed_tensor_shapes"], &defaults, false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_pad_to_multiple_of", "use_prescribed_tensor_shapes"], &defaults, false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

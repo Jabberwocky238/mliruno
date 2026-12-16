@@ -3,7 +3,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::trait_names::{known_bit, KNOWN_BITS};
-use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, Operation, Ty, Type, TypeData};
+use crate::{Attr, Attribute, IdMap, Interner, IntoStatic, KindSlots, NamedAttr, Operation, Slot, Sym, Ty, Type, TypeData};
 
 /// 驻留表（类型、字符串；SPEC 12.24 T45）：[`Context`] 与它建出的各个 IR（及其 fork、借出的子 IR）共享同一份，
 /// 所以各处驻留出的句柄可以直接比较
@@ -15,11 +15,13 @@ pub struct Interners {
     legacy: Arc<Interner<Type<'static>>>,
     /// S5 过渡：属性先以旧的结构化 `Attribute` 驻留，[`Attr`] 指向这张表
     attrs: Arc<Interner<Attribute<'static>>>,
+    /// 各 op 的槽位表，按注册编号（properties 的名字从这里取）
+    kinds: Arc<Interner<KindSlots>>,
 }
 
 impl Default for Interners {
     fn default() -> Self {
-        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::legacy()), attrs: Arc::new(Interner::legacy_attrs()) }
+        Self { types: Arc::new(Interner::types()), syms: Arc::new(Interner::new()), legacy: Arc::new(Interner::legacy()), attrs: Arc::new(Interner::legacy_attrs()), kinds: Arc::new(Interner::new()) }
     }
 }
 
@@ -40,6 +42,37 @@ impl Interners {
     #[inline]
     pub fn syms(&self) -> &Interner<Box<str>> {
         &self.syms
+    }
+
+    /// 登记编号为 `kind` 的 op 的槽位表（注册时；同一编号只记第一次的）与它有没有 operand / 结果分段属性
+    pub fn declare_slots(&self, kind: u32, slots: &'static [Slot], segs: [bool; 2]) {
+        self.kinds.intern_by(&kind, |k, &kind| k.kind() == kind, || KindSlots::new(kind, slots, segs));
+    }
+
+    /// 编号为 `kind` 的 op 的槽位表；没登记过为 `None`
+    pub fn kind_slots(&self, kind: u32) -> Option<&KindSlots> {
+        self.kinds.find_by(&kind, |k, &kind| k.kind() == kind).map(|id| self.kinds.get(id))
+    }
+
+    /// 驻留字符串
+    pub fn sym(&self, s: &str) -> Sym {
+        Sym::at(self.syms.intern_by(s, |x, k| **x == *k, || Box::from(s)))
+    }
+
+    /// 字符串 `s` 驻留过就给出句柄（不驻留）
+    pub fn find_sym(&self, s: &str) -> Option<Sym> {
+        self.syms.find_by(s, |x, k| **x == *k).map(Sym::at)
+    }
+
+    /// 句柄 `s` 的字符串
+    #[inline]
+    pub fn sym_str(&self, s: Sym) -> &str {
+        self.syms.get(s.index())
+    }
+
+    /// 驻留可丢弃属性：名字与值（unit 值为 [`Attr::UNIT`]）
+    pub fn named_attr(&self, a: &NamedAttr<'_>) -> (Sym, Attr) {
+        (self.sym(&a.name), a.value.as_ref().map_or(Attr::UNIT, |v| self.legacy_attr_id(v)))
     }
 
     /// S5 过渡：句柄 `a` 对应的结构化属性（借的是驻留表，与表同寿）

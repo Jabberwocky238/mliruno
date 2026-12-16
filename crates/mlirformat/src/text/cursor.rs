@@ -1044,13 +1044,34 @@ impl<'s, 'a> Cursor<'s, 'a> {
         for (v, t) in operands.iter().zip(&ty.inputs) {
             self.typed(ssa, *v, t.clone());
         }
-        let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results_ty(ty.results.iter().map(|t| ssa.interners().legacy_ty(t))).successors(successors).regions(regions.len() as u32);
+        // properties 按槽位次序放（名字不在槽位表里的报错）；没写 `<{..}>` 时 `{..}` 里写的 inherent 属性同 MLIR 收进
+        // properties。`shown`：报错时写出的 properties（读到的次序；收进来的按名字排序）
+        let mut attrs = attrs;
+        let itn = ssa.interners();
+        let names: Vec<&'static str> = mlircontext::Slot::prop_names(entry.slots, entry.segs).collect();
+        let mut placed: SmallVec<[Option<mlircontext::Attr>; 6]> = names.iter().map(|_| None).collect();
+        let shown = if props.is_empty() {
+            let (mut inherent, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|a| names.contains(&&*a.name));
+            inherent.sort_by(|x, y| x.name.cmp(&y.name));
+            attrs = rest;
+            inherent
+        } else {
+            props
+        };
+        for a in &shown {
+            let Some(k) = names.iter().position(|n| *n == &*a.name) else {
+                let dict = Attribute::Dict(shown.clone());
+                return self.err(format!("invalid properties {dict} for op {name}: unknown property `{}`", &*a.name));
+            };
+            placed[k] = Some(a.value.as_ref().map_or(mlircontext::Attr::UNIT, |v| itn.legacy_attr_id(v)));
+        }
+        let state = OperationState { props: placed, loc, kind: Some(kind), slots: Some((entry.slots, entry.segs)), ..OperationState::default() }.with_attrs(itn, attrs).operands(operands).results_ty(ty.results.iter().map(|t| ssa.interners().legacy_ty(t))).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
         // 读进来是每类一组；经结构体整理成它的分组
         let Some(st) = (entry.ir.restate)(ssa.op(id).data(), ssa.interners()) else {
             // 转不成结构体：先看是不是 property 转换失败（同上游，报在读入阶段）
             if let Err(m) = entry.props(ssa.op(id).data(), ssa.interners()) {
-                let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
+                let dict = Attribute::Dict(shown);
                 return self.err(format!("invalid properties {dict} for op {name}: {m}"));
             }
             return self.err(format!("`{name}`: not a valid `{name}`"));
@@ -1058,7 +1079,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         ssa.regroup(id, &st);
         // 同上游：属性的存储类不对时，读入阶段就报（property 转换失败）
         if let Err(m) = entry.props(ssa.op(id).data(), ssa.interners()) {
-            let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
+            let dict = Attribute::Dict(shown);
             return self.err(format!("invalid properties {dict} for op {name}: {m}"));
         }
         let _ = ctx;
@@ -1389,7 +1410,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let mut tmp = mlircontext::Operation::new(Str::from(String::from(name)));
         tmp.operands_mut().extend(operands.iter().copied());
         tmp.result_types_mut().extend(results.iter().map(|t| ssa.interners().legacy_ty(t)));
-        tmp.set_attrs(attrs);
+        tmp.extend_attrs(ssa.interners(), attrs);
         let mut state = (entry.ir.restate)(&tmp, ssa.interners())?;
         state.kind = self.dialects.kind_of(name);
         let id = ssa.create(Str::from(String::from(name)), state);

@@ -87,7 +87,7 @@ impl IRPrint for SequenceOp {
             out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push_str(&format!(" failures({})", crate::Cases::word(self.failure_propagation_mode)));
-        out.push_str(&syntax::dict(p, &s, &["failure_propagation_mode"], &[], true));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["failure_propagation_mode"], &[], true));
         out.push(' ');
         out.push_str(&p.region_eliding(ctx, ssa, self.body, true, "transform.yield"));
         out

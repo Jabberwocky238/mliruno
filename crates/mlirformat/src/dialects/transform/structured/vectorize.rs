@@ -45,7 +45,7 @@ impl IRPrint for VectorizeOp {
             let l = syntax::show_index_list(p, &self.vector_sizes, &syntax::ints(self.static_vector_sizes.as_ref()), &syntax::bools(self.scalable_sizes.as_ref()));
             out.push_str(&format!(" vector_sizes {l}"));
         }
-        out.push_str(&syntax::dict(p, &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_vector_sizes", "scalable_sizes"], &[], false));
         out.push_str(&syntax::show_operand_types(ssa, &s));
         out
     }

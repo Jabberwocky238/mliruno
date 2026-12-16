@@ -73,7 +73,7 @@ impl IRPrint for TuneAlternativesOp {
             (None, Some(n)) => out.push_str(&format!(" selected_region = {n}")),
             (None, None) => {}
         }
-        out.push_str(&syntax::dict(p, &s, &["name", "selected_region_attr"], &[], true));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["name", "selected_region_attr"], &[], true));
         if let Some(v) = self.selected_region_param {
             out.push_str(&format!(" : {}", ssa.value(v).ty()));
         }

@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use mlircontext::{BlockId, Ids, Interners, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, ValueId};
+use mlircontext::{Attr, BlockId, Ids, Interners, Sym, Op, OpId, Operation, Part, RegionId, Str, ValueId};
 
 use super::at::At;
 use super::def::Def;
@@ -170,7 +170,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
 
     /// The discardable attributes of `op`
     #[inline]
-    pub fn attrs(self) -> &'s [NamedAttr<'a>] {
+    pub fn attrs(self) -> &'s [(Sym, Attr)] {
         let op = self.id;
         self.ssa.node(op).op.attrs()
     }
@@ -358,7 +358,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     }
 
     #[inline]
-    pub fn attrs_mut(self) -> &'s mut Vec<NamedAttr<'a>> {
+    pub fn attrs_mut(self) -> &'s mut Vec<(Sym, Attr)> {
         let (ssa, op) = (self.ssa, self.id);
         ssa.node_mut(op).op.attrs_mut()
     }
@@ -409,10 +409,11 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         for (i, v) in next.iter().enumerate() {
             self.ssa.value_data_mut(*v).uses.push(Use { op, index: i as u32 });
         }
-        let n = &mut self.ssa.node_mut(op).op;
+        let (node, itn) = self.ssa.node_mut_itn(op);
+        let n = &mut node.op;
         *n.operands_mut() = next.into_iter().collect();
         n.group_sizes_mut(Part::Operands)[g] = vs.len() as u32;
-        SsaCfg::sync_operand_segments(n);
+        SsaCfg::sync_operand_segments(n, itn);
     }
 
     /// Erases the operands of `op` at positions `idxs` (each shrinks its group); the others keep
@@ -437,12 +438,13 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         for (i, v) in next.iter().enumerate() {
             self.ssa.value_data_mut(*v).uses.push(Use { op, index: i as u32 });
         }
-        let n = &mut self.ssa.node_mut(op).op;
+        let (node, itn) = self.ssa.node_mut_itn(op);
+        let n = &mut node.op;
         *n.operands_mut() = next.into_iter().collect();
         for (g, k) in n.group_sizes_mut(Part::Operands).iter_mut().zip(shrink) {
             *g -= k;
         }
-        SsaCfg::sync_operand_segments(n);
+        SsaCfg::sync_operand_segments(n, itn);
     }
 
     /// Erases the results of `op` at positions `idxs` (each shrinks its group); the others keep

@@ -65,7 +65,7 @@ impl IRPrint for ApplyRegisteredPassOp {
             out.push_str(&format!(" with options = {{{}}}", parts.join(", ")));
         }
         out.push_str(&format!(" to {}", p.value(self.target)));
-        out.push_str(&syntax::dict(p, &s, &["pass_name", "options"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["pass_name", "options"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

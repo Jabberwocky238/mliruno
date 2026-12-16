@@ -51,7 +51,7 @@ impl IRPrint for TileUsingForOp {
         let mut out = format!(" {} tile_sizes {sizes}", p.value(self.target));
         out.push_str(&syntax::show_opt_ints("interchange", &self.interchange));
         out.push_str(&syntax::show_opt_alignments(&self.inner_tile_alignments));
-        out.push_str(&syntax::dict(p, &s, &["static_sizes", "scalable_sizes", "interchange", "inner_tile_alignments"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_sizes", "scalable_sizes", "interchange", "inner_tile_alignments"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

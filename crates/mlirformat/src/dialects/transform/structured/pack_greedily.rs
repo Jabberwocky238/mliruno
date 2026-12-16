@@ -63,7 +63,7 @@ impl IRPrint for PackGreedilyOp {
             }
             out.push_str(&format!(" matmul_inner_dims_order = {}", syntax::show_ints(&self.matmul_inner_dims_order)));
         }
-        let d = syntax::dict(p, &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
+        let d = syntax::dict(p, ssa.interners(), &s, &["static_matmul_packed_sizes", "matmul_padded_sizes_next_multiple_of", "matmul_inner_dims_order"], &[], false);
         out.push_str(&d);
         out.push_str(&syntax::show_fn(ssa, &s));
         out

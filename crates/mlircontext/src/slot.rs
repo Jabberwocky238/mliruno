@@ -43,6 +43,21 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// properties 的名字，按存的次序：槽位表 `slots` 里的各属性槽，再是分段属性（`segs`：有没有 operand / 结果分段）
+    pub fn prop_names(slots: &'static [Slot], segs: [bool; 2]) -> impl Iterator<Item = &'static str> {
+        slots
+            .iter()
+            .filter(|s| s.part.is_none())
+            .map(|s| s.name)
+            .chain(segs[0].then_some("operandSegmentSizes"))
+            .chain(segs[1].then_some("resultSegmentSizes"))
+    }
+
+    /// 名为 `name` 的 property 在存储里的序号（同 [`Self::prop_names`] 的次序）
+    pub fn prop_index(slots: &'static [Slot], segs: [bool; 2], name: &str) -> Option<usize> {
+        Self::prop_names(slots, segs).position(|n| n == name)
+    }
+
     /// 只有名字的属性槽（手写的读写用）
     pub const fn prop(name: &'static str) -> Self {
         Self { part: None, name, arity: SlotArity::One, dialect: None, default: None, default_body: None, int: None, symbol: false, dense: None, rust: "" }

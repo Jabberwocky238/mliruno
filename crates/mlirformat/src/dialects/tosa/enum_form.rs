@@ -84,8 +84,7 @@ fn is_default_nan(a: &NamedAttr<'_>) -> bool {
 /// 写；`nan` 时省掉 `nan_mode = PROPAGATE`
 pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, nan: bool) -> String {
     let operands: Vec<ValueId> = s.operands.to_vec();
-    let mut attrs: Vec<NamedAttr<'_>> = s.props.clone();
-    attrs.extend(s.attrs.iter().cloned());
+    let mut attrs: Vec<NamedAttr<'_>> = s.named(ssa.interners());
     attrs.sort_by(|a, b| a.name.cmp(&b.name));
     if nan && let Some(i) = attrs.iter().position(is_default_nan) {
         attrs.remove(i);

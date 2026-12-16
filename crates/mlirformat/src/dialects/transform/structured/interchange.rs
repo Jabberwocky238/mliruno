@@ -42,7 +42,7 @@ impl IRPrint for InterchangeOp {
             Some(a) if !syntax::ints(Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(a)),
             _ => String::new(),
         };
-        let d = syntax::dict(p, &s, &["iterator_interchange"], &[], false);
+        let d = syntax::dict(p, ssa.interners(), &s, &["iterator_interchange"], &[], false);
         format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(ssa.interners().legacy_type(self.transformed))))
     }
 }

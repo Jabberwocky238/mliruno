@@ -39,7 +39,7 @@ impl IRPrint for MatchStructuredDimOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state(ssa.interners());
         let dims = syntax::show_dims(&self.raw_dim_list, self.is_inverted, self.is_all);
-        let d = syntax::dict(p, &s, &["raw_dim_list", "is_inverted", "is_all"], &[], false);
+        let d = syntax::dict(p, ssa.interners(), &s, &["raw_dim_list", "is_inverted", "is_all"], &[], false);
         format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ssa.value(self.operand_handle).ty(), &self.result.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>()))
     }
 }

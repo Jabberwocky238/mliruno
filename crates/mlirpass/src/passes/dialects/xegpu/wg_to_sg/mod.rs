@@ -87,7 +87,7 @@ impl Info {
 
 /// 改写状态
 #[derive(Default)]
-pub(super) struct St<'a> {
+pub(super) struct St {
     /// 原值 → 本子组的各块
     conv: BTreeMap<ValueId, Vec<ValueId>>,
     /// 已改写、最后要删的原 op
@@ -98,10 +98,10 @@ pub(super) struct St<'a> {
     split: Vec<OpId>,
     old_args: Vec<(BlockId, usize, usize)>,
     /// 新建的区域 op 要沿用的原 op 属性
-    attrs: Vec<(OpId, Vec<NamedAttr<'a>>)>,
+    attrs: Vec<(OpId, Vec<(mlircontext::Sym, mlircontext::Attr)>)>,
 }
 
-impl St<'_> {
+impl St {
     pub(super) fn pieces(&self, v: ValueId) -> Vec<ValueId> {
         self.conv.get(&v).cloned().unwrap_or_else(|| alloc::vec![v])
     }
@@ -119,7 +119,7 @@ impl St<'_> {
 pub(super) struct Cx<'c, 'r, 'a> {
     pub(super) pass: PassCx<'c>,
     pub(super) rw: &'c mut Rewriter<'r, 'a>,
-    pub(super) st: &'c mut St<'a>,
+    pub(super) st: &'c mut St,
     pub(super) info: &'c Info,
 }
 
@@ -306,7 +306,7 @@ impl Cx<'_, '_, '_> {
 }
 
 /// 没改写的使用者还要原值的，换成各块（一块且类型相同直接用，否则插转换）；删掉改写过的原 op 与旧块参数
-fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
+fn finish(rw: &mut Rewriter<'_, '_>, st: &St) {
     for (&v, ps) in &st.conv {
         if !rw.ssa().value(v).exists() {
             continue;

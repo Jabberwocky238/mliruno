@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, Interners, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, ValueId};
+use crate::{Attr, Attribute, BlockId, Interners, NamedAttr, Sym, RegionId, Slot, SlotArity, Str, Ty, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -42,13 +42,14 @@ pub struct Operation<'a> {
     /// 各结果的类型（驻留句柄，与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
     result_types: SmallVec<[Ty; 1]>,
     /// 后继、region 与可丢弃属性：多数 op 都没有，有时才分配
-    extra: Option<Box<Extra<'a>>>,
+    extra: Option<Box<Extra>>,
     /// 各分组的大小：operands、results、successors、regions 四类依次平铺（每类几组见 `groups`）
     sizes: SmallVec<[u32; 4]>,
     /// 四类各有几组
     groups: [u16; 4],
-    /// properties（通用格式里的 `<{...}>`，总是字典：只存各项）
-    props: Vec<NamedAttr<'a>>,
+    /// properties 的值（通用格式里的 `<{...}>`），按槽位次序、缺席为 `None`，不存名字：名字按 `kind` 从驻留表登记的
+    /// 槽位表取（[`Interners::kind_slots`]）；有分段属性的 op 末尾还有它们（[`Slot::prop_names`]）
+    props: SmallVec<[Option<Attr>; 6]>,
     loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
     kind: Option<u32>,
@@ -56,11 +57,11 @@ pub struct Operation<'a> {
 
 /// [`Operation`] 中不常有的部分
 #[derive(Debug, Clone, Default)]
-struct Extra<'a> {
+struct Extra {
     successors: Ids<BlockId>,
     regions: Ids<RegionId>,
-    /// 可丢弃属性（通用格式里的 `{...}`）
-    attrs: Vec<NamedAttr<'a>>,
+    /// 可丢弃属性（通用格式里的 `{...}`）：名字与值都驻留，按写入次序
+    attrs: Vec<(Sym, Attr)>,
 }
 
 /// 逐项比较（没有后继 / region 时，有没有分配 `extra` 都一样）
@@ -125,29 +126,39 @@ impl<'a> Operation<'a> {
         self.extra.as_deref().map_or(&[], |e| &e.regions)
     }
 
-    /// properties（通用格式里的 `<{...}>`）
+    /// properties 的值，按槽位次序（缺席为 `None`；见字段说明）
     #[inline]
-    pub fn props(&self) -> &[NamedAttr<'a>] {
+    pub fn props(&self) -> &[Option<Attr>] {
         &self.props
     }
 
-    /// properties 里名为 `name` 的属性（unit 属性得 `Attribute::Unit`）。`itn` 是建这份 IR 的驻留表：S5b-2 起属性存
-    /// 句柄、从它取；热路径别按名字读，按槽位序号或预先拿到的 `Sym` 读
-    pub fn prop<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        let _ = itn;
-        self.props.iter().find(|a| *a.name == *name).map(|a| a.value.as_ref().unwrap_or(Self::UNIT))
+    /// 第 `k` 个 property（按槽位次序；宏生成的 `from_op` 静态知道序号）
+    #[inline]
+    pub fn prop_at(&self, k: usize) -> Option<Attr> {
+        self.props.get(k).copied().flatten()
     }
 
-    /// properties 的各项（名字、值；unit 属性得 `Attribute::Unit`），按存的次序
+    /// 名为 `name` 的 property 的序号（按 `kind` 取驻留表登记的槽位表）
+    pub fn prop_index(&self, itn: &Interners, name: &str) -> Option<usize> {
+        itn.kind_slots(self.kind?)?.prop_names().position(|n| n == name)
+    }
+
+    /// properties 里名为 `name` 的属性（unit 属性得 `Attribute::Unit`）。`itn` 是建这份 IR 的驻留表；
+    /// 热路径别按名字读，按槽位序号（[`Self::prop_at`]）读
+    pub fn prop<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
+        let a = self.prop_at(self.prop_index(itn, name)?)?;
+        Some(itn.legacy_attr(a))
+    }
+
+    /// properties 的各项（名字、值；unit 属性得 `Attribute::Unit`），按槽位次序，缺席的不给
     pub fn prop_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
-        let _ = itn;
-        self.props.iter().map(|a| (&*a.name, a.value.as_ref().unwrap_or(Self::UNIT)))
+        let names = self.kind.and_then(|k| itn.kind_slots(k));
+        names.into_iter().flat_map(|k| k.prop_names()).zip(self.props.iter()).filter_map(move |(n, v)| -> Option<(&'s str, &'s Attribute<'a>)> { Some((n, itn.legacy_attr((*v)?))) })
     }
 
     /// 可丢弃属性的各项（名字、值；unit 属性得 `Attribute::Unit`），按写入次序
     pub fn attr_list<'s>(&'s self, itn: &'s Interners) -> impl Iterator<Item = (&'s str, &'s Attribute<'a>)> + 's {
-        let _ = itn;
-        self.attrs().iter().map(|a| (&*a.name, a.value.as_ref().unwrap_or(Self::UNIT)))
+        self.attrs().iter().map(move |&(n, v)| -> (&'s str, &'s Attribute<'a>) { (itn.sym_str(n), itn.legacy_attr(v)) })
     }
 
     /// 有没有名为 `name` 的可丢弃属性
@@ -160,8 +171,9 @@ impl<'a> Operation<'a> {
         self.props == o.props && self.attrs() == o.attrs()
     }
 
+    /// 可丢弃属性（名字与值的句柄），按写入次序
     #[inline]
-    pub fn attrs(&self) -> &[NamedAttr<'a>] {
+    pub fn attrs(&self) -> &[(Sym, Attr)] {
         self.extra.as_deref().map_or(&[], |e| &e.attrs)
     }
 
@@ -226,7 +238,7 @@ impl<'a> Operation<'a> {
     /// `part` 按槽位表 `slots`（[`Op::SLOTS`](crate::Op::SLOTS)）里这一部分各组的个数（同 [`split_groups`](Self::split_groups)）
     /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
     /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `TryFrom` 用。
-    pub fn groups(&self, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
+    pub fn groups(&self, itn: &Interners, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
         let g = self.group_sizes(part);
         if g.len() == slots.iter().filter(|s| s.part == Some(part)).count() {
             let mut at = 0usize;
@@ -247,14 +259,18 @@ impl<'a> Operation<'a> {
             Part::Regions => self.regions().len(),
         };
         let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
-        let named = self.props.iter().chain(self.attrs()).find(|a| *a.name == *segments);
-        Self::split_groups(n, &arities, named.map(|a| a.value.as_ref().unwrap_or(Self::UNIT)))
+        Self::split_groups(n, &arities, self.prop_or_attr(itn, segments))
     }
 
     /// 可丢弃属性里名为 `name` 的（unit 属性得 `Attribute::Unit`）；同 [`prop`](Self::prop)
     pub fn attr<'s>(&'s self, itn: &'s Interners, name: &str) -> Option<&'s Attribute<'a>> {
-        let _ = itn;
-        self.attrs().iter().find(|a| *a.name == *name).map(|a| a.value.as_ref().unwrap_or(Self::UNIT))
+        let attrs = self.attrs();
+        if attrs.is_empty() {
+            return None;
+        }
+        // 名字没驻留过，就一定没有这个属性
+        let s = itn.find_sym(name)?;
+        attrs.iter().find(|a| a.0 == s).map(|a| itn.legacy_attr(a.1))
     }
 
     /// 整数可丢弃属性 `name` 的值（放得进 `i64` 时）
@@ -361,14 +377,15 @@ impl<'a> Operation<'a> {
         self.sizes.extend(tail);
     }
 
+    /// properties 的值（按槽位次序；见字段说明）
     #[inline]
-    pub fn props_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
+    pub fn props_mut(&mut self) -> &mut SmallVec<[Option<Attr>; 6]> {
         &mut self.props
     }
 
     /// 可丢弃属性整个换成 `attrs`；为空时不分配 `extra`
     #[inline]
-    pub fn set_attrs(&mut self, attrs: Vec<NamedAttr<'a>>) {
+    pub fn set_attrs(&mut self, attrs: Vec<(Sym, Attr)>) {
         match &mut self.extra {
             Some(e) => e.attrs = attrs,
             None if attrs.is_empty() => {}
@@ -377,7 +394,7 @@ impl<'a> Operation<'a> {
     }
 
     #[inline]
-    pub fn attrs_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
+    pub fn attrs_mut(&mut self) -> &mut Vec<(Sym, Attr)> {
         &mut self.extra.get_or_insert_with(Box::default).attrs
     }
 
@@ -385,7 +402,7 @@ impl<'a> Operation<'a> {
 
     /// 追加可丢弃属性 `a`（不查重名）
     pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        let _ = itn;
+        let a = itn.named_attr(&a);
         self.attrs_mut().push(a);
     }
 
@@ -413,9 +430,9 @@ impl<'a> Operation<'a> {
         if self.has_attr(itn, &a.name) {
             return;
         }
-        let attrs = self.attrs_mut();
-        let at = attrs.iter().position(|x| *x.name > *a.name).unwrap_or(attrs.len());
-        attrs.insert(at, a);
+        let at = self.attrs().iter().position(|x| itn.sym_str(x.0) > &*a.name).unwrap_or(self.attrs().len());
+        let a = itn.named_attr(&a);
+        self.attrs_mut().insert(at, a);
     }
 
     /// 去掉名为 `name` 的可丢弃属性
@@ -425,9 +442,8 @@ impl<'a> Operation<'a> {
 
     /// 只留 `keep(名字, 值)` 为真的可丢弃属性（unit 属性的值为 `Attribute::Unit`），次序不变
     pub fn retain_attrs(&mut self, itn: &Interners, mut keep: impl FnMut(&str, &Attribute<'a>) -> bool) {
-        let _ = itn;
         if let Some(e) = &mut self.extra {
-            e.attrs.retain(|a| keep(&a.name, a.value.as_ref().unwrap_or(Self::UNIT)));
+            e.attrs.retain(|a| keep(itn.sym_str(a.0), itn.legacy_attr(a.1)));
         }
     }
 
@@ -468,9 +484,12 @@ pub struct OperationState<'a> {
     /// 各组后继的个数
     pub successor_groups: SmallVec<[u32; 2]>,
     pub regions: Vec<u32>,
-    /// properties（通用格式里的 `<{...}>` 的各项）
-    pub props: Vec<NamedAttr<'a>>,
-    pub attrs: Vec<NamedAttr<'a>>,
+    /// properties 的值，按槽位次序（同 [`Operation::props`]）
+    pub props: SmallVec<[Option<Attr>; 6]>,
+    /// 可丢弃属性（名字与值的句柄）
+    pub attrs: Vec<(Sym, Attr)>,
+    /// 产生它的 op 结构体的槽位表与分段属性（`#[mlir::op]` 生成的 `state` 填）：[`Self::named`] 据此给 properties 起名
+    pub slots: Option<(&'static [Slot], [bool; 2])>,
     pub loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（见 [`Operation::kind`]）
     pub kind: Option<u32>,
@@ -553,15 +572,29 @@ impl<'a> OperationState<'a> {
     }
 
     #[inline]
-    pub fn attr(mut self, a: NamedAttr<'a>) -> Self {
-        self.attrs.push(a);
-        self
-    }
-
     /// 追加可丢弃属性 `a`（同 [`Operation::push_attr`]）
     pub fn push_attr(&mut self, itn: &Interners, a: NamedAttr<'a>) {
-        let _ = itn;
-        self.attrs.push(a);
+        self.attrs.push(itn.named_attr(&a));
+    }
+
+    /// properties（有名字的，按槽位次序）与可丢弃属性，还原成带名字的属性（unit 值为 `None`）：custom 形式打印
+    /// 属性字典用。不知道槽位表时（不是宏生成的 `state`）只有可丢弃属性
+    pub fn named(&self, itn: &Interners) -> Vec<NamedAttr<'static>> {
+        let named = |n: &str, a: Attr| {
+            let v = itn.legacy_attr(a);
+            NamedAttr { name: Str::from(alloc::string::String::from(n)), value: (!matches!(v, Attribute::Unit)).then(|| v.clone()) }
+        };
+        let mut out: Vec<NamedAttr<'static>> = Vec::new();
+        if let Some((slots, segs)) = self.slots {
+            out.extend(Slot::prop_names(slots, segs).zip(&self.props).filter_map(|(n, v)| Some(named(n, (*v)?))));
+        }
+        out.extend(self.attrs.iter().map(|&(n, a)| named(itn.sym_str(n), a)));
+        out
+    }
+
+    /// 按槽位次序追加下一个 property 的值（`None`：缺席），值当场驻留
+    pub fn push_prop(&mut self, itn: &Interners, a: Option<&Attribute<'_>>) {
+        self.props.push(a.map(|a| itn.legacy_attr_id(a)));
     }
 
     /// 依次追加 `attrs`
@@ -574,8 +607,7 @@ impl<'a> OperationState<'a> {
 
     /// 可丢弃属性按名字排序（稳定）
     pub fn sort_attrs(&mut self, itn: &Interners) {
-        let _ = itn;
-        self.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        self.attrs.sort_by(|a, b| itn.sym_str(a.0).cmp(itn.sym_str(b.0)));
     }
 
     #[inline]

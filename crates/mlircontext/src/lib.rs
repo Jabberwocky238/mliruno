@@ -24,7 +24,7 @@ pub use context::{Context, Interners};
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use hash::{IdHasher, IdMap, IdSet};
-pub use interned::{Attr, Sym, Ty, TypeData};
+pub use interned::{Attr, KindSlots, Sym, Ty, TypeData};
 pub use interner::Interner;
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};

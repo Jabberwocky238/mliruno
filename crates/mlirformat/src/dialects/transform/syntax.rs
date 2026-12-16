@@ -174,9 +174,8 @@ impl<'a> Form<'a> {
 
 /// attr-dict：properties 与可丢弃属性合起来按名字排序，去掉 `elided`（格式里已写出的）、分组大小，
 /// 以及等于缺省值的（`defaults`：名字与缺省值的文字）；`kw` 时前面写 ` attributes`
-pub(super) fn dict(p: &Printer<'_>, s: &OperationState<'_>, elided: &[&str], defaults: &[(&str, &str)], kw: bool) -> String {
-    let mut all: Vec<NamedAttr<'_>> = s.props.clone();
-    all.extend(s.attrs.iter().cloned());
+pub(super) fn dict(p: &Printer<'_>, itn: &mlircontext::Interners, s: &OperationState<'_>, elided: &[&str], defaults: &[(&str, &str)], kw: bool) -> String {
+    let mut all: Vec<NamedAttr<'_>> = s.named(itn);
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all.retain(|a| {
         let n = &*a.name;
@@ -253,7 +252,7 @@ pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut Ssa
 pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
     let target = s.operands.to_vec()[0];
     let results: Vec<Type<'_>> = s.results.iter().map(|&r| ssa.interners().legacy_type(r).clone()).collect();
-    format!(" {}{} : {}", p.value(target), dict(p, s, &[], defaults, false), show_semi(ssa.value(target).ty(), &results))
+    format!(" {}{} : {}", p.value(target), dict(p, ssa.interners(), s, &[], defaults, false), show_semi(ssa.value(target).ty(), &results))
 }
 
 // ---- 整数数组 ----

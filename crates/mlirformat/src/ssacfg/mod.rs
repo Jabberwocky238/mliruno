@@ -207,14 +207,6 @@ impl<'a> SsaCfg<'a> {
         n.set_group_sizes(Part::Results, st.result_groups.iter().copied());
         n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
         n.set_group_sizes(Part::Regions, st.regions.iter().copied());
-        // 通用语法把 inherent 属性写在 `{..}` 里、没写 `<{..}>` 时，同 MLIR 把它们收进 properties（按名字排序，同属性字典）
-        if n.props().is_empty() && !st.props.is_empty() {
-            let attrs = core::mem::take(n.attrs_mut());
-            let (mut inherent, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|a| st.props.iter().any(|p| p.name == a.name));
-            inherent.sort_by(|x, y| x.name.cmp(&y.name));
-            *n.props_mut() = inherent;
-            *n.attrs_mut() = rest;
-        }
     }
 
     /// 用 `new` 的各分组建一个名为 `name` 的 op（不在任何 block 中），其 region 均为空
@@ -254,6 +246,10 @@ impl<'a> SsaCfg<'a> {
             *op.regions_mut() = regions;
         }
         // 属性字典常是逐项 push 出来的（容量 4 起步）：收紧到实际大小，每个 op 省下几百字节
+        // properties 只存值：名字按编号从驻留表登记的槽位表取，建 op 时登记（已登记过只是一次查表命中）
+        if let (Some(k), Some((slots, segs))) = (new.kind, new.slots) {
+            self.interners.declare_slots(k, slots, segs);
+        }
         let mut props = new.props;
         props.shrink_to_fit();
         let mut attrs = new.attrs;
@@ -413,12 +409,13 @@ impl<'a> SsaCfg<'a> {
 
     /// 分组大小变了之后，同步 properties 里的 `operandSegmentSizes`（有且项数等于分组数时；
     /// 如读汇编 / 机器码后才补进的 successor operand），通用格式据此写出
-    fn sync_operand_segments(n: &mut Operation<'a>) {
+    fn sync_operand_segments(n: &mut Operation<'a>, itn: &Interners) {
+        let Some(k) = n.prop_index(itn, "operandSegmentSizes") else { return };
         let sizes: Vec<u32> = n.group_sizes(Part::Operands).to_vec();
-        if let Some(a) = n.props_mut().iter_mut().find(|a| &*a.name == "operandSegmentSizes")
-            && matches!(&a.value, Some(Attribute::DenseArray { values, .. }) if values.len() == sizes.len())
+        if let Some(a) = n.prop_at(k)
+            && matches!(itn.legacy_attr(a), Attribute::DenseArray { values, .. } if values.len() == sizes.len())
         {
-            a.value = Some(Attribute::dense_i32(&sizes));
+            n.props_mut()[k] = Some(itn.legacy_attr_id(&Attribute::dense_i32(&sizes)));
         }
     }
 
@@ -566,7 +563,7 @@ impl<'a> SsaCfg<'a> {
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
         let o = &n.op;
-        let mut new = OperationState { props: o.props().to_vec(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
+        let mut new = OperationState { props: o.props().iter().copied().collect(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
         new.operands = o.operands().iter().map(|v| map.value(*v)).collect();
         new.operand_groups = o.group_sizes(Part::Operands).iter().copied().collect();
         new.results = o.result_types().iter().copied().collect();

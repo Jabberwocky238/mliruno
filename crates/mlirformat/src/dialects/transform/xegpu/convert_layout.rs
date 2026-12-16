@@ -96,7 +96,7 @@ impl IRPrint for ConvertLayoutOp {
         }
         out.push_str(&syntax::show_opt_ints("target_order", &self.target_order));
         let elided = ["static_input_sg_layout", "static_input_sg_data", "static_input_inst_data", "static_target_sg_layout", "static_target_sg_data", "static_target_inst_data", "input_order", "target_order"];
-        out.push_str(&syntax::dict(p, &s, &elided, &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &elided, &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

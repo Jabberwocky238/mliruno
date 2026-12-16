@@ -266,7 +266,7 @@ impl MemItem {
         };
         let is_op = |s: &Slot| s.part == Some(Part::Operands);
         let single = slots.iter().filter(|s| is_op(s)).all(|s| s.arity == SlotArity::One);
-        let groups = if single { None } else { Some(data.groups(Part::Operands, slots, "operandSegmentSizes")?) };
+        let groups = if single { None } else { Some(data.groups(ssa.interners(), Part::Operands, slots, "operandSegmentSizes")?) };
         let operands = |k: u8| -> &[ValueId] {
             let g = slots[..usize::from(k)].iter().filter(|s| is_op(s)).count();
             match &groups {
@@ -337,7 +337,7 @@ impl MemItem {
         if single && data.operands().len() != slots.iter().filter(|s| is_op(s)).count() {
             return None;
         }
-        let groups = if single { None } else { Some(data.groups(Part::Operands, slots, "operandSegmentSizes")?) };
+        let groups = if single { None } else { Some(data.groups(ssa.interners(), Part::Operands, slots, "operandSegmentSizes")?) };
         let operands = |k: u8| -> &[ValueId] {
             let g = slots[..usize::from(k)].iter().filter(|s| is_op(s)).count();
             match &groups {

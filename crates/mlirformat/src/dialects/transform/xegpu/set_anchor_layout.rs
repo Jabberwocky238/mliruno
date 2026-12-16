@@ -78,7 +78,7 @@ impl IRPrint for SetAnchorLayoutOp {
         }
         out.push_str(&syntax::show_opt_ints("order", &self.order));
         out.push_str(&syntax::show_opt_ints("slice_dims", &self.slice_dims));
-        out.push_str(&syntax::dict(p, &s, &["index", "static_sg_layout", "static_sg_data", "static_inst_data", "order", "slice_dims"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["index", "static_sg_layout", "static_sg_data", "static_inst_data", "order", "slice_dims"], &[], false));
         out.push_str(&syntax::show_operand_types(ssa, &s));
         out
     }

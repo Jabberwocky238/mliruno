@@ -329,6 +329,25 @@ impl<T: Hash + Eq> Interner<T> {
         self.insert(h, &mut ByKey { key, eq, make: Some(make) })
     }
 
+    /// 只查不插：已驻留过与 `key` 相同（`eq`）的值就给出编号，否则为 `None`（不往表里放）。`key` 的哈希须与存入的值的
+    /// 哈希相同。沿表链从旧到新查：值只会在某一张表里，且在它的探测序列上、前面没有空槽
+    pub fn find_by<K: Hash + ?Sized>(&self, key: &K, eq: impl Fn(&T, &K) -> bool) -> Option<u32> {
+        let h = BuildHasherDefault::<IdHasher>::default().hash_one(key);
+        let tag = h >> 32 | 1 << 31;
+        let mut t: &Table = &self.first;
+        loop {
+            if let Probe::Found(id) = self.probe(t, |s| eq(s, key), tag, h) {
+                return Some(id);
+            }
+            let next = t.next.load(Acquire);
+            if next.is_null() {
+                return None;
+            }
+            // SAFETY: 挂上的表与表链同寿
+            t = unsafe { &*next };
+        }
+    }
+
     fn insert(&self, h: u64, cand: &mut impl Candidate<T>) -> u32 {
         // 最高位恒为 1：项永不为 0（空），也撞不上 SEALED（编号 + 1 < u32::MAX）
         let tag = h >> 32 | 1 << 31;

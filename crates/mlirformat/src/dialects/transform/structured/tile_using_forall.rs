@@ -73,7 +73,7 @@ impl IRPrint for TileUsingForallOp {
         if let Some(m) = &self.mapping {
             out.push_str(&format!("(mapping = {m})"));
         }
-        out.push_str(&syntax::dict(p, &s, &["static_num_threads", "static_tile_sizes", "mapping"], &[], false));
+        out.push_str(&syntax::dict(p, ssa.interners(), &s, &["static_num_threads", "static_tile_sizes", "mapping"], &[], false));
         out.push_str(&syntax::show_fn(ssa, &s));
         out
     }

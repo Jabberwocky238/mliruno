@@ -1051,13 +1051,12 @@ impl<'s, 'a> Build<'s, 'a> {
     pub(super) fn op_with_props<T: Op<'a>>(&mut self, t: &T, extra: Vec<mlircontext::NamedAttr<'a>>, at: At) -> OpId {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
         let mut st = t.state(self.ssa.interners());
-        if !extra.is_empty() {
-            let list = &mut st.props;
-            for a in extra {
-                match list.iter_mut().find(|x| x.name == a.name) {
-                    Some(x) => *x = a,
-                    None => list.push(a),
-                }
+        let itn = self.ssa.interners();
+        for a in extra {
+            // 固有属性按槽位放（同名的替换）；不是这个 op 的 property 的当可丢弃属性
+            match mlircontext::Slot::prop_index(T::SLOTS, T::SEGMENTS, &a.name) {
+                Some(k) => st.props[k] = Some(a.value.as_ref().map_or(mlircontext::Attr::UNIT, |v| itn.legacy_attr_id(v))),
+                None => st.push_attr(itn, a),
             }
         }
         self.dialects.create_state(self.ssa, name, st, at)
