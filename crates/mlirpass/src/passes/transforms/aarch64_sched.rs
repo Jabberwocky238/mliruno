@@ -228,8 +228,8 @@ fn model() -> Model {
     // REV16 / REV32 / REV64（向量）：A510 为 2
     m.pure::<aarch64::Rev16V>(2).pure::<aarch64::Rev32V>(2).pure::<aarch64::Rev64V>(2);
     m.pure::<aarch64::CmeqV>(3).pure::<aarch64::CmgtV>(3).pure::<aarch64::CmgeV>(3).pure::<aarch64::CmhiV>(3).pure::<aarch64::CmhsV>(3);
-    m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3);
-    m.pure::<aarch64::MulV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4).pure::<aarch64::Tbl2V>(4);
+    m.pure::<aarch64::SmaxV>(3).pure::<aarch64::SminV>(3).pure::<aarch64::UmaxV>(3).pure::<aarch64::UminV>(3).pure::<aarch64::SshlV>(3).pure::<aarch64::UshlV>(3).pure::<aarch64::UmaxpV>(3);
+    m.pure::<aarch64::MulV>(4).pure::<aarch64::SqdmulhV>(4).pure::<aarch64::Zip1V>(4).pure::<aarch64::ExtV>(4).pure::<aarch64::Tbl1V>(4).pure::<aarch64::Tbl2V>(4);
     // 元组伪 op：分配后就位、0 字节
     m.pure::<aarch64::VTuple>(0).pure::<aarch64::VTupleGet>(0);
     m.pure::<aarch64::FaddV>(4).pure::<aarch64::FsubV>(4).pure::<aarch64::FmulV>(4).pure::<aarch64::FnegV>(4).pure::<aarch64::FabsV>(4);
