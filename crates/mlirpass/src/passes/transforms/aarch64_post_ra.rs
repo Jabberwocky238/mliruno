@@ -70,7 +70,11 @@ impl Pass for Aarch64PostRa {
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
             machine::redundant_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), narrow_fp);
-            machine::redundant_slot_loads(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), &[(unoalloc::RegClass::Int, 16), (unoalloc::RegClass::Int, 17)]);
+            machine::redundant_slot_loads(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))), |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), &[(unoalloc::RegClass::Int, 16), (unoalloc::RegClass::Int, 17)], |ssa, o| roles.plain_operands(ssa, o), |(c, n)| match c {
+                unoalloc::RegClass::Int => (19..=29).contains(&n),
+                unoalloc::RegClass::Float => (8..=15).contains(&n),
+                _ => false,
+            });
             // 试验开关 MLIRUNO_EXP_DEADSLOT（默认关）：删死的写栈槽
             if self.fl.deadslot {
                 machine::dead_slot_stores(ssa, region, &roles, cx.dialects(), cx.ctx(), |t| reg_of(t) == Some((unoalloc::RegClass::Int, Some(31))));

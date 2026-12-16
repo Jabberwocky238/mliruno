@@ -572,7 +572,10 @@ pub(super) fn redundant_slot_loads(
     is_sp: impl Fn(&Type<'_>) -> bool,
     phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
     scratch: &[(RegClass, u8)],
+    plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
+    saved: impl Fn((RegClass, u8)) -> bool,
 ) {
+    let physv = |ssa: &SsaCfg<'_>, v: ValueId| phys(ssa.value(v).ty());
     let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
         let acc = dialects.mem_access(ctx, ssa, o)?;
         let [a] = acc.as_slice() else { return None };
@@ -591,7 +594,10 @@ pub(super) fn redundant_slot_loads(
     // 各块出口状态：（槽，此刻装着槽内容、寄存器还没被改写的值）
     let mut out: Vec<(BlockId, Slots)> = Vec::new();
     let mut dead: Vec<(OpId, ValueId)> = Vec::new();
+    // 读出的值改用另一个寄存器里的同一个值：（读，那个值）
+    let mut forward: Vec<(OpId, ValueId)> = Vec::new();
     for (i, &b) in blocks.iter().enumerate() {
+        let ops: Vec<OpId> = ssa.block(b).ops().collect();
         let preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
         let mut st: Slots = match preds[..] {
             [p] if i > 0 => out.iter().find(|(x, _)| *x == p).map(|(_, s)| s.clone()).unwrap_or_default(),
@@ -611,6 +617,30 @@ pub(super) fn redundant_slot_loads(
                         && let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && phys(ssa.value(v).ty()) == phys(rt) && phys(rt).is_some() && ssa.value(v).ty() == rt) {
                         dead.push((o, v));
                         continue;
+                    }
+                    // 槽里的值此刻还在另一个同种寄存器里：读出的值只在本块、之后被 operand 寄存器可任意换的 op 用（不是绑定的那个），
+                    // 到最后一次用之前那个寄存器没被改写、中间没有调用，读出的寄存器在最后一次用之后已死时，用处改读那个寄存器、删掉这条读
+                    // （regex epsilon_closure 调 memcpy 前 `str x16, [sp, #0x78]; ldr x24, [sp, #0x78]; add x2, x24, #0`，cg-r26 3.96M）
+                    if ssa.op(o).operands().len() == 1
+                        && let Some(at) = ops.iter().position(|&x| x == o)
+                        && let Some(&(_, v)) = st.iter().find(|&&(x, v)| {
+                            x == k && same_kind(ssa.value(v).ty(), rt) && physv(ssa, v).zip(phys(rt)).is_some_and(|(a, c)| a.0 == c.0 && a != c)
+                        })
+                    {
+                        let uses: Vec<OpId> = ssa.value(r).uses().iter().map(|u| u.op).collect();
+                        let pos: Vec<Option<usize>> = uses.iter().map(|&u| ops.iter().position(|&x| x == u)).collect();
+                        let ok_uses = !uses.is_empty()
+                            && pos.iter().all(|p| p.is_some_and(|j| j > at))
+                            && uses.iter().all(|&u| plain(ssa, u) && roles.tied(ssa, u).is_none_or(|t| ssa.op(u).operands().get(t) != Some(&r)));
+                        if ok_uses {
+                            let last = pos.iter().flatten().copied().max().unwrap_or(at);
+                            let vr = physv(ssa, v);
+                            let clobbered = ops[at + 1..last].iter().any(|&x| roles.is_call(ssa, x) || ssa.op(x).results().iter().any(|&w| physv(ssa, w) == vr));
+                            if !clobbered && phys(rt).is_some_and(|rr| dead_at_end(ssa, roles, ops[last], rr, &physv, &saved)) {
+                                forward.push((o, v));
+                                continue;
+                            }
+                        }
                     }
                     st.retain(|(x, _)| !overlaps(x, &k));
                     st.push((k, r));
@@ -638,7 +668,7 @@ pub(super) fn redundant_slot_loads(
         st.retain(|&(_, v)| !phys(ssa.value(v).ty()).is_some_and(|r| scratch.contains(&r)));
         out.push((b, st));
     }
-    for (o, v) in dead {
+    for (o, v) in dead.into_iter().chain(forward) {
         let r = ssa.op(o).result(0);
         ssa.value_mut(r).replace_all_uses(v);
         ssa.op_mut(o).erase();
