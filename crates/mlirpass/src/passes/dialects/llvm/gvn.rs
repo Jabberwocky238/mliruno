@@ -48,12 +48,16 @@ pub struct GlobalValueNumbering<P = P64> {
     rjdiag: bool,
     /// 试验开关 MLIRUNO_EXP_REACHPREDOM：REACHPRE2 补读时地址只要支配补读处（不必在入口块里定义）
     predom: bool,
+    /// 试验开关 MLIRUNO_EXP_PHITR：沿块参数的读做地址翻译（见 [`Func::phi_load_up`]）
+    phitr: bool,
+    /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
+    selprop: bool,
 }
 
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM") }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP") }
     }
 }
 
@@ -547,7 +551,7 @@ const JOIN_UP: usize = 32;
                 let gep_copy = if in_chain(l.addr) {
                     match ssa.value(l.addr).defining::<llvm::GEPOp>() {
                         Some(g) if !in_chain(g.base) && !g.dynamic_indices.iter().any(|&d| in_chain(d)) => ssa.value(l.addr).defining_op(),
-                        Some(g) if std::env::var_os("MLIRUNO_EXP_PHITR").is_some() && !in_chain(g.base) => {
+                        Some(g) if self.gvn.phitr && !in_chain(g.base) => {
                             let hargs = ssa.block(hb).args().to_vec();
                             let size = match &g.elem_type {
                                 Attribute::Type(t) => crate::alias::size_of(&crate::alias::LlvmLayout::<P>::new(), t),
@@ -738,7 +742,7 @@ const JOIN_UP: usize = 32;
         // 验证中（MLIRUNO_EXP_SELPROP）：已知的 i1 是 `xor x, true` 时 x 也已知；用已知 i1 作条件的 select 在 `to` 支配的地方换成
         // 选中的那一边（同 LLVM GVN propagateEquality + InstCombine 的支配条件 select）。base64 internal_decode：
         // `chunks_exact(32).next()` 的 (ptr, len) 是 `select some, 32, 0`，进了 Some 分支之后切片长度检查 `len >= 16` 仍按 select 算
-        if std::env::var_os("MLIRUNO_EXP_SELPROP").is_some() {
+        if self.gvn.selprop {
             let mut i = 0;
             while i < facts.len() {
                 let (v, k) = facts[i];
