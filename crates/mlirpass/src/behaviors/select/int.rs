@@ -2078,7 +2078,7 @@ impl<'a> Select<'a> for arith::CmpI {
         'a: 's,
     {
         let c = self.int_cmp();
-        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::ICmpOp { lhs: c.lhs, rhs: c.rhs, predicate: c.predicate, res: self.result.clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -2097,7 +2097,7 @@ impl<'a> Select<'a> for arith::Select {
     where
         'a: 's,
     {
-        llvm::SelectOp { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: e.ir().interners().legacy_type(self.result).clone(), ..Default::default() }.select(op, e)
+        llvm::SelectOp { condition: self.condition, true_value: self.true_value, false_value: self.false_value, res: self.result.clone(), ..Default::default() }.select(op, e)
     }
 }
 
@@ -2121,8 +2121,7 @@ impl<'a> Select<'a> for arith::ExtSI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, &self.out)
     }
 }
 
@@ -2131,8 +2130,7 @@ impl<'a> Select<'a> for arith::ExtUI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, false, self.input, &out)
+        resize(e, op, false, self.input, &self.out)
     }
 }
 
@@ -2141,8 +2139,7 @@ impl<'a> Select<'a> for arith::TruncI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, &self.out)
     }
 }
 
@@ -2151,8 +2148,7 @@ impl<'a> Select<'a> for arith::IndexCast {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, true, self.input, &out)
+        resize(e, op, true, self.input, &self.out)
     }
 }
 
@@ -2161,8 +2157,7 @@ impl<'a> Select<'a> for arith::IndexCastUI {
     where
         'a: 's,
     {
-        let out = e.ir().interners().legacy_type(self.out).clone();
-        resize(e, op, false, self.input, &out)
+        resize(e, op, false, self.input, &self.out)
     }
 }
 
