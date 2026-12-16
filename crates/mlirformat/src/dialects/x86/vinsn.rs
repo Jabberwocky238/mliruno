@@ -104,19 +104,6 @@ impl OpWidth {
     }
 }
 
-/// `Option<OpWidth>` 作属性（比较 / 测试的 `width`）：取值 `w8` / `w16` / `w32` / `w64`
-impl crate::Cases for OpWidth {
-    const CASES: &'static [(&'static str, i64)] = &[("w8", 8), ("w16", 16), ("w32", 32), ("w64", 64)];
-
-    fn index(self) -> i64 {
-        i64::from(self.bits())
-    }
-
-    fn from_index(i: i64) -> Option<Self> {
-        u8::try_from(i).ok().and_then(Self::of_bits)
-    }
-}
-
 impl crate::PropValue for OpWidth {
     fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(a, spec).ok().and_then(Self::of_bits).ok_or(())
@@ -146,6 +133,40 @@ impl crate::PropValue for OpWidth {
 
     fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
         u8::ahead(p, spec)
+    }
+}
+
+/// `Option<OpWidth>` 作属性（比较 / 测试的 `width`）：有值时同 [`OpWidth`]（位数），没有这个属性为 `None`
+impl crate::PropValue for Option<OpWidth> {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
+        match a {
+            None => Ok(None),
+            Some(_) => OpWidth::from_attr(a, spec).map(Some),
+        }
+    }
+
+    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
+        self.and_then(|w| w.to_attr(spec))
+    }
+
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
+        OpWidth::parse(p, spec).map(Some)
+    }
+
+    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
+        self.map_or_else(alloc::string::String::new, |w| w.print(spec))
+    }
+
+    fn present(&self, _: &mlircontext::Slot) -> bool {
+        self.is_some()
+    }
+
+    fn absent(_: &mlircontext::Slot) -> Self {
+        None
+    }
+
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
+        OpWidth::ahead(p, spec)
     }
 }
 
