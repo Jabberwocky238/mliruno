@@ -1109,7 +1109,7 @@ llvm.func @f(%x: i64) -> i64 {
         assert!(got.contains("-4294967296 : i128"), "保留高 96 位的掩码：{got}");
     }
 
-    /// xxh3 的 acc：整向量读写之外按 u64 读一道——分区取 vector<2xi64>，标量读成 extractelement，槽能整个提升
+    /// xxh3 的 acc：整向量读写之外按 u64 读一道——分区取 vector<2xi64>，标量读成 extractelement，槽整个提升（不剩 alloca）
     #[test]
     fn vector_partition_with_lane_reads() {
         let src = r#"llvm.func @f(%x: vector<2xi64>) -> i64 {
@@ -1125,7 +1125,8 @@ llvm.func @f(%x: i64) -> i64 {
 }
 "#;
         let got = run(src);
-        assert!(got.contains("llvm.extractelement") && got.contains("x vector<2xi64>"), "{got}");
+        // 整个提升：没有 alloca，按 u64 读的那道成 extractelement（偏移 8 = 第 1 道）
+        assert!(got.contains("llvm.extractelement") && !got.contains("llvm.alloca") && got.contains("vector<2xi64>"), "{got}");
     }
 
     /// stride_load 的数组 IntoIter：start@0、end@8 按常量偏移读写，data 经 `inbounds nuw` 的动态下标读——start / end 拆出去，
