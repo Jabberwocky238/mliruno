@@ -461,9 +461,6 @@ pub(super) struct Exp {
     /// `MLIRUNO_EXP_REMATLOOP2`：REMATLOOP 不要求循环前已经过调用——没有调用的函数里，"基址 + 常量"在不含调用的循环外也
     /// 算一次（只在环里活），不从入口一直活到环里（deflate decompress_fast 的 x19 + 0x200 / 0xa00 两个表基址溢出进栈）
     remat_loop2: bool,
-    /// `MLIRUNO_EXP_EDGESINK2`：EDGESINK 遇到后变址改写基址时也挪：`d = base + k` 挪过 `base' = base + c`（后变址）改成
-    /// `d = base' + (k - c)`（sort 划分环的 x2 = x1 + 8 在 str x0, [x1], #16 之前算，回边上多一块拷贝 + 跳转）
-    edge_arg_sink2: bool,
     /// `MLIRUNO_EXP_REGLIVE`：回边拷贝块并进前驱（[`Func::sink_edge_copies`]）判"目标寄存器活进另一个后继"时按寄存器做活跃分析
     /// （[`Func::regs_live_in_flow`]），不按值名回溯：分配后同一寄存器在不同路径上是不同名字的值，按名字回溯会把出循环之后才定义的值
     /// 算成活进出口块（ryu format64 的两个写数字环：回边与出口两边是同样的两条拷贝，却因此留着回边块 + 跳转）
@@ -478,9 +475,6 @@ pub(super) struct Exp {
     /// `MLIRUNO_EXP_REMATLOOP`：调用之后重算"基址 + 常量"时，不含调用的循环里的用处在循环前置块算一次（[`Func::remat_offsets`]；
     /// quicksort 划分环里 x30 + 8 每个用处各重算一次）
     remat_off_loop: bool,
-    /// `MLIRUNO_EXP_EDGESINK`：只作跳转实参的简单定义挪到终结符之前（[`Func::sink_edge_args`]；ryu 写数字环里新指针
-    /// x8 = x1 - 4 先于用旧 x1 的 sturh 算，新旧同时活着要拷贝）
-    edge_arg_sink: bool,
 }
 
 impl Exp {
@@ -494,12 +488,10 @@ impl Exp {
             remat_pred: on("MLIRUNO_EXP_REMATPRED"),
             remat: on("MLIRUNO_EXP_REMATRELOAD"),
             remat_loop2: on("MLIRUNO_EXP_REMATLOOP2"),
-            edge_arg_sink2: on("MLIRUNO_EXP_EDGESINK2"),
             reg_live: on("MLIRUNO_EXP_REGLIVE"),
             leaf_nofp: on("MLIRUNO_EXP_LEAFNOFP"),
             rebase_out: on("MLIRUNO_EXP_REBASE"),
             remat_off_loop: on("MLIRUNO_EXP_REMATLOOP"),
-            edge_arg_sink: on("MLIRUNO_EXP_EDGESINK"),
         }
     }
 }
@@ -554,9 +546,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
         }
         self.iv_rebase();
-        if self.exp.edge_arg_sink || self.exp.edge_arg_sink2 {
-            self.sink_edge_args();
-        }
+        self.sink_edge_args();
         if self.exp.arg_redirect {
             self.unify_entry_args();
         }
@@ -937,7 +927,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         live_in
     }
 
-    /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前：调度常把它放在对应块参数最后一次使用之前
+    /// 分配前把只作跳转实参的简单定义（加减立即数、拷贝、常量）挪到终结符之前（同 LLVM MachineScheduler 的 CopyConstrain
+    /// "local src" 情形：复制源的定义排到复制目的其余用处之后；原试验开关 MLIRUNO_EXP_EDGESINK / EDGESINK2，照 LLVM 转默认）：调度常把它放在对应块参数最后一次使用之前
     /// （如循环里 `p' = p + 8` 先算、`str [p]` 后用），两者活跃区间重叠，unoalloc 合并不了块参数与实参，回边上多一块拷贝。
     /// 挪到块参数最后一次使用之后，两者就能分到同一个寄存器（SSA 里挪后不改语义）
     fn sink_edge_args(&mut self) {
@@ -967,9 +958,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     let blockers: Vec<OpId> = ops[at + 1..ops.len() - 1].iter().copied().filter(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x)))).collect();
                     if !blockers.is_empty() {
                         // 恰一条后变址改写了 d 的基址：d 挪到终结符前、改以写回后的基址为基址（常量减去增量）
-                        if !self.exp.edge_arg_sink2 {
-                            continue;
-                        }
                         let [o] = blockers[..] else { continue };
                         let Some(inc) = self.isa.post_inc(self.ssa(), o) else { continue };
                         let Some((base, _)) = self.isa.imm_offset(self.ssa(), d) else { continue };
@@ -979,9 +967,6 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                         let Some(nv) = self.isa.readd(&mut self.cx, &mut c, d, nb, -inc) else { continue };
                         self.cx.ssa.value_mut(v).replace_all_uses(nv);
                         self.cx.ssa.op_mut(d).erase();
-                        continue;
-                    }
-                    if !self.exp.edge_arg_sink {
                         continue;
                     }
                     self.cx.ssa.op_mut(d).move_to(At::Before(t));
