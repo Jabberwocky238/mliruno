@@ -34,7 +34,7 @@ const PROVIDED: [&str; 17] = [
     "end", "__bss_start",
 ];
 
-impl Session<'_> {
+impl<A: LinkArch> Session<'_, A> {
     /// 第 `fi` 个文件的第 `idx` 个符号在本模块定义、不是绝对符号 / TLS / ifunc（lld 的 `!isPreemptible && !isGnuIFunc && !isAbsoluteOrTls`）
     pub(super) fn relaxable_symbol(&self, fi: usize, idx: u32) -> bool {
         let Some(s) = self.files[fi].symbols().get(idx as usize) else { return false };

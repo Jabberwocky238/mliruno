@@ -82,7 +82,7 @@ fn fits(v: i64, bits: u32) -> bool {
     (-half..half).contains(&v)
 }
 
-impl Session<'_> {
+impl<A: LinkArch> Session<'_, A> {
     /// 第 `fi` 个文件第 `si` 节在映像里的字节数（松弛删掉的不算）
     pub(super) fn input_size(&self, fi: usize, si: usize) -> u64 {
         let size = self.files[fi].sections()[si].size;

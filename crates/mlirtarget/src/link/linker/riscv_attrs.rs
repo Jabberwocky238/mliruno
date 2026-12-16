@@ -126,7 +126,7 @@ fn dense_order(k: u64) -> u64 {
     (k.wrapping_mul(37)) & 63
 }
 
-impl Session<'_> {
+impl<A: LinkArch> Session<'_, A> {
     /// 合并各输入的 `.riscv.attributes`；不是 RISC-V 或都没有为 `None`
     pub(super) fn riscv_attributes(&self) -> Result<Option<Vec<u8>>, TargetError> {
         if !self.arch.riscv_attributes() {

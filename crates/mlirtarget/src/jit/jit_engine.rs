@@ -7,20 +7,27 @@ use mlirformat::Exec;
 
 use super::elf_module::ElfModule;
 use super::{CodeCache, CodeId, CodeTier, JitFn};
-use crate::{Arch, Memory, Target, TargetError};
+use crate::{Arch, LinkArch, Memory, Target, TargetError};
 
 /// JIT：持有代码缓存，由调用方持有（不是全局的）。模块经 [`add`](Self::add)（如 `ElfObject`）或 [`add_elf`](Self::add_elf)
 /// 装入，再按名字取函数；外部符号（libc 等）由调用方给的 `resolve` 在宿主进程里找
-pub struct JitEngine {
-    cache: CodeCache,
+pub struct JitEngine<A: LinkArch = Arch> {
+    cache: CodeCache<A>,
     /// 已装入的模块数（给局部符号改名用）
     modules: u32,
 }
 
 impl JitEngine {
-    /// 本机架构 `arch` 的 JIT
+    /// 本机架构 `arch`（本 crate 的架构）的 JIT
     pub fn new(arch: impl Into<Arch>) -> Result<Self, TargetError> {
-        Ok(Self { cache: CodeCache::new(arch)?, modules: 0 })
+        Self::for_arch(arch.into())
+    }
+}
+
+impl<A: LinkArch> JitEngine<A> {
+    /// 本机架构 `arch`（可以是外部 crate 实现 [`LinkArch`] 的类型）的 JIT
+    pub fn for_arch(arch: A) -> Result<Self, TargetError> {
+        Ok(Self { cache: CodeCache::for_arch(arch)?, modules: 0 })
     }
 
     /// 把 `target`（产出 ELF 可重定位目标文件的 `Target`）写进内存再装入；返回装入的块
@@ -52,7 +59,7 @@ impl JitEngine {
     }
 
     /// 代码缓存（失效、回收等）
-    pub fn cache(&mut self) -> &mut CodeCache {
+    pub fn cache(&mut self) -> &mut CodeCache<A> {
         &mut self.cache
     }
 }

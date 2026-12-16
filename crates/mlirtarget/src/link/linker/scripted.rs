@@ -71,8 +71,8 @@ struct Extra {
 }
 
 /// 布局过程中的状态
-struct Lay<'s, 'l> {
-    s: &'s Session<'l>,
+struct Lay<'s, 'l, A> {
+    s: &'s Session<'l, A>,
     script: &'s Script,
     /// 各 `MEMORY` 区域的（起点, 长度, 当前位置）
     regions: Vec<(u64, u64, u64)>,
@@ -83,7 +83,7 @@ struct Lay<'s, 'l> {
     sizeof_headers: u64,
 }
 
-impl Session<'_> {
+impl<A: LinkArch> Session<'_, A> {
     /// 按链接脚本 `script` 定地址
     pub(super) fn layout_script(&self, script: &Script) -> Result<Image, TargetError> {
         let mut l = Lay { s: self, script, regions: Vec::new(), outs: Vec::new(), extra: Vec::new(), slots: Vec::new(), sizeof_headers: 0 };
@@ -223,7 +223,7 @@ impl Session<'_> {
     }
 }
 
-impl Lay<'_, '_> {
+impl<A: LinkArch> Lay<'_, '_, A> {
     fn new_out(&mut self, name: &str, script: Option<ScriptSec>) -> usize {
         self.outs.push(OutSec::new(name, SHT_NOBITS, 0));
         self.extra.push(Extra { pieces: Vec::new(), script, rank: 0, inputs: false, lma: 0, mem: None, lma_region: None, phdrs: Vec::new() });

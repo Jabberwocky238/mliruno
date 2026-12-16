@@ -29,8 +29,8 @@ const PAGE: usize = 16 << 10;
 ///   调宿主进程里函数的调用也经桩（跳板），够不着也能调。
 /// - 回收分两步：[`CodeCache::retire`] 标记，[`CodeCache::collect`] 真正释放（填陷阱指令、还回空闲表、整段空了把物理页还给系统）。
 ///   [`JitFn`] 借用缓存，句柄还在时编译不过。代码里有绝对地址与返回地址，不移动、不压缩。
-pub struct CodeCache {
-    arch: Arch,
+pub struct CodeCache<A: LinkArch = Arch> {
+    arch: A,
     host: Host,
     mem: ExecMemory,
     /// 桩段、基线段、优化段（偏移相对代码区）
@@ -85,19 +85,25 @@ struct Slot {
 }
 
 impl CodeCache {
+    /// 本 crate 的架构 `arch` 的代码缓存，各区取缺省大小。`arch` 须是本进程所在的架构（只支持 64 位的 aarch64 / riscv64 / x86-64）
+    pub fn new(arch: impl Into<Arch>) -> Result<Self, TargetError> {
+        Self::with_sizes(arch.into(), STUB, BASELINE, OPTIMIZED, DATA)
+    }
+}
+
+impl<A: LinkArch> CodeCache<A> {
+    /// 架构 `arch`（可以是外部 crate 实现 [`LinkArch`] 的类型）的代码缓存，各区取缺省大小；`arch` 须是本进程所在的架构
+    pub fn for_arch(arch: A) -> Result<Self, TargetError> {
+        Self::with_sizes(arch, STUB, BASELINE, OPTIMIZED, DATA)
+    }
+
     /// JIT 装入时跳过的重定位（[`LinkArch::jit_ignored`]）
     pub(super) fn jit_ignored(&self) -> &[u32] {
         self.arch.jit_ignored()
     }
 
-    /// 架构 `arch` 的代码缓存，各区取缺省大小。`arch` 须是本进程所在的架构（只支持 64 位的 aarch64 / riscv64 / x86-64）
-    pub fn new(arch: impl Into<Arch>) -> Result<Self, TargetError> {
-        Self::with_sizes(arch, STUB, BASELINE, OPTIMIZED, DATA)
-    }
-
     /// 同 [`CodeCache::new`]，指定桩、基线、优化三段与数据区的字节数
-    pub fn with_sizes(arch: impl Into<Arch>, stub: usize, baseline: usize, optimized: usize, data: usize) -> Result<Self, TargetError> {
-        let arch: Arch = arch.into();
+    pub fn with_sizes(arch: A, stub: usize, baseline: usize, optimized: usize, data: usize) -> Result<Self, TargetError> {
         let host = Host::of(arch.machine(), arch.class64()).ok_or_else(|| TargetError::new("JIT：只支持 64 位的 aarch64、riscv64、x86-64"))?;
         if !host.is_native() {
             return Err(TargetError::new(format!("JIT：本进程不是跑在 {host:?} 上，装进去的代码不能执行")));

@@ -8,7 +8,6 @@
 use std::collections::HashSet;
 
 use super::GotKey;
-use crate::Arch;
 use crate::link::LinkArch;
 use crate::link::arch::{RelocValue, get, put};
 
@@ -73,7 +72,7 @@ impl AdrpRelax {
     }
 
     /// 第 `i`、`i + 1` 条重定位松弛掉了（已改写指令并填值）就返回 `true`
-    pub(super) fn try_pair(&self, arch: &Arch, items: &[Item], i: usize, data: &mut [u8]) -> Result<bool, String> {
+    pub(super) fn try_pair(&self, arch: &impl LinkArch, items: &[Item], i: usize, data: &mut [u8]) -> Result<bool, String> {
         let (Some(a), Some(b)) = (items.get(i), items.get(i + 1)) else { return Ok(false) };
         match a.r_type {
             R_AARCH64_ADR_GOT_PAGE if b.r_type == R_AARCH64_LD64_GOT_LO12_NC && !self.unsafe_got.contains(&a.key) => {
@@ -116,7 +115,7 @@ fn legal_adrp_ldr(a: &Item, b: &Item, data: &[u8]) -> bool {
 }
 
 /// lld 的 `tryRelaxAdrpAdd`：`adrp` + `add`（都已是指向符号的形式）→ `nop` + `adr`；指令不对或超出 ±1MiB 返回 `false`、不改
-fn adrp_add(arch: &Arch, a: &RelocValue, b: &RelocValue, data: &mut [u8], at_a: usize, at_b: usize) -> Result<bool, String> {
+fn adrp_add(arch: &impl LinkArch, a: &RelocValue, b: &RelocValue, data: &mut [u8], at_a: usize, at_b: usize) -> Result<bool, String> {
     let (Some(adrp), Some(add)) = (word(data, at_a), word(data, at_b)) else { return Ok(false) };
     if adrp & 0x9f00_0000 != 0x9000_0000 || add & 0xffc0_0000 != 0x9100_0000 {
         return Ok(false);
