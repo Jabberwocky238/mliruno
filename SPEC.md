@@ -911,6 +911,7 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 - O0 也用 Ion：2026-12-11 实测（sort O0 复制 200 份、约 3.6 万个函数，只跑寄存器分配），Fastalloc 墙钟 2.94–2.97 s，不比 Ion 的 2.82–2.90 s 快，产物多 63%。
   分配之后改 IR（建溢出读写、克隆类型）的开销抵掉了它的优势。
   2026-12-16 在 debug 短流水线上重测（9839ce9a6，已撤）：单 crate 编译合计 7.32 → 7.63 s，debug 产物慢一倍（对 LLVM 0.50 → 1.03）。
+- 待做：拷贝两端的寄存器偏好（copy hint）。全量 kern 里寄存器搬运 10251 条，LLVM 6369 条；最简单的 `fn f(p) { *p }` 也多一条（710d0a8f4 之后入口拷贝没合并）。→ 5b。
 - 待做：跨调用 / 按循环切分活跃区间、按块频率算溢出代价（现为试验开关 CALLSPLIT、LOOPSPLIT、BLOCKFREQ）；目标是 regex 与 json 热循环里的栈读写（12.19）。
 
 ### 12.6 JIT
@@ -939,9 +940,9 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 ### 12.11 x86 后端
 
 - `convert-llvm-to-x86` + `x86-regalloc`，SysV x86-64，只用基线指令。标志不进寄存器分配：读标志的 `cmov` / `setcc` / `jcc` 与产生它的比较之间只放 `mov`。
-- **没有达到可用**：x86_64 编 21 个 crate 的依赖，5e703634b 上就有 7 个编不过（crc32fast、foldhash、kern、libm、regex-lite、sha2、zmij）。
-  缺 `pause`、线程局部变量、cpuid / xgetbv 内联汇编、fma、sqrt、pshufb / pmulhuw / pclmulqdq / sha256 等内建。
-- 前端在 x86 上把 128 位向量内建逐道拆成标量（`neon_vector` 只放行 aarch64），memchr 的指令数是 LLVM 的十倍以上；`simd_bitmask` 要选成 `pmovmskb`。
+- **还没有达到可用**：x86_64 编 21 个 crate 的依赖，b1aff09f5 上还有 6 个编不过（crc32fast、foldhash、kern、libm、sha2、zmij）。
+  内联汇编、TLS（Local Exec）、pause、pshufb 等之后已补，待核；sha256 一族没做。能编的 crate 用 qemu 跑自带单测：adler2、fnv、memchr、miniz_oxide、siphasher 与 LLVM 一致。
+- 128 位向量内建按目标的 `vector_op` 查询出向量形式（5d5fcb11f）：memchr 59536 → 11671 条（LLVM 4989）。比目标宽的向量按目标宽度分段、固定移位在做。
 - 另缺：`maxnum` / `minnum`、`atomicrmw` 的 and / or / xor / nand / 最值、被调方 `va_start` / `va_arg`。
 - 32 位值的约定见 12.20.1。
 
@@ -1083,7 +1084,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
 - 由公共 trait `HighBits` 的关联常量表示：aarch64、x86 为 AnyExt，riscv 为 SignExt。
 - 比 32 位窄的比较、除、算术右移先扩展；`trunc` 不出指令；窄取数用零扩展，只被 `sext` 用到时用符号扩展。
 - 多余扩展由 `behaviors/bits` 的已知位 + `aarch64-ext-elim` / `x86-ext-elim` 消掉；llvm 层不做。
-- x86 已翻转（3eb42f5b2、ab01f8a16、7307e95fa）：14 个能编的 crate 总指令数 −2.4%，没有新增编不过的。8 / 16 位比较多补了 movsx（memchr 因此 +7%），要改成直接 `cmp r8, r8`。
+- x86 已翻转（3eb42f5b2、ab01f8a16、7307e95fa）：14 个能编的 crate 总指令数 −2.4%，没有新增编不过的。8 / 16 位比较直接用 `cmp r8, r8`。
 
 #### 12.20.2 目标差异用类型参数
 
@@ -1135,7 +1136,7 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 没有等待循环；两个线程同时驻留同一新值时允许编号空洞。unsafe 只在这一个文件。
 - 步骤：
   - 完成：S0–S2（驻留表、`SsaCfg` 共享、存储改 `Ty`）、S3a（`from_op` 取代 `TryFrom`）。
-  - 进行中 S3b：op 结构体的结果字段改 `Ty`。已完成 27 个方言（含 arith、llvm、vector；带 `Materialize` 的常量类 op 留 S3c）与三个机器方言；剩 linalg、tosa、index、transform、nvvm、rocdl 与 `unrealized_conversion_cast`（6e0c4d）。
+  - 进行中 S3b：op 结构体的结果字段改 `Ty`。全部方言完成（2026-12-16 01:28，c995dabcc）；剩 `builtin.unrealized_conversion_cast`（6e0c4d）。
   - 接着 S3c：带 `Materialize` 的常量类 op（llvm 7 个、arith / emitc / complex 的 constant、ub.poison 等）改 `Ty`，`materialize` 改收 `Ty`；同一提交删掉宏对 `Type` 字段的支持。
   - 待做：S4 pass 层不再深拷贝、结构化比较类型（U6、U7 归 0）；S5 属性驻留；S6 op 名改按编号比（`is::<T>()` 比编号，删 `Operation.name`）；S7 剩余 `Str<'a>` → `Sym`，删 `'a`。
 - 验收：U6–U8 归 0 或进白名单，`<'static>` 只剩白名单。
