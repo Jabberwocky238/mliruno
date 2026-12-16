@@ -80,9 +80,9 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let tensor_ty = ssa.value(self.tensor).ty();
         let elem = tensor_ty.element_type();
-        let konst = elements(c, 0);
+        let whole = elements(c, 0);
         // splat 常量：直接是那个值
-        if let Some(k) = &konst
+        if let Some(k) = &whole
             && k.values.len() == 1
         {
             return Some(alloc::vec![scalar_attr(k.values[0], elem)]);
@@ -105,7 +105,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
                 return Some(alloc::vec![Folded::Value(f.elements[flat(f.elements.len())?])]);
             }
             // 逐元素常量：取那一个（下标都在界内）
-            if let Some(k) = &konst {
+            if let Some(k) = &whole {
                 let valid = indices.len() == dims.len() && indices.iter().zip(&dims).all(|(&i, &d)| i >= 0 && i < d);
                 if valid {
                     return Some(alloc::vec![scalar_attr(k.at(flat(usize::MAX)?), elem)]);

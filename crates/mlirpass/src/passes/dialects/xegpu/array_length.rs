@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, MemRefType, OpId, Type};
 use mlirformat::dialects::xegpu::TensorDesc;
+
+use super::layout::LayoutOps;
 use mlirformat::dialects::{vector, xegpu};
 
 use crate::{Rewriter, Rule};
