@@ -15,7 +15,7 @@ use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op 
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
-    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -2299,7 +2299,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     if name == "size_of_val" { sz } else { al }
                 }
             }
-            n if n.starts_with("atomic_") || n.starts_with("simd_") => return Err(Uncovered),
+            n if n.starts_with("atomic_") => return self.atomic(n, gargs, args, dest),
+            n if n.starts_with("simd_") => return Err(Uncovered),
             _ => return Ok(false),
         };
         let (daddr, dl) = self.place(dest)?;
@@ -2361,6 +2362,95 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             _ => Err(Uncovered),
         }
+    }
+
+    /// 同 function.rs 的 `atomic`
+    fn atomic(&mut self, name: &str, gargs: ty::GenericArgs<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> C<bool> {
+        use mliruno::format::dialects::llvm::{AtomicBinOp as B, AtomicOrdering as O};
+        let ord = |i: usize| -> O {
+            use rustc_middle::ty::AtomicOrdering as R;
+            match gargs.const_at(i).to_value().to_branch()[0].to_leaf().to_atomic_ordering() {
+                R::Relaxed => O::Monotonic,
+                R::Release => O::Release,
+                R::Acquire => O::Acquire,
+                R::AcqRel => O::AcqRel,
+                R::SeqCst => O::SeqCst,
+            }
+        };
+        if matches!(name, "atomic_fence" | "atomic_singlethreadfence") {
+            let syncscope = (name == "atomic_singlethreadfence").then(|| Attribute::Str { lit: Str::from("singlethread"), ty: None });
+            self.push(FenceOp::NAME, FenceOp { ordering: ord(0), syncscope, ..Default::default() }.state());
+            return Ok(true);
+        }
+        let tl = self.layout(gargs.type_at(0));
+        let Repr::Scalar(sc) = self.repr(tl) else { return Err(Uncovered) };
+        let t = self.imm_ty(sc)?;
+        let alignment = Some(build::int_attr(i128::from(tl.size.bytes()), 64));
+        let p = self.imm(&args[0].node)?;
+        let v = match name {
+            "atomic_load" => self.val(LoadOp::NAME, LoadOp { addr: p, ordering: Some(ord(1)), alignment, res: t, ..Default::default() }.state()),
+            "atomic_store" => {
+                let v = self.imm(&args[1].node)?;
+                self.push(StoreOp::NAME, StoreOp { value: v, addr: p, ordering: Some(ord(1)), alignment, ..Default::default() }.state());
+                return Ok(true);
+            }
+            "atomic_cxchg" | "atomic_cxchgweak" => {
+                let old = self.imm(&args[1].node)?;
+                let new = self.imm(&args[2].node)?;
+                let st = build::pair(&t, &Type::int(1));
+                let x = AtomicCmpXchgOp {
+                    ptr: p,
+                    cmp: old,
+                    val: new,
+                    success_ordering: ord(1),
+                    failure_ordering: ord(2),
+                    alignment,
+                    weak: name == "atomic_cxchgweak",
+                    res: st,
+                    ..Default::default()
+                };
+                let r = self.val(AtomicCmpXchgOp::NAME, x.state());
+                let x = self.val(ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[0]), res: t, ..Default::default() }.state());
+                let ok = self.val(ExtractValueOp::NAME, ExtractValueOp { container: r, position: build::dense_array(64, &[1]), res: Type::int(1), ..Default::default() }.state());
+                let (daddr, dl) = self.place(dest)?;
+                self.store(V::Pair(x, ok), daddr, dl)?;
+                return Ok(true);
+            }
+            _ => {
+                let (op, at) = match name {
+                    "atomic_xchg" => (B::Xchg, 1),
+                    "atomic_xadd" => (B::Add, 2),
+                    "atomic_xsub" => (B::Sub, 2),
+                    "atomic_and" => (B::And, 2),
+                    "atomic_nand" => (B::Nand, 2),
+                    "atomic_or" => (B::Or, 2),
+                    "atomic_xor" => (B::Xor, 2),
+                    "atomic_max" => (B::Max, 1),
+                    "atomic_min" => (B::Min, 1),
+                    "atomic_umax" => (B::Umax, 1),
+                    "atomic_umin" => (B::Umin, 1),
+                    _ => return Ok(false),
+                };
+                // 指针的算术 / 位运算原子操作：按指针宽度的整数做，结果再转回指针
+                if t == build::ptr() && !matches!(op, B::Xchg) {
+                    let isz = self.cx.isize_ty();
+                    let mut v = self.imm(&args[1].node)?;
+                    if self.operand_ty(&args[1].node).is_any_ptr() {
+                        v = self.val(PtrToIntOp::NAME, PtrToIntOp { arg: v, res: isz.clone(), ..Default::default() }.state());
+                    }
+                    let r = self.val(AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: isz, ..Default::default() }.state());
+                    let r = self.val(IntToPtrOp::NAME, IntToPtrOp { arg: r, res: build::ptr(), ..Default::default() }.state());
+                    let (daddr, dl) = self.place(dest)?;
+                    self.store(V::Imm(r), daddr, dl)?;
+                    return Ok(true);
+                }
+                let v = self.imm(&args[1].node)?;
+                self.val(AtomicRMWOp::NAME, AtomicRMWOp { ptr: p, val: v, bin_op: op, ordering: ord(at), alignment, res: t, ..Default::default() }.state())
+            }
+        };
+        let (daddr, dl) = self.place(dest)?;
+        self.store(V::Imm(v), daddr, dl)?;
+        Ok(true)
     }
 
     /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）
