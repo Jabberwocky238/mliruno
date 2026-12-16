@@ -77,6 +77,20 @@ fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
     e.v(&x86::PunpcklqdqRr { src1: lo, src2: hi, dst: VV, ..Default::default() })
 }
 
+/// `v`（已转换）是 [`const128`] 装出的常量时的 128 位值（`movq xmm, r` 接 `mov r, imm`，或两个这样的 `punpcklqdq`）
+fn const_bits(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<u128> {
+    let ssa = e.rw.ssa();
+    let half = |x: ValueId| -> Option<u64> {
+        let q = ssa.value(x).defining::<x86::MovqRg>()?;
+        let m = ssa.value(q.src1).defining::<x86::MovRi>()?;
+        m.old.is_none().then_some(m.imm as u64)
+    };
+    if let Some(p) = ssa.value(v).defining::<x86::PunpcklqdqRr>() {
+        return Some(u128::from(half(p.src1)?) | (u128::from(half(p.src2)?) << 64));
+    }
+    half(v).map(u128::from)
+}
+
 /// 全 1
 fn ones(e: &mut Emit<'_, '_, '_>, any: ValueId) -> ValueId {
     e.v(&x86::PcmpeqdRr { src1: any, src2: any, dst: VV, ..Default::default() })
@@ -1100,6 +1114,27 @@ impl<'a> Rule<'a> for VInsert {
         let mask = is_mask(rw.ssa().interners().legacy_type(r.res));
         let mut e = Emit::new(rw, op);
         let Some(i) = e.const_int(r.position).and_then(|i| u32::try_from(i).ok()).filter(|&i| i < count(lane)) else { return false };
+        // 常量道插进常量向量（poison / undef / zero，或已装成常量的向量）：直接装合成的 128 位常量，不逐道铺满再按掩码合并
+        // （sha256 每轮的 [K0, K1, K2, K3] 原来每道 `mov; movd; pshufd; movabs 掩码; pand / pandn / por`，掩码还溢出）
+        if !float && !mask && let Some(k) = e.const_int(r.value) {
+            let base = {
+                let ssa = e.rw.ssa();
+                let val = ssa.value(r.vector);
+                (val.defining::<llvm::PoisonOp>().is_some() || val.defining::<llvm::UndefOp>().is_some() || val.defining::<llvm::ZeroOp>().is_some()).then_some(0u128)
+            };
+            let base = match base {
+                Some(b) => Some(b),
+                None => e.get(r.vector).and_then(|v| const_bits(&e, v)),
+            };
+            if let Some(b) = base {
+                let m = if lane == 128 { u128::MAX } else { (1u128 << lane) - 1 };
+                let sh = lane * i;
+                let bits = (b & !(m << sh)) | (((k as u128) & m) << sh);
+                let x = const128(&mut e, bits);
+                Cast::replace(e.rw, op, &[x]);
+                return true;
+            }
+        }
         let (Some(v), Some(s)) = (e.get(r.vector), e.get(r.value)) else { return false };
         let x = insert(&mut e, v, s, lane, float, mask, i);
         Cast::replace(e.rw, op, &[x]);
