@@ -487,6 +487,61 @@ fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n:
     rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
 }
 
+/// 试验开关（MLIRUNO_EXP_MEMSWAP，默认关）：`mem::swap` 的三次复制 `memcpy(t ← a); memcpy(a ← b); memcpy(b ← t)`（中间只隔
+/// `lifetime`，长度相同、是 8 的倍数、不超过 256 字节，`t` 是只被这两次复制与 `lifetime` 用到的 `alloca`）换成逐 8 字节交换：
+/// 读 `a[k]`、`b[k]`，交叉写回，不经栈上临时（同 LLVM：两边读进寄存器再写回）。第二次复制 `memcpy(a ← b)` 本身就要求 `a`、`b`
+/// 不重叠，所以逐段交换与原来一样。`t` 之后只剩 `lifetime`，由只写不读的 `alloca` 规则删掉。regex PikeVM::search 每个字节
+/// 交换 curr / next（96 字节）：原来经 96 字节临时往返，还是三次 `memcpy` 库调用（超过就地展开的 64 字节）
+struct MemSwap;
+
+impl<'a> Rule<'a> for MemSwap {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ssa = rw.ssa();
+        let (t, a) = (r.dst, r.src);
+        let Some(n) = ssa.const_u64(r.len).filter(|&n| n > 0 && n % 8 == 0 && n <= 256) else { return false };
+        if r.is_volatile.as_bool() != Some(false) || a == t || ssa.value(t).defining::<llvm::AllocaOp>().is_none() {
+            return false;
+        }
+        let Some(blk) = ssa.op(op).parent_block() else { return false };
+        let lifetime = |o: OpId| ssa.op(o).is::<llvm::LifetimeStartOp>() || ssa.op(o).is::<llvm::LifetimeEndOp>();
+        let ops: Vec<OpId> = ssa.block(blk).ops().filter(|&o| !lifetime(o)).collect();
+        let Some(i) = ops.iter().position(|&o| o == op) else { return false };
+        let (Some(&o2), Some(&o3)) = (ops.get(i + 1), ops.get(i + 2)) else { return false };
+        let (Some(m2), Some(m3)) = (ssa.op(o2).get::<llvm::MemcpyOp>(), ssa.op(o3).get::<llvm::MemcpyOp>()) else { return false };
+        let same = |x: &llvm::MemcpyOp| ssa.const_u64(x.len) == Some(n) && x.is_volatile.as_bool() == Some(false);
+        let b = m2.src;
+        if !same(&m2) || !same(&m3) || m2.dst != a || m3.src != t || m3.dst != b || b == t {
+            return false;
+        }
+        if !ssa.value(t).uses().iter().all(|u| u.op == op || u.op == o3 || lifetime(u.op)) {
+            return false;
+        }
+        let pty = ssa.value(a).ty_id();
+        let ity = ssa.interners().legacy_ty(&Type::int(64));
+        let one = || Some(Attribute::of_int(1, Type::int(64)));
+        for k in 0..n / 8 {
+            let at = |rw: &mut Rewriter<'_, 'a>, p: ValueId| {
+                if k == 0 {
+                    return p;
+                }
+                let g = llvm::GEPOp { base: p, raw_constant_indices: Attribute::dense_array(32, &[(8 * k) as i64]), elem_type: Attribute::Type(Type::int(8)), res: pty, ..Default::default() };
+                rw.create_value(&g, op)
+            };
+            let (pa, pb) = (at(rw, a), at(rw, b));
+            let x = rw.create_value(&llvm::LoadOp { addr: pa, alignment: one(), res: ity, ..Default::default() }, op);
+            let y = rw.create_value(&llvm::LoadOp { addr: pb, alignment: one(), res: ity, ..Default::default() }, op);
+            rw.create(&llvm::StoreOp { value: y, addr: pa, alignment: one(), ..Default::default() }, op);
+            rw.create(&llvm::StoreOp { value: x, addr: pb, alignment: one(), ..Default::default() }, op);
+        }
+        rw.erase(o3);
+        rw.erase(o2);
+        rw.erase(op);
+        true
+    }
+}
+
 /// 小的 `memcpy`
 struct SmallMemcpy;
 
@@ -990,6 +1045,9 @@ pub(super) fn register(t: &mut RuleTable) {
     let ldcpy = std::env::var_os("MLIRUNO_EXP_LDCPY").is_some();
     if std::env::var_os("MLIRUNO_EXP_SELFCPY").is_some() {
         t.add(SelfCopy).add(SelfMove);
+    }
+    if std::env::var_os("MLIRUNO_EXP_MEMSWAP").is_some() {
+        t.add(MemSwap);
     }
     t.add(LoadFromCopy { on: ldcpy });
     t.add(HeapWriteOnly { on: std::env::var_os("MLIRUNO_EXP_HEAPDEL").is_some() });
