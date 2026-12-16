@@ -352,7 +352,7 @@ impl<'a> Rule<'a> for Mfma {
         let bv = pack_small(rw, op, bv, allow_bf16);
         let cv = Cast::operand(rw, t, r.dest_c, op);
         let v = if let (true, Some((_, fa, fb))) = (is_scaled, scaled) {
-            let zero = rw.llvm_int_const(32, 0, At::Before(op));
+            let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             build_scaled(rw, op, name, a, bv, cv, fa, fb, [(zero, 0), (zero, 0)], out_i.clone())
         } else {
             let blgp = if is(&dt, FloatKind::F64) {

@@ -13,6 +13,7 @@
 use alloc::vec::Vec;
 use std::collections::{HashMap, HashSet};
 
+use crate::consts::IrBuild;
 use crate::consts::ConstQuery;
 use mlircontext::{ApInt, Attribute, BlockId, IntoStatic, OpId, ValueId};
 use mlirformat::dialects::llvm;
@@ -676,7 +677,7 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
             rw.move_before(o, op);
         }
         // 走到 Y 的条件：side 真时 c1 && (f_is_true ? !c2 : c2)；side 假时 !c1 && (…)，即 F 一侧
-        let t1 = konst_i1(rw, op, true);
+        let t1 = rw.llvm_const_bits(1, u64::from(true), mlirformat::At::Before(op));
         let c2y = if f_is_true { rw.create_value(&llvm::XOrOp { lhs: c2, rhs: t1, res: mlircontext::Type::int(1), ..Default::default() }, op) } else { c2 };
         let c1y = if side { c1 } else { rw.create_value(&llvm::XOrOp { lhs: c1, rhs: t1, res: mlircontext::Type::int(1), ..Default::default() }, op) };
         let cy = rw.create_value(&llvm::AndOp { lhs: c1y, rhs: c2y, res: mlircontext::Type::int(1), ..Default::default() }, op);
@@ -689,11 +690,6 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
         return true;
     }
     false
-}
-
-/// i1 常量
-fn konst_i1(rw: &mut Rewriter<'_, '_>, before: OpId, v: bool) -> ValueId {
-    rw.create_value(&llvm::ConstantOp { value: mlircontext::Attribute::Bool(v), res: mlircontext::Type::int(1), ..Default::default() }, before)
 }
 
 /// [`thread_dup`] 复制的后继里至多这么多个纯运算

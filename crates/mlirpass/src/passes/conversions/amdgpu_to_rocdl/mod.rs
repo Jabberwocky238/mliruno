@@ -132,7 +132,7 @@ fn decompose(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, dst: &Type<'stat
     let vt = Type::vector(&[i64::from(n)], &[], dst.clone());
     let v = bitcast(rw, op, src, vt);
     Some((0..n).map(|i| {
-        let idx = rw.llvm_int_const(32, i64::from(i), At::Before(op));
+        let idx = rw.llvm_const_bits(32, (i64::from(i)) as u64, At::Before(op));
         make(rw, op, &llvm::ExtractElementOp { vector: v, position: idx, res: dst.clone(), ..Default::default() })
     }).collect())
 }
@@ -163,7 +163,7 @@ fn compose(rw: &mut Rewriter<'_, '_>, op: OpId, src: &[ValueId], dst: &Type<'sta
     let vt = Type::vector(&[i64::from(n)], &[], ft);
     let mut res = make(rw, op, &llvm::PoisonOp { res: vt.clone(), ..Default::default() });
     for (i, &v) in src.iter().enumerate().take(n as usize) {
-        let idx = rw.llvm_int_const(32, i as i64, At::Before(op));
+        let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
         res = make(rw, op, &llvm::InsertElementOp { vector: res, value: v, position: idx, res: vt.clone(), ..Default::default() });
     }
     if n * fb != db {

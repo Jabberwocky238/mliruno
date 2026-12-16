@@ -59,12 +59,12 @@ fn widen(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, src_ty: &Type<'_>, w
         make(rw, op, &llvm::UndefOp { res: wide.clone(), ..Default::default() })
     };
     if src_ty.shaped().is_none() {
-        let c0 = rw.llvm_int_const(32, 0, At::Before(op));
+        let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
         return make(rw, op, &llvm::InsertElementOp { vector: v, value: src, position: c0, res: wide.clone(), ..Default::default() });
     }
     let elem = wide.element_type().clone();
     for i in 0..src_ty.element_count().unwrap_or(0) {
-        let idx = rw.llvm_int_const(32, i as i64, At::Before(op));
+        let idx = rw.llvm_const_bits(32, (i as i64) as u64, At::Before(op));
         let e = make(rw, op, &llvm::ExtractElementOp { vector: src, position: idx, res: elem.clone(), ..Default::default() });
         v = make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: idx, res: wide.clone(), ..Default::default() });
     }
@@ -267,7 +267,7 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
         let mut src = Cast::operand(rw, &self.0, r.source, op);
         let scale = Cast::operand(rw, &self.0, r.scale, op);
         if st.element_count().unwrap_or(0) < 2 {
-            let c0 = rw.llvm_int_const(32, 0, At::Before(op));
+            let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             let elem = st.element_type().clone();
             let e0 = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: elem.clone(), ..Default::default() });
             let v2 = Type::vector(&[2], &[], elem);
@@ -275,8 +275,8 @@ impl<'a> Rule<'a> for PackedScaledTrunc {
             src = make(rw, op, &llvm::InsertElementOp { vector: z, value: e0, position: c0, res: v2, ..Default::default() });
         }
         let (a, b) = if w == Wide::F32 {
-            let c0 = rw.llvm_int_const(32, 0, At::Before(op));
-            let c1 = rw.llvm_int_const(32, 1, At::Before(op));
+            let c0 = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
+            let c1 = rw.llvm_const_bits(32, (1) as u64, At::Before(op));
             let a = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c0, res: F32, ..Default::default() });
             let b = make(rw, op, &llvm::ExtractElementOp { vector: src, position: c1, res: F32, ..Default::default() });
             (a, b)

@@ -108,9 +108,9 @@ fn memfence(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MemfenceOp) {
         _ => return,
     };
     let at = At::Before(o);
-    let acq_rel = b.llvm_int_const(32, 4, at);
-    let sc = b.llvm_int_const(32, scope, at);
-    let sp = b.llvm_int_const(32, space, at);
+    let acq_rel = b.llvm_const_bits(32, (4) as u64, at);
+    let sc = b.llvm_const_bits(32, (scope) as u64, at);
+    let sp = b.llvm_const_bits(32, (space) as u64, at);
     let tys = vec![Type::int(32); 3];
     let name = mangle("atomic_work_item_fence", &tys, &[]);
     let fa = FuncAttrs { no_unwind: true, ..Default::default() };

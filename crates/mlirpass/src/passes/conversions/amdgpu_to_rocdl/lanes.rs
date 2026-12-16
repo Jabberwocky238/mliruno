@@ -27,7 +27,7 @@ impl<'a> Rule<'a> for Swizzle {
         let Some(parts) = decompose(rw, op, src, &I32) else { return false };
         // 第 15 位为 0：位模式 swizzle
         let mask = r.and_mask.as_i64().unwrap_or(0) | (r.or_mask.as_i64().unwrap_or(0) << 5) | (r.xor_mask.as_i64().unwrap_or(0) << 10);
-        let m = rw.llvm_int_const(32, mask, At::Before(op));
+        let m = rw.llvm_const_bits(32, (mask) as u64, At::Before(op));
         let out: Vec<_> = parts.into_iter().map(|v| make(rw, op, &rocdl::DsSwizzleOp { src: v, offset: m, res: I32, ..Default::default() })).collect();
         let st = rw.ty_of(src);
         let v = compose(rw, op, &out, &st);
@@ -140,7 +140,7 @@ impl<'a> Rule<'a> for Dpp {
             }
             let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
             let undef = make(rw, op, &llvm::UndefOp { res: vec.clone(), ..Default::default() });
-            let zero = rw.llvm_int_const(32, 0, At::Before(op));
+            let zero = rw.llvm_const_bits(32, (0) as u64, At::Before(op));
             let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: vec, ..Default::default() });
             bitcast(rw, op, v, llvm_ty.clone())
         };

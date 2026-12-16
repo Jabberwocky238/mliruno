@@ -69,8 +69,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
     let at = At::Before(o);
     let v2 = Type::vector(&[2], &[], i32t());
     let mut coord = b.value(&llvm::UndefOp { res: v2.clone(), ..Default::default() }, at);
-    let zero = b.llvm_int_const(32, 0, at);
-    let one = b.llvm_int_const(32, 1, at);
+    let zero = b.llvm_const_bits(32, (0) as u64, at);
+    let one = b.llvm_const_bits(32, (1) as u64, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2.clone(), ..Default::default() }, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2.clone(), ..Default::default() }, at);
     let ptr = ann.annotate(b, o, blk.ptr, blk.cc.as_ref(), !matches!(kind, Kind::Store(_)), at);
@@ -94,7 +94,7 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool
             elem = Type::int(16);
             n /= 2;
         }
-        let num = b.llvm_int_const(32, n, at);
+        let num = b.llvm_const_bits(32, (n) as u64, at);
         let buf = b.value(&llvm::AllocaOp { array_size: num, elem_type: Attribute::Type(elem.clone().into_static()), res: super::super::LlvmTypes::new(0).ptr(), ..Default::default() }, at);
         args.push(buf);
         dst = Some(buf);
