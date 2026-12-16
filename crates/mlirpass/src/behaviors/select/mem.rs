@@ -117,7 +117,24 @@ impl<'a> Select<'a> for llvm::StoreOp {
     }
 }
 
-/// 访存的公共选法登记（getelementptr、load、store）
+/// llvm.mlir.addressof：全局符号的地址（目标的 [`Isel::symbol_addr`]）
+impl<'a> Select<'a> for llvm::AddressOfOp {
+    fn select<'s, E: Isel<'s, 'a>>(&self, op: OpId, e: &mut E) -> bool
+    where
+        'a: 's,
+    {
+        let Attribute::SymbolRef(path) = &self.global_name else { return false };
+        let Some(name) = path.last() else { return false };
+        if e.addr_of_skip(op) {
+            return false;
+        }
+        let v = e.symbol_addr(name);
+        e.replace(op, &[v]);
+        true
+    }
+}
+
+/// 访存的公共选法登记（getelementptr、load、store、addressof）
 pub(crate) fn register_mem<T: IselTarget>(t: &mut RuleTable, target: T) {
-    t.add(SelectRule::<T, llvm::GEPOp>::new(target)).add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target));
+    t.add(SelectRule::<T, llvm::GEPOp>::new(target)).add(SelectRule::<T, llvm::LoadOp>::new(target)).add(SelectRule::<T, llvm::StoreOp>::new(target)).add(SelectRule::<T, llvm::AddressOfOp>::new(target));
 }

@@ -206,31 +206,6 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
     !uses.is_empty() && uses.iter().all(|u| signed_use(u.op))
 }
 
-/// llvm.mlir.addressof：`adrp` + `add :lo12:`
-struct AddressOf {
-    x: IselExp,
-}
-
-impl<'a> Rule<'a> for AddressOf {
-    type Root = llvm::AddressOfOp;
-
-    fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.global_name else { return false };
-        let Some(name) = path.last() else { return false };
-        let name = alloc::string::String::from(&**name);
-        // 线程局部量的地址由 `threadlocal.address` 那条规则生成（TLS 序列），这里不动
-        let res = rw.ssa().op(op).result(0);
-        let uses = rw.ssa().value(res).uses();
-        if !uses.is_empty() && uses.iter().all(|u| rw.ssa().op(u.op).is::<llvm::ThreadlocalAddressOp>()) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op, self.x);
-        let v = e.addr_of(&name);
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
 /// `llvm.intr.threadlocal.address(addressof @x)`：TLS 的 Local Exec 模型（可执行文件里定义的线程局部量）：
 /// `mrs xd, TPIDR_EL0; add xd, xd, :tprel_hi12:x, lsl #12; add xd, xd, :tprel_lo12_nc:x`
 struct ThreadlocalAddress {
@@ -365,7 +340,7 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
 }
 
 pub(super) fn register(t: &mut RuleTable, x: IselExp) {
-    t.add(AddressOf { x }).add(ThreadlocalAddress { x });
+    t.add(ThreadlocalAddress { x });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，

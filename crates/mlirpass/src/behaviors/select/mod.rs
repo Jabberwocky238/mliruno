@@ -574,6 +574,12 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 读 `k`（`sext` 见 [`Isel::load_sext_only`]）/ 写 `v`
     fn load(&mut self, k: Self::MemKind, a: &Self::Addr, sext: bool) -> ValueId;
     fn store(&mut self, k: Self::MemKind, a: &Self::Addr, v: ValueId);
+    /// 全局符号 `name` 的地址（aarch64 `adrp` + `add :lo12:`、riscv `lla`、x86 `lea [rip + sym]`）
+    fn symbol_addr(&mut self, name: &str) -> ValueId;
+    /// `op`（llvm.mlir.addressof）留给目标自己的规则（aarch64：只给 `threadlocal.address` 用的线程局部量，走 TLS 序列）
+    fn addr_of_skip(&self, _op: OpId) -> bool {
+        false
+    }
     /// 原子序 `o`（作用域 `scope`）的读（`load`）/ 写之前（`after` 为假）/ 之后要的屏障
     fn mem_fence(&mut self, o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool, after: bool);
 

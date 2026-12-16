@@ -617,6 +617,11 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         super::mem::mem_kind::<X>(t)
     }
 
+    fn symbol_addr(&mut self, name: &str) -> ValueId {
+        let name = super::emit::symbol_name(name);
+        self.e.lla(&name)
+    }
+
     fn word_kind() -> Class {
         Class::X(u32::from(X::BITS))
     }

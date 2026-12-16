@@ -617,6 +617,10 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
         super::mem::mem_kind(t)
     }
 
+    fn symbol_addr(&mut self, name: &str) -> ValueId {
+        self.addr_of(name)
+    }
+
     fn word_kind() -> Class {
         Class::X(64)
     }

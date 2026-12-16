@@ -167,25 +167,6 @@ pub(super) fn load_scalar<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, t: &Ty, base: 
     Some(out)
 }
 
-/// llvm.mlir.addressof：`lla`
-struct AddressOf<X> {
-    _x: core::marker::PhantomData<fn() -> X>,
-}
-
-impl<'a, X: RvXlen> Rule<'a> for AddressOf<X> {
-    type Root = llvm::AddressOfOp;
-
-    fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.global_name else { return false };
-        let Some(name) = path.last() else { return false };
-        let name = symbol_name(name);
-        let mut e = Emit::<X>::new(rw, op);
-        let v = e.lla(&name);
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
 /// 登记本文件的规则
 /// 读写的种类：寄存器类（1 / 8 / 16 / 32 / 64 位整数、半精度、单 / 双精度）；聚合留给 [`Load`] / [`Store`]
 pub(super) fn mem_kind<X: RvXlen>(t: &mlircontext::Type<'_>) -> Option<Class> {
@@ -235,7 +216,7 @@ pub(super) fn mem_fence<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, o: Option<Atomic
 }
 
 pub(super) fn register<X: RvXlen>(t: &mut RuleTable) {
-    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData }).add(AddressOf::<X> { _x: core::marker::PhantomData });
+    t.add(Load::<X> { _x: core::marker::PhantomData }).add(Store::<X> { _x: core::marker::PhantomData });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，

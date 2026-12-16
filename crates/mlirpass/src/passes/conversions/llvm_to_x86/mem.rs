@@ -33,23 +33,6 @@ pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
     (v, at(0))
 }
 
-/// llvm.mlir.addressof：`lea rd, [rip + sym]`
-struct AddressOf;
-
-impl<'a> Rule<'a> for AddressOf {
-    type Root = llvm::AddressOfOp;
-
-    fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Attribute::SymbolRef(path) = &r.global_name else { return false };
-        let Some(name) = path.last() else { return false };
-        let name = alloc::string::String::from(&**name);
-        let mut e = Emit::new(rw, op);
-        let v = e.addr_of(&name);
-        Cast::replace(e.rw, op, &[v]);
-        true
-    }
-}
-
 /// 登记本文件的规则
 /// 读写的种类：1 / 8 / 16 / 32 / 64 位整数、单 / 双精度、xmm 里的向量（掩码不做）
 pub(super) fn mem_kind(t: &mlircontext::Type<'_>) -> Option<Class> {
@@ -109,10 +92,6 @@ pub(super) fn mem_fence(e: &mut Emit<'_, '_, '_>, o: Option<AtomicOrdering>, loa
     if !load && after && o == Some(AtomicOrdering::SeqCst) {
         e.op(&x86::Mfence::default());
     }
-}
-
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(AddressOf);
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 rsp"之下（`rsp_in - 偏移`，按对齐向下排；

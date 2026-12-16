@@ -54,7 +54,6 @@ impl InstructionSelect<X86Select> {
     pub fn new() -> Self {
         let mut rules = RuleTable::new();
         crate::behaviors::register_int(&mut rules, isel::X86);
-        mem::register(&mut rules);
         ctrl::register(&mut rules);
         crate::behaviors::register_float(&mut rules, isel::X86);
         crate::behaviors::register_intr(&mut rules, isel::X86);

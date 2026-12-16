@@ -1493,6 +1493,17 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         super::mem::mem_kind(t)
     }
 
+    fn symbol_addr(&mut self, name: &str) -> ValueId {
+        self.view::<Full>().addr_of(name)
+    }
+
+    /// 线程局部量的地址由 `threadlocal.address` 那条规则生成（TLS 序列）
+    fn addr_of_skip(&self, op: OpId) -> bool {
+        let ssa = self.rw.ssa();
+        let uses = ssa.value(ssa.op(op).result(0)).uses();
+        !uses.is_empty() && uses.iter().all(|u| ssa.op(u.op).is::<mlirformat::dialects::llvm::ThreadlocalAddressOp>())
+    }
+
     fn word_kind() -> Class {
         Class::X(64)
     }
