@@ -30,15 +30,20 @@ fn encodable(off: i64, size: i64) -> bool {
 
 /// `v` 是 `add` / `sub` 立即数（虚拟寄存器）时的（源，有符号的加数）
 fn plus_imm(e: &Emit<'_, '_, '_>, v: ValueId) -> Option<(ValueId, i64)> {
+    // 基址是 sp 以外的物理寄存器（入口块把实参拷进虚拟寄存器的 `add x, x0..x8, #0`）时不折：折了访存就直接读实参寄存器，
+    // 它的活跃区间越过调用，分配器只好把它本身另外溢出、拷贝也合并不掉（json BTreeMap insert 的 sret 指针一个值三个家）
+    let phys = |x: ValueId| aarch64::Gpr::try_from(e.rw.ssa().value(x).ty()).is_ok_and(|g| g.num.is_some_and(|n| n != 31));
     if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::AddImm>()
         && let Lo12::Imm(k) = a.imm
         && !a.lsl12
         && a.rd.num.is_none()
+        && !phys(a.rn)
     {
         Some((a.rn, k))
     } else if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::SubImm>()
         && !a.lsl12
         && a.rd.num.is_none()
+        && !phys(a.rn)
     {
         Some((a.rn, -i64::from(a.imm12)))
     } else {
