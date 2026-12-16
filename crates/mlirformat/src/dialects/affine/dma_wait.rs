@@ -39,6 +39,8 @@ impl IRPrint for DmaWaitOp {
 
 /// 读标签
 impl crate::MemAccess for DmaWaitOp {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
         Some(self.operands.first().map(|&t| crate::Access::read(t, crate::AccessSize::Whole)).into_iter().collect())
     }

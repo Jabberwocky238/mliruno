@@ -92,6 +92,8 @@ mod tests {
 
 /// 访存事实：读进来的 rsp 处 8 字节
 impl crate::MemAccess for Pop {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: 0, ..crate::Access::read(self.rsp, crate::AccessSize::Fixed(Some(8))) }])
     }

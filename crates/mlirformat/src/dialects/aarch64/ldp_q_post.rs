@@ -34,6 +34,8 @@ pub struct LdpQPost {
 
 /// 读 `rn` 起的 32 字节（后变址：地址是加之前的基址）
 impl crate::MemAccess for LdpQPost {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access::read(self.rn, crate::AccessSize::Fixed(Some(32)))])
     }

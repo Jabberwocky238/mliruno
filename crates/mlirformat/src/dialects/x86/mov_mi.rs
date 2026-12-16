@@ -103,6 +103,8 @@ mod tests {
 
 /// 访存事实：写内存操作数（宽度同操作宽度）
 impl crate::MemAccess for MovMi {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(self.addr.accesses(self.base, self.index, self.size.bytes(), false, true))
     }

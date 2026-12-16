@@ -30,6 +30,8 @@ pub struct LdpQ {
 
 /// 读 `rn + offset` 起的 32 字节
 impl crate::MemAccess for LdpQ {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.offset.0, ..crate::Access::read(self.rn, crate::AccessSize::Fixed(Some(32))) }])
     }

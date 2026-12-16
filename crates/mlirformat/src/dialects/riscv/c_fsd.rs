@@ -104,6 +104,8 @@ mod tests {
 impl crate::IRVerify for CFsd {}
 /// 写 rs1 + imm 处 8 字节
 impl crate::MemAccess for CFsd {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(alloc::vec![crate::Access { offset: self.imm, ..crate::Access::write(self.rs1, crate::AccessSize::Fixed(Some(8))) }])
     }

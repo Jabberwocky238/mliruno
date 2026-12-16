@@ -131,6 +131,8 @@ mod tests {
 /// 没有自己的约束（SPEC 6.4）
 impl crate::IRVerify for StrbReg {}
 impl crate::MemAccess for StrbReg {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<alloc::vec::Vec<crate::Access>> {
         Some(FORM.mem_access(&self.fields()))
     }

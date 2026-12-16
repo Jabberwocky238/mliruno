@@ -79,6 +79,8 @@ impl IRPrint for DmaStartOp {
 
 /// 读源、写目的、读标签（操作数：源、源下标、目的、目的下标、标签、标签下标、元素数……；下标个数按各 map 的输入数）
 impl crate::MemAccess for DmaStartOp {
+    const ACCESS: Option<crate::MemAccessFn<Self>> = Some(Self::mem_access);
+
     fn mem_access(&self, _: &SsaCfg<'_>, _: mlircontext::OpId) -> Option<Vec<crate::Access>> {
         let inputs = |m: &Attribute<'_>| mlircontext::AffineMap::try_from(m).map_or(0, |m| (m.dims + m.syms) as usize);
         let dst = 1 + inputs(&self.src_map);

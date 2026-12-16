@@ -56,8 +56,10 @@ pub struct IrFns {
     verify: Option<fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>>,
     /// 读入通用格式时的 property 转换（[`IRVerify::PROPS`]，直接存 op 的函数，不经包装）；不用查的为 `None`
     pub props: Option<PropsFn>,
-    /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
-    pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
+    /// `traits(..)` 里声明的访存项（[`MemAccess::ITEMS`]，数据，照它直接从 op 读，不经包装）
+    mem_items: &'static [MemItem],
+    /// 手写的访存（[`MemAccess::ACCESS`]）；没手写的 op 为 `None`（不实例化包装）
+    mem_access: Option<fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>>,
 }
 
 impl FnSet for IrFns {}
@@ -111,10 +113,6 @@ fn invalid_op(op: &Operation<'_>) -> VerifyMsg {
 }
 
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
-    // 在 `traits(..)` 里声明的：照声明的数据直接从 op 读，不必建结构体；其余（手写的或没声明的）走 `mem_access`
-    if !<T as MemAccess>::ITEMS.is_empty() {
-        return MemItem::accesses(<T as MemAccess>::ITEMS, <T as Op<'_>>::SLOTS, ssa, op);
-    }
     T::from_op(ssa.op(op).data(), ssa.interners()).ok()?.mem_access(ssa, op)
 }
 
@@ -131,7 +129,8 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         default_state: ir_default_state::<T>,
         verify: if <T as IRVerify>::VERIFY.is_some() { Some(ir_verify::<T>) } else { None },
         props: <T as IRVerify>::PROPS,
-        mem_access: ir_mem_access::<T>,
+        mem_items: <T as MemAccess>::ITEMS,
+        mem_access: if <T as MemAccess>::ACCESS.is_some() { Some(ir_mem_access::<T>) } else { None },
     };
 }
 
@@ -248,6 +247,15 @@ impl OpRecord {
             None if self.accepts(ssa.op(op).data(), ssa.interners()) => Ok(()),
             None => Err(invalid_op(ssa.op(op).data())),
         }
+    }
+
+    /// op 声明的访存事实（[`MemAccess`]）：`traits(..)` 里声明的照数据直接从 op 读（不必建结构体），手写的经结构体，
+    /// 都没有或转不成结构体时为 `None`
+    pub fn mem_access(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
+        if !self.ir.mem_items.is_empty() {
+            return MemItem::accesses(self.ir.mem_items, self.slots, ssa, op);
+        }
+        self.ir.mem_access.and_then(|f| f(ssa, op))
     }
 
     /// 读入通用格式时的 property 转换检查（[`IRVerify::PROPS`]；不用查的为 `Ok`）
@@ -763,7 +771,7 @@ impl Dialects {
         if ctx.has_trait(data, Traits::NO_MEMORY_EFFECT) {
             return Some(Vec::new());
         }
-        let own = self.entry(data).and_then(|r| (r.ir.mem_access)(ssa, op));
+        let own = self.entry(data).and_then(|r| r.mem_access(ssa, op));
         if !ctx.has_trait(data, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return own;
         }

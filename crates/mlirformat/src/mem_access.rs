@@ -140,6 +140,9 @@ pub trait MemAccess {
     /// `traits(..)` 里声明的访存项（`#[mlir::op]` 按声明生成的数据，槽位下标指 [`Op::SLOTS`](mlircontext::Op::SLOTS)）；
     /// 非空时由 [`MemItem::accesses`] 照它直接从 op 读出访存，不走 [`Self::mem_access`]
     const ITEMS: &'static [MemItem] = &[];
+    /// 手写访存（`CustomMemAccess`）的钩子：手写了 [`Self::mem_access`] 的 op 写 `Some(Self::mem_access)`；
+    /// `None` 的 op 注册表不实例化包装
+    const ACCESS: Option<MemAccessFn<Self>> = None;
 
     /// 手写的访存（`CustomMemAccess`）：声明了访存事实时为 `Some`（`self` 的全部访存）；没声明为 `None`
     /// （未知，由 [`crate::Dialects::mem_access`] 按 trait 位合并）
@@ -148,6 +151,9 @@ pub trait MemAccess {
         None
     }
 }
+
+/// [`MemAccess::ACCESS`] 钩子
+pub type MemAccessFn<T> = fn(&T, &SsaCfg<'_>, OpId) -> Option<Vec<Access>>;
 
 /// 一项访存事实：op 的 `traits(..)` 里的同名项（写法见本模块文档），参数是各字段在 [`Op::SLOTS`](mlircontext::Op::SLOTS)
 /// 里的下标。字段是 operand、结果还是属性、几个、什么类型，都按槽位表在 [`Self::check`]（编译期）与 [`Self::accesses`] 里定
