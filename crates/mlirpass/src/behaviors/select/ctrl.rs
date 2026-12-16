@@ -104,31 +104,30 @@ impl<'a> Select<'a> for llvm::CondBrOp {
         let r = self;
         let Some(from) = e.rw().ssa().op(op).parent_block() else { return false };
         // 照 LLVM 拆成两次跳转（[`split_root`]）：或——先判 x，成立直接去真去向，否则进新块判 y；与——x 不成立直接去假去向。
-        // 在 llvm 层拆（两条 `llvm.cond_br`，各自按单个比较选：`cmp; b.cond` / `cbz` / `tbz`），新块里的那条留给下一轮
+        // 直接出机器码（同 [`branch`] 的拆块写法）：x 的比较在原块里、拆块之前出，y 的比较拆块之后在新块里（原 op 之前）出。
+        // 不能新建 `llvm.cond_br` 再选：选指令进行到一半新建的 op 不进工作表（a1b5c65cb 留在 llvm 层），当场递归选时插入点
+        // 还指着已删的原 op（cea4f7957 编译器 panic）
         if let Some((and, x, y)) = split_root::<E>(e.rw(), r.condition) {
             let logic = e.rw().ssa().value(r.condition).defining_op();
+            let (Some(dx), Some(dy)) = (e.rw().ssa().value(x).defining_op(), e.rw().ssa().value(y).defining_op()) else { return false };
+            let (Some(cx), Some(cy)) = (int_compare(e.rw().ssa(), dx), int_compare(e.rw().ssa(), dy)) else { return false };
+            let (Some(ta), Some(fa)) = (pass_args(e, &r.true_dest_operands), pass_args(e, &r.false_dest_operands)) else { return false };
+            let Some((fx, condx)) = icmp(e, &cx) else { return false };
+            let testx = e.settle(Test::Flags(fx, condx));
             let cont = e.rw().split_block(op);
-            let first = if and {
-                llvm::CondBrOp { condition: x, true_dest: cont, false_dest: r.false_dest, false_dest_operands: r.false_dest_operands.clone(), ..Default::default() }
+            if and {
+                e.cond_jump(testx, true, (r.false_dest, fa.clone()), (cont, Vec::new()), At::End(from));
             } else {
-                llvm::CondBrOp { condition: x, true_dest: r.true_dest, true_dest_operands: r.true_dest_operands.clone(), false_dest: cont, ..Default::default() }
-            };
-            let f1 = e.rw().create_at(&first, At::End(from));
-            let second = llvm::CondBrOp { condition: y, branch_weights: r.branch_weights.clone(), ..r.clone() };
-            let f2 = e.rw().create(&second, op);
-            e.rw().erase(op);
+                e.cond_jump(testx, false, (r.true_dest, ta.clone()), (cont, Vec::new()), At::End(from));
+            }
+            let Some((fy, condy)) = icmp(e, &cy) else { return false };
+            let weights = r.branch_weights.as_ref().and_then(|a| a.ints()).and_then(|v| (v.len() == 2).then(|| (v[0], v[1])));
+            branch(e, op, cont, Test::Flags(fy, condy), (r.true_dest, ta), (r.false_dest, fa), weights);
             if let Some(d) = logic {
                 erase_if_dead(e, d);
             }
-            // 后判的比较挪进新块（紧挨它的跳转，好合进跳转：比较只给这一条用，操作数都在拆点之前定义）
-            if let Some(d) = e.rw().ssa().value(y).defining_op() {
-                e.rw().move_before(d, f2);
-            }
-            // 新建的两条 `llvm.cond_br` 改写器不会回头再选（选指令进行到一半新建的 op 不进工作表），当场选掉：
-            // 不然它们和喂它们的比较都留在 llvm 层（f43104f5d 编 regex_lite / miniz_oxide 报 `llvm.icmp` 没能转换）
-            if !first.select(f1, e) || !second.select(f2, e) {
-                return false;
-            }
+            erase_if_dead(e, dx);
+            erase_if_dead(e, dy);
             return true;
         }
         let cmp = e.rw().ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch::<E>(e.rw(), d) == Some(op) || flag_users::<E>(e.rw(), d, false));
