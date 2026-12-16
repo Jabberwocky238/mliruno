@@ -33,11 +33,8 @@ struct Exp {
     frameoff: bool,
     prepair: bool,
     csetrt: bool,
-    ccmp3: bool,
-    ccmp: bool,
     csinc: bool,
     postreb: bool,
-    inssplit: bool,
 }
 
 impl Exp {
@@ -50,11 +47,8 @@ impl Exp {
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
             prepair: on("MLIRUNO_EXP_PREPAIR"),
             csetrt: on("MLIRUNO_EXP_CSETRT"),
-            ccmp3: on("MLIRUNO_EXP_CCMP3"),
-            ccmp: on("MLIRUNO_EXP_CCMP"),
             csinc: on("MLIRUNO_EXP_CSINC"),
             postreb: on("MLIRUNO_EXP_POSTREB"),
-            inssplit: on("MLIRUNO_EXP_INSSPLIT"),
         }
     }
 }
@@ -90,10 +84,6 @@ impl Pass for Aarch64ExtElim {
             if self.exp.subscmp {
                 sub_with_cmp(ssa, region, cx.dialects(), self.exp.subscmpx);
             }
-            // 试验开关（验证中，默认关，MLIRUNO_EXP_INSSPLIT）
-            if self.exp.inssplit {
-                split_ins_chains(ssa, region, cx.dialects());
-            }
             post_index(ssa, region, cx.dialects(), self.exp.postreb);
             // 试验开关（验证中，默认关）
             // 帧对象上的整块读写（成块存储、16 字节的读）不经选指令的地址折叠：基址折回 sp_in（FRAMEOFF 的一部分）
@@ -111,14 +101,6 @@ impl Pass for Aarch64ExtElim {
             // 试验开关（验证中，默认关）
             if self.exp.csetrt {
                 cset_retest(ssa, region, cx.dialects());
-            }
-            // 试验开关（验证中，默认关）：多叶子版（验证过后取代下面两叶子的 ccmp_chain）
-            if self.exp.ccmp3 {
-                ccmp_tree(ssa, region, cx.dialects());
-            }
-            // 试验开关（验证中，默认关）
-            if self.exp.ccmp {
-                ccmp_chain(ssa, region, cx.dialects());
             }
             // 试验开关（验证中，默认关）
             if self.exp.csinc {
@@ -243,78 +225,6 @@ fn copy_root(ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
         v = a.rn;
     }
     v
-}
-
-/// 逐道插入链（`ins v.b[i], v.b[j]` / `ins v.h[i], v.h[j]`，每一环的结果只给下一环当被插的向量，同一块里）有 8 环以上时
-/// 按插入的道分成低半、高半两条从同一个起点出发的链，最后 `ins v.d[1], v'.d[1]` 拼起来：多一条，依赖链从 n 环降到约 n / 2 + 1。
-/// 洗牌下降把十几个源的道逐个收进一个向量时整条串成一线（op_struct_aos 每圈 16 道的 `mov v9.b[k]`，每条都等上一条）
-#[inline(never)]
-fn split_ins_chains(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    use mlirformat::UImm;
-    use mlirformat::dialects::aarch64::{InsLaneB, InsLaneD, InsLaneH, VLaneD};
-    // （被插的向量，源，换的道，取的道，道数）
-    fn get(ssa: &SsaCfg<'_>, o: OpId) -> Option<(ValueId, ValueId, u32, u32, u32)> {
-        if let Some(x) = ssa.op(o).get::<InsLaneB>() {
-            return Some((x.acc, x.rn, x.index.0, x.from.0, 16));
-        }
-        let x = ssa.op(o).get::<InsLaneH>()?;
-        Some((x.acc, x.rn, x.index.0, x.from.0, 8))
-    }
-    for b in ssa.region(region).blocks().to_vec() {
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        for &end in &ops {
-            if !ssa.op(end).exists() {
-                continue;
-            }
-            let Some((_, _, _, _, n)) = get(ssa, end) else { continue };
-            let r = ssa.op(end).result(0);
-            // 链尾：结果不再被同类插入当被插的向量
-            if ssa.value(r).uses().iter().any(|u| get(ssa, u.op).is_some_and(|g| g.0 == r && g.4 == n)) {
-                continue;
-            }
-            let mut chain = alloc::vec![end];
-            let mut cur = end;
-            while let Some((acc, ..)) = get(ssa, cur)
-                && let Some(d) = ssa.value(acc).defining_op()
-                && ssa.op(d).parent_block() == Some(b)
-                && ssa.value(acc).uses().len() == 1
-                && get(ssa, d).is_some_and(|g| g.4 == n)
-            {
-                chain.push(d);
-                cur = d;
-            }
-            if chain.len() < 8 {
-                continue;
-            }
-            chain.reverse();
-            let Some((base, ..)) = get(ssa, chain[0]) else { continue };
-            let (lo, hi): (Vec<OpId>, Vec<OpId>) = chain.iter().partition(|&&o| get(ssa, o).is_some_and(|g| g.2 < n / 2));
-            if lo.is_empty() || hi.is_empty() {
-                continue;
-            }
-            let mut halves = [base, base];
-            for (k, part) in [lo, hi].iter().enumerate() {
-                for &o in part {
-                    let Some((_, rn, i, j, _)) = get(ssa, o) else { continue };
-                    let acc = halves[k];
-                    let x = if n == 16 {
-                        let rd = ssa.op(o).get::<InsLaneB>().map(|x| x.rd).unwrap_or_default();
-                        dialects.create_op(ssa, &InsLaneB { acc, rn, index: UImm::<4>(i), from: UImm::<4>(j), rd, ..Default::default() }, mlirformat::At::Before(end))
-                    } else {
-                        let rd = ssa.op(o).get::<InsLaneH>().map(|x| x.rd).unwrap_or_default();
-                        dialects.create_op(ssa, &InsLaneH { acc, rn, index: UImm::<3>(i), from: UImm::<3>(j), rd, ..Default::default() }, mlirformat::At::Before(end))
-                    };
-                    halves[k] = ssa.op(x).result(0);
-                }
-            }
-            let m = dialects.create_op(ssa, &InsLaneD { acc: halves[0], rn: halves[1], index: UImm::<1>(1), from: UImm::<1>(1), rd: VLaneD::default(), ..Default::default() }, mlirformat::At::Before(end));
-            let mv = ssa.op(m).result(0);
-            ssa.value_mut(r).replace_all_uses(mv);
-            for &o in chain.iter().rev() {
-                ssa.op_mut(o).erase();
-            }
-        }
-    }
 }
 
 /// 同一块里 `cmp a, #k`（`subs zr, a, #k`）与 `r = sub a, #k`（同宽、同一移位）：合成 `subs r, a, #k`——标志与原比较一模一样
@@ -1214,311 +1124,6 @@ fn merge_consts(ssa: &mut SsaCfg<'_>, region: RegionId, table: &BitsTable) {
                     erase_const_chain(ssa, o, table);
                 }
                 None => seen.push((v, r)),
-            }
-        }
-    }
-}
-
-/// `cset c1; cset c2; and a, c1, c2; cbz a`（两个条件都成立才不跳）改成 `cmp1; ccmp <cmp2 的操作数>, #nzcv, ¬k1; b.k2`（同 LLVM
-/// 的 and-of-compares → ccmp 链）。`csinc r, xzr, xzr, k` 的值是 ¬k；ccmp 在 ¬k1 成立时做第二个比较，否则把标志设成让 k2 成立的
-/// 值，所以最后 k2 成立当且仅当原来 `a == 0`。只认：两个 cset、and、cmp2 的标志都只有这一个使用者；cmp2 是结果不用的 `subs`
-/// 立即数（大于 31 的先 movz 进寄存器）或不移位的寄存器形式；cmp1 到 cbz 之间除 cmp2 外没有写标志的 op。`MLIRUNO_EXP_CCMP`
-#[inline(never)]
-fn ccmp_chain(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
-    let single = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).uses().len() == 1;
-    // 让条件 k 成立的 nzcv
-    let make_true = |k: u8| -> u32 {
-        match k {
-            0 => 0b0100,  // eq: Z
-            2 => 0b0010,  // hs: C
-            4 => 0b1000,  // mi: N
-            6 => 0b0001,  // vs: V
-            8 => 0b0010,  // hi: C && !Z
-            11 => 0b1000, // lt: N != V
-            13 => 0b0100, // le: Z || N != V
-            _ => 0b0000,  // ne / lo / pl / vc / ls / ge / gt：全 0 时成立
-        }
-    };
-    for b in ssa.region(region).blocks().to_vec() {
-        let Some(t) = ssa.block(b).ops().last() else { continue };
-        let (rt, dest, dest_args, fall, fall_args, attrs, on_zero) = if let Some(c) = ssa.op(t).get::<Cbz>() {
-            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, true)
-        } else if let Some(c) = ssa.op(t).get::<Cbnz>() {
-            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, false)
-        } else {
-            continue;
-        };
-        let Some(a) = ssa.value(rt).defining::<AndShift>() else { continue };
-        if a.amount != 0 || !single(ssa, rt) {
-            continue;
-        }
-        let (Some(c1), Some(c2)) = (ssa.value(a.rn).defining::<Csinc>(), ssa.value(a.rm).defining::<Csinc>()) else { continue };
-        if !single(ssa, a.rn) || !single(ssa, a.rm) || !zr(ssa, c1.rn) || !zr(ssa, c1.rm) || !zr(ssa, c2.rn) || !zr(ssa, c2.rm) {
-            continue;
-        }
-        let (Some(cmp1), Some(cmp2)) = (ssa.value(c1.flags).defining_op(), ssa.value(c2.flags).defining_op()) else { continue };
-        if cmp1 == cmp2 || !single(ssa, c2.flags) {
-            continue;
-        }
-        // cmp2：结果不用的 subs 立即数 / 不移位寄存器
-        enum Rhs {
-            Imm(u32),
-            Reg(ValueId),
-        }
-        let (rn, rhs, wide) = if let Some(c) = ssa.op(cmp2).get::<SubsImm>() {
-            if c.lsl12 || ssa.value(ssa.op(cmp2).result(0)).has_uses() {
-                continue;
-            }
-            (c.rn, Rhs::Imm(u32::from(c.imm12)), c.rd.wide)
-        } else if let Some(c) = ssa.op(cmp2).get::<SubsShift>() {
-            if c.amount != 0 || ssa.value(ssa.op(cmp2).result(0)).has_uses() {
-                continue;
-            }
-            (c.rn, Rhs::Reg(c.rm), c.rd.wide)
-        } else {
-            continue;
-        };
-        // cmp1 到 cbz 之间除 cmp2 外不写标志（cmp1、cmp2 都得在本块）
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        let (Some(i1), Some(_)) = (ops.iter().position(|&o| o == cmp1), ops.iter().position(|&o| o == cmp2)) else { continue };
-        if ops[i1 + 1..ops.len() - 1].iter().any(|&o| o != cmp2 && writes_flags(ssa, o)) {
-            continue;
-        }
-        let (k1, k2) = (c1.cond.0, c2.cond.0);
-        let nzcv = mlirformat::UImm(make_true(k2));
-        let cond = Cond(k1 ^ 1);
-        let ccmp = match rhs {
-            Rhs::Imm(k) if k < 32 => dialects.create_op(ssa, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
-            Rhs::Imm(k) => {
-                let m = dialects.create_op(ssa, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, mlirformat::At::Before(t));
-                let rm = ssa.op(m).result(0);
-                dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t))
-            }
-            Rhs::Reg(rm) => dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags: c1.flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
-        };
-        let flags = ssa.op(ccmp).result(0);
-        // cbz：a == 0 时跳 ⇔ k2 成立；cbnz 反过来
-        let bc = if on_zero { k2 } else { k2 ^ 1 };
-        dialects.create_op(ssa, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
-        let (and_op, c1_op, c2_op) = (ssa.value(rt).defining_op(), ssa.value(a.rn).defining_op(), ssa.value(a.rm).defining_op());
-        ssa.op_mut(t).erase();
-        for o in [and_op, c1_op, c2_op].into_iter().flatten() {
-            ssa.op_mut(o).erase();
-        }
-        if !ssa.value(ssa.op(cmp2).result(1)).has_uses() {
-            ssa.op_mut(cmp2).erase();
-        }
-    }
-}
-
-/// [`ccmp_chain`] 的多叶子版：`cbz` / `cbnz` 的条件是若干个 `cset` 的与树（`and` 节点都只给上一层用，最多 4 个叶子）。
-/// 叶子分两种：本块里只给这棵树用的 `cset`、它的比较也在本块且结果不用（`subs` 立即数 / 不移位寄存器）——照搬比较；其余的
-/// `cset`（在别的块，或还有别的使用者，如 deflate compress_inner 复用前一圈的 `cset lo`）——它本身是 0 / 1，测它是否为 0。
-/// 第一个本块叶子的比较当链头（没有就先 `cmp v, #0`），其余依次 `ccmp`：前面都成立才做这次比较，否则把标志设成让本叶子
-/// 不成立；最后的条件成立当且仅当与树为 0（同 [`ccmp_chain`] 的推法，逐级归纳）。链头到 `cbz` 之间除树里的比较外不写标志
-/// 装常数 `k`（< 65536）的寄存器，给 `before` 处用。`before` 在循环里时放到循环的前置块末尾（同值的 `movz` 已在那里就用它），
-/// 不然每圈重装（rand 外环的 `mov x8, #562; ccmp w11, w8`；同 LLVM 的 MachineLICM 把常数提出循环）：循环取所在块的强连通分量
-/// （最外一层），它只从一个头块进、头块在环外只有一个前驱时，那个前驱就是前置块（支配整个循环）。
-/// 不在循环里、分量里有调用（常数要跨调用活着）或找不到前置块时放在 `before` 前
-fn const_reg(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, k: u32, wide: bool, before: OpId) -> ValueId {
-    use mlircontext::BlockId;
-    use mlirformat::dialects::aarch64::Movz;
-    let succs = |ssa: &SsaCfg<'_>, b: BlockId| -> Vec<BlockId> { ssa.block(b).last_op().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
-    let preds = |ssa: &SsaCfg<'_>, b: BlockId| -> Vec<BlockId> { ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect() };
-    // 从 b 沿 `next` 走得到的块
-    let walk = |ssa: &SsaCfg<'_>, b: BlockId, next: &dyn Fn(&SsaCfg<'_>, BlockId) -> Vec<BlockId>| -> Vec<BlockId> {
-        let mut seen: Vec<BlockId> = Vec::new();
-        let mut stack = next(ssa, b);
-        while let Some(x) = stack.pop() {
-            if !seen.contains(&x) {
-                seen.push(x);
-                stack.extend(next(ssa, x));
-            }
-        }
-        seen
-    };
-    let preheader = (|| {
-        let b = ssa.op(before).parent_block()?;
-        let fwd = walk(ssa, b, &succs);
-        if !fwd.contains(&b) {
-            return None;
-        }
-        let back = walk(ssa, b, &preds);
-        let scc: Vec<BlockId> = fwd.into_iter().filter(|x| back.contains(x)).collect();
-        if scc.iter().any(|&x| ssa.block(x).ops().any(|o| is_call(ssa.op(o).name()))) {
-            return None;
-        }
-        // 有环外前驱的块（入口）只能有一个，它在环外的前驱也只能有一个
-        let outside = |x: BlockId| -> Vec<BlockId> { preds(ssa, x).into_iter().filter(|p| !scc.contains(p)).collect() };
-        let heads: Vec<BlockId> = scc.iter().copied().filter(|&x| !outside(x).is_empty()).collect();
-        let [h] = heads[..] else { return None };
-        let [p] = outside(h)[..] else { return None };
-        Some(p)
-    })();
-    let at = match preheader {
-        Some(p) => {
-            for o in ssa.block(p).ops().collect::<Vec<_>>() {
-                if let Some(m) = ssa.op(o).get::<Movz>()
-                    && u32::from(m.imm16) == k && m.hw == 0 && m.rd.wide == wide && m.rd.num.is_none()
-                {
-                    return ssa.op(o).result(0);
-                }
-            }
-            ssa.block(p).last_op().unwrap_or(before)
-        }
-        None => before,
-    };
-    let m = dialects.create_op(ssa, &Movz { rd: Gpr { wide, num: None }, imm16: k as u16, hw: 0 }, mlirformat::At::Before(at));
-    ssa.op(m).result(0)
-}
-
-#[inline(never)]
-fn ccmp_tree(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dialects) {
-    use mlirformat::dialects::aarch64::{AndShift, BCond, Cbnz, Cbz, CcmpImm, CcmpReg, Cond, Csinc, Movz, SubsImm, SubsShift};
-    let zr = |ssa: &SsaCfg<'_>, v: ValueId| Gpr::try_from(ssa.value(v).ty()).is_ok_and(|g| g.num == Some(31));
-    let single = |ssa: &SsaCfg<'_>, v: ValueId| ssa.value(v).uses().len() == 1;
-    // 让条件 k 成立的 nzcv（同 ccmp_chain）
-    let make_true = |k: u8| -> u32 {
-        match k {
-            0 => 0b0100,
-            2 => 0b0010,
-            4 => 0b1000,
-            6 => 0b0001,
-            8 => 0b0010,
-            11 => 0b1000,
-            13 => 0b0100,
-            _ => 0b0000,
-        }
-    };
-    #[derive(Clone, Copy)]
-    enum Rhs {
-        Imm(u32),
-        Reg(ValueId),
-    }
-    // 叶子：（比较的左边，右边，宽，k：csinc 的条件码，即"叶子为 0"的条件；本块比较的 op）
-    struct Leaf {
-        rn: ValueId,
-        rhs: Rhs,
-        wide: bool,
-        k: u8,
-        cmp: Option<OpId>,
-    }
-    for b in ssa.region(region).blocks().to_vec() {
-        let Some(t) = ssa.block(b).ops().last() else { continue };
-        let (rt, dest, dest_args, fall, fall_args, attrs, on_zero) = if let Some(c) = ssa.op(t).get::<Cbz>() {
-            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, true)
-        } else if let Some(c) = ssa.op(t).get::<Cbnz>() {
-            (c.rt, c.dest, c.dest_args, c.fall, c.fall_args, c.attrs, false)
-        } else {
-            continue;
-        };
-        if ssa.value(rt).defining::<AndShift>().is_none() || !single(ssa, rt) {
-            continue;
-        }
-        let ops: Vec<OpId> = ssa.block(b).ops().collect();
-        let pos = |o: OpId| ops.iter().position(|&x| x == o);
-        // 收集与树：节点（要删的 and）与叶子值
-        let (mut nodes, mut leaves_v, mut stack, mut bad) = (Vec::new(), Vec::new(), vec![rt], false);
-        while let Some(v) = stack.pop() {
-            let and = ssa.value(v).defining::<AndShift>().filter(|a| a.amount == 0 && (v == rt || single(ssa, v)));
-            if let Some(a) = and {
-                nodes.push(v);
-                stack.push(a.rn);
-                stack.push(a.rm);
-            } else if ssa.value(v).defining::<Csinc>().is_some_and(|c| zr(ssa, c.rn) && zr(ssa, c.rm)) {
-                leaves_v.push(v);
-            } else {
-                bad = true;
-            }
-        }
-        if bad || leaves_v.len() < 2 || leaves_v.len() > 4 {
-            continue;
-        }
-        // 叶子分类
-        let mut leaves: Vec<Leaf> = Vec::new();
-        for &v in &leaves_v {
-            let c = ssa.value(v).defining::<Csinc>().unwrap_or_default();
-            let local = ssa.value(v).defining_op().and_then(pos).is_some() && single(ssa, v);
-            let cmp = ssa.value(c.flags).defining_op().filter(|&o| local && pos(o).is_some() && single(ssa, c.flags) && !ssa.value(ssa.op(o).result(0)).has_uses());
-            let shape = cmp.and_then(|o| {
-                if let Some(x) = ssa.op(o).get::<SubsImm>() {
-                    (!x.lsl12).then_some((x.rn, Rhs::Imm(u32::from(x.imm12)), x.rd.wide))
-                } else if let Some(x) = ssa.op(o).get::<SubsShift>() {
-                    (x.amount == 0).then_some((x.rn, Rhs::Reg(x.rm), x.rd.wide))
-                } else {
-                    None
-                }
-            });
-            match (cmp, shape) {
-                (Some(o), Some((rn, rhs, wide))) => leaves.push(Leaf { rn, rhs, wide, k: c.cond.0, cmp: Some(o) }),
-                // 当作 0 / 1 的值：叶子为 0 ⇔ eq
-                _ => leaves.push(Leaf { rn: v, rhs: Rhs::Imm(0), wide: c.rd.wide, k: 0, cmp: None }),
-            }
-        }
-        // 本块叶子按比较的位置排在前面，其余在后
-        leaves.sort_by_key(|l| l.cmp.and_then(pos).unwrap_or(usize::MAX));
-        // 划算才改：每个本块叶子省一个 cset（比较换成 ccmp，条数不变），and 都换成 ccmp；没有本块叶子时多一条 `cmp v, #0`，
-        // 立即数大于 31 的每个多一条 movz。净变化 = 1 + movz − 2 × 本块叶子数（regex 里只有别处叶子的树反而变长）
-        let local = leaves.iter().filter(|l| l.cmp.is_some()).count();
-        let movz = leaves[1..].iter().filter(|l| matches!(l.rhs, Rhs::Imm(k) if k >= 32)).count();
-        if 2 * local <= 1 + movz {
-            continue;
-        }
-        let chain_cmps: Vec<OpId> = leaves.iter().filter_map(|l| l.cmp).collect();
-        // 链头：第一个本块比较；到 cbz 之间除树里的比较外不写标志
-        let head = leaves[0].cmp;
-        if let Some(h) = head {
-            let Some(ih) = pos(h) else { continue };
-            if ops[ih + 1..ops.len() - 1].iter().any(|&o| !chain_cmps.contains(&o) && writes_flags(ssa, o)) {
-                continue;
-            }
-        }
-        // 叶子的值（不是本块叶子的那些）在 cbz 处可用：在本块之前定义，或在本块里——都支配终结符
-        let mut flags = match head {
-            Some(h) => ssa.op(h).result(1),
-            None => {
-                let n = dialects.create_op(ssa, &SubsImm { rn: leaves[0].rn, rd: Gpr { wide: leaves[0].wide, num: Some(31) }, imm12: 0, lsl12: false }, mlirformat::At::Before(t));
-                ssa.op(n).result(1)
-            }
-        };
-        let mut prev_k = leaves[0].k;
-        for l in &leaves[1..] {
-            let nzcv = mlirformat::UImm(make_true(l.k));
-            let cond = Cond(prev_k ^ 1);
-            let (rn, wide) = (l.rn, l.wide);
-            let n = match l.rhs {
-                Rhs::Imm(k) if k < 32 => dialects.create_op(ssa, &CcmpImm { wide, rn, imm5: mlirformat::UImm(k), flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
-                Rhs::Imm(k) => {
-                    let rm = const_reg(ssa, dialects, k, wide, t);
-                    dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t))
-                }
-                Rhs::Reg(rm) => dialects.create_op(ssa, &CcmpReg { wide, rn, rm, flags, nzcv, cond, ..Default::default() }, mlirformat::At::Before(t)),
-            };
-            flags = ssa.op(n).result(0);
-            prev_k = l.k;
-        }
-        // cbz：与树 == 0 时跳 ⇔ 最后的 k 成立；cbnz 反过来
-        let bc = if on_zero { prev_k } else { prev_k ^ 1 };
-        dialects.create_op(ssa, &BCond { flags, cond: Cond(bc), dest, dest_args, fall, fall_args, attrs }, mlirformat::At::Before(t));
-        ssa.op_mut(t).erase();
-        // 删与树的节点、只给树用的本块 cset 和它们的比较（链头的比较若还有别的使用者就留着）
-        for v in nodes {
-            if let Some(o) = ssa.value(v).defining_op() {
-                ssa.op_mut(o).erase();
-            }
-        }
-        for &v in &leaves_v {
-            if !ssa.value(v).has_uses()
-                && let Some(o) = ssa.value(v).defining_op()
-            {
-                ssa.op_mut(o).erase();
-            }
-        }
-        for o in chain_cmps {
-            if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(1)).has_uses() {
-                ssa.op_mut(o).erase();
             }
         }
     }

@@ -134,7 +134,6 @@ impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
         }
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
         mem::frame_objects(&mut rw, f, self.x);
-        ctrl::split_conditions(&mut rw, f, self.x.brsplit);
         Ok(true)
     }
 

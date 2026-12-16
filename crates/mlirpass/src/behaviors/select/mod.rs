@@ -64,9 +64,7 @@ pub(crate) struct IselExp {
     pub(crate) cmplsl: bool,
     pub(crate) boolimm: bool,
     pub(crate) zxsub: bool,
-    pub(crate) eqzx: bool,
     pub(crate) negzr: bool,
-    pub(crate) brsplit: bool,
     pub(crate) sharedpad: bool,
     pub(crate) fabsbits: bool,
     pub(crate) shamt: bool,
@@ -78,8 +76,6 @@ pub(crate) struct IselExp {
     pub(crate) frameoff: bool,
     pub(crate) fselfuse: bool,
     pub(crate) ubfx64: bool,
-    /// MLIRUNO_EXP_GEPMADD：aarch64 GEP 下标的非 2 的幂比例用 `madd`（见 emit.rs 的 `gep_index`）
-    pub(crate) gepmadd: bool,
 }
 
 impl IselExp {
@@ -97,9 +93,7 @@ impl IselExp {
             cmplsl: on("MLIRUNO_EXP_CMPLSL"),
             boolimm: on("MLIRUNO_EXP_BOOLIMM"),
             zxsub: on("MLIRUNO_EXP_ZXSUB"),
-            eqzx: on("MLIRUNO_EXP_EQZX"),
             negzr: on("MLIRUNO_EXP_NEGZR"),
-            brsplit: on("MLIRUNO_EXP_BRSPLIT"),
             sharedpad: on("MLIRUNO_EXP_SHAREDPAD"),
             fabsbits: on("MLIRUNO_EXP_FABSBITS"),
             shamt: on("MLIRUNO_EXP_SHAMT"),
@@ -111,7 +105,6 @@ impl IselExp {
             frameoff: on("MLIRUNO_EXP_FRAMEOFF"),
             fselfuse: on("MLIRUNO_EXP_FSELFUSE"),
             ubfx64: on("MLIRUNO_EXP_UBFX64"),
-            gepmadd: on("MLIRUNO_EXP_GEPMADD"),
         }
     }
 }

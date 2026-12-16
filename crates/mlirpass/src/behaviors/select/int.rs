@@ -527,46 +527,6 @@ pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E:
     {
         return Some((e.w32().cmp_imm(a, k), E::int_cond(pred, 32)));
     }
-    // 试验开关（验证中，默认关）：比 32 位窄的 eq / ne，两边都已零扩展（`ldrh` / `ldrb` 读出来、`and` 掩过的）时不再
-    // `sxth` / `sxtb`，按 32 位直接比；常量按 `w` 位取无符号值（deflate 的 `ldrh; sxth; cmp`，同 LLVM 的 `cmp w, w`）
-    if e.exp().eqzx
-        && matches!(pred, P::Eq | P::Ne)
-        && w < 32
-        && E::HighBits::anyext(w)
-        && let Some(a) = e.get(c.lhs)
-        && e.zero_extended(a, w)
-    {
-        if let Some(k) = e.const_int(c.rhs).map(|k| k & ((1i64 << w) - 1))
-            && E::imm_arith(k)
-        {
-            return Some((e.w32().cmp_imm(a, k), E::int_cond(pred, 32)));
-        }
-        if e.const_int(c.rhs).is_none()
-            && let Some(b) = e.get(c.rhs)
-        {
-            // 两边都已零扩展：直接比；只有这边：另一边的零扩展折进比较（`ldrh; cmp w, w2, uxth`，同 LLVM）
-            if e.zero_extended(b, w) {
-                return Some((e.w32().cmp(a, b), E::int_cond(pred, 32)));
-            }
-            if let Some(f) = e.cmp_zext(a, b, w) {
-                return Some((f, E::int_cond(pred, 32)));
-            }
-        }
-    }
-    // 只有右边已零扩展：eq / ne 两边对调
-    if e.exp().eqzx
-        && matches!(pred, P::Eq | P::Ne)
-        && w < 32
-        && E::HighBits::anyext(w)
-        && e.const_int(c.lhs).is_none()
-        && e.const_int(c.rhs).is_none()
-        && let Some(b) = e.get(c.rhs)
-        && e.zero_extended(b, w)
-        && let Some(a) = e.get(c.lhs)
-        && let Some(f) = e.cmp_zext(b, a, w)
-    {
-        return Some((f, E::int_cond(pred, 32)));
-    }
     let flags = cmp_int(e, w, c.lhs, c.rhs)?;
     Some((flags, E::int_cond(c.predicate, w)))
 }
