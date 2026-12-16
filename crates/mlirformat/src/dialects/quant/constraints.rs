@@ -11,6 +11,8 @@ use mlircontext::{Context, OpId, ShapedKind, Signedness, Type, ValueId};
 
 use crate::{Constraint, SsaCfg, TypeConstraint, VerifyMsg};
 
+use super::uniform::{QuantParams, UniformQuantized};
+
 /// 量化类型（`!quant.uniform` / `!quant.any` / `!quant.quantile`）
 fn quantized(ty: &Type<'_>) -> bool {
     ty.extended().is_some_and(|e| matches!(&*e.name, "quant.uniform" | "quant.any" | "quant.quantile"))
@@ -95,96 +97,13 @@ impl Constraint<(&ValueId, &Type<'static>)> for IntegerAndQuantizedCombination {
     }
 }
 
-/// 按轴 / 子通道量化的信息
-enum Granularity {
-    Plain,
-    /// （量化轴，尺度个数）
-    PerAxis(i64, usize),
-    /// （各（量化轴，块大小），尺度张量的形状）
-    SubChannel(Vec<(i64, i64)>, Vec<usize>),
-}
-
-/// 嵌套 `{..}` 列表的形状（每层的元素个数，沿第一个元素往下）
-fn nested_shape(s: &str) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut cur = s.trim();
-    while let Some(inner) = cur.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
-        let items = top_items(inner);
-        out.push(items.len());
-        let Some(first) = items.first() else { break };
-        cur = first.trim();
+/// `!quant.uniform` 读成结构；别的量化类型（`!quant.any` / `!quant.quantile`）为 `None`。名字是 `quant.uniform` 却读不出时报错
+/// （上游在读类型时就报：存储类型、表达类型、轴、块、参数表形状不合法）
+fn uniform(ty: &Type<'_>) -> Result<Option<UniformQuantized>, crate::VerifyMsg> {
+    if !ty.extended().is_some_and(|e| &*e.name == "quant.uniform") {
+        return Ok(None);
     }
-    out
-}
-
-/// 顶层逗号分开的项
-fn top_items(s: &str) -> Vec<&str> {
-    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0usize);
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' | '{' | '(' => depth += 1,
-            '>' | '}' | ')' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(&s[start..]);
-    }
-    out
-}
-
-/// `!quant.uniform<存储:表达(:轴 | :{块}), 参数>` 的（存储位宽，表达类型原文，量化粒度）；不是 uniform 为 `None`
-fn uniform(ty: &Type<'_>) -> Option<(u32, String, Granularity)> {
-    let e = ty.extended().filter(|e| &*e.name == "quant.uniform")?;
-    let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?;
-    let (head, params) = split_head(body)?;
-    // 存储类型可带范围 `i8<-8:7>`
-    let (storage, rest) = match head.find('<') {
-        Some(lt) if lt < head.find(':').unwrap_or(usize::MAX) => {
-            let gt = head.find('>')?;
-            (&head[..lt], head[gt + 1..].trim_start_matches(':'))
-        }
-        _ => head.split_once(':')?,
-    };
-    let bits = storage.trim().trim_start_matches(['i', 'u']).parse().ok()?;
-    let (expressed, gran) = match rest.split_once(':') {
-        None => (rest, Granularity::Plain),
-        Some((x, g)) => {
-            let g = g.trim();
-            if let Some(blocks) = g.strip_prefix('{').and_then(|b| b.strip_suffix('}')) {
-                let bs: Vec<(i64, i64)> = top_items(blocks)
-                    .iter()
-                    .filter_map(|it| {
-                        let (a, b) = it.split_once(':')?;
-                        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-                    })
-                    .collect();
-                (x, Granularity::SubChannel(bs, nested_shape(params)))
-            } else {
-                let n = params.trim().strip_prefix('{').and_then(|p| p.strip_suffix('}')).map_or(0, |p| top_items(p).len());
-                (x, Granularity::PerAxis(g.parse().ok()?, n))
-            }
-        }
-    };
-    Some((bits, String::from(expressed.trim()), gran))
-}
-
-/// 体按第一个顶层逗号分成（存储与表达，参数）
-fn split_head(body: &str) -> Option<(&str, &str)> {
-    let mut depth = 0i32;
-    for (i, c) in body.char_indices() {
-        match c {
-            '<' | '{' | '(' => depth += 1,
-            '>' | '}' | ')' => depth -= 1,
-            ',' if depth == 0 => return Some((&body[..i], &body[i + 1..])),
-            _ => {}
-        }
-    }
-    None
+    UniformQuantized::of(ty).map(Some).ok_or_else(|| format!("invalid quantized type '{ty}'").into())
 }
 
 fn elem_of<'t>(ty: &'t Type<'t>) -> &'t Type<'t> {
@@ -208,18 +127,22 @@ fn per_axis(container: &Type<'_>, axis: i64, scales: usize) -> Result<(), crate:
 
 /// 上游 `verifyQuantizationOp`：表达类型同浮点类型，按轴量化时轴与尺度个数对得上
 fn quantization(q: &Type<'_>, float: &Type<'_>, container: &Type<'_>) -> Result<(), crate::VerifyMsg> {
-    let Some((_, expressed, axis)) = uniform(q) else { return Ok(()) };
-    if expressed != format!("{float}") {
+    let Some(q) = uniform(q)? else { return Ok(()) };
+    if q.expressed != *float {
         return Err(String::from("expressed type in quantized type expected to match float type").into());
     }
-    granularity(container, &axis)
+    granularity(container, &q)
 }
 
-fn granularity(container: &Type<'_>, g: &Granularity) -> Result<(), crate::VerifyMsg> {
-    match g {
-        Granularity::Plain => Ok(()),
-        Granularity::PerAxis(a, n) => per_axis(container, *a, *n),
-        Granularity::SubChannel(blocks, scales) => sub_channel(container, blocks, scales),
+fn granularity(container: &Type<'_>, q: &UniformQuantized) -> Result<(), crate::VerifyMsg> {
+    match &q.params {
+        QuantParams::Layer(..) => Ok(()),
+        QuantParams::Axis(axis, scales) => per_axis(container, i64::try_from(*axis).unwrap_or(i64::MAX), scales.len()),
+        QuantParams::Sub(blocks, shape, _) => {
+            let blocks: Vec<(i64, i64)> = blocks.iter().map(|&(d, k)| (i64::try_from(d).unwrap_or(i64::MAX), k)).collect();
+            let shape: Vec<usize> = shape.iter().map(|&n| usize::try_from(n).unwrap_or(0)).collect();
+            sub_channel(container, &blocks, &shape)
+        }
     }
 }
 
@@ -282,11 +205,11 @@ impl Constraint<(&ValueId, &Type<'static>)> for Scast {
         let i = ssa.value(*input).ty();
         let (ie, re) = (elem_of(i), elem_of(result));
         let (q, int) = if quantized(ie) { (ie, re) } else { (re, ie) };
-        let Some((bits, _, axis)) = uniform(q) else { return Ok(()) };
-        if !matches!(int, Type::Integer { width, .. } if *width == bits) {
+        let Some(q) = uniform(q).map_err(|m| crate::VerifyMsg::plain(m.text()))? else { return Ok(()) };
+        if !matches!(int, Type::Integer { width, .. } if *width == q.width) {
             return Err(VerifyMsg::plain("storage type in quantized type expected to match integer type"));
         }
-        granularity(i, &axis).map_err(|m| crate::VerifyMsg::plain(m.text()))
+        granularity(i, &q).map_err(|m| crate::VerifyMsg::plain(m.text()))
     }
 }
 

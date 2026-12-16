@@ -320,6 +320,10 @@ impl<'a> Lower<'_, '_, 'a> {
         let qty = if self.quantize { self.ty(result) } else { self.ty(input) };
         let scalar = qty.shaped().map_or(qty.clone(), |s| s.elem.as_ref().clone().into_static());
         let Some(q) = UniformQuantized::of(&scalar) else { return false };
+        // 本 pass 只展开表达类型是 f16 / bf16 / f32 / f64 的
+        if !matches!(q.expressed, Type::Float(mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 | mlircontext::FloatKind::F32 | mlircontext::FloatKind::F64)) {
+            return false;
+        }
         let res_ty = self.ty(result);
         if self.quantize {
             let Some(r) = self.quantized(&q, input) else { return false };

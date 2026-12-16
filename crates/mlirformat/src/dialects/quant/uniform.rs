@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Signedness, Type};
+use mlircontext::{Signedness, Type};
 
 use crate::text::split_top;
 
@@ -68,13 +68,8 @@ impl UniformQuantized {
             let (s, z) = param(params)?;
             (rest, QuantParams::Layer(s, z))
         };
-        let expressed = match expressed.trim() {
-            "f16" => Type::Float(FloatKind::F16),
-            "bf16" => Type::Float(FloatKind::BF16),
-            "f32" => Type::Float(FloatKind::F32),
-            "f64" => Type::Float(FloatKind::F64),
-            _ => return None,
-        };
+        // 表达类型是浮点（上游 `UniformQuantizedType::verifyInvariants`：expressed type must be floating point）
+        let expressed = crate::text::parse_type(expressed.trim()).ok().filter(|t| matches!(t, Type::Float(_)))?;
         Some(Self { signed, width, bounds, expressed, params })
     }
 
