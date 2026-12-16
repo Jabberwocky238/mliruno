@@ -422,18 +422,47 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             // 它之外还没发的最少；同样近的先发加压少的，再按原次序。原来按原次序发最早的：向量化后原次序是扩展全在前、累加全在后，
             // 一路加压（kern::ops::sext_zext 16 个累加器 + 二十多个扩展中间值同时活着，溢出 6 个累加器，环里 12 条 ldr / str q）
             let total = |d: [i64; 2]| (0..2).filter(|&c| over(c)).map(|c| d[c]).sum::<i64>();
+            // 往下看至多三层后继（扩展常是两级：uzp → sshll .8h → sshll .4s → saddw，减压的 saddw 不是直接后继），
+            // 对每个减压的后继数它还没发的祖先（同样往上至多三层，不含 `i`）；取最少的
             let near = |i: usize| -> usize {
-                succs[i]
-                    .iter()
-                    .filter(|&&(s, _)| s != last && !done[s] && total(grows(s)) < 0)
-                    .map(|&(s, _)| {
-                        let mut from: Vec<usize> = preds[s].iter().map(|e| e.from).filter(|&j| j != s && j != i && !done[j]).collect();
-                        from.sort_unstable();
-                        from.dedup();
-                        from.len()
-                    })
-                    .min()
-                    .unwrap_or(usize::MAX)
+                let unsched_ancestors = |s: usize| -> usize {
+                    let mut seen: Vec<usize> = Vec::new();
+                    let mut frontier = vec![s];
+                    for _ in 0..3 {
+                        let mut next = Vec::new();
+                        for x in frontier {
+                            for e in &preds[x] {
+                                let j = e.from;
+                                if j != x && j != i && !done[j] && !seen.contains(&j) {
+                                    seen.push(j);
+                                    next.push(j);
+                                }
+                            }
+                        }
+                        frontier = next;
+                    }
+                    seen.len()
+                };
+                let mut best = usize::MAX;
+                let mut frontier = vec![i];
+                let mut visited: Vec<usize> = Vec::new();
+                for _ in 0..3 {
+                    let mut next = Vec::new();
+                    for x in frontier {
+                        for &(s, _) in &succs[x] {
+                            if s == last || done[s] || visited.contains(&s) {
+                                continue;
+                            }
+                            visited.push(s);
+                            if total(grows(s)) < 0 {
+                                best = best.min(unsched_ancestors(s));
+                            }
+                            next.push(s);
+                        }
+                    }
+                    frontier = next;
+                }
+                best
             };
             *now.iter().min_by_key(|&&i| (near(i), total(grows(i)), i)).expect("非空")
         } else {
