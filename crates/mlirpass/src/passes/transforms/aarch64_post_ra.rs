@@ -59,7 +59,7 @@ impl Pass for Aarch64PostRa {
         let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
         for f in funcs {
             let Some(&region) = ssa.op(f).regions().first() else { continue };
-            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31);
+            machine::copy_prop(ssa, region, &roles, |t| reg_of(t).and_then(|(c, n)| Some((c, n?))), |ssa, o| roles.plain_operands(ssa, o), 31, |n| (19..=29).contains(&n));
         }
         for f in ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect::<Vec<_>>() {
             let Some(&region) = ssa.op(f).regions().first() else { continue };

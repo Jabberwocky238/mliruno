@@ -235,6 +235,7 @@ pub(super) fn copy_prop(
     reg: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
     plain: impl Fn(&SsaCfg<'_>, OpId) -> bool,
     sp: u8,
+    saved: impl Fn(u8) -> bool,
 ) {
     let phys = |ssa: &SsaCfg<'_>, v: ValueId| reg(ssa.value(v).ty());
     let blocks = ssa.region(region).blocks().to_vec();
@@ -280,7 +281,7 @@ pub(super) fn copy_prop(
     // 分配后的值可以不经 SSA 使用、经物理寄存器流到汇合块（汇合块读的是另一个前驱里同一寄存器的名字），
     // 所以没人用的拷贝还要目标寄存器在块末已死才删
     for o in copies {
-        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() && phys(ssa, ssa.op(o).result(0)).is_some_and(|d| dead_at_end(ssa, roles, o, d, &phys)) {
+        if ssa.op(o).exists() && !ssa.value(ssa.op(o).result(0)).has_uses() && phys(ssa, ssa.op(o).result(0)).is_some_and(|d| dead_at_end(ssa, roles, o, d, &phys, &saved)) {
             ssa.op_mut(o).erase();
         }
     }
@@ -306,7 +307,7 @@ pub(super) fn copy_prop(
             let Some(o) = ssa.value(src).defining_op() else { continue };
             let Some(j) = ops[..i].iter().position(|&x| x == o) else { continue };
             // `s` 的寄存器也可能经汇合块流出去（同上），改写 op 的目标前要它在拷贝之后到块末已死
-            if ssa.value(src).uses().len() != 1 || ssa.op(o).results().len() != 1 || !plain(ssa, o) || roles.tied(ssa, o).is_some() || !dead_at_end(ssa, roles, c, s, &phys) {
+            if ssa.value(src).uses().len() != 1 || ssa.op(o).results().len() != 1 || !plain(ssa, o) || roles.tied(ssa, o).is_some() || !dead_at_end(ssa, roles, c, s, &phys, &saved) {
                 continue;
             }
             let touches = |x: OpId| {
@@ -324,9 +325,19 @@ pub(super) fn copy_prop(
     }
 }
 
-/// 物理寄存器 `r` 在 op `at` 之后到块末已死：块里之后有 op 重写它，或块以返回结束（没有后继）。
-/// 之后的读都是 SSA 使用，由调用方另看
-fn dead_at_end(ssa: &SsaCfg<'_>, roles: &Roles, at: OpId, r: (RegClass, u8), phys: &impl Fn(&SsaCfg<'_>, ValueId) -> Option<(RegClass, u8)>) -> bool {
+/// 物理寄存器 `r` 在 op `at` 之后已死：块里之后有 op 重写它，或块以返回结束（没有后继）；块末还没重写时沿后继往下看，
+/// 每条路径上都先被重写（结果或块参数落在 `r`）、遇到返回、或遇到会破坏 `r` 的调用（`saved(r)` 为假：调用者保存的寄存器），
+/// 之前没有 op 读 `r`，才算死（同 LLVM 按寄存器活跃性删死拷贝：epsilon_closure 入口 `add x30, x6, #0` / `add x1, x7, #0`
+/// 拷完就溢出，存栈改读源寄存器后，目标寄存器下一次写在后继块里，块内看不到，每次调用白搬两条，cg-r21 共 7.4M）。
+/// `at` 所在块里之后的读都是 SSA 使用，由调用方另看
+fn dead_at_end(
+    ssa: &SsaCfg<'_>,
+    roles: &Roles,
+    at: OpId,
+    r: (RegClass, u8),
+    phys: &impl Fn(&SsaCfg<'_>, ValueId) -> Option<(RegClass, u8)>,
+    saved: &impl Fn(u8) -> bool,
+) -> bool {
     let mut next = ssa.op(at).next();
     let mut last = at;
     while let Some(x) = next {
@@ -336,7 +347,42 @@ fn dead_at_end(ssa: &SsaCfg<'_>, roles: &Roles, at: OpId, r: (RegClass, u8), phy
         last = x;
         next = ssa.op(x).next();
     }
-    roles.is_ret(ssa, last)
+    if roles.is_ret(ssa, last) {
+        return true;
+    }
+    let mut seen: Vec<BlockId> = Vec::new();
+    let mut work: Vec<BlockId> = ssa.op(last).successors().to_vec();
+    'blocks: while let Some(b) = work.pop() {
+        if seen.contains(&b) {
+            continue;
+        }
+        seen.push(b);
+        if ssa.block(b).args().iter().any(|&v| phys(ssa, v) == Some(r)) {
+            continue;
+        }
+        let mut end = None;
+        for x in ssa.block(b).ops() {
+            if ssa.op(x).operands().iter().any(|&v| phys(ssa, v) == Some(r)) {
+                return false;
+            }
+            if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) {
+                continue 'blocks;
+            }
+            if roles.is_call(ssa, x) {
+                if saved(r.1) {
+                    continue;
+                }
+                continue 'blocks;
+            }
+            end = Some(x);
+        }
+        let Some(t) = end else { return false };
+        if roles.is_ret(ssa, t) {
+            continue;
+        }
+        work.extend(ssa.op(t).successors().iter().copied());
+    }
+    true
 }
 
 /// 两个寄存器类型是同一种（同宽，只差编号）：扩展类型比名字（`aarch64.x` / `aarch64.w`），其它比整个类型
