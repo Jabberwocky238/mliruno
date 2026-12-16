@@ -326,7 +326,7 @@ pub(super) fn copy_prop(
 }
 
 /// 物理寄存器 `r` 在 op `at` 之后已死：块里之后有 op 重写它，或块以返回结束（没有后继）；块末还没重写时沿后继往下看，
-/// 每条路径上都先被重写（结果或块参数落在 `r`）、遇到返回、或遇到会破坏 `r` 的调用（`saved(r)` 为假：调用者保存的寄存器），
+/// 每条路径上都先被重写（结果落在 `r`；块参数落在 `r` 是读入值、算活）、遇到返回、或遇到会破坏 `r` 的调用（`saved(r)` 为假：调用者保存的寄存器），
 /// 之前没有 op 读 `r`，才算死（同 LLVM 按寄存器活跃性删死拷贝：epsilon_closure 入口 `add x30, x6, #0` / `add x1, x7, #0`
 /// 拷完就溢出，存栈改读源寄存器后，目标寄存器下一次写在后继块里，块内看不到，每次调用白搬两条，cg-r21 共 7.4M）。
 /// `at` 所在块里之后的读都是 SSA 使用，由调用方另看
@@ -351,6 +351,10 @@ fn dead_at_end(
     if roles.is_ret(ssa, last) {
         return true;
     }
+    // 没有后继又不是返回的终结符（尾调用、陷入）：不知道谁读，算活（同块内版本）
+    if ssa.op(last).successors().is_empty() {
+        return false;
+    }
     let mut seen: Vec<BlockId> = Vec::new();
     let mut work: Vec<BlockId> = ssa.op(last).successors().to_vec();
     'blocks: while let Some(b) = work.pop() {
@@ -358,8 +362,11 @@ fn dead_at_end(
             continue;
         }
         seen.push(b);
+        // 块参数落在 `r`：分配后块参数不经 SSA 实参、就是从前驱的同一个寄存器带进来的，是读不是写（第二十三轮 crate 单测：
+        // landing pad 里 `add x19, x0` 拷完跳去清理块，清理块的块参数在 x19、之后 `_Unwind_Resume(x19)`，当成重写删了拷贝，
+        // 展开拿到坏的异常对象）
         if ssa.block(b).args().iter().any(|&v| phys(ssa, v) == Some(r)) {
-            continue;
+            return false;
         }
         let mut end = None;
         for x in ssa.block(b).ops() {
@@ -369,17 +376,18 @@ fn dead_at_end(
             if ssa.op(x).results().iter().any(|&v| phys(ssa, v) == Some(r)) {
                 continue 'blocks;
             }
-            if roles.is_call(ssa, x) {
-                if saved(r.1) {
-                    continue;
-                }
+            // 调用可以就是终结符（invoke：正常后继与 landing pad），先记下再看是否破坏 `r`
+            end = Some(x);
+            if roles.is_call(ssa, x) && !saved(r.1) {
                 continue 'blocks;
             }
-            end = Some(x);
         }
         let Some(t) = end else { return false };
         if roles.is_ret(ssa, t) {
             continue;
+        }
+        if ssa.op(t).successors().is_empty() {
+            return false;
         }
         work.extend(ssa.op(t).successors().iter().copied());
     }
