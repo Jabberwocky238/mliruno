@@ -15,8 +15,8 @@ use crate::alias::{gep_offset, LlvmLayout, P64};
 use crate::BranchTable;
 
 /// 一个 region 的控制流图
-pub(super) struct Cfg {
-    pub(super) blocks: Vec<BlockId>,
+pub(crate) struct Cfg {
+    pub(crate) blocks: Vec<BlockId>,
     pub(super) succs: Vec<Vec<usize>>,
     pub(super) preds: Vec<Vec<usize>>,
     /// 支配树（块序号）
@@ -25,7 +25,7 @@ pub(super) struct Cfg {
 }
 
 impl Cfg {
-    pub(super) fn new(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
+    pub(crate) fn new(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
         let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
             return None;
@@ -79,10 +79,10 @@ impl Cfg {
 }
 
 /// 自然循环
-pub(super) struct Loop {
-    pub(super) header: usize,
+pub(crate) struct Loop {
+    pub(crate) header: usize,
     /// 回边的起点
-    pub(super) latches: Vec<usize>,
+    pub(crate) latches: Vec<usize>,
     /// 循环里的块（含头），升序
     pub(super) body: Vec<usize>,
 }
@@ -99,6 +99,25 @@ impl Loop {
         outside.next().is_none().then_some(p)
     }
 
+    /// 回边 `latch` → 头 这一条回边自己的循环体：头与不经过头能走到 `latch` 的（走得到的）块，升序。
+    /// 同一个头的各条回边分开算（寄存器分配的冷边外移按单条回边的循环判断）；[`Loop::body`] 是它们的并
+    pub(crate) fn latch_body(&self, cfg: &Cfg, latch: usize) -> Vec<usize> {
+        let mut seen = vec![false; cfg.blocks.len()];
+        seen[self.header] = true;
+        let mut body = vec![self.header];
+        let mut stack = vec![latch];
+        while let Some(x) = stack.pop() {
+            if seen[x] {
+                continue;
+            }
+            seen[x] = true;
+            body.push(x);
+            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && !seen[p]));
+        }
+        body.sort_unstable();
+        body
+    }
+
     /// 出口：循环外、有循环里前驱的块，升序
     pub(super) fn exits(&self, cfg: &Cfg) -> Vec<usize> {
         let mut v: Vec<usize> = self.body.iter().flat_map(|&b| cfg.succs[b].iter().copied()).filter(|&s| !self.contains(s)).collect();
@@ -110,7 +129,7 @@ impl Loop {
 
 /// 全部自然循环，里层（块少）的在前。每个循环只走自己的块（标记数组按轮次复用，不按块数清零 / 扫描），
 /// 总代价是各循环体大小之和（dev 档的大函数头多、块多，按头 × 块数会卡死）
-pub(super) fn loops(cfg: &Cfg) -> Vec<Loop> {
+pub(crate) fn loops(cfg: &Cfg) -> Vec<Loop> {
     let n = cfg.blocks.len();
     let mut out = Vec::new();
     let mut mark = vec![usize::MAX; n];

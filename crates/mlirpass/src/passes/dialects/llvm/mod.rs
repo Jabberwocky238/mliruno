@@ -15,6 +15,9 @@ mod loop_rotate;
 mod range_split;
 mod loop_unroll;
 mod loops;
+
+/// 循环识别（各层共用：寄存器分配在机器方言上也按它找循环）
+pub(crate) use loops::{Cfg, Loop, loops};
 mod memory;
 mod remat_constants;
 mod stack_coloring;

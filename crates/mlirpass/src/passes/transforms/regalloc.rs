@@ -32,6 +32,7 @@ use mlirformat::dialects::func;
 use mlirformat::{At, Dialects, Exec, Mapping, SsaCfg};
 use unoalloc::{Algorithm, Allocation, Edit, InstOrEdit, Machine, MachineEnv, Output, PReg, PRegSet, RegClass, RegWidth, RegallocOptions, VReg};
 
+use super::super::dialects::{Cfg, loops};
 use super::machine::Roles;
 use super::regalloc_prog::{Prog, Slot};
 use crate::BranchTable;
@@ -696,35 +697,16 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(())
     }
 
-    /// 各自然循环的（头，块）：回边 b → h，h 支配 b；循环体为不经 h 能走到 b 的块与 h
-    fn natural_loops(&self, blocks: &[BlockId]) -> Vec<(BlockId, BTreeSet<BlockId>)> {
-        let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
-        let succ = |b: BlockId| -> Vec<usize> { self.ssa().block(b).ops().last().map(|t| self.ssa().op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()).unwrap_or_default() };
-        let sv: Vec<Vec<usize>> = blocks.iter().map(|&b| succ(b)).collect();
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
-        for (b, ss) in sv.iter().enumerate() {
-            for &s in ss {
-                preds[s].push(b);
+    /// 各自然循环的（头，块）：同一个头的每条回边各算一个（`Loop::latch_body`，循环识别与 llvm 层共用 [`loops`]）
+    fn natural_loops(&self) -> Vec<(BlockId, BTreeSet<BlockId>)> {
+        let Some(cfg) = Cfg::new(self.ssa(), self.region) else { return Vec::new() };
+        let mut out = Vec::new();
+        for l in loops(&cfg) {
+            for &b in &l.latches {
+                out.push((cfg.blocks[l.header], l.latch_body(&cfg, b).into_iter().map(|k| cfg.blocks[k]).collect()));
             }
         }
-        let dom = moremath::DomTree::new(&sv[..], 0);
-        let mut loops = Vec::new();
-        for (b, ss) in sv.iter().enumerate() {
-            for &h in ss {
-                if !dom.reachable(b) || !dom.dominates(h, b) {
-                    continue;
-                }
-                let mut body: BTreeSet<usize> = BTreeSet::from([h]);
-                let mut work = vec![b];
-                while let Some(x) = work.pop() {
-                    if body.insert(x) {
-                        work.extend(preds[x].iter().copied());
-                    }
-                }
-                loops.push((blocks[h], body.into_iter().map(|k| blocks[k]).collect()));
-            }
-        }
-        loops
+        out
     }
 
     /// 分配后的冷边块外移（同 LLVM MachineBlockPlacement 把只拷贝再跳走的冷边块移出热链）：条件跳转落空到一个只有它一个前驱、
@@ -737,7 +719,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         if n < 3 {
             return;
         }
-        let loops: Vec<(BlockId, BTreeSet<BlockId>)> = self.natural_loops(&blocks);
+        let loops: Vec<(BlockId, BTreeSet<BlockId>)> = self.natural_loops();
         // 单前驱、无条件跳走的边块（拆边放的拷贝与搬运）
         let edge_blocks: BTreeSet<BlockId> = blocks
             .iter()
@@ -800,7 +782,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let at = |x: BlockId| index.get(&x).copied();
         let reg = |v: ValueId| self.isa.reg_of(&self.ssa().value(v).ty()).and_then(|(c, n)| Some((c, n?)));
         // 真的回边：去向是包含前驱的自然循环的头（排在前面的块不一定是循环头）
-        let loops = self.natural_loops(&blocks);
+        let loops = self.natural_loops();
         let back = |x: BlockId, dest: BlockId| loops.iter().any(|(h, l)| *h == dest && l.contains(&x));
         let mut done: Vec<(Vec<OpId>, OpId, usize, BlockId, BlockId)> = Vec::new();
         // 各物理寄存器活进的块（头一次要用时算；挪动都在循环之后做，算好的一直有效）
@@ -1512,7 +1494,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let mut quiet: Vec<(BTreeSet<BlockId>, Option<BlockId>)> = Vec::new();
         if self.exp.remat_off_loop || self.exp.remat_loop2 {
             let mut by_head: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
-            for (h, l) in self.natural_loops(&blocks) {
+            for (h, l) in self.natural_loops() {
                 by_head.entry(h).or_default().extend(l);
             }
             for (h, l) in by_head {
