@@ -20,8 +20,8 @@ impl Constraint<(&Vec<ValueId>,)> for ReturnMatchesFunc {
             return Err(format!("has {} operands, but enclosing function (@{}) returns {}", operands.len(), f.sym_name, ft.results.len()).into());
         }
         for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
-            let got = ssa.value(*v).ty();
-            if got != want {
+            if ssa.value(*v).ty() != want {
+                let got = ssa.value(*v).ty();
                 // 上游这里是 emitError()：不带 op 前缀
                 return Err(VerifyMsg::plain(format!("type of return operand {i} ('{got}') doesn't match function result type ('{want}') in function @{}", f.sym_name)));
             }

@@ -38,8 +38,8 @@ fn match_results(ssa: &SsaCfg<'_>, operands: &[ValueId], name: &str, ft: &Type<'
         return Err(format!("has {} operands, but enclosing function (@{name}) {verb} {}", operands.len(), ft.results.len()).into());
     }
     for (i, (v, want)) in operands.iter().zip(&ft.results).enumerate() {
-        let got = ssa.value(*v).ty();
-        if got != want {
+        if ssa.value(*v).ty() != want {
+            let got = ssa.value(*v).ty();
             // 上游这里是 emitError()：不带 op 前缀；诊断里的类型自动加单引号（同 func.return）
             return Err(VerifyMsg::plain(format!("type of {word} operand {i} ('{got}') doesn't match function result type ('{want}') in function @{name}")));
         }
