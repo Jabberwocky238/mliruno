@@ -95,6 +95,59 @@ pub struct ElfSymbol {
     pub(crate) shndx: u16,
 }
 
+/// 外部（docc 的镜像装载检查等）要读的文件头字段
+impl ElfHeader {
+    /// `e_type`（1 = REL，2 = EXEC，3 = DYN，4 = CORE）
+    #[inline]
+    pub fn kind(&self) -> u16 {
+        self.kind
+    }
+
+    /// `e_entry`
+    #[inline]
+    pub fn entry(&self) -> u64 {
+        self.entry
+    }
+}
+
+/// 外部要读的节头字段
+impl ElfSection {
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// `sh_type`
+    #[inline]
+    pub fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    /// `sh_flags`
+    #[inline]
+    pub fn flags(&self) -> u64 {
+        self.flags
+    }
+
+    /// `sh_addr`
+    #[inline]
+    pub fn addr(&self) -> u64 {
+        self.addr
+    }
+
+    /// `sh_size`
+    #[inline]
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// `sh_addralign`，原样（可能为 0）
+    #[inline]
+    pub fn align(&self) -> u64 {
+        self.align
+    }
+}
+
 impl ElfSymbol {
     /// 在本文件里有定义
     pub fn defined(&self) -> bool {
