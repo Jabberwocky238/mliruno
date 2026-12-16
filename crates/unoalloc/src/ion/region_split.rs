@@ -483,4 +483,84 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         }
         true
     }
+
+    /// 同一个值拆出、各自分到寄存器的几段，分配完后能整组改到其中一段已用的寄存器就改（LLVM 对已分配值的重新着色）：
+    /// 拆分时那个寄存器被别的值占着，之后别的值被驱逐 / 拆开就空了，段间的寄存器复制随之消失。只整组改，改不全就原样
+    /// 退回，复制只减不增；目标寄存器已有一段在用，不多出要保存的被调用者保存寄存器。regex epsilon_closure：环不变量
+    /// 拆分时被调用者保存寄存器都占着，环内段拿了 x18、跨调用段后来拿 x27，每走一次调用路径 x18 → x27、回环 x27 → x18
+    pub(crate) fn rejoin_split_siblings(&mut self) {
+        let mut groups: Vec<(u32, LiveBundleIndex)> = (0..self.ctx.bundles.len())
+            .map(LiveBundleIndex::new)
+            .filter(|&b| !self.ctx.bundles[b].ranges.is_empty() && self.ctx.bundles[b].allocation.as_reg().is_some())
+            .map(|b| (self.ctx.bundles[b].spillset.index() as u32, b))
+            .collect();
+        groups.sort_unstable();
+        let mut scratch = core::mem::take(&mut self.ctx.scratch_bundle);
+        let mut i = 0;
+        while i < groups.len() {
+            let j = i + groups[i..].iter().take_while(|g| g.0 == groups[i].0).count();
+            let members: SmallVec<[LiveBundleIndex; 8]> = groups[i..j].iter().map(|g| g.1).collect();
+            i = j;
+            let reg_of = |env: &Self, b: LiveBundleIndex| env.ctx.bundles[b].allocation.as_reg().unwrap();
+            let mut regs: SmallVec<[PReg; 8]> = members.iter().map(|&b| reg_of(self, b)).collect();
+            regs.sort_unstable_by_key(|r| r.index());
+            regs.dedup();
+            if regs.len() < 2 {
+                continue;
+            }
+            // 先试已占范围最长的寄存器：要挪的段最少
+            let len = |env: &Self, r: PReg| -> u32 {
+                members.iter().filter(|&&b| reg_of(env, b) == r).flat_map(|&b| env.ctx.bundles[b].ranges.iter()).map(|e| e.range.len() as u32).sum()
+            };
+            regs.sort_by_key(|&r| core::cmp::Reverse(len(self, r)));
+            for &target in &regs {
+                let movers: SmallVec<[(LiveBundleIndex, PReg); 8]> =
+                    members.iter().map(|&b| (b, reg_of(self, b))).filter(|&(_, r)| r != target).collect();
+                let fits = |env: &Self, b: LiveBundleIndex| match env.compute_requirement(b) {
+                    Ok(crate::ion::requirement::Requirement::Any | crate::ion::requirement::Requirement::Register) => true,
+                    Ok(crate::ion::requirement::Requirement::Limit(l)) => target.hw_enc() < l,
+                    Ok(crate::ion::requirement::Requirement::FixedReg(p)) => p == target,
+                    _ => false,
+                };
+                if !movers.iter().all(|&(b, _)| fits(self, b)) {
+                    continue;
+                }
+                let mut moved = 0;
+                for &(b, _) in &movers {
+                    self.unassign_bundle(b);
+                    if let super::process::AllocRegResult::Allocated(_) =
+                        self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(target.index()), None, &mut scratch)
+                    {
+                        moved += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if moved == movers.len() {
+                    trace!("rejoin: spillset {} -> {:?}", groups[i - 1].0, target);
+                    break;
+                }
+                // 改不全：已改的从目标拆下，全部回原寄存器（原位置没被别人占，必成）
+                for (k, &(b, orig)) in movers.iter().enumerate() {
+                    if k < moved {
+                        self.unassign_bundle(b);
+                    }
+                    let r = self.try_to_allocate_bundle_to_reg(b, PRegIndex::new(orig.index()), None, &mut scratch);
+                    debug_assert!(matches!(r, super::process::AllocRegResult::Allocated(_)));
+                }
+            }
+        }
+        self.ctx.scratch_bundle = scratch;
+    }
+
+    /// 把 `bundle` 从它的寄存器上拆下（不进队列）
+    fn unassign_bundle(&mut self, bundle: LiveBundleIndex) {
+        let Some(preg) = self.ctx.bundles[bundle].allocation.as_reg() else { return };
+        self.ctx.bundles[bundle].allocation = crate::Allocation::none();
+        for unit in self.env.units(preg) {
+            for entry in &self.ctx.bundles[bundle].ranges {
+                self.ctx.pregs[unit.index()].allocations.btree.remove(&LiveRangeKey::from_range(&entry.range));
+            }
+        }
+    }
 }

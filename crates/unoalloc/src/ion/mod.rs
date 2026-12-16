@@ -95,6 +95,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     pub(crate) fn run(&mut self) -> Result<Edits, RegAllocError> {
         self.process_bundles()?;
         self.try_allocating_regs_for_spilled_bundles();
+        self.rejoin_split_siblings();
         self.allocate_spillslots();
         let moves = self.apply_allocations_and_insert_moves();
         Ok(self.resolve_inserted_moves(moves))
