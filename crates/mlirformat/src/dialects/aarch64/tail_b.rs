@@ -37,9 +37,9 @@ impl<'a> Op<'a> for TailB {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() };
-        Implicit::state(s, &self.implicit_uses, &[])
+        Implicit::state(s, &self.implicit_uses, &[], itn)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

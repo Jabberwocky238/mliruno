@@ -83,7 +83,7 @@ impl Form {
         &f.rs[..usize::from(self.srcs)]
     }
 
-    pub(super) fn state<'a, D: Reg>(&self, f: &Fields<D>) -> OperationState<'a> {
+    pub(super) fn state<'a, D: Reg>(&self, f: &Fields<D>, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState::default();
         for &v in self.srcs(f) {
             s = s.operand(v);
@@ -93,7 +93,7 @@ impl Form {
         {
             s.attrs.push(NamedAttr::int("rm", i64::from(f.rm)));
         }
-        s.result(f.rd.ty())
+        s.result_ty(itn.legacy_ty(&f.rd.ty()))
     }
 
     pub(super) fn from_op<D: Reg>(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields<D>, ()> {

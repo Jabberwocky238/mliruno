@@ -58,8 +58,8 @@ impl<'a> Op<'a> for SubImm {
     const NAME: &str = "sub_imm";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields())
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        FORM.state(&self.fields(), itn)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

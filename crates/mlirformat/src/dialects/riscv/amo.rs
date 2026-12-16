@@ -87,9 +87,9 @@ impl Form {
         a
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let s = if self.lr { OperationState::default() } else { OperationState::default().operand(f.rs2) };
-        OperationState { attrs: Self::attrs(f), ..s.operand(f.rs1).result(f.rd.into()) }
+        OperationState { attrs: Self::attrs(f), ..s.operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd))) }
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

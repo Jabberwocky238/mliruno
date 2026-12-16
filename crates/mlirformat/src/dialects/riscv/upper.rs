@@ -54,12 +54,12 @@ impl Form {
         self.rvc.iter().map(|&r| (r, Ops { rd, imm: s, ..Ops::default() })).collect()
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = match &f.imm {
             Hi20::Imm(v) => alloc::vec![NamedAttr::int("imm", *v)],
             Hi20::Symbol(s) => s.attrs(),
         };
-        OperationState { attrs, ..OperationState::default().result(f.rd.into()) }
+        OperationState { attrs, ..OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd))) }
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

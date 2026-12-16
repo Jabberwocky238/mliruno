@@ -29,8 +29,8 @@ fn phys_reg(t: &Type<'_>) -> Result<DataReg, ()> {
 
 impl Implicit {
     /// 在显式 operand / 结果之后各添一组
-    pub(super) fn state<'a>(s: OperationState<'a>, uses: &[ValueId], defs: &[DataReg]) -> OperationState<'a> {
-        s.operands(uses.iter().copied()).results(defs.iter().map(|&r| Type::from(r)))
+    pub(super) fn state<'a>(s: OperationState<'a>, uses: &[ValueId], defs: &[DataReg], itn: &mlircontext::Interners) -> OperationState<'a> {
+        s.operands(uses.iter().copied()).results_ty((defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     /// 读回：显式 operand 有 `uses` 组、显式结果有 `defs` 组，各自后面恰好再有一组

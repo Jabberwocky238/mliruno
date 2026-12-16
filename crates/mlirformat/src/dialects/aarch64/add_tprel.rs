@@ -43,12 +43,12 @@ impl<'a> Op<'a> for AddTprel {
     const NAME: &str = "add_tprel";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs = self.sym.attrs();
         if self.hi {
             attrs.push(flag("hi"));
         }
-        OperationState { attrs, ..OperationState::default() }.operand(self.rn).result(self.rd.into())
+        OperationState { attrs, ..OperationState::default() }.operand(self.rn).result_ty(itn.legacy_ty(&Type::from(self.rd)))
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

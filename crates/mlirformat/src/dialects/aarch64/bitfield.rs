@@ -83,7 +83,7 @@ impl Form {
         if self.keeps() { vec![f.rd_in, f.rn] } else { vec![f.rn] }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut st = OperationState {
             attrs: vec![NamedAttr::int("immr", f.immr.into()), NamedAttr::int("imms", f.imms.into())],
             ..OperationState::default()
@@ -91,7 +91,7 @@ impl Form {
         for v in self.operands(f) {
             st = st.operand(v);
         }
-        st.result(f.rd.into())
+        st.result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

@@ -47,15 +47,15 @@ impl<'a> Op<'a> for Invoke {
     const DIALECT: &str = "riscv";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = if self.rn.is_some() { Vec::new() } else { self.callee.attrs() };
         OperationState { attrs, ..OperationState::default() }
             .operands(self.rn)
             .operands(self.implicit_uses.iter().copied())
             .operands(self.dest_args.iter().copied())
             .operands(self.unwind_args.iter().copied())
-            .result(LR.into())
-            .results(self.implicit_defs.iter().map(|&r| Type::from(r)))
+            .result_ty(itn.legacy_ty(&Type::from(LR)))
+            .results_ty((self.implicit_defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)))
             .successor(self.dest)
             .successor(self.unwind)
     }

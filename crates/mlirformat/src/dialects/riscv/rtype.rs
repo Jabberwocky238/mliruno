@@ -81,8 +81,8 @@ impl Form {
         Ok((n(f.rd)?, n(gpr_of(ssa, f.rs1, self.op)?)?, n(gpr_of(ssa, f.rs2, self.op)?)?))
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        OperationState::default().operand(f.rs1).operand(f.rs2).result(f.rd.into())
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().operand(f.rs1).operand(f.rs2).result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

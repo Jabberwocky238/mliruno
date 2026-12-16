@@ -145,13 +145,13 @@ impl Form {
         a
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect();
         let mut st = OperationState { attrs, ..OperationState::default() };
         for v in self.operands(f) {
             st = st.operand(v);
         }
-        st.results(self.results(f))
+        st.results_ty((self.results(f)).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     /// 由 operand、`sf`、偏移、结果类型拼出字段

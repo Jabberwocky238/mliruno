@@ -113,9 +113,9 @@ impl Form {
         v
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let s = OperationState::default().result(f.rd.into());
-        let s = if f.frm { s.result(Frm.into()) } else { s };
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        let s = OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd)));
+        let s = if f.frm { s.result_ty(itn.legacy_ty(&Type::from(Frm))) } else { s };
         let s = if self.imm() { s } else { s.operand(f.rs1) };
         OperationState { attrs: self.attrs(f), ..s }
     }

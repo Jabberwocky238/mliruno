@@ -60,8 +60,8 @@ impl Form {
         self.opcode(rd.wide).ok_or("没有该位宽的形式")
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        OperationState::default().operand(f.rn).result(f.rd.into())
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        OperationState::default().operand(f.rn).result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

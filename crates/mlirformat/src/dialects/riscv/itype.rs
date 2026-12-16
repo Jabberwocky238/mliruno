@@ -77,8 +77,8 @@ impl Form {
         v
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut s = OperationState::default().operand(f.rs1).result(f.rd.into());
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        let mut s = OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd)));
         if let Some(v) = f.imm.pair() {
             s = s.operand(v);
         }

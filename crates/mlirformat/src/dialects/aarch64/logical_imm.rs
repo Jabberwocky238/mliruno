@@ -129,7 +129,7 @@ impl Form {
         encode_bitmask(f.imm, f.rd.wide).map(|_| ()).ok_or("立即数不是可编码的位掩码")
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut results: Vec<Type<'a>> = vec![f.rd.into()];
         if self.flags() {
             results.push(Nzcv.into());
@@ -139,7 +139,7 @@ impl Form {
             ..OperationState::default()
         }
         .operand(f.rn)
-        .results(results)
+        .results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

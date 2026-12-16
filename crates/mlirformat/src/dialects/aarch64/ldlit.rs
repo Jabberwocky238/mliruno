@@ -77,13 +77,13 @@ impl Form {
         Ok(())
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs = f.target.attrs();
         if self.kind == Kind::Prfm {
             attrs.push(NamedAttr::int("prfop", f.prfop.into()));
             OperationState { attrs, ..OperationState::default() }
         } else {
-            OperationState { attrs, ..OperationState::default() }.result(f.rt.into())
+            OperationState { attrs, ..OperationState::default() }.result_ty(itn.legacy_ty(&Type::from(f.rt)))
         }
     }
 

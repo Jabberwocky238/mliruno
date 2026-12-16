@@ -45,8 +45,8 @@ impl<'a> Op<'a> for Blr {
     const NAME: &str = "blr";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        Implicit::state(FORM.state(&self.fields()), &self.implicit_uses, &self.implicit_defs)
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &self.implicit_defs, itn)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

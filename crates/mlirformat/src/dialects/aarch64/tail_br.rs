@@ -42,8 +42,8 @@ impl<'a> Op<'a> for TailBr {
     const DIALECT: &str = "aarch64";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        Implicit::state(FORM.state(&self.fields()), &self.implicit_uses, &[])
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        Implicit::state(FORM.state(&self.fields(), itn), &self.implicit_uses, &[], itn)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

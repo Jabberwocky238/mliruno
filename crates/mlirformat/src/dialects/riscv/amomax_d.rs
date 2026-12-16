@@ -43,8 +43,8 @@ impl<'a> Op<'a> for AmomaxD {
     const NAME: &str = "amomax_d";
     const DIALECT: &str = "riscv";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
-        FORM.state(&self.fields())
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
+        FORM.state(&self.fields(), itn)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

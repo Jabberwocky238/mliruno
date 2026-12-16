@@ -77,13 +77,13 @@ impl Form {
         if f.hw > 3 || (!f.rd.wide && f.hw > 1) { Err("hw 超出位宽") } else { Ok(()) }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let st = OperationState {
             attrs: vec![NamedAttr::int("imm16", f.imm16.into()), NamedAttr::int("hw", f.hw.into())],
             ..OperationState::default()
         };
         let st = if self.keeps() { st.operand(f.rd_in) } else { st };
-        st.result(f.rd.into())
+        st.result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

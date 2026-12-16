@@ -106,11 +106,11 @@ impl Form {
         f
     }
 
-    pub(super) fn state<'a, R: Reg>(&self, f: &Fields<R>) -> OperationState<'a> {
+    pub(super) fn state<'a, R: Reg>(&self, f: &Fields<R>, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = if self.store {
             OperationState::default().operand(f.data).operand(f.rs1)
         } else {
-            OperationState::default().operand(f.rs1).result(f.rd.ty())
+            OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&f.rd.ty()))
         };
         if let Some(v) = f.offset.pair() {
             s = s.operand(v);

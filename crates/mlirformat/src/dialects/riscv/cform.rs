@@ -80,10 +80,10 @@ impl Form {
         s == Src::Rs2 && self.rvc.fp_data()
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState::default().operands(f.srcs.iter().copied());
         if let Some(r) = f.rd {
-            s = s.result(r.into());
+            s = s.result_ty(itn.legacy_ty(&Type::from(r)));
         }
         let attrs = if self.rvc.has_imm() { alloc::vec![NamedAttr::int("imm", f.imm)] } else { Vec::new() };
         OperationState { attrs, ..s }

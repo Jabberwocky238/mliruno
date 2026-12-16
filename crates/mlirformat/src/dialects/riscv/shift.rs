@@ -64,8 +64,8 @@ impl Form {
         self.rvc.iter().map(|&r| (r, Ops { rd, rs1, rs2: 0, imm: i64::from(shamt) })).collect()
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let s = OperationState::default().operand(f.rs1).result(f.rd.into());
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        let s = OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd)));
         let attrs = alloc::vec![NamedAttr::int("shamt", f.shamt.into())];
         OperationState { attrs, ..s }
     }

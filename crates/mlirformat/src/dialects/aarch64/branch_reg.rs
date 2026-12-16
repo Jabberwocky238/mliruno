@@ -50,9 +50,9 @@ impl Form {
         self.opc == 1
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let s = OperationState::default().operand(f.rn);
-        if self.links() { s.result(LR.into()) } else { s }
+        if self.links() { s.result_ty(itn.legacy_ty(&mlircontext::Type::from(LR))) } else { s }
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

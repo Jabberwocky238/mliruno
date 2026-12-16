@@ -91,14 +91,14 @@ impl Form {
         Ok((gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, rm_wide(f.rd.wide, f.option), self.op)?))
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         OperationState {
             attrs: vec![NamedAttr::int("option", f.option.into()), NamedAttr::int("amount", f.amount.into())],
             ..OperationState::default()
         }
         .operand(f.rn)
         .operand(f.rm)
-        .results(self.results(f.rd))
+        .results_ty((self.results(f.rd)).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

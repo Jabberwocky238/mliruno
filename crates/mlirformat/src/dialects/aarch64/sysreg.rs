@@ -144,12 +144,12 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState { attrs: vec![NamedAttr::int("sysreg", f.sysreg.into())], ..OperationState::default() };
         for v in self.operands(f) {
             s = s.operand(v);
         }
-        s.results(self.results(f))
+        s.results_ty((self.results(f)).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

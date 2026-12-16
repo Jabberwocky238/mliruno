@@ -96,8 +96,8 @@ impl Form {
         if self.fmov { alloc::vec![from] } else { alloc::vec![("round", f.round.index()), ("signed", f.signed.into()), from] }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut st = OperationState::default().operand(f.rn).result(f.rd.into());
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        let mut st = OperationState::default().operand(f.rn).result_ty(itn.legacy_ty(&Type::from(f.rd)));
         st.attrs.extend(self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)));
         st
     }

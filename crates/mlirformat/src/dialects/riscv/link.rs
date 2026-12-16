@@ -135,16 +135,16 @@ impl Form {
         !matches!(self.kind, Kind::Jr | Kind::Tail)
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.has_base() {
             s = s.operand(f.rs1).operands(f.offset.pair());
         }
         s = s.operands(f.implicit_uses.iter().copied());
         if self.links() {
-            s = s.result(f.rd.into());
+            s = s.result_ty(itn.legacy_ty(&Type::from(f.rd)));
         }
-        s = s.results(f.implicit_defs.iter().map(|&r| Type::from(r)));
+        s = s.results_ty((f.implicit_defs.iter().map(|&r| Type::from(r))).into_iter().map(|t| itn.legacy_ty(&t)));
         let attrs = if self.has_base() {
             f.offset.attrs("offset")
         } else {

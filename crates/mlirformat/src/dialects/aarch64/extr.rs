@@ -53,14 +53,14 @@ impl<'a> Op<'a> for Extr {
     const NAME: &str = "extr";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         OperationState {
             attrs: vec![NamedAttr::int("lsb", self.lsb.into())],
             ..OperationState::default()
         }
         .operand(self.rn)
         .operand(self.rm)
-        .result(self.rd.into())
+        .result_ty(itn.legacy_ty(&Type::from(self.rd)))
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
