@@ -2639,36 +2639,58 @@ or rax, rdx"), ty: None },
                 Ok(())
             }
             // x86 目标特性内建：向量操作数读成向量、出 `llvm.call_intrinsic`，由选指令直接选成一条机器指令
-            // （llvm_to_x86/intr.rs 的 X86Intrinsic；调用它的函数带 target_feature）。只做 128 位
-            _ if matches!(name, "x86.ssse3.pshuf.b.128" | "x86.sse2.pmulhu.w" | "x86.pclmulqdq" | "x86.sha256msg1" | "x86.sha256msg2" | "x86.sha256rnds2") => {
+            // （llvm_to_x86/intr.rs 的 X86Intrinsic；调用它的函数带 target_feature）。256 / 512 位版（avx2 的 pshufb、pmaddubsw，
+            // vpclmulqdq）按定义每 128 位一段独立运算：按目标宽度分段（[`FnB::vloads`]），每段出一次 128 位的内建
+            _ if matches!(
+                name,
+                "x86.ssse3.pshuf.b.128" | "x86.avx2.pshuf.b" | "x86.ssse3.pmadd.ub.sw.128" | "x86.avx2.pmadd.ub.sw" | "x86.sse2.pmulhu.w" | "x86.pclmulqdq" | "x86.pclmulqdq.256" | "x86.pclmulqdq.512" | "x86.sha256msg1" | "x86.sha256msg2" | "x86.sha256rnds2"
+            ) =>
+            {
                 let (n, s, daddr) = simd_dest(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
-                if n * s.size(&self.cx).bits() != 128 || self.vector_bits() != 128 {
+                let bits = n * s.size(&self.cx).bits();
+                let wide = matches!(name, "x86.avx2.pshuf.b" | "x86.avx2.pmadd.ub.sw" | "x86.pclmulqdq.256" | "x86.pclmulqdq.512");
+                if self.vector_bits() != 128 || !(bits == 128 || wide && matches!(bits, 256 | 512)) {
                     return Err(Uncovered::any());
                 }
-                let mut vs = Vec::with_capacity(args.len());
+                let intrin = match name {
+                    "x86.avx2.pshuf.b" => "x86.ssse3.pshuf.b.128",
+                    "x86.avx2.pmadd.ub.sw" => "x86.ssse3.pmadd.ub.sw.128",
+                    "x86.pclmulqdq.256" | "x86.pclmulqdq.512" => "x86.pclmulqdq",
+                    _ => name,
+                };
+                // 各操作数：向量按 128 位分段，标量（立即数）每段都用
+                let segs = bits / 128;
+                let mut ops: Vec<Result<Vec<ValueId>, ValueId>> = Vec::with_capacity(args.len());
                 for a in args.iter() {
                     if self.operand_ty(&a.node).is_simd() {
                         let (p, an, as_, _) = self.simd_arg(&a.node, false)?;
                         let at = self.mem_ty(as_)?;
-                        if an * as_.size(&self.cx).bits() != 128 {
+                        if an * as_.size(&self.cx).bits() != bits {
                             return Err(Uncovered::any());
                         }
-                        vs.push(self.vload(p, an, as_, &at));
+                        ops.push(Ok(self.vloads(p, an, as_, &at)));
                     } else {
-                        vs.push(self.imm(&a.node)?);
+                        ops.push(Err(self.imm(&a.node)?));
                     }
                 }
-                let c = CallIntrinsicOp {
-                    args: vs,
-                    intrin: Attribute::Str { lit: Str::from(format!("llvm.{name}")), ty: None },
-                    op_bundle_sizes: build::dense_array(32, &[]),
-                    results: vec![self.ssa.interners().legacy_ty(&Self::vec_ty(n, &t))],
-                    ..Default::default()
-                };
-                let v = self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state());
-                self.vstore(v, daddr, n, s);
+                let seg_ty = self.ssa.interners().legacy_ty(&Self::vec_ty(n / segs, &t));
+                let mut outs = Vec::with_capacity(segs as usize);
+                for k in 0..segs as usize {
+                    let c = CallIntrinsicOp {
+                        args: ops.iter().map(|o| match o {
+                            Ok(v) => v[k],
+                            Err(x) => *x,
+                        }).collect(),
+                        intrin: Attribute::Str { lit: Str::from(format!("llvm.{intrin}")), ty: None },
+                        op_bundle_sizes: build::dense_array(32, &[]),
+                        results: vec![seg_ty],
+                        ..Default::default()
+                    };
+                    outs.push(self.val(CallIntrinsicOp::DIALECT, CallIntrinsicOp::NAME, c.state()));
+                }
+                self.vstores(&outs, daddr, n, s);
                 Ok(())
             }
             _ => Err(Uncovered::what(format!("LLVM 内建函数 `llvm.{name}`"))),
