@@ -69,8 +69,22 @@ fn calls_named(c: &llvm::CallOp, suffix: &str) -> bool {
     n.ends_with(suffix) && c.var_callee_type.is_none() && c.op_bundle_operands.is_empty()
 }
 
+/// 调用 `op` 的被调者是单段符号名且 `f(名字)` 成立：不转换出 CallOp 结构体，给 [`Rule::may_match`] 用（是 [`calls_named`] /
+/// `libc_args` 认名字那一半的必要条件）
+fn callee_named(ssa: &SsaCfg<'_>, op: OpId, f: impl Fn(&str) -> bool) -> bool {
+    let d = ssa.op(op).data();
+    match d.prop("callee").or_else(|| d.attr("callee")).and_then(|a| a.value.as_ref()) {
+        Some(Attribute::SymbolRef(path)) if path.len() == 1 => f(&path[0]),
+        _ => false,
+    }
+}
+
 impl<'a> Rule<'a> for HeapWriteOnly {
     type Root = llvm::CallOp;
+
+    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.on && callee_named(ssa, op, |n| n.ends_with("__rust_alloc") || n.ends_with("__rust_alloc_zeroed"))
+    }
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         if !self.on || !(calls_named(r, "__rust_alloc") || calls_named(r, "__rust_alloc_zeroed")) {
@@ -507,13 +521,17 @@ struct SmallCopyCall;
 impl<'a> Rule<'a> for SmallCopyCall {
     type Root = llvm::CallOp;
 
+    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        callee_named(ssa, op, |n| n == "memcpy" || n == "memmove")
+    }
+
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(&[dst, src, len]) = alias::libc_args(r, "memcpy").or_else(|| alias::libc_args(r, "memmove")) else { return false };
         let Some(n) = small_len(ssa, len) else { return false };
         copy_once(rw, op, dst, src, n);
         let results = rw.ssa().op(op).results().to_vec();
-        if results.len() == 1 && *rw.ssa().value(results[0]).ty() == *rw.ssa().value(dst).ty() {
+        if results.len() == 1 && rw.ssa().value(results[0]).ty_id() == rw.ssa().value(dst).ty_id() {
             rw.replace(op, &[dst]);
         } else if results.is_empty() {
             rw.erase(op);

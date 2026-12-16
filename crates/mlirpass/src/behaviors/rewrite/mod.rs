@@ -75,6 +75,13 @@ pub trait Rule<'a>: Send + Sync {
 
     /// 匹配并改写以 `op`（结构体为 `root`）为根的 IR；匹配不上返回 `false`，此时不得改动任何东西
     fn rewrite(&self, root: &Self::Root, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+
+    /// 便宜的预判，不转换出根结构体：为假时 [`Self::rewrite`] 一定匹配不上（规则自己最先查的条件，如被调者的名字）。
+    /// 一个根上所有规则都答假时驱动不转换结构体（转换要复制 op 的全部属性：统筹采样 regex_lite release 里 CallOp 根
+    /// 约 2.4%）。默认为真
+    fn may_match(&self, _ssa: &SsaCfg<'_>, _op: OpId) -> bool {
+        true
+    }
 }
 
 /// 一处改动：驱动据此决定哪些 op 要再看一遍
@@ -600,11 +607,16 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 /// 根类型为 `T` 的一条规则（去掉生命周期参数后的样子，好放进同一张列表）
 trait RootRule<T>: Send + Sync {
     fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool;
 }
 
 impl<T, R: for<'a> Rule<'a, Root = T>> RootRule<T> for R {
     fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         Rule::rewrite(self, root, op, rw)
+    }
+
+    fn may_match(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        Rule::may_match(self, ssa, op)
     }
 }
 
@@ -622,8 +634,12 @@ struct Rules<T: 'static> {
 
 impl<T: for<'a> Op<'a> + 'static> RootRules for Rules<T> {
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 预判都答假的根不转换结构体；答假的规则不试（它的 rewrite 一定返回假、不改 IR，结果相同）
+        if !self.list.iter().any(|(_, r)| r.may_match(rw.ssa(), op)) {
+            return false;
+        }
         let Some(root) = rw.ssa().op(op).get::<T>() else { return false };
-        self.list.iter().any(|(_, r)| r.rewrite(&root, op, rw))
+        self.list.iter().any(|(_, r)| r.may_match(rw.ssa(), op) && r.rewrite(&root, op, rw))
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
