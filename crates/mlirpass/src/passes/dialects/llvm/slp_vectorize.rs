@@ -884,13 +884,14 @@ mod tests {
 }
 "#;
         let got = run(src);
-        let body = &got[got.find("^bb2").expect("循环体")..got.find("^bb3").expect("出口")];
+        // 按块标签行切（"^bb2" 也出现在循环头的前驱注释 `// 2 preds: ^bb0, ^bb2` 与 cond_br 里）
+        let body = &got[got.find("\n^bb2:").expect("循环体")..got.find("\n^bb3:").expect("出口")];
         assert!(body.contains("vector<4xi8>") && body.contains("llvm.zext") && body.matches("llvm.add").count() == 3, "每圈一次读 + zext + 两个向量加（另一个是 i + 1）：{got}");
         assert!(!body.contains(": i8\n") && !body.contains("-> i8"), "标量字节读删掉：{got}");
         assert_eq!(got.matches("llvm.extractelement").count(), 2, "出口的 a0、b3 逐道取：{got}");
     }
 
-    /// 循环携带的 4 个 f32（m[i][0..4]，没有种子写）：m·a 的一行按道做，跳转实参换成 extractelement
+    /// 循环携带的 4 个 f32（m[i][0..4]，没有种子写）：m·a 的一行按道做，4 个块参数换成一个向量块参数
     #[test]
     fn branch_args_row() {
         let src = r#"llvm.func @f(%a: !llvm.ptr, %s: f32) {
@@ -916,7 +917,10 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(got.contains("vector<4xf32>") && got.contains("llvm.extractelement") && !got.contains(": f32 -> f32"), "{got}");
+        // 9a66a871d 起后继的 4 个块参数换成一个 vector<4xf32> 块参数（同 LLVM 向量化 phi）；这个循环没有出口、循环外没有
+        // 用处，不用逐道取（没有 extractelement）。标量的 fadd 都没了
+        assert!(got.contains(": vector<4xf32>)") && !got.lines().any(|l| l.contains("llvm.fadd") && l.trim_end().ends_with(": f32")), "{got}");
+        assert!(got.lines().any(|l| l.contains("llvm.fadd") && l.contains("vector<4xf32>")), "{got}");
         assert_eq!(got.matches("llvm.fmul").count(), 1, "{got}");
     }
 
