@@ -1459,10 +1459,12 @@ llvm.func @f(%n: i64) -> i64 {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(LoopRotate::with_flags(&["MLIRUNO_EXP_ROTMULTI"])).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
-        assert_eq!(got.matches("llvm.icmp \"ult\"").count(), 2, "头里的判断复制到入口与合成的回边块上：{got}");
-        // 不开开关不转
+        // 转过：头里的 `i <u n` 挪到合成的回边块上（循环体的调用之后），入口那份 `0 <u n` 被 instcombine 折成 `n != 0`
+        let ult_after_call = |t: &str| t.find("llvm.icmp \"ult\"").zip(t.find("llvm.call @g")).is_some_and(|(u, c)| u > c);
+        assert!(ult_after_call(&got), "头里的判断挪到合成的回边块上：{got}");
+        // 不开开关不转：判断还在头里（调用之前）
         let off = run(src);
-        assert_eq!(off.matches("llvm.icmp \"ult\"").count(), 1, "{off}");
+        assert!(!ult_after_call(&off), "{off}");
     }
 
     #[test]
