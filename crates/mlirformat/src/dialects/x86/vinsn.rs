@@ -104,6 +104,19 @@ impl OpWidth {
     }
 }
 
+/// `Option<OpWidth>` 作属性（比较 / 测试的 `width`）：取值 `w8` / `w16` / `w32` / `w64`
+impl crate::Cases for OpWidth {
+    const CASES: &'static [(&'static str, i64)] = &[("w8", 8), ("w16", 16), ("w32", 32), ("w64", 64)];
+
+    fn index(self) -> i64 {
+        i64::from(self.bits())
+    }
+
+    fn from_index(i: i64) -> Option<Self> {
+        u8::try_from(i).ok().and_then(Self::of_bits)
+    }
+}
+
 impl crate::PropValue for OpWidth {
     fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(a, spec).ok().and_then(Self::of_bits).ok_or(())
@@ -165,6 +178,8 @@ pub(super) struct Vals {
     /// 内存宽度（字节；0：由寄存器定）
     pub(super) msize: u16,
     pub(super) enc: EncVariant,
+    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型）。比较 / 测试这种没有结果寄存器定宽度的用
+    pub(super) width: Option<OpWidth>,
 }
 
 /// 寄存器类型的种类与物理编号
@@ -263,6 +278,11 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             }
             Role::Use => {
                 let (c, n) = class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?;
+                // 指定了宽度：通用寄存器按这个宽度读（读 Q 型值的低位）
+                let c = match (c, v.width) {
+                    (Opnd::R(_), Some(w)) => Opnd::R(w.bits()),
+                    _ => c,
+                };
                 (c, Arg::Reg(n))
             }
             Role::KPair => {

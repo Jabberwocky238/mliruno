@@ -251,7 +251,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
 
     /// `a + b * s`（`s` 为 1 / 2 / 4 / 8）
     pub(super) fn add_scaled(&mut self, a: ValueId, b: ValueId, s: u8) -> ValueId {
-        self.v(&x86::Lea { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, rd: XV, ..Default::default() })
+        self.v(&x86::LeaRm64 { base: Some(a), index: Some(b), addr: Addr { scale: s, ..at(0) }, dst: XV, ..Default::default() })
     }
 
     /// 移位量在寄存器里：拷进 `rcx`，按 `cl` 移（`k`：0 左移、1 逻辑右移、2 算术右移）
@@ -267,7 +267,7 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     /// 符号 `name` 的地址：`lea rd, [rip + name]`
     pub(super) fn addr_of(&mut self, name: &str) -> ValueId {
         let addr = Addr { rip: true, disp: Disp::Symbol(Symbol { name: String::from(name), addend: 0 }), ..Addr::default() };
-        self.v(&x86::Lea { base: None, index: None, addr, rd: XV, ..Default::default() })
+        self.v(&x86::LeaRm64 { base: None, index: None, addr, dst: XV, ..Default::default() })
     }
 }
 
@@ -309,7 +309,7 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let (flags, cond) = match test {
             Test::Flags(f, c) => (f, c),
             Test::Nonzero(v) => {
-                let t = rw.create_at(&x86::TestRr { dst: v, src: v, size: Size::Q, ..Default::default() }, at);
+                let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width: Some(x86::OpWidth::W64), ..Default::default() }, at);
                 (rw.ssa().op(t).result(0), CC_NE)
             }
             // BIT_TEST 为假：通用层不会给出
@@ -322,8 +322,8 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
         let rw = &mut *self.rw;
         let cmp = match rhs {
-            Ok(k) => rw.create_at(&x86::CmpRr { dst: v, src: k, size: Size::Q, ..Default::default() }, at),
-            Err(k) => rw.create_at(&x86::CmpRi { dst: v, imm: k, size: Size::Q, ..Default::default() }, at),
+            Ok(k) => rw.create_at(&x86::CmpRr { src1: v, src2: k, width: Some(x86::OpWidth::W64), ..Default::default() }, at),
+            Err(k) => rw.create_at(&x86::CmpRi { src1: v, imm: k, width: Some(x86::OpWidth::W64), ..Default::default() }, at),
         };
         rw.ssa().op(cmp).result(0)
     }
@@ -387,7 +387,7 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AddRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
+        self.v(&x86::AddRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     /// `a + c`（`c` 任意）：放得进 32 位用 `lea`（不改标志），否则先装常量
@@ -396,31 +396,37 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             return a;
         }
         if imm32(c) {
-            return self.v(&x86::Lea { base: Some(a), index: None, addr: at(c), rd: self.rd(), ..Default::default() });
+            // 32 位的结果用 `lea r32, m`（地址仍按 64 位算，取低 32 位）
+            let rd = self.rd();
+            return if rd.size == Size::D {
+                self.v(&x86::LeaRm32 { base: Some(a), index: None, addr: at(c), dst: rd, ..Default::default() })
+            } else {
+                self.v(&x86::LeaRm64 { base: Some(a), index: None, addr: at(c), dst: rd, ..Default::default() })
+            };
         }
         let k = self.li(c);
         self.add(a, k)
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::SubRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
+        self.v(&x86::SubRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AndRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
+        self.v(&x86::AndRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     /// `a & c`（`c` 放得进 32 位）
     fn and_imm(&mut self, a: ValueId, c: u64) -> ValueId {
-        self.v(&x86::AndRi { dst: a, imm: c as i64, rd: self.rd(), ..Default::default() })
+        self.v(&x86::AndRi { src1: a, imm: c as i64, dst: self.rd(), ..Default::default() })
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::OrRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
+        self.v(&x86::OrRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::XorRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
+        self.v(&x86::XorRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     fn not(&mut self, a: ValueId) -> ValueId {
@@ -553,12 +559,12 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `cmp a, b`，返回标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::CmpRr { dst: a, src: b, size: Size::Q, ..Default::default() })
+        self.v(&x86::CmpRr { src1: a, src2: b, width: Some(x86::OpWidth::W64), ..Default::default() })
     }
 
     /// `test a, a`
     fn test(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::TestRr { dst: a, src: a, size: Size::Q, ..Default::default() })
+        self.v(&x86::TestRr { src1: a, src2: a, width: Some(x86::OpWidth::W64), ..Default::default() })
     }
 
     /// 条件成立为 1，否则 0（`setcc` 写进清零的寄存器的低 8 位，再按 64 位读出）
@@ -699,16 +705,16 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn or_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::OrRi { dst: a, imm: c, rd: XV, ..Default::default() })
+        self.v(&x86::OrRi { src1: a, imm: c, dst: XV, ..Default::default() })
     }
 
     fn xor_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::XorRi { dst: a, imm: c, rd: XV, ..Default::default() })
+        self.v(&x86::XorRi { src1: a, imm: c, dst: XV, ..Default::default() })
     }
 
     /// `cmp a, c`（`c` 放得进 32 位）
     fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::CmpRi { dst: a, imm: c, size: Size::Q, ..Default::default() })
+        self.v(&x86::CmpRi { src1: a, imm: c, width: Some(x86::OpWidth::W64), ..Default::default() })
     }
 
 

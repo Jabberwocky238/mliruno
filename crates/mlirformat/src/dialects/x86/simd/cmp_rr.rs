@@ -1,0 +1,52 @@
+//! `x86.cmp_rr`：`cmp`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::reg::{Eflags};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `cmp`
+#[mlir::op(
+    "x86.cmp_rr",
+    generic_only,
+    mcfmt = "66 39 /r o16 | 39 /r o32 | REX.W 39 /r | 38 /r | 66 3B /r o16 (RM) | 3B /r o32 (RM) | REX.W 3B /r (RM) | 3A /r (RM)",
+    asmfmt = "cmp r16, r16 | cmp r32, r32 | cmp r64, r64 | cmp r8, r8 | cmp r16, r16 | cmp r32, r32 | cmp r64, r64 | cmp r8, r8",
+    op_en = "MR"
+)]
+#[derive(PartialEq)]
+pub struct CmpRr {
+    /// 第 1 个操作数（读）
+    pub src1: ValueId,
+    /// 第 2 个操作数（读）
+    pub src2: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型；比较 / 测试没有结果寄存器定宽度）
+    #[attr]
+    pub width: Option<OpWidth>,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
+}
+
+const ROLES: &[Role] = &[Role::Use, Role::Use];
+
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
+
+impl<'a> SdmInsn<'a> for CmpRr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, width: self.width, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.cmp_rr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.cmp_rr")?;
+        let mut u = v.uses.iter().copied();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, eflags: Eflags, ..Self::default() })
+    }
+}

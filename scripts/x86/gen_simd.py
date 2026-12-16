@@ -34,6 +34,8 @@ MEM = {
     "i8mem": 1, "i16mem": 2, "i32mem": 4, "i64mem": 8, "i128mem": 16, "i256mem": 32, "i512mem": 64,
     "f16mem": 2, "f32mem": 4, "f64mem": 8, "f80mem": 10, "f128mem": 16, "f256mem": 32, "f512mem": 64,
     "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0, "anymem": 0,
+    # `lea` 的地址操作数（不访存，宽度无意义）：64 位模式的 `lea r64, m` / `lea r32, m`
+    "lea64mem": 0, "lea64_32mem": 0,
     "i512mem_GR16": 64, "i512mem_GR32": 64, "i512mem_GR64": 64,
 }
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
@@ -745,6 +747,8 @@ def rust_op(name, rows, ir=None):
     """一个 op 的源文件；`ir` 为 IR 里的 op 名（缺省同文件名，按模式区分的一对共用一个）"""
     first = rows[0]
     roles = first["roles"]
+    # J26：没有结果寄存器、读通用寄存器的（cmp / test）带宽度属性，调用方指定比较宽度（读 Q 型值也能选 32 / 64 位那行）
+    gw = (ir or name) in J26_GEN and not any(r in ("Def", "Tied") for r in roles) and any(r == "Use" for r in roles)
     fread, fwrite, iuses, idefs = first["flags"]
     kwb = first["kwb"]
     kinds = [k for _, k, _ in first["ops"]]
@@ -821,7 +825,7 @@ def rust_op(name, rows, ir=None):
     if iuses or idefs:
         sdm_items.append("Opnd")
         lines[-1] = "use super::super::sdm::{%s};" % ", ".join(sorted(sdm_items, key=lambda s: (s[0].islower(), s)))
-    lines.append("use super::super::vinsn::{Flags, Role, Vals, args, bind};")
+    lines.append("use super::super::vinsn::{Flags, %sRole, Vals, args, bind};" % ("OpWidth, " if gw else ""))
     crate_items = ["ParseError", "PrintError", "SsaCfg", "mlir"]
     if defs or fwrite or idefs or kwb:
         crate_items.insert(2, "Reg")
@@ -882,6 +886,8 @@ def rust_op(name, rows, ir=None):
         lines += ["    /// 条件不成立时写的标志 `{dfv=..}`：OF SF ZF CF 依次第 3..0 位", "    #[attr]", "    pub dfv: u8,"]
     if len(rows) > 1:
         lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
+    if gw:
+        lines += ["    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型；比较 / 测试没有结果寄存器定宽度）", "    #[attr]", "    pub width: Option<OpWidth>,"]
     for j, t in enumerate(defs):
         lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
     for x, t in zip(idefs, idef_tys):
@@ -934,6 +940,8 @@ def rust_op(name, rows, ir=None):
         vals.append("dfv: Some(self.dfv)")
     if len(rows) > 1:
         vals.append("enc: self.enc")
+    if gw:
+        vals.append("width: self.width")
     lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals) if vals else "        let v = Vals::default();")
     lines.append('        args(ROLES, FLAGS, &v, ssa, "%s")' % full)
     lines.append("    }")
@@ -1017,6 +1025,10 @@ def wide_regs(y):
 # 只靠机器模式区分的一对（SPEC 12.23 J24）：两个宽度的编码相同，只差隐式地址寄存器 eax / rax（或 32 位那行 N.E.）。
 # IR 里是同一个 op（名字不带位宽），结构体按模式两个，各模式只注册自己那个（同 riscv 按 XLEN 注册，见 `X86Mode::mode_ops`）
 MODE_SPLIT = {"invlpgb", "vmrun", "vmload", "vmsave", "monitor", "monitorx", "clzero", "invlpga", "pvalidate", "maskmovdqu_rr", "maskmovq_rr", "leave"}
+
+
+# 累加器 + 立即数的行并进 `_ri` 的 ALU 助记符（J26：原来手写的 alu.rs 就这样）
+ALU_ACC = {"add", "adc", "and", "cmp", "or", "sbb", "sub", "xor", "test"}
 
 
 # J23 试点（SPEC 12.23）：先只把这些助记符按宽度拆开的族合成一个 op，量过 release 编译时间与产物再扩到全部；None 为全部合并
@@ -1325,13 +1337,17 @@ def rust_op_wide(name, members):
     return "\n".join(lines) + "\n", ident
 
 
+# J26：顶层手写的 ALU 一族（经 alu.rs 的 Fields 影子结构体）改由生成器出，生成时不再当作"已有"
+J26_GEN = {"adc_mi", "adc_mr", "adc_ri", "adc_rm", "adc_rr", "add_mi", "add_mr", "add_ri", "add_rm", "add_rr", "and_mi", "and_mr", "and_ri", "and_rm", "and_rr", "cmp_mi", "cmp_mr", "cmp_ri", "cmp_rm", "cmp_rr", "lea", "or_mi", "or_mr", "or_ri", "or_rm", "or_rr", "sbb_mi", "sbb_mr", "sbb_ri", "sbb_rm", "sbb_rr", "sub_mi", "sub_mr", "sub_ri", "sub_rm", "sub_rr", "test_mi", "test_mr", "test_ri", "test_rr", "xor_mi", "xor_mr", "xor_ri", "xor_rm", "xor_rr"}
+
+
 def existing_names():
     names = set()
     for f in os.listdir(X86):
         if f.endswith(".rs"):
             for m in re.finditer(r'#\[mlir::op\(\s*"x86\.([a-z0-9_.]+)"', open(os.path.join(X86, f)).read()):
                 names.add(m.group(1))
-    return names
+    return names - J26_GEN
 
 
 def main():
@@ -1375,6 +1391,145 @@ def main():
                 rows.append(dict(x, asm_mn=x["mn"][:-1], name=x["name"] + "_alias"))
             if x["mn"] in ("pushf", "popf"):
                 x["col"] += " N.E."
+    # 累加器 + 立即数（`add eax, imm32` 的 `05 id`，Op/En `I`）并进同助记符的 `_ri`：寄存器位置是累加器才用这行（宏的 Acc 位置），
+    # 编码比 `81 /0 id` 短一字节，同 LLVM 优先取它。操作数、角色、隐式读写照 `_ri` 那行（累加器是显式的寄存器，不再隐式读写）
+    acc = {"al": 8, "ax": 16, "eax": 32, "rax": 64}
+    ri_of = {}
+    for x in rows:
+        if x["mn"] in ALU_ACC and [k for _, k, _ in x["ops"]] == ["R", "I"] and x["roles"][1] == "Imm":
+            ri_of.setdefault((x["mn"], bool(x.get("nf")), x["force"], x["ops"][0][2]), x)
+    for x in rows:
+        if x["mn"] in ALU_ACC and [k for _, k, _ in x["ops"]] == ["F", "I"] and x["ops"][0][2] in acc:
+            y = ri_of.get((x["mn"], bool(x.get("nf")), x["force"], acc[x["ops"][0][2]]))
+            if y:
+                x.update(ops=y["ops"], roles=y["roles"], flags=y["flags"])
+    groups = {}
+    for x in rows:
+        shape = "".join({"Mem": "m", "Imm": "i", "Imm2": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])
+        # `{nf}` 的（不写标志）与 `{evex}` 强制的提升形式各成一个 op（`add_nf_rr`、`add_evex_rr`）
+        key = x["mn"] + ("_nf" if x.get("nf") else "") + ("_evex" if x["force"] and x["esc"] == "EncEVEX" else "")
+        groups.setdefault((key, shape), []).append(x)
+    # 同一位置寄存器种类不一（`vcmpps` 的结果 VEX 为 xmm、EVEX 为 k）：按种类拆开，k 写 `k`、通用寄存器写 `g`
+    split = {}
+    for (mn, shape), xs in groups.items():
+        sigs = {tuple(k for _, k, _ in x["ops"]) for x in xs}
+        if len(sigs) == 1:
+            split[(mn, shape)] = xs
+            continue
+        for x in xs:
+            sig = "".join({"K": "k", "R": "g", "X": "x", "U": "t"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
+            split.setdefault((mn, sig), []).append(x)
+    groups = split
+    # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽；
+    # 拆开的一族之后能合并的再合成一个带宽度属性的 op（`wide`：族 → 各宽度）
+    split = {}
+    wide = {}
+    for (mn, shape), xs in groups.items():
+        if len({(x["flags"], tuple(x["roles"])) for x in xs}) == 1:
+            split[(mn, shape)] = xs
+            continue
+        for x in xs:
+            lit = {"al": 8, "ax": 16, "eax": 32, "rax": 64}
+            imp = [int(IMPLICIT[r][0][8:-1]) for r in x["flags"][2] + x["flags"][3] if IMPLICIT[r][0].startswith("Opnd::R")]
+            bits = max([v for _, k, v in x["ops"] if k == "R"] + [v * 8 for _, k, v in x["ops"] if k == "M" and v] + [lit.get(v, 0) for _, k, v in x["ops"] if k == "F"] + [0]) or max(imp + [0])
+            split.setdefault((mn, "%s%d" % (shape, bits)), []).append(x)
+            wide.setdefault((mn, shape), set()).add(bits)
+    groups = split
+    taken = existing_names()
+    ops = {}
+    skipped = []
+    for (mn, shape), xs in sorted(groups.items()):
+        name = "%s_%s" % (mn, shape) if shape else mn
+        # 按位宽拆开的（`mov_ri32`）与手写的 op（`mov_ri`）同形式也算重名
+        # 累加器 + 立即数（`add eax, imm32`）：手写的 ALU op（`add_ri`）已含 Op/En `I` 的行，且按 LLVM 优先取 imm8 的行
+        if name in taken or name.rstrip("0123456789") in taken or (shape.startswith("fi") and mn + "_ri" in taken):
+            skipped.append((name, "与已有 op 重名"))
+            continue
+        merged = merge_rows(xs)
+        if len({tuple(y["roles"]) for y in merged}) != 1 or len({y["flags"] for y in merged}) != 1:
+            skipped.append((name, "角色不一致"))
+            continue
+        if len({tuple(k for _, k, _ in y["ops"]) for y in merged}) != 1 or any(len({(k, v) for y in merged for _, k, v in [y["ops"][i]] if k != "V"}) > 1 for i in range(len(merged[0]["ops"]))):
+            # 同一位置的种类须一致（向量宽度可变，通用寄存器位宽可变）
+            kinds = [{y["ops"][i][1] for y in merged} for i in range(len(merged[0]["ops"]))]
+            if any(len(k) > 1 for k in kinds):
+                skipped.append((name, "同一位置种类不一致"))
+                continue
+        # 常规写法在前：先 VEX、再 EVEX、传统；同类里 _REV / 只解码的放后
+        order = {"EncNormal": 0, "EncVEX": 1, "EncEVEX": 2}
+        lorder = {"128": 0, "256": 1, "512": 2, "LIG": 0}
+        merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get([t for t in y["col"].split() if "." in t][0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
+        ops[name] = [(None, merged)]
+    # 按宽度拆开的一族合成一个 op（SPEC 12.23 J23：宽度是 op 的枚举字段 `width`）：各宽度的行拼起来，角色、隐式读写按宽度选
+    kept = []
+    for (mn, shape), bits in sorted(wide.items()):
+        names = {b: "%s_%s%d" % (mn, shape, b) for b in sorted(bits)}
+        name = "%s_%s" % (mn, shape) if shape else mn
+        why = wide_unfit(name, [(b, ops.get(n, [(None, None)])[0][1]) for b, n in names.items()], taken, ops)
+        if why:
+            kept.append((name, why))
+            continue
+        ops[name] = [(b, ops.pop(n)[0][1]) for b, n in names.items()]
+    print("op: %d，行：%d，跳过：%d；按宽度合并 %d 族，留着拆开 %d 族" % (len(ops), sum(len(r) for v in ops.values() for _, r in v), len(skipped), sum(1 for v in ops.values() if v[0][0]), len(kept)), file=sys.stderr)
+    for n, why in kept:
+        print("  留着拆开 %s：%s" % (n, why), file=sys.stderr)
+    for n, why in [x for x in skipped if x[1] != "与已有 op 重名"][:40]:
+        print("  跳过 %s：%s" % (n, why), file=sys.stderr)
+    if a.dry:
+        return
+    # 先全部生成好再写，中途出错不留半截
+    files = {}
+    idents = []
+    for name, members in sorted(ops.items()):
+        src, ident = rust_op(name, members[0][1]) if members[0][0] is None else rust_op_wide(name, members)
+        files[name + ".rs"] = src
+        idents.append((name, ident))
+    mod = [
+        "//! x86 的向量机器 op（SSE / AVX / AVX-512 …）：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。",
+        "//!",
+        "//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；不同宽度、VEX / EVEX、",
+        "//! 掩码与舍入是同一 op 的不同行 / 属性。编码与汇编都由宏按 SDM 写法生成（`sdm.rs`），字段转换见 `vinsn.rs`。",
+        "",
+    ]
+    for name, _ in idents:
+        mod.append("mod %s;" % name)
+    mod.append("")
+    for name, ident in idents:
+        mod.append("pub use %s::%s;" % (name, ident))
+    mod.append("")
+    mod.append("// 宏生成的代码经 `super::sdm` 找方言共用编码器")
+    mod.append("use super::sdm;")
+    mod.append("use super::{X86, X86Mode};")
+    mod.append("use crate::Dialect;")
+    mod.append("")
+    # 注册分成每份 REGISTER_CHUNK 个 op 的小函数（#[inline(never)]）：几千个 op 的 register_op / asm / mc 全内联进一个函数时，
+    # 单个函数几百 KB（x86::simd::register::<Bits64> 381 KB），release 编译里 LLVM 的选指令与寄存器分配（region split）
+    # 对它非线性爆炸，单核 80 分钟以上
+    chunks = [idents[i:i + REGISTER_CHUNK] for i in range(0, len(idents), REGISTER_CHUNK)]
+    mod.append("/// 注册全部向量机器 op（分成 %d 个小函数，见 `register_part_*`）" % len(chunks))
+    mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
+    for k in range(len(chunks)):
+        mod.append("    register_part_%d(d);" % k)
+    mod.append("}")
+    for k, chunk in enumerate(chunks):
+        mod.append("")
+        mod.append("#[inline(never)]")
+        mod.append("fn register_part_%d<M: X86Mode>(d: &mut X86<M>) {" % k)
+        for _, ident in chunk:
+            mod.append("    d.register_op::<%s>();" % ident)
+            mod.append("    d.register_asm::<%s>();" % ident)
+            mod.append("    d.register_mc::<%s>();" % ident)
+        mod.append("}")
+    files["mod.rs"] = "\n".join(mod) + "\n"
+    out = a.out or OUT
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
+        if f.endswith(".rs") and f not in files:
+            os.remove(os.path.join(out, f))
+    for f, src in files.items():
+        path = os.path.join(out, f)
+        if not os.path.exists(path) or open(path).read() != src:
+            open(path, "w").write(src)
     groups = {}
     for x in rows:
         shape = "".join({"Mem": "m", "Imm": "i", "Imm2": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])

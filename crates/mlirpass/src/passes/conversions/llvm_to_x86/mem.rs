@@ -23,10 +23,10 @@ const XD: x86::Gpr = x86::Gpr { size: Size::D, num: None };
 
 /// 地址拆成（基址, 位移）：基址是 `lea` 基址 + 常量时折进去
 pub(super) fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Addr) {
-    if let Some(l) = e.rw.ssa().value(v).defining::<x86::Lea>()
+    if let Some(l) = e.rw.ssa().value(v).defining::<x86::LeaRm64>()
         && let (Some(b), None, Disp::Imm(k)) = (l.base, l.index, &l.addr.disp)
         && !l.addr.rip
-        && l.rd.num.is_none()
+        && l.dst.num.is_none()
     {
         return (b, at(*k));
     }

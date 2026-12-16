@@ -1,0 +1,52 @@
+//! `x86.test_rr`：`test`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::reg::{Eflags};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Flags, OpWidth, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `test`
+#[mlir::op(
+    "x86.test_rr",
+    generic_only,
+    mcfmt = "66 85 /r o16 | 85 /r o32 | REX.W 85 /r | 84 /r",
+    asmfmt = "test r16, r16 | test r32, r32 | test r64, r64 | test r8, r8",
+    op_en = "MR"
+)]
+#[derive(PartialEq)]
+pub struct TestRr {
+    /// 第 1 个操作数（读）
+    pub src1: ValueId,
+    /// 第 2 个操作数（读）
+    pub src2: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 操作宽度：读的通用寄存器按这个宽度取（`None`：按操作数值的类型；比较 / 测试没有结果寄存器定宽度）
+    #[attr]
+    pub width: Option<OpWidth>,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
+}
+
+const ROLES: &[Role] = &[Role::Use, Role::Use];
+
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
+
+impl<'a> SdmInsn<'a> for TestRr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, width: self.width, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.test_rr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(&p.sdm_rows(), ROLES, FLAGS, d, ssa, p, "x86.test_rr")?;
+        let mut u = v.uses.iter().copied();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, eflags: Eflags, ..Self::default() })
+    }
+}

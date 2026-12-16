@@ -548,7 +548,7 @@ pub(super) fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: BlockId) -> R
                     copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
                     // 窄整数的高位不定：按约定扩展
                     match c {
-                        Class::X(1) => b.value(&x86::AndRi { dst: v, imm: 1, rd: XV, ..Default::default() }, pos()),
+                        Class::X(1) => b.value(&x86::AndRi { src1: v, imm: 1, dst: XV, ..Default::default() }, pos()),
                         Class::X(w) if w < 64 => {
                             let s = i64::from(64 - w);
                             let l = b.value(&x86::ShlRi { src1: v, imm: s, dst: XV, ..Default::default() }, pos());
