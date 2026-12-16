@@ -126,3 +126,42 @@ macro_rules! dialect {
         <$crate::dialects::x86::X86 as ::core::default::Default>::default()
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Dialect;
+
+    #[test]
+    fn registers_every_op() {
+        assert_eq!(dialect!(Affine).ops().len(), 16);
+        assert_eq!(dialect!(Amdgpu).ops().len(), 47);
+        assert_eq!(dialect!(Arith).ops().len(), 54);
+        assert_eq!(dialect!(Bufferization).ops().len(), 7);
+        assert_eq!(dialect!(Builtin).ops().len(), 2);
+        assert_eq!(dialect!(Cf).ops().len(), 4);
+        assert_eq!(dialect!(Complex).ops().len(), 29);
+        assert_eq!(dialect!(Func).ops().len(), 5);
+        assert_eq!(dialect!(Gpu).ops().len(), 68);
+        assert_eq!(dialect!(Index).ops().len(), 26);
+        assert_eq!(dialect!(Linalg).ops().len(), 98);
+        assert_eq!(dialect!(Math).ops().len(), 46);
+        assert_eq!(dialect!(Memref).ops().len(), 32);
+        assert_eq!(dialect!(MlProgram).ops().len(), 11);
+        assert_eq!(dialect!(Rocdl).ops().len(), 373);
+        assert_eq!(dialect!(Xevm).ops().len(), 26);
+        assert_eq!(dialect!(Xegpu).ops().len(), 20);
+        assert_eq!(dialect!(Nvvm).ops().len(), 208);
+        assert_eq!(dialect!(Nvgpu).ops().len(), 26);
+        assert_eq!(dialect!(Scf).ops().len(), 12);
+        assert_eq!(dialect!(SparseTensor).ops().len(), 0);
+        assert_eq!(dialect!(Tensor).ops().len(), 21);
+        assert_eq!(dialect!(Tosa).ops().len(), 102);
+        assert_eq!(dialect!(Ub).ops().len(), 2);
+        assert_eq!(dialect!(Vector).ops().len(), 39);
+        assert_eq!(dialect!(Llvm).ops().len(), 296);
+        assert_eq!(dialect!(Transform).ops().len(), 234);
+        assert!(!dialect!(Aarch64).ops().is_empty());
+        assert!(!dialect!(Riscv).ops().is_empty());
+        assert!(!dialect!(X86).ops().is_empty());
+    }
+}
