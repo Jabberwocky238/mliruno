@@ -498,7 +498,8 @@ mod tests {
         ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
-    /// 不变的乘法、按常量除提到前置块；依赖归纳变量的、按变量除的、读内存的留下
+    /// 不变的乘法、按常量除提到前置块；循环里没有写、在头里必定执行的读也提（同 [`hoist_load_that_always_runs`]）；
+    /// 依赖归纳变量的、按变量除的留下
     #[test]
     fn hoist_invariants() {
         let src = r#"llvm.func @f(%a: i64, %b: i64, %p: !llvm.ptr) -> i64 {
@@ -528,15 +529,15 @@ mod tests {
   %2 = llvm.mlir.constant(7 : i64) : i64
   %3 = llvm.mul %arg0, %arg1 : i64
   %4 = llvm.udiv %3, %2 : i64
+  %5 = llvm.load %arg2 : !llvm.ptr -> i64
   llvm.br ^bb1(%0, %0 : i64, i64)
-^bb1(%5: i64, %6: i64):  // 2 preds: ^bb0, ^bb1
-  %7 = llvm.udiv %arg0, %arg1 : i64
-  %8 = llvm.load %arg2 : !llvm.ptr -> i64
-  %9 = llvm.add %5, %4 : i64
-  %10 = llvm.add %9, %7 : i64
-  %11 = llvm.add %10, %8 : i64
-  %12 = llvm.add %6, %11 : i64
-  %13 = llvm.add %5, %1 : i64
+^bb1(%6: i64, %7: i64):  // 2 preds: ^bb0, ^bb1
+  %8 = llvm.udiv %arg0, %arg1 : i64
+  %9 = llvm.add %6, %4 : i64
+  %10 = llvm.add %9, %8 : i64
+  %11 = llvm.add %10, %5 : i64
+  %12 = llvm.add %7, %11 : i64
+  %13 = llvm.add %6, %1 : i64
   %14 = llvm.icmp "ult" %13, %arg0 : i64
   llvm.cond_br %14, ^bb1(%13, %12 : i64, i64), ^bb2
 ^bb2:  // pred: ^bb1
