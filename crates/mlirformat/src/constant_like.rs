@@ -1,6 +1,6 @@
 //! 常量 op 的值（MLIR `ConstantLike`）：常量类 op 的结构体实现；[`ConstQuery`] 只经它取值（pass 层与方言层共用这一份）
 
-use mlircontext::{ApInt, Attribute, Op, Scalar, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Op, Type, ValueId};
 
 use crate::dialects::{arith, index, llvm, x86};
 use crate::SsaCfg;
@@ -42,13 +42,7 @@ impl ConstQuery for SsaCfg<'_> {
     }
 
     fn const_int(&self, v: ValueId) -> Option<ApInt> {
-        let ty = self.value(v).ty();
-        let (w, _) = ty.int_width()?;
-        match self.const_attr(v)? {
-            Attribute::Bool(b) => Some(ApInt::new(w, i128::from(b))),
-            Attribute::Int { lit, .. } => Scalar::parse(&lit, ty)?.int(),
-            _ => None,
-        }
+        self.const_attr(v)?.int_at(self.value(v).ty())
     }
 
     fn const_index(&self, v: ValueId) -> Option<i64> {
