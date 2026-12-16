@@ -74,6 +74,20 @@ pub struct DomTree {
     /// Children of node `n` are `kids[start[n]..start[n + 1]]`, in node order.
     start: Vec<usize>,
     kids: Vec<usize>,
+    /// [`rebuild`](Self::rebuild) 用的工作区：留着容量，重算时不再分配
+    work: Work,
+}
+
+/// 重算支配树的工作区（扁平的后继 / 前驱表、次序、栈）
+#[derive(Clone, Debug, Default)]
+struct Work {
+    succ_off: Vec<usize>,
+    succ_idx: Vec<usize>,
+    pred_off: Vec<usize>,
+    pred_idx: Vec<usize>,
+    order: Vec<usize>,
+    seen: Vec<bool>,
+    stack: Vec<(usize, usize)>,
 }
 
 impl DomTree {
@@ -82,16 +96,32 @@ impl DomTree {
     /// # Panics
     /// `entry` is not a node of `g`, or a successor is out of range.
     pub fn new<G: Graph + ?Sized>(g: &G, entry: usize) -> Self {
+        let mut t = Self { entry, idom: Vec::new(), rpo: Vec::new(), pre: Vec::new(), post: Vec::new(), depth: Vec::new(), start: Vec::new(), kids: Vec::new(), work: Work::default() };
+        t.rebuild(g, entry);
+        t
+    }
+
+    /// 在自己的缓冲区上重算 `g` 从 `entry` 出发的支配树（结果同 [`new`](Self::new)；各 `Vec` 清空保容量，
+    /// 反复重算同一类图时不再分配）。
+    ///
+    /// # Panics
+    /// `entry` is not a node of `g`, or a successor is out of range.
+    pub fn rebuild<G: Graph + ?Sized>(&mut self, g: &G, entry: usize) {
         let n = g.len();
         assert!(entry < n, "entry {entry} is not a node (the graph has {n})");
-        let succs: Vec<Vec<usize>> = (0..n).map(|v| g.successors(v).collect()).collect();
-        let rpo = reverse_postorder(&succs, entry);
-        let mut order = vec![NONE; n];
-        for (i, &v) in rpo.iter().enumerate() {
+        self.entry = entry;
+        let Work { succ_off, succ_idx, pred_off, pred_idx, order, seen, stack } = &mut self.work;
+        flatten(g, succ_off, succ_idx);
+        reverse_postorder(succ_off, succ_idx, entry, seen, stack, &mut self.rpo);
+        predecessors(succ_off, succ_idx, pred_off, pred_idx, order);
+        order.clear();
+        order.resize(n, NONE);
+        for (i, &v) in self.rpo.iter().enumerate() {
             order[v] = i;
         }
-        let preds = predecessors(&succs);
-        let mut idom = vec![NONE; n];
+        let idom = &mut self.idom;
+        idom.clear();
+        idom.resize(n, NONE);
         idom[entry] = entry;
         let intersect = |idom: &[usize], mut a: usize, mut b: usize| {
             while a != b {
@@ -107,14 +137,14 @@ impl DomTree {
         let mut changed = true;
         while changed {
             changed = false;
-            for &v in rpo.iter().skip(1) {
+            for &v in self.rpo.iter().skip(1) {
                 let mut new = NONE;
-                for &p in &preds[v] {
+                for &p in &pred_idx[pred_off[v]..pred_off[v + 1]] {
                     if idom[p] != NONE {
                         new = if new == NONE {
                             p
                         } else {
-                            intersect(&idom, p, new)
+                            intersect(idom, p, new)
                         };
                     }
                 }
@@ -124,7 +154,9 @@ impl DomTree {
                 }
             }
         }
-        let mut start = vec![0usize; n + 1];
+        let (start, kids) = (&mut self.start, &mut self.kids);
+        start.clear();
+        start.resize(n + 1, 0);
         for (v, &d) in idom.iter().enumerate() {
             if d != NONE && v != entry {
                 start[d + 1] += 1;
@@ -133,17 +165,27 @@ impl DomTree {
         for i in 0..n {
             start[i + 1] += start[i];
         }
-        let mut kids = vec![0usize; start[n]];
-        let mut fill = start.clone();
+        kids.clear();
+        kids.resize(start[n], 0);
+        // 各父结点的写入位置借 `order` 存（上面的迭代已用完它）
+        order.clear();
+        order.extend_from_slice(&start[..n]);
         for (v, &d) in idom.iter().enumerate() {
             if d != NONE && v != entry {
-                kids[fill[d]] = v;
-                fill[d] += 1;
+                kids[order[d]] = v;
+                order[d] += 1;
             }
         }
-        let (mut pre, mut post, mut depth) = (vec![NONE; n], vec![NONE; n], vec![0usize; n]);
+        let (pre, post, depth) = (&mut self.pre, &mut self.post, &mut self.depth);
+        pre.clear();
+        pre.resize(n, NONE);
+        post.clear();
+        post.resize(n, NONE);
+        depth.clear();
+        depth.resize(n, 0);
         let (mut clock_pre, mut clock_post) = (0usize, 0usize);
-        let mut stack = vec![(entry, 0usize)];
+        stack.clear();
+        stack.push((entry, 0usize));
         pre[entry] = clock_pre;
         clock_pre += 1;
         while let Some(&mut (v, ref mut i)) = stack.last_mut() {
@@ -158,16 +200,6 @@ impl DomTree {
                 clock_post += 1;
                 stack.pop();
             }
-        }
-        Self {
-            entry,
-            idom,
-            rpo,
-            pre,
-            post,
-            depth,
-            start,
-            kids,
         }
     }
 
@@ -254,15 +286,16 @@ impl DomTree {
     /// nodes are met: by node, then by predecessor in successor-list order.
     pub fn frontiers<G: Graph + ?Sized>(&self, g: &G) -> Vec<Vec<usize>> {
         let n = self.len();
-        let succs: Vec<Vec<usize>> = (0..n).map(|v| g.successors(v).collect()).collect();
-        let preds = predecessors(&succs);
+        let (mut succ_off, mut succ_idx, mut pred_off, mut pred_idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        flatten(g, &mut succ_off, &mut succ_idx);
+        predecessors(&succ_off, &succ_idx, &mut pred_off, &mut pred_idx, &mut Vec::new());
         let mut df: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (b, ps) in preds.iter().enumerate() {
+        for b in 0..n {
             if !self.reachable(b) {
                 continue;
             }
             let ib = self.idom[b];
-            let ps: Vec<usize> = ps.iter().copied().filter(|&p| self.reachable(p)).collect();
+            let ps: Vec<usize> = pred_idx[pred_off[b]..pred_off[b + 1]].iter().copied().filter(|&p| self.reachable(p)).collect();
             if ps.len() < 2 {
                 continue;
             }
@@ -283,26 +316,52 @@ impl DomTree {
     }
 }
 
-/// Predecessor lists: for each node, the nodes listing it as a successor, in node order.
-fn predecessors(succs: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); succs.len()];
-    for (v, ss) in succs.iter().enumerate() {
-        for &s in ss {
-            preds[s].push(v);
-        }
+/// 把 `g` 的后继摊平：结点 `v` 的后继是 `idx[off[v]..off[v + 1]]`（图自己的次序，可重复）
+fn flatten<G: Graph + ?Sized>(g: &G, off: &mut Vec<usize>, idx: &mut Vec<usize>) {
+    off.clear();
+    idx.clear();
+    off.push(0);
+    for v in 0..g.len() {
+        idx.extend(g.successors(v));
+        off.push(idx.len());
     }
-    preds
 }
 
-/// Reverse postorder of the nodes reachable from `entry` (depth first, successors in order).
-fn reverse_postorder(succs: &[Vec<usize>], entry: usize) -> Vec<usize> {
-    let n = succs.len();
-    let mut seen = vec![false; n];
-    let mut order = Vec::with_capacity(n);
-    let mut stack: Vec<(usize, usize)> = vec![(entry, 0)];
+/// Predecessor lists (flat, as [`flatten`]): for each node, the nodes listing it as a successor, in node order.
+fn predecessors(succ_off: &[usize], succ_idx: &[usize], off: &mut Vec<usize>, idx: &mut Vec<usize>, at: &mut Vec<usize>) {
+    let n = succ_off.len() - 1;
+    off.clear();
+    off.resize(n + 1, 0);
+    for &s in succ_idx {
+        off[s + 1] += 1;
+    }
+    for i in 0..n {
+        off[i + 1] += off[i];
+    }
+    idx.clear();
+    idx.resize(succ_idx.len(), 0);
+    // 各结点的写入位置（`at` 是调用方的工作区）
+    at.clear();
+    at.extend_from_slice(&off[..n]);
+    for v in 0..n {
+        for &s in &succ_idx[succ_off[v]..succ_off[v + 1]] {
+            idx[at[s]] = v;
+            at[s] += 1;
+        }
+    }
+}
+
+/// Reverse postorder of the nodes reachable from `entry` (depth first, successors in order), into `order`.
+fn reverse_postorder(succ_off: &[usize], succ_idx: &[usize], entry: usize, seen: &mut Vec<bool>, stack: &mut Vec<(usize, usize)>, order: &mut Vec<usize>) {
+    let n = succ_off.len() - 1;
+    seen.clear();
+    seen.resize(n, false);
+    order.clear();
+    stack.clear();
+    stack.push((entry, 0));
     seen[entry] = true;
     while let Some((v, i)) = stack.pop() {
-        if let Some(&s) = succs[v].get(i) {
+        if let Some(&s) = succ_idx[succ_off[v]..succ_off[v + 1]].get(i) {
             stack.push((v, i + 1));
             if !seen[s] {
                 seen[s] = true;
@@ -313,7 +372,6 @@ fn reverse_postorder(succs: &[Vec<usize>], entry: usize) -> Vec<usize> {
         }
     }
     order.reverse();
-    order
 }
 
 #[cfg(test)]
