@@ -952,9 +952,11 @@ pass 在 `passes/dialects/llvm/`，流水线写在 `exts/rustc_codegen_mliruno/s
 
 ### 12.13 校验
 
-写法见 6.4。上游带校验的 1735 个 op（能导出 td 的 1855 个里）还缺 **19 个**（`scripts/verify/gap.py`，2026-12-16）：
+写法见 6.4。上游带校验的 1735 个 op（能导出 td 的 1855 个里）只缺 **transform 2 个**（不做，见 12.2；`scripts/verify/gap.py`，2026-12-16）。
 
-- ml_program 8、vector 5、affine 3、gpu 1；transform 2（不做，见 12.2）。
+- 已知没搬全的：`vector.contract` 只有 `ContractionOp::verify` 的前半（元素类型、索引映射、至少一对收缩维），收缩 / 批维映射配对、
+  acc 与结果形状、组合方式与元素类型的搭配还没有；affine 的下标"是合法的维 / 符号"（要看 affine 作用域）各 op 都不查。
+- 跨 op 的检查（ml_program 引用全局量的 undefined / 可变性 / 类型）归全局校验，不写进 op 约束。
 - 上游 td 导不出的手工对照：linalg 具名结构化 op 已由 `#[mlir::linalg_named]` 统一生成；ArmSME 未逐个核对。
 
 ### 12.14 文字与二进制输出
