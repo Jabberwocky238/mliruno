@@ -69,6 +69,10 @@ impl InstructionSelect<X86Select> {
 }
 
 impl SelectTarget for X86Select {
+    fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
+        <isel::X86 as crate::behaviors::IselTarget>::vector_op(op, lane, float)
+    }
+
     fn name(&self) -> &str {
         "convert-llvm-to-x86"
     }

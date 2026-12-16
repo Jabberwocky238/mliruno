@@ -90,6 +90,10 @@ impl<A: ctrl::Abi> InstructionSelect<Aarch64Select<A>> {
 }
 
 impl<A: ctrl::Abi> SelectTarget for Aarch64Select<A> {
+    fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
+        <isel::Aarch64 as crate::behaviors::IselTarget>::vector_op(op, lane, float)
+    }
+
     fn name(&self) -> &str {
         "convert-llvm-to-aarch64"
     }

@@ -16,12 +16,20 @@ use mlirformat::{Exec, SsaCfg};
 
 use super::llvm_lower::header;
 use super::{ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable, VecOp};
 
 /// 选指令的目标：公共遍历之外的差异
 pub trait SelectTarget: Send + Sync {
     /// pass 名
     fn name(&self) -> &str;
+
+    /// 道宽 `lane` 位（`float` 是浮点道）的向量运算 `op` 选得出来（前端据此决定出向量还是逐道展开；缺省没有向量）
+    fn vector_op(_op: VecOp, _lane: u32, _float: bool) -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 
     /// 函数 `f` 的函数体走规则之前的准备；`Ok(false)` 时函数体没有要转换的（声明）
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError>;
@@ -74,6 +82,11 @@ pub struct InstructionSelect<T> {
 }
 
 impl<T: SelectTarget> InstructionSelect<T> {
+    /// 见 [`SelectTarget::vector_op`]
+    pub fn vector_op(op: VecOp, lane: u32, float: bool) -> bool {
+        T::vector_op(op, lane, float)
+    }
+
     pub(super) fn with_rules(target: T, rules: RuleTable) -> Self {
         Self { rules, behaviors: Behaviors::upstream(), target }
     }

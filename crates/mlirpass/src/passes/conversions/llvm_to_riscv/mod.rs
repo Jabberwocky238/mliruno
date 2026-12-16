@@ -146,6 +146,10 @@ impl<X: RvXlen> InstructionSelect<RiscvSelect<X>> {
 }
 
 impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
+    fn vector_op(op: crate::VecOp, lane: u32, float: bool) -> bool {
+        <isel::RiscvTarget<X> as crate::behaviors::IselTarget>::vector_op(op, lane, float)
+    }
+
     fn name(&self) -> &str {
         "convert-llvm-to-riscv"
     }

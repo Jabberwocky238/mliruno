@@ -172,7 +172,7 @@ pub(crate) enum Ret {
 
 /// `llvm.intr.vector.reduce.*` 的种类（整数；浮点归约由循环向量化在收尾时按道有序展开，不问目标）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReduceKind {
+pub enum ReduceKind {
     Add,
     Mul,
     And,
@@ -186,7 +186,7 @@ pub(crate) enum ReduceKind {
 
 /// 循环向量化问目标"这个道宽的整向量（[`IselTarget::VECTOR_BITS`] 位）运算选得出来、且值得做吗"的 op（SPEC 12.20）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VecOp {
+pub enum VecOp {
     /// 整向量读 / 写（寻址形式不限）
     Load,
     Store,
@@ -242,6 +242,10 @@ pub(crate) enum VecOp {
     FPTrunc,
     /// 各道字节倒序（`llvm.intr.bswap`）
     ByteSwap,
+    /// 整向量取低半成短向量（结果不满一个寄存器的 `shufflevector`），再 `zext` / `sext` 加宽
+    LowHalf,
+    /// 各道的符号位压成整数（`bitcast <n x i1>` 成 `i<n>`，即 movemask）
+    MaskBits,
 }
 
 /// 选指令的目标：标记类型

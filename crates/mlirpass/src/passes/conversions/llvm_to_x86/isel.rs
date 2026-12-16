@@ -43,6 +43,8 @@ impl IselTarget for X86 {
             (VecOp::Reduce(ReduceKind::Mul), l) => l > 8,
             (VecOp::Reduce(ReduceKind::SMax | ReduceKind::SMin | ReduceKind::UMax | ReduceKind::UMin), l) => l < 64,
             (VecOp::Reduce(_), _) => true,
+            // pmovmskb / movmskps / movmskpd（vec.rs 的 mask_bits）
+            (VecOp::MaskBits, _) => true,
             _ => false,
         }
     }

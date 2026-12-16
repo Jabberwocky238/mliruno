@@ -43,6 +43,8 @@ impl IselTarget for Aarch64 {
             VecOp::ByteSwap => lane > 8,
             // 短向量（窄的一边）逐级 ushll / sshll / xtn
             VecOp::ZExt | VecOp::SExt | VecOp::Trunc => lane < 64,
+            // 没有 movemask 的等价单指令
+            VecOp::MaskBits => false,
             VecOp::FCmp | VecOp::FAdd | VecOp::FSub | VecOp::FMul | VecOp::FDiv | VecOp::FNeg => false,
             _ => true,
         }
