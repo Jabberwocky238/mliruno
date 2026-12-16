@@ -225,10 +225,11 @@ impl CodegenBackend for MlirunoBackend {
                 let _produced = Produced(&produced);
                 // rustc 多线程模式下各 CGU 在 rustc 的线程池里并行生成，否则在本线程依次生成
                 let put_ = IntoDynSyncSend(&put);
+                let exec_ = IntoDynSyncSend(&exec);
                 // 生成展开（invoke / landingpad）：后端认得、且 panic 策略是展开（SPEC 12.22）
                 let unwind = machine.as_ref().is_some_and(target::Machine::unwinds) && tcx.sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind;
                 par_for_each_in(&units[..], |&(idx, cgu)| {
-                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind, exec).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
+                    (put_.0)(idx, module::codegen_cgu(tcx, cgu.name(), unwind, exec_.0).map(|text| job(idx, cgu.name().to_string(), ModuleKind::Regular, text)));
                 });
                 if let Some(kind) = allocator_kind {
                     // 分配器垫片（同 rustc_codegen_ssa::base::codegen_crate 的 `allocator_kind_for_codegen`）

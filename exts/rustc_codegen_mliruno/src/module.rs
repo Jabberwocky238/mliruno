@@ -158,9 +158,9 @@ fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<
     let argv = b.arg(e, ptr.clone());
     let res = |v: Option<ValueId>| v.expect("op 有结果");
     let global_name = Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&main_sym)[1..].to_string())]);
-    let f = res(b.push(e, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone() }.state()));
-    let n = res(b.push(e, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone() }.state()));
-    let s = res(b.push(e, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8) }.state()));
+    let f = res(b.push(e, AddressOfOp::NAME, AddressOfOp { global_name, res: ptr.clone(), ..Default::default() }.state()));
+    let n = res(b.push(e, SExtOp::NAME, SExtOp { arg: argc, res: isz.clone(), ..Default::default() }.state()));
+    let s = res(b.push(e, ConstantOp::NAME, ConstantOp { value: build::int_attr(i128::from(sigpipe), 8), res: Type::int(8), ..Default::default() }.state()));
     let call = CallOp {
         callee_operands: vec![f, n, argv, s],
         callee: Some(Attribute::SymbolRef(vec![Str::from(crate::globals::symbol_ref(&start_sym)[1..].to_string())])),
@@ -170,7 +170,7 @@ fn entry_wrapper<'tcx>(tcx: TyCtxt<'tcx>, cgu: &rustc_middle::mono::CodegenUnit<
     };
     let r = res(b.push(e, CallOp::NAME, call.state()));
     let t = res(b.push(e, TruncOp::NAME, TruncOp { arg: r, res: i32_, ..Default::default() }.state()));
-    b.push(e, ReturnOp::NAME, ReturnOp { arg: vec![t] }.state());
+    b.push(e, ReturnOp::NAME, ReturnOp { arg: vec![t], ..Default::default() }.state());
     let out = b.print(exec);
     Some(out)
 }

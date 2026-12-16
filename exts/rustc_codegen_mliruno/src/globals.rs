@@ -5,7 +5,6 @@
 //! 指针取 `llvm.mlir.addressof` 再按偏移 `getelementptr`。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as _;
 
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::mir::interpret::{AllocId, ConstAllocation, GlobalAlloc, read_target_uint};
@@ -15,6 +14,8 @@ use rustc_span::def_id::DefId;
 use mliruno::context::{Attribute, Op as _, Str, Type, ValueId};
 use mliruno::format::Exec;
 use mliruno::format::dialects::llvm::{AddressOfOp, ConstantOp, GEPOp, GlobalOp, InsertValueOp, IntToPtrOp, ReturnOp, UndefOp};
+
+use rustc_data_structures::marker::IntoDynSyncSend;
 
 use crate::build::{self, Built};
 
@@ -35,7 +36,7 @@ pub(crate) struct Unit<'tcx> {
     /// 外部静态量声明：符号 → 文本
     static_decls: BTreeMap<String, String>,
     /// 全局量定义（直接建成 op，组装时打印，见 [`Built`]）
-    built: Built<'tcx>,
+    built: IntoDynSyncSend<Option<Built<'tcx>>>,
     /// 匿名内存（含虚表）→ 符号
     names: HashMap<AllocId, String>,
     /// 本 CGU 定义的符号（函数与静态量），组装时剔除同名声明
@@ -58,7 +59,7 @@ impl<'tcx> Unit<'tcx> {
             cx,
             decls: BTreeMap::new(),
             static_decls: BTreeMap::new(),
-            built: Built::new(),
+            built: IntoDynSyncSend(None),
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
@@ -73,7 +74,7 @@ impl<'tcx> Unit<'tcx> {
             cx,
             decls: BTreeMap::new(),
             static_decls: BTreeMap::new(),
-            built: Built::new(),
+            built: IntoDynSyncSend(None),
             names: HashMap::new(),
             defined: HashSet::new(),
             pending: Vec::new(),
@@ -249,7 +250,7 @@ impl<'tcx> Unit<'tcx> {
         };
         if ptrs.is_empty() {
             let op = if len == 0 { global(build::bytes(1), Some(build::dense_bytes(&[0]))) } else { global(build::bytes(len), Some(build::dense_bytes(&bytes))) };
-            self.built.top(GlobalOp::NAME, op.state());
+            self.built.get_or_insert_with(Built::new).top(GlobalOp::NAME, op.state());
             return Ok(());
         }
         // 带指针：切成字节段与指针交替的 packed 结构体
@@ -286,21 +287,22 @@ impl<'tcx> Unit<'tcx> {
                 targets.push((self.target(id)?, addend));
             }
         }
-        let g = self.built.top(GlobalOp::NAME, global(ty.clone(), None).state());
-        let b = self.built.add_block(g, 0);
+        let built = self.built.get_or_insert_with(Built::new);
+        let g = built.top(GlobalOp::NAME, global(ty.clone(), None).state());
+        let b = built.add_block(g, 0);
         let res = |v: Option<ValueId>| v.expect("op 有结果");
-        let mut acc = res(self.built.push(b, UndefOp::NAME, UndefOp { res: ty.clone() }.state()));
+        let mut acc = res(built.push(b, UndefOp::NAME, UndefOp { res: ty.clone(), ..Default::default() }.state()));
         let mut targets = targets.into_iter();
         for (i, p) in pieces.iter().enumerate() {
             let v = match *p {
                 Piece::Bytes(s, e) => {
-                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: elems[i].clone() };
-                    res(self.built.push(b, ConstantOp::NAME, c.state()))
+                    let c = ConstantOp { value: build::dense_bytes(&bytes[s..e]), res: elems[i].clone(), ..Default::default() };
+                    res(built.push(b, ConstantOp::NAME, c.state()))
                 }
                 Piece::Ptr(..) => match targets.next().expect("每个指针一个去向") {
                     (Target::Symbol(name), addend) => {
                         let global_name = Attribute::SymbolRef(vec![Str::from(symbol_ref(&name)[1..].to_string())]);
-                        let base = res(self.built.push(b, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr() }.state()));
+                        let base = res(built.push(b, AddressOfOp::NAME, AddressOfOp { global_name, res: build::ptr(), ..Default::default() }.state()));
                         if addend == 0 {
                             base
                         } else {
@@ -311,20 +313,20 @@ impl<'tcx> Unit<'tcx> {
                                 res: build::ptr(),
                                 ..Default::default()
                             };
-                            res(self.built.push(b, GEPOp::NAME, gep.state()))
+                            res(built.push(b, GEPOp::NAME, gep.state()))
                         }
                     }
                     (Target::Dangling(align), addend) => {
-                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64) };
-                        let c = res(self.built.push(b, ConstantOp::NAME, c.state()));
-                        res(self.built.push(b, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
+                        let c = ConstantOp { value: build::int_attr(i128::from(align.max(1) + addend), 64), res: Type::int(64), ..Default::default() };
+                        let c = res(built.push(b, ConstantOp::NAME, c.state()));
+                        res(built.push(b, IntToPtrOp::NAME, IntToPtrOp { arg: c, res: build::ptr(), ..Default::default() }.state()))
                     }
                 },
             };
-            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: ty.clone() };
-            acc = res(self.built.push(b, InsertValueOp::NAME, ins.state()));
+            let ins = InsertValueOp { container: acc, value: v, position: build::dense_array(64, &[i as i128]), res: ty.clone(), ..Default::default() };
+            acc = res(built.push(b, InsertValueOp::NAME, ins.state()));
         }
-        self.built.push(b, ReturnOp::NAME, ReturnOp { arg: vec![acc] }.state());
+        built.push(b, ReturnOp::NAME, ReturnOp { arg: vec![acc], ..Default::default() }.state());
         Ok(())
     }
 
@@ -340,7 +342,7 @@ impl<'tcx> Unit<'tcx> {
                 decls.push(d.clone());
             }
         }
-        Ok((self.built.print(exec), decls))
+        Ok((self.built.0.map(|b| b.print(exec)).unwrap_or_default(), decls))
     }
 }
 
