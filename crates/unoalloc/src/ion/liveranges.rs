@@ -36,6 +36,7 @@ pub fn spill_weight_from_constraint(
     constraint: OperandConstraint,
     loop_depth: usize,
     is_def: bool,
+    freq: f32,
 ) -> SpillWeight {
     // A bonus of 1000 for one loop level, 4000 for two loop levels,
     // 16000 for three loop levels, etc. Avoids exponentiation.
@@ -47,7 +48,8 @@ pub fn spill_weight_from_constraint(
         OperandConstraint::Reg | OperandConstraint::FixedReg(_) => 2000.0,
         _ => 0.0,
     };
-    SpillWeight(hot_bonus + def_bonus + constraint_bonus)
+    // 频率缺省为 1：乘 1 逐位不变
+    SpillWeight((hot_bonus + def_bonus + constraint_bonus) * freq)
 }
 
 impl SpillWeight {
@@ -204,6 +206,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             constraint,
             loop_depth,
             operand.kind() != OperandKind::Use,
+            self.cfginfo.block_freq[block.index()],
         );
         u.weight = weight.to_bits();
 

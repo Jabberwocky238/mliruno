@@ -1132,14 +1132,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                             lowest_cost_evict_conflict_set.extend(bundles);
                         }
 
-                        let loop_depth =
-                            self.ctx.cfginfo.approx_loop_depth[self.ctx.cfginfo.insn_block
-                                [first_conflict_point.inst().index()]
-                            .index()];
+                        let cb = self.ctx.cfginfo.insn_block[first_conflict_point.inst().index()].index();
+                        let loop_depth = self.ctx.cfginfo.approx_loop_depth[cb];
                         let move_cost = spill_weight_from_constraint(
                             OperandConstraint::Reg,
                             loop_depth as usize,
                             /* is_def = */ true,
+                            self.ctx.cfginfo.block_freq[cb],
                         )
                         .to_int();
                         if lowest_cost_split_conflict_cost.is_none()
@@ -1154,12 +1153,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     AllocRegResult::ConflictWithFixed(max_cost, point) => {
                         trace!(" -> conflict with fixed alloc; cost of other bundles up to point is {}, conflict at {:?}", max_cost, point);
 
-                        let loop_depth = self.ctx.cfginfo.approx_loop_depth
-                            [self.ctx.cfginfo.insn_block[point.inst().index()].index()];
+                        let cb = self.ctx.cfginfo.insn_block[point.inst().index()].index();
+                        let loop_depth = self.ctx.cfginfo.approx_loop_depth[cb];
                         let move_cost = spill_weight_from_constraint(
                             OperandConstraint::Reg,
                             loop_depth as usize,
                             /* is_def = */ true,
+                            self.ctx.cfginfo.block_freq[cb],
                         )
                         .to_int();
 

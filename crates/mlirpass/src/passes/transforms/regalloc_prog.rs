@@ -16,6 +16,10 @@ use mlircontext::{BlockId, OpId, RegionId, ValueId};
 use mlirformat::SsaCfg;
 use unoalloc::{Block, Function, Inst, InstRange, Operand, OperandConstraint, OperandKind, OperandPos, PReg, PRegSet, RegClass, VReg};
 
+use moremath::DomTree;
+
+use super::block_freq::BlockFreq;
+use super::machine::Roles;
 use super::regalloc::{Isa, RegFile, TupleOp};
 use crate::BranchTable;
 
@@ -187,6 +191,8 @@ pub(super) struct Prog {
     vregs: BTreeMap<ValueId, VReg>,
     /// 原来是虚拟寄存器的结果
     virtual_defs: Vec<ValueId>,
+    /// 各块的相对频率（试验开关 `MLIRUNO_EXP_BLOCKFREQ`，默认关时为空：unoalloc 各块按 1 算、只看循环层数）
+    freq: Vec<f32>,
 }
 
 impl Prog {
@@ -195,7 +201,7 @@ impl Prog {
         let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let hints = def_hints(ssa, region, isa, regs, branches);
-        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new(), freq: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
             let start = p.insts.len();
             let mut params = Vec::new();
@@ -324,6 +330,9 @@ impl Prog {
                 p.blocks[s.index()].preds.push(Block::new(bi));
             }
         }
+        if std::env::var_os("MLIRUNO_EXP_BLOCKFREQ").is_some() {
+            p.freq = p.block_freqs(ssa, roles);
+        }
         Ok(p)
     }
 
@@ -344,6 +353,22 @@ impl Prog {
 
     pub(super) fn num_blocks(&self) -> usize {
         self.blocks.len()
+    }
+
+    /// 各块的相对频率（[`BlockFreq`]）：分支权重取选指令挂在条件跳转上的 [`WEIGHTS`](crate::behaviors::WEIGHTS)
+    fn block_freqs(&self, ssa: &SsaCfg<'_>, roles: &Roles) -> Vec<f32> {
+        let ids: Vec<BlockId> = self.blocks.iter().map(|b| b.id).collect();
+        let succs: Vec<Vec<usize>> = self.blocks.iter().map(|b| b.succs.iter().map(|s| s.index()).collect()).collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let dom = DomTree::new(&succs[..], 0);
+        let weights = |t: OpId, i: usize| -> Option<u64> {
+            let w = ssa.op(t).attrs().iter().find(|a| &*a.name == crate::behaviors::WEIGHTS)?.value.as_ref()?.dense_values()?;
+            w.get(i).map(|&x| x.max(0) as u64)
+        };
+        let bf = BlockFreq::new(ssa, roles, &ids, &succs, &dom, weights);
+        (0..ids.len()).map(|k| bf.relative(k) as f32).collect()
     }
 
     /// 第 `bi` 块
@@ -462,5 +487,9 @@ impl Function for Prog {
 
     fn num_vregs(&self) -> usize {
         self.values.len()
+    }
+
+    fn block_freq(&self, block: Block) -> f32 {
+        self.freq.get(block.index()).copied().unwrap_or(1.0)
     }
 }

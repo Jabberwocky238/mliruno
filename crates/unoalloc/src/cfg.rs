@@ -34,7 +34,12 @@ pub struct CFGInfo {
     /// indices. Otherwise, it will be approximate, but should still
     /// be usable for heuristic purposes.
     pub approx_loop_depth: Vec<u32>,
+    /// 各块的相对频率（[`Function::block_freq`]，压到不小于 [`MIN_FREQ`]）
+    pub block_freq: Vec<f32>,
 }
+
+/// 块频率的下限：再冷的块上的使用也有一点代价（注定不返回的块约 1/1000）
+pub const MIN_FREQ: f32 = 1.0 / 4096.0;
 
 impl CFGInfo {
     pub fn new<F: Function>(f: &F) -> Result<Self, RegAllocError> {
@@ -111,6 +116,11 @@ impl CFGInfo {
                     backedge_out[block.index()] += 1;
                 }
             }
+        }
+
+        let block_freq = self.block_freq.cleared();
+        for block in 0..nb {
+            block_freq.push(f.block_freq(Block::new(block)).max(MIN_FREQ));
         }
 
         let approx_loop_depth = self.approx_loop_depth.cleared();

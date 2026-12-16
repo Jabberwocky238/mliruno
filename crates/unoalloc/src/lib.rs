@@ -1229,6 +1229,12 @@ pub trait Function {
     /// the instruction's late-point constrained to the named register.
     fn inst_clobbers(&self, insn: Inst) -> PRegSet;
 
+    /// 块的相对执行频率（相对它最内层循环头每进一次，0..=1；不在循环里的相对入口）。溢出代价、拆分处的搬运代价乘上它
+    /// （循环层数的加权另算），冷路径上的使用便宜、先被溢出 / 拆走。缺省 1：各块一样，只按循环层数
+    fn block_freq(&self, _block: Block) -> f32 {
+        1.0
+    }
+
     /// Get the number of `VReg` in use in this function.
     fn num_vregs(&self) -> usize;
 
