@@ -8,6 +8,7 @@
 //! 读寄存器的位宽由指令定（同一寄存器可按别的位宽读），所以只有 `setcc` 的结果是 8 位类型，接着按 64 位读。
 //! 条件标志是值（`!x86.eflags`）：产生标志的指令与读它的 `jcc` / `setcc` / `cmovcc` 之间不插改标志的指令。
 
+use crate::behaviors::{Full, IntForm, Word};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -150,14 +151,28 @@ pub(super) const fn xmm(n: u8) -> Vreg {
 }
 
 /// 往被转换的 op 前插指令
-pub(crate) struct Emit<'r, 's, 'a> {
+/// 整数原语的形式是类型参数 `W`（[`Full`]：64 位；[`Word`]：32 位形式，写结果时高 32 位清零，同 aarch64 的 W）
+pub(crate) struct Emit<'r, 's, 'a, W = Full> {
     pub(super) rw: &'r mut Rewriter<'s, 'a>,
     at: OpId,
+    form: core::marker::PhantomData<fn() -> W>,
 }
 
 impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, at: OpId) -> Self {
-        Self { rw, at }
+        Self { rw, at, form: core::marker::PhantomData }
+    }
+}
+
+impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
+    /// 整数原语的结果寄存器：64 位，或 32 位形式（[`Word`]）
+    fn rd(&self) -> Gpr {
+        if W::W32 { Gpr { size: Size::D, num: None } } else { XV }
+    }
+
+    /// 同一处的 64 位形式发射器（重借用；给只收 64 位形式的辅助函数）
+    pub(super) fn full(&mut self) -> Emit<'_, 's, 'a> {
+        Emit { rw: &mut *self.rw, at: self.at, form: core::marker::PhantomData }
     }
 
     /// 插一条指令，返回它
@@ -256,17 +271,17 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 }
 
-impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
+impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type HighBits = SignExt;
 
-    /// 没有 32 位形式：借出同样的发射器
+    /// 32 位形式（[`Word`]）：同一处的发射器（重借用）
     type W32<'e>
-        = Emit<'e, 's, 'a>
+        = Emit<'e, 's, 'a, Word>
     where
         Self: 'e;
 
-    fn w32(&mut self) -> Emit<'_, 's, 'a> {
-        Emit::new(&mut *self.rw, self.at)
+    fn w32(&mut self) -> Emit<'_, 's, 'a, Word> {
+        Emit { rw: &mut *self.rw, at: self.at, form: core::marker::PhantomData }
     }
 
 
@@ -372,7 +387,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AddRr { dst: a, src: b, rd: XV, ..Default::default() })
+        self.v(&x86::AddRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
     }
 
     /// `a + c`（`c` 任意）：放得进 32 位用 `lea`（不改标志），否则先装常量
@@ -381,43 +396,43 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
             return a;
         }
         if imm32(c) {
-            return self.v(&x86::Lea { base: Some(a), index: None, addr: at(c), rd: XV, ..Default::default() });
+            return self.v(&x86::Lea { base: Some(a), index: None, addr: at(c), rd: self.rd(), ..Default::default() });
         }
         let k = self.li(c);
         self.add(a, k)
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::SubRr { dst: a, src: b, rd: XV, ..Default::default() })
+        self.v(&x86::SubRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::AndRr { dst: a, src: b, rd: XV, ..Default::default() })
+        self.v(&x86::AndRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
     }
 
     /// `a & c`（`c` 放得进 32 位）
     fn and_imm(&mut self, a: ValueId, c: u64) -> ValueId {
-        self.v(&x86::AndRi { dst: a, imm: c as i64, rd: XV, ..Default::default() })
+        self.v(&x86::AndRi { dst: a, imm: c as i64, rd: self.rd(), ..Default::default() })
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::OrRr { dst: a, src: b, rd: XV, ..Default::default() })
+        self.v(&x86::OrRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
     }
 
     fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::XorRr { dst: a, src: b, rd: XV, ..Default::default() })
+        self.v(&x86::XorRr { dst: a, src: b, rd: self.rd(), ..Default::default() })
     }
 
     fn not(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::NotR { src1: a, dst: XV, ..Default::default() })
+        self.v(&x86::NotR { src1: a, dst: self.rd(), ..Default::default() })
     }
 
     fn neg(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::NegR { src1: a, dst: XV, ..Default::default() })
+        self.v(&x86::NegR { src1: a, dst: self.rd(), ..Default::default() })
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::ImulRr { src1: a, src2: b, dst: XV, ..Default::default() })
+        self.v(&x86::ImulRr { src1: a, src2: b, dst: self.rd(), ..Default::default() })
     }
 
     /// `mul`（rdx:rax）的 rdx
@@ -503,11 +518,11 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn clz(&mut self, a: ValueId) -> ValueId {
-        super::intr::clz(self, a)
+        super::intr::clz(&mut self.full(), a)
     }
 
     fn ctz(&mut self, a: ValueId) -> ValueId {
-        super::intr::ctz(self, a)
+        super::intr::ctz(&mut self.full(), a)
     }
 
     /// 物理寄存器、窄的通用寄存器拷进 64 位虚拟寄存器
@@ -644,7 +659,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn addr(&mut self, p: ValueId, _k: Class) -> (ValueId, x86::Addr) {
-        super::mem::address(self, p)
+        super::mem::address(&self.full(), p)
     }
 
     fn addr_imm(&mut self, p: ValueId, off: i32) -> (ValueId, x86::Addr) {
@@ -652,15 +667,15 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
     }
 
     fn load(&mut self, k: Class, a: &(ValueId, x86::Addr), _sext: bool) -> ValueId {
-        super::mem::mem_load(self, k, a.clone())
+        super::mem::mem_load(&mut self.full(), k, a.clone())
     }
 
     fn store(&mut self, k: Class, a: &(ValueId, x86::Addr), v: ValueId) {
-        super::mem::mem_store(self, k, a.clone(), v);
+        super::mem::mem_store(&mut self.full(), k, a.clone(), v);
     }
 
     fn mem_fence(&mut self, o: Option<mlirformat::dialects::llvm::AtomicOrdering>, _scope: Option<&mlircontext::Attribute<'_>>, load: bool, after: bool) {
-        super::mem::mem_fence(self, o, load, after);
+        super::mem::mem_fence(&mut self.full(), o, load, after);
     }
 
     fn funnel(&mut self, f: &crate::behaviors::Funnel) -> Option<ValueId> {
@@ -673,7 +688,7 @@ impl<'s, 'a> Isel<'s, 'a> for Emit<'_, 's, 'a> {
             Ret::F32 => Class::F32,
             Ret::F64 => Class::F64,
         }).collect();
-        emit_call(self, Ok(name), args, None, &rets)
+        emit_call(&mut self.full(), Ok(name), args, None, &rets)
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值

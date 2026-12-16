@@ -8,6 +8,7 @@
 //!   `cvtsi2s?` 只写低位、要读目标的旧值，旧值取一个清零的 xmm。
 //! - 选择：条件取负成全 0 / 全 1 的掩码，`(t & m) | (f & ~m)`。
 
+use crate::behaviors::IntForm;
 use mlircontext::ValueId;
 use mlirformat::dialects::llvm::FCmpPredicate;
 use mlirformat::dialects::x86::{self, Gpr, Size};
@@ -15,7 +16,7 @@ use mlirformat::dialects::x86::{self, Gpr, Size};
 use crate::behaviors::{FBin, FCond, FIsel, FpWidth, Isel as _};
 use super::emit::{CC_A, CC_AE, CC_B, CC_BE, CC_E, CC_NE, CC_NP, CC_P, Emit, VV, XV};
 
-impl Emit<'_, '_, '_> {
+impl<W: IntForm> Emit<'_, '_, '_, W> {
     /// 清零的 xmm
     fn fzero(&mut self) -> ValueId {
         let z = self.li(0);
@@ -69,7 +70,7 @@ impl Emit<'_, '_, '_> {
     }
 }
 
-impl<'s, 'a> FIsel<'s, 'a> for Emit<'_, 's, 'a> {
+impl<'s, 'a, W: IntForm> FIsel<'s, 'a> for Emit<'_, 's, 'a, W> {
     type Flags = ValueId;
 
     fn fcond(p: FCmpPredicate) -> Option<FCond> {

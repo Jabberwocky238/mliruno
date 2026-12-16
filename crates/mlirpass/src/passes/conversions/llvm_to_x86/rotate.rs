@@ -3,13 +3,14 @@
 //! 64 位、两个操作数相同：常量位移选 `rol` / `ror` 立即数，可变位移把位移量拷进 `rcx` 选 `rol` / `ror cl`
 //! （硬件按 64 取模，正合漏斗移位的语义）。
 
+use crate::behaviors::IntForm;
 use mlircontext::ValueId;
 use mlirformat::dialects::x86;
 
 use crate::behaviors::Funnel;
 use super::emit::{Emit, XV, phys};
 
-impl Emit<'_, '_, '_> {
+impl<W: IntForm> Emit<'_, '_, '_, W> {
     /// 见 [`Isel::funnel`](crate::behaviors::Isel::funnel)
     pub(super) fn funnel_fast(&mut self, f: &Funnel) -> Option<ValueId> {
         if !(f.same && f.w == 64) {
