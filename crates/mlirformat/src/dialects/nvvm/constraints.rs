@@ -16,10 +16,9 @@ fn case(a: &Option<Attribute<'static>>, default: &str) -> String {
 }
 
 fn case_of(a: &Attribute<'_>) -> String {
-    let s = a.to_string();
-    let s = s.trim_end_matches(['>', ' ']);
-    let start = s.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-    s[start..].to_ascii_lowercase()
+    let w = a.enum_word().unwrap_or("");
+    let start = w.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    w[start..].to_ascii_lowercase()
 }
 
 /// 布尔属性（没写为 false）
@@ -499,12 +498,7 @@ impl Constraint<(&Option<Attribute<'static>>, &Option<Attribute<'static>>)> for 
 
 /// 枚举属性的取值原文（小写，`<..>` 里最后一个词，可含 `.`：`b8x16.b4x16_p64`）
 fn enum_text(a: &Attribute<'_>) -> String {
-    let s = a.to_string();
-    let inner = match (s.find('<'), s.rfind('>')) {
-        (Some(i), Some(j)) if i < j => &s[i + 1..j],
-        _ => &s[..],
-    };
-    inner.split_whitespace().last().unwrap_or("").to_ascii_lowercase()
+    a.enum_word().unwrap_or("").to_ascii_lowercase()
 }
 
 /// `#nvvm.ld_st_matrix_shape<m = 8, n = 16>` 的 (m, n)

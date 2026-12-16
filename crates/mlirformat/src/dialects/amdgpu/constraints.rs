@@ -20,10 +20,9 @@ fn opt_int(a: &Option<Attribute<'static>>) -> i64 {
 
 /// 枚举属性的取值名（`#amdgpu<load_temporal_hint NT>`、`#amdgpu.cache_scope<wgp>`、`quad_perm` 都取最后一个词）
 fn case(a: &Attribute<'_>) -> String {
-    let s = a.to_string();
-    let s = s.trim_end_matches(['>', ' ']);
-    let start = s.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-    String::from(&s[start..])
+    let w = a.enum_word().unwrap_or("");
+    let start = w.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    String::from(&w[start..])
 }
 
 /// 内存空间：上游 `isGlobalMemorySpace` / `isWorkgroupMemorySpace` / `isFatRawBufferMemorySpace`（整数写法也认）
