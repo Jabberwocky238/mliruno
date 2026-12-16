@@ -1074,22 +1074,25 @@ mod tests {
 
     /// 写→读转发、重复读合并；调用改不到没逃逸的槽，但会改到参数指向的内存
     /// 循环里读写同一个不变地址：前置块写过、回边上也写过，头里的读改成块参数沿边带过来（json 的读位置）
+    /// （头要有块参数——真实循环总有计数；phi_load 不看没有块参数的头，见 Func::phi_load 开头）
     #[test]
     fn loop_invariant_addr_load_forwarded() {
         let got = run(r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i64 {
   %c1 = llvm.mlir.constant(1 : i64) : i64
   llvm.store %c1, %p : i64, !llvm.ptr
-  llvm.br ^bb1
-^bb1:
+  llvm.br ^bb1(%c1 : i64)
+^bb1(%k: i64):
   %i = llvm.load %p : !llvm.ptr -> i64
   %lt = llvm.icmp "ult" %i, %n : i64
   llvm.cond_br %lt, ^bb2, ^bb3
 ^bb2:
   %i1 = llvm.add %i, %c1 : i64
   llvm.store %i1, %p : i64, !llvm.ptr
-  llvm.br ^bb1
+  %k1 = llvm.add %k, %c1 : i64
+  llvm.br ^bb1(%k1 : i64)
 ^bb3:
-  llvm.return %i : i64
+  %r = llvm.add %i, %k : i64
+  llvm.return %r : i64
 }
 "#);
         assert_eq!(got.matches("llvm.load").count(), 0, "头里的读沿边带过来：{got}");
