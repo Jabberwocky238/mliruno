@@ -14,7 +14,7 @@ use rustc_middle::ty::{self, Instance, Ty, TypeFoldable};
 use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op as _, OpId, OperationState, RegionId, Scalar as ConstVal, Str, Type, ValueId};
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
-    FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, UIToFPOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -49,6 +49,8 @@ struct Pv {
 
 /// gep 的 `inbounds nuw`（同 function.rs 的 `GEP_INBOUNDS_NUW`）
 const GEP_INBOUNDS_NUW: i128 = 7;
+/// gep 的 `inbounds`（同 function.rs 的 `GEP_INBOUNDS`）
+const GEP_INBOUNDS: i128 = 3;
 
 /// 布局的表示方式（同 function.rs 的 `Repr`）
 #[derive(Clone, Copy)]
@@ -96,6 +98,8 @@ struct FnB<'s, 'tcx, 'u> {
     eh_slot: Option<(ValueId, ValueId)>,
     /// 当前语句 / 终结符的源信息（求 panic 的调用位置用；同 `FnCx::si`）
     si: mir::SourceInfo,
+    /// `#[track_caller]` 函数的隐式最后一个形参（同 `FnCx::caller_location`）
+    caller_location: Option<ValueId>,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -110,11 +114,11 @@ struct FnB<'s, 'tcx, 'u> {
 /// `exp`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG 开着（建 CGU 时读一次）——新路径还没覆盖它们。
 /// `unit`：本函数的局部 Unit（返回 [`Uncovered`] 时调用方丢掉它，文本翻译另用一个新的）
 pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instance<'tcx>, unit: &mut Unit<'tcx>, symbol: &str, internal: bool, unwind: bool, exp: bool) -> C<SsaCfg<'s>> {
-    if exp || instance.def.requires_caller_location(cx.tcx) {
+    if exp {
         return Err(Uncovered);
     }
     let mir = cx.tcx.instance_mir(instance.def);
-    if mir.spread_arg.is_some() || foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env())) {
+    if foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env())) {
         return Err(Uncovered);
     }
     // 先看整个函数体都覆盖了没有，没覆盖就不动手（不留半个函数）
@@ -132,6 +136,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, ctx: &Context, instance: Instanc
         pads: Vec::new(),
         eh_slot: None,
         si: mir::SourceInfo::outermost(mir.span),
+        caller_location: None,
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -192,7 +197,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 StatementKind::Intrinsic(i) if matches!(&**i, mir::NonDivergingIntrinsic::Assume(_)) => {}
                 StatementKind::SetDiscriminant { place, .. } => self.plain(**place)?,
-                StatementKind::Intrinsic(_) => return Err(Uncovered),
+                StatementKind::Intrinsic(_) => {}
                 _ => {}
             }
         }
@@ -237,7 +242,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Ok(())
             }
-            Rvalue::UnaryOp(_, op) => self.covered_operand(op),
+            Rvalue::UnaryOp(_, op) | Rvalue::WrapUnsafeBinder(op, _) | Rvalue::Repeat(op, _) => self.covered_operand(op),
+            Rvalue::ThreadLocalRef(_) => Ok(()),
             Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => self.plain(*p),
             Rvalue::Cast(kind, op, _) => {
                 use rustc_middle::mir::CastKind as K;
@@ -252,12 +258,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.covered_operand(&ab.0)?;
                 self.covered_operand(&ab.1)?;
                 let lty = self.operand_ty(&ab.0);
-                let Repr::Scalar(_) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
                 use BinOp::*;
+                if let Repr::Pair(..) = self.repr(self.layout(lty)) {
+                    return if matches!(op, Eq | Ne | Lt | Le | Gt | Ge) { Ok(()) } else { Err(Uncovered) };
+                }
+                let Repr::Scalar(_) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
                 match op {
                     Add | AddUnchecked | Sub | SubUnchecked | Mul | MulUnchecked | Div | Rem | BitXor | BitAnd | BitOr | Shl | ShlUnchecked | Shr | ShrUnchecked | Eq | Ne | Lt | Le | Gt | Ge | Cmp => Ok(()),
-                    AddWithOverflow | SubWithOverflow | MulWithOverflow => Ok(()),
-                    Offset => Err(Uncovered),
+                    AddWithOverflow | SubWithOverflow | MulWithOverflow | Offset => Ok(()),
                 }
             }
             _ => Err(Uncovered),
@@ -548,6 +556,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
         let isz = self.cx.isize_ty();
         let n = self.int_const(&isz, i128::from(size));
+        self.memcpy_n(dst, src, n);
+    }
+
+    /// 同 function.rs 的 `memcpy_n`：拷贝 `n`（指针宽度的整数值）个字节
+    fn memcpy_n(&mut self, dst: ValueId, src: ValueId, n: ValueId) {
         let m = MemcpyOp { dst, src, len: n, is_volatile: Attribute::Bool(false), ..Default::default() };
         self.push(MemcpyOp::NAME, m.state());
     }
@@ -598,6 +611,21 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         for local in self.mir.args_iter() {
             let l = self.layout(self.local_ty(local));
             arg_at.push(params.len());
+            // rust-call：调用方把最后的元组拆成各字段传（同 function.rs 的 spread_arg / param）
+            if self.mir.spread_arg == Some(local) {
+                for j in 0..l.fields.count() {
+                    match self.repr(l.field(&self.cx, j)) {
+                        Repr::Zst => {}
+                        Repr::Scalar(s) => params.push((self.imm_ty(s)?, None)),
+                        Repr::Pair(a, b, _) => {
+                            params.push((self.imm_ty(a)?, None));
+                            params.push((self.imm_ty(b)?, None));
+                        }
+                        Repr::Mem => params.push((build::ptr(), None)),
+                    }
+                }
+                continue;
+            }
             match self.repr(l) {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
@@ -613,6 +641,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Repr::Mem => params.push((build::ptr(), None)),
             }
+        }
+        let track_caller = self.instance.def.requires_caller_location(self.cx.tcx);
+        if track_caller {
+            params.push((build::ptr(), None));
         }
         let tys: Vec<Type<'static>> = params.iter().map(|p| p.0.clone()).collect();
         let arg_attrs = (sret || any_attrs).then(|| Attribute::Array(params.iter().map(|p| Attribute::Dict(p.1.clone().unwrap_or_default())).collect()));
@@ -665,9 +697,38 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         if ret_ty.is_some() {
             self.alloca_local(mir::RETURN_PLACE, ret);
         }
+        if track_caller {
+            self.caller_location = args.last().copied();
+        }
         for (i, local) in self.mir.args_iter().enumerate() {
             let l = self.layout(self.local_ty(local));
             let at = arg_at[i];
+            if self.mir.spread_arg == Some(local) {
+                // 拼回局部变量（同 function.rs：各字段的 gep、写入都在入口块）
+                let addr = self.alloca_local(local, l);
+                let mut k = at;
+                for j in 0..l.fields.count() {
+                    let fl = l.field(&self.cx, j);
+                    let a = self.gep_in(self.entry, addr, l.fields.offset(j).bytes());
+                    let v = match self.repr(fl) {
+                        Repr::Zst => V::Zst,
+                        Repr::Scalar(_) => {
+                            k += 1;
+                            V::Imm(args[k - 1])
+                        }
+                        Repr::Pair(..) => {
+                            k += 2;
+                            V::Pair(args[k - 2], args[k - 1])
+                        }
+                        Repr::Mem => {
+                            k += 1;
+                            V::Mem(args[k - 1])
+                        }
+                    };
+                    self.store(v, Some(a), fl)?;
+                }
+                continue;
+            }
             match self.repr(l) {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
@@ -723,6 +784,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 if let Rvalue::Aggregate(kind, ops) = rv {
                     return self.aggregate(addr, l, kind, ops);
                 }
+                if let Rvalue::Repeat(op, count) = rv {
+                    return self.repeat(addr, l, op, self.mono(*count));
+                }
                 let v = self.rvalue(rv, l)?;
                 self.store(v, addr, l)
             }
@@ -731,7 +795,17 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let (addr, l) = self.place(**place)?;
                 self.set_discriminant(addr, l, *variant_index)
             }
-            StatementKind::Intrinsic(_) => Err(Uncovered),
+            StatementKind::Intrinsic(i) => {
+                let mir::NonDivergingIntrinsic::CopyNonOverlapping(c) = &**i else { return Err(Uncovered) };
+                let pointee = self.operand_ty(&c.dst).builtin_deref(true).ok_or(Uncovered)?;
+                let size = self.cx.size_of(pointee);
+                let (dst, src, count) = (self.imm(&c.dst)?, self.imm(&c.src)?, self.imm(&c.count)?);
+                let isz = self.cx.isize_ty();
+                let k = self.int_const(&isz, i128::from(size));
+                let n = self.bin(Bin::Mul, count, k, isz);
+                self.memcpy_n(dst, src, n);
+                Ok(())
+            }
             StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                 if local.as_usize() > self.mir.arg_count
                     && let Some(p) = self.locals[local.as_usize()]
@@ -1045,6 +1119,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Rvalue::BinaryOp(op, ab) => self.binary(*op, &ab.0, &ab.1, dest),
             Rvalue::Cast(kind, op, ty) => self.cast(*kind, op, self.mono(*ty), dest),
             Rvalue::UnaryOp(op, a) => self.unary(*op, a, dest),
+            Rvalue::WrapUnsafeBinder(op, _) => self.operand(op),
+            // 线程局部量的地址：`threadlocal.address(addressof @x)`
+            Rvalue::ThreadLocalRef(def_id) => {
+                let sym = self.unit.thread_local_symbol(*def_id).map_err(|_| Uncovered)?;
+                let a = self.val(AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: build::ptr(), ..Default::default() }.state());
+                Ok(V::Imm(self.val(ThreadlocalAddressOp::NAME, ThreadlocalAddressOp { global: a, res: build::ptr(), ..Default::default() }.state())))
+            }
             Rvalue::Discriminant(p) => self.discriminant(*p, dest),
             _ => Err(Uncovered),
         }
@@ -1094,6 +1175,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `binary`（整数与指针标量；浮点、带溢出、offset、胖指针比较还没覆盖）
     fn binary(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
         let lty = self.operand_ty(a);
+        if let Repr::Pair(s0, s1, _) = self.repr(self.layout(lty)) {
+            return self.binary_pair(op, a, b, s0, s1);
+        }
         let x = self.imm(a)?;
         let y = self.imm(b)?;
         let Repr::Scalar(ls) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
@@ -1162,8 +1246,48 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let w = ls.size(&self.cx).bits();
                 return Ok(self.with_overflow(op, signed, x, y, t, w));
             }
-            Offset => return Err(Uncovered),
+            Offset => {
+                let pointee = match lty.kind() {
+                    ty::RawPtr(p, _) | ty::Ref(_, p, _) => self.layout(*p),
+                    _ => return Err(Uncovered),
+                };
+                let flags = if self.operand_ty(b).is_signed() { GEP_INBOUNDS } else { GEP_INBOUNDS_NUW };
+                self.gep_dyn(x, y, pointee.size.bytes(), flags)
+            }
         }))
+    }
+
+    /// 同 function.rs 的 `binary_pair`：胖指针按（地址，元数据）字典序、无符号比较
+    fn binary_pair(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, s0: Scalar, s1: Scalar) -> C<V> {
+        use ICmpPredicate as P;
+        let (V::Pair(a0, a1), V::Pair(b0, b1)) = (self.operand(a)?, self.operand(b)?) else { return Err(Uncovered) };
+        let _ = (self.imm_ty(s0)?, self.imm_ty(s1)?);
+        let i1 = Type::int(1);
+        use BinOp::*;
+        let r = match op {
+            Eq | Ne => {
+                let p = if op == Eq { P::Eq } else { P::Ne };
+                let x = self.icmp(p, a0, b0);
+                let y = self.icmp(p, a1, b1);
+                self.bin(if op == Eq { Bin::And } else { Bin::Or }, x, y, i1)
+            }
+            Lt | Le | Gt | Ge => {
+                // 严格比较地址；地址相等时按元数据（含等号的比较带等号）
+                let (strict, last) = match op {
+                    Lt => (P::Ult, P::Ult),
+                    Le => (P::Ult, P::Ule),
+                    Gt => (P::Ugt, P::Ugt),
+                    _ => (P::Ugt, P::Uge),
+                };
+                let x = self.icmp(strict, a0, b0);
+                let e = self.icmp(P::Eq, a0, b0);
+                let y = self.icmp(last, a1, b1);
+                let y = self.bin(Bin::And, e, y, i1.clone());
+                self.bin(Bin::Or, x, y, i1)
+            }
+            _ => return Err(Uncovered),
+        };
+        Ok(V::Imm(r))
     }
 
     fn select(&mut self, condition: ValueId, true_value: ValueId, false_value: ValueId, res: Type<'static>) -> ValueId {
@@ -1630,19 +1754,39 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn call(&mut self, func: &Operand<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> C<()> {
         let tcx = self.cx.tcx;
         let fty = self.operand_ty(func);
-        // 被调用者：直接调用记符号（Ok），经函数指针的记指针值（Err）
+        // 虚调用：第一个实参只传数据指针；按值的 dyn self 改用（数据指针，虚表）（同 function.rs）
+        let mut virtual_self = false;
+        let mut self_override: Option<V> = None;
+        let mut track_caller = false;
+        // 被调用者：直接调用记符号（Ok），经函数指针 / 虚表的记指针值（Err）
         let callee: Result<String, ValueId> = match *fty.kind() {
             ty::FnDef(def_id, gargs) => {
                 let gargs = gargs.no_bound_vars().ok_or(Uncovered)?;
                 let inst = Instance::expect_resolve(tcx, self.cx.typing_env(), def_id, gargs, rustc_span::DUMMY_SP);
                 match inst.def {
-                    ty::InstanceKind::Intrinsic(_) | ty::InstanceKind::Virtual(..) => return Err(Uncovered),
+                    ty::InstanceKind::Intrinsic(_) => return Err(Uncovered),
                     // 空的析构：不调用
                     ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => return Ok(()),
+                    ty::InstanceKind::Virtual(_, idx) => {
+                        let first = args.first().ok_or(Uncovered)?;
+                        let vtable = match self.operand(&first.node)? {
+                            V::Pair(_, vtable) => vtable,
+                            _ => {
+                                let (Operand::Copy(p) | Operand::Move(p)) = &first.node else { return Err(Uncovered) };
+                                let (pv, _) = self.place_pv(*p)?;
+                                let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered) };
+                                self_override = Some(V::Pair(data, vtable));
+                                vtable
+                            }
+                        };
+                        virtual_self = true;
+                        // 同 vtable_slot：虚表第 idx 项
+                        let psize = tcx.data_layout.pointer_size().bytes();
+                        let a = self.gep_in(self.cur, vtable, idx as u64 * psize);
+                        Err(self.val(LoadOp::NAME, LoadOp { addr: a, res: build::ptr(), ..Default::default() }.state()))
+                    }
                     _ => {
-                        if inst.def.requires_caller_location(tcx) {
-                            return Err(Uncovered);
-                        }
+                        track_caller = inst.def.requires_caller_location(tcx);
                         let sym = tcx.symbol_name(inst).name;
                         if sym.starts_with("llvm.") {
                             return Err(Uncovered);
@@ -1654,9 +1798,6 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             ty::FnPtr(..) => Err(self.imm(func)?),
             _ => return Err(Uncovered),
         };
-        if matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(tcx).abi() == rustc_abi::ExternAbi::RustCall {
-            return Err(Uncovered);
-        }
         let (daddr, dl) = self.place(dest)?;
         let callee_foreign = foreign_abi(self.cx, fty);
         if callee_foreign && matches!(self.repr(dl), Repr::Mem) && self.c_vec(dl) {
@@ -1674,13 +1815,28 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 None
             }
         };
+        // rust-call：最后一个实参是元组，拆成各字段分别传（同 function.rs）
+        let rust_call = matches!(fty.kind(), ty::FnDef(..) | ty::FnPtr(..)) && fty.fn_sig(tcx).abi() == rustc_abi::ExternAbi::RustCall;
         let mut items = Vec::with_capacity(args.len());
-        for a in args {
+        for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
-            let v = self.operand(&a.node)?;
-            items.push((v, l));
+            let v = match self_override.take() {
+                Some(sv) if i == 0 => sv,
+                _ => self.operand(&a.node)?,
+            };
+            if rust_call && i + 1 == args.len() {
+                items.extend(self.untuple(v, l)?);
+            } else {
+                items.push((v, l));
+            }
         }
-        for (v, l) in items {
+        for (i, (v, l)) in items.into_iter().enumerate() {
+            if i == 0 && virtual_self {
+                let V::Pair(data, _) = v else { return Err(Uncovered) };
+                vals.push(data);
+                tys.push(build::ptr());
+                continue;
+            }
             match (v, self.repr(l)) {
                 (V::Zst, _) | (_, Repr::Zst) => {}
                 (V::Imm(v), Repr::Scalar(s)) => {
@@ -1703,6 +1859,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 _ => return Err(Uncovered),
             }
+        }
+        if track_caller {
+            vals.push(self.caller_location()?);
+            tys.push(build::ptr());
         }
         if let Ok(sym) = &callee {
             self.declare(sym, &tys, ret_ty.as_ref());
@@ -1776,10 +1936,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Ok(())
     }
 
-    /// 同 function.rs 的 `caller_location`（本函数不是 `#[track_caller]`：那种整个没覆盖）
+    /// 同 function.rs 的 `caller_location`：在 `#[track_caller]` 函数里（含内联进来的）用调用方传进来的
     fn caller_location(&mut self) -> C<ValueId> {
         let tcx = self.cx.tcx;
-        let span = match self.mir.caller_location_span(self.si, None, tcx, Err::<ValueId, rustc_span::Span>) {
+        let span = match self.mir.caller_location_span(self.si, self.caller_location.map(Ok), tcx, Err::<ValueId, rustc_span::Span>) {
             Ok(p) => return Ok(p),
             Err(span) => span,
         };
@@ -1818,6 +1978,85 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let c = CallOp { callee_operands: vals, callee: Some(sym_attr(&sym)), op_bundle_sizes: build::dense_array(32, &[]), ..Default::default() };
         self.emit_call(c);
         self.push(UnreachableOp::NAME, UnreachableOp::default().state());
+        Ok(())
+    }
+
+    /// 同 function.rs 的 `untuple`：元组值拆成各字段的值（rust-call 的实参）
+    fn untuple(&mut self, v: V, l: TyAndLayout<'tcx>) -> C<Vec<(V, TyAndLayout<'tcx>)>> {
+        let n = l.fields.count();
+        if l.is_zst() {
+            return Ok((0..n).map(|j| (V::Zst, l.field(&self.cx, j))).collect());
+        }
+        let addr = match v {
+            V::Mem(a) => a,
+            other => {
+                let t = self.alloca_of(Type::int(8), l.size.bytes(), l.align.bytes());
+                self.store(other, Some(t), l)?;
+                t
+            }
+        };
+        let mut out = Vec::with_capacity(n);
+        for j in 0..n {
+            let fl = l.field(&self.cx, j);
+            let at = self.gep_in(self.cur, addr, l.fields.offset(j).bytes());
+            out.push((self.load(Some(at), fl)?, fl));
+        }
+        Ok(out)
+    }
+
+    /// 同 function.rs 的 `repeat`：`[x; N]` 写到 `addr`（字节元素用 memset，元素少的逐个写，否则一个循环）
+    fn repeat(&mut self, addr: Option<ValueId>, l: TyAndLayout<'tcx>, op: &Operand<'tcx>, count: ty::Const<'tcx>) -> C<()> {
+        let Some(addr) = addr else { return Ok(()) };
+        let n = count.try_to_target_usize(self.cx.tcx).ok_or(Uncovered)?;
+        let ty::Array(e, _) = l.ty.kind() else { return Err(Uncovered) };
+        let el = self.layout(*e);
+        if n == 0 || el.is_zst() {
+            return Ok(());
+        }
+        let v = self.operand(op)?;
+        let isz = self.cx.isize_ty();
+        let esz = el.size.bytes();
+        if let (V::Imm(x), Repr::Scalar(s), 1) = (v, self.repr(el), esz) {
+            let t = self.imm_ty(s)?;
+            let b = if t == Type::int(1) { self.val(ZExtOp::NAME, ZExtOp { arg: x, res: Type::int(8), ..Default::default() }.state()) } else { x };
+            let b = self.int_resize(b, &Type::int(8), &Type::int(32), false);
+            let k = self.int_const(&isz, i128::from(n));
+            // 同 libcall：memset（返回指针，丢掉；不展开成 invoke）
+            let tys = [build::ptr(), Type::int(32), isz];
+            self.declare("memset", &tys, Some(&build::ptr()));
+            let c = CallOp { callee_operands: vec![addr, b, k], callee: Some(sym_attr("memset")), op_bundle_sizes: build::dense_array(32, &[]), result: vec![build::ptr()], ..Default::default() };
+            self.push(CallOp::NAME, c.state());
+            return Ok(());
+        }
+        if n <= 8 {
+            for i in 0..n {
+                let a = self.gep_in(self.cur, addr, i * esz);
+                self.store(v, Some(a), el)?;
+            }
+            return Ok(());
+        }
+        // 循环：head(i) → body → head(i + 1)，出口 done（三个块依次紧接当前块）
+        let zero = self.int_const(&isz, 0);
+        let end = self.int_const(&isz, i128::from(n));
+        let one = self.int_const(&isz, 1);
+        let start = self.cur;
+        let head = self.split();
+        self.cur = head;
+        let body = self.split();
+        self.cur = body;
+        let done = self.split();
+        self.cur = start;
+        let i = self.ssa.block_mut(head).insert_arg(0, isz.clone(), None);
+        self.push(BrOp::NAME, BrOp { dest: head, dest_operands: vec![zero], ..Default::default() }.state());
+        self.cur = head;
+        let c = self.icmp(ICmpPredicate::Ult, i, end);
+        self.push(CondBrOp::NAME, CondBrOp { condition: c, true_dest: body, false_dest: done, ..Default::default() }.state());
+        self.cur = body;
+        let a = self.gep_dyn(addr, i, esz, GEP_INBOUNDS_NUW);
+        self.store(v, Some(a), el)?;
+        let i1 = self.bin(Bin::Add, i, one, isz);
+        self.push(BrOp::NAME, BrOp { dest: head, dest_operands: vec![i1], ..Default::default() }.state());
+        self.cur = done;
         Ok(())
     }
 
