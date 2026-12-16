@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(dialect!(Func).ops().len(), 5);
         assert_eq!(dialect!(Gpu).ops().len(), 68);
         assert_eq!(dialect!(Index).ops().len(), 26);
-        assert_eq!(dialect!(Linalg).ops().len(), 98);
+        assert_eq!(dialect!(Linalg).ops().len(), 99);
         assert_eq!(dialect!(Math).ops().len(), 46);
         assert_eq!(dialect!(Memref).ops().len(), 32);
         assert_eq!(dialect!(MlProgram).ops().len(), 11);
