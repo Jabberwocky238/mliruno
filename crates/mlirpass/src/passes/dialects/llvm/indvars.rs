@@ -953,7 +953,8 @@ llvm.func @f(%n: i64, %len: i64) {
   llvm.return
 }
 "#);
-        assert!(got.contains("llvm.sub %arg1"), "入口算 len - 1：{got}");
+        // 入口算 len - 1；后面的 instcombine 把 x - C 规范成 x + (-C)（同 LLVM），两种写法都认
+        assert!(got.contains("llvm.sub %arg1") || (got.contains("llvm.add %arg1, %") && got.contains("constant(-1 : i64)")), "入口算 len - 1：{got}");
     }
 
     /// 下标 i 与写入位置 k 都从 0 起每圈加 1：k 换成 i，循环头只剩一个计数参数
