@@ -1925,6 +1925,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - **op 宏瘦身（用户 12-15 定，最高优先级，与 T43 / T45 同级，立即落地）**：op 宏只保留用户设计的 format、verify、asmfmt、mc 四块；其余冗余移出，不再往 op 宏加东西。
   1. 钩子有无：不走宏参数、不用 CUSTOM_* bool 常量。钩子 trait 关联常量 `const RESULT_NAMES: Option<fn(&Self, &SsaCfg<'_>) -> ..> = None;`（ARG_NAMES / SHADOW_ARGS / 自定义 PRINT 同理），op 作者在自己的 impl 里写 `Some(Self::xxx)`；registry 的 IrFns 对应格子改 `Option<fn>`，OF 里 `T::XXX.map(..)`，None 的 op 不实例化包装（统筹按 rlib 符号数核对：改前各 2628 份）；OpRecord 加方法统一调用（None → 默认），调用方不分 custom / 非 custom；宏里 has_names 检测、CUSTOM_RESULT_NAMES 与 debug_assert 同提交删。→ 73。
   2. OpRecord::accepts（registry.rs:228）用 restate 整个解码再重建只为 is_some，改为只检查不重建。→ 73。
+  - 完成（一）：1 + 2（73，e3a599686，26 个文件 +156 / −111，顶替 b9f5e433b 的 bool 常量版）：IRPrint 钩子 PRINT / RESULT_NAMES / ARG_NAMES / SHADOW_ARGS 为 Option<fn(&Self, ..)> 关联常量，手写的 19 个 op 写 Some(Self::xxx)；IrFns 对应格子 Option<fn>，None 不实例化包装；OpRecord::print / result_names / arg_names / shadow_args 统一调用；删 Op::CUSTOM_RESULT_NAMES、宏 has_names、generic_only 的 custom 恒假；accepts 只 from_op 检查。rlib 符号数 / 编译时间待快照。
   3. sdm.rs（868 行，x86 专用 SDM 编码串解析）移出通用 op 宏：编码串原样作 op 常量，由 x86 方言自己的 sdm 模块解析 / 查表。→ 73。
   4. mem_access.rs（187 行）移出 op 宏：访存事实由 trait / 槽位数据 + 共享函数给出，少数 op 手写 impl。→ 43（T43 第 3 步收尾后）。
   - 分界：op 宏 / registry 由 73、43、6e0c4d（S3b 末步删 ResultTy::Type）按提交先后串行改；动手前互相告知。每步产物逐字节不变，量 mlirformat release 编译时间与 rlib 函数数。
