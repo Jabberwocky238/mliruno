@@ -843,11 +843,8 @@ mod tests {
     }
 
     /// 读与种子写的区间重叠（同一基址）时不做
-    /// adler2 的 U32X4：a[j] += byte[j]、b[j] += a[j] 两组 4 路循环携带的 i32（循环头的块参数）→ 两个 vector<4xi32> 块参数，
-    /// 每圈一次 <4 x i8> 读 + zext + 两个向量加；循环外的用处逐道取
-    #[test]
-    fn phi_groups_adler() {
-        let src = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i32 {
+    /// adler2 的 U32X4 循环（[`phi_groups_adler`] 与 [`dead_scalar_args_cleaned_by_instcombine`] 共用）
+    const ADLER: &str = r#"llvm.func @f(%p: !llvm.ptr, %n: i64) -> i32 {
   %z = llvm.mlir.constant(0 : i32) : i32
   %c0 = llvm.mlir.constant(0 : i64) : i64
   llvm.br ^bb1(%p, %c0, %z, %z, %z, %z, %z, %z, %z, %z : !llvm.ptr, i64, i32, i32, i32, i32, i32, i32, i32, i32)
@@ -883,6 +880,28 @@ mod tests {
   llvm.return %s0 : i32
 }
 "#;
+
+    /// SLP 把两组 4 路 i32 块参数换成向量块参数后，旧的标量块参数只是原样传回自己（死的环）；后端管线里 SLP 之后的
+    /// instcombine 由规范化驱动做区域 DCE（同 MLIR runRegionDCE，按活性反推，环上只供自己的算死），连同跳转实参一起删掉
+    #[test]
+    fn dead_scalar_args_cleaned_by_instcombine() {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, ADLER, &crate::test_exec()).unwrap();
+        PassManager::new().add(SlpVectorize::aarch64()).add(crate::InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let header = got.lines().find(|l| l.starts_with("^bb1(")).expect("循环头");
+        assert!(header.contains("vector<4xi32>") && !header.contains(": i32"), "标量 i32 块参数删光：{got}");
+    }
+
+    /// adler2 的 U32X4：a[j] += byte[j]、b[j] += a[j] 两组 4 路循环携带的 i32（循环头的块参数）→ 两个 vector<4xi32> 块参数，
+    /// 每圈一次 <4 x i8> 读 + zext + 两个向量加；循环外的用处逐道取
+    #[test]
+    fn phi_groups_adler() {
+        let src = ADLER;
         let got = run(src);
         // 按块标签行切（"^bb2" 也出现在循环头的前驱注释 `// 2 preds: ^bb0, ^bb2` 与 cond_br 里）
         let body = &got[got.find("\n^bb2:").expect("循环体")..got.find("\n^bb3:").expect("出口")];
