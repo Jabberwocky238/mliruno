@@ -309,7 +309,7 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
                 upper_bound: p.upper_bound[d],
                 step: p.step[d],
                 init_args: iter_args.clone(),
-                results: tys.clone(),
+                results: tys.iter().map(|t| b.ssa.interners().legacy_ty(t)).collect(),
                 ..Default::default()
             },
             at,

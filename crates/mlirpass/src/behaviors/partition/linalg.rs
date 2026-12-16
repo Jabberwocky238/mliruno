@@ -199,7 +199,8 @@ fn sharded_reduction(p: &mut Partitioner<'_, '_>, op: OpId, v: &View, operands: 
     let c = combiner(p.ssa(), v).ok_or_else(|| String::from("expected a single combiner op in the reduction"))?;
     let cname = String::from(p.ssa().op(c).name());
     let value = neutral(&cname, &elem).ok_or_else(|| format!("no neutral element for {cname}"))?;
-    let if_op = p.create(&scf::If { condition: lead, results: vec![init_ty.clone().into_static()], ..Default::default() });
+    let results_ty: Vec<Ty> = vec![p.ssa().interners().legacy_ty(&init_ty.clone().into_static())];
+    let if_op = p.create(&scf::If { condition: lead, results: results_ty, ..Default::default() });
     let (then_r, else_r) = (p.ssa().op(if_op).region(0), p.ssa().op(if_op).region(1));
     let tb = p.new_block(then_r);
     p.create_in(tb, &scf::YieldOp { results: vec![part_init], ..Default::default() });

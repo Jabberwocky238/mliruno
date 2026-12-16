@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Dim, IntoStatic, NamedAttr, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Dim, IntoStatic, NamedAttr, OpId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -84,7 +84,8 @@ fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: A
 /// `scf.if cond` 的两个块（`results` 为结果类型）；返回 if 与 then / else 块（无结果时 else 不建块）
 fn if_op(rw: &mut Rewriter<'_, '_>, cond: ValueId, results: Vec<Type<'static>>, before: OpId) -> (OpId, mlircontext::BlockId, Option<mlircontext::BlockId>) {
     let with_else = !results.is_empty();
-    let o = rw.create(&scf::If { condition: cond, results, ..Default::default() }, before);
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let o = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, before);
     let regions = rw.ssa().op(o).regions().to_vec();
     let t = rw.add_block(regions[0]);
     let e = with_else.then(|| rw.add_block(regions[1]));

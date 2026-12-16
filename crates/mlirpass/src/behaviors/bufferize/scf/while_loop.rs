@@ -9,7 +9,7 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Type, ValueId};
+use mlircontext::{BlockId, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
@@ -193,7 +193,8 @@ impl<'a> Bufferize<'a> for scf::While {
             let ty = b.ssa().value(v).ty();
             after_types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(v)? } else { ty.owned() });
         }
-        let new = b.rw().create(&scf::While { inits, results: after_types.clone(), ..Default::default() }, op);
+        let results_ty: Vec<Ty> = (&after_types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let new = b.rw().create(&scf::While { inits, results: results_ty, ..Default::default() }, op);
         let (nb, na) = (b.ssa().op(new).region(0), b.ssa().op(new).region(1));
         b.rw().inline_region(self.before, nb);
         b.rw().inline_region(self.after, na);

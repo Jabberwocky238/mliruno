@@ -14,7 +14,7 @@ pub struct IndexSwitch {
     pub default_region: RegionId,
     #[name = "caseRegions"]
     pub case_regions: Vec<RegionId>,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for IndexSwitch {
@@ -24,7 +24,7 @@ impl<'a> IRParse<'a> for IndexSwitch {
         p.typed(ssa, op.arg, Type::Index);
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         if p.eat("->") {
-            op.results = p.types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         // region 的顺序：default 在前、各 case 在后，但文本里 case 先出现：先读 case，最后把 default 挪到最前
         let mut values = Vec::new();
@@ -50,7 +50,7 @@ impl IRPrint for IndexSwitch {
         let mut out = format!(" {}", p.value(self.arg));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out.push(' ');
         let values = self.cases.ints().unwrap_or_default();

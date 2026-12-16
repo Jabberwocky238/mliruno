@@ -15,7 +15,7 @@ use crate::consts::IrBuild;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, scf, vector};
 use mlirformat::{Exec, SsaCfg};
 
@@ -157,9 +157,9 @@ fn convert_for(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> bool {
     }
     let mut inits = f.init_args.clone();
     inits.extend(&extra);
-    let mut results = f.results.clone();
-    results.extend(extra.iter().map(|&v| rw.ty_of(v)));
-    let n = rw.create(&scf::For { init_args: inits, results, ..f.clone() }, op);
+    let mut results_ty = f.results.clone();
+    results_ty.extend(extra.iter().map(|&v| rw.ssa().interners().legacy_ty(rw.ssa().value(v).ty())));
+    let n = rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
     let (a, b) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
     rw.swap_regions(a, b);
     let Some(&body) = rw.ssa().region(b).blocks().first() else { return false };

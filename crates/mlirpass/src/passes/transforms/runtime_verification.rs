@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::index::{self as idx, IndexCmpPredicate};
 use mlirformat::dialects::{cf, linalg, memref, scf};
@@ -253,7 +253,8 @@ impl Gen<'_, '_, '_> {
 
     /// `scf.if %c -> i1`：两支各算出一个 `i1`
     fn if_i1(&mut self, c: ValueId, then: impl FnOnce(&mut Self) -> ValueId, other: impl FnOnce(&mut Self) -> ValueId) -> ValueId {
-        let i = self.rw.create_at(&scf::If { condition: c, results: vec![Type::I1], ..Default::default() }, self.at);
+        let results_ty: Vec<Ty> = vec![Ty::I1];
+        let i = self.rw.create_at(&scf::If { condition: c, results: results_ty, ..Default::default() }, self.at);
         let saved = self.at;
         let then_r = self.rw.ssa().op(i).region(0);
         let then_b = self.rw.add_block(then_r);

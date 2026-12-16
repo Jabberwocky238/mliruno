@@ -16,7 +16,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{IntoStatic, OpId, Type};
+use mlircontext::{IntoStatic, OpId, Ty, Type};
 use mlirformat::dialects::{arith, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -67,7 +67,8 @@ impl<'a> Rule<'a> for ForLoopLowering {
         types.extend(r.init_args.iter().map(|&v| rw.ssa().value(v).ty().clone().into_static()));
         let mut inits = alloc::vec![r.lower_bound];
         inits.extend_from_slice(&r.init_args);
-        let w = rw.create(&scf::While { inits, results: types.clone(), attrs: r.attrs.clone(), ..Default::default() }, op);
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let w = rw.create(&scf::While { inits, results: results_ty, attrs: r.attrs.clone(), ..Default::default() }, op);
         let (before_r, after_r) = { let rs = rw.ssa().op(w).regions(); (rs[0], rs[1]) };
         // before：比较归纳变量与上界，把参数原样交给 after
         let before = rw.add_block(before_r);

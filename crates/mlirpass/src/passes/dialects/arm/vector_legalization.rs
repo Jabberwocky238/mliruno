@@ -17,7 +17,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, FunctionType, IdMap, IntoStatic, OpId, ShapedType, Str, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, FloatKind, FunctionType, IdMap, IntoStatic, OpId, ShapedType, Str, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, arm, func, index, memref, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -715,7 +715,8 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let zero = if matches!(elem, Type::Float(_)) { "0.000000e+00" } else { "0" };
         let init_v = Attribute::Builtin { name: Str::from("dense"), body: Str::Owned(alloc::format!("<{zero}>")), ty: Some(col_ty.clone()) };
         let init = at.rw.create_value(&arith::Constant { value: init_v, result: col_ty.clone(), ..Default::default() }, op);
-        let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_ty.clone()], ..Default::default() }, op);
+        let col_h = at.rw.ssa().interners().legacy_ty(&col_ty);
+        let lp = at.rw.create(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: vec![init], results: vec![col_h], ..Default::default() }, op);
         let body = at.rw.add_block(at.rw.ssa().op(lp).region(0));
         let iv = at.rw.add_arg(body, Type::Index);
         let acc = at.rw.add_arg(body, col_ty.clone());

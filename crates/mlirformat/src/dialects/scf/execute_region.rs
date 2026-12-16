@@ -9,14 +9,14 @@ pub struct ExecuteRegion {
     #[name = "no_inline"]
     pub no_inline: bool,
     pub region: RegionId,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for ExecuteRegion {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = ExecuteRegion::default();
         if p.eat("->") {
-            op.result = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.result = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         op.no_inline = p.eat_kw("no_inline");
         op.region = p.region(ctx, ssa)?;
@@ -27,7 +27,7 @@ impl<'a> IRParse<'a> for ExecuteRegion {
 
 impl IRPrint for ExecuteRegion {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = crate::function::print_results(&self.result, &None);
+        let mut out = crate::function::print_results(&self.result.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>(), &None);
         out.push(' ');
         if self.no_inline {
             out.push_str("no_inline ");

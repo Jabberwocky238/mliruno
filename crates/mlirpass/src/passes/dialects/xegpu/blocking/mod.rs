@@ -11,7 +11,7 @@ mod unroll;
 
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, Traits, Type, ValueId};
+use mlircontext::{BlockId, OpId, Traits, Ty, Type, ValueId};
 use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -157,7 +157,8 @@ fn split_if(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, op
     let Some(f) = rw.ssa().op(op).get::<scf::If>() else { return false };
     let olds = rw.ssa().op(op).results().to_vec();
     let groups = split_types(rw, &splits, &olds);
-    let n = rw.create(&scf::If { condition: f.condition, results: groups.concat(), ..Default::default() }, op);
+    let results_ty: Vec<Ty> = (&groups.concat()).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let n = rw.create(&scf::If { condition: f.condition, results: results_ty, ..Default::default() }, op);
     for k in 0..2 {
         let (a, b) = (rw.ssa().op(op).region(k), rw.ssa().op(n).region(k));
         rw.swap_regions(a, b);
@@ -205,7 +206,8 @@ fn split_loop(rw: &mut Rewriter<'_, '_>, st: &mut State, loops: &mut Vec<Loop>, 
             }
         }
     }
-    let new = scf::For { lower_bound: f.lower_bound, upper_bound: f.upper_bound, step: f.step, init_args: inits, unsigned_cmp: f.unsigned_cmp, results: types.clone(), ..Default::default() };
+    let types_ty: Vec<Ty> = types.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let new = scf::For { lower_bound: f.lower_bound, upper_bound: f.upper_bound, step: f.step, init_args: inits, unsigned_cmp: f.unsigned_cmp, results: types_ty, ..Default::default() };
     let n = rw.create(&new, op);
     let (old_r, new_r) = (rw.ssa().op(op).region(0), rw.ssa().op(n).region(0));
     rw.swap_regions(old_r, new_r);

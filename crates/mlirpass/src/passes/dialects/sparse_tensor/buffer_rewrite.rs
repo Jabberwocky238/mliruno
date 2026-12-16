@@ -9,7 +9,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 use mlirformat::dialects::{linalg, memref, scf, sparse_tensor};
 use mlirformat::{At, Exec, SsaCfg};
@@ -118,7 +118,8 @@ impl<'a> Rule<'a> for PushBack {
         if !r.inbounds {
             let cond = value_at(rw, &arith::CmpI { predicate: CmpIPredicate::ugt, lhs: new_size, rhs: capacity, result: Type::I1, ..Default::default() }, at);
             let c2 = index(rw, 2, at);
-            let if_op = rw.create_at(&scf::If { condition: cond, results: vec![buffer_ty.clone()], ..Default::default() }, at);
+            let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&buffer_ty)];
+            let if_op = rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
             let then_b = rw.add_block(rw.ssa().op(if_op).region(0));
             let else_b = rw.add_block(rw.ssa().op(if_op).region(1));
             let then_at = At::End(then_b);
@@ -126,7 +127,8 @@ impl<'a> Rule<'a> for PushBack {
                 value_at(rw, &arith::MulI { lhs: capacity, rhs: c2, result: Type::Index, ..Default::default() }, then_at)
             } else {
                 // 翻倍到放得下为止
-                let w = rw.create_at(&scf::While { inits: vec![capacity], results: vec![Type::Index], ..Default::default() }, then_at);
+                let results_ty: Vec<Ty> = vec![Ty::INDEX];
+                let w = rw.create_at(&scf::While { inits: vec![capacity], results: results_ty, ..Default::default() }, then_at);
                 let before = rw.add_block(rw.ssa().op(w).region(0));
                 let arg = rw.add_arg(before, Type::Index);
                 let cap = value_at(rw, &arith::MulI { lhs: arg, rhs: c2, result: Type::Index, ..Default::default() }, At::End(before));

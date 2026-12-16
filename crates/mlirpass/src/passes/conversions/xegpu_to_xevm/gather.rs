@@ -4,7 +4,7 @@
 
 use alloc::vec;
 
-use mlircontext::{Attribute, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, NamedAttr, OpId, ShapedType, Str, Ty, Type, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::{arith, llvm, scf, xegpu, xevm};
 
@@ -66,7 +66,8 @@ fn load(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::LoadGatherOp) -
     let base = base64(b, src, at);
     let addr = add_offset(b, base, off, eb / 8, at);
     let ptr = b.value(&llvm::IntToPtrOp { arg: addr, res: ptr_ty(&b.ty(r.source)), ..Default::default() }, at);
-    let n = b.op(&scf::If { condition: mask, results: vec![res.clone()], ..Default::default() }, at);
+    let results_ty: Vec<Ty> = vec![b.ssa.interners().legacy_ty(&res)];
+    let n = b.op(&scf::If { condition: mask, results: results_ty, ..Default::default() }, at);
     let regions = b.ssa.op(n).regions().to_vec();
     let then_b = b.ssa.region_mut(regions[0]).add_block();
     let else_b = b.ssa.region_mut(regions[1]).add_block();

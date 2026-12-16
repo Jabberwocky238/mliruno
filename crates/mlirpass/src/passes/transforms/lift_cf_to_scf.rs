@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, Const, IntoStatic, OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, scf, ub};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -509,7 +509,8 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
             }
             let inits = self.args(parent);
             let types: Vec<Type<'static>> = inits.iter().map(|&v| self.ty(v)).collect();
-            let w = self.b.op(&scf::While { inits: inits.clone(), results: types.clone(), ..Default::default() }, At::Start(parent));
+            let results_ty: Vec<Ty> = (&types).iter().map(|t| self.b.ssa.interners().legacy_ty(t)).collect();
+            let w = self.b.op(&scf::While { inits: inits.clone(), results: results_ty, ..Default::default() }, At::Start(parent));
             let (before, after) = (self.ssa().op(w).region(0), self.ssa().op(w).region(1));
             let mut body = vec![header];
             body.extend(set.iter().copied().filter(|&b| b != latch && b != header));
@@ -769,15 +770,16 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
 
         let term = self.term(entry).expect("终结符");
         let types: Vec<Type<'static>> = self.args(cont).into_iter().map(|a| self.ty(a)).collect();
+        let types_ty: Vec<Ty> = types.iter().map(|t| self.b.ssa.interners().legacy_ty(t)).collect();
         let cond_op = if let Some(c) = self.ssa().op(term).get::<cf::CondBr>() {
-            self.b.op(&scf::If { condition: c.condition, results: types, ..Default::default() }, At::Before(term))
+            self.b.op(&scf::If { condition: c.condition, results: types_ty, ..Default::default() }, At::Before(term))
         } else if let Some(s) = self.ssa().op(term).get::<cf::Switch>() {
             let flag_ty = self.ty(s.flag);
             let cast = self.b.value(&arith::IndexCastUI { input: s.flag, out: Type::Index, ..Default::default() }, At::Before(term));
             let cases: Vec<i64> = cf_cases(&s).iter().map(|c| cf_case_bits(&c.value, &flag_ty).unwrap_or(0) as i64).collect();
             let n = cases.len();
             self.b.op(
-                &scf::IndexSwitch { arg: cast, cases: Attribute::dense_i64(&cases), case_regions: vec![RegionId::default(); n], results: types, ..Default::default() },
+                &scf::IndexSwitch { arg: cast, cases: Attribute::dense_i64(&cases), case_regions: vec![RegionId::default(); n], results: types_ty, ..Default::default() },
                 At::Before(term),
             )
         } else {

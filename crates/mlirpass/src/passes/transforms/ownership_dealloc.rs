@@ -679,7 +679,7 @@ impl Dealloc<'_, '_, '_> {
         if operands.is_empty() && n == 0 {
             return Ok(o);
         }
-        let i1 = || vec![Type::I1; n];
+        let i1 = || vec![Ty::I1; n];
         let ssa = self.rw.ssa();
         let new = if let Some(mut x) = ssa.op(o).get::<scf::For>() {
             x.init_args.extend_from_slice(operands);
@@ -699,7 +699,7 @@ impl Dealloc<'_, '_, '_> {
             x.results.extend(i1());
             self.rw.create(&x, o)
         } else if let (Some(mut x), true) = (ssa.op(o).get::<func::Call>(), operands.is_empty()) {
-            x.results.extend(i1());
+            x.results.extend(vec![Type::I1; n]);
             self.rw.create(&x, o)
         } else {
             return Err(self.fail(o, "cannot append ownership operands / results to this operation"));
@@ -968,7 +968,8 @@ impl Dealloc<'_, '_, '_> {
             return n;
         }
         let ty = self.rw.ssa().value(n).ty().owned();
-        let i = self.rw.create_at(&scf::If { condition: cond, results: vec![ty.clone()], ..Default::default() }, at);
+        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(&ty)];
+        let i = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let then_r = self.rw.ssa().op(i).region(0);
         let then_b = self.rw.add_block(then_r);
         self.rw.create_at(&scf::YieldOp { results: vec![n], ..Default::default() }, At::End(then_b));

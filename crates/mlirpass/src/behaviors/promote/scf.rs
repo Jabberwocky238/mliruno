@@ -70,7 +70,7 @@ impl<'a> PromotableRegion<'a> for scf::ExecuteRegion {
             }
         }
         let mut x = self.clone();
-        x.result.push(elem.clone());
+        x.result.push(ssa.interners().legacy_ty(elem));
         replace_with_results(ssa, op, String::from("scf.execute_region"), x.state())
     }
 }
@@ -101,7 +101,7 @@ impl<'a> PromotableRegion<'a> for scf::For {
             update_terminator(ssa, body, reaching, at_end);
         }
         let mut x = x;
-        x.results.push(elem.clone());
+        x.results.push(ssa.interners().legacy_ty(elem));
         replace_with_results(ssa, op, String::from("scf.for"), x.state())
     }
 }
@@ -132,7 +132,7 @@ impl<'a> PromotableRegion<'a> for scf::If {
             ssa.op_mut(o).insert(At::End(b));
         }
         let mut x = self.clone();
-        x.results.push(elem.clone());
+        x.results.push(ssa.interners().legacy_ty(elem));
         replace_with_results(ssa, op, String::from("scf.if"), x.state())
     }
 }
@@ -158,7 +158,7 @@ impl<'a> PromotableRegion<'a> for scf::IndexSwitch {
             }
         }
         let mut x = self.clone();
-        x.results.push(elem.clone());
+        x.results.push(ssa.interners().legacy_ty(elem));
         replace_with_results(ssa, op, String::from("scf.index_switch"), x.state())
     }
 }
@@ -197,7 +197,7 @@ impl<'a> PromotableRegion<'a> for scf::While {
             }
         }
         let mut x = x;
-        x.results.push(elem.clone());
+        x.results.push(ssa.interners().legacy_ty(elem));
         replace_with_results(ssa, op, String::from("scf.while"), x.state())
     }
 }

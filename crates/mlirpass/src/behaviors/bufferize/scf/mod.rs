@@ -21,7 +21,7 @@ mod while_loop;
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Type, ValueId};
+use mlircontext::{OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::scf;
 use mlirformat::Def;
 
@@ -76,7 +76,8 @@ impl<'a> Bufferize<'a> for scf::If {
             let ty = b.ssa().value(r).ty();
             types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(r)? } else { ty.owned() });
         }
-        let new = b.rw().create(&scf::If { condition: self.condition, results: types, ..Default::default() }, op);
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let new = b.rw().create(&scf::If { condition: self.condition, results: results_ty, ..Default::default() }, op);
         let (t, e) = (b.ssa().op(new).region(0), b.ssa().op(new).region(1));
         b.rw().inline_region(self.then_region, t);
         b.rw().inline_region(self.else_region, e);
@@ -204,7 +205,7 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
         let t = scf::IndexSwitch {
             arg: self.arg,
             cases: self.cases.clone(),
-            results: types,
+            results: types.iter().map(|t| b.ssa().interners().legacy_ty(t)).collect(),
             case_regions: alloc::vec![RegionId::default(); self.case_regions.len()],
             ..Default::default()
         };

@@ -29,7 +29,7 @@ pub struct ForallOp {
     #[name = "mapping"]
     pub mapping: Option<Attribute<'static>>,
     pub region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 fn filled(n: usize, v: i64) -> Attribute<'static> {
@@ -75,14 +75,15 @@ impl<'a> IRParse<'a> for ForallOp {
         if p.eat_kw("shared_outs") {
             outs = super::assignments(p, ssa)?;
             if p.eat("->") {
-                op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+                op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
             }
         }
         let mut args: Vec<_> = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
         for ((name, v), t) in outs.into_iter().zip(&op.results) {
+            let t = ssa.interners().legacy_type(*t).clone();
             p.typed(ssa, v, t.clone());
             op.outputs.push(v);
-            args.push((name, t.clone(), None));
+            args.push((name, t, None));
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "scf.forall.in_parallel");
@@ -115,7 +116,7 @@ impl IRPrint for ForallOp {
         out.push_str(&super::print_assignments(p, " shared_outs", outs, &self.outputs));
         out.push(' ');
         if !outs.is_empty() {
-            out.push_str(&format!("-> ({}) ", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!("-> ({}) ", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         if self.results.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.forall.in_parallel"));

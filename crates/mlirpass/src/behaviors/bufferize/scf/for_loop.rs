@@ -4,7 +4,7 @@ use crate::BufferizeError;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
@@ -167,7 +167,8 @@ impl<'a> Bufferize<'a> for scf::For {
             init_args.push(if b.ssa().value(buffer).ty() == &ty { buffer } else { b.cast(ty.clone(), buffer, op) });
             types.push(ty);
         }
-        let new = b.rw().create(&scf::For { init_args, results: types.clone(), region: Default::default(), ..self.clone() }, op);
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let new = b.rw().create(&scf::For { init_args, results: results_ty, region: Default::default(), ..self.clone() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.region, dst);
         let Some(&body) = b.ssa().region(dst).blocks().first() else { return Err(BufferizeError::from("'scf.for' 没有循环体")) };

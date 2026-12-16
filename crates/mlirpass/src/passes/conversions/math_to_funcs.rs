@@ -14,7 +14,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, BlockId, Const, Extended, FunctionType, NamedAttr, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, Const, Extended, FunctionType, NamedAttr, OpId, Scalar, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, cf, func, math, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -353,7 +353,8 @@ fn ctlz(b: &mut B<'_, '_, '_>, t: &Type<'static>, arg: ValueId) {
     let width = b.int(i128::from(w), t);
     let zero = b.int(0, t);
     let is_zero = b.cmp(eq, arg, zero);
-    let if_op = b.op(&scf::If { condition: is_zero, results: vec![t.clone()], ..Default::default() });
+    let results_ty: Vec<Ty> = vec![b.rw.ssa().interners().legacy_ty(&t)];
+    let if_op = b.op(&scf::If { condition: is_zero, results: results_ty, ..Default::default() });
     let outer_at = b.at;
     let regions = b.rw.ssa().op(if_op).regions().to_vec();
     let (then_b, _) = b.block(regions[0], &[]);
@@ -365,13 +366,15 @@ fn ctlz(b: &mut B<'_, '_, '_>, t: &Type<'static>, arg: ValueId) {
     let one = b.int(1, t);
     let width_idx = b.int(i128::from(w), &Type::Index);
     let n = b.int(0, t);
-    let lp = b.op(&scf::For { lower_bound: one_idx, upper_bound: width_idx, step: one_idx, init_args: vec![arg, n], results: vec![t.clone(), t.clone()], ..Default::default() });
+    let results_ty: Vec<Ty> = vec![b.rw.ssa().interners().legacy_ty(&t); 2];
+    let lp = b.op(&scf::For { lower_bound: one_idx, upper_bound: width_idx, step: one_idx, init_args: vec![arg, n], results: results_ty, ..Default::default() });
     let lr = b.rw.ssa().op(lp).regions()[0];
     let (body, bargs) = b.block(lr, &[Type::Index, t.clone(), t.clone()]);
     let (a, cnt) = (bargs[1], bargs[2]);
     b.at = At::End(body);
     let neg = b.cmp(slt, a, zero);
-    let inner = b.op(&scf::If { condition: neg, results: vec![t.clone(), t.clone()], ..Default::default() });
+    let results_ty: Vec<Ty> = vec![b.rw.ssa().interners().legacy_ty(&t); 2];
+    let inner = b.op(&scf::If { condition: neg, results: results_ty, ..Default::default() });
     let ir = b.rw.ssa().op(inner).regions().to_vec();
     let (tb, _) = b.block(ir[0], &[]);
     b.at = At::End(tb);

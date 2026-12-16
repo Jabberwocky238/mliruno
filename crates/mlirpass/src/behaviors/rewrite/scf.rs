@@ -129,7 +129,7 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Type<'s
     rw.create(
         &scf::If {
             condition,
-            results,
+            results: results.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect(),
             ..Default::default()
         },
         before,
@@ -678,7 +678,7 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types.clone(),
+                results: types.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect(),
                 ..Default::default()
             },
             op,
@@ -754,7 +754,7 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                results: types,
+                results: types.iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect(),
                 ..Default::default()
             },
             op,
@@ -813,7 +813,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             // 新循环：第 k 个初值换成 cast 的源，属性照抄
             let mut n = r.clone();
             n.init_args[k] = c.source;
-            n.results[k] = src_ty.clone();
+            n.results[k] = rw.ssa().interners().legacy_ty(&src_ty);
             let new_op = rw.create(&n, op);
             let nr = rw.ssa().op(new_op).region(0);
             let nb = rw.add_block(nr);

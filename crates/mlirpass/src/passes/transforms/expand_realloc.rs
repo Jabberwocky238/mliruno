@@ -21,7 +21,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Attribute, Dim, IntoStatic, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -105,7 +105,8 @@ impl Expansion<'_, '_, '_> {
             None => *r.dynamic_result_size.first().ok_or_else(|| String::from("'memref.realloc' 缺动态大小"))?,
         };
         let cond = { let o = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Type::I1, ..Default::default() }, at); self.result(o) };
-        let iff = self.rw.create_at(&scf::If { condition: cond, results: alloc::vec![r.result.clone()], ..Default::default() }, at);
+        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(&r.result)];
+        let iff = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let regions = self.rw.ssa().op(iff).regions().to_vec();
         let (then_b, else_b) = (self.rw.add_block(regions[0]), self.rw.add_block(regions[1]));
         // 新分配、把旧内容拷进前一段、（释放旧的）

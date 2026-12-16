@@ -586,7 +586,8 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
                 *o = rw.create_value(&arith::AddI { lhs: last, rhs: index, result: Type::Index, ..Default::default() }, op);
             }
             let res_ty = g.result.clone();
-            let i_op = rw.create(&scf::If { condition: cond, results: vec![res_ty.clone()], ..Default::default() }, op);
+            let results_ty: Vec<Ty> = vec![rw.ssa().interners().legacy_ty(&res_ty)];
+            let i_op = rw.create(&scf::If { condition: cond, results: results_ty, ..Default::default() }, op);
             let regions = rw.ssa().op(i_op).regions().to_vec();
             let then_b = rw.add_block(regions[0]);
             let ld = rw.create_at(&vector::LoadOp { base: g.base, indices: offsets.clone(), alignment: g.alignment.clone(), result: one_ty.clone(), ..Default::default() }, At::End(then_b));

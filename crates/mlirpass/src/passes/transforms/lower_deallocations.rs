@@ -14,7 +14,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FunctionType, OpId, Shaped, ShapedKind, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, FunctionType, OpId, Shaped, ShapedKind, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -261,7 +261,8 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     /// `scf.for %i = %lb to %ub step %s iter_args(..)`：返回（op，体块，归纳变量，迭代参数）；体在 `at` 处继续建
     fn for_loop(&mut self, lb: ValueId, ub: ValueId, step: ValueId, init: Vec<ValueId>) -> (OpId, mlircontext::BlockId, ValueId, Vec<ValueId>) {
         let results = alloc::vec![Type::I1; init.len()];
-        let o = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: init.clone(), results, ..Default::default() }, self.at);
+        let results_ty: Vec<Ty> = (&results).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let o = self.rw.create_at(&scf::For { lower_bound: lb, upper_bound: ub, step, init_args: init.clone(), results: results_ty, ..Default::default() }, self.at);
         let r = self.rw.ssa().op(o).regions()[0];
         let b = self.rw.add_block(r);
         let iv = self.rw.add_arg(b, Type::Index);

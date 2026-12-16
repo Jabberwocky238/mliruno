@@ -65,7 +65,7 @@ fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[
     let (dynamic_lower_bound, static_lower_bound) = split(lb);
     let (dynamic_upper_bound, static_upper_bound) = split(ub);
     let (dynamic_step, static_step) = split(step);
-    let results = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect();
+    let results = outputs.iter().map(|&v| rw.ssa().interners().legacy_ty(&type_of(rw.ssa(), v))).collect();
     rw.create(
         &scf::ForallOp {
             dynamic_lower_bound,

@@ -11,7 +11,7 @@ pub struct While {
     pub inits: Vec<ValueId>,
     pub before: RegionId,
     pub after: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for While {
@@ -30,7 +30,7 @@ impl<'a> IRParse<'a> for While {
             op.inits.push(v);
             args.push((name, t.clone(), None));
         }
-        op.results = fty.results.iter().cloned().map(IntoStatic::into_static).collect();
+        op.results = fty.results.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         op.before = p.region_with_entry(ctx, ssa, args)?;
         p.expect_lit("do")?;
         op.after = p.region(ctx, ssa)?;
@@ -45,7 +45,8 @@ impl IRPrint for While {
         let mut out = super::print_assignments(p, " ", &entry, &self.inits);
         let ins: Vec<Type<'_>> = self.inits.iter().map(|v| ssa.value(*v).ty().clone()).collect();
         out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
-        match &self.results[..] {
+        let results: Vec<Type<'_>> = self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect();
+        match &results[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
             ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
         }

@@ -11,7 +11,7 @@ mod ops;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, NamedAttr, OpId, Type, ValueId};
+use mlircontext::{BlockId, NamedAttr, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{builtin, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
@@ -197,7 +197,8 @@ impl Cx<'_, '_, '_> {
             return false;
         }
         let (inits, tys) = self.flatten(&f.init_args, &splits);
-        let n = self.rw.create(&scf::For { init_args: inits, results: tys, ..f.clone() }, op);
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let n = self.rw.create(&scf::For { init_args: inits, results: results_ty, ..f.clone() }, op);
         let (a, b) = (self.rw.ssa().op(op).region(0), self.rw.ssa().op(n).region(0));
         self.rw.swap_regions(a, b);
         let Some(&body) = self.rw.ssa().region(b).blocks().first() else { return false };
@@ -222,7 +223,8 @@ impl Cx<'_, '_, '_> {
                 None => tys.push(self.rw.ssa().value(r).ty().owned()),
             }
         }
-        let n = self.rw.create(&scf::If { results: tys, ..f.clone() }, op);
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let n = self.rw.create(&scf::If { results: results_ty, ..f.clone() }, op);
         for k in 0..2 {
             let (a, b) = (self.rw.ssa().op(op).region(k), self.rw.ssa().op(n).region(k));
             self.rw.swap_regions(a, b);
@@ -254,7 +256,8 @@ impl Cx<'_, '_, '_> {
                 None => tys.push(self.rw.ssa().value(r).ty().owned()),
             }
         }
-        let n = self.rw.create(&scf::While { inits, results: tys, ..w.clone() }, op);
+        let results_ty: Vec<Ty> = (&tys).iter().map(|t| self.rw.ssa().interners().legacy_ty(t)).collect();
+        let n = self.rw.create(&scf::While { inits, results: results_ty, ..w.clone() }, op);
         let nw = self.rw.ssa().op(n).get::<scf::While>().map(|x| (x.before, x.after));
         let Some((nb, na)) = nw else { return false };
         self.rw.swap_regions(w.before, nb);

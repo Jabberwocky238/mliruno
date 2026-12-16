@@ -15,7 +15,7 @@ pub struct ParallelOp {
     #[name = "initVals"]
     pub init_vals: Vec<ValueId>,
     pub region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 /// `(%a, %b)`
@@ -42,10 +42,11 @@ impl<'a> IRParse<'a> for ParallelOp {
             op.init_vals = operands(p, ssa)?;
         }
         if p.eat("->") {
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         for (v, t) in op.init_vals.iter().zip(&op.results) {
-            p.typed(ssa, *v, t.clone());
+            let t = ssa.interners().legacy_type(*t).clone();
+            p.typed(ssa, *v, t);
         }
         let args = ivs.into_iter().map(|n| (n, Type::Index, None)).collect();
         op.region = p.region_with_entry(ctx, ssa, args)?;
@@ -62,7 +63,7 @@ impl IRPrint for ParallelOp {
         if !self.init_vals.is_empty() {
             out.push_str(&format!(" init ({})", p.values(&self.init_vals)));
         }
-        out.push_str(&crate::function::print_results(&self.results, &None));
+        out.push_str(&crate::function::print_results(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>(), &None));
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.region, false));
         out.push_str(&p.attr_dict(&self.attrs, &["operandSegmentSizes"]));

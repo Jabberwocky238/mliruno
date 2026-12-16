@@ -16,7 +16,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, FloatKind, FunctionType, OpId, RegionId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, async_, func, scf};
 use mlirformat::{At, Cursor, Exec, Mapping, SsaCfg};
 
@@ -302,7 +302,7 @@ impl<'c> Rewrite<'c, '_> {
         let c1 = self.index(ssa, 1, at);
         let c2 = self.index(ssa, 2, at);
         let (group, start, end) = (args[0], args[1], args[2]);
-        let w = self.b(ssa).op(&scf::While { inits: alloc::vec![start, end], results: alloc::vec![Type::Index, Type::Index], ..Default::default() }, at);
+        let w = self.b(ssa).op(&scf::While { inits: alloc::vec![start, end], results: alloc::vec![Ty::INDEX, Ty::INDEX], ..Default::default() }, at);
         let rs = ssa.op(w).regions().to_vec();
         let before = ssa.region_mut(rs[0]).add_block();
         let (s0, e0) = (ssa.block_mut(before).add_arg(Type::Index, None), ssa.block_mut(before).add_arg(Type::Index, None));

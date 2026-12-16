@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, func, memref, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -115,7 +115,8 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let shape_ty = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], Type::Index), LayoutMap::Identity, None);
     let sh = rw.create_at(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: shape_ty, ..Default::default() }, at);
     let shape = rw.ssa().op(sh).result(0);
-    let f = rw.create_at(&scf::For { lower_bound: zero, upper_bound: rank, step: one, init_args: vec![one], results: vec![Type::Index], ..Default::default() }, at);
+    let results_ty: Vec<Ty> = vec![Ty::INDEX];
+    let f = rw.create_at(&scf::For { lower_bound: zero, upper_bound: rank, step: one, init_args: vec![one], results: results_ty, ..Default::default() }, at);
     let body = rw.add_block(rw.ssa().op(f).region(0));
     let i = rw.add_arg(body, Type::Index);
     let acc = rw.add_arg(body, Type::Index);

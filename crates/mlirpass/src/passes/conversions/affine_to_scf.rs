@@ -17,7 +17,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Ty, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -352,7 +352,8 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
     let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(&ub.results, false);
     let step = Expand::new(b, &[], 0, at).constant(f.step_value());
     let results = result_types(b, op);
-    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results, ..Default::default() }, at);
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results: results_ty, ..Default::default() }, at);
     let r = take_region(b, f.region, n, 0);
     yields_to_scf(b, r);
     let vs = b.ssa.op(n).results().to_vec();
@@ -382,7 +383,8 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
         }
     };
     let results = result_types(b, op);
-    let n = b.op(&scf::If { condition, results, ..Default::default() }, at);
+    let results_ty: Vec<Ty> = (&results).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let n = b.op(&scf::If { condition, results: results_ty, ..Default::default() }, at);
     let t = take_region(b, i.then_region, n, 0);
     let e = take_region(b, i.else_region, n, 1);
     yields_to_scf(b, t);
@@ -455,7 +457,8 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         init_vals.push(b.value(&arith::Constant { value, result: ty, ..Default::default() }, at));
     }
     let tys: Vec<Type<'static>> = results.iter().map(|&r| b.ty(r)).collect();
-    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: tys.clone(), ..Default::default() }, at);
+    let results_ty: Vec<Ty> = (&tys).iter().map(|t| b.ssa.interners().legacy_ty(t)).collect();
+    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: results_ty, ..Default::default() }, at);
     let r = take_region(b, p.region, n, 0);
     let last = *b.ssa.region(r).blocks().last().expect("循环体有块");
     if let Some(t) = b.ssa.block(last).last_op()

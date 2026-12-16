@@ -4,7 +4,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, RegionId, Type, ValueId};
+use mlircontext::{OpId, RegionId, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, scf};
 use mlirformat::{At, Def, SsaCfg};
 
@@ -77,7 +77,8 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
         let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
         let types: Vec<Type<'static>> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
         let blocks = b.ssa().region(self.region).blocks().to_vec();
-        let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: types, ..Default::default() }, op);
+        let result_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: result_ty, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.region, dst);
         for blk in blocks {
