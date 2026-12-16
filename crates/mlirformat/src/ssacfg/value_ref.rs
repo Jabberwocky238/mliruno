@@ -1,6 +1,6 @@
 //! [`ValueRef`]：值：类型、定义处、使用；`ssa.value(v)` / `ssa.value_mut(v)`
 
-use mlircontext::{BlockId, Ids, Op, OpId, Str, Type, ValueId};
+use mlircontext::{BlockId, Ids, Op, OpId, Str, Ty, Type, ValueId};
 
 use super::def::Def;
 use super::value_use::Use;
@@ -98,8 +98,14 @@ impl<'s, 'a> ValueRef<&'s mut SsaCfg<'a>> {
 
     #[inline]
     pub fn set_ty(&mut self, ty: Type<'a>) {
-        let v = self.id;
         let id = self.ssa.intern_ty(&ty);
+        self.set_handle(id);
+    }
+
+    /// 改类型为驻留句柄 `id`（op 的结果同步改）
+    #[inline]
+    pub(super) fn set_handle(&mut self, id: Ty) {
+        let v = self.id;
         if let Def::Result(op, i) = self.ssa.value(v).def()
             && let Some(n) = self.ssa.ops.get_mut(op)
             && let Some(t) = n.op.result_types_mut().get_mut(i as usize)

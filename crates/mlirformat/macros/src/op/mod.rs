@@ -814,7 +814,13 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
-            ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::format::Reg::to_type(self.#id)); s.result_groups.push(1);),
+            ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::context::ResultTy::Type(::mliruno::format::Reg::to_type(self.#id))); s.result_groups.push(1);),
+            ("results", Arity::One) => quote!(s.results.push(::mliruno::context::ResultTy::from(::core::clone::Clone::clone(&self.#id))); s.result_groups.push(1);),
+            ("results", _) => quote! {
+                let n = s.results.len();
+                s.results.extend(self.#id.iter().cloned().map(::mliruno::context::ResultTy::from));
+                s.result_groups.push((s.results.len() - n) as u32);
+            },
             (_, Arity::One) => quote!(s.#field.push(::core::clone::Clone::clone(&self.#id)); s.#groups.push(1);),
             (_, Arity::Optional | Arity::Variadic) => quote! {
                 let n = s.#field.len();

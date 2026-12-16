@@ -542,7 +542,8 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         // result types, in place
         let results: Vec<ValueId> = self.ssa.node(op).op.results().to_vec();
         for (v, ty) in results.into_iter().zip(st.results) {
-            self.ssa.value_mut(v).set_ty(ty);
+            let ty = ty.intern(&self.ssa.interners);
+            self.ssa.value_mut(v).set_handle(ty);
         }
         Ok(())
     }

@@ -38,7 +38,7 @@ impl IRPrint for ContinuousTileSizesOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[], false);
-        let r = s.results.to_vec();
+        let r: Vec<_> = s.results.iter().map(|x| x.get(ssa.interners()).clone()).collect();
         format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value(self.target).ty(), r[0])
     }
 

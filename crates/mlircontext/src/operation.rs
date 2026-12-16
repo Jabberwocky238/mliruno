@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, Type, ValueId};
+use crate::{Attribute, BlockId, Interners, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, Type, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -379,6 +379,49 @@ impl<'a> Operation<'a> {
     }
 }
 
+/// [`OperationState`] 里的一个结果类型：驻留句柄，或（T45 S3 过渡）旧的结构化类型。
+///
+/// 过渡形式：最后一批手写表单改推句柄的同一提交删去 `Type` 分支，最迟在 S4 收尾（SPEC 12.24.5）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResultTy<'a> {
+    Ty(Ty),
+    Type(Type<'a>),
+}
+
+impl<'a> ResultTy<'a> {
+    /// 结构化的类型（句柄经 `itn` 取）
+    #[inline]
+    pub fn get<'s>(&'s self, itn: &'s Interners) -> &'s Type<'a> {
+        match self {
+            Self::Ty(t) => itn.legacy_type(*t),
+            Self::Type(t) => t,
+        }
+    }
+
+    /// 驻留句柄（已是句柄的直接给出）
+    #[inline]
+    pub fn intern(&self, itn: &Interners) -> Ty {
+        match self {
+            Self::Ty(t) => *t,
+            Self::Type(t) => itn.legacy_ty(t),
+        }
+    }
+}
+
+impl<'a> From<Type<'a>> for ResultTy<'a> {
+    #[inline]
+    fn from(t: Type<'a>) -> Self {
+        Self::Type(t)
+    }
+}
+
+impl From<Ty> for ResultTy<'_> {
+    #[inline]
+    fn from(t: Ty) -> Self {
+        Self::Ty(t)
+    }
+}
+
 /// What an op is made with besides its struct (MLIR's `OperationState`): its operands, result types,
 /// successors (each laid end to end, with the size of each group) and regions (how many in each
 /// group), its discardable attributes and its location
@@ -391,7 +434,7 @@ pub struct OperationState<'a> {
     /// 各组 operand 的个数
     pub operand_groups: SmallVec<[u32; 4]>,
     /// 全部结果类型，各组首尾相接
-    pub results: SmallVec<[Type<'a>; 1]>,
+    pub results: SmallVec<[ResultTy<'a>; 1]>,
     /// 各组结果的个数
     pub result_groups: SmallVec<[u32; 2]>,
     /// 全部后继，各组首尾相接
@@ -428,7 +471,7 @@ impl<'a> OperationState<'a> {
     /// A group of one result
     #[inline]
     pub fn result(mut self, t: Type<'a>) -> Self {
-        self.results.push(t);
+        self.results.push(ResultTy::Type(t));
         self.result_groups.push(1);
         self
     }
@@ -436,8 +479,16 @@ impl<'a> OperationState<'a> {
     #[inline]
     pub fn results(mut self, ts: impl IntoIterator<Item = Type<'a>>) -> Self {
         let n = self.results.len();
-        self.results.extend(ts);
+        self.results.extend(ts.into_iter().map(ResultTy::Type));
         self.result_groups.push((self.results.len() - n) as u32);
+        self
+    }
+
+    /// A group of one result, by its interned handle
+    #[inline]
+    pub fn result_ty(mut self, t: Ty) -> Self {
+        self.results.push(ResultTy::Ty(t));
+        self.result_groups.push(1);
         self
     }
 
@@ -463,7 +514,7 @@ impl<'a> OperationState<'a> {
     }
 
     /// 第 `i` 组结果类型
-    pub fn result_group(&self, i: usize) -> &[Type<'a>] {
+    pub fn result_group(&self, i: usize) -> &[ResultTy<'a>] {
         let start: u32 = self.result_groups[..i].iter().sum();
         &self.results[start as usize..(start + self.result_groups[i]) as usize]
     }
