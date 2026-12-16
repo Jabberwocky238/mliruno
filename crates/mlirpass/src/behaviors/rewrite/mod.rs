@@ -125,9 +125,14 @@ pub(crate) struct DomFacts {
     blocks: Vec<BlockId>,
     /// 算的时候 IR 的控制流版本（[`SsaCfg::cfg_version`]）：版本没变就照样对
     version: u64,
-    /// 按序号的后继 / 前驱（不在本 region 的后继不算；可能有重复边）
-    pub(crate) succs: Vec<Vec<usize>>,
-    pub(crate) preds: Vec<Vec<usize>>,
+    /// 按序号的后继 / 前驱，扁平存放：第 i 块的后继是 `succ_idx[succ_off[i]..succ_off[i + 1]]`（不在本 region 的后继不算；
+    /// 可能有重复边），前驱同理（按前驱序号递增）。重算时原地清空再填，不为每块分配
+    succ_off: Vec<usize>,
+    succ_idx: Vec<usize>,
+    pred_off: Vec<usize>,
+    pred_idx: Vec<usize>,
+    /// 求先序区间用的栈（重算时复用）
+    stack: Vec<(usize, bool)>,
     /// 按序号：是循环头（见 [`Self::loop_header`]）
     /// 各块是不是循环头，查到才算（0 未算、1 否、2 是）：建的时候全算一遍太贵，规则只问少数几个块
     loop_heads: Vec<core::cell::Cell<u8>>,
@@ -139,29 +144,75 @@ pub(crate) struct DomFacts {
 }
 
 impl DomFacts {
-    /// region `r` 的支配关系：块按 region 里的次序编号，后继取各块终结符的后继
-    pub(crate) fn build(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
-        let blocks = ssa.region(r).blocks().to_vec();
-        if blocks.is_empty() {
-            return None;
+    /// 空的一份（缓冲区由 [`Self::rebuild`] 填）
+    fn empty(r: RegionId) -> Self {
+        Self {
+            region: r,
+            index: mlircontext::IdMap::default(),
+            pre: Vec::new(),
+            post: Vec::new(),
+            reach: 0,
+            blocks: Vec::new(),
+            version: u64::MAX,
+            succ_off: Vec::new(),
+            succ_idx: Vec::new(),
+            pred_off: Vec::new(),
+            pred_idx: Vec::new(),
+            stack: Vec::new(),
+            loop_heads: Vec::new(),
+            #[cfg(debug_assertions)]
+            succ: Vec::new(),
+            #[cfg(debug_assertions)]
+            succ_end: Vec::new(),
         }
-        let mut index = mlircontext::IdMap::default();
+    }
+
+    /// 在自己的缓冲区上重算 region `r` 的支配关系（各 `Vec` 清空保容量，不整个丢掉重建）：块按 region 里的次序编号，
+    /// 后继取各块终结符的后继。region 没有块时为假（此时内容作废，版本记成永不命中）
+    fn rebuild(&mut self, ssa: &SsaCfg<'_>, r: RegionId) -> bool {
+        let Self { region, index, pre, post, reach, blocks, version, succ_off, succ_idx, pred_off, pred_idx, stack, loop_heads, .. } = self;
+        *region = r;
+        *version = u64::MAX;
+        blocks.clear();
+        blocks.extend_from_slice(ssa.region(r).blocks());
+        if blocks.is_empty() {
+            return false;
+        }
+        let n = blocks.len();
+        index.clear();
         for (i, &b) in blocks.iter().enumerate() {
             index.insert(b, i);
         }
-        let (mut succ, mut succ_end) = (Vec::new(), Vec::with_capacity(blocks.len()));
-        for &b in &blocks {
-            if let Some(t) = ssa.block(b).last_op() {
-                succ.extend(ssa.op(t).successors().iter().copied());
-            }
-            succ_end.push(succ.len());
+        #[cfg(debug_assertions)]
+        {
+            self.succ.clear();
+            self.succ_end.clear();
         }
-        let succs: Vec<Vec<usize>> = (0..blocks.len()).map(|i| succ[if i == 0 { 0 } else { succ_end[i - 1] }..succ_end[i]].iter().filter_map(|s| index.get(s).copied()).collect()).collect();
-        let dom = moremath::DomTree::new(&succs[..], 0);
-        let n = blocks.len();
-        let (mut pre, mut post) = (alloc::vec![usize::MAX; n], alloc::vec![0; n]);
+        succ_off.clear();
+        succ_idx.clear();
+        succ_off.push(0);
+        for &b in blocks.iter() {
+            if let Some(t) = ssa.block(b).last_op() {
+                for s in ssa.op(t).successors() {
+                    #[cfg(debug_assertions)]
+                    self.succ.push(*s);
+                    if let Some(&j) = index.get(s) {
+                        succ_idx.push(j);
+                    }
+                }
+            }
+            #[cfg(debug_assertions)]
+            self.succ_end.push(self.succ.len());
+            succ_off.push(succ_idx.len());
+        }
+        let dom = moremath::DomTree::new(&Flat { off: succ_off, idx: succ_idx }, 0);
+        pre.clear();
+        pre.resize(n, usize::MAX);
+        post.clear();
+        post.resize(n, 0);
         let mut t = 0;
-        let mut stack = alloc::vec![(0usize, false)];
+        stack.clear();
+        stack.push((0usize, false));
         while let Some((v, done)) = stack.pop() {
             if done {
                 post[v] = t;
@@ -174,29 +225,46 @@ impl DomFacts {
                 stack.push((c, false));
             }
         }
-        let mut preds = alloc::vec![Vec::new(); n];
-        for (v, ss) in succs.iter().enumerate() {
-            for &x in ss {
-                preds[x].push(v);
+        *reach = t;
+        // 前驱：按目标计数再按前驱序号依次放（同原来逐个 push 的次序）
+        pred_off.clear();
+        pred_off.resize(n + 1, 0);
+        for &x in succ_idx.iter() {
+            pred_off[x + 1] += 1;
+        }
+        for i in 0..n {
+            pred_off[i + 1] += pred_off[i];
+        }
+        pred_idx.clear();
+        pred_idx.resize(succ_idx.len(), 0);
+        stack.clear();
+        // 借栈当各目标的写入位置
+        stack.extend(pred_off[..n].iter().map(|&o| (o, false)));
+        for v in 0..n {
+            for &x in &succ_idx[succ_off[v]..succ_off[v + 1]] {
+                pred_idx[stack[x].0] = v;
+                stack[x].0 += 1;
             }
         }
-        let mut f = DomFacts {
-            region: r,
-            index,
-            pre,
-            post,
-            reach: t,
-            blocks,
-            version: ssa.cfg_version(),
-            succs,
-            preds,
-            loop_heads: (0..n).map(|_| core::cell::Cell::new(0)).collect(),
-            #[cfg(debug_assertions)]
-            succ,
-            #[cfg(debug_assertions)]
-            succ_end,
-        };
-        Some(f)
+        loop_heads.clear();
+        loop_heads.resize_with(n, || core::cell::Cell::new(0));
+        *version = ssa.cfg_version();
+        true
+    }
+
+    /// 块数
+    pub(crate) fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// 第 `i` 块的后继（序号）
+    pub(crate) fn succs(&self, i: usize) -> &[usize] {
+        &self.succ_idx[self.succ_off[i]..self.succ_off[i + 1]]
+    }
+
+    /// 第 `i` 块的前驱（序号，递增）
+    pub(crate) fn preds(&self, i: usize) -> &[usize] {
+        &self.pred_idx[self.pred_off[i]..self.pred_off[i + 1]]
     }
 
     /// 第 `i` 块是循环头：有回边进来，即某个前驱块被它支配（从入口出发、不经过它走不到）；自环、入口块有前驱也算。
@@ -307,8 +375,11 @@ impl DomMemo {
             assert!(self.slot.borrow().as_ref().is_some_and(|f| f.matches(ssa)), "控制流变了而 cfg_version 没变");
         }
         if !hit {
-            let f = DomFacts::build(ssa, r)?;
-            *self.slot.borrow_mut() = Some(f);
+            // 原地重算：上一份的缓冲区留着复用，不整个释放再分配
+            let mut slot = self.slot.borrow_mut();
+            if !slot.get_or_insert_with(|| DomFacts::empty(r)).rebuild(ssa, r) {
+                return None;
+            }
         }
         core::cell::Ref::filter_map(self.slot.borrow(), Option::as_ref).ok()
     }
@@ -832,5 +903,21 @@ impl RuleTable {
         let done = self.rules.get(rw.ssa().op(op).data().name()).is_some_and(|h| h.apply(op, rw));
         rw.branch_map = None;
         done
+    }
+}
+
+/// 扁平存放的后继表，给 [`moremath::DomTree`] 当图用
+struct Flat<'g> {
+    off: &'g [usize],
+    idx: &'g [usize],
+}
+
+impl moremath::Graph for Flat<'_> {
+    fn len(&self) -> usize {
+        self.off.len() - 1
+    }
+
+    fn successors(&self, n: usize) -> impl Iterator<Item = usize> + '_ {
+        self.idx[self.off[n]..self.off[n + 1]].iter().copied()
     }
 }

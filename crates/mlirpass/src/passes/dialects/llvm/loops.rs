@@ -50,13 +50,13 @@ impl Flow for Cfg {
 
 impl Flow for crate::behaviors::DomFacts {
     fn len(&self) -> usize {
-        self.succs.len()
+        crate::behaviors::DomFacts::len(self)
     }
     fn succs(&self, i: usize) -> &[usize] {
-        &self.succs[i]
+        crate::behaviors::DomFacts::succs(self, i)
     }
     fn preds(&self, i: usize) -> &[usize] {
-        &self.preds[i]
+        crate::behaviors::DomFacts::preds(self, i)
     }
     fn block(&self, i: usize) -> BlockId {
         crate::behaviors::DomFacts::block(self, i)
