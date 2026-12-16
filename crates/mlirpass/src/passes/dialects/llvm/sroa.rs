@@ -44,6 +44,8 @@ pub struct ScalarReplacementOfAggregates<P = P64> {
     sroa8: bool,
     /// 试验开关 MLIRUNO_EXP_PRESPLIT64：[`presplit`] 也拆 64 位的读写对（见那里）
     presplit64: bool,
+    /// 试验开关 MLIRUNO_EXP_SROAPTR：指针与同宽整数混着读写的分区定成指针类型（见 [`Self::partition`]）
+    sroaptr: bool,
 }
 
 impl<P> Default for ScalarReplacementOfAggregates<P> {
@@ -52,6 +54,7 @@ impl<P> Default for ScalarReplacementOfAggregates<P> {
             width: PhantomData,
             sroa8: std::env::var_os("MLIRUNO_EXP_SROA8").is_some(),
             presplit64: std::env::var_os("MLIRUNO_EXP_PRESPLIT64").is_some(),
+            sroaptr: std::env::var_os("MLIRUNO_EXP_SROAPTR").is_some(),
         }
     }
 }
@@ -636,6 +639,15 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                     None => true,
                 };
                 (len == 8 && tys.iter().all(short)).then(|| Type::int(64))
+            } else if self.sroaptr
+                && let Some(pt) = tys.iter().find(|t| matches!(kind::<P>(t), Some(Kind::Ptr)))
+                && tys.iter().all(|t| matches!(kind::<P>(t), Some(Kind::Ptr)) || matches!(kind::<P>(t), Some(Kind::Int(w)) if u64::from(w) == len * 8))
+            {
+                // 试验开关 MLIRUNO_EXP_SROAPTR：指针与同宽整数混着读写（枚举两个变体共用一个槽：RustcEntry 的 Occupied 放
+                // &mut RawTable、Vacant 放 hash）时分区定成指针，整数读写那边经 inttoptr / ptrtoint（convert）。原来定成整数，
+                // 放指针的那条路要 ptrtoint 栈上 HashMap 的地址，逃逸分析一律当捕获，读出来的指针（ctrl 数组）就证不出指不到
+                // 这个 HashMap，kern::map 主环每圈重读 ctrl / bucket_mask（同 LLVM：它的 SROA 在这种情形下也保留指针）
+                Some((*pt).clone())
             } else if len <= 16 {
                 Some(Type::int(len as u32 * 8))
             } else {
@@ -1085,6 +1097,80 @@ mod tests {
             .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
             .unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 同 [`run`]，SROA 用给定的开关
+    fn run_with(src: &str, pass: ScalarReplacementOfAggregates<crate::alias::P64>) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(pass).add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    fn sroaptr() -> ScalarReplacementOfAggregates<crate::alias::P64> {
+        ScalarReplacementOfAggregates { sroaptr: true, ..ScalarReplacementOfAggregates::new() }
+    }
+
+    /// SROAPTR：枚举两个变体共用一个 8 字节槽，一条路放指针、一条路放 i64（RustcEntry 的 Occupied / Vacant）。关着时分区定成
+    /// i64、放指针那条路 ptrtoint 指针本身（逃逸分析当捕获）；开着时分区定成指针，整数那条路 inttoptr，指针不再被转成整数。两种都提升
+    #[test]
+    fn ptr_and_int_share_slot() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr, %h: i64, %c: i1) -> i64 {
+  %n = llvm.mlir.constant(8 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.store %p, %a : !llvm.ptr, !llvm.ptr
+  llvm.br ^bb3
+^bb2:
+  llvm.store %h, %a : i64, !llvm.ptr
+  llvm.br ^bb3
+^bb3:
+  %x = llvm.load %a : !llvm.ptr -> i64
+  llvm.return %x : i64
+}
+"#;
+        let off = run(src);
+        assert!(!off.contains("llvm.alloca") && off.contains("llvm.ptrtoint %arg0"), "{off}");
+        let on = run_with(src, sroaptr());
+        assert!(!on.contains("llvm.alloca") && !on.contains("llvm.ptrtoint %arg0") && on.contains("llvm.inttoptr"), "{on}");
+    }
+
+    /// SROAPTR 开着时短向量与 i64 混着的槽照旧定成 i64、向量经 bitcast（不受指针那条规则影响），指针与短向量混着的槽也照旧提升
+    #[test]
+    fn sroaptr_keeps_vector_mixes() {
+        let vec_i64 = r#"llvm.func @f(%v: vector<2xi32>) -> i64 {
+  %n = llvm.mlir.constant(8 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.store %v, %a : vector<2xi32>, !llvm.ptr
+  %x = llvm.load %a : !llvm.ptr -> i64
+  llvm.return %x : i64
+}
+"#;
+        let got = run_with(vec_i64, sroaptr());
+        assert!(got.contains("llvm.bitcast") && !got.contains("llvm.alloca"), "{got}");
+        let ptr_vec = r#"llvm.func @f(%p: !llvm.ptr, %v: vector<2xi32>, %c: i1) -> vector<2xi32> {
+  %n = llvm.mlir.constant(8 : i64) : i64
+  %a = llvm.alloca %n x i8 {alignment = 8 : i64} : (i64) -> !llvm.ptr
+  llvm.cond_br %c, ^bb1, ^bb2
+^bb1:
+  llvm.store %p, %a : !llvm.ptr, !llvm.ptr
+  llvm.br ^bb3
+^bb2:
+  llvm.store %v, %a : vector<2xi32>, !llvm.ptr
+  llvm.br ^bb3
+^bb3:
+  %x = llvm.load %a : !llvm.ptr -> vector<2xi32>
+  llvm.return %x : vector<2xi32>
+}
+"#;
+        for got in [run(ptr_vec), run_with(ptr_vec, sroaptr())] {
+            assert!(!got.contains("llvm.alloca"), "{got}");
+        }
     }
 
     /// lifetime 标记不挡拆分：能拆的槽连标记一起拆掉、提升；地址被调用拿走、拆不动的槽保留标记给栈着色
