@@ -140,10 +140,7 @@ fn num_of(t: &Type<'_>, name: &str) -> Result<Option<u8>, ()> {
 /// 编号为 `num` 的 `!<name>` 类型
 fn type_of<'a>(name: &'a str, num: Option<u8>) -> Type<'a> {
     let params = match num {
-        Some(n) => vec![Attribute::Int {
-            lit: Str::from(format!("{n}")),
-            ty: None,
-        }],
+        Some(n) => vec![Attribute::bare_int(i64::from(n))],
         None => vec![],
     };
     Type::Extended(Box::new(Extended { name: Str::from(name), body: None, params }))

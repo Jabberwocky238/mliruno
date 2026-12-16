@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, IntoStatic, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, tensor};
 
 use super::super::region_branch::Bound;
@@ -32,10 +32,7 @@ pub(super) fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
 
 /// 维分组写回属性（与读入的一样，整数不带类型）
 pub(crate) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
-    let int = |i: usize| Attribute::Int {
-        lit: Str::from(alloc::format!("{i}")),
-        ty: None,
-    };
+    let int = |i: usize| Attribute::bare_int(i as i64);
     Attribute::Array(gs.iter().map(|g| Attribute::Array(g.iter().map(|&i| int(i)).collect())).collect())
 }
 

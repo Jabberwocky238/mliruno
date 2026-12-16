@@ -142,10 +142,7 @@ impl TryFrom<&Type<'_>> for Gpr {
 impl From<Gpr> for Type<'_> {
     fn from(r: Gpr) -> Self {
         let params = match r.num {
-            Some(n) => vec![Attribute::Int {
-                lit: Str::from(format!("{n}")),
-                ty: None,
-            }],
+            Some(n) => vec![Attribute::bare_int(i64::from(n))],
             None => vec![],
         };
         Type::Extended(Box::new(Extended {
@@ -290,10 +287,7 @@ impl TryFrom<&Type<'_>> for Fpr {
 impl From<Fpr> for Type<'_> {
     fn from(r: Fpr) -> Self {
         let params = match r.num {
-            Some(n) => vec![Attribute::Int {
-                lit: Str::from(format!("{n}")),
-                ty: None,
-            }],
+            Some(n) => vec![Attribute::bare_int(i64::from(n))],
             None => vec![],
         };
         Type::Extended(Box::new(Extended {
