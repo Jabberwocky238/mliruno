@@ -465,8 +465,17 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
         // 一边是装出的常数（32 位有符号放得下）：`imul r, r, imm32`（同 LLVM），常数不占寄存器——kern::ops::div32_const 的
         // 魔数、除数原来各占一个寄存器，环里放不下就溢出到栈、每次 `mov rax, [rsp]` 读回来再乘
+        // 常数可能还没选成 `mov r, imm`：还是包着 llvm 常量的 unrealized_conversion_cast（同 aarch64 splat 的 3b3c60702；
+        // div32_const 环里 `mov r12, 0x51eb851f; imul r11, r12` 因此没折）
         let konst = |e: &Self, v: ValueId| {
-            e.rw.ssa().value(v).defining::<x86::MovRi>().filter(|m| m.old.is_none()).map(|m| m.imm).filter(|&k| i32::try_from(k).is_ok())
+            let ssa = e.rw.ssa();
+            let direct = ssa.value(v).defining::<x86::MovRi>().filter(|m| m.old.is_none()).map(|m| m.imm);
+            let via_cast = || {
+                let c = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()?;
+                let [x] = c.inputs[..] else { return None };
+                e.const_int(x)
+            };
+            direct.or_else(via_cast).filter(|&k| i32::try_from(k).is_ok())
         };
         let (x, k) = match (konst(self, b), konst(self, a)) {
             (Some(k), _) => (a, Some(k)),
