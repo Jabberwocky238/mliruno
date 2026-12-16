@@ -554,7 +554,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     /// 把 `bundle` 从它的寄存器上拆下（不进队列）
-    fn unassign_bundle(&mut self, bundle: LiveBundleIndex) {
+    pub(super) fn unassign_bundle(&mut self, bundle: LiveBundleIndex) {
         let Some(preg) = self.ctx.bundles[bundle].allocation.as_reg() else { return };
         self.ctx.bundles[bundle].allocation = crate::Allocation::none();
         for unit in self.env.units(preg) {

@@ -255,6 +255,46 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         self.ctx.bundles[bundle].cached_spill_weight()
     }
 
+    /// 没拿到提示寄存器、分到了 `alloc` 时（LLVM RAGreedy::tryAssign 的 canEvictHintInterference）：提示寄存器上的干涉
+    /// `conflicts` 都能驱逐（不是固定的、权重低于本段、自己不以这个寄存器为提示）时，驱逐它们改拿提示寄存器——错过提示就要在
+    /// 各处多拷贝（json Value::serialize 的返回值块参数：11 个前驱各 `add x1, x0`、出口 `add x0, x1`，因为 x0 先被一个
+    /// 权重更低、没有提示的段按遍历次序拿走）。返回最终的分配
+    fn take_hint_by_eviction(&mut self, bundle: LiveBundleIndex, hint: PReg, alloc: Allocation, conflicts: &[LiveBundleIndex]) -> Allocation {
+        if hint == PReg::invalid() || conflicts.is_empty() || alloc.as_reg() == Some(hint) {
+            return alloc;
+        }
+        let ours = self.bundle_spill_weight(bundle);
+        let evictable = conflicts.iter().all(|&b| {
+            let d = &self.ctx.bundles[b];
+            !d.cached_fixed() && d.cached_spill_weight() < ours && self.ctx.spillsets[d.spillset].hint != hint
+        });
+        if !evictable {
+            return alloc;
+        }
+        self.unassign_bundle(bundle);
+        let mut tmp = LiveBundleVec::new();
+        match self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp) {
+            AllocRegResult::Allocated(_) => {}
+            _ => {
+                let mut evict: SmallVec<[LiveBundleIndex; 4]> = conflicts.iter().copied().collect();
+                evict.sort_unstable();
+                evict.dedup();
+                for b in evict {
+                    self.evict_bundle(b);
+                }
+                let r = self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(hint.index()), None, &mut tmp);
+                if !matches!(r, AllocRegResult::Allocated(_)) {
+                    // 驱逐后提示寄存器仍不空（不该发生）：回到原来的寄存器
+                    let r = self.try_to_allocate_bundle_to_reg(bundle, PRegIndex::new(alloc.as_reg().unwrap().index()), None, &mut tmp);
+                    debug_assert!(matches!(r, AllocRegResult::Allocated(_)));
+                    return alloc;
+                }
+            }
+        }
+        trace!(" -> took hint {:?} by evicting {:?}", hint, conflicts);
+        Allocation::reg(hint)
+    }
+
     pub fn maximum_spill_weight_in_bundle_set(&self, bundles: &[LiveBundleIndex]) -> u32 {
         trace!("maximum_spill_weight_in_bundle_set: {:?}", bundles);
         let m = bundles
@@ -1068,6 +1108,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             lowest_cost_evict_conflict_set.clear();
 
             let mut lowest_cost_split_conflict_cost: Option<u32> = None;
+            // 提示寄存器上的干涉（LLVM RAGreedy::tryAssign / canEvictHintInterference）
+            let mut hint_conflicts: SmallVec<[LiveBundleIndex; 4]> = SmallVec::new();
             let mut lowest_cost_split_conflict_point = ProgPoint::before(Inst::new(0));
             let mut lowest_cost_split_conflict_reg = PReg::invalid();
 
@@ -1110,6 +1152,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 ) {
                     AllocRegResult::Allocated(alloc) => {
                         trace!(" -> allocated to any {:?}", preg_idx);
+                        let alloc = self.take_hint_by_eviction(bundle, hint, alloc, &hint_conflicts);
                         self.ctx.spillsets[self.ctx.bundles[bundle].spillset].hint =
                             alloc.as_reg().unwrap();
                         // Success, return scratch memory to context and finish
@@ -1123,6 +1166,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         );
 
                         let conflict_cost = self.maximum_spill_weight_in_bundle_set(bundles);
+                        if hint != PReg::invalid() && preg == hint {
+                            hint_conflicts.extend(bundles.iter().copied());
+                        }
 
                         if lowest_cost_evict_conflict_cost.is_none()
                             || conflict_cost < lowest_cost_evict_conflict_cost.unwrap()
