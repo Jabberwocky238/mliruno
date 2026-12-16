@@ -39,7 +39,7 @@ fn grid_attr(name: &str) -> Attribute<'static> {
 
 /// `[[0], [], [1, 2]]` 形式的网格轴组属性（上游 `GridAxesArrayAttr`）
 fn axes_attr(groups: &[Vec<i64>]) -> Attribute<'static> {
-    Attribute::Array(groups.iter().map(|g| Attribute::Array(g.iter().map(|&x| Attribute::Int { lit: Str::from(format!("{x}")), ty: None }).collect())).collect())
+    Attribute::Array(groups.iter().map(|g| Attribute::Array(g.iter().map(|&x| Attribute::bare_int(x)).collect())).collect())
 }
 
 /// 网格第 `axis` 维的大小
