@@ -57,6 +57,8 @@ impl<'a> IRParse<'a> for ExpressionOp {
 }
 
 impl IRPrint for ExpressionOp {
+    const CUSTOM_SHADOW_ARGS: bool = true;
+
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" ");
         out.push_str(&p.values(&self.defs));

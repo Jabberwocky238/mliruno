@@ -802,6 +802,8 @@ fn generic_only(s: &Schema) -> TokenStream {
         }
 
         impl ::mliruno::format::IRPrint for #ident {
+            const CUSTOM_PRINT: bool = false;
+
             fn ir_print(&self, _: &::mliruno::context::Context, _: &::mliruno::format::SsaCfg<'_>, _: &::mliruno::format::Printer<'_>) -> ::std::string::String {
                 ::std::string::String::new()
             }

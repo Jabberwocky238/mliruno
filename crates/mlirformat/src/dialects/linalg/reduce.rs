@@ -47,6 +47,8 @@ impl<'a> IRParse<'a> for Reduce {
 }
 
 impl IRPrint for Reduce {
+    const CUSTOM_ARG_NAMES: bool = true;
+
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let half = self.operands.len() / 2;
         let short = short_payload(ssa, self.combiner, true);

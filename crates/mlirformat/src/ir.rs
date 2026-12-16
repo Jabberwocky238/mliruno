@@ -18,6 +18,13 @@ pub trait IRParse<'a> {
 ///
 /// op 打印的是名字之后的 custom 形式（含开头的空格，没有内容则为空串）；值的名字、region 由打印器给出。
 pub trait IRPrint {
+    /// 是否覆盖了 [`IRPrint::arg_names`]；覆盖时须置 `true`（注册表按它决定要不要为此物化结构体，免得每个 op 单态化一份空包装）
+    const CUSTOM_ARG_NAMES: bool = false;
+    /// 是否覆盖了 [`IRPrint::shadow_args`]；覆盖时须置 `true`（同上）
+    const CUSTOM_SHADOW_ARGS: bool = false;
+    /// 能否写成 custom 形式；`#[mlir::op(.., generic_only)]` 为 `false`（[`IRPrint::custom`] 恒为假），注册表就不为打印物化结构体
+    const CUSTOM_PRINT: bool = true;
+
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
 
     /// 这个 op 能不能写成 custom 形式；不能时（`#[mlir::op(.., generic_only)]`，或 `generic_when = f` 为真）

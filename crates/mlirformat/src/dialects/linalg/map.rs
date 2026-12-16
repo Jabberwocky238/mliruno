@@ -37,6 +37,8 @@ impl<'a> IRParse<'a> for Map {
 }
 
 impl IRPrint for Map {
+    const CUSTOM_ARG_NAMES: bool = true;
+
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let short = short_payload(ssa, self.mapper, false);
         let mut out = short.map(|op| print_short(p, ssa, op)).unwrap_or_default();

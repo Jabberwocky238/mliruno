@@ -77,6 +77,8 @@ impl<'a> IRParse<'a> for Generic {
 }
 
 impl IRPrint for Generic {
+    const CUSTOM_ARG_NAMES: bool = true;
+
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(" {");
         if let Some(d) = &self.doc {

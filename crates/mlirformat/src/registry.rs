@@ -60,30 +60,57 @@ fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &m
     Ok(<T as Op<'a>>::state(&t))
 }
 
+// 结果名、块参数名、遮蔽、custom 打印：绝大多数 op 不覆盖，`IrFns::OF` 按常量（`CUSTOM_*`）选——不覆盖的填下面的
+// 非泛型共享函数，不再为每个 op 单态化一份"物化结构体再返回空"的包装。单测构建（cfg(test)）一律选泛型版本，
+// 由它核对常量没有漏设（覆盖了方法却没置常量就报错）。
+
 fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
-    T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa)).map(|t| t.ir_print(ctx, ssa, p))
+    let t = T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa))?;
+    assert!(<T as IRPrint>::CUSTOM_PRINT, "{}.{} 能写成 custom 形式，但 IRPrint::CUSTOM_PRINT 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
+    Some(t.ir_print(ctx, ssa, p))
+}
+
+fn no_print(_: &Operation<'_>, _: &Context, _: &SsaCfg<'_>, _: &Printer<'_>) -> Option<String> {
+    None
 }
 
 fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-    // 不起自己的名字的 op（绝大多数）不必为此转成结构体；debug 构建下照样转一次，核对常量没有漏设
+    let names = T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default();
     if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
-        debug_assert!(
-            T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
-            "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false",
-            <T as Op<'_>>::DIALECT,
-            <T as Op<'_>>::NAME
-        );
+        assert!(names.iter().all(Option::is_none), "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
         return Vec::new();
     }
-    T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default()
+    names
+}
+
+fn no_result_names(_: &Operation<'_>, _: &SsaCfg<'_>) -> Vec<Option<String>> {
+    Vec::new()
 }
 
 fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
-    T::from_op(op, ssa.interners()).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
+    let names = T::from_op(op, ssa.interners()).map(|t| t.arg_names(ssa, region)).unwrap_or_default();
+    if !<T as IRPrint>::CUSTOM_ARG_NAMES {
+        assert!(names.iter().all(Option::is_none), "{}.{} 覆盖了 arg_names，但 IRPrint::CUSTOM_ARG_NAMES 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
+        return Vec::new();
+    }
+    names
+}
+
+fn no_arg_names(_: &Operation<'_>, _: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
+    Vec::new()
 }
 
 fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
-    T::from_op(op, ssa.interners()).map(|t| t.shadow_args(ssa, region)).unwrap_or_default()
+    let vals = T::from_op(op, ssa.interners()).map(|t| t.shadow_args(ssa, region)).unwrap_or_default();
+    if !<T as IRPrint>::CUSTOM_SHADOW_ARGS {
+        assert!(vals.is_empty(), "{}.{} 覆盖了 shadow_args，但 IRPrint::CUSTOM_SHADOW_ARGS 为 false", <T as Op<'_>>::DIALECT, <T as Op<'_>>::NAME);
+        return Vec::new();
+    }
+    vals
+}
+
+fn no_shadow_args(_: &Operation<'_>, _: &SsaCfg<'_>, _: usize) -> Vec<ValueId> {
+    Vec::new()
 }
 
 fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>, itn: &Interners) -> Option<OperationState<'a>> {
@@ -111,10 +138,10 @@ fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
     const OF: Self = Self {
         parse: ir_parse::<T>,
-        print: ir_print::<T>,
-        result_names: ir_result_names::<T>,
-        arg_names: ir_arg_names::<T>,
-        shadow_args: ir_shadow_args::<T>,
+        print: if cfg!(test) || <T as IRPrint>::CUSTOM_PRINT { ir_print::<T> } else { no_print },
+        result_names: if cfg!(test) || <T as Op<'static>>::CUSTOM_RESULT_NAMES { ir_result_names::<T> } else { no_result_names },
+        arg_names: if cfg!(test) || <T as IRPrint>::CUSTOM_ARG_NAMES { ir_arg_names::<T> } else { no_arg_names },
+        shadow_args: if cfg!(test) || <T as IRPrint>::CUSTOM_SHADOW_ARGS { ir_shadow_args::<T> } else { no_shadow_args },
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
         verify: ir_verify::<T>,
