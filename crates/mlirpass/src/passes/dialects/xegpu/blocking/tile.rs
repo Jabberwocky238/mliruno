@@ -7,7 +7,8 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::{vector, xegpu};
 
 use super::super::common::fixed_dims;
-use super::super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::super::layout::{LayoutOps, TensorDesc};
 use super::super::recover::Layouts;
 use crate::PassCx;
 
@@ -65,8 +66,8 @@ pub(super) fn op_tile(cx: PassCx<'_>, ssa: &SsaCfg<'_>, ls: &mut Layouts, op: Op
         return operand_tile(ssa, ls, op, 0);
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        let i = Layout::of_attr(&c.input_layout).map(|l| l.inst_data()).unwrap_or_default();
-        let t = Layout::of_attr(&c.target_layout).map(|l| l.inst_data()).unwrap_or_default();
+        let i = Layout::of(&c.input_layout).map(|l| l.inst_data()).unwrap_or_default();
+        let t = Layout::of(&c.target_layout).map(|l| l.inst_data()).unwrap_or_default();
         return Some(if i.iter().product::<i64>() >= t.iter().product::<i64>() { i } else { t });
     }
     if let Some(d) = r.get::<xegpu::DpasOp>() {
@@ -163,6 +164,6 @@ pub(super) fn needs_unroll(ssa: &SsaCfg<'_>, ls: &mut Layouts, op: OpId) -> bool
     let operands = (0..n).any(|i| operand_tile(ssa, ls, op, i).is_some_and(|t| unrollable(r.operand(i), &t)));
     let res = results.iter().any(|&v| result_tile(ssa, ls, v).is_some_and(|t| unrollable(v, &t)));
     // 带 `inst_data` 的 `convert_layout` 要去掉它；标量的直接用源（上游的展开规则也会处理）
-    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(&c.result).is_none() || Layout::of_attr(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
+    let convert = r.get::<xegpu::ConvertLayoutOp>().is_some_and(|c| fixed_dims(&c.result).is_none() || Layout::of(&c.target_layout).is_some_and(|l| !l.inst_data().is_empty()));
     operands || res || convert
 }

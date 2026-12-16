@@ -59,9 +59,11 @@ mod store_matrix;
 mod store_nd;
 mod store;
 mod truncf;
+mod layout_attr;
 
 use constraints::{CreateNdDesc, PrefetchNd, LoadNd, StoreNd, Prefetch, LoadGather, StoreScatter, Dpas, ConvertLayout, LoadMatrix, StoreMatrix, Truncf, DpasMx, AtomicRmw, CreateMemDesc, XeGPU_Nbarrier, AllocNbarrier, Fence, TensorDescType, XeGPU_GatherScatterBaseAddrType, XeGPU_SlmMemRef, LoadMatrixElem, StoreMatrixElem};
 pub use alloc_nbarrier::AllocNbarrierOp;
+pub use layout_attr::{DistributeLayout, LayoutAttr};
 pub use atomic_rmw::AtomicRMWOp;
 pub use convert_layout::ConvertLayoutOp;
 pub use create_mem_desc::CreateMemDescOp;

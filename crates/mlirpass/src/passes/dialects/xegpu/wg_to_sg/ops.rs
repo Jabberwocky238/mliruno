@@ -12,7 +12,8 @@ use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{At, Mapping};
 
 use super::super::common::{Ofr, fixed_dims, mixed, split_mixed};
-use super::super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr};
+use super::super::layout::{LayoutOps, TensorDesc};
 use super::coords::{self, Bin, as_ofr};
 use super::Cx;
 use crate::behaviors::vector_combine;
@@ -22,7 +23,7 @@ fn ints(a: &Attribute<'_>) -> Vec<i64> {
 }
 
 fn of(a: Option<&Attribute<'_>>) -> Option<Layout> {
-    a.and_then(Layout::of_attr)
+    a.and_then(Layout::of)
 }
 
 fn wg(a: Option<&Attribute<'_>>) -> Option<Layout> {
@@ -713,7 +714,7 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         slm_shape[d as usize] = sg_layout[d as usize];
         slm_data[d as usize] = 1;
     }
-    let plain = |data: &[i64]| Layout::Plain(vec![(String::from("sg_layout"), list(&sg_layout)), (String::from("sg_data"), list(data))]);
+    let plain = |data: &[i64]| Layout::Plain(LayoutAttr { sg_layout: Some(sg_layout.clone()), sg_data: Some(data.to_vec()), ..LayoutAttr::default() });
     let Some(md) = slm(c, &slm_shape, &elem, op) else { return false };
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Type::Index, ..Default::default() }, op);
     let Some(stores) = coords::coords(c.rw, &plain(&slm_data), id, &slm_shape, op) else { return false };
@@ -747,7 +748,3 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     true
 }
 
-fn list(v: &[i64]) -> String {
-    let xs: Vec<String> = v.iter().map(|x| alloc::format!("{x}")).collect();
-    alloc::format!("[{}]", xs.join(", "))
-}

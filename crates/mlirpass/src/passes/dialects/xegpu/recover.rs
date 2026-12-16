@@ -12,10 +12,11 @@ use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{Def, SsaCfg};
 
 use super::common::fixed_dims;
-use super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::layout::{LayoutOps, TensorDesc};
 
 fn of(a: Option<&mlircontext::Attribute<'_>>) -> Option<Layout> {
-    a.and_then(Layout::of_attr)
+    a.and_then(Layout::of)
 }
 
 /// 锚点 op 的结果布局；不是锚点时为 `None`
@@ -31,7 +32,7 @@ fn anchor_result(ssa: &SsaCfg<'_>, op: OpId) -> Option<Option<Layout>> {
         return Some(of(d.layout_cd.as_ref()));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        return Some(Layout::of_attr(&c.target_layout));
+        return Some(Layout::of(&c.target_layout));
     }
     if let Some(l) = r.get::<xegpu::LoadGatherOp>() {
         return Some(of(l.layout.as_ref()));
@@ -81,10 +82,10 @@ fn anchor_operand(ssa: &SsaCfg<'_>, op: OpId, idx: usize) -> Option<Option<Layou
         if d.scale_b.is_some() {
             ls.push(d.layout_b_scale.as_ref());
         }
-        return Some(ls.get(idx).copied().flatten().and_then(Layout::of_attr));
+        return Some(ls.get(idx).copied().flatten().and_then(Layout::of));
     }
     if let Some(c) = r.get::<xegpu::ConvertLayoutOp>() {
-        return Some(Layout::of_attr(&c.input_layout));
+        return Some(Layout::of(&c.input_layout));
     }
     if let Some(l) = r.get::<xegpu::LoadNdOp>() {
         return Some(if idx == 0 { of(l.layout.as_ref()) } else { None });

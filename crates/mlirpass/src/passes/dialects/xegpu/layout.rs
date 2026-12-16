@@ -1,12 +1,14 @@
-//! `#xegpu.layout` / `#xegpu.slice` 布局属性与 `!xegpu.tensor_desc` 类型。上游是结构化的属性 / 类型，这里的 IR 里
-//! 是不透明文本（别名已展开）：按文本解析成下面的结构，改完再写回文本
+//! `!xegpu.tensor_desc` 类型（IR 里是不透明文本，按文本解析，改完再写回）与布局的变换。
+//! 布局 `#xegpu.layout` / `#xegpu.slice` 的数据（读写、各项）在 xegpu 方言（[`Layout`] = `DistributeLayout`），
+//! 这里是 pass 用到的变换（MLIR `DistributeLayoutAttr` 的成员函数）：读字段，不读文本。
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, Str, Type};
+use mlircontext::{Extended, Str, Type};
+use mlirformat::dialects::xegpu::{DistributeLayout as Layout, LayoutAttr};
 
 /// 顶层逗号切分（括号、尖括号、方括号、花括号与引号里的逗号不切）
 fn split_top(s: &str) -> Vec<&str> {
@@ -28,109 +30,72 @@ fn split_top(s: &str) -> Vec<&str> {
     out
 }
 
-/// `[1, 2]`
-fn ints(s: &str) -> Option<Vec<i64>> {
-    let body = s.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
-    if body.is_empty() {
-        return Some(Vec::new());
-    }
-    body.split(',').map(|x| x.trim().parse().ok()).collect()
-}
-
-fn list(v: &[i64]) -> String {
-    let xs: Vec<String> = v.iter().map(|x| format!("{x}")).collect();
-    format!("[{}]", xs.join(", "))
-}
-
-/// `#name<body>` 形式的属性
-fn extended_attr(text: &str) -> Attribute<'static> {
-    let name_end = text.find('<').unwrap_or(text.len());
-    let ext = Extended { name: Str::from(String::from(&text[1..name_end])), body: Some(Str::from(String::from(&text[name_end..]))), params: Vec::new() };
-    Attribute::Extended { ext: Box::new(ext), ty: None }
-}
-
-/// 布局（MLIR `DistributeLayoutAttr`）
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Layout {
-    /// `#xegpu.layout<键 = 值, ..>`：按书写顺序保留各项的原文
-    Plain(Vec<(String, String)>),
-    /// `#xegpu.slice<父布局, dims = [..]>`
-    Slice(Box<Layout>, Vec<i64>),
-}
-
-impl Layout {
-    fn parse(text: &str) -> Option<Self> {
-        let t = text.trim();
-        if let Some(body) = t.strip_prefix("#xegpu.layout<").and_then(|b| b.strip_suffix('>')) {
-            let mut fields = Vec::new();
-            for part in split_top(body).into_iter().filter(|p| !p.is_empty()) {
-                let (k, v) = part.split_once('=')?;
-                fields.push((String::from(k.trim()), String::from(v.trim())));
-            }
-            return Some(Self::Plain(fields));
-        }
-        let body = t.strip_prefix("#xegpu.slice<")?.strip_suffix('>')?;
-        let parts = split_top(body);
-        let [parent, dims] = parts.as_slice() else { return None };
-        let dims = ints(dims.strip_prefix("dims")?.trim_start().strip_prefix('=')?)?;
-        Some(Self::Slice(Box::new(Self::parse(parent)?), dims))
-    }
-
-    /// 属性是布局时解析出来
-    pub(super) fn of_attr(a: &Attribute<'_>) -> Option<Self> {
-        let Attribute::Extended { ext, .. } = a else { return None };
-        if !matches!(&*ext.name, "xegpu.layout" | "xegpu.slice") {
-            return None;
-        }
-        Self::parse(&format!("#{}{}", ext.name, ext.body.as_deref().unwrap_or("")))
-    }
-
-    fn text(&self) -> String {
-        match self {
-            Self::Plain(fields) => {
-                let xs: Vec<String> = fields.iter().map(|(k, v)| format!("{k} = {v}")).collect();
-                format!("#xegpu.layout<{}>", xs.join(", "))
-            }
-            Self::Slice(parent, dims) => format!("#xegpu.slice<{}, dims = {}>", parent.text(), list(dims)),
-        }
-    }
-
-    pub(super) fn attr(&self) -> Attribute<'static> {
-        extended_attr(&self.text())
-    }
-
+/// 布局的变换（MLIR `DistributeLayoutAttr` 的成员函数），实现在 [`Layout`] 上
+pub(super) trait LayoutOps: Sized {
     /// 只有 `lane_layout`、`lane_data`（与可选的 `order`）的布局
-    pub(super) fn lanes(lane_layout: &[i64], lane_data: &[i64], order: Option<String>) -> Self {
-        let mut fields = alloc::vec![(String::from("lane_layout"), list(lane_layout)), (String::from("lane_data"), list(lane_data))];
-        if let Some(o) = order {
-            fields.push((String::from("order"), o));
-        }
-        Self::Plain(fields)
+    fn lanes(lane_layout: &[i64], lane_data: &[i64], order: Option<Vec<i64>>) -> Self;
+    /// 切掉 `dims` 的切片布局
+    fn slice(self, dims: &[i64]) -> Self;
+    /// 某项去掉各层切片维后的值（MLIR `getEffectiveLaneLayoutAsInt` 等）
+    fn effective(&self, key: &str) -> Option<Vec<i64>>;
+    fn lane_layout(&self) -> Vec<i64>;
+    fn lane_data(&self) -> Vec<i64>;
+    /// 去掉切片维后的 `inst_data`（MLIR `getEffectiveInstDataAsInt`）；没有时为空
+    fn inst_data(&self) -> Vec<i64>;
+    /// 去掉 `inst_data`（MLIR `dropInstData`）；什么都不剩时为 `None`
+    fn drop_inst_data(&self) -> Option<Self>;
+    /// 维度重排（MLIR `transposeDims`，只做非切片布局）
+    fn transpose_dims(&self, perm: &[i64]) -> Option<Self>;
+    /// 把 `dims` 维的 `sg_data`、`inst_data`、`lane_data` 设成 1（MLIR `setUnitDimData`）
+    fn set_unit_dim_data(&self, dims: &[i64]) -> Option<Self>;
+    /// 最后一维的 `sg_data`、`inst_data`、`lane_data` 按 `f` 改（MLIR `setDimData(rank - 1, ..)`，只做非切片布局）
+    fn map_last_data(&self, f: impl Fn(i64) -> i64) -> Option<Self>;
+    /// 去掉最后一维（MLIR `dropDims({rank - 1})`，只做非切片布局）
+    fn drop_last_dim(&self) -> Option<Self>;
+    /// 子组级（MLIR `isForSubgroup`：没有 `sg_layout`）
+    fn for_subgroup(&self) -> bool;
+    /// 工作组级（MLIR `isForWorkgroup`：有 `sg_layout`）
+    fn for_workgroup(&self) -> bool;
+    /// 去掉切片维后的 `sg_layout`（MLIR `getEffectiveSgLayoutAsInt`）
+    fn sg_layout(&self) -> Vec<i64>;
+    /// 去掉切片维后的 `sg_data`；没写时为空
+    fn sg_data(&self) -> Vec<i64>;
+    /// 去掉 `sg_layout`、`sg_data`（MLIR `dropSgLayoutAndData`）；什么都不剩时为 `None`
+    fn drop_sg_layout_and_data(&self) -> Option<Self>;
+    /// 根布局的秩
+    fn root_rank(&self) -> usize;
+    /// 展平成根布局 + 根布局下标里的切片维（MLIR `SliceAttr::flatten`）
+    fn flatten(&self) -> (Self, Vec<i64>);
+    /// 根布局的 `order`（没写时为逆序 `[r-1, .., 0]`）
+    fn root_order(&self) -> Vec<i64>;
+    /// 去掉切片维、重新编号后的 `order`（MLIR `getEffectiveOrderAsInt`）
+    fn effective_order(&self) -> Vec<i64>;
+    /// 每个子组分到的形状（MLIR `computeDistributedShape`，只做工作组级）
+    fn distributed_shape(&self, shape: &[i64]) -> Option<Vec<i64>>;
+    /// 子组的形状与块数（MLIR `getSgShapeAndCount`）：分不了时为原形状、1 块
+    fn sg_shape_and_count(&self, shape: &[i64]) -> (Vec<i64>, usize);
+    /// 子组号 `id` 拆成各维下标（按根布局的 `order`，再去掉切片维）
+    fn static_ids(&self, id: i64) -> Vec<i64>;
+    /// 子组 `id` 拿到的各块起点（MLIR `computeStaticDistributedCoords`）
+    fn static_coords(&self, id: i64, shape: &[i64]) -> Vec<Vec<i64>>;
+    /// 两个布局在子组级上分法相同（MLIR `isCompatibleWith(.., Subgroup)`）
+    fn sg_compatible(&self, other: &Self, shape: &[i64]) -> bool;
+    /// 子组数（MLIR `getNumSubgroups`）
+    fn num_subgroups(&self) -> i64;
+}
+
+impl LayoutOps for Layout {
+    fn lanes(lane_layout: &[i64], lane_data: &[i64], order: Option<Vec<i64>>) -> Self {
+        Self::Plain(LayoutAttr { lane_layout: Some(lane_layout.to_vec()), lane_data: Some(lane_data.to_vec()), order, ..LayoutAttr::default() })
     }
 
-    /// 切掉 `dims` 的切片布局
-    pub(super) fn slice(self, dims: &[i64]) -> Self {
+    fn slice(self, dims: &[i64]) -> Self {
         Self::Slice(Box::new(self), dims.to_vec())
     }
 
-    /// 根布局（MLIR `SliceAttr::flatten().getParent()`）
-    pub(super) fn root(&self) -> &Self {
-        match self {
-            Self::Plain(_) => self,
-            Self::Slice(parent, _) => parent.root(),
-        }
-    }
-
-    /// 根布局某项的原文
-    pub(super) fn field(&self, key: &str) -> Option<&str> {
-        let Self::Plain(fields) = self.root() else { return None };
-        fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-    }
-
-    /// 某项去掉各层切片维后的值（MLIR `getEffectiveLaneLayoutAsInt` 等）
     fn effective(&self, key: &str) -> Option<Vec<i64>> {
         match self {
-            Self::Plain(_) => ints(self.field(key)?),
+            Self::Plain(l) => l.field(key).map(<[i64]>::to_vec),
             Self::Slice(parent, dims) => {
                 let all = parent.effective(key)?;
                 Some(all.iter().enumerate().filter(|(i, _)| !dims.contains(&(*i as i64))).map(|(_, x)| *x).collect())
@@ -138,57 +103,54 @@ impl Layout {
         }
     }
 
-    pub(super) fn lane_layout(&self) -> Vec<i64> {
+    fn lane_layout(&self) -> Vec<i64> {
         self.effective("lane_layout").unwrap_or_default()
     }
 
-    pub(super) fn lane_data(&self) -> Vec<i64> {
+    fn lane_data(&self) -> Vec<i64> {
         self.effective("lane_data").unwrap_or_default()
     }
 
-    /// 去掉切片维后的 `inst_data`（MLIR `getEffectiveInstDataAsInt`）；没有时为空
-    pub(super) fn inst_data(&self) -> Vec<i64> {
+    fn inst_data(&self) -> Vec<i64> {
         self.effective("inst_data").unwrap_or_default()
     }
 
-    /// 去掉 `inst_data`（MLIR `dropInstData`）；什么都不剩时为 `None`
-    pub(super) fn drop_inst_data(&self) -> Option<Self> {
+    fn drop_inst_data(&self) -> Option<Self> {
         match self {
-            Self::Plain(fields) => {
-                let rest: Vec<(String, String)> = fields.iter().filter(|(k, _)| k != "inst_data").cloned().collect();
+            Self::Plain(l) => {
+                let rest = LayoutAttr { inst_data: None, ..l.clone() };
                 (!rest.is_empty()).then_some(Self::Plain(rest))
             }
             Self::Slice(parent, dims) => Some(Self::Slice(Box::new(parent.drop_inst_data()?), dims.clone())),
         }
     }
 
-    /// 维度重排（MLIR `transposeDims`，只做非切片布局）：各数组项按 `perm` 取，`order` 按逆排列改写；
-    /// 没有 `sg_layout` 与 `lane_layout` 时去掉 `order`
-    pub(super) fn transpose_dims(&self, perm: &[i64]) -> Option<Self> {
-        let Self::Plain(fields) = self else { return None };
+    /// `order` 按逆排列改写，没有 `sg_layout` 与 `lane_layout` 时去掉 `order`；其余各项按 `perm` 取
+    fn transpose_dims(&self, perm: &[i64]) -> Option<Self> {
+        let Self::Plain(l) = self else { return None };
         let mut inv = alloc::vec![0i64; perm.len()];
         for (i, &p) in perm.iter().enumerate() {
             *inv.get_mut(usize::try_from(p).ok()?)? = i as i64;
         }
-        let spread = fields.iter().any(|(k, _)| k == "sg_layout" || k == "lane_layout");
-        let mut out = Vec::new();
-        for (k, v) in fields {
-            let xs = ints(v)?;
+        let spread = l.sg_layout.is_some() || l.lane_layout.is_some();
+        let mut out = l.clone();
+        for (k, v) in out.fields_mut() {
+            let Some(xs) = v.as_ref() else { continue };
             let ys: Vec<i64> = if k == "order" {
                 if !spread {
+                    *v = None;
                     continue;
                 }
                 xs.iter().map(|&d| usize::try_from(d).ok().and_then(|d| inv.get(d).copied())).collect::<Option<_>>()?
             } else {
                 perm.iter().map(|&p| usize::try_from(p).ok().and_then(|p| xs.get(p).copied())).collect::<Option<_>>()?
             };
-            out.push((k.clone(), list(&ys)));
+            *v = Some(ys);
         }
         Some(Self::Plain(out))
     }
 
-    /// 把 `dims` 维的 `sg_data`、`inst_data`、`lane_data` 设成 1（MLIR `setUnitDimData`，只做非切片布局）
-    pub(super) fn set_unit_dim_data(&self, dims: &[i64]) -> Option<Self> {
+    fn set_unit_dim_data(&self, dims: &[i64]) -> Option<Self> {
         if let Self::Slice(..) = self {
             // 切片布局：维号换成根布局的，改根布局（MLIR `SliceAttr::setUnitDimData`）
             let (root, fd) = self.flatten();
@@ -196,93 +158,72 @@ impl Layout {
             let mapped: Vec<i64> = dims.iter().filter_map(|&d| usize::try_from(d).ok().and_then(|d| rest.get(d).copied())).collect();
             return Some(Self::Slice(Box::new(root.set_unit_dim_data(&mapped)?), fd));
         }
-        let Self::Plain(fields) = self else { return None };
-        let mut out = Vec::new();
-        for (k, v) in fields {
-            if matches!(k.as_str(), "sg_data" | "inst_data" | "lane_data") {
-                let mut xs = ints(v)?;
-                for &d in dims {
-                    if let Some(x) = usize::try_from(d).ok().and_then(|d| xs.get_mut(d)) {
-                        *x = 1;
-                    }
+        let Self::Plain(l) = self else { return None };
+        let mut out = l.clone();
+        for xs in [&mut out.sg_data, &mut out.inst_data, &mut out.lane_data].into_iter().flatten() {
+            for &d in dims {
+                if let Some(x) = usize::try_from(d).ok().and_then(|d| xs.get_mut(d)) {
+                    *x = 1;
                 }
-                out.push((k.clone(), list(&xs)));
-            } else {
-                out.push((k.clone(), v.clone()));
             }
         }
         Some(Self::Plain(out))
     }
 
-    /// 最后一维的 `sg_data`、`inst_data`、`lane_data` 按 `f` 改（MLIR `setDimData(rank - 1, ..)`，只做非切片布局）
-    pub(super) fn map_last_data(&self, f: impl Fn(i64) -> i64) -> Option<Self> {
-        let Self::Plain(fields) = self else { return None };
-        let mut out = Vec::new();
-        for (k, v) in fields {
-            if matches!(k.as_str(), "sg_data" | "inst_data" | "lane_data") {
-                let mut xs = ints(v)?;
-                if let Some(x) = xs.last_mut() {
-                    *x = f(*x);
-                }
-                out.push((k.clone(), list(&xs)));
-            } else {
-                out.push((k.clone(), v.clone()));
+    fn map_last_data(&self, f: impl Fn(i64) -> i64) -> Option<Self> {
+        let Self::Plain(l) = self else { return None };
+        let mut out = l.clone();
+        for xs in [&mut out.sg_data, &mut out.inst_data, &mut out.lane_data].into_iter().flatten() {
+            if let Some(x) = xs.last_mut() {
+                *x = f(*x);
             }
         }
         Some(Self::Plain(out))
     }
 
-    /// 去掉最后一维（MLIR `dropDims({rank - 1})`，只做非切片布局）
-    pub(super) fn drop_last_dim(&self) -> Option<Self> {
-        let Self::Plain(fields) = self else { return None };
-        let mut out = Vec::new();
-        for (k, v) in fields {
-            let mut xs = ints(v)?;
+    fn drop_last_dim(&self) -> Option<Self> {
+        let Self::Plain(l) = self else { return None };
+        let mut out = l.clone();
+        for (k, v) in out.fields_mut() {
+            let Some(xs) = v.as_mut() else { continue };
             if k == "order" {
                 let last = xs.len() as i64 - 1;
                 xs.retain(|&d| d != last);
             } else {
                 xs.pop();
             }
-            if !xs.is_empty() {
-                out.push((k.clone(), list(&xs)));
+            if xs.is_empty() {
+                *v = None;
             }
         }
         Some(Self::Plain(out))
     }
 
-    /// 子组级（MLIR `isForSubgroup`：没有 `sg_layout`）
-    pub(super) fn for_subgroup(&self) -> bool {
-        self.field("sg_layout").is_none()
+    fn for_subgroup(&self) -> bool {
+        self.root().sg_layout.is_none()
     }
 
-    /// 工作组级（MLIR `isForWorkgroup`：有 `sg_layout`）
-    pub(super) fn for_workgroup(&self) -> bool {
+    fn for_workgroup(&self) -> bool {
         !self.for_subgroup()
     }
 
-    /// 去掉切片维后的 `sg_layout`（MLIR `getEffectiveSgLayoutAsInt`）
-    pub(super) fn sg_layout(&self) -> Vec<i64> {
+    fn sg_layout(&self) -> Vec<i64> {
         self.effective("sg_layout").unwrap_or_default()
     }
 
-    /// 去掉切片维后的 `sg_data`；没写时为空
-    pub(super) fn sg_data(&self) -> Vec<i64> {
+    fn sg_data(&self) -> Vec<i64> {
         self.effective("sg_data").unwrap_or_default()
     }
 
-    /// 去掉 `sg_layout`、`sg_data`（MLIR `dropSgLayoutAndData`）：只剩 `inst_data`、`lane_*`，`order` 随 `lane_layout` 留；
-    /// 什么都不剩时为 `None`
-    pub(super) fn drop_sg_layout_and_data(&self) -> Option<Self> {
+    /// 只剩 `inst_data`、`lane_*`，`order` 随 `lane_layout` 留
+    fn drop_sg_layout_and_data(&self) -> Option<Self> {
         match self {
-            Self::Plain(fields) => {
-                let has = |k: &str| fields.iter().any(|(x, _)| x == k);
-                if !has("inst_data") && !has("lane_layout") {
+            Self::Plain(l) => {
+                if l.inst_data.is_none() && l.lane_layout.is_none() {
                     return None;
                 }
-                let lanes = has("lane_layout");
-                let rest = fields.iter().filter(|(k, _)| matches!(k.as_str(), "inst_data" | "lane_layout" | "lane_data") || (k == "order" && lanes)).cloned().collect();
-                Some(Self::Plain(rest))
+                let order = if l.lane_layout.is_some() { l.order.clone() } else { None };
+                Some(Self::Plain(LayoutAttr { inst_data: l.inst_data.clone(), lane_layout: l.lane_layout.clone(), lane_data: l.lane_data.clone(), order, ..LayoutAttr::default() }))
             }
             Self::Slice(..) => {
                 let (root, dims) = self.flatten();
@@ -291,13 +232,12 @@ impl Layout {
         }
     }
 
-    /// 根布局的秩
     fn root_rank(&self) -> usize {
-        ["sg_layout", "lane_layout", "inst_data", "sg_data", "lane_data"].iter().find_map(|k| self.field(k).and_then(ints)).map_or(0, |v| v.len())
+        let r = self.root();
+        [&r.sg_layout, &r.lane_layout, &r.inst_data, &r.sg_data, &r.lane_data].into_iter().find_map(|v| v.as_ref()).map_or(0, Vec::len)
     }
 
-    /// 展平成根布局 + 根布局下标里的切片维（MLIR `SliceAttr::flatten`）
-    pub(super) fn flatten(&self) -> (Self, Vec<i64>) {
+    fn flatten(&self) -> (Self, Vec<i64>) {
         match self {
             Self::Plain(_) => (self.clone(), Vec::new()),
             Self::Slice(parent, dims) => {
@@ -310,19 +250,17 @@ impl Layout {
         }
     }
 
-    /// 根布局的 `order`（没写时为逆序 `[r-1, .., 0]`）
-    pub(super) fn root_order(&self) -> Vec<i64> {
-        self.field("order").and_then(ints).unwrap_or_else(|| (0..self.root_rank() as i64).rev().collect())
+    fn root_order(&self) -> Vec<i64> {
+        self.root().order.clone().unwrap_or_else(|| (0..self.root_rank() as i64).rev().collect())
     }
 
-    /// 去掉切片维、重新编号后的 `order`（MLIR `getEffectiveOrderAsInt`）
-    pub(super) fn effective_order(&self) -> Vec<i64> {
+    fn effective_order(&self) -> Vec<i64> {
         let (_, dims) = self.flatten();
         self.root_order().into_iter().filter(|d| !dims.contains(d)).map(|d| d - dims.iter().filter(|&&s| s < d).count() as i64).collect()
     }
 
     /// 每个子组分到的形状（MLIR `computeDistributedShape`，只做工作组级）
-    pub(super) fn distributed_shape(&self, shape: &[i64]) -> Option<Vec<i64>> {
+    fn distributed_shape(&self, shape: &[i64]) -> Option<Vec<i64>> {
         let (layout, sub) = (self.sg_layout(), self.sg_data());
         if layout.len() != shape.len() || sub.len() != shape.len() {
             return None;
@@ -346,7 +284,7 @@ impl Layout {
     }
 
     /// 子组的形状与块数（MLIR `getSgShapeAndCount`）：分不了时为原形状、1 块
-    pub(super) fn sg_shape_and_count(&self, shape: &[i64]) -> (Vec<i64>, usize) {
+    fn sg_shape_and_count(&self, shape: &[i64]) -> (Vec<i64>, usize) {
         match self.distributed_shape(shape) {
             Some(d) => {
                 let sub = self.sg_data();
@@ -358,7 +296,7 @@ impl Layout {
     }
 
     /// 子组号 `id` 拆成各维下标（按根布局的 `order`，再去掉切片维）
-    pub(super) fn static_ids(&self, id: i64) -> Vec<i64> {
+    fn static_ids(&self, id: i64) -> Vec<i64> {
         let (root, dims) = self.flatten();
         let layout = root.sg_layout();
         let mut ids = alloc::vec![0; layout.len()];
@@ -374,7 +312,7 @@ impl Layout {
     }
 
     /// 子组 `id` 拿到的各块起点（MLIR `computeStaticDistributedCoords`）
-    pub(super) fn static_coords(&self, id: i64, shape: &[i64]) -> Vec<Vec<i64>> {
+    fn static_coords(&self, id: i64, shape: &[i64]) -> Vec<Vec<i64>> {
         let (layout, sub) = (self.sg_layout(), self.sg_data());
         let ids = self.static_ids(id);
         let unit: Vec<i64> = shape.iter().enumerate().map(|(i, &s)| s.min(layout[i] * sub[i])).collect();
@@ -382,7 +320,7 @@ impl Layout {
     }
 
     /// 两个布局在子组级上分法相同（MLIR `isCompatibleWith(.., Subgroup)`）
-    pub(super) fn sg_compatible(&self, other: &Self, shape: &[i64]) -> bool {
+    fn sg_compatible(&self, other: &Self, shape: &[i64]) -> bool {
         if self.effective_order() == other.effective_order() && self.sg_layout() == other.sg_layout() && self.sg_data() == other.sg_data() {
             return true;
         }
@@ -394,7 +332,7 @@ impl Layout {
     }
 
     /// 子组数（MLIR `getNumSubgroups`）
-    pub(super) fn num_subgroups(&self) -> i64 {
+    fn num_subgroups(&self) -> i64 {
         self.flatten().0.sg_layout().iter().product()
     }
 }

@@ -16,7 +16,8 @@ use mlirformat::dialects::{builtin, scf};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::common::fixed_dims;
-use super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::layout::{LayoutOps, TensorDesc};
 use super::recover::Layouts;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter};
 
@@ -342,7 +343,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &St<'_>) {
 
 /// 是布局属性
 fn is_layout(a: &mlircontext::NamedAttr<'_>) -> bool {
-    a.value.as_ref().and_then(Layout::of_attr).is_some()
+    a.value.as_ref().and_then(Layout::of).is_some()
 }
 
 impl Pass for XeGPUWgToSgDistribute {

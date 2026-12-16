@@ -16,7 +16,8 @@ use mlirformat::dialects::{scf, vector, xegpu};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use super::common::fixed_dims;
-use super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::layout::{LayoutOps, TensorDesc};
 use crate::passes::Canonicalize;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 use super::recover::{self, Layouts};
@@ -321,7 +322,7 @@ fn finish(rw: &mut Rewriter<'_, '_>, st: &State, loops: &[Loop]) -> Vec<OpId> {
 #[inline(never)]
 fn drop_inst_data(rw: &mut Rewriter<'_, '_>, root: OpId) {
     let ops: Vec<OpId> = rw.ssa().op(root).preorder().skip(1).collect();
-    let drop = |a: &Option<mlircontext::Attribute<'static>>| a.as_ref().and_then(Layout::of_attr).and_then(|l| l.drop_inst_data()).map(|l| l.attr());
+    let drop = |a: &Option<mlircontext::Attribute<'static>>| a.as_ref().and_then(Layout::of).and_then(|l| l.drop_inst_data()).map(|l| l.attr());
     for o in ops {
         let r = rw.ssa().op(o);
         if let Some(x) = r.get::<xegpu::LoadNdOp>() {

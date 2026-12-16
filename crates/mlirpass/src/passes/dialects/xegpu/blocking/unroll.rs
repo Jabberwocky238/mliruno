@@ -12,7 +12,8 @@ use mlirformat::At;
 use mlirformat::dialects::{arith, memref, vector, xegpu};
 
 use super::super::common::{addi, fixed_dims, index, mixed, split_mixed, tile_offsets, Ofr};
-use super::super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::super::layout::{LayoutOps, TensorDesc};
 use crate::Rewriter;
 use crate::behaviors::{vector_combine, ViewTypes};
 
@@ -48,7 +49,7 @@ fn ints(a: &Attribute<'_>) -> Vec<i64> {
 }
 
 fn drop_inst(a: &Option<Attribute<'static>>) -> Option<Attribute<'static>> {
-    a.as_ref().and_then(Layout::of_attr).and_then(|l| l.drop_inst_data()).map(|l| l.attr())
+    a.as_ref().and_then(Layout::of).and_then(|l| l.drop_inst_data()).map(|l| l.attr())
 }
 
 /// 块形状的描述符类型（去掉 `inst_data`）
@@ -733,7 +734,7 @@ pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[
 pub(super) fn convert_layout(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<xegpu::ConvertLayoutOp>() else { return false };
     let res = rw.ssa().op(op).result(0);
-    let (Some(input), Some(target)) = (Layout::of_attr(&c.input_layout), Layout::of_attr(&c.target_layout)) else { return false };
+    let (Some(input), Some(target)) = (Layout::of(&c.input_layout), Layout::of(&c.target_layout)) else { return false };
     let Some(shape) = fixed_dims(&c.result) else {
         rw.replace_all_uses(res, c.source);
         st.done.push(op);

@@ -18,7 +18,8 @@ use mlirformat::{Def, Exec, SsaCfg};
 
 use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
-use super::layout::{Layout, TensorDesc};
+use mlirformat::dialects::xegpu::DistributeLayout as Layout;
+use super::layout::{LayoutOps, TensorDesc};
 use super::{block_io, chip};
 use crate::passes::Canonicalize;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -71,7 +72,7 @@ impl Pass for XeGPUPeepholeOptimizer {
         self.cleanup.run(cx, ssa, op, exec)?;
         let ops: Vec<OpId> = ssa.op(op).preorder().collect();
         for o in ops {
-            ssa.op_mut(o).attrs_mut().retain(|a| a.value.as_ref().is_none_or(|v| Layout::of_attr(v).is_none()));
+            ssa.op_mut(o).attrs_mut().retain(|a| a.value.as_ref().is_none_or(|v| Layout::of(v).is_none()));
         }
         Ok(())
     }
@@ -122,7 +123,7 @@ fn optimized(td: &TensorDesc) -> Option<TensorDesc> {
     let mut new = td.clone().with_int_elem(bits);
     new.shape = alloc::vec![h, w];
     new.set_array_length(1);
-    new.layout = Some(Layout::lanes(&layout.lane_layout(), &[1, 1], layout.field("order").map(alloc::string::String::from)));
+    new.layout = Some(Layout::lanes(&layout.lane_layout(), &[1, 1], layout.root().order.clone()));
     Some(new)
 }
 
@@ -294,10 +295,10 @@ impl<'a> Rule<'a> for TransposeLoads {
 fn layout_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Layout> {
     let Def::Result(op, i) = rw.ssa().value(v).def() else { return None };
     if let Some(l) = rw.ssa().op(op).get::<xegpu::LoadNdOp>() {
-        return l.layout.as_ref().and_then(Layout::of_attr);
+        return l.layout.as_ref().and_then(Layout::of);
     }
     let name = format!("layout_result_{i}");
-    rw.ssa().op(op).attrs().iter().find(|a| *a.name == *name).and_then(|a| a.value.as_ref()).and_then(Layout::of_attr)
+    rw.ssa().op(op).attrs().iter().find(|a| *a.name == *name).and_then(|a| a.value.as_ref()).and_then(Layout::of)
 }
 
 /// 归约的中性值（MLIR `createReductionNeutralValue`）
@@ -331,7 +332,7 @@ impl<'a> Rule<'a> for SplitReduction2d {
         let Some(dims) = m.reduction_dims.ints().filter(|d| d.len() == 2) else { return false };
         let Some(res) = layout_of(rw, rw.ssa().op(op).result(0)).filter(Layout::for_subgroup) else { return false };
         // 先归约不跨 lane 的维（lane 布局为 1）
-        let lanes = res.root().lane_layout();
+        let lanes = res.root().lane_layout.clone().unwrap_or_default();
         let (mut intra, mut cross) = (None, None);
         for &d in &dims {
             if usize::try_from(d).ok().and_then(|i| lanes.get(i)) == Some(&1) {
