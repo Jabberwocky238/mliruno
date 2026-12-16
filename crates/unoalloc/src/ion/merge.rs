@@ -18,6 +18,7 @@ use crate::ion::data_structures::{
 };
 use crate::{Function, Inst, Machine, OperandConstraint, OperandKind, PReg, ProgPoint};
 use core::convert::TryFrom;
+use alloc::vec::Vec;
 
 /// [`Env::merge_bundles_why`] 的结果，也是 [`Output::coalesce`](crate::Output::coalesce) 的下标：合上
 const MERGED: usize = 0;
@@ -339,8 +340,21 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
         }
 
-        // Attempt to merge blockparams with their inputs.
-        for i in 0..self.blockparam_outs.len() {
+        // 块参数与实参的合并次序照 LLVM RegisterCoalescer::joinAllIntervals（块按循环深度降序合，笔记
+        // ~/.cache/mliruno-share/llvm-study/backend-coalescer.md）：边所在块（实参所在的前驱块）循环深度深的先合，同深度块频率高的
+        // 先合，再按原来的次序。原来按 blockparam_outs 的推入次序（块号倒序），冷块里的对往往先合、合大的 bundle 挡住热环里那对
+        // （统筹 coalesce-stats5：合不上的 3027 对里组间冲突 1319 对，是最大的一类）
+        let mut order: Vec<usize> = (0..self.blockparam_outs.len()).collect();
+        order.sort_by(|&x, &y| {
+            let key = |i: usize| {
+                let b = self.blockparam_outs[i].from_block.index();
+                (self.cfginfo.approx_loop_depth[b], self.cfginfo.block_freq[b])
+            };
+            let (dx, fx) = key(x);
+            let (dy, fy) = key(y);
+            dy.cmp(&dx).then(fy.total_cmp(&fx)).then(x.cmp(&y))
+        });
+        for i in order {
             let BlockparamOut {
                 from_vreg, to_vreg, ..
             } = self.blockparam_outs[i];
