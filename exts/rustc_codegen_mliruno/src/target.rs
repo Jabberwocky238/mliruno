@@ -26,9 +26,6 @@ use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFi
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限；`#[inline]` 放宽一倍、`#[inline(always)]` 不受限，见内联 pass）
 const INLINE_LIMIT: usize = 150;
 
-/// Linux 上 x18 可分配（[`Aarch64RegAlloc::use_x18`]）；验证完再打开
-const USE_X18: bool = false;
-
 /// 目标机
 pub(crate) enum Machine {
     /// `x18`：x18 可分配（Linux；Darwin / Windows / Android 上是保留的平台寄存器）
@@ -221,7 +218,7 @@ impl Machine {
             None => pm,
         };
         match self {
-            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(USE_X18 && *x18)).add(Aarch64PostRa::new()),
+            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(*x18)).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86ExtElim::new()).add(X86RegAlloc::new().unwind_tables(self.unwinds())),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv64>::new().unwind_tables(self.unwinds())),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::<Rv32>::new().unwind_tables(self.unwinds())),
@@ -298,7 +295,7 @@ impl Machine {
         // 循环外对归纳变量旧值的用处改用新值（LSR 的一小块，放在最后一次 instcombine 之后：它会把 gep(gep p[8])[-8] 折回 p）
         let pm = pm.add(DivByConstant::new()).add(CommonSubexpressionElimination::new()).add(LoopRotate::new().exit_uses_only()).add(RematerializeConstants::new()).add(StackColoring::<P>::new());
         match self {
-            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(USE_X18 && *x18)).add(Aarch64PostRa::new()),
+            Machine::Aarch64 { x18 } => pm.add(LlvmToAarch64::new()).add(Aarch64ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(Aarch64Sched::new()).add(Aarch64RegAlloc::new().unwind_tables(self.unwinds()).use_x18(*x18)).add(Aarch64PostRa::new()),
             Machine::X86_64 => pm.add(LlvmToX86::new()).add(X86ExtElim::new()).add(CommonSubexpressionElimination::new()).add(LoopHoist::<P>::new()).add(X86RegAlloc::new().unwind_tables(self.unwinds())),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv64>::new().unwind_tables(self.unwinds())),
             Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvSched::new()).add(RiscvRegAlloc::<Rv32>::new().unwind_tables(self.unwinds())),
