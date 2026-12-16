@@ -487,7 +487,7 @@ fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n:
     rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
 }
 
-/// 试验开关（MLIRUNO_EXP_MEMSWAP，默认关）：`mem::swap` 的三次复制 `memcpy(t ← a); memcpy(a ← b); memcpy(b ← t)`（中间只隔
+/// `mem::swap` 的三次复制 `memcpy(t ← a); memcpy(a ← b); memcpy(b ← t)`（中间只隔
 /// `lifetime`，长度相同、是 8 的倍数、不超过 256 字节，`t` 是只被这两次复制与 `lifetime` 用到的 `alloca`）换成逐 8 字节交换：
 /// 读 `a[k]`、`b[k]`，交叉写回，不经栈上临时（同 LLVM：两边读进寄存器再写回）。第二次复制 `memcpy(a ← b)` 本身就要求 `a`、`b`
 /// 不重叠，所以逐段交换与原来一样。`t` 之后只剩 `lifetime`，由只写不读的 `alloca` 规则删掉。regex PikeVM::search 每个字节
@@ -1112,9 +1112,7 @@ pub(super) fn register(t: &mut RuleTable) {
     if std::env::var_os("MLIRUNO_EXP_SELFCPY").is_some() {
         t.add(SelfCopy).add(SelfMove);
     }
-    if std::env::var_os("MLIRUNO_EXP_MEMSWAP").is_some() {
-        t.add(MemSwap);
-    }
+    t.add(MemSwap);
     t.add(LoadFromCopy { on: ldcpy });
     t.add(HeapWriteOnly { on: std::env::var_os("MLIRUNO_EXP_HEAPDEL").is_some() });
     t.add(WriteOnlyAlloca).add(MemcpyForward { exp2, exp3, multi, noalias, private, loopy }).add(MemmoveForward(MemcpyForward { exp2, exp3, multi, noalias, private, loopy })).add(CopyFromUninit).add(MoveFromUninit).add(SmallMemcpy { odd }).add(SmallMemmove { odd }).add(SmallCopyCall).add(StoreForward).add(LoadCombine).add(StoreMerge);
