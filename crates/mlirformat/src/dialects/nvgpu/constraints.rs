@@ -181,7 +181,7 @@ impl Constraint<(&ValueId, &Vec<ValueId>, &ValueId, &Vec<ValueId>, &Attribute<'s
         if shape(d).len() != dst_indices.len() {
             return Err(format!("expected {} destination indices, got {}", shape(d).len(), dst_indices.len()).into());
         }
-        let n = dst_elements.int().map_or(0, |v| v as i64);
+        let n = dst_elements.as_i64().unwrap_or(0);
         let w = elem_bits(d);
         let bytes = w * n / 8;
         if !matches!(bytes, 4 | 8 | 16) {
@@ -325,7 +325,7 @@ impl Constraint<(&ValueId, &Attribute<'static>, &Attribute<'static>, &Type<'stat
         if rs[1] != per32 {
             return Err(VerifyMsg::plain(format!("expected vector register shape[1] = {per32}")));
         }
-        if rs[0] != num_tiles.int().map_or(-1, |v| v as i64) {
+        if rs[0] != num_tiles.as_i64().unwrap_or(-1) {
             return Err(VerifyMsg::plain(String::from("expected vector register shape[0] and numTiles to match")));
         }
         Ok(())

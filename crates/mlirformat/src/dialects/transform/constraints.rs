@@ -301,7 +301,7 @@ pub struct Split;
 
 impl Constraint<(&Option<ValueId>, &Attribute<'static>)> for Split {
     fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (dynamic, statics): (&Option<ValueId>, &Attribute<'static>)) -> Result<(), String> {
-        let st = statics.int().map_or(i64::MIN, |v| v as i64) != i64::MIN;
+        let st = statics.as_i64().unwrap_or(i64::MIN) != i64::MIN;
         if st ^ dynamic.is_none() {
             return Err(String::from("expects either a dynamic or a static split point to be provided"));
         }

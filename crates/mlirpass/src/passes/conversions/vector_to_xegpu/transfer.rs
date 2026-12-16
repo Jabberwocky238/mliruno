@@ -132,7 +132,7 @@ fn full_mask(rw: &mut Rewriter<'_, '_>, vshape: &[i64], before: OpId) -> ValueId
 fn zero_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let Some(c) = rw.ssa().value(v).defining::<arith::Constant>() else { return false };
     match &c.value {
-        Attribute::Int { .. } => c.value.int().is_ok_and(|i| i == 0),
+        Attribute::Int { .. } => c.value.as_i64() == Some(0),
         Attribute::Float { lit, .. } => lit.trim_start_matches('-').parse::<f64>().is_ok_and(|f| f == 0.0),
         _ => false,
     }

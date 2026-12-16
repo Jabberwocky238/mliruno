@@ -20,11 +20,11 @@ use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, type_mangling};
 
 fn int(a: &Attribute<'_>) -> i64 {
-    a.int().map_or(0, |v| v as i64)
+    a.as_i64().unwrap_or(0)
 }
 
 fn flag(a: &Attribute<'_>) -> bool {
-    matches!(a, Attribute::Bool(true)) || a.int().is_ok_and(|v| v != 0)
+    a.as_bool() == Some(true)
 }
 
 /// 三种 op 共同的部分

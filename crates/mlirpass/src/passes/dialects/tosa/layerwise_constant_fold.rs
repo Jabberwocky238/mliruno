@@ -234,7 +234,7 @@ impl<'a, T: Reduction + mlircontext::Op<'a> + 'static> Rule<'a> for Reduce<T> {
             return false;
         }
         let Some(old_shape) = values.ty.static_shape() else { return false };
-        let Ok(axis) = axis.int() else { return false };
+        let Some(axis) = axis.as_i64() else { return false };
         let Ok(axis) = usize::try_from(axis) else { return false };
         if axis >= old_shape.len() {
             return false;

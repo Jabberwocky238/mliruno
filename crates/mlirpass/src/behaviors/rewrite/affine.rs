@@ -96,7 +96,7 @@ impl<'a> Rule<'a> for DropLinearizeLeadingZero {
 
     fn rewrite(&self, l: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(&lead) = l.multi_index.first() else { return false };
-        let zero = rw.ssa().value(lead).defining::<arith::Constant>().is_some_and(|c| c.value.int().is_ok_and(|v| v == 0));
+        let zero = rw.ssa().value(lead).defining::<arith::Constant>().is_some_and(|c| c.value.as_i64() == Some(0));
         if !zero {
             return false;
         }

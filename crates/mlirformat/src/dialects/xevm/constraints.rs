@@ -12,7 +12,7 @@ use crate::{Constraint, SsaCfg};
 const SUBGROUP_SIZE: i64 = 16;
 
 fn int_attr(a: &Attribute<'_>) -> i64 {
-    a.int().map_or(0, |v| v as i64)
+    a.as_i64().unwrap_or(0)
 }
 
 fn flag(a: &Attribute<'_>) -> bool {

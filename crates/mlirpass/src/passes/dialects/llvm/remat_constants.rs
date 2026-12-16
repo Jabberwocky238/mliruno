@@ -40,7 +40,7 @@ fn cheap_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 /// 绝对值小于 4096 的整数常量
 fn small_int(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(c) = ssa.op(o).get::<llvm::ConstantOp>() else { return false };
-    matches!(c.value, mlircontext::Attribute::Int { .. }) && c.value.int().is_ok_and(|v| v.unsigned_abs() < 4096)
+    matches!(c.value, mlircontext::Attribute::Int { .. }) && c.value.as_i64().is_some_and(|v| v.unsigned_abs() < 4096)
 }
 
 /// 便宜常量按块复制

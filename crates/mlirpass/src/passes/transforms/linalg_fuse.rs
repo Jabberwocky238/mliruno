@@ -309,7 +309,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
         }
         for &o in &pblock_ops {
             let Some(ix) = rw.ssa().op(o).get::<linalg::IndexOp>() else { continue };
-            let Ok(d) = ix.dim.int() else { return false };
+            let Some(d) = ix.dim.as_i64() else { return false };
             let sub = AffineMap { dims: consumer_to_producer.dims, syms: consumer_to_producer.syms, results: vec![consumer_to_producer.results[d as usize].clone()] };
             let ap = rw.create_at(&affine::ApplyOp { map: Attribute::from(&sub), map_operands: indices.clone(), result: Type::Index, ..Default::default() }, At::End(block));
             let (from, to) = (rw.ssa().op(o).result(0), rw.ssa().op(ap).result(0));

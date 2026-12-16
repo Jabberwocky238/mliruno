@@ -214,7 +214,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
         let Type::Shaped(ts) = Type::tensor(&shape, elem) else { return Err(BufferizeError::from("")) };
         let memref_ty = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: mlircontext::ShapedKind::MemRef, ..*ts }));
         let dst = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: memref_ty.clone(), ..Default::default() }, op);
-        let dim = self.dim.int().map_err(|_| BufferizeError::from(""))? as usize;
+        let dim = self.dim.as_i64().ok_or_else(|| BufferizeError::from(""))? as usize;
         let rank = shape.len();
         let mut sizes: Vec<Ofr> = Vec::new();
         for (i, &d) in shape.iter().enumerate() {

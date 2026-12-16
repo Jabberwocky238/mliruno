@@ -315,7 +315,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn assume_alignment(&mut self, x: &memref::AssumeAlignmentOp) {
-        let Ok(align) = x.alignment.int() else { return };
+        let Some(align) = x.alignment.as_i64() else { return };
         let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Type::Index, ..Default::default() }, self.at);
         let p = self.rw.ssa().op(p).result(0);
         let a = self.index(align as i64);

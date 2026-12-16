@@ -328,7 +328,7 @@ impl Lower<'_, '_, '_> {
             let nested: Vec<OpId> = self.rw.ssa().op(c).preorder().collect();
             for o in nested {
                 if let Some(ix) = self.rw.ssa().op(o).get::<linalg::IndexOp>()
-                    && let Ok(d) = ix.dim.int()
+                    && let Some(d) = ix.dim.as_i64()
                     && let Some(&iv) = ivs.get(d as usize)
                 {
                     self.rw.replace(o, &[iv]);

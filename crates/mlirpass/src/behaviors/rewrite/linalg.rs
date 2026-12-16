@@ -475,7 +475,7 @@ impl<'a> Rule<'a> for FoldUnitIndex {
     type Root = linalg::IndexOp;
 
     fn rewrite(&self, r: &linalg::IndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Ok(dim) = r.dim.int() else { return false };
+        let Some(dim) = r.dim.as_i64() else { return false };
         let Some(parent) = rw.ssa().op(op).parent_op() else { return false };
         let Some(g) = rw.ssa().op(parent).get::<linalg::Generic>() else { return false };
         let Some(maps) = NamedParts::maps_of(&g.indexing_maps) else { return false };

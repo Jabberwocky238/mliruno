@@ -421,7 +421,7 @@ impl<'a> Rule<'a> for Concat {
 
     fn rewrite(&self, c: &tosa::ConcatOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(result_shape) = c.output.dims() else { return false };
-        let Ok(axis) = c.axis.int() else { return false };
+        let Some(axis) = c.axis.as_i64() else { return false };
         let axis = axis as usize;
         let rank = result_shape.len();
         let Some(&first) = c.input1.first() else { return false };

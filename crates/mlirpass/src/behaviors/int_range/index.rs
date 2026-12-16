@@ -65,7 +65,7 @@ impl<'a> InferIntRange<'a> for index::ConstantOp {
 
 impl<'a> InferIntRange<'a> for index::BoolConstantOp {
     fn infer(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<ConstantIntRanges>]) -> Vec<Option<ConstantIntRanges>> {
-        let b = matches!(self.value, Attribute::Bool(true)) || self.value.int().is_ok_and(|v| v != 0);
+        let b = self.value.as_bool() == Some(true);
         vec![Some(ConstantIntRanges::constant(ApInt::new(1, i128::from(b))))]
     }
 }

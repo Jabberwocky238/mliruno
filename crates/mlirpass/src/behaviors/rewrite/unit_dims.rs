@@ -353,7 +353,7 @@ fn replace_unit_dim_index_ops(rw: &mut Rewriter<'_, '_>, generic: OpId, unit: &[
     let ops: Vec<OpId> = rw.ssa().block(block).ops().collect();
     for o in ops {
         let Some(ix) = rw.ssa().op(o).get::<linalg::IndexOp>() else { continue };
-        let Ok(dim) = ix.dim.int() else { continue };
+        let Some(dim) = ix.dim.as_i64() else { continue };
         let dim = dim as usize;
         if unit.get(dim) == Some(&true) {
             let zero = index_constant(rw, 0, o);

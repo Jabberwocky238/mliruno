@@ -69,7 +69,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         if let Some(d) = self.ssa.value(v).defining_op() {
             if let Some(c) = self.ssa.op(d).get::<arith::Constant>()
                 && matches!(c.result, Type::Index)
-                && let Ok(n) = c.value.int()
+                && let Some(n) = c.value.as_i64()
                 && let Ok(n) = i64::try_from(n)
             {
                 return AffineExpr::Const(n);
