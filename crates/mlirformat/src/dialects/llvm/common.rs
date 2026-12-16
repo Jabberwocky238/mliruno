@@ -196,7 +196,8 @@ pub(super) fn llvm_nested_type(s: &str) -> Option<Type<'static>> {
     const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
     let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
     if LLVM_TYPES.contains(&head) {
-        return crate::text::parse_type(&alloc::format!("!llvm.{s}")).ok();
+        // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
+        return crate::text::parse_type(&alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())).ok();
     }
     crate::text::parse_type(s).ok()
 }

@@ -1,6 +1,9 @@
 //! llvm 方言类型的结构化查询（`!llvm.ptr<n>` 的地址空间、`!llvm.array<n x T>` 的长度与元素、`!llvm.func` 是否变参）：llvm 类型在 [`Type`] 里存成
 //! 名字 + 尖括号正文（[`Type::Extended`]），读正文的逻辑只在这里
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use mlircontext::Type;
 
 /// llvm 方言类型的查询，实现在 [`Type`] 上。
@@ -20,6 +23,18 @@ pub trait LlvmType {
 
     /// `!llvm.func<ret (args)>` 是否变参（参数表最后一项是 `...`）；不是 llvm 函数类型为 `None`
     fn llvm_func_vararg(&self) -> Option<bool>;
+
+    /// `!llvm.struct<..>` 的名字、packed 与字段类型；不是 llvm 结构体、或字段类型读不出时为 `None`
+    fn llvm_struct_fields(&self) -> Option<LlvmStruct>;
+}
+
+/// `!llvm.struct<["name",] [packed] (T, ..)>` 读出来的结构
+pub struct LlvmStruct {
+    /// 具名结构体的名字（去掉引号）；字面结构体为 `None`
+    pub name: Option<String>,
+    pub packed: bool,
+    /// 字段类型；`opaque`、只写名字的引用为 `None`
+    pub fields: Option<Vec<Type<'static>>>,
 }
 
 impl LlvmType for Type<'_> {
@@ -37,6 +52,29 @@ impl LlvmType for Type<'_> {
         let e = self.extended().filter(|e| &*e.name == "llvm.array")?;
         let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
         super::common::llvm_nested_type(body.split_once('x')?.1.trim())
+    }
+
+    fn llvm_struct_fields(&self) -> Option<LlvmStruct> {
+        let e = self.extended().filter(|e| &*e.name == "llvm.struct")?;
+        let body = e.body.as_deref().unwrap_or("").trim();
+        let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body).trim();
+        let (name, rest) = match body.strip_prefix('"') {
+            Some(r) => {
+                let end = r.find('"')?;
+                let rest = r[end + 1..].trim_start();
+                (Some(String::from(&r[..end])), rest.strip_prefix(',').map_or(rest, str::trim_start))
+            }
+            None => (None, body),
+        };
+        let (packed, rest) = match rest.strip_prefix("packed") {
+            Some(r) => (true, r.trim_start()),
+            None => (false, rest),
+        };
+        let fields = match rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+            Some(fs) => Some(super::common::split_top(fs).into_iter().map(super::common::llvm_nested_type).collect::<Option<Vec<_>>>()?),
+            None => None,
+        };
+        Some(LlvmStruct { name, packed, fields })
     }
 
     fn llvm_func_vararg(&self) -> Option<bool> {

@@ -13,7 +13,6 @@ use alloc::vec::Vec;
 use mlircontext::Type;
 
 use super::LlvmTypes;
-use crate::alias::split_top;
 
 
 /// 写成短名（体里不带 `!llvm.`）的 llvm 类型的开头
@@ -137,4 +136,30 @@ pub(super) fn clashes(ty: &Type<'_>, defs: &BTreeMap<String, String>) -> bool {
     let mut mine = BTreeMap::new();
     identified_defs(&ty.to_string(), &mut mine);
     mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d.replace("!llvm.", "") != body.replace("!llvm.", "")))
+}
+
+/// 按最外层逗号切开（不进括号与字符串），各段去掉首尾空白，末尾的空段不要
+fn split_top(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut in_str) = (0i32, 0, false);
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
+            b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
+            b',' if !in_str && depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if !s[start..].trim().is_empty() {
+        out.push(s[start..].trim());
+    }
+    out
 }

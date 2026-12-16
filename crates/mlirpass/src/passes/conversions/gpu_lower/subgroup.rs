@@ -77,37 +77,12 @@ fn readlane_ok(t: &Type<'_>) -> bool {
 
 /// `!llvm.struct<(..)>` / `!llvm.array<N x T>` 的各成员类型；别的类型为 `None`
 fn members(t: &Type<'_>) -> Option<Vec<Type<'static>>> {
-    let text = t.to_string();
-    let elem = |e: &str| {
-        let e = e.trim();
-        let full = if e.starts_with("ptr") || e.starts_with("array<") || e.starts_with("struct<") { alloc::format!("!llvm.{e}") } else { alloc::string::String::from(e) };
-        mlirformat::Cursor::fixed_type(&full)
-    };
-    if let Some(body) = text.strip_prefix("!llvm.struct<(").and_then(|b| b.strip_suffix(")>")) {
-        return Some(split_top(body).into_iter().filter(|x| !x.trim().is_empty()).map(elem).collect());
+    if let Some(s) = t.llvm_struct_fields() {
+        // 只拆字面、不 packed 的结构体
+        return if s.name.is_none() && !s.packed { s.fields } else { None };
     }
-    let body = text.strip_prefix("!llvm.array<")?.strip_suffix('>')?;
-    let (n, e) = body.split_once(" x ")?;
-    let n: usize = n.trim().parse().ok()?;
-    Some(alloc::vec![elem(e); n])
-}
-
-/// 顶层逗号切分
-fn split_top(s: &str) -> Vec<&str> {
-    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&s[start..]);
-    out
+    let n = usize::try_from(t.llvm_array_len()?).ok()?;
+    Some(alloc::vec![t.llvm_array_elem()?; n])
 }
 
 fn width(t: &Type<'_>) -> Option<u32> {

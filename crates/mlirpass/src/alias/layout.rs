@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, ShapedKind, Type};
 use mlirformat::dialects::llvm;
+use mlirformat::dialects::llvm::LlvmType;
 use mlirformat::SsaCfg;
 
 use crate::consts::ConstQuery;
@@ -114,41 +115,6 @@ pub(crate) enum Agg {
     Array { n: u64, elem: Type<'static> },
 }
 
-/// 按最外层逗号切开（不进括号与字符串），各段去掉首尾空白，末尾的空段不要
-pub(crate) fn split_top(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start, mut in_str) = (0i32, 0, false);
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
-            b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
-            b',' if !in_str && depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(s[start..].trim());
-    }
-    out
-}
-
-/// llvm 类型体里的元素类型原文（llvm 方言类型在里面省略 `!llvm.` 前缀）
-fn nested_type(s: &str) -> Option<Type<'static>> {
-    const LLVM_TYPES: [&str; 11] = ["array", "struct", "ptr", "vec", "func", "void", "label", "metadata", "token", "x86_amx", "target"];
-    let head = s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
-    // `array <500 x i32>` 这类类型名和 `<` 之间带空格的写法也收
-    let t = if LLVM_TYPES.contains(&head) { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.{head}{}", s[head.len()..].trim_start())) } else { mlirformat::Cursor::fixed_type(s) };
-    (t != Type::NoneType).then_some(t)
-}
-
 /// `!llvm.ptr`（任意地址空间）
 pub(crate) fn is_llvm_ptr(t: &Type<'_>) -> bool {
     ext(t).is_some_and(|(n, _)| n == "llvm.ptr")
@@ -164,29 +130,11 @@ pub(crate) fn ext<'t>(t: &'t Type<'_>) -> Option<(&'t str, &'t str)> {
 
 /// `!llvm.array` / `!llvm.struct` 拆成元素
 pub(crate) fn agg(t: &Type<'_>) -> Option<Agg> {
-    let (name, body) = ext(t)?;
-    match name {
-        "llvm.array" => {
-            let (n, elem) = body.split_once(" x ")?;
-            Some(Agg::Array { n: n.trim().parse().ok()?, elem: nested_type(elem.trim())? })
-        }
-        "llvm.struct" => {
-            let rest = if body.starts_with('"') {
-                let end = 1 + body[1..].find('"')?;
-                body[end + 1..].trim_start().strip_prefix(',')?.trim_start()
-            } else {
-                body
-            };
-            let (packed, rest) = match rest.strip_prefix("packed") {
-                Some(r) => (true, r.trim_start()),
-                None => (false, rest),
-            };
-            let fields = rest.strip_prefix('(')?.strip_suffix(')')?;
-            let fields = split_top(fields).into_iter().map(nested_type).collect::<Option<Vec<_>>>()?;
-            Some(Agg::Struct { packed, fields })
-        }
-        _ => None,
+    if let Some(n) = t.llvm_array_len() {
+        return Some(Agg::Array { n, elem: t.llvm_array_elem()? });
     }
+    let s = t.llvm_struct_fields()?;
+    Some(Agg::Struct { packed: s.packed, fields: s.fields? })
 }
 
 fn align_to(x: u64, a: u64) -> Option<u64> {
