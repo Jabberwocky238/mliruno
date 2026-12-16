@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "66 35 iw o16 | 66 81 /6 iw o16 (MI) | F0 66 81 /6 iw o16 (MI) | 66 83 /6 ib o16 (MI) | F0 66 83 /6 ib o16 (MI) | 35 id o32 | 81 /6 id o32 (MI) | F0 81 /6 id o32 (MI) | 83 /6 ib o32 (MI) | F0 83 /6 ib o32 (MI) | REX.W 35 id | REX.W 81 /6 id (MI) | F0 REX.W 81 /6 id (MI) | REX.W 83 /6 ib (MI) | F0 REX.W 83 /6 ib (MI) | 34 ib | 80 /6 ib (MI) | F0 80 /6 ib (MI)",
     asmfmt = "xor r16, imm16 | xor r16, imm16 | lock xor r16, imm16 | xor r16, imm16 | lock xor r16, imm16 | xor r32, imm32 | xor r32, imm32 | lock xor r32, imm32 | xor r32, imm32 | lock xor r32, imm32 | xor r64, imm64 | xor r64, imm64 | lock xor r64, imm64 | xor r64, imm64 | lock xor r64, imm64 | xor r8, imm8 | xor r8, imm8 | lock xor r8, imm8",
-    op_en = "FI"
+    op_en = "I"
 )]
 #[derive(PartialEq)]
 pub struct XorRi {

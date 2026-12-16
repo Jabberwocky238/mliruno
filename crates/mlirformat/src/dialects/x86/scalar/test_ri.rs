@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "66 A9 iw o16 | 66 F7 /0 iw o16 (MI) | A9 id o32 | F7 /0 id o32 (MI) | REX.W A9 id | REX.W F7 /0 id (MI) | A8 ib | F6 /0 ib (MI)",
     asmfmt = "test r16, imm16 | test r16, imm16 | test r32, imm32 | test r32, imm32 | test r64, imm64 | test r64, imm64 | test r8, imm8 | test r8, imm8",
-    op_en = "FI"
+    op_en = "I"
 )]
 #[derive(PartialEq)]
 pub struct TestRi {

@@ -1447,7 +1447,8 @@ def main():
         if x["mn"] in ALU_ACC and [k for _, k, _ in x["ops"]] == ["F", "I"] and x["ops"][0][2] in acc:
             y = ri_of.get((x["mn"], bool(x.get("nf")), x["force"], acc[x["ops"][0][2]]))
             if y:
-                x.update(ops=y["ops"], roles=y["roles"], flags=y["flags"])
+                # Op/En 改成 `I`：寄存器位置是累加器（只收 0 号寄存器），LLVM 原来的 `FI` 是写死的 `al`、不编码，任何寄存器都对得上
+                x.update(ops=y["ops"], roles=y["roles"], flags=y["flags"], en="I")
     groups = {}
     for x in rows:
         shape = "".join({"Mem": "m", "Imm": "i", "Imm2": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])

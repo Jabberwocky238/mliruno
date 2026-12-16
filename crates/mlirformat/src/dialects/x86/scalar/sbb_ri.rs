@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "66 1D iw o16 | 66 81 /3 iw o16 (MI) | F0 66 81 /3 iw o16 (MI) | 66 83 /3 ib o16 (MI) | F0 66 83 /3 ib o16 (MI) | 1D id o32 | 81 /3 id o32 (MI) | F0 81 /3 id o32 (MI) | 83 /3 ib o32 (MI) | F0 83 /3 ib o32 (MI) | REX.W 1D id | REX.W 81 /3 id (MI) | F0 REX.W 81 /3 id (MI) | REX.W 83 /3 ib (MI) | F0 REX.W 83 /3 ib (MI) | 1C ib | 80 /3 ib (MI) | F0 80 /3 ib (MI)",
     asmfmt = "sbb r16, imm16 | sbb r16, imm16 | lock sbb r16, imm16 | sbb r16, imm16 | lock sbb r16, imm16 | sbb r32, imm32 | sbb r32, imm32 | lock sbb r32, imm32 | sbb r32, imm32 | lock sbb r32, imm32 | sbb r64, imm64 | sbb r64, imm64 | lock sbb r64, imm64 | sbb r64, imm64 | lock sbb r64, imm64 | sbb r8, imm8 | sbb r8, imm8 | lock sbb r8, imm8",
-    op_en = "FI"
+    op_en = "I"
 )]
 #[derive(PartialEq)]
 pub struct SbbRi {
