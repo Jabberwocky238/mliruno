@@ -128,8 +128,6 @@ struct FnB<'s, 'tcx, 'u> {
     /// 试验开关（同 function.rs 里读环境变量的两处）
     indnoalias: bool,
     move_arg: bool,
-    /// 试验开关 MLIRUNO_EXP_NEONINTR（见 [`FnB::neon_call`]）
-    neon_intr: bool,
     /// 试验开关 MLIRUNO_EXP_PTRATTR（见 [`FnB::pointee_attrs`]）
     ptr_attr: bool,
     /// 入口块（alloca 与形参落地）
@@ -143,10 +141,10 @@ struct FnB<'s, 'tcx, 'u> {
 }
 
 /// 翻译一个函数，建在 `part`（从模块派生的一部分）里；有不支持的构造时报 [`Unsupported`]（带当时的源码位置）。
-/// `indnoalias` / `move_arg` / `neon_intr` / `ptr_attr`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG / MLIRUNO_EXP_NEONINTR /
+/// `indnoalias` / `move_arg` / `ptr_attr`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG /
 /// MLIRUNO_EXP_PTRATTR（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
@@ -168,7 +166,6 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         foreign,
         indnoalias,
         move_arg,
-        neon_intr,
         ptr_attr,
         entry: BlockId::default(),
         blocks: Vec::new(),
@@ -1299,7 +1296,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Ok(V::Imm(r))
     }
 
-    /// 试验开关 MLIRUNO_EXP_NEONINTR：两个操作数、结果同型（n 道 `t`）的 NEON 内建 `name`（`aarch64.neon.sqdmulh.v8i16` 等）
+    /// 两个操作数、结果同型（n 道 `t`）的 NEON 内建 `name`（`aarch64.neon.sqdmulh.v8i16` 等）
     /// 不逐道展开：两边按向量读出来，交成 `llvm.call_intrinsic "llvm.<name>"`，结果按向量写回 `daddr`，由选指令对到一条机器指令
     /// （sqdmulh / tbl / umaxp…；同 x86 那套 f36465549）。zmij 的 vqdmulhq_n_s16 原来每道 sext → mul → ashr → 饱和 → trunc，
     /// 8 道 50 多条，LLVM 一条
@@ -2663,8 +2660,9 @@ or rax, rdx"), ty: None },
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
-                // 选指令只认 umaxp（8a69afb67）；smaxp / uminp / sminp 照旧展开
-                if self.neon_intr && name.starts_with("aarch64.neon.umaxp.") {
+                // umaxp 交成内建、选指令出一条 umaxp（8a69afb67；原试验开关 MLIRUNO_EXP_NEONINTR，统筹第十五轮核过转默认）；
+                // smaxp / uminp / sminp 选指令不认，照旧展开
+                if name.starts_with("aarch64.neon.umaxp.") {
                     self.neon_call(&name, n, t, a, b, daddr);
                     return Ok(());
                 }
@@ -2683,65 +2681,22 @@ or rax, rdx"), ty: None },
                 }
                 Ok(())
             }
+            // sqdmulh / tbl1：交成内建，选指令各出一条（原试验开关 MLIRUNO_EXP_NEONINTR，统筹第十五轮核过转默认：zmij 的定点乘
+            // 原来逐道 sext / mul / ashr / 饱和 / trunc 展开）
             "aarch64.neon" if name.starts_with("aarch64.neon.sqdmulh.") => {
                 let (n, s, daddr) = simd_dest(self)?;
                 let (a, b) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
                 let t = self.mem_ty(s)?;
-                if self.neon_intr {
-                    self.neon_call(&name, n, t, a, b, daddr);
-                    return Ok(());
-                }
-                let sz = s.size(&self.cx).bytes();
-                let w = sz * 8;
-                let t2 = Type::int((w * 2) as u32);
-                let sh = self.int_const(&t2, i128::from(w as u32) - 1);
-                let max = self.int_const(&t2, (1i128 << (w - 1)) - 1);
-                let mut vals = Vec::with_capacity(n as usize);
-                for i in 0..n {
-                    let (pa, pb) = (self.gep_in(self.cur, a, i * sz), self.gep_in(self.cur, b, i * sz));
-                    let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
-                    let x = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: x, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state(self.ssa.interners()));
-                    let y = self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: y, res: self.ssa.interners().legacy_ty(&t2), ..Default::default() }.state(self.ssa.interners()));
-                    let p = self.bin(Bin::Mul, x, y, t2.clone());
-                    let p = self.bin(Bin::AShr, p, sh, t2.clone());
-                    let over = self.icmp(P::Sgt, p, max);
-                    let p = self.select(over, max, p, t2.clone());
-                    vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: p, res: self.ssa.interners().legacy_ty(&t), ..Default::default() }.state(self.ssa.interners())));
-                }
-                for (i, v) in vals.into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, i as u64 * sz);
-                    self.store_scalar_in(self.cur, v, p, s)?;
-                }
+                self.neon_call(&name, n, t, a, b, daddr);
                 Ok(())
             }
             "aarch64.neon" if name.starts_with("aarch64.neon.tbl1.") => {
                 let (n, s, daddr) = simd_dest(self)?;
                 let (tab, idx) = mems(self)?;
                 let Some(daddr) = daddr else { return Ok(()) };
-                if self.neon_intr {
-                    let t = self.mem_ty(s)?;
-                    self.neon_call(&name, n, t, tab, idx, daddr);
-                    return Ok(());
-                }
-                let isz = self.cx.isize_ty();
-                let i8_ = Type::int(8);
-                let (k15, k16, zero) = (self.int_const(&i8_, 15), self.int_const(&i8_, 16), self.int_const(&i8_, 0));
-                let mut vals = Vec::with_capacity(n as usize);
-                for i in 0..n {
-                    let pi = self.gep_in(self.cur, idx, i);
-                    let j = self.load_scalar(pi, s)?;
-                    let ok = self.icmp(P::Ult, j, k16);
-                    let jm = self.bin(Bin::And, j, k15, i8_.clone());
-                    let jz = self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: jm, res: self.ssa.interners().legacy_ty(&isz), ..Default::default() }.state(self.ssa.interners()));
-                    let pt = self.gep_dyn(tab, jz, 1, GEP_INBOUNDS_NUW);
-                    let x = self.load_scalar(pt, s)?;
-                    vals.push(self.select(ok, x, zero, i8_.clone()));
-                }
-                for (i, v) in vals.into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, i as u64);
-                    self.store_scalar_in(self.cur, v, p, s)?;
-                }
+                let t = self.mem_ty(s)?;
+                self.neon_call(&name, n, t, tab, idx, daddr);
                 Ok(())
             }
             // x86 目标特性内建：向量操作数读成向量、出 `llvm.call_intrinsic`，由选指令直接选成一条机器指令
