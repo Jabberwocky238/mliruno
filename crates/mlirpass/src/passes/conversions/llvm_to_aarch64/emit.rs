@@ -755,10 +755,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     /// 下标拷进 x16、x17 占住（`movz #0`），`br_table`
     fn jump_table(&mut self, index: ValueId, targets: Vec<mlircontext::BlockId>, at: At) {
         // 下标直接用分到的寄存器（限 x0 ~ x15）、占位就是下标，x16 / x17 由寄存器分配当作被破坏：省下标拷进 x16 和 `movz x17, #0`
-        // 两条（同 LLVM 的 JumpTableDest16 用任意寄存器的下标）；验证完再打开
-        const JT_FREE_INDEX: bool = false;
+        // 两条（同 LLVM 的 JumpTableDest16 用任意寄存器的下标）。试验开关（验证中，默认关，MLIRUNO_EXP_JTFREE；原来是常量，
+        // 之前那轮 JTFREE 的 A/B 其实没打开它）
+        let free = self.x.jtfree;
         let rw = &mut *self.rw;
-        if JT_FREE_INDEX {
+        if free {
             rw.create_at(&aarch64::BrTable { index, scratch: index, targets, ..Default::default() }, at);
             return;
         }
