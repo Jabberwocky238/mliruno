@@ -12,12 +12,11 @@
 
 use crate::consts::IrBuild;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{ApFloat, Attribute, Extended, FloatKind, OpId, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{gpu, llvm, nvvm};
-use mlirformat::dialects::llvm::FCmpPredicate;
+use mlirformat::dialects::llvm::{FCmpPredicate, LlvmType};
 use mlirformat::Cursor;
 
 use super::super::vector_to_llvm::element_ptr;
@@ -153,16 +152,17 @@ fn layout(transpose: bool) -> Attribute<'static> {
 
 /// 结构体的字段个数（不是结构体：`None`）
 fn field_count(ty: &Type<'_>) -> Option<usize> {
-    let s = ty.to_string();
-    let body = s.strip_prefix("!llvm.struct<(")?.strip_suffix(")>")?;
-    Some(body.split(", ").count())
+    literal_struct_fields(ty).map(|f| f.len())
+}
+
+/// 字面、不 packed 的 `!llvm.struct<(..)>` 的字段类型
+fn literal_struct_fields(ty: &Type<'_>) -> Option<Vec<Type<'static>>> {
+    ty.llvm_struct_fields().filter(|s| s.name.is_none() && !s.packed)?.fields
 }
 
 /// 结构体的字段类型
 fn field_type(ty: &Type<'_>) -> Type<'static> {
-    let s = ty.to_string();
-    let body = s.strip_prefix("!llvm.struct<(").and_then(|b| b.strip_suffix(")>")).unwrap_or("");
-    Cursor::fixed_type(body.split(", ").next().unwrap_or(""))
+    literal_struct_fields(ty).and_then(|f| f.into_iter().next()).unwrap_or(Type::NoneType)
 }
 
 /// 把转换后的片段 `v`（结构体）拆成标量；不是结构体就是它自己
@@ -293,7 +293,7 @@ impl<'a> Rule<'a> for Constant {
             return true;
         };
         let ft = field_type(&st);
-        if let Some(lanes) = ft.to_string().strip_prefix("vector<").and_then(|s| s.split('x').next()).and_then(|s| s.parse::<i64>().ok()) {
+        if let Some(lanes) = VectorType::try_from(&ft).ok().and_then(|_| ft.static_shape()?.first().copied()) {
             let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ft.clone(), ..Default::default() });
             for i in 0..lanes {
                 let idx = Cast::make(rw, op, &llvm::ConstantOp { value: i32_attr(i), res: I32, ..Default::default() });
@@ -310,17 +310,6 @@ impl<'a> Rule<'a> for Constant {
     }
 }
 
-/// 浮点类型的静默 NaN（十六进制字面量）
-fn qnan(elem: &str) -> Option<&'static str> {
-    Some(match elem {
-        "f16" => "0x7E00",
-        "bf16" => "0x7FC0",
-        "f32" => "0x7FC00000",
-        "f64" => "0x7FF8000000000000",
-        _ => return None,
-    })
-}
-
 /// 标量（或向量）上的逐元素运算（同上游 `createScalarOp`）
 fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: OpId) -> Option<ValueId> {
     let ty = rw.ty_of(a);
@@ -329,20 +318,17 @@ fn scalar_op(rw: &mut Rewriter<'_, '_>, kind: &str, a: ValueId, b: ValueId, op: 
         "mulf" => Cast::make(rw, op, &llvm::FMulOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
         "divf" => Cast::make(rw, op, &llvm::FDivOp { lhs: a, rhs: b, res: ty, ..Default::default() }),
         "maxf" | "minf" => {
-            let s = ty.to_string();
-            let (i1, elem): (Type<'static>, String) = match s.strip_prefix("vector<").and_then(|v| v.strip_suffix('>')) {
-                Some(v) => {
-                    let (n, e) = v.split_once('x')?;
-                    (Cursor::fixed_type(&format!("vector<{n}xi1>")), String::from(e))
-                }
-                None => (Type::int(1), s.clone()),
+            // 向量时比较结果是同形状的 i1 向量
+            let (i1, et) = match ty.shape() {
+                Some(_) => (ty.with_element(Type::int(1)), ty.element_type().clone()),
+                None => (Type::int(1), ty.clone()),
             };
             let pred = if kind == "minf" { FCmpPredicate::Olt } else { FCmpPredicate::Ogt };
             let cmp = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: pred, res: i1.clone(), ..Default::default() });
             let sel = Cast::make(rw, op, &llvm::SelectOp { condition: cmp, true_value: a, false_value: b, res: ty.clone(), ..Default::default() });
             let uno = Cast::make(rw, op, &llvm::FCmpOp { lhs: a, rhs: b, predicate: FCmpPredicate::Uno, res: i1, ..Default::default() });
-            let et = Cursor::fixed_type(&elem);
-            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Scalar::parse(qnan(&elem)?, &et)?.into_attr(et), res: ty.clone(), ..Default::default() });
+            let Type::Float(kind @ (FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) = et else { return None };
+            let nan = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::from_float(ApFloat::nan(kind), et), res: ty.clone(), ..Default::default() });
             Cast::make(rw, op, &llvm::SelectOp { condition: uno, true_value: nan, false_value: sel, res: ty, ..Default::default() })
         }
         _ => return None,
