@@ -1919,3 +1919,10 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 - unoalloc 清理（用户 12-15 允许）：unoalloc 是 regalloc2 的 fork，允许大规模删除其中没用的功能、fuzzing / checker / serialize、上游残留的抽象；产物逐字节不变或量出更快。→ 6e0c4d。
 - mlirtarget（M–P 节）：M28 符号按名线性查、M29 .eh_frame 合并平方级、RODATAALIGN 读 env → 73；M30 fixup 直转 r_type、O32/O33 架构方法化 / 去 dyn、P34–P36 → m5 后派。
 - E15 余项：选指令中途调用的 next_block（select/ctrl.rs、llvm_to_riscv/ctrl.rs）和 conversions/mod.rs index_of 要 O(1) 只能由 mlirformat 的 region 自己维护块序号（选指令一直在拆块 / 插块，外建的表会过期）；不是瓶颈（6 万 op 的函数整个 convert-llvm-to-aarch64 约 1 s），mlirformat 暂无主人，待派。
+
+### 12.24 常量存数值（T43）与 Context 驻留（T45）（用户 2026-12-15 定：旧迁移没做完，统筹负责完成，正则校验是否迁完）
+
+- 旧计划：§5 "Context 持有类型、属性等需要唯一化的对象"（未开始）；12.17.4-2 "常量一律经 ConstQuery → ApInt"（b6d27efbf 只做了第一步）。
+- 校验：`python3 scripts/quality/migration_check.py`（U1–U8，基线 scripts/quality/baseline.json，b0a1e09fb）。每批迁移提交报数字；任一项不许比基线多（`--gate`），迁完的项为 0 或进脚本白名单；变少后 `--update` 写回基线。
+- T43 常量存数值（→ 43，接在 Q37/Q38 后）：mlircontext `Attribute::Int / Float` 存数值（整数：位型 + 位宽，宽度超过 128 位的另议；浮点：位型），`DenseArray.values` 存数值；文本只在 parse / print 转换。pass 层读常量一律经 ConstQuery、建常量经 IrBuild::int_const，删掉各处 konst / cint / const_int 小工具。验收：U1–U5 归 0；每步产物逐字节不变。
+- T45 Context 驻留（→ 6e0c4d 先出方案）：Type / Attribute / op 名字在 Context（不是全局）里各存一份，SsaCfg 存 Copy 句柄，比较比句柄；'a 生命周期（T46）随之消失。验收：U6–U8 归 0 或白名单；分步、每步逐字节不变。
