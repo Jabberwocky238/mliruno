@@ -1931,7 +1931,7 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   3. sdm.rs（868 行，x86 专用 SDM 编码串解析）移出通用 op 宏：编码串原样作 op 常量，由 x86 方言自己的 sdm 模块解析 / 查表。→ 73。
      - 落法（统筹 12-15 定）：注册时计算。op 宏只生成 SDM_SRC / EN / ASM 原串常量；x86 方言 sdm 模块用普通函数解析，注册 x86 方言时每个 op 解析一次，Row 表 / MATCH / MNEMONICS 存进注册表该 op 的记录（随 Context，无全局、无 'static）；编解码查表不重解析。不用 const fn 解析（编译期求值解释执行，一千多个 op 会让编译更慢，违背本项目的），不搬进生成脚本（不符合"原串作常量"）。
   4. mem_access.rs（187 行）移出 op 宏：访存事实由 trait / 槽位数据 + 共享函数给出，少数 op 手写 impl。→ 43（T43 第 3 步收尾后）。
-  - 完成（二）：4（43，f0ac0df60，4 个文件）：宏侧只把字段名换成槽位下标，生成 `const ITEMS: &[MemItem]`，编译期查错留在宏里（条件字段按类型分 Flag / Present / Value，AliasScopes 要求 Option<Attribute>）；运行时 MemItem::accesses 按槽位直接从 op 读（属性经字段类型的 PropValue::from_attr），访问先后不变；registry 在 ITEMS 非空时走共享方法，CustomMemAccess 手写的照旧；OrderedFlag 不再导出。产物待对拍。
+  - 完成（二）：4（43，f0ac0df60，4 个文件）：宏侧只把字段名换成槽位下标，生成 `const ITEMS: &[MemItem]`，编译期查错留在宏里（条件字段按类型分 Flag / Present / Value，AliasScopes 要求 Option<Attribute>）；运行时 MemItem::accesses 按槽位直接从 op 读（属性经字段类型的 PropValue::from_attr），访问先后不变；registry 在 ITEMS 非空时走共享方法，CustomMemAccess 手写的照旧；OrderedFlag 不再导出。产物待对拍。续：5f1ae7c6b（43）宏侧只把字段名换成槽位下标（op/mem_access.rs 187 → 39 行），类型 / 角色判断移到 MemItem 的 const fn check 与运行时。
   - 分界：op 宏 / registry 由 73、43、6e0c4d（S3b 末步删 ResultTy::Type）按提交先后串行改；动手前互相告知。每步产物逐字节不变，量 mlirformat release 编译时间与 rlib 函数数。
 
 ### 12.24 常量存数值（T43）与 Context 驻留（T45）（用户 2026-12-15 定：旧迁移没做完，统筹负责完成，正则校验是否迁完）
