@@ -1070,9 +1070,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let mut lowest_cost_split_conflict_cost: Option<u32> = None;
             let mut lowest_cost_split_conflict_point = ProgPoint::before(Inst::new(0));
             let mut lowest_cost_split_conflict_reg = PReg::invalid();
-            // 调用者保存的寄存器因冷调用（的 clobber）冲突时的拆分点（[`crate::RegallocOptions::split_cold_calls`]）
-            let mut cold_split: Option<ProgPoint> = None;
-            let mut cold_taken = false;
 
             // Heuristic: start the scan for an available
             // register at an offset influenced both by our
@@ -1096,11 +1093,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 limit,
             ) {
                 let preg_idx = PRegIndex::new(preg.index());
-                // 冷调用挡住了调用者保存的寄存器：不拿被调者保存的，改在冷调用处拆
-                if cold_split.is_some() && self.env.non_preferred(class).contains(preg) {
-                    cold_taken = true;
-                    break;
-                }
                 trace!("trying preg {:?}", preg_idx);
 
                 let scan_limit_cost = match (
@@ -1159,29 +1151,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         }
                     }
                     AllocRegResult::ConflictWithFixed(max_cost, point) => {
-                        if self.ctx.split_cold_calls && cold_split.is_none() && self.env.preferred(class).contains(preg) {
-                            let inst = point.inst();
-                            let b = self.ctx.cfginfo.insn_block[inst.index()].index();
-                            let ranges = &self.ctx.bundles[bundle].ranges;
-                            let start = ranges[0].range.from;
-                            let end = ranges.last().map_or(start, |r| r.range.to);
-                            // bundle 在调用处不能有使用（实参之类，那要寄存器）
-                            let used_here = ranges.iter().any(|r| self.ctx.ranges[r.index].uses.iter().any(|u| u.pos.inst() == inst));
-                            if self.ctx.cfginfo.block_freq[b] < crate::COLD_CALL_FREQ
-                                && !self.func.inst_clobbers(inst).is_empty_set()
-                                && inst.index() + 1 < self.func.num_insts()
-                                && !used_here
-                            {
-                                // 先切掉调用之后的那段；剩下的前段以调用收尾时再在调用之前切，中间盖住调用的一小段没有使用、进栈槽
-                                let after = ProgPoint::before(inst.next());
-                                let before = ProgPoint::before(inst);
-                                if after > start && after < end {
-                                    cold_split = Some(after);
-                                } else if before > start && before < end {
-                                    cold_split = Some(before);
-                                }
-                            }
-                        }
                         trace!(" -> conflict with fixed alloc; cost of other bundles up to point is {}, conflict at {:?}", max_cost, point);
 
                         let cb = self.ctx.cfginfo.insn_block[point.inst().index()].index();
@@ -1211,10 +1180,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 }
             }
 
-            if let (true, Some(at)) = (cold_taken, cold_split) {
-                self.split_and_requeue_bundle(bundle, at, PReg::invalid(), /* should_trim = */ false);
-                break 'outer;
-            }
 
             // Otherwise, we *require* a register, but didn't fit into
             // any with current bundle assignments. Hence, we will need
@@ -1345,7 +1310,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 let bundle_start = self.ctx.bundles[bundle].ranges[0].range.from;
                 let mut split_at_point =
                     core::cmp::max(lowest_cost_split_conflict_point, bundle_start);
-                let mut requeue_with_reg = lowest_cost_split_conflict_reg;
+                let requeue_with_reg = lowest_cost_split_conflict_reg;
 
                 // Adjust `split_at_point` if it is within a deeper loop
                 // than the bundle start -- hoist it to just before the
@@ -1366,16 +1331,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     }
                 }
 
-                let mut region = None;
-                if self.ctx.split_loops {
-                    if let Some((p, r)) = self.free_reg_region_split(bundle) {
-                        region = Some(p);
-                        requeue_with_reg = r;
-                    }
-                }
-                if let Some(p) = region {
-                    split_at_point = p;
-                }
 
                 self.split_and_requeue_bundle(
                     bundle,
@@ -1402,77 +1357,6 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 }
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
-    /// 冲突点 `conflict` 在有调用的块里时，找 `bundle` 覆盖的连续块段：都比冲突所在块深（内层环）、都不含调用。
-    /// 取 bundle 在段里使用最多的那段（取第一个找到的段时切下一小段、剩下的大段反而分不到寄存器，regex 上 14→31 处栈访问；
-    /// 再要求段里使用过全部一半时，分散用在几个内层环里的表指针一个也切不出来，deflate decompress_fast 热环 27→28）；
-    /// 段起点在 bundle 里面就切在起点，否则切在段终点。内层环那段之后单独分配，不再和调用冲突
-    /// 按寄存器选段（同 LLVM greedy 的 region split）：对 bundle 所在类的每个寄存器，沿使用点往后连，找它一路空闲（物理寄存器
-    /// 的占用里也记着调用的 clobber，跨调用的段只会落到被调者保存的寄存器上）的一串使用，按使用的权重求和；取得分最高的
-    /// （寄存器，那一串），至少两次使用、且不是整个 bundle。那串的终点在 bundle 里面就切在终点（前一半带着这个寄存器的提示），
-    /// 否则切在起点并把提示记到 spillset 上。regex epsilon_closure：热路径和大环共用环头，按环深度分不出来，可热路径上
-    /// x19 / x20 / x22 / x23 / x27 / x28 全空着
-    fn free_reg_region_split(&mut self, bundle: LiveBundleIndex) -> Option<(ProgPoint, PReg)> {
-        let bd = &self.ctx.bundles[bundle];
-        if bd.cached_fixed() || bd.cached_stack() || bd.limit.is_some() {
-            return None;
-        }
-        let ss = bd.spillset;
-        let class = self.ctx.spillsets[ss].class;
-        let ranges = &bd.ranges;
-        let start = ranges.first()?.range.from;
-        let end = ranges.last()?.range.to;
-        let mut uses: alloc::vec::Vec<(ProgPoint, f32)> = alloc::vec::Vec::new();
-        for e in ranges.iter() {
-            for u in self.ctx.ranges[e.index].uses.iter() {
-                uses.push((u.pos, SpillWeight::from_bits(u.weight).to_f32()));
-            }
-        }
-        if uses.len() < 2 {
-            return None;
-        }
-        uses.sort_by_key(|&(p, _)| p);
-        let pregs = &self.ctx.pregs;
-        // `preg` 在 [from, to) 里 bundle 活着的地方都空闲
-        let free = |idx: usize, from: ProgPoint, to: ProgPoint| -> bool {
-            ranges.iter().filter(|e| e.range.from < to && from < e.range.to).all(|e| {
-                let r = CodeRange { from: core::cmp::max(from, e.range.from), to: core::cmp::min(to, e.range.to) };
-                !pregs[idx].allocations.btree.contains_key(&LiveRangeKey::from_range(&r))
-            })
-        };
-        let mut best: Option<(f32, ProgPoint, ProgPoint, PReg)> = None;
-        for preg in RegTraversalIter::new(self.env, class, None, None, 0, None) {
-            let idx = preg.index();
-            let mut i = 0;
-            while i < uses.len() {
-                let at = ProgPoint::before(uses[i].0.inst());
-                if !free(idx, at, ProgPoint::before(uses[i].0.inst().next())) {
-                    i += 1;
-                    continue;
-                }
-                let mut j = i;
-                let mut score = uses[i].1;
-                while j + 1 < uses.len() && free(idx, uses[j].0, ProgPoint::before(uses[j + 1].0.inst().next())) {
-                    j += 1;
-                    score += uses[j].1;
-                }
-                let from = core::cmp::max(at, start);
-                let to = core::cmp::min(ProgPoint::before(uses[j].0.inst().next()), end);
-                if j > i && (from > start || to < end) && best.is_none_or(|(b, ..)| score > b) {
-                    best = Some((score, from, to, preg));
-                }
-                i = j + 1;
-            }
-        }
-        let (_, from, to, preg) = best?;
-        if to > start && to < end {
-            return Some((to, preg));
-        }
-        if from > start && from < end {
-            self.ctx.spillsets[ss].hint = preg;
-            return Some((from, PReg::invalid()));
-        }
-        None
-    }
 }
 
 /// Compute the minimal range that covers a given use in a minimal
