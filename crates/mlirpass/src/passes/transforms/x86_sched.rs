@@ -62,6 +62,8 @@ impl Target for X86Sched {
 /// 可分配的通用寄存器 14 个（rsp、rbp 外）、xmm 16 个：压力阈值留两三个余量
 fn model() -> Model {
     let mut m = Model::new(4, [11, 13]);
+    // 乱序核：延迟只登记着（规矩：没登记的报错），挑选不按延迟（cur41 按顺序核那样排，xxh3 / struct_aos / bounds 溢出翻倍）
+    m.out_of_order();
     // 整数运算 1 拍（ALU、搬运、lea、setcc、扩展、取反、按立即数移位与循环移位、bswap）
     m.pure::<x86::AddRr>(1).pure::<x86::AndRi>(1).pure::<x86::AndRr>(1).pure::<x86::OrRi>(1).pure::<x86::OrRr>(1).pure::<x86::XorRi>(1);
     m.pure::<x86::XorRr>(1).pure::<x86::SubRr>(1).pure::<x86::CmpRi>(1).pure::<x86::CmpRr>(1).pure::<x86::TestRr>(1).pure::<x86::TestRi>(1).pure::<x86::NegR>(1);

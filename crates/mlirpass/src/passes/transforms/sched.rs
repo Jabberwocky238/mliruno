@@ -96,11 +96,20 @@ pub(super) struct Model {
     cluster: bool,
     /// 别名层的试验开关（[`AliasExp`]），建模型时读一次
     alias: AliasExp,
+    /// 乱序执行的核（x86）：延迟由硬件藏，调度不按延迟排（可排时机不看延迟、不比关键路径），只做 biasPhysReg、超压减压、
+    /// CopyConstrain 与源次序（同 LLVM：调度模型有 MicroOpBufferSize 的乱序核，GenericScheduler 基本不按延迟重排）
+    out_of_order: bool,
 }
 
 impl Model {
     pub(super) fn new(width: u32, pressure: [usize; 2]) -> Self {
-        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read() }
+        Self { table: Table::new(), width, pressure, cluster: std::env::var_os("MLIRUNO_EXP_LDCLUSTER").is_some(), alias: AliasExp::read(), out_of_order: false }
+    }
+
+    /// 标成乱序执行的核（见 [`Model::out_of_order`] 字段）
+    pub(super) fn out_of_order(&mut self) -> &mut Self {
+        self.out_of_order = true;
+        self
     }
 
     /// 登记 `T`；登记过的换掉（一个 op 一项，后登记的算数：宿主可以改登记目标表里的 op）
@@ -468,7 +477,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     let mut last_load: Option<usize> = None;
     while picked.len() < n {
         let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && succs[i].iter().all(|&(s, _)| done[s])).collect();
-        let earliest = |i: usize| succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0);
+        let earliest = |i: usize| if model.out_of_order { 0 } else { succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0) };
         let now: Vec<usize> = ready.iter().copied().filter(|&i| earliest(i) <= cycle).collect();
         if now.is_empty() || in_cycle >= model.width {
             let next = ready.iter().map(|&i| earliest(i)).min().unwrap_or(cycle + 1);
@@ -495,7 +504,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         };
         let pick = partner.unwrap_or_else(|| {
             *now.iter()
-                .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, if depth[i] > cycle { depth[i] } else { 0 }, i))
+                .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, if !model.out_of_order && depth[i] > cycle { depth[i] } else { 0 }, i))
                 .expect("非空")
         });
         if cluster {
