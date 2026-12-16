@@ -8,7 +8,8 @@
 //! - `fence`：`mfence`；单线程作用域（`atomic_signal_fence`）不出指令。
 
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{OpId, RegionId, Type, ValueId};
+use mlirformat::At;
 use mlirformat::dialects::llvm::{self, AtomicBinOp};
 use mlirformat::dialects::x86::{self, EncVariant, Gpr, Size};
 
@@ -16,6 +17,7 @@ use crate::behaviors::Isel as _;
 use super::super::Cast;
 use super::emit::{CC_E, Class, Emit, XV, at};
 use crate::Rewriter;
+use super::super::Build;
 
 /// 整数 / 指针值的访存大小
 fn int_size(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Size> {
@@ -44,7 +46,8 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     let mut e = Emit::new(rw, op);
     let Some(users) = e.cmpxchg_users(op) else { return false };
     let (Some(want), Some(new), Some(p)) = (e.get(r.cmp), e.get(r.val), e.get(r.ptr)) else { return false };
-    let a = e.mv_to(want, rax(s));
+    // 整个 rax 拷（8 / 16 位的 mov 要读入旧值；cmpxchg 只看低位）
+    let a = e.mv_to(want, rax(Size::Q));
     // `lock` 前缀的那一行：每个宽度两行（不带、带 `lock`），依次 8 / 16 / 32 / 64 位
     let (width, lock) = match s {
         Size::B => (x86::OpWidth::W8, EncVariant(2)),
@@ -91,3 +94,71 @@ pub(super) fn atomic_rmw(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicRM
     true
 }
 
+
+/// 选指令之前：x86 没有单条指令、又要返回旧值的 atomicrmw（and / or / xor / nand / max / min / umax / umin）展开成 cmpxchg
+/// 循环（同 LLVM 的 AtomicExpand）：前半块读旧值跳进循环；循环里算新值、`cmpxchg`，失败带着读到的值回到循环头；结果是成功那轮的旧值
+pub(super) fn expand_rmw(b: &mut Build<'_, '_>, region: RegionId) {
+    let todo: alloc::vec::Vec<OpId> = b
+        .ssa
+        .region(region)
+        .blocks()
+        .iter()
+        .flat_map(|&blk| b.ssa.block(blk).ops().collect::<alloc::vec::Vec<_>>())
+        .filter(|&o| b.ssa.op(o).get::<llvm::AtomicRMWOp>().is_some_and(|r| !matches!(r.bin_op, AtomicBinOp::Xchg | AtomicBinOp::Add | AtomicBinOp::Sub)))
+        .collect();
+    for o in todo {
+        let Some(r) = b.ssa.op(o).get::<llvm::AtomicRMWOp>() else { continue };
+        let res = b.ssa.op(o).result(0);
+        let ty = b.ty(res);
+        if !matches!(ty, Type::Integer { width: 8 | 16 | 32 | 64, .. }) {
+            continue;
+        }
+        let pred = match r.bin_op {
+            AtomicBinOp::Max => Some(llvm::ICmpPredicate::Sgt),
+            AtomicBinOp::Min => Some(llvm::ICmpPredicate::Slt),
+            AtomicBinOp::Umax => Some(llvm::ICmpPredicate::Ugt),
+            AtomicBinOp::Umin => Some(llvm::ICmpPredicate::Ult),
+            AtomicBinOp::And | AtomicBinOp::Or | AtomicBinOp::Xor | AtomicBinOp::Nand => None,
+            _ => continue,
+        };
+        let Some(init_block) = b.ssa.op(o).parent_block() else { continue };
+        let Some(next) = b.ssa.op(o).next() else { continue };
+        let loop_block = b.ssa.op_mut(o).split_block();
+        let old = b.ssa.block_mut(loop_block).add_arg(ty.clone(), None);
+        let end_block = b.ssa.op_mut(next).split_block();
+        let t = b.ssa.interners().legacy_ty(&ty);
+        // 前半块：读旧值，跳进循环
+        let init = b.value(&llvm::LoadOp { addr: r.ptr, res: t, ..Default::default() }, At::End(init_block));
+        b.op(&llvm::BrOp { dest: loop_block, dest_operands: alloc::vec![init], ..Default::default() }, At::End(init_block));
+        // 循环：新值、cmpxchg
+        let at = At::Before(o);
+        let new = match (r.bin_op, pred) {
+            (_, Some(p)) => {
+                let c = b.value(&llvm::ICmpOp { lhs: old, rhs: r.val, predicate: p, res: mlircontext::Ty::I1, ..Default::default() }, at);
+                b.value(&llvm::SelectOp { condition: c, true_value: old, false_value: r.val, res: t, ..Default::default() }, at)
+            }
+            (AtomicBinOp::And, _) => b.value(&llvm::AndOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
+            (AtomicBinOp::Or, _) => b.value(&llvm::OrOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
+            (AtomicBinOp::Xor, _) => b.value(&llvm::XOrOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at),
+            _ => {
+                let a = b.value(&llvm::AndOp { lhs: old, rhs: r.val, res: t, ..Default::default() }, at);
+                let m1 = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(-1, ty.clone()), res: t, ..Default::default() }, at);
+                b.value(&llvm::XOrOp { lhs: a, rhs: m1, res: t, ..Default::default() }, at)
+            }
+        };
+        // 失败时的次序不能带 release
+        let failure = match r.ordering {
+            llvm::AtomicOrdering::Release => llvm::AtomicOrdering::Monotonic,
+            llvm::AtomicOrdering::AcqRel => llvm::AtomicOrdering::Acquire,
+            o => o,
+        };
+        let pair = super::super::arith_to_llvm::llvm_struct(&[ty.clone(), Type::I1]);
+        let pair = b.ssa.interners().legacy_ty(&pair);
+        let cx = b.value(&llvm::AtomicCmpXchgOp { ptr: r.ptr, cmp: old, val: new, success_ordering: r.ordering, failure_ordering: failure, res: pair, ..Default::default() }, at);
+        let seen = b.value(&llvm::ExtractValueOp { container: cx, position: super::super::positions(&[0]), res: t, ..Default::default() }, at);
+        let ok = b.value(&llvm::ExtractValueOp { container: cx, position: super::super::positions(&[1]), res: mlircontext::Ty::I1, ..Default::default() }, at);
+        b.op(&llvm::CondBrOp { condition: ok, true_dest: end_block, false_dest: loop_block, false_dest_operands: alloc::vec![seen], ..Default::default() }, at);
+        b.ssa.value_mut(res).replace_all_uses(old);
+        b.ssa.op_mut(o).erase();
+    }
+}

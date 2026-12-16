@@ -86,6 +86,8 @@ impl SelectTarget for X86Select {
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {
         let region = ssa.op(f).region(0);
         super::llvm_lower::prepare(ssa, region);
+        // 没有单条指令的 atomicrmw 先展开成 cmpxchg 循环（新块的参数随下面一起换成寄存器类型）
+        atomic::expand_rmw(&mut Build::new(ssa, cx.dialects()), region);
         let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(false) };
         let mut b = Build::new(ssa, cx.dialects());
