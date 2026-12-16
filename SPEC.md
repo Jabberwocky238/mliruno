@@ -2080,12 +2080,12 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：S3b complex（6e0c4d，ca80c3042，34 个文件 +86 / −63；complex.constant 字段暂留 Type，S4 改 Materialize 时一起换）；S3b aarch64（73，4f7edde5a，asm_blob / svc 的 defs → Vec<Ty>；aarch64 / riscv 其余结果字段已无 Type）。U6 / U7 各批均不变（这几项数的是类型深拷贝与结构化比较，S3b 只改字段，预计 S4 起下降）。
   - 完成：S3b nvgpu（6e0c4d，932d488bb，20 个文件）；S3b x86（73，4711a9d3d，31 个文件 +145 / −140，含 43 托付的 ctrl.rs ints）。至此 x86 / aarch64 / riscv 三个机器方言 S3b 完成（寄存器 #[dtype] 字段留给 S4）。U6a 313 / U6b 339 / U7 148 不变。
   - 完成：S3b shape（6e0c4d，0580dd48b，38 个文件 +56 / −51）。
-  - 进行中：S3b xevm → shard → ub → builtin → gpu → …（6e0c4d）；末步删 Field.handle 的 Type 分支与 ResultTy::Type（排在 73 / 43 的 op 宏瘦身之后）。
-- **Q37 / Q38 OpRef get→is、is 比编号**（43，用户批两步走）：未开始，等 E16 第二批收完。门槛 V1 / V2 → 0。
+  - 完成：S3b mpi / quant / sparse_tensor / ml_program / bufferization / affine / scf / func / tensor / memref / math / xevm / shard / amdgpu / emitc / arm（60e526237 + eb1d0f7d0）/ xegpu（f6dfde296）（6e0c4d）。进行中：6e0c4d async → gpu → vector → linalg → tosa → transform → nvvm → rocdl；43 并行 llvm、arith（统筹 12-15 23:5x 拆）；末步删 Field.handle 的 Type 分支与 ResultTy::Type（排在 73 / 43 的 op 宏瘦身之后）。
+- **Q37 / Q38 OpRef get→is、is 比编号**：Q37 完成（1f，余 2 处在单测里）；Q38（is 比编号）并入 T45 S6。
 - **R39 rustc 前端直接建 SsaCfg**（1f）：完成：A1 第一段（1f，b0b14dc57：build.rs 临时 SsaCfg、只收 OperationState；globals.rs 的 llvm.mlir.global 与初值 region 改 #[mlir::op] 结构体建；.o 对拍待快照；已知 section 名带 \ 或 " 时双重转义，修正待提交）。切法改为以全局量 / 声明 / 函数为粒度（统筹 12-15 定）。完成：修编译错 c4b2a5ebe；A1 第二段 992dfe60a（entry wrapper）；第三段 771b12104（cx 的 imm_ty / mem_ty / isize_ty / lower_sig 返回 Type，function.rs 33 处过渡 to_string 随旧文本路径删）。之后改为直接写按函数建 op 的新翻译器（function.rs 旁新文件，值 ValueId、类型 Type、op 经 `.state()` 建在临时 Built 再打印拼入）；函数碰到未覆盖的 MIR 构造整函数退回旧文本；覆盖率开关 MLIRUNO_R39_STATS（codegen_cgu 建时读一次）；全部覆盖时同一提交删 function.rs 文本路径、临时 Built 打印、target.rs parse 与该开关。分段计划已批（A1–A6 换接口仍出文本 → B 一次切到 SsaCfg::create、删整 CGU parse；构建器只收 OperationState，不做 `<T: Op>` 泛型）；等 gvn 收尾后从 A1 开始。门槛 V3 / V4 / V5 → 0。**R40**（标量局部直接 SSA）在 R39 后。
 - **S41 热路径读开关**：constraint_elim / alias → 1f，behaviors/rewrite/cf.rs:107 → 43；新开关一律建 pass 时读一次。V6 现 53（比交接时 51 多 2，含 73 的 REMATHOIST，已提醒）。
-- **S42 开关没开就跳过的单测**：instcombine 2 个 → 43，loop_rotate 2 个 / constraint_elim 1 个 → 1f。V7 → 0。
-- **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：未开始，随 Q37。
+- **S42 开关没开就跳过的单测**：完成，V7 = 0。
+- **T44 dense_values 解析失败静默变 0 / 丢元素**（43）：完成（随 0efd7ca45 / 041954aa0 修掉）。
 - **E16 统一支配树**（43 牵头）：第一批 414148647（cse / verifier / block_dominance / mem2reg，产物不变：唯一差异经逐步导出确认来自 rustc 前端 ZST 修复 e68b9978b）；第二批（loops / simplify_cfg / lift_cf_to_scf / block_freq）实测中；gvn → 1f；73 的部分 c328c314c。V9 → 0。
   - 完成：第二批（43，c3cb1bbda：loops / simplify_cfg / lift_cf_to_scf / block_freq，moremath DomTree 加 preorder；产物对拍待 cur7）；gvn 收尾（1f，5e703634b，含 E15 块序号表、phi_load "做不成"记忆；对拍 + gvn 耗时待 cur7）。
 - **unoalloc 清理**（6e0c4d）：本轮完成，见 12.23（九刀约 −3420 行，零警告）。
