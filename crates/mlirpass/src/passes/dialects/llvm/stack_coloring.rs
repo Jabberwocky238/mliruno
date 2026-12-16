@@ -215,7 +215,7 @@ fn color<P: PtrWidth>(ssa: &mut SsaCfg<'_>, f: OpId, layout: &LlvmLayout<P>) {
         let leader = g[0];
         let align = g.iter().map(|&i| slots[i].align).max().unwrap_or(1);
         if let Some(mut a) = ssa.op(slots[leader].alloca).get::<llvm::AllocaOp>() {
-            a.alignment = Some(Attribute::Int { lit: Str::from(alloc::format!("{align}")), ty: Some(Type::int(64)) });
+            a.alignment = Some(Attribute::of_int(align as i128, Type::int(64)));
             let _ = ssa.op_mut(slots[leader].alloca).update(&a);
         }
         // 组长（最大的）挪到组里最早的那个 alloca 处：成员可能在入口块里、组长定义之前就被用到，替换后不能先用后定义

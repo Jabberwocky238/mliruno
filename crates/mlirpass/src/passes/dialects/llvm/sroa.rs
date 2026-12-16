@@ -385,7 +385,7 @@ fn align_of(a: &Option<Attribute<'_>>) -> Option<u64> {
 
 /// 对齐属性
 fn align_attr(a: u64) -> Option<Attribute<'static>> {
-    Some(Attribute::Int { lit: Str::from(alloc::format!("{a}")), ty: Some(Type::int(64)) })
+    Some(Attribute::of_int(a as i128, Type::int(64)))
 }
 
 /// `x` 整除的最大 2 的幂（0 为无穷）
@@ -687,7 +687,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot).ty().clone());
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
-        let one = b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, here);
+        let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1, Type::int(64)), res: Type::int(64), ..Default::default() }, here);
         for p in &mut parts {
             let len = p.end - p.start;
             let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{len} x i8>")));
@@ -818,7 +818,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
                         let (ours, _) = inside(&mut b, p, s, at);
                         let n = int64(&mut b, (e - s) as i64, at);
                         let byte = match val {
-                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{}", *c as i8)), ty: Some(Type::int(8)) }, res: Type::int(8), ..Default::default() }, at),
+                            Fill::Const(c) => b.value(&llvm::ConstantOp { value: Attribute::of_int((*c as i8) as i128, Type::int(8)), res: Type::int(8), ..Default::default() }, at),
                             Fill::Value(x) => *x,
                         };
                         b.op(&llvm::MemsetOp { dst: ours, val: byte, len: n, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
@@ -850,7 +850,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
 /// `w` 位（≤ 128）整数常量，值按 `w` 位截断后按有符号写出
 fn iconst(b: &mut Build<'_, '_>, w: u32, v: u128, at: At) -> ValueId {
     let x = if w < 128 { ((v << (128 - w)) as i128) >> (128 - w) } else { v as i128 };
-    b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{x}")), ty: Some(Type::int(w)) }, res: Type::int(w), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(x as i128, Type::int(w)), res: Type::int(w), ..Default::default() }, at)
 }
 
 /// 加宽的整数分区值 `v` 里第 `at_byte` 字节起的 `n` 字节（小端：右移再截断）
@@ -974,7 +974,7 @@ fn in_cycle(ssa: &SsaCfg<'_>, b: mlircontext::BlockId) -> bool {
 
 /// `i64` 常量
 fn int64(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at)
 }
 
 /// 指针 `p` 加 `d` 字节

@@ -176,7 +176,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     // 入口处算主循环的上界
     let at = At::Before(pt);
     let mut b = Build::new(ssa, cx.dialects());
-    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", v as i64)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at);
+    let k_of = |b: &mut Build<'_, '_>, v: u64| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int((v as i64) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at);
     let umin = |b: &mut Build<'_, '_>, x: ValueId, y: ValueId| {
         let lt = b.value(&llvm::ICmpOp { lhs: x, rhs: y, predicate: ICmpPredicate::Ult, res: Type::int(1), ..Default::default() }, at);
         b.value(&llvm::SelectOp { condition: lt, true_value: x, false_value: y, res: ty.clone(), ..Default::default() }, at)

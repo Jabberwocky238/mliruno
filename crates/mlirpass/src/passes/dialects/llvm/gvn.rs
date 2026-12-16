@@ -786,7 +786,7 @@ const JOIN_UP: usize = 32;
                 Attribute::Bool(k & 1 == 1)
             } else {
                 let k = if w >= 64 { k as i64 } else { ((k << (64 - w)) as i64) >> (64 - w) };
-                Attribute::Int { lit: Str::from(alloc::format!("{k}")), ty: Some(mlircontext::IntoStatic::into_static(ty.clone())) }
+                Attribute::of_int(k as i128, mlircontext::IntoStatic::into_static(ty.clone()))
             };
             let mut b = Build::new(ssa, self.cx.dialects());
             let c = b.value(&llvm::ConstantOp { value, res: mlircontext::IntoStatic::into_static(ty), ..Default::default() }, At::Start(tb));

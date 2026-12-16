@@ -705,7 +705,7 @@ impl LoopUnroll {
         }
         let dialects = cx.dialects();
         let k_of = |b: &mut Build<'_, '_>, v: u64, at: At| {
-            b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(v as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at)
         };
         let factor = RUNTIME_FACTOR as u64;
         // 入口处：m = (FACTOR-1)·st，溢出时取全 1（主循环不进）

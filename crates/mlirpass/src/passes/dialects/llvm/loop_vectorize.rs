@@ -1353,7 +1353,7 @@ impl<'w, T: IselTarget> Plan<'w, T> {
     /// 结果按"第 q 套第 t 个子向量"存进 `parts`（下标 q·sub + t）
     fn widen(&self, b: &mut Build<'_, '_>, o: OpId, vargs: &[Vec<ValueId>], parts: &mut IdMap<ValueId, Vec<ValueId>>, uni: &mut IdMap<ValueId, ValueId>, at: At) {
         let ic = self.ic as usize;
-        let align = |a: &Option<Attribute<'static>>, size: i64| a.clone().or_else(|| Some(Attribute::Int { lit: Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
+        let align = |a: &Option<Attribute<'static>>, size: i64| a.clone().or_else(|| Some(Attribute::of_int(size as i128, Type::int(64))));
         if let Some(st) = b.ssa.op(o).get::<llvm::StoreOp>() {
             let Some((w, _)) = lane_of(b.ssa, st.value) else { return };
             let size = i64::from(w / 8);
@@ -1803,7 +1803,7 @@ pub(super) fn vector_ty(t: &Type<'_>, vf: u64) -> Type<'static> {
 
 /// `ty` 型整数常量（按无符号的位给）
 fn int_const(b: &mut Build<'_, '_>, ty: &Type<'static>, v: i64, at: At) -> ValueId {
-    b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, at)
+    b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, ty.clone()), res: ty.clone(), ..Default::default() }, at)
 }
 
 /// 标量 `s` 铺满 `vt` 的各道（insertelement 进第 0 道再 shufflevector 全取第 0 道）

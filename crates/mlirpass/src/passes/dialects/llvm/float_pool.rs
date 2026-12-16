@@ -131,7 +131,7 @@ impl Pass for FloatConstantPool {
                     sym_name: name.clone(),
                     linkage: Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }), ty: None },
                     value: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(format!("<[{}]>", body.join(", "))), ty: Some(mlirformat::Cursor::fixed_type(&format!("tensor<{n}xi64>"))) }),
-                    alignment: Some(Attribute::Int { lit: Str::from("8"), ty: Some(Type::int(64)) }),
+                    alignment: Some(Attribute::of_int(8, Type::int(64))),
                     ..Default::default()
                 },
                 At::Before(f),

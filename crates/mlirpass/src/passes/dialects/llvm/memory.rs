@@ -467,7 +467,7 @@ fn small_len(ssa: &SsaCfg<'_>, len: ValueId) -> Option<u64> {
 
 /// 在 `op` 前建 `load iN src` + `store .., dst`
 fn copy_once(rw: &mut Rewriter<'_, '_>, op: OpId, dst: ValueId, src: ValueId, n: u64) {
-    let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+    let one = || Some(Attribute::of_int(1, Type::int(64)));
     let ty = Type::int(8 * n as u32);
     let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: ty, ..Default::default() }, op);
     rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);
@@ -666,7 +666,7 @@ impl<'a> Rule<'a> for LoadCombine {
         // 最低字节的地址
         let Some(lo_op) = bytes.iter().find(|b| b.2 == lo).map(|b| b.0) else { return false };
         let Some(addr) = ssa.op(lo_op).get::<llvm::LoadOp>().map(|l| l.addr) else { return false };
-        let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        let one = || Some(Attribute::of_int(1, Type::int(64)));
         let nt = Type::int(u32::try_from(8 * n).unwrap_or(64));
         let mut v = rw.create_value(&llvm::LoadOp { addr, alignment: one(), res: nt.clone(), ..Default::default() }, op);
         if !le {
@@ -746,7 +746,7 @@ impl<'a> Rule<'a> for LoadFromCopy {
                 op,
             )
         };
-        let one = Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        let one = Some(Attribute::of_int(1, Type::int(64)));
         rw.replace_with(op, &llvm::LoadOp { addr, alignment: one, res: r.res.clone(), ..Default::default() })
     }
 }
@@ -822,7 +822,7 @@ impl<'a> Rule<'a> for StoreForward {
                 x = rw.create_value(&llvm::ZExtOp { arg: x, res: ty.clone(), ..Default::default() }, op);
             }
             if off > 0 {
-                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{}", off * 8)), ty: Some(ty.clone()) }, res: ty.clone(), ..Default::default() }, op);
+                let sh = rw.create_value(&llvm::ConstantOp { value: Attribute::of_int((off * 8) as i128, ty.clone()), res: ty.clone(), ..Default::default() }, op);
                 x = rw.create_value(&llvm::ShlOp { lhs: x, rhs: sh, res: ty.clone(), ..Default::default() }, op);
             }
             acc = Some(match acc {
@@ -946,7 +946,7 @@ impl<'a> Rule<'a> for StoreMerge {
         if !apart {
             return false;
         }
-        let one = || Some(Attribute::Int { lit: Str::from("1"), ty: Some(Type::int(64)) });
+        let one = || Some(Attribute::of_int(1, Type::int(64)));
         let (src, dst) = (l1.addr, st1.addr);
         let v = rw.create_value(&llvm::LoadOp { addr: src, alignment: one(), res: Type::int(2 * w), ..Default::default() }, l1op);
         rw.create(&llvm::StoreOp { value: v, addr: dst, alignment: one(), ..Default::default() }, op);

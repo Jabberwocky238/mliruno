@@ -287,7 +287,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let vt = vector_ty(&ty, vs.len() as u64);
                 let mut v = b.value(&llvm::PoisonOp { res: vt.clone(), ..Default::default() }, at);
                 for (j, &x) in vs.iter().enumerate() {
-                    let pos = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+                    let pos = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
                     v = b.value(&llvm::InsertElementOp { vector: v, value: x, position: pos, res: vt.clone(), ..Default::default() }, at);
                 }
                 v
@@ -298,7 +298,7 @@ impl<'w, T: IselTarget> Tree<'w, T> {
                 let l0 = b.ssa.op(lanes[0]).get::<llvm::LoadOp>().expect("读");
                 let ty = mlircontext::IntoStatic::into_static(b.ssa.value(b.ssa.op(lanes[0]).result(0)).ty().clone());
                 let vt = vector_ty(&ty, lanes.len() as u64);
-                let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{}", w / 8)), ty: Some(Type::int(64)) }));
+                let align = l0.alignment.clone().or_else(|| lane_of(b.ssa, b.ssa.op(lanes[0]).result(0)).map(|(w, _)| mlircontext::Attribute::of_int((w / 8) as i128, Type::int(64))));
                 b.value(&llvm::LoadOp { addr: l0.addr, res: vt, alignment: align, ..Default::default() }, At::Before(last))
             }
             Node::Phi(_) => unreachable!("块参数组的向量值建树前就填好"),
@@ -440,7 +440,7 @@ fn vectorize_one<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlirc
         let mut b = Build::new(ssa, cx.dialects());
         let mut done = vec![None; tree.nodes.len()];
         let v = tree.emit(&mut b, root, at, &mut done);
-        let align = s0.alignment.clone().or_else(|| Some(mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{size}")), ty: Some(Type::int(64)) }));
+        let align = s0.alignment.clone().or_else(|| Some(mlircontext::Attribute::of_int(size as i128, Type::int(64))));
         b.op(&llvm::StoreOp { value: v, addr: s0.addr, alignment: align, ..Default::default() }, at);
         for o in seeds {
             ssa.op_mut(o).erase();
@@ -556,7 +556,7 @@ fn vectorize_phis<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, blk: mlir
     let at = At::Before(term);
     let mut b = Build::new(ssa, cx.dialects());
     let rootv: Vec<ValueId> = roots.iter().map(|&r| tree.emit(&mut b, r, at, &mut done)).collect();
-    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+    let lane = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
     // 树外用处：逐道取（放在用处前）
     for (gi, j, user) in outside {
         let at = At::Before(user);
@@ -683,7 +683,7 @@ fn vectorize_branch_args<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, bl
             let mut b = Build::new(ssa, cx.dialects());
             let ety = b.ty(vals[0]);
             for (j, _) in vals.iter().enumerate() {
-                let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+                let k = b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
                 let x = b.value(&llvm::ExtractElementOp { vector: v, position: k, res: ety.clone(), ..Default::default() }, at);
                 b.ssa.op_mut(term).set_operand(i + j, x);
             }
@@ -732,7 +732,7 @@ fn vectorize_phi(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, latch: OpId, dest: mlirco
     let args: Vec<ValueId> = b.ssa.block(dest).args()[i..i + vf].to_vec();
     let ety = b.ty(args[0]);
     let nv = b.ssa.block_mut(dest).add_arg(vt.clone(), None);
-    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::Int { lit: mlircontext::Str::from(alloc::format!("{j}")), ty: Some(Type::int(64)) }, res: Type::int(64), ..Default::default() }, at);
+    let k64 = |b: &mut Build<'_, '_>, j: usize, at: At| b.value(&llvm::ConstantOp { value: mlircontext::Attribute::of_int(j as i128, Type::int(64)), res: Type::int(64), ..Default::default() }, at);
     // 每道的 extractelement 放在用到它的块里、第一个用处前（不放块首：matmul4 的 m 只在循环后的出口块里逐道用，放块首就每圈都取）
     for (j, &a) in args.iter().enumerate() {
         let users: Vec<OpId> = b.ssa.value(a).uses().iter().map(|u| u.op).collect();

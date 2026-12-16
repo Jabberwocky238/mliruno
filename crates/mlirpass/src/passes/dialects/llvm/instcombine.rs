@@ -145,7 +145,7 @@ fn konst(rw: &mut Rewriter<'_, '_>, before: OpId, w: u32, v: u64) -> ValueId {
     let value = if w == 1 {
         Attribute::Bool(v & 1 == 1)
     } else {
-        Attribute::Int { lit: Str::from(alloc::format!("{}", signed(mask(v, w), w))), ty: Some(ty.clone()) }
+        Attribute::of_int((signed(mask(v, w), w)) as i128, ty.clone())
     };
     rw.create_value(&llvm::ConstantOp { value, res: ty, ..Default::default() }, before)
 }
@@ -255,7 +255,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueI
     if matches!(res, Type::Integer { width: 128, .. }) {
         let ty = res.clone().into_static();
         let k128 = |rw: &mut Rewriter<'_, '_>, v: u128| {
-            let value = Attribute::Int { lit: Str::from(alloc::format!("{}", v.cast_signed())), ty: Some(ty.clone()) };
+            let value = Attribute::of_int((v.cast_signed()) as i128, ty.clone());
             let c = rw.create_value(&llvm::ConstantOp { value, res: ty.clone(), ..Default::default() }, op);
             rw.replace(op, &[c]);
             true
@@ -952,7 +952,7 @@ impl<'a> Rule<'a> for Or {
             && let Some(addr) = adjacent_bytes(rw.ssa(), op, r.lhs, r.rhs)
         {
             let t16 = Type::int(16);
-            let align = Some(Attribute::Int { lit: "1".into(), ty: Some(Type::int(64)) });
+            let align = Some(Attribute::of_int(1, Type::int(64)));
             let ld = rw.create_value(&llvm::LoadOp { addr, alignment: align, res: t16, ..Default::default() }, op);
             if w == 16 {
                 return to_value(rw, op, ld);

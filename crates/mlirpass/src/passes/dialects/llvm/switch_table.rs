@@ -175,7 +175,7 @@ impl Pass for SwitchToTable {
                 let at = At::Before(sw);
                 let mut b = Build::new(ssa, cx.dialects());
                 let xty = b.ty(x);
-                let int = |b: &mut Build<'_, '_>, v: i64, t: &Type<'static>| b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(format!("{v}")), ty: Some(t.clone()) }, res: t.clone(), ..Default::default() }, at);
+                let int = |b: &mut Build<'_, '_>, v: i64, t: &Type<'static>| b.value(&llvm::ConstantOp { value: Attribute::of_int(v as i128, t.clone()), res: t.clone(), ..Default::default() }, at);
                 let idx = if lo == 0 {
                     x
                 } else {
