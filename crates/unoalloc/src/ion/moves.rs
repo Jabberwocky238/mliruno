@@ -291,10 +291,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 .find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef))
                 .map(|e| self.cfginfo.insn_block[e.range.from.inst().index()]);
             let mut slot_valid: Option<Allocation> = None;
-            // 溢出外提（LLVM InlineSpiller::hoistAllSpills）：值定义在寄存器里、之后有段落到栈上，且各处栈段起点的全局频率
-            // （块频率 × 4^循环层数，同溢出权重）之和高于定义块时，在定义之后（同块下一条指令前）存一次：槽从此装着本值，
+            // 溢出外提（LLVM InlineSpiller::hoistAllSpills）：值定义在寄存器里、之后有段落到栈上，且各处栈段起点的块频率
+            // （相对最内层循环头）之和高于定义块的两倍时，在定义之后（同块下一条指令前）存一次：槽从此装着本值，
             // 之后的"寄存器 → 栈"一律省掉（同上，定义支配所有使用）。regex epsilon_closure：入口定义的不变量每次调用只存一次，
-            // 不再在每次走 capture（memcpy）块前重存
+            // 不再在每次走 capture（memcpy）块前重存。两倍：块频率是相对估计，环每次调用只跑两三圈时（epsilon_closure 约 2.4）
+            // 栈段起点频率之和刚过定义块，外提的那次存栈在不走溢出段的调用里白付（第二十轮动态栈写 81.1 → 90.1M）
             if let Some(db) = def_block {
                 let gf = |b: usize| self.cfginfo.block_freq[b];
                 let def_entry = self.vregs[vreg].ranges.iter().find(|e| self.ranges[e.index].has_flag(LiveRangeFlag::StartsAtDef)).copied();
@@ -311,7 +312,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     if def_alloc.is_reg()
                         && next.index() < self.func.num_insts()
                         && self.cfginfo.insn_block[next.index()] == db
-                        && store_freq > gf(db.index())
+                        && store_freq > 2.0 * gf(db.index())
                     {
                         inserted_moves.push(ProgPoint::before(next), InsertMovePrio::Regular, def_alloc, slot, self.vreg(vreg));
                         slot_valid = Some(slot);
