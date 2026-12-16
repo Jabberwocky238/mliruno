@@ -550,6 +550,91 @@ pub(super) fn redundant_slot_stores(
     }
 }
 
+/// 分配后删掉多余的读栈槽：读 `[sp, #k]` 进寄存器 `r` 时，`r` 此刻一定还装着槽 k 的内容（之前从槽 k 读进 `r`，或把 `r` 存进
+/// 槽 k，之后 `r` 没被改写、槽没被写、没有调用），这条读删掉，用处改用之前那个值（同 LLVM 不会生成这种重装；寄存器分配
+/// 拆段时两段各自从同一个槽重装同一个寄存器：regex search `ldr x22, [sp, #0x38]; add x17, x22, x28; b.eq;
+/// ldr x22, [sp, #0x38]`，cg-r23 每条 2.15M）。只沿本块与唯一前驱链往下传，之前那个值一定支配这里。
+/// 只看以 `is_sp` 为真的值为基址的定长读写；读写宽度与寄存器种类须一致
+pub(super) fn redundant_slot_loads(
+    ssa: &mut SsaCfg<'_>,
+    region: RegionId,
+    roles: &Roles,
+    dialects: &Dialects,
+    ctx: &Context,
+    is_sp: impl Fn(&Type<'_>) -> bool,
+    phys: impl Fn(&Type<'_>) -> Option<(RegClass, u8)>,
+    scratch: &[(RegClass, u8)],
+) {
+    let slot_of = |ssa: &SsaCfg<'_>, o: OpId| -> Option<((ValueId, i64, u64), bool)> {
+        let acc = dialects.mem_access(ctx, ssa, o)?;
+        let [a] = acc.as_slice() else { return None };
+        let (Some(base), AccessSize::Fixed(Some(n))) = (a.addr, &a.size) else { return None };
+        if a.ordered || !is_sp(ssa.value(base).ty()) {
+            return None;
+        }
+        match a.kind {
+            AccessKind::Read if ssa.op(o).results().len() == 1 => Some(((base, a.offset, *n), true)),
+            AccessKind::Write => Some(((base, a.offset, *n), false)),
+            _ => None,
+        }
+    };
+    let overlaps = |x: &(ValueId, i64, u64), y: &(ValueId, i64, u64)| x.0 == y.0 && x.1 < y.1 + y.2 as i64 && y.1 < x.1 + x.2 as i64;
+    let blocks = ssa.region(region).blocks().to_vec();
+    // 各块出口状态：（槽，此刻装着槽内容、寄存器还没被改写的值）
+    let mut out: Vec<(BlockId, Slots)> = Vec::new();
+    let mut dead: Vec<(OpId, ValueId)> = Vec::new();
+    for (i, &b) in blocks.iter().enumerate() {
+        let preds: Vec<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+        let mut st: Slots = match preds[..] {
+            [p] if i > 0 => out.iter().find(|(x, _)| *x == p).map(|(_, s)| s.clone()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        for o in ssa.block(b).ops() {
+            if roles.is_call(ssa, o) {
+                st.clear();
+                continue;
+            }
+            match slot_of(ssa, o) {
+                Some((k, true)) => {
+                    let r = ssa.op(o).result(0);
+                    let rt = ssa.value(r).ty();
+                    if let Some(&(_, v)) = st.iter().find(|&&(x, v)| x == k && phys(ssa.value(v).ty()) == phys(rt) && phys(rt).is_some() && ssa.value(v).ty() == rt) {
+                        dead.push((o, v));
+                        continue;
+                    }
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    st.push((k, r));
+                }
+                Some((k, false)) => {
+                    st.retain(|(x, _)| !overlaps(x, &k));
+                    if let Some(v) = roles.stored_value(ssa, o)
+                        && phys(ssa.value(v).ty()).is_some()
+                    {
+                        st.push((k, v));
+                    }
+                }
+                None => match dialects.mem_access(ctx, ssa, o) {
+                    None => st.clear(),
+                    Some(acc) if acc.iter().any(|a| a.kind == AccessKind::Write && a.addr.is_some_and(|p| is_sp(ssa.value(p).ty()))) => st.clear(),
+                    _ => {}
+                },
+            }
+            // 本 op 写的寄存器：装在里面的值作废
+            let defs: Vec<(RegClass, u8)> = ssa.op(o).results().iter().filter_map(|&r| phys(ssa.value(r).ty())).collect();
+            let keep = |v: ValueId| ssa.op(o).results().contains(&v) && slot_of(ssa, o).is_some_and(|(_, rd)| rd);
+            st.retain(|&(_, v)| keep(v) || !phys(ssa.value(v).ty()).is_some_and(|r| defs.contains(&r)));
+        }
+        // 终结符可能暗改的寄存器（aarch64 跳转表展开用 x16 / x17，不在结果里）：不往后继传
+        st.retain(|&(_, v)| !phys(ssa.value(v).ty()).is_some_and(|r| scratch.contains(&r)));
+        out.push((b, st));
+    }
+    for (o, v) in dead {
+        let r = ssa.op(o).result(0);
+        ssa.value_mut(r).replace_all_uses(v);
+        ssa.op_mut(o).erase();
+    }
+}
+
 /// 分配后删掉死的写栈槽（试验开关 `MLIRUNO_EXP_DEADSLOT`，默认关，由调用方判断）：写进槽的值在任何路径上都不会再被读
 /// （下一次读之前槽已被整个改写，或走到返回）。寄存器分配复用溢出槽时，一个值溢出进去、却在寄存器里用完了，
 /// 这条写就白做了（sha512 的展开轮里 253 条写溢出槽有 130 条这样）。
