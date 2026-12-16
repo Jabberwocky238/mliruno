@@ -32,11 +32,19 @@ use crate::{Pass, PassCx, PassError};
 
 /// 只从常量全局量复制来的 alloca 换成全局量
 #[derive(Default)]
-pub struct ConstantCopyElim;
+pub struct ConstantCopyElim {
+    /// 只把常量全局量常量偏移处的读折成常量（见 [`fold_const_loads`]），别的不做
+    loads_only: bool,
+}
 
 impl ConstantCopyElim {
     pub fn new() -> Self {
-        Self
+        Self { loads_only: false }
+    }
+
+    /// 试验开关（验证中，默认关，MLIRUNO_EXP_CLOAD）用：只折常量全局量的读
+    pub fn loads_only() -> Self {
+        Self { loads_only: true }
     }
 }
 
@@ -169,6 +177,58 @@ fn int_table(g: &llvm::GlobalOp) -> Option<(u32, Vec<u64>)> {
     (vals.len() as i64 == n).then_some((k, vals))
 }
 
+/// 常量全局量（整数数组）常量偏移处的整数读折成常量（同 LLVM 的 `ConstantFoldLoadFromConstPtr`；小端）：小的常量长度
+/// `memcpy` 变成读写之后，serde_json 写 `"` / `{` / `null` 每次都从只读段读一个字节 / 四个字节再存，换成立即数直接存
+fn fold_const_loads(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
+    let tables: BTreeMap<String, Vec<u8>> = all
+        .iter()
+        .filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>())
+        .filter(|g| g.constant)
+        .filter_map(|g| {
+            let (k, vals) = int_table(&g)?;
+            (k % 8 == 0).then_some(())?;
+            Some((g.sym_name.clone(), vals.iter().flat_map(|&v| v.to_le_bytes().into_iter().take(k as usize / 8)).collect()))
+        })
+        .collect();
+    if tables.is_empty() {
+        return;
+    }
+    for &o in all {
+        let Some(ld) = ssa.op(o).get::<llvm::LoadOp>() else { continue };
+        if ld.volatile_ || ld.ordering.is_some() {
+            continue;
+        }
+        let r = ssa.op(o).result(0);
+        let t = ssa.value(r).ty().clone();
+        let Type::Integer { width: w, .. } = t else { continue };
+        if !matches!(w, 8 | 16 | 32 | 64) {
+            continue;
+        }
+        // 地址：`addressof @g`，或 `getelementptr @g[常量]`（元素 i8）
+        let (base, off) = match ssa.value(ld.addr).defining::<llvm::GEPOp>() {
+            Some(g) => {
+                let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { continue };
+                let ([k], true, Attribute::Type(et)) = (&values[..], g.dynamic_indices.is_empty(), &g.elem_type) else { continue };
+                if *et != Type::int(8) || *k < 0 {
+                    continue;
+                }
+                (g.base, *k as usize)
+            }
+            None => (ld.addr, 0),
+        };
+        let Some(name) = ssa.value(base).defining::<llvm::AddressOfOp>().and_then(|a| sym(&a.global_name)) else { continue };
+        let Some(bytes) = tables.get(&name) else { continue };
+        let n = w as usize / 8;
+        let Some(part) = bytes.get(off..off + n) else { continue };
+        let v = part.iter().rev().fold(0u64, |a, &b| (a << 8) | u64::from(b));
+        let v = if n == 8 { v as i64 } else { ((v << (64 - w)) as i64) >> (64 - w) };
+        let h = ssa.interners().legacy_ty(&t);
+        let k = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::of_int(i128::from(v), Type::int(w)), res: h, ..Default::default() }, At::Before(o));
+        ssa.value_mut(r).replace_all_uses(k);
+        ssa.op_mut(o).erase();
+    }
+}
+
 /// 查表比较折成常量（见模块说明）
 fn fold_table_compares(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, all: &[OpId]) {
     use llvm::ICmpPredicate as P;
@@ -250,6 +310,10 @@ impl Pass for ConstantCopyElim {
             return Ok(());
         }
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
+        if self.loads_only {
+            fold_const_loads(cx, ssa, &all);
+            return Ok(());
+        }
         let consts: BTreeSet<String> = all.iter().filter_map(|&o| ssa.op(o).get::<llvm::GlobalOp>()).filter(|g| g.constant).map(|g| g.sym_name.clone()).collect();
         devirtualize(cx, ssa, &all);
         let all: Vec<OpId> = ssa.op(op).preorder().collect();
@@ -362,6 +426,42 @@ mod tests {
         assert!(!f.contains("alloca") && !f.contains("llvm.call @memcpy"), "{out}");
         let g = out.split("llvm.func @g").nth(1).unwrap();
         assert!(g.contains("alloca") && g.contains("llvm.call @memcpy"), "{out}");
+    }
+
+    /// 只折读（MLIRUNO_EXP_CLOAD）：常量表常量偏移处的 i8 / i32 读成常量（小端）；可写的全局量、越界的不动
+    #[test]
+    fn fold_loads_from_constant_table() {
+        let src = r#"module {
+  llvm.mlir.global internal constant @null(dense<[110, 117, 108, 108]> : tensor<4xi8>) : !llvm.array<4 x i8>
+  llvm.mlir.global internal @var(dense<34> : tensor<1xi8>) : !llvm.array<1 x i8>
+  llvm.func @f(%p: !llvm.ptr) {
+    %n = llvm.mlir.addressof @null : !llvm.ptr
+    %v = llvm.mlir.addressof @var : !llvm.ptr
+    %a = llvm.load %n {alignment = 1 : i64} : !llvm.ptr -> i32
+    llvm.store %a, %p : i32, !llvm.ptr
+    %g = llvm.getelementptr inbounds %n[1] : (!llvm.ptr) -> !llvm.ptr, i8
+    %b = llvm.load %g : !llvm.ptr -> i8
+    llvm.store %b, %p : i8, !llvm.ptr
+    %h = llvm.getelementptr inbounds %n[2] : (!llvm.ptr) -> !llvm.ptr, i8
+    %c = llvm.load %h : !llvm.ptr -> i32
+    llvm.store %c, %p : i32, !llvm.ptr
+    %d = llvm.load %v : !llvm.ptr -> i8
+    llvm.store %d, %p : i8, !llvm.ptr
+    llvm.return
+  }
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(ConstantCopyElim::loads_only()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let out = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        // "null" = 0x6c6c756e；第 1 字节 'u' = 117
+        assert!(out.contains("1819047278 : i32") && out.contains("117 : i8"), "{out}");
+        assert_eq!(out.matches("llvm.load").count(), 2, "{out}");
     }
 
     /// `&dyn Fn` 调用（vtable 是 packed 结构体常量）：读函数指针换成 addressof，间接调用换成直接调用；可写的全局量不动
