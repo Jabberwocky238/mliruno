@@ -28,7 +28,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(Br { devirt }).add(SinkCommonTail);
     // ROTEXIT（llvm-loop-rotate）打开时一起开（见 instcombine 的 Exp）
     let on = |n: &str| std::env::var_os(n).is_some();
-    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT"), cdbonus: on("MLIRUNO_EXP_CDBONUS") });
+    t.add(CondBr { devirt, cdargs: on("MLIRUNO_EXP_CDARGS") || on("MLIRUNO_EXP_ROTEXIT") });
     t.add(Switch { devirt });
     t.add(EdgeSelect);
     t.add(ThreeWaySwitch { on: on("MLIRUNO_EXP_CMP3") });
@@ -368,7 +368,7 @@ fn eval_op(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId], v: ValueId, de
 /// 去向的操作数用到块里算的值时为 `None`）
 fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Known, Option<Edge>, Option<Edge>)> {
     let t = ssa.block(succ).last_op()?;
-    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 块参数与块里算的值都只在块里用（a5f6ef6d6 曾放宽到与 thread_switch 相同——在循环里会绕着循环反复线程化，
     // 编 probe sort.rs 时 instcombine 吃到 150G；放宽要另做防循环的版本）
     let local_only = |v: ValueId| ssa.value(v).uses().iter().all(|u| ssa.op(u.op).parent_block() == Some(succ));
@@ -386,7 +386,7 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
             return None;
         }
     }
-    let cond = eval(ssa, succ, operands, cb.condition)?;
+    let cond = eval(ssa, succ, operands, cb_cond)?;
     let edge = |dest: BlockId, ops: &[ValueId]| -> Option<Edge> {
         let mapped = ops
             .iter()
@@ -398,7 +398,7 @@ fn thread(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Know
             .collect::<Option<Vec<_>>>()?;
         Some((dest, mapped))
     };
-    Some((cond, edge(cb.true_dest, &cb.true_dest_operands), edge(cb.false_dest, &cb.false_dest_operands)))
+    Some((cond, edge(cb_t, cb_t_ops), edge(cb_f, cb_f_ops)))
 }
 
 /// 块 `succ` 在终结符 `t` 之前只有纯运算时，它定义的值（块参数与各 op 的结果）；有别的 op 为 `None`
@@ -478,16 +478,16 @@ fn thread_const(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operand
 /// （否则带常量的边能绕着循环反复改道，a5f6ef6d6 不带这条守卫时编 probe sort.rs 吃到 150G）
 fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let t = ssa.block(succ).last_op()?;
-    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
     // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
-    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
     let defined = pure_defs(ssa, succ, t)?;
     // 循环头判断要从入口走一遍，放在便宜的检查之后（都是纯判断，先后不影响结果）
     if loop_header(ssa, memo, succ) {
         return None;
     }
-    let (dest, ops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
+    let (dest, ops) = if c & 1 == 1 { (cb_t, cb_t_ops.to_vec()) } else { (cb_f, cb_f_ops.to_vec()) };
     if dest == succ || loop_header(ssa, memo, dest) {
         return None;
     }
@@ -512,14 +512,14 @@ fn thread_const_wide(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, succ: BlockId, op
 fn forward_then_thread(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) -> Option<Edge> {
     let ssa = rw.ssa();
     let t = ssa.block(succ).last_op()?;
-    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     // 先求条件（只沿条件的定义链走，多数时候算不出常量就停），再扫整块看是不是都是纯运算：两个都是纯判断、都得成立，
     // 先后不影响结果；大块上每条边都先整块扫一遍很贵（regex_lite instcombine 里 thread_const_wide 自身 6.6%）
-    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
+    let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
     let defined = pure_defs(ssa, succ, t)?;
-    let (k, dest) = if c & 1 == 1 { (0, cb.true_dest) } else { (1, cb.false_dest) };
+    let (k, dest) = if c & 1 == 1 { (0, cb_t) } else { (1, cb_f) };
     let memo = rw.dom_memo();
-    if dest == succ || cb.true_dest == cb.false_dest || ssa.block(dest).preds().len() != 1 || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
+    if dest == succ || cb_t == cb_f || ssa.block(dest).preds().len() != 1 || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
         return None;
     }
     let args = ssa.block(succ).args().to_vec();
@@ -575,10 +575,10 @@ impl<'a> Rule<'a> for EdgeSelect {
         let Some(home) = ssa.op(op).parent_block() else { return false };
         let Some(t) = ssa.block(home).last_op() else { return false };
         // 跳转按 c 或 !c（`xor c, true`：sha256 消息字循环里 Range::next 融合后的 has = i < 16、出口按 !has）
-        let Some(cb) = ssa.op(t).get::<llvm::CondBrOp>().filter(|c| c.true_dest != c.false_dest) else { return false };
-        let inverted = if cb.condition == r.condition {
+        let Some((cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops)) = cond_br(ssa, t).filter(|c| c.1 != c.3) else { return false };
+        let inverted = if cb_cond == r.condition {
             false
-        } else if ssa.value(cb.condition).defining::<llvm::XOrOp>().is_some_and(|x| {
+        } else if ssa.value(cb_cond).defining::<llvm::XOrOp>().is_some_and(|x| {
             (x.lhs == r.condition && ssa.const_u64(x.rhs) == Some(1)) || (x.rhs == r.condition && ssa.const_u64(x.lhs) == Some(1))
         }) {
             true
@@ -607,7 +607,7 @@ impl<'a> Rule<'a> for EdgeSelect {
                 for u in preds {
                     let p = ssa.op(u.op).parent_block()?;
                     if p == home {
-                        let t = if x == cb.true_dest { true } else if x == cb.false_dest { false } else { return None };
+                        let t = if x == cb_t { true } else if x == cb_f { false } else { return None };
                         if got.is_some_and(|g| g != t) {
                             return None;
                         }
@@ -649,12 +649,7 @@ const COMMON_DEST_OPS: usize = 4;
 /// 块参数，里面只有几个纯运算和 `cond_br c2, Y, F`（或 `F, Y`），两条到 F 的边实参相同：T 的运算挪进本块，跳转成
 /// `cond_br (c1 && c2), Y, F`（或 `c1 && !c2`）；镜像的 F 一侧（F 的 cond_br 有一边是 T）成 `c1 || c2`。之后 instcombine
 /// 把同一个 x 的两个比较合成区间判断（serde_json 判数字 `b'0' <= c && c <= b'9'`）
-///
-/// `bonus`（试验开关 MLIRUNO_EXP_CDBONUS）：挪进来的运算除比较与常量外至多 1 个（同 LLVM 的 BonusInstThreshold = 1）。合并后每个
-/// 条件都要算、按位与，原来要走短路分支才算的也算了：deflate find_match 的 `next == 0 || dist > max || len - 1 >= 258` 第二个条件
-/// 要 sub + and 0xffff + icmp，LLVM 不合、留着短路分支，我们合成 cmp / cset 三份再 and（compress_inner 里 cset 1856 万次，LLVM 0；
-/// cmp 5710 万对 2775 万）
-fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool, bonus: bool) -> bool {
+fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, cdargs: bool) -> bool {
     let ssa = rw.ssa();
     let Some(home) = ssa.op(op).parent_block() else { return false };
     let cheap = |o: OpId| {
@@ -688,27 +683,24 @@ fn fold_to_common_dest(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::CondBrOp, 
         let args: Vec<(ValueId, ValueId)> = ssa.block(t).args().iter().copied().zip(t_ops.iter().copied()).collect();
         let sub = |v: ValueId| args.iter().find(|(a, _)| *a == v).map_or(v, |(_, x)| *x);
         let Some(tt) = ssa.block(t).last_op() else { continue };
-        let Some(cb) = ssa.op(tt).get::<llvm::CondBrOp>() else { continue };
+        let Some((cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops)) = cond_br(ssa, tt) else { continue };
         let ops: Vec<OpId> = ssa.block(t).ops().filter(|&o| o != tt).collect();
         if ops.len() > COMMON_DEST_OPS || !ops.iter().all(|&o| cheap(o)) {
             continue;
         }
-        if bonus && ops.iter().filter(|&&o| !ssa.op(o).is::<llvm::ICmpOp>() && !ssa.op(o).is::<llvm::ConstantOp>()).count() > 1 {
-            continue;
-        }
         // T 的 cond_br 有一边是 F（实参相同），另一边是 Y
         let same = |xs: &[ValueId]| xs.len() == f_ops.len() && xs.iter().zip(f_ops.iter()).all(|(&x, &y)| sub(x) == y);
-        let (y, y_ops, f_is_true) = if cb.false_dest == f && same(&cb.false_dest_operands) && cb.true_dest != f {
-            (cb.true_dest, cb.true_dest_operands.iter().map(|&v| sub(v)).collect::<Vec<_>>(), false)
-        } else if cb.true_dest == f && same(&cb.true_dest_operands) && cb.false_dest != f {
-            (cb.false_dest, cb.false_dest_operands.iter().map(|&v| sub(v)).collect::<Vec<_>>(), true)
+        let (y, y_ops, f_is_true) = if cb_f == f && same(cb_f_ops) && cb_t != f {
+            (cb_t, cb_t_ops.iter().map(|&v| sub(v)).collect::<Vec<_>>(), false)
+        } else if cb_t == f && same(cb_t_ops) && cb_f != f {
+            (cb_f, cb_f_ops.iter().map(|&v| sub(v)).collect::<Vec<_>>(), true)
         } else {
             continue;
         };
         if y == t {
             continue;
         }
-        let (c1, c2) = (r.condition, sub(cb.condition));
+        let (c1, c2) = (r.condition, sub(cb_cond));
         // 块参数的使用者（T 里的运算）改读传来的值，再把运算挪进本块
         for &(a, x) in &args {
             rw.replace_all_uses(a, x);
@@ -746,7 +738,7 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     let ssa = rw.ssa();
     // 便宜的检查在前：loop_header 要从入口走一遍控制流图，放到最后（每次 cond_br 规则线程化不成都会来问）
     let t = ssa.block(succ).last_op()?;
-    let cb = ssa.op(t).get::<llvm::CondBrOp>()?;
+    let (cb_cond, cb_t, cb_t_ops, cb_f, cb_f_ops) = cond_br(ssa, t)?;
     let defined = pure_defs(ssa, succ, t)?;
     let args = ssa.block(succ).args().to_vec();
     if defined.len() - args.len() > DUP_LIMIT || operands.len() != args.len() {
@@ -755,8 +747,8 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     if defined.iter().any(|&v| ssa.value(v).uses().iter().any(|u| ssa.op(u.op).parent_block() != Some(succ))) {
         return None;
     }
-    let Known::Const(c) = eval(ssa, succ, operands, cb.condition)? else { return None };
-    let (dest, dops) = if c & 1 == 1 { (cb.true_dest, cb.true_dest_operands.clone()) } else { (cb.false_dest, cb.false_dest_operands.clone()) };
+    let Known::Const(c) = eval(ssa, succ, operands, cb_cond)? else { return None };
+    let (dest, dops) = if c & 1 == 1 { (cb_t, cb_t_ops.to_vec()) } else { (cb_f, cb_f_ops.to_vec()) };
     let memo = rw.dom_memo();
     if dest == succ || loop_header(ssa, memo, succ) || loop_header(ssa, memo, dest) {
         return None;
@@ -981,8 +973,6 @@ struct CondBr {
     devirt: bool,
     /// 试验开关 MLIRUNO_EXP_CDARGS（见 [`fold_to_common_dest`]），登记规则时读一次
     cdargs: bool,
-    /// 试验开关 MLIRUNO_EXP_CDBONUS（见 [`fold_to_common_dest`]），登记规则时读一次
-    cdbonus: bool,
 }
 
 impl<'a> Rule<'a> for CondBr {
@@ -1093,7 +1083,7 @@ impl<'a> Rule<'a> for CondBr {
         if fold_arms(rw, op, r) {
             return true;
         }
-        if fold_to_common_dest(rw, op, r, self.cdargs, self.cdbonus) {
+        if fold_to_common_dest(rw, op, r, self.cdargs) {
             return true;
         }
         if single_pred_args(rw, op, r.true_dest, &r.true_dest_operands, r.false_dest) | single_pred_args(rw, op, r.false_dest, &r.false_dest_operands, r.true_dest) {
@@ -2071,4 +2061,10 @@ llvm.func @f(%c: i1, %p: !llvm.ptr, %x: i64, %y: i64) -> i64 {
         let got = run(src);
         assert_eq!(got, want, "{got}");
     }
+}
+
+/// 条件跳转 `t` 的条件、真去向与实参、假去向与实参：按字段直接读，不转整个结构体（分支权重、循环标注等属性不用拷）
+fn cond_br<'s>(ssa: &'s SsaCfg<'_>, t: OpId) -> Option<(ValueId, BlockId, &'s [ValueId], BlockId, &'s [ValueId])> {
+    use llvm::CondBrOp as C;
+    Some((C::condition_of(ssa, t)?, C::true_dest_of(ssa, t)?, C::true_dest_operands_of(ssa, t)?, C::false_dest_of(ssa, t)?, C::false_dest_operands_of(ssa, t)?))
 }
