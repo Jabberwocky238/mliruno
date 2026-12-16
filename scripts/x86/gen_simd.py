@@ -998,6 +998,328 @@ def rust_op(name, rows):
 REGISTER_CHUNK = 64
 
 
+# 通用寄存器按编号的名字（按宽度合并的 op 里隐式读写的通用寄存器这样命名，不再 al / ax / eax / rax 各一套）
+GPR_NAMES = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"]
+WIDTH = {8: "OpWidth::W8", 16: "OpWidth::W16", 32: "OpWidth::W32", 64: "OpWidth::W64"}
+
+
+def wide_name(x):
+    """按宽度合并的 op 里隐式读写的寄存器 `x` 的字段名"""
+    kind, n, nm = IMPLICIT[x]
+    return GPR_NAMES[n] if kind.startswith("Opnd::R") else nm
+
+
+def wide_regs(y):
+    """一行里能区分宽度的操作数：寄存器种类与位宽、内存宽度（立即数的位宽不在 IR 里）"""
+    return (tuple((k, v) for _, k, v in y["ops"] if k not in ("M", "I")), y["mem"], y["bc"][0] if y["bc"] else None)
+
+
+# J23 试点（SPEC 12.23）：先只把这些助记符按宽度拆开的族合成一个 op，量过 release 编译时间与产物再扩到全部；None 为全部合并
+WIDE_PILOT = {"add", "sub"}
+
+
+def wide_unfit(name, members, taken, ops):
+    """按宽度拆开的一族不能合成一个 op 的原因；能合时为 None"""
+    if name in taken or name in ops:
+        return "与已有 op 重名"
+    if any(rows is None for _, rows in members):
+        return "有的宽度没生成"
+    rows = [y for _, ys in members for y in ys]
+    first = rows[0]
+    if len({(y["flags"][0], y["flags"][1], y["kwb"]) for y in rows}) != 1:
+        return "读写条件标志随宽度不同"
+    if any(r.startswith(("Str", "Sys")) or r in ("KPair", "St") for y in rows for r in y["roles"]):
+        return "有串指令 / 系统寄存器 / x87 栈 / 掩码对的位置"
+    if first["mn"] in ("call", "ret") and any(y.get("call") or y.get("ret") for y in rows):
+        return "近调用 / 近返回"
+    if len({tuple(k for _, k, _ in y["ops"]) for y in rows}) != 1:
+        return "操作数种类随宽度不同"
+    if len({y["n"] for y in rows if y["esc"] == "EncEVEX" and y["mem_form"]}) > 1:
+        return "EVEX 压缩位移的 N 随宽度不同"
+    # 同一宽度里同一个寄存器隐式读或写两次（8 位 `mul` 写 al 又写 ax）：按编号命名会重名
+    for _, ys in members:
+        for xs in (ys[0]["flags"][2], ys[0]["flags"][3]):
+            names = [wide_name(x) for x in xs]
+            if len(names) != len(set(names)):
+                return "同一宽度里同一寄存器隐式读写两次"
+    defs = {tuple(r in ("Def", "Tied") for r in ys[0]["roles"]) for _, ys in members}
+    if len(defs) != 1:
+        return "结果个数随宽度不同"
+    # 各宽度的行须由操作数分得开（地址宽 / 模式区分的归 J24）
+    seen = {}
+    for b, ys in members:
+        for y in ys:
+            k = wide_regs(y)
+            if seen.setdefault(k, b) != b:
+                return "各宽度的操作数写法一样（按模式区分，归 J24）"
+    if len(rows) > 127:
+        return "行太多"
+    return None
+
+
+def rust_op_wide(name, members):
+    """按宽度合并的 op 的源文件：`members` 为（位宽，各行）；角色、隐式读写、字段随宽度，属性 `width` 选"""
+    rows = [y for _, ys in members for y in ys]
+    row_width = [b for b, ys in members for _ in ys]
+    first = rows[0]
+    fread, fwrite = first["flags"][0], first["flags"][1]
+    kwb = first["kwb"]
+    ident = camel(name)
+    full = "x86." + name
+    widths = [b for b, _ in members]
+    every = len(widths) == 4
+    has_mask = any(y["deco"] & 1 for y in rows)
+    has_zero = any(y["deco"] & 2 for y in rows)
+    has_rc = any(y["deco"] & 12 for y in rows)
+    has_dfv = any(y.get("dfv") for y in rows)
+    roles0 = members[0][1][0]["roles"]
+    has_mem = "Mem" in roles0
+    has_bcst = any(y["bc"] for y in rows)
+    has_imm = "Imm" in roles0
+    seen = {}
+    ambiguous = False
+    for y in rows:
+        regs = tuple((k, v) for _, k, v in y["ops"] if k not in ("M", "I"))
+        sizes = (y["mem"], y["bc"][0] if y["bc"] else None)
+        if regs in seen and seen[regs] != sizes:
+            ambiguous = True
+        seen[regs] = sizes
+    # 各宽度：角色、隐式读写
+    per = []
+    for b, ys in members:
+        y0 = ys[0]
+        per.append({"bits": b, "roles": y0["roles"], "iuses": y0["flags"][2], "idefs": y0["flags"][3], "ops": y0["ops"]})
+    npos = len(first["ops"])
+    # 显式读：按操作数位置命名（`src<位置>`）；只在部分宽度读的（16 位部分写的旧值）是 Option
+    use_pos = []
+    for i in range(npos):
+        has = [p["roles"][i] in ("Use", "Tied") for p in per]
+        if any(has):
+            use_pos.append((i, not all(has)))
+    defs = []
+    for i, (role, (_, k, _)) in enumerate(zip(roles0, first["ops"])):
+        if role in ("Def", "Tied"):
+            defs.append({"V": "Vreg", "K": "Kreg", "R": "Gpr", "X": "Mmx", "U": "Tmm"}.get(k))
+    ity = {"R": "Gpr", "V": "Vreg", "X": "X87", "T": "Tmm", "M": "Mmx"}
+    # 隐式读写：按寄存器（编号）合并各宽度，按首次出现排；不是每个宽度都有的为 Option
+    def union(key):
+        names, tys = [], {}
+        for p in per:
+            for x in p[key]:
+                nm = wide_name(x)
+                if nm not in names:
+                    names.append(nm)
+                    tys[nm] = ity[IMPLICIT[x][0][6]]
+        opt = {nm: not all(nm in [wide_name(x) for x in p[key]] for p in per) for nm in names}
+        return names, tys, opt
+    iu, _, iu_opt = union("iuses")
+    idn, idty, id_opt = union("idefs")
+    optional = (2 if has_mem else 0) + (2 if has_mask else 0) + sum(1 for _, o in use_pos if o) + sum(1 for nm in iu if iu_opt[nm])
+    opt_results = sum(1 for nm in idn if id_opt[nm])
+    mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
+    asmfmt = " | ".join(asm_col(y) for y in rows)
+    lines = []
+    lines.append("//! `%s`：`%s`（%s；%s 位）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "t": "tile 寄存器"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "")) or "无操作数", " / ".join(str(b) for b in widths)))
+    lines.append("")
+    lines.append("use alloc::format;")
+    lines.append("use alloc::vec;")
+    lines.append("")
+    # 只在部分宽度才有的隐式结果是 `Option<Type>`（宏的寄存器类型结果只能是单个）
+    any_opt_res = any(id_opt[nm] for nm in idn)
+    ctx_items = (["Type"] if any_opt_res else []) + (["ValueId"] if use_pos or has_mem or has_mask or fread or iu else [])
+    if ctx_items:
+        lines.append("use mlircontext::%s;" % (ctx_items[0] if len(ctx_items) == 1 else "{%s}" % ", ".join(ctx_items)))
+        lines.append("")
+    tys = sorted(set(t for t in defs if t) | set(idty.values()) | ({"Eflags"} if fwrite else set()) | ({"Kreg"} if kwb else set()))
+    if "Gpr" in tys or "Eflags" in tys or "X87" in tys:
+        lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr", "X87") if t in tys))
+    for t in tys:
+        if t in ("Vreg", "Kreg", "Mmx", "Tmm"):
+            lines.append("use super::super::vreg::%s;" % t)
+    if has_mem:
+        lines.append("use super::super::mem::{Addr, Mem};")
+    sdm_items = ["Args", "Decoded", "EncVariant", "SdmInsn", "Track"]
+    if has_rc:
+        sdm_items.append("Rc")
+    if any(p["iuses"] or p["idefs"] for p in per):
+        sdm_items.append("Opnd")
+    lines.append("use super::super::sdm::{%s};" % ", ".join(sorted(sdm_items, key=lambda s: (s[0].islower(), s))))
+    lines.append("use super::super::vinsn::{Flags, OpWidth, Role, Vals, args, bind};")
+    crate_items = ["ParseError", "PrintError", "SsaCfg", "mlir"]
+    if defs or fwrite or idn or kwb:
+        crate_items.insert(2, "Reg")
+    lines.append("use crate::{%s};" % ", ".join(crate_items))
+    lines.append("")
+    lines.append("/// `%s`" % first["mn"])
+    lines.append("#[mlir::op(")
+    lines.append('    "%s",' % full)
+    lines.append("    generic_only,")
+    lines.append('    mcfmt = "%s",' % mcfmt)
+    lines.append('    asmfmt = "%s",' % asmfmt)
+    ns = {y["n"] for y in rows if y["esc"] == "EncEVEX" and y["mem_form"]}
+    disp8n = ns.pop() if len(ns) == 1 and 0 not in ns else 0
+    traits = (["AttrSizedOperandSegments"] if optional >= 2 else []) + (["AttrSizedResultSegments"] if opt_results >= 2 else []) + (["IsTerminator"] if any(y.get("term") for y in rows) else [])
+    lines.append('    op_en = "%s"%s' % (first["en"], "," if traits or disp8n else ""))
+    if disp8n:
+        lines.append('    disp8n = "%d"%s' % (disp8n, "," if traits else ""))
+    if traits:
+        lines.append("    traits(%s)" % ", ".join(traits))
+    lines.append(")]")
+    lines.append("#[derive(PartialEq)]")
+    lines.append("pub struct %s {" % ident)
+    for i, opt in use_pos:
+        lines.append("    /// 第 %d 个操作数（读%s）" % (i + 1, "；只在部分写的宽度读旧值" if opt else ""))
+        lines.append("    pub src%d: %s," % (i + 1, "Option<ValueId>" if opt else "ValueId"))
+    for nm in iu:
+        lines += ["    /// 隐式读的 `%s`（按宽度取低位%s）" % (nm, "；只在部分宽度" if iu_opt[nm] else ""), "    pub %s: %s," % (nm, "Option<ValueId>" if iu_opt[nm] else "ValueId")]
+    if fread:
+        lines += ["    /// 读的条件标志", "    pub flags: ValueId,"]
+    if has_mem:
+        lines += ["    /// 内存操作数的基址", "    pub base: Option<ValueId>,", "    /// 内存操作数的变址", "    pub index: Option<ValueId>,"]
+    if has_mask:
+        lines += ["    /// 写掩码（`!x86.k`）", "    pub mask: Option<ValueId>,", "    /// 合并掩码时目的寄存器的旧值", "    pub merge: Option<ValueId>,"]
+    if has_mem:
+        lines += ["    /// 内存操作数的倍数、位移等", "    #[attr]", "    pub addr: Addr,"]
+        if has_bcst:
+            lines += ["    /// 内存操作数广播（`{1toN}`）", "    #[attr]", "    pub bcst: bool,"]
+        if ambiguous:
+            lines += ["    /// 内存宽度（字节；0：由寄存器定）", "    #[attr]", "    pub msize: u16,"]
+    if has_imm:
+        lines += ["    /// 立即数", "    #[attr]", "    pub imm: i64,"]
+    if "Imm2" in roles0:
+        lines += ["    /// 第二个立即数", "    #[attr]", "    pub imm2: i64,"]
+    if has_zero:
+        lines += ["    /// `{z}`：没选中的元素清零", "    #[attr]", "    pub zero: bool,"]
+    if has_rc:
+        lines += ["    /// 嵌入舍入 / `{sae}`", "    #[attr]", "    pub rc: Rc,"]
+    if has_dfv:
+        lines += ["    /// 条件不成立时写的标志 `{dfv=..}`：OF SF ZF CF 依次第 3..0 位", "    #[attr]", "    pub dfv: u8,"]
+    lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
+    lines += ["    /// 操作宽度（%s 位）" % " / ".join(str(b) for b in widths), "    #[attr]", "    pub width: OpWidth,"]
+    for j, t in enumerate(defs):
+        lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
+    for nm in idn:
+        lines += ["    /// 隐式写的 `%s`%s" % (nm, "（只在部分宽度；类型是那个宽度的 `%s`）" % idty[nm] if id_opt[nm] else ""), "    #[dtype]", "    pub %s_out: %s," % (nm, "Option<Type<'static>>" if id_opt[nm] else idty[nm])]
+    if fwrite:
+        lines += ["    /// 条件标志结果", "    #[dtype]", "    pub eflags: Eflags,"]
+    if kwb:
+        lines += ["    /// 改写后的写掩码（完成的元素清零）", "    #[dtype]", "    pub mask_out: Kreg,"]
+    lines.append("}")
+    lines.append("")
+    fx = lambda xs: "&[%s]" % ", ".join("(%s, %d)" % IMPLICIT[x][:2] for x in xs)
+    lines.append("/// 各宽度的角色与隐式读写")
+    lines.append("fn spec(w: OpWidth) -> Option<(&'static [Role], Flags)> {")
+    lines.append("    match w {")
+    for p in per:
+        lines.append("        %s => Some((&[%s], Flags { read: %s, write: %s, uses: %s, defs: %s, kwb: %s }))," % (WIDTH[p["bits"]], ", ".join("Role::" + r for r in p["roles"]), "true" if fread else "false", "true" if fwrite else "false", fx(p["iuses"]), fx(p["idefs"]), "true" if kwb else "false"))
+    if not every:
+        lines.append("        _ => None,")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("/// 各行（`mcfmt` 的次序）的宽度")
+    lines.append("const ROW_WIDTH: &[OpWidth] = &[%s];" % ", ".join(WIDTH[b] for b in row_width))
+    lines.append("")
+    # 某宽度下的读 / 结果（按那个宽度的次序）
+    def uses_of(p, read):
+        out = []
+        for i, opt in use_pos:
+            if p["roles"][i] in ("Use", "Tied"):
+                out.append(read("src%d" % (i + 1), opt))
+        for x in p["iuses"]:
+            nm = wide_name(x)
+            out.append(read(nm, iu_opt[nm]))
+        if fread:
+            out.append(read("flags", False))
+        return out
+    def defs_of(p, res):
+        out = [res("dst" if j == 0 else "dst%d" % (j + 1), t, False) for j, t in enumerate(defs)]
+        for x in p["idefs"]:
+            nm = wide_name(x)
+            out.append(res(nm + "_out", idty[nm], id_opt[nm]))
+        if fwrite:
+            out.append("eflags")
+        if kwb:
+            out.append(res("mask_out", "Kreg", False))
+        return out
+    common = []
+    if has_mem:
+        common.append("mem: Mem::of(self.base, self.index, &self.addr)")
+        if has_bcst:
+            common.append("bcst: self.bcst")
+        if ambiguous:
+            common.append("msize: self.msize")
+    if has_imm:
+        common.append("imm: self.imm")
+    if "Imm2" in roles0:
+        common.append("imm2: self.imm2")
+    if has_mask:
+        common += ["mask: self.mask", "merge: self.merge"]
+    if has_zero:
+        common.append("zero: self.zero")
+    if has_rc:
+        common.append("rc: self.rc")
+    if has_dfv:
+        common.append("dfv: Some(self.dfv)")
+    common.append("enc: self.enc")
+    lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
+    lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
+    lines.append('        let Some((roles, flags)) = spec(self.width) else { return Err(PrintError::new(format!("%s：没有 {} 位的形式", self.width.bits()))) };' % full)
+    lines.append("        let (defs, uses) = match self.width {")
+    for p in per:
+        dl = [("self.eflags.to_type()" if d == "eflags" else d) for d in defs_of(p, lambda f, t, o: "self.%s.clone().unwrap_or_else(|| %s::default().to_type())" % (f, t) if o else "self.%s.to_type()" % f)]
+        ul = uses_of(p, lambda f, o: "self.%s%s" % (f, ".unwrap_or_default()" if o else ""))
+        lines.append("            %s => (vec![%s], vec![%s])," % (WIDTH[p["bits"]], ", ".join(dl), ", ".join(ul)))
+    if not every:
+        lines.append("            _ => (vec![], vec![]),")
+    lines.append("        };")
+    lines.append("        let v = Vals { defs, uses, %s, ..Vals::default() };" % ", ".join(common))
+    lines.append('        args(roles, flags, &v, ssa, "%s")' % full)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {")
+    lines.append("        let w = ROW_WIDTH.get(d.row).copied().unwrap_or_default();")
+    lines.append('        let Some((roles, flags)) = spec(w) else { return Err(ParseError::new(0, format!("%s：没有 {} 位的形式", w.bits()))) };' % full)
+    lines.append('        let v = bind(&p.sdm_rows(), roles, flags, d, ssa, p, "%s")?;' % full)
+    if any(uses_of(q, lambda f, o: f) for q in per):
+        lines.append("        let mut u = v.uses.iter().copied();")
+    if defs or idn or kwb:
+        lines.append("        let mut t = v.defs.iter();")
+    cf = []
+    if has_mem:
+        cf += ["base: v.mem.base", "index: v.mem.index", "addr: v.mem.addr()"]
+        if has_bcst:
+            cf.append("bcst: v.bcst")
+        if ambiguous:
+            cf.append("msize: v.msize")
+    if has_imm:
+        cf.append("imm: v.imm")
+    if "Imm2" in roles0:
+        cf.append("imm2: v.imm2")
+    if has_mask:
+        cf += ["mask: v.mask", "merge: v.merge"]
+    if has_zero:
+        cf.append("zero: v.zero")
+    if has_rc:
+        cf.append("rc: v.rc")
+    if has_dfv:
+        cf.append("dfv: v.dfv.unwrap_or(0)")
+    cf += ["enc: v.enc", "width: w"]
+    lines.append("        Ok(match w {")
+    for p in per:
+        fs = uses_of(p, lambda f, o: "%s: %s" % (f, "u.next()" if o else "u.next().unwrap_or_default()"))
+        fs += cf
+        for d in defs_of(p, lambda f, t, o: "%s: t.next().cloned()" % f if o else "%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (f, t)):
+            fs.append("eflags: Eflags" if d == "eflags" else d)
+        lines.append("            %s => Self { %s, ..Self::default() }," % (WIDTH[p["bits"]], ", ".join(fs)))
+    if not every:
+        lines.append("            _ => Self::default(),")
+    lines.append("        })")
+    lines.append("    }")
+    lines.append("}")
+    return "\n".join(lines) + "\n", ident
+
+
 def existing_names():
     names = set()
     for f in os.listdir(X86):
@@ -1065,8 +1387,10 @@ def main():
             sig = "".join({"K": "k", "R": "g", "X": "x", "U": "t"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
             split.setdefault((mn, sig), []).append(x)
     groups = split
-    # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽
+    # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽；
+    # 拆开的一族之后能合并的再合成一个带宽度属性的 op（`wide`：族 → 各宽度）
     split = {}
+    wide = {}
     for (mn, shape), xs in groups.items():
         if len({(x["flags"], tuple(x["roles"])) for x in xs}) == 1:
             split[(mn, shape)] = xs
@@ -1076,6 +1400,7 @@ def main():
             imp = [int(IMPLICIT[r][0][8:-1]) for r in x["flags"][2] + x["flags"][3] if IMPLICIT[r][0].startswith("Opnd::R")]
             bits = max([v for _, k, v in x["ops"] if k == "R"] + [v * 8 for _, k, v in x["ops"] if k == "M" and v] + [lit.get(v, 0) for _, k, v in x["ops"] if k == "F"] + [0]) or max(imp + [0])
             split.setdefault((mn, "%s%d" % (shape, bits)), []).append(x)
+            wide.setdefault((mn, shape), set()).add(bits)
     groups = split
     taken = existing_names()
     ops = {}
@@ -1101,8 +1426,23 @@ def main():
         order = {"EncNormal": 0, "EncVEX": 1, "EncEVEX": 2}
         lorder = {"128": 0, "256": 1, "512": 2, "LIG": 0}
         merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get([t for t in y["col"].split() if "." in t][0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
-        ops[name] = merged
-    print("op: %d，行：%d，跳过：%d" % (len(ops), sum(len(v) for v in ops.values()), len(skipped)), file=sys.stderr)
+        ops[name] = [(None, merged)]
+    # 按宽度拆开的一族合成一个 op（SPEC 12.23 J23：宽度是 op 的枚举字段 `width`）：各宽度的行拼起来，角色、隐式读写按宽度选
+    kept = []
+    for (mn, shape), bits in sorted(wide.items()):
+        names = {b: "%s_%s%d" % (mn, shape, b) for b in sorted(bits)}
+        name = "%s_%s" % (mn, shape) if shape else mn
+        if WIDE_PILOT is not None and mn not in WIDE_PILOT:
+            kept.append((name, "J23 试点只合并 %s" % "、".join(sorted(WIDE_PILOT))))
+            continue
+        why = wide_unfit(name, [(b, ops.get(n, [(None, None)])[0][1]) for b, n in names.items()], taken, ops)
+        if why:
+            kept.append((name, why))
+            continue
+        ops[name] = [(b, ops.pop(n)[0][1]) for b, n in names.items()]
+    print("op: %d，行：%d，跳过：%d；按宽度合并 %d 族，留着拆开 %d 族" % (len(ops), sum(len(r) for v in ops.values() for _, r in v), len(skipped), sum(1 for v in ops.values() if v[0][0]), len(kept)), file=sys.stderr)
+    for n, why in kept:
+        print("  留着拆开 %s：%s" % (n, why), file=sys.stderr)
     for n, why in [x for x in skipped if x[1] != "与已有 op 重名"][:40]:
         print("  跳过 %s：%s" % (n, why), file=sys.stderr)
     if a.dry:
@@ -1110,8 +1450,8 @@ def main():
     # 先全部生成好再写，中途出错不留半截
     files = {}
     idents = []
-    for name, merged in sorted(ops.items()):
-        src, ident = rust_op(name, merged)
+    for name, members in sorted(ops.items()):
+        src, ident = rust_op(name, members[0][1]) if members[0][0] is None else rust_op_wide(name, members)
         files[name + ".rs"] = src
         idents.append((name, ident))
     mod = [

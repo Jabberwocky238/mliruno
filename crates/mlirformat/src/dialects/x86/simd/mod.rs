@@ -70,26 +70,11 @@ mod add_nf_rrr16;
 mod add_nf_rrr32;
 mod add_nf_rrr64;
 mod add_nf_rrr8;
-mod add_rmi16;
-mod add_rmi32;
-mod add_rmi64;
-mod add_rmi8;
-mod add_rmr16;
-mod add_rmr32;
-mod add_rmr64;
-mod add_rmr8;
-mod add_rri16;
-mod add_rri32;
-mod add_rri64;
-mod add_rri8;
-mod add_rrm16;
-mod add_rrm32;
-mod add_rrm64;
-mod add_rrm8;
-mod add_rrr16;
-mod add_rrr32;
-mod add_rrr64;
-mod add_rrr8;
+mod add_rmi;
+mod add_rmr;
+mod add_rri;
+mod add_rrm;
+mod add_rrr;
 mod addpd_rm;
 mod addpd_rr;
 mod addps_rm;
@@ -2903,26 +2888,11 @@ mod sub_nf_rrr16;
 mod sub_nf_rrr32;
 mod sub_nf_rrr64;
 mod sub_nf_rrr8;
-mod sub_rmi16;
-mod sub_rmi32;
-mod sub_rmi64;
-mod sub_rmi8;
-mod sub_rmr16;
-mod sub_rmr32;
-mod sub_rmr64;
-mod sub_rmr8;
-mod sub_rri16;
-mod sub_rri32;
-mod sub_rri64;
-mod sub_rri8;
-mod sub_rrm16;
-mod sub_rrm32;
-mod sub_rrm64;
-mod sub_rrm8;
-mod sub_rrr16;
-mod sub_rrr32;
-mod sub_rrr64;
-mod sub_rrr8;
+mod sub_rmi;
+mod sub_rmr;
+mod sub_rri;
+mod sub_rrm;
+mod sub_rrr;
 mod subpd_rm;
 mod subpd_rr;
 mod subps_rm;
@@ -5092,26 +5062,11 @@ pub use add_nf_rrr16::AddNfRrr16;
 pub use add_nf_rrr32::AddNfRrr32;
 pub use add_nf_rrr64::AddNfRrr64;
 pub use add_nf_rrr8::AddNfRrr8;
-pub use add_rmi16::AddRmi16;
-pub use add_rmi32::AddRmi32;
-pub use add_rmi64::AddRmi64;
-pub use add_rmi8::AddRmi8;
-pub use add_rmr16::AddRmr16;
-pub use add_rmr32::AddRmr32;
-pub use add_rmr64::AddRmr64;
-pub use add_rmr8::AddRmr8;
-pub use add_rri16::AddRri16;
-pub use add_rri32::AddRri32;
-pub use add_rri64::AddRri64;
-pub use add_rri8::AddRri8;
-pub use add_rrm16::AddRrm16;
-pub use add_rrm32::AddRrm32;
-pub use add_rrm64::AddRrm64;
-pub use add_rrm8::AddRrm8;
-pub use add_rrr16::AddRrr16;
-pub use add_rrr32::AddRrr32;
-pub use add_rrr64::AddRrr64;
-pub use add_rrr8::AddRrr8;
+pub use add_rmi::AddRmi;
+pub use add_rmr::AddRmr;
+pub use add_rri::AddRri;
+pub use add_rrm::AddRrm;
+pub use add_rrr::AddRrr;
 pub use addpd_rm::AddpdRm;
 pub use addpd_rr::AddpdRr;
 pub use addps_rm::AddpsRm;
@@ -7925,26 +7880,11 @@ pub use sub_nf_rrr16::SubNfRrr16;
 pub use sub_nf_rrr32::SubNfRrr32;
 pub use sub_nf_rrr64::SubNfRrr64;
 pub use sub_nf_rrr8::SubNfRrr8;
-pub use sub_rmi16::SubRmi16;
-pub use sub_rmi32::SubRmi32;
-pub use sub_rmi64::SubRmi64;
-pub use sub_rmi8::SubRmi8;
-pub use sub_rmr16::SubRmr16;
-pub use sub_rmr32::SubRmr32;
-pub use sub_rmr64::SubRmr64;
-pub use sub_rmr8::SubRmr8;
-pub use sub_rri16::SubRri16;
-pub use sub_rri32::SubRri32;
-pub use sub_rri64::SubRri64;
-pub use sub_rri8::SubRri8;
-pub use sub_rrm16::SubRrm16;
-pub use sub_rrm32::SubRrm32;
-pub use sub_rrm64::SubRrm64;
-pub use sub_rrm8::SubRrm8;
-pub use sub_rrr16::SubRrr16;
-pub use sub_rrr32::SubRrr32;
-pub use sub_rrr64::SubRrr64;
-pub use sub_rrr8::SubRrr8;
+pub use sub_rmi::SubRmi;
+pub use sub_rmr::SubRmr;
+pub use sub_rri::SubRri;
+pub use sub_rrm::SubRrm;
+pub use sub_rrr::SubRrr;
 pub use subpd_rm::SubpdRm;
 pub use subpd_rr::SubpdRr;
 pub use subps_rm::SubpsRm;
@@ -10052,7 +9992,7 @@ use super::sdm;
 use super::{X86, X86Mode};
 use crate::Dialect;
 
-/// 注册全部向量机器 op（分成 79 个小函数，见 `register_part_*`）
+/// 注册全部向量机器 op（分成 78 个小函数，见 `register_part_*`）
 pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     register_part_0(d);
     register_part_1(d);
@@ -10132,7 +10072,6 @@ pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     register_part_75(d);
     register_part_76(d);
     register_part_77(d);
-    register_part_78(d);
 }
 
 #[inline(never)]
@@ -10342,66 +10281,21 @@ fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<AddNfRrr8>();
     d.register_asm::<AddNfRrr8>();
     d.register_sdm::<AddNfRrr8>();
-    d.register_op::<AddRmi16>();
-    d.register_asm::<AddRmi16>();
-    d.register_sdm::<AddRmi16>();
-    d.register_op::<AddRmi32>();
-    d.register_asm::<AddRmi32>();
-    d.register_sdm::<AddRmi32>();
-    d.register_op::<AddRmi64>();
-    d.register_asm::<AddRmi64>();
-    d.register_sdm::<AddRmi64>();
-    d.register_op::<AddRmi8>();
-    d.register_asm::<AddRmi8>();
-    d.register_sdm::<AddRmi8>();
-    d.register_op::<AddRmr16>();
-    d.register_asm::<AddRmr16>();
-    d.register_sdm::<AddRmr16>();
-    d.register_op::<AddRmr32>();
-    d.register_asm::<AddRmr32>();
-    d.register_sdm::<AddRmr32>();
-    d.register_op::<AddRmr64>();
-    d.register_asm::<AddRmr64>();
-    d.register_sdm::<AddRmr64>();
-    d.register_op::<AddRmr8>();
-    d.register_asm::<AddRmr8>();
-    d.register_sdm::<AddRmr8>();
-    d.register_op::<AddRri16>();
-    d.register_asm::<AddRri16>();
-    d.register_sdm::<AddRri16>();
-    d.register_op::<AddRri32>();
-    d.register_asm::<AddRri32>();
-    d.register_sdm::<AddRri32>();
-    d.register_op::<AddRri64>();
-    d.register_asm::<AddRri64>();
-    d.register_sdm::<AddRri64>();
-    d.register_op::<AddRri8>();
-    d.register_asm::<AddRri8>();
-    d.register_sdm::<AddRri8>();
-    d.register_op::<AddRrm16>();
-    d.register_asm::<AddRrm16>();
-    d.register_sdm::<AddRrm16>();
-    d.register_op::<AddRrm32>();
-    d.register_asm::<AddRrm32>();
-    d.register_sdm::<AddRrm32>();
-    d.register_op::<AddRrm64>();
-    d.register_asm::<AddRrm64>();
-    d.register_sdm::<AddRrm64>();
-    d.register_op::<AddRrm8>();
-    d.register_asm::<AddRrm8>();
-    d.register_sdm::<AddRrm8>();
-    d.register_op::<AddRrr16>();
-    d.register_asm::<AddRrr16>();
-    d.register_sdm::<AddRrr16>();
-    d.register_op::<AddRrr32>();
-    d.register_asm::<AddRrr32>();
-    d.register_sdm::<AddRrr32>();
-    d.register_op::<AddRrr64>();
-    d.register_asm::<AddRrr64>();
-    d.register_sdm::<AddRrr64>();
-    d.register_op::<AddRrr8>();
-    d.register_asm::<AddRrr8>();
-    d.register_sdm::<AddRrr8>();
+    d.register_op::<AddRmi>();
+    d.register_asm::<AddRmi>();
+    d.register_sdm::<AddRmi>();
+    d.register_op::<AddRmr>();
+    d.register_asm::<AddRmr>();
+    d.register_sdm::<AddRmr>();
+    d.register_op::<AddRri>();
+    d.register_asm::<AddRri>();
+    d.register_sdm::<AddRri>();
+    d.register_op::<AddRrm>();
+    d.register_asm::<AddRrm>();
+    d.register_sdm::<AddRrm>();
+    d.register_op::<AddRrr>();
+    d.register_asm::<AddRrr>();
+    d.register_sdm::<AddRrr>();
     d.register_op::<AddpdRm>();
     d.register_asm::<AddpdRm>();
     d.register_sdm::<AddpdRm>();
@@ -10525,10 +10419,6 @@ fn register_part_1<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<AndNfRm>();
     d.register_asm::<AndNfRm>();
     d.register_sdm::<AndNfRm>();
-}
-
-#[inline(never)]
-fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<AndNfRmi16>();
     d.register_asm::<AndNfRmi16>();
     d.register_sdm::<AndNfRmi16>();
@@ -10574,6 +10464,10 @@ fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<AndNfRrm32>();
     d.register_asm::<AndNfRrm32>();
     d.register_sdm::<AndNfRrm32>();
+}
+
+#[inline(never)]
+fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<AndNfRrm64>();
     d.register_asm::<AndNfRrm64>();
     d.register_sdm::<AndNfRrm64>();
@@ -10721,10 +10615,6 @@ fn register_part_2<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<BlcfillRm>();
     d.register_asm::<BlcfillRm>();
     d.register_sdm::<BlcfillRm>();
-}
-
-#[inline(never)]
-fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<BlcfillRr>();
     d.register_asm::<BlcfillRr>();
     d.register_sdm::<BlcfillRr>();
@@ -10770,6 +10660,10 @@ fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<BlendvpdRrf>();
     d.register_asm::<BlendvpdRrf>();
     d.register_sdm::<BlendvpdRrf>();
+}
+
+#[inline(never)]
+fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<BlendvpsRmf>();
     d.register_asm::<BlendvpsRmf>();
     d.register_sdm::<BlendvpsRmf>();
@@ -10917,10 +10811,6 @@ fn register_part_3<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CallR16>();
     d.register_asm::<CallR16>();
     d.register_sdm::<CallR16>();
-}
-
-#[inline(never)]
-fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CallR32>();
     d.register_asm::<CallR32>();
     d.register_sdm::<CallR32>();
@@ -10966,6 +10856,10 @@ fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmpbMr>();
     d.register_asm::<CcmpbMr>();
     d.register_sdm::<CcmpbMr>();
+}
+
+#[inline(never)]
+fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmpbRi>();
     d.register_asm::<CcmpbRi>();
     d.register_sdm::<CcmpbRi>();
@@ -11113,10 +11007,6 @@ fn register_part_4<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmpnsMi>();
     d.register_asm::<CcmpnsMi>();
     d.register_sdm::<CcmpnsMi>();
-}
-
-#[inline(never)]
-fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmpnsMr>();
     d.register_asm::<CcmpnsMr>();
     d.register_sdm::<CcmpnsMr>();
@@ -11162,6 +11052,10 @@ fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmptMi>();
     d.register_asm::<CcmptMi>();
     d.register_sdm::<CcmptMi>();
+}
+
+#[inline(never)]
+fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CcmptMr>();
     d.register_asm::<CcmptMr>();
     d.register_sdm::<CcmptMr>();
@@ -11309,10 +11203,6 @@ fn register_part_5<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovbeRm64>();
     d.register_asm::<CfcmovbeRm64>();
     d.register_sdm::<CfcmovbeRm64>();
-}
-
-#[inline(never)]
-fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovbeRr16>();
     d.register_asm::<CfcmovbeRr16>();
     d.register_sdm::<CfcmovbeRr16>();
@@ -11358,6 +11248,10 @@ fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmoveRr32>();
     d.register_asm::<CfcmoveRr32>();
     d.register_sdm::<CfcmoveRr32>();
+}
+
+#[inline(never)]
+fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmoveRr64>();
     d.register_asm::<CfcmoveRr64>();
     d.register_sdm::<CfcmoveRr64>();
@@ -11505,10 +11399,6 @@ fn register_part_6<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovleRm32>();
     d.register_asm::<CfcmovleRm32>();
     d.register_sdm::<CfcmovleRm32>();
-}
-
-#[inline(never)]
-fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovleRm64>();
     d.register_asm::<CfcmovleRm64>();
     d.register_sdm::<CfcmovleRm64>();
@@ -11554,6 +11444,10 @@ fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovneRr16>();
     d.register_asm::<CfcmovneRr16>();
     d.register_sdm::<CfcmovneRr16>();
+}
+
+#[inline(never)]
+fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovneRr32>();
     d.register_asm::<CfcmovneRr32>();
     d.register_sdm::<CfcmovneRr32>();
@@ -11701,10 +11595,6 @@ fn register_part_7<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovoRm16>();
     d.register_asm::<CfcmovoRm16>();
     d.register_sdm::<CfcmovoRm16>();
-}
-
-#[inline(never)]
-fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovoRm32>();
     d.register_asm::<CfcmovoRm32>();
     d.register_sdm::<CfcmovoRm32>();
@@ -11750,6 +11640,10 @@ fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovpRm64>();
     d.register_asm::<CfcmovpRm64>();
     d.register_sdm::<CfcmovpRm64>();
+}
+
+#[inline(never)]
+fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CfcmovpRr16>();
     d.register_asm::<CfcmovpRr16>();
     d.register_sdm::<CfcmovpRr16>();
@@ -11897,10 +11791,6 @@ fn register_part_8<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovaeRrm32>();
     d.register_asm::<CmovaeRrm32>();
     d.register_sdm::<CmovaeRrm32>();
-}
-
-#[inline(never)]
-fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovaeRrm64>();
     d.register_asm::<CmovaeRrm64>();
     d.register_sdm::<CmovaeRrm64>();
@@ -11946,6 +11836,10 @@ fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovbeRrm16>();
     d.register_asm::<CmovbeRrm16>();
     d.register_sdm::<CmovbeRrm16>();
+}
+
+#[inline(never)]
+fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovbeRrm32>();
     d.register_asm::<CmovbeRrm32>();
     d.register_sdm::<CmovbeRrm32>();
@@ -12093,10 +11987,6 @@ fn register_part_9<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovneRrm32>();
     d.register_asm::<CmovneRrm32>();
     d.register_sdm::<CmovneRrm32>();
-}
-
-#[inline(never)]
-fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovneRrm64>();
     d.register_asm::<CmovneRrm64>();
     d.register_sdm::<CmovneRrm64>();
@@ -12142,6 +12032,10 @@ fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovnpRrm16>();
     d.register_asm::<CmovnpRrm16>();
     d.register_sdm::<CmovnpRrm16>();
+}
+
+#[inline(never)]
+fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmovnpRrm32>();
     d.register_asm::<CmovnpRrm32>();
     d.register_sdm::<CmovnpRrm32>();
@@ -12289,10 +12183,6 @@ fn register_part_10<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmpnpxaddMrr>();
     d.register_asm::<CmpnpxaddMrr>();
     d.register_sdm::<CmpnpxaddMrr>();
-}
-
-#[inline(never)]
-fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmpnsxaddMrr>();
     d.register_asm::<CmpnsxaddMrr>();
     d.register_sdm::<CmpnsxaddMrr>();
@@ -12338,6 +12228,10 @@ fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmpswQq>();
     d.register_asm::<CmpswQq>();
     d.register_sdm::<CmpswQq>();
+}
+
+#[inline(never)]
+fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CmpsxaddMrr>();
     d.register_asm::<CmpsxaddMrr>();
     d.register_sdm::<CmpsxaddMrr>();
@@ -12485,10 +12379,6 @@ fn register_part_11<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CtestgeMr>();
     d.register_asm::<CtestgeMr>();
     d.register_sdm::<CtestgeMr>();
-}
-
-#[inline(never)]
-fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CtestgeRi>();
     d.register_asm::<CtestgeRi>();
     d.register_sdm::<CtestgeRi>();
@@ -12534,6 +12424,10 @@ fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CtestnoMi>();
     d.register_asm::<CtestnoMi>();
     d.register_sdm::<CtestnoMi>();
+}
+
+#[inline(never)]
+fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<CtestnoMr>();
     d.register_asm::<CtestnoMr>();
     d.register_sdm::<CtestnoMr>();
@@ -12681,10 +12575,6 @@ fn register_part_12<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Cvtss2sdRr>();
     d.register_asm::<Cvtss2sdRr>();
     d.register_sdm::<Cvtss2sdRr>();
-}
-
-#[inline(never)]
-fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Cvtss2siRm>();
     d.register_asm::<Cvtss2siRm>();
     d.register_sdm::<Cvtss2siRm>();
@@ -12730,6 +12620,10 @@ fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Cwd>();
     d.register_asm::<Cwd>();
     d.register_sdm::<Cwd>();
+}
+
+#[inline(never)]
+fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Cwde>();
     d.register_asm::<Cwde>();
     d.register_sdm::<Cwde>();
@@ -12877,10 +12771,6 @@ fn register_part_13<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<DivR8>();
     d.register_asm::<DivR8>();
     d.register_sdm::<DivR8>();
-}
-
-#[inline(never)]
-fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<DivpdRm>();
     d.register_asm::<DivpdRm>();
     d.register_sdm::<DivpdRm>();
@@ -12926,6 +12816,10 @@ fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Enclu>();
     d.register_asm::<Enclu>();
     d.register_sdm::<Enclu>();
+}
+
+#[inline(never)]
+fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Enclv>();
     d.register_asm::<Enclv>();
     d.register_sdm::<Enclv>();
@@ -13073,10 +12967,6 @@ fn register_part_14<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<FfreepS>();
     d.register_asm::<FfreepS>();
     d.register_sdm::<FfreepS>();
-}
-
-#[inline(never)]
-fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<FiaddM>();
     d.register_asm::<FiaddM>();
     d.register_sdm::<FiaddM>();
@@ -13122,6 +13012,10 @@ fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<FldM>();
     d.register_asm::<FldM>();
     d.register_sdm::<FldM>();
+}
+
+#[inline(never)]
+fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<FldS>();
     d.register_asm::<FldS>();
     d.register_sdm::<FldS>();
@@ -13269,10 +13163,6 @@ fn register_part_15<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Fucompp>();
     d.register_asm::<Fucompp>();
     d.register_sdm::<Fucompp>();
-}
-
-#[inline(never)]
-fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Fxam>();
     d.register_asm::<Fxam>();
     d.register_sdm::<Fxam>();
@@ -13318,6 +13208,10 @@ fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Gf2p8mulbRm>();
     d.register_asm::<Gf2p8mulbRm>();
     d.register_sdm::<Gf2p8mulbRm>();
+}
+
+#[inline(never)]
+fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Gf2p8mulbRr>();
     d.register_asm::<Gf2p8mulbRr>();
     d.register_sdm::<Gf2p8mulbRr>();
@@ -13465,10 +13359,6 @@ fn register_part_16<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ImulEvexRri16>();
     d.register_asm::<ImulEvexRri16>();
     d.register_sdm::<ImulEvexRri16>();
-}
-
-#[inline(never)]
-fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ImulEvexRri32>();
     d.register_asm::<ImulEvexRri32>();
     d.register_sdm::<ImulEvexRri32>();
@@ -13514,6 +13404,10 @@ fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ImulNfRm>();
     d.register_asm::<ImulNfRm>();
     d.register_sdm::<ImulNfRm>();
+}
+
+#[inline(never)]
+fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ImulNfRmi16>();
     d.register_asm::<ImulNfRmi16>();
     d.register_sdm::<ImulNfRmi16>();
@@ -13661,10 +13555,6 @@ fn register_part_17<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<IncNfRm16>();
     d.register_asm::<IncNfRm16>();
     d.register_sdm::<IncNfRm16>();
-}
-
-#[inline(never)]
-fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<IncNfRm32>();
     d.register_asm::<IncNfRm32>();
     d.register_sdm::<IncNfRm32>();
@@ -13710,6 +13600,10 @@ fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<IncRr64>();
     d.register_asm::<IncRr64>();
     d.register_sdm::<IncRr64>();
+}
+
+#[inline(never)]
+fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<IncRr8>();
     d.register_asm::<IncRr8>();
     d.register_sdm::<IncRr8>();
@@ -13857,10 +13751,6 @@ fn register_part_18<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<KmovdKk>();
     d.register_asm::<KmovdKk>();
     d.register_sdm::<KmovdKk>();
-}
-
-#[inline(never)]
-fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<KmovdMr>();
     d.register_asm::<KmovdMr>();
     d.register_sdm::<KmovdMr>();
@@ -13906,6 +13796,10 @@ fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<KnotbRr>();
     d.register_asm::<KnotbRr>();
     d.register_sdm::<KnotbRr>();
+}
+
+#[inline(never)]
+fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<KnotdRr>();
     d.register_asm::<KnotdRr>();
     d.register_sdm::<KnotdRr>();
@@ -14053,10 +13947,6 @@ fn register_part_19<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LdtilecfgM>();
     d.register_asm::<LdtilecfgM>();
     d.register_sdm::<LdtilecfgM>();
-}
-
-#[inline(never)]
-fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LeaRm16>();
     d.register_asm::<LeaRm16>();
     d.register_sdm::<LeaRm16>();
@@ -14102,6 +13992,10 @@ fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LgsRm32>();
     d.register_asm::<LgsRm32>();
     d.register_sdm::<LgsRm32>();
+}
+
+#[inline(never)]
+fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LgsRm64>();
     d.register_asm::<LgsRm64>();
     d.register_sdm::<LgsRm64>();
@@ -14249,10 +14143,6 @@ fn register_part_20<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LzcntRr16>();
     d.register_asm::<LzcntRr16>();
     d.register_sdm::<LzcntRr16>();
-}
-
-#[inline(never)]
-fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<LzcntRr32>();
     d.register_asm::<LzcntRr32>();
     d.register_sdm::<LzcntRr32>();
@@ -14298,6 +14188,10 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Mfence>();
     d.register_asm::<Mfence>();
     d.register_sdm::<Mfence>();
+}
+
+#[inline(never)]
+fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MinpdRm>();
     d.register_asm::<MinpdRm>();
     d.register_sdm::<MinpdRm>();
@@ -14445,10 +14339,6 @@ fn register_part_21<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovbeRr16>();
     d.register_asm::<MovbeRr16>();
     d.register_sdm::<MovbeRr16>();
-}
-
-#[inline(never)]
-fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovbeRr32>();
     d.register_asm::<MovbeRr32>();
     d.register_sdm::<MovbeRr32>();
@@ -14494,6 +14384,10 @@ fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Movdq2qRr>();
     d.register_asm::<Movdq2qRr>();
     d.register_sdm::<Movdq2qRr>();
+}
+
+#[inline(never)]
+fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovdqaMr>();
     d.register_asm::<MovdqaMr>();
     d.register_sdm::<MovdqaMr>();
@@ -14641,10 +14535,6 @@ fn register_part_22<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovsldupRm>();
     d.register_asm::<MovsldupRm>();
     d.register_sdm::<MovsldupRm>();
-}
-
-#[inline(never)]
-fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovsldupRr>();
     d.register_asm::<MovsldupRr>();
     d.register_sdm::<MovsldupRr>();
@@ -14690,6 +14580,10 @@ fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovupdMr>();
     d.register_asm::<MovupdMr>();
     d.register_sdm::<MovupdMr>();
+}
+
+#[inline(never)]
+fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MovupdRm>();
     d.register_asm::<MovupdRm>();
     d.register_sdm::<MovupdRm>();
@@ -14837,10 +14731,6 @@ fn register_part_23<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<MulxRrr64>();
     d.register_asm::<MulxRrr64>();
     d.register_sdm::<MulxRrr64>();
-}
-
-#[inline(never)]
-fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Mwait>();
     d.register_asm::<Mwait>();
     d.register_sdm::<Mwait>();
@@ -14886,6 +14776,10 @@ fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<NegNfRr8>();
     d.register_asm::<NegNfRr8>();
     d.register_sdm::<NegNfRr8>();
+}
+
+#[inline(never)]
+fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<NegR>();
     d.register_asm::<NegR>();
     d.register_sdm::<NegR>();
@@ -15033,10 +14927,6 @@ fn register_part_24<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<OrNfRrm8>();
     d.register_asm::<OrNfRrm8>();
     d.register_sdm::<OrNfRrm8>();
-}
-
-#[inline(never)]
-fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<OrNfRrr16>();
     d.register_asm::<OrNfRrr16>();
     d.register_sdm::<OrNfRrr16>();
@@ -15082,6 +14972,10 @@ fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<OrRri64>();
     d.register_asm::<OrRri64>();
     d.register_sdm::<OrRri64>();
+}
+
+#[inline(never)]
+fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<OrRri8>();
     d.register_asm::<OrRri8>();
     d.register_sdm::<OrRri8>();
@@ -15229,10 +15123,6 @@ fn register_part_25<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PaddbRm>();
     d.register_asm::<PaddbRm>();
     d.register_sdm::<PaddbRm>();
-}
-
-#[inline(never)]
-fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PaddbRr>();
     d.register_asm::<PaddbRr>();
     d.register_sdm::<PaddbRr>();
@@ -15278,6 +15168,10 @@ fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PaddsbXx>();
     d.register_asm::<PaddsbXx>();
     d.register_sdm::<PaddsbXx>();
+}
+
+#[inline(never)]
+fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PaddswRm>();
     d.register_asm::<PaddswRm>();
     d.register_sdm::<PaddswRm>();
@@ -15425,10 +15319,6 @@ fn register_part_26<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PcmpeqbXm>();
     d.register_asm::<PcmpeqbXm>();
     d.register_sdm::<PcmpeqbXm>();
-}
-
-#[inline(never)]
-fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PcmpeqbXx>();
     d.register_asm::<PcmpeqbXx>();
     d.register_sdm::<PcmpeqbXx>();
@@ -15474,6 +15364,10 @@ fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PcmpestriqRri>();
     d.register_asm::<PcmpestriqRri>();
     d.register_sdm::<PcmpestriqRri>();
+}
+
+#[inline(never)]
+fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PcmpestrmRmi>();
     d.register_asm::<PcmpestrmRmi>();
     d.register_sdm::<PcmpestrmRmi>();
@@ -15621,10 +15515,6 @@ fn register_part_27<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PfcmpgtRm>();
     d.register_asm::<PfcmpgtRm>();
     d.register_sdm::<PfcmpgtRm>();
-}
-
-#[inline(never)]
-fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PfcmpgtRr>();
     d.register_asm::<PfcmpgtRr>();
     d.register_sdm::<PfcmpgtRr>();
@@ -15670,6 +15560,10 @@ fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Pfrcpit1Rr>();
     d.register_asm::<Pfrcpit1Rr>();
     d.register_sdm::<Pfrcpit1Rr>();
+}
+
+#[inline(never)]
+fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Pfrcpit2Rm>();
     d.register_asm::<Pfrcpit2Rm>();
     d.register_sdm::<Pfrcpit2Rm>();
@@ -15817,10 +15711,6 @@ fn register_part_28<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PinsrwXgi>();
     d.register_asm::<PinsrwXgi>();
     d.register_sdm::<PinsrwXgi>();
-}
-
-#[inline(never)]
-fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PinsrwXmi>();
     d.register_asm::<PinsrwXmi>();
     d.register_sdm::<PinsrwXmi>();
@@ -15866,6 +15756,10 @@ fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmaxswRr>();
     d.register_asm::<PmaxswRr>();
     d.register_sdm::<PmaxswRr>();
+}
+
+#[inline(never)]
+fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmaxswXm>();
     d.register_asm::<PmaxswXm>();
     d.register_sdm::<PmaxswXm>();
@@ -16013,10 +15907,6 @@ fn register_part_29<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmovzxwdRm>();
     d.register_asm::<PmovzxwdRm>();
     d.register_sdm::<PmovzxwdRm>();
-}
-
-#[inline(never)]
-fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmovzxwdRr>();
     d.register_asm::<PmovzxwdRr>();
     d.register_sdm::<PmovzxwdRr>();
@@ -16062,6 +15952,10 @@ fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmulhuwXx>();
     d.register_asm::<PmulhuwXx>();
     d.register_sdm::<PmulhuwXx>();
+}
+
+#[inline(never)]
+fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PmulhwRm>();
     d.register_asm::<PmulhwRm>();
     d.register_sdm::<PmulhwRm>();
@@ -16209,10 +16103,6 @@ fn register_part_30<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PorXm>();
     d.register_asm::<PorXm>();
     d.register_sdm::<PorXm>();
-}
-
-#[inline(never)]
-fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PorXx>();
     d.register_asm::<PorXx>();
     d.register_sdm::<PorXx>();
@@ -16258,6 +16148,10 @@ fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PsadbwXx>();
     d.register_asm::<PsadbwXx>();
     d.register_sdm::<PsadbwXx>();
+}
+
+#[inline(never)]
+fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PshufbRm>();
     d.register_asm::<PshufbRm>();
     d.register_sdm::<PshufbRm>();
@@ -16405,10 +16299,6 @@ fn register_part_31<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PsradXm>();
     d.register_asm::<PsradXm>();
     d.register_sdm::<PsradXm>();
-}
-
-#[inline(never)]
-fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PsradXx>();
     d.register_asm::<PsradXx>();
     d.register_sdm::<PsradXx>();
@@ -16454,6 +16344,10 @@ fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PsrlqRi>();
     d.register_asm::<PsrlqRi>();
     d.register_sdm::<PsrlqRi>();
+}
+
+#[inline(never)]
+fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PsrlqRm>();
     d.register_asm::<PsrlqRm>();
     d.register_sdm::<PsrlqRm>();
@@ -16601,10 +16495,6 @@ fn register_part_32<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PtwriteR>();
     d.register_asm::<PtwriteR>();
     d.register_sdm::<PtwriteR>();
-}
-
-#[inline(never)]
-fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PunpckhbwRm>();
     d.register_asm::<PunpckhbwRm>();
     d.register_sdm::<PunpckhbwRm>();
@@ -16650,6 +16540,10 @@ fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PunpcklbwRm>();
     d.register_asm::<PunpcklbwRm>();
     d.register_sdm::<PunpcklbwRm>();
+}
+
+#[inline(never)]
+fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<PunpcklbwRr>();
     d.register_asm::<PunpcklbwRr>();
     d.register_sdm::<PunpcklbwRr>();
@@ -16797,10 +16691,6 @@ fn register_part_33<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RclRm64>();
     d.register_asm::<RclRm64>();
     d.register_sdm::<RclRm64>();
-}
-
-#[inline(never)]
-fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RclRm8>();
     d.register_asm::<RclRm8>();
     d.register_sdm::<RclRm8>();
@@ -16846,6 +16736,10 @@ fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RclRrf64>();
     d.register_asm::<RclRrf64>();
     d.register_sdm::<RclRrf64>();
+}
+
+#[inline(never)]
+fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RclRrf8>();
     d.register_asm::<RclRrf8>();
     d.register_sdm::<RclRrf8>();
@@ -16993,10 +16887,6 @@ fn register_part_34<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Rdmsrlist>();
     d.register_asm::<Rdmsrlist>();
     d.register_sdm::<Rdmsrlist>();
-}
-
-#[inline(never)]
-fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RdpidR>();
     d.register_asm::<RdpidR>();
     d.register_sdm::<RdpidR>();
@@ -17042,6 +16932,10 @@ fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Ret>();
     d.register_asm::<Ret>();
     d.register_sdm::<Ret>();
+}
+
+#[inline(never)]
+fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RetI>();
     d.register_asm::<RetI>();
     d.register_sdm::<RetI>();
@@ -17189,10 +17083,6 @@ fn register_part_35<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RolRi>();
     d.register_asm::<RolRi>();
     d.register_sdm::<RolRi>();
-}
-
-#[inline(never)]
-fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RolRm16>();
     d.register_asm::<RolRm16>();
     d.register_sdm::<RolRm16>();
@@ -17238,6 +17128,10 @@ fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RolRr64>();
     d.register_asm::<RolRr64>();
     d.register_sdm::<RolRr64>();
+}
+
+#[inline(never)]
+fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RolRrf16>();
     d.register_asm::<RolRrf16>();
     d.register_sdm::<RolRrf16>();
@@ -17385,10 +17279,6 @@ fn register_part_36<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RorRi>();
     d.register_asm::<RorRi>();
     d.register_sdm::<RorRi>();
-}
-
-#[inline(never)]
-fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RorRm16>();
     d.register_asm::<RorRm16>();
     d.register_sdm::<RorRm16>();
@@ -17434,6 +17324,10 @@ fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RorRr64>();
     d.register_asm::<RorRr64>();
     d.register_sdm::<RorRr64>();
+}
+
+#[inline(never)]
+fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<RorRrf16>();
     d.register_asm::<RorRrf16>();
     d.register_sdm::<RorRrf16>();
@@ -17581,10 +17475,6 @@ fn register_part_37<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SarNfRmf8>();
     d.register_asm::<SarNfRmf8>();
     d.register_sdm::<SarNfRmf8>();
-}
-
-#[inline(never)]
-fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SarNfRmi16>();
     d.register_asm::<SarNfRmi16>();
     d.register_sdm::<SarNfRmi16>();
@@ -17630,6 +17520,10 @@ fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SarNfRri8>();
     d.register_asm::<SarNfRri8>();
     d.register_sdm::<SarNfRri8>();
+}
+
+#[inline(never)]
+fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SarR>();
     d.register_asm::<SarR>();
     d.register_sdm::<SarR>();
@@ -17777,10 +17671,6 @@ fn register_part_38<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SbbRrm64>();
     d.register_asm::<SbbRrm64>();
     d.register_sdm::<SbbRrm64>();
-}
-
-#[inline(never)]
-fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SbbRrm8>();
     d.register_asm::<SbbRrm8>();
     d.register_sdm::<SbbRrm8>();
@@ -17826,6 +17716,10 @@ fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SetaEvexM>();
     d.register_asm::<SetaEvexM>();
     d.register_sdm::<SetaEvexM>();
+}
+
+#[inline(never)]
+fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SetaEvexR>();
     d.register_asm::<SetaEvexR>();
     d.register_sdm::<SetaEvexR>();
@@ -17973,10 +17867,6 @@ fn register_part_39<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SetnsEvexR>();
     d.register_asm::<SetnsEvexR>();
     d.register_sdm::<SetnsEvexR>();
-}
-
-#[inline(never)]
-fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SetnsM>();
     d.register_asm::<SetnsM>();
     d.register_sdm::<SetnsM>();
@@ -18022,6 +17912,10 @@ fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Setssbsy>();
     d.register_asm::<Setssbsy>();
     d.register_sdm::<Setssbsy>();
+}
+
+#[inline(never)]
+fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SetzuaM>();
     d.register_asm::<SetzuaM>();
     d.register_sdm::<SetzuaM>();
@@ -18169,10 +18063,6 @@ fn register_part_40<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Sha256rnds2Rmf>();
     d.register_asm::<Sha256rnds2Rmf>();
     d.register_sdm::<Sha256rnds2Rmf>();
-}
-
-#[inline(never)]
-fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Sha256rnds2Rrf>();
     d.register_asm::<Sha256rnds2Rrf>();
     d.register_sdm::<Sha256rnds2Rrf>();
@@ -18218,6 +18108,10 @@ fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShlNfRf>();
     d.register_asm::<ShlNfRf>();
     d.register_sdm::<ShlNfRf>();
+}
+
+#[inline(never)]
+fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShlNfRi>();
     d.register_asm::<ShlNfRi>();
     d.register_sdm::<ShlNfRi>();
@@ -18365,10 +18259,6 @@ fn register_part_41<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShlRri64>();
     d.register_asm::<ShlRri64>();
     d.register_sdm::<ShlRri64>();
-}
-
-#[inline(never)]
-fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShlRri8>();
     d.register_asm::<ShlRri8>();
     d.register_sdm::<ShlRri8>();
@@ -18414,6 +18304,10 @@ fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShldNfRmri64>();
     d.register_asm::<ShldNfRmri64>();
     d.register_sdm::<ShldNfRmri64>();
+}
+
+#[inline(never)]
+fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShldNfRrf>();
     d.register_asm::<ShldNfRrf>();
     d.register_sdm::<ShldNfRrf>();
@@ -18561,10 +18455,6 @@ fn register_part_42<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrNfRmi32>();
     d.register_asm::<ShrNfRmi32>();
     d.register_sdm::<ShrNfRmi32>();
-}
-
-#[inline(never)]
-fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrNfRmi64>();
     d.register_asm::<ShrNfRmi64>();
     d.register_sdm::<ShrNfRmi64>();
@@ -18610,6 +18500,10 @@ fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrRf>();
     d.register_asm::<ShrRf>();
     d.register_sdm::<ShrRf>();
+}
+
+#[inline(never)]
+fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrRi>();
     d.register_asm::<ShrRi>();
     d.register_sdm::<ShrRi>();
@@ -18757,10 +18651,6 @@ fn register_part_43<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrdRmrf64>();
     d.register_asm::<ShrdRmrf64>();
     d.register_sdm::<ShrdRmrf64>();
-}
-
-#[inline(never)]
-fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShrdRmri16>();
     d.register_asm::<ShrdRmri16>();
     d.register_sdm::<ShrdRmri16>();
@@ -18806,6 +18696,10 @@ fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShufpdRri>();
     d.register_asm::<ShufpdRri>();
     d.register_sdm::<ShufpdRri>();
+}
+
+#[inline(never)]
+fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<ShufpsRmi>();
     d.register_asm::<ShufpsRmi>();
     d.register_sdm::<ShufpsRmi>();
@@ -18953,10 +18847,6 @@ fn register_part_44<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SubNfRmi16>();
     d.register_asm::<SubNfRmi16>();
     d.register_sdm::<SubNfRmi16>();
-}
-
-#[inline(never)]
-fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SubNfRmi32>();
     d.register_asm::<SubNfRmi32>();
     d.register_sdm::<SubNfRmi32>();
@@ -19002,6 +18892,10 @@ fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SubNfRrm64>();
     d.register_asm::<SubNfRrm64>();
     d.register_sdm::<SubNfRrm64>();
+}
+
+#[inline(never)]
+fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SubNfRrm8>();
     d.register_asm::<SubNfRrm8>();
     d.register_sdm::<SubNfRrm8>();
@@ -19017,66 +18911,21 @@ fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<SubNfRrr8>();
     d.register_asm::<SubNfRrr8>();
     d.register_sdm::<SubNfRrr8>();
-    d.register_op::<SubRmi16>();
-    d.register_asm::<SubRmi16>();
-    d.register_sdm::<SubRmi16>();
-    d.register_op::<SubRmi32>();
-    d.register_asm::<SubRmi32>();
-    d.register_sdm::<SubRmi32>();
-    d.register_op::<SubRmi64>();
-    d.register_asm::<SubRmi64>();
-    d.register_sdm::<SubRmi64>();
-    d.register_op::<SubRmi8>();
-    d.register_asm::<SubRmi8>();
-    d.register_sdm::<SubRmi8>();
-    d.register_op::<SubRmr16>();
-    d.register_asm::<SubRmr16>();
-    d.register_sdm::<SubRmr16>();
-    d.register_op::<SubRmr32>();
-    d.register_asm::<SubRmr32>();
-    d.register_sdm::<SubRmr32>();
-    d.register_op::<SubRmr64>();
-    d.register_asm::<SubRmr64>();
-    d.register_sdm::<SubRmr64>();
-    d.register_op::<SubRmr8>();
-    d.register_asm::<SubRmr8>();
-    d.register_sdm::<SubRmr8>();
-    d.register_op::<SubRri16>();
-    d.register_asm::<SubRri16>();
-    d.register_sdm::<SubRri16>();
-    d.register_op::<SubRri32>();
-    d.register_asm::<SubRri32>();
-    d.register_sdm::<SubRri32>();
-    d.register_op::<SubRri64>();
-    d.register_asm::<SubRri64>();
-    d.register_sdm::<SubRri64>();
-    d.register_op::<SubRri8>();
-    d.register_asm::<SubRri8>();
-    d.register_sdm::<SubRri8>();
-    d.register_op::<SubRrm16>();
-    d.register_asm::<SubRrm16>();
-    d.register_sdm::<SubRrm16>();
-    d.register_op::<SubRrm32>();
-    d.register_asm::<SubRrm32>();
-    d.register_sdm::<SubRrm32>();
-    d.register_op::<SubRrm64>();
-    d.register_asm::<SubRrm64>();
-    d.register_sdm::<SubRrm64>();
-    d.register_op::<SubRrm8>();
-    d.register_asm::<SubRrm8>();
-    d.register_sdm::<SubRrm8>();
-    d.register_op::<SubRrr16>();
-    d.register_asm::<SubRrr16>();
-    d.register_sdm::<SubRrr16>();
-    d.register_op::<SubRrr32>();
-    d.register_asm::<SubRrr32>();
-    d.register_sdm::<SubRrr32>();
-    d.register_op::<SubRrr64>();
-    d.register_asm::<SubRrr64>();
-    d.register_sdm::<SubRrr64>();
-    d.register_op::<SubRrr8>();
-    d.register_asm::<SubRrr8>();
-    d.register_sdm::<SubRrr8>();
+    d.register_op::<SubRmi>();
+    d.register_asm::<SubRmi>();
+    d.register_sdm::<SubRmi>();
+    d.register_op::<SubRmr>();
+    d.register_asm::<SubRmr>();
+    d.register_sdm::<SubRmr>();
+    d.register_op::<SubRri>();
+    d.register_asm::<SubRri>();
+    d.register_sdm::<SubRri>();
+    d.register_op::<SubRrm>();
+    d.register_asm::<SubRrm>();
+    d.register_sdm::<SubRrm>();
+    d.register_op::<SubRrr>();
+    d.register_asm::<SubRrr>();
+    d.register_sdm::<SubRrr>();
     d.register_op::<SubpdRm>();
     d.register_asm::<SubpdRm>();
     d.register_sdm::<SubpdRm>();
@@ -19149,10 +18998,6 @@ fn register_part_45<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Tcvtrowps2bf16lRrr>();
     d.register_asm::<Tcvtrowps2bf16lRrr>();
     d.register_sdm::<Tcvtrowps2bf16lRrr>();
-}
-
-#[inline(never)]
-fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Tcvtrowps2phhRri>();
     d.register_asm::<Tcvtrowps2phhRri>();
     d.register_sdm::<Tcvtrowps2phhRri>();
@@ -19243,6 +19088,10 @@ fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<TzcntNfRm64>();
     d.register_asm::<TzcntNfRm64>();
     d.register_sdm::<TzcntNfRm64>();
+}
+
+#[inline(never)]
+fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<TzcntNfRr16>();
     d.register_asm::<TzcntNfRr16>();
     d.register_sdm::<TzcntNfRr16>();
@@ -19345,10 +19194,6 @@ fn register_part_46<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<V4fmaddssRrm>();
     d.register_asm::<V4fmaddssRrm>();
     d.register_sdm::<V4fmaddssRrm>();
-}
-
-#[inline(never)]
-fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<V4fnmaddpsRrm>();
     d.register_asm::<V4fnmaddpsRrm>();
     d.register_sdm::<V4fnmaddpsRrm>();
@@ -19439,6 +19284,10 @@ fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VaesimcRr>();
     d.register_asm::<VaesimcRr>();
     d.register_sdm::<VaesimcRr>();
+}
+
+#[inline(never)]
+fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VaeskeygenassistRmi>();
     d.register_asm::<VaeskeygenassistRmi>();
     d.register_sdm::<VaeskeygenassistRmi>();
@@ -19541,10 +19390,6 @@ fn register_part_47<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vbmacxor16x16x16Rrr>();
     d.register_asm::<Vbmacxor16x16x16Rrr>();
     d.register_sdm::<Vbmacxor16x16x16Rrr>();
-}
-
-#[inline(never)]
-fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vbroadcastf128Rm>();
     d.register_asm::<Vbroadcastf128Rm>();
     d.register_sdm::<Vbroadcastf128Rm>();
@@ -19635,6 +19480,10 @@ fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VcmppsRrri>();
     d.register_asm::<VcmppsRrri>();
     d.register_sdm::<VcmppsRrri>();
+}
+
+#[inline(never)]
+fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VcmpsdKrmi>();
     d.register_asm::<VcmpsdKrmi>();
     d.register_sdm::<VcmpsdKrmi>();
@@ -19737,10 +19586,6 @@ fn register_part_48<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvt2ph2hf8Rrr>();
     d.register_asm::<Vcvt2ph2hf8Rrr>();
     d.register_sdm::<Vcvt2ph2hf8Rrr>();
-}
-
-#[inline(never)]
-fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvt2ph2hf8sRrm>();
     d.register_asm::<Vcvt2ph2hf8sRrm>();
     d.register_sdm::<Vcvt2ph2hf8sRrm>();
@@ -19831,6 +19676,10 @@ fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtneoph2psRm>();
     d.register_asm::<Vcvtneoph2psRm>();
     d.register_sdm::<Vcvtneoph2psRm>();
+}
+
+#[inline(never)]
+fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtneps2bf16Rm>();
     d.register_asm::<Vcvtneps2bf16Rm>();
     d.register_sdm::<Vcvtneps2bf16Rm>();
@@ -19933,10 +19782,6 @@ fn register_part_49<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtph2psxRr>();
     d.register_asm::<Vcvtph2psxRr>();
     d.register_sdm::<Vcvtph2psxRr>();
-}
-
-#[inline(never)]
-fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtph2qqRm>();
     d.register_asm::<Vcvtph2qqRm>();
     d.register_sdm::<Vcvtph2qqRm>();
@@ -20027,6 +19872,10 @@ fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtqq2pdRr>();
     d.register_asm::<Vcvtqq2pdRr>();
     d.register_sdm::<Vcvtqq2pdRr>();
+}
+
+#[inline(never)]
+fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtqq2phRm>();
     d.register_asm::<Vcvtqq2phRm>();
     d.register_sdm::<Vcvtqq2phRm>();
@@ -20129,10 +19978,6 @@ fn register_part_50<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtss2usiRr>();
     d.register_asm::<Vcvtss2usiRr>();
     d.register_sdm::<Vcvtss2usiRr>();
-}
-
-#[inline(never)]
-fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvttbf162ibsRm>();
     d.register_asm::<Vcvttbf162ibsRm>();
     d.register_sdm::<Vcvttbf162ibsRm>();
@@ -20223,6 +20068,10 @@ fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvttph2udqRr>();
     d.register_asm::<Vcvttph2udqRr>();
     d.register_sdm::<Vcvttph2udqRr>();
+}
+
+#[inline(never)]
+fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvttph2uqqRm>();
     d.register_asm::<Vcvttph2uqqRm>();
     d.register_sdm::<Vcvttph2uqqRm>();
@@ -20325,10 +20174,6 @@ fn register_part_51<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvttsd2usisRr>();
     d.register_asm::<Vcvttsd2usisRr>();
     d.register_sdm::<Vcvttsd2usisRr>();
-}
-
-#[inline(never)]
-fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvttsh2siRm>();
     d.register_asm::<Vcvttsh2siRm>();
     d.register_sdm::<Vcvttsh2siRm>();
@@ -20419,6 +20264,10 @@ fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtusi2ssRrr>();
     d.register_asm::<Vcvtusi2ssRrr>();
     d.register_sdm::<Vcvtusi2ssRrr>();
+}
+
+#[inline(never)]
+fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vcvtuw2phRm>();
     d.register_asm::<Vcvtuw2phRm>();
     d.register_sdm::<Vcvtuw2phRm>();
@@ -20521,10 +20370,6 @@ fn register_part_52<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vexp2pdRr>();
     d.register_asm::<Vexp2pdRr>();
     d.register_sdm::<Vexp2pdRr>();
-}
-
-#[inline(never)]
-fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vexp2psRm>();
     d.register_asm::<Vexp2psRm>();
     d.register_sdm::<Vexp2psRm>();
@@ -20615,6 +20460,10 @@ fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfcmaddcphRrr>();
     d.register_asm::<VfcmaddcphRrr>();
     d.register_sdm::<VfcmaddcphRrr>();
+}
+
+#[inline(never)]
+fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfcmaddcshRrm>();
     d.register_asm::<VfcmaddcshRrm>();
     d.register_sdm::<VfcmaddcshRrm>();
@@ -20717,10 +20566,6 @@ fn register_part_53<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmadd213phRrr>();
     d.register_asm::<Vfmadd213phRrr>();
     d.register_sdm::<Vfmadd213phRrr>();
-}
-
-#[inline(never)]
-fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmadd213psRrm>();
     d.register_asm::<Vfmadd213psRrm>();
     d.register_sdm::<Vfmadd213psRrm>();
@@ -20811,6 +20656,10 @@ fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfmaddpsRrmr>();
     d.register_asm::<VfmaddpsRrmr>();
     d.register_sdm::<VfmaddpsRrmr>();
+}
+
+#[inline(never)]
+fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfmaddpsRrrm>();
     d.register_asm::<VfmaddpsRrrm>();
     d.register_sdm::<VfmaddpsRrrm>();
@@ -20913,10 +20762,6 @@ fn register_part_54<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmsub132bf16Rrr>();
     d.register_asm::<Vfmsub132bf16Rrr>();
     d.register_sdm::<Vfmsub132bf16Rrr>();
-}
-
-#[inline(never)]
-fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmsub132pdRrm>();
     d.register_asm::<Vfmsub132pdRrm>();
     d.register_sdm::<Vfmsub132pdRrm>();
@@ -21007,6 +20852,10 @@ fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmsub231pdRrr>();
     d.register_asm::<Vfmsub231pdRrr>();
     d.register_sdm::<Vfmsub231pdRrr>();
+}
+
+#[inline(never)]
+fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfmsub231phRrm>();
     d.register_asm::<Vfmsub231phRrm>();
     d.register_sdm::<Vfmsub231phRrm>();
@@ -21109,10 +20958,6 @@ fn register_part_55<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfmsubaddpsRrrr>();
     d.register_asm::<VfmsubaddpsRrrr>();
     d.register_sdm::<VfmsubaddpsRrrr>();
-}
-
-#[inline(never)]
-fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfmsubpdRrmr>();
     d.register_asm::<VfmsubpdRrmr>();
     d.register_sdm::<VfmsubpdRrmr>();
@@ -21203,6 +21048,10 @@ fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfnmadd132ssRrr>();
     d.register_asm::<Vfnmadd132ssRrr>();
     d.register_sdm::<Vfnmadd132ssRrr>();
+}
+
+#[inline(never)]
+fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfnmadd213bf16Rrm>();
     d.register_asm::<Vfnmadd213bf16Rrm>();
     d.register_sdm::<Vfnmadd213bf16Rrm>();
@@ -21305,10 +21154,6 @@ fn register_part_56<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfnmaddpsRrrr>();
     d.register_asm::<VfnmaddpsRrrr>();
     d.register_sdm::<VfnmaddpsRrrr>();
-}
-
-#[inline(never)]
-fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfnmaddsdRrmr>();
     d.register_asm::<VfnmaddsdRrmr>();
     d.register_sdm::<VfnmaddsdRrmr>();
@@ -21399,6 +21244,10 @@ fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfnmsub213sdRrr>();
     d.register_asm::<Vfnmsub213sdRrr>();
     d.register_sdm::<Vfnmsub213sdRrr>();
+}
+
+#[inline(never)]
+fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vfnmsub213shRrm>();
     d.register_asm::<Vfnmsub213shRrm>();
     d.register_sdm::<Vfnmsub213shRrm>();
@@ -21501,10 +21350,6 @@ fn register_part_57<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfpclasspdRri>();
     d.register_asm::<VfpclasspdRri>();
     d.register_sdm::<VfpclasspdRri>();
-}
-
-#[inline(never)]
-fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VfpclassphRmi>();
     d.register_asm::<VfpclassphRmi>();
     d.register_sdm::<VfpclassphRmi>();
@@ -21595,6 +21440,10 @@ fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VgetexppdRr>();
     d.register_asm::<VgetexppdRr>();
     d.register_sdm::<VgetexppdRr>();
+}
+
+#[inline(never)]
+fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VgetexpphRm>();
     d.register_asm::<VgetexpphRm>();
     d.register_sdm::<VgetexpphRm>();
@@ -21697,10 +21546,6 @@ fn register_part_58<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VhaddpsRrr>();
     d.register_asm::<VhaddpsRrr>();
     d.register_sdm::<VhaddpsRrr>();
-}
-
-#[inline(never)]
-fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VhsubpdRrm>();
     d.register_asm::<VhsubpdRrm>();
     d.register_sdm::<VhsubpdRrm>();
@@ -21791,6 +21636,10 @@ fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmaskmovpdMrr>();
     d.register_asm::<VmaskmovpdMrr>();
     d.register_sdm::<VmaskmovpdMrr>();
+}
+
+#[inline(never)]
+fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmaskmovpdRrm>();
     d.register_asm::<VmaskmovpdRrm>();
     d.register_sdm::<VmaskmovpdRrm>();
@@ -21893,10 +21742,6 @@ fn register_part_59<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VminmaxshRrri>();
     d.register_asm::<VminmaxshRrri>();
     d.register_sdm::<VminmaxshRrri>();
-}
-
-#[inline(never)]
-fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VminmaxssRrmi>();
     d.register_asm::<VminmaxssRrmi>();
     d.register_sdm::<VminmaxssRrmi>();
@@ -21987,6 +21832,10 @@ fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovddupRm>();
     d.register_asm::<VmovddupRm>();
     d.register_sdm::<VmovddupRm>();
+}
+
+#[inline(never)]
+fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovddupRr>();
     d.register_asm::<VmovddupRr>();
     d.register_sdm::<VmovddupRr>();
@@ -22089,10 +21938,6 @@ fn register_part_60<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovlpsMr>();
     d.register_asm::<VmovlpsMr>();
     d.register_sdm::<VmovlpsMr>();
-}
-
-#[inline(never)]
-fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovlpsRrm>();
     d.register_asm::<VmovlpsRrm>();
     d.register_sdm::<VmovlpsRrm>();
@@ -22183,6 +22028,10 @@ fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovupdMr>();
     d.register_asm::<VmovupdMr>();
     d.register_sdm::<VmovupdMr>();
+}
+
+#[inline(never)]
+fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmovupdRm>();
     d.register_asm::<VmovupdRm>();
     d.register_sdm::<VmovupdRm>();
@@ -22285,10 +22134,6 @@ fn register_part_61<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmulssRrm>();
     d.register_asm::<VmulssRrm>();
     d.register_sdm::<VmulssRrm>();
-}
-
-#[inline(never)]
-fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VmulssRrr>();
     d.register_asm::<VmulssRrr>();
     d.register_sdm::<VmulssRrr>();
@@ -22379,6 +22224,10 @@ fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpackuswbRrm>();
     d.register_asm::<VpackuswbRrm>();
     d.register_sdm::<VpackuswbRrm>();
+}
+
+#[inline(never)]
+fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpackuswbRrr>();
     d.register_asm::<VpackuswbRrr>();
     d.register_sdm::<VpackuswbRrr>();
@@ -22481,10 +22330,6 @@ fn register_part_62<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpavgwRrm>();
     d.register_asm::<VpavgwRrm>();
     d.register_sdm::<VpavgwRrm>();
-}
-
-#[inline(never)]
-fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpavgwRrr>();
     d.register_asm::<VpavgwRrr>();
     d.register_sdm::<VpavgwRrr>();
@@ -22575,6 +22420,10 @@ fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpclmulqdqRrmi>();
     d.register_asm::<VpclmulqdqRrmi>();
     d.register_sdm::<VpclmulqdqRrmi>();
+}
+
+#[inline(never)]
+fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpclmulqdqRrri>();
     d.register_asm::<VpclmulqdqRrri>();
     d.register_sdm::<VpclmulqdqRrri>();
@@ -22677,10 +22526,6 @@ fn register_part_63<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpcmpgtbKrr>();
     d.register_asm::<VpcmpgtbKrr>();
     d.register_sdm::<VpcmpgtbKrr>();
-}
-
-#[inline(never)]
-fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpcmpgtbRrm>();
     d.register_asm::<VpcmpgtbRrm>();
     d.register_sdm::<VpcmpgtbRrm>();
@@ -22771,6 +22616,10 @@ fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpcmpwRrri>();
     d.register_asm::<VpcmpwRrri>();
     d.register_sdm::<VpcmpwRrri>();
+}
+
+#[inline(never)]
+fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpcombRrmi>();
     d.register_asm::<VpcombRrmi>();
     d.register_sdm::<VpcombRrmi>();
@@ -22873,10 +22722,6 @@ fn register_part_64<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpdpbsudRrr>();
     d.register_asm::<VpdpbsudRrr>();
     d.register_sdm::<VpdpbsudRrr>();
-}
-
-#[inline(never)]
-fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpdpbsudsRrm>();
     d.register_asm::<VpdpbsudsRrm>();
     d.register_sdm::<VpdpbsudsRrm>();
@@ -22967,6 +22812,10 @@ fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vperm2i128Rrri>();
     d.register_asm::<Vperm2i128Rrri>();
     d.register_sdm::<Vperm2i128Rrri>();
+}
+
+#[inline(never)]
+fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpermbRrm>();
     d.register_asm::<VpermbRrm>();
     d.register_sdm::<VpermbRrm>();
@@ -23069,10 +22918,6 @@ fn register_part_65<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpermpdRrr>();
     d.register_asm::<VpermpdRrr>();
     d.register_sdm::<VpermpdRrr>();
-}
-
-#[inline(never)]
-fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpermpsRrm>();
     d.register_asm::<VpermpsRrm>();
     d.register_sdm::<VpermpsRrm>();
@@ -23163,6 +23008,10 @@ fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpextrbRri>();
     d.register_asm::<VpextrbRri>();
     d.register_sdm::<VpextrbRri>();
+}
+
+#[inline(never)]
+fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpextrdMri>();
     d.register_asm::<VpextrdMri>();
     d.register_sdm::<VpextrdMri>();
@@ -23265,10 +23114,6 @@ fn register_part_66<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VphaddudqRr>();
     d.register_asm::<VphaddudqRr>();
     d.register_sdm::<VphaddudqRr>();
-}
-
-#[inline(never)]
-fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VphadduwdRm>();
     d.register_asm::<VphadduwdRm>();
     d.register_sdm::<VphadduwdRm>();
@@ -23359,6 +23204,10 @@ fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpinsrqRrri>();
     d.register_asm::<VpinsrqRrri>();
     d.register_sdm::<VpinsrqRrri>();
+}
+
+#[inline(never)]
+fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpinsrwRrmi>();
     d.register_asm::<VpinsrwRrmi>();
     d.register_sdm::<VpinsrwRrmi>();
@@ -23461,10 +23310,6 @@ fn register_part_67<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vpmadd52luqRrr>();
     d.register_asm::<Vpmadd52luqRrr>();
     d.register_sdm::<Vpmadd52luqRrr>();
-}
-
-#[inline(never)]
-fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpmaddubswRrm>();
     d.register_asm::<VpmaddubswRrm>();
     d.register_sdm::<VpmaddubswRrm>();
@@ -23555,6 +23400,10 @@ fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpminsqRrr>();
     d.register_asm::<VpminsqRrr>();
     d.register_sdm::<VpminsqRrr>();
+}
+
+#[inline(never)]
+fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpminswRrm>();
     d.register_asm::<VpminswRrm>();
     d.register_sdm::<VpminswRrm>();
@@ -23657,10 +23506,6 @@ fn register_part_68<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpmovsqbRr>();
     d.register_asm::<VpmovsqbRr>();
     d.register_sdm::<VpmovsqbRr>();
-}
-
-#[inline(never)]
-fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpmovsqdMr>();
     d.register_asm::<VpmovsqdMr>();
     d.register_sdm::<VpmovsqdMr>();
@@ -23751,6 +23596,10 @@ fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpmovuswbRr>();
     d.register_asm::<VpmovuswbRr>();
     d.register_sdm::<VpmovuswbRr>();
+}
+
+#[inline(never)]
+fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vpmovw2mRr>();
     d.register_asm::<Vpmovw2mRr>();
     d.register_sdm::<Vpmovw2mRr>();
@@ -23853,10 +23702,6 @@ fn register_part_69<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpopcntbRm>();
     d.register_asm::<VpopcntbRm>();
     d.register_sdm::<VpopcntbRm>();
-}
-
-#[inline(never)]
-fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpopcntbRr>();
     d.register_asm::<VpopcntbRr>();
     d.register_sdm::<VpopcntbRr>();
@@ -23947,6 +23792,10 @@ fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VprorvdRrr>();
     d.register_asm::<VprorvdRrr>();
     d.register_sdm::<VprorvdRrr>();
+}
+
+#[inline(never)]
+fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VprorvqRrm>();
     d.register_asm::<VprorvqRrm>();
     d.register_sdm::<VprorvqRrm>();
@@ -24049,10 +23898,6 @@ fn register_part_70<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpshadRrr>();
     d.register_asm::<VpshadRrr>();
     d.register_sdm::<VpshadRrr>();
-}
-
-#[inline(never)]
-fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpshaqRmr>();
     d.register_asm::<VpshaqRmr>();
     d.register_sdm::<VpshaqRmr>();
@@ -24143,6 +23988,10 @@ fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpshlwRrr>();
     d.register_asm::<VpshlwRrr>();
     d.register_sdm::<VpshlwRrr>();
+}
+
+#[inline(never)]
+fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpshrddRrmi>();
     d.register_asm::<VpshrddRrmi>();
     d.register_sdm::<VpshrddRrmi>();
@@ -24245,10 +24094,6 @@ fn register_part_71<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpslldqRri>();
     d.register_asm::<VpslldqRri>();
     d.register_sdm::<VpslldqRri>();
-}
-
-#[inline(never)]
-fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpsllqRmi>();
     d.register_asm::<VpsllqRmi>();
     d.register_sdm::<VpsllqRmi>();
@@ -24339,6 +24184,10 @@ fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpsrawRri>();
     d.register_asm::<VpsrawRri>();
     d.register_sdm::<VpsrawRri>();
+}
+
+#[inline(never)]
+fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpsrawRrm>();
     d.register_asm::<VpsrawRrm>();
     d.register_sdm::<VpsrawRrm>();
@@ -24441,10 +24290,6 @@ fn register_part_72<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpsubusbRrr>();
     d.register_asm::<VpsubusbRrr>();
     d.register_sdm::<VpsubusbRrr>();
-}
-
-#[inline(never)]
-fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpsubuswRrm>();
     d.register_asm::<VpsubuswRrm>();
     d.register_sdm::<VpsubuswRrm>();
@@ -24535,6 +24380,10 @@ fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpunpckhdqRrr>();
     d.register_asm::<VpunpckhdqRrr>();
     d.register_sdm::<VpunpckhdqRrr>();
+}
+
+#[inline(never)]
+fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VpunpckhqdqRrm>();
     d.register_asm::<VpunpckhqdqRrm>();
     d.register_sdm::<VpunpckhqdqRrm>();
@@ -24637,10 +24486,6 @@ fn register_part_73<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vrcp14ssRrr>();
     d.register_asm::<Vrcp14ssRrr>();
     d.register_sdm::<Vrcp14ssRrr>();
-}
-
-#[inline(never)]
-fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vrcp28pdRm>();
     d.register_asm::<Vrcp28pdRm>();
     d.register_sdm::<Vrcp28pdRm>();
@@ -24731,6 +24576,10 @@ fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VreduceshRrri>();
     d.register_asm::<VreduceshRrri>();
     d.register_sdm::<VreduceshRrri>();
+}
+
+#[inline(never)]
+fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VreducessRrmi>();
     d.register_asm::<VreducessRrmi>();
     d.register_sdm::<VreducessRrmi>();
@@ -24833,10 +24682,6 @@ fn register_part_74<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vrsqrt28pdRr>();
     d.register_asm::<Vrsqrt28pdRr>();
     d.register_sdm::<Vrsqrt28pdRr>();
-}
-
-#[inline(never)]
-fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Vrsqrt28psRm>();
     d.register_asm::<Vrsqrt28psRm>();
     d.register_sdm::<Vrsqrt28psRm>();
@@ -24927,6 +24772,10 @@ fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VscalefssRrr>();
     d.register_asm::<VscalefssRrr>();
     d.register_sdm::<VscalefssRrr>();
+}
+
+#[inline(never)]
+fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VscatterdpdMr>();
     d.register_asm::<VscatterdpdMr>();
     d.register_sdm::<VscatterdpdMr>();
@@ -25029,10 +24878,6 @@ fn register_part_75<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VsqrtphRm>();
     d.register_asm::<VsqrtphRm>();
     d.register_sdm::<VsqrtphRm>();
-}
-
-#[inline(never)]
-fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VsqrtphRr>();
     d.register_asm::<VsqrtphRr>();
     d.register_sdm::<VsqrtphRr>();
@@ -25123,6 +24968,10 @@ fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VucomisdRr>();
     d.register_asm::<VucomisdRr>();
     d.register_sdm::<VucomisdRr>();
+}
+
+#[inline(never)]
+fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<VucomishRm>();
     d.register_asm::<VucomishRm>();
     d.register_sdm::<VucomishRm>();
@@ -25225,10 +25074,6 @@ fn register_part_76<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Wrpkru>();
     d.register_asm::<Wrpkru>();
     d.register_sdm::<Wrpkru>();
-}
-
-#[inline(never)]
-fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<WrssdMr>();
     d.register_asm::<WrssdMr>();
     d.register_sdm::<WrssdMr>();
@@ -25319,6 +25164,10 @@ fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<XorNfRmi16>();
     d.register_asm::<XorNfRmi16>();
     d.register_sdm::<XorNfRmi16>();
+}
+
+#[inline(never)]
+fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<XorNfRmi32>();
     d.register_asm::<XorNfRmi32>();
     d.register_sdm::<XorNfRmi32>();
@@ -25421,10 +25270,6 @@ fn register_part_77<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<XorRrm32>();
     d.register_asm::<XorRrm32>();
     d.register_sdm::<XorRrm32>();
-}
-
-#[inline(never)]
-fn register_part_78<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<XorRrm64>();
     d.register_asm::<XorRrm64>();
     d.register_sdm::<XorRrm64>();
