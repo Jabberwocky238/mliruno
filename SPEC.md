@@ -2014,7 +2014,8 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
   - 完成：llvm 方言两批（43）：79c862253 第 2 步建常量（17 个文件 52 处 `Attribute::Int { lit: format!(..) }` → `Attribute::of_int(X as i128, T)`）；04b8ed42d 第 1 步读常量（cint / cint128 → int_at，no_wrap_flags 与对齐 6 处 → as_i64，remat cheap_int / small_int）。U2 214 → 153、U3a 13 → 8、U3b 49 → 42、U3d 66 → 65、U4 99 → 55。未 check 直接落地，check / 产物待 HEAD 统一跑。llvm 目录剩 3 处留后：switch_table literal、float_pool 浮点位型、constraint_elim 的 .int()（要不截断原值）。
   - 完成：第 2 步第二批（43，1ea93b659：conversions / transforms / behaviors / mlirformat 33 个文件 44 处 → Attribute::of_int；U2 153 → 109、U4 55 → 19；跳过 6 个有同事未提交改动的文件：select/wide.rs、三个后端 mem.rs、aarch64 / x86 emit.rs）。
   - 完成：U3d（43，53a467006 + 90ac765d7 一组：Attribute 加 int_value()，45 个文件 65 处 `.int().ok()` → `.int_value()`，U3d 65 → 0；53a467006 误带同事工作区 dialect_macro.rs 的 39 行删除，90ac765d7 恢复原样）。统筹要求：读接口第 3 步收尾时收敛为最少一组（int_at + as_i64 类），int() / int_value 等别名删除，不靠换名字归零。
-  - 进行中：U3b / U3c（lit.trim / lit.parse）。
+  - 完成：pass 层 U3a/b/c 一批（43，b14e53e1b + a2aa958d8 一组：22 个文件读小整数改 Attribute::as_i64 + try_from；U2 109 → 81、U3a 8 → 6、U3b 42 → 30、U3c 29 → 15；a2aa958d8 补回被 5b safe_edit 还原到 HEAD 抹掉的三个 mem.rs 各 1 行）。留第 3 步：三个后端 const_int / const_wide（按位宽核对）、select wide u128、llvm_lower case_values、select/mem.rs DenseArray、index_to_llvm 截断改写、浮点几处。
+  - 进行中：mlirformat A（名字提示 / 打印 4 处）、B（借 lit 取小整数 22 处），统筹同意不进白名单。
 - **T45 Context 驻留**（6e0c4d）：方案用户 12-15 已批；无锁细节已写入 12.24.4（2babda29d），扩容已定（无锁 CAS 表链、顺序 id、不拷贝），S0 按此修改中。
   - 完成：S0（6e0c4d，6c50f873f，+462 行：interner.rs 无锁驻留表固定 2^24 槽 / interned.rs 句柄与预置类型；无使用方，产物不变；U6–U8 314/340/148/1/54 不变，W1 0；mlircontext 单测 7/7 过（debug），interner 4/4 过（release），统筹跑；编译时间不涉及 mlirformat）。
   - 完成：S0 改版（6e0c4d，55d498755：表链无锁驻留表、CAS 扩容不搬旧项、允许空洞、帮助式封存、无等待循环；mlircontext 单测 debug / release 各 7/7 过，含 concurrent_one_id_per_value、grows_without_moving，统筹跑）。
