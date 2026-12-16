@@ -130,6 +130,15 @@ pub(crate) struct Plan {
 }
 
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
+    /// 块 `b` 的全局频率：`block_freq` 只是相对最内层循环头的（0..=1），照溢出权重（`spill_weight_from_constraint`）的口径
+    /// 每层循环再乘 4。不乘的话环里的块和环外的一样热，"进环复制一次"比不过"调用块前后存取"（epsilon_closure：capture
+    /// 块每两圈走一次，值却没拿被调者保存的寄存器）
+    fn global_freq(&self, b: usize) -> f32 {
+        let cfg = &self.ctx.cfginfo;
+        let depth = core::cmp::min(10, cfg.approx_loop_depth[b]);
+        (0..depth).fold(cfg.block_freq[b], |a, _| a * 4.0)
+    }
+
     /// bundle 活跃的各块（按块序），带入口 / 出口活跃与块内首末使用
     fn live_blocks(&self, bundle: LiveBundleIndex) -> Vec<LiveBlock> {
         let cfg = &self.ctx.cfginfo;
@@ -188,7 +197,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let cfg = &self.ctx.cfginfo;
         let blocks = self.live_blocks(bundle);
         let pi = PRegIndex::new(preg.index());
-        let freq = |b: usize| cfg.block_freq[b];
+        let freq = |b: usize| self.global_freq(b);
         let threshold = (freq(self.func.entry_block().index()) / 8192.0).max(f32::MIN_POSITIVE);
         let mut nodes: Vec<Node> = vec![Node::default(); eb.count as usize];
         let mut active: Vec<u32> = Vec::new();
@@ -345,7 +354,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let mut c = 0.0f32;
         for entry in &self.ctx.bundles[bundle].ranges {
             for u in &self.ctx.ranges[entry.index].uses {
-                c += cfg.block_freq[cfg.insn_block[u.pos.inst().index()].index()];
+                c += self.global_freq(cfg.insn_block[u.pos.inst().index()].index());
             }
         }
         c
