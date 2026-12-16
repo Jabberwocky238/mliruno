@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
@@ -64,19 +64,19 @@ impl Form {
         OperationState::default().operand(f.rn).result(f.rd.into())
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rn] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false)?;
+        let rd = gpr_result(op.result_types(), false, itn)?;
         self.check(rd).map_err(|_| ())?;
         Ok(Fields { rn, rd })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, results, .. } = ir_parse(ssa, p, 1, &[])?;
-        let Ok(rd) = gpr_result(&results, false) else {
+        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
             return p.err("结果必须是 !aarch64.x / !aarch64.w");
         };
         if let Err(e) = self.check(rd) {

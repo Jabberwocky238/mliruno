@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
@@ -45,16 +45,12 @@ impl<'a> Op<'a> for TailBr {
     fn state(&self) -> OperationState<'a> {
         Implicit::state(FORM.state(&self.fields()), &self.implicit_uses, &[])
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for TailBr {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != FORM.op || !op.successors().is_empty() {
             return Err(());
         }
-        let Implicit { uses, defs } = Implicit::try_from(op, 1, 0)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 0)?;
         let &[rn] = op.operand_group(0) else { return Err(()) };
         if !defs.is_empty() {
             return Err(());

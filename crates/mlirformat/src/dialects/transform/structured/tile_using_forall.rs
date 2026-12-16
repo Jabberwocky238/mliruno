@@ -53,7 +53,7 @@ impl<'a> IRParse<'a> for TileUsingForallOp {
         f.opt_operand(pt);
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

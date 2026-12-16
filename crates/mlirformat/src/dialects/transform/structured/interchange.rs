@@ -30,7 +30,7 @@ impl<'a> IRParse<'a> for InterchangeOp {
         let (arg, results) = syntax::read_semi(p, false)?;
         p.typed(ssa, v, arg);
         f.results(results);
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Traits, ValueId};
 
 use super::branch::{BRANCH26, encode_offset};
 use super::implicit::Implicit;
@@ -41,16 +41,12 @@ impl<'a> Op<'a> for TailB {
         let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() };
         Implicit::state(s, &self.implicit_uses, &[])
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for TailB {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || !op.successors().is_empty() {
             return Err(());
         }
-        let Implicit { uses, defs } = Implicit::try_from(op, 0, 0)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 0)?;
         if !defs.is_empty() {
             return Err(());
         }

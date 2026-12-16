@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Part, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Part, Type, ValueId};
 
 use super::reg::DataReg;
 use crate::{Cursor, ParseError, Printer, SsaCfg};
@@ -34,14 +34,14 @@ impl Implicit {
     }
 
     /// 读回：显式 operand 有 `uses` 组、显式结果有 `defs` 组，各自后面恰好再有一组
-    pub(super) fn try_from(op: &Operation<'_>, uses: usize, defs: usize) -> Result<Self, ()> {
+    pub(super) fn from_op(op: &Operation<'_>, itn: &Interners, uses: usize, defs: usize) -> Result<Self, ()> {
         if op.group_sizes(Part::Operands).len() != uses + 1 || op.group_sizes(Part::Results).len() != defs + 1 {
             return Err(());
         }
         let r = op.group_range(Part::Results, defs);
         Ok(Self {
             uses: op.operand_group(uses).to_vec(),
-            defs: op.result_types()[r].iter().map(phys_reg).collect::<Result<_, _>>()?,
+            defs: op.result_types()[r].iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<_, _>>()?,
         })
     }
 

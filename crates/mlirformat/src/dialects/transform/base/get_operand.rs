@@ -25,7 +25,7 @@ impl<'a> IRParse<'a> for GetOperandOp {
         f.match_dims(p, "raw_position_list")?;
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

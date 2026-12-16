@@ -258,7 +258,7 @@ pub fn props(s: &Schema, items: &[Item]) -> TokenStream {
         quote!()
     } else {
         quote! {
-            let ::core::result::Result::Ok(__t) = <Self as ::core::convert::TryFrom<&::mliruno::context::Operation<'_>>>::try_from(op) else {
+            let ::core::result::Result::Ok(__t) = <Self as ::mliruno::context::Op<'_>>::from_op(op, itn) else {
                 return ::core::result::Result::Ok(());
             };
             #(#stmts)*

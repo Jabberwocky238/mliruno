@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, int, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
@@ -142,12 +142,12 @@ impl Form {
         .results(results)
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rn] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), self.flags())?;
+        let rd = gpr_result(op.result_types(), self.flags(), itn)?;
         let f = Fields {
             rn,
             rd,
@@ -159,7 +159,7 @@ impl Form {
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, &["imm"])?;
-        let Ok(rd) = gpr_result(&results, self.flags()) else { return p.err("结果类型不对") };
+        let Ok(rd) = gpr_result(&results, self.flags(), ssa.interners()) else { return p.err("结果类型不对") };
         let Ok(imm) = u64::try_from(attrs[0]) else { return p.err("imm 超出 64 位") };
         let f = Fields { rn: operands[0], rd, imm };
         if let Err(e) = self.check(&f) {

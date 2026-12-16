@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
@@ -70,18 +70,18 @@ impl Form {
         OperationState { attrs, ..s }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rs1] = op.operands() else { return Err(()) };
         let shamt = u8::try_from(op.int_attr("shamt").ok_or(())?).ok().filter(|s| *s < self.limit()).ok_or(())?;
-        Ok(Fields { rs1, rd: gpr_result(op.result_types())?, shamt })
+        Ok(Fields { rs1, rd: gpr_result(op.result_types(), itn)?, shamt })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, 1, &["shamt"])?;
-        let Ok(rd) = gpr_result(&results) else {
+        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
             return p.err("结果必须是 !riscv.x");
         };
         let Some(shamt) = attrs[0].and_then(|s| u8::try_from(s).ok()).filter(|s| *s < self.limit()) else {

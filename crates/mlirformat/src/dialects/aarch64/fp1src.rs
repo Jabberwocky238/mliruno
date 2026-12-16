@@ -17,7 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, Round, asm_fpr, fname, fphys, fpr_read, fpr_result, int, ir_parse, ir_print};
 use super::reg::{FpSize, Fpr};
@@ -130,12 +130,12 @@ impl Form {
         st
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rn] = op.operands() else { return Err(()) };
-        let rd = fpr_result(op.result_types())?;
+        let rd = fpr_result(op.result_types(), itn)?;
         let attrs = self.attr_names().iter().map(|n| op.int_attr(n).ok_or(()).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
         let (from, round) = self.parse_attrs(rd, &attrs).map_err(|_| ())?;
         let f = Fields { rn, rd, from, round };
@@ -145,7 +145,7 @@ impl Form {
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, self.attr_names())?;
-        let Ok(rd) = fpr_result(&results) else { return p.err("结果必须是 !aarch64.h / s / d") };
+        let Ok(rd) = fpr_result(&results, ssa.interners()) else { return p.err("结果必须是 !aarch64.h / s / d") };
         let (from, round) = self.parse_attrs(rd, &attrs).or_else(|e| p.err(e))?;
         let f = Fields { rn: operands[0], rd, from, round };
         self.check(&f).or_else(|e| p.err(e))?;

@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type};
 
 use super::common::{IrParts, asm_gpr, gpr_result, int, ir_parse, ir_print, name, phys, rd_of};
 use super::reg::Gpr;
@@ -62,7 +62,7 @@ impl Form {
         OperationState { attrs, ..OperationState::default().result(f.rd.into()) }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() {
             return Err(());
         }
@@ -70,12 +70,12 @@ impl Form {
             Some(s) => Hi20::Symbol(s),
             None => Hi20::Imm(op.int_attr("imm").ok_or(())?),
         };
-        Ok(Fields { rd: gpr_result(op.result_types())?, imm })
+        Ok(Fields { rd: gpr_result(op.result_types(), itn)?, imm })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { symbol, attrs, results, .. } = ir_parse(ssa, p, 0, &["imm"])?;
-        let Ok(rd) = gpr_result(&results) else {
+        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
             return p.err("结果必须是 !riscv.x");
         };
         let imm = match (symbol, attrs[0]) {

@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for ContinuousTileSizesOp {
         let ([arg], [r]) = (&ft.inputs[..], &ft.results[..]) else { return p.err("expected a trailing functional type with one argument and one result") };
         p.typed(ssa, v, arg.clone());
         f.results(core::iter::repeat_n(r.clone(), 2));
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

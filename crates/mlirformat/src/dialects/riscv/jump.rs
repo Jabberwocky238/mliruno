@@ -23,7 +23,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Operation, OperationState, Part, ValueId};
+use mlircontext::{BlockId, Interners, Operation, OperationState, Part, ValueId};
 
 use super::common::{asm_gpr, gpr_of, int, name, phys, rs1_of, rs2_of};
 use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
@@ -143,7 +143,7 @@ impl Form {
         s
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.results().is_empty() {
             return Err(());
         }

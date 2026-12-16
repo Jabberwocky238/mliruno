@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Str, Type, ValueId};
+use mlircontext::{Attribute, Interners, NamedAttr, Str, Ty, Type, ValueId};
 
 use super::reg::{Gpr, Reg};
 use super::symbol::Symbol;
@@ -58,9 +58,9 @@ pub(super) fn asm_reg<R: Reg>(p: &mut AsmCursor<'_>) -> Result<R, ParseError> {
 }
 
 /// 期待的结果类型：一个 `R` 类寄存器
-pub(super) fn reg_result<R: Reg>(types: &[Type<'_>]) -> Result<R, ()> {
+pub(super) fn reg_result<R: Reg>(types: &[Ty], itn: &Interners) -> Result<R, ()> {
     match types {
-        [rd] => R::from_ty(rd),
+        [rd] => R::from_ty(itn.legacy_type(*rd)),
         _ => Err(()),
     }
 }
@@ -72,9 +72,9 @@ pub(super) fn asm_gpr(p: &mut AsmCursor<'_>) -> Result<Gpr, ParseError> {
 }
 
 /// 期待的结果类型：一个通用寄存器
-pub(super) fn gpr_result(types: &[Type<'_>]) -> Result<Gpr, ()> {
+pub(super) fn gpr_result(types: &[Ty], itn: &Interners) -> Result<Gpr, ()> {
     match types {
-        [rd] => Gpr::try_from(rd),
+        [rd] => Gpr::try_from(itn.legacy_type(*rd)),
         _ => Err(()),
     }
 }
@@ -202,7 +202,7 @@ pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId
 }
 
 /// [`ir_parse`] 读出的各部分：`attrs` 与给定的名字一一对应，没写的为 `None`
-pub(super) struct IrParts<'a> {
+pub(super) struct IrParts {
     pub(super) operands: Vec<ValueId>,
     pub(super) symbol: Option<Symbol>,
     /// `pcrel_lo(%v)` 的 `%v`
@@ -210,12 +210,13 @@ pub(super) struct IrParts<'a> {
     /// `implicit(..)` 隐式读的值
     pub(super) implicit: Vec<ValueId>,
     pub(super) attrs: Vec<Option<i64>>,
-    pub(super) results: Vec<Type<'a>>,
+    /// 结果类型（读入时即驻留）
+    pub(super) results: Vec<Ty>,
 }
 
 /// 读 [`ir_print`] / [`ir_print_lo`] 的形式：`operands` 个 operand、可选的 `, @sym` 或 `, pcrel_lo(%v)`、
 /// 可省略的属性（只认 `names` 里的，次序不限）
-pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrParts<'a>, ParseError> {
+pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrParts, ParseError> {
     let mut vs = Vec::with_capacity(operands);
     for i in 0..operands {
         if i > 0 {
@@ -277,7 +278,8 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.expect(")")?;
         Vec::new()
     } else {
-        p.types()?
+        let itn = ssa.interners();
+        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
     };
     Ok(IrParts { operands: vs, symbol, pcrel, implicit, attrs, results })
 }

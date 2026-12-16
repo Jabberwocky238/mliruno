@@ -38,7 +38,7 @@ impl<'a> IRParse<'a> for PadTilingInterfaceOp {
         f.operands(&sizes);
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

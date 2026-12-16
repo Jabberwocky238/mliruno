@@ -25,7 +25,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Part, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Part, Type, ValueId};
 
 use super::common::{IrParts, IrRef, asm_gpr, enc_i, gpr_of, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
 use super::fixups::{CALL, JAL, RVC_JUMP, check_offset, dec_j, enc_j};
@@ -153,7 +153,7 @@ impl Form {
         OperationState { attrs: attrs.into_iter().collect(), ..s }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -163,7 +163,7 @@ impl Form {
             return Err(());
         }
         f.implicit_uses = op.operand_group(uses).to_vec();
-        f.implicit_defs = op.result_types()[op.group_range(Part::Results, defs)].iter().map(phys_reg).collect::<Result<_, _>>()?;
+        f.implicit_defs = op.result_types()[op.group_range(Part::Results, defs)].iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<_, _>>()?;
         if self.has_base() {
             let (&[rs1], pair) = (op.operand_group(0), op.operand_group(1)) else { return Err(()) };
             if pair.len() > 1 {
@@ -182,7 +182,7 @@ impl Form {
             if r.len() != 1 {
                 return Err(());
             }
-            f.rd = Gpr::try_from(&op.result_types()[r.start])?;
+            f.rd = Gpr::try_from(itn.legacy_type(op.result_types()[r.start]))?;
         }
         Ok(f)
     }
@@ -206,13 +206,14 @@ impl Form {
                 _ => return p.err(if self.pseudo() { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
             };
         }
+        let itn = ssa.interners();
         let mut rest = results.as_slice();
         if self.links() {
-            let Some((Ok(rd), tail)) = rest.split_first().map(|(t, tail)| (Gpr::try_from(t), tail)) else { return p.err("结果必须是 !riscv.x") };
+            let Some((Ok(rd), tail)) = rest.split_first().map(|(&t, tail)| (Gpr::try_from(itn.legacy_type(t)), tail)) else { return p.err("结果必须是 !riscv.x") };
             f.rd = rd;
             rest = tail;
         }
-        let Ok(defs) = rest.iter().map(phys_reg).collect::<Result<Vec<_>, _>>() else {
+        let Ok(defs) = rest.iter().map(|&t| phys_reg(itn.legacy_type(t))).collect::<Result<Vec<_>, _>>() else {
             return p.err("隐式写的结果须为物理寄存器");
         };
         f.implicit_defs = defs;

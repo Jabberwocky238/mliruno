@@ -125,6 +125,33 @@ const PRESETS: [(Ty, TypeData); 11] = [
     (Ty::F64, TypeData::Float(FloatKind::F64)),
 ];
 
+impl Interner<Type<'static>> {
+    /// S3a 过渡（S4 删）：[`Ty`] 暂时指向这张旧结构化类型的表；预置类型同样在各自的固定编号上
+    pub fn legacy() -> Self {
+        let t = Self::new();
+        for (ty, data) in PRESETS {
+            let legacy = match data {
+                TypeData::NoneType => Type::NoneType,
+                TypeData::Integer { signedness, width } => Type::Integer { signedness, width },
+                TypeData::Index => Type::Index,
+                TypeData::Float(k) => Type::Float(k),
+                _ => unreachable!(),
+            };
+            let id = t.intern(legacy);
+            debug_assert_eq!(id, ty.0);
+        }
+        t
+    }
+}
+
+impl Ty {
+    /// 驻留表给出的编号转成句柄（只给本 crate 的驻留表用）
+    #[inline]
+    pub(crate) const fn at(id: u32) -> Self {
+        Self(id)
+    }
+}
+
 impl Interner<TypeData> {
     /// 类型的驻留表：预置类型已在各自的固定编号上
     pub fn types() -> Self {

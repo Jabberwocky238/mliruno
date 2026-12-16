@@ -2,7 +2,7 @@
 //!
 //! 命名 op（matmul、fill、copy、conv、pooling ..）的文本只写 `ins(..) outs(..)`，函数体按定义与元素类型造出。
 //! 这只是 linalg 的特殊情况，不扩展标准 `#[mlir::op]`：本宏把空结构体展开成带 `#[mlir::op]` 的结构体
-//! （`TryFrom` / `state()` 由标准宏生成），再生成命名 op 的 `IRParse` / `IRPrint`。
+//! （`from_op` / `state()` 由标准宏生成），再生成命名 op 的 `IRParse` / `IRPrint`。
 //!
 //! - `maps = ["(d0, d1, d2) -> (d0, d2)", ..]`：缺省 `indexing_maps`，编译期解析；打印时等于缺省值则省略。
 //! - `body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))"`：函数体，编译期翻译成 `RegionBuilder` 调用。

@@ -69,7 +69,7 @@ impl<'a> IRParse<'a> for ConvertLayoutOp {
         }
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

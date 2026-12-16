@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId};
 
 use super::branch::ADD_LO12;
 use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, int, name, phys};
@@ -96,16 +96,16 @@ impl Form {
         OperationState { attrs, ..OperationState::default() }.operand(f.rn).results(results)
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let (&[rn], types) = (op.operands(), op.result_types()) else { return Err(()) };
         let rd = match (types, self.flags) {
-            ([rd], false) => Gpr::try_from(rd)?,
+            ([rd], false) => Gpr::try_from(itn.legacy_type(*rd))?,
             ([rd, nzcv], true) => {
-                Nzcv::try_from(nzcv)?;
-                Gpr::try_from(rd)?
+                Nzcv::try_from(itn.legacy_type(*nzcv))?;
+                Gpr::try_from(itn.legacy_type(*rd))?
             }
             _ => return Err(()),
         };

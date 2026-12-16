@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use super::sysreg_table::{BY_NAME, FEATURE, READ, SYSREGS, WRITE};
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
@@ -129,14 +129,14 @@ impl Form {
     }
 
     /// 由 operand、编号、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], sysreg: i128, results: &[Type<'_>]) -> Result<Fields, &'static str> {
+    fn assemble(&self, operands: &[ValueId], sysreg: i128, results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
         let sysreg = u16::try_from(sysreg).map_err(|_| "系统寄存器编号无效")?;
         let mut f = Fields { sysreg, ..Fields::default() };
         let nzcv = Self::nzcv(&f);
         match (self.read, nzcv, operands, results) {
-            (true, true, &[fl], [t]) => (f.flags, f.rd) = (fl, Gpr::try_from(t).map_err(|()| "结果必须是 !aarch64.x")?),
-            (true, false, [], [t]) => f.rd = Gpr::try_from(t).map_err(|()| "结果必须是 !aarch64.x")?,
-            (false, true, &[rt], [t]) if Nzcv::try_from(t).is_ok() => f.rt = rt,
+            (true, true, &[fl], [t]) => (f.flags, f.rd) = (fl, Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x")?),
+            (true, false, [], [t]) => f.rd = Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x")?,
+            (false, true, &[rt], [t]) if Nzcv::try_from(itn.legacy_type(*t)).is_ok() => f.rt = rt,
             (false, false, &[rt], []) => f.rt = rt,
             _ => return Err("operand / 结果与系统寄存器不符"),
         }
@@ -152,18 +152,18 @@ impl Form {
         s.results(self.results(f))
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
-        self.assemble(op.operands(), op.int_attr("sysreg").ok_or(())?.into(), op.result_types()).map_err(|_| ())
+        self.assemble(op.operands(), op.int_attr("sysreg").ok_or(())?.into(), op.result_types(), itn).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         // operand 个数取决于编号：先看有没有 `%`
         let n = usize::from(p.at(b'%'));
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, n, &["sysreg"])?;
-        self.assemble(&operands, attrs[0], &results).or_else(|e| p.err(e))
+        self.assemble(&operands, attrs[0], &results, ssa.interners()).or_else(|e| p.err(e))
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {

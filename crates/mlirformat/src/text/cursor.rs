@@ -1033,9 +1033,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
         // 读进来是每类一组；经结构体整理成它的分组
-        let Some(st) = (entry.ir.restate)(ssa.op(id).data()) else {
+        let Some(st) = (entry.ir.restate)(ssa.op(id).data(), ssa.interners()) else {
             // 转不成结构体：先看是不是 property 转换失败（同上游，报在读入阶段）
-            if let Err(m) = (entry.ir.props)(ssa.op(id).data()) {
+            if let Err(m) = (entry.ir.props)(ssa.op(id).data(), ssa.interners()) {
                 let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
                 return self.err(format!("invalid properties {dict} for op {name}: {m}"));
             }
@@ -1043,7 +1043,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         ssa.regroup(id, &st);
         // 同上游：属性的存储类不对时，读入阶段就报（property 转换失败）
-        if let Err(m) = (entry.ir.props)(ssa.op(id).data()) {
+        if let Err(m) = (entry.ir.props)(ssa.op(id).data(), ssa.interners()) {
             let dict = Attribute::Dict(ssa.op(id).data().props().to_vec());
             return self.err(format!("invalid properties {dict} for op {name}: {m}"));
         }
@@ -1337,9 +1337,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let entry = self.dialects.lookup(name)?;
         let mut tmp = mlircontext::Operation::new(Str::from(String::from(name)));
         tmp.operands_mut().extend(operands.iter().copied());
-        tmp.result_types_mut().extend(results.iter().cloned());
+        tmp.result_types_mut().extend(results.iter().map(|t| ssa.interners().legacy_ty(t)));
         tmp.set_attrs(attrs);
-        let mut state = (entry.ir.restate)(&tmp)?;
+        let mut state = (entry.ir.restate)(&tmp, ssa.interners())?;
         state.kind = self.dialects.kind_of(name);
         let id = ssa.create(Str::from(String::from(name)), state);
         ssa.op_mut(id).insert(At::End(b));

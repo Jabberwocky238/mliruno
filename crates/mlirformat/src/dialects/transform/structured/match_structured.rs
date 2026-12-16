@@ -36,7 +36,7 @@ impl<'a> IRParse<'a> for MatchStructuredOp {
         let r = p.region(ctx, ssa)?;
         p.close_region(ssa, r, "transform.match.structured.yield");
         f.region(r);
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

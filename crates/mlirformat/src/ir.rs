@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId, Operation, ValueId};
+use mlircontext::{Context, Interners, OpId, Operation, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg, VerifyMsg};
 
@@ -59,11 +59,11 @@ pub trait IRVerify {
 
     /// 读入通用格式时的 property 转换（上游 `setPropertiesFromAttr`）：`<{..}>` 里每项先转成字段的类型，转不成报
     /// "Invalid attribute `x` in property conversion: <属性>"；再按属性约束项查存储类（报错同）。宏生成
-    fn ir_props(op: &Operation<'_>) -> Result<(), String>
+    fn ir_props(op: &Operation<'_>, itn: &Interners) -> Result<(), String>
     where
         Self: Sized,
     {
-        let _ = op;
+        let _ = (op, itn);
         Ok(())
     }
 }

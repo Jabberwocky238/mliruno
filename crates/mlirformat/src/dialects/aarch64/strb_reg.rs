@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
 
 use super::ldst_imm::Variant;
 use super::ldst_reg::{Fields, Form};
@@ -64,13 +64,9 @@ impl<'a> Op<'a> for StrbReg {
     fn state(&self) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for StrbReg {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+        FORM.from_op(op, itn).map(Self::from)
     }
 }
 

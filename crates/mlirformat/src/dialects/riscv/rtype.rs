@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
 use super::reg::Gpr;
@@ -85,17 +85,17 @@ impl Form {
         OperationState::default().operand(f.rs1).operand(f.rs2).result(f.rd.into())
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rs1, rs2] = op.operands() else { return Err(()) };
-        Ok(Fields { rs1, rs2, rd: gpr_result(op.result_types())? })
+        Ok(Fields { rs1, rs2, rd: gpr_result(op.result_types(), itn)? })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, results, .. } = ir_parse(ssa, p, 2, &[])?;
-        let Ok(rd) = gpr_result(&results) else {
+        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
             return p.err("结果必须是 !riscv.x");
         };
         Ok(Fields { rs1: operands[0], rs2: operands[1], rd })

@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type};
 
 use super::common::{IrParts, asm_fpr, fname, fphys, fpr_result, int, ir_parse, ir_print};
 use super::reg::Fpr;
@@ -65,11 +65,11 @@ impl Form {
         st
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() {
             return Err(());
         }
-        let rd = fpr_result(op.result_types())?;
+        let rd = fpr_result(op.result_types(), itn)?;
         let imm8 = u8::try_from(op.int_attr("imm8").ok_or(())?).map_err(|_| ())?;
         let f = Fields { rd, imm8 };
         check(&f).map_err(|_| ())?;
@@ -78,7 +78,7 @@ impl Form {
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { attrs, results, .. } = ir_parse(ssa, p, 0, &["imm8"])?;
-        let Ok(rd) = fpr_result(&results) else { return p.err("结果必须是 !aarch64.h / s / d") };
+        let Ok(rd) = fpr_result(&results, ssa.interners()) else { return p.err("结果必须是 !aarch64.h / s / d") };
         let Ok(imm8) = u8::try_from(attrs[0]) else { return p.err("imm8 超出 0..=255") };
         let f = Fields { rd, imm8 };
         check(&f).or_else(|e| p.err(e))?;

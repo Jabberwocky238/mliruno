@@ -70,7 +70,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn get<T: Op<'a>>(self) -> Option<T> {
         let op = self.id;
-        T::try_from(&self.ssa.node(op).op).ok()
+        T::from_op(&self.ssa.node(op).op, &self.ssa.interners).ok()
     }
 
     /// `op` 是否为 `T`（按完整 op 名 `T::DIALECT.T::NAME` 比对）

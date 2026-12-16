@@ -23,7 +23,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, Operation, OperationState, Ty, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
@@ -126,11 +126,11 @@ impl Form {
         Some((Csr(csr), uimm))
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
-        let (rd, frm) = rd_frm(op.result_types())?;
+        let (rd, frm) = rd_frm(op.result_types(), itn)?;
         let uimm = if self.imm() { op.int_attr("uimm").ok_or(())? } else { 0 };
         let (csr, uimm) = self.checked(op.int_attr("csr").ok_or(())?, uimm).ok_or(())?;
         match (op.operands(), self.imm()) {
@@ -143,7 +143,7 @@ impl Form {
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let n = usize::from(!self.imm());
         let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, n, &["csr", "uimm"])?;
-        let Ok((rd, frm)) = rd_frm(&results) else {
+        let Ok((rd, frm)) = rd_frm(&results, ssa.interners()) else {
             return p.err("结果须为 !riscv.x，写 frm 时另跟 !riscv.frm");
         };
         let (Some(csr), uimm) = (attrs[0], attrs[1]) else { return p.err("缺 `csr`") };
@@ -279,9 +279,9 @@ impl Form {
 }
 
 /// 结果：rd，写 `frm` 时另跟 `!riscv.frm`
-fn rd_frm(types: &[Type<'_>]) -> Result<(Gpr, bool), ()> {
+fn rd_frm(types: &[Ty], itn: &Interners) -> Result<(Gpr, bool), ()> {
     match types {
-        [rd, t] if Frm::try_from(t).is_ok() => Ok((gpr_result(core::slice::from_ref(rd))?, true)),
-        _ => Ok((gpr_result(types)?, false)),
+        [rd, t] if Frm::try_from(itn.legacy_type(*t)).is_ok() => Ok((gpr_result(core::slice::from_ref(rd), itn)?, true)),
+        _ => Ok((gpr_result(types, itn)?, false)),
     }
 }

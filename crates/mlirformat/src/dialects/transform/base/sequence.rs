@@ -64,7 +64,7 @@ impl<'a> IRParse<'a> for SequenceOp {
         f.region(r);
         f.opt_operand(root);
         f.operands(&extras);
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

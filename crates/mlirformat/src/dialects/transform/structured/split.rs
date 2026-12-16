@@ -45,7 +45,7 @@ impl<'a> IRParse<'a> for SplitOp {
         f.operand(target);
         f.opt_operand(dynamic);
         f.results([tt]);
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

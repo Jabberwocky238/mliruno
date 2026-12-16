@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Interners, Op, Operation, OperationState};
 
 use super::system::{Fields, Form};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -39,13 +39,9 @@ impl<'a> Op<'a> for Fence {
     fn state(&self) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Fence {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+        FORM.from_op(op, itn).map(Self::from)
     }
 }
 

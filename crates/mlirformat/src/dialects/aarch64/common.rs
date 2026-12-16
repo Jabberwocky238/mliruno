@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
+use mlircontext::{Attribute, Interners, NamedAttr, Operation, Str, Ty, Type, ValueId};
 
 use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
 use super::symbol::Symbol;
@@ -85,9 +85,9 @@ pub(super) fn asm_fpr(p: &mut AsmCursor<'_>) -> Result<Fpr, ParseError> {
 }
 
 /// 期待的结果类型：一个浮点 / SIMD 寄存器
-pub(super) fn fpr_result(types: &[Type<'_>]) -> Result<Fpr, ()> {
+pub(super) fn fpr_result(types: &[Ty], itn: &Interners) -> Result<Fpr, ()> {
     match types {
-        [rd] => Fpr::try_from(rd),
+        [rd] => Fpr::try_from(itn.legacy_type(*rd)),
         _ => Err(()),
     }
 }
@@ -189,14 +189,15 @@ pub(super) fn ir_print_sym(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueI
 }
 
 /// 统一形式读出的各部分
-pub(super) struct IrParts<'a> {
+pub(super) struct IrParts {
     pub(super) operands: Vec<ValueId>,
     pub(super) attrs: Vec<i128>,
-    pub(super) results: Vec<Type<'a>>,
+    /// 结果类型（读入时即驻留）
+    pub(super) results: Vec<Ty>,
 }
 
 /// 读统一形式：`operands` 个 operand、按次序的属性 `attrs`
-pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, attrs: &[&str]) -> Result<IrParts<'a>, ParseError> {
+pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, attrs: &[&str]) -> Result<IrParts, ParseError> {
     let mut vs = Vec::with_capacity(operands);
     for i in 0..operands {
         if i > 0 {
@@ -234,21 +235,23 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.expect(")")?;
         Vec::new()
     } else {
-        p.types()?
+        let itn = ssa.interners();
+        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
     };
     Ok(IrParts { operands: vs, attrs: values, results })
 }
 
 /// [`ir_parse_opt`] 读出的各部分：`attrs` 与给定的名字一一对应，没写的为 `None`
-pub(super) struct IrOpt<'a> {
+pub(super) struct IrOpt {
     pub(super) operands: Vec<ValueId>,
     pub(super) symbol: Option<Symbol>,
     pub(super) attrs: Vec<Option<i128>>,
-    pub(super) results: Vec<Type<'a>>,
+    /// 结果类型（读入时即驻留）
+    pub(super) results: Vec<Ty>,
 }
 
 /// 读 [`ir_print_sym`] 的形式：`operands` 个 operand、可选的 `, @sym`、可省略的属性（只认 `names` 里的，次序不限）
-pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrOpt<'a>, ParseError> {
+pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrOpt, ParseError> {
     let mut vs = Vec::with_capacity(operands);
     for i in 0..operands {
         if i > 0 {
@@ -288,7 +291,8 @@ pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, ope
         p.expect(")")?;
         Vec::new()
     } else {
-        p.types()?
+        let itn = ssa.interners();
+        p.types()?.iter().map(|t| itn.legacy_ty(t)).collect()
     };
     Ok(IrOpt { operands: vs, symbol, attrs, results })
 }
@@ -319,12 +323,12 @@ pub(super) fn asm_data(p: &mut AsmCursor<'_>) -> Result<DataReg, ParseError> {
 }
 
 /// 期待的结果类型：一个通用寄存器（`flags` 时再跟一个 NZCV）
-pub(super) fn gpr_result(types: &[Type<'_>], flags: bool) -> Result<Gpr, ()> {
+pub(super) fn gpr_result(types: &[Ty], flags: bool, itn: &Interners) -> Result<Gpr, ()> {
     match (types, flags) {
-        ([rd], false) => Gpr::try_from(rd),
+        ([rd], false) => Gpr::try_from(itn.legacy_type(*rd)),
         ([rd, nzcv], true) => {
-            super::reg::Nzcv::try_from(nzcv)?;
-            Gpr::try_from(rd)
+            super::reg::Nzcv::try_from(itn.legacy_type(*nzcv))?;
+            Gpr::try_from(itn.legacy_type(*rd))
         }
         _ => Err(()),
     }

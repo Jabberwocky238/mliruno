@@ -28,7 +28,7 @@ impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {
         f.operands(&threads);
         f.read_dict(p)?;
         f.read_operand_types(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

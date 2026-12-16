@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, ValueId};
 
 use super::branch::{CALL26, decode_offset, encode_offset};
 use super::implicit::Implicit;
@@ -47,17 +47,13 @@ impl<'a> Op<'a> for Bl {
         let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() }.result(LR.into());
         Implicit::state(s, &self.implicit_uses, &self.implicit_defs)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Bl {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || !op.successors().is_empty() {
             return Err(());
         }
-        let Implicit { uses, defs } = Implicit::try_from(op, 0, 1)?;
-        if Gpr::try_from(&op.result_types()[0]) != Ok(LR) || op.group_range(mlircontext::Part::Results, 0).len() != 1 {
+        let Implicit { uses, defs } = Implicit::from_op(op, itn, 0, 1)?;
+        if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) || op.group_range(mlircontext::Part::Results, 0).len() != 1 {
             return Err(());
         }
         let callee = PcRel::from_attrs(op)?;

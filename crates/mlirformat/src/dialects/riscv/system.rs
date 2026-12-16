@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState};
+use mlircontext::{Interners, Operation, OperationState};
 
 use super::common::{IrParts, int, ir_parse, ir_print};
 use super::rvc::{self, Ops, Rvc};
@@ -86,7 +86,7 @@ impl Form {
         OperationState { attrs, ..OperationState::default() }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() || !op.results().is_empty() {
             return Err(());
         }

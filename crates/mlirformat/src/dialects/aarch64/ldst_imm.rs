@@ -27,7 +27,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{NamedAttr, OperationState, Type, ValueId};
+use mlircontext::{Interners, NamedAttr, OperationState, Ty, Type, ValueId};
 
 use super::branch::ldst_lo12;
 use super::common::{IrOpt, asm_data, asm_gpr, data_read, dname, dphys, gpr_read, int, ir_parse_opt, ir_print_sym, name, phys};
@@ -299,14 +299,14 @@ impl Form {
     }
 
     /// 由 operand、符号、属性（`size`、`fp`、`offset`、`unscaled`，没写为 `None`）、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], symbol: Option<Symbol>, attrs: [Option<i128>; 4], results: &[Type<'_>]) -> Result<Fields, &'static str> {
+    fn assemble(&self, operands: &[ValueId], symbol: Option<Symbol>, attrs: [Option<i128>; 4], results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
         let (data, rn) = match (self.store, operands) {
             (true, &[d, n]) => (d, n),
             (false, &[n]) => (ValueId::default(), n),
             _ => return Err("operand 个数不对"),
         };
-        let data_reg = |t: &Type<'_>| DataReg::try_from(t).map_err(|()| "结果必须是寄存器");
-        let gpr = |t: &Type<'_>| Gpr::try_from(t).map_err(|()| "回写结果必须是 !aarch64.x");
+        let data_reg = |t: &Ty| DataReg::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是寄存器");
+        let gpr = |t: &Ty| Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "回写结果必须是 !aarch64.x");
         let (rt, wb) = match (self.store, self.writeback(), results) {
             (false, false, [t]) => (data_reg(t)?, Gpr::default()),
             (false, true, [t, w]) => (data_reg(t)?, gpr(w)?),
@@ -346,7 +346,7 @@ impl Form {
 
     const NAMES: [&'static str; 4] = ["size", "fp", "offset", "unscaled"];
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -357,13 +357,13 @@ impl Form {
             }
         }
         let symbol = Symbol::from_attrs(op)?;
-        self.assemble(op.operands(), symbol, attrs, op.result_types()).map_err(|_| ())
+        self.assemble(op.operands(), symbol, attrs, op.result_types(), itn).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrOpt { operands, symbol, attrs, results } = ir_parse_opt(ssa, p, 1 + self.store as usize, &Self::NAMES)?;
         let attrs = [attrs[0], attrs[1], attrs[2], attrs[3]];
-        self.assemble(&operands, symbol, attrs, &results).or_else(|e| p.err(e))
+        self.assemble(&operands, symbol, attrs, &results, ssa.interners()).or_else(|e| p.err(e))
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {

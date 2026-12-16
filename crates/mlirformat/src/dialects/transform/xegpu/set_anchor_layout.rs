@@ -59,7 +59,7 @@ impl<'a> IRParse<'a> for SetAnchorLayoutOp {
         f.operands(&inst);
         f.read_dict(p)?;
         f.read_operand_types(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

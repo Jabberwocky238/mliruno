@@ -1,6 +1,6 @@
 //! 把 [`SsaCfg`] 打印成 IR 文字：打印器 [`Printer`]。
 //!
-//! custom 形式由每个 op 结构体的 [`IRPrint`](crate::IRPrint) 打印（经注册表 `TryFrom<&Operation>` 取得结构体）；
+//! custom 形式由每个 op 结构体的 [`IRPrint`](crate::IRPrint) 打印（经注册表 `Op::from_op` 取得结构体）；
 //! 通用格式与 `mlir-opt --mlir-print-op-generic` 逐字节一致。值与块的命名照 MLIR 的 `SSANameState`
 //! （借鉴旧 mliruno mlirformat 的 `Canon`）。
 

@@ -49,7 +49,7 @@ impl<'a> IRParse<'a> for ApplyRegisteredPassOp {
         f.operands(&dynamic);
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

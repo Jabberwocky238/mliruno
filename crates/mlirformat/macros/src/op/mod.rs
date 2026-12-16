@@ -1,6 +1,6 @@
 //! `#[mlir::op]`：组装 op 宏。
 //!
-//! 本文件负责宏参数、结构体字段的建模、`TryFrom<&Operation>`、`Op`（含 `state()`）与 `result_names`；
+//! 本文件负责宏参数、结构体字段的建模、`Op`（含 `state()` 与 `from_op`）与 `result_names`；
 //! op 自己的约束（`traits(..)` 里的项）由 [`verify`] 生成 `IRVerify`；
 //! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（`mcfmt`，机器码），不写就不生成。
 
@@ -568,8 +568,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let terminator = args.terminator.as_ref().map(LitStr::value);
     let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator, generic_when: args.generic_when.clone() };
 
-    let try_from = try_from(&schema)?;
-    let op_impl = op_impl(&schema, &args, dialect, short);
+    let from_op = from_op(&schema)?;
+    let op_impl = op_impl(&schema, &args, dialect, short, from_op);
     let ir = match (&args.format, args.generic_only) {
         (Some(f), false) => format::expand(&schema, f)?,
         (Some(f), true) => return Err(Error::new(f.span(), "`generic_only` 的 op 没有 format")),
@@ -607,7 +607,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                 #check
             }
 
-            fn ir_props(op: &::mliruno::context::Operation<'_>) -> ::core::result::Result<(), ::std::string::String> {
+            fn ir_props(op: &::mliruno::context::Operation<'_>, itn: &::mliruno::context::Interners) -> ::core::result::Result<(), ::std::string::String> {
+                let _ = itn;
                 #props
             }
         }
@@ -615,7 +616,6 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     Ok(quote! {
         #[derive(Debug, Clone, Default)]
         #item
-        #try_from
         #op_impl
         #ir
         #names
@@ -626,9 +626,9 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     })
 }
 
-/// `TryFrom<&Operation>`：按字段的个数把平铺的 operand / 结果类型 / region / successor 分组，属性按名字取
-fn try_from(s: &Schema) -> syn::Result<TokenStream> {
-    let (ident, op) = (&s.ident, &s.op);
+/// `Op::from_op`：按字段的个数把平铺的 operand / 结果类型 / region / successor 分组，属性按名字取
+fn from_op(s: &Schema) -> syn::Result<TokenStream> {
+    let op = &s.op;
     let group = |kind: &str, list: TokenStream, pred: &dyn Fn(&Role) -> bool, seg: &str| -> (TokenStream, Vec<TokenStream>) {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
         let ranges = format_ident!("__{}", kind);
@@ -656,10 +656,10 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 // 单个字段的位置：都是单个时就是 k，否则取分组区间的起点
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
-                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(&#list[#at])?),
-                    ("results", Arity::One) => quote!(#list[#at].to_static()),
-                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| #list[i].to_static())),
-                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(::mliruno::context::Type::to_static).collect()),
+                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(itn.legacy_type(#list[#at]))?),
+                    ("results", Arity::One) => quote!(itn.legacy_type(#list[#at]).clone()),
+                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| itn.legacy_type(#list[i]).clone())),
+                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| itn.legacy_type(t).clone()).collect()),
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -684,10 +684,8 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         })
         .collect();
     Ok(quote! {
-        impl ::core::convert::TryFrom<&::mliruno::context::Operation<'_>> for #ident {
-            type Error = ();
-
-            fn try_from(op: &::mliruno::context::Operation<'_>) -> ::core::result::Result<Self, ()> {
+            fn from_op(op: &::mliruno::context::Operation<'a>, itn: &::mliruno::context::Interners) -> ::core::result::Result<Self, ()> {
+                let _ = itn;
                 if &**op.name() != #op {
                     return ::core::result::Result::Err(());
                 }
@@ -711,7 +709,6 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                     },
                 })
             }
-        }
     })
 }
 
@@ -801,7 +798,7 @@ fn generic_only(s: &Schema) -> TokenStream {
 }
 
 /// `Op`：名字、特性常量与写回 `state()`
-fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
+fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenStream) -> TokenStream {
     let ident = &s.ident;
     let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
     let has_names = s.has_names;
@@ -894,6 +891,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 s.attrs = self.attrs.clone();
                 s
             }
+
+            #from_op
         }
     }
 }

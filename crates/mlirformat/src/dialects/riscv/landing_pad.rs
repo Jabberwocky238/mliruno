@@ -9,7 +9,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, NamedAttr, Op, Operation, OperationState, Str};
+use mlircontext::{Attribute, Context, Interners, NamedAttr, Op, Operation, OperationState, Str};
 
 use super::symbol::Symbol;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -36,12 +36,8 @@ impl<'a> Op<'a> for LandingPad {
         }
         OperationState { attrs, ..OperationState::default() }
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for LandingPad {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, _itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() || !op.results().is_empty() {
             return Err(());
         }

@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Op, Operation, OperationState, Part, Traits, Type, ValueId};
+use mlircontext::{BlockId, Context, Interners, Op, Operation, OperationState, Part, Traits, Type, ValueId};
 
 use super::branch::CALL26;
 use super::common::phys;
@@ -64,12 +64,8 @@ impl<'a> Op<'a> for Invoke {
             .successor(self.dest)
             .successor(self.unwind)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Invoke {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 4 || op.group_sizes(Part::Results).len() != 2 {
             return Err(());
         }
@@ -78,12 +74,12 @@ impl<'a> TryFrom<&Operation<'a>> for Invoke {
             &[f] => Some(f),
             _ => return Err(()),
         };
-        if Gpr::try_from(&op.result_types()[0]) != Ok(LR) {
+        if Gpr::try_from(itn.legacy_type(op.result_types()[0])) != Ok(LR) {
             return Err(());
         }
         let defs = op.result_types()[op.group_range(Part::Results, 1)]
             .iter()
-            .map(|t| DataReg::try_from(t).ok().filter(|r| r.num().is_some()).ok_or(()))
+            .map(|&t| DataReg::try_from(itn.legacy_type(t)).ok().filter(|r| r.num().is_some()).ok_or(()))
             .collect::<Result<Vec<_>, _>>()?;
         let callee = if rn.is_some() { PcRel::default() } else { PcRel::from_attrs(op)? };
         Ok(Self {

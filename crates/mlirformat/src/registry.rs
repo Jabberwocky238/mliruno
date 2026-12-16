@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
+use mlircontext::{Context, Interners, Op, OpId, Operation, OperationState, Slot, Traits, ValueId};
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
@@ -42,13 +42,13 @@ pub struct IrFns {
     pub shadow_args: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<ValueId>,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     /// （能否转成结构体即 `restate(..).is_some()`）
-    pub restate: for<'a> fn(&Operation<'a>) -> Option<OperationState<'a>>,
+    pub restate: for<'a> fn(&Operation<'a>, &Interners) -> Option<OperationState<'a>>,
     /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
     pub default_state: fn() -> OperationState<'static>,
     /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
     pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), VerifyMsg>,
     /// 读入通用格式时的 property 转换（[`IRVerify::ir_props`]）
-    pub props: fn(&Operation<'_>) -> Result<(), String>,
+    pub props: fn(&Operation<'_>, &Interners) -> Result<(), String>,
     /// op 声明的访存事实（[`MemAccess`]）；没声明或转不成结构体时为 `None`
     pub mem_access: fn(&SsaCfg<'_>, OpId) -> Option<Vec<Access>>,
 }
@@ -61,33 +61,33 @@ fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &m
 }
 
 fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
-    T::try_from(op).ok().filter(|t| t.custom(ssa)).map(|t| t.ir_print(ctx, ssa, p))
+    T::from_op(op, ssa.interners()).ok().filter(|t| t.custom(ssa)).map(|t| t.ir_print(ctx, ssa, p))
 }
 
 fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
     // 不起自己的名字的 op（绝大多数）不必为此转成结构体；debug 构建下照样转一次，核对常量没有漏设
     if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
         debug_assert!(
-            T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
+            T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
             "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false",
             <T as Op<'_>>::DIALECT,
             <T as Op<'_>>::NAME
         );
         return Vec::new();
     }
-    T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
+    T::from_op(op, ssa.interners()).map(|t| t.result_names(ssa)).unwrap_or_default()
 }
 
 fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
-    T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
+    T::from_op(op, ssa.interners()).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
 }
 
 fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
-    T::try_from(op).map(|t| t.shadow_args(ssa, region)).unwrap_or_default()
+    T::from_op(op, ssa.interners()).map(|t| t.shadow_args(ssa, region)).unwrap_or_default()
 }
 
-fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>) -> Option<OperationState<'a>> {
-    T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
+fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>, itn: &Interners) -> Option<OperationState<'a>> {
+    <T as Op<'a>>::from_op(op, itn).ok().map(|t| <T as Op<'a>>::state(&t))
 }
 
 fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
@@ -96,16 +96,16 @@ fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
 
 fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), VerifyMsg> {
     let o = ssa.op(op);
-    let t = T::try_from(o.data()).map_err(|_| VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", o.name())))?;
+    let t = T::from_op(o.data(), ssa.interners()).map_err(|_| VerifyMsg::from(alloc::format!("`{}` 的属性或类型不合法", o.name())))?;
     t.ir_verify(ctx, ssa, op)
 }
 
-fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>) -> Result<(), String> {
-    T::ir_props(op)
+fn ir_props<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, itn: &Interners) -> Result<(), String> {
+    T::ir_props(op, itn)
 }
 
 fn ir_mem_access<T: for<'b> OpUNO<'b>>(ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
-    T::try_from(ssa.op(op).data()).ok()?.mem_access(ssa, op)
+    T::from_op(ssa.op(op).data(), ssa.interners()).ok()?.mem_access(ssa, op)
 }
 
 impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
@@ -147,7 +147,7 @@ fn asm_parse<'a, T: for<'b> Op<'b> + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &
 }
 
 fn asm_print<T: for<'b> Op<'b> + AsmPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-    T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
+    T::from_op(op, ssa.interners()).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
 }
 
 impl<T: for<'b> Op<'b> + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
@@ -173,7 +173,7 @@ fn mc_parse<'a, T: for<'b> Op<'b> + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mu
 }
 
 fn mc_print<T: for<'b> Op<'b> + MCPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-    T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
+    T::from_op(op, ssa.interners()).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
 }
 
 impl<T: for<'b> Op<'b> + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
@@ -225,8 +225,8 @@ impl OpRecord {
     }
 
     /// 原始 `op` 能否转成此 op 结构体
-    pub fn accepts(&self, op: &Operation<'_>) -> bool {
-        (self.ir.restate)(op).is_some()
+    pub fn accepts(&self, op: &Operation<'_>, itn: &Interners) -> bool {
+        (self.ir.restate)(op, itn).is_some()
     }
 }
 

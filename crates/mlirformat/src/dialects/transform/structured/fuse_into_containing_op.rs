@@ -30,7 +30,7 @@ impl<'a> IRParse<'a> for FuseIntoContainingOp {
         f.alignments(p)?;
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

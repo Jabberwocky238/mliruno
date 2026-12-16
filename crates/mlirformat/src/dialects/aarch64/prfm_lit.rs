@@ -4,7 +4,7 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Interners, Op, Operation, OperationState};
 
 use super::ldlit::{Fields, Form};
 use super::ldlit::Kind;
@@ -41,13 +41,9 @@ impl<'a> Op<'a> for PrfmLit {
     fn state(&self) -> OperationState<'a> {
         FORM.state(&self.fields())
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for PrfmLit {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+        FORM.from_op(op, itn).map(Self::from)
     }
 }
 

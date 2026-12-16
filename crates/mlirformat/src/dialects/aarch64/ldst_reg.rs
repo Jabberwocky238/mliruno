@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Ty, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, gpr_read, int, ir_parse, ir_print, name, phys};
 use super::ldst_imm::Variant;
@@ -117,7 +117,7 @@ impl Form {
     }
 
     /// 由 operand、属性（依次 `sf`?、`option`、`shift`）、结果类型拼出字段
-    fn assemble(&self, operands: &[ValueId], attrs: &[i128], results: &[Type<'_>]) -> Result<Fields, &'static str> {
+    fn assemble(&self, operands: &[ValueId], attrs: &[i128], results: &[Ty], itn: &Interners) -> Result<Fields, &'static str> {
         let (data, rn, rm) = match (self.store, operands) {
             (true, &[d, n, m]) => (d, n, m),
             (false, &[n, m]) => (ValueId::default(), n, m),
@@ -125,7 +125,7 @@ impl Form {
         };
         let rt = match (self.store, results) {
             (true, []) => Gpr::default(),
-            (false, [t]) => Gpr::try_from(t).map_err(|()| "结果必须是 !aarch64.x / !aarch64.w")?,
+            (false, [t]) => Gpr::try_from(itn.legacy_type(*t)).map_err(|()| "结果必须是 !aarch64.x / !aarch64.w")?,
             _ => return Err("结果个数不对"),
         };
         let bit = |v: i128| match v {
@@ -152,7 +152,7 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -162,13 +162,13 @@ impl Form {
         }
         attrs.push(op.int_attr("option").ok_or(())?.into());
         attrs.push(op.int_attr("shift").ok_or(())?.into());
-        self.assemble(op.operands(), &attrs, op.result_types()).map_err(|_| ())
+        self.assemble(op.operands(), &attrs, op.result_types(), itn).map_err(|_| ())
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let names: &[&str] = if self.has_sf() { &["sf", "option", "shift"] } else { &["option", "shift"] };
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 2 + self.store as usize, names)?;
-        self.assemble(&operands, &attrs, &results).or_else(|e| p.err(e))
+        self.assemble(&operands, &attrs, &results, ssa.interners()).or_else(|e| p.err(e))
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {

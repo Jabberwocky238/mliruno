@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
@@ -88,12 +88,12 @@ impl Form {
         .results(self.results(f.rd))
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
         let &[rn, rm] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), self.flags())?;
+        let rd = gpr_result(op.result_types(), self.flags(), itn)?;
         let num = |k| op.int_attr(k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
         let f = Fields {
             rn,
@@ -108,7 +108,7 @@ impl Form {
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 2, &["shift", "amount"])?;
-        let Ok(rd) = gpr_result(&results, self.flags()) else { return p.err("结果类型不对") };
+        let Ok(rd) = gpr_result(&results, self.flags(), ssa.interners()) else { return p.err("结果类型不对") };
         let (Ok(shift), Ok(amount)) = (u8::try_from(attrs[0]), u8::try_from(attrs[1])) else {
             return p.err("shift / amount 超出范围");
         };

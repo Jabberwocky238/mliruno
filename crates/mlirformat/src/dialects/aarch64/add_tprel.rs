@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, Type, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Type, ValueId};
 
 use super::branch::{TPREL_HI12, TPREL_LO12_NC};
 use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, name, phys};
@@ -50,18 +50,14 @@ impl<'a> Op<'a> for AddTprel {
         }
         OperationState { attrs, ..OperationState::default() }.operand(self.rn).result(self.rd.into())
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for AddTprel {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP {
             return Err(());
         }
         let (&[rn], [rd]) = (op.operands(), op.result_types()) else { return Err(()) };
         let sym = Symbol::from_attrs(op)?.ok_or(())?;
-        let f = Self { rn, rd: Gpr::try_from(rd)?, sym, hi: flag_attr(op, "hi")? };
+        let f = Self { rn, rd: Gpr::try_from(itn.legacy_type(*rd))?, sym, hi: flag_attr(op, "hi")? };
         f.check().map_err(|_| ())?;
         Ok(f)
     }

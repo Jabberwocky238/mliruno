@@ -30,7 +30,7 @@ impl<'a> IRParse<'a> for MatchStructuredDimOp {
         let (arg, results) = syntax::read_semi(p, true)?;
         p.typed(ssa, v, arg);
         f.results(results);
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

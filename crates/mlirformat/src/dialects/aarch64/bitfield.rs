@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Interners, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
@@ -94,7 +94,7 @@ impl Form {
         st.result(f.rd.into())
     }
 
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -103,7 +103,7 @@ impl Form {
             (&[rn], false) => (ValueId::default(), rn),
             _ => return Err(()),
         };
-        let rd = gpr_result(op.result_types(), false)?;
+        let rd = gpr_result(op.result_types(), false, itn)?;
         let num = |k| op.int_attr(k).ok_or(()).and_then(|v| u8::try_from(v).map_err(|_| ()));
         let f = Fields {
             rd_in,
@@ -118,7 +118,7 @@ impl Form {
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1 + self.keeps() as usize, &["immr", "imms"])?;
-        let Ok(rd) = gpr_result(&results, false) else {
+        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
             return p.err("结果必须是 !aarch64.x / !aarch64.w");
         };
         let (Ok(immr), Ok(imms)) = (u8::try_from(attrs[0]), u8::try_from(attrs[1])) else {

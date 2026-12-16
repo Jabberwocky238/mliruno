@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, ValueId};
+use mlircontext::{Interners, Operation, OperationState, ValueId};
 
 use super::branch::ldst_lo12;
 use super::common::{IrOpt, asm_gpr, gpr_read, int, ir_parse_opt, ir_print_sym, name, phys};
@@ -214,7 +214,7 @@ impl Form {
         s
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, _itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.results().is_empty() {
             return Err(());
         }

@@ -12,7 +12,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type};
 
 use super::branch::{ADR_LO21, ADRP_PAGE21};
 use super::common::{asm_gpr, name, phys};
@@ -77,12 +77,12 @@ impl Form {
         OperationState { attrs: f.target.attrs(), ..OperationState::default() }.result(f.rd.into())
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() || !op.successors().is_empty() {
             return Err(());
         }
         let [t] = op.result_types() else { return Err(()) };
-        let f = Fields { rd: Gpr::try_from(t)?, target: PcRel::from_attrs(op)? };
+        let f = Fields { rd: Gpr::try_from(itn.legacy_type(*t))?, target: PcRel::from_attrs(op)? };
         self.check(&f).map_err(|_| ())?;
         Ok(f)
     }

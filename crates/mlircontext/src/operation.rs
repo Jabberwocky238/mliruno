@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Type, ValueId};
+use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Ty, Type, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -39,8 +39,8 @@ pub struct Operation<'a> {
     name: Str<'a>,
     operands: Ids<ValueId>,
     results: Ids<ValueId>,
-    /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
-    result_types: SmallVec<[Type<'a>; 1]>,
+    /// 各结果的类型（驻留句柄，与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
+    result_types: SmallVec<[Ty; 1]>,
     /// 后继、region 与可丢弃属性：多数 op 都没有，有时才分配
     extra: Option<Box<Extra<'a>>>,
     /// 各分组的大小：operands、results、successors、regions 四类依次平铺（每类几组见 `groups`）
@@ -109,9 +109,9 @@ impl<'a> Operation<'a> {
         &self.results
     }
 
-    /// 各结果的类型
+    /// 各结果的类型（驻留句柄；结构见 `Interners`）
     #[inline]
-    pub fn result_types(&self) -> &[Type<'a>] {
+    pub fn result_types(&self) -> &[Ty] {
         &self.result_types
     }
 
@@ -304,7 +304,7 @@ impl<'a> Operation<'a> {
     }
 
     #[inline]
-    pub fn result_types_mut(&mut self) -> &mut SmallVec<[Type<'a>; 1]> {
+    pub fn result_types_mut(&mut self) -> &mut SmallVec<[Ty; 1]> {
         &mut self.result_types
     }
 

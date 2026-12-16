@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, NamedAttr, Op, Operation, OperationState, Part, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, Interners, IntoStatic, NamedAttr, Op, Operation, OperationState, Part, Str, Traits, Type, ValueId};
 
 use super::fixups::PLT32;
 use super::reg::Gpr;
@@ -62,12 +62,8 @@ impl<'a> Op<'a> for Invoke {
             .successor(self.dest)
             .successor(self.unwind)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Invoke {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP || op.successors().len() != 2 || op.group_sizes(Part::Operands).len() != 5 || op.group_sizes(Part::Results).len() != 1 {
             return Err(());
         }
@@ -87,7 +83,7 @@ impl<'a> TryFrom<&Operation<'a>> for Invoke {
             rn,
             rsp,
             implicit_uses: op.operand_group(2).to_vec(),
-            implicit_defs: op.result_types().iter().map(|t| t.clone().into_static()).collect(),
+            implicit_defs: op.result_types().iter().map(|&t| itn.legacy_type(t).clone()).collect(),
             dest: op.successors()[0],
             dest_args: op.operand_group(3).to_vec(),
             unwind: op.successors()[1],

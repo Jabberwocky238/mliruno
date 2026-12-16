@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, Type, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
@@ -62,17 +62,13 @@ impl<'a> Op<'a> for Extr {
         .operand(self.rm)
         .result(self.rd.into())
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Extr {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != OP {
             return Err(());
         }
         let &[rn, rm] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false)?;
+        let rd = gpr_result(op.result_types(), false, itn)?;
         let t = Self {
             rn,
             rm,
@@ -87,7 +83,7 @@ impl<'a> TryFrom<&Operation<'a>> for Extr {
 impl<'a> IRParse<'a> for Extr {
     fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 2, &["lsb"])?;
-        let Ok(rd) = gpr_result(&results, false) else {
+        let Ok(rd) = gpr_result(&results, false, ssa.interners()) else {
             return p.err("结果必须是 !aarch64.x / !aarch64.w");
         };
         let Ok(lsb) = u8::try_from(attrs[0]) else { return p.err("lsb 超出位宽") };

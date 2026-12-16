@@ -46,7 +46,7 @@ impl<'a> IRParse<'a> for FuseOp {
         f.alignments(p)?;
         f.read_dict(p)?;
         f.read_fn(p, ssa)?;
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

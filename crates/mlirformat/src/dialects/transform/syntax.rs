@@ -11,13 +11,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, OperationState, Signedness, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, Op, Operation, OperationState, Signedness, Str, Type, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
 /// 拼一个 op 的各部分
 pub(super) struct Form<'a> {
     op: Operation<'a>,
+    /// 结果类型：转成结构体时（[`finish`](Self::finish)）才驻留进 op
+    results: Vec<Type<'a>>,
     groups: Vec<u32>,
     segmented: bool,
 }
@@ -25,7 +27,7 @@ pub(super) struct Form<'a> {
 impl<'a> Form<'a> {
     /// `segmented`：op 有 `AttrSizedOperandSegments`
     pub(super) fn new(name: &'static str, segmented: bool) -> Self {
-        Form { op: Operation::new(name), groups: Vec::new(), segmented }
+        Form { op: Operation::new(name), results: Vec::new(), groups: Vec::new(), segmented }
     }
 
     /// 一组 operand（单个、可选、变长都按组记个数）
@@ -55,7 +57,7 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn results(&mut self, types: impl IntoIterator<Item = Type<'a>>) {
-        self.op.result_types_mut().extend(types);
+        self.results.extend(types);
     }
 
     pub(super) fn region(&mut self, r: mlircontext::RegionId) {
@@ -155,17 +157,16 @@ impl<'a> Form<'a> {
     }
 
     /// 转成结构体；属性不合法时报错
-    pub(super) fn finish<T>(mut self, p: &Cursor<'_, 'a>) -> Result<T, ParseError>
-    where
-        T: for<'x> TryFrom<&'x Operation<'a>>,
-    {
+    pub(super) fn finish<T: Op<'a>>(mut self, ssa: &SsaCfg<'a>, p: &Cursor<'_, 'a>) -> Result<T, ParseError> {
+        let itn = ssa.interners();
+        self.op.result_types_mut().extend(self.results.iter().map(|t| itn.legacy_ty(t)));
         if self.segmented {
-            // 分组大小放进 properties（`TryFrom` 从那里读，不会混进可丢弃属性）
+            // 分组大小放进 properties（`from_op` 从那里读，不会混进可丢弃属性）
             let sizes: Vec<usize> = self.groups.iter().map(|n| *n as usize).collect();
             *self.op.props_mut() = vec![mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&sizes))];
         }
         let name = self.op.name().clone();
-        T::try_from(&self.op).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)
+        T::from_op(&self.op, itn).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)
     }
 }
 
@@ -234,10 +235,7 @@ pub(super) fn show_operand_types(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> St
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
 
 /// 读 `%target {attrs} : semi`
-pub(super) fn parse_semi_op<'a, T>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &'static str, optional: bool) -> Result<T, ParseError>
-where
-    T: for<'x> TryFrom<&'x Operation<'a>>,
-{
+pub(super) fn parse_semi_op<'a, T: Op<'a>>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &'static str, optional: bool) -> Result<T, ParseError> {
     let mut f = Form::new(name, false);
     let v = p.value(ssa)?;
     f.operand(v);
@@ -246,7 +244,7 @@ where
     let (arg, results) = read_semi(p, optional)?;
     p.typed(ssa, v, arg);
     f.results(results);
-    f.finish(p)
+    f.finish(ssa, p)
 }
 
 /// 写 ` %target {attrs} : semi`；`defaults` 同 [`dict`]

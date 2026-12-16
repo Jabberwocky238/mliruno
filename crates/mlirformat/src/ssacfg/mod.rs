@@ -1,7 +1,7 @@
 //! [`SsaCfg`]：唯一的 IR，读写皆基于它，带 use-def（借鉴旧 mliruno mlircontext 的 `SSA`）。
 //!
 //! 值记录定义处与全部使用；op 在 block 中有序，block 在 region 中，region 挂在 op 上。
-//! op 以无类型的 [`Operation`] 存放；结构化 op 通过 `TryFrom<&Operation>` 取得。
+//! op 以无类型的 [`Operation`] 存放；结构化 op 通过 `Op::from_op` 取得。
 //!
 //! id 按段分配（[`Id`]）：每个 `SsaCfg` 在自己的段里分配新 id，分开构建或修改的部分
 //! （[`fork`](SsaCfg::fork)、[`lend`](SsaCfg::lend)）合回时（[`absorb`](SsaCfg::absorb)、
@@ -52,7 +52,8 @@ use core::fmt;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
-use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use smallvec::SmallVec;
+use mlircontext::{Attribute, BlockId, Context, IdSet, Ids, Interners, OpId, Operation, OperationState, Part, RegionId, Str, Ty, Type, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -210,8 +211,9 @@ impl<'a> SsaCfg<'a> {
         op.set_group_sizes(Part::Results, new.result_groups.iter().copied());
         op.set_group_sizes(Part::Successors, new.successor_groups.iter().copied());
         op.set_group_sizes(Part::Regions, new.regions.iter().copied());
-        let types = new.results;
-        let results: Ids<ValueId> = types.iter().enumerate().map(|(i, ty)| self.new_value(ty.clone(), Def::Result(id, i as u32), None)).collect();
+        // 结果类型各驻留一次，值表与 op 共用同一个句柄
+        let types: SmallVec<[Ty; 1]> = new.results.iter().map(|t| self.intern_ty(t)).collect();
+        let results: Ids<ValueId> = types.iter().enumerate().map(|(i, &ty)| self.new_value_ty(ty, Def::Result(id, i as u32), None)).collect();
         *op.result_types_mut() = types;
         let operands = new.operands;
         for (i, v) in operands.iter().enumerate() {
@@ -250,15 +252,20 @@ impl<'a> SsaCfg<'a> {
         id
     }
 
+    /// 驻留值的类型（S3a 过渡，见 `Interners::legacy_ty`）
     #[inline]
-    /// 驻留值的类型（S2 过渡，见 `Interners::legacy_ty`）
-    #[inline]
-    fn intern_ty(&self, ty: &Type<'a>) -> u32 {
+    fn intern_ty(&self, ty: &Type<'a>) -> Ty {
         self.interners.legacy_ty(ty)
     }
 
+    #[inline]
     fn new_value(&mut self, ty: Type<'a>, def: Def, loc: Option<Str<'a>>) -> ValueId {
         let ty = self.intern_ty(&ty);
+        self.new_value_ty(ty, def, loc)
+    }
+
+    #[inline]
+    fn new_value_ty(&mut self, ty: Ty, def: Def, loc: Option<Str<'a>>) -> ValueId {
         let v = ValueId::at(self.seg, self.values.next(self.seg));
         self.values.put(v, ValueData { ty, def, uses: Ids::new(), loc });
         v
@@ -869,7 +876,7 @@ mod tests {
         t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
         ssa.op_mut(add).update(&t).unwrap();
         assert_eq!(ssa.value(ssa.op(add).result(0)).ty(), &t.result);
-        assert_eq!(ssa.op(add).data().result_types(), core::slice::from_ref(&t.result));
+        assert_eq!(ssa.op(add).data().result_types().iter().map(|&r| ssa.interners().legacy_type(r)).collect::<Vec<_>>(), [&t.result]);
         let now = ssa.op(add).get::<arith::AddI>().unwrap();
         assert_eq!((now.lhs, now.rhs, &now.result), (t.lhs, t.rhs, &t.result));
     }

@@ -1,8 +1,8 @@
-use crate::{Operation, OperationState, Slot};
+use crate::{Interners, Operation, OperationState, Slot};
 
 /// 结构化的 op：一个 `#[derive(Default)]`、字段 `pub` 的结构体，
-/// 必须能从无类型的 [`Operation`] 转换而来（不匹配则失败）。
-pub trait Op<'a>: Default + for<'o> TryFrom<&'o Operation<'a>> {
+/// 必须能从无类型的 [`Operation`] 转换而来（不匹配则失败，见 [`from_op`](Op::from_op)）。
+pub trait Op<'a>: Default {
     /// op 名，不含方言前缀（`arith.addi` 的 `addi`）。
     const NAME: &str;
     /// 所属方言的命名空间（`arith.addi` 的 `arith`）。
@@ -22,6 +22,9 @@ pub trait Op<'a>: Default + for<'o> TryFrom<&'o Operation<'a>> {
     const OPCODE: Option<u32> = None;
 
     /// 写回：本结构体建成 op 所需的各分组（operand、结果类型、successor、region 个数）、properties 与属性。
-    /// 与 `TryFrom<&Operation>` 成对。
+    /// 与 [`from_op`](Op::from_op) 成对。
     fn state(&self) -> OperationState<'a>;
+
+    /// 从无类型的 `op` 转换而来（不是本 op 或分组不合则失败）；结果类型经 `itn` 取结构。
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()>;
 }

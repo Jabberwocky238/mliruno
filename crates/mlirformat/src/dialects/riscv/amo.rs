@@ -14,7 +14,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{NamedAttr, Operation, OperationState, Type, ValueId};
+use mlircontext::{Interners, NamedAttr, Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, int, ir_parse, ir_print, name, phys, rd_of, rs1_of, rs2_of};
 use super::reg::Gpr;
@@ -92,7 +92,7 @@ impl Form {
         OperationState { attrs: Self::attrs(f), ..s.operand(f.rs1).result(f.rd.into()) }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -109,7 +109,7 @@ impl Form {
             (false, &[rs2, rs1]) => (rs2, rs1),
             _ => return Err(()),
         };
-        Ok(Fields { rs2, rs1, rd: gpr_result(op.result_types())?, aq: flag("aq")?, rl: flag("rl")? })
+        Ok(Fields { rs2, rs1, rd: gpr_result(op.result_types(), itn)?, aq: flag("aq")?, rl: flag("rl")? })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
@@ -122,7 +122,7 @@ impl Form {
                 Some(_) => return p.err("`aq` / `rl` 只能是 0 或 1"),
             };
         }
-        let Ok(rd) = gpr_result(&results) else {
+        let Ok(rd) = gpr_result(&results, ssa.interners()) else {
             return p.err("结果必须是 !riscv.x");
         };
         let (rs2, rs1) = if self.lr { (ValueId::default(), operands[0]) } else { (operands[0], operands[1]) };

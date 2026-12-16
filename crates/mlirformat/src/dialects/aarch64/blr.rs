@@ -6,7 +6,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, Part, ValueId};
+use mlircontext::{Context, Interners, Op, Operation, OperationState, Part, ValueId};
 
 use super::branch_reg::{Fields, Form};
 use super::implicit::Implicit;
@@ -48,18 +48,14 @@ impl<'a> Op<'a> for Blr {
     fn state(&self) -> OperationState<'a> {
         Implicit::state(FORM.state(&self.fields()), &self.implicit_uses, &self.implicit_defs)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Blr {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
         if &**op.name() != FORM.op || !op.successors().is_empty() {
             return Err(());
         }
-        let Implicit { uses, defs } = Implicit::try_from(op, 1, 1)?;
+        let Implicit { uses, defs } = Implicit::from_op(op, itn, 1, 1)?;
         let (&[rn], &[ref lr]) = (op.operand_group(0), &op.result_types()[op.group_range(Part::Results, 0)]) else { return Err(()) };
-        if Gpr::try_from(lr) != Ok(LR) {
+        if Gpr::try_from(itn.legacy_type(*lr)) != Ok(LR) {
             return Err(());
         }
         Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })

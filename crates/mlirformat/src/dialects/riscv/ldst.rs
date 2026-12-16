@@ -19,7 +19,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, ValueId};
+use mlircontext::{Interners, Operation, OperationState, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, ir_parse, ir_print_lo, name, phys, reg_name, reg_of, reg_phys, reg_result};
 use super::reg::{Gpr, Reg};
@@ -118,7 +118,7 @@ impl Form {
         OperationState { attrs: Self::attrs(f), ..s }
     }
 
-    pub(super) fn try_from<R: Reg>(&self, op: &Operation<'_>) -> Result<Fields<R>, ()> {
+    pub(super) fn from_op<R: Reg>(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields<R>, ()> {
         if &**op.name() != self.op {
             return Err(());
         }
@@ -138,7 +138,7 @@ impl Form {
             Ok(Fields { data, rs1, offset, ..Fields::default() })
         } else {
             let &[rs1] = operands else { return Err(()) };
-            Ok(Fields { rs1, rd: reg_result(op.result_types())?, offset, ..Fields::default() })
+            Ok(Fields { rs1, rd: reg_result(op.result_types(), itn)?, offset, ..Fields::default() })
         }
     }
 
@@ -153,7 +153,7 @@ impl Form {
             }
             Ok(Fields { data: operands[0], rs1: operands[1], offset, ..Fields::default() })
         } else {
-            let Ok(rd) = reg_result(&results) else {
+            let Ok(rd) = reg_result(&results, ssa.interners()) else {
                 return p.err(format!("结果必须是 !{}", R::TYPE));
             };
             Ok(Fields { rs1: operands[0], rd, offset, ..Fields::default() })

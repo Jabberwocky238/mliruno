@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, NamedAttr, Operation, OperationState, Str, Type, ValueId};
+use mlircontext::{Attribute, Extended, NamedAttr, Op, Operation, OperationState, Str, Type, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -26,10 +26,7 @@ fn enum_attr_name(key: &str) -> Option<&'static str> {
 }
 
 /// 读：操作数、属性表、函数类型，拼成 `name` 的 op 再转成结构体；`key` 是可写裸关键字的枚举属性名
-pub(super) fn parse<'a, T>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, name: &'static str, key: &str) -> Result<T, ParseError>
-where
-    T: for<'x> TryFrom<&'x Operation<'a>>,
-{
+pub(super) fn parse<'a, T: Op<'a>>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, name: &'static str, key: &str) -> Result<T, ParseError> {
     let operands = p.values(ssa)?;
     let mut attrs = Vec::new();
     if p.eat("{") && !p.eat("}") {
@@ -63,9 +60,10 @@ where
     }
     let mut op = Operation::new(name);
     op.operands_mut().extend(operands);
-    op.result_types_mut().extend(fty.results);
+    let itn = ssa.interners();
+    op.result_types_mut().extend(fty.results.iter().map(|t| itn.legacy_ty(t)));
     op.attrs_mut().extend(attrs);
-    T::try_from(&op).map_or_else(|_| p.err(format!("`{name}`: invalid attributes or types")), Ok)
+    T::from_op(&op, itn).map_or_else(|_| p.err(format!("`{name}`: invalid attributes or types")), Ok)
 }
 
 /// 一项属性：tosa 枚举属性写裸关键字

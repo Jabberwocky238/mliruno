@@ -1,6 +1,6 @@
 //! SsaCfg 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
 
-use mlircontext::{Context, IntoStatic, Op, Operation, OperationState, Type, ValueId};
+use mlircontext::{Context, Interners, IntoStatic, Op, Operation, OperationState, Type, ValueId};
 use mlirformat::{At, Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer, SsaCfg};
 
 /// `test.add %a, %b : t`
@@ -11,23 +11,19 @@ struct AddOp {
     ty: Type<'static>,
 }
 
-impl TryFrom<&Operation<'_>> for AddOp {
-    type Error = ();
-
-    fn try_from(op: &Operation<'_>) -> Result<Self, ()> {
-        match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.add", [lhs, rhs], [ty]) => Ok(AddOp { lhs: *lhs, rhs: *rhs, ty: ty.clone().into_static() }),
-            _ => Err(()),
-        }
-    }
-}
-
 impl<'a> Op<'a> for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
 
     fn state(&self) -> OperationState<'a> {
         OperationState::default().operand(self.lhs).operand(self.rhs).result(self.ty.clone())
+    }
+
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+        match (&**op.name(), op.operands(), op.result_types()) {
+            ("test.add", [lhs, rhs], [ty]) => Ok(AddOp { lhs: *lhs, rhs: *rhs, ty: itn.legacy_type(*ty).clone() }),
+            _ => Err(()),
+        }
     }
 }
 
@@ -59,23 +55,19 @@ struct ArgOp {
     ty: Type<'static>,
 }
 
-impl TryFrom<&Operation<'_>> for ArgOp {
-    type Error = ();
-
-    fn try_from(op: &Operation<'_>) -> Result<Self, ()> {
-        match (&**op.name(), op.operands(), op.result_types()) {
-            ("test.arg", [], [ty]) => Ok(ArgOp { ty: ty.clone().into_static() }),
-            _ => Err(()),
-        }
-    }
-}
-
 impl<'a> Op<'a> for ArgOp {
     const NAME: &str = "arg";
     const DIALECT: &str = "test";
 
     fn state(&self) -> OperationState<'a> {
         OperationState::default().result(self.ty.clone())
+    }
+
+    fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {
+        match (&**op.name(), op.operands(), op.result_types()) {
+            ("test.arg", [], [ty]) => Ok(ArgOp { ty: itn.legacy_type(*ty).clone() }),
+            _ => Err(()),
+        }
     }
 }
 

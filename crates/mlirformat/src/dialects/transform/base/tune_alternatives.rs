@@ -60,7 +60,7 @@ impl<'a> IRParse<'a> for TuneAlternativesOp {
                 break;
             }
         }
-        f.finish(p)
+        f.finish(ssa, p)
     }
 }
 

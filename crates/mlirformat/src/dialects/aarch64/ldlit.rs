@@ -12,7 +12,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Operation, OperationState, Type};
+use mlircontext::{Interners, Operation, OperationState, Type};
 
 use super::branch::{LD_LO19, decode_offset, encode_offset};
 use super::common::{asm_gpr, int, name, phys};
@@ -87,14 +87,14 @@ impl Form {
         }
     }
 
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
+    pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {
         if &**op.name() != self.op || !op.operands().is_empty() {
             return Err(());
         }
         let mut f = Fields { target: PcRel::from_attrs(op)?, ..Fields::default() };
         match (self.kind, op.result_types()) {
             (Kind::Prfm, []) => f.prfop = u8::try_from(op.int_attr("prfop").ok_or(())?).map_err(|_| ())?,
-            (Kind::Ldr | Kind::Ldrsw, [t]) => f.rt = Gpr::try_from(t)?,
+            (Kind::Ldr | Kind::Ldrsw, [t]) => f.rt = Gpr::try_from(itn.legacy_type(*t))?,
             _ => return Err(()),
         }
         self.check(&f).map_err(|_| ())?;

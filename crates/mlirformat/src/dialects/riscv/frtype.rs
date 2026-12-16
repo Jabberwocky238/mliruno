@@ -19,7 +19,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, ValueId};
+use mlircontext::{Interners, Operation, OperationState, ValueId};
 
 use super::common::{IrParts, int, ir_parse, ir_print, reg_name, reg_of, reg_phys, reg_result};
 use super::reg::{Fpr, Gpr, Reg};
@@ -96,7 +96,7 @@ impl Form {
         s.result(f.rd.ty())
     }
 
-    pub(super) fn try_from<D: Reg>(&self, op: &Operation<'_>) -> Result<Fields<D>, ()> {
+    pub(super) fn from_op<D: Reg>(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields<D>, ()> {
         if &**op.name() != self.op || op.operands().len() != usize::from(self.srcs) {
             return Err(());
         }
@@ -108,7 +108,7 @@ impl Form {
         };
         let mut rs = [ValueId::default(); 3];
         rs[..op.operands().len()].copy_from_slice(op.operands());
-        Ok(Fields { rs, rd: reg_result(op.result_types())?, rm })
+        Ok(Fields { rs, rd: reg_result(op.result_types(), itn)?, rm })
     }
 
     pub(super) fn ir_parse<'a, D: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields<D>, ParseError> {
@@ -122,7 +122,7 @@ impl Form {
                 _ => return p.err(format!("舍入模式 {v} 无效")),
             },
         };
-        let Ok(rd) = reg_result(&results) else {
+        let Ok(rd) = reg_result(&results, ssa.interners()) else {
             return p.err(format!("结果必须是 !{}", D::TYPE));
         };
         let mut rs = [ValueId::default(); 3];
