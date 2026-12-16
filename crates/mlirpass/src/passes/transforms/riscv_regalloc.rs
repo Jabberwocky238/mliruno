@@ -44,6 +44,8 @@ pub struct RiscvRegAlloc<X = Rv64> {
     fast: bool,
     single: bool,
     caller_only: bool,
+    /// 试验开关 MLIRUNO_EXP_POOLNEAR（见 riscv_pool::run），建 pass 时读一次
+    pool_near: bool,
 }
 
 impl<X> Default for RiscvRegAlloc<X> {
@@ -55,7 +57,7 @@ impl<X> Default for RiscvRegAlloc<X> {
 impl<X> RiscvRegAlloc<X> {
     /// `RiscvRegAlloc::<Rv64>::new()`（LP64D）/ `RiscvRegAlloc::<Rv32>::new()`（ilp32d）
     pub fn new() -> Self {
-        Self { xlen: PhantomData, unwind: false, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false }
+        Self { xlen: PhantomData, unwind: false, fpr_spill: false, pool: Vec::new(), fast: false, single: false, caller_only: false, pool_near: std::env::var_os("MLIRUNO_EXP_POOLNEAR").is_some() }
     }
 
     /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
@@ -108,7 +110,7 @@ impl<X: RvXlen> Pass for RiscvRegAlloc<X> {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         if !self.pool.is_empty() {
-            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool).map_err(|e| PassError::new(self.name(), e))?;
+            riscv_pool::run::<X>(ssa, cx.dialects(), op, &self.pool, self.pool_near).map_err(|e| PassError::new(self.name(), e))?;
         }
         regalloc::run(ssa, cx.dialects(), op, &Riscv::<X>::new(self), self.fast, exec).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
