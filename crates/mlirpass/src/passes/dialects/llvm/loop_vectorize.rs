@@ -2157,8 +2157,9 @@ mod tests {
         assert_eq!(got.matches("llvm.load").count(), 5, "4 份交错 + 余数循环：{got}");
     }
 
-    /// 结构体数组的 u32 与 u8 字段（每圈前进 12 字节，struct_aos 去掉乘法的样子）：VF 按 u8 定为 16，u8 字段逐道拼成
-    /// 一个 vector<16xi8>，u32 字段逐道拼成 4 个 vector<4xi32>（每个子向量各拼各的），扩展后累加
+    /// 结构体数组的 u32 与 u8 字段（每圈前进 12 字节，struct_aos 去掉乘法的样子）：逐道拼 / 整块读的向量版都估算不划算
+    /// （gather_pays）→ 只交错：4 份标量（每份读 u32、u8 各一次），加余数循环。实测（统筹 bench，2026-12-16）：曾改成逐道拼
+    /// 再向量化（1e7f838c2，已撤），op_struct_aos 从 1.06× 慢到 1.70×，只交错才是对的
     #[test]
     fn strided_gather_mixed_width() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -2182,14 +2183,13 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(got.contains("llvm.intr.vector.reduce.add"), "{got}");
-        assert!(got.contains("vector<16xi8>"), "{got}");
-        // 每套 8 个子向量 → 交错 2 套：两套各 u8 16 道 + u32 4 × 4 道，加累加器初值 1
-        assert_eq!(got.matches("llvm.insertelement").count(), 65, "{got}");
+        assert!(!got.contains("vector<"), "{got}");
+        assert_eq!(got.matches("llvm.load").count(), 10, "4 份交错各读两次 + 余数循环两次：{got}");
     }
 
-    /// struct_aos：`s += p.x as u64 * p.w as u64`（x: u32、w: u8，每圈 12 字节）——i64 向量乘 NEON 没有，两边都扩展自
-    /// ≤ 32 位时按加宽乘做（选指令合成 umull / umlal）；结果有 vector<2xi64> 的 mul，两边是 zext 自 vector<2xi32>
+    /// struct_aos：`s += p.x as u64 * p.w as u64`（x: u32、w: u8，每圈 12 字节）：步长读逐道拼的向量版估算不划算（gather_pays）
+    /// → 只交错：4 份标量乘加，加余数循环。实测（统筹 bench，2026-12-16）：逐道拼再按加宽乘向量化（1e7f838c2，已撤）让
+    /// op_struct_aos 从 1.06× 慢到 1.70×
     #[test]
     fn mul_wide_struct_fields() {
         let src = r#"llvm.func @f(%p: !llvm.ptr, %e: !llvm.ptr) -> i64 {
@@ -2213,8 +2213,8 @@ mod tests {
 }
 "#;
         let got = run(src);
-        assert!(got.contains("llvm.intr.vector.reduce.add") && got.contains(": vector<2xi32> to vector<2xi64>"), "{got}");
-        assert!(got.lines().any(|l| l.contains("llvm.mul") && l.contains("vector<2xi64>")), "{got}");
+        assert!(!got.contains("vector<"), "{got}");
+        assert_eq!(got.matches("llvm.mul").count(), 5, "4 份交错 + 余数循环：{got}");
     }
 
     /// `for i in 0..n { s += i }`（basic.rs 的 sum_to）：归约项是归纳变量本身——按道建步长向量
