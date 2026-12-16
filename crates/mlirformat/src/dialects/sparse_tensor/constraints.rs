@@ -374,7 +374,7 @@ impl Constraint<(&ValueId, &StorageSpecifierKind, &Option<Attribute<'static>>)> 
             return Err(VerifyMsg::plain(String::from("requested slice data on non-slice tensor")));
         }
         if *kind != K::val_mem_sz {
-            let Some(l) = level.as_ref().and_then(attr_int) else { return Err(VerifyMsg::plain(String::from("missing level argument"))) };
+            let Some(l) = level.as_ref().and_then(|a| a.as_i64()) else { return Err(VerifyMsg::plain(String::from("missing level argument"))) };
             if l as u64 >= enc.lvl_rank() as u64 {
                 return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
             }
@@ -648,7 +648,7 @@ impl Constraint<(&ValueId, &ValueId, &Vec<ValueId>, &Attribute<'static>, &Option
             }
             Ok(())
         };
-        let ny = ny.as_ref().and_then(attr_int).unwrap_or(0);
+        let ny = ny.as_ref().and_then(|a| a.as_i64()).unwrap_or(0);
         check(*xy, n * (nx + ny), "Expected dimension(xy) >= n * (rank(perm_map) + ny)")?;
         for y in ys {
             check(*y, n, "Expected dimension(y) >= n")?;
