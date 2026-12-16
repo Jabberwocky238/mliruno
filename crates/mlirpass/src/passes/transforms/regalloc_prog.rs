@@ -396,7 +396,7 @@ impl Prog {
         }
         let dom = DomTree::new(&succs[..], 0);
         let weights = |t: OpId, i: usize| -> Option<u64> {
-            let w = ssa.op(t).attrs().iter().find(|a| &*a.name == crate::behaviors::WEIGHTS)?.value.as_ref()?.ints()?;
+            let w = ssa.op(t).data().attr(ssa.interners(), crate::behaviors::WEIGHTS)?.ints()?;
             w.get(i).map(|&x| x.max(0) as u64)
         };
         let bf = BlockFreq::new(ssa, roles, &ids, &succs, &dom, weights);

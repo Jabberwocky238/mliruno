@@ -793,7 +793,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             let [dest] = self.ssa().op(j).successors()[..] else { continue };
             // 边块那一侧冷
-            let w = self.ssa().op(t).attrs().iter().find(|a| &*a.name == crate::behaviors::WEIGHTS).and_then(|a| a.value.as_ref()?.ints());
+            let w = self.ssa().op(t).data().attr(self.ssa().interners(), crate::behaviors::WEIGHTS).and_then(|v| v.ints());
             // 错误汇合块：不是循环头，许多条（≥ 4）边经只拷贝的边块汇到这里
             let sink = !loops.iter().any(|(h, _)| *h == dest) && self.ssa().block(dest).preds().iter().filter(|u| self.ssa().op(u.op).parent_block().is_some_and(|b| edge_blocks.contains(&b))).count() >= 4;
             let cold = match w.as_deref() {
