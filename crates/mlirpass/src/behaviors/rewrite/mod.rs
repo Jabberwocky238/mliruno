@@ -129,7 +129,8 @@ pub(crate) struct DomFacts {
     pub(crate) succs: Vec<Vec<usize>>,
     pub(crate) preds: Vec<Vec<usize>>,
     /// 按序号：是循环头（见 [`Self::loop_header`]）
-    loop_heads: Vec<bool>,
+    /// 各块是不是循环头，查到才算（0 未算、1 否、2 是）：建的时候全算一遍太贵，规则只问少数几个块
+    loop_heads: Vec<core::cell::Cell<u8>>,
     /// debug 构建核对用：算的时候各块终结符的后继依次排开，第 i 块的是 `succ[succ_end[i - 1]..succ_end[i]]`
     #[cfg(debug_assertions)]
     succ: Vec<BlockId>,
@@ -189,13 +190,12 @@ impl DomFacts {
             version: ssa.cfg_version(),
             succs,
             preds,
-            loop_heads: Vec::new(),
+            loop_heads: (0..n).map(|_| core::cell::Cell::new(0)).collect(),
             #[cfg(debug_assertions)]
             succ,
             #[cfg(debug_assertions)]
             succ_end,
         };
-        f.loop_heads = (0..n).map(|i| f.compute_loop_header(ssa, i)).collect();
         Some(f)
     }
 
@@ -227,9 +227,14 @@ impl DomFacts {
     /// 判循环头时不经过它从入口走得到的块数上限，超过就当作是
     pub(crate) const LOOP_WALK: usize = 1024;
 
-    /// `b` 是这个 region 的循环头（见 [`Self::compute_loop_header`]）；不在这个 region 的块为 `None`
-    pub(crate) fn loop_header(&self, b: BlockId) -> Option<bool> {
-        self.index.get(&b).map(|&i| self.loop_heads[i])
+    /// `b` 是这个 region 的循环头（见 [`Self::compute_loop_header`]，第一次问到时算、记下）；不在这个 region 的块为 `None`
+    pub(crate) fn loop_header(&self, ssa: &SsaCfg<'_>, b: BlockId) -> Option<bool> {
+        let &i = self.index.get(&b)?;
+        let c = &self.loop_heads[i];
+        if c.get() == 0 {
+            c.set(if self.compute_loop_header(ssa, i) { 2 } else { 1 });
+        }
+        Some(c.get() == 2)
     }
 
     /// debug 构建核对：控制流（块与次序、各块终结符的后继）与算的时候一样
@@ -271,12 +276,31 @@ impl DomFacts {
 #[derive(Debug, Default)]
 pub(crate) struct DomMemo {
     slot: core::cell::RefCell<Option<DomFacts>>,
+    /// debug 构建的计数（查询次数、重建次数、其中因换 region 而重建的次数）；设了 `MLIRUNO_DEBUG_DOMSTATS` 时析构打印
+    #[cfg(debug_assertions)]
+    stats: core::cell::Cell<[u64; 3]>,
+}
+
+#[cfg(debug_assertions)]
+impl Drop for DomMemo {
+    fn drop(&mut self) {
+        let [gets, builds, switches] = self.stats.get();
+        if gets > 0 && std::env::var_os("MLIRUNO_DEBUG_DOMSTATS").is_some() {
+            std::eprintln!("DomMemo: get {gets}, build {builds}（换 region {switches}）");
+        }
+    }
 }
 
 impl DomMemo {
     /// region `r` 的支配关系：缓存的是这个 region 的、且 IR 的控制流版本没变就用，否则现算、存下
     pub(crate) fn get(&self, ssa: &SsaCfg<'_>, r: RegionId) -> Option<core::cell::Ref<'_, DomFacts>> {
         let hit = self.slot.borrow().as_ref().is_some_and(|f| f.region == r && f.version == ssa.cfg_version());
+        #[cfg(debug_assertions)]
+        {
+            let [g, b, s] = self.stats.get();
+            let switch = !hit && self.slot.borrow().as_ref().is_some_and(|f| f.region != r);
+            self.stats.set([g + 1, b + u64::from(!hit), s + u64::from(switch)]);
+        }
         // 版本没变而控制流变了：有改控制流的入口漏了加版本（见 SsaCfg::cfg_version）
         #[cfg(debug_assertions)]
         if hit {

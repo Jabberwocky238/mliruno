@@ -768,18 +768,40 @@ fn thread_dup(rw: &mut Rewriter<'_, '_>, succ: BlockId, operands: &[ValueId]) ->
     Some((nb, Vec::new()))
 }
 
-/// `b` 是循环头（见 [`DomFacts::loop_header`]，建支配关系时一并算好）；没有驱动给的缓存时现建一份
+/// `b` 是循环头：有驱动给的支配关系缓存时按它判（见 [`DomFacts::loop_header`]）；没有时（不在 canonicalize 驱动里的
+/// Rewriter）从入口做一遍有上限的遍历，不现建整份支配关系
 fn loop_header(ssa: &SsaCfg<'_>, memo: Option<&DomMemo>, b: BlockId) -> bool {
-    let Some(r) = ssa.block(b).parent() else { return true };
-    let own;
-    let memo = match memo {
-        Some(m) => m,
-        None => {
-            own = DomMemo::default();
-            &own
+    if let Some(m) = memo
+        && let Some(r) = ssa.block(b).parent()
+        && let Some(f) = m.get(ssa, r)
+        && let Some(h) = f.loop_header(ssa, b)
+    {
+        return h;
+    }
+    let preds: HashSet<BlockId> = ssa.block(b).preds().iter().filter_map(|u| ssa.op(u.op).parent_block()).collect();
+    if preds.contains(&b) {
+        return true;
+    }
+    let Some(entry) = ssa.block(b).parent().and_then(|r| ssa.region(r).blocks().first().copied()) else { return true };
+    if entry == b {
+        return !preds.is_empty();
+    }
+    // 不经过 b 从入口走得到的块
+    let mut seen: HashSet<BlockId> = HashSet::new();
+    let mut work = alloc::vec![entry];
+    while let Some(x) = work.pop() {
+        if x == b || !seen.insert(x) {
+            continue;
         }
-    };
-    memo.get(ssa, r).and_then(|f| f.loop_header(b)).unwrap_or(true)
+        if seen.len() > DomFacts::LOOP_WALK {
+            return true;
+        }
+        if let Some(l) = ssa.block(x).last_op() {
+            work.extend(ssa.op(l).successors().iter().copied());
+        }
+    }
+    // 有前驱走不到 → 它被 b 支配 → 那条边是回边
+    preds.iter().any(|p| !seen.contains(p))
 }
 
 /// 后继 `succ` 是"从块参数算分支值"的纯运算加 `llvm.switch`，代入前驱传来的常量后分支值确定：确定的去向
