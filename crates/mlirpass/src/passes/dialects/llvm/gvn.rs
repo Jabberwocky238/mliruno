@@ -52,6 +52,8 @@ pub struct GlobalValueNumbering<P = P64> {
     phitr: bool,
     /// 试验开关 MLIRUNO_EXP_SELPROP：已知的条件在被支配处换掉用它作条件的 select（见 [`Func::propagate`]）
     selprop: bool,
+    /// 试验开关 MLIRUNO_EXP_STORESINK：存下沉（见 [`Func::sink_store`]）
+    storesink: bool,
     /// 别名层的试验开关（[`AliasExp`]），建 pass 时读一次
     alias: AliasExp,
 }
@@ -59,7 +61,7 @@ pub struct GlobalValueNumbering<P = P64> {
 impl<P> Default for GlobalValueNumbering<P> {
     fn default() -> Self {
         let on = |n: &str| std::env::var_os(n).is_some();
-        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), alias: AliasExp::read() }
+        Self { width: PhantomData, branches: BranchTable::upstream(), ldsel: on("MLIRUNO_EXP_LDSEL"), reachjoin: on("MLIRUNO_EXP_REACHJOIN2"), reachpre: on("MLIRUNO_EXP_REACHPRE2"), rjdiag: on("MLIRUNO_EXP_RJDIAG"), predom: on("MLIRUNO_EXP_REACHPREDOM"), phitr: on("MLIRUNO_EXP_PHITR"), selprop: on("MLIRUNO_EXP_SELPROP"), storesink: on("MLIRUNO_EXP_STORESINK"), alias: AliasExp::read() }
     }
 }
 
@@ -199,6 +201,113 @@ impl<P: PtrWidth> Func<'_, '_, P> {
         {
             budget -= 1;
         }
+
+        // 4. 存下沉（试验开关 MLIRUNO_EXP_STORESINK）
+        if self.gvn.storesink {
+            let allocas: Vec<ValueId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).map(|o| ssa.op(o).result(0)).collect();
+            for a in allocas {
+                self.sink_store(ssa, &succs, &preds, &tree, a);
+            }
+        }
+    }
+
+    /// 存下沉（试验开关 MLIRUNO_EXP_STORESINK）：`alloca` `a` 除生存期标记外只有一个写 S（地址就是 `a`，非易变、非原子），
+    /// 其余用处都是把地址 `a` 存走（捕获点 C）——没有读，槽里的值只有经捕获出去的指针才看得到。把 S 挪到每个 C 前面（照抄 S 补一个写），
+    /// 删掉 S。regex epsilon_closure：EARLYESC 把读都转发掉以后，sid 等槽每圈仍存一次，捕获只在拼 panic 参数的冷块。
+    /// 要求（每个 C）：S 支配 C（同块时 S 在前）；从 S 往后、不再进 S 所在块、走得到 C 的路上（[`on`]）既不重新定义写入的值（C 处的
+    /// 值就是最后那次 S 写的），也没有 `a` 的生存期标记；从 C 走不回 S 所在块（之后不会再写，捕获出去的指针看到的一直是这个值）。
+    /// 动了 IR 为真
+    fn sink_store(&self, ssa: &mut SsaCfg<'_>, succs: &[Vec<usize>], preds: &[Vec<usize>], tree: &Tree<'_>, a: ValueId) -> bool {
+        let mut store: Option<(OpId, llvm::StoreOp)> = None;
+        let mut caps: Vec<OpId> = Vec::new();
+        let mut lifetimes: Vec<OpId> = Vec::new();
+        for u in ssa.value(a).uses() {
+            let op = ssa.op(u.op);
+            if op.is::<llvm::LifetimeStartOp>() || op.is::<llvm::LifetimeEndOp>() {
+                lifetimes.push(u.op);
+                continue;
+            }
+            let Some(st) = op.get::<llvm::StoreOp>() else { return false };
+            if st.addr == a && st.value != a && !st.volatile_ && st.ordering.is_none() && store.is_none() {
+                store = Some((u.op, st));
+            } else if st.value == a && st.addr != a {
+                if !caps.contains(&u.op) {
+                    caps.push(u.op);
+                }
+            } else {
+                return false;
+            }
+        }
+        let Some((s, sv)) = store else { return false };
+        if caps.is_empty() {
+            return false;
+        }
+        let pos = |ssa: &SsaCfg<'_>, o: OpId| ssa.op(o).parent_block().and_then(|b| tree.index(b));
+        let Some(sb) = pos(ssa, s) else { return false };
+        let n = succs.len();
+        // 从 S 所在块往后、不再进它能到的块
+        let mut fwd = vec![false; n];
+        let mut work: Vec<usize> = succs[sb].clone();
+        while let Some(b) = work.pop() {
+            if b == sb || fwd[b] {
+                continue;
+            }
+            fwd[b] = true;
+            work.extend(succs[b].iter().copied());
+        }
+        let def = match ssa.value(sv.value).def() {
+            mlirformat::Def::Result(d, _) => pos(ssa, d),
+            mlirformat::Def::Arg(b, _) => tree.index(b),
+            mlirformat::Def::Forward => return false,
+        };
+        for &c in &caps {
+            let Some(cb) = pos(ssa, c) else { return false };
+            if cb == sb {
+                if !ssa.op(s).is_before(c) {
+                    return false;
+                }
+            } else if !(fwd[cb] && tree.dominates(sb, cb)) {
+                return false;
+            }
+            // S 到 C 的路上的块：fwd 里倒着走得到 C 的（不含 S 所在块）
+            let mut on = vec![false; n];
+            let mut w = alloc::vec![cb];
+            while let Some(b) = w.pop() {
+                if b == sb || on[b] || !fwd[b] {
+                    continue;
+                }
+                on[b] = true;
+                w.extend(preds[b].iter().copied());
+            }
+            if def.is_some_and(|d| d != sb && on[d]) {
+                return false;
+            }
+            for &l in &lifetimes {
+                let Some(lb) = pos(ssa, l) else { return false };
+                let between = (lb == sb && ssa.op(s).is_before(l) && (cb != sb || ssa.op(l).is_before(c))) || (lb == cb && cb != sb && ssa.op(l).is_before(c)) || (lb != cb && on[lb]);
+                if between {
+                    return false;
+                }
+            }
+            // 从 C 走不回 S 所在块
+            let mut seen = vec![false; n];
+            let mut w: Vec<usize> = succs[cb].clone();
+            while let Some(b) = w.pop() {
+                if b == sb {
+                    return false;
+                }
+                if seen[b] {
+                    continue;
+                }
+                seen[b] = true;
+                w.extend(succs[b].iter().copied());
+            }
+        }
+        for &c in &caps {
+            Build::new(ssa, self.cx.dialects()).op(&sv, At::Before(c));
+        }
+        ssa.op_mut(s).erase();
+        true
     }
 
     /// 前驱块 `p` 末尾读 `addr`（类型 `ty`）已经得到的值：自下而上找同址同型的读，或同址、写入值同型的写（写→读转发），
@@ -1044,6 +1153,47 @@ mod tests {
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::new().add(GlobalValueNumbering::<crate::alias::P64>::new()).add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
         ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 存下沉（STORESINK）：环里每圈把计数器存进槽，槽只在冷块里被捕获（地址存走后调用）——存挪到捕获前，环里不再存
+    #[test]
+    fn sink_store_to_capture() {
+        let src = r#"llvm.func @g(!llvm.ptr)
+llvm.func @f(%n: i64, %out: !llvm.ptr) {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %c0 = llvm.mlir.constant(0 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.br ^bb1(%c0 : i64)
+^bb1(%i: i64):
+  llvm.store %i, %a : i64, !llvm.ptr
+  %bad = llvm.icmp "ugt" %i, %n : i64
+  llvm.cond_br %bad, ^bb3, ^bb2
+^bb2:
+  %j = llvm.add %i, %c1 : i64
+  %done = llvm.icmp "eq" %j, %n : i64
+  llvm.cond_br %done, ^bb4, ^bb1(%j : i64)
+^bb3:
+  llvm.store %a, %out : !llvm.ptr, !llvm.ptr
+  llvm.call @g(%out) : (!llvm.ptr) -> ()
+  llvm.unreachable
+^bb4:
+  llvm.return
+}
+"#;
+        let mut ds = Dialects::new();
+        ds.add(builtin::BuiltinDialect::all());
+        ds.add(llvm::LlvmDialect::all());
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        let gvn = GlobalValueNumbering::<crate::alias::P64> { storesink: true, ..Default::default() };
+        PassManager::new().add(gvn).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        let got = ds.print(&ctx, &ssa, false, &crate::test_exec());
+        let lines: Vec<&str> = got.lines().collect();
+        let head = lines.iter().position(|l| l.trim_start().starts_with("^bb1(")).expect("环头");
+        let body: Vec<&&str> = lines[head + 1..].iter().take_while(|l| !l.trim_start().starts_with('^')).collect();
+        assert!(!body.iter().any(|l| l.contains("llvm.store")), "{got}");
+        assert_eq!(got.matches("llvm.store").count(), 2, "{got}");
     }
 
     /// 同块的两个游标参数：进来时是 p+8 / p+16，回边上是 r+8 / r+16，每条边上都差 8 字节——经 g 的写改不到 r 处，
