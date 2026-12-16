@@ -62,6 +62,8 @@ fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
 /// 整数 / 浮点标量常量按它的类型读出的值（浮点类型按浮点读，含 `0x` 位型；其余按整数读）
 fn literal_scalar(a: &Attribute<'_>, ty: &Type<'_>) -> Option<Scalar> {
     match ty {
+        // f80 / f128：float_at 只给窄浮点，经 Const 读成宽浮点标量
+        Type::Float(k) if mlircontext::WideFloat::wide(*k) => Const::try_from(a).ok()?.values.first().copied(),
         Type::Float(_) => a.float_at(ty).map(Scalar::Float),
         _ => a.int_at(ty).map(Scalar::Int),
     }
