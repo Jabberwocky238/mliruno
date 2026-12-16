@@ -14,8 +14,9 @@
 //!   同一个资源的定义在之前的定义与使用之后、使用在之前的定义之后——重排后这些值的活跃区间不交叠；
 //! - 块的最后一条（终结符）留在最后。
 //!
-//! 调度：按拍模拟顺序多发射（每拍至多 [`Model::width`] 条），就绪的里先挑到块末最长路径（按延迟）最长的；
-//! 某类活跃的虚拟寄存器到了 [`Model::pressure`] 时先挑不增加这类活跃数的（免得多出溢出）。
+//! 调度：自底向上的表调度（同 LLVM GenericScheduler 的自底向上一半）：从块末往上按拍排，每拍至多 [`Model::width`] 条；
+//! 某类活跃的虚拟寄存器到了 [`Model::pressure`] 时先挑让它降得最多的，否则先挑从块首起路径（按延迟）最长的，再按原次序。
+//! 定义贴着使用放，活跃区间短。
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -302,7 +303,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     let last = n - 1;
     preds[last].extend((0..last).map(|j| Edge { from: j, lat: 0 }));
 
-    // 到块末的最长路径
+    // 后继（自底向上排：一个 op 的后继都排好了才能排它）
     let mut succs: Vec<Vec<(usize, u32)>> = (0..n).map(|_| Vec::new()).collect();
     for (i, p) in preds.iter().enumerate() {
         for e in p {
@@ -311,42 +312,63 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
             }
         }
     }
-    let mut height = vec![0u32; n];
-    for i in (0..n).rev() {
-        height[i] = succs[i].iter().map(|&(s, l)| height[s] + l).max().unwrap_or(0).max(info[i].latency);
+    // 从块首到这里的最长路径（按延迟）：自底向上时它越长越在关键路径上，先排（越靠下）
+    let mut depth = vec![0u32; n];
+    for i in 0..n {
+        depth[i] = preds[i].iter().filter(|e| e.from != i).map(|e| depth[e.from] + e.lat).max().unwrap_or(0);
     }
 
-    // 虚拟寄存器的活跃：块内还剩几次使用（块外有用的不会死）
-    let mut remaining: IdMap<ValueId, usize> = IdMap::default();
+    // 虚拟寄存器的活跃（自底向上）：块末活跃的（块外有用处的块内定义、块外定义的块外也用的不算——它们在 base 里）一开始就活跃；
+    // 自底向上遇到一个值的第一次（即最靠下的）使用时它变活跃，排到它的定义时死
     let mut class: IdMap<ValueId, usize> = IdMap::default();
+    let mut live: IdSet<ValueId> = IdSet::default();
+    let mut count = base;
     for &o in ops {
         for &v in ssa.op(o).results() {
             let Some(c) = vclass(t, ssa.value(v).ty()) else { continue };
             class.insert(v, c);
-            let uses = ssa.value(v).uses();
-            let outside = uses.iter().any(|u| !index.contains_key(&top_in(ssa, u.op, &index)));
-            remaining.insert(v, if outside { usize::MAX } else { uses.len() });
-        }
-    }
-    let mut live = base;
-    // 块外定义、块内用的虚拟寄存器：一开始就活跃，最后一次使用后死
-    for &o in ops {
-        for &v in ssa.op(o).operands() {
-            if class.contains_key(&v) || remaining.contains_key(&v) {
-                continue;
+            if ssa.value(v).uses().iter().any(|u| !index.contains_key(&top_in(ssa, u.op, &index))) && live.insert(v) {
+                count[c] += 1;
             }
+        }
+        for &v in ssa.op(o).operands() {
             let Some(c) = vclass(t, ssa.value(v).ty()) else { continue };
             class.insert(v, c);
-            let live_out = ssa.value(v).uses().iter().any(|u| !index.contains_key(&top_in(ssa, u.op, &index)));
-            let inside = ssa.value(v).uses().iter().filter(|u| index.contains_key(&top_in(ssa, u.op, &index))).count();
-            remaining.insert(v, if live_out { usize::MAX } else { inside });
-            live[c] += 1;
+            // 块外定义、块外也还要用的（活出块）：块末就活着
+            let outside_def = match ssa.value(v).def() {
+                Def::Result(d, _) => !index.contains_key(&top_in(ssa, d, &index)),
+                _ => true,
+            };
+            if outside_def && ssa.value(v).uses().iter().any(|u| !index.contains_key(&top_in(ssa, u.op, &index))) && live.insert(v) {
+                count[c] += 1;
+            }
         }
     }
+    let over = |count: &[usize; 2], c: usize| count[c] >= model.pressure[c];
+    // 排 `i`（自底向上）后各类活跃数的变化：它的结果在这之上不再活跃（减一），没活跃过的 operand 从这里起活跃（加一）
+    let delta = |live: &IdSet<ValueId>, i: usize| -> [i64; 2] {
+        let mut d = [0i64; 2];
+        for &v in ssa.op(ops[i]).results() {
+            if let Some(&c) = class.get(&v)
+                && live.contains(&v)
+            {
+                d[c] -= 1;
+            }
+        }
+        let operands = ssa.op(ops[i]).operands();
+        for (k, &v) in operands.iter().enumerate() {
+            if operands[..k].contains(&v) || live.contains(&v) {
+                continue;
+            }
+            if let Some(&c) = class.get(&v) {
+                d[c] += 1;
+            }
+        }
+        d
+    };
 
-    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条发的是读时，就绪的读里有同基址、偏移紧挨着的先发
-    // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）：sha1 的 16 个消息字原来被拆散到各自的用处前
-    // 每条读的位置（别名层的基对象 + 偏移，看穿 `add x, y, #k` 拷贝），以及紧挨在它前、后的同宽位置
+    // 试验开关（验证中，默认关，MLIRUNO_EXP_LDCLUSTER）：上一条排的是读时，就绪的读里有同基址、偏移紧挨着的先排
+    // （同 LLVM MachineScheduler 的读聚拢，好让分配后配成 ldp）
     let near: Vec<Option<(u64, [MemLoc; 3])>> = if cluster {
         (0..n)
             .map(|i| {
@@ -368,125 +390,52 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
     } else {
         Vec::new()
     };
-    let mut last_load: Option<usize> = None;
+
+    // 自底向上的表调度（同 LLVM GenericScheduler 的自底向上那一半）：按拍从块末往上排，每拍至多 width 条；一个 op 的后继
+    // 都排好、且离它们的延迟够了才可排。挑选次序：
+    // 1. 有类超压时，先挑让超压类活跃数降得最多的（RegExcess）；有可排的不加压的在等延迟、而这一拍能排的都加压时空等一拍；
+    // 2. 从块首到它的路径最长的（关键路径，排得越靠下越好）；
+    // 3. 原次序靠后的（保持源次序）。
+    // 终结符是所有 op 的后继，第一个排。定义贴着使用放，活跃区间短（kern::ops::sext_zext 环里 16 个累加器加扩展值，
+    // 原来自顶向下按到块末的路径把扩展全提前，同时活 37 个、溢出）
     let mut done = vec![false; n];
-    let mut issued_at = vec![0u32; n];
-    let mut order = Vec::with_capacity(n);
+    let mut at_cycle = vec![0u32; n];
+    let mut picked: Vec<usize> = Vec::with_capacity(n);
     let mut cycle = 0u32;
     let mut in_cycle = 0u32;
-    while order.len() < n {
-        let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && preds[i].iter().all(|e| e.from == i || done[e.from])).collect();
-        let at = |i: usize| preds[i].iter().filter(|e| e.from != i).map(|e| issued_at[e.from] + e.lat).max().unwrap_or(0);
-        let now: Vec<usize> = ready.iter().copied().filter(|&i| at(i) <= cycle).collect();
+    let mut last_load: Option<usize> = None;
+    while picked.len() < n {
+        let ready: Vec<usize> = (0..n).filter(|&i| !done[i] && succs[i].iter().all(|&(s, _)| done[s])).collect();
+        let earliest = |i: usize| succs[i].iter().map(|&(s, l)| at_cycle[s] + l).max().unwrap_or(0);
+        let now: Vec<usize> = ready.iter().copied().filter(|&i| earliest(i) <= cycle).collect();
         if now.is_empty() || in_cycle >= model.width {
-            // 这一拍发不出了：到下一拍（没有就绪的就跳到最早就绪的那拍）
-            let next = ready.iter().map(|&i| at(i)).min().unwrap_or(cycle + 1);
+            let next = ready.iter().map(|&i| earliest(i)).min().unwrap_or(cycle + 1);
             cycle = if now.is_empty() { next.max(cycle + 1) } else { cycle + 1 };
             in_cycle = 0;
             continue;
         }
-        let over = |c: usize| live[c] >= model.pressure[c];
-        // 发出 `i` 后各类活跃数的变化：结果加一，在这里用完的 operand 减一
-        let grows = |i: usize| -> [i64; 2] {
-            let mut d = [0i64; 2];
-            for &v in ssa.op(ops[i]).results() {
-                if let Some(&c) = class.get(&v) {
-                    d[c] += 1;
-                }
-            }
-            let operands = ssa.op(ops[i]).operands();
-            for (k, &v) in operands.iter().enumerate() {
-                if operands[..k].contains(&v) {
-                    continue;
-                }
-                if let (Some(&c), Some(&left)) = (class.get(&v), remaining.get(&v)) {
-                    if left == operands.iter().filter(|&&u| u == v).count() {
-                        d[c] -= 1;
-                    }
-                }
-            }
-            d
+        let any_over = (0..2).any(|c| over(&count, c));
+        let excess = |i: usize| -> i64 {
+            let d = delta(&live, i);
+            (0..2).filter(|&c| over(&count, c)).map(|c| d[c]).sum()
         };
-        let bad = |i: usize| {
-            let d = grows(i);
-            (0..2).any(|c| over(c) && d[c] > 0)
-        };
-        let pick = if (0..2).any(over) && now.iter().all(|&i| bad(i)) {
-            // 压力到了、这一拍能发的都加压：有不加压的在等延迟就空等一拍；都加压就按原次序发最早的
-            if ready.iter().any(|&i| !bad(i)) {
-                cycle += 1;
-                in_cycle = 0;
-                continue;
-            }
-            // 都加压：先发最快能让某个减压的 op 就绪的（同 LLVM GenericScheduler 超压时朝减压的候选走）——那个 op 的前驱里除
-            // 它之外还没发的最少；同样近的先发加压少的，再按原次序。原来按原次序发最早的：向量化后原次序是扩展全在前、累加全在后，
-            // 一路加压（kern::ops::sext_zext 16 个累加器 + 二十多个扩展中间值同时活着，溢出 6 个累加器，环里 12 条 ldr / str q）
-            let total = |d: [i64; 2]| (0..2).filter(|&c| over(c)).map(|c| d[c]).sum::<i64>();
-            // 往下看至多三层后继（扩展常是两级：uzp → sshll .8h → sshll .4s → saddw，减压的 saddw 不是直接后继），
-            // 对每个减压的后继数它还没发的祖先（同样往上至多三层，不含 `i`）；取最少的
-            let near = |i: usize| -> usize {
-                let unsched_ancestors = |s: usize| -> usize {
-                    let mut seen: Vec<usize> = Vec::new();
-                    let mut frontier = vec![s];
-                    for _ in 0..3 {
-                        let mut next = Vec::new();
-                        for x in frontier {
-                            for e in &preds[x] {
-                                let j = e.from;
-                                if j != x && j != i && !done[j] && !seen.contains(&j) {
-                                    seen.push(j);
-                                    next.push(j);
-                                }
-                            }
-                        }
-                        frontier = next;
-                    }
-                    seen.len()
-                };
-                let mut best = usize::MAX;
-                let mut frontier = vec![i];
-                let mut visited: Vec<usize> = Vec::new();
-                for _ in 0..3 {
-                    let mut next = Vec::new();
-                    for x in frontier {
-                        for &(s, _) in &succs[x] {
-                            if s == last || done[s] || visited.contains(&s) {
-                                continue;
-                            }
-                            visited.push(s);
-                            if total(grows(s)) < 0 {
-                                best = best.min(unsched_ancestors(s));
-                            }
-                            next.push(s);
-                        }
-                    }
-                    frontier = next;
-                }
-                best
-            };
-            *now.iter().min_by_key(|&&i| (near(i), total(grows(i)), i)).expect("非空")
+        if any_over && now.iter().all(|&i| excess(i) > 0) && ready.iter().any(|&i| excess(i) <= 0) {
+            cycle += 1;
+            in_cycle = 0;
+            continue;
+        }
+        let partner = if cluster {
+            last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
+                now.iter().copied().find(|&i| excess(i) <= 0 && near[i].as_ref().is_some_and(|(s2, [here, ..])| s2 == sz && (here.same(before) || here.same(after))))
+            })
         } else {
-            let partner = if cluster {
-                last_load.and_then(|l| near[l].as_ref()).and_then(|(sz, [_, before, after])| {
-                    now.iter().copied().find(|&i| !bad(i) && near[i].as_ref().is_some_and(|(s2, [here, ..])| s2 == sz && (here.same(before) || here.same(after))))
-                })
-            } else {
-                None
-            };
-            // 超压时不加压的里先挑减压最多的（同 LLVM GenericScheduler 超压时先比 RegExcess 的变化，再比关键路径）：原来只比高度，
-            // 净 0 的扩展（用完源的那条）高度高、排在减压的 saddw / smlal 前面，压力一直顶在阈值上降不下来（sext_zext）
-            let any_over = (0..2).any(over);
-            let relief = |i: usize| -> i64 {
-                if !any_over {
-                    return 0;
-                }
-                let d = grows(i);
-                -(0..2).filter(|&c| over(c)).map(|c| d[c]).sum::<i64>()
-            };
-            partner.unwrap_or_else(|| *now.iter().max_by_key(|&&i| (!bad(i), relief(i), height[i], core::cmp::Reverse(i))).expect("非空"))
+            None
         };
-        // 中间插进来的不访存的 op（如读要用的 `add x, y, #0` 拷贝还没就绪时先发它）不打断，新的读换掉锚；别的访存清掉锚
-        // ——kern::sha1 先存后读回同一缓冲：读 [8] 之后 [16] 要等存 [16]，锚留着就成了存一条读一条，stp / ldp 都配不上
+        let pick = partner.unwrap_or_else(|| {
+            *now.iter()
+                .max_by_key(|&&i| (if any_over { -excess(i) } else { 0 }, depth[i], i))
+                .expect("非空")
+        });
         if cluster {
             if near[pick].is_some() {
                 last_load = Some(pick);
@@ -494,22 +443,25 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
                 last_load = None;
             }
         }
-        let d = grows(pick);
+        let d = delta(&live, pick);
         for c in 0..2 {
-            live[c] = (live[c] as i64 + d[c]).max(0) as usize;
+            count[c] = (count[c] as i64 + d[c]).max(0) as usize;
+        }
+        for &v in ssa.op(ops[pick]).results() {
+            live.remove(&v);
         }
         for &v in ssa.op(ops[pick]).operands() {
-            if let Some(k) = remaining.get_mut(&v) {
-                if *k != usize::MAX {
-                    *k = k.saturating_sub(1);
-                }
+            if class.contains_key(&v) {
+                live.insert(v);
             }
         }
         done[pick] = true;
-        issued_at[pick] = cycle;
-        order.push(ops[pick]);
+        at_cycle[pick] = cycle;
+        picked.push(pick);
         in_cycle += 1;
     }
+    picked.reverse();
+    let order: Vec<OpId> = picked.into_iter().map(|i| ops[i]).collect();
     Ok(order)
 }
 
