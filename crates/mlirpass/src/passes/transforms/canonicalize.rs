@@ -134,11 +134,14 @@ impl Pass for Canonicalize {
             reachable: false,
             inert: Vec::new(),
             dom: crate::behaviors::DomMemo::default(),
+            touched: false,
+            simplify_clean: false,
         };
         for _ in 0..self.max_iterations {
             let mut changed = d.iteration(ssa).map_err(|m| PassError::new(self.name(), m).at(op))?;
-            if self.cse_between_iterations {
-                changed |= eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip);
+            if self.cse_between_iterations && eliminate(cx.dialects(), cx.ctx(), ssa, op, &d.skip) {
+                changed = true;
+                d.simplify_clean = false;
             }
             if !changed {
                 break;
@@ -251,6 +254,10 @@ struct Driver<'p, 'a> {
     inert: Vec<u8>,
     /// 两次改动 IR 之间规则共用的支配关系（见 [`crate::behaviors::DomMemo`]）：每处改 IR 之后作废
     dom: crate::behaviors::DomMemo,
+    /// 本轮开头的预扫描合并或挪动过常量（改了 IR，但不算规则的改动）
+    touched: bool,
+    /// 上一次区域化简什么也没改，之后 IR 也没变：这时再化简一次也不会改（同一份 IR 上的化简是确定的），可以不跑
+    simplify_clean: bool,
 }
 
 impl<'a> Driver<'_, 'a> {
@@ -260,6 +267,7 @@ impl<'a> Driver<'_, 'a> {
         self.dom.clear();
         self.work.clear();
         self.known.clear();
+        self.touched = false;
         let mut ops: Vec<OpId> = Vec::new();
         let top_down = self.pass.top_down;
         if !top_down {
@@ -332,8 +340,13 @@ impl<'a> Driver<'_, 'a> {
             skip: &self.skip,
         };
         let merge = self.pass.simplify == RegionSimplify::Aggressive;
-        if self.pass.simplify != RegionSimplify::Disabled {
-            changed |= s.simplify(ssa, &regions, merge);
+        // 编译速度：收敛的最后一轮规则什么也没改；上一轮末的区域化简也什么都没改的话，IR 与那时相同，不必再化简一遍
+        // （regex_lite parse_inner 这一趟 instcombine 里区域化简的活跃性不动点约占三成）
+        let untouched = !changed && !self.touched;
+        if self.pass.simplify != RegionSimplify::Disabled && !(untouched && self.simplify_clean) {
+            let simplified = s.simplify(ssa, &regions, merge);
+            self.simplify_clean = !simplified;
+            changed |= simplified;
         }
         self.reachable = !merge;
         Ok(changed)
@@ -373,6 +386,7 @@ impl<'a> Driver<'_, 'a> {
                 }
                 self.replace_uses(ssa, o, &[ssa.op(keep).result(0)]);
                 self.erase(ssa, o);
+                self.touched = true;
                 return false;
             }
             Err(fresh) => fresh,
@@ -380,6 +394,7 @@ impl<'a> Driver<'_, 'a> {
         let owned = |x: OpId| self.known.ops.contains(&x);
         if ssa.op(o).parent_block() != Some(block) || (ssa.block(block).first_op() != Some(o) && !ssa.op(o).prev().is_some_and(owned)) {
             ssa.op_mut(o).move_to(At::Start(block));
+            self.touched = true;
         }
         self.known.ops.insert(o);
         self.known.by_block.entry(block).or_default().push((a, ty, o));
