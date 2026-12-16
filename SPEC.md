@@ -1159,7 +1159,8 @@ riscv 保持符号扩展（LLVM 在 riscv64 上也是如此）。
   - 并发：属性表与类型表同一个无锁 `Interner`，不加锁；编号不进产物次序。
   - 分步（每步都编得过，产物逐字节不变）：
     - 完成 S5a（2926f8179）：属性表与 `Attr` API、`Attribute` 的 `Eq` / `Hash`；`from_op` 的分组按编译期组数直接从 `group_sizes` 算（通用格式读入后 `regroup` 已整理好分组，快路径总命中）。
-    - S5b `Operation` 存 `(Sym, Attr)`，properties 按槽位次序；segment 属性不再存（读入时转 `group_sizes`，打印通用格式时在它的槽位次序上由 `group_sizes` 写回，挪到这步是为了和按槽位存一起保证打印逐字节一致）；`prop(name)` / `attrs()` 的公开签名换成句柄，调用处跟着改（mlirpass 里直接读属性的约 200 处，脚本 + 编译报错逐个改）。
+    - 完成 S5b-1（054468b25、c6a8b4f64、f8e181240）：读接口换成最终形态 `prop` / `attr` / `prop_or_attr(itn, name) -> Option<&Attribute>`、`prop_list` / `attr_list` / `has_attr` / `same_attrs`，读者全部改过去，存储未动。
+    - S5b-2（原子窗口，统筹 12-16 定）：properties 不存名字，按槽位次序存值 `SmallVec<[Option<Attr>; 6]>`（`Attr` 带 NonZero 空位，`Option<Attr>` 4 字节，多数 op 不分配）；名字从槽位表取：各 op 的槽位表注册时按 op 编号登记进驻留表（`Operation` 不存指针），`prop(itn, name)` 按 kind 取槽位表再按名字找；宏生成的 `from_op` / `state` 静态知道 `Self::SLOTS`，按序号取放。可丢弃属性存 `(Sym, Attr)`、保持写入次序。segment 属性不再存（读入时转 `group_sizes`，打印通用格式时在名字排序的位置由 `group_sizes` 写回）。通用格式读入时 properties 里出现槽位表没有的名字报错。
     - S5c `PropValue` 改收 / 出句柄；宏生成的 `from_op` / `state` 按槽位序号取放。
     - S5d 方言 op 的 `Attribute` 字段改 `Attr`（同 S3b，按方言分批）；别名层、simplify_cfg 的按字段读法。
   - 定了的两点（统筹 12-16）：
