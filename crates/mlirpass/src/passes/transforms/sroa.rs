@@ -186,8 +186,8 @@ fn slot_of(ssa: &SsaCfg<'_>, a: OpId) -> Option<Slot> {
         return Some(Slot { ptr: ssa.op(a).results()[0], elem: elem.clone(), subs });
     }
     let x = ssa.op(a).get::<memref::AllocaOp>()?;
-    let subs = subelements(&x.memref)?;
-    Some(Slot { ptr: ssa.op(a).results()[0], elem: x.memref.clone(), subs })
+    let subs = subelements(ssa.interners().legacy_type(x.memref))?;
+    Some(Slot { ptr: ssa.op(a).results()[0], elem: ssa.interners().legacy_type(x.memref).clone(), subs })
 }
 
 /// memset / memcpy 一类：写的范围一定在槽里（上游 `definitelyWritesOnlyWithinSlot`）
@@ -450,7 +450,8 @@ fn destructure(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, a: OpId, slot: &Slot, info:
             Build::new(ssa, cx.dialects()).op(&llvm::AllocaOp { array_size: x.array_size, elem_type: Attribute::Type(ty.clone()), res, ..Default::default() }, At::After(at))
         } else {
             let mt = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: alloc::boxed::Box::new(ty.clone()), extras: Vec::new() }));
-            Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: mt, ..Default::default() }, At::After(at))
+            let h1 = ssa.interners().legacy_ty(&mt);
+            Build::new(ssa, cx.dialects()).op(&memref::AllocaOp { memref: h1, ..Default::default() }, At::After(at))
         };
         at = o;
         news.push(o);

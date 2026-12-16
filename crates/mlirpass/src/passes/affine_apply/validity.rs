@@ -152,7 +152,7 @@ impl<'c, 's, 'a> AffineValidity<'c, 's, 'a> {
         } else {
             return false;
         };
-        self.memref_size_valid_symbol(&ty, &dynamic, i, region)
+        self.memref_size_valid_symbol(self.ssa.interners().legacy_type(ty), &dynamic, i, region)
     }
 
     /// 上游 `isMemRefSizeValidSymbol`

@@ -10,5 +10,5 @@ pub struct AssumeAlignmentOp {
     pub memref: ValueId,
     #[attr(int = "i32")]
     pub alignment: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

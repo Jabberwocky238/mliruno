@@ -9,8 +9,8 @@ use super::{Access, Allocation,  SlotAccess};
 
 impl<'a> Allocation<'a> for memref::AllocaOp {
     fn slot(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<(ValueId, Type<'static>)> {
-        let Ok(s) = MemRefType::try_from(&self.memref) else { return None };
-        if !self.dynamic_sizes.is_empty() || self.memref.element_count() != Some(1) {
+        let Ok(s) = MemRefType::try_from(ssa.interners().legacy_type(self.memref)) else { return None };
+        if !self.dynamic_sizes.is_empty() || ssa.interners().legacy_type(self.memref).element_count() != Some(1) {
             return None;
         }
         let elem = s.elem().clone();

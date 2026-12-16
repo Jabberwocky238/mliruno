@@ -261,7 +261,8 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
                 let id = index(rw, i * f.per_reg + j, op);
                 let coords = lane_value_coord(w)?;
                 let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-                let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: loaded.clone(), ..Default::default() }, op);
+                let result_ty = rw.ssa().interners().legacy_ty(&loaded);
+                let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
                 result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i, j]), result: vt.clone(), ..Default::default() }, op);
             }
         }

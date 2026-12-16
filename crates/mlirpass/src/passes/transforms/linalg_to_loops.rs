@@ -147,7 +147,7 @@ impl Lower<'_, '_, '_> {
                 }
                 let size = if d == i64::MIN {
                     let c = self.index(i as i64);
-                    crate::passes::Ofr::V(self.rw.create_value(&memref::DimOp { source: v, index: c, result: Type::Index, ..Default::default() }, self.op))
+                    crate::passes::Ofr::V(self.rw.create_value(&memref::DimOp { source: v, index: c, result: Ty::INDEX, ..Default::default() }, self.op))
                 } else {
                     crate::passes::Ofr::C(d)
                 };
@@ -274,7 +274,7 @@ impl Lower<'_, '_, '_> {
             let result = self.rw.ssa().interners().legacy_ty(&elem);
             self.rw.create_at(&affine::LoadOp { memref: buf, indices, map, result, ..Default::default() }, at)
         } else {
-            self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: elem, ..Default::default() }, at)
+            self.rw.create_at(&memref::LoadOp { memref: buf, indices, result: self.rw.ssa().interners().legacy_ty(&elem), ..Default::default() }, at)
         };
         self.rw.ssa().op(o).result(0)
     }

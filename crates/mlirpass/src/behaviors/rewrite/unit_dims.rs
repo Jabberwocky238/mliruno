@@ -57,7 +57,7 @@ fn mixed_sizes(rw: &mut Rewriter<'_, '_>, v: ValueId, at: &mut At) -> Vec<Bound>
         let k = Attribute::from(Const::int(ApInt::new(64, i as i128), Type::Index));
         let index = put(rw, &arith::Constant { value: k, result: Type::Index, ..Default::default() }, at);
         let dim = if is_memref {
-            put(rw, &memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, at)
+            put(rw, &memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         } else {
             put(rw, &tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, at)
         };
@@ -102,7 +102,7 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
             return rank_reducing_subview(rw, operand, &ty, target, groups, before);
         }
         let result = reshaped(&ty, target)?;
-        return Some(rw.create_value(&memref::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result, ..Default::default() }, before));
+        return Some(rw.create_value(&memref::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before));
     }
     if TensorType::try_from(&ty).is_err() || has_encoding(&ty) {
         return None;
@@ -146,7 +146,7 @@ fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: &Type<
     let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
     let (sizes, static_sizes) = split(&sizes);
     Some(rw.create_value(
-        &memref::SubViewOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result, ..Default::default() },
+        &memref::SubViewOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() },
         before,
     ))
 }

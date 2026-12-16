@@ -122,7 +122,8 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         let mut cshape = mshape[..keep].to_vec();
         cshape.push(inner.map_or(Dim::Dynamic, Dim::Static));
         let collapsed_ty = with_shape(&mem_ty, cshape);
-        let src = rw.create_value(&memref::CollapseShapeOp { src: r.base, reassociation: groups_attr(&groups), result: collapsed_ty, ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&collapsed_ty);
+        let src = rw.create_value(&memref::CollapseShapeOp { src: r.base, reassociation: groups_attr(&groups), result: result_ty, ..Default::default() }, op);
         // 向量：可伸缩维乘上后面的定长维
         let Dim::Scalable(n) = vshape[sd] else { return false };
         let fixed: i64 = vshape[sd + 1..].iter().map(|d| if let Dim::Static(x) = d { *x } else { 1 }).product();

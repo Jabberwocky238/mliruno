@@ -120,7 +120,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             }
             let index = self.index(i as i64, before);
             out.push(if memref {
-                self.rw.create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
+                self.rw.create_value(&memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
             } else {
                 self.rw.create_value(&tensor::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before)
             });
@@ -182,7 +182,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     /// 新分配 `ty` 类型的缓冲区（上游 `defaultCreateAlloc`）
     pub fn alloc(&mut self, ty: Type<'static>, dynamic: Vec<ValueId>, before: OpId) -> ValueId {
         let alignment = (self.options.alignment != 0).then(|| Attribute::i64(self.options.alignment as i64));
-        self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: ty, ..Default::default() }, before)
+        self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before)
     }
 
     /// 拷贝缓冲区（上游 `defaultCreateMemCpy`）
@@ -192,7 +192,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 转换缓冲区类型（上游 `defaultCreateCast`）
     pub fn cast(&mut self, dest: Type<'static>, v: ValueId, before: OpId) -> ValueId {
-        self.rw.create_value(&memref::CastOp { source: v, dest, ..Default::default() }, before)
+        self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, before)
     }
 
     /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）

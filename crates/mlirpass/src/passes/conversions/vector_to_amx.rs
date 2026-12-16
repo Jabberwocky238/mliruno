@@ -166,7 +166,7 @@ impl Emit<'_, '_, '_> {
         let mut gs: Vec<Vec<usize>> = (0..rank - 2).map(|i| vec![i]).collect();
         gs.push(vec![rank - 2, rank - 1]);
         let result = ViewTypes::collapsed(&ty, &gs)?;
-        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(&gs), result, ..Default::default() }, self.before))
+        Some(self.rw.create_value(&memref::CollapseShapeOp { src: m, reassociation: groups_attr(&gs), result: self.rw.ssa().interners().legacy_ty(&result), ..Default::default() }, self.before))
     }
 
     /// 从 `base[indices]` 取出 `vshape` 的子视图（前面补 1 维到 memref 的秩），打包的再并最后两维
@@ -186,7 +186,7 @@ impl Emit<'_, '_, '_> {
             static_offsets: Attribute::dense_i64(&offs),
             static_sizes: Attribute::dense_i64(&sizes),
             static_strides: Attribute::dense_i64(&ones),
-            result,
+            result: self.rw.ssa().interners().legacy_ty(&result),
             ..Default::default()
         };
         let v = self.rw.create_value(&sub, self.before);
@@ -262,6 +262,7 @@ fn load_tile(e: &mut Emit<'_, '_, '_>, v: ValueId) -> Option<ValueId> {
         }
     }
     let buf_ty = memref_type(&shape, elem);
+    let buf_ty = e.rw.ssa().interners().legacy_ty(&buf_ty);
     let buf = e.rw.create_value(&memref::AllocaOp { memref: buf_ty, ..Default::default() }, e.before);
     let z = e.index(0);
     let id = AffineMap { dims: shape.len() as u32, syms: 0, results: (0..shape.len() as u32).map(AffineExpr::Dim).collect() };
@@ -321,7 +322,8 @@ impl<'a> Rule<'a> for ContractionToAmx {
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
         let elem = c.result.element_type().clone().into_static();
-        let buf = e.rw.create_value(&memref::AllocaOp { memref: memref_type(&shape, elem.clone()), ..Default::default() }, op);
+        let h1 = e.rw.ssa().interners().legacy_ty(&memref_type(&shape, elem.clone()));
+        let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
         let pad = e.rw.create_value(&ub::PoisonOp { result: elem, ..Default::default() }, op);

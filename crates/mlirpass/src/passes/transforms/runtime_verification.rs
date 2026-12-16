@@ -152,7 +152,7 @@ impl Gen<'_, '_, '_> {
 
     fn dim(&mut self, memref: ValueId, d: i64) -> ValueId {
         let c = self.index(d);
-        let o = self.rw.create_at(&memref::DimOp { source: memref, index: c, result: Type::Index, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&memref::DimOp { source: memref, index: c, result: Ty::INDEX, ..Default::default() }, self.at);
         self.rw.ssa().op(o).result(0)
     }
 
@@ -214,7 +214,7 @@ impl Gen<'_, '_, '_> {
         let src_ty = self.rw.ssa().value(x.source).ty().owned();
         let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], src_ty.element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: base, offset: Type::Index, sizes: vec![Type::Index; rank], strides: vec![Type::Index; rank], ..Default::default() };
+        let md = memref::ExtractStridedMetadataOp { source: x.source, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         let offsets = Ofr::mixed_attr(&x.static_offsets, &x.offsets);
         let sizes = Ofr::mixed_attr(&x.static_sizes, &x.sizes);
@@ -295,7 +295,7 @@ impl Gen<'_, '_, '_> {
     }
 
     fn dim_op(&mut self, x: &memref::DimOp) {
-        let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Type::Index, ..Default::default() }, self.at);
+        let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
         let rank = self.rw.ssa().op(r).result(0);
         let zero = self.index(0);
         let ok = self.in_bounds(x.index, zero, rank);
@@ -317,7 +317,7 @@ impl Gen<'_, '_, '_> {
 
     fn assume_alignment(&mut self, x: &memref::AssumeAlignmentOp) {
         let Some(align) = x.alignment.as_i64() else { return };
-        let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Type::Index, ..Default::default() }, self.at);
+        let p = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: x.memref, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
         let p = self.rw.ssa().op(p).result(0);
         let a = self.index(align as i64);
         let rest = self.rw.create_at(&arith::RemUI { lhs: p, rhs: a, result: Type::Index, ..Default::default() }, self.at);
@@ -329,22 +329,23 @@ impl Gen<'_, '_, '_> {
 
     fn cast(&mut self, x: &memref::CastOp) {
         let src_ty = self.rw.ssa().value(x.source).ty().owned();
-        let Some(rdims) = x.dest.dims() else { return };
+        let Some(rdims) = self.rw.ssa().interners().legacy_type(x.dest).dims() else { return };
         let sdims = src_ty.dims();
         if sdims.is_none() {
-            let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Type::Index, ..Default::default() }, self.at);
+            let r = self.rw.create_at(&memref::RankOp { memref: x.source, result: Ty::INDEX, ..Default::default() }, self.at);
             let r = self.rw.ssa().op(r).result(0);
             let n = self.index(rdims.len() as i64);
             let eq = self.cmpi(CmpIPredicate::eq, r, n);
             self.assert(eq, "rank mismatch");
         }
         // 全动态布局的辅助 cast 取元数据
-        let space = x.dest.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
-        let dyn_ty = crate::BufferAnalysis::memref_of(&Type::tensor(&vec![i64::MIN; rdims.len()], x.dest.element_type().owned()), crate::LayoutMap::FullyDynamic, space.clone());
-        let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dyn_ty, ..Default::default() }, self.at);
+        let space = self.rw.ssa().interners().legacy_type(x.dest).shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+        let dyn_ty = crate::BufferAnalysis::memref_of(&Type::tensor(&vec![i64::MIN; rdims.len()], self.rw.ssa().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::FullyDynamic, space.clone());
+        let dest_ty = self.rw.ssa().interners().legacy_ty(&dyn_ty);
+        let helper = self.rw.create_at(&memref::CastOp { source: x.source, dest: dest_ty, ..Default::default() }, self.at);
         let helper = self.rw.ssa().op(helper).result(0);
-        let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], x.dest.element_type().owned()), crate::LayoutMap::Identity, space);
-        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: base, offset: Type::Index, sizes: vec![Type::Index; rdims.len()], strides: vec![Type::Index; rdims.len()], ..Default::default() };
+        let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], self.rw.ssa().interners().legacy_type(x.dest).element_type().owned()), crate::LayoutMap::Identity, space);
+        let md = memref::ExtractStridedMetadataOp { source: helper, base_buffer: self.rw.ssa().interners().legacy_ty(&base), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rdims.len()], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rdims.len()], ..Default::default() };
         let md = self.rw.create_at(&md, self.at);
         for (i, &d) in rdims.iter().enumerate() {
             if sdims.as_ref().is_some_and(|s| s[i] != i64::MIN) || d == i64::MIN {
@@ -355,7 +356,7 @@ impl Gen<'_, '_, '_> {
             let eq = self.cmpi(CmpIPredicate::eq, sd, rd);
             self.assert(eq, &alloc::format!("size mismatch of dim {i}"));
         }
-        let Some((strides, offset)) = crate::behaviors::MemRefCast::strides_offset(&x.dest) else { return };
+        let Some((strides, offset)) = crate::behaviors::MemRefCast::strides_offset(self.rw.ssa().interners().legacy_type(x.dest)) else { return };
         if offset != i64::MIN {
             let so = self.rw.ssa().op(md).result(1);
             let ro = self.index(offset);

@@ -236,7 +236,7 @@ pub(super) fn create_nd(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             static_offsets: Attribute::dense_i64(&off),
             static_sizes: Attribute::dense_i64(&block),
             static_strides: Attribute::dense_i64(&ones),
-            result: sub_ty,
+            result: rw.ssa().interners().legacy_ty(&sub_ty),
             ..Default::default()
         };
         let sv = rw.create_value(&sv, op);

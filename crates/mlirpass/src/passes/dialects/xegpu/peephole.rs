@@ -12,7 +12,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, MemRefType, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, MemRefType, OpId, Scalar, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{Def, Exec, SsaCfg};
 
@@ -274,7 +274,7 @@ impl<'a> Rule<'a> for TransposeLoads {
         let mut source = c.source;
         let src_ty = rw.ssa().value(source).ty().owned();
         if MemRefType::try_from(&src_ty).is_ok() && src_ty.dims().is_some_and(|d| !d.contains(&DYNAMIC)) {
-            let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Type::Index, ..Default::default() }, op);
+            let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source, aligned_pointer: Ty::INDEX, ..Default::default() }, op);
             source = rw.create_value(&arith::IndexCast { input: p, out: Type::int(64), ..Default::default() }, op);
         }
         let (shape, const_shape) = split_mixed(&sizes);

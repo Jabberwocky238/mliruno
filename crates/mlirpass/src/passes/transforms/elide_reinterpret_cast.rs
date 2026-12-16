@@ -86,7 +86,7 @@ struct DimsAndOffsets {
 fn dims_and_offsets(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<DimsAndOffsets> {
     let src_ty = ssa.value(rc.source).ty();
     let src = src_ty.static_shape()?;
-    let res = rc.result.static_shape()?;
+    let res = ssa.interners().legacy_type(rc.result).static_shape()?;
     if src.len() != res.len() || !identity_layout(src_ty) {
         return None;
     }
@@ -144,7 +144,7 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
     let Some(d) = dims_and_offsets(ssa, &rc) else { return false };
     let dst = rc.source;
     let Some(dst_shape) = ssa.value(dst).ty().static_shape() else { return false };
-    let Some(res_shape) = rc.result.static_shape() else { return false };
+    let Some(res_shape) = rw.ssa().interners().legacy_type(rc.result).static_shape() else { return false };
     if let Some(offs) = &d.offsets
         && res_shape.iter().enumerate().any(|(i, &n)| offs[i] + n > dst_shape[i])
     {
@@ -196,7 +196,8 @@ fn copy(rw: &mut Rewriter<'_, '_>, op: OpId, x: &memref::CopyOp) -> bool {
         }
     }
     let elem = rw.ssa().value(x.source).ty().element_type().owned();
-    let l = rw.create_at(&memref::LoadOp { memref: x.source, indices: load_idx, result: elem, ..Default::default() }, here);
+    let result_ty = rw.ssa().interners().legacy_ty(&elem);
+    let l = rw.create_at(&memref::LoadOp { memref: x.source, indices: load_idx, result: result_ty, ..Default::default() }, here);
     let val = rw.ssa().op(l).result(0);
     rw.create_at(&memref::StoreOp { value: val, memref: dst, indices: store_idx, ..Default::default() }, here);
     let erase_rc = rw.ssa().value(x.target).uses().len() == 1;
@@ -219,7 +220,7 @@ fn non_unit_mapping(ssa: &SsaCfg<'_>, rc: &memref::ReinterpretCastOp) -> Option<
         return None;
     }
     let input = ssa.value(rc.source).ty().dims()?;
-    let output = rc.result.dims()?;
+    let output = ssa.interners().legacy_type(rc.result).dims()?;
     let (mut i, mut o) = (0, 0);
     let mut out = Vec::new();
     while i < input.len() || o < output.len() {

@@ -110,7 +110,8 @@ impl Planning<'_, '_, '_> {
         for (c, &off) in candidates.iter().zip(&offsets) {
             let ty = self.rw.ssa().value(self.rw.ssa().op(c.alloc).result(0)).ty().clone().into_static();
             let shift = self.rw.create_value(&arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() }, c.alloc);
-            let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: ty, ..Default::default() }, c.alloc);
+            let result_ty = self.rw.ssa().interners().legacy_ty(&ty);
+            let view = self.rw.create_value(&memref::ViewOp { source: arena, byte_shift: shift, sizes: Vec::new(), result: result_ty, ..Default::default() }, c.alloc);
             self.rw.replace(c.alloc, &[view]);
             self.rw.erase(c.dealloc);
         }
@@ -123,7 +124,7 @@ impl Planning<'_, '_, '_> {
         let mut out = Vec::new();
         for o in ssa.op(self.func).preorder() {
             let Some(a) = ssa.op(o).get::<memref::AllocOp>() else { continue };
-            let Ok(mt) = MemRefType::try_from(&a.memref) else { continue };
+            let Ok(mt) = MemRefType::try_from(self.rw.ssa().interners().legacy_type(a.memref)) else { continue };
             if !mt.has_static_shape() {
                 continue;
             }
@@ -226,7 +227,7 @@ impl Planning<'_, '_, '_> {
         match self.arena {
             ArenaMode::Allocate => {
                 let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(alloc::vec![Dim::Static(total)]), elem: alloc::boxed::Box::new(Type::int(8)), extras: Vec::new() }));
-                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(Attribute::i64(align)), memref: ty, ..Default::default() }, first))
+                Ok(self.rw.create_value(&memref::AllocOp { alignment: Some(Attribute::i64(align)), memref: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, first))
             }
             ArenaMode::Arg => {
                 let ssa = self.rw.ssa();

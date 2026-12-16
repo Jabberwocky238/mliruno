@@ -238,15 +238,15 @@ impl<'a> Rule<'a> for AllocaRule {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, r: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !r.memref.shaped().is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
+        if !rw.ssa().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(|d| d.iter().all(|d| matches!(d, Dim::Static(_))))) {
             return false;
         }
         if alignment(&r.alignment).unwrap_or(1) > 1 {
             return false;
         }
-        let Some(ty) = self.0.convert(&r.memref) else { return false };
-        if r.memref.shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
-            let Some(elem) = elem_of(&r.memref).and_then(|e| self.0.convert(&e)) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.memref)) else { return false };
+        if rw.ssa().interners().legacy_type(r.memref).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
+            let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
             let var = rw.create(&emitc::VariableOp { value: no_init(), result: lvalue(&elem), ..Default::default() }, op);
             let var = value(rw, var);
             return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: var, result: ty, ..Default::default() });
@@ -262,9 +262,9 @@ impl<'a> Rule<'a> for AllocRule {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, r: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(dims) = legal_shape(&r.memref) else { return false };
-        let Some(elem) = elem_of(&r.memref).and_then(|e| self.0.convert(&e)) else { return false };
-        let Some(ty) = self.0.convert(&r.memref) else { return false };
+        let Some(dims) = legal_shape(rw.ssa().interners().legacy_type(r.memref)) else { return false };
+        let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.memref)).and_then(|e| self.0.convert(&e)) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.memref)) else { return false };
         let total = total_size(rw, &dims, &elem, op);
         let (callee, args) = match alignment(&r.alignment) {
             Some(a) => {
@@ -394,9 +394,9 @@ impl<'a> Rule<'a> for GetGlobalRule {
     type Root = memref::GetGlobalOp;
 
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = self.0.convert(&r.result) else { return false };
-        if r.result.shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
-            let Some(elem) = elem_of(&r.result).and_then(|e| self.0.convert(&e)) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.result)) else { return false };
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_some_and(|s| s.shape.as_ref().is_some_and(Vec::is_empty)) {
+            let Some(elem) = elem_of(rw.ssa().interners().legacy_type(r.result)).and_then(|e| self.0.convert(&e)) else { return false };
             let g = rw.create(&emitc::GetGlobalOp { name: r.name.clone(), result: lvalue(&elem), ..Default::default() }, op);
             let g = value(rw, g);
             return Cast::replace_with(rw, op, &emitc::AddressOfOp { reference: g, result: ty, ..Default::default() });
@@ -412,7 +412,7 @@ impl<'a> Rule<'a> for LoadRule {
     type Root = memref::LoadOp;
 
     fn rewrite(&self, r: &memref::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(ty) = self.0.convert(&r.result) else { return false };
+        let Some(ty) = self.0.convert(rw.ssa().interners().legacy_type(r.result)) else { return false };
         let Some(s) = element(rw, self.0, r.memref, &r.indices, &ty, op) else { return false };
         Cast::replace_with(rw, op, &emitc::LoadOp { operand: s, result: ty, ..Default::default() })
     }

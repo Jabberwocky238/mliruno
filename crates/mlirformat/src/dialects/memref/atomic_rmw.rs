@@ -12,5 +12,5 @@ pub struct AtomicRMWOp {
     pub indices: Vec<ValueId>,
     pub kind: AtomicRMWKind,
     #[dtype(el = memref)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

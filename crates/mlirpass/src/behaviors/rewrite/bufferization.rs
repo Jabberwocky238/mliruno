@@ -240,7 +240,8 @@ impl<'a> Rule<'a> for SimplifyClones {
             }
             pos = ssa.op(p).next();
         }
-        let source = if src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: output.clone(), ..Default::default() }, op) } else { r.input };
+        let dest_ty = rw.ssa().interners().legacy_ty(&output);
+        let source = if src_ty != output { rw.create_value(&memref::CastOp { source: r.input, dest: dest_ty, ..Default::default() }, op) } else { r.input };
         rw.replace(op, &[source]);
         rw.erase(redundant);
         true
@@ -254,7 +255,7 @@ impl<'a> Rule<'a> for DimOfToTensorFolder {
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(t) = rw.ssa().value(r.source).defining::<bufferization::ToTensorOp>() else { return false };
-        let v = rw.create_value(&memref::DimOp { source: t.buffer, index: r.index, result: Type::Index, ..Default::default() }, op);
+        let v = rw.create_value(&memref::DimOp { source: t.buffer, index: r.index, result: Ty::INDEX, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }
@@ -283,7 +284,7 @@ impl<'a> Rule<'a> for LoadOfToBuffer {
         if !b.read_only {
             return false;
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&r.result);
+        let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
         let v = rw.create_value(&tensor::ExtractOp { tensor: b.tensor, indices: r.indices.clone(), result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
@@ -310,7 +311,8 @@ impl<'a> Rule<'a> for ToBufferOfCast {
         s.elem = alloc::boxed::Box::new(src.element_type().owned());
         let buffer_ty = rw.ssa().interners().legacy_ty(&ty);
         let m = rw.create_value(&bufferization::ToBufferOp { tensor: c.source, read_only: r.read_only, buffer: buffer_ty, ..Default::default() }, op);
-        let v = rw.create_value(&memref::CastOp { source: m, dest: rw.ssa().interners().legacy_type(r.buffer).clone(), ..Default::default() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(r.buffer));
+        let v = rw.create_value(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

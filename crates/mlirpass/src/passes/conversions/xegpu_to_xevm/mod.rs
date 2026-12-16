@@ -21,7 +21,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, ShapedType, Str, Ty, Type, ValueId};
 use mlirformat::dialects::memref::ExtractStridedMetadataOp;
 use mlirformat::dialects::{arith, builtin, index, memref, vector};
 use mlirformat::{At, Exec, SsaCfg};
@@ -270,7 +270,7 @@ impl Conv {
         let mut c = Cursor::after_def(b, v);
         let (addr, offset) = match off {
             Some(off) => {
-                let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Type::Index, ..Default::default() });
+                let addr = c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: v, aligned_pointer: Ty::INDEX, ..Default::default() });
                 (addr, c.put(b, &arith::Constant { value: Attribute::index(off), result: Type::Index, ..Default::default() }))
             }
             None => {
@@ -278,11 +278,11 @@ impl Conv {
                 let rank = m.dims()?.len();
                 let space = m.memory_space().map_or_else(String::new, |s| format!(", {s}"));
                 let base_ty = mlirformat::Cursor::fixed_type(&format!("memref<{}{space}>", m.elem()));
-                let meta = ExtractStridedMetadataOp { source: v, base_buffer: base_ty, offset: Type::Index, sizes: alloc::vec![Type::Index; rank], strides: alloc::vec![Type::Index; rank], ..Default::default() };
+                let meta = ExtractStridedMetadataOp { source: v, base_buffer: b.ssa.interners().legacy_ty(&base_ty), offset: b.ssa.interners().legacy_ty(&Type::Index), sizes: alloc::vec![b.ssa.interners().legacy_ty(&Type::Index); rank], strides: alloc::vec![b.ssa.interners().legacy_ty(&Type::Index); rank], ..Default::default() };
                 let o = b.op(&meta, c.at);
                 c.at = At::After(o);
                 let (buf, offset) = (b.ssa.op(o).result(0), b.ssa.op(o).result(1));
-                (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Type::Index, ..Default::default() }), offset)
+                (c.put(b, &memref::ExtractAlignedPointerAsIndexOp { source: buf, aligned_pointer: Ty::INDEX, ..Default::default() }), offset)
             }
         };
         let a = c.put(b, &arith::IndexCastUI { input: addr, out: to.clone(), ..Default::default() });

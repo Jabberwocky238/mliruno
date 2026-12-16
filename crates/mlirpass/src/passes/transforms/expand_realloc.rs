@@ -89,7 +89,7 @@ impl Expansion<'_, '_, '_> {
             None => None,
         };
         let src_ty = self.rw.ssa().value(r.source).ty().clone().into_static();
-        let (Some(in_size), Some(out_size)) = (dim0(&src_ty), dim0(&r.result)) else {
+        let (Some(in_size), Some(out_size)) = (dim0(&src_ty), dim0(self.rw.ssa().interners().legacy_type(r.result))) else {
             return Err(String::from("'memref.realloc' 的源与结果须是一维 memref"));
         };
         // 旧大小：静态的建常量，动态的取 `memref.dim`
@@ -97,7 +97,7 @@ impl Expansion<'_, '_, '_> {
             Some(n) => self.constant(n, at),
             None => {
                 let zero = self.constant(0, at);
-                { let o = self.rw.create_at(&memref::DimOp { source: r.source, index: zero, result: Type::Index, ..Default::default() }, at); self.result(o) }
+                { let o = self.rw.create_at(&memref::DimOp { source: r.source, index: zero, result: Ty::INDEX, ..Default::default() }, at); self.result(o) }
             }
         };
         let target = match out_size {
@@ -105,18 +105,19 @@ impl Expansion<'_, '_, '_> {
             None => *r.dynamic_result_size.first().ok_or_else(|| String::from("'memref.realloc' 缺动态大小"))?,
         };
         let cond = { let o = self.rw.create_at(&arith::CmpI { predicate: arith::CmpIPredicate::ult, lhs: curr, rhs: target, result: Type::I1, ..Default::default() }, at); self.result(o) };
-        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(&r.result)];
+        let results_ty: Vec<Ty> = vec![self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(r.result))];
         let iff = self.rw.create_at(&scf::If { condition: cond, results: results_ty, ..Default::default() }, at);
         let regions = self.rw.ssa().op(iff).regions().to_vec();
         let (then_b, else_b) = (self.rw.add_block(regions[0]), self.rw.add_block(regions[1]));
         // 新分配、把旧内容拷进前一段、（释放旧的）
         let t = At::End(then_b);
-        let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment.clone(), memref: r.result.clone(), ..Default::default() }, t); self.result(o) };
+        let memref_ty = self.rw.ssa().interners().legacy_ty(self.rw.ssa().interners().legacy_type(r.result));
+        let new = { let o = self.rw.create_at(&memref::AllocOp { dynamic_sizes: r.dynamic_result_size.clone(), alignment: r.alignment.clone(), memref: memref_ty, ..Default::default() }, t); self.result(o) };
         let (sizes, static_size) = match in_size {
             Some(n) => (Vec::new(), n),
             None => (alloc::vec![curr], i64::MIN),
         };
-        let sub_ty = ViewTypes::subview(&r.result, &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
+        let sub_ty = ViewTypes::subview(self.rw.ssa().interners().legacy_type(r.result), &[0], &[static_size], &[1], &[static_size]).ok_or_else(|| String::from("'memref.realloc' 的结果不是恒等布局"))?;
         let sub = { let o = self.rw.create_at(
             &memref::SubViewOp {
                 source: new,
@@ -124,7 +125,7 @@ impl Expansion<'_, '_, '_> {
                 static_offsets: Attribute::dense_i64(&[0]),
                 static_sizes: Attribute::dense_i64(&[static_size]),
                 static_strides: Attribute::dense_i64(&[1]),
-                result: sub_ty,
+                result: self.rw.ssa().interners().legacy_ty(&sub_ty),
                 ..Default::default()
             },
             t,

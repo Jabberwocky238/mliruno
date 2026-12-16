@@ -84,7 +84,7 @@ fn subview(rw: &mut Rewriter<'_, '_>, buffer: ValueId, offset: ValueId, size: Va
         static_offsets: dynamic.clone(),
         static_sizes: dynamic.clone(),
         static_strides: dynamic,
-        result,
+        result: rw.ssa().interners().legacy_ty(&result),
         ..Default::default()
     };
     Some(value_at(rw, &v, at))
@@ -105,7 +105,7 @@ impl<'a> Rule<'a> for PushBack {
         let at = At::Before(op);
         let c0 = index(rw, 0, at);
         let mut buffer = r.in_buffer;
-        let capacity = value_at(rw, &memref::DimOp { source: buffer, index: c0, result: Type::Index, ..Default::default() }, at);
+        let capacity = value_at(rw, &memref::DimOp { source: buffer, index: c0, result: Ty::INDEX, ..Default::default() }, at);
         let n = match r.n {
             Some(n) => n,
             None => index(rw, 1, at),
@@ -139,7 +139,7 @@ impl<'a> Rule<'a> for PushBack {
                 rw.create_at(&scf::YieldOp { results: vec![a], ..Default::default() }, At::End(after));
                 rw.ssa().op(w).result(0)
             };
-            let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: buffer_ty.clone(), ..Default::default() }, then_at);
+            let new_buffer = value_at(rw, &memref::ReallocOp { source: buffer, dynamic_result_size: vec![cap], result: rw.ssa().interners().legacy_ty(&buffer_ty), ..Default::default() }, then_at);
             if self.init {
                 let fill_size = value_at(rw, &arith::SubI { lhs: cap, rhs: new_size, result: Type::Index, ..Default::default() }, then_at);
                 let z = zero(rw, &elem, then_at);

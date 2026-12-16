@@ -2,7 +2,7 @@
 //! `MemrefDialect::default()` 后逐个 `register_op`。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Shaped, ShapedKind, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IntoStatic, RegionId, Shaped, ShapedKind, Ty, Type, ValueId};
 
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};

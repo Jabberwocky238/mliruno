@@ -130,7 +130,7 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn base_pointer(&mut self, m: ValueId) -> ValueId {
-        let o = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: m, aligned_pointer: Type::Index, ..Default::default() }, self.at);
+        let o = self.rw.create_at(&memref::ExtractAlignedPointerAsIndexOp { source: m, aligned_pointer: Ty::INDEX, ..Default::default() }, self.at);
         self.result(o)
     }
 
@@ -145,17 +145,20 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
     }
 
     fn alloc(&mut self, n: usize, elem: Type<'static>) -> ValueId {
-        let o = self.rw.create_at(&memref::AllocOp { memref: Self::memref(Dim::Static(n as i64), elem), ..Default::default() }, self.at);
+        let memref_ty = self.rw.ssa().interners().legacy_ty(&Self::memref(Dim::Static(n as i64), elem));
+        let o = self.rw.create_at(&memref::AllocOp { memref: memref_ty, ..Default::default() }, self.at);
         self.result(o)
     }
 
     fn cast_dynamic(&mut self, m: ValueId, elem: Type<'static>) -> ValueId {
-        let o = self.rw.create_at(&memref::CastOp { source: m, dest: Self::dyn_memref(elem), ..Default::default() }, self.at);
+        let dest_ty = self.rw.ssa().interners().legacy_ty(&Self::dyn_memref(elem));
+        let o = self.rw.create_at(&memref::CastOp { source: m, dest: dest_ty, ..Default::default() }, self.at);
         self.result(o)
     }
 
     fn load(&mut self, m: ValueId, i: ValueId, elem: Type<'static>) -> ValueId {
-        let o = self.rw.create_at(&memref::LoadOp { memref: m, indices: alloc::vec![i], result: elem, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&elem);
+        let o = self.rw.create_at(&memref::LoadOp { memref: m, indices: alloc::vec![i], result: result_ty, ..Default::default() }, self.at);
         self.result(o)
     }
 
@@ -290,9 +293,9 @@ impl<'s, 'a> Lowering<'_, 's, 'a> {
         let c1 = l.index(1);
         let t = l.boolean(true);
         let fls = l.boolean(false);
-        let o = l.rw.create_at(&memref::DimOp { source: to_dealloc, index: c0, result: Type::Index, ..Default::default() }, l.at);
+        let o = l.rw.create_at(&memref::DimOp { source: to_dealloc, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
         let dealloc_size = l.result(o);
-        let o = l.rw.create_at(&memref::DimOp { source: to_retain, index: c0, result: Type::Index, ..Default::default() }, l.at);
+        let o = l.rw.create_at(&memref::DimOp { source: to_retain, index: c0, result: Ty::INDEX, ..Default::default() }, l.at);
         let retain_size = l.result(o);
         let top = l.at;
         // 先把保留值的所有权都置为 false

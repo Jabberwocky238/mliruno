@@ -9,5 +9,5 @@ use super::*;
 pub struct ExtractAlignedPointerAsIndexOp {
     pub source: ValueId,
     #[dtype(is = index)]
-    pub aligned_pointer: Type<'static>,
+    pub aligned_pointer: Ty,
 }

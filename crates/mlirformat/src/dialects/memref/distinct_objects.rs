@@ -8,5 +8,5 @@ use super::*;
 pub struct DistinctObjectsOp {
     pub operands: Vec<ValueId>,
     #[dtype(eq = operands)]
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }

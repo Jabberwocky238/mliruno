@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, Dim, MemRefType, OpId, RegionId, ShapedType as _, Traits, Ty, Type, ValueId};
 
 use super::AtomicRMWKind;
 use crate::constraint::{in_bounds_slice, rank_reduction_mask, reassociation};
@@ -254,9 +254,9 @@ impl Constraint<(&AtomicRMWKind, &ValueId)> for AtomicKind {
 /// `memref.distinct_objects`：`DistinctObjectsOp::verify`
 pub struct DistinctObjects;
 
-impl Constraint<(&Vec<ValueId>, &Vec<Type<'static>>)> for DistinctObjects {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operands, results): (&Vec<ValueId>, &Vec<Type<'static>>)) -> Result<(), String> {
-        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, t)| ssa.value(*v).ty() != t) {
+impl Constraint<(&Vec<ValueId>, &Vec<Ty>)> for DistinctObjects {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (operands, results): (&Vec<ValueId>, &Vec<Ty>)) -> Result<(), String> {
+        if operands.len() != results.len() || operands.iter().zip(results).any(|(v, &t)| ssa.value(*v).ty() != ssa.interners().legacy_type(t)) {
             return Err(String::from("operand types and result types must match"));
         }
         if operands.is_empty() {

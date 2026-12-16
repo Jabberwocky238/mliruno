@@ -76,7 +76,7 @@ impl<'a> Bufferize<'a> for arith::Constant {
                 g
             }
         };
-        let get = memref::GetGlobalOp { name: Attribute::SymbolRef(alloc::vec![Str::from(global.sym_name)]), result: global.type_, ..Default::default() };
+        let get = memref::GetGlobalOp { name: Attribute::SymbolRef(alloc::vec![Str::from(global.sym_name)]), result: b.ssa().interners().legacy_ty(&global.type_), ..Default::default() };
         b.replace_with(op, &get);
         Ok(())
     }

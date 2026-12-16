@@ -52,7 +52,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
         let Some(cast_op) = rw.ssa().value(m.source).defining_op() else { return false };
         let Some(cast) = rw.ssa().op(cast_op).get::<amdgpu::FatRawBufferCastOp>() else { return false };
         let src_ty = rw.ssa().value(cast.source).ty().owned();
-        let Some((meta, rank)) = StridedMetadata::op(cast.source, &src_ty) else { return false };
+        let Some((meta, rank)) = StridedMetadata::op(rw.ssa(), cast.source, &src_ty) else { return false };
         let new = rw.create(&meta, op);
         let nr = rw.ssa().op(new).results().to_vec();
         let olds = rw.ssa().op(op).results().to_vec();
@@ -61,7 +61,7 @@ impl<'a> Rule<'a> for MetadataOfFatRawBufferCast {
             results.push(None);
         } else {
             let cast_res = rw.ssa().op(cast_op).result(0);
-            if m.base_buffer == cast.result {
+            if m.base_buffer == rw.ssa().interners().legacy_ty(&cast.result) {
                 results.push(Some(cast_res));
             } else {
                 let rc = memref::ReinterpretCastOp {

@@ -10,14 +10,14 @@ use super::*;
 pub struct AllocaScopeOp {
     #[name = "bodyRegion"]
     pub body_region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for AllocaScopeOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = AllocaScopeOp::default();
         if p.eat("->") {
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         op.body_region = p.region(ctx, ssa)?;
         p.close_region(ssa, op.body_region, "memref.alloca_scope.return");
@@ -32,7 +32,7 @@ impl IRPrint for AllocaScopeOp {
         let region = if self.results.is_empty() {
             p.region_eliding(ctx, ssa, self.body_region, false, "memref.alloca_scope.return")
         } else {
-            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
             p.region(ctx, ssa, self.body_region, false)
         };
         out.push(' ');

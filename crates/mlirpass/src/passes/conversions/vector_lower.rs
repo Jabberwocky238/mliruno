@@ -21,7 +21,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, Op, OpId, Scalar, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, Op, OpId, Scalar, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, llvm, memref, ub, vector};
 
 use super::LlvmTypes;
@@ -902,7 +902,7 @@ fn transfer_mask(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], 
     }
     let off = indices[last];
     let k = rw.index_const(last as i64, At::Before(at));
-    let dim = value(rw, &memref::DimOp { source: base, index: k, result: Type::Index, ..Default::default() }, at);
+    let dim = value(rw, &memref::DimOp { source: base, index: k, result: Ty::INDEX, ..Default::default() }, at);
     let b = value(rw, &arith::SubI { lhs: dim, rhs: off, result: Type::Index, ..Default::default() }, at);
     let (d, s) = shape(vty)?;
     let mty = Type::vector(&d, &s, Type::int(1));

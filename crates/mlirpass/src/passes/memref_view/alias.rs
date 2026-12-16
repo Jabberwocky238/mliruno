@@ -60,7 +60,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
 
     /// 上游 `resolveIndicesIntoOpWithOffsetsAndStrides`：`offset + index * stride`，降掉的维下标为 0
     pub(crate) fn through_subview(&mut self, x: &memref::SubViewOp, indices: &[ValueId]) -> Option<Vec<ValueId>> {
-        let parts = SubViewParts::of(x)?;
+        let parts = SubViewParts::of(self.b.rw().ssa(), x)?;
         let dropped = parts.dropped_dims();
         let mut it = indices.iter();
         let full: Vec<Ofr> = (0..parts.offsets.len()).map(|d| if dropped.contains(&d) { Some(Ofr::C(0)) } else { it.next().map(|&v| Ofr::V(v)) }).collect::<Option<_>>()?;
@@ -101,7 +101,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
     /// 不知道是否在界内时去掉组的第一维（没有外界）
     pub(crate) fn through_collapse(&mut self, x: &memref::CollapseShapeOp, indices: &[ValueId], inbounds: bool) -> Option<Vec<ValueId>> {
         let src_ty = self.b.rw().ssa().value(x.src).ty().owned();
-        let (meta, rank) = StridedMetadata::op(x.src, &src_ty)?;
+        let (meta, rank) = StridedMetadata::op(self.b.rw().ssa(), x.src, &src_ty)?;
         let m = self.create(&meta);
         // 上游 `getConstifiedMixedSizes`：静态维取常量
         let shape: Vec<Dim> = MemRefType::try_from(&src_ty).ok()?.shape()?.to_vec();

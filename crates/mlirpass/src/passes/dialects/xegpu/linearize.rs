@@ -553,7 +553,7 @@ impl<'a> Rule<'a> for GatherToConditionalLoads {
             for (d, &n) in base_shape.iter().enumerate() {
                 if n == Dim::DYNAMIC {
                     let k = rw.create_value(&arith::Constant { value: Attribute::integer(d as i128, Type::Index), result: Type::Index, ..Default::default() }, op);
-                    basis.0.push(rw.create_value(&memref::DimOp { source: g.base, index: k, result: Type::Index, ..Default::default() }, op));
+                    basis.0.push(rw.create_value(&memref::DimOp { source: g.base, index: k, result: Ty::INDEX, ..Default::default() }, op));
                 }
                 basis.1.push(n);
             }

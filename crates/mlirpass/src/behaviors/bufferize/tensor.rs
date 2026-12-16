@@ -3,7 +3,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, TensorType, Type, ValueId};
+use mlircontext::{Dim, OpId, ShapedType, TensorType, Ty, Type, ValueId};
 use mlirformat::dialects::{bufferization, memref, tensor};
 
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, ViewTypes};
@@ -25,7 +25,7 @@ impl<'a> Bufferize<'a> for tensor::DimOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.source)?;
-        b.replace_with(op, &memref::DimOp { source, index: self.index, result: Type::Index, ..Default::default() });
+        b.replace_with(op, &memref::DimOp { source, index: self.index, result: Ty::INDEX, ..Default::default() });
         Ok(())
     }
 }
@@ -46,7 +46,7 @@ impl<'a> Bufferize<'a> for tensor::RankOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::RankOp { memref, result: Type::Index, ..Default::default() });
+        b.replace_with(op, &memref::RankOp { memref, result: Ty::INDEX, ..Default::default() });
         Ok(())
     }
 }
@@ -101,7 +101,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractOp {
 
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
-        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().interners().legacy_type(self.result).clone(), ..Default::default() });
+        b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: b.ssa().interners().legacy_ty(&b.ssa().interners().legacy_type(self.result)), ..Default::default() });
         Ok(())
     }
 }
@@ -237,7 +237,7 @@ impl<'a> Bufferize<'a> for tensor::ConcatOp {
             let (offs, static_offsets) = Ofr::split(&offsets);
             let (szs, static_sizes) = Ofr::split(&sizes);
             let (strs, static_strides) = Ofr::split(&strides);
-            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result, ..Default::default() };
+            let v = memref::SubViewOp { source: dst, offsets: offs, sizes: szs, strides: strs, static_offsets, static_sizes, static_strides, result: b.ssa().interners().legacy_ty(&result), ..Default::default() };
             let view = b.rw().create_value(&v, op);
             b.memcpy(src, view, op);
             offset = ComposedApply::new(b.rw(), op).apply(&sum, &[offset, size]);
@@ -253,5 +253,5 @@ fn mixed_size(b: &mut Bufferizer<'_, '_, '_>, buf: ValueId, i: usize, d: i64, be
         return Ofr::C(d);
     }
     let index = b.index(i as i64, before);
-    Ofr::V(b.rw().create_value(&memref::DimOp { source: buf, index, result: Type::Index, ..Default::default() }, before))
+    Ofr::V(b.rw().create_value(&memref::DimOp { source: buf, index, result: Ty::INDEX, ..Default::default() }, before))
 }

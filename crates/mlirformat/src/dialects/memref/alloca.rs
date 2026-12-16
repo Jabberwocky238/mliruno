@@ -15,5 +15,5 @@ pub struct AllocaOp {
     pub symbol_operands: Vec<ValueId>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub memref: Type<'static>,
+    pub memref: Ty,
 }

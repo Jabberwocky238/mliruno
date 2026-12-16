@@ -16,5 +16,5 @@ pub struct LoadOp {
     #[attr(default = "false")]
     pub invariant: Option<Attribute<'static>>,
     #[dtype(el = memref)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }

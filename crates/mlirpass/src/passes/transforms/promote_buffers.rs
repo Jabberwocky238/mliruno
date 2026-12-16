@@ -68,13 +68,13 @@ impl PromoteBuffersToStack {
 
     /// 上游 `defaultIsSmallAlloc`
     fn small(&self, ssa: &SsaCfg<'_>, a: OpId, alloc: &memref::AllocOp) -> bool {
-        let ty = &alloc.memref;
-        let Some(dims) = ty.dims() else { return false };
+        let ty = alloc.memref;
+        let Some(dims) = ssa.interners().legacy_type(ty).dims() else { return false };
         if dims.contains(&mlircontext::Dim::DYNAMIC) {
             return dims.len() <= self.max_rank && ssa.op(a).operands().iter().all(|&v| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<memref::RankOp>()));
         }
         let index_bits = u64::from(LlvmTypes::new(0).data_layout(ssa, a).index_bits());
-        let Some(bits) = Self::element_bits(ty.element_type(), index_bits) else { return false };
+        let Some(bits) = Self::element_bits(ssa.interners().legacy_type(ty).element_type(), index_bits) else { return false };
         let Some(n) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { return false };
         n.checked_mul(bits).is_some_and(|total| total <= self.max_bytes * 8)
     }

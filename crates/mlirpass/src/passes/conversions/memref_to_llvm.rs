@@ -644,7 +644,7 @@ impl MemRefToLlvm {
             return Some(true);
         }
         if let Some(x) = d.b.ssa.op(o).get::<memref::AllocaOp>() {
-            let lay = Layout::of(&t, &x.memref)?;
+            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.memref))?;
             if !lay.identity {
                 return None;
             }
@@ -660,7 +660,7 @@ impl MemRefToLlvm {
             if taken.iter().any(|n| n == callee) {
                 return None;
             }
-            let lay = Layout::of(&t, &x.memref)?;
+            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.memref))?;
             if !lay.identity {
                 return None;
             }
@@ -671,7 +671,7 @@ impl MemRefToLlvm {
             if self.aligned_alloc {
                 // 同 MLIR `AlignedAllocOpLowering`：对齐取属性，否则元素字节数向上取 2 的幂（至少 16）；
                 // 总字节数不是对齐的倍数时向上补齐
-                let Type::Shaped(s) = &x.memref else { return None };
+                let Type::Shaped(s) = d.b.ssa.interners().legacy_type(x.memref) else { return None };
                 let eb = type_bytes(&t, &s.elem)?;
                 let align = attr_align.unwrap_or_else(|| 16.max(eb.next_power_of_two() as i64));
                 let static_bytes = lay.sizes.iter().flatten().fold(eb, |a, &n| a.wrapping_mul(n as u64));
@@ -704,7 +704,7 @@ impl MemRefToLlvm {
             let (sizes, strides, total) = d.shape(&lay, &x.dynamic_sizes);
             let mut bytes = d.bytes(total, &lay.elem);
             // 同 MLIR `AllocOpLowering::getAlignment`：有 alignment 属性用它；元素不是标量（如 memref）时用元素的字节数
-            let scalar = matches!(&x.memref, Type::Shaped(s) if matches!(&*s.elem, Type::Integer { .. } | Type::Index | Type::Float(_)));
+            let scalar = matches!(d.b.ssa.interners().legacy_type(x.memref), Type::Shaped(s) if matches!(&*s.elem, Type::Integer { .. } | Type::Index | Type::Float(_)));
             let align = match attr_align {
                 Some(a) => Some(d.int(a)),
                 None if !scalar => Some(d.elem_bytes(&lay.elem)),
@@ -863,7 +863,7 @@ impl MemRefToLlvm {
         if let Some(x) = d.b.ssa.op(o).get::<memref::ReinterpretCastOp>() {
             // 同 MLIR `convertSourceMemRefToDescriptor` 的建 op 顺序：动态值（适配器里已转好）→ poison → 两个指针 →
             // 偏移 → 各维交替大小、步长，常量在用到时才建
-            let out = Layout::of(&t, &x.result)?;
+            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
             let offsets = Lazy::new(d, &x.static_offsets, &x.offsets);
             let sizes = Lazy::new(d, &x.static_sizes, &x.sizes);
             let strides = Lazy::new(d, &x.static_strides, &x.strides);
@@ -886,10 +886,10 @@ impl MemRefToLlvm {
         // 同 MLIR `MemRefCastOpLowering`：有秩之间描述符不变；有秩 → 无秩把描述符存到栈上；无秩 → 有秩从指针读出描述符
         if let Some(x) = d.b.ssa.op(o).get::<memref::CastOp>() {
             let src = d.b.ty(x.source);
-            let (su, du) = (t.is_unranked_memref(&src), t.is_unranked_memref(&x.dest));
+            let (su, du) = (t.is_unranked_memref(&src), t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.dest)));
             let v = match (su, du) {
                 (false, false) => {
-                    if t.convert(&src) != t.convert(&x.dest) {
+                    if t.convert(&src) != t.convert(d.b.ssa.interners().legacy_type(x.dest)) {
                         return None;
                     }
                     d.desc(x.source)?.0
@@ -903,7 +903,7 @@ impl MemRefToLlvm {
                 (true, false) => {
                     let (u, _) = d.udesc(x.source)?;
                     let p = d.get(u, &[1], t.ptr());
-                    let ty = t.memref_descriptor(&x.dest)?;
+                    let ty = t.memref_descriptor(d.b.ssa.interners().legacy_type(x.dest))?;
                     d.load(p, ty)
                 }
                 (true, true) => return None,
@@ -1063,7 +1063,7 @@ impl MemRefToLlvm {
         // 同 MLIR `ViewOpLowering`：对齐指针按字节偏移前移，偏移 0，大小静态取常量、动态依次取，步长按行主序
         if let Some(x) = d.b.ssa.op(o).get::<memref::ViewOp>() {
             let (m, src) = d.desc(x.source)?;
-            let out = Layout::of(&t, &x.result)?;
+            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
             if out.offset != Some(0) || out.strides.last().is_some_and(|s| *s != Some(1) && *s != Some(0)) {
                 return None;
             }
@@ -1116,7 +1116,7 @@ impl MemRefToLlvm {
             }
             // 建 op 顺序同上游 `convertSourceMemRefToDescriptor`：poison → 两个指针 → 偏移 → 各维从内到外大小、步长
             // （动态大小由 `memref.load` 从形状 memref 读，即按 load 的降级：gep 带 `inbounds|nuw`）
-            let out = Layout::of(&t, &x.result)?;
+            let out = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
             let ty = t.descriptor_in(out.sizes.len(), out.space);
             let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
@@ -1187,7 +1187,7 @@ impl MemRefToLlvm {
         // 同 MLIR `GetGlobalMemrefOpLowering`：对齐指针 = `getelementptr @g[0, 0, ..]`（秩 + 1 个 0），分配的指针是
         // 不会被释放的标记值 `0xdeadbeef`
         if let Some(x) = d.b.ssa.op(o).get::<memref::GetGlobalOp>() {
-            let lay = Layout::of(&t, &x.result)?;
+            let lay = Layout::of(&t, d.b.ssa.interners().legacy_type(x.result))?;
             // 同上游（AllocLike，sizeInBytes）：总字节数照样算出来，虽然用不上
             let (sizes, strides, total) = d.shape(&lay, &[]);
             d.bytes(total, &lay.elem);
@@ -1354,7 +1354,7 @@ impl MemRefToLlvm {
     /// `cmpxchg acq_rel monotonic`，失败带着读回的值重来；浮点按同宽整数比较交换
     fn generic_atomic_rmw(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::GenericAtomicRMWOp) -> Option<bool> {
         let t = self.types;
-        let value_ty = t.convert(&x.result);
+        let value_ty = t.convert(d.b.ssa.interners().legacy_type(x.result));
         let cmp_ty = match &value_ty {
             Type::Float(k) => Type::int(match k {
                 mlircontext::FloatKind::F16 | mlircontext::FloatKind::BF16 => 16,
@@ -1451,7 +1451,7 @@ impl MemRefToLlvm {
     /// 无秩时按秩在栈上开一块新的有秩描述符，指针 `addrspacecast` 后写进去，偏移、大小、步长整块 `memcpy`
     fn memory_space_cast(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::MemorySpaceCastOp) -> Option<bool> {
         let t = self.types;
-        if let Some(out) = Layout::of(&t, &x.dest) {
+        if let Some(out) = Layout::of(&t, d.b.ssa.interners().legacy_type(x.dest)) {
             let (m, lay) = d.desc(x.source)?;
             let rank = lay.sizes.len();
             let allocated = d.get(m, &[0], lay.ptr.clone());
@@ -1465,10 +1465,10 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if !t.is_unranked_memref(&x.dest) {
+        if !t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.dest)) {
             return None;
         }
-        let to_space = t.memref_space(&x.dest)?;
+        let to_space = t.memref_space(d.b.ssa.interners().legacy_type(x.dest))?;
         let (u, from_space) = d.udesc(x.source)?;
         let rank = d.get(u, &[0], t.index());
         let src = d.get(u, &[1], t.ptr());
@@ -1502,10 +1502,10 @@ impl MemRefToLlvm {
     /// `init → cond(i = 秩 - 1, 步长 = 1)`；`cond`: `i >= 0` 进 `body` 否则到后续块；`body` 写第 `i` 维后回 `cond`
     fn reshape_unranked(&self, d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::ReshapeOp, sh: ValueId, shl: &Layout) -> Option<bool> {
         let t = self.types;
-        if !t.is_unranked_memref(&x.result) {
+        if !t.is_unranked_memref(d.b.ssa.interners().legacy_type(x.result)) {
             return None;
         }
-        let space = t.memref_space(&x.result)?;
+        let space = t.memref_space(d.b.ssa.interners().legacy_type(x.result))?;
         let rank = d.get(sh, &[3, 0], t.index());
         let ty = t.unranked_descriptor();
         let mut target = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);

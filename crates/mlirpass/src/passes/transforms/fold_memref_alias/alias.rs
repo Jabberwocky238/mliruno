@@ -52,7 +52,7 @@ impl AliasOf {
     pub(super) fn keeps_trailing(&self, rw: &Rewriter<'_, '_>, accessed: usize) -> bool {
         match self {
             Self::SubView(x) => {
-                let Some(p) = SubViewParts::of(x) else { return false };
+                let Some(p) = SubViewParts::of(rw.ssa(), x) else { return false };
                 let n = p.strides.len();
                 if accessed > n || !p.strides[n - accessed..].iter().all(|s| *s == Ofr::C(1)) {
                     return false;

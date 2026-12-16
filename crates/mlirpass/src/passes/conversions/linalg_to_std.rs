@@ -118,7 +118,7 @@ impl Pass for LinalgToStandard {
                 if b.ssa.value(v).ty() == t {
                     args.push(v);
                 } else {
-                    args.push(b.value(&memref::CastOp { source: v, dest: t.clone(), ..Default::default() }, At::Before(o)));
+                    args.push(b.value(&memref::CastOp { source: v, dest: b.ssa.interners().legacy_ty(&t), ..Default::default() }, At::Before(o)));
                 }
             }
             let callee = Attribute::SymbolRef(alloc::vec![Str::from(name)].into());

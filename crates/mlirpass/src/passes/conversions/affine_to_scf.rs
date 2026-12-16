@@ -92,7 +92,8 @@ impl AffineToScf {
             } else if let Some(x) = b.ssa.op(o).get::<affine::LoadOp>() {
                 let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
                 let ty = b.ty(b.ssa.op(o).result(0));
-                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: ty, ..Default::default() }, at);
+                let result_ty = b.ssa.interners().legacy_ty(&ty);
+                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: result_ty, ..Default::default() }, at);
                 b.ssa.op_mut(o).replace(&[v]);
             } else if let Some(x) = b.ssa.op(o).get::<affine::StoreOp>() {
                 let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };

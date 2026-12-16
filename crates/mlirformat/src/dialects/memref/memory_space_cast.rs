@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct MemorySpaceCastOp {
     pub source: ValueId,
-    pub dest: Type<'static>,
+    pub dest: Ty,
 }

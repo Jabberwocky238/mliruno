@@ -76,13 +76,15 @@ impl Pass for BufferizationToMemRef {
                     continue;
                 }
                 let k = index(&mut rw, i as i64, at);
-                let dim = rw.create_at(&memref::DimOp { source: x.input, index: k, result: Type::Index, ..Default::default() }, at);
+                let dim = rw.create_at(&memref::DimOp { source: x.input, index: k, result: Ty::INDEX, ..Default::default() }, at);
                 dyn_sizes.push(rw.ssa().op(dim).result(0));
             }
-            let a = rw.create_at(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: alloc_ty.clone(), ..Default::default() }, at);
+            let memref_ty = rw.ssa().interners().legacy_ty(&alloc_ty);
+            let a = rw.create_at(&memref::AllocOp { dynamic_sizes: dyn_sizes, memref: memref_ty, ..Default::default() }, at);
             let mut alloc = rw.ssa().op(a).result(0);
             if alloc_ty != output {
-                let cast = rw.create_at(&memref::CastOp { source: alloc, dest: output.clone(), ..Default::default() }, at);
+                let dest_ty = rw.ssa().interners().legacy_ty(&output);
+                let cast = rw.create_at(&memref::CastOp { source: alloc, dest: dest_ty, ..Default::default() }, at);
                 alloc = rw.ssa().op(cast).result(0);
             }
             rw.create_at(&memref::CopyOp { source: x.input, target: alloc, ..Default::default() }, at);
@@ -110,10 +112,11 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let output = rw.ssa().interners().legacy_type(x.output).clone();
     let zero = index(rw, 0, at);
     let one = index(rw, 1, at);
-    let r = rw.create_at(&memref::RankOp { memref: x.input, result: Type::Index, ..Default::default() }, at);
+    let r = rw.create_at(&memref::RankOp { memref: x.input, result: Ty::INDEX, ..Default::default() }, at);
     let rank = rw.ssa().op(r).result(0);
     let shape_ty = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], Type::Index), LayoutMap::Identity, None);
-    let sh = rw.create_at(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: shape_ty, ..Default::default() }, at);
+    let memref_ty = rw.ssa().interners().legacy_ty(&shape_ty);
+    let sh = rw.create_at(&memref::AllocaOp { dynamic_sizes: vec![rank], memref: memref_ty, ..Default::default() }, at);
     let shape = rw.ssa().op(sh).result(0);
     let results_ty: Vec<Ty> = vec![Ty::INDEX];
     let f = rw.create_at(&scf::For { lower_bound: zero, upper_bound: rank, step: one, init_args: vec![one], results: results_ty, ..Default::default() }, at);
@@ -121,7 +124,7 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     let i = rw.add_arg(body, Type::Index);
     let acc = rw.add_arg(body, Type::Index);
     let end = At::End(body);
-    let d = rw.create_at(&memref::DimOp { source: x.input, index: i, result: Type::Index, ..Default::default() }, end);
+    let d = rw.create_at(&memref::DimOp { source: x.input, index: i, result: Ty::INDEX, ..Default::default() }, end);
     let d = rw.ssa().op(d).result(0);
     rw.create_at(&memref::StoreOp { value: d, memref: shape, indices: vec![i], ..Default::default() }, end);
     let m = rw.create_at(&arith::MulI { lhs: acc, rhs: d, result: Type::Index, ..Default::default() }, end);
@@ -129,8 +132,10 @@ fn unranked(rw: &mut Rewriter<'_, '_>, x: &bufferization::CloneOp, at: At) -> Va
     rw.create_at(&scf::YieldOp { results: vec![m], ..Default::default() }, end);
     let size = rw.ssa().op(f).result(0);
     let flat = BufferAnalysis::memref_of(&Type::tensor(&[i64::MIN], output.element_type().owned()), LayoutMap::Identity, None);
-    let a = rw.create_at(&memref::AllocOp { dynamic_sizes: vec![size], memref: flat, ..Default::default() }, at);
+    let memref_ty = rw.ssa().interners().legacy_ty(&flat);
+    let a = rw.create_at(&memref::AllocOp { dynamic_sizes: vec![size], memref: memref_ty, ..Default::default() }, at);
     let a = rw.ssa().op(a).result(0);
-    let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: output.clone(), ..Default::default() }, at);
+    let result_ty = rw.ssa().interners().legacy_ty(&output);
+    let re = rw.create_at(&memref::ReshapeOp { source: a, shape, result: result_ty, ..Default::default() }, at);
     rw.ssa().op(re).result(0)
 }

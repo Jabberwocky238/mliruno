@@ -386,7 +386,8 @@ fn elem_bytes(t: &Type<'_>) -> Option<i64> {
 /// 共享本地内存的 `alloca` + `create_mem_desc`
 fn slm(c: &mut Cx<'_, '_, '_>, shape: &[i64], elem: &Type<'_>, op: OpId) -> Option<ValueId> {
     let bytes = shape.iter().product::<i64>() * elem_bytes(elem)?;
-    let a = c.rw.create_value(&memref::AllocaOp { memref: slm_type(bytes), ..Default::default() }, op);
+    let slm = c.rw.ssa().interners().legacy_ty(&slm_type(bytes));
+    let a = c.rw.create_value(&memref::AllocaOp { memref: slm, ..Default::default() }, op);
     Some(c.rw.create_value(&xegpu::CreateMemDescOp { source: a, mem_desc: mem_desc_type(shape, elem), ..Default::default() }, op))
 }
 

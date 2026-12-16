@@ -50,7 +50,7 @@ impl<'a> Bufferize<'a> for tensor::CastOp {
             b.replace(op, &[buffer]);
             return Ok(());
         }
-        b.replace_with(op, &memref::CastOp { source: buffer, dest: ty, ..Default::default() });
+        b.replace_with(op, &memref::CastOp { source: buffer, dest: b.ssa().interners().legacy_ty(&ty), ..Default::default() });
         Ok(())
     }
 }
@@ -96,7 +96,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 }
                 t
             };
-            b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result, ..Default::default() });
+            b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result: b.ssa().interners().legacy_ty(&result), ..Default::default() });
             return Ok(());
         }
         let result = match ViewTypes::collapsed(&src_ty, &groups) {
@@ -111,7 +111,7 @@ impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
                 ViewTypes::collapsed(&ty, &groups).ok_or_else(|| BufferizeError::from(""))?
             }
         };
-        b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result, ..Default::default() });
+        b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result: b.ssa().interners().legacy_ty(&result), ..Default::default() });
         Ok(())
     }
 }
@@ -151,7 +151,7 @@ impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
             output_shape: self.output_shape.clone(),
             reassociation: self.reassociation.clone(),
             static_output_shape: self.static_output_shape.clone(),
-            result,
+            result: b.ssa().interners().legacy_ty(&result),
             ..Default::default()
         };
         b.replace_with(op, &e);
@@ -194,7 +194,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
             static_offsets: self.static_offsets.clone(),
             static_sizes: self.static_sizes.clone(),
             static_strides: self.static_strides.clone(),
-            result,
+            result: b.ssa().interners().legacy_ty(&result),
             ..Default::default()
         };
         b.replace_with(op, &v);
@@ -246,7 +246,7 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
             static_offsets: self.static_offsets.clone(),
             static_sizes: self.static_sizes.clone(),
             static_strides: self.static_strides.clone(),
-            result,
+            result: b.ssa().interners().legacy_ty(&result),
             ..Default::default()
         };
         let view = b.rw().create_value(&v, op);
@@ -312,7 +312,7 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
             static_offsets: self.static_offsets.clone(),
             static_sizes: self.static_sizes.clone(),
             static_strides: self.static_strides.clone(),
-            result,
+            result: b.ssa().interners().legacy_ty(&result),
             ..Default::default()
         };
         let view = b.rw().create_value(&v, at);
@@ -378,7 +378,7 @@ impl<'a> Bufferize<'a> for tensor::ReshapeOp {
             let buffer = b.ssa().interners().legacy_ty(&buffer);
             src = b.rw().create_value(&bufferization::ToBufferOp { tensor: copy, buffer, ..Default::default() }, op);
         }
-        b.replace_with(op, &memref::ReshapeOp { source: src, shape, result, ..Default::default() });
+        b.replace_with(op, &memref::ReshapeOp { source: src, shape, result: b.ssa().interners().legacy_ty(&result), ..Default::default() });
         Ok(())
     }
 }

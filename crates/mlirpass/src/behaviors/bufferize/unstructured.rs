@@ -126,7 +126,8 @@ impl<'s, 'a> Bufferizer<'_, 's, 'a> {
                 let tb = self.rw().create_at(&bufferization::ToBufferOp { tensor: x, buffer: buffer_ty, ..Default::default() }, at);
                 let mut y = self.ssa().op(tb).result(0);
                 if buf_ty != *ty {
-                    let c = self.rw().create_at(&memref::CastOp { source: y, dest: ty.clone(), ..Default::default() }, At::After(tb));
+                    let dest_ty = self.rw().ssa().interners().legacy_ty(&ty);
+                    let c = self.rw().create_at(&memref::CastOp { source: y, dest: dest_ty, ..Default::default() }, At::After(tb));
                     y = self.ssa().op(c).result(0);
                 }
                 new.push(y);

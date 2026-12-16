@@ -132,17 +132,20 @@ impl<'a> Ex<'_, '_, 'a> {
     fn rewrite(&mut self, o: OpId) -> Option<Vec<ValueId>> {
         if let Some(x) = self.b.ssa.op(o).get::<memref::SubViewOp>() {
             let m = self.subview(&x)?;
-            let v = self.reinterpret(&m, &x.result);
+            let h3 = self.b.ssa.interners().legacy_type(x.result).clone();
+            let v = self.reinterpret(&m, &h3);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::ExpandShapeOp>() {
             let m = self.expand(&x)?;
-            let v = self.reinterpret(&m, &x.result);
+            let h2 = self.b.ssa.interners().legacy_type(x.result).clone();
+            let v = self.reinterpret(&m, &h2);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::CollapseShapeOp>() {
             let m = self.collapse(&x)?;
-            let v = self.reinterpret(&m, &x.result);
+            let h1 = self.b.ssa.interners().legacy_type(x.result).clone();
+            let v = self.reinterpret(&m, &h1);
             return Some(self.replace(o, &[v]));
         }
         if let Some(x) = self.b.ssa.op(o).get::<memref::ExtractStridedMetadataOp>() {
@@ -222,7 +225,7 @@ impl<'a> Ex<'_, '_, 'a> {
     /// 新建源的 `extract_strided_metadata`，返回（op，秩）
     fn extract(&mut self, source: ValueId) -> Option<(OpId, usize)> {
         let ty = self.b.ty(source);
-        let (meta, rank) = StridedMetadata::op(source, &ty)?;
+        let (meta, rank) = StridedMetadata::op(self.b.ssa, source, &ty)?;
         let o = self.b.op(&meta, self.at);
         self.made.push(o);
         Some((o, rank))
@@ -242,7 +245,7 @@ impl<'a> Ex<'_, '_, 'a> {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                result: ty.clone(),
+                result: self.b.ssa.interners().legacy_ty(&ty),
                 ..Default::default()
             },
             self.at,
@@ -270,7 +273,7 @@ impl<'a> Ex<'_, '_, 'a> {
     fn subview(&mut self, x: &memref::SubViewOp) -> Option<Strided> {
         let (ex, _, src_strides, src_offset) = self.source_meta(x.source)?;
         let rank = src_strides.len();
-        let parts = SubViewParts::of(x)?;
+        let parts = SubViewParts::of(self.b.ssa, x)?;
         let (sub_offsets, sub_sizes, sub_strides) = (&parts.offsets, &parts.sizes, &parts.strides);
         let mut strides = Vec::with_capacity(rank);
         let mut expr = AffineExpr::Sym(0);
@@ -283,7 +286,7 @@ impl<'a> Ex<'_, '_, 'a> {
             values.push(src_strides[i]);
         }
         let offset = self.apply(&expr, &values);
-        let res_shape = shape_of(&x.result)?;
+        let res_shape = shape_of(self.b.ssa.interners().legacy_type(x.result))?;
         let dropped = parts.dropped_dims();
         let mut sizes = Vec::with_capacity(res_shape.len());
         let mut final_strides = Vec::with_capacity(res_shape.len());
@@ -305,7 +308,7 @@ impl<'a> Ex<'_, '_, 'a> {
     }
 
     fn expand(&mut self, x: &memref::ExpandShapeOp) -> Option<Strided> {
-        let out_rank = shape_of(&x.result)?.len();
+        let out_rank = shape_of(self.b.ssa.interners().legacy_type(x.result))?.len();
         let (ex, _, orig_strides, offset, scalar) = self.reshape_meta(x.src)?;
         let base = self.b.ssa.op(ex).result(0);
         if scalar {
@@ -333,7 +336,7 @@ impl<'a> Ex<'_, '_, 'a> {
     }
 
     fn collapse(&mut self, x: &memref::CollapseShapeOp) -> Option<Strided> {
-        let out_shape = shape_of(&x.result)?;
+        let out_shape = shape_of(self.b.ssa.interners().legacy_type(x.result))?;
         let (ex, orig_sizes, orig_strides, offset, scalar) = self.reshape_meta(x.src)?;
         let base = self.b.ssa.op(ex).result(0);
         if scalar {
@@ -343,7 +346,7 @@ impl<'a> Ex<'_, '_, 'a> {
         let src_ty = self.b.ty(x.src);
         let src_shape = shape_of(&src_ty)?;
         let (src_static_strides, _) = strides_offset(&src_ty)?;
-        let (out_static_strides, _) = strides_offset(&x.result)?;
+        let (out_static_strides, _) = strides_offset(self.b.ssa.interners().legacy_type(x.result))?;
         let groups = Reassociation::parse(&x.reassociation)?;
         let groups = groups.groups();
         let mut sizes = Vec::with_capacity(groups.len());
@@ -419,10 +422,10 @@ impl<'a> Ex<'_, '_, 'a> {
             self.b.ssa.op(d).get::<memref::AllocaOp>().map(|a| (a.memref, a.dynamic_sizes))
         };
         if let Some((ty, dynamic)) = alloc_like {
-            if !identity_layout(&ty) {
+            if !identity_layout(self.b.ssa.interners().legacy_type(ty)) {
                 return None;
             }
-            let shape = shape_of(&ty)?;
+            let shape = shape_of(self.b.ssa.interners().legacy_type(ty))?;
             let rank = shape.len();
             let mut dyn_it = dynamic.iter();
             let sizes: Vec<Ofr> = shape.iter().map(|s| s.map_or_else(|| Ofr::V(*dyn_it.next().expect("动态大小个数对得上")), Ofr::C)).collect();
@@ -449,10 +452,10 @@ impl<'a> Ex<'_, '_, 'a> {
             return Some(out);
         }
         if let Some(g) = self.b.ssa.op(d).get::<memref::GetGlobalOp>() {
-            if !identity_layout(&g.result) {
+            if !identity_layout(self.b.ssa.interners().legacy_type(g.result)) {
                 return None;
             }
-            let shape: Vec<i64> = shape_of(&g.result)?.into_iter().collect::<Option<_>>()?;
+            let shape: Vec<i64> = shape_of(self.b.ssa.interners().legacy_type(g.result))?.into_iter().collect::<Option<_>>()?;
             let mut strides = alloc::vec![1i64; shape.len()];
             for i in (0..shape.len().saturating_sub(1)).rev() {
                 strides[i] = strides[i + 1] * shape[i + 1];
@@ -472,7 +475,7 @@ impl<'a> Ex<'_, '_, 'a> {
             return Some(self.b.ssa.op(ex).results().to_vec());
         }
         if let Some(r) = self.b.ssa.op(d).get::<memref::ReinterpretCastOp>() {
-            let rank = shape_of(&r.result)?.len();
+            let rank = shape_of(self.b.ssa.interners().legacy_type(r.result))?.len();
             let (ex, _) = self.extract(r.source)?;
             let mut out = alloc::vec![self.b.ssa.op(ex).result(0)];
             let off = *Ofr::mixed_attr(&r.static_offsets, &r.offsets).first()?;
@@ -492,7 +495,8 @@ impl<'a> Ex<'_, '_, 'a> {
             let mut out = self.b.ssa.op(ex).results().to_vec();
             if base_used {
                 let bt = self.b.ty(self.b.ssa.op(o).result(0));
-                let mc = self.b.op(&memref::MemorySpaceCastOp { source: out[0], dest: bt, ..Default::default() }, self.at);
+                let dest_ty = self.b.ssa.interners().legacy_ty(&bt);
+                let mc = self.b.op(&memref::MemorySpaceCastOp { source: out[0], dest: dest_ty, ..Default::default() }, self.at);
                 self.made.push(mc);
                 out[0] = self.b.ssa.op(mc).result(0);
             }

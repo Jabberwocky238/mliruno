@@ -198,7 +198,7 @@ impl Pass for NvgpuOptimizeSharedMemory {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _: &dyn Exec) -> Result<(), PassError> {
-        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(&a.memref)).map(|_| ssa.op(o).result(0))).collect();
+        let allocs: Vec<ValueId> = ssa.op(op).preorder().filter_map(|o| ssa.op(o).get::<memref::AllocOp>().filter(|a| shared(ssa.interners().legacy_type(a.memref))).map(|_| ssa.op(o).result(0))).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
         for m in allocs {
             if !optimize(cx, &mut rw, op, m) {

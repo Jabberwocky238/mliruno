@@ -13,5 +13,5 @@ pub struct ExpandShapeOp {
     pub reassociation: Attribute<'static>,
     #[attr(dense = "i64")]
     pub static_output_shape: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

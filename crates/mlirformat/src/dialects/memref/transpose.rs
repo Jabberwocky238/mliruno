@@ -14,7 +14,7 @@ pub struct TransposeOp {
     #[name = "in"]
     pub in_: ValueId,
     pub permutation: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for TransposeOp {
@@ -35,7 +35,7 @@ impl<'a> IRParse<'a> for TransposeOp {
         p.expect(":")?;
         let in_ty = p.ty()?.into_static();
         p.expect_lit("to")?;
-        op.result = p.ty()?.into_static();
+        op.result = ssa.interners().legacy_ty(&p.ty()?);
         p.typed(ssa, op.in_, in_ty);
         Ok(op)
     }
@@ -51,7 +51,7 @@ impl IRPrint for TransposeOp {
         };
         let mut out = format!(" {} {map}", p.value(self.in_));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {} to {}", ssa.value(self.in_).ty(), self.result));
+        out.push_str(&format!(" : {} to {}", ssa.value(self.in_).ty(), ssa.interners().legacy_type(self.result)));
         out
     }
 }

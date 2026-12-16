@@ -778,12 +778,12 @@ impl Dealloc<'_, '_, '_> {
             let mut src = m;
             let mut rank = ty.dims().map_or(0, |d| d.len());
             if ty.dims().is_none() {
-                let c = memref::ReinterpretCastOp { source: m, static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]), result: scalar.clone(), ..Default::default() };
+                let c = memref::ReinterpretCastOp { source: m, static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]), result: self.rw.ssa().interners().legacy_ty(&scalar), ..Default::default() };
                 let c = self.rw.create_at(&c, at);
                 src = self.result(c, 0);
                 rank = 0;
             }
-            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: scalar, offset: Type::Index, sizes: vec![Type::Index; rank], strides: vec![Type::Index; rank], ..Default::default() };
+            let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: self.rw.ssa().interners().legacy_ty(&scalar), offset: self.rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![self.rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
             let md = self.rw.create_at(&md, at);
             memrefs.push(self.result(md, 0));
             conds.push(ind);

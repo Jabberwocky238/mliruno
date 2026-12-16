@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Dim, MemRefType, ShapedType};
 use mlirformat::dialects::memref;
+use mlirformat::SsaCfg;
 
 use crate::passes::affine_apply::Ofr;
 
@@ -16,8 +17,8 @@ pub(crate) struct SubViewParts {
 }
 
 impl SubViewParts {
-    pub(crate) fn of(x: &memref::SubViewOp) -> Option<Self> {
-        let result = MemRefType::try_from(&x.result).ok()?.shape()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
+    pub(crate) fn of(ssa: &SsaCfg<'_>, x: &memref::SubViewOp) -> Option<Self> {
+        let result = MemRefType::try_from(ssa.interners().legacy_type(x.result)).ok()?.shape()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
         Some(Self {
             offsets: Ofr::mixed_attr(&x.static_offsets, &x.offsets),
             sizes: Ofr::mixed_attr(&x.static_sizes, &x.sizes),

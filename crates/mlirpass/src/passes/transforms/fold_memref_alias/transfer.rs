@@ -121,7 +121,7 @@ where
         };
         let def = rw.ssa().op(d);
         let (source, indices, map) = if let Some(x) = def.get::<memref::SubViewOp>() {
-            let Some(p) = SubViewParts::of(&x) else { return false };
+            let Some(p) = SubViewParts::of(rw.ssa(), &x) else { return false };
             if vec_rank > p.strides.len() || !p.strides[p.strides.len() - vec_rank..].iter().all(|s| *s == Ofr::C(1)) {
                 return false;
             }

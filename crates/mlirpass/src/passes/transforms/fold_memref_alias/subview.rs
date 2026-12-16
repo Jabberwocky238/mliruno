@@ -17,7 +17,7 @@ impl<'a> Rule<'a> for SubViewOfSubView {
     fn rewrite(&self, x: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(d) = rw.ssa().value(x.source).defining_op() else { return false };
         let Some(src) = rw.ssa().op(d).get::<memref::SubViewOp>() else { return false };
-        let (Some(p), Some(c)) = (SubViewParts::of(&src), SubViewParts::of(x)) else { return false };
+        let (Some(p), Some(c)) = (SubViewParts::of(rw.ssa(), &src), SubViewParts::of(rw.ssa(), x)) else { return false };
         let dropped = p.dropped_dims();
         let n = p.offsets.len();
         let (s0, s1, s2) = (AffineExpr::Sym(0), AffineExpr::Sym(1), AffineExpr::Sym(2));

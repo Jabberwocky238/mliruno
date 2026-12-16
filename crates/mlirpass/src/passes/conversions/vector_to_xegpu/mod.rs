@@ -17,7 +17,7 @@ mod transfer;
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, MemRefType, OpId, Type, ValueId};
+use mlircontext::{Attribute, Dim, MemRefType, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, memref, xegpu};
 use mlirformat::{Exec, SsaCfg};
 
@@ -129,7 +129,7 @@ fn shared_memory(ty: &Type<'_>) -> bool {
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)
 fn metadata(rw: &mut Rewriter<'_, '_>, src: ValueId, before: OpId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)> {
-    let (op, rank) = StridedMetadata::op(src, &rw.ty_of(src))?;
+    let (op, rank) = StridedMetadata::op(rw.ssa(), src, &rw.ty_of(src))?;
     let m = rw.create(&op, before);
     let rs = rw.ssa().op(m).results().to_vec();
     Some((rs[0], rs[1], rs[2..2 + rank].to_vec(), rs[2 + rank..2 + 2 * rank].to_vec()))
@@ -161,7 +161,7 @@ fn to_target_rank(rw: &mut Rewriter<'_, '_>, src: ValueId, offsets: Vec<Ofr>, ta
     let result = ViewTypes::subview(&ty, &stat(&sub_offsets), &stat(&sub_sizes), &alloc::vec![1; rank], &result_shape)?;
     let (offs, static_offsets) = split_mixed(&sub_offsets);
     let (sizes, static_sizes) = split_mixed(&sub_sizes);
-    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&alloc::vec![1; rank]), result, ..Default::default() };
+    let sv = memref::SubViewOp { source: src, offsets: offs, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&alloc::vec![1; rank]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
     let v = rw.create_value(&sv, before);
     Some((v, offsets[combined..].to_vec()))
 }
@@ -177,7 +177,7 @@ fn nd_desc(rw: &mut Rewriter<'_, '_>, desc: Type<'static>, src: ValueId, before:
         return Some(rw.create_value(&xegpu::CreateNdDescOp { source: src, tensor_desc: desc, ..Default::default() }, before));
     }
     let (base, off, sizes_v, strides_v) = metadata(rw, src, before)?;
-    let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Type::Index, ..Default::default() }, before);
+    let addr = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
     let bytes = i64::from(ty.element_type().bit_width()? / 8);
     let k = index(rw, bytes, before);
     let off_bytes = rw.create_value(&arith::MulI { lhs: off, rhs: k, result: Type::Index, ..Default::default() }, before);
@@ -220,7 +220,7 @@ fn memref_meta(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> Option
 
 /// memref 的 i64 基址（MLIR `memrefToIndexPtr`）
 fn index_ptr(rw: &mut Rewriter<'_, '_>, base: ValueId, before: OpId) -> ValueId {
-    let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Type::Index, ..Default::default() }, before);
+    let p = rw.create_value(&memref::ExtractAlignedPointerAsIndexOp { source: base, aligned_pointer: Ty::INDEX, ..Default::default() }, before);
     rw.create_value(&arith::IndexCast { input: p, out: Type::int(64), ..Default::default() }, before)
 }
 

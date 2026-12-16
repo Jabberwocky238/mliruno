@@ -224,9 +224,10 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
             }
             let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
             let alloc_ty = BufferAnalysis::memref_of(&ty, LayoutMap::Identity, space);
-            let mut out = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, memref: alloc_ty, ..Default::default() }, c);
+            let memref_ty = self.rw.ssa().interners().legacy_ty(&alloc_ty);
+            let mut out = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, memref: memref_ty, ..Default::default() }, c);
             if !Self::identity(&ty) {
-                out = self.rw.create_value(&memref::CastOp { source: out, dest: ty, ..Default::default() }, c);
+                out = self.rw.create_value(&memref::CastOp { source: out, dest: self.rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, c);
             }
             self.rw.replace_all_uses(r, out);
             outs.push(out);

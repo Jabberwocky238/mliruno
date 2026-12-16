@@ -8,13 +8,13 @@ use super::*;
 )]
 pub struct ExtractStridedMetadataOp {
     pub source: ValueId,
-    pub base_buffer: Type<'static>,
+    pub base_buffer: Ty,
     #[dtype(is = index)]
-    pub offset: Type<'static>,
+    pub offset: Ty,
     #[dtype(is = index)]
-    pub sizes: Vec<Type<'static>>,
+    pub sizes: Vec<Ty>,
     #[dtype(is = index)]
-    pub strides: Vec<Type<'static>>,
+    pub strides: Vec<Ty>,
 }
 
 /// MLIR 的 `getAsmResultNames`：`%base_buffer`、`%offset`，有维度时再加 `%sizes`、`%strides`（各组第一个）

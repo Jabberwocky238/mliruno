@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Type, ValueId};
+use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Ty, Type, ValueId};
 use mlirformat::dialects::{arith, bufferization, memref};
 
 use super::memref_cast::MemRefCast;
@@ -23,17 +23,18 @@ impl BufferCast<'_, '_, '_> {
             return None;
         }
         if MemRefCast::compatible(&src, &dest) && MemRefCast::guaranteed(&src, &dest) {
-            return Some(self.rw.create_value(&memref::CastOp { source: v, dest, ..Default::default() }, before));
+            return Some(self.rw.create_value(&memref::CastOp { source: v, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, before));
         }
         let mut dynamic = Vec::new();
         for (i, d) in dest.shape().unwrap_or_default().iter().enumerate() {
             if matches!(d, mlircontext::Dim::Dynamic) {
                 let index = self.rw.create_value(&arith::Constant { value: Attribute::index(i as i64), result: Type::Index, ..Default::default() }, before);
-                dynamic.push(self.rw.create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before));
+                dynamic.push(self.rw.create_value(&memref::DimOp { source: v, index, result: Ty::INDEX, ..Default::default() }, before));
             }
         }
         let alignment = (self.alignment != 0).then(|| Attribute::i64(self.alignment as i64));
-        let copy = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: dest, ..Default::default() }, before);
+        let memref_ty = self.rw.ssa().interners().legacy_ty(&dest);
+        let copy = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: memref_ty, ..Default::default() }, before);
         self.rw.create(&memref::CopyOp { source: v, target: copy, ..Default::default() }, before);
         Some(copy)
     }
@@ -58,7 +59,7 @@ impl BufferCast<'_, '_, '_> {
         } else if unranked(&src) && ranked(&dest) {
             return false;
         } else {
-            self.rw.create_value(&memref::CastOp { source: tt.buffer, dest, ..Default::default() }, op)
+            self.rw.create_value(&memref::CastOp { source: tt.buffer, dest: self.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, op)
         };
         self.rw.replace(op, &[replacement]);
         true

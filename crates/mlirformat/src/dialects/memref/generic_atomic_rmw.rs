@@ -12,7 +12,7 @@ pub struct GenericAtomicRMWOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub atomic_body: RegionId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 impl<'a> IRParse<'a> for GenericAtomicRMWOp {
@@ -22,7 +22,7 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
         op.indices = p.list("]", |p| p.value(ssa))?;
         p.expect(":")?;
         let memref_ty = p.ty()?.into_static();
-        op.result = memref_ty.element_type().clone();
+        op.result = ssa.interners().legacy_ty(memref_ty.element_type());
         p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Type::Index);

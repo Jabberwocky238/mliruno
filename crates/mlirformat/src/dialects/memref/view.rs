@@ -12,5 +12,5 @@ pub struct ViewOp {
     pub byte_shift: ValueId,
     #[dtype(is = index)]
     pub sizes: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

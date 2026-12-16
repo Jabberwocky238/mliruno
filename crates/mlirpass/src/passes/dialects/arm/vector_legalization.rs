@@ -565,7 +565,7 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
             static_offsets: Attribute::dense_i64(&dyns),
             static_sizes: Attribute::dense_i64(&dyns),
             static_strides: Attribute::dense_i64(&dyns),
-            result: sub_ty.clone(),
+            result: at.rw.ssa().interners().legacy_ty(&sub_ty),
             ..Default::default()
         };
         let sub = at.rw.create_value(&sub, op);
@@ -579,7 +579,8 @@ impl<'a> Rule<'a> for LiftIllegalTranspose {
         });
         let Some(tr_ty) = ViewTypes::transposed(&sub_ty, &perm) else { return false };
         let pmap = AffineMap { dims: rank as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
-        let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: Attribute::from(&pmap), result: tr_ty, ..Default::default() }, op);
+        let h2 = at.rw.ssa().interners().legacy_ty(&tr_ty);
+        let tr = at.rw.create_value(&mlirformat::dialects::memref::TransposeOp { in_: sub, permutation: Attribute::from(&pmap), result: h2, ..Default::default() }, op);
         let in_bounds = match &read.in_bounds {
             Attribute::Array(xs) if xs.len() == rank => Attribute::Array(perm.iter().map(|&p| xs[p].clone()).collect()),
             a => a.clone(),
@@ -723,7 +724,8 @@ impl<'a> Rule<'a> for ColumnReadToLoop {
         let y = at.rw.create_at(&scf::YieldOp::default(), At::End(body));
         let mut inner = At2 { rw: at.rw, before: y, vscale: None };
         let i0 = inner.add(iv, r.indices[0]);
-        let ld = memref::LoadOp { memref: r.base, indices: vec![i0, r.indices[1]], result: elem, ..Default::default() };
+        let h1 = inner.rw.ssa().interners().legacy_ty(&elem);
+        let ld = memref::LoadOp { memref: r.base, indices: vec![i0, r.indices[1]], result: h1, ..Default::default() };
         let x = inner.rw.create_value(&ld, y);
         let ins = vector::InsertOp { value_to_store: x, dest: acc, dynamic_position: vec![iv], static_position: Attribute::dense_i64(&[Dim::DYNAMIC]), result: col_ty, ..Default::default() };
         let nv = inner.rw.create_value(&ins, y);

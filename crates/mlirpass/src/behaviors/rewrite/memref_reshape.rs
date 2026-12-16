@@ -40,15 +40,15 @@ impl MemReshape {
 
     fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[Bound], result: Type<'static>, before: OpId) -> ValueId {
         let (output_shape, static_output_shape) = split(shape);
-        rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(gs), static_output_shape, result, ..Default::default() }, before)
+        rw.create_value(&memref::ExpandShapeOp { src, output_shape, reassociation: groups_attr(gs), static_output_shape, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
     }
 
     fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: Type<'static>, before: OpId) -> ValueId {
-        rw.create_value(&memref::CollapseShapeOp { src, reassociation: groups_attr(gs), result, ..Default::default() }, before)
+        rw.create_value(&memref::CollapseShapeOp { src, reassociation: groups_attr(gs), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
     }
 
     fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) -> ValueId {
-        rw.create_value(&memref::CastOp { source: v, dest: ty, ..Default::default() }, before)
+        rw.create_value(&memref::CastOp { source: v, dest: rw.ssa().interners().legacy_ty(&ty), ..Default::default() }, before)
     }
 }
 
@@ -61,13 +61,13 @@ impl<'a> Rule<'a> for ComposeExpandOfExpand {
     fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.src).defining::<memref::ExpandShapeOp>() else { return false };
         let ssa = rw.ssa();
-        if MemReshape::non_identity(ssa.value(inner.src).ty()) || MemReshape::non_identity(ssa.value(r.src).ty()) || MemReshape::non_identity(&r.result) {
+        if MemReshape::non_identity(ssa.value(inner.src).ty()) || MemReshape::non_identity(ssa.value(r.src).ty()) || MemReshape::non_identity(rw.ssa().interners().legacy_type(r.result)) {
             return false;
         }
         let (Some(a), Some(b)) = (groups(&inner.reassociation), groups(&r.reassociation)) else { return false };
         let Some(gs) = compose(&a, &b) else { return false };
         let shape = mixed(&r.static_output_shape, &r.output_shape);
-        let v = MemReshape::expand(rw, inner.src, &gs, &shape, r.result.clone(), op);
+        let v = MemReshape::expand(rw, inner.src, &gs, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }
@@ -82,12 +82,12 @@ impl<'a> Rule<'a> for ComposeCollapseOfCollapse {
     fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.src).defining::<memref::CollapseShapeOp>() else { return false };
         let ssa = rw.ssa();
-        if MemReshape::non_identity(ssa.value(inner.src).ty()) || MemReshape::non_identity(ssa.value(r.src).ty()) || MemReshape::non_identity(&r.result) {
+        if MemReshape::non_identity(ssa.value(inner.src).ty()) || MemReshape::non_identity(ssa.value(r.src).ty()) || MemReshape::non_identity(rw.ssa().interners().legacy_type(r.result)) {
             return false;
         }
         let (Some(a), Some(b)) = (groups(&inner.reassociation), groups(&r.reassociation)) else { return false };
         let Some(gs) = compose(&a, &b) else { return false };
-        let v = MemReshape::collapse(rw, inner.src, &gs, r.result.clone(), op);
+        let v = MemReshape::collapse(rw, inner.src, &gs, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }
@@ -102,22 +102,22 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpand {
     fn rewrite(&self, r: &memref::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.src).defining::<memref::ExpandShapeOp>() else { return false };
         let src_ty = rw.ssa().value(e.src).ty().clone().into_static();
-        if MemReshape::non_identity(rw.ssa().value(r.src).ty()) || MemReshape::non_identity(&src_ty) || MemReshape::non_identity(&e.result) || src_ty == r.result {
+        if MemReshape::non_identity(rw.ssa().value(r.src).ty()) || MemReshape::non_identity(&src_ty) || MemReshape::non_identity(rw.ssa().interners().legacy_type(e.result)) || src_ty == rw.ssa().interners().legacy_type(r.result).clone() {
             return false;
         }
-        let (Some(src), Some(res), Some(eg), Some(cg)) = (MemReshape::shape(&src_ty), MemReshape::shape(&r.result), groups(&e.reassociation), groups(&r.reassociation)) else {
+        let (Some(src), Some(res), Some(eg), Some(cg)) = (MemReshape::shape(&src_ty), MemReshape::shape(rw.ssa().interners().legacy_type(r.result)), groups(&e.reassociation), groups(&r.reassociation)) else {
             return false;
         };
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
         let Some(composed) = ReshapeCompose::collapse_of_expand(higher, lower) else { return false };
         let v = if src.len() > res.len() {
-            MemReshape::collapse(rw, e.src, &composed, r.result.clone(), op)
+            MemReshape::collapse(rw, e.src, &composed, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else if src.len() < res.len() {
             let orig = mixed(&e.static_output_shape, &e.output_shape);
             let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
-            MemReshape::expand(rw, e.src, &composed, &shape, r.result.clone(), op)
+            MemReshape::expand(rw, e.src, &composed, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else {
-            MemReshape::cast(rw, e.src, r.result.clone(), op)
+            MemReshape::cast(rw, e.src, rw.ssa().interners().legacy_type(r.result).clone(), op)
         };
         rw.replace(op, &[v]);
         true
@@ -133,18 +133,18 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
     fn rewrite(&self, r: &memref::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.src).defining::<memref::CollapseShapeOp>() else { return false };
         let src_ty = rw.ssa().value(c.src).ty().clone().into_static();
-        let (Some(src), Some(res)) = (MemReshape::shape(&src_ty), MemReshape::shape(&r.result)) else { return false };
-        if MemReshape::non_identity(rw.ssa().value(r.src).ty()) || MemReshape::non_identity(&src_ty) || MemReshape::non_identity(&c.result) {
+        let (Some(src), Some(res)) = (MemReshape::shape(&src_ty), MemReshape::shape(rw.ssa().interners().legacy_type(r.result))) else { return false };
+        if MemReshape::non_identity(rw.ssa().value(r.src).ty()) || MemReshape::non_identity(&src_ty) || MemReshape::non_identity(rw.ssa().interners().legacy_type(c.result)) {
             // 上游 `CastOp::areCastCompatible`：元素、内存空间、秩相同，各维相同或一边动态（布局另比）
             let compatible = src.len() == res.len()
                 && !src.contains(&DYNAMIC)
-                && src_ty.element_type() == r.result.element_type()
+                && src_ty.element_type() == rw.ssa().interners().legacy_type(r.result).element_type()
                 && src.iter().zip(&res).all(|(&a, &b)| a == b || b == DYNAMIC)
-                && MemRefType::try_from(&src_ty).ok().map(|m| m.memory_space().cloned()) == MemRefType::try_from(&r.result).ok().map(|m| m.memory_space().cloned());
+                && MemRefType::try_from(&src_ty).ok().map(|m| m.memory_space().cloned()) == MemRefType::try_from(rw.ssa().interners().legacy_type(r.result)).ok().map(|m| m.memory_space().cloned());
             if !compatible {
                 return false;
             }
-            let v = MemReshape::cast(rw, c.src, r.result.clone(), op);
+            let v = MemReshape::cast(rw, c.src, rw.ssa().interners().legacy_type(r.result).clone(), op);
             rw.replace(op, &[v]);
             return true;
         }
@@ -154,11 +154,11 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapse {
         }
         let v = if src.len() > res.len() {
             let Some(gs) = collapsing_groups(&cg, &eg, &src, &res) else { return false };
-            MemReshape::collapse(rw, c.src, &gs, r.result.clone(), op)
+            MemReshape::collapse(rw, c.src, &gs, rw.ssa().interners().legacy_type(r.result).clone(), op)
         } else {
             let Some(gs) = collapsing_groups(&eg, &cg, &res, &src) else { return false };
             let shape = mixed(&r.static_output_shape, &r.output_shape);
-            MemReshape::expand(rw, c.src, &gs, &shape, r.result.clone(), op)
+            MemReshape::expand(rw, c.src, &gs, &shape, rw.ssa().interners().legacy_type(r.result).clone(), op)
         };
         rw.replace(op, &[v]);
         true
@@ -195,13 +195,13 @@ impl<'a> Rule<'a> for ExpandShapeOpMemRefCastFolder {
             }
         }
         let Some(ty) = ViewTypes::expanded(&src_ty, &sizes, &gs) else { return false };
-        if ty == r.result {
+        if ty == rw.ssa().interners().legacy_type(r.result).clone() {
             let new = memref::ExpandShapeOp { src: source, ..r.clone() };
             rw.update(op, &new);
             return true;
         }
         let n = MemReshape::expand(rw, source, &gs, &shape, ty, op);
-        let v = MemReshape::cast(rw, n, r.result.clone(), op);
+        let v = MemReshape::cast(rw, n, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }
@@ -218,13 +218,13 @@ impl<'a> Rule<'a> for CollapseShapeOpMemRefCastFolder {
         let Some(gs) = groups(&r.reassociation) else { return false };
         let src_ty = rw.ssa().value(source).ty().clone().into_static();
         let Some(ty) = ViewTypes::collapsed(&src_ty, &gs) else { return false };
-        if ty == r.result {
+        if ty == rw.ssa().interners().legacy_type(r.result).clone() {
             let new = memref::CollapseShapeOp { src: source, ..r.clone() };
             rw.update(op, &new);
             return true;
         }
         let n = MemReshape::collapse(rw, source, &gs, ty, op);
-        let v = MemReshape::cast(rw, n, r.result.clone(), op);
+        let v = MemReshape::cast(rw, n, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[v]);
         true
     }

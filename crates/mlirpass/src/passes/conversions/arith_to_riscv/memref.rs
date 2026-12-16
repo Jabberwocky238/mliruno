@@ -214,11 +214,11 @@ pub(super) fn frame_objects<X: RvXlen>(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let mut off = 0u64;
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<memref::AllocaOp>() else { continue };
-        if !a.dynamic_sizes.is_empty() || !a.symbol_operands.is_empty() || layout(&a.memref).is_none() {
+        if !a.dynamic_sizes.is_empty() || !a.symbol_operands.is_empty() || layout(rw.ssa().interners().legacy_type(a.memref)).is_none() {
             continue;
         }
-        let Some((bytes, _)) = element::<X>(&a.memref) else { continue };
-        let Some(dims) = a.memref.dims() else { continue };
+        let Some((bytes, _)) = element::<X>(rw.ssa().interners().legacy_type(a.memref)) else { continue };
+        let Some(dims) = rw.ssa().interners().legacy_type(a.memref).dims() else { continue };
         let Some(count) = dims.iter().try_fold(1u64, |n, &d| n.checked_mul(u64::try_from(d).ok()?)) else { continue };
         let align = match &a.alignment {
             Some(a @ Attribute::Int { .. }) => a.as_i64().and_then(|v| u64::try_from(v).ok()).unwrap_or(1).max(bytes),
@@ -241,7 +241,7 @@ impl<'a, X: RvXlen> Rule<'a> for SubView<X> {
     fn rewrite(&self, r: &memref::SubViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.source).ty().clone();
         let (Some((strides, _)), Some((bytes, _))) = (layout(&ty), element::<X>(&ty)) else { return false };
-        if layout(&r.result).is_none() {
+        if layout(rw.ssa().interners().legacy_type(r.result)).is_none() {
             return false;
         }
         let Some(ix) = mixed(&r.static_offsets, &r.offsets) else { return false };
@@ -278,7 +278,7 @@ impl<'a, X: RvXlen> Rule<'a> for ReinterpretCast<X> {
     type Root = memref::ReinterpretCastOp;
 
     fn rewrite(&self, r: &memref::ReinterpretCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if layout(&r.result).is_none() {
+        if layout(rw.ssa().interners().legacy_type(r.result)).is_none() {
             return false;
         }
         let Some([to]) = r.static_offsets.ints().and_then(|v| <[i64; 1]>::try_from(v).ok()) else { return false };
@@ -322,7 +322,8 @@ impl<'a, X: RvXlen> Rule<'a> for CastOp<X> {
     type Root = memref::CastOp;
 
     fn rewrite(&self, r: &memref::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.source, &r.dest)
+        let h3 = rw.ssa().interners().legacy_type(r.dest).clone();
+        same::<X>(rw, op, r.source, &h3)
     }
 }
 
@@ -335,7 +336,8 @@ impl<'a, X: RvXlen> Rule<'a> for MemorySpaceCast<X> {
     type Root = memref::MemorySpaceCastOp;
 
     fn rewrite(&self, r: &memref::MemorySpaceCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.source, &r.dest)
+        let h2 = rw.ssa().interners().legacy_type(r.dest).clone();
+        same::<X>(rw, op, r.source, &h2)
     }
 }
 
@@ -348,7 +350,8 @@ impl<'a, X: RvXlen> Rule<'a> for AssumeAlignment<X> {
     type Root = memref::AssumeAlignmentOp;
 
     fn rewrite(&self, r: &memref::AssumeAlignmentOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        same::<X>(rw, op, r.memref, &r.result)
+        let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+        same::<X>(rw, op, r.memref, &h1)
     }
 }
 
@@ -363,7 +366,7 @@ impl<'a, X: RvXlen> Rule<'a> for GetGlobal<X> {
     fn rewrite(&self, r: &memref::GetGlobalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.name else { return false };
         let Some(name) = path.last() else { return false };
-        let (Some((_, off)), Some((bytes, _))) = (layout(&r.result), element::<X>(&r.result)) else { return false };
+        let (Some((_, off)), Some((bytes, _))) = (layout(rw.ssa().interners().legacy_type(r.result)), element::<X>(rw.ssa().interners().legacy_type(r.result))) else { return false };
         if off == Dim::DYNAMIC {
             return false;
         }

@@ -27,7 +27,8 @@ fn leaf(a: &Attribute<'_>) -> Result<String, BufferizeError> {
 
 fn get_global(b: &mut Bufferizer<'_, '_, '_>, global: &Attribute<'_>, tensor: &Type<'_>, before: OpId) -> Result<ValueId, BufferizeError> {
     let name = Attribute::SymbolRef(alloc::vec![leaf(global)?.into()]);
-    Ok(b.rw().create_value(&memref::GetGlobalOp { name, result: identity_memref(tensor), ..Default::default() }, before))
+    let result = b.rw().ssa().interners().legacy_ty(&identity_memref(tensor));
+    Ok(b.rw().create_value(&memref::GetGlobalOp { name, result, ..Default::default() }, before))
 }
 
 impl<'a> Bufferize<'a> for ml_program::GlobalOp {

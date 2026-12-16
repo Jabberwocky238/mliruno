@@ -692,17 +692,19 @@ impl Emu<'_, '_, '_> {
             return Some(Done::Replace(self.rw.ssa().op(n).results().to_vec()));
         }
         if let Some(x) = op.get::<memref::AllocOp>() {
-            let memref = self.conv(&x.memref)?;
+            let memref = self.conv(self.rw.ssa().interners().legacy_type(x.memref))?;
             let dynamic_sizes: Vec<ValueId> = x.dynamic_sizes.iter().map(|&v| self.adapt(v)).collect();
             let symbol_operands: Vec<ValueId> = x.symbol_operands.iter().map(|&v| self.adapt(v)).collect();
-            let n = self.rw.create_at(&memref::AllocOp { dynamic_sizes, symbol_operands, memref, ..x }, self.at);
+            let memref_ty = self.rw.ssa().interners().legacy_ty(&memref);
+            let n = self.rw.create_at(&memref::AllocOp { dynamic_sizes, symbol_operands, memref: memref_ty, ..x }, self.at);
             return Some(Done::Replace(vec![self.r(n)]));
         }
         if let Some(x) = op.get::<memref::LoadOp>() {
-            let result = self.conv(&x.result)?;
+            let result = self.conv(self.rw.ssa().interners().legacy_type(x.result))?;
             let m = self.adapt(x.memref);
             let indices: Vec<ValueId> = x.indices.iter().map(|&v| self.adapt(v)).collect();
-            let n = self.rw.create_at(&memref::LoadOp { memref: m, indices, result, ..x }, self.at);
+            let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+            let n = self.rw.create_at(&memref::LoadOp { memref: m, indices, result: result_ty, ..x }, self.at);
             return Some(Done::Replace(vec![self.r(n)]));
         }
         if let Some(x) = op.get::<memref::StoreOp>() {

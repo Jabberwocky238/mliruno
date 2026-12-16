@@ -252,7 +252,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         at,
         &mut |g, at| {
             let idx = g.rw.create_value(&arith::IndexCast { input: inv, out: Type::Index, ..Default::default() }, at);
-            let v = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![idx], result: value_ty.clone(), ..Default::default() }, at);
+            let v = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![idx], result: g.rw.ssa().interners().legacy_ty(&value_ty), ..Default::default() }, at);
             let res = g.subgroup_reduce(nsub, v, at);
             g.rw.create(&memref::StoreOp { value: res, memref: buf, indices: vec![zero_idx], ..Default::default() }, at);
             Vec::new()
@@ -260,7 +260,7 @@ fn lower(rw: &mut Rewriter<'_, '_>, func: OpId, op: OpId) -> bool {
         &mut |_, _| Vec::new(),
     );
     g.barrier(at);
-    let result = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![zero_idx], result: value_ty, ..Default::default() }, at);
+    let result = g.rw.create_value(&memref::LoadOp { memref: buf, indices: vec![zero_idx], result: g.rw.ssa().interners().legacy_ty(&value_ty), ..Default::default() }, at);
     g.rw.replace(op, &[result]);
     true
 }

@@ -41,7 +41,7 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
     if rank < 0 {
         return;
     }
-    let Some(dims) = r.result.dims() else { return };
+    let Some(dims) = b.ssa.interners().legacy_type(r.result).dims() else { return };
     let rank = rank as usize;
     let shape_elem = b.ssa.value(r.shape).ty().element_type().clone().into_static();
     let at = At::Before(op);
@@ -54,7 +54,8 @@ fn expand(b: &mut Build<'_, '_>, op: OpId) {
         let dynamic = dims[i] == i64::MIN;
         let size = if dynamic {
             let c = index(b, i as i64, op);
-            let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: shape_elem.clone(), ..Default::default() }, at);
+            let result_ty = b.ssa.interners().legacy_ty(&shape_elem);
+            let mut s = b.value(&memref::LoadOp { memref: r.shape, indices: vec![c], result: result_ty, ..Default::default() }, at);
             if shape_elem != Type::Index {
                 s = b.value(&arith::IndexCast { input: s, out: Type::Index, ..Default::default() }, at);
             }

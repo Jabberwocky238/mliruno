@@ -73,13 +73,14 @@ impl<'a> Rule<'a> for ReinterpretCastOpExtractStridedMetadataFolder {
         let Some(meta) = Constified::of(rw, &src_ty, results[1], &results[2..2 + rank], &results[2 + rank..]) else { return false };
         let offsets = mixed(&r.static_offsets, &r.offsets);
         let Some(&offset) = offsets.first() else { return false };
-        let Some(cast) = Constified::of(rw, &r.result, offset, &mixed(&r.static_sizes, &r.sizes), &mixed(&r.static_strides, &r.strides)) else { return false };
+        let Some(cast) = Constified::of(rw, rw.ssa().interners().legacy_type(r.result), offset, &mixed(&r.static_sizes, &r.sizes), &mixed(&r.static_strides, &r.strides)) else { return false };
         let noop = meta.strides == cast.strides && meta.sizes == cast.sizes && meta.offset == cast.offset;
         if !noop {
             rw.update(op, &memref::ReinterpretCastOp { source: em.source, ..r.clone() });
             return true;
         }
-        let v = if src_ty == r.result { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: r.result.clone(), ..Default::default() }, op) };
+        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let v = if src_ty == rw.ssa().interners().legacy_type(r.result).clone() { em.source } else { rw.create_value(&memref::CastOp { source: em.source, dest: dest_ty, ..Default::default() }, op) };
         rw.replace(op, &[v]);
         true
     }
@@ -96,7 +97,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         let strides = mixed(&r.static_strides, &r.strides);
         let Some(&offset) = offsets.first() else { return false };
         let before = core::iter::once(&offset).chain(&sizes).chain(&strides).filter(|b| matches!(b, Bound::Index(_))).count();
-        let Some(mut c) = Constified::of(rw, &r.result, offset, &sizes, &strides) else { return false };
+        let Some(mut c) = Constified::of(rw, rw.ssa().interners().legacy_type(r.result), offset, &sizes, &strides) else { return false };
         if matches!(c.offset, Bound::Index(n) if n < 0) {
             c.offset = offset;
         }
@@ -116,12 +117,14 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
         let shape = c.sizes.iter().map(|b| if let Bound::Index(n) = b { Dim::Static(*n) } else { Dim::Dynamic }).collect();
         let mut extras: Vec<Attribute<'static>> = alloc::vec![layout.into()];
         extras.extend(space);
-        let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: alloc::boxed::Box::new(r.result.element_type().owned()), extras }));
+        let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: alloc::boxed::Box::new(rw.ssa().interners().legacy_type(r.result).element_type().owned()), extras }));
         let (offsets, static_offsets) = split(&[c.offset]);
         let (sizes, static_sizes) = split(&c.sizes);
         let (strides, static_strides) = split(&c.strides);
-        let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: ty, ..Default::default() }, op);
-        let v = rw.create_value(&memref::CastOp { source: n, dest: r.result.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.create_value(&memref::ReinterpretCastOp { source: r.source, offsets, sizes, strides, static_offsets, static_sizes, static_strides, result: result_ty, ..Default::default() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(r.result));
+        let v = rw.create_value(&memref::CastOp { source: n, dest: dest_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

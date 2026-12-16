@@ -82,7 +82,7 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let rank = shape.len();
     let space = ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
     let base = crate::BufferAnalysis::memref_of(&Type::tensor(&[], ty.element_type().owned()), crate::LayoutMap::Identity, space);
-    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: base, offset: Type::Index, sizes: vec![Type::Index; rank], strides: vec![Type::Index; rank], ..Default::default() };
+    let md = memref::ExtractStridedMetadataOp { source: src, base_buffer: rw.ssa().interners().legacy_ty(&base), offset: rw.ssa().interners().legacy_ty(&Type::Index), sizes: vec![rw.ssa().interners().legacy_ty(&Type::Index); rank], strides: vec![rw.ssa().interners().legacy_ty(&Type::Index); rank], ..Default::default() };
     let md = rw.create(&md, op);
     let res = rw.ssa().op(md).results().to_vec();
     // 静态的用常量（上游 `getConstifiedMixed*`）
@@ -108,7 +108,8 @@ fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId, src: ValueId, indices: &[ValueId
     let flat_ty = flat_type(&ty, static_of(size), static_of(off));
     let (offsets, static_offsets) = Ofr::split(&[off]);
     let (sizes, static_sizes) = Ofr::split(&[size]);
-    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&[1]), result: flat_ty, ..Default::default() };
+    let h5 = b.rw().ssa().interners().legacy_ty(&flat_ty);
+    let cast = memref::ReinterpretCastOp { source: src, offsets, sizes, strides: Vec::new(), static_offsets, static_sizes, static_strides: Attribute::dense_i64(&[1]), result: h5, ..Default::default() };
     let cast = b.rw().create(&cast, op);
     let flat = b.rw().ssa().op(cast).result(0);
     let index = b.value(linear);
@@ -275,7 +276,7 @@ fn flat_alloc(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>, dynamic_s
 
 fn cast_back(rw: &mut Rewriter<'_, '_>, op: OpId, flat: ValueId, ty: &Type<'static>, sizes: &[Ofr], strides: &[i64], offset: i64) -> bool {
     let (dyn_sizes, static_sizes) = Ofr::split(sizes);
-    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: Attribute::dense_i64(&[offset]), static_sizes, static_strides: Attribute::dense_i64(strides), result: ty.clone(), ..Default::default() };
+    let cast = memref::ReinterpretCastOp { source: flat, offsets: Vec::new(), sizes: dyn_sizes, strides: Vec::new(), static_offsets: Attribute::dense_i64(&[offset]), static_sizes, static_strides: Attribute::dense_i64(strides), result: rw.ssa().interners().legacy_ty(&ty), ..Default::default() };
     rw.replace_with(op, &cast)
 }
 
@@ -285,10 +286,13 @@ impl<'a> Rule<'a> for AllocFlatten {
     type Root = memref::AllocOp;
 
     fn rewrite(&self, x: &memref::AllocOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &x.memref, &x.dynamic_sizes) else { return false };
-        let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: flat_ty, ..Default::default() }, op);
+        let h4 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h4, &x.dynamic_sizes) else { return false };
+        let memref_ty = rw.ssa().interners().legacy_ty(&flat_ty);
+        let n = rw.create(&memref::AllocOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).result(0);
-        cast_back(rw, op, flat, &x.memref, &sizes, &strides, offset)
+        let h3 = rw.ssa().interners().legacy_type(x.memref).clone();
+        cast_back(rw, op, flat, &h3, &sizes, &strides, offset)
     }
 }
 
@@ -298,10 +302,13 @@ impl<'a> Rule<'a> for AllocaFlatten {
     type Root = memref::AllocaOp;
 
     fn rewrite(&self, x: &memref::AllocaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &x.memref, &x.dynamic_sizes) else { return false };
-        let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: flat_ty, ..Default::default() }, op);
+        let h2 = rw.ssa().interners().legacy_type(x.memref).clone();
+        let Some((flat_ty, dyn_sizes, sizes, strides, offset)) = flat_alloc(rw, op, &h2, &x.dynamic_sizes) else { return false };
+        let memref_ty = rw.ssa().interners().legacy_ty(&flat_ty);
+        let n = rw.create(&memref::AllocaOp { dynamic_sizes: dyn_sizes, symbol_operands: Vec::new(), alignment: x.alignment.clone(), memref: memref_ty, ..Default::default() }, op);
         let flat = rw.ssa().op(n).result(0);
-        cast_back(rw, op, flat, &x.memref, &sizes, &strides, offset)
+        let h1 = rw.ssa().interners().legacy_type(x.memref).clone();
+        cast_back(rw, op, flat, &h1, &sizes, &strides, offset)
     }
 }
 

@@ -22,7 +22,7 @@ fn in_slm(ty: &Type<'_>) -> Option<Type<'static>> {
 }
 
 pub(super) fn promote_allocas(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId) {
-    let allocas: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).get::<memref::AllocaOp>().is_some_and(|a| !shared_memory(&a.memref))).collect();
+    let allocas: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).get::<memref::AllocaOp>().is_some_and(|a| !shared_memory(ssa.interners().legacy_type(a.memref)))).collect();
     let mut work: Vec<ValueId> = Vec::new();
     for a in allocas {
         let v = ssa.op(a).result(0);

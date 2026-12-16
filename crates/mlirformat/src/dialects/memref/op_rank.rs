@@ -8,5 +8,5 @@ use super::*;
 pub struct RankOp {
     pub memref: ValueId,
     #[dtype(is = index)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
