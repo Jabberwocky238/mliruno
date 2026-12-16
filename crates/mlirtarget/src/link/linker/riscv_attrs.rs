@@ -8,6 +8,7 @@
 //!
 //! 写出次序同 lld：整数属性在前、字符串属性在后，各按 LLVM `DenseMap<unsigned, …>` 的遍历次序（桶号 `键 × 37 mod 64`）。
 
+use crate::LinkArch;
 use super::Session;
 use crate::TargetError;
 

@@ -1,5 +1,6 @@
 //! 架构在 ELF 里的差异
 
+use super::{Aarch64, I386, Riscv, X86_64};
 use mlirformat::FixupKind;
 use crate::{CallFrame, Layout, Reloc, SectionKind, TargetError};
 
@@ -66,6 +67,150 @@ pub trait ElfArch: Send + Sync {
     }
     /// 一处 fixup 映射成的 ELF 重定位；不认识的 fixup 报错
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError>;
+}
+
+/// 支持的架构（静态派发，代替 `dyn ElfArch` / `dyn LinkArch`）：运行时才定架构的地方（命令行、目标三元组）用它，
+/// 各变体就是各架构自己的类型
+#[derive(Debug, Clone)]
+pub enum Arch {
+    Aarch64(Aarch64),
+    X86_64(X86_64),
+    I386(I386),
+    Riscv(Riscv),
+}
+
+impl From<Aarch64> for Arch {
+    fn from(a: Aarch64) -> Self {
+        Self::Aarch64(a)
+    }
+}
+
+impl From<X86_64> for Arch {
+    fn from(a: X86_64) -> Self {
+        Self::X86_64(a)
+    }
+}
+
+impl From<I386> for Arch {
+    fn from(a: I386) -> Self {
+        Self::I386(a)
+    }
+}
+
+impl From<Riscv> for Arch {
+    fn from(a: Riscv) -> Self {
+        Self::Riscv(a)
+    }
+}
+
+impl ElfArch for Arch {
+    fn machine(&self) -> u16 {
+        match self {
+            Self::Aarch64(a) => a.machine(),
+            Self::X86_64(a) => a.machine(),
+            Self::I386(a) => a.machine(),
+            Self::Riscv(a) => a.machine(),
+        }
+    }
+
+    fn class64(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.class64(),
+            Self::X86_64(a) => a.class64(),
+            Self::I386(a) => a.class64(),
+            Self::Riscv(a) => a.class64(),
+        }
+    }
+
+    fn big_endian(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.big_endian(),
+            Self::X86_64(a) => a.big_endian(),
+            Self::I386(a) => a.big_endian(),
+            Self::Riscv(a) => a.big_endian(),
+        }
+    }
+
+    fn flags(&self) -> u32 {
+        match self {
+            Self::Aarch64(a) => a.flags(),
+            Self::X86_64(a) => a.flags(),
+            Self::I386(a) => a.flags(),
+            Self::Riscv(a) => a.flags(),
+        }
+    }
+
+    fn os_abi(&self) -> u8 {
+        match self {
+            Self::Aarch64(a) => a.os_abi(),
+            Self::X86_64(a) => a.os_abi(),
+            Self::I386(a) => a.os_abi(),
+            Self::Riscv(a) => a.os_abi(),
+        }
+    }
+
+    fn rela(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.rela(),
+            Self::X86_64(a) => a.rela(),
+            Self::I386(a) => a.rela(),
+            Self::Riscv(a) => a.rela(),
+        }
+    }
+
+    fn function_align(&self) -> u64 {
+        match self {
+            Self::Aarch64(a) => a.function_align(),
+            Self::X86_64(a) => a.function_align(),
+            Self::I386(a) => a.function_align(),
+            Self::Riscv(a) => a.function_align(),
+        }
+    }
+
+    fn code_fill(&self) -> u8 {
+        match self {
+            Self::Aarch64(a) => a.code_fill(),
+            Self::X86_64(a) => a.code_fill(),
+            Self::I386(a) => a.code_fill(),
+            Self::Riscv(a) => a.code_fill(),
+        }
+    }
+
+    fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {
+        match self {
+            Self::Aarch64(a) => a.mapping_symbol(kind),
+            Self::X86_64(a) => a.mapping_symbol(kind),
+            Self::I386(a) => a.mapping_symbol(kind),
+            Self::Riscv(a) => a.mapping_symbol(kind),
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        match self {
+            Self::Aarch64(a) => a.layout(),
+            Self::X86_64(a) => a.layout(),
+            Self::I386(a) => a.layout(),
+            Self::Riscv(a) => a.layout(),
+        }
+    }
+
+    fn call_frame(&self) -> Option<CallFrame> {
+        match self {
+            Self::Aarch64(a) => a.call_frame(),
+            Self::X86_64(a) => a.call_frame(),
+            Self::I386(a) => a.call_frame(),
+            Self::Riscv(a) => a.call_frame(),
+        }
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        match self {
+            Self::Aarch64(a) => a.relocs(r),
+            Self::X86_64(a) => a.relocs(r),
+            Self::I386(a) => a.relocs(r),
+            Self::Riscv(a) => a.relocs(r),
+        }
+    }
 }
 
 /// 按 fixup 种类查表；查不到时报错

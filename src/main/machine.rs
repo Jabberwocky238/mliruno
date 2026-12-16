@@ -155,11 +155,11 @@ impl Machine {
     /// 写 ELF 目标文件的写出器
     pub fn writer(self) -> ElfWriter {
         match self {
-            Machine::Aarch64 => ElfWriter::new(Aarch64::new()),
-            Machine::X86_64 => ElfWriter::new(X86_64),
-            Machine::I386 { .. } => ElfWriter::new(I386),
-            Machine::Riscv64 { flags, .. } => ElfWriter::new(Riscv::rv64(flags)),
-            Machine::Riscv32 { flags, .. } => ElfWriter::new(Riscv::rv32(flags)),
+            Machine::Aarch64 => ElfWriter::new(Aarch64::new().into()),
+            Machine::X86_64 => ElfWriter::new(X86_64.into()),
+            Machine::I386 { .. } => ElfWriter::new(I386.into()),
+            Machine::Riscv64 { flags, .. } => ElfWriter::new(Riscv::rv64(flags).into()),
+            Machine::Riscv32 { flags, .. } => ElfWriter::new(Riscv::rv32(flags).into()),
         }
     }
 }

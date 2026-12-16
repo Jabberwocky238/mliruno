@@ -14,6 +14,7 @@
 //!
 //! 最后改写节的内容、重定位的偏移与类型（[`Session::finalize_relax`]）。
 
+use crate::{ElfArch, LinkArch};
 use std::borrow::Cow;
 
 use super::{Image, Rel, SHF_EXECINSTR, Session};

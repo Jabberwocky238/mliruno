@@ -144,7 +144,9 @@ mod tests {
     /// 写出器用到的每个重定位类型都有名字
     #[test]
     fn fixup_tables_have_names() {
-        let machine = |a: &dyn ElfArch| a.machine();
+        fn machine(a: &impl ElfArch) -> u16 {
+            a.machine()
+        }
         for &(_, t) in aarch64::RELOCS {
             assert!(reloc_name(machine(&aarch64::Aarch64::default()), t).is_some(), "aarch64 {t}");
         }

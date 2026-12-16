@@ -11,6 +11,7 @@
 //! 符号顺序：空符号、为 `RelocTarget::Here` 生成的标签、映射符号（`ElfArch::mapping_symbol`）、局部符号、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
 
+use crate::Arch;
 use std::io::SeekFrom;
 
 use mlirformat::Exec;
@@ -36,8 +37,8 @@ const SHF_INFO_LINK: u64 = 0x40;
 const SHF_GROUP: u64 = 0x200;
 
 /// ELF 目标文件写出器：保存一种架构
-pub struct ElfWriter {
-    arch: Box<dyn ElfArch>,
+pub struct ElfWriter<A: ElfArch = Arch> {
+    arch: A,
 }
 
 /// 一个节头
@@ -120,13 +121,13 @@ struct Sym {
     kind: u8,
 }
 
-impl ElfWriter {
-    pub fn new(arch: impl ElfArch + 'static) -> Self {
-        Self { arch: Box::new(arch) }
+impl<A: ElfArch> ElfWriter<A> {
+    pub fn new(arch: A) -> Self {
+        Self { arch }
     }
 
-    pub fn arch(&self) -> &dyn ElfArch {
-        &*self.arch
+    pub fn arch(&self) -> &A {
+        &self.arch
     }
 
     /// 文件头的字节数
@@ -136,7 +137,7 @@ impl ElfWriter {
 
     /// 把 `obj` 写成 ELF 目标文件
     pub fn write(&self, obj: &Object, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
-        write_object(&*self.arch, obj, out)
+        write_object(&self.arch, obj, out)
     }
 
     /// 把模块流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`（[`ElfObject`](crate::ElfObject) 用）
@@ -153,19 +154,19 @@ impl ElfWriter {
             pos += pad + bytes.len() as u64;
             Ok(())
         })?;
-        finish(&*self.arch, &obj, out, pos)
+        finish(&self.arch, &obj, out, pos)
     }
 }
 
 /// 按架构 `a` 把 `obj` 写成 ELF 目标文件（链接器把 [`Object`] 转成输入时也用）
-pub(crate) fn write_object(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
+pub(crate) fn write_object(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
     let eh = if a.class64() { 64 } else { 52 };
     out.write_all(&vec![0u8; eh as usize])?;
     finish(a, obj, out, eh)
 }
 
 /// 文件头占位（与流式写出的节）已写到 `pos`：写其余部分，最后回头改写文件头
-fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u64) -> Result<(), TargetError> {
+fn finish(a: &impl ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u64) -> Result<(), TargetError> {
     {
         let enc = Enc { c64: a.class64(), be: a.big_endian() };
         let (word, eh) = if enc.c64 { (8u64, 64u64) } else { (4, 52) };

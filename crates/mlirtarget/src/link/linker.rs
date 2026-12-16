@@ -20,6 +20,8 @@
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD`、`PT_TLS` 与 `PT_GNU_STACK`）、各节（节头表按输出次序）、
 //!    `.symtab`、节头表。
 
+use crate::ElfArch;
+use crate::Arch;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use mlirformat::Exec;
 
@@ -61,7 +63,7 @@ fn input_object(name: &str, bytes: Vec<u8>, machine: u16, class64: bool) -> Resu
 
 /// 静态链接器：保存一种架构与全部输入
 pub struct Linker {
-    arch: Box<dyn LinkArch>,
+    arch: Arch,
     /// 输入，按给出的次序
     inputs: Vec<Input>,
     /// 入口符号：明确给的 > 脚本的 `ENTRY` > `_start`
@@ -241,14 +243,14 @@ fn le(b: &mut Vec<u8>, v: u64, n: usize) {
 
 impl Linker {
     /// 链接到架构 `arch`；入口缺省为 `_start`
-    pub fn new(arch: impl LinkArch + 'static) -> Self {
-        Self { arch: Box::new(arch), inputs: Vec::new(), entry: None, base: None, script: None, relax: true }
+    pub fn new(arch: impl Into<Arch>) -> Self {
+        Self { arch: arch.into(), inputs: Vec::new(), entry: None, base: None, script: None, relax: true }
     }
 
     /// 加一个本仓库的目标文件（按同一架构写成 ELF 再读入）
     pub fn add_object(&mut self, name: &str, obj: &Object) -> Result<&mut Self, TargetError> {
         let mut buf = Memory::new();
-        crate::elf::write_object(&*self.arch, obj, &mut buf)?;
+        crate::elf::write_object(&self.arch, obj, &mut buf)?;
         self.add_elf(name, buf.into_bytes())
     }
 
@@ -298,7 +300,7 @@ impl Target for Linker {
     /// 链接，写出可执行文件（输入先经 [`Linker::add_object`] / [`Linker::add_elf`] / [`Linker::add_archive`] 给；不用 `exec`）
     fn emit(&self, out: &mut dyn TargetEmitter, _exec: &dyn Exec) -> Result<(), TargetError> {
         let mut s = Session {
-            arch: &*self.arch,
+            arch: &self.arch,
             files: Vec::new(),
             globals: HashMap::new(),
             refs: HashMap::new(),
@@ -343,7 +345,7 @@ impl Target for Linker {
 
 /// 一次链接的状态
 struct Session<'l> {
-    arch: &'l dyn LinkArch,
+    arch: &'l Arch,
     files: Vec<&'l ElfFile>,
     globals: HashMap<String, Def>,
     /// 被引用的全局名字 → 是否有强引用（以及第一个引用它的文件）

@@ -17,7 +17,7 @@ mod test_link;
 mod test_stream;
 
 pub use aarch64::Aarch64;
-pub use arch::{ElfArch, ElfReloc};
+pub use arch::{Arch, ElfArch, ElfReloc};
 pub use elf_object::ElfObject;
 pub use reader::{ElfFile, ElfHeader, ElfRel, ElfSection, ElfSegment, ElfSymbol};
 pub(crate) use reader::{

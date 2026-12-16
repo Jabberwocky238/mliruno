@@ -8,6 +8,7 @@
 //! 松弛了的重定位不占 GOT 槽；前两种（相对 PC）同 lld 仍保留 `.got`（lld 的 `hasGotOffRel`）。
 //! lld 在最高地址超过 2^31 时会把溢出的改回经 GOT（`relaxOnce`），这里改成报错。
 
+use crate::LinkArch;
 use super::{Def, Session};
 use crate::elf::{SHN_ABS, STB_LOCAL, STT_TLS};
 use crate::{ElfRel as Rel, ElfSymbol};

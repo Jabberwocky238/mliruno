@@ -274,10 +274,10 @@ impl Machine {
     /// 按架构写 ELF 的写出器
     fn writer(&self) -> ElfWriter {
         match self {
-            Machine::Aarch64 { .. } => ElfWriter::new(Aarch64::new()),
-            Machine::X86_64 => ElfWriter::new(X86_64),
-            Machine::Riscv64 { ext, abi } => ElfWriter::new(Riscv::rv64(ext.elf_flags(*abi))),
-            Machine::Riscv32 { ext, abi } => ElfWriter::new(Riscv::rv32(ext.elf_flags(*abi))),
+            Machine::Aarch64 { .. } => ElfWriter::new(Aarch64::new().into()),
+            Machine::X86_64 => ElfWriter::new(X86_64.into()),
+            Machine::Riscv64 { ext, abi } => ElfWriter::new(Riscv::rv64(ext.elf_flags(*abi)).into()),
+            Machine::Riscv32 { ext, abi } => ElfWriter::new(Riscv::rv32(ext.elf_flags(*abi)).into()),
         }
     }
 

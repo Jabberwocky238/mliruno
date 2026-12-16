@@ -1,5 +1,6 @@
 //! 架构在链接时的差异：页大小、缺省装载地址，以及每种 ELF 重定位怎样算值、怎样填进指令 / 数据
 
+use crate::Arch;
 use crate::ElfArch;
 
 /// 算一条重定位时用到的量（地址都是最终的虚拟地址）
@@ -160,6 +161,197 @@ pub trait LinkArch: ElfArch {
     /// JIT 装入目标文件时跳过的重定位（只作标记、不用套用的，如 RISC-V 的 `NONE` / `ALIGN` / `RELAX`）
     fn jit_ignored(&self) -> &[u32] {
         &[]
+    }
+}
+
+impl LinkArch for Arch {
+    fn page_size(&self) -> u64 {
+        match self {
+            Self::Aarch64(a) => a.page_size(),
+            Self::X86_64(a) => a.page_size(),
+            Self::I386(a) => a.page_size(),
+            Self::Riscv(a) => a.page_size(),
+        }
+    }
+
+    fn base_address(&self) -> u64 {
+        match self {
+            Self::Aarch64(a) => a.base_address(),
+            Self::X86_64(a) => a.base_address(),
+            Self::I386(a) => a.base_address(),
+            Self::Riscv(a) => a.base_address(),
+        }
+    }
+
+    fn uses_got(&self, r_type: u32) -> bool {
+        match self {
+            Self::Aarch64(a) => a.uses_got(r_type),
+            Self::X86_64(a) => a.uses_got(r_type),
+            Self::I386(a) => a.uses_got(r_type),
+            Self::Riscv(a) => a.uses_got(r_type),
+        }
+    }
+
+    fn uses_got_base(&self, r_type: u32) -> bool {
+        match self {
+            Self::Aarch64(a) => a.uses_got_base(r_type),
+            Self::X86_64(a) => a.uses_got_base(r_type),
+            Self::I386(a) => a.uses_got_base(r_type),
+            Self::Riscv(a) => a.uses_got_base(r_type),
+        }
+    }
+
+    fn got_header(&self) -> u64 {
+        match self {
+            Self::Aarch64(a) => a.got_header(),
+            Self::X86_64(a) => a.got_header(),
+            Self::I386(a) => a.got_header(),
+            Self::Riscv(a) => a.got_header(),
+        }
+    }
+
+    fn got_base_in_got_plt(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.got_base_in_got_plt(),
+            Self::X86_64(a) => a.got_base_in_got_plt(),
+            Self::I386(a) => a.got_base_in_got_plt(),
+            Self::Riscv(a) => a.got_base_in_got_plt(),
+        }
+    }
+
+    fn trap_fill(&self) -> u8 {
+        match self {
+            Self::Aarch64(a) => a.trap_fill(),
+            Self::X86_64(a) => a.trap_fill(),
+            Self::I386(a) => a.trap_fill(),
+            Self::Riscv(a) => a.trap_fill(),
+        }
+    }
+
+    fn tp_offset(&self, off: u64, tls: &TlsBlock) -> i64 {
+        match self {
+            Self::Aarch64(a) => a.tp_offset(off, tls),
+            Self::X86_64(a) => a.tp_offset(off, tls),
+            Self::I386(a) => a.tp_offset(off, tls),
+            Self::Riscv(a) => a.tp_offset(off, tls),
+        }
+    }
+
+    fn tls_got(&self, r_type: u32) -> Option<TlsGot> {
+        match self {
+            Self::Aarch64(a) => a.tls_got(r_type),
+            Self::X86_64(a) => a.tls_got(r_type),
+            Self::I386(a) => a.tls_got(r_type),
+            Self::Riscv(a) => a.tls_got(r_type),
+        }
+    }
+
+    fn skips_next(&self, r_type: u32) -> bool {
+        match self {
+            Self::Aarch64(a) => a.skips_next(r_type),
+            Self::X86_64(a) => a.skips_next(r_type),
+            Self::I386(a) => a.skips_next(r_type),
+            Self::Riscv(a) => a.skips_next(r_type),
+        }
+    }
+
+    fn dtp_offset(&self) -> u64 {
+        match self {
+            Self::Aarch64(a) => a.dtp_offset(),
+            Self::X86_64(a) => a.dtp_offset(),
+            Self::I386(a) => a.dtp_offset(),
+            Self::Riscv(a) => a.dtp_offset(),
+        }
+    }
+
+    fn hi_value(&self, r_type: u32, v: &RelocValue) -> Option<i64> {
+        match self {
+            Self::Aarch64(a) => a.hi_value(r_type, v),
+            Self::X86_64(a) => a.hi_value(r_type, v),
+            Self::I386(a) => a.hi_value(r_type, v),
+            Self::Riscv(a) => a.hi_value(r_type, v),
+        }
+    }
+
+    fn is_lo_part(&self, r_type: u32) -> bool {
+        match self {
+            Self::Aarch64(a) => a.is_lo_part(r_type),
+            Self::X86_64(a) => a.is_lo_part(r_type),
+            Self::I386(a) => a.is_lo_part(r_type),
+            Self::Riscv(a) => a.is_lo_part(r_type),
+        }
+    }
+
+    fn implicit_addend(&self, r_type: u32, data: &[u8], at: usize) -> i64 {
+        match self {
+            Self::Aarch64(a) => a.implicit_addend(r_type, data, at),
+            Self::X86_64(a) => a.implicit_addend(r_type, data, at),
+            Self::I386(a) => a.implicit_addend(r_type, data, at),
+            Self::Riscv(a) => a.implicit_addend(r_type, data, at),
+        }
+    }
+
+    fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
+        match self {
+            Self::Aarch64(a) => a.apply(r_type, v, data, at),
+            Self::X86_64(a) => a.apply(r_type, v, data, at),
+            Self::I386(a) => a.apply(r_type, v, data, at),
+            Self::Riscv(a) => a.apply(r_type, v, data, at),
+        }
+    }
+
+    fn adrp_relax(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.adrp_relax(),
+            Self::X86_64(a) => a.adrp_relax(),
+            Self::I386(a) => a.adrp_relax(),
+            Self::Riscv(a) => a.adrp_relax(),
+        }
+    }
+
+    fn got_relax(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.got_relax(),
+            Self::X86_64(a) => a.got_relax(),
+            Self::I386(a) => a.got_relax(),
+            Self::Riscv(a) => a.got_relax(),
+        }
+    }
+
+    fn linker_relax(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.linker_relax(),
+            Self::X86_64(a) => a.linker_relax(),
+            Self::I386(a) => a.linker_relax(),
+            Self::Riscv(a) => a.linker_relax(),
+        }
+    }
+
+    fn riscv_attributes(&self) -> bool {
+        match self {
+            Self::Aarch64(a) => a.riscv_attributes(),
+            Self::X86_64(a) => a.riscv_attributes(),
+            Self::I386(a) => a.riscv_attributes(),
+            Self::Riscv(a) => a.riscv_attributes(),
+        }
+    }
+
+    fn is_call(&self, r_type: u32) -> bool {
+        match self {
+            Self::Aarch64(a) => a.is_call(r_type),
+            Self::X86_64(a) => a.is_call(r_type),
+            Self::I386(a) => a.is_call(r_type),
+            Self::Riscv(a) => a.is_call(r_type),
+        }
+    }
+
+    fn jit_ignored(&self) -> &[u32] {
+        match self {
+            Self::Aarch64(a) => a.jit_ignored(),
+            Self::X86_64(a) => a.jit_ignored(),
+            Self::I386(a) => a.jit_ignored(),
+            Self::Riscv(a) => a.jit_ignored(),
+        }
     }
 }
 

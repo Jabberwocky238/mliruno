@@ -67,7 +67,7 @@ impl ElfArch for Aarch64Rel {
     }
 }
 
-fn both(arch: impl Fn() -> ElfWriter, n: usize) -> (Vec<u8>, Vec<u8>) {
+fn both<A: ElfArch>(arch: impl Fn() -> ElfWriter<A>, n: usize) -> (Vec<u8>, Vec<u8>) {
     let ds = dialects();
     let ctx = Context::new();
     let ssa = module(&ds, &ctx, n);

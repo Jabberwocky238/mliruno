@@ -21,7 +21,7 @@ mod target;
 mod unwind;
 
 pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
-pub use elf::{Aarch64, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
+pub use elf::{Aarch64, Arch, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
 pub use emit::{Memory, OsFile, TargetEmitter};
 pub use error::TargetError;
 pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitEngine, JitFn};

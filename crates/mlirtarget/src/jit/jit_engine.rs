@@ -7,7 +7,7 @@ use mlirformat::Exec;
 
 use super::elf_module::ElfModule;
 use super::{CodeCache, CodeId, CodeTier, JitFn};
-use crate::{LinkArch, Memory, Target, TargetError};
+use crate::{Arch, Memory, Target, TargetError};
 
 /// JIT：持有代码缓存，由调用方持有（不是全局的）。模块经 [`add`](Self::add)（如 `ElfObject`）或 [`add_elf`](Self::add_elf)
 /// 装入，再按名字取函数；外部符号（libc 等）由调用方给的 `resolve` 在宿主进程里找
@@ -19,7 +19,7 @@ pub struct JitEngine {
 
 impl JitEngine {
     /// 本机架构 `arch` 的 JIT
-    pub fn new(arch: impl LinkArch + 'static) -> Result<Self, TargetError> {
+    pub fn new(arch: impl Into<Arch>) -> Result<Self, TargetError> {
         Ok(Self { cache: CodeCache::new(arch)?, modules: 0 })
     }
 
