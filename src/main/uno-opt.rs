@@ -1960,7 +1960,8 @@ fn registered(machine: Option<Machine>) -> Dialects {
         d.add(dialect!(Riscv));
     }
     if ns != Some("x86") {
-        d.add(dialect!(X86));
+        // 不是目标机器：只读写 IR 文字，不解析编码串
+        d.add(mliruno::format::dialects::x86::X86::<mliruno::format::dialects::x86::Bits64>::ir());
     }
     d.add(dialect!(Affine));
     d.add(dialect!(Amdgpu));
