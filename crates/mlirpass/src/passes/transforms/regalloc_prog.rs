@@ -195,6 +195,8 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
 fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, freq: &BTreeMap<BlockId, f32>) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, f32)>> = BTreeMap::new();
+    // 值由固定寄存器拷来（入口形参、调用结果）时，定义它的寄存器
+    let mut from_def: BTreeMap<ValueId, PReg> = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
         let w = freq.get(&b).copied().unwrap_or(1.0);
         for c in ssa.block(b).ops() {
@@ -210,6 +212,9 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
                 continue;
             }
             let pr = PReg::new(usize::from(n), class);
+            if v == *r {
+                from_def.insert(v, pr);
+            }
             let list = votes.entry(v).or_default();
             match list.iter_mut().find(|x| x.0 == pr) {
                 Some(x) => x.1 += w,
@@ -223,7 +228,13 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
         .into_iter()
         .filter_map(|(v, l)| {
             let pick = l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0;
-            (!(clobbered.contains(pick) && across.contains(&v))).then_some((v, pick))
+            if !(clobbered.contains(pick) && across.contains(&v)) {
+                return Some((v, pick));
+            }
+            // 选出的被调用破坏、值又活过调用：退回定义它的寄存器（入口那段留在传进来的寄存器里，到第一次调用前不用搬；同 LLVM
+            // 拆段后入口段按段内的拷贝取提示）。不退回时入口就把形参挪走：cg-r31 epsilon_closure 入口多 `add x11, x2` /
+            // `add x27, x3`（各 3.7M），搬运 19.0 → 26.4M
+            from_def.get(&v).map(|&d| (v, d))
         })
         .collect()
 }
