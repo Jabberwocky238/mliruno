@@ -169,8 +169,9 @@ impl Machine {
         })
     }
 
-    /// 读写 IR 用的方言：机器指令方言 + func，以及后端产出的 builtin、llvm
-    fn dialects(&self) -> Dialects {
+    /// 读写 IR 用的方言：机器指令方言 + func，以及后端产出的 builtin、llvm。整个后端建一次、各 CGU 共用
+    /// （x86 的方言要解析五千多个 op 的编码串，不能每个 CGU 都建）
+    pub(crate) fn dialects(&self) -> Dialects {
         let mut d = Dialects::new();
         match self {
             Machine::Aarch64 { .. } => d.add(Aarch64Isa::default()),
@@ -359,13 +360,13 @@ impl Machine {
     /// 一个 CGU 直接建好的模块（R39，不再经文本）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
     /// `own_sections`：每个函数、每个全局量各自成节（rustc 的 `function_sections`），链接时 `--gc-sections` 才删得掉没用到的；
     /// `optimize`：`-Copt-level` 不是 0（是 0 时走短流水线，见 [`Self::passes_debug`]）
-    pub(crate) fn object(&self, m: ModuleIr<'_>, path: &Path, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
-        let dialects = self.dialects();
+    /// `dialects`：[`Self::dialects`]，整个后端共用一份
+    pub(crate) fn object(&self, dialects: &Dialects, m: ModuleIr<'_>, path: &Path, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
         let ModuleIr { mut ctx, mut ssa, module, .. } = m;
         // 建模块时 op 没记注册编号（宿主 `create` 的）：按本目标的方言表登记 trait、补上编号，pass 才查得到 trait
         dialects.declare_traits(&mut ctx);
         dialects.stamp_kinds(&mut ssa, module);
-        self.run_passes(&dialects, &ctx, &mut ssa, path, exec, optimize).map_err(|e| {
+        self.run_passes(dialects, &ctx, &mut ssa, path, exec, optimize).map_err(|e| {
             // 出错那一刻的 IR（各 pass 已做到的地方）写到目标文件旁的 `.failed.mlir`，查错时静态读
             let failed = path.with_extension("failed.mlir");
             let dumped = match std::fs::write(&failed, dialects.print(&ctx, &ssa, false, exec)) {
@@ -389,7 +390,7 @@ impl Machine {
         // 试验中：MLIRUNO_EXP_LOOPALIGN=16 / 32 / 64（字节）最内层环头用 nop 对齐（同 LLVM prefLoopAlignment）；不设不对齐
         let loop_align = std::env::var("MLIRUNO_EXP_LOOPALIGN").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| n.is_power_of_two()).unwrap_or(0);
         let builder = ObjectBuilder::new().function_sections(own_sections).loop_align(loop_align);
-        let target = ElfObject::new(self.writer(), &builder, Module::new(&dialects, &ctx, &ssa, body));
+        let target = ElfObject::new(self.writer(), &builder, Module::new(dialects, &ctx, &ssa, body));
         let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         target.emit(&mut out, exec).map_err(|e| e.to_string())
     }

@@ -57,6 +57,7 @@ use rustc_target::spec::Arch;
 use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
 
+use mliruno::format::Dialects;
 use mliruno::moremath::{Executor, ThreadMulti};
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
@@ -79,14 +80,15 @@ struct Job<'s> {
 
 impl Job<'_> {
     /// pass → 发射；`--emit=llvm-ir` 时先按 custom 形式打印
-    fn run(&mut self, machine: Option<&target::Machine>, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
+    /// `machine`：目标机器与它的方言（整个后端建一次）；只出 `.ll` 时为 `None`
+    fn run(&mut self, machine: Option<(&target::Machine, &Dialects)>, exec: &ThreadMulti, own_sections: bool, optimize: bool) -> Result<(), String> {
         let Some(mut m) = self.module.take() else { return Ok(()) };
         if let Some(path) = &self.ir {
             let printed = m.print(exec);
             std::fs::write(path, printed).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
         }
-        if let (Some(machine), Some(path)) = (machine, &self.obj) {
-            machine.object(m, path, exec, own_sections, optimize)?;
+        if let (Some((machine, dialects)), Some(path)) = (machine, &self.obj) {
+            machine.object(dialects, m, path, exec, own_sections, optimize)?;
         }
         Ok(())
     }
@@ -152,6 +154,8 @@ impl CodegenBackend for MlirunoBackend {
         } else {
             None
         };
+        // 目标机器的方言：整个后端建一次，各 CGU 共用
+        let dialects = machine.as_ref().map(target::Machine::dialects);
         // 每个函数、每个全局量各自成节（同 rustc 的 `function_sections`：-Zfunction-sections，缺省按目标）
         let own_sections = tcx.sess.opts.unstable_opts.function_sections.unwrap_or(tcx.sess.target.function_sections);
         // `-Copt-level=0` 走短流水线（见 target::Machine::passes_debug）；1 / 2 / 3 / s / z 都是整条流水线
@@ -186,7 +190,8 @@ impl CodegenBackend for MlirunoBackend {
         std::thread::scope(|s| {
             let mut handles = Vec::new();
             for _ in 0..exec.threads() {
-                let (slots, next, produced, exec, machine) = (&slots, &next, &produced, &exec, machine.as_ref());
+                let (slots, next, produced, exec) = (&slots, &next, &produced, &exec);
+                let machine = machine.as_ref().zip(dialects.as_ref());
                 // 栈留大（只占虚拟地址）：读入、pass 在大函数、深嵌套的 IR 上有递归，缺省的 2 MiB 会溢出（macOS 上表现为 SIGBUS）
                 let h = std::thread::Builder::new()
                     .stack_size(CONSUMER_STACK)
