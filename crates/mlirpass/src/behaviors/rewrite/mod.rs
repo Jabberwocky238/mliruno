@@ -119,6 +119,9 @@ pub(crate) struct DomFacts {
     /// 各块终结符的后继依次排开；第 i 块的是 `succ[succ_end[i - 1]..succ_end[i]]`
     succ: Vec<BlockId>,
     succ_end: Vec<usize>,
+    /// 按序号的后继 / 前驱（不在本 region 的后继不算；可能有重复边）
+    pub(crate) succs: Vec<Vec<usize>>,
+    pub(crate) preds: Vec<Vec<usize>>,
 }
 
 impl DomFacts {
@@ -157,7 +160,13 @@ impl DomFacts {
                 stack.push((c, false));
             }
         }
-        Some(DomFacts { region: r, index, pre, post, reach: t, blocks, succ, succ_end })
+        let mut preds = alloc::vec![Vec::new(); n];
+        for (v, ss) in succs.iter().enumerate() {
+            for &x in ss {
+                preds[x].push(v);
+            }
+        }
+        Some(DomFacts { region: r, index, pre, post, reach: t, blocks, succ, succ_end, succs, preds })
     }
 
     /// 控制流还与算的时候一样（块与次序、各块终结符的后继逐个相同）：支配关系只由这些定，一样就照样对
@@ -178,6 +187,11 @@ impl DomFacts {
             from = self.succ_end[i];
         }
         true
+    }
+
+    /// 第 `i` 块
+    pub(crate) fn block(&self, i: usize) -> BlockId {
+        self.blocks[i]
     }
 
     /// `a` 支配 `b`（两块都从入口走得到）；不在这个 region 的块为假

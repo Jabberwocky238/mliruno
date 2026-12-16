@@ -324,41 +324,30 @@ impl MemcpyForward {
             let Some(r) = ssa.block(blk).parent() else { return false };
             // 先用驱动的支配关系缓存排掉第一次所在块不支配第二次所在块的（同下面 cfg.dominates 的判断，纯判断提前）：
             // 免得每个跨块的 memcpy 都建一遍整个 CFG（regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）
-            if let Some(m) = rw.dom_memo()
+            // 有驱动的支配关系缓存时用它（支配、前驱后继都在里面），不必每个跨块的 memcpy 都建一遍整个 CFG
+            // （regex_lite instcombine 里 Cfg::new 约 8%，几乎都在这里）；没有时照旧建 Cfg。两者给的可达性相同
+            let mid: Vec<mlircontext::BlockId> = if let Some(m) = rw.dom_memo()
                 && let Some(f) = m.get(ssa, r)
-                && !f.dominates(b1, blk)
             {
-                return false;
-            }
-            let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
-            let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
-            if !cfg.dominates(i1, i2) {
-                return false;
-            }
-            let reach = |start: Vec<usize>, next: &dyn Fn(usize) -> Vec<usize>| {
-                let mut seen = alloc::vec![false; cfg.blocks.len()];
-                let mut work = start;
-                while let Some(x) = work.pop() {
-                    if core::mem::replace(&mut seen[x], true) {
-                        continue;
-                    }
-                    work.extend(next(x));
+                let (Some(&i1), Some(&i2)) = (f.index.get(&b1), f.index.get(&blk)) else { return false };
+                if !f.dominates(b1, blk) {
+                    return false;
                 }
-                seen
+                let Some(mid) = between(&*f, i1, i2, self.loopy) else { return false };
+                mid
+            } else {
+                let Some(cfg) = super::loops::Cfg::new(ssa, r) else { return false };
+                let (Some(i1), Some(i2)) = (cfg.index(b1), cfg.index(blk)) else { return false };
+                if !cfg.dominates(i1, i2) {
+                    return false;
+                }
+                let Some(mid) = between(&cfg, i1, i2, self.loopy) else { return false };
+                mid
             };
-            // 验证中（MLIRUNO_EXP_CPYLOOP）：两次复制在同一个环上时只看不再经过第一次复制所在块的路：再进那一块就会
-            // 再做一次第一次复制，第二次读到的总是最近那次写进 T 的（BTreeMap::insert 查找环里 bb35 写 %14、bb26 读）
-            let stop = self.loopy.then_some(i1);
-            let fwd = reach(cfg.succs[i1].clone(), &|x| if Some(x) == stop { Vec::new() } else { cfg.succs[x].clone() });
-            let bwd = reach(cfg.preds[i2].clone(), &|x| if Some(x) == stop { Vec::new() } else { cfg.preds[x].clone() });
-            let mid: Vec<usize> = (0..cfg.blocks.len()).filter(|&x| fwd[x] && bwd[x] && Some(x) != stop).collect();
-            if mid.contains(&i1) || mid.contains(&i2) {
-                return false;
-            }
             if !clean(Some(c1), None, None) || !clean(None, ssa.block(blk).first_op(), Some(op)) {
                 return false;
             }
-            if !mid.iter().all(|&x| clean(None, ssa.block(cfg.blocks[x]).first_op(), None)) {
+            if !mid.iter().all(|&b| clean(None, ssa.block(b).first_op(), None)) {
                 return false;
             }
         }
@@ -1191,4 +1180,28 @@ llvm.func @f(%d: !llvm.ptr, %x: i64, %c: i1) {{
         let got = run(&body(""));
         assert!(!got.contains("-> i16"), "目标可能指进表里，不合并：{got}");
     }
+}
+
+/// 跨块转发时第一次（块 `i1`）与第二次（块 `i2`）之间的块：从 `i1` 往后走得到、又能往前走到 `i2` 的块。`loopy`（试验开关
+/// MLIRUNO_EXP_CPYLOOP）时两次复制在同一个环上也行，只看不再经过 `i1` 的路（走到 `i1` 记下但不再往下走）。`i1` 或 `i2`
+/// 自己落在其中（两块在经过中间块的环上）时为 `None`
+fn between<G: super::loops::Flow>(g: &G, i1: usize, i2: usize, loopy: bool) -> Option<Vec<mlircontext::BlockId>> {
+    let stop = loopy.then_some(i1);
+    let reach = |start: &[usize], forward: bool| {
+        let mut seen = alloc::vec![false; g.len()];
+        let mut work = start.to_vec();
+        while let Some(x) = work.pop() {
+            if core::mem::replace(&mut seen[x], true) || Some(x) == stop {
+                continue;
+            }
+            work.extend_from_slice(if forward { g.succs(x) } else { g.preds(x) });
+        }
+        seen
+    };
+    let (fwd, bwd) = (reach(g.succs(i1), true), reach(g.preds(i2), false));
+    let mid: Vec<usize> = (0..g.len()).filter(|&x| fwd[x] && bwd[x] && Some(x) != stop).collect();
+    if mid.contains(&i1) || mid.contains(&i2) {
+        return None;
+    }
+    Some(mid.into_iter().map(|x| g.block(x)).collect())
 }

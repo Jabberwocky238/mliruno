@@ -24,6 +24,45 @@ pub(crate) struct Cfg {
     index: IdMap<BlockId, usize>,
 }
 
+/// 一个 region 的控制流图（按序号）：[`Cfg`] 与驱动缓存的 [`DomFacts`](crate::behaviors::DomFacts) 都能给；只看可达性的
+/// 地方对两者结果相同（DomFacts 的后继没去重，重复边不影响可达性）
+pub(super) trait Flow {
+    fn len(&self) -> usize;
+    fn succs(&self, i: usize) -> &[usize];
+    fn preds(&self, i: usize) -> &[usize];
+    fn block(&self, i: usize) -> BlockId;
+}
+
+impl Flow for Cfg {
+    fn len(&self) -> usize {
+        self.blocks.len()
+    }
+    fn succs(&self, i: usize) -> &[usize] {
+        &self.succs[i]
+    }
+    fn preds(&self, i: usize) -> &[usize] {
+        &self.preds[i]
+    }
+    fn block(&self, i: usize) -> BlockId {
+        self.blocks[i]
+    }
+}
+
+impl Flow for crate::behaviors::DomFacts {
+    fn len(&self) -> usize {
+        self.succs.len()
+    }
+    fn succs(&self, i: usize) -> &[usize] {
+        &self.succs[i]
+    }
+    fn preds(&self, i: usize) -> &[usize] {
+        &self.preds[i]
+    }
+    fn block(&self, i: usize) -> BlockId {
+        crate::behaviors::DomFacts::block(self, i)
+    }
+}
+
 impl Cfg {
     pub(crate) fn new(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
         let blocks = ssa.region(r).blocks().to_vec();
