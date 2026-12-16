@@ -1,5 +1,6 @@
 //! 架构在 ELF 里的差异
 
+use mlirformat::FixupKind;
 use crate::{CallFrame, Layout, Reloc, SectionKind, TargetError};
 
 /// 一条 ELF 重定位（由一处 fixup 映射而来；一处 fixup 可以映射成多条，如 RISC-V 附带 `R_RISCV_RELAX`）
@@ -67,11 +68,11 @@ pub trait ElfArch: Send + Sync {
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError>;
 }
 
-/// 按名字查表；查不到时报错
-pub(super) fn lookup(arch: &str, table: &[(&str, u32)], r: &Reloc) -> Result<u32, TargetError> {
+/// 按 fixup 种类查表；查不到时报错
+pub(super) fn lookup(arch: &str, table: &[(FixupKind, u32)], r: &Reloc) -> Result<u32, TargetError> {
     table
         .iter()
-        .find(|(n, _)| *n == r.fixup)
+        .find(|(k, _)| *k == r.fixup)
         .map(|(_, t)| *t)
-        .ok_or_else(|| TargetError::new(alloc::format!("{arch}：不认识的 fixup `{}`", r.fixup)))
+        .ok_or_else(|| TargetError::new(alloc::format!("{arch}：不认识的 fixup 种类 {}", r.fixup.0)))
 }

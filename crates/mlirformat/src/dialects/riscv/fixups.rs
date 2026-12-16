@@ -36,6 +36,23 @@ pub(super) const RVC_JUMP: FixupKind = FixupKind(12);
 #[derive(Debug, Default)]
 pub struct RiscvFixups;
 
+/// 各 fixup 种类（mlirtarget 据此映射成目标文件的重定位类型）
+impl RiscvFixups {
+    pub const BRANCH: FixupKind = BRANCH;
+    pub const JAL: FixupKind = JAL;
+    pub const CALL: FixupKind = CALL;
+    pub const PCREL_HI20: FixupKind = PCREL_HI20;
+    pub const PCREL_LO12_I: FixupKind = PCREL_LO12_I;
+    pub const PCREL_LO12_S: FixupKind = PCREL_LO12_S;
+    pub const HI20: FixupKind = HI20;
+    pub const LO12_I: FixupKind = LO12_I;
+    pub const LO12_S: FixupKind = LO12_S;
+    /// `auipc` 取 GOT 项地址的高 20 位
+    pub const GOT_HI20: FixupKind = FixupKind(10);
+    pub const RVC_BRANCH: FixupKind = RVC_BRANCH;
+    pub const RVC_JUMP: FixupKind = RVC_JUMP;
+}
+
 /// B 型位移编进位 31:25、11:7（`off` 为偶数，13 位有符号）
 pub(super) const fn enc_b(off: i64) -> u32 {
     let v = off as u32;
@@ -79,24 +96,6 @@ pub(super) const fn split_hi_lo(off: i64) -> (u32, i64) {
 }
 
 impl Fixups for RiscvFixups {
-    fn name(&self, kind: FixupKind) -> Option<&'static str> {
-        Some(match kind.0 {
-            1 => "branch",
-            2 => "jal",
-            3 => "call",
-            4 => "pcrel_hi20",
-            5 => "pcrel_lo12_i",
-            6 => "pcrel_lo12_s",
-            7 => "hi20",
-            8 => "lo12_i",
-            9 => "lo12_s",
-            10 => "got_hi20",
-            11 => "rvc_branch",
-            12 => "rvc_jump",
-            _ => return None,
-        })
-    }
-
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
         let off = target - f.insn as i64;
         let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);

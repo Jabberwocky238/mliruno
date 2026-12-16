@@ -16,6 +16,15 @@ use crate::PrintError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FixupKind(pub u16);
 
+impl FixupKind {
+    /// 数据里的 8 字节绝对地址（各架构共用，mlirtarget 出数据 / 指针表时用；方言的指令 fixup 编号都小于 `0xFF00`）
+    pub const ABS64: Self = Self(0xFF01);
+    /// 数据里的 4 字节绝对地址（各架构共用）
+    pub const ABS32: Self = Self(0xFF02);
+    /// 数据里的 4 字节 PC 相对地址，以字段本身为基准（各架构共用，`.eh_frame` 用）
+    pub const PREL32: Self = Self(0xFF03);
+}
+
 /// fixup 指向的地址
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -49,9 +58,6 @@ pub struct Fixup {
 pub trait Fixups: Send + Sync {
     /// `target`、`f.insn` 都是相对整段输出开头的字节地址；`insn` 是这条指令的字节。越界返回错误。
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError>;
-
-    /// fixup 种类的名字（与输出格式无关；mlirtarget 据此映射重定位类型，如 ELF 的 `R_AARCH64_CALL26`）。未知种类为 `None`
-    fn name(&self, kind: FixupKind) -> Option<&'static str>;
 }
 
 /// 机器码输出：字节 + fixup。op 的 [`MCPrint`](crate::MCPrint) 往里写一条指令。

@@ -7,6 +7,9 @@
 //! （步骤见 SPEC 8.2 的验证说明）。这里只检查能写出。
 
 
+use mlirformat::dialects::riscv::RiscvFixups;
+use mlirformat::FixupKind;
+use mlirformat::dialects::x86::X86Fixups;
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 
@@ -44,7 +47,7 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
     let at = o.append(d, &vec![0; ptr_bytes as usize], u64::from(ptr_bytes), 0);
     o.define("ptr", d, at, u64::from(ptr_bytes), Binding::Global, SymbolKind::Object);
     let msg = o.symbol("msg");
-    let fixup = if ptr_bytes == 8 { "abs64" } else { "abs32" };
+    let fixup = if ptr_bytes == 8 { FixupKind::ABS64 } else { FixupKind::ABS32 };
     o.add_reloc(d, Reloc { insn: at, len: u32::from(ptr_bytes), at: 0, fixup, target: RelocTarget::Symbol(msg), addend: 0 });
 }
 
@@ -117,9 +120,9 @@ fn build_x86_64_main() -> Object {
     ];
     let t = func(&mut o, "main", &code, 16, 0x90);
     let (m, p, c) = (sym(&mut o, "msg"), sym(&mut o, "puts"), sym(&mut o, "code"));
-    o.add_reloc(t, Reloc { insn: 1, len: 7, at: 3, fixup: "rel32", target: m, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: "plt32", target: p, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 13, len: 6, at: 2, fixup: "rel32", target: c, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 1, len: 7, at: 3, fixup: X86Fixups::REL32, target: m, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: X86Fixups::PLT32, target: p, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 13, len: 6, at: 2, fixup: X86Fixups::REL32, target: c, addend: 0 });
     o
 }
 
@@ -137,9 +140,9 @@ fn build_i386_main() -> Object {
     ];
     let t = func(&mut o, "main", &code, 16, 0x90);
     let (m, p, c) = (sym(&mut o, "msg"), sym(&mut o, "puts"), sym(&mut o, "code"));
-    o.add_reloc(t, Reloc { insn: 3, len: 5, at: 1, fixup: "abs32", target: m, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: "plt32", target: p, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 16, len: 5, at: 1, fixup: "abs32", target: c, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 3, len: 5, at: 1, fixup: FixupKind::ABS32, target: m, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: X86Fixups::PLT32, target: p, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 16, len: 5, at: 1, fixup: FixupKind::ABS32, target: c, addend: 0 });
     o
 }
 
@@ -162,11 +165,11 @@ fn build_riscv64_main() -> Object {
     let t = func(&mut o, "main", &code, 4, 0);
     let (m, p, c) = (sym(&mut o, "msg"), sym(&mut o, "puts"), sym(&mut o, "code"));
     let r = |insn, len, fixup, target| Reloc { insn, len, at: 0, fixup, target, addend: 0 };
-    o.add_reloc(t, r(8, 4, "pcrel_hi20", m));
-    o.add_reloc(t, r(12, 4, "pcrel_lo12_i", RelocTarget::Here(t, 8)));
-    o.add_reloc(t, r(16, 8, "call", p));
-    o.add_reloc(t, r(24, 4, "pcrel_hi20", c));
-    o.add_reloc(t, r(28, 4, "pcrel_lo12_i", RelocTarget::Here(t, 24)));
+    o.add_reloc(t, r(8, 4, RiscvFixups::PCREL_HI20, m));
+    o.add_reloc(t, r(12, 4, RiscvFixups::PCREL_LO12_I, RelocTarget::Here(t, 8)));
+    o.add_reloc(t, r(16, 8, RiscvFixups::CALL, p));
+    o.add_reloc(t, r(24, 4, RiscvFixups::PCREL_HI20, c));
+    o.add_reloc(t, r(28, 4, RiscvFixups::PCREL_LO12_I, RelocTarget::Here(t, 24)));
     o
 }
 
@@ -195,8 +198,8 @@ fn build_x86_64_program() -> Object {
     ];
     let t = start(&mut o, &code, 16, 0x90);
     let (p, c) = (sym(&mut o, "ptr"), sym(&mut o, "code"));
-    o.add_reloc(t, Reloc { insn: 10, len: 7, at: 3, fixup: "rel32", target: p, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 24, len: 6, at: 2, fixup: "rel32", target: c, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 10, len: 7, at: 3, fixup: X86Fixups::REL32, target: p, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 24, len: 6, at: 2, fixup: X86Fixups::REL32, target: c, addend: 0 });
     o
 }
 
@@ -217,8 +220,8 @@ fn build_i386_program() -> Object {
     ];
     let t = start(&mut o, &code, 16, 0x90);
     let (p, c) = (sym(&mut o, "ptr"), sym(&mut o, "code"));
-    o.add_reloc(t, Reloc { insn: 10, len: 6, at: 2, fixup: "abs32", target: p, addend: 0 });
-    o.add_reloc(t, Reloc { insn: 23, len: 6, at: 2, fixup: "abs32", target: c, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 10, len: 6, at: 2, fixup: FixupKind::ABS32, target: p, addend: 0 });
+    o.add_reloc(t, Reloc { insn: 23, len: 6, at: 2, fixup: FixupKind::ABS32, target: c, addend: 0 });
     o
 }
 
@@ -242,10 +245,10 @@ fn build_riscv64_program() -> Object {
     let t = start(&mut o, &code, 4, 0);
     let (p, c) = (sym(&mut o, "ptr"), sym(&mut o, "code"));
     let r = |insn, fixup, target| Reloc { insn, len: 4, at: 0, fixup, target, addend: 0 };
-    o.add_reloc(t, r(4, "pcrel_hi20", p));
-    o.add_reloc(t, r(8, "pcrel_lo12_i", RelocTarget::Here(t, 4)));
-    o.add_reloc(t, r(24, "pcrel_hi20", c));
-    o.add_reloc(t, r(28, "pcrel_lo12_i", RelocTarget::Here(t, 24)));
+    o.add_reloc(t, r(4, RiscvFixups::PCREL_HI20, p));
+    o.add_reloc(t, r(8, RiscvFixups::PCREL_LO12_I, RelocTarget::Here(t, 4)));
+    o.add_reloc(t, r(24, RiscvFixups::PCREL_HI20, c));
+    o.add_reloc(t, r(28, RiscvFixups::PCREL_LO12_I, RelocTarget::Here(t, 24)));
     o
 }
 

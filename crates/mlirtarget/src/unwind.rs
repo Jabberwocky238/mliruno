@@ -11,6 +11,7 @@
 //!   捕获一切（`catch null`）的落地块用动作 1（类型过滤 1，类型表里一项空指针 = 捕获一切），只清理的用动作 0。
 //! - 链接器负责结尾的零长度项与 `.eh_frame_hdr`。
 
+use mlirformat::FixupKind;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -323,6 +324,6 @@ pub(crate) fn eh_frame(obj: &mut Object, layout: &Layout, cf: &CallFrame, frames
     let s = obj.add_section(".eh_frame", SectionKind::ReadOnly, layout.ptr_bytes.into());
     let base = obj.append(s, &o.bytes, layout.ptr_bytes.into(), 0);
     for (at, target) in fields {
-        obj.add_reloc(s, Reloc { insn: base + at, len: 4, at: 0, fixup: "prel32", target, addend: 0 });
+        obj.add_reloc(s, Reloc { insn: base + at, len: 4, at: 0, fixup: FixupKind::PREL32, target, addend: 0 });
     }
 }

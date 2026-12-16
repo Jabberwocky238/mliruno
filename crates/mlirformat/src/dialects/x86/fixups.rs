@@ -1,6 +1,6 @@
 //! x86 的 fixup 种类与回填（SPEC 6.9）。不是 op。
 //!
-//! 名字按 mlirtarget 预定的（`mlirtarget/src/elf/x86.rs`）：`rel8`、`rel32`、`plt32`、`abs32`、`abs32s`、`abs64`。
+//! 种类见 [`X86Fixups`] 的关联常量（mlirtarget 按种类直接映射重定位类型）。
 //! 回填只用于目标是块的跳转（`rel8`、`rel32`）：PC 为指令末尾，地址字段在 `at` 处。
 
 use alloc::format;
@@ -18,24 +18,33 @@ pub(super) const REL16: FixupKind = FixupKind(7);
 /// 4 字节绝对地址，符号扩展（无基址或带基址的内存位移）
 pub(super) const ABS32S: FixupKind = FixupKind(5);
 
+/// 4 字节绝对地址
+const ABS32: FixupKind = FixupKind(4);
+/// 8 字节绝对地址（`movabs`）
+const ABS64: FixupKind = FixupKind(6);
+/// 4 字节 PC 相对、经 GOT
+const GOTPCREL: FixupKind = FixupKind(8);
+/// 4 字节 PC 相对、经 GOT、可松弛（带 REX 的 `mov`）
+const REX_GOTPCRELX: FixupKind = FixupKind(9);
+
 /// x86 的 fixup 回填
 #[derive(Debug, Default)]
 pub struct X86Fixups;
 
-impl Fixups for X86Fixups {
-    fn name(&self, kind: FixupKind) -> Option<&'static str> {
-        Some(match kind.0 {
-            1 => "rel8",
-            2 => "rel32",
-            3 => "plt32",
-            4 => "abs32",
-            5 => "abs32s",
-            6 => "abs64",
-            7 => "rel16",
-            _ => return None,
-        })
-    }
+/// 各 fixup 种类（mlirtarget 据此映射成目标文件的重定位类型）
+impl X86Fixups {
+    pub const REL8: FixupKind = REL8;
+    pub const REL16: FixupKind = REL16;
+    pub const REL32: FixupKind = REL32;
+    pub const PLT32: FixupKind = PLT32;
+    pub const ABS32: FixupKind = ABS32;
+    pub const ABS32S: FixupKind = ABS32S;
+    pub const ABS64: FixupKind = ABS64;
+    pub const GOTPCREL: FixupKind = GOTPCREL;
+    pub const REX_GOTPCRELX: FixupKind = REX_GOTPCRELX;
+}
 
+impl Fixups for X86Fixups {
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
         let off = target + f.addend - (f.insn + f.len) as i64;
         match f.kind {

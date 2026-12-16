@@ -3,6 +3,7 @@
 //! 重定位用 fixup 的**名字**描述（方言给出，如 aarch64 的 `call26`、x86 的 `rel32`），
 //! 由具体格式（ELF 的 [`ElfArch`](crate::ElfArch) 等）映射成自己的重定位类型。
 
+use mlirformat::FixupKind;
 use mlirformat::Linkage;
 
 /// 节的种类
@@ -110,8 +111,8 @@ pub struct Reloc {
     pub len: u32,
     /// 地址字段在指令内的字节偏移
     pub at: u32,
-    /// fixup 名字（方言给出）
-    pub fixup: &'static str,
+    /// fixup 种类（方言给出；数据重定位用 [`FixupKind::ABS64`] 等共用种类）
+    pub fixup: FixupKind,
     pub target: RelocTarget,
     pub addend: i64,
 }

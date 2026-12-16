@@ -6,6 +6,7 @@
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
+use mlirformat::FixupKind;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,7 +44,7 @@ struct Encoded {
     linkage: Linkage,
     bytes: Vec<u8>,
     /// （指令偏移，指令长度，字段偏移，fixup 名字，目标，addend）
-    relocs: Vec<(u64, u32, u32, &'static str, Dest, i64)>,
+    relocs: Vec<(u64, u32, u32, FixupKind, Dest, i64)>,
     /// 调用帧信息（寄存器分配放上的 `aarch64.cfi` 等）；没有时不出 FDE
     cfi: Vec<Row>,
     /// 有落地块时的异常处理表
@@ -221,13 +222,7 @@ fn encode(input: Module<'_, '_>, f: &FuncOp, loop_align: usize) -> Result<Encode
             FixupTarget::Here(at) => Dest::Here(*at as u64),
             _ => return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name))),
         };
-        let op = x.op.ok_or_else(|| TargetError::new("fixup 不知道是哪个 op 登记的"))?;
-        let ns = dialects.machine_of(ssa.op(op).data().dialect());
-        let fixup = dialects
-            .fixups(ns)
-            .and_then(|fx| fx.name(x.kind))
-            .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
-        relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
+        relocs.push((x.insn as u64, x.len as u32, x.at as u32, x.kind, dest, x.addend));
     }
     Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs, cfi, lsda })
 }
@@ -366,7 +361,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout, own: bool, rodata_align:
                 g.align
             };
             let at = obj.append(s, &bytes, align, 0);
-            let fixup = if layout.ptr_bytes == 8 { "abs64" } else { "abs32" };
+            let fixup = if layout.ptr_bytes == 8 { FixupKind::ABS64 } else { FixupKind::ABS32 };
             for r in relocs {
                 let target = RelocTarget::Symbol(obj.symbol(&r.symbol));
                 obj.add_reloc(s, Reloc { insn: at + r.offset, len: u32::from(layout.ptr_bytes), at: 0, fixup, target, addend: r.addend });

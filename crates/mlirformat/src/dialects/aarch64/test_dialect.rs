@@ -320,8 +320,8 @@ fn symbols() {
     ];
     // 每条的（fixup 种类，符号，addend）；objdump：ADR_PREL_PG_HI21 foo+0x10、ADR_PREL_LO21 bar、ADD_ABS_LO12_NC、LDST{64,32,8,8,16,16,32,64,8,16,32}_ABS_LO12_NC
     let kinds = [
-        "adrp_page21", "adr_lo21", "add_lo12", "add_lo12", "add_lo12", "ldst64_lo12", "ldst32_lo12", "ldst8_lo12",
-        "ldst8_lo12", "ldst16_lo12", "ldst16_lo12", "ldst32_lo12", "ldst64_lo12", "ldst8_lo12", "ldst16_lo12", "ldst32_lo12",
+        Aarch64Fixups::ADRP_PAGE21, Aarch64Fixups::ADR_LO21, Aarch64Fixups::ADD_LO12, Aarch64Fixups::ADD_LO12, Aarch64Fixups::ADD_LO12, Aarch64Fixups::LDST64_LO12, Aarch64Fixups::LDST32_LO12, Aarch64Fixups::LDST8_LO12,
+        Aarch64Fixups::LDST8_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST32_LO12, Aarch64Fixups::LDST64_LO12, Aarch64Fixups::LDST8_LO12, Aarch64Fixups::LDST16_LO12, Aarch64Fixups::LDST32_LO12,
     ];
     let expect: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let ctx = Context::new();
@@ -335,7 +335,7 @@ fn symbols() {
     assert_eq!(fixups.len(), 16);
     for (i, f) in fixups.iter().enumerate() {
         assert_eq!(f.insn, 4 * i, "{f:?}");
-        assert_eq!(crate::Fixups::name(&Aarch64Fixups, f.kind), Some(kinds[i]), "{f:?}");
+        assert_eq!(f.kind, kinds[i], "{f:?}");
         let sym = if i == 1 { "bar" } else { "foo" };
         assert_eq!(f.target, Target::Symbol(sym.into()));
         assert_eq!(f.addend, if i == 0 || i == 2 { 16 } else { 0 });
@@ -390,9 +390,9 @@ fn literal_symbols() {
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
     assert_eq!(bytes, words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
-    let got: Vec<_> = fixups.iter().map(|f| (crate::Fixups::name(&Aarch64Fixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+    let got: Vec<_> = fixups.iter().map(|f| (f.kind, f.target.clone(), f.addend)).collect();
     let sym = |s: &str| Target::Symbol(s.into());
-    assert_eq!(got, [("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("bar"), 8), ("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("foo"), 0)]);
+    assert_eq!(got, [(Aarch64Fixups::LD_LO19, sym("foo"), 0), (Aarch64Fixups::LD_LO19, sym("bar"), 8), (Aarch64Fixups::LD_LO19, sym("foo"), 0), (Aarch64Fixups::LD_LO19, sym("foo"), 0)]);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 }
 
@@ -452,10 +452,14 @@ fn ldst_merged() {
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
     let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r, 0).unwrap().into_parts();
-    let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups.name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+    let got: Vec<_> = fixups.iter().map(|f| (f.kind, f.target.clone(), f.addend)).collect();
     assert_eq!(
         got,
-        [("ldst128_lo12", Target::Symbol("foo".into()), 0), ("ldst64_lo12", Target::Symbol("bar".into()), 8), ("ldst8_lo12", Target::Symbol("foo".into()), 0)]
+        [
+            (Aarch64Fixups::LDST128_LO12, Target::Symbol("foo".into()), 0),
+            (Aarch64Fixups::LDST64_LO12, Target::Symbol("bar".into()), 8),
+            (Aarch64Fixups::LDST8_LO12, Target::Symbol("foo".into()), 0)
+        ]
     );
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());

@@ -3,6 +3,9 @@
 //! 设置环境变量 `MLIRTARGET_DUMP=<目录>` 时把写出的文件留在那里，便于用 llvm-objdump 查看。
 
 
+use mlirformat::FixupKind;
+use mlirformat::dialects::x86::X86Fixups;
+use mlirformat::dialects::riscv::RiscvFixups;
 use super::{Aarch64, ElfArch, ElfWriter, I386, Riscv, X86_64};
 use crate::{Binding, Memory, Module, Object, Reloc, RelocTarget, SectionKind, SymbolKind};
 
@@ -114,7 +117,7 @@ fn write(arch: impl ElfArch + 'static, obj: &Object, dump: &str) -> Elf {
     read(&bytes)
 }
 
-fn reloc(insn: u64, len: u32, at: u32, fixup: &'static str, target: RelocTarget, addend: i64) -> Reloc {
+fn reloc(insn: u64, len: u32, at: u32, fixup: FixupKind, target: RelocTarget, addend: i64) -> Reloc {
     Reloc { insn, len, at, fixup, target, addend }
 }
 
@@ -187,10 +190,10 @@ fn x86_64() {
     o.define("f", t, 0, 26, Binding::Global, SymbolKind::Func);
     let (ext, sym, sym2) = (o.symbol("ext"), o.symbol("sym"), o.symbol("sym2"));
     for r in [
-        reloc(0, 5, 1, "plt32", RelocTarget::Symbol(ext), 0),
-        reloc(5, 6, 2, "rel32", RelocTarget::Symbol(sym), 0),
-        reloc(11, 10, 2, "abs64", RelocTarget::Symbol(sym2), 0),
-        reloc(21, 5, 1, "plt32", RelocTarget::Symbol(ext), 0),
+        reloc(0, 5, 1, X86Fixups::PLT32, RelocTarget::Symbol(ext), 0),
+        reloc(5, 6, 2, X86Fixups::REL32, RelocTarget::Symbol(sym), 0),
+        reloc(11, 10, 2, X86Fixups::ABS64, RelocTarget::Symbol(sym2), 0),
+        reloc(21, 5, 1, X86Fixups::PLT32, RelocTarget::Symbol(ext), 0),
     ] {
         o.add_reloc(t, r);
     }
@@ -212,7 +215,7 @@ fn i386_rel() {
     o.append(t, &[0xE8, 0, 0, 0, 0], 16, 0x90);
     o.define("f", t, 0, 5, Binding::Global, SymbolKind::Func);
     let ext = o.symbol("ext");
-    o.add_reloc(t, reloc(0, 5, 1, "rel32", RelocTarget::Symbol(ext), 0));
+    o.add_reloc(t, reloc(0, 5, 1, X86Fixups::REL32, RelocTarget::Symbol(ext), 0));
     let e = write(I386, &o, "i386");
     assert!(!e.class64);
     assert_eq!(e.machine, 3);
@@ -231,9 +234,9 @@ fn riscv64() {
         o.append(t, &code, 2, 0);
         o.define("f", t, 0, 18, Binding::Global, SymbolKind::Func);
         let (ext, sym) = (o.symbol("ext"), o.symbol("sym"));
-        o.add_reloc(t, reloc(0, 8, 0, "call", RelocTarget::Symbol(ext), 0));
-        o.add_reloc(t, reloc(8, 4, 0, "pcrel_hi20", RelocTarget::Symbol(sym), 0));
-        o.add_reloc(t, reloc(12, 4, 0, "pcrel_lo12_i", RelocTarget::Here(t, 8), 0));
+        o.add_reloc(t, reloc(0, 8, 0, RiscvFixups::CALL, RelocTarget::Symbol(ext), 0));
+        o.add_reloc(t, reloc(8, 4, 0, RiscvFixups::PCREL_HI20, RelocTarget::Symbol(sym), 0));
+        o.add_reloc(t, reloc(12, 4, 0, RiscvFixups::PCREL_LO12_I, RelocTarget::Here(t, 8), 0));
         (o, code)
     };
     let (o, code) = build();
@@ -273,7 +276,7 @@ fn unknown_fixup() {
     let t = o.add_section(".text", SectionKind::Text, 4);
     o.append(t, &[0; 4], 4, 0);
     let s = o.symbol("x");
-    o.add_reloc(t, reloc(0, 4, 0, "nope", RelocTarget::Symbol(s), 0));
+    o.add_reloc(t, reloc(0, 4, 0, FixupKind(0xFEFF), RelocTarget::Symbol(s), 0));
     assert!(ElfWriter::new(Aarch64::new()).write(&o, &mut Memory::new()).is_err());
 }
 
@@ -315,7 +318,7 @@ fn comdat_group() {
     o.append(s, &[0xE8, 0, 0, 0, 0, 0xC3], 16, 0x90);
     o.define("f", s, 0, 6, Binding::Weak, SymbolKind::Func);
     let target = RelocTarget::Symbol(o.symbol("g"));
-    o.add_reloc(s, reloc(0, 5, 1, "plt32", target, 0));
+    o.add_reloc(s, reloc(0, 5, 1, X86Fixups::PLT32, target, 0));
     o.add_comdat("f", vec![s]);
     let mut out = Memory::new();
     ElfWriter::new(X86_64).write(&o, &mut out).unwrap();

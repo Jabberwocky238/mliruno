@@ -2,6 +2,8 @@
 //! 设置 `MLIRTARGET_DUMP=<目录>` 时写出 `ours_start_<架构>`（以及设置 `MLIRTARGET_MUSL=<目录>` 时与 musl 链接的 `ours_musl_<架构>`），
 //! 由 `scripts/link-check.sh` 在 qemu 里运行。
 
+use mlirformat::FixupKind;
+use mlirformat::dialects::x86::X86Fixups;
 use std::collections::HashMap;
 
 use super::{LinkArch, Linker};
@@ -239,7 +241,7 @@ fn obj(defs: &[(&str, Binding, &[&str])]) -> Object {
         o.define(name, t, at, code.len() as u64, *binding, SymbolKind::Func);
         for (k, c) in calls.iter().enumerate() {
             let target = RelocTarget::Symbol(o.symbol(c));
-            o.add_reloc(t, Reloc { insn: at + 5 * k as u64, len: 5, at: 1, fixup: "plt32", target, addend: 0 });
+            o.add_reloc(t, Reloc { insn: at + 5 * k as u64, len: 5, at: 1, fixup: X86Fixups::PLT32, target, addend: 0 });
         }
     }
     o
@@ -332,7 +334,7 @@ fn got_slots() {
     let at = o.append(t, &[0x48, 0x8B, 0x05, 0, 0, 0, 0], 16, 0x90);
     o.define("g", t, at, 7, Binding::Global, SymbolKind::Func);
     let f = RelocTarget::Symbol(o.symbol("f"));
-    o.add_reloc(t, Reloc { insn: at, len: 7, at: 3, fixup: "rex_gotpcrelx", target: f, addend: 0 });
+    o.add_reloc(t, Reloc { insn: at, len: 7, at: 3, fixup: X86Fixups::REX_GOTPCRELX, target: f, addend: 0 });
     let bytes = elf(&o);
     let mut l = Linker::new(X86_64);
     l.add_elf("a.o", bytes.clone()).unwrap();
@@ -359,7 +361,7 @@ fn comdat_obj(start: bool, body: usize) -> Object {
         let at = o.append(t, &[0xE8, 0, 0, 0, 0, 0xC3], 16, 0x90);
         o.define("_start", t, at, 6, Binding::Global, SymbolKind::Func);
         let target = RelocTarget::Symbol(o.symbol("f"));
-        o.add_reloc(t, Reloc { insn: at, len: 5, at: 1, fixup: "plt32", target, addend: 0 });
+        o.add_reloc(t, Reloc { insn: at, len: 5, at: 1, fixup: X86Fixups::PLT32, target, addend: 0 });
     }
     let s = o.add_section(".text.f", SectionKind::Text, 16);
     let mut code = vec![0x90; body];
@@ -421,8 +423,8 @@ fn cst_obj(p: &str, consts: [u64; 2], start: Option<&str>) -> Vec<u8> {
         let at = o.append(d, &[0; 16], 8, 0);
         o.define("ptrs", d, at, 16, Binding::Global, SymbolKind::Object);
         let target = RelocTarget::Symbol(o.symbol(other));
-        o.add_reloc(d, Reloc { insn: at, len: 8, at: 0, fixup: "abs64", target, addend: 0 });
-        o.add_reloc(d, Reloc { insn: at + 8, len: 8, at: 0, fixup: "abs64", target: RelocTarget::Here(c, 8), addend: 0 });
+        o.add_reloc(d, Reloc { insn: at, len: 8, at: 0, fixup: FixupKind::ABS64, target, addend: 0 });
+        o.add_reloc(d, Reloc { insn: at + 8, len: 8, at: 0, fixup: FixupKind::ABS64, target: RelocTarget::Here(c, 8), addend: 0 });
     }
     let mut b = elf(&o);
     set_merge(&mut b, ".rodata.cst8", 8);

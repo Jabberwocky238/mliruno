@@ -164,7 +164,7 @@ fn branches() {
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, fixups[0].at, &fixups[0].target), (24, 5, 1, &Target::Symbol("foo".into())));
-    assert_eq!(crate::Fixups::name(&X86Fixups, fixups[0].kind), Some("plt32"));
+    assert_eq!(fixups[0].kind, X86Fixups::PLT32);
 
     let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(
@@ -215,7 +215,7 @@ fn symbols() {
     ]
     .concat();
     // （指令开头，字段在指令内的位置，种类，符号，加数）
-    let want = [(0, 1, "plt32", "foo", 0), (5, 2, "rel32", "bar", 0), (11, 3, "rel32", "bar", 8), (18, 2, "abs32s", "baz", 0), (24, 3, "rel32", "bar", 0)];
+    let want = [(0, 1, X86Fixups::PLT32, "foo", 0), (5, 2, X86Fixups::REL32, "bar", 0), (11, 3, X86Fixups::REL32, "bar", 8), (18, 2, X86Fixups::ABS32S, "baz", 0), (24, 3, X86Fixups::REL32, "bar", 0)];
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new(&ctx);
@@ -227,7 +227,7 @@ fn symbols() {
     assert_eq!(fixups.len(), want.len());
     for (f, &(insn, at, kind, sym, addend)) in fixups.iter().zip(&want) {
         assert_eq!((f.insn, f.at, f.addend), (insn, at, addend), "{f:?}");
-        assert_eq!(crate::Fixups::name(&X86Fixups, f.kind), Some(kind), "{f:?}");
+        assert_eq!(f.kind, kind, "{f:?}");
         assert_eq!(f.target, Target::Symbol(sym.into()));
     }
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);

@@ -8,6 +8,8 @@
 //! 映射符号：代码节 `$x<ISA 串>`（与 LLVM 相同，如 `$xrv64i2p1_c2p0_zca1p0`），数据节 `$d`。ISA 串缺省只由 `e_flags`
 //! 推出基础指令集与 C 扩展；其余扩展用 [`Riscv::isa`] 指定。
 
+use mlirformat::FixupKind;
+use mlirformat::dialects::riscv::RiscvFixups;
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
 use crate::{CallFrame, Reloc, SectionKind, TargetError};
@@ -74,23 +76,23 @@ impl Riscv {
     }
 }
 
-/// fixup 名字 → `R_RISCV_*`
-pub(super) const RELOCS: &[(&str, u32)] = &[
-    ("abs32", 1),         // R_RISCV_32（数据）
-    ("abs64", 2),         // R_RISCV_64（数据）
-    ("prel32", 57),       // R_RISCV_32_PCREL（数据，`.eh_frame` 的 PC 相对地址）
-    ("branch", 16),       // R_RISCV_BRANCH
-    ("jal", 17),          // R_RISCV_JAL
-    ("call", 19),         // R_RISCV_CALL_PLT
-    ("got_hi20", 20),     // R_RISCV_GOT_HI20
-    ("pcrel_hi20", 23),   // R_RISCV_PCREL_HI20
-    ("pcrel_lo12_i", 24), // R_RISCV_PCREL_LO12_I
-    ("pcrel_lo12_s", 25), // R_RISCV_PCREL_LO12_S
-    ("hi20", 26),         // R_RISCV_HI20
-    ("lo12_i", 27),       // R_RISCV_LO12_I
-    ("lo12_s", 28),       // R_RISCV_LO12_S
-    ("rvc_branch", 44),   // R_RISCV_RVC_BRANCH
-    ("rvc_jump", 45),     // R_RISCV_RVC_JUMP
+/// fixup 种类 → `R_RISCV_*`
+pub(super) const RELOCS: &[(FixupKind, u32)] = &[
+    (FixupKind::ABS32, 1),         // R_RISCV_32（数据）
+    (FixupKind::ABS64, 2),         // R_RISCV_64（数据）
+    (FixupKind::PREL32, 57),       // R_RISCV_32_PCREL（数据，`.eh_frame` 的 PC 相对地址）
+    (RiscvFixups::BRANCH, 16),       // R_RISCV_BRANCH
+    (RiscvFixups::JAL, 17),          // R_RISCV_JAL
+    (RiscvFixups::CALL, 19),         // R_RISCV_CALL_PLT
+    (RiscvFixups::GOT_HI20, 20),     // R_RISCV_GOT_HI20
+    (RiscvFixups::PCREL_HI20, 23),   // R_RISCV_PCREL_HI20
+    (RiscvFixups::PCREL_LO12_I, 24), // R_RISCV_PCREL_LO12_I
+    (RiscvFixups::PCREL_LO12_S, 25), // R_RISCV_PCREL_LO12_S
+    (RiscvFixups::HI20, 26),         // R_RISCV_HI20
+    (RiscvFixups::LO12_I, 27),       // R_RISCV_LO12_I
+    (RiscvFixups::LO12_S, 28),       // R_RISCV_LO12_S
+    (RiscvFixups::RVC_BRANCH, 44),   // R_RISCV_RVC_BRANCH
+    (RiscvFixups::RVC_JUMP, 45),     // R_RISCV_RVC_JUMP
 ];
 
 pub(super) const R_RISCV_RELAX: u32 = 51;

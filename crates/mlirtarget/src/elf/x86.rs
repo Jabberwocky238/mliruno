@@ -1,9 +1,10 @@
 //! x86-64（`EM_X86_64`，RELA）与 i386（`EM_386`，REL）。
 //!
-//! fixup 名字（x86 方言照此命名）：`rel8`、`rel32`（PC 相对）、`plt32`（调用 / 跳到符号）、`abs32`、`abs32s`（符号扩展）、`abs64`。
+//! fixup 种类见 x86 方言的 `X86Fixups`（`REL8`、`REL32`、`PLT32`、`ABS32`、`ABS32S`、`ABS64` …）与数据用的共用种类 `FixupKind::ABS64` 等。
 //! PC 相对的基准是指令末尾，所以 addend 再减去地址字段到指令末尾的距离；r_offset 是地址字段本身的偏移。
 
-use super::arch::lookup;
+use mlirformat::FixupKind;
+use mlirformat::dialects::x86::X86Fixups;
 use super::{ElfArch, ElfReloc};
 use crate::{CallFrame, Reloc, TargetError};
 
@@ -15,32 +16,33 @@ pub struct X86_64;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct I386;
 
-/// (名字, 类型, 字段字节数, PC 相对)
-pub(super) type Row = (&'static str, u32, u8, bool);
+/// (fixup 种类, 类型, 字段字节数, PC 相对)
+pub(super) type Row = (FixupKind, u32, u8, bool);
 
 pub(super) const X86_64_RELOCS: &[Row] = &[
-    ("abs64", 1, 8, false),   // R_X86_64_64
-    ("rel32", 2, 4, true),    // R_X86_64_PC32
-    ("prel32", 2, 4, false),  // R_X86_64_PC32（数据字段本身为基准，`.eh_frame` 用）
-    ("plt32", 4, 4, true),    // R_X86_64_PLT32
-    ("abs32", 10, 4, false),  // R_X86_64_32
-    ("abs32s", 11, 4, false), // R_X86_64_32S
-    ("rel8", 15, 1, true),    // R_X86_64_PC8
-    ("gotpcrel", 9, 4, true),       // R_X86_64_GOTPCREL
-    ("rex_gotpcrelx", 42, 4, true), // R_X86_64_REX_GOTPCRELX
+    (FixupKind::ABS64, 1, 8, false),   // R_X86_64_64
+    (X86Fixups::ABS64, 1, 8, false),   // R_X86_64_64
+    (X86Fixups::REL32, 2, 4, true),    // R_X86_64_PC32
+    (FixupKind::PREL32, 2, 4, false),  // R_X86_64_PC32（数据字段本身为基准，`.eh_frame` 用）
+    (X86Fixups::PLT32, 4, 4, true),    // R_X86_64_PLT32
+    (FixupKind::ABS32, 10, 4, false),  // R_X86_64_32
+    (X86Fixups::ABS32, 10, 4, false),  // R_X86_64_32
+    (X86Fixups::ABS32S, 11, 4, false), // R_X86_64_32S
+    (X86Fixups::REL8, 15, 1, true),    // R_X86_64_PC8
+    (X86Fixups::GOTPCREL, 9, 4, true),       // R_X86_64_GOTPCREL
+    (X86Fixups::REX_GOTPCRELX, 42, 4, true), // R_X86_64_REX_GOTPCRELX
 ];
 
 pub(super) const I386_RELOCS: &[Row] = &[
-    ("abs32", 1, 4, false), // R_386_32
-    ("rel32", 2, 4, true),  // R_386_PC32
-    ("plt32", 4, 4, true),  // R_386_PLT32
-    ("rel8", 23, 1, true),  // R_386_PC8
+    (FixupKind::ABS32, 1, 4, false), // R_386_32
+    (X86Fixups::ABS32, 1, 4, false), // R_386_32
+    (X86Fixups::REL32, 2, 4, true),  // R_386_PC32
+    (X86Fixups::PLT32, 4, 4, true),  // R_386_PLT32
+    (X86Fixups::REL8, 23, 1, true),  // R_386_PC8
 ];
 
 fn x86(arch: &str, table: &[Row], r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
-    let names: Vec<(&str, u32)> = table.iter().map(|&(n, t, _, _)| (n, t)).collect();
-    let r_type = lookup(arch, &names, r)?;
-    let &(_, _, size, pc) = table.iter().find(|row| row.0 == r.fixup).expect("查到的名字");
+    let &(_, r_type, size, pc) = table.iter().find(|row| row.0 == r.fixup).ok_or_else(|| TargetError::new(alloc::format!("{arch}：不认识的 fixup 种类 {}", r.fixup.0)))?;
     // PC 相对：链接器算的是 S + A - P（P 为字段地址），而 CPU 的基准是指令末尾
     let addend = if pc { r.addend - i64::from(r.len - r.at) } else { r.addend };
     Ok(vec![ElfReloc {

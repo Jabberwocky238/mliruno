@@ -146,7 +146,7 @@ mod tests {
         for &(_, t) in aarch64::RELOCS {
             assert!(reloc_name(machine(&aarch64::Aarch64::default()), t).is_some(), "aarch64 {t}");
         }
-        for &(_, t) in riscv::RELOCS.iter().chain([("relax", riscv::R_RISCV_RELAX)].iter()) {
+        for t in riscv::RELOCS.iter().map(|&(_, t)| t).chain([riscv::R_RISCV_RELAX]) {
             assert!(reloc_name(machine(&riscv::Riscv::rv64gc()), t).is_some(), "riscv {t}");
         }
         for &(_, t, _, _) in x86::X86_64_RELOCS {

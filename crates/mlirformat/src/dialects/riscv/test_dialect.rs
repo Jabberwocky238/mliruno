@@ -163,7 +163,7 @@ fn branches() {
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (0x1C, 8, &Target::Symbol("foo".into())));
-    assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
+    assert_eq!(fixups[0].kind, RiscvFixups::CALL);
 
     let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(
@@ -207,7 +207,7 @@ fn symbols() {
     let src = "lui a0, %hi(foo)\naddi a0, a0, %lo(foo+8)\nlw a1, %lo(foo)(a0)\nsw a1, %lo(foo)(a0)\nauipc a2, %pcrel_hi(bar)\n\
                jalr ra, %lo(foo)(a2)\njal baz\njal t0, baz-4\n";
     let expect = words(&[0x0000_0537, 0x0005_0513, 0x0005_2583, 0x00B5_2023, 0x0000_0617, 0x0006_00E7, 0x0000_00EF, 0x0000_02EF]);
-    let kinds = ["hi20", "lo12_i", "lo12_i", "lo12_s", "pcrel_hi20", "lo12_i", "jal", "jal"];
+    let kinds = [RiscvFixups::HI20, RiscvFixups::LO12_I, RiscvFixups::LO12_I, RiscvFixups::LO12_S, RiscvFixups::PCREL_HI20, RiscvFixups::LO12_I, RiscvFixups::JAL, RiscvFixups::JAL];
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new(&ctx);
@@ -219,7 +219,7 @@ fn symbols() {
     assert_eq!(fixups.len(), kinds.len());
     for (i, f) in fixups.iter().enumerate() {
         assert_eq!(f.insn, 4 * i, "{f:?}");
-        assert_eq!(crate::Fixups::name(&RiscvFixups, f.kind), Some(kinds[i]), "{f:?}");
+        assert_eq!(f.kind, kinds[i], "{f:?}");
         let sym = match i {
             4 => "bar",
             6 | 7 => "baz",
@@ -310,7 +310,7 @@ fn tail_call() {
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (4, 8, &Target::Symbol("foo".into())));
-    assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
+    assert_eq!(fixups[0].kind, RiscvFixups::CALL);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
@@ -406,15 +406,15 @@ fn pcrel_lo() {
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
         let (bytes, fixups) = ds.print_mc(&ctx, ssa, r, 0).unwrap().into_parts();
         assert_eq!(bytes, expect);
-        let got: Vec<_> = fixups.iter().map(|f| (f.insn, crate::Fixups::name(&RiscvFixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+        let got: Vec<_> = fixups.iter().map(|f| (f.insn, f.kind, f.target.clone(), f.addend)).collect();
         assert_eq!(
             got,
             [
-                (0, "pcrel_hi20", Target::Symbol("g".into()), 0),
-                (4, "pcrel_lo12_i", Target::Here(0), 0),
-                (8, "pcrel_hi20", Target::Symbol("h".into()), 8),
-                (12, "pcrel_lo12_i", Target::Here(8), 0),
-                (16, "pcrel_lo12_s", Target::Here(8), 0),
+                (0, RiscvFixups::PCREL_HI20, Target::Symbol("g".into()), 0),
+                (4, RiscvFixups::PCREL_LO12_I, Target::Here(0), 0),
+                (8, RiscvFixups::PCREL_HI20, Target::Symbol("h".into()), 8),
+                (12, RiscvFixups::PCREL_LO12_I, Target::Here(8), 0),
+                (16, RiscvFixups::PCREL_LO12_S, Target::Here(8), 0),
             ]
         );
     };
@@ -532,8 +532,8 @@ fn rv32() {
     });
     let (bytes, fixups) = ds.print_mc(&ctx, &f, fr, 0).unwrap().into_parts();
     assert_eq!(bytes, [0x01, 0x20]);
-    let got: Vec<_> = fixups.iter().map(|x| (x.insn, crate::Fixups::name(&RiscvFixups, x.kind).unwrap(), x.target.clone())).collect();
-    assert_eq!(got, [(0, "rvc_jump", Target::Symbol("foo".into()))]);
+    let got: Vec<_> = fixups.iter().map(|x| (x.insn, x.kind, x.target.clone())).collect();
+    assert_eq!(got, [(0, RiscvFixups::RVC_JUMP, Target::Symbol("foo".into()))]);
 }
 
 /// 立即数可带正号（同 llvm-mc）：`+4(x3)`、`+0x3`

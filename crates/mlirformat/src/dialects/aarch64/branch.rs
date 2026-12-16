@@ -66,6 +66,27 @@ pub(super) const JT_ENTRY32: FixupKind = FixupKind(17);
 #[derive(Debug, Default)]
 pub struct Aarch64Fixups;
 
+/// 各 fixup 种类（mlirtarget 据此映射成目标文件的重定位类型）
+impl Aarch64Fixups {
+    pub const BRANCH26: FixupKind = BRANCH26;
+    pub const CALL26: FixupKind = CALL26;
+    pub const COND_BR19: FixupKind = COND_BR19;
+    pub const TEST_BR14: FixupKind = TEST_BR14;
+    pub const ADR_LO21: FixupKind = ADR_LO21;
+    pub const ADRP_PAGE21: FixupKind = ADRP_PAGE21;
+    pub const ADD_LO12: FixupKind = ADD_LO12;
+    pub const LDST8_LO12: FixupKind = ldst_lo12(0);
+    pub const LDST16_LO12: FixupKind = ldst_lo12(1);
+    pub const LDST32_LO12: FixupKind = ldst_lo12(2);
+    pub const LDST64_LO12: FixupKind = ldst_lo12(3);
+    pub const LDST128_LO12: FixupKind = LDST128_LO12;
+    pub const LD_LO19: FixupKind = LD_LO19;
+    pub const TPREL_HI12: FixupKind = TPREL_HI12;
+    pub const TPREL_LO12_NC: FixupKind = TPREL_LO12_NC;
+    pub const JT_ENTRY16: FixupKind = JT_ENTRY16;
+    pub const JT_ENTRY32: FixupKind = JT_ENTRY32;
+}
+
 /// `kind` 的（字段位数，字段最低位）
 fn field_of(kind: FixupKind) -> Option<(u32, u32)> {
     match kind {
@@ -96,29 +117,6 @@ pub(super) fn decode_offset(field: u32, bits: u32) -> i64 {
 }
 
 impl Fixups for Aarch64Fixups {
-    fn name(&self, kind: FixupKind) -> Option<&'static str> {
-        Some(match kind.0 {
-            1 => "branch26",
-            2 => "cond_br19",
-            3 => "test_br14",
-            4 => "adr_lo21",
-            5 => "adrp_page21",
-            6 => "add_lo12",
-            7 => "ldst8_lo12",
-            8 => "ldst16_lo12",
-            9 => "ldst32_lo12",
-            10 => "ldst64_lo12",
-            11 => "ld_lo19",
-            12 => "ldst128_lo12",
-            13 => "call26",
-            14 => "tprel_hi12",
-            15 => "tprel_lo12_nc",
-            16 => "jt_entry16",
-            17 => "jt_entry32",
-            _ => return None,
-        })
-    }
-
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
         if f.kind == JT_ENTRY16 {
             let off = target - (f.insn + super::br_table::TABLE) as i64;
