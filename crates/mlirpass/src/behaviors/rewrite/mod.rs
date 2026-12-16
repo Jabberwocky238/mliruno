@@ -133,6 +133,8 @@ pub(crate) struct DomFacts {
     pred_idx: Vec<usize>,
     /// 求先序区间用的栈（重算时复用）
     stack: Vec<(usize, bool)>,
+    /// 支配树（重算时原地 `rebuild`，缓冲区复用）
+    dom: Option<moremath::DomTree>,
     /// 按序号：是循环头（见 [`Self::loop_header`]）
     /// 各块是不是循环头，查到才算（0 未算、1 否、2 是）：建的时候全算一遍太贵，规则只问少数几个块
     loop_heads: Vec<core::cell::Cell<u8>>,
@@ -159,6 +161,7 @@ impl DomFacts {
             pred_off: Vec::new(),
             pred_idx: Vec::new(),
             stack: Vec::new(),
+            dom: None,
             loop_heads: Vec::new(),
             #[cfg(debug_assertions)]
             succ: Vec::new(),
@@ -170,7 +173,7 @@ impl DomFacts {
     /// 在自己的缓冲区上重算 region `r` 的支配关系（各 `Vec` 清空保容量，不整个丢掉重建）：块按 region 里的次序编号，
     /// 后继取各块终结符的后继。region 没有块时为假（此时内容作废，版本记成永不命中）
     fn rebuild(&mut self, ssa: &SsaCfg<'_>, r: RegionId) -> bool {
-        let Self { region, index, pre, post, reach, blocks, version, succ_off, succ_idx, pred_off, pred_idx, stack, loop_heads, .. } = self;
+        let Self { region, index, pre, post, reach, blocks, version, succ_off, succ_idx, pred_off, pred_idx, stack, dom, loop_heads, .. } = self;
         *region = r;
         *version = u64::MAX;
         blocks.clear();
@@ -205,7 +208,14 @@ impl DomFacts {
             self.succ_end.push(self.succ.len());
             succ_off.push(succ_idx.len());
         }
-        let dom = moremath::DomTree::new(&Flat { off: succ_off, idx: succ_idx }, 0);
+        let g = Flat { off: succ_off, idx: succ_idx };
+        let dom: &moremath::DomTree = match dom {
+            Some(d) => {
+                d.rebuild(&g, 0);
+                d
+            }
+            None => dom.insert(moremath::DomTree::new(&g, 0)),
+        };
         pre.clear();
         pre.resize(n, usize::MAX);
         post.clear();
