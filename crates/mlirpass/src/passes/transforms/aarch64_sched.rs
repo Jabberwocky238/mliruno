@@ -52,6 +52,10 @@ impl Target for Aarch64Sched {
     fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
         super::aarch64_regalloc::reg_of(t)
     }
+
+    fn copy_roles(&self) -> super::machine::Roles {
+        super::aarch64_regalloc::roles()
+    }
 }
 
 const fn pure(latency: u32) -> Sched {

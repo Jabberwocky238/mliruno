@@ -30,6 +30,7 @@ use mlirformat::{Access, AccessKind, At, Def, Entry, OpRef, SsaCfg, Table, Typed
 use unoalloc::RegClass;
 
 use crate::alias::{AliasExp, AliasResult, FuncAlias, MemEffects, MemLoc, P64};
+use super::machine::Roles;
 use crate::PassCx;
 
 /// op 的类别
@@ -150,6 +151,8 @@ pub(super) trait Target {
     fn model(&self) -> &Model;
     /// 值的寄存器：类与物理编号（`None` 为虚拟）；不是寄存器为 `None`
     fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)>;
+    /// 认拷贝的事实表（[`Roles::copy_src`]），给 biasPhysReg 用；表里是 `dyn`、不跨线程，每次调度现建
+    fn copy_roles(&self) -> Roles;
 }
 
 /// 唯一的资源：物理寄存器，或不参与分配的寄存器类型（按类型名）
@@ -181,6 +184,7 @@ fn vclass(t: &dyn Target, ty: &Type<'_>) -> Option<usize> {
 pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Target) -> Result<(), String> {
     let cluster = t.model().cluster;
     let branches = crate::BranchTable::machine();
+    let roles = t.copy_roles();
     let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).collect();
     for f in funcs {
         let Some(&region) = ssa.op(f).regions().first() else { continue };
@@ -189,7 +193,7 @@ pub(super) fn run(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &dyn Targ
         for b in ssa.region(region).blocks().to_vec() {
             let ops: Vec<OpId> = ssa.block(b).ops().collect();
             let mem: Vec<Option<Vec<Access>>> = ops.iter().map(|&o| cx.dialects().effects(cx.ctx(), ssa, o).filter(|a| !a.is_empty())).collect();
-            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster, &loop_carried(ssa, &branches, b))?;
+            let order = schedule(ssa, t, &ops, through.get(&b).copied().unwrap_or_default(), &fa, &mem, cluster, &loop_carried(ssa, &branches, b), &roles)?;
             if order != ops {
                 let term = *ops.last().expect("块非空");
                 for &o in &order[..order.len() - 1] {
@@ -251,7 +255,7 @@ fn loop_carried(ssa: &SsaCfg<'_>, branches: &crate::BranchTable, b: BlockId) -> 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool, carried: &[(ValueId, ValueId)]) -> Result<Vec<OpId>, String> {
+fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa: &FuncAlias<P64>, mem: &[Option<Vec<Access>>], cluster: bool, carried: &[(ValueId, ValueId)], roles: &Roles) -> Result<Vec<OpId>, String> {
     let model = t.model();
     let n = ops.len();
     let info: Vec<Sched> = ops.iter().map(|&o| model.sched(ssa, o)).collect::<Result<_, _>>()?;
@@ -438,12 +442,24 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
 
     // 自底向上的表调度（同 LLVM GenericScheduler 的自底向上那一半）：按拍从块末往上排，每拍至多 width 条；一个 op 的后继
     // 都排好、且离它们的延迟够了才可排。挑选次序：
+    // 0. biasPhysReg：拷进物理寄存器的先排，从物理寄存器拷出的后排（见 `bias`）；
     // 1. 有类超压时，先挑让超压类活跃数降得最多的（RegExcess）；有可排的不加压的在等延迟、而这一拍能排的都加压时空等一拍；
     // 2. 从块首到它的路径比已排的拍数还长的（会拉长关键路径，同 LLVM tryLatency：自底向上只在 depth 超过已排延迟时比深度），
     //    路径更长的先排；没超过的不比深度——否则浅的（sha 的消息扩展 W[t]）被一路推到块顶、结果活很久，sha256 溢出翻倍；
     // 3. 原次序靠后的（保持源次序）。
     // 终结符是所有 op 的后继，第一个排。定义贴着使用放，活跃区间短（kern::ops::sext_zext 环里 16 个累加器加扩展值，
     // 原来自顶向下按到块末的路径把扩展全提前，同时活 37 个、溢出）
+    // biasPhysReg（同 LLVM GenericScheduler，挑选的第一项）：拷进物理寄存器的（调用实参、返回值）自底向上先排、贴着调用 / 返回；
+    // 从物理寄存器拷出的（入口形参、调用结果）后排、靠块顶 / 紧跟调用。物理寄存器的活跃区间因此最短，分配器少为它们让路
+    let phys = |v: ValueId| t.reg_of(ssa.value(v).ty()).is_some_and(|(_, n)| n.is_some());
+    let bias: Vec<i8> = ops
+        .iter()
+        .map(|&o| match roles.copy_src(ssa, o) {
+            Some(_) if ssa.op(o).results().first().is_some_and(|&d| phys(d)) => 1,
+            Some(src) if phys(src) => -1,
+            _ => 0,
+        })
+        .collect();
     let mut done = vec![false; n];
     let mut at_cycle = vec![0u32; n];
     let mut picked: Vec<usize> = Vec::with_capacity(n);
@@ -479,7 +495,7 @@ fn schedule(ssa: &SsaCfg<'_>, t: &dyn Target, ops: &[OpId], base: [usize; 2], fa
         };
         let pick = partner.unwrap_or_else(|| {
             *now.iter()
-                .max_by_key(|&&i| (if any_over { -excess(i) } else { 0 }, if depth[i] > cycle { depth[i] } else { 0 }, i))
+                .max_by_key(|&&i| (bias[i], if any_over { -excess(i) } else { 0 }, if depth[i] > cycle { depth[i] } else { 0 }, i))
                 .expect("非空")
         });
         if cluster {

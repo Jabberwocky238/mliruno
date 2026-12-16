@@ -173,6 +173,11 @@ struct X86 {
     unwind: bool,
 }
 
+/// x86 机器 op 的事实表（分配前调度认拷贝用）
+pub(super) fn roles() -> Roles {
+    X86::new().roles
+}
+
 impl X86 {
     fn new() -> Self {
         let mut roles = Roles::default();

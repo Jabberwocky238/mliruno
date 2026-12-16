@@ -89,6 +89,10 @@ impl Target for RiscvSched {
     fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
         super::riscv_regalloc::reg_of(t)
     }
+
+    fn copy_roles(&self) -> super::machine::Roles {
+        super::riscv_regalloc::copy_roles()
+    }
 }
 
 /// SpacemitX60 的调度表；可分配的整数寄存器约 26 个、浮点 32 个

@@ -205,6 +205,13 @@ struct Riscv<X> {
     caller_only: bool,
 }
 
+/// riscv 认拷贝的事实表（分配前调度用）：`addi rd, rs, 0`、`fsgnj.d / .s rd, rs, rs`
+pub(super) fn copy_roles() -> Roles {
+    let mut roles = Roles::default();
+    roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::FsgnjS>();
+    roles
+}
+
 impl<X: RvXlen> Riscv<X> {
     fn new(o: &RiscvRegAlloc<X>) -> Self {
         let mut roles = Roles::default();
