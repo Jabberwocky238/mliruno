@@ -1065,6 +1065,9 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 
 试验开关（中端约 66 个、选指令与后端约 50 个）等成对 A/B 定去留。
 
+待办：小于 8 字节的常量长度复制（3 / 5 / 6 / 7 字节）在 x86 / riscv 仍调库函数——中端不再拆成不重叠的段（7a46cadc6 照 LLVM 删 ODDCPY），
+选指令按重叠读写展开要目标提供窄读写（`IselTarget::narrow_kind`），目前只有 aarch64 实现。
+
 ### 12.20 自动向量化
 
 `llvm-loop-vectorize` 与 `llvm-slp-vectorize`，目标 aarch64（NEON）与 x86（SSE2），riscv 不加（rv64gc 无 V）。做法照 LLVM：
