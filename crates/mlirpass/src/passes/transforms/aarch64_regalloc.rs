@@ -1538,6 +1538,18 @@ impl Isa for Aarch64 {
         if let Some(f) = ssa.op(op).get::<aarch64::FmovToFp>() {
             return Gpr::try_from(ssa.value(f.rn).ty()).is_ok_and(|g| g.num == Some(31));
         }
+        // 读浮点常量池（`adrp` + `add :lo12:__fp_pool.*` 之后 `ldr`，或 `ldr :lo12:` 直接接在 `adrp` 上）：池只读，读可以随处
+        // 重做（同 LLVM 常量池读是 invariant load、可重算）；否则常量跨调用占被调用者保存的 d8，序言 / 尾声每次存取
+        // （json Value::deserialize 一个浮点常量，每次调用 `str d8` / `ldr d8`，cg-r23 各 0.7M）
+        if let Some(l) = ssa.op(op).get::<aarch64::Ldr>() {
+            let pool = |s: &aarch64::Symbol| s.name.starts_with("__fp_pool.");
+            return match &l.offset {
+                Lo12::Symbol(s) => pool(s) && ssa.value(l.rn).defining::<aarch64::Adrp>().is_some(),
+                Lo12::Imm(_) => ssa.value(l.rn).defining::<aarch64::AddImm>().is_some_and(|a| {
+                    matches!(&a.imm, Lo12::Symbol(s) if pool(s)) && !a.lsl12 && ssa.value(a.rn).defining::<aarch64::Adrp>().is_some()
+                }),
+            };
+        }
         ssa.op(op).is::<aarch64::FmovImm>() || ssa.op(op).is::<aarch64::MoviB>() || ssa.op(op).is::<aarch64::MoviS>()
     }
 

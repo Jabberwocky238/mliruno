@@ -1409,14 +1409,18 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let bwd = walk(&|b| preds.get(&b).cloned().unwrap_or_default());
             hot.extend(fwd.intersection(&bwd).copied());
         }
+        // 只装常量的 op：通用的（mov / movk 一类）与目标认的（[`Isa::remat_op`]：符号地址 adrp / add、浮点立即数、
+        // 浮点常量池读等）
+        let isa = self.isa;
+        let cheap = |ssa: &SsaCfg<'_>, o: OpId| roles.remat(ssa, o) || isa.remat_op(ssa, o);
         // 只装常量、被别的 op 用到的值（链上中间那些只给下一个用，跟着链头走）
         let roots: Vec<OpId> = blocks
             .iter()
             .flat_map(|&b| self.ssa().block(b).ops().collect::<Vec<_>>())
             .filter(|&o| {
-                roles.remat(self.ssa(), o) && {
+                cheap(self.ssa(), o) && self.ssa().op(o).results().len() == 1 && {
                     let v = self.ssa().op(o).result(0);
-                    !self.ssa().value(v).uses().iter().any(|u| roles.remat(self.ssa(), u.op))
+                    !self.ssa().value(v).uses().iter().any(|u| cheap(self.ssa(), u.op))
                 }
             })
             .collect();
@@ -1424,7 +1428,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             let v = self.ssa().op(d).result(0);
             let home = self.ssa().op(d).parent_block();
             // 链（至少两条）且有用处在含调用的循环里：不重做
-            if self.ssa().op(d).operands().iter().any(|&x| self.ssa().value(x).defining_op().is_some_and(|p| roles.remat(self.ssa(), p)))
+            if self.ssa().op(d).operands().iter().any(|&x| self.ssa().value(x).defining_op().is_some_and(|p| cheap(self.ssa(), p)))
                 && self.ssa().value(v).uses().iter().any(|u| self.ssa().op(u.op).parent_block().is_some_and(|b| hot.contains(&b)))
             {
                 continue;
