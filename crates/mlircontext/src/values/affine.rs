@@ -1549,6 +1549,16 @@ impl TryFrom<&Set<'_>> for AffineSet {
 }
 
 impl AffineMap {
+    /// 作 vector transfer 的置换映射时，`in_bounds`（`[true, false, ..]`）里有可能越界的维：结果不是常量（广播维总在界内）、
+    /// 对应项又没写 `true`（缺项按 `false`）。同 MLIR `VectorTransferOpInterface::hasOutOfBoundsDim`
+    pub fn has_out_of_bounds_dim(&self, in_bounds: &Attribute<'_>) -> bool {
+        let b: Vec<bool> = match in_bounds {
+            Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
+            _ => Vec::new(),
+        };
+        self.results.iter().enumerate().any(|(i, e)| !matches!(e, AffineExpr::Const(_)) && !b.get(i).copied().unwrap_or(false))
+    }
+
     #[inline]
     fn unbracket(text: &str) -> &str {
         let t = text.trim();

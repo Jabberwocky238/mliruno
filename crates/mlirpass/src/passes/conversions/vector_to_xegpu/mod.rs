@@ -76,7 +76,6 @@ impl Pass for VectorToXeGPU {
 
 const DYNAMIC: i64 = Dim::DYNAMIC;
 
-use transfer::out_of_bounds as transfer_out_of_bounds;
 
 /// 静态值或 SSA 值（MLIR `OpFoldResult`）
 #[derive(Clone, Copy)]

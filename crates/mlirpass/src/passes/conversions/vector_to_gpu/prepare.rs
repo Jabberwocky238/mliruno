@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{arith, vector};
 
-use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, out_of_bounds, perm_map};
+use super::{K, M, N, fixed_dims, is_gemm, maps, mnk, perm_map};
 use crate::{Rewriter, Rule};
 
 fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
@@ -150,7 +150,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(map) = perm_map(&read.permutation_map) else { return false };
-        if map.results.is_empty() || !read.mask.is_empty() || out_of_bounds(&map, &read.in_bounds) {
+        if map.results.is_empty() || !read.mask.is_empty() || map.has_out_of_bounds_dim(&read.in_bounds) {
             return false;
         }
         let Some(perm) = t.permutation.ints() else { return false };

@@ -156,7 +156,7 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Ok(read_map) = AffineMap::try_from(&r.permutation_map) else { return false };
-        if read_map.results.is_empty() || !r.mask.is_empty() || super::transfer_out_of_bounds(&read_map, &r.in_bounds) {
+        if read_map.results.is_empty() || !r.mask.is_empty() || read_map.has_out_of_bounds_dim(&r.in_bounds) {
             return false;
         }
         let Some(perm) = t.permutation.ints().and_then(|vs| vs.iter().map(|&i| u32::try_from(i).ok()).collect::<Option<Vec<u32>>>()) else { return false };

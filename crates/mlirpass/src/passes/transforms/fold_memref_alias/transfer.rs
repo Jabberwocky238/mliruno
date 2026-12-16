@@ -74,15 +74,6 @@ impl Transfer for vector::TransferWriteOp {
     }
 }
 
-/// `in_bounds` 各项（广播的维总在界内）有越界的（上游 `hasOutOfBoundsDim`）
-fn out_of_bounds(map: &AffineMap, in_bounds: &Attribute<'_>) -> bool {
-    let b: Vec<bool> = match in_bounds {
-        Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
-        _ => Vec::new(),
-    };
-    map.results.iter().enumerate().any(|(i, e)| !matches!(e, AffineExpr::Const(_)) && !b.get(i).copied().unwrap_or(false))
-}
-
 /// 置换映射扩到 `rank` 维，降掉的维跳过（上游 `expandDimsToRank`）
 fn expand_dims(map: &AffineMap, rank: usize, dropped: &[usize]) -> AffineMap {
     let kept: Vec<u32> = (0..rank as u32).filter(|d| !dropped.contains(&(*d as usize))).collect();
@@ -120,7 +111,7 @@ where
     fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(d) = rw.ssa().value(r.base()).defining_op() else { return false };
         let Ok(perm) = AffineMap::try_from(r.permutation_map()) else { return false };
-        if out_of_bounds(&perm, r.in_bounds()) {
+        if perm.has_out_of_bounds_dim(r.in_bounds()) {
             return false;
         }
         let Some(vec_rank) = rank_of(&r.vector_type(rw)) else { return false };

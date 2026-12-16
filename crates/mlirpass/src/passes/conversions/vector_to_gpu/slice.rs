@@ -8,7 +8,7 @@ use mlircontext::{AffineExpr, OpId, Traits, ValueId};
 use mlirformat::dialects::{arith, scf, vector};
 use mlirformat::{Def, SsaCfg};
 
-use super::{K, M, N, fixed_dims, is_gemm, maps, minor_identity, mma_sync, mnk, out_of_bounds, perm_map, strides, wmma};
+use super::{K, M, N, fixed_dims, is_gemm, maps, minor_identity, mma_sync, mnk, perm_map, strides, wmma};
 use crate::PassCx;
 
 /// 有序集合（插入顺序）
@@ -174,7 +174,7 @@ pub(super) fn row_stride(ssa: &SsaCfg<'_>, base: ValueId, perm: &mlircontext::Af
 fn read_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() else { return false };
     let Some(map) = perm_map(&r.permutation_map) else { return false };
-    if !r.mask.is_empty() || out_of_bounds(&map, &r.in_bounds) || fixed_dims(&r.vector).is_none_or(|d| d.len() != 2) {
+    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(&r.vector).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, r.base, &map).is_none() {
@@ -193,7 +193,7 @@ fn read_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 fn write_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(w) = ssa.op(o).get::<vector::TransferWriteOp>() else { return false };
     let Some(map) = perm_map(&w.permutation_map) else { return false };
-    if map.results.is_empty() || !w.mask.is_empty() || out_of_bounds(&map, &w.in_bounds) {
+    if map.results.is_empty() || !w.mask.is_empty() || map.has_out_of_bounds_dim(&w.in_bounds) {
         return false;
     }
     if fixed_dims(ssa.value(w.value_to_store).ty()).is_none_or(|d| d.len() != 2) {
@@ -216,7 +216,7 @@ fn xfer_ok_nvgpu(ssa: &SsaCfg<'_>, o: OpId) -> bool {
         return false;
     };
     let Some(map) = perm_map(&map) else { return false };
-    if !mask.is_empty() || out_of_bounds(&map, &in_bounds) || (write && map.results.is_empty()) {
+    if !mask.is_empty() || map.has_out_of_bounds_dim(&in_bounds) || (write && map.results.is_empty()) {
         return false;
     }
     if fixed_dims(&vec_ty).is_none_or(|d| d.len() != 2) || (write && !minor_identity(&map)) {

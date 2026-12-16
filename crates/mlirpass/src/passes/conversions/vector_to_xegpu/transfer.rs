@@ -10,15 +10,6 @@ use mlirformat::dialects::{arith, vector, xegpu};
 use super::{as_ofr, block_io, chip, index_ptr, mem_desc, memref_meta, nd_desc, shared_memory, split_mixed, store_load_ok, tensor_desc, to_target_rank};
 use crate::{Rewriter, Rule};
 
-/// `in_bounds` 里有越界的维（广播维总在界内；MLIR `hasOutOfBoundsDim`）
-pub(super) fn out_of_bounds(map: &AffineMap, in_bounds: &Attribute<'_>) -> bool {
-    let b: Vec<bool> = match in_bounds {
-        Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
-        _ => Vec::new(),
-    };
-    map.results.iter().enumerate().any(|(i, e)| !matches!(e, AffineExpr::Const(_)) && !b.get(i).copied().unwrap_or(false))
-}
-
 /// 不带 0 的投影置换（各结果是不同的维）
 fn projected_permutation(map: &AffineMap) -> bool {
     let mut seen = vec![false; map.dims as usize];
@@ -145,7 +136,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
-        let oob = out_of_bounds(&map, &r.in_bounds);
+        let oob = map.has_out_of_bounds_dim(&r.in_bounds);
         let mem_ty = rw.ty_of(r.base);
         if !preconditions(&mem_ty, &r.vector, &r.mask, &map, oob) {
             return false;
@@ -223,7 +214,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
             return false;
         }
         let Ok(map) = AffineMap::try_from(&w.permutation_map) else { return false };
-        let oob = out_of_bounds(&map, &w.in_bounds);
+        let oob = map.has_out_of_bounds_dim(&w.in_bounds);
         let mem_ty = rw.ty_of(w.base);
         let vec_ty = rw.ty_of(w.value_to_store);
         if !preconditions(&mem_ty, &vec_ty, &w.mask, &map, oob) {

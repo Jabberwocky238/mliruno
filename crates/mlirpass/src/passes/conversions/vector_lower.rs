@@ -804,12 +804,7 @@ fn last_dim_unit_stride(ty: &Type<'_>) -> bool {
 
 /// `in_bounds` 各项（广播的维总在界内）有越界的。MLIR `hasOutOfBoundsDim`
 fn out_of_bounds(map: &Attribute<'_>, in_bounds: &Attribute<'_>) -> bool {
-    let Ok(m) = AffineMap::try_from(map) else { return true };
-    let b: Vec<bool> = match in_bounds {
-        Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
-        _ => Vec::new(),
-    };
-    m.results.iter().enumerate().any(|(i, e)| !matches!(e, AffineExpr::Const(_)) && !b.get(i).copied().unwrap_or(false))
+    AffineMap::try_from(map).map_or(true, |m| m.has_out_of_bounds_dim(in_bounds))
 }
 
 /// 秩不超过上限（`None` 不限）、不越界、最内维步长 1 的 `transfer_read` → `load` / `maskedload`（再 `broadcast`）。

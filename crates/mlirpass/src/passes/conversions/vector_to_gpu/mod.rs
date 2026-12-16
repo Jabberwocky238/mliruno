@@ -108,15 +108,6 @@ fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
     rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
 }
 
-/// `in_bounds` 里有越界的维（MLIR `hasOutOfBoundsDim`）
-fn out_of_bounds(map: &AffineMap, in_bounds: &Attribute<'_>) -> bool {
-    let b: Vec<bool> = match in_bounds {
-        Attribute::Array(xs) => xs.iter().map(|x| matches!(x, Attribute::Bool(true))).collect(),
-        _ => Vec::new(),
-    };
-    map.results.iter().enumerate().any(|(i, e)| !matches!(e, AffineExpr::Const(_)) && !b.get(i).copied().unwrap_or(false))
-}
-
 /// 次恒等：结果是最内的几维、按顺序（MLIR `isMinorIdentity`）
 fn minor_identity(map: &AffineMap) -> bool {
     let (n, k) = (map.dims as usize, map.results.len());
