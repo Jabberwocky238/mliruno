@@ -312,6 +312,8 @@ two_address!(
     DivpdRr, PinsrwRgi,
     // 目标特性内建（`llvm_to_x86/intr.rs` 的 X86Intrinsic）
     PshufbRr, PmulhuwRr, PmaddubswRr, PclmulqdqRri, Sha256msg1Rr, Sha256msg2Rr, Sha256rnds2Rrf,
+    // 短向量 shufflevector / 截断（c9209f653）
+    PunpcklwdRr, PackssdwRr, PacksswbRr, PackuswbRr,
 );
 
 /// 通用寄存器的编码号 → DWARF 寄存器号（SysV x86-64：rax 0、rdx 1、rcx 2、rbx 3、rsi 4、rdi 5、rbp 6、rsp 7、r8–r15 同号）
