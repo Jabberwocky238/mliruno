@@ -44,7 +44,7 @@ pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{ArgNamesFn, IRParse, IRPrint, IRVerify, PrintFn, ResultNamesFn, ShadowArgsFn};
-pub use mem_access::{Access, AccessKind, AccessResource, AccessSize, MemAccess, MemCond, MemItem, MemSize, MemVals};
+pub use mem_access::{Access, AccessKind, AccessResource, AccessSize, MemAccess, MemItem};
 pub use location::Location;
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, OverflowFlags, PropValue};

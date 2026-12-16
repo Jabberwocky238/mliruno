@@ -149,142 +149,203 @@ pub trait MemAccess {
     }
 }
 
-/// 访存项里引用的一组值：operand 字段（槽位下标，单个 / 可选 / 可变个数）或第几个结果
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemVals {
-    Operands(u8),
-    Result(u8),
-}
-
-/// `Reads(地址, 值)` 等的大小
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemSize {
-    /// 单个 operand（槽位下标）的类型
-    OperandType(u8),
-    /// 第几个结果的类型
-    ResultType(u8),
-    /// 整数 operand（槽位下标）给出的字节数
-    Bytes(u8),
-    /// 整数属性（槽位下标，字段是 `Attribute`）给出的字节数
-    BytesAttr(u8),
-}
-
-/// 条件字段（属性槽下标）与字段的类型：成立的判法同字段读出来的值（`bool` 为真、`Option` 为 `Some`、`i1` 属性为 `true`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemCond {
-    /// `bool` 字段
-    Flag(u8),
-    /// `Option<枚举>` 字段：有就成立
-    Present(u8),
-    /// `Attribute` 字段：按值
-    Value(u8),
-}
-
-/// 一项访存事实（op 的 `traits(..)` 里的 `Reads(..)`、`Ordered(..)` 等，写法见本模块文档）
+/// 一项访存事实：op 的 `traits(..)` 里的同名项（写法见本模块文档），参数是各字段在 [`Op::SLOTS`](mlircontext::Op::SLOTS)
+/// 里的下标。字段是 operand、结果还是属性、几个、什么类型，都按槽位表在 [`Self::check`]（编译期）与 [`Self::accesses`] 里定
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemItem {
-    /// `Reads(x)` / `Writes(x)`：`x` 里每个缓冲区类型的值整个读 / 写
-    Whole { vals: MemVals, write: bool },
-    /// `Reads(地址, 值)` / `Writes(..)` / `ReadsBytes(地址, 长度)` / `WritesBytes(..)`：地址是单个 operand（槽位下标）
-    At { addr: u8, size: MemSize, write: bool },
-    /// `Allocates(结果)` / `AllocatesScoped(结果)`：第几个结果
-    Alloc { result: u8, scoped: bool },
-    /// `Frees(x)`
-    Free(MemVals),
-    /// `ReadsAny` / `WritesAny` / `VolatileRead` / `VolatileWrite`，可带一个条件
-    Any { write: bool, volatile: bool, cond: Option<MemCond> },
-    /// `Ordered(字段, ..)` 的一个字段：任一成立时 `At` / `Any` 的访问是 volatile / 原子的
-    Ordered(MemCond),
-    /// `AliasScopes(所属域, 不重叠域)`：两个 `Option<Attribute>` 属性槽
-    AliasScopes { scopes: u8, noalias: u8 },
+    Reads(&'static [u8]),
+    Writes(&'static [u8]),
+    ReadsBytes(&'static [u8]),
+    WritesBytes(&'static [u8]),
+    Ordered(&'static [u8]),
+    AliasScopes(&'static [u8]),
+    Allocates(&'static [u8]),
+    AllocatesScoped(&'static [u8]),
+    Frees(&'static [u8]),
+    ReadsAny(&'static [u8]),
+    WritesAny(&'static [u8]),
+    VolatileRead(&'static [u8]),
+    VolatileWrite(&'static [u8]),
 }
 
 impl MemItem {
-    /// 按访存项 `items` 与槽位表 `slots`，从 `op` 本身读出它的访存（与 `#[mlir::op]` 早先为每个 op 生成的实现逐项相同）；
+    /// 参数（槽位下标）
+    const fn args(self) -> &'static [u8] {
+        match self {
+            Self::Reads(a) | Self::Writes(a) | Self::ReadsBytes(a) | Self::WritesBytes(a) | Self::Ordered(a) | Self::AliasScopes(a) => a,
+            Self::Allocates(a) | Self::AllocatesScoped(a) | Self::Frees(a) | Self::ReadsAny(a) | Self::WritesAny(a) => a,
+            Self::VolatileRead(a) | Self::VolatileWrite(a) => a,
+        }
+    }
+
+    /// 编译期核对 `items` 的参数与槽位表 `slots`（`#[mlir::op]` 生成 `const _: () = MemItem::check(..)`；不合则编译出错）
+    pub const fn check(items: &[MemItem], slots: &[Slot]) {
+        let mut i = 0;
+        while i < items.len() {
+            let it = items[i];
+            let a = it.args();
+            let ok = match it {
+                Self::Reads(_) | Self::Writes(_) if a.len() == 1 => is_operand(slots, a[0], false) || is_result(slots, a[0]),
+                Self::Reads(_) | Self::Writes(_) => a.len() == 2 && is_operand(slots, a[0], true) && (is_operand(slots, a[1], true) || is_result(slots, a[1])),
+                Self::ReadsBytes(_) | Self::WritesBytes(_) => a.len() == 2 && is_operand(slots, a[0], true) && (is_operand(slots, a[1], true) || prop_is(slots, a[1], "Attribute", false)),
+                Self::Ordered(_) => all_flags(slots, a),
+                Self::AliasScopes(_) => a.len() == 2 && prop_is(slots, a[0], "Attribute", true) && prop_is(slots, a[1], "Attribute", true),
+                Self::Allocates(_) | Self::AllocatesScoped(_) => a.len() == 1 && is_result(slots, a[0]),
+                Self::Frees(_) => a.len() == 1 && (is_operand(slots, a[0], false) || is_result(slots, a[0])),
+                Self::ReadsAny(_) | Self::WritesAny(_) | Self::VolatileRead(_) | Self::VolatileWrite(_) => a.len() <= 1 && all_flags(slots, a),
+            };
+            assert!(ok, "访存项的字段不对：Reads / Writes(地址: 单个 operand, 值: 单个 operand 或结果) 或 (operand / 单个结果)；ReadsBytes / WritesBytes(地址, 长度: 单个 operand 或 Attribute 属性)；Ordered 与 *Any 的条件要是 bool / Attribute / Option 属性；AliasScopes(Option<Attribute>, Option<Attribute>)；Allocates(单个结果)；Frees(operand 或单个结果)");
+            i += 1;
+        }
+    }
+
+    /// 按访存项 `items` 与槽位表 `slots`，从 `op` 本身读出它的访存；访问的先后为 Reads、Writes、ReadsBytes、WritesBytes、
+    /// 分配、释放、ReadsAny、WritesAny、VolatileRead、VolatileWrite（只看第一个 `Ordered` / `AliasScopes`）。
     /// op 的分组或属性读不出（不合槽位表）为 `None`
     pub fn accesses(items: &[MemItem], slots: &[Slot], ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Access>> {
         let data = ssa.op(op).data();
         let unit = Attribute::Unit;
-        let raw = |k: u8| data.prop_or_attr_ref(slots[usize::from(k)].name, &unit);
-        let cond = |c: MemCond| -> Option<bool> {
-            Some(match c {
-                MemCond::Flag(k) => <bool as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?,
-                MemCond::Present(k) => raw(k).is_some(),
-                MemCond::Value(k) => <Attribute<'static> as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?.is_set(),
+        let slot = |k: u8| &slots[usize::from(k)];
+        let raw = |k: u8| data.prop_or_attr_ref(slot(k).name, &unit);
+        // 条件字段"成立"：按字段类型读出的值（`bool` 为真、`Option` 为 `Some`、`Attribute` 为 `i1` 真）
+        let cond = |k: u8| -> Option<bool> {
+            let s = slot(k);
+            Some(match (s.rust, s.arity) {
+                ("bool", _) => <bool as PropValue>::from_attr(raw(k), s).ok()?,
+                ("Attribute", SlotArity::Optional) => <Option<Attribute<'static>> as PropValue>::from_attr(raw(k), s).ok()?.is_some(),
+                (_, SlotArity::Optional) => raw(k).is_some(),
+                _ => <Attribute<'static> as PropValue>::from_attr(raw(k), s).ok()?.is_set(),
             })
         };
         // operand 槽 `k` 的值：都是单个时第几个就在第几位，否则按分组
-        let single = slots.iter().filter(|s| s.part == Some(Part::Operands)).all(|s| s.arity == SlotArity::One);
-        let n_operand_slots = slots.iter().filter(|s| s.part == Some(Part::Operands)).count();
-        if single && data.operands().len() != n_operand_slots {
+        let is_op = |s: &Slot| s.part == Some(Part::Operands);
+        let single = slots.iter().filter(|s| is_op(s)).all(|s| s.arity == SlotArity::One);
+        if single && data.operands().len() != slots.iter().filter(|s| is_op(s)).count() {
             return None;
         }
         let groups = if single { None } else { Some(data.groups(Part::Operands, slots, "operandSegmentSizes")?) };
         let operands = |k: u8| -> &[ValueId] {
-            let g = slots[..usize::from(k)].iter().filter(|s| s.part == Some(Part::Operands)).count();
+            let g = slots[..usize::from(k)].iter().filter(|s| is_op(s)).count();
             match &groups {
                 None => &data.operands()[g..=g],
                 Some(r) => &data.operands()[r[g].0..r[g].1],
             }
         };
-        let vals = |v: MemVals| -> Vec<ValueId> {
-            match v {
-                MemVals::Operands(k) => operands(k).to_vec(),
-                MemVals::Result(i) => alloc::vec![ssa.op(op).result(usize::from(i))],
-            }
+        // 结果槽 `k` 是第几个结果（之前的结果槽都是单个）
+        let result = |k: u8| ssa.op(op).result(slots[..usize::from(k)].iter().filter(|s| s.part == Some(Part::Results)).count());
+        let vals = |k: u8| -> Vec<ValueId> { if is_op(slot(k)) { operands(k).to_vec() } else { alloc::vec![result(k)] } };
+        // 同种（判别值相同）的项：`kind` 是该种的一个样本
+        let same = |it: &MemItem, kind: &MemItem| core::mem::discriminant(it) == core::mem::discriminant(kind);
+        let first = |kind: MemItem| items.iter().find(|it| same(it, &kind)).map(|it| it.args());
+        let ordered = match first(MemItem::Ordered(&[])) {
+            Some(a) => a.iter().map(|&k| cond(k)).collect::<Option<Vec<bool>>>()?.contains(&true),
+            None => false,
         };
-        let mut ordered = false;
-        let (mut scopes, mut noalias) = (None, None);
-        for &it in items {
-            match it {
-                MemItem::Ordered(c) => ordered |= cond(c)?,
-                MemItem::AliasScopes { scopes: a, noalias: b } => {
-                    scopes = <Option<Attribute<'static>> as PropValue>::from_attr(raw(a), &slots[usize::from(a)]).ok()?;
-                    noalias = <Option<Attribute<'static>> as PropValue>::from_attr(raw(b), &slots[usize::from(b)]).ok()?;
+        let (scopes, noalias) = match first(MemItem::AliasScopes(&[])) {
+            Some(&[a, b]) => (
+                <Option<Attribute<'static>> as PropValue>::from_attr(raw(a), slot(a)).ok()?,
+                <Option<Attribute<'static>> as PropValue>::from_attr(raw(b), slot(b)).ok()?,
+            ),
+            _ => (None, None),
+        };
+        let mut out = Vec::new();
+        let of = |kind: MemItem| items.iter().filter(move |it| same(it, &kind)).map(|it| it.args());
+        for (kind, write, bytes) in [(MemItem::Reads(&[]), false, false), (MemItem::Writes(&[]), true, false), (MemItem::ReadsBytes(&[]), false, true), (MemItem::WritesBytes(&[]), true, true)] {
+            for a in of(kind) {
+                let make = |addr, size| if write { Access::write(addr, size) } else { Access::read(addr, size) };
+                // 单参数：整个对象，只算缓冲区类型的值
+                if let ([x], false) = (a, bytes) {
+                    for v in vals(*x) {
+                        if Access::is_buffer(ssa.value(v).ty()) {
+                            out.push(make(v, AccessSize::Whole));
+                        }
+                    }
+                    continue;
                 }
-                _ => {}
+                let &[addr, what] = a else { return None };
+                let size = match (bytes, slot(what).part) {
+                    (true, None) => AccessSize::of_attr(&<Attribute<'static> as PropValue>::from_attr(raw(what), slot(what)).ok()?),
+                    (true, _) => AccessSize::Bytes(*operands(what).first()?),
+                    (false, Some(Part::Results)) => AccessSize::Type(ssa.value(result(what)).ty().clone().into_static()),
+                    (false, _) => AccessSize::Type(ssa.value(*operands(what).first()?).ty().clone().into_static()),
+                };
+                out.push(Access { ordered, alias_scopes: scopes.clone(), noalias_scopes: noalias.clone(), ..make(*operands(addr).first()?, size) });
             }
         }
-        let mut out = Vec::new();
-        for &it in items {
-            match it {
-                MemItem::Whole { vals: v, write } => {
-                    for x in vals(v) {
-                        if Access::is_buffer(ssa.value(x).ty()) {
-                            out.push(if write { Access::write(x, AccessSize::Whole) } else { Access::read(x, AccessSize::Whole) });
-                        }
-                    }
+        for a in of(MemItem::Allocates(&[])) {
+            out.push(Access::alloc(result(*a.first()?), false));
+        }
+        for a in of(MemItem::AllocatesScoped(&[])) {
+            out.push(Access::alloc(result(*a.first()?), true));
+        }
+        for a in of(MemItem::Frees(&[])) {
+            for v in vals(*a.first()?) {
+                if Access::is_buffer(ssa.value(v).ty()) {
+                    out.push(Access::free(v));
                 }
-                MemItem::At { addr, size, write } => {
-                    let addr = *operands(addr).first()?;
-                    let size = match size {
-                        MemSize::OperandType(k) => AccessSize::Type(ssa.value(*operands(k).first()?).ty().clone().into_static()),
-                        MemSize::ResultType(i) => AccessSize::Type(ssa.value(ssa.op(op).result(usize::from(i))).ty().clone().into_static()),
-                        MemSize::Bytes(k) => AccessSize::Bytes(*operands(k).first()?),
-                        MemSize::BytesAttr(k) => AccessSize::of_attr(&<Attribute<'static> as PropValue>::from_attr(raw(k), &slots[usize::from(k)]).ok()?),
-                    };
-                    let base = if write { Access::write(addr, size) } else { Access::read(addr, size) };
-                    out.push(Access { ordered, alias_scopes: scopes.clone(), noalias_scopes: noalias.clone(), ..base });
+            }
+        }
+        let any = [
+            (MemItem::ReadsAny(&[]), false, AccessResource::Memory),
+            (MemItem::WritesAny(&[]), true, AccessResource::Memory),
+            (MemItem::VolatileRead(&[]), false, AccessResource::Volatile),
+            (MemItem::VolatileWrite(&[]), true, AccessResource::Volatile),
+        ];
+        for (kind, write, r) in any {
+            for a in of(kind) {
+                if a.first().map_or(Some(true), |&k| cond(k))? {
+                    out.push(Access { ordered, ..if write { Access::write_any(r) } else { Access::read_any(r) } });
                 }
-                MemItem::Alloc { result, scoped } => out.push(Access::alloc(ssa.op(op).result(usize::from(result)), scoped)),
-                MemItem::Free(v) => {
-                    for x in vals(v) {
-                        if Access::is_buffer(ssa.value(x).ty()) {
-                            out.push(Access::free(x));
-                        }
-                    }
-                }
-                MemItem::Any { write, volatile, cond: c } => {
-                    if c.map_or(Some(true), cond)? {
-                        let r = if volatile { AccessResource::Volatile } else { AccessResource::Memory };
-                        out.push(Access { ordered, ..if write { Access::write_any(r) } else { Access::read_any(r) } });
-                    }
-                }
-                MemItem::Ordered(_) | MemItem::AliasScopes { .. } => {}
             }
         }
         Some(out)
     }
+}
+
+/// 槽 `k` 是 operand（`one`：且恰一个）
+const fn is_operand(slots: &[Slot], k: u8, one: bool) -> bool {
+    let s = &slots[k as usize];
+    matches!(s.part, Some(Part::Operands)) && (!one || matches!(s.arity, SlotArity::One))
+}
+
+/// 槽 `k` 是单个结果
+const fn is_result(slots: &[Slot], k: u8) -> bool {
+    let s = &slots[k as usize];
+    matches!(s.part, Some(Part::Results)) && matches!(s.arity, SlotArity::One)
+}
+
+/// 槽 `k` 是 Rust 类型为 `rust` 的属性（`optional`：`Option<..>`）
+const fn prop_is(slots: &[Slot], k: u8, rust: &str, optional: bool) -> bool {
+    let s = &slots[k as usize];
+    s.part.is_none() && str_eq(s.rust, rust) && matches!(s.arity, SlotArity::Optional) == optional
+}
+
+/// 各槽都是能当条件的属性：`bool`、`Attribute`、`Option<..>`
+const fn all_flags(slots: &[Slot], ks: &[u8]) -> bool {
+    let mut i = 0;
+    while i < ks.len() {
+        let s = &slots[ks[i] as usize];
+        if !(s.part.is_none() && (str_eq(s.rust, "bool") || str_eq(s.rust, "Attribute") || matches!(s.arity, SlotArity::Optional))) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// `Ordered(..)` 等条件里 `Attribute` 字段的"成立"：`i1` 属性为 `true`
