@@ -5,9 +5,10 @@
 //! - 窄寄存器（如 aarch64 的 `w`：写入清高 32 位）登记成数据（[`BitsTable::narrow`]），分析统一按结果类型收紧已知位，
 //!   不必每个 op 各写一遍。
 //!
-//! 用到它的：机器层的扩展消除（`aarch64-ext-elim`）。
+//! 用到它的：机器层的扩展消除（`aarch64-ext-elim`、`x86-ext-elim`，共用 [`BitsTable::eliminate`]）。
 
 mod aarch64;
+mod x86;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -145,6 +146,8 @@ impl<T: for<'a> Bits<'a> + 'static> Entry<T> for dyn BitsHandler {
 pub(crate) struct BitsTable {
     table: Table<dyn BitsHandler>,
     narrow: Vec<(String, u8)>,
+    /// 多结果的 op（值 + 标志）也按值结果的类型收紧已知位（[`BitsTable::narrow_multi`]）
+    narrow_multi: bool,
 }
 
 impl BitsTable {
@@ -152,6 +155,13 @@ impl BitsTable {
     pub(crate) fn aarch64() -> Self {
         let mut t = Self::default();
         aarch64::register(&mut t);
+        t
+    }
+
+    /// x86 机器方言（32 位形式的写清高 32 位）
+    pub(crate) fn x86() -> Self {
+        let mut t = Self::default();
+        x86::register(&mut t);
         t
     }
 
@@ -164,6 +174,12 @@ impl BitsTable {
     /// 类型名为 `name` 的值只有低 `bits` 位（写入时清高位，如 aarch64 的 `w`）
     pub(crate) fn narrow(&mut self, name: &str, bits: u8) -> &mut Self {
         self.narrow.push((String::from(name), bits));
+        self
+    }
+
+    /// 多结果的 op（x86 的运算：值 + `eflags`）也按各结果的类型收紧已知位：窄寄存器的结果高位为 0，其余未知
+    pub(crate) fn narrow_multi(&mut self) -> &mut Self {
+        self.narrow_multi = true;
         self
     }
 
@@ -212,7 +228,11 @@ impl BitsTable {
                 let rs = ssa.op(o).results().to_vec();
                 if rs.len() != 1 {
                     for r in rs {
-                        set(&mut k, r, Known::UNKNOWN);
+                        let x = match self.width_of(ssa.value(r).ty()) {
+                            Some(w) if self.narrow_multi => Known::zext(w),
+                            _ => Known::UNKNOWN,
+                        };
+                        set(&mut k, r, x);
                     }
                     continue;
                 }
@@ -261,5 +281,56 @@ impl BitsTable {
                 return dem;
             }
         }
+    }
+
+    /// 扩展消除的一遍（各机器方言的 ext-elim 共用；`replaceable`：扩展的结果能不能直接换成源值）：先按已知位删、合并扩展链（都不改值本身），有改动就返回（下一遍重算）；
+    /// 没有时再按所需位删（会改高位，已知位由此过时，所以放在最后）。有改动返回 `true`
+    #[inline(never)]
+    pub(crate) fn eliminate(&self, ssa: &mut SsaCfg<'_>, region: RegionId, branches: &BranchTable, replaceable: impl Fn(&SsaCfg<'_>, ValueId, ValueId) -> bool) -> bool {
+        let ops: Vec<OpId> = ssa.region(region).blocks().iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).collect();
+        let known = self.known(ssa, region, branches);
+        let mut changed = false;
+        for &o in &ops {
+            if !ssa.op(o).exists() {
+                continue;
+            }
+            let Some(e) = self.ext(ssa, o) else { continue };
+            let r = ssa.op(o).result(0);
+            let src: Known = known.get(e.src);
+            let redundant = if e.signed { src.sign <= e.width } else { src.zero <= e.width };
+            if redundant && replaceable(ssa, r, e.src) {
+                ssa.value_mut(r).replace_all_uses(e.src);
+                ssa.op_mut(o).erase();
+                changed = true;
+                continue;
+            }
+            // 扩展套扩展：内层扩展不少于 w 位时低 w 位不变，外层直接读内层的源
+            if let Some(d) = ssa.value(e.src).defining_op()
+                && let Some(inner) = self.ext(ssa, d)
+                && inner.width >= e.width
+                && replaceable(ssa, e.src, inner.src)
+            {
+                ssa.op_mut(o).set_operand(0, inner.src);
+                if ssa.value(e.src).uses().is_empty() {
+                    ssa.op_mut(d).erase();
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            return true;
+        }
+        // 按所需位删：使用者都只看低 w 位。删掉的扩展的使用者改读源值，要的仍不多于 w 位，所以这一批彼此不冲突
+        let dem = self.demanded(ssa, region);
+        for &o in &ops {
+            let Some(e) = self.ext(ssa, o) else { continue };
+            let r = ssa.op(o).result(0);
+            if dem.get(&r).copied().unwrap_or(0) <= e.width && replaceable(ssa, r, e.src) {
+                ssa.value_mut(r).replace_all_uses(e.src);
+                ssa.op_mut(o).erase();
+                changed = true;
+            }
+        }
+        changed
     }
 }
