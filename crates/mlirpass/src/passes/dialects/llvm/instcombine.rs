@@ -3204,7 +3204,7 @@ llvm.func @f(%len: i64) -> i64 {{
         assert!(got.contains("llvm.call @p"), "进来的边没守卫不折：{got}");
     }
 
-    /// 整数常量 bitcast 成 f64 / f32：直接成十六进制写的浮点常量（scalbn 的 0x1p1023）；向量的不折
+    /// 整数常量 bitcast 成 f64 / f32：直接成浮点常量（scalbn 的 0x1p1023，规范写法为十进制）；向量的不折
     #[test]
     fn bitcast_int_const_to_float() {
         let src = r#"llvm.func @f(%x: f64, %y: f32) -> f64 {
@@ -3221,7 +3221,8 @@ llvm.func @f(%len: i64) -> i64 {{
 "#;
         let got = run(src);
         assert!(!got.contains("llvm.bitcast"), "{got}");
-        assert!(got.contains("0x7FE0000000000000 : f64") && got.contains("0xFFFFFFFF : f32"), "{got}");
+        // 浮点常量按 MLIR 规则规范打印：能往返的写十进制（2^1023），NaN 照旧写位型
+        assert!(got.contains("8.9884656743115795E+307 : f64") && got.contains("0xFFFFFFFF : f32"), "{got}");
     }
 
     /// bsearch 查找结尾：`zext (a < b) == zext (a > b)` 就是 `a == b`（ne 同理、有符号同理，两边次序任意）
