@@ -732,7 +732,7 @@ mod tests {
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, "module {\n  func.func private @f()\n}\n", &crate::test_exec()).unwrap();
         let tops: alloc::vec::Vec<OpId> = ssa.block(ssa.top()).ops().collect();
-        let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).name() == "func.func").unwrap();
+        let f = tops.iter().flat_map(|&t| ssa.op(t).preorder().collect::<alloc::vec::Vec<_>>()).find(|&o| ssa.op(o).is::<mlirformat::dialects::func::FuncOp>()).unwrap();
         let region = ssa.op(f).region(0);
         ds.parse_asm("aarch64", &ctx, &mut ssa, region, asm).unwrap();
         PassManager::new().add(Aarch64PostRa::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
