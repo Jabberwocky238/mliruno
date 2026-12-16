@@ -105,7 +105,9 @@ fn concat_halves(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId) -> ValueId {
 
 /// 128 位常量装进向量寄存器
 fn const128(e: &mut Emit<'_, '_, '_>, bits: u128) -> ValueId {
-    let lo = e.li(bits as u64 as i64);
+    // 低 64 位是 0 时直接从零寄存器搬（`fmov d, xzr` 一条，不先 `mov x, #0`）：一条装得出的常量寄存器分配可以在用处重装
+    // （aarch64 remat_op；分配前边上重装共用的零初值，kern::ops::bounds 16 个向量累加器）
+    let lo = if bits as u64 == 0 { e.zero() } else { e.li(bits as u64 as i64) };
     let lo = to_vec(e, lo, true);
     let hi = (bits >> 64) as u64;
     if hi == 0 {
