@@ -19,6 +19,15 @@ use crate::ion::data_structures::{
 use crate::{Function, Inst, Machine, OperandConstraint, OperandKind, PReg, ProgPoint};
 use core::convert::TryFrom;
 
+/// [`Env::merge_bundles_why`] 的结果，也是 [`Output::coalesce`](crate::Output::coalesce) 的下标：合上
+const MERGED: usize = 0;
+/// 区间重叠，合不上
+const OVERLAP: usize = 1;
+/// 约束冲突（类不同、已分配、固定 / 栈 / 上限要求冲突），合不上
+const CONSTRAINT: usize = 2;
+/// 区间段数超过复杂度上限，合不上
+const COMPLEXITY: usize = 3;
+
 impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     fn merge_bundle_properties(&mut self, from: LiveBundleIndex, to: LiveBundleIndex) {
         // 寄存器偏好：自己没有的接过来
@@ -45,9 +54,14 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
     }
 
     pub fn merge_bundles(&mut self, from: LiveBundleIndex, to: LiveBundleIndex) -> bool {
+        self.merge_bundles_why(from, to) == MERGED
+    }
+
+    /// 同 [`Self::merge_bundles`]，给出结果：[`MERGED`] 或合不上的原因（[`Output::coalesce`](crate::Output::coalesce) 的下标）
+    fn merge_bundles_why(&mut self, from: LiveBundleIndex, to: LiveBundleIndex) -> usize {
         if from == to {
             // Merge bundle into self -- trivial merge.
-            return true;
+            return MERGED;
         }
         trace!(
             "merging from bundle{} to bundle{}",
@@ -60,13 +74,13 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         let to_rc = self.spillsets[self.bundles[to].spillset].class;
         if from_rc != to_rc {
             trace!(" -> mismatching reg classes");
-            return false;
+            return CONSTRAINT;
         }
 
         // If either bundle is already assigned (due to a pinned vreg), don't merge.
         if self.bundles[from].allocation.is_some() || self.bundles[to].allocation.is_some() {
             trace!("one of the bundles is already assigned (pinned)");
-            return false;
+            return CONSTRAINT;
         }
 
         #[cfg(debug_assertions)]
@@ -112,7 +126,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     range_count
                 );
                 // Limit merge complexity.
-                return false;
+                return COMPLEXITY;
             }
 
             if adjust_range_start(from, ranges_from[idx_from].range) >= ranges_to[idx_to].range.to {
@@ -128,7 +142,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                     ranges_from[idx_from].index,
                     ranges_to[idx_to].index
                 );
-                return false;
+                return OVERLAP;
             }
         }
 
@@ -142,7 +156,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         {
             if self.merge_bundle_requirements(from, to).is_err() {
                 trace!(" -> conflicting requirements; aborting merge");
-                return false;
+                return CONSTRAINT;
             }
         }
 
@@ -155,7 +169,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         if ranges_from.is_empty() {
             // `from` bundle is empty -- trivial merge.
             trace!(" -> from bundle{} is empty; trivial merge", from.index());
-            return true;
+            return MERGED;
         }
         if ranges_to.is_empty() {
             // `to` bundle is empty -- just move the list over from
@@ -169,7 +183,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             }
             self.bundles[to].ranges = list;
             self.merge_bundle_properties(from, to);
-            return true;
+            return MERGED;
         }
 
         trace!(
@@ -216,7 +230,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
 
         self.merge_bundle_properties(from, to);
 
-        true
+        MERGED
     }
 
     pub fn merge_vreg_bundles(&mut self) {
@@ -344,7 +358,8 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 from_bundle.index(),
                 to_bundle.index()
             );
-            self.merge_bundles(from_bundle, to_bundle);
+            let why = self.merge_bundles_why(from_bundle, to_bundle);
+            self.ctx.output.coalesce[why] += 1;
         }
 
         trace!("done merging bundles");

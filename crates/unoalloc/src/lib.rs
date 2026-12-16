@@ -1597,6 +1597,9 @@ pub struct Output {
     /// Allocation offset in `allocs` for each instruction.
     pub inst_alloc_offsets: Vec<u32>,
 
+    /// Ion 分配前块参数与实参的 bundle 合并（复制合并）的计数：[合上, 区间重叠合不上, 约束冲突合不上（类 / 已分配 / 固定 /
+    /// 栈 / 上限）, 复杂度上限合不上]。只作诊断，不影响分配
+    pub coalesce: [u32; 4],
 }
 
 impl Output {

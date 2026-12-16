@@ -337,7 +337,15 @@ pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, i
     }
     let mut outs = Vec::with_capacity(pending.len());
     exec.execute_ordered(pending.iter().map(|(_, job)| move || job.allocate()).collect(), |o| outs.push(o));
+    // 诊断（MLIRUNO_COALESCE_STATS，不改产物）：每个函数分配前块参数与实参合并的计数 [合上, 重叠, 约束, 复杂度]（unoalloc
+    // `Output::coalesce`），往 stderr 打一行
+    let stats = std::env::var_os("MLIRUNO_COALESCE_STATS").is_some();
     for ((f, (parked, job)), out) in funcs.into_iter().zip(pending).zip(outs) {
+        if stats && let Ok(o) = &out {
+            let name = ssa.op(f).get::<func::FuncOp>().map(|x| x.sym_name.to_string()).unwrap_or_default();
+            let [m, ov, c, cx] = o.coalesce;
+            std::eprintln!("coalesce\t{name}\tmerged={m}\toverlap={ov}\tconstraint={c}\tcomplexity={cx}");
+        }
         Func::resume(ssa, dialects, isa, &branches, parked).finish(job, out?)?;
         retype(ssa, f)?;
     }

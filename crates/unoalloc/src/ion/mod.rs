@@ -75,6 +75,7 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
         ctx.output.inst_alloc_offsets.clear();
         ctx.output.num_spillslots = 0;
         ctx.output.edits.clear();
+        ctx.output.coalesce = [0; 4];
 
         Self { func, env, ctx }
     }
