@@ -22,6 +22,23 @@ EXCLUDE = ["constant_like.rs", "text/cursor.rs", "behaviors/select/mod.rs"]
 U1_NAMES = "ty_of|const_int|konst|cint|index_const|i32c|const_index|static_shape|is_int|int_attr|attr_int|float_bits"
 
 # (编号, 说明, 搜索目录, 正则列表)
+
+H21B_DEF = re.compile(r'let (\w+) = (?:[\w.()&*]+\.to_string\(\)|(?:alloc::)?format!\("\{[\w.]*\}"(?:, [\w.]+)?\));')
+
+
+def h21b(lines):
+    """两步写法：先 let s = x.to_string() / format!("{x}")，之后 12 行内对 s 做文本判断（1f 的 h21b_scan.py）"""
+    out = []
+    for i, l in enumerate(lines):
+        m = H21B_DEF.search(l)
+        if not m:
+            continue
+        use = re.compile(r"\b" + m.group(1) + r"\.(strip_prefix|starts_with|split|find|rsplit|contains|ends_with|strip_suffix|trim)")
+        if any(use.search(lines[j]) for j in range(i + 1, min(i + 12, len(lines)))):
+            out.append(i)
+    return out
+
+
 CHECKS = [
     ("U1", "12.17.4-2 原验收：重复的常量 / 类型小工具", PASS_DIRS,
      [rf"^\s*(pub(\([^)]*\))?\s+)?fn ({U1_NAMES})\b"]),
@@ -68,6 +85,7 @@ CHECKS = [
      [r"\.get::<[^>]+>\(\)\s*\.\s*is_(some|none)\(\)"]),
     ("H21", "用打印文本判断类型 / 属性（应改结构化查询）；只许变少。局限：先 let s = format!() 再下一行判断的两步写法搜不到", ["crates/mlirpass/src"],
      ['(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))(\\.as_str\\(\\))?\\s*(==|!=|\\.(starts_with|ends_with|contains)\\()|match\\s+(alloc::)?(format!\\("\\{[a-z_.]*\\}"\\)|[a-z_.]+\\.to_string\\(\\))\\.as_str\\(\\)|matches!\\([^,]*(to_string\\(\\)|format!\\("\\{[a-z_.]*\\}"\\))\\.as_str\\(\\)']),
+    ("H21b", "H21 两步写法：先打印成文本，12 行内再对文本 strip_prefix / split / contains …；只许变少", ["crates/mlirpass/src"], h21b),
 ]
 
 # 白名单：(编号, 相对路径)，迁完后确实要保留的命中放这里
@@ -93,10 +111,20 @@ def files(dirs):
                     yield os.path.join(base, n)
 
 
+
 def scan(check):
     cid, _, dirs, pats = check
-    rx = [re.compile(x) for x in pats]
     hits = []
+    if callable(pats):
+        for f in files(dirs):
+            rel = os.path.relpath(f, ROOT)
+            if any(rel.endswith(e) for e in EXCLUDE) or (cid, rel) in ALLOW:
+                continue
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().split("\n")
+            hits += [f"{rel}:{i + 1}: {lines[i].strip()[:120]}" for i in pats(lines)]
+        return hits
+    rx = [re.compile(x) for x in pats]
     for f in files(dirs):
         rel = os.path.relpath(f, ROOT)
         if any(rel.endswith(e) for e in EXCLUDE) or (cid, rel) in ALLOW:
