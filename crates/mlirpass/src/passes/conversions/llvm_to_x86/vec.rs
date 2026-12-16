@@ -20,6 +20,7 @@
 //! - 归约 `llvm.intr.vector.reduce.{add,mul,and,or,xor,smax,smin,umax,umin}`：两两折半后取第 0 道（`i8` 乘、`i64` 最值不做）。
 //! - 短向量（不到 128 位，放 xmm 低位；SPEC 12.20）：读写 `movsd` / `movss`（16 位经通用寄存器）；`zext` / `sext` 逐级 `punpckl*`
 //!   （与 0 或符号掩码交错），`trunc` 逐级 `pand` + `packuswb` / 移位 + `packssdw` / `pshufd`。
+//!   取整向量连续的一段成短向量的 `shufflevector`：低段不用指令，别处 `pshufd`（[`VSubvector`]）。
 //!
 //! 动态下标的取 / 放、可伸缩向量、宽于 128 位的向量都不做（规则不匹配，最后报"没能转换"）。
 
@@ -1194,6 +1195,40 @@ fn int_lanes(t: &Type<'_>) -> Option<(u32, u32)> {
     }
 }
 
+/// 取连续的一段道成短向量（道宽不变；循环向量化加宽前先取低半 / 高半）：从第 0 道起的就是原值（短向量放 xmm 低位、高位
+/// 不定），从别处起的 `pshufd` 挪到低位。起点不在 32 位边界、或跨两个源的不做
+struct VSubvector;
+
+impl<'a> Rule<'a> for VSubvector {
+    type Root = llvm::ShuffleVectorOp;
+
+    fn rewrite(&self, r: &llvm::ShuffleVectorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (Some((lane, n)), Some((to, m))) = (int_lanes(rw.ssa().value(r.v1).ty()), short_lanes(rw.ssa().interners().legacy_type(r.res))) else { return false };
+        let Some(mask) = shuffle_mask(&r.mask) else { return false };
+        // 第 i 道取自第 k 道：起点 k - i 处处相同（不定的道不管）
+        let Some(first) = mask.iter().zip(0u32..).find_map(|(k, i)| (*k)?.checked_sub(i)) else { return false };
+        if lane != to || mask.len() != m as usize || mask.iter().zip(0u32..).any(|(k, i)| k.is_some_and(|k| k != first + i)) {
+            return false;
+        }
+        let (src, at) = if first + m <= n {
+            (r.v1, first)
+        } else if first >= n && first + m <= 2 * n {
+            (r.v2, first - n)
+        } else {
+            return false;
+        };
+        if at * lane % 32 != 0 {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(x) = e.get(src) else { return false };
+        let d = at * lane / 32;
+        let v = if d == 0 { x } else { pshufd(&mut e, x, core::array::from_fn(|i| (d + i as u32).min(3))) };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
 /// 低半各道与 `b` 的对应道交错（`punpckl*`，道宽 `lane`）：`b` 为 0 即零扩展、为符号掩码即符号扩展
 fn unpack_lo(e: &mut Emit<'_, '_, '_>, lane: u32, a: ValueId, b: ValueId) -> Option<ValueId> {
     Some(match lane {
@@ -1483,4 +1518,5 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(VExtract);
     t.add(VInsert);
     t.add(VShuffle);
+    t.add(VSubvector);
 }
