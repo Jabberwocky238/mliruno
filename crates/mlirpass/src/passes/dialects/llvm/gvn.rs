@@ -643,7 +643,7 @@ const JOIN_UP: usize = 32;
                             // 翻译的补读：gep base[常量字节] + 读
                             let (base, _, _, _) = trans.expect("checked");
                             let off = trans_reload.iter().find(|(b, _)| *b == pb).map_or(0, |&(_, o)| o);
-                            let pty = ssa.interners().legacy_ty(ssa.value(base).ty());
+                            let pty = ssa.value(base).ty_id();
                             let g = llvm::GEPOp {
                                 base,
                                 dynamic_indices: Vec::new(),
@@ -834,7 +834,7 @@ const JOIN_UP: usize = 32;
                 let Some(acc) = self.access(ssa, o) else { continue };
                 let loc = mem.loc(ssa, &acc);
                 let res = ssa.op(o).result(0);
-                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty() == ssa.interners().legacy_type(l.res)).map(|k| k.val);
+                let hit = known.iter().rev().find(|k| (k.ptr == l.addr || k.loc.same(&loc)) && ssa.value(k.val).ty_id() == l.res).map(|k| k.val);
                 // 试验中（开关 MLIRUNO_EXP_LDSEL）：读 select(c, p, q)、p 与 q 处刚读过（中间没有改到它们的写）时，改成在两个读出的值
                 // 之间选（同 LLVM InstCombine 两边都已读过的 load(select)）——sort bidirectional_merge 每步读 l、读 r、比较后
                 // 选出指针再读一次，3 次读 → 2 次
@@ -843,7 +843,7 @@ const JOIN_UP: usize = 32;
                         return None;
                     }
                     let sel = ssa.value(l.addr).defining::<llvm::SelectOp>()?;
-                    let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty() == ssa.interners().legacy_type(l.res)).map(|k| k.val);
+                    let val_of = |p: ValueId| known.iter().rev().find(|k| k.ptr == p && ssa.value(k.val).ty_id() == l.res).map(|k| k.val);
                     let (a, b) = (val_of(sel.true_value)?, val_of(sel.false_value)?);
                     let h_res = l.res;
                     Some(Build::new(ssa, self.cx.dialects()).value(&llvm::SelectOp { condition: sel.condition, true_value: a, false_value: b, res: h_res, ..Default::default() }, At::Before(o)))

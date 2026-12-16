@@ -697,15 +697,14 @@ fn ptr_iv(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
         let at = At::Before(pt);
         let idx0 = match inv {
             Some(inv) => {
-                let ty = mlircontext::IntoStatic::into_static(b.ssa.value(i0).ty().clone());
-                b.value(&llvm::AddOp { lhs: i0, rhs: inv, res: b.ssa.interners().legacy_ty(&ty), ..Default::default() }, at)
+                let ty = b.ssa.value(i0).ty_id();
+                b.value(&llvm::AddOp { lhs: i0, rhs: inv, res: ty, ..Default::default() }, at)
             }
             None => i0,
         };
         let p0 = b.value(&llvm::GEPOp { dynamic_indices: alloc::vec![idx0], no_wrap_flags: None, ..t.clone() }, at);
-        let pty = mlircontext::IntoStatic::into_static(ssa.value(p0).ty().clone());
-        let h_ty = ssa.interners().legacy_ty(&pty);
-        let p = ssa.block_mut(hb).add_arg(h_ty, None);
+        let pty = ssa.value(p0).ty_id();
+        let p = ssa.block_mut(hb).add_arg(pty, None);
         // 前置块：br 多送 p₀
         let Some(mut br) = ssa.op(pt).get::<llvm::BrOp>() else { continue };
         br.dest_operands.push(p0);
@@ -829,12 +828,10 @@ fn drop_lockstep(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId) {
             }
         }
         let Some((pt, lt, hb, kb, b0, i0, bn, n)) = job else { return };
-        let ty = mlircontext::IntoStatic::into_static(ssa.value(b0).ty().clone());
+        let ty = ssa.value(b0).ty_id();
         let mut b = Build::new(ssa, cx.dialects());
-        let h_res = b.ssa.interners().legacy_ty(&ty);
-        let trips = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: h_res, ..Default::default() }, At::Before(pt));
-        let h_res = b.ssa.interners().legacy_ty(&ty);
-        let e = b.value(&llvm::AddOp { lhs: b0, rhs: trips, res: h_res, ..Default::default() }, At::Before(pt));
+        let trips = b.value(&llvm::SubOp { lhs: n, rhs: i0, res: ty, ..Default::default() }, At::Before(pt));
+        let e = b.value(&llvm::AddOp { lhs: b0, rhs: trips, res: ty, ..Default::default() }, At::Before(pt));
         // 出口那侧的 b' 换成 e（回边那侧随参数一起去掉）
         let Some(mut cb) = ssa.op(lt).get::<llvm::CondBrOp>() else { return };
         if cb.true_dest == hb { cb.false_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) } else { cb.true_dest_operands.iter_mut().for_each(|v| if *v == bn { *v = e }) }
@@ -1220,9 +1217,8 @@ impl LoopRotate {
                 if uses.is_empty() {
                     continue;
                 }
-                let ty = ssa.value(v).ty().clone();
-                let h_ty = ssa.interners().legacy_ty(&ty);
-                let a = ssa.block_mut(if w == Via::Body { body } else { exit }).add_arg(h_ty, None);
+                let ty = ssa.value(v).ty_id();
+                let a = ssa.block_mut(if w == Via::Body { body } else { exit }).add_arg(ty, None);
                 extra.push((w, v));
                 for u in uses {
                     ssa.op_mut(u.op).set_operand(u.index as usize, a);

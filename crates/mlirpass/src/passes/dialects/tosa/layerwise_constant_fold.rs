@@ -91,7 +91,7 @@ impl<'a> Rule<'a> for FoldReciprocal {
         if !input.is_splat() && !one_use(rw, r.input1) {
             return false;
         }
-        if *rw.ssa().value(r.input1).ty() != *rw.ssa().interners().legacy_type(r.output) {
+        if rw.ssa().value(r.input1).ty_id() != r.output {
             return false;
         }
         let Some(one) = ApFloat::from_f64(kind, 1.0) else { return false };

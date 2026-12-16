@@ -1829,9 +1829,8 @@ fn narrow_mul<T: IselTarget>(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l:
         let zb = bld.value(&llvm::ZExtOp { arg: b, res: bld.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
         let p = bld.value(&llvm::MulOp { lhs: za, rhs: zb, res: bld.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
         let res = ssa.op(o).result(0);
-        let ty = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
-        let h_res = ssa.interners().legacy_ty(&ty);
-        let wide = Build::new(ssa, cx.dialects()).value(&llvm::ZExtOp { arg: p, res: h_res, ..Default::default() }, at);
+        let ty = ssa.value(res).ty_id();
+        let wide = Build::new(ssa, cx.dialects()).value(&llvm::ZExtOp { arg: p, res: ty, ..Default::default() }, at);
         ssa.value_mut(res).replace_all_uses(wide);
         ssa.op_mut(o).erase();
     }

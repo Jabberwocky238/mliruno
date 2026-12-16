@@ -506,7 +506,7 @@ impl Updater<'_> {
             if let Some(p) = self.poison {
                 return p;
             }
-            let ty = ssa.interners().legacy_ty(ssa.value(self.x).ty());
+            let ty = ssa.value(self.x).ty_id();
             let entry = self.cfg.blocks[0];
             let p = Build::new(ssa, self.cx.dialects()).value(&llvm::PoisonOp { res: ty, ..Default::default() }, At::Start(entry));
             self.poison = Some(p);
@@ -518,9 +518,8 @@ impl Updater<'_> {
             return v;
         }
         let ub = self.cfg.blocks[u];
-        let ty = ssa.value(self.x).ty().clone();
-        let h_ty = ssa.interners().legacy_ty(&ty);
-        let a = ssa.block_mut(ub).add_arg(h_ty, None);
+        let ty = ssa.value(self.x).ty_id();
+        let a = ssa.block_mut(ub).add_arg(ty, None);
         self.memo.insert(u, a);
         for q in preds {
             let v = self.value_out(ssa, q, depth);

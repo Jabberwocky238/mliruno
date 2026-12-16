@@ -264,9 +264,8 @@ impl<'c> Lowering<'c> {
         }
         let results = ssa.op(op).results().to_vec();
         if let [r] = results[..] {
-            let ty = ssa.value(r).ty().clone().into_static();
-            let h1 = ssa.interners().legacy_ty(&ty);
-            let v = self.build(ssa).value(&async_::RuntimeLoadOp { storage: operand, result: h1, ..Default::default() }, at);
+            let ty = ssa.value(r).ty_id();
+            let v = self.build(ssa).value(&async_::RuntimeLoadOp { storage: operand, result: ty, ..Default::default() }, at);
             ssa.op_mut(op).replace(&[v]);
         } else {
             ssa.op_mut(op).erase();

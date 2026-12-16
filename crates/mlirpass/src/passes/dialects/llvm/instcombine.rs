@@ -497,10 +497,9 @@ impl<'a> Rule<'a> for And {
         if rw.ssa().interners().legacy_type(r.res).scalar_int_width() == Some(1)
             && let Some((x, lo, hi, w)) = range_of_and(rw.ssa(), r.lhs, r.rhs)
         {
-            let ty = rw.ssa().value(x).ty().clone().into_static();
+            let ty = rw.ssa().value(x).ty_id();
             let lo_c = rw.llvm_const_bits(w, lo, At::Before(op));
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
-            let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: h_res, ..Default::default() }, op);
+            let d = rw.create_value(&llvm::SubOp { lhs: x, rhs: lo_c, res: ty, ..Default::default() }, op);
             let n = rw.llvm_const_bits(w, ApInt::low_bits(hi.wrapping_sub(lo).wrapping_add(1), w), At::Before(op));
             return rw.replace_with(op, &llvm::ICmpOp { lhs: d, rhs: n, predicate: ICmpPredicate::Ult, res: mlircontext::Ty::I1, ..Default::default() });
         }
@@ -868,7 +867,7 @@ impl<'a> Rule<'a> for SplatOfExtract {
         }
         let Some(ext) = ssa.value(ins.value).defining::<llvm::ExtractElementOp>() else { return false };
         let Some(k) = ssa.const_u64(ext.position) else { return false };
-        if ssa.value(ext.vector).ty() != rw.ssa().interners().legacy_type(r.res) {
+        if ssa.value(ext.vector).ty_id() != r.res {
             return false;
         }
         let lanes = crate::alias::fixed_vector(rw.ssa().interners().legacy_type(r.res)).map_or(0, |(n, _)| n);
@@ -1154,13 +1153,10 @@ fn majority_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Optio
             continue;
         }
         let res = r.res.clone();
-        let h_res = res;
-        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res: h_res, ..Default::default() }, op);
-        let h_res = res;
-        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res: h_res, ..Default::default() }, op);
-        let h_res = res;
-        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res: h_res, ..Default::default() }, op);
-        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res: res, ..Default::default() }, op));
+        let ab = rw.create_value(&llvm::AndOp { lhs: a, rhs: b, res, ..Default::default() }, op);
+        let aob = rw.create_value(&llvm::OrOp { lhs: a, rhs: b, res, ..Default::default() }, op);
+        let cab = rw.create_value(&llvm::AndOp { lhs: c, rhs: aob, res, ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::OrOp { lhs: ab, rhs: cab, res, ..Default::default() }, op));
     }
     None
 }
@@ -1180,14 +1176,11 @@ fn choose_as_or(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<
                 continue;
             }
             let res = r.res.clone();
-            let h_res = res;
-            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res: h_res, ..Default::default() }, op);
+            let bc = rw.create_value(&llvm::AndOp { lhs: b, rhs: c, res, ..Default::default() }, op);
             let ones = rw.llvm_const_bits(w, ApInt::low_bits(u64::MAX, w), At::Before(op));
-            let h_res = res;
-            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res: h_res, ..Default::default() }, op);
-            let h_res = res;
-            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res: h_res, ..Default::default() }, op);
-            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res: res, ..Default::default() }, op));
+            let nb = rw.create_value(&llvm::XOrOp { lhs: b, rhs: ones, res, ..Default::default() }, op);
+            let dn = rw.create_value(&llvm::AndOp { lhs: d, rhs: nb, res, ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::OrOp { lhs: bc, rhs: dn, res, ..Default::default() }, op));
         }
     }
     None
@@ -1216,9 +1209,8 @@ fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<Va
     if let (Some(a), Some(b)) = (and(r.lhs), and(r.rhs))
         && let Some((x, y, z)) = common(a, b)
     {
-        let h_res = res;
-        let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: h_res, ..Default::default() }, op);
-        return Some(rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: res, ..Default::default() }, op));
+        let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res, ..Default::default() }, op);
+        return Some(rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res, ..Default::default() }, op));
     }
     // 隔一层：一边是 and，另一边是只此一处用的 xor，它的一边是 and
     for (inner, outer) in [(r.lhs, r.rhs), (r.rhs, r.lhs)] {
@@ -1227,11 +1219,9 @@ fn xor_factor(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::XOrOp) -> Option<Va
         for (p, q) in [(ix.lhs, ix.rhs), (ix.rhs, ix.lhs)] {
             let Some(a) = and(q) else { continue };
             let Some((x, y, z)) = common(a, b) else { continue };
-            let h_res = res;
-            let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res: h_res, ..Default::default() }, op);
-            let h_res = res;
-            let m = rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res: h_res, ..Default::default() }, op);
-            return Some(rw.create_value(&llvm::XOrOp { lhs: p, rhs: m, res: res, ..Default::default() }, op));
+            let t = rw.create_value(&llvm::XOrOp { lhs: y, rhs: z, res, ..Default::default() }, op);
+            let m = rw.create_value(&llvm::AndOp { lhs: x, rhs: t, res, ..Default::default() }, op);
+            return Some(rw.create_value(&llvm::XOrOp { lhs: p, rhs: m, res, ..Default::default() }, op));
         }
     }
     None
@@ -2035,10 +2025,9 @@ impl<'a> Rule<'a> for ZExt {
             && let (Some(w), Some(wr)) = (rw.ssa().value(c.lhs).ty().scalar_int_width(), rw.ssa().interners().legacy_type(r.res).scalar_int_width())
             && w <= 64
         {
-            let ty = rw.ssa().value(c.lhs).ty().clone().into_static();
+            let ty = rw.ssa().value(c.lhs).ty_id();
             let k = rw.llvm_const_bits(w, u64::from(w - 1), At::Before(op));
-            let h_res = rw.ssa().interners().legacy_ty(&ty);
-            let sh = rw.create_value(&llvm::LShrOp { lhs: c.lhs, rhs: k, res: h_res, ..Default::default() }, op);
+            let sh = rw.create_value(&llvm::LShrOp { lhs: c.lhs, rhs: k, res: ty, ..Default::default() }, op);
             return match wr.cmp(&w) {
                 core::cmp::Ordering::Equal => to_value(rw, op, sh),
                 core::cmp::Ordering::Greater => rw.update(op, &llvm::ZExtOp { arg: sh, ..r.clone() }),
@@ -2047,7 +2036,7 @@ impl<'a> Rule<'a> for ZExt {
         }
         // zext (trunc x)：x 与结果同类型、截掉的位已知是 0 → x（i64 cttz 截成 i32 又扩回来）
         if let Some(t) = rw.ssa().value(r.arg).defining::<llvm::TruncOp>()
-            && *rw.ssa().value(t.arg).ty() == *rw.ssa().interners().legacy_type(r.res)
+            && rw.ssa().value(t.arg).ty_id() == r.res
             && let (Some(wx), Some(wn)) = (rw.ssa().interners().legacy_type(r.res).scalar_int_width(), rw.ssa().value(r.arg).ty().scalar_int_width())
             && maybe_one(rw.ssa(), t.arg, wx, MAYBE_ONE_DEPTH) & !ApInt::low_bits(u64::MAX, wn) == 0
         {
@@ -2367,11 +2356,11 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if *rw.ssa().value(r.arg).ty() == *rw.ssa().interners().legacy_type(r.res) {
+        if rw.ssa().value(r.arg).ty_id() == r.res {
             return to_value(rw, op, r.arg);
         }
         if let Some(b) = rw.ssa().value(r.arg).defining::<llvm::BitcastOp>()
-            && *rw.ssa().value(b.arg).ty() == *rw.ssa().interners().legacy_type(r.res)
+            && rw.ssa().value(b.arg).ty_id() == r.res
         {
             return to_value(rw, op, b.arg);
         }
@@ -2414,7 +2403,7 @@ impl<'a> Rule<'a> for IntToPtr {
     fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(p) = ssa.value(r.arg).defining::<llvm::PtrToIntOp>() else { return false };
-        if ssa.value(r.arg).ty().scalar_int_width() != Some(64) || *ssa.value(p.arg).ty() != *rw.ssa().interners().legacy_type(r.res) || r.dereferenceable.is_some() {
+        if ssa.value(r.arg).ty().scalar_int_width() != Some(64) || ssa.value(p.arg).ty_id() != r.res || r.dereferenceable.is_some() {
             return false;
         }
         to_value(rw, op, p.arg)

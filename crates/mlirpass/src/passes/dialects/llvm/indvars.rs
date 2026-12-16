@@ -92,9 +92,8 @@ impl Pass for IndVarSimplify {
             let decided = Ranges::new(ssa, &cfg, r, &self.branches).decide();
             for (o, k) in decided {
                 let res = ssa.op(o).results()[0];
-                let ty = mlircontext::IntoStatic::into_static(ssa.value(res).ty().clone());
-                let h3 = ssa.interners().legacy_ty(&ty);
-                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: h3, ..Default::default() }, At::Before(o));
+                let ty = ssa.value(res).ty_id();
+                let c = Build::new(ssa, cx.dialects()).value(&llvm::ConstantOp { value: Attribute::Bool(k), res: ty, ..Default::default() }, At::Before(o));
                 ssa.value_mut(res).replace_all_uses(c);
                 ssa.op_mut(o).erase();
             }
@@ -213,7 +212,7 @@ impl IndVarSimplify {
                             continue;
                         }
                         let b = args[j];
-                        let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
+                        let ty = ssa.value(b).ty_id();
                         let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);
                         let repl = if d == 0 {
                             args[i]
@@ -223,7 +222,7 @@ impl IndVarSimplify {
                                 dynamic_indices: alloc::vec::Vec::new(),
                                 raw_constant_indices: Attribute::dense_array(32, &[d]),
                                 elem_type: Attribute::Type(mlircontext::Type::int(8)),
-                                res: ssa.interners().legacy_ty(&ty),
+                                res: ty,
                                 ..Default::default()
                             };
                             Build::new(ssa, cx.dialects()).value(&g, at)
@@ -264,9 +263,8 @@ impl IndVarSimplify {
                         D::Const(ApInt::low_bits(b.wrapping_sub(a), wi))
                     } else {
                         let Some(pt) = ssa.block(pb).last_op() else { continue };
-                        let ty = mlircontext::IntoStatic::into_static(ssa.value(args[j]).ty().clone());
-                        let h_res = ssa.interners().legacy_ty(&ty);
-                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: h_res, ..Default::default() }, At::Before(pt)))
+                        let ty = ssa.value(args[j]).ty_id();
+                        D::Value(Build::new(ssa, cx.dialects()).value(&llvm::SubOp { lhs: init[j], rhs: init[i], res: ty, ..Default::default() }, At::Before(pt)))
                     };
                     let ty = mlircontext::IntoStatic::into_static(ssa.value(b).ty().clone());
                     let at = ssa.block(hb).first_op().map_or(At::End(hb), At::Before);

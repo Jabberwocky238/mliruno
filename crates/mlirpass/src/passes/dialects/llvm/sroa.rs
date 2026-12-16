@@ -681,7 +681,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
         }
 
         let orig_align = align_of(&a.alignment).unwrap_or(ealign);
-        let ptr_ty = mlircontext::IntoStatic::into_static(ssa.value(slot).ty().clone());
+        let ptr_ty = ssa.value(slot).ty_id();
         let mut b = Build::new(ssa, cx.dialects());
         let here = At::Before(alloca);
         let h_res = b.ssa.interners().legacy_ty(&Type::int(64));
@@ -690,8 +690,7 @@ impl<P: PtrWidth> ScalarReplacementOfAggregates<P> {
             let len = p.end - p.start;
             let t = p.ty.clone().unwrap_or_else(|| mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{len} x i8>")));
             p.align = orig_align.min(low_bit(p.start));
-            let h_res = b.ssa.interners().legacy_ty(&ptr_ty);
-            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(t), alignment: align_attr(p.align), res: h_res, ..Default::default() }, here));
+            p.ptr = Some(b.value(&llvm::AllocaOp { array_size: one, elem_type: Attribute::Type(t), alignment: align_attr(p.align), res: ptr_ty, ..Default::default() }, here));
         }
 
         for acc in &accs {

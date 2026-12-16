@@ -510,9 +510,8 @@ impl LoopUnroll {
         }
         for (v, _, x, outside) in plan {
             let xb = cfg.blocks[x];
-            let ty = ssa.value(v).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
-            let a = ssa.block_mut(xb).add_arg(h_ty, None);
+            let ty = ssa.value(v).ty_id();
+            let a = ssa.block_mut(xb).add_arg(ty, None);
             for &p in &cfg.preds[x] {
                 let term = ssa.block(cfg.blocks[p]).last_op().expect("checked");
                 let slots: Vec<usize> = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == xb).map(|(i, _)| i).collect();
@@ -543,9 +542,8 @@ impl LoopUnroll {
                 let nb = ssa.region_mut(r).add_block();
                 map.map_block(b, nb);
                 for v in ssa.block(b).args().to_vec() {
-                    let ty = ssa.value(v).ty().clone();
-                    let h_ty = ssa.interners().legacy_ty(&ty);
-                    let nv = ssa.block_mut(nb).add_arg(h_ty, None);
+                    let ty = ssa.value(v).ty_id();
+                    let nv = ssa.block_mut(nb).add_arg(ty, None);
                     map.map_value(v, nv);
                 }
             }
@@ -562,9 +560,8 @@ impl LoopUnroll {
         // 最后一份的回边接走不到的块（参数同头）
         let dead = ssa.region_mut(r).add_block();
         for v in ssa.block(hb).args().to_vec() {
-            let ty = ssa.value(v).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
-            ssa.block_mut(dead).add_arg(h_ty, None);
+            let ty = ssa.value(v).ty_id();
+            ssa.block_mut(dead).add_arg(ty, None);
         }
         Build::new(ssa, cx.dialects()).op(&llvm::UnreachableOp::default(), mlirformat::At::End(dead));
         for (k, &lt) in latches.iter().enumerate() {
@@ -733,9 +730,8 @@ impl LoopUnroll {
         // 主循环的头与体
         let mh = ssa.region_mut(r).add_block();
         let margs: Vec<ValueId> = args.iter().map(|&a| {
-            let t = ssa.value(a).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&t);
-            ssa.block_mut(mh).add_arg(h_ty, None)
+            let t = ssa.value(a).ty_id();
+            ssa.block_mut(mh).add_arg(t, None)
         }).collect();
         let mb = ssa.region_mut(r).add_block();
         // 入口改进主循环头（参数照旧）

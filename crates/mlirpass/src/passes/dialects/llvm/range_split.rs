@@ -164,7 +164,7 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
             _ => return false,
         };
         let Some((x, m)) = below(ssa, cb.condition, stay == 0) else { return false };
-        if !outside(ssa, cfg, l, m) || *ssa.value(m).ty() != *ssa.value(iv).ty() {
+        if !outside(ssa, cfg, l, m) || ssa.value(m).ty_id() != ssa.value(iv).ty_id() {
             return false;
         }
         let Some(k) = offset_of(ssa, x, iv) else { return false };
@@ -211,9 +211,8 @@ fn try_split(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         let nb = ssa.region_mut(r).add_block();
         map.map_block(blk, nb);
         for v in ssa.block(blk).args().to_vec() {
-            let t = ssa.value(v).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&t);
-            let nv = ssa.block_mut(nb).add_arg(h_ty, None);
+            let t = ssa.value(v).ty_id();
+            let nv = ssa.block_mut(nb).add_arg(t, None);
             map.map_value(v, nv);
         }
     }

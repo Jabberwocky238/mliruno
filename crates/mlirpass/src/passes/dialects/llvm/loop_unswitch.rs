@@ -315,9 +315,8 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
         let nb = ssa.region_mut(r).add_block();
         map.map_block(blk, nb);
         for v in ssa.block(blk).args().to_vec() {
-            let ty = ssa.value(v).ty().clone();
-            let h_ty = ssa.interners().legacy_ty(&ty);
-            let nv = ssa.block_mut(nb).add_arg(h_ty, None);
+            let ty = ssa.value(v).ty_id();
+            let nv = ssa.block_mut(nb).add_arg(ty, None);
             map.map_value(v, nv);
         }
     }
@@ -331,9 +330,8 @@ fn try_clone(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, r: RegionId, cfg: &Cfg, l: &L
     // 循环外的用处：专用出口加块参数，原来那份传原值、复制的那份传复制的值
     let copies: Vec<BlockId> = blocks.iter().map(|&b| map.block(b)).collect();
     for lo in &plan {
-        let ty = ssa.value(lo.v).ty().clone();
-        let h_ty = ssa.interners().legacy_ty(&ty);
-        let a = ssa.block_mut(lo.exit).add_arg(h_ty, None);
+        let ty = ssa.value(lo.v).ty_id();
+        let a = ssa.block_mut(lo.exit).add_arg(ty, None);
         let preds: Vec<Use> = ssa.block(lo.exit).preds().to_vec();
         for u in preds {
             let from_copy = ssa.op(u.op).parent_block().is_some_and(|b| copies.contains(&b));
