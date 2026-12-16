@@ -130,7 +130,7 @@ pub(in super::super) fn int_op<X: RvXlen>(e: &mut Emit<'_, '_, '_, X>, k: Bin, w
 /// 条件跳转的条件（funct3）与是否交换两边：`(cond, swap)`
 pub(in super::super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
     // i1 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反
-    let p = if w == 1 { bool_signed(p) } else { p };
+    let p = if w == 1 { p.bool_unsigned() } else { p };
     match p {
         ICmpPredicate::Eq => (0, false),
         ICmpPredicate::Ne => (1, false),
@@ -142,17 +142,6 @@ pub(in super::super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
         ICmpPredicate::Uge => (7, false),
         ICmpPredicate::Ugt => (6, true),
         ICmpPredicate::Ule => (7, true),
-    }
-}
-
-/// `i1` 上的有符号谓词换成等价的无符号谓词
-const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Slt => ICmpPredicate::Ugt,
-        ICmpPredicate::Sle => ICmpPredicate::Uge,
-        ICmpPredicate::Sgt => ICmpPredicate::Ult,
-        ICmpPredicate::Sge => ICmpPredicate::Ule,
-        p => p,
     }
 }
 

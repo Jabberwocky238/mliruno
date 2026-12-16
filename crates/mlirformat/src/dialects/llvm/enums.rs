@@ -204,6 +204,17 @@ impl ICmpPredicate {
         }
     }
 
+    /// `i1` 上与之等价的无符号谓词（`i1` 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反）；无符号与相等谓词不变
+    pub const fn bool_unsigned(self) -> Self {
+        match self {
+            Self::Slt => Self::Ugt,
+            Self::Sle => Self::Uge,
+            Self::Sgt => Self::Ult,
+            Self::Sge => Self::Ule,
+            p => p,
+        }
+    }
+
     /// 两边对调后的谓词：`a p b` = `b p' a`
     pub const fn swapped(self) -> Self {
         match self {

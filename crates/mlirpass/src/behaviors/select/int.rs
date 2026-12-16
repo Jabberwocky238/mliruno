@@ -459,17 +459,6 @@ fn mul_acc<'s, 'a: 's, E: Isel<'s, 'a>>(
 
 // ---- 比较 ----
 
-/// `i1` 上的有符号谓词换成等价的无符号谓词（`i1` 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反）
-pub(crate) const fn bool_signed(p: ICmpPredicate) -> ICmpPredicate {
-    match p {
-        ICmpPredicate::Slt => ICmpPredicate::Ugt,
-        ICmpPredicate::Sle => ICmpPredicate::Uge,
-        ICmpPredicate::Sgt => ICmpPredicate::Ult,
-        ICmpPredicate::Sge => ICmpPredicate::Ule,
-        p => p,
-    }
-}
-
 /// `icmp`：比较，返回（标志, 条件码）。值都按约定扩展到 64 位，直接 64 位比较
 pub(crate) fn icmp<'s, 'a, E: Isel<'s, 'a>>(e: &mut E, c: &IntCmp) -> Option<(E::Flags, u8)> {
     use ICmpPredicate as P;
