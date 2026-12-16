@@ -1030,7 +1030,8 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 - 相邻的按函数 pass（`Pass::per_function`）成组：每个函数只借出一次，组内依次跑完再归还。
 - 定位手段：`MLIRUNO_TIME_PASSES=1` 每个 pass 打一行 `MLIRUNO_TIME\t<pass>\t<µs>\t<op 数>\t<函数名>`；
   `MLIRUNO_DUMP_DIR` / `_FILTER` / `_PASSES` 逐 pass 写 IR，`MLIRUNO_SKIP_PASS` 二分。
-- 待做：合并内容重复的 pass（instcombine 现跑十余次）；debug 编译最慢的 sha2、kern、regex_lite（数字见 12.19）。
+- debug（opt-level 0）走单独的短流水线（`passes_debug`，7dad014d1，待测）：只内联 alwaysinline，sroa / mem2reg / instcombine 各一次，再选指令、分配。
+- 待做：合并内容重复的 pass（release 里 instcombine 现跑十余次）；uno-opt 启动登记方言要约 19 ms（x86 编码串在登记时解析，→ 73）。
 - mliruno 自身的编译时间：op 宏只生成 format / verify / asmfmt / mcfmt 与访存数据，宏生成代码里每个 op 各单态化一份的东西只许变少（`migration_check.py` 的 X1、X2）。
 
 ### 12.19 产物速度
@@ -1042,18 +1043,20 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 口径（数字与复现步骤见 `BENCHMARK.zh-CN.md`）：21 个 crate 的热点内核 + 36 个小算子，aarch64-linux 原生，和 LLVM 交替跑 5 轮取最小，带同一二进制的空对照；
 同事的编译降级，后端文件前后指纹一致；校验和必须同 LLVM。
 
-**现状（2026-12-15，f65c7e85a）**：几何平均 **0.976×**（空对照 0.985，误差约 1%）。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
+**现状（2026-12-16 00:20，d30937e51）**：几何平均 **0.975×**（同一二进制再跑一遍 0.975）。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
 
 | 项 | 倍数 | 原因与下一步 |
 |---|---|---|
-| op_struct_aos | 1.70 → 1.06 | 当晚的退化（逐道拼的向量化比只交错慢），已撤（d66dbd036），2026-12-16 复测 1.06 |
-| regex | 1.58 | `epsilon_closure` 里执行过百万次的栈读写 81 条，LLVM 29 条：读出又原样写回、跨调用的值整段占寄存器或溢出（12.5）；常量标志没线程化（d30937e51，待测）；`set.len` 一类要按内存 SSA 的部分冗余消除 |
-| json | 1.31 | `BTreeMap::insert`：入口整块复制 Value（memcpy 转发链开关 CPY*）、栈帧是 LLVM 两倍、溢出槽约 380 字节；实参拷贝被地址折叠绕过（710d0a8f4，待测） |
-| op_sdiv_const | 1.20 | LLVM 每圈 8 个元素、累加走向量 |
-| sha1 | 1.18 | Ch / Maj 的位运算形状、取消息块的 ldp（开关 CHSEL、XORFACT、TRUNCPAIR、PREPAIR、LDPW） |
-| deflate | 1.15 | 窄整数扩展、inflate 环里的栈读 |
+| regex | 1.52 | `epsilon_closure` 里执行过百万次的栈读写 81 条，LLVM 29 条：读出又原样写回、跨调用的值整段占寄存器或溢出（12.5）；常量标志没线程化（d30937e51，待测）；`set.len` 一类要按内存 SSA 的部分冗余消除 |
+| json | 1.35 | `BTreeMap::insert`：入口整块复制 Value（memcpy 转发链开关 CPY*）、栈帧是 LLVM 两倍、溢出槽约 380 字节；实参拷贝被地址折叠绕过（710d0a8f4，待测） |
+| op_sdiv_const | 1.20 | 乘 3 合成了乘减、占乘法单元（07d93fa75，待测）；LLVM 每圈 8 个元素、累加走向量 |
+| sha1 | 1.19 | Ch / Maj 的位运算形状、取消息块的 ldp（开关 CHSEL、XORFACT、TRUNCPAIR、PREPAIR、LDPW） |
+| deflate | 1.15 | `compress_inner` 还留着 19 处越界检查（LLVM 一处没有）；栈读写 175 处，LLVM 42 处 |
+| map | 1.13 | hashbrown 插入环；开关 LOADPTR、JT2 等待测 |
+| op_saturate | 1.12 | 未查 |
+| sort | 1.10 | 分区循环的后变址（开关 POSTREB、PHITR） |
 
-刚好压线：ryu 1.10、sort 1.10。编译速度：21 个 crate release 3.5 s 对 LLVM 3.1 s（1.14×），debug 4.7 s 对 2.5 s（1.8×）；编 mliruno 自身见 BENCHMARK。
+另：逐道拼的向量化比只交错 ×4 慢约 60%，代价模型低估了拼道的代价（op_struct_aos 1.70，已撤 d66dbd036）。编译速度：21 个 crate release 3.5 s 对 LLVM 3.1 s（1.14×），debug 4.7 s 对 2.5 s（1.8×）；编 mliruno 自身见 BENCHMARK。
 
 试验开关（中端约 66 个、选指令与后端约 50 个）等成对 A/B 定去留。
 
