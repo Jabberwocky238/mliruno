@@ -30,8 +30,8 @@ use mlirformat::dialects::{arith, func, index};
 use mlirformat::dialects::riscv;
 use mlirformat::SsaCfg;
 
-use super::instruction_select::{InstructionSelect, SelectTarget};
-use super::llvm_to_riscv::{Conv, Float, block_args, const_pool, removable};
+use super::super::instruction_select::{InstructionSelect, SelectTarget};
+use super::{Conv, Float, block_args, const_pool, removable};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令（XLEN 是类型参数 `X`；公共遍历见 [`InstructionSelect`]）
@@ -77,7 +77,7 @@ impl<X: RvXlen> InstructionSelect<ArithRiscvSelect<X>> {
     fn with_conv(cc: Conv<X>) -> Self {
         let mut rules = RuleTable::new();
         // 整数二元运算：公共的 Select（与 llvm op 同一套）
-        super::llvm_to_riscv::register_arith_int(&mut rules, cc);
+        super::register_arith_int(&mut rules, cc);
         int::register::<X>(&mut rules);
         float::register::<X>(&mut rules);
         memref::register::<X>(&mut rules);

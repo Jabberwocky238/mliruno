@@ -17,6 +17,7 @@
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
 //! `float.rs`（浮点）；`emit.rs` 是生成指令的小工具，`layout.rs` 是类型布局。
 
+mod arith;
 mod abi;
 mod agg;
 mod ctrl;
@@ -42,6 +43,7 @@ use mlirformat::dialects::memref::GlobalOp;
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12};
 use mlirformat::{At, Cursor, SsaCfg};
 
+pub use self::arith::ArithToRiscv;
 pub use self::abi::FloatAbi;
 pub(super) use self::abi::Conv;
 pub(super) use self::emit::{Class};

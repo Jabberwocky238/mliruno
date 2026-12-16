@@ -5,7 +5,7 @@ use crate::passes::RvXlen;
 use mlircontext::OpId;
 use mlirformat::dialects::arith;
 
-use super::super::llvm_to_riscv::{
+use super::super::{
     Bit, Conv, Shift, wide_add, wide_bitwise, wide_constant, wide_divide, wide_extend, wide_fp_to_int, wide_icmp, wide_int_to_fp, wide_mul, wide_select, wide_shift, wide_sub,
     wide_truncate,
 };

@@ -14,8 +14,8 @@ use mlircontext::{Attribute, OpId, Type};
 use mlirformat::At;
 use mlirformat::dialects::{cf, func, riscv};
 
-use super::super::Cast;
-use super::super::llvm_to_riscv::{Class, Conv, Emit, call, ret};
+use super::super::super::Cast;
+use super::super::{Class, Conv, Emit, call, ret};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// cf.assert：本块 `bnez arg` 跳到断言之后的块，否则落到只有 `ebreak` 的块
