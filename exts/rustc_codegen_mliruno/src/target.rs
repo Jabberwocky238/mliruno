@@ -385,7 +385,7 @@ impl Machine {
             // 出错的 op 所在的函数（沿父 op 找带 `sym_name` 的）
             let mut at = e.op();
             while let Some(o) = at {
-                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr(ssa.interners(), "sym_name") {
+                if let Some(mliruno::context::Attribute::Str { lit, .. }) = ssa.op(o).data().prop_or_attr("sym_name") {
                     return format!("{e}（在函数 `{lit}` 里{dumped}）");
                 }
                 at = ssa.op(o).parent_op();
