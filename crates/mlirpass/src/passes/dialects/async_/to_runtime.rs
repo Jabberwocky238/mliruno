@@ -100,7 +100,8 @@ impl<'c> Lowering<'c> {
 
     /// 函数体 region 里块 `b` 的序号
     fn index_of(ssa: &SsaCfg<'_>, region: RegionId, b: BlockId) -> usize {
-        ssa.region(region).blocks().iter().position(|&x| x == b).expect("块在 region 里")
+        assert_eq!(ssa.block(b).parent(), Some(region), "块在 region 里");
+        ssa.block(b).index()
     }
 
     fn body(ssa: &SsaCfg<'_>, f: OpId) -> RegionId {
