@@ -166,8 +166,23 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
 impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     /// 整数原语的结果寄存器：64 位，或 32 位形式（[`Word`]）
-    fn rd(&self) -> Gpr {
+    pub(super) fn rd(&self) -> Gpr {
         if W::W32 { Gpr { size: Size::D, num: None } } else { XV }
+    }
+
+    /// 比较 / 测试的宽度：64 位，或 32 位形式（[`Word`]，只看低 32 位）
+    fn width(&self) -> x86::OpWidth {
+        if W::W32 { x86::OpWidth::W32 } else { x86::OpWidth::W64 }
+    }
+
+    /// 物理寄存器 `n`（32 位形式时是它的低 32 位）
+    fn phys_w(&self, n: u8) -> Gpr {
+        if W::W32 { Gpr { size: Size::D, num: Some(n) } } else { phys(n) }
+    }
+
+    /// 本形式的位宽（64 / 32）
+    pub(super) fn bits(&self) -> u32 {
+        if W::W32 { 32 } else { 64 }
     }
 
     /// 同一处的 64 位形式发射器（重借用；给只收 64 位形式的辅助函数）
@@ -258,9 +273,9 @@ impl<'r, 's, 'a, W: IntForm> Emit<'r, 's, 'a, W> {
     pub(super) fn shift_var(&mut self, k: u8, a: ValueId, b: ValueId) -> ValueId {
         let cl = self.mv_to(b, phys(1));
         match k {
-            0 => self.v(&x86::ShlRf { src1: a, cl, dst: XV, ..Default::default() }),
-            1 => self.v(&x86::ShrRf { src1: a, cl, dst: XV, ..Default::default() }),
-            _ => self.v(&x86::SarRf { src1: a, cl, dst: XV, ..Default::default() }),
+            0 => self.v(&x86::ShlRf { src1: a, cl, dst: self.rd(), ..Default::default() }),
+            1 => self.v(&x86::ShrRf { src1: a, cl, dst: self.rd(), ..Default::default() }),
+            _ => self.v(&x86::SarRf { src1: a, cl, dst: self.rd(), ..Default::default() }),
         }
     }
 
@@ -305,11 +320,12 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `jcc`（取反即条件码最低位取反）；寄存器非零先 `test`
     fn cond_jump(&mut self, test: Test<ValueId>, negate: bool, (dest, dest_args): Dest, (fall, fall_args): Dest, at: At) {
+        let width = Some(self.width());
         let rw = &mut *self.rw;
         let (flags, cond) = match test {
             Test::Flags(f, c) => (f, c),
             Test::Nonzero(v) => {
-                let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width: Some(x86::OpWidth::W64), ..Default::default() }, at);
+                let t = rw.create_at(&x86::TestRr { src1: v, src2: v, width, ..Default::default() }, at);
                 (rw.ssa().op(t).result(0), CC_NE)
             }
             // BIT_TEST 为假：通用层不会给出
@@ -320,10 +336,11 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn cmp_at(&mut self, v: ValueId, rhs: Result<ValueId, i64>, at: At) -> ValueId {
+        let width = Some(self.width());
         let rw = &mut *self.rw;
         let cmp = match rhs {
-            Ok(k) => rw.create_at(&x86::CmpRr { src1: v, src2: k, width: Some(x86::OpWidth::W64), ..Default::default() }, at),
-            Err(k) => rw.create_at(&x86::CmpRi { src1: v, imm: k, width: Some(x86::OpWidth::W64), ..Default::default() }, at),
+            Ok(k) => rw.create_at(&x86::CmpRr { src1: v, src2: k, width, ..Default::default() }, at),
+            Err(k) => rw.create_at(&x86::CmpRi { src1: v, imm: k, width, ..Default::default() }, at),
         };
         rw.ssa().op(cmp).result(0)
     }
@@ -443,18 +460,28 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `mul`（rdx:rax）的 rdx
     fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let rax = self.mv_to(a, phys(0));
-        let m = self.op(&x86::MulR64 { src1: b, rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+        let rax = self.mv_to(a, self.phys_w(0));
+        let (ax, dx) = (self.phys_w(0), self.phys_w(2));
+        let m = if W::W32 {
+            self.op(&x86::MulR32 { src1: b, eax: rax, eax_out: ax, edx_out: dx, ..Default::default() })
+        } else {
+            self.op(&x86::MulR64 { src1: b, rax, rax_out: ax, rdx_out: dx, ..Default::default() })
+        };
         let h = self.rw.ssa().op(m).result(1);
-        self.mv_to(h, XV)
+        self.mv_to(h, self.rd())
     }
 
     /// 单操作数 `imul r64`（`rdx:rax ← rax * r`）
     fn mulhs(&mut self, a: ValueId, b: ValueId) -> Option<ValueId> {
-        let rax = self.mv_to(a, phys(0));
-        let m = self.op(&x86::ImulR64 { src1: b, rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+        let rax = self.mv_to(a, self.phys_w(0));
+        let (ax, dx) = (self.phys_w(0), self.phys_w(2));
+        let m = if W::W32 {
+            self.op(&x86::ImulR32 { src1: b, eax: rax, eax_out: ax, edx_out: dx, ..Default::default() })
+        } else {
+            self.op(&x86::ImulR64 { src1: b, rax, rax_out: ax, rdx_out: dx, ..Default::default() })
+        };
         let h = self.rw.ssa().op(m).result(1);
-        Some(self.mv_to(h, XV))
+        Some(self.mv_to(h, self.rd()))
     }
 
     /// `sar hi, 63`（拷贝 `lo` 后右移）
@@ -471,21 +498,21 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         if s == 0 {
             return a;
         }
-        self.v(&x86::ShlRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+        self.v(&x86::ShlRi { src1: a, imm: i64::from(s), dst: self.rd(), ..Default::default() })
     }
 
     fn lshr(&mut self, a: ValueId, s: u8) -> ValueId {
         if s == 0 {
             return a;
         }
-        self.v(&x86::ShrRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+        self.v(&x86::ShrRi { src1: a, imm: i64::from(s), dst: self.rd(), ..Default::default() })
     }
 
     fn ashr(&mut self, a: ValueId, s: u8) -> ValueId {
         if s == 0 {
             return a;
         }
-        self.v(&x86::SarRi { src1: a, imm: i64::from(s), dst: XV, ..Default::default() })
+        self.v(&x86::SarRi { src1: a, imm: i64::from(s), dst: self.rd(), ..Default::default() })
     }
 
     fn shl_var(&mut self, a: ValueId, s: ValueId) -> ValueId {
@@ -524,11 +551,11 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn clz(&mut self, a: ValueId) -> ValueId {
-        super::intr::clz(&mut self.full(), a)
+        super::intr::clz(self, a)
     }
 
     fn ctz(&mut self, a: ValueId) -> ValueId {
-        super::intr::ctz(&mut self.full(), a)
+        super::intr::ctz(self, a)
     }
 
     /// 物理寄存器、窄的通用寄存器拷进 64 位虚拟寄存器
@@ -542,13 +569,13 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     fn ctz_nonzero(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::BsfRr { src1: a, src2: a, dst: XV, ..Default::default() })
+        self.v(&x86::BsfRr { src1: a, src2: a, dst: self.rd(), ..Default::default() })
     }
 
     /// `bswap`；按位翻转再在字节内按 4 / 2 / 1 位对换
     fn reverse(&mut self, a: ValueId, bytes: bool) -> Option<ValueId> {
         use crate::behaviors::swap_bits;
-        let mut r = self.v(&x86::BswapR { src1: a, dst: XV, ..Default::default() });
+        let mut r = self.v(&x86::BswapR { src1: a, dst: self.rd(), ..Default::default() });
         if !bytes {
             r = swap_bits(self, r, 4, 0x0f0f_0f0f_0f0f_0f0f);
             r = swap_bits(self, r, 2, 0x3333_3333_3333_3333);
@@ -559,12 +586,12 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `cmp a, b`，返回标志
     fn cmp(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.v(&x86::CmpRr { src1: a, src2: b, width: Some(x86::OpWidth::W64), ..Default::default() })
+        self.v(&x86::CmpRr { src1: a, src2: b, width: Some(self.width()), ..Default::default() })
     }
 
     /// `test a, a`
     fn test(&mut self, a: ValueId) -> ValueId {
-        self.v(&x86::TestRr { src1: a, src2: a, width: Some(x86::OpWidth::W64), ..Default::default() })
+        self.v(&x86::TestRr { src1: a, src2: a, width: Some(self.width()), ..Default::default() })
     }
 
     /// 条件成立为 1，否则 0（`setcc` 写进清零的寄存器的低 8 位，再按 64 位读出）
@@ -597,22 +624,22 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         let (src1, src2) = (f, t);
         let e = Default::default();
         match cond {
-            0 => self.v(&x86::CmovoRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            1 => self.v(&x86::CmovnoRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            2 => self.v(&x86::CmovbRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            3 => self.v(&x86::CmovaeRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            4 => self.v(&x86::CmoveRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            5 => self.v(&x86::CmovneRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            6 => self.v(&x86::CmovbeRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            7 => self.v(&x86::CmovaRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            8 => self.v(&x86::CmovsRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            9 => self.v(&x86::CmovnsRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            10 => self.v(&x86::CmovpRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            11 => self.v(&x86::CmovnpRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            12 => self.v(&x86::CmovlRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            13 => self.v(&x86::CmovgeRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            14 => self.v(&x86::CmovleRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
-            _ => self.v(&x86::CmovgRr { src1, src2, flags, enc: e, dst: XV, ..Default::default() }),
+            0 => self.v(&x86::CmovoRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            1 => self.v(&x86::CmovnoRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            2 => self.v(&x86::CmovbRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            3 => self.v(&x86::CmovaeRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            4 => self.v(&x86::CmoveRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            5 => self.v(&x86::CmovneRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            6 => self.v(&x86::CmovbeRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            7 => self.v(&x86::CmovaRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            8 => self.v(&x86::CmovsRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            9 => self.v(&x86::CmovnsRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            10 => self.v(&x86::CmovpRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            11 => self.v(&x86::CmovnpRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            12 => self.v(&x86::CmovlRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            13 => self.v(&x86::CmovgeRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            14 => self.v(&x86::CmovleRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
+            _ => self.v(&x86::CmovgRr { src1, src2, flags, enc: e, dst: self.rd(), ..Default::default() }),
         }
     }
 
@@ -701,20 +728,20 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// `mov rd, imm`
     fn li(&mut self, v: i64) -> ValueId {
-        self.v(&x86::MovRi { imm: v, rd: XV, ..Default::default() })
+        self.v(&x86::MovRi { imm: if W::W32 { i64::from(v as i32) } else { v }, rd: self.rd(), ..Default::default() })
     }
 
     fn or_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::OrRi { src1: a, imm: c, dst: XV, ..Default::default() })
+        self.v(&x86::OrRi { src1: a, imm: c, dst: self.rd(), ..Default::default() })
     }
 
     fn xor_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::XorRi { src1: a, imm: c, dst: XV, ..Default::default() })
+        self.v(&x86::XorRi { src1: a, imm: c, dst: self.rd(), ..Default::default() })
     }
 
     /// `cmp a, c`（`c` 放得进 32 位）
     fn cmp_imm(&mut self, a: ValueId, c: i64) -> ValueId {
-        self.v(&x86::CmpRi { src1: a, imm: c, width: Some(x86::OpWidth::W64), ..Default::default() })
+        self.v(&x86::CmpRi { src1: a, imm: c, width: Some(self.width()), ..Default::default() })
     }
 
 
@@ -750,19 +777,25 @@ impl<'s, 'a, W: IntForm> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
 
     /// 被除数拷进 `rax`，有符号的 `cqo` 扩展进 `rdx`、无符号的 `rdx` 清零，`idiv` / `div` 后商在 `rax`、余数在 `rdx`
     fn divrem(&mut self, signed: bool, rem: bool, a: ValueId, b: ValueId) -> ValueId {
-        let rax = self.mv_to(a, phys(0));
+        let (ax, dx) = (self.phys_w(0), self.phys_w(2));
+        let rax = self.mv_to(a, ax);
         let (rax, rdx) = if signed {
-            let c = self.op(&x86::Cqo { rax, rax_out: phys(0), rdx_out: phys(2), ..Default::default() });
+            let c = if W::W32 {
+                self.op(&x86::Cdq { eax: rax, eax_out: ax, edx_out: dx, ..Default::default() })
+            } else {
+                self.op(&x86::Cqo { rax, rax_out: ax, rdx_out: dx, ..Default::default() })
+            };
             (self.rw.ssa().op(c).result(0), self.rw.ssa().op(c).result(1))
         } else {
             (rax, self.li_to(0, 2))
         };
-        let d = if signed {
-            self.op(&x86::IdivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
-        } else {
-            self.op(&x86::DivR64 { src1: b, rax, rdx, rax_out: phys(0), rdx_out: phys(2), ..Default::default() })
+        let d = match (signed, W::W32) {
+            (true, true) => self.op(&x86::IdivR32 { src1: b, eax: rax, edx: rdx, eax_out: ax, edx_out: dx, ..Default::default() }),
+            (false, true) => self.op(&x86::DivR32 { src1: b, eax: rax, edx: rdx, eax_out: ax, edx_out: dx, ..Default::default() }),
+            (true, false) => self.op(&x86::IdivR64 { src1: b, rax, rdx, rax_out: ax, rdx_out: dx, ..Default::default() }),
+            (false, false) => self.op(&x86::DivR64 { src1: b, rax, rdx, rax_out: ax, rdx_out: dx, ..Default::default() }),
         };
         let v = self.rw.ssa().op(d).result(usize::from(rem));
-        self.mv_to(v, XV)
+        self.mv_to(v, self.rd())
     }
 }

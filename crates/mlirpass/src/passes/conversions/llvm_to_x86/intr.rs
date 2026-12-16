@@ -4,6 +4,7 @@
 //! - 64 位前导 / 尾随零个数（[`clz`] / [`ctz`]，`Isel` 用）：`bsr` / `bsf`，源为零时 ZF = 1，`cmove` 换成 -1 / 64。
 //! - `fabs`：与掩码相与清符号位。`maxnum` / `minnum` 的 NaN 规则与 `maxsd` / `minsd` 不同，还没做（规则不匹配）。
 
+use crate::behaviors::IntForm;
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::x86;
@@ -14,20 +15,20 @@ use super::emit::{CC_E, Class, Emit, VV, XV};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 64 位的前导零个数（源为 0 时 64）
-pub(super) fn clz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
-    let b = e.op(&x86::BsrRr { src1: x, src2: x, dst: XV, ..Default::default() });
+pub(super) fn clz<W: IntForm>(e: &mut Emit<'_, '_, '_, W>, x: ValueId) -> ValueId {
+    let b = e.op(&x86::BsrRr { src1: x, src2: x, dst: e.rd(), ..Default::default() });
     let (pos, zf) = (e.rw.ssa().op(b).result(0), e.rw.ssa().op(b).result(1));
     let m1 = e.li(-1);
     let pos = e.select(zf, CC_E, m1, pos);
-    let k = e.li(63);
+    let k = e.li(i64::from(e.bits() - 1));
     e.sub(k, pos)
 }
 
 /// 64 位的尾随零个数（源为 0 时 64）
-pub(super) fn ctz(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
-    let b = e.op(&x86::BsfRr { src1: x, src2: x, dst: XV, ..Default::default() });
+pub(super) fn ctz<W: IntForm>(e: &mut Emit<'_, '_, '_, W>, x: ValueId) -> ValueId {
+    let b = e.op(&x86::BsfRr { src1: x, src2: x, dst: e.rd(), ..Default::default() });
     let (pos, zf) = (e.rw.ssa().op(b).result(0), e.rw.ssa().op(b).result(1));
-    let k = e.li(64);
+    let k = e.li(i64::from(e.bits()));
     e.select(zf, CC_E, k, pos)
 }
 
