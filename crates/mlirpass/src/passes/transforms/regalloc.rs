@@ -601,6 +601,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.remat();
         self.save_return_address(&regs, entry);
         self.split_edges()?;
+        self.sink_into_edges();
         self.remat_edge_consts();
         self.remat_fixed_copies();
         self.sink_call_arg_copies();
@@ -1001,6 +1002,44 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     }
                     self.cx.ssa.op_mut(d).move_to(At::Before(t));
                 }
+            }
+        }
+    }
+
+    /// 拆边之后，只给一条边当实参的简单定义（加减立即数、拷贝、常量）挪进那条边的边块（只有一个前驱、只有一条跳转）
+    /// （同 LLVM MachineSink 把只在一个后继里用的定义沉下去）：否则定义的操作数（如循环头的块参数 `p`）沿别的出边还活着，
+    /// 与结果 `p - 8` 重叠，回边上多一次拷贝。kern quicksort 插入排序环：`sub x9, x7, #8` 在比较前算好，出口块
+    /// `str x3, [x7]` 还用旧指针，回边每圈 `add x7, x9, #0`（cg-r22 2.34M 条）；沉到回边块里，那里 `x7` 到此为止，
+    /// 直接 `sub x7, x7, #8`。[`Self::sink_edge_args`] 只能在本块里挪，管不到另一条出边上的活跃
+    fn sink_into_edges(&mut self) {
+        let roles = self.isa.roles();
+        for e in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(e).ops().collect();
+            let [j] = ops[..] else { continue };
+            let [pu] = self.ssa().block(e).preds()[..] else { continue };
+            let Some(d_block) = self.ssa().op(pu.op).parent_block() else { continue };
+            if d_block == e || self.ssa().op(j).successors().len() != 1 {
+                continue;
+            }
+            let Some(args) = self.branches.operands(self.ssa(), j, 0) else { continue };
+            let block_ops: Vec<OpId> = self.ssa().block(d_block).ops().collect();
+            for v in args {
+                let Some(d) = self.ssa().value(v).defining_op() else { continue };
+                let Some(at) = block_ops.iter().position(|&o| o == d) else { continue };
+                let simple = roles.adds_const(self.ssa(), d) || roles.copy_src(self.ssa(), d).is_some() || roles.remat(self.ssa(), d);
+                if !simple || self.ssa().op(d).results().len() != 1 || !self.ssa().value(v).uses().iter().all(|u| u.op == j) {
+                    continue;
+                }
+                // 操作数须是虚拟寄存器的值（物理寄存器可能在之后被改写），且之后没有读改写它的 op（后变址写回基址）
+                let ins = self.ssa().op(d).operands().to_vec();
+                if ins.iter().any(|&x| !matches!(self.isa.reg_of(self.ssa().value(x).ty()), Some((_, None)))) {
+                    continue;
+                }
+                let tied = block_ops[at + 1..].iter().any(|&o| roles.tied_defs(self.ssa(), o).iter().any(|&(_, k)| self.ssa().op(o).operands().get(k).is_some_and(|x| ins.contains(x))));
+                if tied {
+                    continue;
+                }
+                self.cx.ssa.op_mut(d).move_to(At::Before(j));
             }
         }
     }
