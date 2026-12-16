@@ -150,7 +150,7 @@ impl Form {
         } else {
             f.target.attrs()
         };
-        OperationState { attrs: attrs.into_iter().collect(), ..s }
+        s.with_attrs(itn, attrs)
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

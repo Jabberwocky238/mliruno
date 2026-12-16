@@ -145,7 +145,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let mut s = OperationState { attrs: vec![NamedAttr::int("sysreg", f.sysreg.into())], ..OperationState::default() };
+        let mut s = OperationState::default().with_attrs(itn, vec![NamedAttr::int("sysreg", f.sysreg.into())]);
         for v in self.operands(f) {
             s = s.operand(v);
         }

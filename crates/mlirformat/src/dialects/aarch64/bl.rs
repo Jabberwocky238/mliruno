@@ -44,7 +44,7 @@ impl<'a> Op<'a> for Bl {
     const DIALECT: &str = "aarch64";
 
     fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() }.result_ty(itn.legacy_ty(&mlircontext::Type::from(LR)));
+        let s = OperationState::default().with_attrs(itn, self.callee.attrs()).result_ty(itn.legacy_ty(&mlircontext::Type::from(LR)));
         Implicit::state(s, &self.implicit_uses, &self.implicit_defs, itn)
     }
 

@@ -29,12 +29,12 @@ impl<'a> Op<'a> for LandingPad {
     const NAME: &str = "landing_pad";
     const DIALECT: &str = "aarch64";
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs = alloc::vec![NamedAttr { name: Str::from("personality"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.personality.clone())])) }];
         if self.catch_all {
             attrs.push(NamedAttr { name: Str::from("catch_all"), value: None });
         }
-        OperationState { attrs, ..OperationState::default() }
+        OperationState::default().with_attrs(itn, attrs)
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

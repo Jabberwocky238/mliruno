@@ -202,12 +202,12 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut attrs: Vec<_> = self.attrs(f).into_iter().map(|(k, v)| NamedAttr::int(k, v as i64)).collect();
         if let Lo12::Symbol(s) = &f.offset {
             attrs.extend(s.attrs());
         }
-        let mut s = OperationState { attrs, ..OperationState::default() };
+        let mut s = OperationState::default().with_attrs(itn, attrs);
         for v in self.operands(f) {
             s = s.operand(v);
         }

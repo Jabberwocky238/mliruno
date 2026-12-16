@@ -59,7 +59,7 @@ impl Form {
             Hi20::Imm(v) => alloc::vec![NamedAttr::int("imm", *v)],
             Hi20::Symbol(s) => s.attrs(),
         };
-        OperationState { attrs, ..OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd))) }
+        OperationState::default().result_ty(itn.legacy_ty(&Type::from(f.rd))).with_attrs(itn, attrs)
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

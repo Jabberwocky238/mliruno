@@ -128,10 +128,10 @@ impl Form {
         if self.kind == Kind::CBcond { u8::try_from(c).ok().filter(|c| *c < 2) } else { valid_cond(c) }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.conditional() {
-            s = OperationState { attrs: vec![NamedAttr::int("cond", f.cond.into())], ..s }.operand(f.rs1);
+            s = s.with_attrs(itn, vec![NamedAttr::int("cond", f.cond.into())]).operand(f.rs1);
         }
         if self.srcs() == 2 {
             s = s.operand(f.rs2);

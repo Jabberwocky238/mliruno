@@ -81,9 +81,9 @@ impl Form {
         let mut attrs = f.target.attrs();
         if self.kind == Kind::Prfm {
             attrs.push(NamedAttr::int("prfop", f.prfop.into()));
-            OperationState { attrs, ..OperationState::default() }
+            OperationState::default().with_attrs(itn, attrs)
         } else {
-            OperationState { attrs, ..OperationState::default() }.result_ty(itn.legacy_ty(&Type::from(f.rt)))
+            OperationState::default().with_attrs(itn, attrs).result_ty(itn.legacy_ty(&Type::from(f.rt)))
         }
     }
 

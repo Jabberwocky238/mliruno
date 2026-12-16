@@ -163,7 +163,7 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
     let mut st = g.state(ssa.interners());
     // 同 MLIR：属性字典按名字有序
     st.attrs = ssa.op(op).attrs().to_vec();
-    st.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+    st.sort_attrs(ssa.interners());
     st.loc = ssa.op(op).loc().cloned();
     let new = cx.dialects().create_state(ssa, name, st, At::Before(op));
     let body = ssa.op(new).region(0);

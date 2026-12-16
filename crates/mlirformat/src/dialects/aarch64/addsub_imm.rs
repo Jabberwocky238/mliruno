@@ -93,7 +93,7 @@ impl Form {
         if self.flags {
             results.push(Nzcv.into());
         }
-        OperationState { attrs, ..OperationState::default() }.operand(f.rn).results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
+        OperationState::default().with_attrs(itn, attrs).operand(f.rn).results_ty((results).into_iter().map(|t| itn.legacy_ty(&t)))
     }
 
     pub(super) fn from_op(&self, op: &mlircontext::Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

@@ -115,7 +115,7 @@ impl Form {
         if let Some(v) = f.offset.pair() {
             s = s.operand(v);
         }
-        OperationState { attrs: Self::attrs(f), ..s }
+        s.with_attrs(itn, Self::attrs(f))
     }
 
     pub(super) fn from_op<R: Reg>(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields<R>, ()> {

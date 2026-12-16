@@ -237,8 +237,8 @@ impl Form {
         }
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut s = OperationState { attrs: self.attr(f).map(|(k, v)| NamedAttr::int(k, v as i64)).into_iter().collect(), ..OperationState::default() };
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
+        let mut s = OperationState::default().with_attrs(itn, self.attr(f).map(|(k, v)| NamedAttr::int(k, v as i64)));
         if self.has_source() {
             s = s.operand(self.source(f));
         }

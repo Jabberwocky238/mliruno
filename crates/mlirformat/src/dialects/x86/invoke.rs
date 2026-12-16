@@ -46,13 +46,13 @@ impl<'a> Op<'a> for Invoke {
     const DIALECT: &str = "x86";
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
-    fn state(&self, _itn: &mlircontext::Interners) -> OperationState<'a> {
+    fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = if self.rn.is_some() {
             Vec::new()
         } else {
             alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.callee.clone())])) }]
         };
-        let mut s = OperationState { attrs, ..OperationState::default() }
+        let mut s = OperationState::default().with_attrs(itn, attrs)
             .operands(self.rn)
             .operands(self.rsp)
             .operands(self.implicit_uses.iter().copied())

@@ -86,7 +86,7 @@ impl Form {
             s = s.result_ty(itn.legacy_ty(&Type::from(r)));
         }
         let attrs = if self.rvc.has_imm() { alloc::vec![NamedAttr::int("imm", f.imm)] } else { Vec::new() };
-        OperationState { attrs, ..s }
+        s.with_attrs(itn, attrs)
     }
 
     /// 结果类型读回寄存器（须与本形式的类一致）

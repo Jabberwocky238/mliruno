@@ -82,7 +82,7 @@ impl Form {
         if let Some(v) = f.imm.pair() {
             s = s.operand(v);
         }
-        OperationState { attrs: f.imm.attrs("imm"), ..s }
+        s.with_attrs(itn, f.imm.attrs("imm"))
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

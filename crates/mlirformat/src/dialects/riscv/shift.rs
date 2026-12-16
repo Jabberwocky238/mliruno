@@ -67,7 +67,7 @@ impl Form {
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let s = OperationState::default().operand(f.rs1).result_ty(itn.legacy_ty(&Type::from(f.rd)));
         let attrs = alloc::vec![NamedAttr::int("shamt", f.shamt.into())];
-        OperationState { attrs, ..s }
+        s.with_attrs(itn, attrs)
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

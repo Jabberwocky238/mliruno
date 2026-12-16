@@ -54,7 +54,7 @@ impl<'a> Op<'a> for Invoke {
 
     fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = if self.rn.is_some() { Vec::new() } else { self.callee.attrs() };
-        OperationState { attrs, ..OperationState::default() }
+        OperationState::default().with_attrs(itn, attrs)
             .operands(self.rn)
             .operands(self.implicit_uses.iter().copied())
             .operands(self.dest_args.iter().copied())

@@ -81,9 +81,9 @@ impl Form {
         self.rvc.iter().map(|&r| (r, Ops::default())).collect()
     }
 
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
+    pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
         let attrs = if self.fence { alloc::vec![NamedAttr::int("pred", f.pred.into()), NamedAttr::int("succ", f.succ.into())] } else { Vec::new() };
-        OperationState { attrs, ..OperationState::default() }
+        OperationState::default().with_attrs(itn, attrs)
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

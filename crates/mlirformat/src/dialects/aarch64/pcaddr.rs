@@ -74,7 +74,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields, itn: &mlircontext::Interners) -> OperationState<'a> {
-        OperationState { attrs: f.target.attrs(), ..OperationState::default() }.result_ty(itn.legacy_ty(&Type::from(f.rd)))
+        OperationState::default().with_attrs(itn, f.target.attrs()).result_ty(itn.legacy_ty(&Type::from(f.rd)))
     }
 
     pub(super) fn from_op(&self, op: &Operation<'_>, itn: &Interners) -> Result<Fields, ()> {

@@ -48,7 +48,7 @@ impl<'a> Op<'a> for AddTprel {
         if self.hi {
             attrs.push(flag("hi"));
         }
-        OperationState { attrs, ..OperationState::default() }.operand(self.rn).result_ty(itn.legacy_ty(&Type::from(self.rd)))
+        OperationState::default().with_attrs(itn, attrs).operand(self.rn).result_ty(itn.legacy_ty(&Type::from(self.rd)))
     }
 
     fn from_op(op: &Operation<'a>, itn: &Interners) -> Result<Self, ()> {

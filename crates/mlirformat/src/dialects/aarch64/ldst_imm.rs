@@ -291,7 +291,7 @@ impl Form {
         if let Lo12::Symbol(s) = &f.offset {
             attrs.extend(s.attrs());
         }
-        let mut st = OperationState { attrs, ..OperationState::default() };
+        let mut st = OperationState::default().with_attrs(itn, attrs);
         for v in self.operands(f) {
             st = st.operand(v);
         }

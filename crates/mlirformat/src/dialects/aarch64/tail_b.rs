@@ -38,7 +38,7 @@ impl<'a> Op<'a> for TailB {
     const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
 
     fn state(&self, itn: &mlircontext::Interners) -> OperationState<'a> {
-        let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() };
+        let s = OperationState::default().with_attrs(itn, self.callee.attrs());
         Implicit::state(s, &self.implicit_uses, &[], itn)
     }
 
