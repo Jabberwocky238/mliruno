@@ -62,6 +62,24 @@ fn cj_type(w: u16, off: i64) -> u16 {
 }
 
 impl LinkArch for Riscv {
+    fn linker_relax(&self) -> bool {
+        true
+    }
+
+    fn riscv_attributes(&self) -> bool {
+        true
+    }
+
+    /// `R_RISCV_JAL` / `CALL` / `CALL_PLT`
+    fn is_call(&self, r_type: u32) -> bool {
+        matches!(r_type, 17..=19)
+    }
+
+    /// `R_RISCV_NONE` / `ALIGN` / `RELAX`
+    fn jit_ignored(&self) -> &[u32] {
+        &[0, 43, 51]
+    }
+
     fn base_address(&self) -> u64 {
         0x1_0000
     }

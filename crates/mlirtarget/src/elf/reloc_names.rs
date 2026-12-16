@@ -1,9 +1,11 @@
 //! ELF 重定位类型的名字（`R_*`），按机器号查；写出器的 fixup 表与读取方（readelf）共用。
 
-const EM_386: u16 = 3;
-const EM_X86_64: u16 = 62;
-const EM_AARCH64: u16 = 183;
-const EM_RISCV: u16 = 243;
+use super::{Aarch64, I386, Riscv, X86_64};
+
+const EM_386: u16 = I386::EM;
+const EM_X86_64: u16 = X86_64::EM;
+const EM_AARCH64: u16 = Aarch64::EM;
+const EM_RISCV: u16 = Riscv::EM;
 
 /// 机器号 `machine` 上重定位类型 `r_type` 的名字；不认识时为 `None`
 pub fn reloc_name(machine: u16, r_type: u32) -> Option<&'static str> {

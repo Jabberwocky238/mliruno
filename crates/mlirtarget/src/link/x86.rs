@@ -77,6 +77,15 @@ fn x86_64_ie_to_le(r_type: u32, data: &mut [u8], at: usize) -> Result<(), String
 }
 
 impl LinkArch for X86_64 {
+    fn got_relax(&self) -> bool {
+        true
+    }
+
+    /// `R_X86_64_PLT32`
+    fn is_call(&self, r_type: u32) -> bool {
+        r_type == 4
+    }
+
     fn uses_got(&self, r_type: u32) -> bool {
         matches!(r_type, 9 | 41 | 42)
     }

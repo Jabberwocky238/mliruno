@@ -54,9 +54,14 @@ fn x86(arch: &str, table: &[Row], r: &Reloc) -> Result<Vec<ElfReloc>, TargetErro
     }])
 }
 
+impl X86_64 {
+    /// ELF 机器号（`e_machine`）
+    pub(crate) const EM: u16 = 62;
+}
+
 impl ElfArch for X86_64 {
     fn machine(&self) -> u16 {
-        62
+        Self::EM
     }
 
     fn class64(&self) -> bool {
@@ -81,9 +86,14 @@ impl ElfArch for X86_64 {
     }
 }
 
+impl I386 {
+    /// ELF 机器号（`e_machine`）
+    pub(crate) const EM: u16 = 3;
+}
+
 impl ElfArch for I386 {
     fn machine(&self) -> u16 {
-        3
+        Self::EM
     }
 
     fn class64(&self) -> bool {

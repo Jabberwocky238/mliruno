@@ -11,10 +11,6 @@ use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_LOCAL,
 use crate::{ElfFile, TargetError};
 
 const SHF_EXECINSTR: u64 = 0x4;
-const EM_RISCV: u16 = 243;
-/// RISC-V 里装入时不用管的重定位：`R_RISCV_NONE`、`R_RISCV_ALIGN`（不松弛，对齐用的 nop 照样能跑）、`R_RISCV_RELAX`
-const RISCV_IGNORED: [u32; 3] = [0, 43, 51];
-
 /// 输入节放到哪个块
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Home {
@@ -31,13 +27,13 @@ pub(super) struct ElfModule {
 
 impl ElfModule {
     /// 拆开 `bytes`（`name` 只用于报错）；`prefix` 用来给局部符号改名，同一个代码缓存里各模块要不同
-    pub(super) fn parse(prefix: &str, name: &str, bytes: Vec<u8>) -> Result<Self, TargetError> {
+    /// `ignored`：不用套用的重定位（[`LinkArch::jit_ignored`](crate::LinkArch::jit_ignored)）
+    pub(super) fn parse(prefix: &str, name: &str, bytes: Vec<u8>, ignored: &[u32]) -> Result<Self, TargetError> {
         let f = ElfFile::parse(name, bytes)?;
         let err = |why: String| TargetError::new(format!("JIT：{name}：{why}"));
         if f.header().kind != 1 {
             return Err(err(String::from("不是可重定位目标文件（ET_REL）")));
         }
-        let riscv = f.header().machine == EM_RISCV;
         let mut code = CodeBlock { align: 1, ..CodeBlock::default() };
         let mut data = CodeBlock { align: 1, ..CodeBlock::default() };
         // 各节的位置：（块，块内偏移）
@@ -118,7 +114,7 @@ impl ElfModule {
         let targets = place.iter().enumerate().filter_map(|(si, p)| p.map(|(home, off)| (si, home, off))).chain(eh_frame.map(|si| (si, Home::Code, u64::MAX)));
         for (si, home, off) in targets {
             for r in f.relocs(si)? {
-                if riscv && RISCV_IGNORED.contains(&r.r_type) {
+                if ignored.contains(&r.r_type) {
                     continue;
                 }
                 let addend = r.addend.ok_or_else(|| err(String::from("REL 格式的重定位（addend 在节内容里）JIT 还不支持")))?;

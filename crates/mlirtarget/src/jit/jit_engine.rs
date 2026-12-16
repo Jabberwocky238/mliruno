@@ -34,7 +34,7 @@ impl JitEngine {
     pub fn add_elf(&mut self, name: &str, bytes: Vec<u8>, resolve: &dyn Fn(&str) -> Option<u64>) -> Result<Vec<CodeId>, TargetError> {
         // 局部符号的前缀：不会和 C 符号重名
         let prefix = format!("\u{1}m{}.", self.modules);
-        let m = ElfModule::parse(&prefix, name, bytes)?;
+        let m = ElfModule::parse(&prefix, name, bytes, self.cache.jit_ignored())?;
         self.modules += 1;
         let code: &[_] = if m.code.bytes.is_empty() { &[] } else { core::slice::from_ref(&m.code) };
         let data: &[_] = if m.data.bytes.is_empty() { &[] } else { core::slice::from_ref(&m.data) };

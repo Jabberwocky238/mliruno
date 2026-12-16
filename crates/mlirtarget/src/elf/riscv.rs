@@ -102,9 +102,14 @@ fn relaxable(t: u32) -> bool {
     matches!(t, 19 | 20 | 23 | 24 | 25 | 26 | 27 | 28)
 }
 
+impl Riscv {
+    /// ELF 机器号（`e_machine`）
+    pub(crate) const EM: u16 = 243;
+}
+
 impl ElfArch for Riscv {
     fn machine(&self) -> u16 {
-        243
+        Self::EM
     }
 
     fn class64(&self) -> bool {

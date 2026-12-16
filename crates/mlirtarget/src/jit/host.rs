@@ -1,6 +1,8 @@
-//! 各架构在 JIT 里的差异：入口桩 / 跳板的编码、陷阱指令、哪些重定位是调用
+//! 各架构在 JIT 里的差异：入口桩 / 跳板的编码、陷阱指令（哪些重定位是调用见 [`LinkArch::is_call`](crate::LinkArch::is_call)）
 
 use alloc::vec::Vec;
+
+use crate::{Aarch64, Riscv, X86_64};
 
 /// 代码缓存所在的架构（由 ELF 机器号定）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,17 +12,14 @@ pub(super) enum Host {
     X86_64,
 }
 
-const EM_X86_64: u16 = 62;
-const EM_AARCH64: u16 = 183;
-const EM_RISCV: u16 = 243;
 
 impl Host {
     /// ELF 机器号对应的架构（只支持 64 位）
     pub(super) fn of(machine: u16, class64: bool) -> Option<Self> {
         match (machine, class64) {
-            (EM_AARCH64, true) => Some(Self::Aarch64),
-            (EM_RISCV, true) => Some(Self::Riscv64),
-            (EM_X86_64, true) => Some(Self::X86_64),
+            (Aarch64::EM, true) => Some(Self::Aarch64),
+            (Riscv::EM, true) => Some(Self::Riscv64),
+            (X86_64::EM, true) => Some(Self::X86_64),
             _ => None,
         }
     }
@@ -71,17 +70,5 @@ impl Host {
             Self::X86_64 => &[0xCC],
         };
         word.iter().copied().cycle().take(n).collect()
-    }
-
-    /// 这种重定位是函数调用（目标在宿主进程里时改经跳板，够不着也能调）
-    pub(super) fn is_call(self, r_type: u32) -> bool {
-        match self {
-            // R_AARCH64_JUMP26 / CALL26
-            Self::Aarch64 => matches!(r_type, 282 | 283),
-            // R_RISCV_JAL / CALL / CALL_PLT
-            Self::Riscv64 => matches!(r_type, 17..=19),
-            // R_X86_64_PLT32
-            Self::X86_64 => r_type == 4,
-        }
     }
 }

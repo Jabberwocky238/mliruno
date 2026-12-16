@@ -13,7 +13,6 @@ use crate::elf::{SHN_ABS, STB_LOCAL, STT_TLS};
 use crate::{ElfRel as Rel, ElfSymbol};
 use crate::link::arch::{check_signed, put};
 
-const EM_X86_64: u16 = 62;
 const STT_GNU_IFUNC: u8 = 10;
 const R_X86_64_GOTPCRELX: u32 = 41;
 const R_X86_64_REX_GOTPCRELX: u32 = 42;
@@ -51,7 +50,7 @@ impl Session<'_> {
 
     /// 第 `fi` 个文件第 `si` 节的重定位 `r` 怎样松弛；不松弛为 `None`
     pub(super) fn got_relax(&self, fi: usize, si: usize, r: &Rel) -> Option<GotRelax> {
-        if !self.relax || self.arch.machine() != EM_X86_64 || !matches!(r.r_type, R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) || r.addend != Some(-4) {
+        if !self.relax || !self.arch.got_relax() || !matches!(r.r_type, R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) || r.addend != Some(-4) {
             return None;
         }
         let at = r.offset as usize;

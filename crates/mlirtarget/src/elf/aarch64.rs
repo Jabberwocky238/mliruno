@@ -46,9 +46,14 @@ pub(super) const RELOCS: &[(FixupKind, u32)] = &[
     (Aarch64Fixups::TPREL_LO12_NC, 551), // R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
 ];
 
+impl Aarch64 {
+    /// ELF 机器号（`e_machine`）
+    pub(crate) const EM: u16 = 183;
+}
+
 impl ElfArch for Aarch64 {
     fn machine(&self) -> u16 {
-        183
+        Self::EM
     }
 
     fn class64(&self) -> bool {

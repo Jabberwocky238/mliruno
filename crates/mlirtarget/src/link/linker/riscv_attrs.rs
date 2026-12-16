@@ -11,7 +11,6 @@
 use super::Session;
 use crate::TargetError;
 
-const EM_RISCV: u16 = 243;
 pub(super) const SHT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
 const STACK_ALIGN: u64 = 4;
 const ARCH: u64 = 5;
@@ -129,7 +128,7 @@ fn dense_order(k: u64) -> u64 {
 impl Session<'_> {
     /// 合并各输入的 `.riscv.attributes`；不是 RISC-V 或都没有为 `None`
     pub(super) fn riscv_attributes(&self) -> Result<Option<Vec<u8>>, TargetError> {
-        if self.arch.machine() != EM_RISCV {
+        if !self.arch.riscv_attributes() {
             return Ok(None);
         }
         let mut ints: Vec<(u64, u64)> = Vec::new();

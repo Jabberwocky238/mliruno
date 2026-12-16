@@ -130,6 +130,37 @@ pub trait LinkArch: ElfArch {
     }
     /// 把重定位填进输出节内容 `data` 的 `at` 处；值越界、不认识的类型返回错误说明
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String>;
+
+    /// 链接时做 AArch64 的 ADRP 松弛（同 lld：`adrp` + `add` / `ldr` 成对改写）
+    fn adrp_relax(&self) -> bool {
+        false
+    }
+
+    /// 链接时做 GOT 松弛（x86-64 的 `GOTPCRELX` 改成直接取址）
+    fn got_relax(&self) -> bool {
+        false
+    }
+
+    /// 链接器松弛（RISC-V 的 `R_RISCV_RELAX`：逐轮缩短调用、删字节）
+    fn linker_relax(&self) -> bool {
+        false
+    }
+
+    /// 合并各输入的 `.riscv.attributes`
+    fn riscv_attributes(&self) -> bool {
+        false
+    }
+
+    /// 这种重定位是函数调用（JIT 里目标在宿主进程时改经跳板，够不着也能调）
+    fn is_call(&self, r_type: u32) -> bool {
+        let _ = r_type;
+        false
+    }
+
+    /// JIT 装入目标文件时跳过的重定位（只作标记、不用套用的，如 RISC-V 的 `NONE` / `ALIGN` / `RELAX`）
+    fn jit_ignored(&self) -> &[u32] {
+        &[]
+    }
 }
 
 // ---- 填写用的小工具（小端） ----

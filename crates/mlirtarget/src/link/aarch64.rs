@@ -42,6 +42,15 @@ fn smovw(w: u32, imm: u32) -> u32 {
 const NOP: u64 = 0xD503_201F;
 
 impl LinkArch for Aarch64 {
+    fn adrp_relax(&self) -> bool {
+        true
+    }
+
+    /// `R_AARCH64_JUMP26` / `CALL26`
+    fn is_call(&self, r_type: u32) -> bool {
+        matches!(r_type, 282 | 283)
+    }
+
     /// Variant 1，线程指针后有 16 字节的间隙
     fn tp_offset(&self, off: u64, tls: &TlsBlock) -> i64 {
         off.wrapping_add(16).wrapping_add(tls.addr.wrapping_sub(16) & (tls.align.max(1) - 1)) as i64

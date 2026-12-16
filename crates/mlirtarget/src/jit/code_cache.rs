@@ -86,6 +86,11 @@ struct Slot {
 }
 
 impl CodeCache {
+    /// JIT 装入时跳过的重定位（[`LinkArch::jit_ignored`]）
+    pub(super) fn jit_ignored(&self) -> &[u32] {
+        self.arch.jit_ignored()
+    }
+
     /// 架构 `arch` 的代码缓存，各区取缺省大小。`arch` 须是本进程所在的架构（只支持 64 位的 aarch64 / riscv64 / x86-64）
     pub fn new(arch: impl LinkArch + 'static) -> Result<Self, TargetError> {
         Self::with_sizes(arch, STUB, BASELINE, OPTIMIZED, DATA)
@@ -459,7 +464,7 @@ impl CodeCache {
         let mut hi = HashMap::new();
         for r in relocs {
             let lo = self.arch.is_lo_part(r.r_type);
-            let call = self.host.is_call(r.r_type);
+            let call = self.arch.is_call(r.r_type);
             let symbol = self.lookup(block, base, &r.symbol, call, batch, resolve)?;
             let got_slot = if self.arch.uses_got(r.r_type) { self.got_slot(&r.symbol, symbol)? } else { 0 };
             let v = RelocValue { place: at + r.offset, symbol, addend: r.addend, got_slot, got: self.mem.data_base(), undefined_weak: false, hi: 0, tp: 0, relax: false };

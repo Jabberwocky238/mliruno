@@ -19,7 +19,6 @@ use std::borrow::Cow;
 use super::{Image, Rel, SHF_EXECINSTR, Session};
 use crate::TargetError;
 
-const EM_RISCV: u16 = 243;
 const EF_RISCV_RVC: u32 = 1;
 const R_RISCV_JAL: u32 = 17;
 const R_RISCV_CALL: u32 = 18;
@@ -96,7 +95,7 @@ impl Session<'_> {
 
     /// 松弛一轮（第 `pass` 轮，地址取 `img`）；返回有没有变化
     pub(super) fn relax_once(&mut self, img: &Image, pass: u32) -> Result<bool, TargetError> {
-        if self.arch.machine() != EM_RISCV {
+        if !self.arch.linker_relax() {
             return Ok(false);
         }
         if pass == 0 {

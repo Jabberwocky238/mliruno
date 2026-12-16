@@ -37,7 +37,6 @@ const SHF_STRINGS: u64 = 0x20;
 /// 输出节的标志：各输入节的按位或（同 lld 的 `commitSection`），不含 `SHF_INFO_LINK`、`SHF_GROUP`、`SHF_COMPRESSED`
 const OUT_FLAGS: u64 = !(0x40 | 0x200 | 0x800);
 const SHT_PROGBITS: u32 = 1;
-const EM_AARCH64: u16 = 183;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
 const PT_TLS: u32 = 7;
@@ -1204,7 +1203,7 @@ impl<'l> Session<'l> {
                 TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name(), f.sections()[si].name, r.offset))
             };
             // AArch64 的 ADRP 松弛（同 lld，在套用时成对改写）
-            let adrp = (self.relax && a.machine() == EM_AARCH64).then(|| AdrpRelax::new(&items, &bufs[o]));
+            let adrp = (self.relax && a.adrp_relax()).then(|| AdrpRelax::new(&items, &bufs[o]));
             let mut i = 0;
             while i < rels.len() {
                 let (r, it) = (&rels[i], &items[i]);
