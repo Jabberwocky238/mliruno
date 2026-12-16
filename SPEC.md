@@ -1048,7 +1048,7 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 |---|---|---|
 | regex | 1.52 | `epsilon_closure` 里执行过百万次的栈读写 81 条，LLVM 29 条：读出又原样写回、跨调用的值整段占寄存器或溢出（12.5）；常量标志没线程化（d30937e51，待测）；`set.len` 一类要按内存 SSA 的部分冗余消除 |
 | json | 1.35 | `BTreeMap::insert`：入口整块复制 Value（memcpy 转发链开关 CPY*）、栈帧是 LLVM 两倍、溢出槽约 380 字节；实参拷贝被地址折叠绕过（710d0a8f4，待测） |
-| op_sdiv_const | 1.20 | 乘 3 合成了乘减、占乘法单元（07d93fa75，待测）；LLVM 每圈 8 个元素、累加走向量 |
+| op_sdiv_const | 1.20 | LLVM 每圈 8 个元素、累加走向量。试过把乘 3 拆成移位加减（07d93fa75），本机慢 6%，已撤（c2548c189）：M5 上乘法不是瓶颈 |
 | sha1 | 1.19 | Ch / Maj 的位运算形状、取消息块的 ldp（开关 CHSEL、XORFACT、TRUNCPAIR、PREPAIR、LDPW） |
 | deflate | 1.15 | `compress_inner` 还留着 19 处越界检查（LLVM 一处没有）；栈读写 175 处，LLVM 42 处 |
 | map | 1.13 | hashbrown 插入环；开关 LOADPTR、JT2 等待测 |
