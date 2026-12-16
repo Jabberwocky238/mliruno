@@ -448,12 +448,12 @@ fn lower(rw: &mut Rewriter<'_, '_>, o: OpId, name: &str, fty: &FunctionType<'sta
         let scalars: Vec<ValueId> = operands
             .iter()
             .zip(&fty.inputs)
-            .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: t.clone(), ..Default::default() }, o))
+            .map(|(&v, t)| rw.create_value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: rw.ssa().interners().legacy_ty(&t), ..Default::default() }, o))
             .collect();
         let results_ty: Vec<Ty> = (&fty.results).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
         let c = rw.create(&func::Call { callee: callee.clone(), operands: scalars, results: results_ty, ..Default::default() }, o);
         let s = rw.ssa().op(c).results()[0];
-        acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rty.clone(), ..Default::default() }, o);
+        acc = rw.create_value(&vector::InsertOp { value_to_store: s, dest: acc, static_position, result: rw.ssa().interners().legacy_ty(&rty), ..Default::default() }, o);
     }
     rw.replace(o, &[acc]);
 }

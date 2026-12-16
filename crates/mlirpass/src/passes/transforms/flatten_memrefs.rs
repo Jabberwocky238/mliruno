@@ -165,7 +165,7 @@ impl<'a> Rule<'a> for VectorLoadFlatten {
 
     fn rewrite(&self, x: &vector::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty().owned();
-        if !flattenable(&mt) || !vector_ok(&x.result, &mt) {
+        if !flattenable(&mt) || !vector_ok(rw.ssa().interners().legacy_type(x.result), &mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
@@ -215,10 +215,10 @@ impl<'a> Rule<'a> for TransferReadFlatten {
 
     fn rewrite(&self, x: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty().owned();
-        if !flattenable(&mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, &x.vector, &mt) {
+        if !flattenable(&mt) || !transfer_ok(&x.permutation_map, &x.in_bounds, rw.ssa().interners().legacy_type(x.vector), &mt) {
             return false;
         }
-        let rank = x.vector.dims().map_or(0, |d| d.len());
+        let rank = rw.ssa().interners().legacy_type(x.vector).dims().map_or(0, |d| d.len());
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };
         rw.replace_with(op, &vector::TransferReadOp { base: flat, indices: vec![index], permutation_map: flat_map(rank), ..x.clone() })
     }
@@ -319,7 +319,7 @@ impl<'a> Rule<'a> for MaskedLoadFlatten {
 
     fn rewrite(&self, x: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let mt = rw.ssa().value(x.base).ty().owned();
-        if !flattenable(&mt) || !vector_ok(&x.result, &mt) {
+        if !flattenable(&mt) || !vector_ok(rw.ssa().interners().legacy_type(x.result), &mt) {
             return false;
         }
         let Some((flat, index)) = flatten(rw, op, x.base, &x.indices) else { return false };

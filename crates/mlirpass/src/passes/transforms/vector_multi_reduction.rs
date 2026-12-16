@@ -5,7 +5,7 @@
 use crate::consts::IrBuild;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Const, Dim, IntoStatic, OpId, Scalar, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -84,7 +84,9 @@ fn mask_op(rw: &mut Rewriter<'_, '_>, inner: OpId, mask: Option<ValueId>) -> Val
     let v = rw.ssa().op(inner).result(0);
     let Some(mask) = mask else { return v };
     let ty = rw.ty_of(v);
-    let m = rw.create(&vector::MaskOp { mask, results: alloc::vec![ty], ..Default::default() }, inner);
+    let results_ty: Vec<Ty> = (&alloc::vec![ty]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+    let results_ty: Vec<Ty> = (&results_ty).iter().map(|t| *t).collect();
+    let m = rw.create(&vector::MaskOp { mask, results: results_ty, ..Default::default() }, inner);
     let b = rw.add_block(rw.ssa().op(m).region(0));
     let y = rw.create_at(&vector::YieldOp { operands: alloc::vec![v], ..Default::default() }, At::End(b));
     rw.move_before(inner, y);
@@ -96,11 +98,11 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, perm: &[i64], before: OpId) 
     let d: Vec<i64> = perm.iter().map(|&p| d[p as usize]).collect();
     let s: Vec<bool> = perm.iter().map(|&p| s[p as usize]).collect();
     let result = Type::vector(&d, &s, rw.ty_of(v).element_type().clone());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result, ..Default::default() }, before)
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(perm), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 fn shape_cast(rw: &mut Rewriter<'_, '_>, source: ValueId, result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::ShapeCastOp { source, result, ..Default::default() }, before)
+    rw.create_value(&vector::ShapeCastOp { source, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// `v[i]`
@@ -108,14 +110,15 @@ fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, i: i64, before: OpId) -> Value
     let ty = rw.ty_of(v);
     let (d, s) = shape(&ty).unwrap_or_default();
     let result = if d.len() <= 1 { ty.element_type().clone() } else { Type::vector(&d[1..], &s[1..], ty.element_type().clone()) };
-    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result, ..Default::default() }, before)
+    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// 新的 `multi_reduction`（`red` 是各维是否归约），被遮罩时包进 `vector.mask`
 fn multi_reduction(rw: &mut Rewriter<'_, '_>, r: &vector::MultiDimReductionOp, source: ValueId, acc: ValueId, red: &[bool], mask: Option<ValueId>, before: OpId) -> ValueId {
     let dims: Vec<i64> = red.iter().enumerate().filter(|&(_, &b)| b).map(|(i, _)| i as i64).collect();
     let dest = rw.ty_of(acc);
-    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: Attribute::dense_i64(&dims), dest, ..Default::default() }, before);
+    let dest_ty = rw.ssa().interners().legacy_ty(&dest);
+    let o = rw.create(&vector::MultiDimReductionOp { source, acc, kind: r.kind.clone(), reduction_dims: Attribute::dense_i64(&dims), dest: dest_ty, ..Default::default() }, before);
     mask_op(rw, o, mask)
 }
 
@@ -253,18 +256,19 @@ impl<'a> Rule<'a> for TwoDimToReduction {
             return false;
         }
         let dest = r.dest.clone();
-        let Some(z) = Scalar::zero(dest.element_type()) else { return false };
+        let Some(z) = Scalar::zero(rw.ssa().interners().legacy_type(dest).element_type()) else { return false };
         let (root, mask) = root(rw, op);
-        let value = Attribute::from(Const::splat(z, dest.clone()));
-        let mut result = rw.create_value(&arith::Constant { value, result: dest.clone(), ..Default::default() }, root);
-        let elem = dest.element_type().clone();
+        let value = Attribute::from(Const::splat(z, rw.ssa().interners().legacy_type(dest).clone()));
+        let mut result = rw.create_value(&arith::Constant { value, result: rw.ssa().interners().legacy_type(dest).clone(), ..Default::default() }, root);
+        let elem = rw.ssa().interners().legacy_type(dest).element_type().clone();
         for i in 0..d[0] {
             let v = extract(rw, r.source, i, root);
             let a = extract(rw, r.acc, i, root);
             let m = mask.map(|m| extract(rw, m, i, root));
-            let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind.clone(), dest: elem.clone(), ..Default::default() }, root);
+            let dest_ty = rw.ssa().interners().legacy_ty(&elem);
+            let o = rw.create(&vector::ReductionOp { vector: v, acc: alloc::vec![a], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
             let x = mask_op(rw, o, m);
-            result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: Attribute::dense_i64(&[i]), result: dest.clone(), ..Default::default() }, root);
+            result = rw.create_value(&vector::InsertOp { value_to_store: x, dest: result, static_position: Attribute::dense_i64(&[i]), result: dest, ..Default::default() }, root);
         }
         rw.replace(root, &[result]);
         true
@@ -283,7 +287,8 @@ impl<'a> Rule<'a> for OneDimToReduction {
             return false;
         }
         let (root, mask) = root(rw, op);
-        let o = rw.create(&vector::ReductionOp { vector: r.source, acc: alloc::vec![r.acc], kind: r.kind.clone(), dest: r.dest.clone(), ..Default::default() }, root);
+        let dest_ty = r.dest;
+        let o = rw.create(&vector::ReductionOp { vector: r.source, acc: alloc::vec![r.acc], kind: r.kind.clone(), dest: dest_ty, ..Default::default() }, root);
         let v = mask_op(rw, o, mask);
         rw.replace(root, &[v]);
         true

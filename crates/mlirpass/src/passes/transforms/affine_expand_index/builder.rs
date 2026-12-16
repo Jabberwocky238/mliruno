@@ -54,7 +54,8 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
         if let Some(c) = self.rw.behaviors().fold().constant_of(self.rw.ctx(), self.rw.ssa(), v).and_then(|k| k.scalar_i64()) {
             return self.constant_of(c, self.ty.clone());
         }
-        self.put(&vector::BroadcastOp { source: v, vector: self.ty.clone(), ..Default::default() })
+        let vector = self.rw.ssa().interners().legacy_ty(&self.ty);
+        self.put(&vector::BroadcastOp { source: v, vector, ..Default::default() })
     }
 
     fn flags(names: &str) -> OverflowFlags {

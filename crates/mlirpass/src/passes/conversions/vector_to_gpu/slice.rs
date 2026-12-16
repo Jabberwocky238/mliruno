@@ -174,13 +174,13 @@ pub(super) fn row_stride(ssa: &SsaCfg<'_>, base: ValueId, perm: &mlircontext::Af
 fn read_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let Some(r) = ssa.op(o).get::<vector::TransferReadOp>() else { return false };
     let Some(map) = perm_map(&r.permutation_map) else { return false };
-    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(&r.vector).is_none_or(|d| d.len() != 2) {
+    if !r.mask.is_empty() || map.has_out_of_bounds_dim(&r.in_bounds) || fixed_dims(ssa.interners().legacy_type(r.vector)).is_none_or(|d| d.len() != 2) {
         return false;
     }
     if row_stride(ssa, r.base, &map).is_none() {
         return false;
     }
-    if r.vector.element_type().int_width().is_some_and(|(w, _)| w == 8) {
+    if ssa.interners().legacy_type(r.vector).element_type().int_width().is_some_and(|(w, _)| w == 8) {
         let res = ssa.op(o).result(0);
         let users: Vec<OpId> = ssa.value(res).uses().iter().map(|u| u.op).collect();
         if users.len() != 1 || !(ssa.op(users[0]).is::<arith::ExtSI>() || ssa.op(users[0]).is::<arith::ExtUI>()) {
@@ -209,7 +209,7 @@ fn write_ok_wmma(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 fn xfer_ok_nvgpu(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let r = ssa.op(o);
     let (base, vec_ty, map, mask, in_bounds, write) = if let Some(x) = r.get::<vector::TransferReadOp>() {
-        (x.base, x.vector.clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
+        (x.base, ssa.interners().legacy_type(x.vector).clone(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), false)
     } else if let Some(x) = r.get::<vector::TransferWriteOp>() {
         (x.base, ssa.value(x.value_to_store).ty().owned(), x.permutation_map.clone(), x.mask.clone(), x.in_bounds.clone(), true)
     } else {
@@ -253,7 +253,7 @@ fn supported(_cx: PassCx<'_>, ssa: &SsaCfg<'_>, o: OpId, nv: bool) -> bool {
         return fixed_dims(&k.result).is_some_and(|d| d.len() == 2) && mlircontext::Const::try_from(&k.value).is_ok_and(|c| c.elements && c.is_splat());
     }
     if let Some(b) = r.get::<vector::BroadcastOp>() {
-        return fixed_dims(&b.vector).is_some_and(|d| d.len() == 2);
+        return fixed_dims(ssa.interners().legacy_type(b.vector)).is_some_and(|d| d.len() == 2);
     }
     let int_ext = |input: ValueId, res: ValueId| {
         ssa.value(input).defining::<vector::TransferReadOp>().is_some() && ssa.value(res).uses().iter().all(|u| ssa.op(u.op).is::<vector::ContractionOp>())

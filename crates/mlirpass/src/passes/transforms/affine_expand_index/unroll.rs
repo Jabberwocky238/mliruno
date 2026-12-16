@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
+use mlircontext::{Attribute, Dim, OpId, Ty, Type, ValueId};
 use mlirformat::dialects::{ub, vector};
 
 use crate::Rewriter;
@@ -55,12 +55,13 @@ impl<'r, 's, 'a> VectorUnroll<'r, 's, 'a> {
     }
 
     pub(super) fn extract(&mut self, source: ValueId, pos: &[i64]) -> ValueId {
-        let o = self.rw.create(&vector::ExtractOp { source, static_position: Attribute::dense_i64(pos), result: Type::Index, ..Default::default() }, self.before);
+        let o = self.rw.create(&vector::ExtractOp { source, static_position: Attribute::dense_i64(pos), result: Ty::INDEX, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }
 
     pub(super) fn insert(&mut self, value: ValueId, dest: ValueId, pos: &[i64]) -> ValueId {
-        let o = self.rw.create(&vector::InsertOp { value_to_store: value, dest, static_position: Attribute::dense_i64(pos), result: self.ty.clone(), ..Default::default() }, self.before);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&self.ty);
+        let o = self.rw.create(&vector::InsertOp { value_to_store: value, dest, static_position: Attribute::dense_i64(pos), result: result_ty, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
     }
 }

@@ -110,7 +110,8 @@ fn interleaved(t: &Type<'_>) -> Type<'static> {
 /// 在 `before` 前交错 `a`、`b`
 fn interleave(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let result = interleaved(rw.ssa().value(a).ty());
-    let o = rw.create(&vector::InterleaveOp { lhs: a, rhs: b, result, ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&result);
+    let o = rw.create(&vector::InterleaveOp { lhs: a, rhs: b, result: result_ty, ..Default::default() }, before);
     rw.ssa().op(o).result(0)
 }
 
@@ -267,15 +268,16 @@ impl<'a> Rule<'a> for SwapExtract {
     const BENEFIT: u16 = 1024;
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Ok(v) = VectorType::try_from(&r.result) else { return false };
+        let Ok(v) = VectorType::try_from(rw.ssa().interners().legacy_type(r.result)) else { return false };
         if v.scalable_dims().iter().filter(|&&s| s).count() != 1 {
             return false;
         }
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
-        let n = rw.create(&vector::ExtractOp { source: src, result: with_elem(&r.result, &elem), ..r.clone() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&with_elem(rw.ssa().interners().legacy_type(r.result), &elem));
+        let n = rw.create(&vector::ExtractOp { source: src, result: result_ty, ..r.clone() }, op);
         let x = rw.ssa().op(n).result(0);
-        let e = ext.create(rw, x, r.result.clone(), op);
+        let e = ext.create(rw, x, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[e]);
         true
     }
@@ -291,9 +293,10 @@ impl<'a> Rule<'a> for SwapScalableExtract {
     fn rewrite(&self, r: &vector::ScalableExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((ext, src)) = Ext::of(rw.ssa(), r.source) else { return false };
         let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
-        let n = rw.create(&vector::ScalableExtractOp { source: src, result: with_elem(&r.result, &elem), ..r.clone() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&with_elem(rw.ssa().interners().legacy_type(r.result), &elem));
+        let n = rw.create(&vector::ScalableExtractOp { source: src, result: result_ty, ..r.clone() }, op);
         let x = rw.ssa().op(n).result(0);
-        let e = ext.create(rw, x, r.result.clone(), op);
+        let e = ext.create(rw, x, rw.ssa().interners().legacy_type(r.result).clone(), op);
         rw.replace(op, &[e]);
         true
     }

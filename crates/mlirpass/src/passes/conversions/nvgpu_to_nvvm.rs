@@ -130,15 +130,15 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let at = At::Before(o);
     let mut v = input;
     if scalar {
-        v = b.value(&vector::BroadcastOp { source: v, vector: vec_of(1, se.clone()), ..Default::default() }, at);
+        v = b.value(&vector::BroadcastOp { source: v, vector: b.ssa.interners().legacy_ty(&vec_of(1, se.clone())), ..Default::default() }, at);
     }
     if multi {
-        v = b.value(&vector::ShapeCastOp { source: v, result: vec_of(n, se.clone()), ..Default::default() }, at);
+        v = b.value(&vector::ShapeCastOp { source: v, result: b.ssa.interners().legacy_ty(&vec_of(n, se.clone())), ..Default::default() }, at);
     }
     if pad {
         let pt = vec_of(padded, se.clone());
         let zero = b.value(&arith::Constant { value: Attribute::Builtin { name: "dense".into(), body: "<0.000000e+00>".into(), ty: Some(pt.clone()) }, result: pt.clone(), ..Default::default() }, at);
-        v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(&[0]), strides: int_array(&[1]), result: pt, ..Default::default() }, at);
+        v = b.value(&vector::InsertStridedSliceOp { value_to_store: v, dest: zero, offsets: int_array(&[0]), strides: int_array(&[1]), result: b.ssa.interners().legacy_ty(&pt), ..Default::default() }, at);
     }
     let ct = b.ssa.interners().legacy_ty(&vec_of(if pad { padded } else { n }, de.clone()));
     let new = if let Some(r) = b.ssa.op(o).get::<nvgpu::TruncfOp>() {
@@ -150,13 +150,13 @@ fn canonical(b: &mut Build<'_, '_>, o: OpId) -> Option<OpId> {
     let mut res = b.ssa.op(new).result(0);
     let after = At::Before(o);
     if pad {
-        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: int_array(&[0]), sizes: int_array(&[n]), strides: int_array(&[1]), result: vec_of(n, de.clone()), ..Default::default() }, after);
+        res = b.value(&vector::ExtractStridedSliceOp { source: res, offsets: int_array(&[0]), sizes: int_array(&[n]), strides: int_array(&[1]), result: b.ssa.interners().legacy_ty(&vec_of(n, de.clone())), ..Default::default() }, after);
     }
     if multi {
-        res = b.value(&vector::ShapeCastOp { source: res, result: out.clone(), ..Default::default() }, after);
+        res = b.value(&vector::ShapeCastOp { source: res, result: b.ssa.interners().legacy_ty(&out), ..Default::default() }, after);
     }
     if scalar {
-        res = b.value(&vector::ExtractOp { source: res, static_position: Attribute::dense_i64(&[0]), result: de, ..Default::default() }, after);
+        res = b.value(&vector::ExtractOp { source: res, static_position: Attribute::dense_i64(&[0]), result: b.ssa.interners().legacy_ty(&de), ..Default::default() }, after);
     }
     b.ssa.op_mut(o).replace(&[res]);
     Some(new)

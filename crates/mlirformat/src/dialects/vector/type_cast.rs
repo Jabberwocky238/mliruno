@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct TypeCastOp {
     pub memref: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

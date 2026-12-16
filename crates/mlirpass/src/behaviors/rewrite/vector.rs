@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, Scalar, TensorType, Type, ValueId, VectorType};
+use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, Scalar, TensorType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, ub, vector};
 
 use super::{Rewriter, Rule, RuleTable};
@@ -91,7 +91,7 @@ impl<'a> Rule<'a> for CreateMaskFolder {
     type Root = vector::CreateMaskOp;
 
     fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let shape: Vec<Dim> = match r.result.shape() {
+        let shape: Vec<Dim> = match rw.ssa().interners().legacy_type(r.result).shape() {
             Some([]) | None => alloc::vec![Dim::Static(1)],
             Some(s) => s.to_vec(),
         };
@@ -146,7 +146,7 @@ fn strided_slice(rw: &Rewriter<'_, '_>, source: ValueId, offsets: &[i64], sizes:
         offsets: Attribute::int_array(offsets),
         sizes: Attribute::int_array(sizes),
         strides: Attribute::int_array(strides),
-        result: Type::vector(&dims, &scalable, src.element_type().clone().into_static()),
+        result: rw.ssa().interners().legacy_ty(&Type::vector(&dims, &scalable, src.element_type().clone().into_static())),
         ..Default::default()
     })
 }
@@ -195,7 +195,8 @@ impl<'a> Rule<'a> for StridedSliceCreateMaskFolder {
             let s = rw.create(&arith::SubI { lhs: *d, rhs: c, result: result_ty, ..Default::default() }, op);
             *d = rw.ssa().op(s).result(0);
         }
-        rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: dims, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: dims, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -214,7 +215,8 @@ impl<'a> Rule<'a> for StridedSliceConstantMaskFolder {
         if dims.contains(&0) {
             dims.iter_mut().for_each(|d| *d = 0);
         }
-        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&dims), result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&dims), result: result_ty, ..Default::default() });
         true
     }
 }
@@ -228,7 +230,7 @@ impl<'a> Rule<'a> for StridedSliceBroadcast {
     fn rewrite(&self, r: &vector::ExtractStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<vector::BroadcastOp>() else { return false };
         let src_dims = rw.ssa().value(b.source).ty().dims().unwrap_or_default();
-        let Some(dst_dims) = r.result.dims() else { return false };
+        let Some(dst_dims) = rw.ssa().interners().legacy_type(r.result).dims() else { return false };
         let diff = dst_dims.len() - src_dims.len();
         let needs_slice = src_dims.iter().enumerate().any(|(i, &d)| d != 1 && d != dst_dims[i + diff]);
         let mut source = b.source;
@@ -246,7 +248,8 @@ impl<'a> Rule<'a> for StridedSliceBroadcast {
             let s = rw.create(&s, op);
             source = rw.ssa().op(s).result(0);
         }
-        rw.replace_with(op, &vector::BroadcastOp { source, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -262,7 +265,8 @@ impl<'a> Rule<'a> for StridedSliceSplat {
         if rw.ssa().value(b.source).ty().shaped().is_some() {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -293,12 +297,13 @@ impl<'a> Rule<'a> for ContiguousExtractStridedSliceToExtract {
         let e = vector::ExtractOp {
             source: r.source,
             static_position: Attribute::dense_i64(&offsets[..n]),
-            result: Type::vector(&shape[n..], &alloc::vec![false; shape.len() - n], src_ty.element_type().clone()),
+            result: rw.ssa().interners().legacy_ty(&Type::vector(&shape[n..], &alloc::vec![false; shape.len() - n], src_ty.element_type().clone())),
             ..Default::default()
         };
         let e = rw.create(&e, op);
         let e = rw.ssa().op(e).result(0);
-        rw.replace_with(op, &vector::ShapeCastOp { source: e, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ShapeCastOp { source: e, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -408,7 +413,8 @@ impl<'a> Rule<'a> for ShuffleSplat {
         if scalar_splat_source(rw, r.v2) != Some(s) {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: r.vector.clone(), ..Default::default() });
+        let vector_ty = r.vector;
+        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -420,8 +426,8 @@ impl<'a> Rule<'a> for ShuffleInterleave {
     type Root = vector::Shuffle;
 
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(res) = r.vector.dims() else { return false };
-        if VectorType::try_from(&r.vector).is_ok_and(|v| v.is_scalable()) || res.len() != 1 {
+        let Some(res) = rw.ssa().interners().legacy_type(r.vector).dims() else { return false };
+        if VectorType::try_from(rw.ssa().interners().legacy_type(r.vector)).is_ok_and(|v| v.is_scalable()) || res.len() != 1 {
             return false;
         }
         let (t1, t2) = (rw.ssa().value(r.v1).ty(), rw.ssa().value(r.v2).ty());
@@ -434,7 +440,8 @@ impl<'a> Rule<'a> for ShuffleInterleave {
         if (0..half).any(|i| mask[2 * i as usize] != i || mask[2 * i as usize + 1] != half + i) {
             return false;
         }
-        rw.replace_with(op, &vector::InterleaveOp { lhs: r.v1, rhs: r.v2, result: r.vector.clone(), ..Default::default() });
+        let result_ty = r.vector;
+        rw.replace_with(op, &vector::InterleaveOp { lhs: r.v1, rhs: r.v2, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -454,7 +461,8 @@ impl<'a> Rule<'a> for Canonicalize0DShuffleOp {
             return false;
         }
         let source = if mask[0] == 0 { r.v1 } else { r.v2 };
-        rw.replace_with(op, &vector::BroadcastOp { source, vector: r.vector.clone(), ..Default::default() });
+        let vector_ty = r.vector;
+        rw.replace_with(op, &vector::BroadcastOp { source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -468,7 +476,7 @@ impl<'a> Rule<'a> for FoldUnusedShuffleOperand {
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = r.mask.ints() else { return false };
         if mask.iter().all(|&m| m == -1) {
-            rw.replace_with(op, &ub::PoisonOp { result: r.vector.clone(), ..Default::default() });
+            rw.replace_with(op, &ub::PoisonOp { result: rw.ssa().interners().legacy_type(r.vector).clone(), ..Default::default() });
             return true;
         }
         let n1 = rw.ssa().value(r.v1).ty().dims().map_or(1, |d| d.first().copied().unwrap_or(1));
@@ -496,7 +504,8 @@ impl<'a> Rule<'a> for BroadcastFolder {
 
     fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.source).defining::<vector::BroadcastOp>() else { return false };
-        rw.replace_with(op, &vector::BroadcastOp { source: inner.source, vector: r.vector.clone(), ..Default::default() });
+        let vector_ty = r.vector;
+        rw.replace_with(op, &vector::BroadcastOp { source: inner.source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -509,10 +518,11 @@ impl<'a> Rule<'a> for BroadcastToShapeCast {
 
     fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.source).ty();
-        if src.shaped().is_none() || src.element_count().is_none() || src.element_count() != r.vector.element_count() {
+        if src.shaped().is_none() || src.element_count().is_none() || src.element_count() != rw.ssa().interners().legacy_type(r.vector).element_count() {
             return false;
         }
-        rw.replace_with(op, &vector::ShapeCastOp { source: r.source, result: r.vector.clone(), ..Default::default() });
+        let result_ty = r.vector;
+        rw.replace_with(op, &vector::ShapeCastOp { source: r.source, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -523,7 +533,7 @@ fn broadcast_like_input(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
         return Some(b.source);
     }
     let sc = rw.ssa().value(v).defining::<vector::ShapeCastOp>()?;
-    let (src, dst) = (rw.ssa().value(sc.source).ty().dims()?, sc.result.dims()?);
+    let (src, dst) = (rw.ssa().value(sc.source).ty().dims()?, rw.ssa().interners().legacy_type(sc.result).dims()?);
     (src.len() <= dst.len() && dst[dst.len() - src.len()..] == src[..]).then_some(sc.source)
 }
 
@@ -557,10 +567,11 @@ impl<'a> Rule<'a> for ExtractOpFromBroadcast {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(src) = broadcast_like_input(rw, r.source) else { return false };
-        if r.result.shaped().is_none() || !broadcastable(rw.ssa().value(src).ty(), &r.result) {
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_none() || !broadcastable(rw.ssa().value(src).ty(), rw.ssa().interners().legacy_type(r.result)) {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: src, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: src, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -574,8 +585,8 @@ impl<'a> Rule<'a> for ExtractOpFromCreateMask {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::CreateMaskOp>() else { return false };
-        let (Some(pos), Some(shape)) = (r.static_position.ints(), mask.result.dims()) else { return false };
-        if r.result.shaped().is_none() {
+        let (Some(pos), Some(shape)) = (r.static_position.ints(), rw.ssa().interners().legacy_type(mask.result).dims()) else { return false };
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_none() {
             return false;
         }
         let mut all_false = mask.mask_dim_sizes.iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()).is_some_and(|n| n <= 0));
@@ -595,10 +606,12 @@ impl<'a> Rule<'a> for ExtractOpFromCreateMask {
             }
         }
         if all_false {
-            bool_constant(rw, op, &r.result, false);
+            let h3 = rw.ssa().interners().legacy_type(r.result).clone();
+            bool_constant(rw, op, &h3, false);
         } else if !unknown {
             let dims = mask.mask_dim_sizes[pos.len()..].to_vec();
-            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: dims, result: r.result.clone(), ..Default::default() });
+            let result_ty = r.result;
+            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: dims, result: result_ty, ..Default::default() });
         } else {
             return false;
         }
@@ -614,7 +627,7 @@ impl<'a> Rule<'a> for ExtractOpFromConstantMask {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mask) = rw.ssa().value(r.source).defining::<vector::ConstantMaskOp>() else { return false };
-        let (Some(pos), Some(bounds), Some(shape)) = (r.static_position.ints(), mask.mask_dim_sizes.ints(), mask.result.dims()) else { return false };
+        let (Some(pos), Some(bounds), Some(shape)) = (r.static_position.ints(), mask.mask_dim_sizes.ints(), rw.ssa().interners().legacy_type(mask.result).dims()) else { return false };
         for (i, &p) in pos.iter().enumerate() {
             if p == i64::MIN {
                 if bounds[i] == shape[i] {
@@ -623,14 +636,17 @@ impl<'a> Rule<'a> for ExtractOpFromConstantMask {
                 return false;
             }
             if p >= bounds[i] {
-                bool_constant(rw, op, &r.result, false);
+                let h2 = rw.ssa().interners().legacy_type(r.result).clone();
+                bool_constant(rw, op, &h2, false);
                 return true;
             }
         }
-        if r.result.shaped().is_some() {
-            rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&bounds[pos.len()..]), result: r.result.clone(), ..Default::default() });
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_some() {
+            let result_ty = r.result;
+            rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&bounds[pos.len()..]), result: result_ty, ..Default::default() });
         } else {
-            bool_constant(rw, op, &r.result, true);
+            let h1 = rw.ssa().interners().legacy_type(r.result).clone();
+            bool_constant(rw, op, &h1, true);
         }
         true
     }
@@ -643,13 +659,14 @@ impl<'a> Rule<'a> for ExtractToShapeCast {
     type Root = vector::ExtractOp;
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.result.shaped().is_none() || rw.ssa().value(r.source).ty().element_count() != r.result.element_count() {
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_none() || rw.ssa().value(r.source).ty().element_count() != rw.ssa().interners().legacy_type(r.result).element_count() {
             return false;
         }
         if !r.dynamic_position.is_empty() || !r.static_position.ints().is_some_and(|p| p.iter().all(|&x| x == 0)) {
             return false;
         }
-        rw.replace_with(op, &vector::ShapeCastOp { source: r.source, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ShapeCastOp { source: r.source, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -670,9 +687,11 @@ impl<'a> Rule<'a> for FoldExtractFromInsertUnitDim {
             return false;
         }
         if rw.ssa().value(ins.value_to_store).ty().shaped().is_some() {
-            rw.replace_with(op, &vector::ShapeCastOp { source: ins.value_to_store, result: r.result.clone(), ..Default::default() });
+            let result_ty = r.result;
+            rw.replace_with(op, &vector::ShapeCastOp { source: ins.value_to_store, result: result_ty, ..Default::default() });
         } else {
-            rw.replace_with(op, &vector::BroadcastOp { source: ins.value_to_store, vector: r.result.clone(), ..Default::default() });
+            let vector_ty = r.result;
+            rw.replace_with(op, &vector::BroadcastOp { source: ins.value_to_store, vector: vector_ty, ..Default::default() });
         }
         true
     }
@@ -686,10 +705,11 @@ impl<'a> Rule<'a> for ExtractFromShapeCastToShapeCast {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(sc) = rw.ssa().value(r.source).defining::<vector::ShapeCastOp>() else { return false };
-        if r.result.shaped().is_none() || rw.ssa().value(sc.source).ty().element_count() != r.result.element_count() {
+        if rw.ssa().interners().legacy_type(r.result).shaped().is_none() || rw.ssa().value(sc.source).ty().element_count() != rw.ssa().interners().legacy_type(r.result).element_count() {
             return false;
         }
-        rw.replace_with(op, &vector::ShapeCastOp { source: sc.source, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ShapeCastOp { source: sc.source, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -702,8 +722,8 @@ impl<'a> Rule<'a> for ExtractFromFromElements {
 
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(fe) = rw.ssa().value(r.source).defining::<vector::FromElementsOp>() else { return false };
-        let (Some(res), Some(input)) = (r.result.dims(), fe.dest.dims()) else { return false };
-        if !r.dynamic_position.is_empty() || r.result.shaped().is_none() || VectorType::try_from(&r.result).is_ok_and(|v| v.is_scalable()) || VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable()) {
+        let (Some(res), Some(input)) = (rw.ssa().interners().legacy_type(r.result).dims(), rw.ssa().interners().legacy_type(fe.dest).dims()) else { return false };
+        if !r.dynamic_position.is_empty() || rw.ssa().interners().legacy_type(r.result).shaped().is_none() || VectorType::try_from(rw.ssa().interners().legacy_type(r.result)).is_ok_and(|v| v.is_scalable()) || VectorType::try_from(rw.ssa().interners().legacy_type(fe.dest)).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let Some(mut first) = r.static_position.ints() else { return false };
@@ -715,7 +735,8 @@ impl<'a> Rule<'a> for ExtractFromFromElements {
         }
         let n: i64 = res.iter().product();
         let Some(elements) = fe.elements.get(flat as usize..(flat + n) as usize) else { return false };
-        rw.replace_with(op, &vector::FromElementsOp { elements: elements.to_vec(), dest: r.result.clone(), ..Default::default() });
+        let dest_ty = r.result;
+        rw.replace_with(op, &vector::FromElementsOp { elements: elements.to_vec(), dest: dest_ty, ..Default::default() });
         true
     }
 }
@@ -745,13 +766,15 @@ impl<'a> Rule<'a> for FoldTransposeCreateMask {
         let Some(perm) = r.permutation.ints() else { return false };
         let permute = |v: &[ValueId]| perm.iter().map(|&p| v[p as usize]).collect::<Vec<_>>();
         if let Some(m) = rw.ssa().value(r.vector).defining::<vector::CreateMaskOp>() {
-            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: permute(&m.mask_dim_sizes), result: r.result.clone(), ..Default::default() });
+            let result_ty = r.result;
+            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: permute(&m.mask_dim_sizes), result: result_ty, ..Default::default() });
             return true;
         }
         let Some(m) = rw.ssa().value(r.vector).defining::<vector::ConstantMaskOp>() else { return false };
         let Some(b) = m.mask_dim_sizes.ints() else { return false };
         let nb: Vec<i64> = perm.iter().map(|&p| b[p as usize]).collect();
-        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&nb), result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&nb), result: result_ty, ..Default::default() });
         true
     }
 }
@@ -767,7 +790,8 @@ impl<'a> Rule<'a> for FoldTransposeShapeCast {
         if !r.permutation.ints().is_some_and(|p| order_preserving(&p, rw.ssa().value(r.vector).ty())) {
             return false;
         }
-        rw.replace_with(op, &vector::ShapeCastOp { source: sc.source, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ShapeCastOp { source: sc.source, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -782,7 +806,8 @@ impl<'a> Rule<'a> for TransposeFolder {
         let Some(parent) = rw.ssa().value(r.vector).defining::<vector::TransposeOp>() else { return false };
         let (Some(p1), Some(p2)) = (parent.permutation.ints(), r.permutation.ints()) else { return false };
         let perm: Vec<i64> = p2.iter().map(|&i| p1[i as usize]).collect();
-        rw.replace_with(op, &vector::TransposeOp { vector: parent.vector, permutation: Attribute::dense_i64(&perm), result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::TransposeOp { vector: parent.vector, permutation: Attribute::dense_i64(&perm), result: result_ty, ..Default::default() });
         true
     }
 }
@@ -795,7 +820,8 @@ impl<'a> Rule<'a> for FoldTransposeSplat {
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(s) = scalar_splat_source(rw, r.vector) else { return false };
-        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -808,7 +834,7 @@ impl<'a> Rule<'a> for FoldTransposeFromElements {
 
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(fe) = rw.ssa().value(r.vector).defining::<vector::FromElementsOp>() else { return false };
-        let (Some(perm), Some(src), Some(dst)) = (r.permutation.ints(), fe.dest.dims(), r.result.dims()) else { return false };
+        let (Some(perm), Some(src), Some(dst)) = (r.permutation.ints(), rw.ssa().interners().legacy_type(fe.dest).dims(), rw.ssa().interners().legacy_type(r.result).dims()) else { return false };
         let rank = src.len();
         let mut inv = alloc::vec![0usize; rank];
         for (i, &p) in perm.iter().enumerate() {
@@ -827,7 +853,8 @@ impl<'a> Rule<'a> for FoldTransposeFromElements {
             let flat = (0..rank).fold(0i64, |acc, j| acc * src[j] + idx[inv[j]]);
             elements.push(fe.elements[flat as usize]);
         }
-        rw.replace_with(op, &vector::FromElementsOp { elements, dest: r.result.clone(), ..Default::default() });
+        let dest_ty = r.result;
+        rw.replace_with(op, &vector::FromElementsOp { elements, dest: dest_ty, ..Default::default() });
         true
     }
 }
@@ -841,7 +868,7 @@ impl<'a> Rule<'a> for FoldTransposeBroadcast {
     fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.vector).defining::<vector::BroadcastOp>() else { return false };
         if let Some(input) = rw.ssa().value(b.source).ty().dims() {
-            let (Some(perm), Some(out)) = (r.permutation.ints(), r.result.dims()) else { return false };
+            let (Some(perm), Some(out)) = (r.permutation.ints(), rw.ssa().interners().legacy_type(r.result).dims()) else { return false };
             let delta = out.len() - input.len();
             let mut low = 0usize;
             for i in 0..input.len() {
@@ -854,7 +881,8 @@ impl<'a> Rule<'a> for FoldTransposeBroadcast {
                 }
             }
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -867,7 +895,7 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
 
     fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
-        let (Some(src), Some(res)) = (src_ty.shape(), r.result.shape()) else { return false };
+        let (Some(src), Some(res)) = (src_ty.shape(), rw.ssa().interners().legacy_type(r.result).shape()) else { return false };
         let mut keep = src.len();
         while keep > 0 && src[keep - 1] == Dim::Static(1) {
             keep -= 1;
@@ -880,7 +908,8 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
             if m.mask_dim_sizes[keep..].iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()) != Some(1)) {
                 return false;
             }
-            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: m.mask_dim_sizes[..keep].to_vec(), result: r.result.clone(), ..Default::default() });
+            let result_ty = r.result;
+            rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: m.mask_dim_sizes[..keep].to_vec(), result: result_ty, ..Default::default() });
             return true;
         }
         let Some(m) = rw.ssa().value(r.source).defining::<vector::ConstantMaskOp>() else { return false };
@@ -888,7 +917,8 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
         if b[keep..].iter().any(|&x| x != 1) {
             return false;
         }
-        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&b[..keep]), result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&b[..keep]), result: result_ty, ..Default::default() });
         true
     }
 }
@@ -909,15 +939,16 @@ impl<'a> Rule<'a> for ShapeCastBroadcastFolder {
         let Some(b) = rw.ssa().value(r.source).defining::<vector::BroadcastOp>() else { return false };
         let src_ty = rw.ssa().value(b.source).ty();
         if let Some(src) = src_ty.dims() {
-            let (Some(dst), Some(bc)) = (r.result.dims(), b.vector.dims()) else { return false };
-            if !broadcastable(src_ty, &r.result) {
+            let (Some(dst), Some(bc)) = (rw.ssa().interners().legacy_type(r.result).dims(), rw.ssa().interners().legacy_type(b.vector).dims()) else { return false };
+            if !broadcastable(src_ty, rw.ssa().interners().legacy_type(r.result)) {
                 return false;
             }
             if src.iter().product::<i64>() != 1 && stretching(&src, &dst) != stretching(&src, &bc) {
                 return false;
             }
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: b.source, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -930,7 +961,8 @@ impl<'a> Rule<'a> for FoldShapeCastOfFromElements {
 
     fn rewrite(&self, r: &vector::ShapeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(fe) = rw.ssa().value(r.source).defining::<vector::FromElementsOp>() else { return false };
-        rw.replace_with(op, &vector::FromElementsOp { elements: fe.elements, dest: r.result.clone(), ..Default::default() });
+        let dest_ty = r.result;
+        rw.replace_with(op, &vector::FromElementsOp { elements: fe.elements, dest: dest_ty, ..Default::default() });
         true
     }
 }
@@ -943,10 +975,11 @@ impl<'a> Rule<'a> for InsertToBroadcast {
 
     fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let src = rw.ssa().value(r.value_to_store).ty();
-        if src.shaped().is_none() || src.element_count() != r.result.element_count() {
+        if src.shaped().is_none() || src.element_count() != rw.ssa().interners().legacy_type(r.result).element_count() {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: r.value_to_store, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: r.value_to_store, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -962,7 +995,8 @@ impl<'a> Rule<'a> for InsertSplatToSplat {
         if scalar_splat_source(rw, r.dest) != Some(s) {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: r.result.clone(), ..Default::default() });
+        let vector_ty = r.result;
+        rw.replace_with(op, &vector::BroadcastOp { source: s, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -975,8 +1009,8 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
     type Root = vector::InsertOp;
 
     fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(shape) = r.result.dims() else { return false };
-        if VectorType::try_from(&r.result).is_ok_and(|v| v.is_scalable()) {
+        let Some(shape) = rw.ssa().interners().legacy_type(r.result).dims() else { return false };
+        if VectorType::try_from(rw.ssa().interners().legacy_type(r.result)).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let res = rw.ssa().op(op).result(0);
@@ -1027,12 +1061,15 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
                 elements[begin as usize] = v;
                 continue;
             }
-            let te = rw.create(&vector::ToElementsOp { source: v, elements: alloc::vec![ty.element_type().clone(); size as usize], ..Default::default() }, op);
+            let elements_ty: Vec<Ty> = (&alloc::vec![ty.element_type().clone(); size as usize]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+            let elements_ty: Vec<Ty> = (&elements_ty).iter().map(|t| *t).collect();
+            let te = rw.create(&vector::ToElementsOp { source: v, elements: elements_ty, ..Default::default() }, op);
             for k in 0..size as usize {
                 elements[begin as usize + k] = rw.ssa().op(te).result(k);
             }
         }
-        rw.replace_with(op, &vector::FromElementsOp { elements, dest: r.result.clone(), ..Default::default() });
+        let dest_ty = r.result;
+        rw.replace_with(op, &vector::FromElementsOp { elements, dest: dest_ty, ..Default::default() });
         true
     }
 }
@@ -1048,7 +1085,8 @@ impl<'a> Rule<'a> for FromElementsAsBroadcast {
         if r.elements.iter().any(|&v| v != first) {
             return false;
         }
-        rw.replace_with(op, &vector::BroadcastOp { source: first, vector: r.dest.clone(), ..Default::default() });
+        let vector_ty = r.dest;
+        rw.replace_with(op, &vector::BroadcastOp { source: first, vector: vector_ty, ..Default::default() });
         true
     }
 }
@@ -1113,10 +1151,12 @@ impl<'a> Rule<'a> for FromElementsToShapeCast {
             let k = combined.len();
             let rest = &shape[k..];
             let ty = Type::vector(rest, &[], src_ty.element_type().clone());
-            let e = rw.create(&vector::ExtractOp { source, static_position: Attribute::dense_i64(&combined), result: ty, ..Default::default() }, op);
+            let result_ty = rw.ssa().interners().legacy_ty(&ty);
+            let e = rw.create(&vector::ExtractOp { source, static_position: Attribute::dense_i64(&combined), result: result_ty, ..Default::default() }, op);
             rw.ssa().op(e).result(0)
         };
-        rw.replace_with(op, &vector::ShapeCastOp { source: extracted, result: r.dest.clone(), ..Default::default() });
+        let result_ty = r.dest;
+        rw.replace_with(op, &vector::ShapeCastOp { source: extracted, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -1130,9 +1170,11 @@ impl<'a> Rule<'a> for ToElementsOfBroadcast {
     fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.ssa().value(r.source).defining::<vector::BroadcastOp>() else { return false };
         let src_ty = rw.ssa().value(b.source).ty().clone().into_static();
-        let (Some(src), Some(dst)) = (src_ty.dims(), b.vector.dims()) else { return false };
+        let (Some(src), Some(dst)) = (src_ty.dims(), rw.ssa().interners().legacy_type(b.vector).dims()) else { return false };
         let count: i64 = src.iter().product();
-        let te = rw.create(&vector::ToElementsOp { source: b.source, elements: alloc::vec![src_ty.element_type().clone(); count as usize], ..Default::default() }, op);
+        let elements_ty: Vec<Ty> = (&alloc::vec![src_ty.element_type().clone(); count as usize]).iter().map(|t| rw.ssa().interners().legacy_ty(t)).collect();
+        let elements_ty: Vec<Ty> = (&elements_ty).iter().map(|t| *t).collect();
+        let te = rw.create(&vector::ToElementsOp { source: b.source, elements: elements_ty, ..Default::default() }, op);
         let (dr, sr) = (dst.len(), src.len());
         let total: i64 = dst.iter().product();
         let mut out = Vec::with_capacity(total as usize);
@@ -1162,7 +1204,8 @@ pub(crate) fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)
 fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let ty = rw.ssa().value(v).ty().clone().into_static();
     let rank = ty.dims().map_or(0, |d| d.len());
-    let e = rw.create(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&alloc::vec![0; rank]), result: ty.element_type().clone(), ..Default::default() }, before);
+    let result_ty = rw.ssa().interners().legacy_ty(&ty.element_type());
+    let e = rw.create(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&alloc::vec![0; rank]), result: result_ty, ..Default::default() }, before);
     rw.ssa().op(e).result(0)
 }
 
@@ -1238,17 +1281,19 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
         }
         let Some(kind) = kind_name(&r.kind) else { return false };
         let (root, mut mask) = masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)));
-        let cast = if let Some(dst) = r.dest.shape() {
+        let cast = if let Some(dst) = rw.ssa().interners().legacy_type(r.dest).shape() {
             if let Some(m) = mask {
                 let dims: Vec<i64> = dst.iter().map(|d| match d {
                     Dim::Static(n) | Dim::Scalable(n) => *n,
                     Dim::Dynamic => Dim::DYNAMIC,
                 }).collect();
                 let scal: Vec<bool> = dst.iter().map(|d| matches!(d, Dim::Scalable(_))).collect();
-                let c = rw.create(&vector::ShapeCastOp { source: m, result: Type::vector(&dims, &scal, Type::I1), ..Default::default() }, root);
+                let result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&dims, &scal, Type::I1));
+                let c = rw.create(&vector::ShapeCastOp { source: m, result: result_ty, ..Default::default() }, root);
                 mask = Some(rw.ssa().op(c).result(0));
             }
-            let c = rw.create(&vector::ShapeCastOp { source: r.source, result: r.dest.clone(), ..Default::default() }, root);
+            let result_ty = r.dest;
+            let c = rw.create(&vector::ShapeCastOp { source: r.source, result: result_ty, ..Default::default() }, root);
             rw.ssa().op(c).result(0)
         } else {
             mask = mask.map(|m| extract_first(rw, m, root));
@@ -1288,10 +1333,10 @@ impl<'a> Rule<'a> for EmptyMaskOp {
             return true;
         };
         let mask_shape = rw.ssa().value(r.mask).ty().dims();
-        if vals.len() != 1 || r.results.iter().any(|t| t.shaped().is_none() || t.dims() != mask_shape) {
+        if vals.len() != 1 || r.results.iter().map(|&t| rw.ssa().interners().legacy_type(t)).any(|t| t.shaped().is_none() || t.dims() != mask_shape) {
             return false;
         }
-        let result_ty = rw.ssa().interners().legacy_ty(&r.results[0]);
+        let result_ty = r.results[0];
         rw.replace_with(op, &arith::Select { condition: r.mask, true_value: vals[0], false_value: pass, result: result_ty, ..Default::default() });
         true
     }
@@ -1361,7 +1406,8 @@ impl<'a> Rule<'a> for FoldContiguousGather {
         if !MemRefType::try_from(rw.ssa().value(r.base).ty()).is_ok() || !zero_based_contiguous(rw, r.indices) {
             return false;
         }
-        rw.replace_with(op, &vector::MaskedLoadOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, pass_thru: r.pass_thru, result: r.result.clone(), ..Default::default() });
+        let result_ty = r.result;
+        rw.replace_with(op, &vector::MaskedLoadOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, pass_thru: r.pass_thru, result: result_ty, ..Default::default() });
         true
     }
 }
@@ -1428,7 +1474,8 @@ impl<'a> Rule<'a> for MaskedLoadFolder {
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match mask_format(rw.ssa(), r.mask) {
             Some(true) => {
-                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() });
+                let result_ty = r.result;
+                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: result_ty, ..Default::default() });
             }
             Some(false) => rw.replace(op, &[r.pass_thru]),
             None => return false,
@@ -1446,7 +1493,8 @@ impl<'a> Rule<'a> for ExpandLoadFolder {
     fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match mask_format(rw.ssa(), r.mask) {
             Some(true) => {
-                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() });
+                let result_ty = r.result;
+                rw.replace_with(op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: result_ty, ..Default::default() });
             }
             Some(false) => rw.replace(op, &[r.pass_thru]),
             None => return false,
@@ -1502,7 +1550,7 @@ impl<'a> Rule<'a> for StepCompareFolder {
 
     fn rewrite(&self, r: &vector::StepOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         use mlirformat::dialects::arith::CmpIPredicate as P;
-        let Some(n) = r.result.element_count().map(|n| n as i64) else { return false };
+        let Some(n) = rw.ssa().interners().legacy_type(r.result).element_count().map(|n| n as i64) else { return false };
         let step = rw.ssa().op(op).result(0);
         let uses: Vec<_> = rw.ssa().value(step).uses().to_vec();
         for u in uses {

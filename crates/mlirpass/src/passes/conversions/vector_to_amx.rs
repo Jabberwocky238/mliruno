@@ -292,13 +292,14 @@ impl<'a> Rule<'a> for ContractionToAmx {
         let mut e = Emit { rw, before: op };
         let (Some(lhs), Some(rhs), Some(acc)) = (load_tile(&mut e, c.lhs), load_tile(&mut e, c.rhs), load_tile(&mut e, c.acc)) else { return false };
         let res = e.rw.ssa().interners().legacy_ty(&e.ty(acc));
-        let float = matches!(c.result.element_type(), Type::Float(_));
+        let res_ty = e.rw.ssa().interners().legacy_type(c.result).clone();
+        let float = matches!(res_ty.element_type(), Type::Float(_));
         let mul = if float {
             e.rw.create_value(&x86::TileMulFOp { lhs, rhs, acc, res, ..Default::default() }, op)
         } else {
             e.rw.create_value(&x86::TileMulIOp { lhs, rhs, acc, res, ..Default::default() }, op)
         };
-        let shape = c.result.static_shape().unwrap_or_default();
+        let shape = res_ty.static_shape().unwrap_or_default();
         // 只给一个合适的 transfer_write 用：直接存到它的目标
         let out = e.rw.ssa().op(op).result(0);
         let uses = e.rw.ssa().value(out).uses().to_vec();
@@ -321,12 +322,12 @@ impl<'a> Rule<'a> for ContractionToAmx {
             e.before = op;
         }
         // 存进新缓冲再读出来（MLIR `storeTile`）
-        let elem = c.result.element_type().clone().into_static();
+        let elem = res_ty.element_type().clone().into_static();
         let h1 = e.rw.ssa().interners().legacy_ty(&memref_type(&shape, elem.clone()));
         let buf = e.rw.create_value(&memref::AllocaOp { memref: h1, ..Default::default() }, op);
         let z = e.index(0);
         e.rw.create(&x86::TileStoreOp { base: buf, indices: vec![z, z], val: mul, ..Default::default() }, op);
-        let pad = e.rw.create_value(&ub::PoisonOp { result: elem, ..Default::default() }, op);
+        let pad = e.rw.create_value(&ub::PoisonOp { result: elem.clone(), ..Default::default() }, op);
         let id = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0), AffineExpr::Dim(1)] };
         let r = vector::TransferReadOp {
             base: buf,

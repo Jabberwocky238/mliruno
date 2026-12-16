@@ -53,7 +53,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> Option<Valu
     let mut shape = t.dims()?;
     shape.reverse();
     let result = Type::vector(&shape, &[], t.element_type().clone());
-    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result, ..Default::default() }, before))
+    Some(rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before))
 }
 
 pub(super) struct ContractionLowering;
@@ -72,7 +72,7 @@ impl<'a> Rule<'a> for ContractionLowering {
         if maps_of(&c.indexing_maps) != Some(row_major()) {
             return false;
         }
-        rw.replace_with(op, &xegpu::DpasOp { lhs: c.lhs, rhs: c.rhs, acc: Some(c.acc), result: rw.ssa().interners().legacy_ty(&c.result), ..Default::default() })
+        rw.replace_with(op, &xegpu::DpasOp { lhs: c.lhs, rhs: c.rhs, acc: Some(c.acc), result: c.result, ..Default::default() })
     }
 }
 
@@ -151,8 +151,8 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         };
         let mut result_ty = t.result.clone();
         if ext.is_some() {
-            let Some(shape) = t.result.dims() else { return false };
-            result_ty = Type::vector(&shape, &[], rw.ty_of(source).element_type().clone());
+            let Some(shape) = rw.ssa().interners().legacy_type(t.result).dims() else { return false };
+            result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&shape, &[], rw.ty_of(source).element_type().clone()));
         }
         let Some(r) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Ok(read_map) = AffineMap::try_from(&r.permutation_map) else { return false };
@@ -164,9 +164,9 @@ impl<'a> Rule<'a> for CombineTransferReadTranspose {
         let new_map = pmap.compose(&read_map);
         source = rw.create_value(&vector::TransferReadOp { permutation_map: Attribute::from(&new_map), vector: result_ty, ..r.clone() }, op);
         let v = match ext {
-            Some(0) => rw.create_value(&arith::ExtSI { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
-            Some(1) => rw.create_value(&arith::ExtUI { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
-            Some(_) => rw.create_value(&arith::ExtF { input: source, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some(0) => rw.create_value(&arith::ExtSI { input: source, out: t.result, ..Default::default() }, op),
+            Some(1) => rw.create_value(&arith::ExtUI { input: source, out: t.result, ..Default::default() }, op),
+            Some(_) => rw.create_value(&arith::ExtF { input: source, out: t.result, ..Default::default() }, op),
             None => source,
         };
         rw.replace(op, &[v]);

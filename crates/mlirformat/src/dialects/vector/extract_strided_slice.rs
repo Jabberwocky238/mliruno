@@ -10,5 +10,5 @@ pub struct ExtractStridedSliceOp {
     pub offsets: Attribute<'static>,
     pub sizes: Attribute<'static>,
     pub strides: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

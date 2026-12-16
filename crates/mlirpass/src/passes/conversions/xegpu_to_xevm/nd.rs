@@ -79,11 +79,12 @@ fn create(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::CreateNdDescO
     let h = Conv::ofr(b, &sizes[rank - 2], &i32t, at);
     let pitch = Conv::ofr(b, &strides[rank - 2], &i32t, at);
     let p64 = vec_of(4, Type::int(64));
-    let mut as64 = b.value(&vector::BitCastOp { source: payload, result: p64.clone(), ..Default::default() }, at);
-    as64 = b.value(&vector::InsertOp { value_to_store: base, dest: as64, static_position: Attribute::dense_array(64, &[0]), result: p64, ..Default::default() }, at);
-    payload = b.value(&vector::BitCastOp { source: as64, result: payload_ty.clone(), ..Default::default() }, at);
+    let result_ty = b.ssa.interners().legacy_ty(&p64);
+    let mut as64 = b.value(&vector::BitCastOp { source: payload, result: result_ty, ..Default::default() }, at);
+    as64 = b.value(&vector::InsertOp { value_to_store: base, dest: as64, static_position: Attribute::dense_array(64, &[0]), result: b.ssa.interners().legacy_ty(&p64), ..Default::default() }, at);
+    payload = b.value(&vector::BitCastOp { source: as64, result: b.ssa.interners().legacy_ty(&payload_ty), ..Default::default() }, at);
     for (v, pos) in [(w, 2), (h, 3), (pitch, 4)] {
-        payload = b.value(&vector::InsertOp { value_to_store: v, dest: payload, static_position: Attribute::dense_array(64, &[pos]), result: payload_ty.clone(), ..Default::default() }, at);
+        payload = b.value(&vector::InsertOp { value_to_store: v, dest: payload, static_position: Attribute::dense_array(64, &[pos]), result: b.ssa.interners().legacy_ty(&payload_ty), ..Default::default() }, at);
     }
     c.map.insert(res, payload);
     true
@@ -130,8 +131,9 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
     if rank >= 2 {
         let ebs = b.int_const(32, ebits / 8, at);
         let p64t = vec_of(4, Type::int(64));
-        let as64 = b.value(&vector::BitCastOp { source: payload, result: p64t, ..Default::default() }, at);
-        let extract = |b: &mut Build<'_, '_>, v: ValueId, pos: i64, t: Type<'static>| b.value(&vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &[pos]), result: t, ..Default::default() }, at);
+        let result_ty = b.ssa.interners().legacy_ty(&p64t);
+        let as64 = b.value(&vector::BitCastOp { source: payload, result: result_ty, ..Default::default() }, at);
+        let extract = |b: &mut Build<'_, '_>, v: ValueId, pos: i64, t: Type<'static>| { let result = b.ssa.interners().legacy_ty(&t); b.value(&vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &[pos]), result, ..Default::default() }, at) };
         let base = extract(b, as64, 0, Type::int(64));
         let w = extract(b, payload, 2, i32t.clone());
         let h = extract(b, payload, 3, i32t.clone());
@@ -157,7 +159,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 let mut src = val;
                 let t = b.ty(src);
                 if t.shape().is_some_and(|s| s.len() > 1) {
-                    src = b.value(&vector::ShapeCastOp { source: src, result: vec_of(lanes(&t), t.element_type().clone()), ..Default::default() }, at);
+                    src = b.value(&vector::ShapeCastOp { source: src, result: b.ssa.interners().legacy_ty(&vec_of(lanes(&t), t.element_type().clone())), ..Default::default() }, at);
                 }
                 let st = b.ty(src);
                 if st.shape().is_none() {
@@ -165,7 +167,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                 }
                 let nt = encode(&st, Type::int(ebits as u32));
                 if nt != st {
-                    src = b.value(&vector::BitCastOp { source: src, result: nt, ..Default::default() }, at);
+                    src = b.value(&vector::BitCastOp { source: src, result: b.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
                 }
                 b.op(&xevm::BlockStore2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: Attribute::of_int(i128::from(ebits), Type::int(32)), tile_width: Attribute::of_int(i128::from(tile_w), Type::int(32)), tile_height: Attribute::of_int(i128::from(tile_h), Type::int(32)), stored_val: src, cache_control: Some(cc), ..Default::default() }, at);
                 b.ssa.op_mut(o).erase();
@@ -191,7 +193,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
                     &xevm::BlockLoad2dOp { ptr, base_width: wb, base_height: h, base_pitch: pb, x: off_w, y: off_h, elem_size_in_bits: Attribute::of_int(i128::from(ebits), Type::int(32)), tile_width: Attribute::of_int(i128::from(tile_w), Type::int(32)), tile_height: Attribute::of_int(i128::from(tile_h), Type::int(32)), v_blocks: Attribute::of_int(i128::from(td.array_len), Type::int(32)), transpose: Attribute::Bool(transpose), pack_register: Attribute::Bool(vnni), cache_control: Some(cc), res: b.ssa.interners().legacy_ty(&loaded), ..Default::default() },
                     at,
                 );
-                let v = b.value(&vector::BitCastOp { source: v, result: encode(&loaded, res.element_type().clone()), ..Default::default() }, at);
+                let v = b.value(&vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&encode(&loaded, res.element_type().clone())), ..Default::default() }, at);
                 Conv::replace(b, o, v);
             }
         }
@@ -220,7 +222,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
             }
             let nt = encode(&st, Type::int(ebits as u32));
             if nt != st {
-                src = b.value(&vector::BitCastOp { source: src, result: nt, ..Default::default() }, at);
+                src = b.value(&vector::BitCastOp { source: src, result: b.ssa.interners().legacy_ty(&nt), ..Default::default() }, at);
             }
             b.op(&xevm::BlockStoreOp { ptr, val: src, cache_control: Some(cc), ..Default::default() }, at);
             b.ssa.op_mut(o).erase();
@@ -229,7 +231,7 @@ fn access(b: &mut Build<'_, '_>, o: OpId, payload: ValueId, td: &Tdesc, offsets:
             let loaded = encode(&res, Type::int(ebits as u32));
             let mut v = b.value(&xevm::BlockLoadOp { ptr, cache_control: Some(cc), res: b.ssa.interners().legacy_ty(&loaded), ..Default::default() }, at);
             if loaded != res {
-                v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
+                v = b.value(&vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
             }
             Conv::replace(b, o, v);
         }

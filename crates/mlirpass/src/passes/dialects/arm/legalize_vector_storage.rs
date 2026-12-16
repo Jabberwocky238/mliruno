@@ -85,7 +85,7 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         if !minor_identity(&map) {
             return false;
         }
-        let Some(vshape) = r.vector.shape().map(<[Dim]>::to_vec) else { return false };
+        let Some(vshape) = rw.ssa().interners().legacy_type(r.vector).shape().map(<[Dim]>::to_vec) else { return false };
         let scalable: Vec<usize> = vshape.iter().enumerate().filter(|(_, d)| matches!(d, Dim::Scalable(_))).map(|(i, _)| i).collect();
         let vrank = vshape.len();
         let [sd] = scalable[..] else { return false };
@@ -129,12 +129,14 @@ impl<'a> Rule<'a> for LegalizeTransferRead {
         let fixed: i64 = vshape[sd + 1..].iter().map(|d| if let Dim::Static(x) = d { *x } else { 1 }).product();
         let mut nshape = vshape[..sd].to_vec();
         nshape.push(Dim::Scalable(n * fixed));
-        let new_vec = with_shape(&r.vector, nshape);
+        let new_vec = with_shape(rw.ssa().interners().legacy_type(r.vector), nshape);
         let indices = r.indices[..r.indices.len() - (k - 1)].to_vec();
         let new_map = AffineMap { dims: (mrank - (k - 1)) as u32, syms: 0, results: (0..=sd).map(|i| AffineExpr::Dim((mrank - k + 1 - (sd + 1) + i) as u32)).collect() };
         let bounds = Attribute::Array(in_bounds[..vrank - (k - 1)].iter().map(|&b| Attribute::Bool(b)).collect());
-        let read = rw.create_value(&vector::TransferReadOp { base: src, indices, padding: r.padding, mask: Vec::new(), permutation_map: Attribute::from(&new_map), in_bounds: bounds, vector: new_vec, ..Default::default() }, op);
-        let v = rw.create_value(&vector::ShapeCastOp { source: read, result: r.vector.clone(), ..Default::default() }, op);
+        let vector_ty = rw.ssa().interners().legacy_ty(&new_vec);
+        let read = rw.create_value(&vector::TransferReadOp { base: src, indices, padding: r.padding, mask: Vec::new(), permutation_map: Attribute::from(&new_map), in_bounds: bounds, vector: vector_ty, ..Default::default() }, op);
+        let result_ty = r.vector;
+        let v = rw.create_value(&vector::ShapeCastOp { source: read, result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[v]);
         true
     }

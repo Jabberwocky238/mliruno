@@ -14,7 +14,7 @@ fn transpose(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
     let d = fixed_dims(&t).unwrap_or_default();
     let shape: Vec<i64> = d.iter().rev().copied().collect();
     let result = Type::vector(&shape, &[], t.element_type().owned());
-    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result, ..Default::default() }, before)
+    rw.create_value(&vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 fn maps_attr(ms: &[AffineMap]) -> Attribute<'static> {
@@ -146,7 +146,7 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         });
         if let Some((_, input)) = ext {
             source = input;
-            result_ty = Type::vector(&fixed_dims(&t.result).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned());
+            result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&fixed_dims(rw.ssa().interners().legacy_type(t.result)).unwrap_or_default(), &[], rw.ty_of(source).element_type().owned()));
         }
         let Some(read) = rw.ssa().value(source).defining::<vector::TransferReadOp>() else { return false };
         let Some(map) = perm_map(&read.permutation_map) else { return false };
@@ -156,11 +156,12 @@ impl<'a> Rule<'a> for FoldTransposeIntoRead {
         let Some(perm) = t.permutation.ints() else { return false };
         let pm = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|&p| AffineExpr::Dim(p as u32)).collect() };
         let new_map = pm.compose(&map);
-        let mut v = rw.create_value(&vector::TransferReadOp { vector: result_ty, permutation_map: Attribute::from(&new_map), ..read.clone() }, op);
+        let vector_ty = result_ty;
+        let mut v = rw.create_value(&vector::TransferReadOp { vector: vector_ty, permutation_map: Attribute::from(&new_map), ..read.clone() }, op);
         match ext {
-            Some((0, _)) => v = rw.create_value(&arith::ExtSI { input: v, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
-            Some((1, _)) => v = rw.create_value(&arith::ExtUI { input: v, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
-            Some(_) => v = rw.create_value(&arith::ExtF { input: v, out: rw.ssa().interners().legacy_ty(&t.result), ..Default::default() }, op),
+            Some((0, _)) => v = rw.create_value(&arith::ExtSI { input: v, out: t.result, ..Default::default() }, op),
+            Some((1, _)) => v = rw.create_value(&arith::ExtUI { input: v, out: t.result, ..Default::default() }, op),
+            Some(_) => v = rw.create_value(&arith::ExtF { input: v, out: t.result, ..Default::default() }, op),
             None => {}
         }
         rw.replace(op, &[v]);

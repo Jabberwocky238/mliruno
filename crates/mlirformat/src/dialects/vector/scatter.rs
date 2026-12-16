@@ -15,5 +15,5 @@ pub struct ScatterOp {
     pub value_to_store: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }

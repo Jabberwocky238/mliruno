@@ -9,5 +9,5 @@ pub struct FMAOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     pub acc: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

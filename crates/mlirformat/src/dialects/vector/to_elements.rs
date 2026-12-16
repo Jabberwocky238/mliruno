@@ -8,5 +8,5 @@ use super::*;
 pub struct ToElementsOp {
     pub source: ValueId,
     #[dtype(el = source)]
-    pub elements: Vec<Type<'static>>,
+    pub elements: Vec<Ty>,
 }

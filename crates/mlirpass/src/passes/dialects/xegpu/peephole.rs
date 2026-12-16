@@ -173,7 +173,7 @@ fn generate_loads(rw: &mut Rewriter<'_, '_>, mut data: ValueId, offsets: &[Ofr],
                 dest: data,
                 offsets: Attribute::int_array(&[dx, dy]),
                 strides: Attribute::int_array(&[1, 1]),
-                result: data_ty.clone(),
+                result: rw.ssa().interners().legacy_ty(&data_ty),
                 ..Default::default()
             };
             data = rw.create_value(&insert, before);
@@ -214,7 +214,8 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
     if arrays <= 1 {
         let zero = zeros(rw, &data_ty, op)?;
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        let cast = rw.create_value(&vector::BitCastOp { source: data, result: rw.ssa().interners().legacy_type(l.value).clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&rw.ssa().interners().legacy_type(l.value));
+        let cast = rw.create_value(&vector::BitCastOp { source: data, result: result_ty, ..Default::default() }, op);
         rw.replace(op, &[cast]);
         return Some(());
     }
@@ -228,7 +229,7 @@ fn rewrite_load(rw: &mut Rewriter<'_, '_>, op: OpId, td: &TensorDesc, new: &Tens
         let k = index(rw, i * shape[1], op);
         offsets[n - 1] = Ofr::V(addi(rw, y, k, op));
         let data = generate_loads(rw, zero, &offsets, desc, new, &l, op)?;
-        slices.push(rw.create_value(&vector::BitCastOp { source: data, result: slice_ty.clone(), ..Default::default() }, op));
+        slices.push(rw.create_value(&vector::BitCastOp { source: data, result: rw.ssa().interners().legacy_ty(&slice_ty), ..Default::default() }, op));
     }
     for (e, p) in users {
         rw.replace(e, &[*slices.get(p)?]);
@@ -362,12 +363,12 @@ impl<'a> Rule<'a> for SplitReduction2d {
         };
         let Some(init) = neutral(kind, &acc_ty) else { return false };
         let init = rw.create_value(&arith::Constant { value: init, result: acc_ty.clone(), ..Default::default() }, op);
-        let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: Attribute::dense_i64(&[intra]), dest: acc_ty, ..m.clone() };
+        let first = vector::MultiDimReductionOp { source: m.source, acc: init, reduction_dims: Attribute::dense_i64(&[intra]), dest: rw.ssa().interners().legacy_ty(&acc_ty), ..m.clone() };
         let first = rw.create_value(&first, op);
         let second = vector::MultiDimReductionOp { source: first, reduction_dims: Attribute::dense_i64(&[cross]), ..m.clone() };
         let mut out = rw.create_value(&second, op);
         if let Some(post) = post {
-            let bridge = xegpu::ConvertLayoutOp { source: out, input_layout: post.attr(), target_layout: res.attr(), result: rw.ssa().interners().legacy_ty(&m.dest), ..Default::default() };
+            let bridge = xegpu::ConvertLayoutOp { source: out, input_layout: post.attr(), target_layout: res.attr(), result: m.dest, ..Default::default() };
             out = rw.create_value(&bridge, op);
         }
         rw.replace(op, &[out]);

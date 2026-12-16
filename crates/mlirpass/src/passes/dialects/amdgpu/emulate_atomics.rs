@@ -146,6 +146,7 @@ fn flatten(b: &mut Build<'_, '_>, v: ValueId, blk: mlircontext::BlockId) -> Valu
         return v;
     }
     let int = Type::Integer { signedness: Signedness::Signless, width: w * n as u32 };
-    let cast = b.value(&vector::BitCastOp { source: v, result: Type::vector(&[1], &[false], int.clone()), ..Default::default() }, At::End(blk));
-    b.value(&vector::ExtractOp { source: cast, static_position: Attribute::dense_i64(&[0]), result: int, ..Default::default() }, At::End(blk))
+    let result_ty = b.ssa.interners().legacy_ty(&Type::vector(&[1], &[false], int.clone()));
+    let cast = b.value(&vector::BitCastOp { source: v, result: result_ty, ..Default::default() }, At::End(blk));
+    b.value(&vector::ExtractOp { source: cast, static_position: Attribute::dense_i64(&[0]), result: b.ssa.interners().legacy_ty(&int), ..Default::default() }, At::End(blk))
 }

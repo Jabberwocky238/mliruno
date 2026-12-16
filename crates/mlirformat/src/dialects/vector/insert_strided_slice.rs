@@ -11,5 +11,5 @@ pub struct InsertStridedSliceOp {
     pub dest: ValueId,
     pub offsets: Attribute<'static>,
     pub strides: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

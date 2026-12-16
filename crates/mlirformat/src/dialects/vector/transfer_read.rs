@@ -15,7 +15,7 @@ pub struct TransferReadOp {
     pub mask: Vec<ValueId>,
     pub permutation_map: Attribute<'static>,
     pub in_bounds: Attribute<'static>,
-    pub vector: Type<'static>,
+    pub vector: Ty,
 }
 
 impl<'a> IRParse<'a> for TransferReadOp {
@@ -32,9 +32,10 @@ impl<'a> IRParse<'a> for TransferReadOp {
         p.expect(":")?;
         let base_ty = p.ty()?.into_static();
         p.expect(",")?;
-        op.vector = p.ty()?.into_static();
+        let vector = p.ty()?.into_static();
+        op.vector = ssa.interners().legacy_ty(&vector);
         let mask_ty;
-        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &base_ty, &op.vector)?;
+        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &base_ty, &vector)?;
         let padding_ty = base_ty.element_type().clone();
         p.typed(ssa, op.base, base_ty.clone());
         for v in &op.indices {
@@ -50,7 +51,7 @@ impl<'a> IRParse<'a> for TransferReadOp {
 
 impl IRPrint for TransferReadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (base_ty, vector) = (ssa.value(self.base).ty(), &self.vector);
+        let (base_ty, vector) = (ssa.value(self.base).ty(), ssa.interners().legacy_type(self.vector));
         let mut out = format!(" {}[{}], {}", p.value(self.base), p.values(&self.indices), p.value(self.padding));
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));

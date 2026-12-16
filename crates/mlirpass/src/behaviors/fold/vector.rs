@@ -13,7 +13,7 @@ use super::{Fold,  Folded};
 /// 或 splat 常量时，结果是 splat 常量
 impl<'a> Fold<'a> for vector::BroadcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.source).ty() == self.vector {
+        if *ssa.value(self.source).ty() == *ssa.interners().legacy_type(self.vector) {
             return value(self.source);
         }
         if let Some(p) = poisoned(c, 1) {
@@ -26,12 +26,12 @@ impl<'a> Fold<'a> for vector::BroadcastOp {
             }
             k.values[0]
         } else {
-            if k.ty != *self.vector.element_type() {
+            if k.ty != *ssa.interners().legacy_type(self.vector).element_type() {
                 return None;
             }
             *k.values.first()?
         };
-        filled(v, &self.vector)
+        filled(v, ssa.interners().legacy_type(self.vector))
     }
 
     /// `broadcast(shape_cast(x))` → `broadcast(x)`：`x` 能直接 broadcast 到结果、shape_cast 只在前面增删 1。
@@ -39,11 +39,11 @@ impl<'a> Fold<'a> for vector::BroadcastOp {
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let sc = ssa.op(ssa.value(self.source).defining_op()?).get::<vector::ShapeCastOp>()?;
         let src = ssa.value(sc.source).ty().shape()?;
-        let dst = self.vector.shape()?;
+        let dst = ssa.interners().legacy_type(self.vector).shape()?;
         if src.len() > dst.len() || src.iter().zip(&dst[dst.len() - src.len()..]).any(|(s, d)| s != d && *s != mlircontext::Dim::Static(1)) {
             return None;
         }
-        let (a, b) = (ssa.value(sc.source).ty().dims()?, sc.result.dims()?);
+        let (a, b) = (ssa.value(sc.source).ty().dims()?, ssa.interners().legacy_type(sc.result).dims()?);
         let n = a.len().min(b.len());
         (a[a.len() - n..] == b[b.len() - n..]).then(|| Self { source: sc.source, ..self.clone() })
     }
@@ -56,17 +56,17 @@ const POISON_INDEX: i64 = -1;
 
 /// `ConstantMaskOp::fold`：全满 → 全真 splat；全 0 → 全假 splat；0 维看唯一的界是否为 1
 impl<'a> Fold<'a> for vector::ConstantMaskOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let bounds = self.mask_dim_sizes.ints()?;
-        let shape = self.result.dims()?;
+        let shape = ssa.interners().legacy_type(self.result).dims()?;
         if shape.is_empty() {
-            return filled(bool_scalar(*bounds.first()? == 1), &self.result);
+            return filled(bool_scalar(*bounds.first()? == 1), ssa.interners().legacy_type(self.result));
         }
         if bounds == shape {
-            return filled(bool_scalar(true), &self.result);
+            return filled(bool_scalar(true), ssa.interners().legacy_type(self.result));
         }
         if bounds.iter().all(|&b| b == 0) {
-            return filled(bool_scalar(false), &self.result);
+            return filled(bool_scalar(false), ssa.interners().legacy_type(self.result));
         }
         None
     }
@@ -104,10 +104,10 @@ impl<'a> Fold<'a> for vector::InsertOp {
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let stat = self.static_position.ints()?;
         // `insert %v, %d [] : T into T` → `%v`
-        if stat.is_empty() && *ssa.value(self.value_to_store).ty() == self.result {
+        if stat.is_empty() && *ssa.value(self.value_to_store).ty() == *ssa.interners().legacy_type(self.result) {
             return value(self.value_to_store);
         }
-        let shape = self.result.dims()?;
+        let shape = ssa.interners().legacy_type(self.result).dims()?;
         // 常量动态下标先并进静态下标再看（MLIR 先原地并入、再继续折）
         let (stat, dynamics) = fold_constant_indices(&stat, &self.dynamic_position, c, 2, &shape).unwrap_or((stat, self.dynamic_position.clone()));
         // 下标链（`foldInsertUseChain`）是原地改写，在 `fold_in_place` 里做；这里先看 poison 下标
@@ -115,16 +115,16 @@ impl<'a> Fold<'a> for vector::InsertOp {
             return poisoned_attr();
         }
         // `foldDenseElementsAttrDestInsertOp`：目标是 dense 常量、插入的也是常量、位置全静态
-        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || VectorType::try_from(&self.result).is_ok_and(|v| v.is_scalable()) {
+        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || VectorType::try_from(ssa.interners().legacy_type(self.result)).is_ok_and(|v| v.is_scalable()) {
             return None;
         }
         let dest = konst(c, 1).filter(|k| k.elements)?;
         let src = konst(c, 0)?;
-        let n = self.result.element_count()?;
+        let n = ssa.interners().legacy_type(self.result).element_count()?;
         if n > 256 && ssa.value(ssa.op(op).result(0)).uses().len() != 1 {
             return None;
         }
-        if *src.ty.element_type() != *self.result.element_type() {
+        if *src.ty.element_type() != *ssa.interners().legacy_type(self.result).element_type() {
             return None;
         }
         // 线性位置：前几维的下标按行主序展开
@@ -143,14 +143,14 @@ impl<'a> Fold<'a> for vector::InsertOp {
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
         }
-        attr(Const { ty: self.result.clone(), values, elements: true })
+        attr(Const { ty: ssa.interners().legacy_type(self.result).clone(), values, elements: true })
     }
 
     /// 原地：常量的动态下标并进静态下标（`extractInsertFoldConstantOp`）；目标是同一位置的 `insert` 时
     /// 改插进它的目标（`foldInsertUseChain`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let stat = self.static_position.ints()?;
-        let shape = self.result.dims()?;
+        let shape = ssa.interners().legacy_type(self.result).dims()?;
         let mut new = self.clone();
         let mut changed = false;
         if let Some((st, rest)) = fold_constant_indices(&stat, &self.dynamic_position, c, 2, &shape) {
@@ -190,7 +190,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let stat = self.static_position.ints()?;
         let src_ty = ssa.value(self.source).ty();
-        if stat.is_empty() && *src_ty == self.result {
+        if stat.is_empty() && *src_ty == *ssa.interners().legacy_type(self.result) {
             return value(self.source);
         }
         if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
@@ -203,9 +203,9 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         }
         // `foldDenseElementsAttrSrcExtractOp`
         if let Some(k) = konst(c, 0).filter(|k| k.elements) {
-            let vector = self.result.shaped().is_some();
+            let vector = ssa.interners().legacy_type(self.result).shaped().is_some();
             if k.is_splat() {
-                return if vector { filled(k.values[0], &self.result) } else { attr(Const { ty: self.result.clone(), values: alloc::vec![k.values[0]], elements: false }) };
+                return if vector { filled(k.values[0], ssa.interners().legacy_type(self.result)) } else { attr(Const { ty: ssa.interners().legacy_type(self.result).clone(), values: alloc::vec![k.values[0]], elements: false }) };
             }
             if VectorType::try_from(src_ty).is_ok_and(|v| v.is_scalable()) || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
                 return None;
@@ -217,14 +217,14 @@ impl<'a> Fold<'a> for vector::ExtractOp {
                 start += usize::try_from(stat.get(i).copied().unwrap_or(0)).ok()? * stride;
             }
             if !vector {
-                return attr(Const { ty: self.result.clone(), values: alloc::vec![k.at(start)], elements: false });
+                return attr(Const { ty: ssa.interners().legacy_type(self.result).clone(), values: alloc::vec![k.at(start)], elements: false });
             }
-            let n = self.result.element_count()?;
+            let n = ssa.interners().legacy_type(self.result).element_count()?;
             let mut values: Vec<_> = (start..start + n).map(|i| k.at(i)).collect();
             if values.iter().all(|v| *v == values[0]) {
                 values.truncate(1);
             }
-            return attr(Const { ty: self.result.clone(), values, elements: true });
+            return attr(Const { ty: ssa.interners().legacy_type(self.result).clone(), values, elements: true });
         }
         // `ExtractFromInsertTransposeChainState`：位置正好是某次插入的位置
         if let Some(Chain::Value(v)) = insert_transpose_chain(ssa, self, &stat, &dynamics) {
@@ -233,7 +233,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         // `foldExtractFromBroadcast` 的第一种：取出的就是 broadcast 的输入
         if def::<vector::ExtractOp>(ssa, self.source).is_none()
             && let Some(input) = broadcast_like_input(ssa, self.source)
-            && *ssa.value(input).ty() == self.result
+            && *ssa.value(input).ty() == *ssa.interners().legacy_type(self.result)
         {
             return value(input);
         }
@@ -241,10 +241,10 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         if dynamics.is_empty()
             && !stat.contains(&DYNAMIC)
             && let Some(fe) = ssa.value(self.source).defining_op().and_then(|d| ssa.op(d).get::<vector::FromElementsOp>())
-            && !VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable())
-            && *fe.dest.element_type() == self.result
+            && !VectorType::try_from(ssa.interners().legacy_type(fe.dest)).is_ok_and(|v| v.is_scalable())
+            && *ssa.interners().legacy_type(fe.dest).element_type() == *ssa.interners().legacy_type(self.result)
         {
-            let dims = fe.dest.dims()?;
+            let dims = ssa.interners().legacy_type(fe.dest).dims()?;
             let (mut flat, mut stride) = (0i64, 1i64);
             for i in (0..dims.len()).rev() {
                 flat += stat.get(i)? * stride;
@@ -296,9 +296,9 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         if let Some(input) = broadcast_like_input(ssa, new.source) {
             let in_ty = ssa.value(input).ty();
             let in_shape = in_ty.dims().unwrap_or_default();
-            let ex_shape = new.result.dims().unwrap_or_default();
+            let ex_shape = ssa.interners().legacy_type(new.result).dims().unwrap_or_default();
             let (in_rank, ex_rank, bc_rank) = (in_shape.len(), ex_shape.len(), shape.len());
-            if *in_ty != new.result && ex_rank <= in_rank && in_ty.shaped().is_some() && (new.result.shaped().is_none() || in_shape[in_rank - ex_rank..] == ex_shape[..]) {
+            if *in_ty != *ssa.interners().legacy_type(new.result) && ex_rank <= in_rank && in_ty.shaped().is_some() && (ssa.interners().legacy_type(new.result).shaped().is_none() || in_shape[in_rank - ex_rank..] == ex_shape[..]) {
                 let delta_overall = in_rank - ex_rank;
                 let delta_bc = bc_rank - in_rank;
                 // 原位置（静态与动态混合）→ 新位置；大小为 1 的维取 0
@@ -340,7 +340,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
 /// MLIR `foldExtractFromExtractStrided`
 fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
     let s = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::ExtractStridedSliceOp>()?;
-    let (src, dst) = (ssa.value(s.source).ty().dims()?, s.result.dims()?);
+    let (src, dst) = (ssa.value(s.source).ty().dims()?, ssa.interners().legacy_type(s.result).dims()?);
     if src.is_empty() || !unit_strides(&s.strides) {
         return None;
     }
@@ -352,7 +352,7 @@ fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos
         }
         offsets.pop();
     }
-    let rank = e.result.dims().map_or(0, |d| d.len());
+    let rank = ssa.interners().legacy_type(e.result).dims().map_or(0, |d| d.len());
     if rank + offsets.len() > src.len() || pos.len() < offsets.len() {
         return None;
     }
@@ -364,10 +364,10 @@ fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos
 /// `extract(insert_strided_slice 链)`：取的位置落在某次插入的块里（且结果各维整个被插入）时从被插入的值里取，
 /// 不相交就沿链往下找。MLIR `foldExtractStridedOpFromInsertChain`（`ExtractOp` 那个）
 fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
-    let rank = e.result.dims().map_or(0, |d| d.len());
+    let rank = ssa.interners().legacy_type(e.result).dims().map_or(0, |d| d.len());
     let mut ins = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
     loop {
-        let (src, dst) = (ssa.value(ins.value_to_store).ty().dims()?, ins.result.dims()?);
+        let (src, dst) = (ssa.value(ins.value_to_store).ty().dims()?, ssa.interners().legacy_type(ins.result).dims()?);
         if src.is_empty() || dst.is_empty() || rank > src.len() || !unit_strides(&ins.strides) {
             return None;
         }
@@ -455,7 +455,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
 fn extract_from_shape_cast<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
     let sc = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::ShapeCastOp>()?;
     let (src, esrc) = (ssa.value(sc.source).ty().dims()?, ssa.value(e.source).ty().dims()?);
-    let dst = e.result.dims().unwrap_or_default();
+    let dst = ssa.interners().legacy_type(e.result).dims().unwrap_or_default();
     let rev = |v: &[i64], n: usize| v[v.len() - 1 - n];
     if dst.len() > src.len() || (0..dst.len()).any(|i| rev(&src, i) != rev(&dst, i)) {
         return None;
@@ -487,7 +487,7 @@ fn extract_from_shape_cast<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i
 /// `extract(shuffle(v1, v2))`（1 维）→ 从 `v1` 或 `v2` 里取 mask 指的那个。MLIR `foldExtractFromShuffle`
 fn extract_from_shuffle<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
     let sh = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::Shuffle>()?;
-    if sh.vector.dims()?.len() != 1 {
+    if ssa.interners().legacy_type(sh.vector).dims()?.len() != 1 {
         return None;
     }
     let n = *ssa.value(sh.v1).ty().dims()?.first()?;
@@ -537,7 +537,7 @@ impl<'a> Fold<'a> for vector::Shuffle {
                 m if m < t1[0] => k1.as_ref().map_or(fill, |k| k.at(m as usize)),
                 m => k2.as_ref().map_or(fill, |k| k.at((m - t1[0]) as usize))})
             .collect();
-        attr(Const { ty: self.vector.clone(), values, elements: true })
+        attr(Const { ty: ssa.interners().legacy_type(self.vector).clone(), values, elements: true })
     }
 
     /// 是 poison 的操作数：mask 里指向它的下标改成 poison 下标。MLIR `foldShufflePoisonOperandToMask`
@@ -598,12 +598,12 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
         if let Some(d) = ssa.value(first).defining_op()
             && let Some(te) = ssa.op(d).get::<vector::ToElementsOp>()
         {
-            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && *ssa.value(te.source).ty() == self.dest && self.elements[..] == ssa.op(d).results()[..] {
+            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && *ssa.value(te.source).ty() == *ssa.interners().legacy_type(self.dest) && self.elements[..] == ssa.op(d).results()[..] {
                 return value(te.source);
             }
             return None;
         }
-        let elem = self.dest.element_type();
+        let elem = ssa.interners().legacy_type(self.dest).element_type();
         let width = elem.int_width().map(|(w, _)| w);
         let mut values = Vec::with_capacity(self.elements.len());
         for i in 0..self.elements.len() {
@@ -624,7 +624,7 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
         }
-        attr(Const { ty: self.dest.clone(), values, elements: true })
+        attr(Const { ty: ssa.interners().legacy_type(self.dest).clone(), values, elements: true })
     }
 }
 
@@ -639,15 +639,15 @@ impl<'a> Fold<'a> for vector::MultiDimReductionOp {
 /// 整数 splat 常量转成更宽的整数时把位重复拼起来。（f16→f32 的 splat 浮点常量未做）
 impl<'a> Fold<'a> for vector::BitCastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.source).ty() == self.result {
+        if ssa.value(self.source).ty() == ssa.interners().legacy_type(self.result) {
             return value(self.source);
         }
         if let Some(inner) = def::<vector::BitCastOp>(ssa, self.source) {
-            return (*ssa.value(inner.source).ty() == self.result).then(|| value(inner.source))?;
+            return (ssa.value(inner.source).ty() == ssa.interners().legacy_type(self.result)).then(|| value(inner.source))?;
         }
         let k = konst(c, 0).filter(|k| k.elements && k.is_splat())?;
         let x = k.values[0].int()?;
-        let (Some((dw, _)), Some(sw)) = (self.result.element_type().int_width(), ssa.value(self.source).ty().element_type().bit_width()) else { return None };
+        let (Some((dw, _)), Some(sw)) = (ssa.interners().legacy_type(self.result).element_type().int_width(), ssa.value(self.source).ty().element_type().bit_width()) else { return None };
         if dw <= sw || dw % sw != 0 || dw > 128 {
             return None;
         }
@@ -656,7 +656,7 @@ impl<'a> Fold<'a> for vector::BitCastOp {
         for _ in 1..dw / sw {
             bits = (bits << sw) | unit;
         }
-        filled(mlircontext::Scalar::Int(mlircontext::ApInt::new(dw, bits as i128)), &self.result)
+        filled(mlircontext::Scalar::Int(mlircontext::ApInt::new(dw, bits as i128)), ssa.interners().legacy_type(self.result))
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
@@ -697,13 +697,13 @@ fn reshaped(k: Const<'_>, ty: &mlircontext::Type<'static>) -> Option<Vec<Folded>
 impl<'a> Fold<'a> for vector::TransposeOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if let Some(k) = konst(c, 0).filter(|k| k.elements && k.is_splat()) {
-            return reshaped(k, &self.result);
+            return reshaped(k, ssa.interners().legacy_type(self.result));
         }
         if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
             return poisoned_attr();
         }
         let src = ssa.value(self.vector).ty();
-        if *src == self.result && order_preserving(&self.permutation.ints()?, src) {
+        if src == ssa.interners().legacy_type(self.result) && order_preserving(&self.permutation.ints()?, src) {
             return value(self.vector);
         }
         None
@@ -713,7 +713,7 @@ impl<'a> Fold<'a> for vector::TransposeOp {
 /// `ShapeCastOp::fold`
 impl<'a> Fold<'a> for vector::ShapeCastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value(self.source).ty() == self.result {
+        if *ssa.value(self.source).ty() == *ssa.interners().legacy_type(self.result) {
             return value(self.source);
         }
         // 前两种（shape_cast / 保序 transpose 的链）是原地改写，在 `fold_in_place`；保序以外的 transpose 不再往下看
@@ -725,12 +725,12 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
             return None;
         }
         if let Some(b) = def::<vector::BroadcastOp>(ssa, self.source)
-            && *ssa.value(b.source).ty() == self.result
+            && *ssa.value(b.source).ty() == *ssa.interners().legacy_type(self.result)
         {
             return value(b.source);
         }
         if let Some(k) = konst(c, 0).filter(|k| k.elements) {
-            return reshaped(k, &self.result);
+            return reshaped(k, ssa.interners().legacy_type(self.result));
         }
         if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
             return poisoned_attr();
@@ -758,18 +758,18 @@ fn unit_strides(strides: &Attribute<'_>) -> bool {
 impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let src_ty = ssa.value(self.source).ty();
-        if *src_ty == self.result {
+        if *src_ty == *ssa.interners().legacy_type(self.result) {
             return value(self.source);
         }
         let k = konst(c, 0).filter(|k| k.elements)?;
         if k.is_splat() {
-            return filled(k.values[0], &self.result);
+            return filled(k.values[0], ssa.interners().legacy_type(self.result));
         }
         if !unit_strides(&self.strides) {
             return None;
         }
         let shape = src_ty.dims()?;
-        let slice = self.result.dims()?;
+        let slice = ssa.interners().legacy_type(self.result).dims()?;
         if slice.contains(&0) || k.values.len() as i64 != shape.iter().product::<i64>() {
             return None;
         }
@@ -784,7 +784,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
             let mut d = slice.len();
             loop {
                 if d == 0 {
-                    return attr(Const { ty: self.result.clone(), values, elements: true });
+                    return attr(Const { ty: ssa.interners().legacy_type(self.result).clone(), values, elements: true });
                 }
                 d -= 1;
                 pos[d] += 1;
@@ -840,7 +840,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
 /// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
 pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<bool> {
     if let Some(cm) = def::<vector::ConstantMaskOp>(ssa, m) {
-        let (b, shape) = (cm.mask_dim_sizes.ints()?, cm.result.dims()?);
+        let (b, shape) = (cm.mask_dim_sizes.ints()?, ssa.interners().legacy_type(cm.result).dims()?);
         if b.iter().zip(&shape).all(|(b, d)| b >= d) {
             return Some(true);
         }
@@ -964,10 +964,10 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
         TensorType::try_from(base_ty).ok()?;
         let mut w = def::<vector::TransferWriteOp>(ssa, self.base)?;
         loop {
-            if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && *ssa.value(w.value_to_store).ty() == self.vector && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
+            if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && *ssa.value(w.value_to_store).ty() == *ssa.interners().legacy_type(self.vector) && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
                 return value(w.value_to_store);
             }
-            if *ssa.value(w.value_to_store).ty() != self.vector || !disjoint_indices(ssa, &w.indices, &self.indices, &self.vector, base_ty) {
+            if *ssa.value(w.value_to_store).ty() != *ssa.interners().legacy_type(self.vector) || !disjoint_indices(ssa, &w.indices, &self.indices, ssa.interners().legacy_type(self.vector), base_ty) {
                 return None;
             }
             w = def::<vector::TransferWriteOp>(ssa, w.base)?;
@@ -976,7 +976,7 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
 
     /// 见 `fold_transfer`；再把 `memref.cast` / 可并入的 `tensor.cast` 的源直接当基址（MLIR `foldMemRefCast`、`foldTensorCast`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &self.vector) {
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, ssa.interners().legacy_type(self.vector)) {
             return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
         }
         let base = super::memref::cast_source(ssa, self.base).or_else(|| super::tensor::foldable_cast_source(ssa, self.base))?;
@@ -1007,14 +1007,14 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
             && r.mask.is_empty()
             && self.mask.is_empty()
             && ssa.value(r.base).ty() == base_ty
-            && r.vector == *vty
+            && r.vector == ssa.interners().legacy_ty(&*vty)
             && vty.dims() == base_ty.dims()
             && r.indices.iter().chain(&self.indices).all(|&v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()) == Some(0))
         {
             return value(r.base);
         }
         // foldWAR
-        if r.base == self.base && r.indices == self.indices && r.permutation_map == self.permutation_map && r.vector == *vty && r.mask.is_empty() && self.mask.is_empty() {
+        if r.base == self.base && r.indices == self.indices && r.permutation_map == self.permutation_map && r.vector == ssa.interners().legacy_ty(&*vty) && r.mask.is_empty() && self.mask.is_empty() {
             return value(r.base);
         }
         None

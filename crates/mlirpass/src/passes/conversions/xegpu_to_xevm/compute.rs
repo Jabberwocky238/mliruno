@@ -102,11 +102,12 @@ fn dpas(b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasOp) -> bool {
     let ct = b.ty(c);
     let (Some(pc), Some(pd)) = (precision(ct.element_type()), precision(b.ssa.interners().legacy_type(res).element_type())) else { return false };
     let flat = vec_of(lanes(&ct), ct.element_type().clone());
-    let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: flat.clone(), ..Default::default() }, at) } else { c };
+    let result_ty = b.ssa.interners().legacy_ty(&flat);
+    let cv = if flat != ct { b.value(&vector::ShapeCastOp { source: c, result: result_ty, ..Default::default() }, at) } else { c };
     let Some((shape, types)) = mma_attrs(lanes(&ct), pa, pb, pc, pd) else { return false };
     let mut v = b.value(&xevm::MMAOp { a: r.lhs, b: r.rhs, c: Some(cv), shape, types, d: b.ssa.interners().legacy_ty(&flat), ..Default::default() }, at);
     if flat != ct {
-        v = b.value(&vector::ShapeCastOp { source: v, result: b.ssa.interners().legacy_type(res).clone(), ..Default::default() }, at);
+        v = b.value(&vector::ShapeCastOp { source: v, result: b.ssa.interners().legacy_ty(&b.ssa.interners().legacy_type(res)), ..Default::default() }, at);
     }
     b.ssa.op_mut(o).replace(&[v]);
     true
@@ -118,7 +119,7 @@ fn pack4(b: &mut Build<'_, '_>, v: ValueId, at: At) -> ValueId {
     if bits(t.element_type()) != 4 {
         return v;
     }
-    b.value(&vector::BitCastOp { source: v, result: vec_of(lanes(&t) / 2, Type::int(8)), ..Default::default() }, at)
+    b.value(&vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&vec_of(lanes(&t) / 2, Type::int(8))), ..Default::default() }, at)
 }
 
 fn dpas_mx(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &xegpu::DpasMxOp) -> bool {
@@ -201,7 +202,7 @@ fn truncf(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId, r: &arith::TruncF) -> bo
     let mut v = b.value(&xevm::TruncfOp { src, src_etype: ext("xevm", &format!("<src_etype src_etype = {se}>")), dst_etype: ext("xevm", &format!("<dst_etype dst_etype = {de}>")), dst: b.ssa.interners().legacy_ty(&packed), ..Default::default() }, at);
     let Some(res) = c.convert(b.ssa.interners().legacy_type(dt)) else { return false };
     if res != packed {
-        v = b.value(&vector::BitCastOp { source: v, result: res, ..Default::default() }, at);
+        v = b.value(&vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&res), ..Default::default() }, at);
     }
     Conv::replace(b, o, v);
     true

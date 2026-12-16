@@ -131,10 +131,11 @@ impl MathToLibm {
                         let static_position = Attribute::dense_array(64, &pos[..]);
                         let scalars: Vec<ValueId> = operands
                             .iter()
-                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: elem.clone(), ..Default::default() }, at))
+                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: b.ssa.interners().legacy_ty(&elem), ..Default::default() }, at))
                             .collect();
                         let Some(x) = scalar(&mut b, base, &elem, &scalars, at, &mut need) else { break };
-                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: ty.clone(), ..Default::default() }, at);
+                        let h1 = b.ssa.interners().legacy_ty(&ty);
+                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: h1, ..Default::default() }, at);
                     }
                     acc
                 }

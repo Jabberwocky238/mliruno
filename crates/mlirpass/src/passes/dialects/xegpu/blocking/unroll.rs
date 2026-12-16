@@ -88,7 +88,7 @@ pub(super) fn piece(rw: &mut Rewriter<'_, '_>, st: &State, v: ValueId, tile: &[i
         offsets: Attribute::int_array(&rel),
         sizes: Attribute::int_array(tile),
         strides: Attribute::int_array(&vec![1; tile.len()]),
-        result: Type::vector(tile, &[], ty.element_type().owned()),
+        result: rw.ssa().interners().legacy_ty(&Type::vector(tile, &[], ty.element_type().owned())),
         ..Default::default()
     };
     Some(rw.create_value(&e, before))
@@ -128,7 +128,7 @@ impl Chain {
             dest: self.acc,
             offsets: Attribute::int_array(off),
             strides: Attribute::int_array(&vec![1; off.len()]),
-            result: self.full.clone(),
+            result: rw.ssa().interners().legacy_ty(&self.full),
             ..Default::default()
         };
         self.acc = rw.create_value(&i, before);
@@ -156,7 +156,7 @@ pub(super) fn assemble(rw: &mut Rewriter<'_, '_>, pieces: &[ValueId], full: &Typ
             dest: acc,
             offsets: Attribute::int_array(&off),
             strides: Attribute::int_array(&strides),
-            result: full.clone(),
+            result: rw.ssa().interners().legacy_ty(&full),
             ..Default::default()
         };
         last = rw.create_at(&i, At::After(last));
@@ -431,7 +431,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
         return false;
     }
     // 归约成标量：逐块归约、累加值串起来（MLIR vector `UnrollMultiReductionPattern`）
-    if fixed_dims(&m.dest).is_none() {
+    if fixed_dims(rw.ssa().interners().legacy_type(m.dest)).is_none() {
         let mut acc = m.acc;
         for off in tile_offsets(&src, tile) {
             let Some(p) = piece(rw, st, m.source, tile, &off, op) else { return false };
@@ -449,8 +449,9 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
     let kept_tile: Vec<i64> = kept.iter().map(|&d| tile[d]).collect();
     let counts: Vec<i64> = rdims.iter().map(|&d| src[d] / tile[d]).collect();
     let ones = vec![1; rdims.len()];
-    let dest = Type::vector(&kept_tile, &[], m.dest.element_type().owned());
-    let Some(mut chain) = Chain::new(rw, &m.dest, op) else { return false };
+    let dest_ty = rw.ssa().interners().legacy_type(m.dest).clone();
+    let dest = Type::vector(&kept_tile, &[], dest_ty.element_type().owned());
+    let Some(mut chain) = Chain::new(rw, &dest_ty, op) else { return false };
     let mut out = Vec::new();
     for koff in tile_offsets(&kept_shape, &kept_tile) {
         let mut base = vec![0; src.len()];
@@ -472,7 +473,8 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
             reduced = v;
         }
         let Some(acc) = piece(rw, st, m.acc, &kept_tile, &koff, op) else { return false };
-        let n = rw.create_value(&vector::MultiDimReductionOp { source: reduced, acc, dest: dest.clone(), ..m.clone() }, op);
+        let dest_ty = rw.ssa().interners().legacy_ty(&dest);
+        let n = rw.create_value(&vector::MultiDimReductionOp { source: reduced, acc, dest: dest_ty, ..m.clone() }, op);
         chain.push(rw, n, &koff, op);
         out.push(n);
     }
@@ -484,7 +486,7 @@ pub(super) fn multi_reduction(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpI
 #[inline(never)]
 pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(t) = rw.ssa().op(op).get::<vector::TransposeOp>() else { return false };
-    let Some(res) = fixed_dims(&t.result) else { return false };
+    let Some(res) = fixed_dims(rw.ssa().interners().legacy_type(t.result)) else { return false };
     let perm = ints(&t.permutation);
     if perm.len() != tile.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
@@ -493,8 +495,9 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
     for (i, &p) in perm.iter().enumerate() {
         src_tile[p as usize] = tile[i];
     }
-    let res_tile_ty = Type::vector(tile, &[], t.result.element_type().owned());
-    let Some(mut chain) = Chain::new(rw, &t.result, op) else { return false };
+    let res_ty = rw.ssa().interners().legacy_type(t.result).clone();
+    let res_tile_ty = Type::vector(tile, &[], res_ty.element_type().owned());
+    let Some(mut chain) = Chain::new(rw, &res_ty, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&res, tile) {
         let mut soff = vec![0; perm.len()];
@@ -502,7 +505,8 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
             soff[p as usize] = off[i];
         }
         let Some(p) = piece(rw, st, t.vector, &src_tile, &soff, op) else { return false };
-        let n = rw.create_value(&vector::TransposeOp { vector: p, result: res_tile_ty.clone(), ..t.clone() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&res_tile_ty);
+        let n = rw.create_value(&vector::TransposeOp { vector: p, result: result_ty, ..t.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -514,13 +518,14 @@ pub(super) fn transpose(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
 #[inline(never)]
 pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(b) = rw.ssa().op(op).get::<vector::BroadcastOp>() else { return false };
-    let Some(res) = fixed_dims(&b.vector) else { return false };
+    let Some(res) = fixed_dims(rw.ssa().interners().legacy_type(b.vector)) else { return false };
     if tile.len() != res.len() || res.iter().zip(tile).any(|(s, t)| *t == 0 || s % t != 0) {
         return false;
     }
     let src_dims = fixed_dims(&rw.ty_of(b.source));
-    let ty = Type::vector(tile, &[], b.vector.element_type().owned());
-    let Some(mut chain) = Chain::new(rw, &b.vector, op) else { return false };
+    let full = rw.ssa().interners().legacy_type(b.vector).clone();
+    let ty = Type::vector(tile, &[], full.element_type().owned());
+    let Some(mut chain) = Chain::new(rw, &full, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&res, tile) {
         let source = match &src_dims {
@@ -533,7 +538,8 @@ pub(super) fn broadcast(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, til
                 p
             }
         };
-        let n = rw.create_value(&vector::BroadcastOp { source, vector: ty.clone(), ..b.clone() }, op);
+        let vector_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.create_value(&vector::BroadcastOp { source, vector: vector_ty, ..b.clone() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -561,8 +567,9 @@ fn gather_parts(rw: &mut Rewriter<'_, '_>, st: &State, offsets: ValueId, mask: V
         for i in 0..n {
             ms.push(bm);
             let inc = index(rw, i * blocked, op);
-            let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty.clone(), ..Default::default() }, op);
-            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: rw.ssa().interners().legacy_ty(&oty), ..Default::default() }, op));
+            let oty_h = rw.ssa().interners().legacy_ty(&oty);
+            let incv = rw.create_value(&vector::BroadcastOp { source: inc, vector: oty_h, ..Default::default() }, op);
+            os.push(rw.create_value(&arith::AddI { lhs: bo, rhs: incv, result: oty_h, ..Default::default() }, op));
         }
     }
     Some((os, ms, blocked))
@@ -659,12 +666,13 @@ pub(super) fn store_matrix(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, 
 #[inline(never)]
 pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::CreateMaskOp>() else { return false };
-    let Some(shape) = fixed_dims(&c.result) else { return false };
+    let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(c.result)) else { return false };
     if shape.len() != tile.len() || c.mask_dim_sizes.len() != tile.len() {
         return false;
     }
     let ty = Type::vector(tile, &[], Type::int(1));
-    let Some(mut chain) = Chain::new(rw, &c.result, op) else { return false };
+    let h3 = rw.ssa().interners().legacy_type(c.result).clone();
+    let Some(mut chain) = Chain::new(rw, &h3, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let mut sizes = Vec::new();
@@ -676,7 +684,8 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
             let nn = rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
             sizes.push(rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
-        let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: ty.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: sizes, result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -688,17 +697,19 @@ pub(super) fn create_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, t
 #[inline(never)]
 pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(c) = rw.ssa().op(op).get::<vector::ConstantMaskOp>() else { return false };
-    let Some(shape) = fixed_dims(&c.result) else { return false };
+    let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(c.result)) else { return false };
     let dims = ints(&c.mask_dim_sizes);
     if shape.len() != tile.len() || dims.len() != tile.len() {
         return false;
     }
     let ty = Type::vector(tile, &[], Type::int(1));
-    let Some(mut chain) = Chain::new(rw, &c.result, op) else { return false };
+    let h2 = rw.ssa().interners().legacy_type(c.result).clone();
+    let Some(mut chain) = Chain::new(rw, &h2, op) else { return false };
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let sizes: Vec<i64> = dims.iter().enumerate().map(|(i, &d)| (d - off[i]).max(0).min(tile[i])).collect();
-        let n = rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&sizes), result: ty.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&ty);
+        let n = rw.create_value(&vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&sizes), result: result_ty, ..Default::default() }, op);
         chain.push(rw, n, &off, op);
         out.push(n);
     }
@@ -710,14 +721,16 @@ pub(super) fn constant_mask(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId,
 #[inline(never)]
 pub(super) fn step(rw: &mut Rewriter<'_, '_>, st: &mut State, op: OpId, tile: &[i64]) -> bool {
     let Some(s) = rw.ssa().op(op).get::<vector::StepOp>() else { return false };
-    let Some(shape) = fixed_dims(&s.result) else { return false };
+    let Some(shape) = fixed_dims(rw.ssa().interners().legacy_type(s.result)) else { return false };
     if shape.len() != 1 || tile.len() != 1 {
         return false;
     }
-    let elem = s.result.element_type().owned();
+    let elem = rw.ssa().interners().legacy_type(s.result).element_type().owned();
     let ty = Type::vector(tile, &[], elem.clone());
-    let Some(mut chain) = Chain::new(rw, &s.result, op) else { return false };
-    let base = rw.create_value(&vector::StepOp { result: ty.clone(), ..Default::default() }, op);
+    let h1 = rw.ssa().interners().legacy_type(s.result).clone();
+    let Some(mut chain) = Chain::new(rw, &h1, op) else { return false };
+    let result_ty = rw.ssa().interners().legacy_ty(&ty);
+    let base = rw.create_value(&vector::StepOp { result: result_ty, ..Default::default() }, op);
     let mut out = Vec::new();
     for off in tile_offsets(&shape, tile) {
         let Some(k) = elem.int_width().map(|(w, _)| Scalar::Int(mlircontext::ApInt::new(w, i128::from(off[0])))) else { return false };

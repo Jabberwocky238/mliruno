@@ -16,7 +16,7 @@ pub struct OuterProductOp {
     pub acc: Vec<ValueId>,
     #[attr(dialect = "vector.kind", default = "<add>")]
     pub kind: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// 结果类型：`[lhs 首维, rhs 首维]`（`rhs` 不是向量时只有 `lhs` 首维），元素同 `lhs`
@@ -51,11 +51,11 @@ impl<'a> IRParse<'a> for OuterProductOp {
         p.expect(",")?;
         let rhs_ty = p.ty()?.into_static();
         let Some(t) = result_type(&lhs_ty, &rhs_ty) else { return p.err("expected vector type for operand #1") };
-        op.result = t;
+        op.result = ssa.interners().legacy_ty(&t);
         p.typed(ssa, op.lhs, lhs_ty.clone());
         p.typed(ssa, op.rhs, rhs_ty.clone());
         for v in &op.acc {
-            p.typed(ssa, *v, op.result.clone());
+            p.typed(ssa, *v, t.clone());
         }
         Ok(op)
     }

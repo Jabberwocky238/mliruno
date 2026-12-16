@@ -8,5 +8,5 @@ use super::*;
 )]
 pub struct VectorScaleOp {
     #[dtype(is = index)]
-    pub res: Type<'static>,
+    pub res: Ty,
 }

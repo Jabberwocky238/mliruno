@@ -16,7 +16,7 @@ pub struct TransferWriteOp {
     pub mask: Vec<ValueId>,
     pub permutation_map: Attribute<'static>,
     pub in_bounds: Attribute<'static>,
-    pub result: Vec<Type<'static>>,
+    pub result: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for TransferWriteOp {
@@ -37,7 +37,7 @@ impl<'a> IRParse<'a> for TransferWriteOp {
         let mask_ty;
         (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &base_ty, &value_to_store_ty)?;
         if matches!(base_ty.shaped(), Some(s) if s.kind == mlircontext::ShapedKind::Tensor) {
-            op.result.push(base_ty.clone());
+            op.result.push(ssa.interners().legacy_ty(&base_ty));
         }
         p.typed(ssa, op.value_to_store, value_to_store_ty.clone());
         p.typed(ssa, op.base, base_ty.clone());

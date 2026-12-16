@@ -195,7 +195,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let vty = self.vec_type(ssa.value(v).ty());
         let saved = self.at;
         self.at = at;
-        let x = self.put_value(&vector::BroadcastOp { source: s, vector: vty, ..Default::default() });
+        let x = self.put_value(&vector::BroadcastOp { source: s, vector: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
         self.at = saved;
         self.val_vec.insert(v, x);
         Some(x)
@@ -313,7 +313,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         let vty = self.vec_type(&elem);
         let in_bounds = self.in_bounds(&perm, &mty);
         let padding = self.put_value(&ub::PoisonOp { result: elem, ..Default::default() });
-        let n = self.put(&vector::TransferReadOp { base: l.memref, indices, padding, permutation_map: Attribute::from(&perm), in_bounds, vector: vty, ..Default::default() });
+        let n = self.put(&vector::TransferReadOp { base: l.memref, indices, padding, permutation_map: Attribute::from(&perm), in_bounds, vector: self.rw.ssa().interners().legacy_ty(&vty), ..Default::default() });
         self.register_op(o, n);
         true
     }
@@ -442,7 +442,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             for (i, r) in reds.iter().enumerate() {
                 let vres = self.ssa().op(n).result(i);
                 let scalar_ty = self.ssa().value(f.inits[i]).ty().owned();
-                let red = self.put(&vector::ReductionOp { vector: vres, kind: Attribute::dialect_with("vector.kind", r.kind.vector_kind()), dest: scalar_ty, ..Default::default() });
+                let red = self.put(&vector::ReductionOp { vector: vres, kind: Attribute::dialect_with("vector.kind", r.kind.vector_kind()), dest: self.rw.ssa().interners().legacy_ty(&scalar_ty), ..Default::default() });
                 self.outside.push(red);
                 let mut fin = self.ssa().op(red).result(0);
                 if !self.is_neutral(r.kind, f.inits[i]) {
@@ -493,7 +493,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
         };
         let left = self.put_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Ty::INDEX, ..Default::default() });
         let mty = Type::vector(self.sizes, &[], Type::I1);
-        let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: mty, ..Default::default() });
+        let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: self.rw.ssa().interners().legacy_ty(&mty), ..Default::default() });
         self.masks.insert(n, mask);
     }
 

@@ -280,7 +280,8 @@ impl Emu<'_, '_, '_> {
         let shape = vshape(&t).unwrap_or_default();
         let elem = t.element_type().owned();
         if shape.len() <= 1 {
-            let o = self.rw.create_at(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[off]), result: elem, ..Default::default() }, self.at);
+            let result_ty = self.rw.ssa().interners().legacy_ty(&elem);
+            let o = self.rw.create_at(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&[off]), result: result_ty, ..Default::default() }, self.at);
             return self.r(o);
         }
         let mut offsets = vec![0i64; shape.len()];
@@ -289,7 +290,8 @@ impl Emu<'_, '_, '_> {
         sizes[shape.len() - 1] = 1;
         let strides = vec![1i64; shape.len()];
         let result = Type::vector(&sizes, &[], elem);
-        let o = self.rw.create_at(&vector::ExtractStridedSliceOp { source: v, offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&strides), result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let o = self.rw.create_at(&vector::ExtractStridedSliceOp { source: v, offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&strides), result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -303,7 +305,8 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(&t) else { return v };
         s.pop();
         let result = Type::vector(&s, &[], t.element_type().owned());
-        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -313,7 +316,8 @@ impl Emu<'_, '_, '_> {
         let Some(mut s) = vshape(&t) else { return v };
         s.push(1);
         let result = Type::vector(&s, &[], t.element_type().owned());
-        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result, ..Default::default() }, self.at);
+        let result_ty = self.rw.ssa().interners().legacy_ty(&result);
+        let o = self.rw.create_at(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, self.at);
         self.r(o)
     }
 
@@ -322,12 +326,12 @@ impl Emu<'_, '_, '_> {
         let dt = self.ty(dest);
         let rank = vshape(&dt).map_or(1, |s| s.len());
         let o = if matches!(self.ty(src), Type::Integer { .. }) {
-            self.rw.create_at(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: dt, ..Default::default() }, self.at)
+            self.rw.create_at(&vector::InsertOp { value_to_store: src, dest, static_position: Attribute::dense_i64(&[off]), result: self.rw.ssa().interners().legacy_ty(&dt), ..Default::default() }, self.at)
         } else {
             let mut offsets = vec![0i64; rank];
             offsets[rank - 1] = off;
             let strides = vec![1i64; rank];
-            self.rw.create_at(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: Attribute::int_array(&offsets), strides: Attribute::int_array(&strides), result: dt, ..Default::default() }, self.at)
+            self.rw.create_at(&vector::InsertStridedSliceOp { value_to_store: src, dest, offsets: Attribute::int_array(&offsets), strides: Attribute::int_array(&strides), result: self.rw.ssa().interners().legacy_ty(&dt), ..Default::default() }, self.at)
         };
         self.r(o)
     }

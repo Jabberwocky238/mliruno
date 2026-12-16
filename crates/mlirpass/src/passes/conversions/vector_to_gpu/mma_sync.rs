@@ -193,8 +193,8 @@ fn read(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()> {
     let t = rw.ssa().op(op).get::<vector::TransferReadOp>()?;
     let pm = perm_map(&t.permutation_map)?;
     let mut ld = shared_memory(&rw.ty_of(t.base)) && tile_width(&w) == 128;
-    let shape = fixed_dims(&t.vector)?;
-    let eb = bits(t.vector.element_type());
+    let shape = fixed_dims(rw.ssa().interners().legacy_type(t.vector))?;
+    let eb = bits(rw.ssa().interners().legacy_type(t.vector).element_type());
     if !minor_identity(&pm) && (eb != 16 || shape[1] < 8 || shape[0] * eb < 128) {
         ld = false;
     }
@@ -213,7 +213,7 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
     if tiles == 0 {
         return None;
     }
-    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let result_ty = Ty::INDEX;
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     // lane 号 → 矩阵坐标（MLIR `getLaneIdToLdMatrixMatrixCoord`）
     let per128 = 128 / eb;
@@ -240,12 +240,13 @@ fn ldmatrix(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t:
 /// 逐寄存器（转置时逐元素）读（MLIR `createNonLdMatrixLoads`）
 fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp, t: &vector::TransferReadOp, pm: &AffineMap) -> Option<()> {
     let f = reg_type(w)?;
-    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let result_ty = Ty::INDEX;
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let vt = operand_type(&f);
     let ve = vt.element_type().owned();
     let fill = rw.create_value(&arith::Constant { value: Attribute::from(Const { ty: ve.clone(), values: vec![Scalar::zero(&ve)?], elements: false }), result: ve.clone(), ..Default::default() }, op);
-    let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vt.clone(), ..Default::default() }, op);
+    let vector_ty = rw.ssa().interners().legacy_ty(&vt);
+    let mut result = rw.create_value(&vector::BroadcastOp { source: fill, vector: vector_ty, ..Default::default() }, op);
     let vshape = fixed_dims(&vt)?;
     if minor_identity(pm) {
         let loaded = if is_vec(&f.reg) { f.reg.clone() } else { Type::vector(&[1], &[], f.reg.clone()) };
@@ -253,8 +254,9 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
             let coords = lane_value_coord(w)?;
             let id = index(rw, i * f.per_reg, op);
             let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
-            let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: loaded.clone(), ..Default::default() }, op);
-            result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i]), result: vt.clone(), ..Default::default() }, op);
+            let result_ty = rw.ssa().interners().legacy_ty(&loaded);
+            let el = rw.create_value(&vector::LoadOp { base: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
+            result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i]), result: rw.ssa().interners().legacy_ty(&vt), ..Default::default() }, op);
         }
     } else {
         let loaded = if is_vec(&f.reg) { f.reg.element_type().owned() } else { f.reg.clone() };
@@ -265,7 +267,7 @@ fn plain_loads(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId, w: &Warp,
                 let idx = xfer_indices(rw, pm, &t.indices, &coords, &[lane, id], op);
                 let result_ty = rw.ssa().interners().legacy_ty(&loaded);
                 let el = rw.create_value(&memref::LoadOp { memref: t.base, indices: idx, result: result_ty, ..Default::default() }, op);
-                result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i, j]), result: vt.clone(), ..Default::default() }, op);
+                result = rw.create_value(&vector::InsertOp { value_to_store: el, dest: result, static_position: Attribute::dense_i64(&[i, j]), result: rw.ssa().interners().legacy_ty(&vt), ..Default::default() }, op);
             }
         }
     }
@@ -281,13 +283,14 @@ fn write(rw: &mut Rewriter<'_, '_>, map: &Mapping, op: OpId) -> Option<()> {
     let f = reg_type(&w)?;
     let vt = operand_type(&f);
     let pm = perm_map(&t.permutation_map)?;
-    let result_ty = rw.ssa().interners().legacy_ty(rw.ssa().interners().legacy_type(Ty::INDEX));
+    let result_ty = Ty::INDEX;
     let lane = rw.create_value(&gpu::LaneIdOp { result: result_ty, ..Default::default() }, op);
     let row = Type::vector(&[f.per_reg], &[], vt.element_type().owned());
     for i in 0..fixed_dims(&vt)?[0] {
         let id = index(rw, i * f.per_reg, op);
         let coords = lane_value_coord(&w)?;
-        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: Attribute::dense_i64(&[i]), result: row.clone(), ..Default::default() }, op);
+        let result_ty = rw.ssa().interners().legacy_ty(&row);
+        let el = rw.create_value(&vector::ExtractOp { source: m, static_position: Attribute::dense_i64(&[i]), result: result_ty, ..Default::default() }, op);
         let idx = xfer_indices(rw, &pm, &t.indices, &coords, &[lane, id], op);
         rw.create(&vector::StoreOp { value_to_store: el, base: t.base, indices: idx, ..Default::default() }, op);
     }
@@ -322,7 +325,7 @@ fn extract(rw: &mut Rewriter<'_, '_>, map: &mut Mapping, op: OpId) -> Option<()>
         offsets: Attribute::int_array(&slice_off),
         sizes: Attribute::int_array(&shape),
         strides: Attribute::int_array(&[1, 1]),
-        result,
+        result: rw.ssa().interners().legacy_ty(&result),
         ..Default::default()
     };
     let v = rw.create_value(&n, op);

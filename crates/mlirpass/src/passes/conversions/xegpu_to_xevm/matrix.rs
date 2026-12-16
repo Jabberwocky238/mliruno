@@ -60,12 +60,13 @@ pub(super) fn lower(c: &mut Conv, b: &mut Build<'_, '_>, o: OpId) -> bool {
             None => {
                 let mut v = b.value(&xevm::BlockLoadOp { ptr, res: b.ssa.interners().legacy_ty(&int_ty), ..Default::default() }, at);
                 if int_ty != vec_ty {
-                    v = b.value(&mlirformat::dialects::vector::BitCastOp { source: v, result: vec_ty, ..Default::default() }, at);
+                    v = b.value(&mlirformat::dialects::vector::BitCastOp { source: v, result: b.ssa.interners().legacy_ty(&vec_ty), ..Default::default() }, at);
                 }
                 Conv::replace(b, o, v);
             }
             Some(d) => {
-                let d = if vec_ty != int_ty { b.value(&mlirformat::dialects::vector::BitCastOp { source: d, result: int_ty, ..Default::default() }, at) } else { d };
+                let result_ty = b.ssa.interners().legacy_ty(&int_ty);
+                let d = if vec_ty != int_ty { b.value(&mlirformat::dialects::vector::BitCastOp { source: d, result: result_ty, ..Default::default() }, at) } else { d };
                 b.op(&xevm::BlockStoreOp { ptr, val: d, ..Default::default() }, at);
                 b.ssa.op_mut(o).erase();
             }

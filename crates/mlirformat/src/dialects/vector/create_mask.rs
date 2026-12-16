@@ -8,5 +8,5 @@ use super::*;
 pub struct CreateMaskOp {
     #[dtype(is = index)]
     pub mask_dim_sizes: Vec<ValueId>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

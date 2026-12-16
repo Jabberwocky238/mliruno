@@ -72,10 +72,10 @@ impl<'a> Rule<'a> for ShuffleTree {
 
     fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        if r.dest.dims().is_none_or(|d| d.len() != 1) || VectorType::try_from(&r.dest).is_ok_and(|v| v.is_scalable()) {
+        if rw.ssa().interners().legacy_type(r.dest).dims().is_none_or(|d| d.len() != 1) || VectorType::try_from(rw.ssa().interners().legacy_type(r.dest)).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
-        let Some(out_len) = len1(&r.dest) else { return false };
+        let Some(out_len) = len1(rw.ssa().interners().legacy_type(r.dest)) else { return false };
         // 每个元素：（来源 to_elements 在 `defs` 中的序号，结果序号）
         let mut defs: Vec<OpId> = Vec::new();
         let mut elems: Vec<(usize, usize)> = Vec::new();
@@ -96,7 +96,7 @@ impl<'a> Rule<'a> for ShuffleTree {
         if defs.len() == 1 && elems.iter().enumerate().all(|(i, &(_, k))| i == k) && elems.len() == in_lens[0] {
             return false;
         }
-        let elem_ty = r.dest.element_type().clone();
+        let elem_ty = rw.ssa().interners().legacy_type(r.dest).element_type().clone();
 
         // 各层的区间与宽度
         let levels = 1 + (usize::BITS - (defs.len() - 1).leading_zeros()).max(1) as usize;
@@ -165,7 +165,8 @@ impl<'a> Rule<'a> for ShuffleTree {
                     }
                 }
                 let vector = Type::vector(&[n as i64], &[], elem_ty.clone());
-                let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: Attribute::dense_i64(&mask), vector, ..Default::default() }, op);
+                let vector_ty = rw.ssa().interners().legacy_ty(&vector);
+                let s = rw.create_value(&vector::Shuffle { v1: inputs[i], v2: inputs[i + 1], mask: Attribute::dense_i64(&mask), vector: vector_ty, ..Default::default() }, op);
                 outs.push(s);
                 out_masks.push(mask);
             }

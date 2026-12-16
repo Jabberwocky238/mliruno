@@ -12,5 +12,5 @@ pub struct MultiDimReductionOp {
     pub kind: Attribute<'static>,
     #[attr(dense = "i64")]
     pub reduction_dims: Attribute<'static>,
-    pub dest: Type<'static>,
+    pub dest: Ty,
 }

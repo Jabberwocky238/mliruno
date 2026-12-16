@@ -71,13 +71,13 @@ pub(super) fn convert(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     } else if r.is::<vector::StepOp>() {
         step(c, op)
     } else if r.is::<vector::ShapeCastOp>() {
-        unary(c, op, |c, s, t| c.rw.create_value(&vector::ShapeCastOp { source: s, result: t, ..Default::default() }, op))
+        unary(c, op, |c, s, t| c.rw.create_value(&vector::ShapeCastOp { source: s, result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if r.is::<vector::BitCastOp>() {
-        unary(c, op, |c, s, t| c.rw.create_value(&vector::BitCastOp { source: s, result: t, ..Default::default() }, op))
+        unary(c, op, |c, s, t| c.rw.create_value(&vector::BitCastOp { source: s, result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if let Some(t) = r.get::<vector::TransposeOp>() {
         let perm = t.permutation.clone();
         c.info.opnd(op, 0).is_some_and(Layout::for_workgroup)
-            && unary(c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm.clone(), result: t, ..Default::default() }, op))
+            && unary(c, op, move |c, s, t| c.rw.create_value(&vector::TransposeOp { vector: s, permutation: perm.clone(), result: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op))
     } else if r.is::<vector::MultiDimReductionOp>() {
         multi_reduction(c, op)
     } else if r.is::<vector::ConstantMaskOp>() || r.is::<vector::CreateMaskOp>() {
@@ -281,7 +281,7 @@ fn broadcast(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let mut ps = Vec::new();
     for _ in 0..n / src.len().max(1) {
         for &s in &src {
-            ps.push(c.rw.create_value(&vector::BroadcastOp { source: s, vector: nt.clone(), ..Default::default() }, op));
+            ps.push(c.rw.create_value(&vector::BroadcastOp { source: s, vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op));
         }
     }
     c.st.set(c.rw.ssa().op(op).result(0), ps);
@@ -303,7 +303,7 @@ fn unary(c: &mut Cx<'_, '_, '_>, op: OpId, mut make: impl FnMut(&mut Cx<'_, '_, 
 fn interleave(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(i) = c.rw.ssa().op(op).get::<vector::InterleaveOp>() else { return false };
     let Some((_, _, nt, _)) = result_split(c, op) else { return false };
-    let ps = c.st.pieces(i.lhs).into_iter().zip(c.st.pieces(i.rhs)).map(|(l, r)| c.rw.create_value(&vector::InterleaveOp { lhs: l, rhs: r, result: nt.clone(), ..Default::default() }, op)).collect();
+    let ps = c.st.pieces(i.lhs).into_iter().zip(c.st.pieces(i.rhs)).map(|(l, r)| c.rw.create_value(&vector::InterleaveOp { lhs: l, rhs: r, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op)).collect();
     c.st.set(c.rw.ssa().op(op).result(0), ps);
     true
 }
@@ -320,8 +320,8 @@ fn deinterleave(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         if let Some(x) = dims.last_mut() {
             *x /= 2;
         }
-        let t = Type::vector(&dims, &[], d.res1.element_type().owned());
-        let n = c.rw.create(&vector::DeinterleaveOp { source: s, res1: t.clone(), res2: t, ..Default::default() }, op);
+        let t = Type::vector(&dims, &[], c.rw.ssa().interners().legacy_type(d.res1).element_type().owned());
+        let n = c.rw.create(&vector::DeinterleaveOp { source: s, res1: c.rw.ssa().interners().legacy_ty(&t), res2: c.rw.ssa().interners().legacy_ty(&t), ..Default::default() }, op);
         a.push(c.rw.ssa().op(n).result(0));
         b.push(c.rw.ssa().op(n).result(1));
     }
@@ -490,7 +490,7 @@ fn constant(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             let m = coords::bin(c.rw, Bin::Mul, o[i], s, op);
             acc = coords::bin(c.rw, Bin::Add, acc, m, op);
         }
-        let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: nt.clone(), ..Default::default() }, op);
+        let b = c.rw.create_value(&vector::BroadcastOp { source: acc, vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
         let h = c.rw.ssa().interners().legacy_ty(&nt);
         ps.push(c.rw.create_value(&arith::AddI { lhs: base, rhs: b, result: h, ..Default::default() }, op));
     }
@@ -574,14 +574,14 @@ fn store_matrix(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
 
 fn step(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(s) = c.rw.ssa().op(op).get::<vector::StepOp>() else { return false };
-    let Some(shape) = fixed_dims(&s.result) else { return false };
+    let Some(shape) = fixed_dims(c.rw.ssa().interners().legacy_type(s.result)) else { return false };
     let Some((l, _, nt, _)) = result_split(c, op) else { return false };
     let id = c.rw.create_value(&gpu::SubgroupIdOp { result: Ty::INDEX, ..Default::default() }, op);
     let Some(offs) = coords::coords(c.rw, &l, id, &shape, op) else { return false };
-    let steps = c.rw.create_value(&vector::StepOp { result: nt.clone(), ..Default::default() }, op);
+    let steps = c.rw.create_value(&vector::StepOp { result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
     let mut ps = Vec::new();
     for o in offs {
-        let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: nt.clone(), ..Default::default() }, op);
+        let b = c.rw.create_value(&vector::BroadcastOp { source: o[0], vector: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op);
         let h = c.rw.ssa().interners().legacy_ty(&nt);
         ps.push(c.rw.create_value(&arith::AddI { lhs: steps, rhs: b, result: h, ..Default::default() }, op));
     }
@@ -611,7 +611,7 @@ fn mask(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
             let nn = c.rw.create_value(&arith::MaxSI { lhs: adj, rhs: zero, result: Ty::INDEX, ..Default::default() }, op);
             dims.push(c.rw.create_value(&arith::MinSI { lhs: nn, rhs: dim, result: Ty::INDEX, ..Default::default() }, op));
         }
-        ps.push(c.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: nt.clone(), ..Default::default() }, op));
+        ps.push(c.rw.create_value(&vector::CreateMaskOp { mask_dim_sizes: dims, result: c.rw.ssa().interners().legacy_ty(&nt), ..Default::default() }, op));
     }
     c.st.set(res, ps);
     true
@@ -668,17 +668,17 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let red = ints(&m.reduction_dims);
     let srcs = c.st.pieces(m.source);
     let Some(sg_src) = fixed_dims(&ty(c, srcs[0])) else { return false };
-    let elem = m.dest.element_type().owned();
-    let scalar = fixed_dims(&m.dest).is_none();
-    let dst = match fixed_dims(&m.dest) {
+    let elem = c.rw.ssa().interners().legacy_type(m.dest).element_type().owned();
+    let scalar = fixed_dims(c.rw.ssa().interners().legacy_type(m.dest)).is_none();
+    let dst = match fixed_dims(c.rw.ssa().interners().legacy_type(m.dest)) {
         Some(d) => Type::vector(&layout.sg_shape_and_count(&d).0, &[], elem.clone()),
-        None => m.dest.clone(),
+        None => c.rw.ssa().interners().legacy_type(m.dest).clone(),
     };
-    let elem = if scalar { m.dest.clone() } else { elem };
+    let elem = if scalar { c.rw.ssa().interners().legacy_type(m.dest).clone() } else { elem };
     let mut locals = Vec::new();
     for &s in &srcs {
         let Some(n) = neutral(c, &dst, &kind, op) else { return false };
-        locals.push(c.rw.create_value(&vector::MultiDimReductionOp { source: s, acc: n, dest: dst.clone(), ..m.clone() }, op));
+        locals.push(c.rw.create_value(&vector::MultiDimReductionOp { source: s, acc: n, dest: c.rw.ssa().interners().legacy_ty(&dst), ..m.clone() }, op));
     }
     let cross: Vec<i64> = red.iter().copied().filter(|&d| sg_layout[d as usize] > 1 && sg_data[d as usize] < src_shape[d as usize]).collect();
     let accs = c.st.pieces(m.acc);
@@ -700,9 +700,9 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
         .iter()
         .map(|&l| {
             if scalar {
-                c.rw.create_value(&vector::BroadcastOp { source: l, vector: st_ty.clone(), ..Default::default() }, op)
+                c.rw.create_value(&vector::BroadcastOp { source: l, vector: c.rw.ssa().interners().legacy_ty(&st_ty), ..Default::default() }, op)
             } else {
-                c.rw.create_value(&vector::ShapeCastOp { source: l, result: st_ty.clone(), ..Default::default() }, op)
+                c.rw.create_value(&vector::ShapeCastOp { source: l, result: c.rw.ssa().interners().legacy_ty(&st_ty), ..Default::default() }, op)
             }
         })
         .collect();
@@ -738,7 +738,7 @@ fn multi_reduction(c: &mut Cx<'_, '_, '_>, op: OpId) -> bool {
     let Some(n) = neutral(c, &dst, &kind, op) else { return false };
     let mut ps = Vec::new();
     for (i, x) in loaded.into_iter().enumerate() {
-        let f = c.rw.create_value(&vector::MultiDimReductionOp { source: x, acc: n, dest: dst.clone(), ..m.clone() }, op);
+        let f = c.rw.create_value(&vector::MultiDimReductionOp { source: x, acc: n, dest: c.rw.ssa().interners().legacy_ty(&dst), ..m.clone() }, op);
         let Some(v) = combine(c, &kind, f, accs[i.min(accs.len() - 1)], op) else { return false };
         ps.push(v);
     }

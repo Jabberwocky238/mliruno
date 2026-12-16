@@ -21,7 +21,7 @@ pub struct ContractionOp {
     pub kind: Option<Attribute<'static>>,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 /// 开头字典里的属性名（MLIR 的 `getTraitAttrNames`）
@@ -73,10 +73,11 @@ impl<'a> IRParse<'a> for ContractionOp {
         let types = p.types()?;
         let [lhs_ty, rhs_ty, ..] = &types[..] else { return p.err("expected `,`") };
         p.expect_lit("into")?;
-        op.result = p.ty()?.into_static();
+        let result = p.ty()?.into_static();
+        op.result = ssa.interners().legacy_ty(&result);
         p.typed(ssa, op.lhs, lhs_ty.clone());
         p.typed(ssa, op.rhs, rhs_ty.clone());
-        p.typed(ssa, op.acc, op.result.clone());
+        p.typed(ssa, op.acc, result);
         Ok(op)
     }
 }
@@ -100,7 +101,7 @@ impl IRPrint for ContractionOp {
         }
         let mut out = format!(" {{{}}} {}, {}, {}", head.join(", "), p.value(self.lhs), p.value(self.rhs), p.value(self.acc));
         out.push_str(&p.attr_dict(&self.attrs, &TRAIT));
-        out.push_str(&format!(" : {}, {} into {}", ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty(), self.result));
+        out.push_str(&format!(" : {}, {} into {}", ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty(), ssa.interners().legacy_type(self.result)));
         out
     }
 }

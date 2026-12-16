@@ -308,13 +308,14 @@ fn drop_leading(t: &Type<'_>, n: usize) -> Option<Type<'static>> {
 fn cast_down(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, n: usize) -> ValueId {
     let t = ty(rw, v);
     let Some(to) = drop_leading(&t, n) else { return v };
-    rw.create_value(&vector::ShapeCastOp { source: v, result: to, ..Default::default() }, op)
+    rw.create_value(&vector::ShapeCastOp { source: v, result: rw.ssa().interners().legacy_ty(&to), ..Default::default() }, op)
 }
 
 /// 建降了秩的读，结果 `shape_cast` 回原类型并替换 `op`
 fn cast_back<'a, T: Op<'a>>(rw: &mut Rewriter<'_, 'a>, op: OpId, new: &T, orig: &Type<'static>) {
     let v = rw.create_value(new, op);
-    let back = rw.create_value(&vector::ShapeCastOp { source: v, result: orig.clone(), ..Default::default() }, op);
+    let result_ty = rw.ssa().interners().legacy_ty(&orig);
+    let back = rw.create_value(&vector::ShapeCastOp { source: v, result: result_ty, ..Default::default() }, op);
     rw.replace(op, &[back]);
 }
 
@@ -325,8 +326,8 @@ impl<'a> IndexedAccess<'a> for vector::LoadOp {
     fn indices(&self) -> &[ValueId] {
         &self.indices
     }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&self.result, true)
+    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
+        vector_accessed_rank(rw.ssa().interners().legacy_type(self.result), true)
     }
     fn inbounds(&self) -> bool {
         false
@@ -335,14 +336,15 @@ impl<'a> IndexedAccess<'a> for vector::LoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(&self.result, n).filter(|_| n > 0) else {
+        let n = rank_of(rw.ssa().interners().legacy_type(self.result)).saturating_sub(indices.len());
+        let Some(result) = drop_leading(rw.ssa().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
-        let new = Self { result, ..self.moved(memref, indices) };
-        cast_back(rw, op, &new, &self.result);
+        let new = Self { result: rw.ssa().interners().legacy_ty(&result), ..self.moved(memref, indices) };
+        let old = rw.ssa().interners().legacy_type(self.result).clone();
+        cast_back(rw, op, &new, &old);
     }
 }
 
@@ -353,8 +355,8 @@ impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
     fn indices(&self) -> &[ValueId] {
         &self.indices
     }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&self.result, false)
+    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
+        vector_accessed_rank(rw.ssa().interners().legacy_type(self.result), false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -363,16 +365,17 @@ impl<'a> IndexedAccess<'a> for vector::MaskedLoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(&self.result, n).filter(|_| n > 0) else {
+        let n = rank_of(rw.ssa().interners().legacy_type(self.result)).saturating_sub(indices.len());
+        let Some(result) = drop_leading(rw.ssa().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
-        cast_back(rw, op, &new, &self.result);
+        let new = Self { mask, pass_thru, result: rw.ssa().interners().legacy_ty(&result), ..self.moved(memref, indices) };
+        let old = rw.ssa().interners().legacy_type(self.result).clone();
+        cast_back(rw, op, &new, &old);
     }
 }
 
@@ -383,8 +386,8 @@ impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
     fn indices(&self) -> &[ValueId] {
         &self.indices
     }
-    fn accessed_rank(&self, _: &Rewriter<'_, '_>) -> usize {
-        vector_accessed_rank(&self.result, false)
+    fn accessed_rank(&self, rw: &Rewriter<'_, '_>) -> usize {
+        vector_accessed_rank(rw.ssa().interners().legacy_type(self.result), false)
     }
     fn inbounds(&self) -> bool {
         false
@@ -393,16 +396,17 @@ impl<'a> IndexedAccess<'a> for vector::ExpandLoadOp {
         Self { base, indices, ..self.clone() }
     }
     fn retarget(&self, op: OpId, memref: ValueId, indices: Vec<ValueId>, rw: &mut Rewriter<'_, 'a>) {
-        let n = rank_of(&self.result).saturating_sub(indices.len());
-        let Some(result) = drop_leading(&self.result, n).filter(|_| n > 0) else {
+        let n = rank_of(rw.ssa().interners().legacy_type(self.result)).saturating_sub(indices.len());
+        let Some(result) = drop_leading(rw.ssa().interners().legacy_type(self.result), n).filter(|_| n > 0) else {
             let new = self.moved(memref, indices);
             rw.update(op, &new);
             return;
         };
         let mask = cast_down(rw, op, self.mask, n);
         let pass_thru = cast_down(rw, op, self.pass_thru, n);
-        let new = Self { mask, pass_thru, result, ..self.moved(memref, indices) };
-        cast_back(rw, op, &new, &self.result);
+        let new = Self { mask, pass_thru, result: rw.ssa().interners().legacy_ty(&result), ..self.moved(memref, indices) };
+        let old = rw.ssa().interners().legacy_type(self.result).clone();
+        cast_back(rw, op, &new, &old);
     }
 }
 

@@ -280,13 +280,14 @@ impl<'a> Rule<'a> for PackScales {
                 offset = n - 4;
             }
             let elem = src_ty.element_type().owned();
-            let flat = rw.create_value(&vector::ShapeCastOp { source: src, result: Type::vector(&[n], &[], elem.clone()), ..Default::default() }, op);
+            let result_ty = rw.ssa().interners().legacy_ty(&Type::vector(&[n], &[], elem.clone()));
+            let flat = rw.create_value(&vector::ShapeCastOp { source: src, result: result_ty, ..Default::default() }, op);
             let slice = vector::ExtractStridedSliceOp {
                 source: flat,
                 offsets: Attribute::int_array(&[offset]),
                 sizes: Attribute::int_array(&[4]),
                 strides: Attribute::int_array(&[1]),
-                result: Type::vector(&[4], &[], elem),
+                result: rw.ssa().interners().legacy_ty(&Type::vector(&[4], &[], elem)),
                 ..Default::default()
             };
             let v = rw.create_value(&slice, op);

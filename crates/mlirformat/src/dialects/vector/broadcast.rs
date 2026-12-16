@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct BroadcastOp {
     pub source: ValueId,
-    pub vector: Type<'static>,
+    pub vector: Ty,
 }

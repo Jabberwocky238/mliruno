@@ -408,7 +408,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
                 let mut columns: Vec<Vec<ValueId>> = Vec::new();
                 for &v in &operands {
                     let et = l.rw.ssa().value(v).ty().element_type().owned();
-                    let t = l.rw.create_at(&vector::ToElementsOp { source: v, elements: vec![et; n], ..Default::default() }, l.at);
+                    let t = l.rw.create_at(&vector::ToElementsOp { source: v, elements: vec![l.rw.ssa().interners().legacy_ty(&et); n], ..Default::default() }, l.at);
                     columns.push(l.rw.ssa().op(t).results().to_vec());
                 }
                 let elem_res = res.element_type().owned();
@@ -418,7 +418,7 @@ fn run(b: &Behaviors, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, math: bo
                     outs.push(l.scalar(&kind, &xs, &elem_res));
                 }
                 let dest = l.rw.ssa().value(operands[0]).ty().owned().with_element(elem_res);
-                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest, ..Default::default() }, l.at);
+                let f = l.rw.create_at(&vector::FromElementsOp { elements: outs, dest: l.rw.ssa().interners().legacy_ty(&dest), ..Default::default() }, l.at);
                 l.v(f)
             }
             None => l.scalar(&kind, &operands, &res),

@@ -91,19 +91,19 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         let transpose = pm.dims > 0 && pm.results.first() == Some(&AffineExpr::Dim(pm.dims - 1));
         let res = r.result(0);
         let mut mapped = res;
-        let mut elem = alloc::format!("{}", t.vector.element_type());
+        let mut elem = alloc::format!("{}", rw.ssa().interners().legacy_type(t.vector).element_type());
         let frag = frag_type(cx, rw, op);
         let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
         if users.len() == 1 {
             let u = rw.ssa().op(users[0]);
             let signed = u.is::<arith::ExtSI>();
             if signed || u.is::<arith::ExtUI>() {
-                let w = t.vector.element_type().int_width().map_or(8, |x| x.0);
+                let w = rw.ssa().interners().legacy_type(t.vector).element_type().int_width().map_or(8, |x| x.0);
                 elem = format!("{}i{w}", if signed { "s" } else { "u" });
                 mapped = u.result(0);
             }
         }
-        let shape = fixed_dims(&t.vector).unwrap_or_default();
+        let shape = fixed_dims(rw.ssa().interners().legacy_type(t.vector)).unwrap_or_default();
         let load = gpu::SubgroupMmaLoadMatrixOp {
             src_memref: t.base,
             indices: t.indices.clone(),
@@ -147,8 +147,8 @@ pub(super) fn convert(cx: PassCx<'_>, rw: &mut Rewriter<'_, '_>, map: &mut Mappi
         map.set(rw.ssa().op(op).result(0), v);
     } else if let Some(b) = r.get::<vector::BroadcastOp>() {
         let frag = frag_type(cx, rw, op);
-        let shape = fixed_dims(&b.vector).unwrap_or_default();
-        let ty = mma_type(&shape, &format!("{}", b.vector.element_type()), frag);
+        let shape = fixed_dims(rw.ssa().interners().legacy_type(b.vector)).unwrap_or_default();
+        let ty = mma_type(&shape, &format!("{}", rw.ssa().interners().legacy_type(b.vector).element_type()), frag);
         let old = r.result(0);
         let res_ty = rw.ssa().interners().legacy_ty(&ty);
         let v = rw.create_value(&gpu::SubgroupMmaConstantMatrixOp { value: b.source, res: res_ty, ..Default::default() }, op);

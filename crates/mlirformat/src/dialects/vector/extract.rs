@@ -11,5 +11,5 @@ pub struct ExtractOp {
     pub dynamic_position: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_position: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

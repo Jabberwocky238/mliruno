@@ -13,6 +13,6 @@ pub struct ScanOp {
     #[attr(int = "i64")]
     pub reduction_dim: Attribute<'static>,
     pub inclusive: Attribute<'static>,
-    pub dest: Type<'static>,
-    pub accumulated_value: Type<'static>,
+    pub dest: Ty,
+    pub accumulated_value: Ty,
 }

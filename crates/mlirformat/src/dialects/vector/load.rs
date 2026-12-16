@@ -13,5 +13,5 @@ pub struct LoadOp {
     pub nontemporal: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

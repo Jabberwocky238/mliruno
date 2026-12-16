@@ -72,12 +72,13 @@ fn value(rw: &Rewriter<'_, '_>, o: OpId) -> ValueId {
 
 /// `vector.load` 整读，`select` 时再按掩码与 passthru 合并（MLIR `createVectorLoadForMaskedLoad`）
 fn load(rw: &mut Rewriter<'_, '_>, r: &vector::MaskedLoadOp, select: bool, at: At) -> ValueId {
-    let l = rw.create_at(&vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }, at);
+    let result_ty = r.result;
+    let l = rw.create_at(&vector::LoadOp { base: r.base, indices: r.indices.clone(), result: result_ty, ..Default::default() }, at);
     let l = value(rw, l);
     if !select {
         return l;
     }
-    let result_ty = rw.ssa().interners().legacy_ty(&r.result);
+    let result_ty = r.result;
     let s = rw.create_at(&arith::Select { condition: r.mask, true_value: l, false_value: r.pass_thru, result: result_ty, ..Default::default() }, at);
     value(rw, s)
 }
@@ -117,8 +118,8 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
             return true;
         }
         let (Some((meta, rank)), Some((static_strides, _)), Some(shape)) = (StridedMetadata::op(rw.ssa(), r.base, &base_ty), strides_and_offset(&base_ty), base_ty.dims()) else { return false };
-        let n = r.result.element_count().unwrap_or(1) as i64;
-        let bits = i64::from(r.result.element_type().bit_width().unwrap_or(32));
+        let n = rw.ssa().interners().legacy_type(r.result).element_count().unwrap_or(1) as i64;
+        let bits = i64::from(rw.ssa().interners().legacy_type(r.result).element_type().bit_width().unwrap_or(32));
         let m = rw.create(&meta, op);
         let res = rw.ssa().op(m).results().to_vec();
         let pick = |s: i64, v: ValueId| if s == Dim::DYNAMIC { Ofr::V(v) } else { Ofr::C(s) };
@@ -158,7 +159,7 @@ impl<'a> Rule<'a> for BufferMaskedLoad {
         let unaligned = value(rw, unaligned);
         let cond = rw.create_at(&arith::AndI { lhs: oob, rhs: unaligned, result: Ty::I1, ..Default::default() }, at);
         let cond = value(rw, cond);
-        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().interners().legacy_type(r.result).clone()], op);
         let mut attrs = r.attrs.clone();
         attrs.push(NamedAttr { name: Str::from(String::from(NEEDS_MASK)), value: None });
         let keep = rw.create_at(&vector::MaskedLoadOp { attrs, ..r.clone() }, At::End(t));
@@ -184,7 +185,7 @@ impl<'a> Rule<'a> for FullMaskedLoad {
             return false;
         }
         let Some(cond) = full_mask(rw, r.mask) else { return false };
-        let (iff, t, e) = if_op(rw, cond, vec![r.result.clone()], op);
+        let (iff, t, e) = if_op(rw, cond, vec![rw.ssa().interners().legacy_type(r.result).clone()], op);
         let l = load(rw, r, false, At::End(t));
         yield_(rw, vec![l], t);
         yield_(rw, vec![r.pass_thru], e.expect("有结果时建了 else 块"));

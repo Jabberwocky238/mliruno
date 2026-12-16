@@ -108,22 +108,22 @@ fn constant(rw: &mut Rewriter<'_, '_>, v: Scalar, ty: &Type<'static>, before: Op
 }
 
 fn extract(rw: &mut Rewriter<'_, '_>, v: ValueId, pos: &[i64], result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(pos), result, ..Default::default() }, before)
+    rw.create_value(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(pos), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 fn insert(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, pos: &[i64], result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::InsertOp { value_to_store: v, dest, static_position: Attribute::dense_i64(pos), result, ..Default::default() }, before)
+    rw.create_value(&vector::InsertOp { value_to_store: v, dest, static_position: Attribute::dense_i64(pos), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 fn shape_cast(rw: &mut Rewriter<'_, '_>, v: ValueId, result: Type<'static>, before: OpId) -> ValueId {
-    rw.create_value(&vector::ShapeCastOp { source: v, result, ..Default::default() }, before)
+    rw.create_value(&vector::ShapeCastOp { source: v, result: rw.ssa().interners().legacy_ty(&result), ..Default::default() }, before)
 }
 
 /// `vector.extract_strided_slice`，步长全 1
 fn slice(rw: &mut Rewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], elem: &Type<'static>, before: OpId) -> ValueId {
     let strides = vec![1; offsets.len()];
     let result = Type::vector(sizes, &[], elem.clone());
-    let op = vector::ExtractStridedSliceOp { source: v, offsets: Attribute::int_array(offsets), sizes: Attribute::int_array(sizes), strides: Attribute::int_array(&strides), result, ..Default::default() };
+    let op = vector::ExtractStridedSliceOp { source: v, offsets: Attribute::int_array(offsets), sizes: Attribute::int_array(sizes), strides: Attribute::int_array(&strides), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
     rw.create_value(&op, before)
 }
 
@@ -131,7 +131,7 @@ fn slice(rw: &mut Rewriter<'_, '_>, v: ValueId, offsets: &[i64], sizes: &[i64], 
 fn insert_slice(rw: &mut Rewriter<'_, '_>, v: ValueId, dest: ValueId, offsets: &[i64], before: OpId) -> ValueId {
     let strides = vec![1; offsets.len()];
     let result = rw.ssa().value(dest).ty().clone().into_static();
-    let op = vector::InsertStridedSliceOp { value_to_store: v, dest, offsets: Attribute::int_array(offsets), strides: Attribute::int_array(&strides), result, ..Default::default() };
+    let op = vector::InsertStridedSliceOp { value_to_store: v, dest, offsets: Attribute::int_array(offsets), strides: Attribute::int_array(&strides), result: rw.ssa().interners().legacy_ty(&result), ..Default::default() };
     rw.create_value(&op, before)
 }
 
@@ -462,7 +462,8 @@ impl<'a> Rule<'a> for ScalingExt {
         let scale = scale_to_f32(rw, r.scale, op);
         let pair = vec1(2, &out_elem);
         if !out_vec {
-            let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vec1(1, &in_elem), ..Default::default() }, op);
+            let vector_ty = rw.ssa().interners().legacy_ty(&vec1(1, &in_elem));
+            let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
             let res_ty = rw.ssa().interners().legacy_ty(&pair);
             let e = rw.create_value(&amdgpu::ScaledExtPackedOp { source: cast, scale, index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = extract(rw, e, &[0], out_elem, op);
@@ -522,7 +523,8 @@ impl<'a> Rule<'a> for ScalingTrunc {
         let out_width = i64::from(32 / width(&out_elem));
         let packed = vec1(out_width, &out_elem);
         if !out_vec {
-            let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vec1(1, &in_elem), ..Default::default() }, op);
+            let vector_ty = rw.ssa().interners().legacy_ty(&vec1(1, &in_elem));
+            let cast = rw.create_value(&vector::BroadcastOp { source: r.input, vector: vector_ty, ..Default::default() }, op);
             let res_ty = rw.ssa().interners().legacy_ty(&packed);
             let t = rw.create_value(&amdgpu::PackedScaledTruncOp { source: cast, scale, index: Attribute::integer(0, I32), res: res_ty, ..Default::default() }, op);
             let v = extract(rw, t, &[0], out_elem, op);
@@ -545,7 +547,8 @@ impl<'a> Rule<'a> for ScalingTrunc {
                     let part = slice(rw, flat, &[i], &[ow], &in_elem, op);
                     rw.create_value(&amdgpu::PackedScaledTruncOp { source: part, scale: uniform, index: Attribute::integer(0, I32), res: rw.ssa().interners().legacy_ty(&packed), ..Default::default() }, op)
                 } else {
-                    let mut t = rw.create_value(&vector::BroadcastOp { source: zero_s, vector: packed.clone(), ..Default::default() }, op);
+                    let vector_ty = rw.ssa().interners().legacy_ty(&packed);
+                    let mut t = rw.create_value(&vector::BroadcastOp { source: zero_s, vector: vector_ty, ..Default::default() }, op);
                     let mut j = 0;
                     while j < ow {
                         let iw = 2.min(ow - j);

@@ -14,7 +14,7 @@ pub struct Shuffle {
     pub v2: ValueId,
     #[attr(dense = "i64")]
     pub mask: Attribute<'static>,
-    pub vector: Type<'static>,
+    pub vector: Ty,
 }
 
 /// 结果类型：首维为 mask 长度（至少 1），后接 `v1` 除首维外的各维（0 维时没有）
@@ -44,7 +44,7 @@ impl<'a> IRParse<'a> for Shuffle {
         p.expect(",")?;
         let v2_ty = p.ty()?.into_static();
         let Some(t) = result_type(&v1_ty, n) else { return p.err("expected vector type") };
-        op.vector = t;
+        op.vector = ssa.interners().legacy_ty(&t);
         p.typed(ssa, op.v1, v1_ty.clone());
         p.typed(ssa, op.v2, v2_ty.clone());
         Ok(op)

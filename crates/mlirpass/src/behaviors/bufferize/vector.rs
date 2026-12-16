@@ -5,7 +5,7 @@
 use crate::BufferizeError;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, Type, ValueId, VectorType};
+use mlircontext::{Dim, OpId, ShapedType, Ty, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, bufferization, vector};
 use mlirformat::Def;
 
@@ -172,7 +172,8 @@ impl<'a> Bufferize<'a> for vector::MaskOp {
         b.rw().create(&vector::YieldOp { operands: kept.clone(), ..Default::default() }, y);
         b.rw().erase(y);
         let types: Vec<Type<'static>> = kept.iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
-        let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: types, ..Default::default() }, op);
+        let results_ty: Vec<Ty> = (&types).iter().map(|t| b.rw().ssa().interners().legacy_ty(t)).collect();
+        let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: results_ty, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.mask_region, dst);
         let mut news = b.ssa().op(new).results().to_vec().into_iter();

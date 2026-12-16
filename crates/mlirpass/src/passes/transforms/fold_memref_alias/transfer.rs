@@ -41,8 +41,8 @@ impl Transfer for vector::TransferReadOp {
     fn masked(&self) -> bool {
         !self.mask.is_empty()
     }
-    fn vector_type(&self, _: &Rewriter<'_, '_>) -> Type<'static> {
-        self.vector.clone()
+    fn vector_type(&self, rw: &Rewriter<'_, '_>) -> Type<'static> {
+        rw.ssa().interners().legacy_type(self.vector).clone()
     }
     fn moved(&self, base: ValueId, indices: Vec<ValueId>, permutation_map: Attribute<'static>) -> Self {
         Self { base, indices, permutation_map, ..self.clone() }

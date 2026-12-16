@@ -6,5 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct StepOp {
-    pub result: Type<'static>,
+    pub result: Ty,
 }

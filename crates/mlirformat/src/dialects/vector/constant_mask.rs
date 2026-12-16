@@ -8,5 +8,5 @@ use super::*;
 pub struct ConstantMaskOp {
     #[attr(dense = "i64")]
     pub mask_dim_sizes: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

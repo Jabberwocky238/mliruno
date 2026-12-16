@@ -12,5 +12,5 @@ pub struct ReductionOp {
     pub kind: Attribute<'static>,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub dest: Type<'static>,
+    pub dest: Ty,
 }

@@ -13,5 +13,5 @@ pub struct ExpandLoadOp {
     pub pass_thru: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

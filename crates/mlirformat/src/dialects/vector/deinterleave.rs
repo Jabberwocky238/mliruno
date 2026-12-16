@@ -7,7 +7,7 @@ use super::*;
 )]
 pub struct DeinterleaveOp {
     pub source: ValueId,
-    pub res1: Type<'static>,
+    pub res1: Ty,
     #[dtype(eq = res1)]
-    pub res2: Type<'static>,
+    pub res2: Ty,
 }

@@ -7,5 +7,5 @@ use super::*;
 )]
 pub struct ShapeCastOp {
     pub source: ValueId,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

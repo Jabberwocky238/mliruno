@@ -9,5 +9,5 @@ pub struct ScalableExtractOp {
     pub source: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'static>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }

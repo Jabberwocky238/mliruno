@@ -242,7 +242,7 @@ impl Conv {
         let e = t.element_type().clone();
         if to.shape().is_none() {
             let rank = t.shape().map_or(0, <[Dim]>::len);
-            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: e.clone(), ..Default::default() });
+            let mut x = c.put(b, &vector::ExtractOp { source: v, static_position: Attribute::dense_array(64, &alloc::vec![0i64; rank]), result: b.ssa.interners().legacy_ty(&e), ..Default::default() });
             if matches!(e, Type::Index) {
                 let h = b.ssa.interners().legacy_ty(&to);
                 x = c.put(b, &arith::IndexCastUI { input: x, out: h, ..Default::default() });
@@ -254,10 +254,10 @@ impl Conv {
         }
         let mut x = v;
         if t.shape() != to.shape() {
-            x = c.put(b, &vector::ShapeCastOp { source: x, result: vec_of(lanes(to), e.clone()), ..Default::default() });
+            x = c.put(b, &vector::ShapeCastOp { source: x, result: b.ssa.interners().legacy_ty(&vec_of(lanes(to), e.clone())), ..Default::default() });
         }
         if &e != to.element_type() {
-            x = c.put(b, &vector::BitCastOp { source: x, result: to.clone(), ..Default::default() });
+            x = c.put(b, &vector::BitCastOp { source: x, result: b.ssa.interners().legacy_ty(&to), ..Default::default() });
         }
         x
     }
@@ -315,14 +315,14 @@ impl Conv {
             } else if oe != nt {
                 x = b.value(&arith::Bitcast { input: x, out: b.ssa.interners().legacy_ty(&oe), ..Default::default() }, at);
             }
-            b.value(&vector::BroadcastOp { source: x, vector: ot, ..Default::default() }, at)
+            b.value(&vector::BroadcastOp { source: x, vector: b.ssa.interners().legacy_ty(&ot), ..Default::default() }, at)
         } else {
             let mut x = new;
             if ot.shape() != nt.shape() {
-                x = b.value(&vector::ShapeCastOp { source: x, result: Type::vector(&ot.dims().unwrap_or_default(), &[], nt.element_type().clone()), ..Default::default() }, at);
+                x = b.value(&vector::ShapeCastOp { source: x, result: b.ssa.interners().legacy_ty(&Type::vector(&ot.dims().unwrap_or_default(), &[], nt.element_type().clone())), ..Default::default() }, at);
             }
             if ot.element_type() != nt.element_type() {
-                x = b.value(&vector::BitCastOp { source: x, result: ot, ..Default::default() }, at);
+                x = b.value(&vector::BitCastOp { source: x, result: b.ssa.interners().legacy_ty(&ot), ..Default::default() }, at);
             }
             x
         };

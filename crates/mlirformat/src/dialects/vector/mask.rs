@@ -12,7 +12,7 @@ pub struct MaskOp {
     pub passthru: Vec<ValueId>,
     #[name = "maskRegion"]
     pub mask_region: RegionId,
-    pub results: Vec<Type<'static>>,
+    pub results: Vec<Ty>,
 }
 
 impl<'a> IRParse<'a> for MaskOp {
@@ -39,11 +39,11 @@ impl<'a> IRParse<'a> for MaskOp {
         p.expect(":")?;
         let mask_ty = p.ty()?.into_static();
         if p.eat("->") {
-            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+            op.results = p.arrow_types()?.iter().map(|t| ssa.interners().legacy_ty(t)).collect();
         }
         p.typed(ssa, op.mask, mask_ty.clone());
         if let Some(&v) = op.passthru.first() {
-            let Some(t) = op.results.first().cloned() else { return p.err("expects a result if passthru operand is provided") };
+            let Some(t) = op.results.first().map(|&t| ssa.interners().legacy_type(t).clone()) else { return p.err("expects a result if passthru operand is provided") };
             p.typed(ssa, v, t.clone());
         }
         Ok(op)
@@ -64,7 +64,7 @@ impl IRPrint for MaskOp {
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         out.push_str(&format!(" : {}", ssa.value(self.mask).ty()));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results.iter().map(|&t| ssa.interners().legacy_type(t).clone()).collect::<Vec<_>>())));
         }
         out
     }
