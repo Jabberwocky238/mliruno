@@ -1346,7 +1346,7 @@ fn alloca_scope(d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::AllocaScopeOp) ->
     b.op(&llvm::BrOp { dest: blocks[0], ..Default::default() }, At::End(current));
     let last = *blocks.last().expect("作用域有块");
     if let Some(ret) = b.ssa.block(last).last_op()
-        && b.ssa.op(ret).get::<memref::AllocaScopeReturnOp>().is_some()
+        && b.ssa.op(ret).is::<memref::AllocaScopeReturnOp>()
     {
         let vals = b.ssa.op(ret).operands().to_vec();
         b.op(&llvm::StackRestoreOp { ptr: save, ..Default::default() }, At::Before(ret));

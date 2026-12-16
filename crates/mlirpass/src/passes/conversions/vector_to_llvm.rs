@@ -125,7 +125,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
     use mlirformat::At;
     let Some(&r) = ssa.op(module).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op(o).get::<vector::PrintOp>().is_some()).collect();
+    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op(o).is::<vector::PrintOp>()).collect();
     if prints.is_empty() {
         return;
     }

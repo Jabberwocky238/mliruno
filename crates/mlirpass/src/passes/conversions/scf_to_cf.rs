@@ -119,7 +119,7 @@ fn yields_to(b: &mut Build<'_, '_>, blocks: &[BlockId], dest: BlockId) -> Vec<Op
     let mut brs = Vec::new();
     for &blk in blocks {
         let Some(t) = b.ssa.block(blk).last_op() else { continue };
-        if b.ssa.op(t).get::<scf::YieldOp>().is_none() {
+        if !b.ssa.op(t).is::<scf::YieldOp>() {
             continue;
         }
         let vals = b.ssa.op(t).operands().to_vec();
@@ -223,7 +223,7 @@ fn lower_do_while(b: &mut Build<'_, '_>, op: OpId, w: &scf::While) -> bool {
     let after = b.ssa.region(w.after).blocks().to_vec();
     let [blk] = after[..] else { return false };
     let Some(y) = b.ssa.block(blk).first_op() else { return false };
-    if b.ssa.block(blk).last_op() != Some(y) || b.ssa.op(y).get::<scf::YieldOp>().is_none() || b.ssa.op(y).operands() != b.ssa.block(blk).args() {
+    if b.ssa.block(blk).last_op() != Some(y) || !b.ssa.op(y).is::<scf::YieldOp>() || b.ssa.op(y).operands() != b.ssa.block(blk).args() {
         return false;
     }
     let pre = b.ssa.op(op).parent_block().expect("op 在块里");

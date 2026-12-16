@@ -2045,7 +2045,7 @@ fn edge_bounds(ssa: &SsaCfg<'_>, mut from: mlircontext::BlockId, mut to: mlircon
                 _ => (0, top),
             };
         }
-        if ssa.op(t).get::<llvm::BrOp>().is_none() {
+        if !ssa.op(t).is::<llvm::BrOp>() {
             break;
         }
         let [u] = ssa.block(from).preds() else { break };

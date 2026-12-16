@@ -130,7 +130,7 @@ fn no_mem_effects() -> Attribute<'static> {
 
 /// `op` 最近的符号表（module / gpu.module）的顶层块
 fn table_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<mlircontext::BlockId> {
-    let t = ssa.op(op).ancestors().find(|&p| ssa.op(p).get::<builtin::ModuleOp>().is_some() || ssa.op(p).get::<gpu::GPUModuleOp>().is_some())?;
+    let t = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<builtin::ModuleOp>() || ssa.op(p).is::<gpu::GPUModuleOp>())?;
     let &r = ssa.op(t).regions().first()?;
     ssa.region(r).blocks().first().copied()
 }

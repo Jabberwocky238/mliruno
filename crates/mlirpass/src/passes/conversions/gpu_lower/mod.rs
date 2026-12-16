@@ -81,7 +81,7 @@ impl Lower {
         }
         let Some(&r) = ssa.op(m).regions().first() else { return };
         let Some(&top) = ssa.region(r).blocks().first() else { return };
-        let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some()).collect();
+        let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !ssa.op(f).attrs().iter().any(|a| a.name == EMIT_C_INTERFACE) {
                 ssa.op_mut(f).attrs_mut().push(NamedAttr { name: Str::from(EMIT_C_INTERFACE), value: None });
@@ -92,7 +92,7 @@ impl Lower {
     /// `root` 里的每个 `gpu.module` 转到 `v`
     #[allow(clippy::too_many_arguments)]
     fn run<'a>(&self, pass: &str, v: Vendor, runtime: Runtime, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).get::<gpu::GPUModuleOp>().is_some()).collect();
+        let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()).collect();
         let types = self.types(v);
         // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
         let mut pre = Canonicalize::new().top_down(false);

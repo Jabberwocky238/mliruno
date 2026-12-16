@@ -298,7 +298,7 @@ fn ibinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: IBin, lhs: ValueId, rhs: Valu
                 .iter()
                 .filter(|w| {
                     let o = ssa.op(w.op);
-                    !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                    !(o.is::<mlirformat::dialects::builtin::UnrealizedConversionCast>() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
                 })
                 .count();
             if users != 1 {
@@ -1210,7 +1210,7 @@ impl<'a> Rule<'a> for VInsert {
                 && matches!(l.rt, aarch64::DataReg::Gpr(g) if g.wide && g.num.is_none())
                 && let [su] = e.rw.ssa().value(s).uses()
                 && let cast = su.op
-                && e.rw.ssa().op(cast).get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some()
+                && e.rw.ssa().op(cast).is::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
                 && e.rw.ssa().op(cast).results().iter().all(|&c| e.rw.ssa().value(c).uses().iter().all(|u| u.op == op))
             {
                 let ld = aarch64::Ldr { rt: aarch64::DataReg::Fpr(Fpr { size: FpSize::D, num: None }), ..l };
@@ -1825,7 +1825,7 @@ fn live_uses(e: &Emit<'_, '_, '_>, v: ValueId) -> usize {
         .iter()
         .filter(|w| {
             let o = ssa.op(w.op);
-            !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+            !(o.is::<mlirformat::dialects::builtin::UnrealizedConversionCast>() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
         })
         .count()
 }

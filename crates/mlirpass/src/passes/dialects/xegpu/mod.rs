@@ -22,7 +22,7 @@ pub use wg_to_sg::XeGPUWgToSgDistribute;
 
 /// 外层 `gpu.module` 的 `#xevm.target` 的芯片名（MLIR `xegpu::getChipStr`；没写 `chip` 时为默认 `bmg`）
 pub(crate) fn chip(ssa: &SsaCfg<'_>, op: OpId) -> Option<String> {
-    let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).get::<gpu::GPUModuleOp>().is_some())?;
+    let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<gpu::GPUModuleOp>())?;
     let g = ssa.op(m).get::<gpu::GPUModuleOp>()?;
     let Some(Attribute::Array(targets)) = &g.targets else { return None };
     targets.iter().find_map(|t| match t {

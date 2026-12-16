@@ -73,7 +73,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
     };
     let Some(&r) = ssa.op(m).regions().first() else { return Vec::new() };
     let Some(&top) = ssa.region(r).blocks().first() else { return Vec::new() };
-    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).get::<gpu::Func>().is_some()).collect();
+    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<gpu::Func>()).collect();
     let mut out = Vec::new();
     let desc = FuncToLlvm::new(*t);
     for o in funcs {
@@ -141,7 +141,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
             }
         }
         // gpu.return → func.return
-        let rets: Vec<OpId> = b.ssa.op(o).preorder().filter(|&x| b.ssa.op(x).get::<gpu::ReturnOp>().is_some()).collect();
+        let rets: Vec<OpId> = b.ssa.op(o).preorder().filter(|&x| b.ssa.op(x).is::<gpu::ReturnOp>()).collect();
         for x in rets {
             let operands = b.ssa.op(x).operands().to_vec();
             b.op(&func::Return { operands, ..Default::default() }, At::Before(x));
@@ -218,7 +218,7 @@ fn expanded(t: &LlvmTypes, ty: &Type<'_>) -> usize {
 pub(super) fn fix_arg_attrs(ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, lowered: &[Lowered]) {
     let Some(&r) = ssa.op(m).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };
-    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
+    let funcs: Vec<OpId> = ssa.block(top).ops().filter(|&o| ssa.op(o).is::<llvm::LLVMFuncOp>()).collect();
     for l in lowered {
         let Some(Attribute::Array(dicts)) = &l.arg_attrs else { continue };
         if l.inputs.iter().all(|ty| expanded(t, ty) == 1) {

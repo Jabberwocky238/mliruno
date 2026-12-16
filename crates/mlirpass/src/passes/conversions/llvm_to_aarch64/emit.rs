@@ -1318,11 +1318,11 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
             if name == "builtin.unrealized_conversion_cast" {
                 return true;
             }
-            if op.get::<mlirformat::dialects::llvm::ICmpOp>().is_some() {
+            if op.is::<mlirformat::dialects::llvm::ICmpOp>() {
                 return op.results().iter().all(|&r| ssa.value(r).uses().iter().all(|u| u.op == at));
             }
             if name.starts_with("llvm.") {
-                return op.get::<mlirformat::dialects::llvm::ConstantOp>().is_some();
+                return op.is::<mlirformat::dialects::llvm::ConstantOp>();
             }
             !matches!(name, "aarch64.bl" | "aarch64.blr" | "aarch64.invoke" | "aarch64.svc")
                 && op.regions().is_empty()

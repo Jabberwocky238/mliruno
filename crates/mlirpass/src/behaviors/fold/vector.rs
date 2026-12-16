@@ -574,7 +574,7 @@ impl<'a> Fold<'a> for vector::ToElementsOp {
         if let Some(fe) = ssa.op(d).get::<vector::FromElementsOp>() {
             return Some(fe.elements.iter().map(|&v| Folded::Value(v)).collect());
         }
-        if ssa.op(d).get::<vector::ShapeCastOp>().is_some() {
+        if ssa.op(d).is::<vector::ShapeCastOp>() {
             return None;
         }
         let b = ssa.op(d).get::<vector::BroadcastOp>()?;

@@ -72,7 +72,7 @@ impl Pass for GpuToLlvm {
         let ops: Vec<OpId> = ssa
             .op(root)
             .preorder()
-            .filter(|&o| ssa.op(o).name().starts_with("gpu.") && !ssa.op(o).ancestors().any(|p| ssa.op(p).get::<gpu::GPUModuleOp>().is_some()))
+            .filter(|&o| ssa.op(o).name().starts_with("gpu.") && !ssa.op(o).ancestors().any(|p| ssa.op(p).is::<gpu::GPUModuleOp>()))
             .collect();
         let mut b = Build::new(ssa, cx.dialects());
         let g = Lower { t, kernel_bare: self.kernel_bare, intersperse: self.intersperse };
@@ -82,7 +82,7 @@ impl Pass for GpuToLlvm {
             }
         }
         // 改写后没人用的类型转换
-        let casts: Vec<OpId> = b.ssa.op(root).preorder().filter(|&o| b.ssa.op(o).get::<UnrealizedConversionCast>().is_some()).collect();
+        let casts: Vec<OpId> = b.ssa.op(root).preorder().filter(|&o| b.ssa.op(o).is::<UnrealizedConversionCast>()).collect();
         for &o in casts.iter().rev() {
             if b.ssa.op(o).exists() && b.ssa.op(o).results().iter().all(|&r| !b.ssa.value(r).has_uses()) {
                 b.ssa.op_mut(o).erase();
@@ -111,7 +111,7 @@ fn field_pos(k: usize, rank: usize) -> Vec<i64> {
 
 /// `op` 所在模块的顶层块
 fn module_block(ssa: &SsaCfg<'_>, op: OpId) -> Option<BlockId> {
-    let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).get::<builtin::ModuleOp>().is_some())?;
+    let m = ssa.op(op).ancestors().find(|&p| ssa.op(p).is::<builtin::ModuleOp>())?;
     let &r = ssa.op(m).regions().first()?;
     ssa.region(r).blocks().first().copied()
 }

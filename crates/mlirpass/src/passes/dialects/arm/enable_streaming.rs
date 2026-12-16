@@ -161,7 +161,7 @@ impl Pass for EnableArmStreaming {
             return Err(PassError::new(self.name(), "`if-required-by-ops` and `if-scalable-and-supported` are mutually exclusive"));
         }
         let Some(streaming) = self.streaming.attr() else { return Ok(()) };
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some()).collect();
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if !self.wanted(ssa, f) {
                 continue;

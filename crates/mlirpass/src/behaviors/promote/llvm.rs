@@ -94,7 +94,7 @@ impl<'a> SlotAccess<'a> for llvm::LifetimeEndOp {
 impl<'a> SlotAccess<'a> for llvm::InvariantStartOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
         let token = ssa.op(op).result(0);
-        let only_end = ssa.value(token).uses().iter().all(|u| ssa.op(u.op).get::<llvm::InvariantEndOp>().is_some());
+        let only_end = ssa.value(token).uses().iter().all(|u| ssa.op(u.op).is::<llvm::InvariantEndOp>());
         (self.ptr == slot && only_end).then_some(Access::Discard)
     }
 }

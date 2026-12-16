@@ -1323,7 +1323,7 @@ impl Isa for Aarch64 {
     }
 
     fn tuple_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<TupleOp> {
-        if ssa.op(op).get::<aarch64::VTuple>().is_some() {
+        if ssa.op(op).is::<aarch64::VTuple>() {
             return Some(TupleOp::Make);
         }
         ssa.op(op).get::<aarch64::VTupleGet>().map(|g| TupleOp::Get(g.index))
@@ -1348,7 +1348,7 @@ impl Isa for Aarch64 {
     /// `bl <符号>` → `b <符号>`（`aarch64.tail_b`），`blr <Xn>` → `br x16 / x17`（`aarch64.tail_br`）；隐式读参数寄存器与读回的 x30
     /// `bl`，以及跳转地址在 x0–x17 的 `blr`（尾声不恢复这些寄存器，拆完栈帧地址还在）
     fn can_tail_call(&self, ssa: &SsaCfg<'_>, call: OpId) -> bool {
-        if ssa.op(call).get::<aarch64::Bl>().is_some() {
+        if ssa.op(call).is::<aarch64::Bl>() {
             return true;
         }
         ssa.op(call).get::<aarch64::Blr>().is_some_and(|blr| matches!(reg_of(ssa.value(blr.rn).ty()), Some((RegClass::Int, Some(n))) if n <= 17))

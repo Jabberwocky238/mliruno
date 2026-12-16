@@ -220,7 +220,7 @@ fn try_trivial(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, cfg: &Cfg, l: &Loop) -> boo
         let mut b = cfg.blocks[l.header];
         let mut ok = false;
         for _ in 0..8 {
-            let pure = ssa.block(b).ops().all(|o| o == t || ssa.op(o).get::<llvm::BrOp>().is_some() || side_effect_free(cx, ssa, o));
+            let pure = ssa.block(b).ops().all(|o| o == t || ssa.op(o).is::<llvm::BrOp>() || side_effect_free(cx, ssa, o));
             if !pure {
                 break;
             }

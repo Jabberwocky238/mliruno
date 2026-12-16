@@ -129,7 +129,7 @@ fn reg_offset(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> Option<(ValueId, V
                 .iter()
                 .filter(|w| {
                     let o = ssa.op(w.op);
-                    !(o.get::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
+                    !(o.is::<mlirformat::dialects::builtin::UnrealizedConversionCast>() && o.results().iter().all(|&r| !ssa.value(r).has_uses()))
                 })
                 .count()
                 == 1
@@ -184,10 +184,10 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
             || v.defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>().is_some_and(|k| {
                 k.inputs.first().and_then(|&x| ssa.value(x).defining_op()).is_some_and(|d| {
                     let o = ssa.op(d);
-                    o.get::<aarch64::Ldrb>().is_some()
-                        || o.get::<aarch64::Ldrh>().is_some()
-                        || o.get::<aarch64::LdrbReg>().is_some()
-                        || o.get::<aarch64::LdrhReg>().is_some()
+                    o.is::<aarch64::Ldrb>()
+                        || o.is::<aarch64::Ldrh>()
+                        || o.is::<aarch64::LdrbReg>()
+                        || o.is::<aarch64::LdrhReg>()
                         || o.get::<aarch64::Ldr>().is_some_and(|l| matches!(l.rt, aarch64::DataReg::Gpr(g) if !g.wide))
                         || o.get::<aarch64::Ubfm>().is_some_and(|s| s.immr == 0)
                         || o.is::<aarch64::AndImm>()
@@ -195,7 +195,7 @@ pub(super) fn only_sext(rw: &Rewriter<'_, '_>, op: OpId, ldrs: bool) -> bool {
             })
     };
     let signed_use = |o: OpId| {
-        ssa.op(o).get::<llvm::SExtOp>().is_some()
+        ssa.op(o).is::<llvm::SExtOp>()
             || ldrs
                 && ssa.op(o).get::<llvm::ICmpOp>().is_some_and(|c| match c.predicate {
                     P::Slt | P::Sle | P::Sgt | P::Sge => true,

@@ -548,7 +548,7 @@ fn post_index(ssa: &mut SsaCfg<'_>, region: RegionId, dialects: &mlirformat::Dia
             let pre = || {
                 let cur: Vec<OpId> = ssa.block(b).ops().collect();
                 let at = cur.iter().position(|&x| x == o)?;
-                let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (ssa.op(*x).get::<AddImm>().is_some() || ssa.op(*x).get::<a64::SubImm>().is_some()))?;
+                let x = cur[..at].iter().rev().copied().find(|x| uses.contains(x) && (ssa.op(*x).is::<AddImm>() || ssa.op(*x).is::<a64::SubImm>()))?;
                 let r = ssa.op(x).result(0);
                 ssa.value(r).uses().iter().all(|u| cur.iter().position(|&y| y == u.op).is_none_or(|p| p > at)).then_some(x)
             };

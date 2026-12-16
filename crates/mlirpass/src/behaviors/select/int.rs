@@ -230,7 +230,7 @@ fn not_to_zext(rw: &Rewriter<'_, '_>, n: ValueId, blk: Option<mlircontext::Block
 fn single_mul(rw: &Rewriter<'_, '_>, v: ValueId, like: OpId) -> bool {
     let ssa = rw.ssa();
     ssa.value(v).uses().len() == 1
-        && ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).get::<llvm::MulOp>().is_some() && ssa.op(d).parent_block() == ssa.op(like).parent_block())
+        && ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).is::<llvm::MulOp>() && ssa.op(d).parent_block() == ssa.op(like).parent_block())
 }
 
 /// 乘法 `mul` 只被一个 add / sub 用、合成乘加时给出那个 add / sub。`same_block` 只在乘法那边决定留不留时要：留下之后
@@ -925,7 +925,7 @@ impl<'a> Select<'a> for llvm::ZExtOp {
         let res = e.rw().ssa().op(op).result(0);
         if let [u] = e.rw().ssa().value(res).uses()
             && let user = u.op
-            && e.rw().ssa().op(user).get::<llvm::MulOp>().is_some()
+            && e.rw().ssa().op(user).is::<llvm::MulOp>()
             && fused_mul(e.rw(), user, true).is_none()
             && mul_u32_parts(e, user).is_some_and(|p| p.iter().any(|s| matches!(*s, U32Src::Llvm(_, Some(z)) if z == op)))
         {

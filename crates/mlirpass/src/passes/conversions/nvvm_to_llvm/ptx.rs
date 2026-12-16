@@ -132,7 +132,7 @@ impl Ptx {
             return Some(());
         }
         let reg = match v {
-            Some(v) if b.ssa.value(v).defining_op().is_some_and(|d| b.ssa.op(d).get::<llvm::ConstantOp>().is_some()) => 'n',
+            Some(v) if b.ssa.value(v).defining_op().is_some_and(|d| b.ssa.op(d).is::<llvm::ConstantOp>()) => 'n',
             _ => reg_of_type(ty)?,
         };
         match (m, v) {

@@ -120,7 +120,7 @@ impl<X: RvXlen> SelectTarget for ArithRiscvSelect<X> {
     }
 
     fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        ssa.op(o).get::<func::FuncOp>().is_some()
+        ssa.op(o).is::<func::FuncOp>()
     }
 
     fn is_source(&self, name: &str) -> bool {

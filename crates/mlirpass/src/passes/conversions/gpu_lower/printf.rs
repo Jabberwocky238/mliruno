@@ -120,7 +120,7 @@ pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes
     if runtime == Runtime::Unknown && !nvvm {
         return;
     }
-    let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).get::<gpu::PrintfOp>().is_some()).collect();
+    let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).is::<gpu::PrintfOp>()).collect();
     if ops.is_empty() {
         return;
     }

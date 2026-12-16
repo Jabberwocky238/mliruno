@@ -68,7 +68,7 @@ impl Pass for SlpVectorize {
             let children = isolated_children(ctx, ssa, op);
             return run_each(self, cx, ssa, children, exec);
         }
-        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_none() {
+        if !ssa.op(op).is::<llvm::LLVMFuncOp>() {
             return Ok(());
         }
         match self.target {

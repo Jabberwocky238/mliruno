@@ -39,7 +39,7 @@ impl Pass for LinalgInlineScalarOperands {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).get::<linalg::Generic>().is_some()).collect();
+        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Generic>()).collect();
         for op in work {
             inline_scalars(cx, ssa, op);
         }

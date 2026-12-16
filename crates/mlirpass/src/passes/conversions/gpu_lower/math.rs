@@ -235,7 +235,7 @@ fn approx(ssa: &SsaCfg<'_>, o: OpId) -> bool {
 
 fn is_func(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    op.get::<func::FuncOp>().is_some() || op.get::<llvm::LLVMFuncOp>().is_some() || op.get::<gpu::Func>().is_some()
+    op.is::<func::FuncOp>() || op.is::<llvm::LLVMFuncOp>() || op.is::<gpu::Func>()
 }
 
 /// 模块 `m` 里的 math op 换成调用
@@ -370,7 +370,7 @@ pub(super) fn lower_native(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, con
         for t in &tys {
             fname.push_str(&mangle(t));
         }
-        let Some(table) = b.ssa.op(o).ancestors().find(|&p| b.ssa.op(p).get::<builtin::ModuleOp>().is_some() || b.ssa.op(p).get::<gpu::GPUModuleOp>().is_some()) else { continue };
+        let Some(table) = b.ssa.op(o).ancestors().find(|&p| b.ssa.op(p).is::<builtin::ModuleOp>() || b.ssa.op(p).is::<gpu::GPUModuleOp>()) else { continue };
         let Some(&r) = b.ssa.op(table).regions().first() else { continue };
         let Some(&top) = b.ssa.region(r).blocks().first() else { continue };
         let fty = Cursor::fixed_type(&format!("!llvm.func<{ty} ({})>", tys.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ")));

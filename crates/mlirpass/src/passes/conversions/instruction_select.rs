@@ -28,7 +28,7 @@ pub trait SelectTarget: Send + Sync {
 
     /// op `o` 的转换轮次：0 其余的 op，1 标量常量的铺满（倒着做），2 常量
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
-        if ssa.op(o).get::<llvm::ConstantOp>().is_some() { 2 } else { 0 }
+        if ssa.op(o).is::<llvm::ConstantOp>() { 2 } else { 0 }
     }
 
     /// 规则做完后结果没人用就删掉的 llvm op（拼结构体的 `insertvalue` 链与它的起点等）
@@ -47,7 +47,7 @@ pub trait SelectTarget: Send + Sync {
 
     /// 函数 op（缺省 `llvm.func`；arith → riscv 是 `func.func`）
     fn is_func(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()
+        ssa.op(o).is::<llvm::LLVMFuncOp>()
     }
 
     /// 函数体选完后还剩就报错的源方言 op（缺省 `llvm.*`）

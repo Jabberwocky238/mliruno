@@ -54,7 +54,7 @@ impl Pass for ArmSmeVectorLegalization {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         self.pre.run(cx, ssa, op, exec)?;
-        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).get::<func::FuncOp>().is_some()).collect();
+        let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             if convertible(ssa, f) {
                 legalize(cx, &self.behaviors, ssa, f);

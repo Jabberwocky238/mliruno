@@ -117,9 +117,9 @@ impl Annotator {
 
     /// 带 `cache_control` 的 `llvm.load` / `llvm.store`：改用注解过的指针，去掉该属性（上游 `LLVMLoadStoreToOCLPattern`）
     pub(super) fn load_store(&mut self, b: &mut Build<'_, '_>, o: OpId) -> bool {
-        let (load, idx) = if b.ssa.op(o).get::<llvm::LoadOp>().is_some() {
+        let (load, idx) = if b.ssa.op(o).is::<llvm::LoadOp>() {
             (true, 0)
-        } else if b.ssa.op(o).get::<llvm::StoreOp>().is_some() {
+        } else if b.ssa.op(o).is::<llvm::StoreOp>() {
             (false, 1)
         } else {
             return false;

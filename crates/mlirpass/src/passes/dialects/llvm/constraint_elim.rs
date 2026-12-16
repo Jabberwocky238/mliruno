@@ -202,7 +202,7 @@ fn decompose(fl: Flags, ssa: &SsaCfg<'_>, v: ValueId, depth: usize) -> Decomp {
     }
     if fl.loopinv {
         // cttz ≤ 位宽
-        if op.get::<llvm::CountTrailingZerosOp>().is_some()
+        if op.is::<llvm::CountTrailingZerosOp>()
             && let Some(w) = width(ssa.value(v).ty())
         {
             return Decomp { lin: Lin::var(v), facts: alloc::vec![Lin::var(v).add(&Lin::konst(i128::from(w)), -1)], ..Default::default() };

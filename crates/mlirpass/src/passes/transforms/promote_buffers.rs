@@ -126,7 +126,7 @@ impl PromoteBuffersToStack {
             if ctx.has_trait(ssa.op(parent).data(), Traits::AUTOMATIC_ALLOCATION_SCOPE) && !Self::leaves(ssa, ctx, region, &aliases) {
                 return true;
             }
-            if h.sequential_loop(parent) || ssa.op(parent).get::<scf::ParallelOp>().is_some() || ssa.op(parent).get::<scf::ForallOp>().is_some() || !h.known_control_flow(parent) {
+            if h.sequential_loop(parent) || ssa.op(parent).is::<scf::ParallelOp>() || ssa.op(parent).is::<scf::ForallOp>() || !h.known_control_flow(parent) {
                 return false;
             }
             block = ssa.op(parent).parent_block();

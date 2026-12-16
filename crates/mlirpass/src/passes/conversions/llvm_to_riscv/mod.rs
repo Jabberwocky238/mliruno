@@ -150,7 +150,7 @@ impl<X: RvXlen> SelectTarget for RiscvSelect<X> {
 
     /// 常量最后；`llvm.resume` 也最后（要落地块已转换，取它的异常指针）
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
-        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() { 2 } else { 0 }
+        if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() { 2 } else { 0 }
     }
 
     fn prologue(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, behaviors: &Behaviors) -> Result<bool, PassError> {

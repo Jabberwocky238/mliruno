@@ -40,7 +40,7 @@ impl Pass for LinalgFoldIntoElementwise {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).get::<linalg::Elementwise>().is_some()).collect();
+        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).is::<linalg::Elementwise>()).collect();
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）
             let mut cur = op;

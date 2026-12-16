@@ -210,7 +210,7 @@ impl Pass for AttachTarget {
         let mut modules = Vec::new();
         for r in regions {
             for &b in ssa.region(r).blocks() {
-                modules.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).get::<gpu::GPUModuleOp>().is_some()));
+                modules.extend(ssa.block(b).ops().filter(|&o| ssa.op(o).is::<gpu::GPUModuleOp>()));
             }
         }
         for m in modules {

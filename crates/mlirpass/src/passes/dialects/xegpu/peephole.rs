@@ -62,7 +62,7 @@ impl Pass for XeGPUPeepholeOptimizer {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let supported = ssa.op(op).preorder().any(|o| ssa.op(o).get::<gpu::Func>().is_some() && block_io(chip(ssa, o).as_deref()));
+        let supported = ssa.op(op).preorder().any(|o| ssa.op(o).is::<gpu::Func>() && block_io(chip(ssa, o).as_deref()));
         if !supported {
             return Ok(());
         }

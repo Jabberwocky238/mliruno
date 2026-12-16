@@ -68,7 +68,7 @@ impl Pass for FuncToLlvm {
         // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
         let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
         let this = &me;
-        if ssa.op(op).get::<func::FuncOp>().is_some() {
+        if ssa.op(op).is::<func::FuncOp>() {
             return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）").at(op));
         }
         let name = this.name();
@@ -285,7 +285,7 @@ impl FuncToLlvm {
     fn enclosing_bare(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
         let mut cur = ssa.op(o).parent_op();
         while let Some(p) = cur {
-            if ssa.op(p).get::<func::FuncOp>().is_some() || ssa.op(p).get::<llvm::LLVMFuncOp>().is_some() {
+            if ssa.op(p).is::<func::FuncOp>() || ssa.op(p).is::<llvm::LLVMFuncOp>() {
                 return has_attr(ssa.op(p).attrs(), BARE_PTR);
             }
             cur = ssa.op(p).parent_op();

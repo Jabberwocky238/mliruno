@@ -537,7 +537,7 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
 /// 删掉本次转换物化出来、最后没人用的 cast（连锁删）：同 MLIR 转换结束时丢弃没有使用者的物化
 /// `keep` 已排好序
 pub(super) fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], keep: &[OpId]) {
-    let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<UnrealizedConversionCast>().is_some() && keep.binary_search(&o).is_err()).collect();
+    let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>() && keep.binary_search(&o).is_err()).collect();
     loop {
         let before = casts.len();
         casts.retain(|&o| {
@@ -556,7 +556,7 @@ pub(super) fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], k
 
 /// `root` 内部（`skip` 的内部除外）现有的 cast，排好序：转换前记下，转换后 [`drop_dead_casts`] 不动它们
 pub(super) fn casts_before(ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Vec<OpId> {
-    let mut v: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<UnrealizedConversionCast>().is_some()).collect();
+    let mut v: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
     v.sort_unstable();
     v
 }

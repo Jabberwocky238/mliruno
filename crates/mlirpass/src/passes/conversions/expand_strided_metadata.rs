@@ -499,7 +499,7 @@ impl<'a> Ex<'_, '_, 'a> {
             return Some(out);
         }
         // 源是另一个 extract_strided_metadata 的基缓冲（0 维）：基缓冲就是它，偏移 0
-        if self.b.ssa.op(d).get::<memref::ExtractStridedMetadataOp>().is_some() {
+        if self.b.ssa.op(d).is::<memref::ExtractStridedMetadataOp>() {
             let base = self.b.ssa.op(d).result(0);
             let zero = self.cst(0);
             return Some(alloc::vec![base, zero]);

@@ -169,7 +169,7 @@ impl Pass for DiScopeForLlvmFunc {
                 set_loc(ssa, o, &Location::Fused { metadata: Some(sp), locs: alloc::vec![loc] });
                 continue;
             }
-            let Some(func) = ssa.op(o).ancestors().find(|a| ssa.op(*a).get::<llvm::LLVMFuncOp>().is_some()) else { continue };
+            let Some(func) = ssa.op(o).ancestors().find(|a| ssa.op(*a).is::<llvm::LLVMFuncOp>()) else { continue };
             let func_loc = loc_of(ssa, func);
             let scope = match &func_loc {
                 Location::Fused { metadata: Some(m), .. } if m.starts_with("#llvm.di_subprogram<") => Some(m.clone()),

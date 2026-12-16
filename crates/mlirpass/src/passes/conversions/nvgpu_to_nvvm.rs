@@ -42,7 +42,7 @@ impl Pass for NvgpuToNvvm {
             }
             let o = canonical(&mut b, o).unwrap_or(o);
             let mut e = Em { b: &mut b, t, at: At::Before(o) };
-            if e.b.ssa.op(o).get::<nvgpu::TruncfOp>().is_some() {
+            if e.b.ssa.op(o).is::<nvgpu::TruncfOp>() {
                 let _ = e.truncf(o);
             } else {
                 let _ = e.extf(o);

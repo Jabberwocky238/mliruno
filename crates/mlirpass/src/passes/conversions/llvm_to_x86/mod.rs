@@ -108,7 +108,7 @@ impl SelectTarget for X86Select {
     /// 铺满倒着做：`shufflevector` 没人用就删，它删了 `insertelement` 也没人用；还要用的铺满转换时下标、元素常量都还在
     fn round(&self, ssa: &SsaCfg<'_>, o: OpId) -> u8 {
         // `llvm.resume` 也最后：要落地块已转换（取它的异常指针）
-        if ssa.op(o).get::<llvm::ConstantOp>().is_some() || ssa.op(o).get::<llvm::ResumeOp>().is_some() {
+        if ssa.op(o).is::<llvm::ConstantOp>() || ssa.op(o).is::<llvm::ResumeOp>() {
             2
         } else if const_like(ssa, o) {
             1
@@ -125,7 +125,7 @@ impl SelectTarget for X86Select {
 /// 常量，或标量常量铺满各道：`insertelement(poison / undef / zero, 常量, 0)` 与以它为源、掩码全 0 的 `shufflevector`
 fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let op = ssa.op(o);
-    if op.get::<llvm::ConstantOp>().is_some() {
+    if op.is::<llvm::ConstantOp>() {
         return true;
     }
     let seed = |v: mlircontext::ValueId| -> bool {
@@ -135,7 +135,7 @@ fn const_like(ssa: &SsaCfg<'_>, o: OpId) -> bool {
             && ssa.value(i.value).defining::<llvm::ConstantOp>().is_some()
             && ssa.value(i.position).defining::<llvm::ConstantOp>().is_some_and(|c| (matches!(&c.value, mlircontext::Attribute::Int { .. }) && c.value.as_i64() == Some(0)))
     };
-    if op.get::<llvm::InsertElementOp>().is_some() {
+    if op.is::<llvm::InsertElementOp>() {
         return seed(op.result(0));
     }
     op.get::<llvm::ShuffleVectorOp>().is_some_and(|s| {

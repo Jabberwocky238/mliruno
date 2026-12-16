@@ -175,7 +175,7 @@ fn linearize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, behaviors: &Behaviors, casts:
     let name = ssa.op(o).name();
     let constant = cx.ctx().has_trait(data, Traits::CONSTANT_LIKE);
     let vectorizable = cx.ctx().has_trait(data, Traits::VECTORIZABLE);
-    if !(name.starts_with("vector.") || constant || vectorizable) || ssa.op(o).get::<vector::ShapeCastOp>().is_some() {
+    if !(name.starts_with("vector.") || constant || vectorizable) || ssa.op(o).is::<vector::ShapeCastOp>() {
         return;
     }
     let touches = ssa.op(o).operands().iter().chain(ssa.op(o).results()).any(|&v| linearizable(ssa.value(v).ty()));

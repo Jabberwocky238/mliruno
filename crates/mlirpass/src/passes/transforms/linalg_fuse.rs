@@ -294,7 +294,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     let Some(inv) = inverse_permutation(&result_map) else { return false };
     let consumer_to_producer = inv.compose(&consumer_map);
     let (pblock_ops, cblock_ops) = (producer.body.clone(), consumer.body.clone());
-    let has_index = pblock_ops.iter().any(|&o| rw.ssa().op(o).get::<linalg::IndexOp>().is_some());
+    let has_index = pblock_ops.iter().any(|&o| rw.ssa().op(o).is::<linalg::IndexOp>());
 
     let fused = create_generic(rw, inputs, outputs, &maps, consumer.iterators.clone(), consumer.op);
     let region = body_region(rw, fused);
@@ -341,7 +341,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
     // 8. 克隆生产者函数体（不含 yield 与 index）
     let Some((&pyield, pbody)) = pblock_ops.split_last() else { return false };
     for &o in pbody {
-        if rw.ssa().op(o).get::<linalg::IndexOp>().is_none() {
+        if !rw.ssa().op(o).is::<linalg::IndexOp>() {
             rw.clone(o, &mut map, At::End(block));
         }
     }
@@ -519,7 +519,7 @@ fn result_dead(ssa: &SsaCfg<'_>, ge: &Gen, k: usize) -> bool {
     if ssa.op(user).results().iter().any(|&r| ssa.value(r).has_uses()) {
         return false;
     }
-    if ssa.op(user).get::<linalg::Yield>().is_none() {
+    if !ssa.op(user).is::<linalg::Yield>() {
         return false;
     }
     ssa.op(user).operands().get(k) == Some(&arg)
@@ -687,7 +687,7 @@ impl<'a> Rule<'a> for RemoveUnusedCycle {
             let cycle = u.op;
             let [r] = ssa.op(cycle).results() else { continue };
             let [cu] = ssa.value(*r).uses() else { continue };
-            if ssa.op(cu.op).get::<linalg::Yield>().is_none() || ssa.op(cu.op).operands().get(k) != Some(r) {
+            if !ssa.op(cu.op).is::<linalg::Yield>() || ssa.op(cu.op).operands().get(k) != Some(r) {
                 continue;
             }
             rw.replace(cycle, &[arg]);

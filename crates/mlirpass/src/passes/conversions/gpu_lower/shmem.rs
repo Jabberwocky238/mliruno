@@ -19,7 +19,7 @@ use crate::PassCx;
 const NVVM_SHARED_ALIGN_BITS: i64 = 128;
 
 pub(super) fn lower(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes, v: Vendor) {
-    let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).get::<gpu::DynamicSharedMemoryOp>().is_some()).collect();
+    let ops: Vec<OpId> = ssa.op(m).preorder().filter(|&o| ssa.op(o).is::<gpu::DynamicSharedMemoryOp>()).collect();
     if ops.is_empty() {
         return;
     }

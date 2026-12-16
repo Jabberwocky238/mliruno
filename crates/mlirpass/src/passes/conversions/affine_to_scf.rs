@@ -325,7 +325,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
 fn yields_to_scf(b: &mut Build<'_, '_>, r: RegionId) {
     for blk in b.ssa.region(r).blocks().to_vec() {
         let Some(t) = b.ssa.block(blk).last_op() else { continue };
-        if b.ssa.op(t).get::<affine::YieldOp>().is_none() {
+        if !b.ssa.op(t).is::<affine::YieldOp>() {
             continue;
         }
         let results = b.ssa.op(t).operands().to_vec();
@@ -459,7 +459,7 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let r = take_region(b, p.region, n, 0);
     let last = *b.ssa.region(r).blocks().last().expect("循环体有块");
     if let Some(t) = b.ssa.block(last).last_op()
-        && b.ssa.op(t).get::<affine::YieldOp>().is_some()
+        && b.ssa.op(t).is::<affine::YieldOp>()
     {
         let operands = b.ssa.op(t).operands().to_vec();
         // 建 op 只看 region 的个数：先借几个空 region 占位，建好后丢掉

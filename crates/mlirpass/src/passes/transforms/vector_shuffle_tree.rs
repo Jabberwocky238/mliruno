@@ -81,7 +81,7 @@ impl<'a> Rule<'a> for ShuffleTree {
         let mut elems: Vec<(usize, usize)> = Vec::new();
         for &e in &r.elements {
             let Def::Result(d, k) = ssa.value(e).def() else { return false };
-            if ssa.op(d).get::<vector::ToElementsOp>().is_none() {
+            if !ssa.op(d).is::<vector::ToElementsOp>() {
                 return false;
             }
             let i = defs.iter().position(|&x| x == d).unwrap_or_else(|| {
