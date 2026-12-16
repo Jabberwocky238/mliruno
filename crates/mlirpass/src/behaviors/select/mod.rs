@@ -332,6 +332,8 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     const LO: u8;
 
     fn rw(&mut self) -> &mut Rewriter<'s, 'a>;
+    /// 只读的 IR（`rw` 要可变借用；查常量、类型用这个）
+    fn ir(&self) -> &mlirformat::SsaCfg<'a>;
     /// 用 `with`（寄存器里的值）替换 `op` 的结果（还没转换的使用者经类型转换取回）
     fn replace(&mut self, op: OpId, with: &[ValueId]);
     /// 用 `parts`（一个 `i128` 结果的低半、高半，或调库函数的结果）替换 `op` 的结果
@@ -367,7 +369,9 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     /// 放在通用寄存器里的整数 / 指针的位宽；其余为 `None`
     fn width_of(t: &Type<'_>) -> Option<u32>;
     /// 值 `v` 的 [`Isel::width_of`]
-    fn value_width(&self, v: ValueId) -> Option<u32>;
+    fn value_width(&self, v: ValueId) -> Option<u32> {
+        Self::width_of(self.ir().value(v).ty())
+    }
     /// 放得进加减 / 比较的立即数
     fn imm_arith(k: i64) -> bool;
     /// 放得进与 / 或 / 异或的立即数
@@ -379,8 +383,14 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
     fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)>;
     /// `v` 是整数常量时的值
     fn const_wide(&self, v: ValueId) -> Option<i128>;
-    /// `v` 是整数常量时按其位宽规范化后的值
-    fn const_int(&self, v: ValueId) -> Option<i64>;
+    /// `v` 是整数常量（`llvm.mlir.constant`）时按其位宽规范化后的值：先按 64 位读（负数、超出 i64 的无符号写法都按
+    /// 2^64 回绕），再按 [`Isel::width_of`] 的位宽规范化；还认别的常量 op 的目标覆盖它（riscv）
+    fn const_int(&self, v: ValueId) -> Option<i64> {
+        let c = self.ir().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        let w = Self::width_of(&c.res)?;
+        let raw = c.value.int_at(&Type::int(64))?.signed() as i64;
+        Some(crate::passes::normalize(raw, w))
+    }
     /// llvm 类型的布局（指针宽由目标定：aarch64 / x86 64 位，riscv 是 XLEN）
     fn layout_ty(t: &Type<'_>) -> Option<crate::passes::LlvmTy>;
     /// getelementptr 的一个动态下标：`acc + v·scale`（`v` 还没转换；`scale` 非 0）

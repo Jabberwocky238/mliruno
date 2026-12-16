@@ -294,6 +294,10 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         self.e.rw
     }
 
+    fn ir(&self) -> &mlirformat::SsaCfg<'a> {
+        self.e.rw.ssa()
+    }
+
     fn replace(&mut self, op: OpId, with: &[ValueId]) {
         Cast::replace(self.e.rw, op, with);
     }
@@ -359,9 +363,6 @@ impl<'s, 'a, X: RvXlen, W: IntForm> Isel<'s, 'a> for RvIsel<'_, 's, 'a, X, W> {
         Class::of_xlen::<X>(t).and_then(Class::width)
     }
 
-    fn value_width(&self, v: ValueId) -> Option<u32> {
-        Self::width_of(self.e.rw.ssa().value(v).ty())
-    }
 
     fn layout_ty(t: &Type<'_>) -> Option<Ty> {
         Ty::of_xlen::<X::Ptr>(t)

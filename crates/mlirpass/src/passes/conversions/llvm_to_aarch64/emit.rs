@@ -766,6 +766,10 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         self.rw
     }
 
+    fn ir(&self) -> &mlirformat::SsaCfg<'a> {
+        self.rw.ssa()
+    }
+
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let c = Class::of(self.rw.ssa().value(v).ty())?;
@@ -1543,13 +1547,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
-    fn const_int(&self, v: ValueId) -> Option<i64> {
-        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
-        let w = Class::of(&c.res)?.width()?;
-        // 先按 64 位读（负数、超出 i64 的无符号写法都按 2^64 回绕），再按位宽规范化
-        let raw = c.value.int_at(&mlircontext::Type::int(64))?.signed() as i64;
-        Some(normalize(raw, w))
-    }
 
     fn li(&mut self, v: i64) -> ValueId {
         W::li(self, v)
@@ -1582,9 +1579,6 @@ impl<'s, 'a, W: Width> Isel<'s, 'a> for Emit<'_, 's, 'a, W> {
         Class::of(t).and_then(Class::width)
     }
 
-    fn value_width(&self, v: ValueId) -> Option<u32> {
-        Class::of(self.rw.ssa().value(v).ty()).and_then(Class::width)
-    }
 
     fn layout_ty(t: &Type<'_>) -> Option<Ty> {
         Ty::of(t)
