@@ -480,7 +480,7 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
         if g.inputs.iter().chain(&g.outputs).any(|&v| MemRefType::try_from(rw.ssa().value(v).ty()).is_ok()) {
             return false;
         }
-        let Some(names) = iterator_names(&g.iterator_types) else { return false };
+        let Some(names) = g.iterator_names() else { return false };
         if names.iter().any(|n| n != "parallel") {
             return false;
         }
@@ -554,17 +554,6 @@ impl<'a> Rule<'a> for MoveInitOperandsToInput {
         rw.replace(op, &results);
         true
     }
-}
-
-/// `[#linalg.iterator_type<parallel>, ..]` 的名字
-fn iterator_names(a: &Attribute<'_>) -> Option<Vec<alloc::string::String>> {
-    let Attribute::Array(xs) = a else { return None };
-    xs.iter()
-        .map(|x| match x {
-            Attribute::Extended { ext, .. } if &*ext.name == "linalg.iterator_type" => ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')).map(alloc::string::String::from),
-            _ => None,
-        })
-        .collect()
 }
 
 /// 去掉静态单位维的分组（MLIR `getReassociationMapForFoldingUnitDims`）：全是单位维时为空（收成零秩）

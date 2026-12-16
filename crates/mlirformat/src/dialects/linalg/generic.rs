@@ -19,16 +19,6 @@ pub struct Generic {
     pub result_tensors: Vec<Type<'static>>,
 }
 
-/// `[#linalg.iterator_type<parallel>, ..]` 的名字（`parallel`、`reduction`）
-pub(super) fn iterator_names(types: &Attribute<'_>) -> Option<Vec<String>> {
-    let Attribute::Array(xs) = types else { return None };
-    xs.iter()
-        .map(|x| match x {
-            Attribute::Extended { ext, .. } if &*ext.name == "linalg.iterator_type" => ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')).map(String::from),
-            _ => None,
-        })
-        .collect()
-}
 
 /// `["parallel", ..]` 转成 `[#linalg.iterator_type<parallel>, ..]`
 pub(super) fn iterator_types(names: &Attribute<'_>) -> Option<Attribute<'static>> {
@@ -84,7 +74,7 @@ impl IRPrint for Generic {
         if let Some(d) = &self.doc {
             out.push_str(&format!("doc = {d}, "));
         }
-        let names = iterator_names(&self.iterator_types).unwrap_or_default();
+        let names = self.iterator_names().unwrap_or_default();
         let names: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
         out.push_str(&format!("indexing_maps = {}, iterator_types = [{}]", self.indexing_maps, names.join(", ")));
         if let Some(l) = &self.library_call {
@@ -110,6 +100,13 @@ impl IRPrint for Generic {
 }
 
 impl Generic {
+    /// `iterator_types`（`[#linalg.iterator_type<parallel>, ..]`）各维的名字（`parallel`、`reduction`）；
+    /// 不是这种数组时为 `None`
+    pub fn iterator_names(&self) -> Option<Vec<String>> {
+        let Attribute::Array(xs) = &self.iterator_types else { return None };
+        xs.iter().map(|x| x.case_of("linalg.iterator_type").map(String::from)).collect()
+    }
+
     fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
         let args = ssa.region(self.region).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
         (0..args).map(|i| Some(String::from(if i < self.inputs.len() { "in" } else { "out" }))).collect()
