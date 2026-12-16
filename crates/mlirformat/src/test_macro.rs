@@ -5,7 +5,7 @@
 //!   （`#[dtype(reg = .., when = ..)]`）。
 //! - `mlir::affine_map!` / `mlir::affine_set!`：编译期解析的常量与运行时解析一致，并能与 `Attribute` 互转。
 
-use mlircontext::{AffineMap, AffineSet, Attribute, Context, Traits, Type, ValueId};
+use mlircontext::{AffineMap, AffineSet, Attribute, Context, Traits, Ty, ValueId};
 
 use crate::dialects::aarch64::{Gpr, Nzcv};
 use crate::dialects::riscv::Gpr as RvGpr;
@@ -22,7 +22,7 @@ pub struct AddI {
     #[name = "overflowFlags"]
     #[attr(dialect = "t.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
@@ -43,7 +43,7 @@ pub struct CmpI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[dtype(i1 = lhs)]
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 #[mlir::op(
@@ -51,7 +51,7 @@ pub struct CmpI {
     format = "attr-dict `:` type($result)"
 )]
 pub struct Arg {
-    pub result: Type<'static>,
+    pub result: Ty,
 }
 
 #[mlir::op(

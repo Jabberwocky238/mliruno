@@ -178,7 +178,7 @@ pub struct Field {
     pub arity: Arity,
     /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
     pub reg: bool,
-    /// 结果字段存驻留句柄 `Ty`（T45 S3b；否则存结构化的 `Type`）
+    /// 存驻留句柄 `Ty` 的字段：结果字段除寄存器外都是；宏合成的类型变量不是（存结构化的 `Type`）
     pub handle: bool,
     /// 条件隐式寄存器 operand（`#[dtype(reg = R, when = f)]`，字段为 `Option<ValueId>`）：字段 `f` 的
     /// `mlirformat::ImpliesReg` 为真时才有，读汇编 / 机器码时接上寄存器 `R` 的当前值；不出现在 asmfmt / mcfmt 里
@@ -423,8 +423,12 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
     let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
-    let handle = matches!(role, Role::Result { .. }) && last_segment(inner).as_deref() == Some("Ty");
-    let reg = matches!(role, Role::Result { .. }) && !matches!(last_segment(inner).as_deref(), Some("Type" | "Ty"));
+    let is_result = matches!(role, Role::Result { .. });
+    if is_result && last_segment(inner).as_deref() == Some("Type") {
+        return Err(Error::new_spanned(&f.ty, "结果字段存驻留句柄：写 `Ty`（`Option<Ty>`、`Vec<Ty>`），不写 `Type`；是属性就加 `#[attr]`"));
+    }
+    let handle = is_result && last_segment(inner).as_deref() == Some("Ty");
+    let reg = is_result && !handle;
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
@@ -695,12 +699,6 @@ fn from_op(s: &Schema) -> syn::Result<TokenStream> {
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
                     ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(itn.legacy_type(#list[#at]))?),
-                    ("results", Arity::One) if f.handle => quote!(#list[#at]),
-                    ("results", Arity::Optional) if f.handle => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| #list[i])),
-                    ("results", Arity::Variadic) if f.handle => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
-                    ("results", Arity::One) => quote!(itn.legacy_type(#list[#at]).clone()),
-                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| itn.legacy_type(#list[i]).clone())),
-                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|&t| itn.legacy_type(t).clone()).collect()),
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -853,10 +851,10 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str, from_op: TokenSt
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
             ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::context::ResultTy::Type(::mliruno::format::Reg::to_type(self.#id))); s.result_groups.push(1);),
-            ("results", Arity::One) => quote!(s.results.push(::mliruno::context::ResultTy::from(::core::clone::Clone::clone(&self.#id))); s.result_groups.push(1);),
+            ("results", Arity::One) => quote!(s.results.push(::mliruno::context::ResultTy::Ty(self.#id)); s.result_groups.push(1);),
             ("results", _) => quote! {
                 let n = s.results.len();
-                s.results.extend(self.#id.iter().cloned().map(::mliruno::context::ResultTy::from));
+                s.results.extend(self.#id.iter().copied().map(::mliruno::context::ResultTy::Ty));
                 s.result_groups.push((s.results.len() - n) as u32);
             },
             (_, Arity::One) => quote!(s.#field.push(::core::clone::Clone::clone(&self.#id)); s.#groups.push(1);),

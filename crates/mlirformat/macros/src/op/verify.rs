@@ -144,11 +144,11 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<Option<TokenStream>> {
                     quote!({ #c __i += 1; })
                 }
                 Arity::Optional => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else if f.handle { quote!(ssa.interners().legacy_type(*__x)) } else { quote!(__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(ssa.interners().legacy_type(*__x)) });
                     quote!(if let ::core::option::Option::Some(__x) = &self.#id { #c __i += 1; })
                 }
                 Arity::Variadic => {
-                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else if f.handle { quote!(ssa.interners().legacy_type(*__x)) } else { quote!(__x) });
+                    let c = checks(if operand { quote!(ssa.value(*__x).ty()) } else { quote!(ssa.interners().legacy_type(*__x)) });
                     quote!(for __x in &self.#id { #c __i += 1; })
                 }
             });
@@ -356,15 +356,13 @@ fn op_types(operands: &[&Field], results: &[&Field]) -> TokenStream {
     });
     let push_result = results.iter().map(|f| {
         let i = &f.ident;
-        match (f.arity, f.handle) {
-            (Arity::One, _) => {
+        match f.arity {
+            Arity::One => {
                 let t = f.type_ref(quote!(self.#i));
                 quote!(__types.results.push(#t);)
             }
-            (Arity::Optional, false) => quote!(if let ::core::option::Option::Some(__t) = &self.#i { __types.results.push(__t); }),
-            (Arity::Optional, true) => quote!(if let ::core::option::Option::Some(__t) = self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
-            (Arity::Variadic, false) => quote!(for __t in &self.#i { __types.results.push(__t); }),
-            (Arity::Variadic, true) => quote!(for &__t in &self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
+            Arity::Optional => quote!(if let ::core::option::Option::Some(__t) = self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
+            Arity::Variadic => quote!(for &__t in &self.#i { __types.results.push(ssa.interners().legacy_type(__t)); }),
         }
     });
     quote! {

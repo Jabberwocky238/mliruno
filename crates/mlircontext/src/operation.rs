@@ -379,9 +379,10 @@ impl<'a> Operation<'a> {
     }
 }
 
-/// [`OperationState`] 里的一个结果类型：驻留句柄，或（T45 S3 过渡）旧的结构化类型。
+/// [`OperationState`] 里的一个结果类型：驻留句柄，或旧的结构化类型。
 ///
-/// 过渡形式：最后一批手写表单改推句柄的同一提交删去 `Type` 分支，最迟在 S4 收尾（SPEC 12.24.5）。
+/// `Type` 只剩两处在用：机器寄存器结果（`Reg::to_type`）与按名字建 op 的 [`OperationState::result`] / `results`；
+/// T45 S3d 把它们改成句柄后删去（SPEC 12.24.4）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResultTy<'a> {
     Ty(Ty),
@@ -405,20 +406,6 @@ impl<'a> ResultTy<'a> {
             Self::Ty(t) => *t,
             Self::Type(t) => itn.legacy_ty(t),
         }
-    }
-}
-
-impl<'a> From<Type<'a>> for ResultTy<'a> {
-    #[inline]
-    fn from(t: Type<'a>) -> Self {
-        Self::Type(t)
-    }
-}
-
-impl From<Ty> for ResultTy<'_> {
-    #[inline]
-    fn from(t: Ty) -> Self {
-        Self::Ty(t)
     }
 }
 

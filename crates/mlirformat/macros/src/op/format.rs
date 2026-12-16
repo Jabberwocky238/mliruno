@@ -1533,10 +1533,8 @@ impl Gen<'_> {
             (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value(self.#id).ty())]),
             (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value(*v).ty())).collect::<::std::vec::Vec<_>>()),
             (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mliruno::format::Reg::to_type(self.#id)]),
-            (Role::Result { .. }, Arity::One) if f.handle => quote!(::std::vec![::core::clone::Clone::clone(ssa.interners().legacy_type(self.#id))]),
-            (Role::Result { .. }, _) if f.handle => quote!(self.#id.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(&self.#id)]),
-            (Role::Result { .. }, _) => quote!(self.#id.iter().cloned().collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.interners().legacy_type(self.#id))]),
+            (Role::Result { .. }, _) => quote!(self.#id.iter().map(|&t| ::core::clone::Clone::clone(ssa.interners().legacy_type(t))).collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
             (Role::TypeVar, _) => {
                 let users = self.s.operands_of(id);
