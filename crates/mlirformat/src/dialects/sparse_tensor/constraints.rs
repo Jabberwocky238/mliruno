@@ -125,10 +125,6 @@ fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     c.value.as_i64()
 }
 
-fn attr_int(a: &Attribute<'_>) -> Option<i64> {
-    a.as_i64()
-}
-
 fn memref_elem<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Type<'a>> {
     t.shaped().filter(|s| s.kind == ShapedKind::MemRef).map(|s| &*s.elem)
 }
@@ -286,7 +282,7 @@ pub struct ToPositions;
 impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToPositions {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
-        if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
+        if level.as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(result, stt.pos_width()) {
@@ -302,7 +298,7 @@ pub struct ToCoordinates;
 impl Constraint<(&ValueId, &Attribute<'static>, &Type<'static>)> for ToCoordinates {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (tensor, level, result): (&ValueId, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(stt) = Stt::value(ssa, *tensor) else { return Ok(()) };
-        if attr_int(level).is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
+        if level.as_i64().is_none_or(|l| l as u64 >= stt.lvl_rank() as u64) {
             return Err(VerifyMsg::plain(String::from("requested level is out of bounds")));
         }
         if !matching_width(result, stt.crd_width()) {
@@ -344,7 +340,7 @@ pub struct SliceDim;
 impl Constraint<(&ValueId, &Attribute<'static>)> for SliceDim {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (slice, dim): (&ValueId, &Attribute<'static>)) -> Result<(), crate::VerifyMsg> {
         let rank = ssa.value(*slice).ty().dims().map_or(0, |d| d.len()) as i64;
-        if attr_int(dim).is_none_or(|d| d < 0 || rank <= d) {
+        if dim.as_i64().is_none_or(|d| d < 0 || rank <= d) {
             return Err(VerifyMsg::plain(String::from("requested dimension out of bound")));
         }
         Ok(())
@@ -487,7 +483,7 @@ pub struct Concatenate;
 impl Constraint<(&Vec<ValueId>, &Attribute<'static>, &Type<'static>)> for Concatenate {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (inputs, dimension, result): (&Vec<ValueId>, &Attribute<'static>, &Type<'static>)) -> Result<(), crate::VerifyMsg> {
         let Some(dst) = Stt::of(result) else { return Ok(()) };
-        let dim = attr_int(dimension).unwrap_or(0) as usize;
+        let dim = dimension.as_i64().unwrap_or(0) as usize;
         let rank = dst.dim_rank();
         if inputs.len() <= 1 {
             return Err(VerifyMsg::plain(String::from("Need at least two tensors to concatenate.")));

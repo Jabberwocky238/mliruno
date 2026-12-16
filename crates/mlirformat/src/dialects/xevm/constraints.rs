@@ -11,10 +11,6 @@ use crate::{Constraint, SsaCfg};
 /// 上游 `subgroupSize`
 const SUBGROUP_SIZE: i64 = 16;
 
-fn int_attr(a: &Attribute<'_>) -> i64 {
-    a.as_i64().unwrap_or(0)
-}
-
 fn flag(a: &Attribute<'_>) -> bool {
     a.as_bool().unwrap_or(false)
 }
@@ -199,7 +195,7 @@ impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &
         _: OpId,
         (width, pitch, elem, tw, th, vb, transpose, pack, res): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Type<'static>),
     ) -> Result<(), String> {
-        let (elem, tw, th, vb, transpose, pack) = (int_attr(elem), int_attr(tw), int_attr(th), int_attr(vb), flag(transpose), flag(pack));
+        let (elem, tw, th, vb, transpose, pack) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0), flag(transpose), flag(pack));
         load_restriction(res, elem, th, tw, vb, transpose, pack)?;
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
         let e = res.element_type();
@@ -221,7 +217,7 @@ pub struct BlockStore2d;
 
 impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockStore2d {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (elem, tw, th) = (int_attr(elem), int_attr(tw), int_attr(th));
+        let (elem, tw, th) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0));
         if !(1..=8).contains(&th) {
             return Err(String::from("expecting tile_height to be between 1 and 8"));
         }
@@ -248,7 +244,7 @@ pub struct BlockPrefetch2d;
 
 impl Constraint<(&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)> for BlockPrefetch2d {
     fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (width, pitch, elem, tw, th, vb): (&ValueId, &ValueId, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>, &Attribute<'static>)) -> Result<(), String> {
-        let (elem, tw, th, vb) = (int_attr(elem), int_attr(tw), int_attr(th), int_attr(vb));
+        let (elem, tw, th, vb) = (elem.as_i64().unwrap_or(0), tw.as_i64().unwrap_or(0), th.as_i64().unwrap_or(0), vb.as_i64().unwrap_or(0));
         matrix_input(ssa, *width, *pitch, elem, th, Some(vb))?;
         match elem {
             8 if tw != 16 && tw != 32 => Err(String::from("tile_width for 8 bit elements should be equal to 16 or 32")),

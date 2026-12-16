@@ -81,13 +81,9 @@ fn value(v: ValueId) -> Option<Vec<Folded>> {
     Some(vec![Folded::Value(v)])
 }
 
-fn ty_of<'s, 'a>(ssa: &'s SsaCfg<'a>, v: ValueId) -> &'s Type<'a> {
-    ssa.value(v).ty()
-}
-
 /// 类型相同就取输入（`foldToInputIfTypeMatches`）
 fn to_input_if_same(ssa: &SsaCfg<'_>, input: ValueId, ty: &Type<'_>) -> Option<Vec<Folded>> {
-    (ty_of(ssa, input) == ty).then(|| vec![Folded::Value(input)])
+    (ssa.value(input).ty() == ty).then(|| vec![Folded::Value(input)])
 }
 
 fn is_unsigned(ty: &Type<'_>) -> bool {
@@ -293,7 +289,7 @@ impl<'a> Fold<'a> for tosa::ConstShapeOp {
 
 impl<'a> Fold<'a> for tosa::AddOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let (lt, rt) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2));
+        let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
         let (ls, rs) = (ranked(lt)?, ranked(rt)?);
         ranked(&self.output)?;
         if !is_int_index_float(lt) || !is_int_index_float(rt) {
@@ -312,7 +308,7 @@ impl<'a> Fold<'a> for tosa::AddOp {
 
 impl<'a> Fold<'a> for tosa::SubOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let (lt, rt) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2));
+        let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
         let (ls, rs) = (ranked(lt)?, ranked(rt)?);
         ranked(&self.output)?;
         if !is_int_index_float(lt) || !is_int_index_float(rt) {
@@ -344,7 +340,7 @@ fn mul_shift(l: ApInt, r: ApInt, shift: u32, width: u32) -> Option<ApInt> {
 
 impl<'a> Fold<'a> for tosa::MulOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let (lt, rt) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2));
+        let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
         let (ls, rs) = (ranked(lt)?, ranked(rt)?);
         ranked(&self.output)?;
         let elem = self.output.element_type();
@@ -392,7 +388,7 @@ impl<'a> Fold<'a> for tosa::MulOp {
 
 impl<'a> Fold<'a> for tosa::IntdivOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let (lt, rt) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2));
+        let (lt, rt) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty());
         let (ls, rs) = (ranked(lt)?, ranked(rt)?);
         ranked(&self.output)?;
         if lt.element_type() != rt.element_type() || !matches!(self.output.element_type(), Type::Integer { .. }) {
@@ -438,7 +434,7 @@ impl<'a> Fold<'a> for tosa::GreaterEqualOp {
 
 impl<'a> Fold<'a> for tosa::EqualOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if matches!(ty_of(ssa, self.input1).element_type(), Type::Integer { .. }) && static_dims(&self.output).is_some() && self.input1 == self.input2 {
+        if matches!(ssa.value(self.input1).ty().element_type(), Type::Integer { .. }) && static_dims(&self.output).is_some() && self.input1 == self.input2 {
             return Some(vec![splat(&self.output, Scalar::Int(ApInt::new(1, 1)))]);
         }
         binary::<CmpF<false, true>>(&elems(c, 0)?, &elems(c, 1)?, &self.output, false)
@@ -456,7 +452,7 @@ fn float_to_int(f: ApFloat, width: u32, unsigned: bool) -> ApInt {
 
 impl<'a> Fold<'a> for tosa::CastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let in_ty = ty_of(ssa, self.input);
+        let in_ty = ssa.value(self.input).ty();
         if *in_ty == self.output {
             return value(self.input);
         }
@@ -491,7 +487,7 @@ impl<'a> Fold<'a> for tosa::CastOp {
 impl<'a> Fold<'a> for tosa::ArgmaxOp {
     /// 输入、输出都是静态形状，沿 `axis` 长度为 1：全 0
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let shape = static_dims(ty_of(ssa, self.input))?;
+        let shape = static_dims(ssa.value(self.input).ty())?;
         static_dims(&self.output)?;
         let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let Type::Integer { width, .. } = self.output.element_type() else { return None };
@@ -506,7 +502,7 @@ impl<'a> Fold<'a> for tosa::ArgmaxOp {
 
 /// 输入与结果同类型，零秩或沿轴长度为 1：取输入
 fn reduce(ssa: &SsaCfg<'_>, input: ValueId, axis: &Attribute<'_>, output: &Type<'_>) -> Option<Vec<Folded>> {
-    let ty = ty_of(ssa, input);
+    let ty = ssa.value(input).ty();
     let shape = ranked(ty)?;
     if ty != output {
         return None;
@@ -561,7 +557,7 @@ fn shape_const<'a>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<Const<'static>> {
 
 impl<'a> Fold<'a> for tosa::ReshapeOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let it = ty_of(ssa, self.input1);
+        let it = ssa.value(self.input1).ty();
         ranked(it)?;
         let out = ranked(&self.output)?;
         if *it == self.output && out.iter().filter(|&&d| d == DYNAMIC).count() < 2 {
@@ -596,7 +592,7 @@ impl<'a> Fold<'a> for tosa::ReshapeOp {
 
 impl<'a> Fold<'a> for tosa::PadOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ty_of(ssa, self.input1) != self.output {
+        if *ssa.value(self.input1).ty() != self.output {
             return None;
         }
         let k = elems(c, 1)?;
@@ -619,7 +615,7 @@ impl<'a> Fold<'a> for tosa::ResizeOp {
 
 impl<'a> Fold<'a> for tosa::ReverseOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let shape = ranked(ty_of(ssa, self.input1))?;
+        let shape = ranked(ssa.value(self.input1).ty())?;
         let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let is_splat = elems(c, 0).is_some_and(|k| k.is_splat());
         if !is_splat && shape.get(axis) != Some(&1) {
@@ -631,7 +627,7 @@ impl<'a> Fold<'a> for tosa::ReverseOp {
 
 impl<'a> Fold<'a> for tosa::SliceOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let it = ty_of(ssa, self.input1);
+        let it = ssa.value(self.input1).ty();
         let in_shape = ranked(it)?;
         ranked(&self.output)?;
         if *it == self.output && static_dims(it).is_some() {
@@ -667,7 +663,7 @@ impl<'a> Fold<'a> for tosa::SliceOp {
 
 impl<'a> Fold<'a> for tosa::SelectOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let (pt, tt, ft) = (ty_of(ssa, self.input1), ty_of(ssa, self.input2), ty_of(ssa, self.input3));
+        let (pt, tt, ft) = (ssa.value(self.input1).ty(), ssa.value(self.input2).ty(), ssa.value(self.input3).ty());
         let (ps, ts, fs) = (ranked(pt)?, ranked(tt)?, ranked(ft)?);
         if self.input2 == self.input3 && *tt == self.output && broadcastable(&[&ps, &ts]) {
             return value(self.input2);
@@ -686,7 +682,7 @@ impl<'a> Fold<'a> for tosa::SelectOp {
 
 impl<'a> Fold<'a> for tosa::TileOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ty_of(ssa, self.input1) != self.output {
+        if *ssa.value(self.input1).ty() != self.output {
             return None;
         }
         let m = elems(c, 1)?.ints()?;
@@ -753,7 +749,7 @@ impl<'a> Fold<'a> for tosa::ReciprocalOp {
 impl<'a> Fold<'a> for tosa::DimOp {
     /// 静态的维：`dense<n> : tensor<1xindex>`
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let shape = ranked(ty_of(ssa, self.input1))?;
+        let shape = ranked(ssa.value(self.input1).ty())?;
         let axis = usize::try_from(self.axis.as_i64()?).ok()?;
         let d = *shape.get(axis)?;
         if d == DYNAMIC {
