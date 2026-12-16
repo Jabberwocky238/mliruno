@@ -1070,6 +1070,9 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
             let mut lowest_cost_split_conflict_cost: Option<u32> = None;
             let mut lowest_cost_split_conflict_point = ProgPoint::before(Inst::new(0));
             let mut lowest_cost_split_conflict_reg = PReg::invalid();
+            // 调用者保存的寄存器因冷调用（的 clobber）冲突时的拆分点（[`crate::RegallocOptions::split_cold_calls`]）
+            let mut cold_split: Option<ProgPoint> = None;
+            let mut cold_taken = false;
 
             // Heuristic: start the scan for an available
             // register at an offset influenced both by our
@@ -1093,6 +1096,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                 limit,
             ) {
                 let preg_idx = PRegIndex::new(preg.index());
+                // 冷调用挡住了调用者保存的寄存器：不拿被调者保存的，改在冷调用处拆
+                if cold_split.is_some() && self.env.non_preferred(class).contains(preg) {
+                    cold_taken = true;
+                    break;
+                }
                 trace!("trying preg {:?}", preg_idx);
 
                 let scan_limit_cost = match (
@@ -1151,6 +1159,29 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         }
                     }
                     AllocRegResult::ConflictWithFixed(max_cost, point) => {
+                        if self.ctx.split_cold_calls && cold_split.is_none() && self.env.preferred(class).contains(preg) {
+                            let inst = point.inst();
+                            let b = self.ctx.cfginfo.insn_block[inst.index()].index();
+                            let ranges = &self.ctx.bundles[bundle].ranges;
+                            let start = ranges[0].range.from;
+                            let end = ranges.last().map_or(start, |r| r.range.to);
+                            // bundle 在调用处不能有使用（实参之类，那要寄存器）
+                            let used_here = ranges.iter().any(|r| self.ctx.ranges[r.index].uses.iter().any(|u| u.pos.inst() == inst));
+                            if self.ctx.cfginfo.block_freq[b] < crate::COLD_CALL_FREQ
+                                && !self.func.inst_clobbers(inst).is_empty_set()
+                                && inst.index() + 1 < self.func.num_insts()
+                                && !used_here
+                            {
+                                // 先切掉调用之后的那段；剩下的前段以调用收尾时再在调用之前切，中间盖住调用的一小段没有使用、进栈槽
+                                let after = ProgPoint::before(inst.next());
+                                let before = ProgPoint::before(inst);
+                                if after > start && after < end {
+                                    cold_split = Some(after);
+                                } else if before > start && before < end {
+                                    cold_split = Some(before);
+                                }
+                            }
+                        }
                         trace!(" -> conflict with fixed alloc; cost of other bundles up to point is {}, conflict at {:?}", max_cost, point);
 
                         let cb = self.ctx.cfginfo.insn_block[point.inst().index()].index();
@@ -1178,6 +1209,11 @@ impl<'a, F: Function, M: Machine> Env<'a, F, M> {
                         continue;
                     }
                 }
+            }
+
+            if let (true, Some(at)) = (cold_taken, cold_split) {
+                self.split_and_requeue_bundle(bundle, at, PReg::invalid(), /* should_trim = */ false);
+                break 'outer;
             }
 
             // Otherwise, we *require* a register, but didn't fit into
