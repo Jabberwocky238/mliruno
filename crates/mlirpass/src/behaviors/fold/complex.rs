@@ -32,12 +32,18 @@ fn part_type(a: &Attribute<'_>) -> Option<Type<'static>> {
         a => a.own_type().map(IntoStatic::into_static)}
 }
 
-/// 浮点字面量的值（只用来判 0 / 1 / NaN）：十进制直接读，十六进制位模式（解析成 `Int` 变体）按类型解释（f80 / f128 读不出）
+/// 浮点常量的值（只用来判 0 / 1 / NaN）：按部件类型读；f80 / f128 经宽浮点读近似值
 fn float(a: &Attribute<'_>) -> Option<f64> {
     if !matches!(a, Attribute::Float { .. } | Attribute::Int { .. }) {
         return None;
     }
-    Some(a.float_at(&part_type(a)?)?.to_f64())
+    if let Some(f) = a.float_at(&part_type(a)?) {
+        return Some(f.to_f64());
+    }
+    match mlircontext::Const::try_from(a).ok()?.values.first()? {
+        mlircontext::Scalar::Wide(w) => Some(w.value),
+        _ => None,
+    }
 }
 
 /// 复数常量的 (实部, 虚部)

@@ -48,7 +48,17 @@ fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
             Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(body), params: Vec::new() }), ty: None }
         }
         None => {
-            let v: i128 = d.parse().unwrap_or_default();
+            // 缺省值的写法：十进制 / `0x` 十六进制 / 负数 / `true` / `false`
+            let (neg, digits) = d.strip_prefix('-').map_or((false, d), |x| (true, x));
+            let v: i128 = match digits {
+                "true" => 1,
+                "false" => 0,
+                _ => match digits.strip_prefix("0x") {
+                    Some(h) => i128::from_str_radix(h, 16).unwrap_or_default(),
+                    None => digits.parse().unwrap_or_default(),
+                },
+            };
+            let v = if neg { -v } else { v };
             match spec.int_type() {
                 Some(t) => Attribute::of_int(v, t),
                 None => Attribute::bare_int(v as i64),
