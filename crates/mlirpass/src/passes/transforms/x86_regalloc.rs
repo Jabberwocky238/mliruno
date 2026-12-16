@@ -408,8 +408,14 @@ impl Isa for X86 {
     /// 交换两者（同 LLVM TwoAddressInstruction 的 isProfitableToCommute），绑定的是死在这里的那个，分配器不必先拷一份
     fn prepare(&self, cx: &mut Cx<'_, '_>, region: RegionId) {
         for b in cx.ssa.region(region).blocks().to_vec() {
-            let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
-            for (at, &o) in ops.iter().enumerate() {
+            // 取反会新建 op：每处理一条都按块里当前的 op 重新取（原来用开头的快照，前一个 cmov 取反新建的 op 不在里面，那里的用处
+            // 被当成"之后还要用"，minmax 的第二个 cmov 就没取反）
+            let mut at = 0;
+            loop {
+                let ops: Vec<OpId> = cx.ssa.block(b).ops().collect();
+                let Some(&o) = ops.get(at) else { break };
+                at += 1;
+                let at = at - 1;
                 // cmov：绑定结果的 src1（条件不成立时的值）之后还要用、src2 在这里用完时，条件取反、两源对调（同 LLVM
                 // TwoAddressInstruction 对 CMOV 的交换）：kern::ops::minmax 原来 `mov rsi, rbp; cmovb rsi, rbx`，读入值 rbp 之后还要用，
                 // LLVM `cmovae rdx, r10` 直接绑定环里的累加器
