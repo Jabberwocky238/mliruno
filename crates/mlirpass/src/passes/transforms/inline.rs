@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Str, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func, llvm};
+use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm::LlvmAttr;
 use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
@@ -1548,10 +1549,8 @@ fn stack_alignment_bits(ssa: &SsaCfg<'_>, op: OpId) -> u64 {
     let mut cur = Some(op);
     while let Some(o) = cur {
         if let Some(spec) = ssa.op(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
-            let text = alloc::format!("{spec}");
-            let Some(rest) = text.split("dlti.stack_alignment").nth(1) else { return 0 };
-            let digits: String = rest.trim_start_matches(|c: char| c == '"' || c == ',' || c == '=' || c.is_whitespace()).chars().take_while(char::is_ascii_digit).collect();
-            return digits.parse().unwrap_or(0);
+            let v = DlSpec::of(spec).and_then(|s| s.string_entry("dlti.stack_alignment")).and_then(|v| v.as_i64());
+            return v.and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
         }
         cur = ssa.op(o).parent_op();
     }

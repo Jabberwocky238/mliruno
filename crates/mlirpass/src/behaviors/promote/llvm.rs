@@ -10,7 +10,8 @@
 //! 不做 SROA，不处理 gep 进槽内部。
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{ApInt, Attribute, Const, FloatKind, IntoStatic, Op as _, OpId, Str, Type, ValueId, VectorType};
+use mlirformat::dialects::dlti::DlSpec;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
@@ -56,7 +57,7 @@ fn elem_of(ssa: &SsaCfg<'_>, slot: ValueId) -> Option<Type<'static>> {
 impl<'a> SlotAccess<'a> for llvm::LoadOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
         let dl = layout(ssa, op);
-        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl.as_deref(), &self.res, &e, true));
+        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl, &self.res, &e, true));
         (!self.volatile_ && self.addr == slot && ok).then(|| Access::Load(ssa.op(op).result(0)))
     }
 
@@ -68,7 +69,7 @@ impl<'a> SlotAccess<'a> for llvm::LoadOp {
 impl<'a> SlotAccess<'a> for llvm::StoreOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
         let dl = layout(ssa, op);
-        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl.as_deref(), &e, ssa.value(self.value).ty(), false));
+        let ok = elem_of(ssa, slot).is_some_and(|e| compatible(dl, &e, ssa.value(self.value).ty(), false));
         (!self.volatile_ && self.addr == slot && self.value != slot && ok).then_some(Access::Store(self.value))
     }
 
@@ -158,35 +159,32 @@ fn is_ptr(t: &Type<'_>) -> bool {
 
 /// 外层最近的 `dlti.dl_spec`（文字；外层模块没写为空）。看不到外层模块时（pass 管理器把函数单独拆出去跑）为 `None`：
 /// 此时数据布局未知，依赖它的转换（指针宽度、宽窄不同的读写）一律不做
-fn layout(ssa: &SsaCfg<'_>, op: OpId) -> Option<alloc::string::String> {
+/// （外层 `None`：布局未知；内层 `None`：在 module 里但没写 `dlti.dl_spec`，按缺省）
+fn layout<'s>(ssa: &'s SsaCfg<'_>, op: OpId) -> Option<Option<&'s Attribute<'static>>> {
     let mut cur = ssa.op(op).parent_op();
     let mut module = false;
     while let Some(p) = cur {
         if let Some(v) = ssa.op(p).attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref()) {
-            return Some(alloc::format!("{v}"));
+            return Some(Some(v));
         }
         module |= ssa.op(p).name() == "builtin.module";
         cur = ssa.op(p).parent_op();
     }
-    module.then(alloc::string::String::new)
+    module.then_some(None)
 }
 
 /// 指针的位数：数据布局里写了这种指针（`!llvm.ptr<N> = dense<[位数, ..]>`、`dense<位数>`，或
 /// `#dlti.dl_entry<!llvm.ptr<N>, dense<..>>`）就取第一个数，缺省 64
-fn ptr_bits(dl: &str, t: &Type<'_>) -> u32 {
-    let ts = alloc::format!("{t}");
-    let ts = ts.trim_start_matches('!');
-    let keys = [alloc::format!("!{ts} = dense<"), alloc::format!("#dlti.dl_entry<!{ts}, dense<")];
-    keys.iter()
-        .find_map(|k| {
-            let i = dl.find(k.as_str())?;
-            dl[i + k.len()..].trim_start_matches('[').split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-        })
-        .unwrap_or(64)
+fn ptr_bits(dl: Option<&Attribute<'_>>, t: &Type<'_>) -> u32 {
+    let first = || {
+        let v = DlSpec::of(dl?)?.type_entry(t)?;
+        u32::try_from(Const::try_from(&v).ok()?.values.first()?.int()?.unsigned()).ok()
+    };
+    first().unwrap_or(64)
 }
 
 /// 类型的位数（数据布局 `dl`：指针取 [`ptr_bits`]）
-fn bits(dl: &str, t: &Type<'_>) -> Option<u32> {
+fn bits(dl: Option<&Attribute<'_>>, t: &Type<'_>) -> Option<u32> {
     match t {
         Type::Integer { width, .. } => Some(*width),
         Type::Float(k) => Some(match k {
@@ -207,7 +205,7 @@ fn bits(dl: &str, t: &Type<'_>) -> Option<u32> {
 }
 
 /// 读写类型与槽类型能否互转（MLIR `areConversionCompatible`）：`narrowing` 时目标不宽于源，否则不窄于源
-fn compatible(dl: Option<&str>, target: &Type<'_>, src: &Type<'_>, narrowing: bool) -> bool {
+fn compatible(dl: Option<Option<&Attribute<'_>>>, target: &Type<'_>, src: &Type<'_>, narrowing: bool) -> bool {
     if target == src {
         return true;
     }
@@ -216,7 +214,7 @@ fn compatible(dl: Option<&str>, target: &Type<'_>, src: &Type<'_>, narrowing: bo
     }
     // 数据布局未知：只做不涉及指针的同宽转换
     let Some(dl) = dl else {
-        return !is_ptr(target) && !is_ptr(src) && bits("", target).is_some() && bits("", target) == bits("", src);
+        return !is_ptr(target) && !is_ptr(src) && bits(None, target).is_some() && bits(None, target) == bits(None, src);
     };
     let (Some(t), Some(s)) = (bits(dl, target), bits(dl, src)) else { return false };
     if is_ptr(target) && is_ptr(src) {
@@ -230,11 +228,10 @@ fn big_endian(ssa: &SsaCfg<'_>, op: OpId) -> bool {
     let mut cur = ssa.op(op).parent_op();
     while let Some(p) = cur {
         for a in ssa.op(p).attrs() {
-            if a.name == "dlti.dl_spec" && let Some(v) = &a.value {
-                let text = alloc::format!("{v}");
-                if let Some(i) = text.find("\"dlti.endianness\"") {
-                    return text[i..].split('>').next().is_some_and(|e| e.contains("\"big\""));
-                }
+            if a.name == "dlti.dl_spec"
+                && let Some(e) = a.value.as_ref().and_then(DlSpec::of).and_then(|s| s.string_entry("dlti.endianness"))
+            {
+                return matches!(e, Attribute::Str { ref lit, .. } if &**lit == "big");
             }
         }
         cur = ssa.op(p).parent_op();
@@ -251,7 +248,7 @@ struct Conv<'s, 'a> {
 impl Conv<'_, '_> {
     /// 类型的位数（按 `before` 外层的数据布局）
     fn bits(&self, t: &Type<'_>) -> u32 {
-        bits(&layout(self.ssa, self.before).unwrap_or_default(), t).unwrap_or(0)
+        bits(layout(self.ssa, self.before).flatten(), t).unwrap_or(0)
     }
 }
 
@@ -372,7 +369,7 @@ impl<'a> Conv<'_, 'a> {
 fn whole_slot(ssa: &SsaCfg<'_>, op: OpId, slot: ValueId, len: Option<i128>) -> bool {
     let Some(e) = elem_of(ssa, slot) else { return false };
     let Some(dl) = layout(ssa, op) else { return false };
-    bits(&dl, &e).is_some_and(|b| b % 8 == 0 && len == Some(i128::from(b / 8)))
+    bits(dl, &e).is_some_and(|b| b % 8 == 0 && len == Some(i128::from(b / 8)))
 }
 
 /// `memset` 能提升：写满整槽，元素是宽度为整字节的整数 / 浮点

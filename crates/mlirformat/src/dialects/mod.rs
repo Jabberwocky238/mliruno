@@ -9,6 +9,7 @@ pub mod bufferization;
 pub mod builtin;
 pub mod scf;
 pub mod cf;
+pub mod dlti;
 pub mod emitc;
 pub mod quant;
 pub mod shard;
