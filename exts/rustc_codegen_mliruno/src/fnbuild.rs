@@ -2672,7 +2672,8 @@ or rax, rdx"), ty: None },
                 let k16 = self.int_const(&i32_, 16);
                 let mut vals = Vec::with_capacity(n as usize);
                 for i in 0..n {
-                    let (pa, pb) = (self.gep_in(self.cur, a, i), self.gep_in(self.cur, b, i));
+                    // gep_in 的偏移是字节：每道 2 字节
+                    let (pa, pb) = (self.gep_in(self.cur, a, 2 * i), self.gep_in(self.cur, b, 2 * i));
                     let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
                     let [x, y] = [x, y].map(|v| self.val(ZExtOp::DIALECT, ZExtOp::NAME, ZExtOp { arg: v, res: mliruno::context::Ty::I32, ..Default::default() }.state()));
                     let m = self.bin(Bin::Mul, x, y, i32_.clone());
@@ -2680,7 +2681,7 @@ or rax, rdx"), ty: None },
                     vals.push(self.val(TruncOp::DIALECT, TruncOp::NAME, TruncOp { arg: h, res: self.ssa.interners().legacy_ty(&i16_), ..Default::default() }.state()));
                 }
                 for (i, v) in vals.into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    let p = self.gep_in(self.cur, daddr, 2 * i as u64);
                     self.store_scalar_in(self.cur, v, p, s)?;
                 }
                 Ok(())
@@ -2700,7 +2701,8 @@ or rax, rdx"), ty: None },
                 let (m1, m16) = (self.bin(Bin::And, imm, k1, it.clone()), self.bin(Bin::And, imm, k16, it.clone()));
                 let (sa, sb) = (self.icmp(P::Ne, m1, kz), self.icmp(P::Ne, m16, kz));
                 let half = |me: &mut Self, p: ValueId, sel: ValueId| -> C<ValueId> {
-                    let (p0, p1) = (me.gep_in(me.cur, p, 0), me.gep_in(me.cur, p, 1));
+                    // gep_in 的偏移是字节：每半 8 字节
+                    let (p0, p1) = (me.gep_in(me.cur, p, 0), me.gep_in(me.cur, p, 8));
                     let (v0, v1) = (me.load_scalar(p0, s)?, me.load_scalar(p1, s)?);
                     Ok(me.select(sel, v1, v0, i64_.clone()))
                 };
@@ -2724,7 +2726,7 @@ or rax, rdx"), ty: None },
                     }
                 }
                 for (i, v) in [lo, hi].into_iter().enumerate() {
-                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    let p = self.gep_in(self.cur, daddr, 8 * i as u64);
                     self.store_scalar_in(self.cur, v, p, s)?;
                 }
                 Ok(())
