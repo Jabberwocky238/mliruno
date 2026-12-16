@@ -693,7 +693,20 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             if let (Some(fp), Some(slot)) = (fp, fp_slot) {
                 let fp_in = self.live_in(&regs, entry, RegClass::Int, regs.fp);
-                self.isa.store(&mut self.cx, &mut c, fp_in, sp1, slot);
+                // 返回地址的槽紧挨在帧指针槽前面时两者成对存（同 LLVM 序言 `stp x29, x30`）：返回地址那条存是
+                // save_return_address 先放在入口块开头的，建帧后排在 `add x29` 之后，隔开了配不上对（json 里每次调用多一条）
+                let ra_pair = match (self.ra_store, self.ra_slot) {
+                    (Some(st), Some(ra)) if ra + 8 == slot && self.ssa().op(st).exists() => self.isa.roles().stored_value(self.ssa(), st).map(|v| (st, ra, v)),
+                    _ => None,
+                };
+                match ra_pair {
+                    Some((st, ra, v)) => {
+                        self.cx.ssa.op_mut(st).erase();
+                        self.ra_store = None;
+                        self.isa.store_pair(&mut self.cx, &mut c, v, fp_in, sp1, ra);
+                    }
+                    None => self.isa.store(&mut self.cx, &mut c, fp_in, sp1, slot),
+                }
                 let new = self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.fp);
                 self.cx.ssa.value_mut(fp).define(new);
             }
