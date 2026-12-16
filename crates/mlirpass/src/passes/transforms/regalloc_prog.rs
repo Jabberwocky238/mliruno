@@ -188,6 +188,8 @@ fn def_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile
 fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile) -> BTreeMap<ValueId, PReg> {
     let roles = isa.roles();
     let mut votes: BTreeMap<ValueId, Vec<(PReg, usize)>> = BTreeMap::new();
+    let mut from_def: BTreeMap<ValueId, PReg> = BTreeMap::new();
+    let mut to_fixed: BTreeMap<ValueId, usize> = BTreeMap::new();
     for &b in ssa.region(region).blocks() {
         for c in ssa.block(b).ops() {
             let Some(s) = roles.copy_src(ssa, c) else { continue };
@@ -207,9 +209,29 @@ fn copy_hints<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFil
                 Some(x) => x.1 += 1,
                 None => list.push((pr, 1)),
             }
+            // 值由固定寄存器拷来（入口形参、调用的返回值）：记下定义它的寄存器；拷进固定寄存器（调用实参）：数一下
+            if v == *r {
+                from_def.insert(v, pr);
+            } else {
+                *to_fixed.entry(v).or_default() += 1;
+            }
         }
     }
-    votes.into_iter().filter_map(|(v, l)| Some((v, l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0))).collect()
+    // 值由固定寄存器拷来、又要拷进两处以上的固定寄存器（在几次调用里当实参，必然跨调用活着，实参寄存器留不住它）：提示取
+    // 定义它的寄存器——入口那段就待在传进来的寄存器里、直接从那里存栈 / 用，不先搬（同 LLVM：greedy 拆段后各段按段内的
+    // 拷贝取提示，入口段留在 x2）。原来按次数投票，几处调用的实参寄存器压过入口那一次，整个值偏好 x0：regex
+    // epsilon_closure 入口 7 个形参每次调用都 `add x0, x2, #0` 一类地搬（cg-r19 约 26M 条搬运，LLVM 入口只有 1 条）
+    votes
+        .into_iter()
+        .filter_map(|(v, l)| {
+            if to_fixed.get(&v).copied().unwrap_or(0) >= 2
+                && let Some(&d) = from_def.get(&v)
+            {
+                return Some((v, d));
+            }
+            Some((v, l.into_iter().reduce(|a, b| if b.1 > a.1 { b } else { a })?.0))
+        })
+        .collect()
 }
 
 /// 交给 unoalloc 的函数
