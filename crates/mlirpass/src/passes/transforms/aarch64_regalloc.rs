@@ -1528,7 +1528,12 @@ impl Isa for Aarch64 {
         if let Some(o) = ssa.op(op).get::<aarch64::OrrImm>() {
             return Gpr::try_from(ssa.value(o.rn).ty()).is_ok_and(|g| g.num == Some(31));
         }
-        false
+        // 浮点零 `fmov s / d, wzr / xzr`、浮点立即数 `fmov s / d, #imm`：一条装出、不读会变的寄存器（同 LLVM 把 FMOV 立即数 /
+        // 零当 isAsCheapAsAMove 的重算；寄存器分配前边上重装共用常量的初值，见 regalloc.rs remat_edge_consts）
+        if let Some(f) = ssa.op(op).get::<aarch64::FmovToFp>() {
+            return Gpr::try_from(ssa.value(f.rn).ty()).is_ok_and(|g| g.num == Some(31));
+        }
+        ssa.op(op).is::<aarch64::FmovImm>()
     }
 
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId {

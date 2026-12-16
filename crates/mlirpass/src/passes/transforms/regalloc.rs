@@ -1729,7 +1729,9 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     let Some(d) = self.ssa().value(v).defining_op() else { continue };
                     // 只重装一条就装得出的（没有 operand；同 LLVM 只在重算"和搬运一样便宜"时做）：`movz`+`fmov` 这类链重装
                     // 每条边要两条以上，比原来一条搬运还多
-                    if !roles.remat(self.ssa(), d) || !self.ssa().op(d).operands().is_empty() || self.ssa().value(v).uses().len() < 2 {
+                    // （operand 只读零寄存器——入口块参数——的也算一条，如 `fmov s, wzr`）
+                    let single = self.ssa().op(d).operands().iter().all(|&x| self.ssa().value(x).defining_op().is_none());
+                    if !roles.remat(self.ssa(), d) || !single || self.ssa().value(v).uses().len() < 2 {
                         continue;
                     }
                     new[i] = self.remat_before(d, t);
@@ -1753,7 +1755,8 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     fn remat_before(&mut self, d: OpId, at: OpId) -> ValueId {
         let mut map = Mapping::new();
         for x in self.ssa().op(d).operands().to_vec() {
-            let def = self.ssa().value(x).defining_op().expect("常量链上的 operand 由 op 定义");
+            // 入口块参数（零寄存器）原样用，不重装
+            let Some(def) = self.ssa().value(x).defining_op() else { continue };
             let y = self.remat_before(def, at);
             map.map_value(x, y);
         }
