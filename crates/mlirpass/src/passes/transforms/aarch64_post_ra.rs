@@ -362,13 +362,16 @@ fn post_index(fl: Flags, ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, 
 }
 
 /// 只写低几个字节、其余位清零的浮点 / SIMD 寄存器类型的字节数（`b` / `h` / `s` / `d`；`q` 与通用寄存器为 `None`）
-fn narrow_fp(t: &mlircontext::Type<'_>) -> Option<u64> {
+fn narrow_fp(t: &mlircontext::Type<'_>) -> Option<(u64, u64)> {
     use mlirformat::dialects::aarch64::{FpSize, Fpr};
+    if let Ok(g) = mlirformat::dialects::aarch64::Gpr::try_from(t) {
+        return (!g.wide).then_some((4, 8));
+    }
     match Fpr::try_from(t).ok()?.size {
-        FpSize::B => Some(1),
-        FpSize::H => Some(2),
-        FpSize::S => Some(4),
-        FpSize::D => Some(8),
+        FpSize::B => Some((1, 16)),
+        FpSize::H => Some((2, 16)),
+        FpSize::S => Some((4, 16)),
+        FpSize::D => Some((8, 16)),
         FpSize::Q => None,
     }
 }
