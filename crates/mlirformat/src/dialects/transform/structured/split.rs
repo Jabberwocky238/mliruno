@@ -53,7 +53,7 @@ impl IRPrint for SplitOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
-        let chunk = match (self.dynamic_chunk_sizes, syntax::int_of(&self.static_chunk_sizes)) {
+        let chunk = match (self.dynamic_chunk_sizes, self.static_chunk_sizes.as_i64()) {
             (Some(v), _) => p.value(v),
             (None, n) => format!("{}", n.unwrap_or(0)),
         };

@@ -68,7 +68,7 @@ impl IRPrint for TuneAlternativesOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let mut out = format!("<{}>", self.name);
-        match (self.selected_region_param, self.selected_region_attr.as_ref().and_then(syntax::int_of)) {
+        match (self.selected_region_param, self.selected_region_attr.as_ref().and_then(Attribute::as_i64)) {
             (Some(v), _) => out.push_str(&format!(" selected_region = {}", p.value(v))),
             (None, Some(n)) => out.push_str(&format!(" selected_region = {n}")),
             (None, None) => {}

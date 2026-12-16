@@ -68,7 +68,7 @@ impl IRPrint for SetAnchorLayoutOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let mut out = format!(" {}", p.value(self.target));
-        if let Some(n) = self.index.as_ref().and_then(syntax::int_of) {
+        if let Some(n) = self.index.as_ref().and_then(Attribute::as_i64) {
             out.push_str(&format!(" index = {n}"));
         }
         out.push_str(&format!(" sg_layout = {}", syntax::show_list(p, &self.sg_layout, self.static_sg_layout.as_ref())));

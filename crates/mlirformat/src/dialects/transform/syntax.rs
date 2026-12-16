@@ -284,14 +284,6 @@ pub(super) fn int(width: u32, v: i64) -> Attribute<'static> {
     Attribute::of_int(v as i128, Type::Integer { signedness: Signedness::Signless, width })
 }
 
-/// 整数属性的值
-pub(super) fn int_of(a: &Attribute<'_>) -> Option<i64> {
-    match a {
-        Attribute::Int { .. } => a.as_i64(),
-        _ => None,
-    }
-}
-
 /// `array<i1: ..>`
 pub(super) fn dense_i1(vs: &[bool]) -> Attribute<'static> {
     let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };

@@ -451,13 +451,6 @@ pub trait Cases: Copy + Sized {
     }
 }
 
-fn int_of(a: &Attribute<'_>) -> Option<i64> {
-    match a {
-        Attribute::Int { .. } => a.as_i64(),
-        _ => None,
-    }
-}
-
 /// 方言枚举属性的属性名与它 `<..>` 里关键字前的助记符：
 /// `dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate ")`（`#index<cmp_predicate slt>`），
 /// `dialect = "tosa.nan_mode"` 得 `("tosa.nan_mode", "")`（`#tosa.nan_mode<PROPAGATE>`）
@@ -477,7 +470,7 @@ fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &Slot) -> Option<E> {
             E::from_word(w)
         }
         (Some(_), _) => None,
-        (None, a) => int_of(a).and_then(E::from_index),
+        (None, a) => a.as_i64().and_then(E::from_index),
     }
 }
 
