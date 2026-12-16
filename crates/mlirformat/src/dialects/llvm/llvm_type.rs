@@ -33,8 +33,45 @@ pub struct LlvmStruct {
     /// 具名结构体的名字（去掉引号）；字面结构体为 `None`
     pub name: Option<String>,
     pub packed: bool,
+    /// 具名结构体写的是 `opaque`（没有字段）
+    pub opaque: bool,
     /// 字段类型；`opaque`、只写名字的引用为 `None`
     pub fields: Option<Vec<Type<'static>>>,
+}
+
+impl LlvmStruct {
+    /// 按结构建 `!llvm.struct<..>`（字段里的 llvm 类型照 llvm 类型体的写法省略 `!llvm.` 前缀）
+    pub fn to_type(&self) -> Type<'static> {
+        let mut body = String::new();
+        if let Some(n) = &self.name {
+            body.push('"');
+            body.push_str(n);
+            body.push('"');
+        }
+        match &self.fields {
+            Some(fs) => {
+                if self.name.is_some() {
+                    body.push_str(", ");
+                }
+                if self.packed {
+                    body.push_str("packed ");
+                }
+                let fs: Vec<String> = fs
+                    .iter()
+                    .map(|t| {
+                        let s = alloc::format!("{t}");
+                        String::from(s.strip_prefix("!llvm.").unwrap_or(&s))
+                    })
+                    .collect();
+                body.push('(');
+                body.push_str(&fs.join(", "));
+                body.push(')');
+            }
+            None if self.opaque => body.push_str(", opaque"),
+            None => {}
+        }
+        crate::text::parse_type(&alloc::format!("!llvm.struct<{body}>")).unwrap_or(Type::NoneType)
+    }
 }
 
 impl LlvmType for Type<'_> {
@@ -74,7 +111,7 @@ impl LlvmType for Type<'_> {
             Some(fs) => Some(super::common::split_top(fs).into_iter().map(super::common::llvm_nested_type).collect::<Option<Vec<_>>>()?),
             None => None,
         };
-        Some(LlvmStruct { name, packed, fields })
+        Some(LlvmStruct { name, packed, opaque: fields.is_none() && rest == "opaque", fields })
     }
 
     fn llvm_func_vararg(&self) -> Option<bool> {

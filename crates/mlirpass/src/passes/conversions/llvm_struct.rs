@@ -10,92 +10,60 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::Type;
+use mlircontext::{IntoStatic, Type};
+use mlirformat::dialects::llvm::{LlvmStruct, LlvmType};
 
 use super::LlvmTypes;
 
 
-/// 写成短名（体里不带 `!llvm.`）的 llvm 类型的开头
-const LLVM_SHORT: [&str; 10] = ["struct<", "ptr", "array<", "vec<", "func<", "void", "token", "label", "metadata", "target<"];
-
-/// 结构体的体（`struct<` 与 `>` 之间）拆成：名字、packed、元素（`opaque` / 只有名字的引用为 `None`）
-fn parse_body(inner: &str) -> (Option<&str>, bool, Option<Vec<&str>>) {
-    let mut rest = inner.trim();
-    let mut name = None;
-    if let Some(r) = rest.strip_prefix('"') {
-        let Some(end) = r.find('"') else { return (None, false, None) };
-        name = Some(&r[..end]);
-        rest = r[end + 1..].trim_start();
-        rest = rest.strip_prefix(',').map_or(rest, str::trim_start);
-    }
-    let packed = rest.starts_with("packed");
-    if packed {
-        rest = rest["packed".len()..].trim_start();
-    }
-    let elems = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')).map(split_top);
-    (name, packed, elems)
-}
-
-fn render(name: Option<&str>, packed: bool, elems: &[String]) -> String {
-    let head = name.map(|n| format!("\"{n}\", ")).unwrap_or_default();
-    let p = if packed { "packed " } else { "" };
-    format!("{head}{p}({})", elems.join(", "))
-}
+/// 结构体的元素里原样保留、不转换的 llvm 类型
+const LLVM_KEEP: [&str; 9] = ["llvm.ptr", "llvm.array", "llvm.vec", "llvm.func", "llvm.void", "llvm.token", "llvm.label", "llvm.metadata", "llvm.target"];
 
 impl LlvmTypes {
-    /// `!llvm.struct<..>` 的体（`<` 与 `>` 之间）转换后的体；`renames` 是外层正在转换的具名结构体的改名
-    fn struct_inner(&self, inner: &str, renames: &mut Vec<(String, String)>) -> String {
-        let (name, packed, elems) = parse_body(inner);
-        let Some(elems) = elems else {
-            // 只有名字的引用：外层改了名就跟着改
-            if let (Some(n), true) = (name, inner.trim().starts_with('"') && !inner.contains('(')) {
-                if let Some((_, to)) = renames.iter().rev().find(|(from, _)| from == n) {
-                    return inner.replacen(&format!("\"{n}\""), &format!("\"{to}\""), 1);
-                }
+    /// `!llvm.struct<..>` 按元素转换；`renames` 是外层正在转换的具名结构体的改名。元素都没变时原样返回（比的是 `Type` 本身，不经打印）
+    fn struct_conv(&self, t: &Type<'_>, renames: &mut Vec<(String, String)>) -> Type<'static> {
+        let Some(s) = t.llvm_struct_fields() else { return t.clone().into_static() };
+        let Some(fields) = s.fields.clone() else {
+            // 只写名字的引用 / opaque：外层改了名就跟着改
+            if let Some(to) = s.name.as_ref().and_then(|n| renames.iter().rev().find(|(from, _)| from == n)).map(|(_, to)| to.clone()) {
+                return LlvmStruct { name: Some(to), ..s }.to_type();
             }
-            return String::from(inner);
+            return t.clone().into_static();
         };
-        let Some(n) = name else {
-            let out: Vec<String> = elems.iter().map(|e| self.struct_elem(e, renames)).collect();
-            return render(None, packed, &out);
+        let Some(n) = s.name.clone() else {
+            let out: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
+            return if out == fields { t.clone().into_static() } else { LlvmStruct { fields: Some(out), ..s }.to_type() };
         };
         // 先不改名转一遍：没有变化就原样
-        renames.push((String::from(n), String::from(n)));
-        let same: Vec<String> = elems.iter().map(|e| self.struct_elem(e, renames)).collect();
+        renames.push((n.clone(), n.clone()));
+        let same: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
         renames.pop();
-        if same.iter().zip(&elems).all(|(a, b)| a == b) {
-            return String::from(inner.trim());
+        if same == fields {
+            return t.clone().into_static();
         }
         let to = format!("_Converted.{n}");
-        renames.push((String::from(n), to.clone()));
-        let out: Vec<String> = elems.iter().map(|e| self.struct_elem(e, renames)).collect();
+        renames.push((n, to.clone()));
+        let out: Vec<Type<'static>> = fields.iter().map(|e| self.struct_elem(e, renames)).collect();
         renames.pop();
-        render(Some(&to), packed, &out)
+        LlvmStruct { name: Some(to), fields: Some(out), ..s }.to_type()
     }
 
-    /// 结构体的一个元素（短名写法）转换后的写法
-    fn struct_elem(&self, e: &str, renames: &mut Vec<(String, String)>) -> String {
-        let bare = e.strip_prefix("!llvm.").unwrap_or(e);
-        if let Some(inner) = bare.strip_prefix("struct<").and_then(|r| r.strip_suffix('>')) {
-            return format!("struct<{}>", self.struct_inner(inner, renames));
+    /// 结构体的一个元素转换后的类型
+    fn struct_elem(&self, e: &Type<'_>, renames: &mut Vec<(String, String)>) -> Type<'static> {
+        if e.llvm_struct_fields().is_some() {
+            return self.struct_conv(e, renames);
         }
-        if LLVM_SHORT.iter().any(|p| bare.starts_with(p)) {
-            return String::from(bare);
+        if e.extended().is_some_and(|x| LLVM_KEEP.contains(&&*x.name)) {
+            return e.clone().into_static();
         }
-        let t = self.convert(&mlirformat::Cursor::fixed_type(e)).to_string();
-        String::from(t.strip_prefix("!llvm.").unwrap_or(&t))
+        self.convert(e)
     }
 
     /// `!llvm.struct<..>` 转换后的类型；不用转为 `None`
     pub(super) fn convert_struct(&self, ty: &Type<'_>) -> Option<Type<'static>> {
-        let Type::Extended(e) = ty else { return None };
-        if e.name != "llvm.struct" {
-            return None;
-        }
-        let body = e.body.as_deref()?;
-        let inner = body.strip_prefix('<')?.strip_suffix('>')?;
-        let out = self.struct_inner(inner, &mut Vec::new());
-        (out != inner.trim()).then(|| mlirformat::Cursor::fixed_type(&format!("!llvm.struct<{out}>")))
+        ty.llvm_struct_fields()?;
+        let out = self.struct_conv(ty, &mut Vec::new());
+        (out != *ty).then_some(out)
     }
 }
 
@@ -124,8 +92,9 @@ pub(super) fn identified_defs(text: &str, out: &mut BTreeMap<String, String>) {
         }
         let Some(end) = end else { return };
         let inner = &after[..end];
-        if let (Some(n), _, Some(_)) = parse_body(inner) {
-            out.entry(String::from(n)).or_insert_with(|| inner.to_string());
+        let def = mlirformat::Cursor::fixed_type(&format!("!llvm.struct<{inner}>")).llvm_struct_fields();
+        if let Some(LlvmStruct { name: Some(n), fields: Some(_), .. }) = def {
+            out.entry(n).or_insert_with(|| inner.to_string());
         }
         rest = &after[1..];
     }
@@ -136,30 +105,4 @@ pub(super) fn clashes(ty: &Type<'_>, defs: &BTreeMap<String, String>) -> bool {
     let mut mine = BTreeMap::new();
     identified_defs(&ty.to_string(), &mut mine);
     mine.iter().any(|(n, body)| defs.get(n).is_some_and(|d| d.replace("!llvm.", "") != body.replace("!llvm.", "")))
-}
-
-/// 按最外层逗号切开（不进括号与字符串），各段去掉首尾空白，末尾的空段不要
-fn split_top(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut start, mut in_str) = (0i32, 0, false);
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'(' | b'<' | b'[' | b'{' if !in_str => depth += 1,
-            b')' | b'>' | b']' | b'}' if !in_str => depth -= 1,
-            b',' if !in_str && depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !s[start..].trim().is_empty() {
-        out.push(s[start..].trim());
-    }
-    out
 }
