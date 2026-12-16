@@ -978,13 +978,13 @@ fn forget<P: PtrWidth>(ssa: &SsaCfg<'_>, mem: &FuncAlias<P>, known: &mut Vec<Kno
     }
     // 写的位置只算一次（原来对每个已知值各算一遍）
     let wloc = match cl {
-        Clobber::Write(w) => Some(mem.loc(ssa, w)),
+        Clobber::Write(w, _) => Some(mem.loc(ssa, w)),
         Clobber::Escaped(_) => None,
     };
     known.retain(|k| match cl {
-        Clobber::Write(w) => mem.alias_at(ssa, w, wloc.as_ref(), &k.acc) == AliasResult::No,
+        Clobber::Write(w, o) => mem.alias_at(ssa, w, wloc.as_ref(), &k.acc) == AliasResult::No || (mem.early_escape() && mem.uncaptured_write(ssa, w, wloc.as_ref(), *o, &mem.loc(ssa, &k.acc))),
         // 只传给了不被捕获的参数的栈对象，没拿到它的调用改不到（见 FuncAlias::op_clobbers）
-        Clobber::Escaped(o) => !mem.op_clobbers(ssa, *o, &k.loc),
+        Clobber::Escaped(o) => !mem.op_clobbers(ssa, *o, &k.loc) || mem.uncaptured_at(ssa, &k.loc, *o),
     });
 }
 

@@ -15,8 +15,8 @@ use super::{AliasResult, FuncAlias, PtrWidth};
 /// 一处写
 #[derive(Debug, Clone)]
 pub(crate) enum Clobber {
-    /// 声明了访存事实的写（含释放；没有地址的为不特定位置）
-    Write(Access),
+    /// op 的一处声明了访存事实的写（含释放；没有地址的为不特定位置），以及那个 op（判断"到这里还没被捕获"用）
+    Write(Access, OpId),
     /// 什么逃逸了的内存都可能写（这个 op 访存不明）
     Escaped(OpId),
 }
@@ -27,7 +27,7 @@ pub(crate) fn clobbers(ctx: &Context, dialects: &Dialects, ssa: &SsaCfg<'_>, o: 
     if acc.iter().any(|a| a.ordered) {
         return vec![Clobber::Escaped(o)];
     }
-    acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory).map(Clobber::Write).collect()
+    acc.into_iter().filter(|a| matches!(a.kind, AccessKind::Write | AccessKind::Free) && a.resource == AccessResource::Memory).map(|a| Clobber::Write(a, o)).collect()
 }
 
 impl<P: PtrWidth> FuncAlias<P> {
@@ -40,8 +40,8 @@ impl<P: PtrWidth> FuncAlias<P> {
         // FuncAlias::loc_at 累计 30%）；判断期间 IR 不变，结果相同
         let la = self.loc(ssa, a);
         cls.iter().all(|c| match c {
-            Clobber::Write(w) => self.alias_with(ssa, w, None, a, Some(&la)) == AliasResult::No,
-            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &la),
+            Clobber::Write(w, o) => self.alias_with(ssa, w, None, a, Some(&la)) == AliasResult::No || self.uncaptured_write(ssa, w, None, *o, &la),
+            Clobber::Escaped(x) => !self.op_clobbers(ssa, *x, &la) || self.uncaptured_at(ssa, &la, *x),
         })
     }
 }

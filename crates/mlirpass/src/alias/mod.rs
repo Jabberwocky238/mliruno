@@ -19,7 +19,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::consts::ConstQuery;
-use mlircontext::{ApInt, Attribute, IdSet, OpId, RegionId, Str, ValueId};
+use mlircontext::{ApInt, Attribute, BlockId, IdSet, OpId, RegionId, Str, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{Access, AccessResource, AccessSize, Def, SsaCfg};
 
@@ -122,6 +122,19 @@ pub(crate) struct FuncAlias<P = P64> {
     /// 试验开关 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（见 [`Base::Loaded`]、[`Base::Fresh`]），建 pass 时读（[`AliasExp`]）
     loadptr: bool,
     fresh: bool,
+    /// MLIRUNO_EXP_EARLYESC：逃逸了的 `alloca` 的捕获点（见 [`FuncAlias::captured_at`]），开关关着时为空
+    caps: Vec<Captures>,
+    /// 建表时函数体的块（捕获点、查询点按所在的函数体块算；不在里面的块当作已捕获）
+    body: IdSet<BlockId>,
+}
+
+/// 逃逸了的 `alloca` 的捕获点（MLIRUNO_EXP_EARLYESC）
+struct Captures {
+    alloca: ValueId,
+    /// 捕获它的 op（见 [`captures`]；在嵌套 region 里时取函数体块里的祖先）与所在的函数体块
+    ops: Vec<(BlockId, OpId)>,
+    /// 从捕获点所在块的后继出发走得到的块：到了这些块它都已经被捕获（包括经回边绕回捕获点所在块）
+    after: IdSet<BlockId>,
 }
 
 /// 别名层的试验开关（验证中，默认关）：用到 [`FuncAlias`] 的 pass 在建 pass 时 [`AliasExp::read`] 一次，建表时传进来
@@ -129,13 +142,14 @@ pub(crate) struct FuncAlias<P = P64> {
 pub(crate) struct AliasExp {
     loadptr: bool,
     fresh: bool,
+    earlyesc: bool,
 }
 
 impl AliasExp {
-    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE（建 pass 时调一次）
+    /// 读环境变量 MLIRUNO_EXP_LOADPTR / MLIRUNO_EXP_FRESHBASE / MLIRUNO_EXP_EARLYESC（建 pass 时调一次）
     pub(crate) fn read() -> Self {
         let on = |name: &str| std::env::var_os(name).is_some();
-        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE") }
+        Self { loadptr: on("MLIRUNO_EXP_LOADPTR"), fresh: on("MLIRUNO_EXP_FRESHBASE"), earlyesc: on("MLIRUNO_EXP_EARLYESC") }
     }
 }
 
@@ -147,7 +161,7 @@ impl<P: PtrWidth> FuncAlias<P> {
         let mut escaped = IdSet::default();
         let mut passed = IdSet::default();
         let mut deref = Vec::new();
-        let AliasExp { loadptr, fresh } = exp;
+        let AliasExp { loadptr, fresh, earlyesc } = exp;
         // 调用点上的参数属性看 llvm-function-attrs 标的 llvm.nocapture
         for &b in ssa.region(r).blocks() {
             for o in ssa.block(b).ops() {
@@ -179,7 +193,65 @@ impl<P: PtrWidth> FuncAlias<P> {
                 }
             }
         }
-        Self { width: PhantomData, args, noalias, escaped, deref, passed, loadptr, fresh }
+        let mut body = IdSet::default();
+        let mut caps = Vec::new();
+        if earlyesc && !escaped.is_empty() {
+            body = ssa.region(r).blocks().iter().copied().collect();
+            for &a in &escaped {
+                if let Some(c) = captures(ssa, &body, a) {
+                    caps.push(c);
+                }
+            }
+        }
+        Self { width: PhantomData, args, noalias, escaped, deref, passed, loadptr, fresh, caps, body }
+    }
+
+    /// 逃逸了的 `alloca` `a` 到 op `at`（执行它之前，含 `at` 本身拿到地址的情形）时可能已经被捕获：`at` 所在的函数体块从某个
+    /// 捕获点走得到，或同一块里有捕获点在它前面（或就是它）。没记捕获点（开关关着、捕获点不在函数体块里）时一律算已捕获。
+    /// 同 LLVM 的 EarliestEscapeInfo：没被捕获之前，不由它派生的指针都指不到它——要指到它，先得有把它的地址存走 / 转整数 /
+    /// 经 select、块参数传出去的 op，那个 op 支配那个指针的定义，也就在 `at` 之前或走得到 `at` 的块里
+    fn captured_at(&self, ssa: &SsaCfg<'_>, a: ValueId, at: OpId) -> bool {
+        let Some(c) = self.caps.iter().find(|c| c.alloca == a) else { return true };
+        let Some((b, at)) = body_pos(ssa, &self.body, at) else { return true };
+        c.after.contains(&b) || c.ops.iter().any(|&(cb, o)| cb == b && (o == at || ssa.op(o).is_before(at)))
+    }
+
+    /// 记了捕获点（MLIRUNO_EXP_EARLYESC 开着、有逃逸了的 `alloca`）：调用方据此决定要不要先算位置再问 [`Self::uncaptured_write`]
+    pub(crate) fn early_escape(&self) -> bool {
+        !self.caps.is_empty()
+    }
+
+    /// 位置 `l` 指向的对象都是到 op `at` 时还没被捕获的 `alloca`（没逃逸的也算）：`at` 经不由它们派生的指针、或访存不明时
+    /// 都碰不到 `l`（MLIRUNO_EXP_EARLYESC；关着时为假）
+    pub(crate) fn uncaptured_at(&self, ssa: &SsaCfg<'_>, l: &MemLoc, at: OpId) -> bool {
+        !self.caps.is_empty()
+            && l.objects().iter().all(|b| match b {
+                Base::Alloca(a) => !self.escaped.contains(a) || !self.captured_at(ssa, *a, at),
+                _ => false,
+            })
+    }
+
+    /// op `at` 的写 `w`（位置 `lw`，没给就现算）改不到位置 `l`：`l` 的对象都是到 `at` 时还没被捕获的 `alloca`，且 `w` 的地址
+    /// 不由它们派生（MLIRUNO_EXP_EARLYESC；关着时为假）
+    pub(crate) fn uncaptured_write(&self, ssa: &SsaCfg<'_>, w: &Access, lw: Option<&MemLoc>, at: OpId, l: &MemLoc) -> bool {
+        if !self.uncaptured_at(ssa, l, at) {
+            return false;
+        }
+        let computed;
+        let lw = match lw {
+            Some(x) => x,
+            None => {
+                computed = self.loc(ssa, w);
+                &computed
+            }
+        };
+        let mine: Vec<ValueId> = l.objects().iter().filter_map(|b| if let Base::Alloca(a) = b { Some(*a) } else { None }).collect();
+        lw.objects().iter().all(|b| match b {
+            Base::Alloca(a) => !mine.contains(a),
+            // 基址链太长（loc_at 只走 MAX_CHAIN 步）时停在中途的派生地址：一路往上看是不是落到它们上
+            Base::Other(v) => !derived_from(ssa, *v, &mine),
+            _ => true,
+        })
     }
 
     /// 地址 `p` 处 `size` 字节的位置
@@ -428,6 +500,65 @@ fn only_passed(ssa: &SsaCfg<'_>, a: ValueId, through_args: bool) -> bool {
             if !found || ssa.op(u.op).operands().iter().filter(|&&x| x == u.ptr).count() != succs.iter().enumerate().map(|(s, _)| branch_operands(ssa, u.op, s).map_or(0, |o| o.iter().filter(|&&x| x == u.ptr).count())).sum::<usize>() {
                 return false;
             }
+        }
+    }
+    true
+}
+
+/// op `o` 所在的函数体块，以及它在那个块里的祖先（就是它自己或包着它的 op）
+fn body_pos(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, o: OpId) -> Option<(BlockId, OpId)> {
+    let mut cur = o;
+    for _ in 0..64 {
+        let b = ssa.op(cur).parent_block()?;
+        if body.contains(&b) {
+            return Some((b, cur));
+        }
+        cur = ssa.op(cur).parent_op()?;
+    }
+    None
+}
+
+/// 逃逸了的 `alloca` `a` 的捕获点：[`escapes`] 认作逃逸的用处里真会把地址传出去的——`lifetime.start` / `end`、
+/// 返回值没人用的复制 / 填充不传地址（同 LLVM 把它们的指针参数当 nocapture），不算；有捕获点不在函数体块里时不记（当作
+/// 处处已捕获）。regex_lite epsilon_closure：循环头里的 `lifetime.start` 不能算捕获，真正的捕获只在拼 panic 参数的冷块
+fn captures(ssa: &SsaCfg<'_>, body: &IdSet<BlockId>, a: ValueId) -> Option<Captures> {
+    let mut ops = Vec::new();
+    for u in uses_of(ssa, a, &LlvmLayout::<P64>::new()) {
+        if matches!(u.kind, UseKind::Load { .. } | UseKind::Store { .. } | UseKind::Gep | UseKind::Lifetime | UseKind::Copy { call: false, .. } | UseKind::Set { call: false, .. }) {
+            continue;
+        }
+        ops.push(body_pos(ssa, body, u.op)?);
+    }
+    let mut after: IdSet<BlockId> = IdSet::default();
+    let mut work: Vec<BlockId> = Vec::new();
+    for &(b, _) in &ops {
+        work.extend(block_succs(ssa, b));
+    }
+    while let Some(b) = work.pop() {
+        if after.insert(b) {
+            work.extend(block_succs(ssa, b));
+        }
+    }
+    Some(Captures { alloca: a, ops, after })
+}
+
+/// 块 `b` 的后继
+fn block_succs(ssa: &SsaCfg<'_>, b: BlockId) -> Vec<BlockId> {
+    ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().to_vec())
+}
+
+/// 地址 `v` 沿 gep 基址（及机器层派生地址）往上落到 `roots` 里的某个上；走不完（超过上限）时算是
+fn derived_from(ssa: &SsaCfg<'_>, mut v: ValueId, roots: &[ValueId]) -> bool {
+    for _ in 0..4096 {
+        if roots.contains(&v) {
+            return true;
+        }
+        if let Some(g) = ssa.value(v).defining::<llvm::GEPOp>() {
+            v = g.base;
+        } else if let Some((b, _)) = machine::derive(ssa, v) {
+            v = b;
+        } else {
+            return false;
         }
     }
     true
