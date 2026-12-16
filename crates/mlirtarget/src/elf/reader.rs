@@ -110,6 +110,27 @@ impl ElfHeader {
     }
 }
 
+/// 外部要读的程序头字段
+impl ElfSegment {
+    /// `p_type`
+    #[inline]
+    pub fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    /// `p_vaddr`
+    #[inline]
+    pub fn vaddr(&self) -> u64 {
+        self.vaddr
+    }
+
+    /// `p_paddr`
+    #[inline]
+    pub fn paddr(&self) -> u64 {
+        self.paddr
+    }
+}
+
 /// 外部要读的节头字段
 impl ElfSection {
     #[inline]
