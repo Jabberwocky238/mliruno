@@ -12,7 +12,7 @@ use mlircontext::{Attribute, Context, IntoStatic, OpId, ShapedKind, Type, ValueI
 
 use super::common::{element_type, llvm_nested_type};
 use super::AtomicOrdering;
-use crate::{Cases, Constraint, VerifyMsg, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, SsaCfg, TypeConstraint};
+use crate::{Cases, Constraint, VerifyMsg, LLVM_AnyAggregate, LLVM_AnyFloat, LLVM_Type, SsaCfg, StructParams, TypeConstraint};
 
 /// `!llvm.<名字>` 类型的名字
 fn llvm_name<'t>(ty: &'t Type<'_>) -> Option<&'t str> {
@@ -720,9 +720,8 @@ impl Constraint<(&Type<'static>,)> for PtrToAddr {
 
 /// `#llvm.blockaddress<function = @f, tag = <id = n>>` 里的函数名与标签号
 fn block_addr(a: &Attribute<'_>) -> Option<(String, String)> {
-    let s = a.to_string();
-    let f = s.split("function = @").nth(1)?.split([',', '>']).next()?.trim().trim_matches('"');
-    let id = s.split("id = ").nth(1)?.split(['>', ',']).next()?.trim();
+    let f = a.struct_param("function")?.strip_prefix('@')?.trim_matches('"');
+    let id = a.struct_nested_param("tag", "id")?;
     Some((String::from(f), String::from(id)))
 }
 

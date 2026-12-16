@@ -17,6 +17,9 @@ pub trait StructParams {
 
     /// 有一项满足 `pred`（键，值的写法）；值是嵌套属性（`#名字<..>` 或省略名字的 `<..>`）时也往里找
     fn struct_any_param(&self, pred: &dyn Fn(&str, &str) -> bool) -> bool;
+
+    /// 值是嵌套属性的项 `key` 里的项 `inner`（如 `#llvm.blockaddress<.., tag = <id = 1>>` 的 tag 里的 id 为 `1`）
+    fn struct_nested_param(&self, key: &str, inner: &str) -> Option<&str>;
 }
 
 /// 正文（不含尖括号）的各项
@@ -57,5 +60,10 @@ impl StructParams for Attribute<'_> {
     fn struct_any_param(&self, pred: &dyn Fn(&str, &str) -> bool) -> bool {
         let Attribute::Extended { ext, .. } = self else { return false };
         ext.inner().is_some_and(|b| any_in(b, pred))
+    }
+
+    fn struct_nested_param(&self, key: &str, inner: &str) -> Option<&str> {
+        let v = self.struct_param(key)?;
+        items(nested(v)?).into_iter().find(|(k, _)| *k == inner).map(|(_, v)| v)
     }
 }
