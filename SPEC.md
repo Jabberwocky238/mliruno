@@ -1922,7 +1922,69 @@ aarch64（及 riscv64、x86-64 同理）上 i32 及更窄的值照 LLVM：放在
 
 ### 12.24 常量存数值（T43）与 Context 驻留（T45）（用户 2026-12-15 定：旧迁移没做完，统筹负责完成，正则校验是否迁完）
 
-- 旧计划：§5 "Context 持有类型、属性等需要唯一化的对象"（未开始）；12.17.4-2 "常量一律经 ConstQuery → ApInt"（b6d27efbf 只做了第一步）。
-- 校验：`python3 scripts/quality/migration_check.py`（U1–U8，基线 scripts/quality/baseline.json，b0a1e09fb）。每批迁移提交报数字；任一项不许比基线多（`--gate`），迁完的项为 0 或进脚本白名单；变少后 `--update` 写回基线。
-- T43 常量存数值（→ 43，接在 Q37/Q38 后）：mlircontext `Attribute::Int / Float` 存数值（整数：位型 + 位宽，宽度超过 128 位的另议；浮点：位型），`DenseArray.values` 存数值；文本只在 parse / print 转换。pass 层读常量一律经 ConstQuery、建常量经 IrBuild::int_const，删掉各处 konst / cint / const_int 小工具。验收：U1–U5 归 0；每步产物逐字节不变。
-- T45 Context 驻留（→ 6e0c4d 先出方案）：Type / Attribute / op 名字在 Context（不是全局）里各存一份，SsaCfg 存 Copy 句柄，比较比句柄；'a 生命周期（T46）随之消失。验收：U6–U8 归 0 或白名单；分步、每步逐字节不变。
+#### 12.24.1 来龙去脉
+
+- §5 "Context 持有类型、属性等需要唯一化的对象"是 12-06 立骨架时定的方向，之后一直没派、没开始：现在 `Context`（mlircontext/src/context.rs:14）只有 trait 位图，没有类型 / 属性 / 名字表。
+- 12.17.4-2 "常量一律经 `ConstQuery::const_int → ApInt`" 只做了第一步 b6d27efbf（ConstQuery 现有 37 个文件在用）；原验收正则 `^fn (ty_of|const_int|konst|cint|…)\b` 仍有约 25 处（U1），这部分是没落地。
+- "常量改存数值"（Attribute 里不再存字面量文本）是这次新加的一步，旧计划里没有。
+- 问题清单原文：~/.cache/mliruno-share/quality.md 的 T、U 节。
+
+#### 12.24.2 校验门槛
+
+- `python3 scripts/quality/migration_check.py`（U1–U8 b0a1e09fb，V1–V9 c9f1428b4），基线 scripts/quality/baseline.json。
+- 每批迁移提交报脚本数字；任一项不许比基线多（`--gate`）；迁完的项为 0 或进脚本白名单；变少后 `--update` 写回基线。
+- 基线（HEAD 8a3745af3 前后）：U1 27、U2 214、U3 13 / 49 / 29 / 66、U4 99、U5 4、U6 314 / 340、U7 148、U8 1 / 54。
+
+#### 12.24.3 T43 常量存数值（→ 43，排在 Q37 → Q38 → S41/S42/T44 之后；统筹 12-15 批）
+
+原则：先收口、后换表示。表示没变之前每一步产物逐字节不变；最后一步只动 mlircontext / mlirformat 的解析和打印。
+
+- **第 0 步 接口**：读写方法挂在 mlircontext 的 `Attribute` 上（不另起自由函数或包装类型）：读整数（按位宽给 ApInt）、读浮点位型、读 DenseArray 元素（数值）；建整数 / 浮点 / 稠密数组常量。先按文本实现，`ConstQuery` 与 `IrBuild::int_const` 改由它们实现。
+- **第 1 步 读（U2 / U3）**：pass 层所有 `Attribute::Int { lit, .. }` 拆字面量、`parse_int`、`lit.trim` / `lit.parse`、`.int().ok()` 改走 ConstQuery 或第 0 步的读接口。按目录分批：llvm 方言（instcombine 等，占大头）→ conversions → transforms → 其余。
+- **第 2 步 建（U4）**：pass 层 `Attribute::Int { lit: format!(..) }` 改用 `IrBuild::int_const` 或第 0 步的构造接口，同样按目录分批。
+- **第 3 步 小工具（U1）**：删掉 cint / konst / const_int / int_attr / width 等，调用处换公共接口；与 F18/F19（instcombine 被当工具库用）合并做。
+- **第 4 步 换表示（U5）**：data.rs 里 `Int / Float` 改存数值（整数存位型 + 位宽，超过 128 位另议；浮点存位型），`DenseArray.values` 存数值；文本只在 parse / print 转换。打印完全复现原写法（十进制、负数、i1 的 true / false、浮点十六进制 / 十进制形式），用 unotest 往返 + kern objdump 一起验。第 4 步提交前后统筹各量一次 mlirformat release 编译时间。
+- 每步：check、编后端、编 kern（release + dev）比 objdump、`migration_check --gate`，提交报号报数字。验收：U1–U5 归 0。
+
+#### 12.24.4 T45 Context 驻留（→ 6e0c4d；方案待用户过目，点头前不动代码）
+
+**现状**
+
+- `Type<'a>` / `Attribute<'a>` 是结构化 enum（Box 嵌套），`Str<'a>` 借源文本，这就是 `'a` 的来源。
+- `ValueData.ty`、`Operation.result_types` / `props` / `attrs` / `name` / `loc` 都存结构化的 `Type<'a>` / `Str<'a>`。
+- `Operation.kind` 已是注册表稠密编号，op 名字的句柄现成。
+- HEAD 里没有以 Type 为 key 的 Hash / BTree 容器，句柄编号不进产物顺序。
+- `<'static>` 约 5664 处（mlirformat 1873，主要是各方言 constraints.rs 与 op 宏生成的字段）。
+
+**设计**
+
+1. 句柄（mlircontext）：`Ty(u32)`、`Attr(u32)`、`Sym(u32)`（符号名、字符串属性、loc 文件名），都是 `Copy + Eq + Hash`，**不实现 Ord**（防止按编号排序进产物）。op 名不另设句柄，用已有的 `kind`。
+2. 驻留表 `Interner`（mlircontext，普通值，不是全局）：
+   - `Context` 持 `Arc<Interner>`；`SsaCfg::new(&ctx)` 克隆这个 `Arc`，`fork()` 共享同一个，并行 fork 建的句柄天然一致，absorb 不用重映射。
+   - 并发：按哈希分 16 片，每片 `Mutex<HashMap<TypeData, u32>>`；数据存在只追加、不搬家的分块数组里，读不加锁。unsafe 只在这一个文件。
+   - 预置常用类型到固定编号：`Ty::NONE`=0（op 结构体 `Default` 照旧能用）、`I1 / I8 / I16 / I32 / I64 / INDEX / F16 / BF16 / F32 / F64`。
+   - 接口：`ctx.ty(TypeData) -> Ty`（驻留）、`ctx.ty_data(Ty) -> &TypeData`（查）；`SsaCfg` 转调同名方法，pass 不用多传参数。
+3. 数据：现在的 `Type<'a>` 改名 `TypeData`，子类型存 `Ty`、字符串存 `Sym`，不再有 `'a`；Attribute 同理（`AttrData`，T43 之后）。
+4. 比较：句柄相等 ⇔ 结构相等；U7 变成比句柄，U6 的深拷贝变成复制 4 字节。
+
+**分步**（每步产物逐字节不变 + release 编译时间不慢于前一步，统筹量，慢了就撤）
+
+- **S0** mlircontext 加句柄、`Interner`、预置常量，无使用方。
+- **S1** `SsaCfg` 持 `Arc<Interner>`，`new / fork` 接上；解析器与 `PassManager` 建 SsaCfg 时传 ctx。不改存储。
+- **S2** `ValueData.ty`、`Operation.result_types` 内部改存 `Ty`；`ValueRef::ty()` 先保留旧签名，使用方一行不改。
+- **S3** `#[mlir::op]` 字段 `Type<'static>` → `Ty`，按方言一个一个迁，constraints.rs 跟着改。宏同时接受两种写法只是过渡：最后一个方言迁完的同一提交里删掉旧写法（替换不新增）。
+- **S4** pass 层按目录分批消 U6 / U7（`v.ty().clone()` → 句柄，`==` 比句柄），每批 `--gate` / `--update`；S2 留下的旧 `ty()` 签名在 U6 / U7 归 0 的那一提交里删。
+- **S5** Attribute 驻留，排在 T43 完成之后（免得同一个 enum 迁两次）。
+- **S6** op 名：U8b `name() == "x.y"` 改按类型化 op / kind 比较，U8a `strip_prefix(T::DIALECT)` 改方言的 kind 区间；删掉 `Operation.name`，打印按 kind 取名字。
+- **S7** 剩下的 `Str<'a>`（loc、符号名）→ `Sym`，然后脚本批量删 `'a` / `<'static>`（T46），纯机械，产物不变。
+
+**和 T43 的先后**：S0–S4 只碰 Type 与 SsaCfg 存储，可与 T43 并行；S5 排在 T43 后；唯一冲突文件 mlircontext/src/data.rs，6e0c4d 与 43 按提交先后串行改。
+
+**风险**
+
+- 编译时间（J23 曾让 mlirformat release 单核 80 分钟）：句柄是 Copy，drop / clone 代码变少，预期不慢；每步统筹量。
+- 产物顺序：句柄不实现 Ord；新增的有序容器按 `TypeData` 结构比较。
+- 跨 Context 混用句柄：debug 下句柄带 Context 编号断言（release 不带）。
+- serde：句柄序列化时解析成 `TypeData` 再写，读时驻留。
+
+**验收**：U6–U8 归 0 或白名单；`<'static>` 只剩白名单。
