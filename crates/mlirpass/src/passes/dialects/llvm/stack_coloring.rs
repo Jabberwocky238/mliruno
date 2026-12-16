@@ -252,3 +252,81 @@ fn erase_markers(ssa: &mut SsaCfg<'_>, markers: &[OpId]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use super::*;
+    use crate::{PassCx, PassManager};
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(StackColoring::<P64>::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 两个栈对象的活跃范围（lifetime.start .. end）先后不重叠：合用一个槽，标记删掉
+    #[test]
+    fn disjoint_lifetimes_share_a_slot() {
+        let src = r#"llvm.func @f(%v: i64) {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  %b = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.intr.lifetime.start %a : !llvm.ptr
+  llvm.store %v, %a : i64, !llvm.ptr
+  llvm.intr.lifetime.end %a : !llvm.ptr
+  llvm.intr.lifetime.start %b : !llvm.ptr
+  llvm.store %v, %b : i64, !llvm.ptr
+  llvm.intr.lifetime.end %b : !llvm.ptr
+  llvm.return
+}
+"#;
+        let out = run(src);
+        assert_eq!(out.matches("llvm.alloca").count(), 1, "{out}");
+        assert!(!out.contains("lifetime"), "{out}");
+        assert_eq!(out.matches("llvm.store").count(), 2, "{out}");
+    }
+
+    /// 活跃范围重叠：各留各的槽
+    #[test]
+    fn overlapping_lifetimes_keep_two_slots() {
+        let src = r#"llvm.func @f(%v: i64) {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  %b = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.intr.lifetime.start %a : !llvm.ptr
+  llvm.intr.lifetime.start %b : !llvm.ptr
+  llvm.store %v, %a : i64, !llvm.ptr
+  llvm.store %v, %b : i64, !llvm.ptr
+  llvm.intr.lifetime.end %a : !llvm.ptr
+  llvm.intr.lifetime.end %b : !llvm.ptr
+  llvm.return
+}
+"#;
+        let out = run(src);
+        assert_eq!(out.matches("llvm.alloca").count(), 2, "{out}");
+    }
+
+    /// 没有 lifetime 标记的对象一律不合
+    #[test]
+    fn unmarked_allocas_are_left_alone() {
+        let src = r#"llvm.func @f(%v: i64) {
+  %c1 = llvm.mlir.constant(1 : i64) : i64
+  %a = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  %b = llvm.alloca %c1 x i64 : (i64) -> !llvm.ptr
+  llvm.store %v, %a : i64, !llvm.ptr
+  llvm.store %v, %b : i64, !llvm.ptr
+  llvm.return
+}
+"#;
+        let out = run(src);
+        assert_eq!(out.matches("llvm.alloca").count(), 2, "{out}");
+    }
+}
