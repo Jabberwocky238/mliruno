@@ -30,8 +30,26 @@ pub(crate) struct Unsupported(pub(crate) rustc_span::Span, pub(crate) String);
 use crate::build::Built;
 use crate::globals::{FnDecl, Target, Unit, sym_attr};
 
-/// 翻译里遇到不支持的构造（由 [`translate`] 换成带源码位置的 [`Unsupported`]）
-pub(crate) struct Uncovered;
+/// 翻译里遇到不支持的构造（由 [`translate`] 换成带源码位置的 [`Unsupported`]）：说明缺什么（内建函数名……）；
+/// 空的由所在的语句 / 终结符补上它的 MIR（同 R39 之前的文本路径）
+pub(crate) struct Uncovered(String);
+
+impl Uncovered {
+    /// 没有具体说明（由所在的语句 / 终结符补 MIR）
+    fn any() -> Self {
+        Self(String::new())
+    }
+
+    /// 说明缺什么
+    fn what(s: String) -> Self {
+        Self(s)
+    }
+
+    /// 还没有说明时用 `mir`（语句 / 终结符的 MIR）补上
+    fn or_mir(self, mir: impl FnOnce() -> String) -> Self {
+        if self.0.is_empty() { Self(format!("这里的构造（MIR：`{}`）", mir())) } else { self }
+    }
+}
 
 type C<T> = Result<T, Uncovered>;
 
@@ -152,7 +170,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
     };
     match b.function(symbol, internal, &reachable) {
         Ok(()) => Ok(Built { ssa: b.ssa }),
-        Err(Uncovered) => Err(Unsupported(b.si.span, String::from("这里的构造"))),
+        Err(Uncovered(what)) => Err(Unsupported(b.si.span, if what.is_empty() { String::from("这里的构造") } else { what })),
     }
 }
 
@@ -181,11 +199,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     }
 
     fn imm_ty(&self, s: Scalar) -> C<Type<'static>> {
-        self.cx.imm_ty(s).ok_or(Uncovered)
+        self.cx.imm_ty(s).ok_or_else(Uncovered::any)
     }
 
     fn mem_ty(&self, s: Scalar) -> C<Type<'static>> {
-        self.cx.mem_ty(s).ok_or(Uncovered)
+        self.cx.mem_ty(s).ok_or_else(Uncovered::any)
     }
 
     fn operand_ty(&self, op: &Operand<'tcx>) -> Ty<'tcx> {
@@ -321,7 +339,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.memcpy(addr, src, l.size.bytes());
                 Ok(())
             }
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -368,7 +386,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             E::Deref => match self.load(pv.addr, l)? {
                 V::Imm(p) => Pv { addr: Some(p), meta: None },
                 V::Pair(p, m) => Pv { addr: Some(p), meta: Some(m) },
-                _ => return Err(Uncovered),
+                _ => return Err(Uncovered::any()),
             },
             E::Field(f, fty) => {
                 let off = l.fields.offset(f.as_usize()).bytes();
@@ -390,7 +408,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             E::Index(i) => {
                 let il = self.layout(self.local_ty(i));
-                let V::Imm(idx) = self.load(self.locals[i.as_usize()], il)? else { return Err(Uncovered) };
+                let V::Imm(idx) = self.load(self.locals[i.as_usize()], il)? else { return Err(Uncovered::any()) };
                 self.index(pv, l, idx)?
             }
             E::ConstantIndex { offset, from_end: false, .. } => {
@@ -419,7 +437,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 Pv { addr: p.addr, meta }
             }
             E::Downcast(..) | E::OpaqueCast(_) | E::UnwrapUnsafeBinder(_) => pv,
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         })
     }
 
@@ -432,7 +450,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let isz = self.cx.isize_ty();
                 Ok(self.int_const(&isz, i128::from(n)))
             }
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -440,7 +458,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn index(&mut self, pv: Pv, l: TyAndLayout<'tcx>, idx: ValueId) -> C<Pv> {
         let elem = match l.ty.kind() {
             ty::Array(e, _) | ty::Slice(e) => self.layout(*e),
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         };
         let Some(addr) = pv.addr else { return Ok(Pv { addr: None, meta: None }) };
         let esz = elem.size.bytes();
@@ -703,10 +721,10 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             for stmt in &data.statements {
                 self.si = stmt.source_info;
-                self.statement(&stmt.kind)?;
+                self.statement(&stmt.kind).map_err(|e| e.or_mir(|| format!("{:?}", stmt.kind)))?;
             }
             self.si = data.terminator.source_info;
-            self.terminator(&data.terminator.kind)?;
+            self.terminator(&data.terminator.kind).map_err(|e| e.or_mir(|| format!("{:?}", data.terminator.kind)))?;
         }
         self.landing_pads();
         // 同 function.rs：personality 的声明在函数体之后记（声明表先记的为准）
@@ -741,8 +759,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 self.set_discriminant(addr, l, *variant_index)
             }
             StatementKind::Intrinsic(i) => {
-                let mir::NonDivergingIntrinsic::CopyNonOverlapping(c) = &**i else { return Err(Uncovered) };
-                let pointee = self.operand_ty(&c.dst).builtin_deref(true).ok_or(Uncovered)?;
+                let mir::NonDivergingIntrinsic::CopyNonOverlapping(c) = &**i else { return Err(Uncovered::any()) };
+                let pointee = self.operand_ty(&c.dst).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.cx.size_of(pointee);
                 let (dst, src, count) = (self.imm(&c.dst)?, self.imm(&c.src)?, self.imm(&c.count)?);
                 let isz = self.cx.isize_ty();
@@ -776,7 +794,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             let v = match (data, meta) {
                 (V::Imm(p), V::Zst) => V::Imm(p),
                 (V::Imm(p), V::Imm(m)) => V::Pair(p, m),
-                _ => return Err(Uncovered),
+                _ => return Err(Uncovered::any()),
             };
             return self.store(v, addr, l);
         }
@@ -838,7 +856,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
         let ty = self.operand_ty(a);
         let x = self.imm(a)?;
-        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered::any()) };
         let t = self.imm_ty(ds)?;
         Ok(V::Imm(match op {
             mir::UnOp::Not if ty.is_bool() => {
@@ -861,7 +879,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `discriminant`
     fn discriminant(&mut self, p: Place<'tcx>, dest: TyAndLayout<'tcx>) -> C<V> {
         let (addr, l) = self.place(p)?;
-        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered::any()) };
         let dt = self.imm_ty(ds)?;
         let tcx = self.cx.tcx;
         let variant_discr = |v: VariantIdx| match l.ty.discriminant_for_variant(tcx, v) {
@@ -872,7 +890,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Variants::Empty => Ok(V::Imm(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: dt, ..Default::default() }.state()))),
             Variants::Single { index } => Ok(V::Imm(self.scalar_const(ds, variant_discr(index))?)),
             Variants::Multiple { tag, ref tag_encoding, tag_field, .. } => {
-                let Some(addr) = addr else { return Err(Uncovered) };
+                let Some(addr) = addr else { return Err(Uncovered::any()) };
                 let off = l.fields.offset(tag_field.as_usize()).bytes();
                 let a = self.gep_in(self.cur, addr, off);
                 let tt = self.imm_ty(tag)?;
@@ -935,7 +953,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         if self.layout(ty).is_zst() {
             return Ok(V::Zst);
         }
-        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return Err(Uncovered) };
+        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else { return Err(Uncovered::any()) };
         self.const_value(val, ty)
     }
 
@@ -964,7 +982,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 Ok(V::Pair(p, m))
             }
             (K::Indirect { alloc_id, offset }, Repr::Mem) => Ok(V::Mem(self.global_ptr(alloc_id, offset.bytes())?)),
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -984,7 +1002,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let t = self.imm_ty(s)?;
                 Ok(self.val(PoisonOp::DIALECT, PoisonOp::NAME, PoisonOp { res: t, ..Default::default() }.state()))
             }
-            Err(_) => Err(Uncovered),
+            Err(_) => Err(Uncovered::any()),
         }
     }
 
@@ -1000,7 +1018,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let n = self.int_const(&isz, i128::from(align.max(1) + off));
                 Ok(self.val(IntToPtrOp::DIALECT, IntToPtrOp::NAME, IntToPtrOp { arg: n, res: build::ptr(), ..Default::default() }.state()))
             }
-            Err(_) => Err(Uncovered),
+            Err(_) => Err(Uncovered::any()),
         }
     }
 
@@ -1037,7 +1055,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn imm(&mut self, op: &Operand<'tcx>) -> C<ValueId> {
         match self.operand(op)? {
             V::Imm(v) => Ok(v),
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -1072,12 +1090,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Rvalue::WrapUnsafeBinder(op, _) => self.operand(op),
             // 线程局部量的地址：`threadlocal.address(addressof @x)`
             Rvalue::ThreadLocalRef(def_id) => {
-                let sym = self.unit.thread_local_symbol(*def_id).map_err(|_| Uncovered)?;
+                let sym = self.unit.thread_local_symbol(*def_id).map_err(|_| Uncovered::any())?;
                 let a = self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: build::ptr(), ..Default::default() }.state());
                 Ok(V::Imm(self.val(ThreadlocalAddressOp::DIALECT, ThreadlocalAddressOp::NAME, ThreadlocalAddressOp { global: a, res: build::ptr(), ..Default::default() }.state())))
             }
             Rvalue::Discriminant(p) => self.discriminant(*p, dest),
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -1130,7 +1148,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
         let x = self.imm(a)?;
         let y = self.imm(b)?;
-        let Repr::Scalar(ls) = self.repr(self.layout(lty)) else { return Err(Uncovered) };
+        let Repr::Scalar(ls) = self.repr(self.layout(lty)) else { return Err(Uncovered::any()) };
         let t = self.imm_ty(ls)?;
         let signed = lty.is_signed();
         use BinOp::*;
@@ -1148,7 +1166,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             BitOr => self.bin(Bin::Or, x, y, t),
             Shl | ShlUnchecked | Shr | ShrUnchecked => {
                 let rty = self.operand_ty(b);
-                let Repr::Scalar(rs) = self.repr(self.layout(rty)) else { return Err(Uncovered) };
+                let Repr::Scalar(rs) = self.repr(self.layout(rty)) else { return Err(Uncovered::any()) };
                 let rt = self.imm_ty(rs)?;
                 let y = self.int_resize(y, &rt, &t, false);
                 let y = if matches!(op, Shl | Shr) {
@@ -1183,7 +1201,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             Cmp => {
                 // (x > y) - (x < y)
-                let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+                let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered::any()) };
                 let rt = self.imm_ty(ds)?;
                 let (gt, lt) = if signed { (ICmpPredicate::Sgt, ICmpPredicate::Slt) } else { (ICmpPredicate::Ugt, ICmpPredicate::Ult) };
                 let g = self.icmp(gt, x, y);
@@ -1199,7 +1217,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             Offset => {
                 let pointee = match lty.kind() {
                     ty::RawPtr(p, _) | ty::Ref(_, p, _) => self.layout(*p),
-                    _ => return Err(Uncovered),
+                    _ => return Err(Uncovered::any()),
                 };
                 let flags = if self.operand_ty(b).is_signed() { GEP_INBOUNDS } else { GEP_INBOUNDS_NUW };
                 self.gep_dyn(x, y, pointee.size.bytes(), flags)
@@ -1210,7 +1228,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `binary_pair`：胖指针按（地址，元数据）字典序、无符号比较
     fn binary_pair(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, s0: Scalar, s1: Scalar) -> C<V> {
         use ICmpPredicate as P;
-        let (V::Pair(a0, a1), V::Pair(b0, b1)) = (self.operand(a)?, self.operand(b)?) else { return Err(Uncovered) };
+        let (V::Pair(a0, a1), V::Pair(b0, b1)) = (self.operand(a)?, self.operand(b)?) else { return Err(Uncovered::any()) };
         let _ = (self.imm_ty(s0)?, self.imm_ty(s1)?);
         let i1 = Type::int(1);
         use BinOp::*;
@@ -1235,7 +1253,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let y = self.bin(Bin::And, e, y, i1.clone());
                 self.bin(Bin::Or, x, y, i1)
             }
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         };
         Ok(V::Imm(r))
     }
@@ -1345,11 +1363,11 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     (V::Pair(p, _), Repr::Scalar(_)) => Ok(V::Imm(p)),
                     (v, _) => Ok(v),
                 },
-                _ => Err(Uncovered),
+                _ => Err(Uncovered::any()),
             };
         };
-        let Repr::Scalar(fs) = self.repr(self.layout(from)) else { return Err(Uncovered) };
-        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered) };
+        let Repr::Scalar(fs) = self.repr(self.layout(from)) else { return Err(Uncovered::any()) };
+        let Repr::Scalar(ds) = self.repr(dest) else { return Err(Uncovered::any()) };
         let (ft, tt) = (self.imm_ty(fs)?, self.imm_ty(ds)?);
         let ptr = build::ptr();
         Ok(V::Imm(match kind {
@@ -1400,7 +1418,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 };
                 self.fcmp(p, x, y)
             }
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         }))
     }
 
@@ -1444,38 +1462,38 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         use rustc_middle::ty::adjustment::PointerCoercion as PC;
         let tcx = self.cx.tcx;
         let fn_addr = |this: &mut Self, inst: Instance<'tcx>| -> C<V> {
-            let sym = this.unit.fn_addr(inst).map_err(|_| Uncovered)?;
+            let sym = this.unit.fn_addr(inst).map_err(|_| Uncovered::any())?;
             Ok(V::Imm(this.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&sym), res: build::ptr(), ..Default::default() }.state())))
         };
         match c {
             PC::ReifyFnPointer(_) => {
-                let ty::FnDef(def_id, args) = *from.kind() else { return Err(Uncovered) };
-                let args = args.no_bound_vars().ok_or(Uncovered)?;
-                let inst = Instance::resolve_for_fn_ptr(tcx, self.cx.typing_env(), def_id, args).ok_or(Uncovered)?;
+                let ty::FnDef(def_id, args) = *from.kind() else { return Err(Uncovered::any()) };
+                let args = args.no_bound_vars().ok_or_else(Uncovered::any)?;
+                let inst = Instance::resolve_for_fn_ptr(tcx, self.cx.typing_env(), def_id, args).ok_or_else(Uncovered::any)?;
                 fn_addr(self, inst)
             }
             PC::ClosureFnPointer(_) => {
-                let ty::Closure(def_id, args) = *from.kind() else { return Err(Uncovered) };
+                let ty::Closure(def_id, args) = *from.kind() else { return Err(Uncovered::any()) };
                 let inst = Instance::resolve_closure(tcx, def_id, args, ty::ClosureKind::FnOnce);
                 fn_addr(self, inst)
             }
             PC::UnsafeFnPointer | PC::MutToConstPointer | PC::ArrayToPointer => self.operand(op),
             PC::Unsize => {
-                let (src, dst) = unsize_pointees(self.cx, from, to).ok_or(Uncovered)?;
+                let (src, dst) = unsize_pointees(self.cx, from, to).ok_or_else(Uncovered::any)?;
                 let (src, dst) = tcx.struct_lockstep_tails_for_codegen(src, dst, self.cx.typing_env());
                 let (p, old) = match self.operand(op)? {
                     V::Imm(p) => (p, None),
                     V::Pair(p, m) => (p, Some(m)),
-                    _ => return Err(Uncovered),
+                    _ => return Err(Uncovered::any()),
                 };
                 let meta = match (src.kind(), dst.kind()) {
                     (ty::Array(_, len), ty::Slice(_)) => {
-                        let n = len.try_to_target_usize(tcx).ok_or(Uncovered)?;
+                        let n = len.try_to_target_usize(tcx).ok_or_else(Uncovered::any)?;
                         let isz = self.cx.isize_ty();
                         self.int_const(&isz, i128::from(n))
                     }
                     (ty::Dynamic(a, _), ty::Dynamic(b, _)) => {
-                        let m = old.ok_or(Uncovered)?;
+                        let m = old.ok_or_else(Uncovered::any)?;
                         if a.principal_def_id() == b.principal_def_id() || b.principal_def_id().is_none() {
                             m
                         } else if let Some(idx) = tcx.supertrait_vtable_slot((src, dst)) {
@@ -1492,7 +1510,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         let name = self.unit.vtable(src, principal);
                         self.val(AddressOfOp::DIALECT, AddressOfOp::NAME, AddressOfOp { global_name: sym_attr(&name), res: build::ptr(), ..Default::default() }.state())
                     }
-                    _ => return Err(Uncovered),
+                    _ => return Err(Uncovered::any()),
                 };
                 Ok(V::Pair(p, meta))
             }
@@ -1568,9 +1586,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     };
                     self.push(CondBrOp::DIALECT, CondBrOp::NAME, c.state());
                 } else {
-                    let Repr::Scalar(s) = self.repr(self.layout(ty)) else { return Err(Uncovered) };
+                    let Repr::Scalar(s) = self.repr(self.layout(ty)) else { return Err(Uncovered::any()) };
                     if !matches!(s.primitive(), Primitive::Int(..)) {
-                        return Err(Uncovered);
+                        return Err(Uncovered::any());
                     }
                     let t = self.imm_ty(s)?;
                     let w = s.size(&self.cx).bits() as u32;
@@ -1593,7 +1611,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     self.push(SwitchOp::DIALECT, SwitchOp::NAME, sw.state());
                 }
             }
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         }
         Ok(())
     }
@@ -1674,7 +1692,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
 
     /// 同 function.rs 的 `c_vec`：短向量的 llvm 向量类型
     fn c_vec_ty(&self, l: TyAndLayout<'tcx>) -> C<Type<'static>> {
-        let BackendRepr::SimdVector { element, count } = l.backend_repr else { return Err(Uncovered) };
+        let BackendRepr::SimdVector { element, count } = l.backend_repr else { return Err(Uncovered::any()) };
         let t = self.imm_ty(element)?;
         Ok(Type::vector(&[count.as_u64() as i64], &[false], t))
     }
@@ -1718,7 +1736,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         // 被调用者：直接调用记符号（Ok），经函数指针 / 虚表的记指针值（Err）
         let callee: Result<String, ValueId> = match *fty.kind() {
             ty::FnDef(def_id, gargs) => {
-                let gargs = gargs.no_bound_vars().ok_or(Uncovered)?;
+                let gargs = gargs.no_bound_vars().ok_or_else(Uncovered::any)?;
                 let inst = Instance::expect_resolve(tcx, self.cx.typing_env(), def_id, gargs, rustc_span::DUMMY_SP);
                 match inst.def {
                     ty::InstanceKind::Intrinsic(_) => {
@@ -1728,19 +1746,19 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         // 同 function.rs：自己不展开的、带缺省函数体的内建函数，调它的缺省体
                         match tcx.intrinsic(def_id) {
                             Some(i) if !i.must_be_overridden => Ok(tcx.symbol_name(Instance::new_raw(def_id, gargs)).name.to_string()),
-                            _ => return Err(Uncovered),
+                            _ => return Err(Uncovered::what(format!("内建函数 `{}`", tcx.item_name(def_id)))),
                         }
                     }
                     // 空的析构：不调用
                     ty::InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => return Ok(()),
                     ty::InstanceKind::Virtual(_, idx) => {
-                        let first = args.first().ok_or(Uncovered)?;
+                        let first = args.first().ok_or_else(Uncovered::any)?;
                         let vtable = match self.operand(&first.node)? {
                             V::Pair(_, vtable) => vtable,
                             _ => {
-                                let (Operand::Copy(p) | Operand::Move(p)) = &first.node else { return Err(Uncovered) };
+                                let (Operand::Copy(p) | Operand::Move(p)) = &first.node else { return Err(Uncovered::any()) };
                                 let (pv, _) = self.place_pv(*p)?;
-                                let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered) };
+                                let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered::any()) };
                                 self_override = Some(V::Pair(data, vtable));
                                 vtable
                             }
@@ -1763,7 +1781,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
             }
             ty::FnPtr(..) => Err(self.imm(func)?),
-            _ => return Err(Uncovered),
+            _ => return Err(Uncovered::any()),
         };
         let (daddr, dl) = self.place(dest)?;
         let callee_foreign = foreign_abi(self.cx, fty);
@@ -1803,7 +1821,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         }
         for (i, (v, l)) in items.into_iter().enumerate() {
             if i == 0 && virtual_self {
-                let V::Pair(data, _) = v else { return Err(Uncovered) };
+                let V::Pair(data, _) = v else { return Err(Uncovered::any()) };
                 vals.push(data);
                 tys.push(build::ptr());
                 continue;
@@ -1837,7 +1855,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     vals.push(tmp);
                     tys.push(build::ptr());
                 }
-                _ => return Err(Uncovered),
+                _ => return Err(Uncovered::any()),
             }
         }
         if track_caller {
@@ -1896,7 +1914,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         } else if let ty::Dynamic(..) = ty.kind() {
             // trait 对象：虚表第 0 项是 drop_in_place，空指针表示不需要（判空后才调）
             let (pv, _) = self.place_pv(place)?;
-            let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered) };
+            let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else { return Err(Uncovered::any()) };
             let a = self.gep_in(self.cur, vtable, 0);
             let f = self.val(LoadOp::DIALECT, LoadOp::NAME, LoadOp { addr: a, res: build::ptr(), ..Default::default() }.state());
             let null = self.val(ZeroOp::DIALECT, ZeroOp::NAME, ZeroOp { res: build::ptr(), ..Default::default() }.state());
@@ -1932,7 +1950,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let cv = tcx.span_as_caller_location(span);
         match self.const_value(cv, tcx.caller_location_ty())? {
             V::Imm(p) => Ok(p),
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -1970,9 +1988,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 内建函数的整数实参：（值, 类型, 位宽）
     fn int_arg(&mut self, op: &Operand<'tcx>) -> C<(ValueId, Type<'static>, u32)> {
         let l = self.layout(self.operand_ty(op));
-        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered::any()) };
         let t = self.imm_ty(s)?;
-        let Type::Integer { width, .. } = t else { return Err(Uncovered) };
+        let Type::Integer { width, .. } = t else { return Err(Uncovered::any()) };
         Ok((self.imm(op)?, t, width))
     }
 
@@ -2053,7 +2071,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     (self.val(CtPopOp::DIALECT, CtPopOp::NAME, CtPopOp { in_: x, res: t.clone(), ..Default::default() }.state()), t)
                 };
                 let (_, dl) = self.place(dest)?;
-                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered) };
+                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered::any()) };
                 let dt = self.imm_ty(ds)?;
                 self.int_resize(v, &vt, &dt, false)
             }
@@ -2099,7 +2117,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             "likely" | "unlikely" => self.imm(&args[0].node)?,
             "cold_path" | "assume" => return Ok(true),
             "copy" | "copy_nonoverlapping" | "write_bytes" => {
-                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.cx.size_of(pointee);
                 let count = self.imm(&args[2].node)?;
                 let k = self.int_const(&isz, i128::from(size));
@@ -2151,7 +2169,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 return Ok(true);
             }
             "ptr_offset_from" | "ptr_offset_from_unsigned" => {
-                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.cx.size_of(pointee);
                 let a = self.imm(&args[0].node)?;
                 let b = self.imm(&args[1].node)?;
@@ -2166,14 +2184,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
             }
             "arith_offset" => {
-                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.cx.size_of(pointee);
                 let p = self.imm(&args[0].node)?;
                 let n = self.imm(&args[1].node)?;
                 self.gep_dyn(p, n, size, 0)
             }
             "raw_eq" => {
-                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let size = self.layout(pointee).size.bytes();
                 if size == 0 {
                     self.val(ConstantOp::DIALECT, ConstantOp::NAME, ConstantOp { value: Attribute::Bool(true), res: Type::int(1), ..Default::default() }.state())
@@ -2249,13 +2267,13 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 return Ok(true);
             }
             "size_of_val" | "align_of_val" => {
-                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or(Uncovered)?;
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).ok_or_else(Uncovered::any)?;
                 let l = self.layout(pointee);
                 if l.is_sized() {
                     let v = if name == "size_of_val" { l.size.bytes() } else { l.align.bytes() };
                     self.int_const(&isz, i128::from(v))
                 } else {
-                    let V::Pair(_, meta) = self.operand(&args[0].node)? else { return Err(Uncovered) };
+                    let V::Pair(_, meta) = self.operand(&args[0].node)? else { return Err(Uncovered::any()) };
                     let (sz, al) = self.size_and_align_of_dst(l, meta)?;
                     if name == "size_of_val" { sz } else { al }
                 }
@@ -2304,7 +2322,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             ty::Adt(..) | ty::Tuple(..) => {
                 let n = l.fields.count();
                 if n == 0 {
-                    return Err(Uncovered);
+                    return Err(Uncovered::any());
                 }
                 let last = l.field(&self.cx, n - 1);
                 let offset = l.fields.offset(n - 1).bytes();
@@ -2321,7 +2339,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let s = self.align_up(s, a);
                 Ok((s, a))
             }
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::any()),
         }
     }
 
@@ -2344,7 +2362,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             return Ok(true);
         }
         let tl = self.layout(gargs.type_at(0));
-        let Repr::Scalar(sc) = self.repr(tl) else { return Err(Uncovered) };
+        let Repr::Scalar(sc) = self.repr(tl) else { return Err(Uncovered::any()) };
         let t = self.imm_ty(sc)?;
         let alignment = Some(build::int_attr(i128::from(tl.size.bytes()), 64));
         let p = self.imm(&args[0].node)?;
@@ -2423,14 +2441,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let simd_dest = |me: &mut Self| -> C<(u64, Scalar, Option<ValueId>)> {
             let (daddr, dl) = me.place(dest)?;
             if !dl.ty.is_simd() {
-                return Err(Uncovered);
+                return Err(Uncovered::any());
             }
             let (n, et) = dl.ty.simd_size_and_type(tcx);
-            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered) };
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered::any()) };
             Ok((n, s, daddr))
         };
         let mems = |me: &mut Self| -> C<(ValueId, ValueId)> {
-            let (V::Mem(a), V::Mem(b)) = (me.operand(&args[0].node)?, me.operand(&args[1].node)?) else { return Err(Uncovered) };
+            let (V::Mem(a), V::Mem(b)) = (me.operand(&args[0].node)?, me.operand(&args[1].node)?) else { return Err(Uncovered::any()) };
             Ok((a, b))
         };
         match base.as_str() {
@@ -2445,12 +2463,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     return self.store(V::Imm(v), daddr, dl);
                 }
                 if !sl.ty.is_simd() || !dl.ty.is_simd() {
-                    return Err(Uncovered);
+                    return Err(Uncovered::any());
                 }
                 let (n, et) = sl.ty.simd_size_and_type(tcx);
                 let (_, dt) = dl.ty.simd_size_and_type(tcx);
-                let (Repr::Scalar(s), Repr::Scalar(ds)) = (self.repr(self.layout(et)), self.repr(self.layout(dt))) else { return Err(Uncovered) };
-                let V::Mem(src) = self.operand(&args[0].node)? else { return Err(Uncovered) };
+                let (Repr::Scalar(s), Repr::Scalar(ds)) = (self.repr(self.layout(et)), self.repr(self.layout(dt))) else { return Err(Uncovered::any()) };
+                let V::Mem(src) = self.operand(&args[0].node)? else { return Err(Uncovered::any()) };
                 let Some(daddr) = daddr else { return Ok(()) };
                 let (ft, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
                 let (ssz, dsz) = (s.size(&self.cx).bytes(), ds.size(&self.cx).bytes());
@@ -2482,7 +2500,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             _ if name.starts_with("aarch64.crc32") => {
                 let insn = &name["aarch64.".len()..];
                 if !matches!(insn, "crc32b" | "crc32h" | "crc32w" | "crc32x" | "crc32cb" | "crc32ch" | "crc32cw" | "crc32cx") {
-                    return Err(Uncovered);
+                    return Err(Uncovered::any());
                 }
                 let crc = self.imm(&args[0].node)?;
                 let data = self.imm(&args[1].node)?;
@@ -2591,7 +2609,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 }
                 Ok(())
             }
-            _ => Err(Uncovered),
+            _ => Err(Uncovered::what(format!("LLVM 内建函数 `llvm.{name}`"))),
         }
     }
 
@@ -2599,8 +2617,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn asm_const(&mut self, value: &mir::ConstOperand<'tcx>) -> C<String> {
         let cv = self.mono(value.const_);
         let ty = cv.ty();
-        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), value.span) else { return Err(Uncovered) };
-        let si = val.try_to_scalar().and_then(|s| s.try_to_scalar_int().ok()).ok_or(Uncovered)?;
+        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), value.span) else { return Err(Uncovered::any()) };
+        let si = val.try_to_scalar().and_then(|s| s.try_to_scalar_int().ok()).ok_or_else(Uncovered::any)?;
         let size = si.size();
         Ok(if ty.is_signed() { si.to_int(size).to_string() } else { si.to_uint(size).to_string() })
     }
@@ -2628,7 +2646,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             return Ok(());
         }
         if self.cx.tcx.sess.target.arch != rustc_target::spec::Arch::AArch64 {
-            return Err(Uncovered);
+            return Err(Uncovered::any());
         }
         let explicit: Vec<Reg> = operands
             .iter()
@@ -2644,7 +2662,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         for o in operands {
             let reg = match o {
                 O::In { reg, .. } | O::Out { reg, .. } | O::InOut { reg, .. } => reg,
-                O::Label { .. } => return Err(Uncovered),
+                O::Label { .. } => return Err(Uncovered::any()),
                 _ => {
                     regs.push(None);
                     continue;
@@ -2655,29 +2673,29 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::reg)) => gp.next().map(|n| (false, n)),
                 InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg)) => fp.next().map(|n| (true, n)),
                 InlineAsmRegOrRegClass::RegClass(InlineAsmRegClass::AArch64(A::vreg_low16)) => fp_low.next().map(|n| (true, n)),
-                InlineAsmRegOrRegClass::RegClass(_) => return Err(Uncovered),
+                InlineAsmRegOrRegClass::RegClass(_) => return Err(Uncovered::any()),
             };
-            regs.push(Some(r.ok_or(Uncovered)?));
+            regs.push(Some(r.ok_or_else(Uncovered::any)?));
         }
         let mut text = String::new();
         for piece in template {
             match piece {
                 InlineAsmTemplatePiece::String(s) => text.push_str(s),
                 InlineAsmTemplatePiece::Placeholder { operand_idx, modifier, .. } => match (&operands[*operand_idx], regs[*operand_idx]) {
-                    (_, Some(r)) => text.push_str(&spell(r, *modifier).ok_or(Uncovered)?),
+                    (_, Some(r)) => text.push_str(&spell(r, *modifier).ok_or_else(Uncovered::any)?),
                     (O::Const { value }, None) => {
                         let s = self.asm_const(value)?;
                         text.push_str(&s);
                     }
                     (O::SymFn { value }, None) => {
                         let ty = self.mono(value.const_).ty();
-                        let ty::FnDef(def_id, gargs) = *ty.kind() else { return Err(Uncovered) };
-                        let gargs = gargs.no_bound_vars().ok_or(Uncovered)?;
+                        let ty::FnDef(def_id, gargs) = *ty.kind() else { return Err(Uncovered::any()) };
+                        let gargs = gargs.no_bound_vars().ok_or_else(Uncovered::any)?;
                         let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs, rustc_span::DUMMY_SP);
                         text.push_str(self.cx.tcx.symbol_name(inst).name);
                     }
                     (O::SymStatic { def_id }, None) => text.push_str(self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, *def_id)).name),
-                    _ => return Err(Uncovered),
+                    _ => return Err(Uncovered::any()),
                 },
             }
         }
@@ -2693,7 +2711,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             };
             if let Some(v) = input {
                 let l = self.layout(self.operand_ty(v));
-                let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+                let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered::any()) };
                 self.imm_ty(s)?;
                 ins.push(self.imm(v)?);
                 in_cons.push(format!("{{{}}}", constraint(r)));
@@ -2702,7 +2720,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                 let ty = match place {
                     Some(p) => {
                         let (_, l) = self.place(p)?;
-                        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered) };
+                        let Repr::Scalar(s) = self.repr(l) else { return Err(Uncovered::any()) };
                         self.imm_ty(s)?
                     }
                     None if r.0 => Type::Float(mliruno::context::FloatKind::F64),
@@ -2815,14 +2833,14 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     fn simd_arg(&mut self, op: &Operand<'tcx>, int: bool) -> C<(ValueId, u64, Scalar, Ty<'tcx>)> {
         let ty = self.operand_ty(op);
         if !ty.is_simd() {
-            return Err(Uncovered);
+            return Err(Uncovered::any());
         }
         let (n, et) = ty.simd_size_and_type(self.cx.tcx);
-        let Repr::Scalar(s) = self.repr(self.layout(et)) else { return Err(Uncovered) };
+        let Repr::Scalar(s) = self.repr(self.layout(et)) else { return Err(Uncovered::any()) };
         if int && !matches!(s.primitive(), Primitive::Int(..)) {
-            return Err(Uncovered);
+            return Err(Uncovered::any());
         }
-        let V::Mem(addr) = self.operand(op)? else { return Err(Uncovered) };
+        let V::Mem(addr) = self.operand(op)? else { return Err(Uncovered::any()) };
         Ok((addr, n, s, et))
     }
 
@@ -2843,7 +2861,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let out = |me: &mut Self, vals: Vec<ValueId>| -> C<bool> {
             let Some(daddr) = daddr else { return Ok(true) };
             let (_, et) = dl.ty.simd_size_and_type(tcx);
-            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered) };
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered::any()) };
             let sz = s.size(&me.cx).bytes();
             for (i, v) in vals.into_iter().enumerate() {
                 let a = me.gep_in(me.cur, daddr, i as u64 * sz);
@@ -2853,7 +2871,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         };
         // 元素下标（u32），零扩展成指针宽度
         let index = |me: &mut Self, op: &Operand<'tcx>| -> C<ValueId> {
-            let Repr::Scalar(ks) = me.repr(me.layout(me.operand_ty(op))) else { return Err(Uncovered) };
+            let Repr::Scalar(ks) = me.repr(me.layout(me.operand_ty(op))) else { return Err(Uncovered::any()) };
             let kt = me.imm_ty(ks)?;
             let k = me.imm(op)?;
             let isz = me.cx.isize_ty();
@@ -2885,7 +2903,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             "simd_cast" | "simd_as" => {
                 let (a, n, s, et) = self.simd_arg(&args[0].node, false)?;
                 let (_, dt) = dl.ty.simd_size_and_type(tcx);
-                let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered) };
+                let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered::any()) };
                 let (st, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
                 let (fi, ti) = (et.is_floating_point(), dt.is_floating_point());
                 let bits = |t: &Type<'static>| -> u64 {
@@ -2998,7 +3016,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     ("simd_div", true) => Some(Err(3)),
                     ("simd_rem", true) => Some(Err(4)),
                     _ if cmp_of.is_some() => None,
-                    _ => return Err(Uncovered),
+                    _ => return Err(Uncovered::any()),
                 };
                 let neon_op = !matches!(op, Some(Ok(Bin::SDiv | Bin::UDiv | Bin::SRem | Bin::URem) | Err(4)));
                 let dscalar = match self.repr(self.layout(dl.ty.simd_size_and_type(tcx).1)) {
@@ -3034,7 +3052,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                             let c = compare(self, c, va, vb, Self::vec_ty(w, &i1));
                             (self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: Self::vec_ty(w, &dt), ..Default::default() }.state()), ds)
                         }
-                        _ => (arith(self, op.ok_or(Uncovered)?, va, vb, vt), s),
+                        _ => (arith(self, op.ok_or_else(Uncovered::any)?, va, vb, vt), s),
                     };
                     if let Some(d) = daddr {
                         self.vstore(r, d, n, rs);
@@ -3048,12 +3066,12 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     let v = match cmp_of {
                         Some(c) => {
                             let (_, dt) = dl.ty.simd_size_and_type(tcx);
-                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered) };
+                            let Repr::Scalar(ds) = self.repr(self.layout(dt)) else { return Err(Uncovered::any()) };
                             let dt = self.mem_ty(ds)?;
                             let c = compare(self, c, x, y, i1.clone());
                             self.val(SExtOp::DIALECT, SExtOp::NAME, SExtOp { arg: c, res: dt, ..Default::default() }.state())
                         }
-                        None => arith(self, op.ok_or(Uncovered)?, x, y, t.clone()),
+                        None => arith(self, op.ok_or_else(Uncovered::any)?, x, y, t.clone()),
                     };
                     vals.push(v);
                 }
@@ -3088,7 +3106,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                         }
                         ("simd_fabs", true) => self.val(FAbsOp::DIALECT, FAbsOp::NAME, FAbsOp { in_: x, res: t.clone(), ..Default::default() }.state()),
                         ("simd_fsqrt", true) => self.val(SqrtOp::DIALECT, SqrtOp::NAME, SqrtOp { in_: x, res: t.clone(), ..Default::default() }.state()),
-                        _ => return Err(Uncovered),
+                        _ => return Err(Uncovered::any()),
                     });
                 }
                 out(self, vals)
@@ -3127,7 +3145,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             "simd_bitmask" => {
                 let (a, n, s, _) = self.simd_arg(&args[0].node, true)?;
                 let t = self.mem_ty(s)?;
-                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered) };
+                let Repr::Scalar(ds) = self.repr(dl) else { return Err(Uncovered::any()) };
                 let dt = self.mem_ty(ds)?;
                 let zero = self.int_const(&t, 0);
                 let mut acc = self.int_const(&dt, 0);
@@ -3225,7 +3243,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     }
                     return Ok(true);
                 }
-                let V::Mem(idx) = self.operand(&args[2].node)? else { return Err(Uncovered) };
+                let V::Mem(idx) = self.operand(&args[2].node)? else { return Err(Uncovered::any()) };
                 let isz = self.cx.isize_ty();
                 let sz = s.size(&self.cx).bytes();
                 let nn = self.int_const(&isz, i128::from(n));
@@ -3314,8 +3332,8 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
     /// 同 function.rs 的 `repeat`：`[x; N]` 写到 `addr`（字节元素用 memset，元素少的逐个写，否则一个循环）
     fn repeat(&mut self, addr: Option<ValueId>, l: TyAndLayout<'tcx>, op: &Operand<'tcx>, count: ty::Const<'tcx>) -> C<()> {
         let Some(addr) = addr else { return Ok(()) };
-        let n = count.try_to_target_usize(self.cx.tcx).ok_or(Uncovered)?;
-        let ty::Array(e, _) = l.ty.kind() else { return Err(Uncovered) };
+        let n = count.try_to_target_usize(self.cx.tcx).ok_or_else(Uncovered::any)?;
+        let ty::Array(e, _) = l.ty.kind() else { return Err(Uncovered::any()) };
         let el = self.layout(*e);
         if n == 0 || el.is_zst() {
             return Ok(());
@@ -3388,7 +3406,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             }
             Repr::Pair(a, b, _) => {
                 let addr = self.locals[0];
-                let V::Pair(x, y) = self.load(addr, l)? else { return Err(Uncovered) };
+                let V::Pair(x, y) = self.load(addr, l)? else { return Err(Uncovered::any()) };
                 let st = build::pair(&self.imm_ty(a)?, &self.imm_ty(b)?);
                 let u = self.val(UndefOp::DIALECT, UndefOp::NAME, UndefOp { res: st.clone(), ..Default::default() }.state());
                 let u = self.val(InsertValueOp::DIALECT, InsertValueOp::NAME, InsertValueOp { container: u, value: x, position: build::dense_array(64, &[0]), res: st.clone(), ..Default::default() }.state());
