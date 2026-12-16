@@ -1674,23 +1674,23 @@ impl<T> VWidenHalf<T> {
     }
 }
 
-/// `op` 所在的块跳回自己（单块循环），且块里没有符号扩展（`llvm.sext` 或已选出的 `sshll{2}`）
-fn in_zext_only_loop(e: &Emit<'_, '_, '_>, op: OpId) -> bool {
+/// `op` 所在的块跳回自己（单块循环）
+fn in_self_loop(e: &Emit<'_, '_, '_>, op: OpId) -> bool {
     let ssa = e.rw.ssa();
     let Some(b) = ssa.op(op).parent_block() else { return false };
-    if !ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().contains(&b)) {
-        return false;
+    ssa.block(b).last_op().is_some_and(|t| ssa.op(t).successors().contains(&b))
+}
+
+/// `v` 直接是从内存读出来的：已选成 aarch64 的读（`ldr` / `ldp` / `ld1` 一类），或还包着 `llvm.load` 的转换
+fn loaded(e: &Emit<'_, '_, '_>, v: ValueId) -> bool {
+    let ssa = e.rw.ssa();
+    let Some(d) = ssa.value(v).defining_op() else { return false };
+    if ssa.op(d).name().starts_with("aarch64.ld") {
+        return true;
     }
-    !ssa.block(b).ops().any(|o| {
-        let r = ssa.op(o);
-        r.is::<llvm::SExtOp>()
-            || r.is::<aarch64::SshllV8b>()
-            || r.is::<aarch64::Sshll2V16b>()
-            || r.is::<aarch64::SshllV4h>()
-            || r.is::<aarch64::Sshll2V8h>()
-            || r.is::<aarch64::SshllV2s>()
-            || r.is::<aarch64::Sshll2V4s>()
-    })
+    ssa.value(v)
+        .defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+        .is_some_and(|c| c.inputs.iter().any(|&x| ssa.value(x).defining::<llvm::LoadOp>().is_some()))
 }
 
 fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &Type<'_>, x: IselExp) -> bool {
@@ -1720,14 +1720,15 @@ fn widen_half(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, r
     let Some(rn) = e.get(sh.v1) else { return false };
     // u8 → u32 两级半宽扩展（`ushll` 出的 8h 再取半）在单块循环里：`tbl` 一条，下标表（第 i 道取一个字节、其余字节越界
     // 取 0）是常量、提到循环外（同 LLVM 的 optimizeExtendOrTruncateConversion：只在循环里这样做；kern::ops::sum_u8 LLVM 正是
-    // tbl + uaddw，删掉它 59673d039 让 sum_u8 慢 15%）。四个表各占一个 q 寄存器：循环里还有符号扩展时不用（kern::ops::sext_zext
-    // 零扩展、符号扩展两套累加器再加四个表放不下，栈读写各 57 条；LLVM 那里也全是 ushll / ushll2）
-    if l == 16 && !signed && in_zext_only_loop(&e, op) {
+    // tbl + uaddw，删掉它 59673d039 让 sum_u8 慢 15%）。只在被扩展的字节向量直接是读出来的时候用（对照 LLVM：sum_u8 的字节来自
+    // ldp q，用 tbl；sext_zext / struct_aos 的来自 uzp 解交错，LLVM 全是 ushll，用了 tbl 四个表各占一个 q 寄存器、溢出变多，
+    // a9e4d16ec 的"环里没有符号扩展"判定拦不住 struct_aos）
+    if l == 16 && !signed && in_self_loop(&e, op) {
         let inner = {
             let v = e.rw.ssa().value(rn);
             v.defining::<aarch64::UshllV8b>().map(|u| (u.rn, false)).or_else(|| v.defining::<aarch64::Ushll2V16b>().map(|u| (u.rn, true)))
         };
-        if let Some((src, inner_hi)) = inner {
+        if let Some((src, inner_hi)) = inner.filter(|&(src, _)| loaded(&e, src)) {
             let base = if inner_hi { 8 } else { 0 } + if hi { 4 } else { 0 };
             let mut t = u128::MAX;
             for i in 0..4u32 {
