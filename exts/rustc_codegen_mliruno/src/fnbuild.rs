@@ -15,7 +15,7 @@ use mliruno::context::{ApInt, Attribute, BlockId, Const, Context, NamedAttr, Op 
 use mliruno::format::dialects::llvm::{
     AShrOp, AddOp, AddressOfOp, AllocaOp, BitcastOp, FAddOp, FCmpOp, FCmpPredicate, FDivOp, FMulOp, FNegOp, FPExtOp, FPToSIOp, FPToUIOp, FPTruncOp,
     FRemOp, FSubOp, PtrToIntOp, SIToFPOp, SelectOp, ThreadlocalAddressOp, UIToFPOp, BitReverseOp, ByteSwapOp, CountLeadingZerosOp,
-    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
+    CountTrailingZerosOp, CtPopOp, FshlOp, FshrOp, SAddSat, SSubSat, Trap, UAddSat, USubSat, AtomicCmpXchgOp, AtomicRMWOp, FenceOp, CallIntrinsicOp, InlineAsmOp, AndOp, BrOp, CallOp, CondBrOp, ConstantOp, ExtractValueOp, ICmpOp, ICmpPredicate, InsertValueOp, IntToPtrOp, InvokeOp, LLVMFuncOp,
     LShrOp, LandingpadOp, LifetimeEndOp, PoisonOp, ResumeOp,
     LifetimeStartOp, LoadOp, MemcpyOp, MulOp, OrOp, ReturnOp, SDivOp, SExtOp, SRemOp, ShlOp, StoreOp, SubOp, SwitchOp, TruncOp, UDivOp, URemOp, UndefOp,
     UnreachableOp, XOrOp, ZExtOp, ZeroOp,
@@ -1845,8 +1845,9 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
                     _ => {
                         track_caller = inst.def.requires_caller_location(tcx);
                         let sym = tcx.symbol_name(inst).name;
-                        if sym.starts_with("llvm.") {
-                            return Err(Uncovered);
+                        // core::arch 经 `link_name = "llvm.…"` 直接调 LLVM 内建函数：就地展开
+                        if let Some(intr) = sym.strip_prefix("llvm.") {
+                            return self.llvm_intrinsic(intr, args, dest);
                         }
                         Ok(sym.to_string())
                     }
@@ -2502,6 +2503,187 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         let (daddr, dl) = self.place(dest)?;
         self.store(V::Imm(v), daddr, dl)?;
         Ok(true)
+    }
+
+    /// 同 function/llvm_intr.rs 的 `llvm_intrinsic`：core::arch 里 `link_name = "llvm.…"` 的 LLVM 内建函数
+    fn llvm_intrinsic(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> C<()> {
+        use ICmpPredicate as P;
+        let tcx = self.cx.tcx;
+        let base = name.split('.').take(2).collect::<Vec<_>>().join(".");
+        // 结果向量的（元素个数, 元素标量, 目标地址）；不是 SIMD 时没覆盖
+        let simd_dest = |me: &mut Self| -> C<(u64, Scalar, Option<ValueId>)> {
+            let (daddr, dl) = me.place(dest)?;
+            if !dl.ty.is_simd() {
+                return Err(Uncovered);
+            }
+            let (n, et) = dl.ty.simd_size_and_type(tcx);
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return Err(Uncovered) };
+            Ok((n, s, daddr))
+        };
+        let mems = |me: &mut Self| -> C<(ValueId, ValueId)> {
+            let (V::Mem(a), V::Mem(b)) = (me.operand(&args[0].node)?, me.operand(&args[1].node)?) else { return Err(Uncovered) };
+            Ok((a, b))
+        };
+        match base.as_str() {
+            "fptosi.sat" | "fptoui.sat" => {
+                let signed = base == "fptosi.sat";
+                let (daddr, dl) = self.place(dest)?;
+                let sl = self.layout(self.operand_ty(&args[0].node));
+                if let (Repr::Scalar(s), Repr::Scalar(ds)) = (self.repr(sl), self.repr(dl)) {
+                    let x = self.imm(&args[0].node)?;
+                    let (ft, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
+                    let v = self.float_to_int(x, &ft, &tt, signed);
+                    return self.store(V::Imm(v), daddr, dl);
+                }
+                if !sl.ty.is_simd() || !dl.ty.is_simd() {
+                    return Err(Uncovered);
+                }
+                let (n, et) = sl.ty.simd_size_and_type(tcx);
+                let (_, dt) = dl.ty.simd_size_and_type(tcx);
+                let (Repr::Scalar(s), Repr::Scalar(ds)) = (self.repr(self.layout(et)), self.repr(self.layout(dt))) else { return Err(Uncovered) };
+                let V::Mem(src) = self.operand(&args[0].node)? else { return Err(Uncovered) };
+                let Some(daddr) = daddr else { return Ok(()) };
+                let (ft, tt) = (self.mem_ty(s)?, self.mem_ty(ds)?);
+                let (ssz, dsz) = (s.size(&self.cx).bytes(), ds.size(&self.cx).bytes());
+                let isz = self.cx.isize_ty();
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let k = self.int_const(&isz, i128::from(i));
+                    let a = self.gep_dyn(src, k, ssz, GEP_INBOUNDS_NUW);
+                    let x = self.load_scalar(a, s)?;
+                    vals.push(self.float_to_int(x, &ft, &tt, signed));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let a = self.gep_in(self.cur, daddr, i as u64 * dsz);
+                    self.store_scalar_in(self.cur, v, a, ds)?;
+                }
+                Ok(())
+            }
+            "aarch64.isb" | "aarch64.dmb" | "aarch64.dsb" => {
+                let insn = &name["aarch64.".len()..];
+                let a = InlineAsmOp {
+                    asm_string: Attribute::Str { lit: Str::from(format!("{insn} sy")), ty: None },
+                    constraints: Attribute::Str { lit: Str::from(""), ty: None },
+                    has_side_effects: true,
+                    ..Default::default()
+                };
+                self.push(InlineAsmOp::NAME, a.state());
+                Ok(())
+            }
+            _ if name.starts_with("aarch64.crc32") => {
+                let insn = &name["aarch64.".len()..];
+                if !matches!(insn, "crc32b" | "crc32h" | "crc32w" | "crc32x" | "crc32cb" | "crc32ch" | "crc32cw" | "crc32cx") {
+                    return Err(Uncovered);
+                }
+                let crc = self.imm(&args[0].node)?;
+                let data = self.imm(&args[1].node)?;
+                let c = CallIntrinsicOp {
+                    args: vec![crc, data],
+                    intrin: Attribute::Str { lit: Str::from(format!("llvm.aarch64.{insn}")), ty: None },
+                    op_bundle_sizes: build::dense_array(32, &[]),
+                    results: vec![Type::int(32)],
+                    ..Default::default()
+                };
+                let v = self.val(CallIntrinsicOp::NAME, c.state());
+                let (daddr, dl) = self.place(dest)?;
+                self.store(V::Imm(v), daddr, dl)
+            }
+            "aarch64.neon" if name == "aarch64.neon.pmull64" => {
+                let a = self.imm(&args[0].node)?;
+                let b = self.imm(&args[1].node)?;
+                let c = CallIntrinsicOp {
+                    args: vec![a, b],
+                    intrin: Attribute::Str { lit: Str::from("llvm.aarch64.neon.pmull64"), ty: None },
+                    op_bundle_sizes: build::dense_array(32, &[]),
+                    results: vec![Type::int(128)],
+                    ..Default::default()
+                };
+                let v = self.val(CallIntrinsicOp::NAME, c.state());
+                let (daddr, _) = self.place(dest)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                self.push(StoreOp::NAME, StoreOp { value: v, addr: daddr, alignment: Some(build::int_attr(1, 64)), ..Default::default() }.state());
+                Ok(())
+            }
+            "aarch64.neon" if ["umaxp", "smaxp", "uminp", "sminp"].iter().any(|p| name.starts_with(&format!("aarch64.neon.{p}."))) => {
+                let pred = match &name["aarch64.neon.".len()..][..5] {
+                    "umaxp" => P::Ugt,
+                    "smaxp" => P::Sgt,
+                    "uminp" => P::Ult,
+                    _ => P::Slt,
+                };
+                let (n, s, daddr) = simd_dest(self)?;
+                let (a, b) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let t = self.mem_ty(s)?;
+                let sz = s.size(&self.cx).bytes();
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let (src, j) = if i < n / 2 { (a, 2 * i) } else { (b, 2 * (i - n / 2)) };
+                    let (pa, pb) = (self.gep_in(self.cur, src, j * sz), self.gep_in(self.cur, src, (j + 1) * sz));
+                    let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
+                    let c = self.icmp(pred, x, y);
+                    vals.push(self.select(c, x, y, t.clone()));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64 * sz);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
+            "aarch64.neon" if name.starts_with("aarch64.neon.sqdmulh.") => {
+                let (n, s, daddr) = simd_dest(self)?;
+                let (a, b) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let t = self.mem_ty(s)?;
+                let sz = s.size(&self.cx).bytes();
+                let w = sz * 8;
+                let t2 = Type::int((w * 2) as u32);
+                let sh = self.int_const(&t2, i128::from(w as u32) - 1);
+                let max = self.int_const(&t2, (1i128 << (w - 1)) - 1);
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let (pa, pb) = (self.gep_in(self.cur, a, i * sz), self.gep_in(self.cur, b, i * sz));
+                    let (x, y) = (self.load_scalar(pa, s)?, self.load_scalar(pb, s)?);
+                    let x = self.val(SExtOp::NAME, SExtOp { arg: x, res: t2.clone(), ..Default::default() }.state());
+                    let y = self.val(SExtOp::NAME, SExtOp { arg: y, res: t2.clone(), ..Default::default() }.state());
+                    let p = self.bin(Bin::Mul, x, y, t2.clone());
+                    let p = self.bin(Bin::AShr, p, sh, t2.clone());
+                    let over = self.icmp(P::Sgt, p, max);
+                    let p = self.select(over, max, p, t2.clone());
+                    vals.push(self.val(TruncOp::NAME, TruncOp { arg: p, res: t.clone(), ..Default::default() }.state()));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64 * sz);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
+            "aarch64.neon" if name.starts_with("aarch64.neon.tbl1.") => {
+                let (n, s, daddr) = simd_dest(self)?;
+                let (tab, idx) = mems(self)?;
+                let Some(daddr) = daddr else { return Ok(()) };
+                let isz = self.cx.isize_ty();
+                let i8_ = Type::int(8);
+                let (k15, k16, zero) = (self.int_const(&i8_, 15), self.int_const(&i8_, 16), self.int_const(&i8_, 0));
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let pi = self.gep_in(self.cur, idx, i);
+                    let j = self.load_scalar(pi, s)?;
+                    let ok = self.icmp(P::Ult, j, k16);
+                    let jm = self.bin(Bin::And, j, k15, i8_.clone());
+                    let jz = self.val(ZExtOp::NAME, ZExtOp { arg: jm, res: isz.clone(), ..Default::default() }.state());
+                    let pt = self.gep_dyn(tab, jz, 1, GEP_INBOUNDS_NUW);
+                    let x = self.load_scalar(pt, s)?;
+                    vals.push(self.select(ok, x, zero, i8_.clone()));
+                }
+                for (i, v) in vals.into_iter().enumerate() {
+                    let p = self.gep_in(self.cur, daddr, i as u64);
+                    self.store_scalar_in(self.cur, v, p, s)?;
+                }
+                Ok(())
+            }
+            _ => Err(Uncovered),
+        }
     }
 
     /// memcmp(a, b, n) → i32（同 function.rs 里 raw_eq / compare_bytes 的调用：不展开成 invoke）
