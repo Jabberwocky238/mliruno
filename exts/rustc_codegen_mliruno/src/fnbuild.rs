@@ -132,6 +132,8 @@ struct FnB<'s, 'tcx, 'u> {
     neon_intr: bool,
     /// 试验开关 MLIRUNO_EXP_UNINITCONST（见 [`FnB::all_uninit`]）
     uninit_const: bool,
+    /// 试验开关 MLIRUNO_EXP_PTRATTR（见 [`FnB::pointee_attrs`]）
+    ptr_attr: bool,
     /// 入口块（alloca 与形参落地）
     entry: BlockId,
     /// MIR 基本块对应的块
@@ -146,7 +148,7 @@ struct FnB<'s, 'tcx, 'u> {
 /// `indnoalias` / `move_arg` / `neon_intr` / `uninit_const`：试验开关 MLIRUNO_EXP_INDNOALIAS / MLIRUNO_EXP_MOVEARG / MLIRUNO_EXP_NEONINTR /
 /// MLIRUNO_EXP_UNINITCONST（建 CGU 时读一次）。
 /// `unit`：本函数的局部 Unit（函数声明、匿名内存记在这里，并入时按次序合进 CGU 的）
-pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool, uninit_const: bool) -> Result<Built<'s>, Unsupported> {
+pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Instance<'tcx>, unit: &mut Unit<'tcx, 's>, symbol: &str, internal: bool, unwind: bool, indnoalias: bool, move_arg: bool, neon_intr: bool, uninit_const: bool, ptr_attr: bool) -> Result<Built<'s>, Unsupported> {
     let mir = cx.tcx.instance_mir(instance.def);
     let foreign = foreign_abi(cx, instance.ty(cx.tcx, cx.typing_env()));
     // 单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
@@ -170,6 +172,7 @@ pub(crate) fn translate<'s, 'tcx>(cx: Cx<'tcx>, part: Built<'s>, instance: Insta
         move_arg,
         neon_intr,
         uninit_const,
+        ptr_attr,
         entry: BlockId::default(),
         blocks: Vec::new(),
         cur: BlockId::default(),
@@ -531,6 +534,30 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
         Some(d)
     }
 
+    /// 试验开关 MLIRUNO_EXP_PTRATTR：形参类型不是引用、布局却是单个安全指针时（只抓一个引用的闭包、包着引用的新类型、Box），
+    /// 照 rustc 的 adjust_for_rust_scalar 从 `pointee_info_at(偏移 0)` 给属性：冻结的共享引用 noalias + readonly，Unpin 的可变引用
+    /// 与 Unpin、全局分配器的 Box noalias；nonnull / noundef / align；两种引用另给 dereferenceable（Box 可能在调用中途释放，不给）。
+    /// 原来只有形参类型本身是引用（[`Self::ref_attrs`]）才给：hashbrown reserve_rehash 的 hasher 闭包只抓 &RandomState、按值传成
+    /// 一个指针，没有属性，环里经它读的哈希种子证不出不被表的写改到，每圈重读（kern::map 的 reserve_rehash 47M 对 LLVM 31M）
+    fn pointee_attrs(&self, l: TyAndLayout<'tcx>) -> Option<Vec<NamedAttr<'static>>> {
+        use rustc_abi::PointerKind;
+        let p = l.pointee_info_at(&self.cx, Size::ZERO)?;
+        let kind = p.safe?;
+        let flag = |name: &'static str| NamedAttr { name: Str::from(name), value: None };
+        let mut d = Vec::new();
+        match kind {
+            PointerKind::SharedRef { frozen: true } => d.extend([flag("llvm.noalias"), flag("llvm.readonly")]),
+            PointerKind::MutableRef { unpin: true } | PointerKind::Box { unpin: true, global: true } => d.push(flag("llvm.noalias")),
+            _ => {}
+        }
+        d.extend([flag("llvm.nonnull"), flag("llvm.noundef")]);
+        d.push(NamedAttr { name: Str::from("llvm.align"), value: Some(build::int_attr(i128::from(p.align.bytes()), 64)) });
+        if p.size.bytes() > 0 && matches!(kind, PointerKind::SharedRef { frozen: true } | PointerKind::MutableRef { unpin: true }) {
+            d.push(NamedAttr { name: Str::from("llvm.dereferenceable"), value: Some(build::int_attr(i128::from(p.size.bytes()), 64)) });
+        }
+        Some(d)
+    }
+
     /// 同 function.rs 的 `translate`：先定签名建 `llvm.func`，再在入口块落地形参、分配局部变量，最后逐块翻译
     fn function(&mut self, symbol: &str, internal: bool, reachable: &rustc_index::bit_set::DenseBitSet<BasicBlock>) -> C<()> {
         let ret = self.layout(self.local_ty(mir::RETURN_PLACE));
@@ -572,7 +599,7 @@ impl<'s, 'tcx, 'u> FnB<'s, 'tcx, 'u> {
             match self.repr(l) {
                 Repr::Zst => {}
                 Repr::Scalar(s) => {
-                    let d = self.ref_attrs(self.local_ty(local), true);
+                    let d = self.ref_attrs(self.local_ty(local), true).or_else(|| if self.ptr_attr { self.pointee_attrs(l) } else { None });
                     any_attrs |= d.is_some();
                     params.push((self.imm_ty(s)?, d));
                 }
