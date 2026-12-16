@@ -11,9 +11,8 @@
 
 use crate::behaviors::IselExp;
 use alloc::format;
-use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, ValueId};
+use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm::{self, AtomicBinOp, AtomicOrdering};
 
 use crate::behaviors::Isel as _;
@@ -75,7 +74,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, x: IselExp, op: OpId, r: &llvm:
         _ => e.cmp(old, want),
     };
     let eq = e.setcc(f, EQ);
-    e.deliver_cmpxchg(op, users, old, eq);
+    e.deliver_cmpxchg(users, old, eq);
     e.rw.erase(op);
     true
 }

@@ -758,3 +758,29 @@ pub(crate) fn register_cf<T: IselTarget>(t: &mut RuleTable, target: T) {
 pub(crate) fn register<T: IselTarget>(t: &mut RuleTable, target: T) {
     t.add(SelectRule::<T, llvm::BrOp>::new(target)).add(SelectRule::<T, llvm::CondBrOp>::new(target)).add(SelectRule::<T, llvm::SwitchOp>::new(target));
 }
+
+/// 落地块 `lp`（llvm.landingpad）所在函数的 personality 与是否 catch-all（有 catch 子句）；各目标据此建自己的落地标记
+pub(crate) fn landing_info(ssa: &mlirformat::SsaCfg<'_>, lp: OpId) -> Option<(alloc::string::String, bool)> {
+    let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
+    let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
+    let Some(mlircontext::Attribute::SymbolRef(path)) = &f.personality else { return None };
+    Some((alloc::string::String::from(&**path.last()?), !r.operand.is_empty()))
+}
+
+/// 结构体 `v` 的第 0 个字段从哪来（看至多 8 层 `insertvalue`）：`Ok` 是已转换的值（落地块结果的类型转换的第 0 个输入），
+/// `Err` 是还要取转换后值的 llvm 值（`insertvalue` 放进第 0 项的值）
+pub(crate) fn field0_source(ssa: &mlirformat::SsaCfg<'_>, mut v: ValueId) -> Option<Result<ValueId, ValueId>> {
+    for _ in 0..8 {
+        if let Some(c) = ssa.value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [p, _] = c.inputs[..]
+        {
+            return Some(Ok(p));
+        }
+        let iv = ssa.value(v).defining::<llvm::InsertValueOp>()?;
+        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
+            return Some(Err(iv.value));
+        }
+        v = iv.container;
+    }
+    None
+}

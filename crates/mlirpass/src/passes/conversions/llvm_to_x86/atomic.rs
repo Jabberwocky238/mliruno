@@ -66,7 +66,7 @@ pub(super) fn cmpxchg(rw: &mut Rewriter<'_, '_>, op: OpId, r: &llvm::AtomicCmpXc
     // `sete` 紧跟着 `cmpxchg`（中间只有不改标志的 `mov`）
     let eq = e.setcc(zf, CC_E);
     let old = widen(&mut e, old, w);
-    e.deliver_cmpxchg(op, users, old, eq);
+    e.deliver_cmpxchg(users, old, eq);
     e.rw.erase(op);
     true
 }

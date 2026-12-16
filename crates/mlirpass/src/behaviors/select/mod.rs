@@ -29,7 +29,7 @@ use mlirformat::dialects::llvm::{AtomicOrdering, FCmpPredicate, ICmpPredicate};
 
 use crate::{Rewriter, Rule};
 
-pub(crate) use ctrl::{register as register_ctrl, register_cf};
+pub(crate) use ctrl::{field0_source, landing_info, register as register_ctrl, register_cf};
 pub(crate) use mem::{register_atomic, register_mem};
 pub(crate) use ctrl::WEIGHTS;
 pub(crate) use ctrl::{next_block, three_way_part};
@@ -594,7 +594,7 @@ pub(crate) trait Isel<'s, 'a>: FIsel<'s, 'a> {
         users.iter().all(|&u| ssa.op(u).is::<mlirformat::dialects::llvm::ExtractValueOp>()).then_some(users)
     }
     /// 把 `cmpxchg` 的 `extractvalue` 使用者换成旧值（第 0 项）/ 成功位（第 1 项）（`cmpxchg` 本身由调用方删）
-    fn deliver_cmpxchg(&mut self, op: OpId, users: Vec<OpId>, old: ValueId, ok: ValueId) {
+    fn deliver_cmpxchg(&mut self, users: Vec<OpId>, old: ValueId, ok: ValueId) {
         for u in users {
             let Some(x) = self.ir().op(u).get::<mlirformat::dialects::llvm::ExtractValueOp>() else { continue };
             let v = match x.position.ints().and_then(|p| p.first().copied()) {

@@ -590,11 +590,8 @@ fn landing_pad<X: RvXlen>(rw: &mut Rewriter<'_, '_>, lp: OpId, pad: &riscv::Land
 
 /// 落地块 `lp` 的标记：所在 `llvm.func` 的 personality、是否捕获一切；没有 personality 时为 `None`
 fn pad_marker(rw: &Rewriter<'_, '_>, lp: OpId) -> Option<riscv::LandingPad> {
-    let ssa = rw.ssa();
-    let r = ssa.op(lp).get::<llvm::LandingpadOp>()?;
-    let f = ssa.op(lp).ancestors().find_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())?;
-    let Some(Attribute::SymbolRef(path)) = &f.personality else { return None };
-    Some(riscv::LandingPad { personality: String::from(&**path.last()?), catch_all: !r.operand.is_empty() })
+    let (personality, catch_all) = crate::behaviors::landing_info(rw.ssa(), lp)?;
+    Some(riscv::LandingPad { personality, catch_all })
 }
 
 /// llvm.resume：`call _Unwind_Resume(异常指针)`，不返回（`ebreak` 结束本块）。异常指针是落地块的第 0 个字段
@@ -603,20 +600,11 @@ struct Resume<X> {
 }
 
 /// 结构体 `v` 的第 0 个字段（转换后的值）
-fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, mut v: ValueId) -> Option<ValueId> {
-    for _ in 0..8 {
-        if let Some(c) = rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
-            && let [p, _] = c.inputs[..]
-        {
-            return Some(p);
-        }
-        let iv = rw.ssa().value(v).defining::<llvm::InsertValueOp>()?;
-        if iv.position.ints().and_then(|p| p.first().copied()) == Some(0) {
-            return Emit::<X>::new(rw, op).get(iv.value);
-        }
-        v = iv.container;
+fn field0<X: RvXlen>(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> Option<ValueId> {
+    match crate::behaviors::field0_source(rw.ssa(), v)? {
+        Ok(p) => Some(p),
+        Err(x) => Emit::<X>::new(rw, op).get(x),
     }
-    None
 }
 
 impl<'a, X: RvXlen> Rule<'a> for Resume<X> {

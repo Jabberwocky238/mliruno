@@ -33,7 +33,7 @@ pub(crate) use rewrite::{BufferOrigin, Change, DomFacts, DomMemo, ExtractStrided
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use speculation::Speculation;
 pub(crate) use widen::{Lanes, Reduction, WidenTable};
-pub(crate) use select::{AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, ReduceKind, Ret, VecOp, Test, FpWidth, register_ctrl, register_cf, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, next_block, IselExp, IntForm, Full, Word};
+pub(crate) use select::{AnyExt, HighBits, SignExt, SignExtW, Dest, FBin, FCond, FIsel, Funnel, Isel, IselTarget, ReduceKind, Ret, VecOp, Test, FpWidth, register_ctrl, register_cf, field0_source, landing_info, register_atomic, register_mem, WEIGHTS, register_float, register_arith_float, register_int, register_arith, register_intr, register_rotate, saturating_cast, saturating_inner, splat_scalar, swap_bits, three_way_part, IselExp, IntForm, Full, Word};
 pub(crate) use int_range::{ConstantIntRanges, IntRangeTable, IntRanges};
 pub(crate) use mlirformat::{Entry, Table, Typed};
 
