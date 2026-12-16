@@ -2,7 +2,7 @@
 
 English | [中文](BENCHMARK.zh-CN.md)
 
-Measured in the night of 2026-12-15 to 16. Three questions:
+Measured in the night of 2026-12-15 to 16; the parts use different commits, named in each section. Three questions:
 
 1. **Speed of the generated code**: the same Rust code compiled by the mliruno backend and by LLVM — which runs faster?
 2. **Compile time**: how long those Rust crates take to compile, and how long mliruno itself takes.
@@ -10,8 +10,9 @@ Measured in the night of 2026-12-15 to 16. Three questions:
 
 | result | |
 | --- | --- |
-| Generated code (aarch64, release) | About the same as LLVM: geometric mean **0.975** over 57 items (below 1 is faster); the worst, regex, is 52% slower |
-| Compiling 21 crates | release **1.14×** as long; debug **1.8×** |
+| Generated code (aarch64, release) | About the same as LLVM: geometric mean **0.964** over 57 items (below 1 is faster); the worst, regex, is 54% slower |
+| Time to compile 21 crates | **1.03×** that of LLVM in release, **1.1–1.3×** in debug |
+| Speed of debug code | twice as fast as LLVM's debug code (geometric mean 0.48) |
 | uno-opt on 41 MiB of input | **3–9×** faster than mlir-opt; on a small 0.5 MiB input it is 5–30% slower |
 
 ## Setup
@@ -19,109 +20,114 @@ Measured in the night of 2026-12-15 to 16. Three questions:
 Apple M5 Max (18 cores: 6 performance + 12 efficiency), 128 GiB of memory, macOS 26.6. Generated code runs natively in an aarch64 Linux
 container on the same machine. Compared with: the LLVM that ships with nightly rustc; mlir-opt from an optimized build of LLVM 23.1.5.
 
-Other compile jobs were running on the machine. During timing they were confined to the efficiency cores but not stopped. Every time is the
+Other compile jobs were running on the machine. During timing they were confined to the efficiency cores but not stopped. Unless noted, every time is the
 minimum of several rounds.
 
 ## 1. Speed of the generated code
 
-mliruno commit `d30937e51`, target aarch64-unknown-linux-gnu, `--release`.
+mliruno commit `7c2f45a46`, target aarch64-unknown-linux-gnu, `--release`.
 
 - 21 items are hot spots of real crates (regex-lite, serde_json, miniz_oxide, sha2, hashbrown, libm, ryu and others); 36 are small operations
   (`op_*`), each testing one kind of computation.
-- Both sides run in turn for 5 rounds; the minimum counts. All 57 items compute the same result as LLVM.
-- Noise: the same mliruno binary run twice in the same session differs by 0.04% in the geometric mean; single items mostly by under 2%, a few by up to 5%.
+- Both sides run in turn for 8 rounds; the minimum counts. All 57 items compute the same result as LLVM.
+- Noise: the same binary run twice (measured on the previous version, `d30937e51`) differs by 0.04% in the geometric mean; single items mostly by under 2%, a few by up to 5%.
 
-Ratio = mliruno ÷ LLVM, **below 1 means mliruno is faster**. Geometric means: crate kernels 1.072, small operations 0.922, all 0.975.
+Ratio = mliruno ÷ LLVM, **below 1 means mliruno is faster**. Geometric means: crate kernels 1.070, small operations 0.908, all 0.964.
 
 ### Crate kernels
 
 | kernel | mliruno ms | LLVM ms | ratio |
 | --- | --- | --- | --- |
-| regex | 59.16 | 39.01 | **1.52** |
-| json | 83.60 | 61.95 | **1.35** |
-| sha1 | 15.57 | 13.11 | **1.19** |
-| deflate | 19.01 | 16.60 | **1.15** |
-| map | 30.69 | 27.06 | **1.13** |
-| sort | 56.65 | 51.30 | **1.10** |
-| ryu | 35.50 | 32.51 | 1.09 |
-| libm | 29.41 | 27.24 | 1.08 |
-| rand | 21.00 | 19.58 | 1.07 |
-| sip | 2.66 | 2.52 | 1.06 |
-| crc32 | 2.64 | 2.54 | 1.04 |
-| b64 | 0.95 | 0.92 | 1.02 |
-| itoa | 24.59 | 24.28 | 1.01 |
-| xxh64 | 0.60 | 0.59 | 1.01 |
-| sea | 1.25 | 1.24 | 1.01 |
-| adler32 | 1.84 | 1.84 | 1.00 |
-| fnv | 4.12 | 4.16 | 0.99 |
-| xxh3 | 0.33 | 0.34 | 0.97 |
-| hex | 10.97 | 11.30 | 0.97 |
-| sha512 | 15.95 | 16.66 | 0.96 |
-| sha256 | 25.50 | 26.87 | 0.95 |
+| regex | 61.58 | 40.11 | **1.54** |
+| json | 88.35 | 67.91 | **1.30** |
+| sha1 | 16.52 | 14.03 | **1.18** |
+| map | 33.89 | 29.65 | **1.14** |
+| deflate | 20.11 | 17.68 | **1.14** |
+| sort | 61.88 | 55.05 | **1.12** |
+| ryu | 38.17 | 34.38 | **1.11** |
+| libm | 30.08 | 27.68 | 1.09 |
+| sip | 2.85 | 2.68 | 1.06 |
+| rand | 21.74 | 20.74 | 1.05 |
+| crc32 | 2.79 | 2.71 | 1.03 |
+| b64 | 1.01 | 0.98 | 1.03 |
+| xxh64 | 0.64 | 0.63 | 1.01 |
+| adler32 | 1.98 | 1.97 | 1.01 |
+| sea | 1.33 | 1.32 | 1.01 |
+| itoa | 25.77 | 25.70 | 1.00 |
+| fnv | 4.42 | 4.51 | 0.98 |
+| xxh3 | 0.35 | 0.36 | 0.98 |
+| hex | 11.34 | 11.83 | 0.96 |
+| sha512 | 16.98 | 17.80 | 0.95 |
+| sha256 | 27.12 | 28.60 | 0.95 |
 
 ### Small operations
 
 | kernel | mliruno ms | LLVM ms | ratio |
 | --- | --- | --- | --- |
-| op_sdiv_const | 0.39 | 0.32 | **1.20** |
-| op_saturate | 1.84 | 1.64 | **1.12** |
-| op_mulhi64 | 0.13 | 0.12 | 1.07 |
-| op_struct_aos | 0.88 | 0.83 | 1.07 |
-| op_bsearch | 1.91 | 1.80 | 1.06 |
-| op_dyn_calls | 4.13 | 3.95 | 1.05 |
-| op_fmul_div | 2.39 | 2.34 | 1.02 |
-| op_udiv_const | 0.33 | 0.33 | 1.02 |
-| op_add64 | 0.14 | 0.14 | 1.02 |
-| op_switch_table | 4.33 | 4.28 | 1.01 |
-| op_bswap | 0.17 | 0.17 | 1.01 |
-| op_fconv | 0.99 | 0.98 | 1.01 |
-| op_f32ops | 6.70 | 6.66 | 1.01 |
-| op_calls | 0.69 | 0.68 | 1.01 |
-| op_mul32 | 0.17 | 0.17 | 1.00 |
-| op_mul64 | 0.35 | 0.35 | 1.00 |
-| op_memset | 0.38 | 0.38 | 1.00 |
-| op_sum_u8 | 0.34 | 0.34 | 1.00 |
-| op_fcmp | 3.65 | 3.66 | 1.00 |
-| op_mul128 | 0.25 | 0.25 | 1.00 |
-| op_switch_dense | 24.39 | 24.44 | 1.00 |
-| op_rotate | 1.38 | 1.38 | 1.00 |
-| op_rotate32 | 2.75 | 2.76 | 1.00 |
-| op_memcpy_big | 0.60 | 0.60 | 0.99 |
-| op_div32_const | 0.29 | 0.29 | 0.99 |
-| op_matmul4 | 1.45 | 1.46 | 0.99 |
-| op_stride_load | 0.19 | 0.20 | 0.99 |
-| op_bitcount | 0.59 | 0.60 | 0.98 |
-| op_fadd | 2.06 | 2.16 | 0.95 |
-| op_shift_var | 1.83 | 1.94 | 0.95 |
-| op_bounds | 0.40 | 0.46 | 0.88 |
-| op_sext_zext | 0.46 | 0.58 | 0.80 |
-| op_branchy | 7.59 | 10.86 | 0.70 |
-| op_minmax | 1.06 | 2.01 | 0.53 |
-| op_udiv_var | 0.12 | 0.32 | 0.36 |
-| op_memcpy_small | 0.06 | 0.18 | 0.36 |
+| op_sdiv_const | 0.44 | 0.35 | **1.27** |
+| op_struct_aos | 0.93 | 0.87 | 1.07 |
+| op_bsearch | 2.04 | 1.93 | 1.06 |
+| op_mulhi64 | 0.13 | 0.13 | 1.04 |
+| op_switch_table | 4.61 | 4.53 | 1.02 |
+| op_udiv_const | 0.36 | 0.35 | 1.02 |
+| op_bswap | 0.19 | 0.18 | 1.01 |
+| op_f32ops | 7.13 | 7.13 | 1.00 |
+| op_fconv | 1.05 | 1.05 | 1.00 |
+| op_fmul_div | 2.54 | 2.54 | 1.00 |
+| op_fcmp | 3.89 | 3.91 | 1.00 |
+| op_div32_const | 0.30 | 0.31 | 1.00 |
+| op_sum_u8 | 0.36 | 0.37 | 0.99 |
+| op_rotate | 1.47 | 1.48 | 0.99 |
+| op_add64 | 0.15 | 0.15 | 0.99 |
+| op_matmul4 | 1.54 | 1.56 | 0.99 |
+| op_mul64 | 0.37 | 0.38 | 0.99 |
+| op_saturate | 1.95 | 1.98 | 0.98 |
+| op_mul128 | 0.26 | 0.27 | 0.98 |
+| op_dyn_calls | 4.16 | 4.23 | 0.98 |
+| op_stride_load | 0.21 | 0.21 | 0.98 |
+| op_mul32 | 0.18 | 0.19 | 0.98 |
+| op_bitcount | 0.62 | 0.64 | 0.97 |
+| op_rotate32 | 2.86 | 2.96 | 0.97 |
+| op_switch_dense | 25.14 | 26.11 | 0.96 |
+| op_calls | 0.70 | 0.73 | 0.96 |
+| op_shift_var | 1.96 | 2.06 | 0.95 |
+| op_memcpy_big | 0.61 | 0.64 | 0.95 |
+| op_fadd | 2.20 | 2.32 | 0.95 |
+| op_memset | 0.38 | 0.41 | 0.94 |
+| op_bounds | 0.43 | 0.49 | 0.87 |
+| op_sext_zext | 0.49 | 0.62 | 0.79 |
+| op_branchy | 7.95 | 11.69 | 0.68 |
+| op_minmax | 1.13 | 2.14 | 0.53 |
+| op_udiv_var | 0.12 | 0.34 | 0.36 |
+| op_memcpy_small | 0.07 | 0.19 | 0.35 |
 
 Why the slowest ones are slow:
 
 - **regex**: too many stack reads and writes in the hot loop; LLVM keeps those values in registers.
 - **json**: inserting into a BTreeMap copies whole values, and the stack frame is large.
-- **op_sdiv_const**: LLVM handles 8 elements per iteration and vectorizes the sum.
+- **op_sdiv_const**: LLVM handles 8 elements per iteration and vectorizes the sum. This version also contains a change that made it 6% slower;
+  it has since been reverted (`c2548c189`).
 - **sha1, deflate, map**: the shape of bit operations, stack traffic, redundant extensions.
 
-History (the same 21 crate kernels; small operations added from 12-14): 2.12 on 12-13, 1.86 early on 12-14, 0.978 that evening.
+History (the same 21 crate kernels; small operations added from 12-14): 2.12 on 12-13, 1.86 early on 12-14, 0.978 that evening, 0.975 at midnight on 12-16
+(`d30937e51`), 0.964 now.
 
 ## 2. Compile time
 
 ### 21 crates
 
-Backend commit `f65c7e85a`. From scratch including dependencies, cargo in parallel, `-Zthreads=18`; one configuration at a time, 3 alternating rounds,
-minimum.
+Backend commit `7c2f45a46`. From scratch including dependencies, cargo in parallel, `-Zthreads=18`; one configuration at a time, 7 alternating rounds.
 
-| | mliruno | LLVM | ratio | geometric mean per crate | slowest crate |
+| | mliruno (best / median) | LLVM (best / median) | ratio (best / median) | geometric mean per crate | slowest crate |
 | --- | --- | --- | --- | --- | --- |
-| release | 3.5 s | 3.1 s | 1.14 | 1.3 | regex-lite: 2.2 s against 0.8 s |
-| debug | 4.7 s | 2.5 s | 1.8 | 2.9 | sha2: 1.5 s against 0.06 s |
+| release | 4.5 s / 5.3 s | 4.4 s / 5.2 s | 1.03 / 1.02 | 1.3 | regex-lite: 1.7 s against 0.7 s |
+| debug | 4.2 s / 5.0 s | 3.7 s / 3.9 s | 1.12 / 1.28 | 1.6 | sha2: 0.29 s against 0.05 s |
 
-Debug is slow because at that commit debug builds ran the whole release pipeline.
+The machine was not idle and rounds differ a lot, so the median is given as well. The per-crate figures take the minimum over the rounds and are steadier.
+
+Debug builds used to run the whole release pipeline (`f65c7e85a`: 2.9× LLVM's time in the per-crate geometric mean, 1.5 s for sha2). They now do only what
+instruction selection needs plus some cheap cleanup. The price is debug code 3.6× slower than before — still twice as fast as LLVM's debug code (geometric
+mean 0.48 over 57 items, all results identical).
 
 ### mliruno itself
 

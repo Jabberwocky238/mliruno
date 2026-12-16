@@ -26,8 +26,8 @@ aarch64，2026-12-16 测：
 
 | | 对 LLVM / mlir-opt |
 | --- | --- |
-| 产物速度（release，57 项的几何平均） | 0.975 倍耗时，即大致持平；最差的 regex 慢 52% |
-| 编译 21 个 crate | release 1.14 倍耗时，debug 1.8 倍 |
+| 产物速度（release，57 项的几何平均） | 耗时是 LLVM 的 0.964 倍，即略快；最差的 regex 慢 54% |
+| 编译 21 个 crate | 耗时是 LLVM 的 1.03 倍（release）、1.1–1.3 倍（debug） |
 | `uno-opt` 处理 41 MiB 的 MLIR | 比 `mlir-opt` 快 3–9 倍；很小的输入因为启动慢，反而略慢 |
 
 完整数字、方法和复现步骤见 [BENCHMARK.zh-CN.md](BENCHMARK.zh-CN.md)。

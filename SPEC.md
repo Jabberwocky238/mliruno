@@ -1046,20 +1046,20 @@ CGU 内逐函数并行翻译，再按原顺序合并。rustc 缺省单线程模�
 口径（数字与复现步骤见 `BENCHMARK.zh-CN.md`）：21 个 crate 的热点内核 + 36 个小算子，aarch64-linux 原生，和 LLVM 交替跑 5 轮取最小，带同一二进制的空对照；
 同事的编译降级，后端文件前后指纹一致；校验和必须同 LLVM。
 
-**现状（2026-12-16 00:47，7c2f45a46）**：几何平均 **0.965×**（同场 d30937e51 为 0.972；逐项表是 d30937e51 的）。全量 kern 里 2% 以内的差别可能只是布局位移，用单个 feature 重编或 `MLIRUNO_EXP_LOOPALIGN=32` 排除。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
+**现状（2026-12-16 00:47，7c2f45a46）**：几何平均 **0.964×**（同场 d30937e51 为 0.972）。全量 kern 里 2% 以内的差别可能只是布局位移，用单个 feature 重编或 `MLIRUNO_EXP_LOOPALIGN=32` 排除。历史：12-13 2.12× → 12-14 凌晨 1.86× → 12-14 21:50 0.978×。超 1.1× 的：
 
 | 项 | 倍数 | 原因与下一步 |
 |---|---|---|
-| regex | 1.52 | `epsilon_closure` 里执行过百万次的栈读写 81 条，LLVM 29 条：读出又原样写回、跨调用的值整段占寄存器或溢出（12.5）；常量标志没线程化（d30937e51，待测）；`set.len` 一类要按内存 SSA 的部分冗余消除 |
-| json | 1.35 | `BTreeMap::insert`：入口整块复制 Value（memcpy 转发链开关 CPY*）、栈帧是 LLVM 两倍、溢出槽约 380 字节；实参拷贝被地址折叠绕过（710d0a8f4，待测） |
-| op_sdiv_const | 1.20 | LLVM 每圈 8 个元素、累加走向量。试过把乘 3 拆成移位加减（07d93fa75），本机慢 6%，已撤（c2548c189）：M5 上乘法不是瓶颈 |
-| sha1 | 1.19 | Ch / Maj 的位运算形状、取消息块的 ldp（开关 CHSEL、XORFACT、TRUNCPAIR、PREPAIR、LDPW） |
-| deflate | 1.15 | `compress_inner` 还留着 19 处越界检查（LLVM 一处没有）；栈读写 175 处，LLVM 42 处 |
-| map | 1.13 | hashbrown 插入环；开关 LOADPTR、JT2 等待测 |
-| op_saturate | 1.12 | 未查 |
-| sort | 1.10 | 分区循环的后变址（开关 POSTREB、PHITR） |
+| regex | 1.54 | `epsilon_closure` 里执行过百万次的栈读写 81 条，LLVM 29 条：读出又原样写回、跨调用的值整段占寄存器或溢出（12.5）；常量标志没线程化（d30937e51，待测）；`set.len` 一类要按内存 SSA 的部分冗余消除 |
+| json | 1.30 | `BTreeMap::insert`：入口整块复制 Value（memcpy 转发链开关 CPY*）、栈帧是 LLVM 两倍、溢出槽约 380 字节；实参拷贝被地址折叠绕过（710d0a8f4，待测） |
+| op_sdiv_const | 1.27（撤后应回 1.20） | LLVM 每圈 8 个元素、累加走向量。试过把乘 3 拆成移位加减（07d93fa75），本机慢 6%，已撤（c2548c189）：M5 上乘法不是瓶颈 |
+| sha1 | 1.18 | Ch / Maj 的位运算形状、取消息块的 ldp（开关 CHSEL、XORFACT、TRUNCPAIR、PREPAIR、LDPW） |
+| deflate | 1.14 | `compress_inner` 还留着 19 处越界检查（LLVM 一处没有）；栈读写 175 处，LLVM 42 处 |
+| map | 1.14 | hashbrown 插入环；开关 LOADPTR、JT2 等待测 |
+| sort | 1.12 | 分区循环的后变址（开关 POSTREB、PHITR） |
+| ryu | 1.11 | 常量物化、同一比较重复测（开关 REMATNCD、CSETRT） |
 
-另：逐道拼的向量化比只交错 ×4 慢约 60%，代价模型低估了拼道的代价（op_struct_aos 1.70，已撤 d66dbd036）。编译速度：21 个 crate release 3.5 s 对 LLVM 3.1 s（1.14×），debug 4.7 s 对 2.5 s（1.8×）；编 mliruno 自身见 BENCHMARK。
+另：逐道拼的向量化比只交错 ×4 慢约 60%，代价模型低估了拼道的代价（op_struct_aos 1.70，已撤 d66dbd036）。编译速度（7c2f45a46，7 轮，最快 / 中位）：21 个 crate release 1.03× / 1.02×，debug 1.12× / 1.28×；单 crate 几何平均 release 1.3×、debug 1.6×。编 mliruno 自身见 BENCHMARK。
 
 试验开关（中端约 66 个、选指令与后端约 50 个）等成对 A/B 定去留。
 

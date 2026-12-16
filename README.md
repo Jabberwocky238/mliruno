@@ -29,8 +29,8 @@ aarch64, measured 2026-12-16:
 
 | | against LLVM / mlir-opt |
 | --- | --- |
-| Generated code (release, geometric mean of 57 items) | 0.975× the time, i.e. about the same; the worst, regex, is 52% slower |
-| Compiling 21 crates | 1.14× the time in release, 1.8× in debug |
+| Generated code (release, geometric mean of 57 items) | 0.964× the time, slightly faster; the worst, regex, is 54% slower |
+| Compiling 21 crates | 1.03× the time in release, 1.1–1.3× in debug |
 | `uno-opt` on 41 MiB of MLIR | 3–9× faster than `mlir-opt`; slightly slower on very small inputs because it starts slowly |
 
 Full numbers, method and steps to reproduce: [BENCHMARK.md](BENCHMARK.md).
